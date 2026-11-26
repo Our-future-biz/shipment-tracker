@@ -31,6 +31,29 @@ export interface ShipmentWarehouseState {
   shortColli: number;
   /** The shipment has more live gate records than this one. */
   more: number;
+  /**
+   * What the warehouse measured (Owl Council 2, F4: the co-loader bills on measured W/M): the latest
+   * re-weigh, with whether it is beyond the tolerance of the declared weight, and the saved
+   * remeasured lines' totals; null for a figure not measured.
+   */
+  measured: {
+    weighedKg: number | null;
+    weighedVariancePct: number | null;
+    weighedFlagged: boolean;
+    remeasured: { colli: number; kg: number; cbm: number } | null;
+  };
+  /**
+   * Storage past free time while the cargo is still here (F7: a house rolled twice left with weeks of
+   * storage unbilled); null within free time, or once it has left.
+   */
+  storage: { chargeableDays: number; estimatedCzk: number } | null;
+}
+
+/** What else is known of a gate record, for its shipment's line. */
+export interface StateExtras {
+  reweigh: { weighedKg: number; variancePct: number | null; flagged: boolean } | null;
+  remeasured: { colli: number; kg: number; cbm: number } | null;
+  storage: { started: boolean; stopped: boolean; chargeableDays: number; estimatedCzk: number };
 }
 
 const stateOf = (m: StateRecord, shortOpen: boolean): { state: WarehouseState; at: Date | null } => {
@@ -48,7 +71,11 @@ const stateOf = (m: StateRecord, shortOpen: boolean): { state: WarehouseState; a
  * The state of each shipment that has a live gate record: its newest record's, with how many more
  * it has. `short`: per gate record, the colli of its open Short exceptions.
  */
-export function warehouseStates(records: readonly (StateRecord & { shipmentId: string | null })[], short: ReadonlyMap<string, number>): ShipmentWarehouseState[] {
+export function warehouseStates(
+  records: readonly (StateRecord & { shipmentId: string | null })[],
+  short: ReadonlyMap<string, number>,
+  extras: ReadonlyMap<string, StateExtras> = new Map(),
+): ShipmentWarehouseState[] {
   const byShipment = new Map<string, (StateRecord & { shipmentId: string | null })[]>();
   for (const r of records) {
     if (!r.shipmentId) continue;
@@ -57,6 +84,23 @@ export function warehouseStates(records: readonly (StateRecord & { shipmentId: s
   return [...byShipment].map(([shipmentId, own]) => {
     const m = [...own].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0]!;
     const { state, at } = stateOf(m, short.has(m.id));
-    return { shipmentId, state, movementId: m.id, ref: m.ref, at: at ? at.toISOString() : null, shortColli: state === "short" ? (short.get(m.id) ?? 0) : 0, more: own.length - 1 };
+    const x = extras.get(m.id);
+    const storing = x && x.storage.started && !x.storage.stopped && x.storage.chargeableDays > 0 && state !== "released";
+    return {
+      shipmentId,
+      state,
+      movementId: m.id,
+      ref: m.ref,
+      at: at ? at.toISOString() : null,
+      shortColli: state === "short" ? (short.get(m.id) ?? 0) : 0,
+      more: own.length - 1,
+      measured: {
+        weighedKg: x?.reweigh?.weighedKg ?? null,
+        weighedVariancePct: x?.reweigh?.variancePct ?? null,
+        weighedFlagged: x?.reweigh?.flagged ?? false,
+        remeasured: x?.remeasured ?? null,
+      },
+      storage: storing ? { chargeableDays: x.storage.chargeableDays, estimatedCzk: x.storage.estimatedCzk } : null,
+    };
   });
 }

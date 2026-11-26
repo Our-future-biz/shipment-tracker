@@ -1,4 +1,4 @@
-import { api } from "encore.dev/api";
+import { api, type Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { warehouseRecordsService as svc } from "../services/warehouseRecords.service";
 import type {
@@ -15,6 +15,7 @@ import type {
   WarehouseSavedReportItem,
   WarehouseStaffInput,
   WarehouseStaffItem,
+  MasterJobBoxItem,
 } from "../interfaces/records.interfaces";
 
 // Records of the warehouse module (Containers, Dock & Yard, Reports tabs): list, create,
@@ -38,6 +39,23 @@ export const warehouseContainerList = api(
   { expose: true, auth: true, method: "GET", path: "/warehouse-concept/containers" },
   async (): Promise<ContainerListResponse> => {
     return { containers: await svc.listContainers(company()) };
+  },
+);
+
+// A Master Job as the "From a master job" form shows it (Owl Council 2, L7 / W9): its facts and
+// container lines, each with whether a live warehouse container of that number exists.
+export const warehouseMasterJobBox = api(
+  { expose: true, auth: true, method: "GET", path: "/warehouse-concept/master-job-box" },
+  async ({ mcz }: { mcz: Query<string> }): Promise<{ masterJob: MasterJobBoxItem }> => {
+    return { masterJob: await svc.masterJobBox(company(), mcz) };
+  },
+);
+
+// A warehouse container made from one of a Master Job's container lines: nothing typed again.
+export const warehouseContainerFromMasterJob = api(
+  { expose: true, auth: true, method: "POST", path: "/warehouse-concept/containers/from-master-job" },
+  async ({ mczNumber, containerNumber }: { mczNumber: string; containerNumber: string }): Promise<ContainerResponse> => {
+    return { container: await svc.createFromMasterJob(company(), getAuthData()!.userID, mczNumber, containerNumber) };
   },
 );
 

@@ -1,0 +1,256 @@
+import { randomUUID } from "node:crypto";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { containerVgm, customsUnloadRefusal, exportGateOutIssues, gateOutRefusal, sealDiffers, stripStartRefusal, vgmSendRefusal } from "../services/containerSeam";
+
+// Owl Council 2, step 10, the seam: the customs step before an import box is stripped (C7), the VGM
+// from the stuffed houses (C13 / W7), what an export box may not leave without (C5), and the Master
+// Job as the box's one record with the seal sent back (L7 / W9).
+
+const boxes = vi.hoisted(() => ({ list: [] as unknown[], sealBack: vi.fn(), fail: false }));
+vi.mock("~encore/clients", async () => ({
+  shipments: {
+    shipmentUpdate: vi.fn(async () => ({})),
+    shipmentGet: vi.fn((await import("./shipmentFakes")).getShipment),
+    _internalCoLoadingSailingsOf: vi.fn(async () => ({ sailings: [] })),
+    _internalCoLoadingPlanningShare: vi.fn(async () => ({ planningVolumePct: 85 })),
+    _internalMasterJobBoxes: vi.fn(async ({ ids, mczNumbers }: { ids?: string[]; mczNumbers?: string[] }) => {
+      if (boxes.fail) throw new Error("down");
+      return { masterJobs: (boxes.list as { id: string; mczNumber: string }[]).filter((b) => ids?.includes(b.id) || mczNumbers?.includes(b.mczNumber)) };
+    }),
+    _internalMasterJobSealBack: boxes.sealBack,
+  },
+  invoicing: (await import("./shipmentFakes")).invoicingFake,
+  auth: (await import("./authFake")).authFake([]),
+}));
+
+import { containerService } from "../services/container.service";
+import { warehouseRecordsService as records } from "../services/warehouseRecords.service";
+import { warehouseImportService } from "../services/warehouseImport.service";
+import { gateMovementService } from "../services/gateMovement.service";
+import { gateMovementRepository } from "../repositories/gateMovement.repository";
+import { reweighService } from "../services/reweigh.service";
+import { CUSTOMS_CLEARED } from "../services/customs";
+
+const user = randomUUID();
+const MRN = "26CZ51000012345678";
+
+describe("the customs step before stripping (C7)", () => {
+  const box = { direction: "Unloading", strippingStartedAt: null, seal: "MSC123456" };
+  it("says how customs let us unload, and the seal as it arrived", () => {
+    expect(customsUnloadRefusal(box, { how: "officer", sealArrived: "MSC 123 456" })).toEqual({ values: { how: "officer", t1Mrn: "", sealArrived: "MSC 123 456", note: "" } });
+    expect(customsUnloadRefusal(box, {})).toEqual({ refused: expect.stringMatching(/Say how customs/) });
+    expect(customsUnloadRefusal(box, { how: "officer" })).toEqual({ refused: expect.stringMatching(/seal as it arrived/) });
+    // A box that came unsealed while its papers name a seal is a difference too: customs is asked.
+    expect(customsUnloadRefusal(box, { how: "cleared", sealArrived: "none" })).toEqual({ refused: expect.stringMatching(/not the one on the papers/) });
+    expect(customsUnloadRefusal({ ...box, seal: "" }, { how: "cleared", sealArrived: "none" })).toMatchObject({ values: { how: "cleared", sealArrived: "none" } });
+  });
+
+  it("takes a T1 MRN only in its format", () => {
+    expect(customsUnloadRefusal(box, { how: "officer", sealArrived: "MSC123456", t1Mrn: " 26cz51000012345678 " })).toMatchObject({ values: { t1Mrn: MRN } });
+    expect(customsUnloadRefusal(box, { how: "officer", sealArrived: "MSC123456", t1Mrn: "T1-4711" })).toEqual({ refused: expect.stringMatching(/is not an MRN/) });
+  });
+
+  it("asks what customs said when the seal on the door is not the one on the papers", () => {
+    expect(sealDiffers("MSC123456", "msc 123-456")).toBe(false);
+    expect(sealDiffers("MSC123456", "MSC999999")).toBe(true);
+    expect(sealDiffers("", "MSC999999")).toBe(false);
+    expect(customsUnloadRefusal(box, { how: "officer", sealArrived: "MSC999999" })).toEqual({ refused: expect.stringMatching(/not the one on the papers \(MSC123456\)/) });
+    expect(customsUnloadRefusal(box, { how: "officer", sealArrived: "MSC999999", note: "Officer Novák checked the box, seal replaced at Hamburg" })).toMatchObject({ values: { sealArrived: "MSC999999" } });
+  });
+
+  it("is for an import box, before its stripping", () => {
+    expect(customsUnloadRefusal({ ...box, direction: "Loading" }, { how: "officer", sealArrived: "x" })).toEqual({ refused: expect.stringMatching(/import container/) });
+    expect(customsUnloadRefusal({ ...box, strippingStartedAt: new Date() }, { how: "officer", sealArrived: "x" })).toEqual({ refused: expect.stringMatching(/has started/) });
+    expect(stripStartRefusal({ direction: "Unloading", customsUnloadAt: null })).toMatch(/Record the customs step first/);
+    expect(stripStartRefusal({ direction: "Unloading", customsUnloadAt: new Date() })).toBeNull();
+    expect(stripStartRefusal({ direction: "Loading", customsUnloadAt: null })).toBeNull();
+  });
+});
+
+describe("the VGM from the houses (C13 / W7)", () => {
+  const none = { tareKg: null, dunnageKg: null, vgmSentAt: null, vgmSentBy: "", vgmSentKg: null };
+  const houses = [
+    { movementId: "a", ref: "WCZ1", gateKg: 1000, reweighKg: 1062 },
+    { movementId: "b", ref: "WCZ2", gateKg: 500, reweighKg: null },
+  ];
+  it("adds up the re-weighs, a house not re-weighed at its gate weight, with dunnage and tare", () => {
+    const v = containerVgm({ ...none, tareKg: 2300, dunnageKg: 120 }, houses);
+    expect(v).toMatchObject({ cargoKg: 1562, dunnageKg: 120, tareKg: 2300, vgmKg: 3982, notReweighed: 1, sent: null, sentDiffers: false });
+    expect(v.houses.map((h) => [h.ref, h.kg, h.source])).toEqual([
+      ["WCZ1", 1062, "reweigh"],
+      ["WCZ2", 500, "gate"],
+    ]);
+    expect(containerVgm(none, houses).vgmKg).toBeNull();
+  });
+
+  it("knows when the box weighs another figure than was sent", () => {
+    const sent = { ...none, tareKg: 2300, dunnageKg: 120, vgmSentAt: new Date("2026-11-26T09:00:00Z"), vgmSentBy: "Eva", vgmSentKg: 3982 };
+    expect(containerVgm(sent, houses)).toMatchObject({ sent: { kg: 3982, by: "Eva" }, sentDiffers: false });
+    expect(containerVgm(sent, houses.slice(0, 1))).toMatchObject({ vgmKg: 3482, sentDiffers: true });
+  });
+
+  it("is sent for an export box with something stuffed and its tare known", () => {
+    const v = containerVgm({ ...none, tareKg: 2300 }, houses);
+    expect(vgmSendRefusal({ direction: "Loading", gateOutAt: null }, v)).toBeNull();
+    expect(vgmSendRefusal({ direction: "Unloading", gateOutAt: null }, v)).toMatch(/export container/);
+    expect(vgmSendRefusal({ direction: "Loading", gateOutAt: new Date() }, v)).toMatch(/gone out/);
+    expect(vgmSendRefusal({ direction: "Loading", gateOutAt: null }, containerVgm(none, houses))).toMatch(/tare/);
+    expect(vgmSendRefusal({ direction: "Loading", gateOutAt: null }, containerVgm({ ...none, tareKg: 2300 }, []))).toMatch(/Nothing is stuffed/);
+  });
+});
+
+describe("what an export box may not leave without (C5, C13)", () => {
+  const sentVgm = containerVgm({ tareKg: 2300, dunnageKg: 0, vgmSentAt: new Date(), vgmSentBy: "Eva", vgmSentKg: 3300 }, [{ movementId: "a", ref: "WCZ1", gateKg: 1000, reweighKg: null }]);
+  const house = (over = {}) => ({ ref: "WCZ1", handling: "Export", customsMode: "SCP", customsStatus: CUSTOMS_CLEARED, departureMrn: MRN, mrn: "", ...over });
+
+  it("is nothing for a box whose VGM is sent and whose houses are cleared with an export MRN", () => {
+    expect(exportGateOutIssues(sentVgm, [house()])).toEqual([]);
+    // The MRN typed at the gate counts when none came from the shipment.
+    expect(exportGateOutIssues(sentVgm, [house({ departureMrn: "", mrn: MRN })])).toEqual([]);
+  });
+
+  it("names each thing missing", () => {
+    const notSent = containerVgm({ tareKg: 2300, dunnageKg: 0, vgmSentAt: null, vgmSentBy: "", vgmSentKg: null }, []);
+    expect(exportGateOutIssues(notSent, [house({ departureMrn: "", customsStatus: "Paperwork Verified" }), house({ ref: "WCZ2", departureMrn: "T1-77" })])).toEqual([
+      "The VGM is not sent",
+      "WCZ1: no export MRN",
+      "WCZ1: not cleared for export (Paperwork Verified)",
+      'WCZ2: the export MRN "T1-77" is not a valid MRN',
+    ]);
+    const changed = containerVgm({ tareKg: 2300, dunnageKg: 0, vgmSentAt: new Date(), vgmSentBy: "Eva", vgmSentKg: 9999 }, []);
+    expect(exportGateOutIssues(changed, [])).toEqual(["The VGM was sent as 9,999 kg; the box now weighs 2,300 kg — send it again"]);
+  });
+
+  it("asks nothing of a domestic house, a carnet, and no clearance of a house in transit", () => {
+    expect(exportGateOutIssues(sentVgm, [house({ handling: "Domestic", departureMrn: "", customsStatus: "" })])).toEqual([]);
+    expect(exportGateOutIssues(sentVgm, [house({ customsMode: "ATA Carnet", departureMrn: "", customsStatus: "" })])).toEqual([]);
+    expect(exportGateOutIssues(sentVgm, [house({ customsMode: "T1", customsStatus: "Under Customs Clearance" })])).toEqual([]);
+    expect(exportGateOutIssues(sentVgm, [house({ customsMode: "T1", departureMrn: "", customsStatus: "Under Customs Clearance" })])).toEqual(["WCZ1: no export MRN"]);
+  });
+
+  it("lets a manager send the box anyway, with a reason", () => {
+    expect(gateOutRefusal([], false, undefined)).toBeNull();
+    expect(gateOutRefusal(["The VGM is not sent"], false, "a reason")).toEqual({ denied: expect.stringMatching(/A manager can let it go with a reason/) });
+    expect(gateOutRefusal(["The VGM is not sent"], true, "ok")).toEqual({ refused: expect.stringMatching(/Give the reason/) });
+    expect(gateOutRefusal(["The VGM is not sent"], true, "VGM sent by the carrier's portal")).toBeNull();
+  });
+});
+
+describe("the seam in the warehouse (database)", () => {
+  beforeEach(() => {
+    boxes.list = [];
+    boxes.fail = false;
+    boxes.sealBack.mockReset();
+  });
+
+  it("strips an import box only after the customs step - the stamp and the first tally tick alike", async () => {
+    const c = randomUUID();
+    const [r] = await warehouseImportService.importShipments(c, user, [randomUUID()]);
+    const box = await records.createContainer(c, { number: "MSKU 123 456-5", equipment: "40' HC", direction: "Unloading", seal: "MSC123456" }, user);
+    await containerService.addPositions(box.id, c, user, [r!.movementId!]);
+    await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await expect(containerService.stamp(box.id, c, user, "user", "strippingStart")).rejects.toThrow(/Record the customs step first/);
+    await expect(containerService.tally(box.id, c, user, "user", r!.movementId!, { outcome: "received", pieces: 1 })).rejects.toThrow(/Record the customs step first/);
+    await expect(containerService.recordCustomsUnload(box.id, c, user, { how: "officer", sealArrived: "MSC999999" })).rejects.toThrow(/not the one on the papers/);
+    const recorded = await containerService.recordCustomsUnload(box.id, c, user, { how: "officer", sealArrived: "MSC999999", t1Mrn: MRN, note: "Officer checked it, new seal from Hamburg" });
+    expect(recorded.customs).toMatchObject({ t1Mrn: MRN, sealArrived: "MSC999999", sealDiffers: true, unload: { how: "officer", label: "A customs officer let us unload", note: "Officer checked it, new seal from Hamburg" } });
+    expect(recorded.events.at(-1)).toMatchObject({ kind: "customsUnload", label: expect.stringMatching(/seal as arrived MSC999999 \(papers: MSC123456\) · T1 26CZ/) });
+    // Recorded once; a manager clears a wrong one, with a reason, before the stripping.
+    await expect(containerService.recordCustomsUnload(box.id, c, user, { how: "cleared", sealArrived: "none" })).rejects.toThrow(/was recorded/);
+    await expect(containerService.voidCustomsUnload(box.id, c, user, "user", "wrong box")).rejects.toMatchObject({ code: "permission_denied" });
+    await containerService.stamp(box.id, c, user, "user", "strippingStart");
+    await expect(containerService.voidCustomsUnload(box.id, c, user, "manager", "wrong box")).rejects.toThrow(/stripping has started/);
+  });
+
+  it("works out the VGM from the stuffed houses, and holds the export box until it is sent and its houses are cleared", async () => {
+    const c = randomUUID();
+    const [r] = await warehouseImportService.importShipments(c, user, [randomUUID()]);
+    const id = r!.movementId!;
+    await gateMovementRepository.update(id, c, { visit: "příjem", handling: "Export", operationType: "LCL consolidation", colli: 4, weightKg: 2000, measureCbm: 6, customsStatus: "Paperwork Verified" });
+    await gateMovementService.stamp(id, c, user, "expDraft");
+    await reweighService.record(id, c, user, { weighedKg: 2062 });
+    await gateMovementService.stamp(id, c, user, "expReceipt");
+    const box = await records.createContainer(c, { number: "TGHU 111 111-0", equipment: "20' DC", direction: "Loading" }, user);
+    await containerService.addPositions(box.id, c, user, [id]);
+    await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await expect(containerService.sendVgm(box.id, c, user, { tareKg: 2300 })).rejects.toThrow(/Nothing is stuffed/);
+    await containerService.setStuffed(box.id, c, user, id, true);
+    await expect(containerService.sendVgm(box.id, c, user, {})).rejects.toThrow(/tare/);
+    const sent = await containerService.sendVgm(box.id, c, user, { tareKg: 2300, dunnageKg: 80 });
+    expect(sent.vgm).toMatchObject({ cargoKg: 2062, dunnageKg: 80, tareKg: 2300, vgmKg: 4442, notReweighed: 0, sent: { kg: 4442 }, sentDiffers: false });
+    expect(sent).toMatchObject({ vgmStatus: "Submitted", cargoKg: 2142, vgmKg: 4442 });
+    expect(sent.events.at(-1)).toMatchObject({ kind: "vgmSent", label: "VGM sent: 4,442 kg (tare 2,300 + cargo 2,062 + dunnage 80)" });
+    await containerService.stamp(box.id, c, user, "user", "close", { seal: "CZ0084412" });
+    const closed = await containerService.detail(box.id, c);
+    expect(closed.gateOutIssues).toEqual(["WCZ2026000001: no export MRN", "WCZ2026000001: not cleared for export (Paperwork Verified)"].map((x) => x.replace("WCZ2026000001", closed.positions[0]!.positionRef || closed.positions[0]!.gateRef)));
+    await expect(containerService.stamp(box.id, c, user, "user", "gateOut")).rejects.toMatchObject({ code: "permission_denied", message: expect.stringMatching(/no export MRN/) });
+    await expect(containerService.stamp(box.id, c, user, "manager", "gateOut")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/Give the reason/) });
+    // A manager lets it go anyway; the reason and what was missing stay in its history.
+    const out = await containerService.stamp(box.id, c, user, "manager", "gateOut", { overrideReason: "Export declaration at the port of loading" });
+    expect(out.container.status).toBe("Gone out");
+    expect(out.container.events.find((e) => e.kind === "gateOutOverride")).toMatchObject({ label: expect.stringMatching(/^Gate-out with what was missing: .*no export MRN/), detail: "Export declaration at the port of loading" });
+  });
+
+  it("lets an export box go without a word once all is there", async () => {
+    const c = randomUUID();
+    const [r] = await warehouseImportService.importShipments(c, user, [randomUUID()]);
+    const id = r!.movementId!;
+    await gateMovementRepository.update(id, c, { visit: "příjem", handling: "Export", operationType: "Cargo storage", colli: 1, weightKg: 300, measureCbm: 1, customsStatus: CUSTOMS_CLEARED, departureMrn: MRN });
+    await gateMovementService.stamp(id, c, user, "expDraft");
+    await gateMovementService.stamp(id, c, user, "expReceipt");
+    const box = await records.createContainer(c, { number: "TGHU 222 222-0", equipment: "20' DC", direction: "Loading" }, user);
+    await containerService.addPositions(box.id, c, user, [id]);
+    await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await containerService.setStuffed(box.id, c, user, id, true);
+    await containerService.stamp(box.id, c, user, "user", "close", { seal: "S1" });
+    await expect(containerService.stamp(box.id, c, user, "user", "gateOut")).rejects.toThrow(/The VGM is not sent/);
+    const sent = await containerService.sendVgm(box.id, c, user, { tareKg: 2300 });
+    // Not re-weighed: counted at the gate record's weight, and said so.
+    expect(sent.vgm).toMatchObject({ notReweighed: 1, vgmKg: 2600 });
+    expect(sent.gateOutIssues).toEqual([]);
+    expect((await containerService.stamp(box.id, c, user, "user", "gateOut")).container.status).toBe("Gone out");
+  });
+
+  it("makes a container from a master job line, offers its houses, and sends the seal back at the close", async () => {
+    const c = randomUUID();
+    const [s1, s2] = [randomUUID(), randomUUID()];
+    const imported = await warehouseImportService.importShipments(c, user, [s1, s2]);
+    const mj = { id: randomUUID(), mczNumber: "MCZCONSOL00000030", tradeDirection: "Export", freightMode: "Sea Freight", bookingNumber: "BKG-77", masterBolNumber: "MEDU1234567", vessel: "MSC ANNA", voyage: "123E", pod: "Shanghai (CNSHA)", shippingLine: "MSC", containers: [{ containerNumber: "MSCU6119027", sealNumber: "", type: "40' HC", shipmentIds: [s1] }] };
+    boxes.list = [mj];
+    await expect(records.masterJobBox(c, "MCZ404")).rejects.toMatchObject({ code: "not_found" });
+    expect(await records.masterJobBox(c, "MCZCONSOL00000030")).toMatchObject({ mczNumber: "MCZCONSOL00000030", containers: [{ containerNumber: "MSCU6119027", houses: 1, inWarehouse: null }] });
+    await expect(records.createFromMasterJob(c, user, "MCZCONSOL00000030", "TGHU1111110")).rejects.toMatchObject({ code: "not_found" });
+    const box = await records.createFromMasterJob(c, user, "MCZCONSOL00000030", "MSCU 611 902-7");
+    expect(box).toMatchObject({ number: "MSCU6119027", equipment: "40' HC", direction: "Loading", bookingNumber: "BKG-77", mblNumber: "MEDU1234567", vessel: "MSC ANNA", voyage: "123E", masterJob: "MCZCONSOL00000030", dischargePort: "Shanghai (CNSHA)", carrier: "MSC" });
+    expect(box.fromMasterJob).toEqual({ id: mj.id, mczNumber: "MCZCONSOL00000030", line: { shipmentIds: [s1], sealNumber: "" } });
+    expect(box.events[0]).toMatchObject({ kind: "fromMasterJob", label: "Made from master job MCZCONSOL00000030, container MSCU6119027 (1 house on it)" });
+    // One box, one container: the same line again is refused while this one is in.
+    expect((await records.masterJobBox(c, "MCZCONSOL00000030")).containers[0]!.inWarehouse).toBe(box.id);
+    await expect(records.createFromMasterJob(c, user, "MCZCONSOL00000030", "MSCU6119027")).rejects.toThrow(/in the warehouse already/);
+
+    // The house on the line is stuffed; the close sends the seal back onto the line.
+    const id = imported.find((r) => r.shipmentId === s1)?.movementId ?? imported[0]!.movementId!;
+    await gateMovementRepository.update(id, c, { visit: "příjem", handling: "Export", operationType: "Cargo storage", colli: 1, weightKg: 100, measureCbm: 1 });
+    await gateMovementService.stamp(id, c, user, "expDraft");
+    await gateMovementService.stamp(id, c, user, "expReceipt");
+    await containerService.addPositions(box.id, c, user, [id]);
+    await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await containerService.setStuffed(box.id, c, user, id, true);
+    boxes.sealBack.mockRejectedValueOnce(new Error("shipments down"));
+    const closed = await containerService.stamp(box.id, c, user, "user", "close", { seal: "CZ0084412" });
+    expect(closed.notice).toMatch(/The seal was not sent to the master job/);
+    expect(closed.container.masterSealSent).toBe("");
+    expect(closed.container.events.at(-1)).toMatchObject({ kind: "sealNotSentBack" });
+    boxes.sealBack.mockResolvedValueOnce({ mczNumber: "MCZCONSOL00000030", previous: "" });
+    const again = await containerService.sendSealBack(box.id, c, user);
+    expect(boxes.sealBack).toHaveBeenLastCalledWith({ masterJobId: mj.id, containerNumber: "MSCU6119027", seal: "CZ0084412" });
+    expect(again.container.masterSealSent).toBe("CZ0084412");
+    expect(again.container.events.at(-1)).toMatchObject({ kind: "sealSentBack", label: "Seal CZ0084412 sent to master job MCZCONSOL00000030" });
+    // Sent: nothing is sent twice.
+    await containerService.sealToMasterJob(box.id, c, user);
+    expect(boxes.sealBack).toHaveBeenCalledTimes(2);
+    // The master job not answering leaves the container with its own MCZ text and no line.
+    boxes.fail = true;
+    expect((await containerService.detail(box.id, c)).fromMasterJob).toEqual({ id: mj.id, mczNumber: "MCZCONSOL00000030", line: null });
+  });
+});

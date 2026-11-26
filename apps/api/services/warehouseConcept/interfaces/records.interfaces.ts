@@ -150,6 +150,20 @@ export interface WarehouseContainerItem extends WarehouseContainerFields {
    * "check_digit" (that shape, the last digit wrong - usually a typing mistake), "not_iso" (another shape).
    */
   numberCheck: string;
+  /**
+   * The Master Job the box is (Owl Council 2, L7 / W9): made from one of its container lines; null for
+   * a container made by hand. `line`: that line as the Master Job holds it now - its houses and seal;
+   * null when the Master Job no longer lists the container, or could not be read.
+   */
+  fromMasterJob: ContainerMasterJob | null;
+  /** The seal last sent back to the Master Job's container line; "" when none was sent. */
+  masterSealSent: string;
+  /** The VGM from the stuffed houses' re-weighs (C13 / W7), for an export container. */
+  vgm: ContainerVgmItem;
+  /** The customs step before an import box is stripped (C7). */
+  customs: ContainerCustomsItem;
+  /** What an export box may not leave without, in words (C5, C13); [] when nothing is missing or it is an import box. */
+  gateOutIssues: string[];
   /** The Co-Loading sailings its houses are booked on, each once (read-only, through the shipment); none when no house is on a sailing. */
   sailings: { sailingId: string; serviceId: string; name: string }[];
   totals: WarehouseContainerTotals;
@@ -475,3 +489,54 @@ export interface SearchGateRecordsResponse {
   /** How many records match in all. */
   total: number;
 }
+
+/** A warehouse container's Master Job (Owl Council 2, L7 / W9). */
+export interface ContainerMasterJob {
+  id: string;
+  mczNumber: string;
+  /** The Master Job's container line of this number: the houses on it and its seal; null when it lists no such container or could not be read. */
+  line: { shipmentIds: string[]; sealNumber: string } | null;
+}
+
+/** The VGM of an export container, worked out from its stuffed houses (Owl Council 2, C13 / W7). */
+export interface ContainerVgmItem {
+  /** Each stuffed house's weight: its re-weigh, else its gate record's ("gate"). */
+  houses: { movementId: string; ref: string; kg: number; source: "reweigh" | "gate" }[];
+  /** Stuffed houses not re-weighed: their gate record's weight counts. */
+  notReweighed: number;
+  cargoKg: number;
+  dunnageKg: number;
+  tareKg: number | null;
+  /** Tare + cargo + dunnage; null while the tare is not known. */
+  vgmKg: number | null;
+  /** When it was sent, by whom and the gross weight sent; null when not sent. */
+  sent: { at: string; by: string; kg: number } | null;
+  /** Sent, and the box weighs another figure now. */
+  sentDiffers: boolean;
+}
+
+/** The customs step before an import box is stripped (Owl Council 2, C7). */
+export interface ContainerCustomsItem {
+  /** The T1 the box came under; "" when none was recorded. */
+  t1Mrn: string;
+  /** The seal as it arrived on the door; "" until recorded. */
+  sealArrived: string;
+  /** The seal on the door is not the one on the papers. */
+  sealDiffers: boolean;
+  /** Who said customs let us unload, how and when; null until recorded. */
+  unload: { at: string; by: string; how: string; label: string; note: string } | null;
+}
+
+/** A Master Job as the "From a master job" form shows it: its facts and container lines, and whether each is in the warehouse already. */
+export interface MasterJobBoxItem {
+  id: string;
+  mczNumber: string;
+  tradeDirection: string;
+  bookingNumber: string;
+  masterBolNumber: string;
+  vessel: string;
+  voyage: string;
+  pod: string;
+  containers: { containerNumber: string; sealNumber: string; type: string; houses: number; inWarehouse: string | null }[];
+}
+

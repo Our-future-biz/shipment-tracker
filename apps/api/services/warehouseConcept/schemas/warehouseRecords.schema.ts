@@ -66,6 +66,24 @@ export const warehouseContainerTable = pgTable(
     gateOutAt: timestamp("gate_out_at", { withTimezone: true }),
     // The truck that takes the container away (sent to the shipments of the stuffed positions).
     plate: text("plate").notNull().default(""),
+    // The Master Job the box is (Owl Council 2, L7 / W9): the container was made from one of its
+    // container lines, and the seal recorded at the close goes back onto that line.
+    masterJobId: uuid("master_job_id"),
+    // The seal last sent back to the Master Job's container line ("" when none was sent).
+    masterSealSent: text("master_seal_sent").notNull().default(""),
+    // The VGM worked out from the houses (C13 / W7): the dunnage with them, and what was sent - when, by whom, the gross kg.
+    dunnageKg: numeric("dunnage_kg", { precision: 12, scale: 3, mode: "number" }),
+    vgmSentAt: timestamp("vgm_sent_at", { withTimezone: true }),
+    vgmSentBy: text("vgm_sent_by").notNull().default(""),
+    vgmSentKg: numeric("vgm_sent_kg", { precision: 12, scale: 3, mode: "number" }),
+    // The customs step before an import box is stripped (C7): the T1 it came under, the seal as it
+    // arrived on the door (against the seal on the papers), and who said customs let us unload - how and when.
+    t1Mrn: text("t1_mrn").notNull().default(""),
+    sealArrived: text("seal_arrived").notNull().default(""),
+    customsUnloadAt: timestamp("customs_unload_at", { withTimezone: true }),
+    customsUnloadBy: text("customs_unload_by").notNull().default(""),
+    customsUnloadHow: text("customs_unload_how").notNull().default(""),
+    customsUnloadNote: text("customs_unload_note").notNull().default(""),
     events: jsonb("events").$type<GateEvent[]>().notNull().default([]),
     updatedBy: text("updated_by").notNull().default(""),
   },

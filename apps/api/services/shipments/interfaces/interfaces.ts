@@ -2386,6 +2386,12 @@ export interface SailingMasterJob {
     id: string;
     mczNumber: string;
     masterBolNumber: string;
+    /** The booking and its closings (cargo and VGM), as the Master Job holds them; "" / null when not known. */
+    bookingNumber: string;
+    closingDate: string | null;
+    closingTime: string;
+    vgmClosing: string | null;
+    vgmClosingTime: string;
     vessel: string;
     voyage: string;
     /** Its containers as the Master Job shows them: number, seal and type. */

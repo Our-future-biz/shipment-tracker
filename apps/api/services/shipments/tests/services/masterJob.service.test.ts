@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // The MBL Shipper / Consignee of a master job, linked to the Customer Database: run against
 // stand-ins for the repositories, the shipment service and the customers service.
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
-vi.mock("~encore/clients", () => ({ customers: { customerGet: vi.fn() }, invoicing: { _internalMasterJobShipmentLeft: vi.fn() } }));
+vi.mock("~encore/clients", () => ({
+  customers: { customerGet: vi.fn() },
+  invoicing: { _internalMasterJobShipmentLeft: vi.fn() },
+  // Which houses' warehouse work is in Warehouse Concept (Owl Council 2, L9); none unless a test says so.
+  warehouseConcept: { _internalSwitchedJobs: vi.fn() },
+}));
 vi.mock("encore.dev/log", () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock("../../repositories/cargoDimension.repository", () => ({ cargoDimensionRepository: { listByShipmentIds: vi.fn(async () => []) } }));
 vi.mock("../../repositories/cargoItem.repository", () => ({ cargoItemRepository: { listByShipmentIds: vi.fn(async () => []) } }));
@@ -18,7 +23,7 @@ vi.mock("../../services/shipment.service", () => ({ shipmentService: { update: v
 // The company's users and the signed-in one's e-mail, which the auth service answers.
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: vi.fn(), userEmailOf: vi.fn() }));
 
-import { customers, invoicing } from "~encore/clients";
+import { customers, invoicing, warehouseConcept } from "~encore/clients";
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import { companyUsers, userEmailOf } from "../../../../lib/companyUsers";
 import { masterJobRepository } from "../../repositories/masterJob.repository";
@@ -257,6 +262,30 @@ describe("a save that writes onto the houses", () => {
     expect(shipmentService.update).not.toHaveBeenCalled();
     await save({ warehouseReceivedDate: addDays(today, -4) }, { userID: USER, role: "manager" });
     expect(shipmentService.update).toHaveBeenCalledTimes(2);
+  });
+
+  // Owl Council 2, L9: one received day copied onto every house would mark a house the warehouse's
+  // tally found "not arrived" as received.
+  it("never writes Warehouse Received onto a house whose warehouse work is in Warehouse Concept", async () => {
+    const today = businessDay(new Date());
+    vi.mocked(shipmentRepository.findByMasterJobId).mockResolvedValue([
+      { ...house("CZ1", "a@x.cz"), warehouseReceivedDate: null, warehouseReleasedDate: null },
+      { ...house("CZ2", "b@x.cz"), warehouseReceivedDate: null, warehouseReleasedDate: null },
+    ] as never);
+    vi.mocked(warehouseConcept._internalSwitchedJobs).mockResolvedValue({ shipmentIds: ["CZ2"] } as never);
+    await expect(save({ warehouseReceivedDate: addDays(today, -1) }, { userID: USER, role: "manager" })).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: expect.stringMatching(/^CZ2: This job's warehouse work is in Warehouse Concept.*Leave Warehouse Received empty on the master job\.$/),
+    });
+    expect(repository.updateForCompany).not.toHaveBeenCalled();
+    expect(shipmentService.update).not.toHaveBeenCalled();
+    // Other fields of the master job are written as before.
+    await save({ hub: "Prague (CZPRG)" }, user);
+    expect(shipmentService.update).toHaveBeenCalledTimes(2);
+    // Warehouse Concept not answering: the master job saves as before.
+    vi.mocked(warehouseConcept._internalSwitchedJobs).mockRejectedValue(new Error("down"));
+    await save({ warehouseReceivedDate: addDays(today, -1) }, { userID: USER, role: "manager" });
+    expect(shipmentService.update).toHaveBeenCalledTimes(4);
   });
 
   it("checks every house on its own, before a caller writes anything", async () => {

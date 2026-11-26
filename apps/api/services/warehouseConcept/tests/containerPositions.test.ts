@@ -10,6 +10,7 @@ import { containerService } from "../services/container.service";
 import { warehouseRecordsService as records } from "../services/warehouseRecords.service";
 import { warehouseImportService } from "../services/warehouseImport.service";
 import { warehouseContainerPositionTable, warehouseContainerTable } from "../schemas/warehouseRecords.schema";
+import { letUnload } from "./seamHelpers";
 
 vi.mock("~encore/clients", async () => {
   const { getShipment } = await import("./shipmentFakes");
@@ -70,6 +71,7 @@ describe("one container, many positions", () => {
     const box = await records.createContainer(c, { number: "CAIU 9", direction: "Unloading" }, user);
     await containerService.addPositions(box.id, c, user, [id]);
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await containerService.tally(box.id, c, user, "user", id, { outcome: "not_arrived", reason: "not on the truck" });
     await expect(containerService.removePosition(box.id, c, user, id)).rejects.toThrow(/tallied/);
     await expect(gateAdminService.archive(id, c, user, "manager", "x")).rejects.toThrow(/tallied in container CAIU 9/);

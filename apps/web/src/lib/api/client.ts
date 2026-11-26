@@ -7226,6 +7226,12 @@ export namespace warehouseConcept {
             this.warehouseContainerReorder = this.warehouseContainerReorder.bind(this)
             this.warehouseContainerSetStuffed = this.warehouseContainerSetStuffed.bind(this)
             this.warehouseContainerStamp = this.warehouseContainerStamp.bind(this)
+            this.warehouseContainerCustomsUnload = this.warehouseContainerCustomsUnload.bind(this)
+            this.warehouseContainerCustomsUnloadVoid = this.warehouseContainerCustomsUnloadVoid.bind(this)
+            this.warehouseContainerVgmSent = this.warehouseContainerVgmSent.bind(this)
+            this.warehouseContainerSealBack = this.warehouseContainerSealBack.bind(this)
+            this.warehouseMasterJobBox = this.warehouseMasterJobBox.bind(this)
+            this.warehouseContainerFromMasterJob = this.warehouseContainerFromMasterJob.bind(this)
             this.warehouseContainerTally = this.warehouseContainerTally.bind(this)
             this.warehouseContainerUpdate = this.warehouseContainerUpdate.bind(this)
             this.warehouseContainerVoidStamp = this.warehouseContainerVoidStamp.bind(this)
@@ -7889,6 +7895,57 @@ export namespace warehouseConcept {
          * stops; its shipment gets the released date and the plate); the close and the gate-out need a
          * connection (never from the offline queue).
          */
+        /**
+         * The customs step before an import box is stripped (Owl Council 2, C7).
+         */
+        public async warehouseContainerCustomsUnload(id: string, params: { how: string; t1Mrn?: string; sealArrived: string; note?: string }): Promise<{ container: interfaces.WarehouseContainerItem }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/customs-unload`, JSON.stringify(params))
+            return await resp.json() as { container: interfaces.WarehouseContainerItem }
+        }
+
+        /**
+         * A manager clears a wrong customs step, with a reason, while the stripping has not started.
+         */
+        public async warehouseContainerCustomsUnloadVoid(id: string, params: { reason: string }): Promise<{ container: interfaces.WarehouseContainerItem }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/customs-unload/void`, JSON.stringify(params))
+            return await resp.json() as { container: interfaces.WarehouseContainerItem }
+        }
+
+        /**
+         * "VGM sent" for an export container (Owl Council 2, C13 / W7): worked out from the stuffed houses' re-weighs, the dunnage and the tare.
+         */
+        public async warehouseContainerVgmSent(id: string, params: { tareKg?: number | null; dunnageKg?: number | null }): Promise<{ container: interfaces.WarehouseContainerItem }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/vgm-sent`, JSON.stringify(params))
+            return await resp.json() as { container: interfaces.WarehouseContainerItem }
+        }
+
+        /**
+         * The seal recorded at the close, onto the container's Master Job line again (Owl Council 2, W9).
+         */
+        public async warehouseContainerSealBack(id: string): Promise<{ container: interfaces.WarehouseContainerItem }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/seal-back`)
+            return await resp.json() as { container: interfaces.WarehouseContainerItem }
+        }
+
+        /**
+         * A Master Job as the "From a master job" form shows it (Owl Council 2, L7 / W9).
+         */
+        public async warehouseMasterJobBox(params: { mcz: string }): Promise<{ masterJob: interfaces.MasterJobBoxItem }> {
+            const query = makeRecord<string, string | string[]>({
+                mcz: params.mcz,
+            })
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/master-job-box`, undefined, {query})
+            return await resp.json() as { masterJob: interfaces.MasterJobBoxItem }
+        }
+
+        /**
+         * A warehouse container made from one of a Master Job's container lines: nothing typed again.
+         */
+        public async warehouseContainerFromMasterJob(params: { mczNumber: string; containerNumber: string }): Promise<{ container: interfaces.WarehouseContainerItem }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/from-master-job`, JSON.stringify(params))
+            return await resp.json() as { container: interfaces.WarehouseContainerItem }
+        }
+
         public async warehouseContainerStamp(id: string, params: controllers.ContainerStampRequest): Promise<controllers.ContainerActionResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/stamp`, JSON.stringify(params))
@@ -9604,6 +9661,11 @@ export namespace controllers {
         plate?: string
         recordedAt?: string
         clientRequestId?: string
+        /**
+         * An export gate-out with something missing (the VGM not sent, a house with no export MRN or not
+         * cleared - Owl Council 2, C5 / C13): a manager's reason lets the box go anyway, kept in its history.
+         */
+        overrideReason?: string
     }
 
     export interface ContainerStuffedRequest {
@@ -10778,7 +10840,24 @@ export namespace controllers {
             at: string | null
             shortColli: number
             more: number
+            /**
+             * What the warehouse measured: the latest re-weigh (and whether beyond the tolerance), the remeasured lines' totals.
+             */
+            measured: {
+                weighedKg: number | null
+                weighedVariancePct: number | null
+                weighedFlagged: boolean
+                remeasured: { colli: number; kg: number; cbm: number } | null
+            }
+            /**
+             * Storage past free time while the cargo is still here; null otherwise.
+             */
+            storage: { chargeableDays: number; estimatedCzk: number } | null
         }[]
+        /**
+         * The warehouse's tolerance on weight and volume, in percent.
+         */
+        tolerancePct: number
     }
 
     export interface WarehouseWaiversResponse {
@@ -17492,6 +17571,14 @@ export namespace interfaces {
             id: string
             mczNumber: string
             masterBolNumber: string
+            /**
+             * The booking and its closings (cargo and VGM), as the Master Job holds them; "" / null when not known.
+             */
+            bookingNumber: string
+            closingDate: string | null
+            closingTime: string
+            vgmClosing: string | null
+            vgmClosingTime: string
             vessel: string
             voyage: string
             containers: { containerNumber: string; sealNumber: string; type: string }[]
@@ -30922,6 +31009,57 @@ export namespace interfaces {
         plate?: string
     }
 
+    /**
+     * A warehouse container's Master Job (Owl Council 2, L7 / W9).
+     */
+    export interface ContainerMasterJob {
+        id: string
+        mczNumber: string
+        /**
+         * The Master Job's container line of this number: the houses on it and its seal; null when it lists no such container or could not be read.
+         */
+        line: { shipmentIds: string[]; sealNumber: string } | null
+    }
+
+    /**
+     * The VGM of an export container, worked out from its stuffed houses (Owl Council 2, C13 / W7).
+     */
+    export interface ContainerVgmItem {
+        houses: { movementId: string; ref: string; kg: number; source: "reweigh" | "gate" }[]
+        notReweighed: number
+        cargoKg: number
+        dunnageKg: number
+        tareKg: number | null
+        vgmKg: number | null
+        sent: { at: string; by: string; kg: number } | null
+        sentDiffers: boolean
+    }
+
+    /**
+     * The customs step before an import box is stripped (Owl Council 2, C7).
+     */
+    export interface ContainerCustomsItem {
+        t1Mrn: string
+        sealArrived: string
+        sealDiffers: boolean
+        unload: { at: string; by: string; how: string; label: string; note: string } | null
+    }
+
+    /**
+     * A Master Job as the "From a master job" form shows it: its facts and container lines, and whether each is in the warehouse already.
+     */
+    export interface MasterJobBoxItem {
+        id: string
+        mczNumber: string
+        tradeDirection: string
+        bookingNumber: string
+        masterBolNumber: string
+        vessel: string
+        voyage: string
+        pod: string
+        containers: { containerNumber: string; sealNumber: string; type: string; houses: number; inWarehouse: string | null }[]
+    }
+
     export interface WarehouseContainerItem {
         id: string
         movementId: string | null
@@ -30977,6 +31115,31 @@ export namespace interfaces {
          * "check_digit" (that shape, the last digit wrong - usually a typing mistake), "not_iso" (another shape).
          */
         numberCheck: string
+
+        /**
+         * The Master Job the box is (Owl Council 2, L7 / W9): made from one of its container lines; null for a container made by hand.
+         */
+        fromMasterJob: ContainerMasterJob | null
+
+        /**
+         * The seal last sent back to the Master Job's container line; "" when none was sent.
+         */
+        masterSealSent: string
+
+        /**
+         * The VGM from the stuffed houses' re-weighs (C13 / W7), for an export container.
+         */
+        vgm: ContainerVgmItem
+
+        /**
+         * The customs step before an import box is stripped (C7).
+         */
+        customs: ContainerCustomsItem
+
+        /**
+         * What an export box may not leave without, in words (C5, C13); [] when nothing is missing or it is an import box.
+         */
+        gateOutIssues: string[]
 
         /**
          * The Co-Loading sailings its houses are booked on, each once (read-only, through the shipment); none when no house is on a sailing.

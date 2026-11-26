@@ -824,7 +824,8 @@ function CustomsDocuments({ m, save }: { m: GateMovement; save: Save }) {
           <InlineSelect key={`mode-${shown}`} value={m.customsMode} options={CUSTOMS_MODES} clearable={false} onSave={(v) => v && v !== m.customsMode && change({ customsMode: v })} />
         )}
       </FieldRow>
-      <FieldRow label={two ? "Arrival MRN" : "MRN Number"}>
+      {/* Export cargo leaves in a container under this MRN: the container's gate-out asks for it (Owl Council 2, C5). */}
+      <FieldRow label={two ? "Arrival MRN" : m.handling === "Export" ? "Export MRN" : "MRN Number"}>
         {managersOnly({ mrn: "" }) ? (
           readOnly(m.mrn)
         ) : (

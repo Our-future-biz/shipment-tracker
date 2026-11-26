@@ -11,9 +11,10 @@ import { Badge } from "@/app/warehouse-concept/gate-log/_lib/gate";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
 import { CONTAINER_STATUSES, CONTAINER_STATUS_TONE, EQUIPMENT_TYPES, KIND_LABEL, containerKind, fillPct } from "@/app/warehouse-concept/_lib/containerPlan";
 import { ContainerFormModal, type ContainerFormMode } from "../container/containerForm";
+import { FromMasterJobModal } from "../container/FromMasterJobModal";
 import { FillBar } from "../container/FillBar";
 import { BulkDeleteButton, dim, nf } from "./shared";
-import { BTN_PRIMARY, REF } from "@/styles/ui";
+import { BTN, BTN_PRIMARY, REF } from "@/styles/ui";
 
 // Containers: one container, many positions (houses). An import container (Unloading) is stripped
 // and its houses tallied; an export container (Loading) is stuffed from a plan of inbound
@@ -29,6 +30,7 @@ export function ContainersTab() {
   const router = useRouter();
   const { items, isLoading, create, remove, isSaving } = useWarehouseContainers();
   const [creating, setCreating] = useState<ContainerFormMode | null>(null);
+  const [fromMasterJob, setFromMasterJob] = useState(false);
 
   const columns: AppGridColumn<WarehouseContainer>[] = [
     {
@@ -183,9 +185,15 @@ export function ContainersTab() {
       <AppGrid<WarehouseContainer>
         searchPlaceholder="Search container, seal, position, vessel, booking…"
         actions={
-          <button type="button" className={BTN_PRIMARY} onClick={() => setCreating("register")}>
-            <PlusOutlined /> Container
-          </button>
+          <span className="flex flex-wrap gap-2">
+            {/* One box, one record (Owl Council 2, L7): made from the Master Job's container line, nothing typed again. */}
+            <button type="button" className={BTN} onClick={() => setFromMasterJob(true)}>
+              From a master job…
+            </button>
+            <button type="button" className={BTN_PRIMARY} onClick={() => setCreating("register")}>
+              <PlusOutlined /> Container
+            </button>
+          </span>
         }
         columns={columns}
         rows={items}
@@ -197,6 +205,8 @@ export function ContainersTab() {
         exportFilePrefix="containers"
         emptyText="No containers recorded yet."
       />
+
+      <FromMasterJobModal open={fromMasterJob} onClose={() => setFromMasterJob(false)} onCreated={(id) => router.push(containerHref(id))} />
 
       {creating && (
         <ContainerFormModal

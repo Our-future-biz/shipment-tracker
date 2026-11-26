@@ -44,7 +44,10 @@ import {
   type TallyResult,
 } from "./containerRules";
 import { planningShareFor } from "./planningShare";
-import { containerNumberCheck } from "../../../lib/containerNumber";
+import { containerVgm, CUSTOMS_UNLOAD_LABEL, customsUnloadRefusal, DUNNAGE_MAX_KG, exportGateOutIssues, GATE_OUT_OVERRIDE_EVENT, gateOutRefusal, isCustomsUnloadHow, sealDiffers, stripStartRefusal, TARE_MAX_KG, vgmSendRefusal, type CustomsUnloadInput } from "./containerSeam";
+import type { MasterJobBox } from "../../shipments/services/masterJobBox.service";
+import type { ContainerMasterJob } from "../interfaces/records.interfaces";
+import { containerNumberCheck, normalizeContainerNumber } from "../../../lib/containerNumber";
 import { positionLifecycle } from "./lifecycle";
 import { mayReweigh, needsReweigh, needsReweighSql } from "./reweigh";
 import { acceptRecordedAt, checkRequestId, offlineDetail, pragueHhmm } from "./offline";
@@ -177,6 +180,26 @@ async function sailingsFor(shipmentIds: string[]): Promise<Map<string, Container
   }
 }
 
+/** The container's Master Job as its item tells it: its number, and the line of this container (the houses on it, its seal). */
+function masterJobOf(c: Pick<WarehouseContainerRecord, "number" | "masterJob">, id: string, boxes: ReadonlyMap<string, MasterJobBox> | undefined): ContainerMasterJob {
+  const box = boxes?.get(id);
+  const line = box?.containers.find((l) => normalizeContainerNumber(l.containerNumber) === normalizeContainerNumber(c.number));
+  return { id, mczNumber: box?.mczNumber ?? c.masterJob, line: line ? { shipmentIds: line.shipmentIds, sealNumber: line.sealNumber } : null };
+}
+
+/** The Master Jobs of these ids, as the shipments service holds them; undefined when it could not be asked. */
+async function masterJobsFor(ids: string[]): Promise<Map<string, MasterJobBox> | undefined> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return new Map();
+  try {
+    const { masterJobs } = await shipments._internalMasterJobBoxes({ ids: unique });
+    return new Map(masterJobs.map((m) => [m.id, m]));
+  } catch (err) {
+    log.warn(err, "the Master Jobs of warehouse containers could not be read");
+    return undefined;
+  }
+}
+
 /** The plain fields and derived state of a container, with its houses. */
 export function containerItem(
   c: WarehouseContainerRecord,
@@ -190,10 +213,35 @@ export function containerItem(
     planningShare?: number;
     /** The Co-Loading sailing each shipment is linked to, by shipment id; left out when Co-Loading could not be asked. */
     sailings?: Map<string, ContainerSailing>;
+    /** The Master Jobs the containers were made from, by id; left out when Shipments could not be asked. */
+    masterJobs?: Map<string, MasterJobBox>;
   },
   now = new Date(),
 ): WarehouseContainerItem {
-  const { companyId: _c, deletedAt: _d, createdAt: _ca, updatedAt: _ua, gateInAt, strippingStartedAt, closedAt, gateOutAt, events, ...fields } = c;
+  const {
+    companyId: _c,
+    deletedAt: _d,
+    createdAt: _ca,
+    updatedAt: _ua,
+    gateInAt,
+    strippingStartedAt,
+    closedAt,
+    gateOutAt,
+    events,
+    masterJobId,
+    masterSealSent,
+    dunnageKg,
+    vgmSentAt,
+    vgmSentBy,
+    vgmSentKg,
+    t1Mrn,
+    sealArrived,
+    customsUnloadAt,
+    customsUnloadBy,
+    customsUnloadHow,
+    customsUnloadNote,
+    ...fields
+  } = c;
   const daysOnYard = c.gatedIn ? Math.max(0, dayIndex(c.gatedOut || todayIso(now)) - dayIndex(c.gatedIn)) : null;
   const legacy = c.movementId ? ctx.movements.get(c.movementId) : undefined;
   const kind = containerKind(c.direction);
@@ -249,10 +297,32 @@ export function containerItem(
     });
   }
   const linkedIds = new Set(ctx.links.map((l) => l.movementId));
+  // The stuffed houses: their weights make the VGM, their customs facts decide whether the box may leave.
+  const stuffedLinks = kind === "export" ? ctx.links.filter((l) => l.stuffedAt) : [];
+  const stuffedRows = stuffedLinks.map((l) => ctx.movements.get(l.movementId)).filter((m): m is GateMovementRow => !!m && !m.deletedAt);
+  const vgm = containerVgm(
+    { tareKg: c.tareKg, dunnageKg, vgmSentAt, vgmSentBy, vgmSentKg },
+    stuffedRows.map((m) => ({ movementId: m.id, ref: ref(m), gateKg: m.weightKg, reweighKg: ctx.reweighs.find((r) => r.movementId === m.id)?.weighedKg ?? null })),
+  );
+  const stuffedFacts = stuffedRows.map((m) => ({ ref: ref(m), handling: m.handling, customsMode: m.customsMode, customsStatus: m.customsStatus, departureMrn: m.departureMrn, mrn: m.mrn }));
   return {
     ...fields,
     // How the number stands as a container number (Owl Council 2, T14): a wrong check digit is shown, not refused.
     numberCheck: containerNumberCheck(c.number),
+    // The Master Job the box is (L7 / W9), its VGM from the houses (C13 / W7), the customs step (C7) and
+    // what an export box may not leave without (C5).
+    fromMasterJob: masterJobId ? masterJobOf(c, masterJobId, ctx.masterJobs) : null,
+    masterSealSent,
+    vgm,
+    customs: {
+      t1Mrn,
+      sealArrived,
+      sealDiffers: sealDiffers(c.seal, sealArrived),
+      unload: customsUnloadAt
+        ? { at: customsUnloadAt.toISOString(), by: customsUnloadBy, how: customsUnloadHow, label: isCustomsUnloadHow(customsUnloadHow) ? CUSTOMS_UNLOAD_LABEL[customsUnloadHow] : customsUnloadHow, note: customsUnloadNote }
+        : null,
+    },
+    gateOutIssues: kind === "export" ? exportGateOutIssues(vgm, stuffedFacts) : [],
     // The Co-Loading sailings its houses are booked on, each once (read-only, through the shipment).
     sailings: sailingsOfHouses(ctx.links.map((l) => ctx.movements.get(l.movementId)?.shipmentId ?? null), ctx.sailings),
     warehouseTaskId: legacy?.warehouseTaskId ?? null,
@@ -309,7 +379,10 @@ class ContainerService {
       ),
     ]);
     const byId = new Map(movements.map((m) => [m.id, m]));
-    const sailings = await sailingsFor(movements.map((m) => m.shipmentId).filter((x): x is string => !!x));
+    const [sailings, masterJobs] = await Promise.all([
+      sailingsFor(movements.map((m) => m.shipmentId).filter((x): x is string => !!x)),
+      masterJobsFor(rows.map((c) => c.masterJobId).filter((x): x is string => !!x)),
+    ]);
     // The legacy one-position link shows only a live position (as before).
     const live = new Map(movements.filter((m) => !m.deletedAt).map((m) => [m.id, m]));
     const items = rows.map((c) =>
@@ -323,6 +396,7 @@ class ContainerService {
           waiting,
           planningShare,
           sailings,
+          masterJobs,
         },
         now,
       ),
@@ -528,9 +602,11 @@ class ContainerService {
     userId: string,
     role: string,
     kind: ContainerStampKind,
-    opts: ContainerActionOptions & { seal?: string; plate?: string } = {},
+    opts: ContainerActionOptions & { seal?: string; plate?: string; overrideReason?: string } = {},
   ): Promise<{ container: WarehouseContainerItem; outcome: ContainerOutcome; notice: string }> {
     if (!CONTAINER_STAMP_KINDS.includes(kind)) throw APIError.invalidArgument(`Unknown container stamp "${kind}"`);
+    const overrideReason = (opts.overrideReason ?? "").trim();
+    if (overrideReason.length > MAX_REASON) throw APIError.invalidArgument(`The reason is too long (at most ${MAX_REASON} characters)`);
     const requestId = checkRequestId(opts.clientRequestId);
     if (opts.recordedAt && (kind === "close" || kind === "gateOut")) {
       throw APIError.failedPrecondition(`${STAMP_LABEL[kind]} needs a connection — it is checked against the houses when it is stamped`);
@@ -556,6 +632,12 @@ class ContainerService {
       const links = await containerPositionRepository.listForContainers([id], companyId, tx);
       const blocked = this.stampBlocked(c, links, kind);
       if (blocked) throw APIError.failedPrecondition(blocked);
+      // An import box is stripped once customs let us unload it (Owl Council 2, C7).
+      if (kind === "strippingStart") {
+        const customs = stripStartRefusal(c);
+        if (customs) throw APIError.failedPrecondition(customs);
+      }
+      const extraEvents: GateEvent[] = [];
       if (kind === "gateOut" && containerKind(c.direction) === "export") {
         // Cargo put on hold after it was stuffed does not leave: checked under the positions' locks
         // (after the container's), as the stuffed mark and the WH release check it.
@@ -577,6 +659,21 @@ class ContainerService {
             throw APIError.failedPrecondition(`${ref(m)} is under customs control (${regime === "Transit T1" ? "T1 transit" : "temporary storage"}) with no MRN — record the transit document on the position before the container leaves`);
           }
         }
+        // The VGM sent, and an export MRN and customs clearance for each stuffed house (C13, C5): a
+        // manager lets the box go anyway, with a reason kept in its history.
+        const reweighs = await reweighRepository.listForMovements(stuffed.map((m) => m.id), companyId);
+        const vgm = containerVgm(
+          c,
+          stuffed.map((m) => ({ movementId: m.id, ref: ref(m), gateKg: m.weightKg, reweighKg: reweighs.find((r) => r.movementId === m.id)?.weighedKg ?? null })),
+        );
+        const issues = exportGateOutIssues(
+          vgm,
+          stuffed.map((m) => ({ ref: ref(m), handling: m.handling, customsMode: m.customsMode, customsStatus: m.customsStatus, departureMrn: m.departureMrn, mrn: m.mrn })),
+        );
+        const refusal = gateOutRefusal(issues, isManager(role), overrideReason);
+        if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
+        if (refusal) throw APIError.failedPrecondition(refusal.refused);
+        if (issues.length) extraEvents.push({ kind: GATE_OUT_OVERRIDE_EVENT, label: `Gate-out with what was missing: ${issues.join("; ")}`.slice(0, 500), at: now.toISOString(), by, detail: overrideReason });
       }
       if (opts.recordedAt) at = acceptRecordedAt(opts.recordedAt, now, { requestId, ...(kind === "strippingStart" ? { notBefore: c.gateInAt, after: "the container gate-in" } : {}) });
       const evt: GateEvent = {
@@ -599,7 +696,7 @@ class ContainerService {
         set.closedBy = by;
       }
       const columnSql = { gateIn: ct.gateInAt, strippingStart: ct.strippingStartedAt, close: ct.closedAt, gateOut: ct.gateOutAt }[kind];
-      const row = await containerRepository.conditionalUpdate(tx, id, companyId, set, [evt], sql`${columnSql} IS NULL`);
+      const row = await containerRepository.conditionalUpdate(tx, id, companyId, set, [evt, ...extraEvents], sql`${columnSql} IS NULL`);
       if (!row) throw APIError.aborted("The container changed meanwhile — reload and try again");
       if (kind === "gateOut" && containerKind(c.direction) === "export") {
         await this.releaseStuffed(tx, row, links, companyId, userId, role, by, at, shipmentIds);
@@ -607,7 +704,159 @@ class ContainerService {
       return { outcome: "done" as const, notice: opts.recordedAt ? `${STAMP_LABEL[kind]} stamped ${pragueHhmm(at)} (recorded offline, sent ${pragueHhmm(now)})` : "" };
     });
     if (shipmentIds.size) await deliverDue({ shipmentIds: [...shipmentIds] });
-    return { container: await this.detail(id, companyId), ...result };
+    // The seal recorded at the close goes back onto the Master Job's container line (W9).
+    let sealNotice = "";
+    if (kind === "close" && result.outcome === "done") sealNotice = await this.sealToMasterJob(id, companyId, userId);
+    return { container: await this.detail(id, companyId), ...result, notice: [result.notice, sealNotice].filter(Boolean).join(" ") };
+  }
+
+  // ---------- the seam: Master Job, customs step, VGM (Owl Council 2, step 10) ----------
+
+  /**
+   * Sends the container's seal to its Master Job's container line (and so to the houses on it), as
+   * the user; logged on the container either way. Answers a notice when it could not be sent - the
+   * container page then offers to send it again. Nothing to send without a Master Job or a seal.
+   */
+  async sealToMasterJob(id: string, companyId: string, userId: string): Promise<string> {
+    const c = await containerRepository.findById(id, companyId);
+    if (!c?.masterJobId || !c.seal.trim() || c.masterSealSent === c.seal.trim()) return "";
+    const by = await userName(userId);
+    const at = new Date().toISOString();
+    try {
+      const { mczNumber, previous } = await shipments._internalMasterJobSealBack({ masterJobId: c.masterJobId, containerNumber: c.number, seal: c.seal.trim() });
+      await containerRepository.conditionalUpdate(db, id, companyId, { masterSealSent: c.seal.trim() }, [
+        { kind: "sealSentBack", label: `Seal ${c.seal.trim()} sent to master job ${mczNumber}`, at, by, ...(previous && previous !== c.seal.trim() ? { detail: `it held ${previous}` } : {}) },
+      ]);
+      return "";
+    } catch (err) {
+      const why = err instanceof APIError && err.code === "failed_precondition" ? err.message : "the master job could not be reached";
+      log.warn(err, "the seal could not be sent back to the master job", { containerId: id });
+      await containerRepository.conditionalUpdate(db, id, companyId, {}, [{ kind: "sealNotSentBack", label: `Seal not sent to the master job: ${why}`.slice(0, 300), at, by }]);
+      return `The seal was not sent to the master job (${why}) — send it again from the container page.`;
+    }
+  }
+
+  /** "Send the seal to the Master Job" again, from the container page. */
+  async sendSealBack(id: string, companyId: string, userId: string): Promise<{ container: WarehouseContainerItem; notice: string }> {
+    const c = await containerRepository.findById(id, companyId);
+    if (!c) throw APIError.notFound("Container not found");
+    if (!c.masterJobId) throw APIError.failedPrecondition("This container was not made from a master job");
+    if (!c.seal.trim()) throw APIError.failedPrecondition("The container has no seal yet");
+    const notice = await this.sealToMasterJob(id, companyId, userId);
+    if (notice) throw APIError.unavailable(notice);
+    return { container: await this.detail(id, companyId), notice: "" };
+  }
+
+  /**
+   * The customs step before an import box is stripped (C7): how customs let us unload it, the T1 it
+   * came under and the seal as it arrived on the door - who and when. Recorded once, before the
+   * stripping starts; a manager clears a wrong one (voidCustomsUnload) while stripping has not begun.
+   */
+  async recordCustomsUnload(id: string, companyId: string, userId: string, input: CustomsUnloadInput): Promise<WarehouseContainerItem> {
+    const by = await userName(userId);
+    const at = new Date();
+    await db.transaction(async (tx) => {
+      const c = await this.lockContainer(tx, id, companyId);
+      if (c.customsUnloadAt) throw APIError.failedPrecondition(`The customs step was recorded ${pragueHhmm(c.customsUnloadAt)} by ${c.customsUnloadBy || "someone"} — a manager can clear it before the stripping starts`);
+      const checked = customsUnloadRefusal(c, input);
+      if ("refused" in checked) throw APIError.invalidArgument(checked.refused);
+      const v = checked.values;
+      const differs = sealDiffers(c.seal, v.sealArrived);
+      await containerRepository.conditionalUpdate(
+        tx,
+        id,
+        companyId,
+        { customsUnloadAt: at, customsUnloadBy: by, customsUnloadHow: v.how, customsUnloadNote: v.note, sealArrived: v.sealArrived, t1Mrn: v.t1Mrn },
+        [
+          {
+            kind: "customsUnload",
+            label: `${CUSTOMS_UNLOAD_LABEL[v.how]} — seal as arrived ${v.sealArrived}${differs ? ` (papers: ${c.seal})` : ""}${v.t1Mrn ? ` · T1 ${v.t1Mrn}` : ""}`.slice(0, 500),
+            at: at.toISOString(),
+            by,
+            ...(v.note ? { detail: v.note } : {}),
+          },
+        ],
+        sql`${ct.customsUnloadAt} IS NULL`,
+      );
+    });
+    return this.detail(id, companyId);
+  }
+
+  /** A manager clears a wrong customs step, with a reason, while the stripping has not started. */
+  async voidCustomsUnload(id: string, companyId: string, userId: string, role: string, reason: string): Promise<WarehouseContainerItem> {
+    if (!isManager(role)) throw APIError.permissionDenied(MANAGERS_ONLY);
+    const why = needReason(reason, "clear the customs step");
+    const by = await userName(userId);
+    await db.transaction(async (tx) => {
+      const c = await this.lockContainer(tx, id, companyId);
+      if (!c.customsUnloadAt) throw APIError.failedPrecondition("No customs step is recorded");
+      if (c.strippingStartedAt) throw APIError.failedPrecondition("The stripping has started — void its stamp first");
+      await containerRepository.conditionalUpdate(
+        tx,
+        id,
+        companyId,
+        { customsUnloadAt: null, customsUnloadBy: "", customsUnloadHow: "", customsUnloadNote: "" },
+        [{ kind: "customsUnloadVoided", label: `Customs step cleared (was: ${c.customsUnloadBy}, ${pragueHhmm(c.customsUnloadAt)})`, at: new Date().toISOString(), by, detail: why }],
+      );
+    });
+    return this.detail(id, companyId);
+  }
+
+  /**
+   * "VGM sent" for an export container (C13 / W7): the gross weight is worked out here - the stuffed
+   * houses' re-weighs (the gate record's weight for one not re-weighed) with the dunnage and the
+   * tare - never typed. A tare or dunnage given is saved with it. Sent again after a change.
+   */
+  async sendVgm(id: string, companyId: string, userId: string, input: { tareKg?: number | null; dunnageKg?: number | null }): Promise<WarehouseContainerItem> {
+    const kg = (v: number | null | undefined, max: number, label: string) => {
+      if (v === undefined || v === null) return undefined;
+      if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > max) throw APIError.invalidArgument(`${label} must be a weight from 0 to ${max.toLocaleString("en-GB")} kg`);
+      return Math.round(v * 10) / 10;
+    };
+    const tare = kg(input.tareKg, TARE_MAX_KG, "The tare");
+    const dunnage = kg(input.dunnageKg, DUNNAGE_MAX_KG, "The dunnage");
+    const by = await userName(userId);
+    const at = new Date();
+    await db.transaction(async (tx) => {
+      const c = await this.lockContainer(tx, id, companyId);
+      const links = await containerPositionRepository.listForContainers([id], companyId, tx);
+      const stuffed = await gateMovementRepository.findByIdsAny(links.filter((l) => l.stuffedAt).map((l) => l.movementId), companyId);
+      const reweighs = await reweighRepository.listForMovements(stuffed.map((m) => m.id), companyId);
+      const vgm = containerVgm(
+        { tareKg: tare ?? c.tareKg, dunnageKg: dunnage ?? c.dunnageKg, vgmSentAt: null, vgmSentBy: "", vgmSentKg: null },
+        stuffed.filter((m) => !m.deletedAt).map((m) => ({ movementId: m.id, ref: ref(m), gateKg: m.weightKg, reweighKg: reweighs.find((r) => r.movementId === m.id)?.weighedKg ?? null })),
+      );
+      const refusal = vgmSendRefusal(c, vgm);
+      if (refusal) throw APIError.failedPrecondition(refusal);
+      const stamp = pragueDate(at) + "T" + pragueHhmm(at);
+      await containerRepository.conditionalUpdate(
+        tx,
+        id,
+        companyId,
+        {
+          ...(tare !== undefined ? { tareKg: tare } : {}),
+          ...(dunnage !== undefined ? { dunnageKg: dunnage } : {}),
+          cargoKg: Math.round((vgm.cargoKg + vgm.dunnageKg) * 10) / 10,
+          vgmSentAt: at,
+          vgmSentBy: by,
+          vgmSentKg: vgm.vgmKg,
+          vgmStatus: "Submitted",
+          vgmMethod: "Method 2 — calculated",
+          vgmDeclaredBy: by,
+          vgmDeclaredAt: stamp,
+        },
+        [
+          {
+            kind: "vgmSent",
+            label: `VGM sent: ${vgm.vgmKg!.toLocaleString("en-GB")} kg (tare ${vgm.tareKg!.toLocaleString("en-GB")} + cargo ${vgm.cargoKg.toLocaleString("en-GB")} + dunnage ${vgm.dunnageKg.toLocaleString("en-GB")})`,
+            at: at.toISOString(),
+            by,
+            ...(vgm.notReweighed ? { detail: `${vgm.notReweighed} house${vgm.notReweighed === 1 ? "" : "s"} counted at the gate record's weight (not re-weighed)` } : {}),
+          },
+        ],
+      );
+    });
+    return this.detail(id, companyId);
   }
 
   // The export gate-out, in its transaction: every stuffed house leaves the warehouse; planned
@@ -780,6 +1029,11 @@ class ContainerService {
       if (requestId && link.clientRequestId === requestId) return { outcome: "already_done" as const, notice: "This tally was already sent from this phone" };
       if (containerKind(c.direction) !== "import") throw APIError.failedPrecondition("Only an import container is stripped and tallied");
       if (!c.gateInAt) throw APIError.failedPrecondition("Stamp the container gate-in first — the house is tallied when the container is stripped");
+      // The first tick starts the stripping: it waits for the customs step as the stamp does (Owl Council 2, C7).
+      if (!c.strippingStartedAt) {
+        const customs = stripStartRefusal(c);
+        if (customs) throw APIError.failedPrecondition(customs);
+      }
       if (link.tallyOutcome) {
         const what = `already tallied (${TALLY_LABEL[link.tallyOutcome as TallyResult] ?? link.tallyOutcome}) ${link.tickedAt ? pragueHhmm(link.tickedAt) : ""}${link.tickedBy ? ` by ${link.tickedBy}` : ""}`.trim();
         // A second count that says something else is kept beside the first, with an exception that

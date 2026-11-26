@@ -11,6 +11,7 @@ import { gateMovementRepository } from "../repositories/gateMovement.repository"
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
 import { warehouseStockLineTable as warehouseStockTable } from "../schemas/warehouseStock.schema";
 import { warehouseContainerPositionTable, warehouseContainerTable } from "../schemas/warehouseRecords.schema";
+import { letUnload } from "./seamHelpers";
 
 const { shipmentUpdate, exceptionNotice } = vi.hoisted(() => ({
   shipmentUpdate: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({})),
@@ -57,6 +58,7 @@ describe("import stripping tally", () => {
     await expect(reweighService.record(h.id, c, user, { weighedKg: 990 })).rejects.toThrow(/not arrived yet/);
     expect(await outboxOf(h.id)).toEqual([]);
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     const before = await gateMovementService.get(h.id, c);
     expect(before).toMatchObject({ needsReweigh: false, mayReweigh: true });
     expect((await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received", pieces: 10 })).outcome).toBe("done");
@@ -71,6 +73,7 @@ describe("import stripping tally", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-14T22:30:00Z"));
     await containerService.stamp(box.id, c, user, "manager", "gateIn", { recordedAt: "2026-10-14T21:00:00Z", clientRequestId: randomUUID() });
+    await letUnload(box.id, c, user);
     await reweighService.record(h.id, c, user, { weighedKg: 1010, recordedAt: "2026-10-14T22:05:00Z", clientRequestId: randomUUID() });
     const res = await containerService.tally(box.id, c, user, "manager", h.id, { outcome: "received", pieces: 10, location: "A-12" }, { recordedAt: "2026-10-14T21:50:00Z", clientRequestId: randomUUID() });
     vi.useRealTimers();
@@ -97,6 +100,7 @@ describe("import stripping tally", () => {
     const { c, box, houses } = await importContainer(1);
     const h = houses[0]!;
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await reweighService.record(h.id, c, user, { weighedKg: 1000 });
     const req = { clientRequestId: randomUUID() };
     const [a, b] = await Promise.all([
@@ -119,6 +123,7 @@ describe("import stripping tally", () => {
     const { c, box, houses } = await importContainer(1);
     const h = houses[0]!;
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received", pieces: 10 }, { clientRequestId: randomUUID() });
     const req = { clientRequestId: randomUUID() };
     await expect(containerService.tally(box.id, c, user, "user", h.id, { outcome: "short", reason: "I count fewer" }, req)).rejects.toThrow(/enter the colli counted/);
@@ -144,6 +149,7 @@ describe("import stripping tally", () => {
     const { c, box, houses } = await importContainer(2);
     const [a, b] = houses as [(typeof houses)[0], (typeof houses)[0]];
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await expect(containerService.tally(box.id, c, user, "user", a.id, { outcome: "short" })).rejects.toThrow(/reason is required/);
     const short = await containerService.tally(box.id, c, user, "user", a.id, { outcome: "short", pieces: 7, reason: "3 cartons missing" });
     // The tally opens the Short exception itself (Council Outlay 5, decision 11): nothing to suggest.
@@ -191,6 +197,7 @@ describe("import stripping tally", () => {
     await gateMovementRepository.update(h.id, c, { releaseGates: row.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
     await expect(gateMovementService.stamp(h.id, c, user, "impRelease")).rejects.toThrow(/tick this house off/);
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await reweighService.record(h.id, c, user, { weighedKg: 1000 });
     await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received" });
     const released = await gateMovementService.stamp(h.id, c, user, "impRelease");
@@ -202,6 +209,7 @@ describe("import stripping tally", () => {
     const { c, box, houses } = await importContainer(1);
     const h = houses[0]!;
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await reweighService.record(h.id, c, user, { weighedKg: 1000 });
     shipmentUpdate.mockRejectedValueOnce(new Error("down"));
     await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received" });
@@ -221,6 +229,7 @@ describe("import stripping tally", () => {
     const { c, box, houses } = await importContainer(1);
     const h = houses[0]!;
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await containerService.tally(box.id, c, user, "user", h.id, { outcome: "short", pieces: 6, reason: "4 missing" });
     expect((await gateMovementService.get(h.id, c)).receivedAt).not.toBeNull();
     await containerService.voidTally(box.id, c, user, "manager", h.id, "counted the wrong pallet");
@@ -238,6 +247,7 @@ describe("import stripping tally", () => {
     const { c, box, houses } = await importContainer(1);
     const h = houses[0]!;
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await reweighService.record(h.id, c, user, { weighedKg: 1000 });
     await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received" });
     const res = await containerService.voidTally(box.id, c, user, "manager", h.id, "wrong house");
@@ -251,6 +261,7 @@ describe("import stripping tally", () => {
     const h = houses[0]!;
     await gateMovementRepository.update(h.id, c, { loadInDate: "2026-10-01" });
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await reweighService.record(h.id, c, user, { weighedKg: 1000 });
     await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received" });
     const ticked = await gateMovementService.get(h.id, c);
@@ -268,6 +279,7 @@ describe("import stripping tally", () => {
     const c = randomUUID();
     const box = await records.createContainer(c, { number: "EMPTY 1", direction: "Unloading" }, user);
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await expect(containerService.stamp(box.id, c, user, "user", "gateOut")).rejects.toThrow(/Start the stripping first/);
     await containerService.stamp(box.id, c, user, "user", "strippingStart");
     expect((await containerService.stamp(box.id, c, user, "user", "gateOut")).container.status).toBe("Gone out");
@@ -282,6 +294,7 @@ describe("import stripping tally", () => {
       const [box] = await db.insert(warehouseContainerTable).values({ companyId: c, movementId: m.id, number: `OLD ${m.gateRef}`, equipment: "20' DV" }).returning();
       await db.insert(warehouseContainerPositionTable).values({ companyId: c, containerId: box!.id, movementId: m.id, sequence: 1, addedBy: "migration" });
       await containerService.stamp(box!.id, c, user, "user", "gateIn");
+      await letUnload(box!.id, c, user);
       await expect(containerService.tally(box!.id, c, user, "user", m.id, { outcome: "received" })).rejects.toThrow(m.visit === "výdej" ? /old container register/ : /inbound cargo/);
       expect((await containerService.stamp(box!.id, c, user, "user", "gateOut")).container.status).toBe("Gone out");
       expect(await outboxOf(m.id)).toEqual([]);
@@ -296,6 +309,7 @@ describe("a tick whose condition is not Good", () => {
     const { c, box, houses } = await importContainer(1);
     const h = houses[0]!;
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await reweighService.record(h.id, c, user, { weighedKg: 1000 });
     const res = await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received", pieces: 10, condition: "Damaged packaging", location: "A-03-2" });
     expect(res.notice).toBe("Damaged packaging — record a Damaged exception?");

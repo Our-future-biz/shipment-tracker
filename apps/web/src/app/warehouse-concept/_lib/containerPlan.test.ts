@@ -180,6 +180,13 @@ describe("positions that belong in the box by their papers", () => {
   const box = { number: "MSKU 123 456-5", mblNumber: "MEDU1234567" };
   const pos = (id: string, containerNumber = "", mblNumber = "") => ({ id, containerNumber, mblNumber });
 
+  it("match first by the container's Master Job line (Owl Council 2, L7)", () => {
+    const fromMj = { ...box, fromMasterJob: { line: { shipmentIds: ["s1"] } } };
+    expect(houseMatch(fromMj, { shipmentId: "s1" })).toBe("masterJob");
+    expect(houseMatch(fromMj, { shipmentId: "s2", containerNumber: "MSKU1234565" })).toBe("container");
+    expect(houseMatch({ ...box, fromMasterJob: { line: null } }, { shipmentId: "s1" })).toBeNull();
+  });
+
   it("match by the container number however it is typed, else by the Master B/L", () => {
     expect(houseMatch(box, pos("a", "msku1234565"))).toBe("container");
     expect(houseMatch(box, pos("b", "", "MEDU 1234567"))).toBe("mbl");

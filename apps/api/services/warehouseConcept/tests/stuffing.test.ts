@@ -11,6 +11,7 @@ import { warehouseRecordsService as records } from "../services/warehouseRecords
 import { warehouseImportService } from "../services/warehouseImport.service";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
+import { letUnload, readyToLeave } from "./seamHelpers";
 
 const { shipmentUpdate } = vi.hoisted(() => ({ shipmentUpdate: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({})) }));
 vi.mock("~encore/clients", async () => {
@@ -93,6 +94,7 @@ describe("export stuffing plan", () => {
     await containerService.addPositions(box.id, c, user, [a.id, b.id]);
     await expect(containerService.setStuffed(box.id, c, user, a.id, true)).rejects.toThrow(/gate-in first/);
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await expect(containerService.stamp(box.id, c, user, "user", "close", { seal: "CZ1" })).rejects.toThrow(/Nothing is stuffed/);
     const stuffed = await containerService.setStuffed(box.id, c, user, a.id, true);
     expect(stuffed.container.status).toBe("Stuffing");
@@ -106,6 +108,7 @@ describe("export stuffing plan", () => {
     await expect(containerService.setStuffed(box.id, c, user, b.id, true)).rejects.toThrow(/closed/);
     await expect(containerService.stamp(box.id, c, user, "user", "gateOut", { recordedAt: new Date().toISOString() })).rejects.toThrow(/needs a connection/);
 
+    await readyToLeave(box.id, c, user);
     shipmentUpdate.mockClear();
     const [g1, g2] = await Promise.allSettled([
       containerService.stamp(box.id, c, user, "manager", "gateOut", { plate: "3AB 1234" }),
@@ -138,9 +141,11 @@ describe("export stuffing plan", () => {
     const a = houses[0]!;
     await containerService.addPositions(box.id, c, user, [a.id]);
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await containerService.setStuffed(box.id, c, user, a.id, true);
     await containerService.stamp(box.id, c, user, "user", "close", { seal: "S1" });
     shipmentUpdate.mockRejectedValue(new Error("down"));
+    await readyToLeave(box.id, c, user);
     await containerService.stamp(box.id, c, user, "user", "gateOut");
     await expect(containerService.voidStamp(box.id, c, user, "manager", "close", "x")).rejects.toThrow(/gate-out first/);
     const res = await containerService.voidStamp(box.id, c, user, "manager", "gateOut", "wrong truck");
@@ -156,8 +161,10 @@ describe("export stuffing plan", () => {
     const a = houses[0]!;
     await containerService.addPositions(box.id, c, user, [a.id]);
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await containerService.setStuffed(box.id, c, user, a.id, true);
     await containerService.stamp(box.id, c, user, "user", "close", { seal: "S1" });
+    await readyToLeave(box.id, c, user);
     await containerService.stamp(box.id, c, user, "user", "gateOut");
     shipmentUpdate.mockClear();
     await records.updateContainer(box.id, c, { plate: "5XY 9988" }, user, "admin");
@@ -170,6 +177,7 @@ describe("export stuffing plan", () => {
     const [a, b] = houses as [(typeof houses)[0], (typeof houses)[0]];
     await containerService.addPositions(box.id, c, user, [a.id, b.id]);
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await containerService.setStuffed(box.id, c, user, a.id, true);
     await expect(gateAdminService.archive(a.id, c, user, "manager", "duplicate")).rejects.toThrow(/stuffed in container/);
     await gateAdminService.archive(b.id, c, user, "manager", "duplicate");
@@ -185,6 +193,7 @@ describe("export stuffing plan", () => {
     const a = houses[0]!;
     await containerService.addPositions(box.id, c, user, [a.id]);
     await containerService.stamp(box.id, c, user, "user", "gateIn", { recordedAt: new Date(Date.now() - 60_000).toISOString(), clientRequestId: randomUUID() });
+    await letUnload(box.id, c, user);
     const req = { recordedAt: new Date().toISOString(), clientRequestId: randomUUID() };
     expect((await containerService.setStuffed(box.id, c, user, a.id, true, req)).outcome).toBe("done");
     expect((await containerService.setStuffed(box.id, c, user, a.id, true, req)).outcome).toBe("already_done");
@@ -196,6 +205,7 @@ describe("export stuffing plan", () => {
     const a = houses[0]!;
     await containerService.addPositions(box.id, c, user, [a.id]);
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await containerService.setStuffed(box.id, c, user, a.id, true);
     await containerService.stamp(box.id, c, user, "user", "close", { seal: "S1" });
     await gateExceptionService.create(a.id, c, user, { type: "Damaged", pieces: 1 });
@@ -209,6 +219,7 @@ describe("export stuffing plan", () => {
     const { c, box, houses } = await exportContainer(4);
     await containerService.addPositions(box.id, c, user, houses.map((h) => h.id));
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     for (const h of houses) {
       const row = await gateMovementService.get(h.id, c);
       await gateMovementRepository.update(h.id, c, { releaseGates: row.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
@@ -231,6 +242,7 @@ describe("export stuffing plan", () => {
     await records.updateContainer(box.id, c, { gatedOut: "2026-10-01" });
     await records.updateContainer(box.id, c, { gatedOut: "" });
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await expect(records.updateContainer(box.id, c, { gatedOut: "2026-10-14" })).rejects.toThrow(/stamp its Container gate-out/);
   });
 });

@@ -12,6 +12,7 @@ import { warehouseStockService as stock } from "../services/warehouseStock.servi
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { warehouseBondedEntryTable, warehouseStockLineTable, warehouseStockMovementTable } from "../schemas/warehouseStock.schema";
 import { shipmentData } from "./shipmentFakes";
+import { letUnload, readyToLeave } from "./seamHelpers";
 
 // Stock on Hand and the Bonded Register driven by the gate (needs migration 0018).
 
@@ -131,6 +132,7 @@ describe("stripping tally", () => {
     const box = await records.createContainer(c, { number: "MSKU 611 902-7", equipment: "40' HC", direction: "Unloading" }, user);
     await containerService.addPositions(box.id, c, user, [id]);
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await reweighService.record(id, c, user, { weighedKg: 1000 });
     await containerService.tally(box.id, c, user, "user", id, { outcome: "received", pieces: 9, location: "b-12" });
     const [line] = await linesOf(c, id);
@@ -221,12 +223,14 @@ describe("export container: stuffing, gate-out and its void", () => {
     const box = await records.createContainer(c, { number: "TGHU 777 000-1", equipment: "20' DV", direction: "Loading" }, user);
     await containerService.addPositions(box.id, c, user, [id]);
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await containerService.setStuffed(box.id, c, user, id, true);
     expect((await linesOf(c, id))[0]).toMatchObject({ id: line!.id, status: "Allocated", consol: "TGHU 777 000-1" });
     await containerService.setStuffed(box.id, c, user, id, false);
     expect((await linesOf(c, id))[0]).toMatchObject({ id: line!.id, status: "Available", consol: "" });
     await containerService.setStuffed(box.id, c, user, id, true);
     await containerService.stamp(box.id, c, user, "user", "close", { seal: "S1" });
+    await readyToLeave(box.id, c, user);
     await containerService.stamp(box.id, c, user, "user", "gateOut");
 
     const [gone, ...moreLines] = await linesOf(c, id);

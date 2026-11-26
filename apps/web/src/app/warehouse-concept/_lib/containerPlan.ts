@@ -156,16 +156,24 @@ const sameNumber = (a: string | null | undefined, b: string | null | undefined) 
   return x !== "" && x === y;
 };
 
-/** Why a position belongs in this container by its papers: its container number, else its Master B/L, is the container's; null when neither is. */
-export function houseMatch(c: { number?: string | null; mblNumber?: string | null }, m: { containerNumber?: string | null; mblNumber?: string | null }): "container" | "mbl" | null {
+/** The container as the house match reads it: its number, Master B/L, and the houses its Master Job puts on it. */
+type MatchBox = { number?: string | null; mblNumber?: string | null; fromMasterJob?: { line: { shipmentIds: string[] } | null } | null };
+
+/**
+ * Why a position belongs in this container by its papers: its shipment is on the container's Master
+ * Job line (Owl Council 2, L7), else its container number, else its Master B/L, is the container's;
+ * null when none is.
+ */
+export function houseMatch(c: MatchBox, m: { shipmentId?: string | null; containerNumber?: string | null; mblNumber?: string | null }): "masterJob" | "container" | "mbl" | null {
+  if (m.shipmentId && c.fromMasterJob?.line?.shipmentIds.includes(m.shipmentId)) return "masterJob";
   if (sameNumber(c.number, m.containerNumber)) return "container";
   return sameNumber(c.mblNumber, m.mblNumber) ? "mbl" : null;
 }
 
-export const HOUSE_MATCH_LABEL = { container: "Same container number", mbl: "Same Master B/L" } as const;
+export const HOUSE_MATCH_LABEL = { masterJob: "On the master job", container: "Same container number", mbl: "Same Master B/L" } as const;
 
 /** The candidates with those that belong in the container first (the order otherwise kept), and the ids of those. */
-export function matchedFirst<M extends { id: string; containerNumber?: string | null; mblNumber?: string | null }>(c: { number?: string | null; mblNumber?: string | null }, candidates: M[]): { rows: M[]; matching: string[] } {
+export function matchedFirst<M extends { id: string; shipmentId?: string | null; containerNumber?: string | null; mblNumber?: string | null }>(c: MatchBox, candidates: M[]): { rows: M[]; matching: string[] } {
   const hit = candidates.filter((m) => houseMatch(c, m) !== null);
   const ids = new Set(hit.map((m) => m.id));
   return { rows: [...hit, ...candidates.filter((m) => !ids.has(m.id))], matching: hit.map((m) => m.id) };
@@ -237,7 +245,10 @@ export const CONTAINER_STAMP_LABEL: Record<interfaces.ContainerStampKind, string
 export const QUEUEABLE_CONTAINER_STAMPS: readonly interfaces.ContainerStampKind[] = ["gateIn", "strippingStart"];
 
 /** Why a container stamp cannot be taken now (the server checks again), or null. */
-export function containerStampBlocked(c: Pick<Container, "direction" | "gateInAt" | "strippingStartedAt" | "closedAt" | "gateOutAt" | "positions">, kind: interfaces.ContainerStampKind): string | null {
+export function containerStampBlocked(
+  c: Pick<Container, "direction" | "gateInAt" | "strippingStartedAt" | "closedAt" | "gateOutAt" | "positions"> & { customs?: Pick<Container["customs"], "unload"> },
+  kind: interfaces.ContainerStampKind,
+): string | null {
   const exp = containerKind(c.direction) === "export";
   switch (kind) {
     case "gateIn":
@@ -245,7 +256,9 @@ export function containerStampBlocked(c: Pick<Container, "direction" | "gateInAt
     case "strippingStart":
       if (exp) return "Only an import container is stripped";
       if (!c.gateInAt) return "Stamp the container gate-in first";
-      return c.strippingStartedAt ? "Already started" : null;
+      if (c.strippingStartedAt) return "Already started";
+      // An import box is stripped once customs let us unload it (Owl Council 2, C7).
+      return c.customs?.unload ? null : "Record the customs step first: who let us unload, and the seal as it arrived";
     case "close":
       if (!exp) return "Only an export container is closed after stuffing";
       if (!c.gateInAt) return "Stamp the container gate-in first";

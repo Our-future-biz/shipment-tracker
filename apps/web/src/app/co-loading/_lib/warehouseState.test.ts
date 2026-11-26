@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isWarehouseState, WAREHOUSE_STATE_TONE, warehouseStateHint, warehouseStateWords } from "./warehouseState";
+import { isWarehouseState, measuredLines, storageWords, WAREHOUSE_STATE_TONE, warehouseStateHint, warehouseStateWords } from "./warehouseState";
 
 // Owl Council 2, T14: the read-only "Warehouse" column of a sailing's Linked shipments.
 
@@ -23,5 +23,29 @@ describe("the Warehouse column of Linked shipments", () => {
     expect(warehouseStateHint(state({ state: "expected", at: null, more: 2 }), when)).toBe(
       "Warehouse position WCZ2026000045: expected · 2 more warehouse records of this shipment. Read from the warehouse; nothing is changed from here.",
     );
+  });
+});
+
+// Owl Council 2, F4 / F7: what the warehouse measured beside what was declared, and storage past free time.
+describe("the measured figures and storage in the Warehouse column", () => {
+  const measured = (over = {}) => ({ weighedKg: 1062, weighedVariancePct: 0.062, weighedFlagged: true, remeasured: { colli: 10, kg: 1000, cbm: 4.8 }, ...over });
+  it("puts the re-weigh and the remeasured volume beside the declared, marked beyond the tolerance", () => {
+    expect(measuredLines({ measured: measured() }, { weightKg: 1000, volumeCbm: 4 }, 5)).toEqual([
+      { text: "Weighed 1,062 kg (+6.2 %)", over: true },
+      { text: "Measured 4.80 cbm (+20.0 %)", over: true },
+    ]);
+    expect(measuredLines({ measured: measured({ weighedFlagged: false, remeasured: { colli: 10, kg: 1000, cbm: 4.1 } }) }, { weightKg: 1000, volumeCbm: 4 }, 5)).toEqual([
+      { text: "Weighed 1,062 kg (+6.2 %)", over: false },
+      { text: "Measured 4.10 cbm (+2.5 %)", over: false },
+    ]);
+    // Nothing declared to compare with: the figure alone, no mark.
+    expect(measuredLines({ measured: measured({ weighedKg: null, remeasured: { colli: 1, kg: 1, cbm: 2 } }) }, { weightKg: 0, volumeCbm: 0 }, 5)).toEqual([{ text: "Measured 2.00 cbm", over: false }]);
+    expect(measuredLines({}, { weightKg: 1, volumeCbm: 1 }, 5)).toEqual([]);
+  });
+
+  it("says storage past free time, or nothing", () => {
+    expect(storageWords({ storage: { chargeableDays: 9, estimatedCzk: 1980 } })).toBe("Storage 9 days past free time (est. CZK 1,980)");
+    expect(storageWords({ storage: { chargeableDays: 1, estimatedCzk: 120 } })).toBe("Storage 1 day past free time (est. CZK 120)");
+    expect(storageWords({ storage: null })).toBeNull();
   });
 });

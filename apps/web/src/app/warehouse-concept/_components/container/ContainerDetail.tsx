@@ -31,6 +31,7 @@ import { FillBar } from "./FillBar";
 import { StuffingPlan } from "./StuffingPlan";
 import { StrippingTally } from "./StrippingTally";
 import { BackLink } from "@/components/BackLink";
+import { CustomsStepCard, GateOutIssues, MasterJobLine, VgmCard } from "./ContainerSeam";
 
 // One container and its houses — the container page. Its stamps in strict order (import:
 // gate-in → start stripping → gate-out; export: gate-in → close with the seal → gate-out), the
@@ -86,11 +87,13 @@ export function ContainerDetail({ id }: { id: string }) {
   const lastDone = [...steps].reverse().find((s) => s.at);
   const by = (k: ContainerStampKind) => [...c.events].reverse().find((e) => e.kind === k)?.by ?? "";
 
-  const doStamp = async (k: ContainerStampKind, extra: { seal?: string; plate?: string } = {}) => {
+  const doStamp = async (k: ContainerStampKind, extra: { seal?: string; plate?: string; overrideReason?: string } = {}) => {
     try {
       const res = await api.stamp.mutateAsync({ kind: k, ...extra });
       if (res.outcome === "done") toast.success(`${CONTAINER_STAMP_LABEL[k]} stamped — logged on the container${k === "gateOut" && kind === "export" ? " and its houses" : ""}`);
       else toast.info(res.notice || `${CONTAINER_STAMP_LABEL[k]} was already stamped`);
+      // The seal could not go back to the Master Job at the close: said, and offered again in the header.
+      if (res.outcome === "done" && res.notice) toast.notify({ type: "warning", title: "Seal not sent to the master job", description: res.notice });
       setStamping(null);
     } catch (e) {
       toast.error(errorMessage(e, `Failed to stamp ${CONTAINER_STAMP_LABEL[k]}`));
@@ -122,6 +125,8 @@ export function ContainerDetail({ id }: { id: string }) {
                 <span>
                   Seal <span className={`${REF} font-semibold text-slate-900`}>{c.seal || "—"}</span>
                 </span>
+                {/* The Master Job the box is (Owl Council 2, L7 / W9), and whether its seal went back. */}
+                <MasterJobLine c={c} api={api} />
                 {/* The Co-Loading sailing its houses are booked on (read-only, through the shipment). */}
                 {c.sailings.length > 0 && (
                   <span>
@@ -221,7 +226,11 @@ export function ContainerDetail({ id }: { id: string }) {
 
       <div className="p-6 space-y-5">
         <Totals c={c} />
+        {/* Import: the customs step before stripping (C7). Export: the VGM from the houses (C13 / W7) and what the box may not leave without (C5). */}
+        {kind === "import" && <CustomsStepCard c={c} api={api} manager={manager} />}
         {kind === "export" ? <StuffingPlan c={c} api={api} /> : <StrippingTally c={c} api={api} manager={manager} />}
+        {kind === "export" && <VgmCard c={c} api={api} />}
+        {kind === "export" && c.closedAt && !c.gateOutAt && <GateOutIssues issues={c.gateOutIssues} manager={manager} />}
         <ContainerHistory c={c} />
       </div>
 
@@ -237,7 +246,7 @@ export function ContainerDetail({ id }: { id: string }) {
         />
       ) : null}
       {(stamping === "close" || stamping === "gateOut") && (
-        <SealPlateModal c={c} kind={stamping} saving={api.stamp.isPending} onClose={() => setStamping(null)} onSubmit={(v) => doStamp(stamping, v)} />
+        <SealPlateModal c={c} kind={stamping} manager={manager} saving={api.stamp.isPending} onClose={() => setStamping(null)} onSubmit={(v) => doStamp(stamping, v)} />
       )}
 
       <ReasonModal
@@ -334,30 +343,47 @@ function StampTag({ label, at, by, onVoid, voidReason }: { label: string; at: st
 function SealPlateModal({
   c,
   kind,
+  manager,
   saving,
   onClose,
   onSubmit,
 }: {
   c: WarehouseContainer;
   kind: "close" | "gateOut";
+  manager: boolean;
   saving: boolean;
   onClose: () => void;
-  onSubmit: (v: { seal?: string; plate?: string }) => void;
+  onSubmit: (v: { seal?: string; plate?: string; overrideReason?: string }) => void;
 }) {
   const [value, setValue] = useState(kind === "close" ? c.seal : c.plate);
+  const [reason, setReason] = useState("");
   const close = kind === "close";
   const exportOut = kind === "gateOut" && containerKind(c.direction) === "export";
+  // What the export box may not leave without (Owl Council 2, C5 / C13): a manager lets it go with a reason.
+  const issues = exportOut ? c.gateOutIssues : [];
+  const held = issues.length > 0 && (!manager || reason.trim().length < 5);
   return (
     <Modal
       open
       title={`${CONTAINER_STAMP_LABEL[kind]} — ${c.number}`}
-      okText={CONTAINER_STAMP_LABEL[kind]}
-      okButtonProps={{ disabled: close && !value.trim(), danger: exportOut }}
+      okText={issues.length && manager ? "Let it leave anyway" : CONTAINER_STAMP_LABEL[kind]}
+      okButtonProps={{ disabled: (close && !value.trim()) || held, danger: exportOut }}
       confirmLoading={saving}
       onCancel={onClose}
-      onOk={() => onSubmit(close ? { seal: value.trim() } : { plate: value.trim() })}
+      onOk={() => onSubmit(close ? { seal: value.trim() } : { plate: value.trim(), ...(issues.length ? { overrideReason: reason.trim() } : {}) })}
       destroyOnHidden
     >
+      {issues.length > 0 && (
+        <div className="mb-3">
+          <GateOutIssues issues={issues} manager={manager} />
+          {manager && (
+            <label className="mt-2 flex flex-col gap-1">
+              <span className={LABEL_TEXT}>Why it leaves anyway (required)</span>
+              <Input.TextArea aria-label="Why the container leaves anyway" autoSize={{ minRows: 2, maxRows: 4 }} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+            </label>
+          )}
+        </div>
+      )}
       <p className={`${HINT} mt-0`}>{containerStampWrites(c, kind, close ? "" : value.trim())} The stamp needs a connection and is logged; only a manager can void it.</p>
       <label className="flex flex-col gap-1">
         <span className={LABEL_TEXT}>{close ? "Seal number (required)" : `Truck ${TERMS.plate.toLowerCase()} (optional)`}</span>

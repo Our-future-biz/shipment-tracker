@@ -27,13 +27,14 @@ import { shortCountProblem, tallyReceives,
   tallyExempt,
   tallyHouses,
 } from "@/app/warehouse-concept/_lib/containerPlan";
-import { Badge, hhmm, nf } from "@/app/warehouse-concept/gate-log/_lib/gate";
+import { Badge, errorMessage, hhmm, nf } from "@/app/warehouse-concept/gate-log/_lib/gate";
 import { conditionAndLocation, conditionNotGood, tallyQuestions } from "@/app/warehouse-concept/_lib/tallyCondition";
 import { exceptionViewQuery, tallyPrefill, type ExceptionPrefill } from "@/app/warehouse-concept/_lib/exceptionPrefill";
 import { useFloorQueue, type SubmitResult } from "../_lib/useFloorQueue";
 import { applyPendingContainer, pendingInContainer } from "../_lib/queue";
 import { CountStepper, Chip, FloorCard, NeedsConnection, bigDanger, bigDefault, bigDefaultLink, bigPrimary, bigPrimaryLink } from "./floorUi";
 import { DangerousMark } from "@/app/warehouse-concept/_components/container/DangerousMark";
+import { CustomsUnloadModal } from "@/app/warehouse-concept/_components/container/ContainerSeam";
 
 // A container on the phone (scan its number): an import container's stripping tally — tick each
 // house off as it comes out (pieces counted, condition, location), or mark it short / not arrived
@@ -50,7 +51,9 @@ type Draft = { pieces: number | null; condition: string; location: string; reaso
 
 export function FloorContainer({ id }: { id: string }) {
   const q = useFloorQueue();
-  const { container: base, isLoading } = useWarehouseContainer(id);
+  const containerApi = useWarehouseContainer(id);
+  const { container: base, isLoading } = containerApi;
+  const [customsOpen, setCustomsOpen] = useState(false);
   const c = useMemo(() => (base ? applyPendingContainer(base, q.items) : undefined), [base, q.items]);
   const [confirm, setConfirm] = useState<"gateIn" | "strippingStart" | null>(null);
   // A second tap while the first stamp is on its way would send a second write.
@@ -127,6 +130,37 @@ export function FloorContainer({ id }: { id: string }) {
           <Link href={`/warehouse-concept/containers/${c.id}`} className={`${bigDefaultLink} mt-3`}>
             Open the container page
           </Link>
+        </FloorCard>
+      )}
+
+      {/* An import box is stripped once customs let us unload it (Owl Council 2, C7): recorded here, needs a connection. */}
+      {kind === "import" && queueable === "strippingStart" && !c.customs.unload && (
+        <FloorCard title="Customs before stripping">
+          <p className="m-0 text-[14px] text-slate-700">Who let us unload, the T1 it came under, and the seal as it arrived on the door{c.seal ? ` (papers: ${c.seal})` : ""}.</p>
+          {q.online ? (
+            <button type="button" className={`${bigPrimary} mt-3`} onClick={() => setCustomsOpen(true)}>
+              Record the customs step
+            </button>
+          ) : (
+            <div className="mt-2">
+              <NeedsConnection what="The customs step" />
+            </div>
+          )}
+          <CustomsUnloadModal
+            c={c}
+            open={customsOpen}
+            saving={containerApi.customsUnload.isPending}
+            onClose={() => setCustomsOpen(false)}
+            onSubmit={(d) =>
+              containerApi.customsUnload
+                .mutateAsync({ how: d.how, sealArrived: d.sealArrived.trim(), ...(d.t1Mrn.trim() ? { t1Mrn: d.t1Mrn.trim() } : {}), ...(d.note.trim() ? { note: d.note.trim() } : {}) })
+                .then(() => toast.success("Customs step recorded — the stripping can start"))
+                .catch((e) => {
+                  toast.error(errorMessage(e, "Failed to record the customs step"));
+                  throw e;
+                })
+            }
+          />
         </FloorCard>
       )}
 

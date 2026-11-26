@@ -17,5 +17,7 @@ export function useCoLoadingWarehouseStates(shipmentIds: string[]) {
   return {
     shown: query.data?.shown ?? false,
     byShipment: new Map((query.data?.states ?? []).map((s) => [s.shipmentId, s])),
+    /** The warehouse's tolerance on weight and volume, in percent. */
+    tolerancePct: query.data?.tolerancePct ?? 5,
   };
 }

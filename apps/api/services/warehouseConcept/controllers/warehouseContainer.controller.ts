@@ -74,6 +74,11 @@ interface ContainerStampRequest extends OfflineFields {
   kind: ContainerStampKind;
   seal?: string;
   plate?: string;
+  /**
+   * An export gate-out with something missing (the VGM not sent, a house with no export MRN or not
+   * cleared - Owl Council 2, C5 / C13): a manager's reason lets the box go anyway, kept in its history.
+   */
+  overrideReason?: string;
 }
 
 // Container stamps, in strict order. The export gate-out releases every stuffed house (storage
@@ -81,9 +86,68 @@ interface ContainerStampRequest extends OfflineFields {
 // connection (never from the offline queue).
 export const warehouseContainerStamp = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/containers/:id/stamp" },
-  async ({ id, kind, seal, plate, recordedAt, clientRequestId }: ContainerStampRequest): Promise<ContainerActionResponse> => {
+  async ({ id, kind, seal, plate, recordedAt, clientRequestId, overrideReason }: ContainerStampRequest): Promise<ContainerActionResponse> => {
     const { companyID, userID, role } = getAuthData()!;
-    return containerService.stamp(id, companyID, userID, role, kind, { seal, plate, recordedAt, clientRequestId });
+    return containerService.stamp(id, companyID, userID, role, kind, { seal, plate, recordedAt, clientRequestId, overrideReason });
+  },
+);
+
+interface ContainerCustomsUnloadRequest {
+  id: string;
+  /** officer · authorised · cleared */
+  how: string;
+  /** The T1 the box came under; "" or left out when none. */
+  t1Mrn?: string;
+  /** The seal as it arrived on the door ("none" when it came unsealed). */
+  sealArrived: string;
+  /** Needed when the seal on the door is not the one on the papers: what customs said. */
+  note?: string;
+}
+
+// The customs step before an import box is stripped (Owl Council 2, C7): how customs let us unload,
+// the T1 and the seal as it arrived - who and when. The stripping starts only after it.
+export const warehouseContainerCustomsUnload = api(
+  { expose: true, auth: true, method: "POST", path: "/warehouse-concept/containers/:id/customs-unload" },
+  async ({ id, how, t1Mrn, sealArrived, note }: ContainerCustomsUnloadRequest): Promise<ContainerResponse> => {
+    const { companyID, userID } = getAuthData()!;
+    return { container: await containerService.recordCustomsUnload(id, companyID, userID, { how, t1Mrn, sealArrived, note }) };
+  },
+);
+
+// A manager clears a wrong customs step, with a reason, while the stripping has not started.
+export const warehouseContainerCustomsUnloadVoid = api(
+  { expose: true, auth: true, method: "POST", path: "/warehouse-concept/containers/:id/customs-unload/void" },
+  async ({ id, reason }: { id: string; reason: string }): Promise<ContainerResponse> => {
+    const { companyID, userID, role } = getAuthData()!;
+    return { container: await containerService.voidCustomsUnload(id, companyID, userID, role, reason) };
+  },
+);
+
+interface ContainerVgmSentRequest {
+  id: string;
+  /** The box's tare from its door, kg; left out keeps the one recorded. */
+  tareKg?: number | null;
+  /** Dunnage, lashing and packing in the box, kg; left out keeps the one recorded. */
+  dunnageKg?: number | null;
+}
+
+// "VGM sent" for an export container (Owl Council 2, C13 / W7): the gross weight is worked out from
+// the stuffed houses' re-weighs with the dunnage and the tare - never typed.
+export const warehouseContainerVgmSent = api(
+  { expose: true, auth: true, method: "POST", path: "/warehouse-concept/containers/:id/vgm-sent" },
+  async ({ id, tareKg, dunnageKg }: ContainerVgmSentRequest): Promise<ContainerResponse> => {
+    const { companyID, userID } = getAuthData()!;
+    return { container: await containerService.sendVgm(id, companyID, userID, { tareKg, dunnageKg }) };
+  },
+);
+
+// The seal recorded at the close, onto the container's Master Job line again (Owl Council 2, W9) -
+// when it could not be sent at the close.
+export const warehouseContainerSealBack = api(
+  { expose: true, auth: true, method: "POST", path: "/warehouse-concept/containers/:id/seal-back" },
+  async ({ id }: { id: string }): Promise<ContainerResponse> => {
+    const { companyID, userID } = getAuthData()!;
+    return { container: (await containerService.sendSealBack(id, companyID, userID)).container };
   },
 );
 

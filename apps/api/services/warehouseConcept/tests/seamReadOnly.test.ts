@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { warehouseStates, type StateRecord } from "../services/warehouseState";
+import { warehouseStates, type StateExtras, type StateRecord } from "../services/warehouseState";
 import { sailingsOfHouses } from "../services/container.service";
 import { containerNumberCheck, normalizeContainerNumber } from "../../../lib/containerNumber";
 
@@ -78,6 +78,28 @@ describe("where a shipment's cargo stands in the warehouse", () => {
       ["s1", "new", "at_gate", 1],
       ["s2", "other", "expected", 0],
     ]);
+  });
+});
+
+describe("what the warehouse measured, and storage past free time (F4 / F7)", () => {
+  const extras = (over: Partial<StateExtras> = {}): StateExtras => ({
+    reweigh: { weighedKg: 1062, variancePct: 0.062, flagged: true },
+    remeasured: { colli: 10, kg: 1000, cbm: 4.8 },
+    storage: { started: true, stopped: false, chargeableDays: 9, estimatedCzk: 1980 },
+    ...over,
+  });
+  const one = (x: StateExtras, rec = {}) => warehouseStates([record({ gateIn: at("2026-11-02T08:00:00Z"), ...rec })], new Map(), new Map([["m1", x]]))[0]!;
+
+  it("says the latest re-weigh, whether beyond the tolerance, and the remeasured lines' totals", () => {
+    expect(one(extras()).measured).toEqual({ weighedKg: 1062, weighedVariancePct: 0.062, weighedFlagged: true, remeasured: { colli: 10, kg: 1000, cbm: 4.8 } });
+    expect(one(extras({ reweigh: null, remeasured: null })).measured).toEqual({ weighedKg: null, weighedVariancePct: null, weighedFlagged: false, remeasured: null });
+  });
+
+  it("says storage past free time while the cargo is here; none within free time or once it has left", () => {
+    expect(one(extras()).storage).toEqual({ chargeableDays: 9, estimatedCzk: 1980 });
+    expect(one(extras({ storage: { started: true, stopped: false, chargeableDays: 0, estimatedCzk: 0 } })).storage).toBeNull();
+    expect(one(extras({ storage: { started: true, stopped: true, chargeableDays: 9, estimatedCzk: 1980 } })).storage).toBeNull();
+    expect(one(extras(), { impRelease: at("2026-11-20T08:00:00Z") }).storage).toBeNull();
   });
 });
 

@@ -421,7 +421,7 @@ function AddHouses({
   onAdd,
 }: {
   /** The container the houses are added to: a position booked under its number or Master B/L is marked. */
-  container: { number: string; mblNumber: string };
+  container: Parameters<typeof houseMatch>[0];
   /** The candidates that belong in it by their papers: ticked when the picker opens. */
   matching: string[];
   candidates: ReturnType<typeof useGateLog>["movements"];

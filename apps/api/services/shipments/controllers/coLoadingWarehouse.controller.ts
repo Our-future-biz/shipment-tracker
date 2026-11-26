@@ -22,6 +22,15 @@ interface CoLoadingWarehouseState {
   shortColli: number;
   /** The shipment has more live gate records than this one. */
   more: number;
+  /** What the warehouse measured: the latest re-weigh (and whether beyond the tolerance), the remeasured lines' totals. */
+  measured: {
+    weighedKg: number | null;
+    weighedVariancePct: number | null;
+    weighedFlagged: boolean;
+    remeasured: { colli: number; kg: number; cbm: number } | null;
+  };
+  /** Storage past free time while the cargo is still here; null otherwise. */
+  storage: { chargeableDays: number; estimatedCzk: number } | null;
 }
 
 interface CoLoadingWarehouseStatesResponse {
@@ -33,6 +42,8 @@ interface CoLoadingWarehouseStatesResponse {
   shown: boolean;
   /** One line per shipment that has a live gate record. */
   states: CoLoadingWarehouseState[];
+  /** The warehouse's tolerance on weight and volume, in percent. */
+  tolerancePct: number;
 }
 
 // The "Warehouse" column of a sailing's Linked shipments (Owl Council 2, T14): where each house's
@@ -43,14 +54,14 @@ export const coLoadingWarehouseStates = api(
   async ({ shipmentIds }: CoLoadingWarehouseStatesRequest): Promise<CoLoadingWarehouseStatesResponse> => {
     const { role } = getAuthData()!;
     const ids = [...new Set(shipmentIds)];
-    if (!ids.length) return { shown: false, states: [] };
+    if (!ids.length) return { shown: false, states: [], tolerancePct: 5 };
     try {
-      const { states, switched } = await warehouseConcept._internalWarehouseStates({ shipmentIds: ids });
+      const { states, switched, tolerancePct } = await warehouseConcept._internalWarehouseStates({ shipmentIds: ids });
       const shown = switched || seesConcepts(role);
-      return { shown, states: shown ? states : [] };
+      return { shown, states: shown ? states : [], tolerancePct };
     } catch (err) {
       log.warn(err, "co-loading: the warehouse's states could not be read");
-      return { shown: false, states: [] };
+      return { shown: false, states: [], tolerancePct: 5 };
     }
   },
 );

@@ -22,7 +22,7 @@ import { linkedCount } from "@/app/shipments/_components/MasterJobDialog";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
 import { useCoLoadingWarehouseStates } from "@/hooks/useCoLoadingWarehouseStates";
-import { isWarehouseState, WAREHOUSE_STATE_TONE, warehouseStateHint, warehouseStateWords, type ShipmentWarehouseState } from "../_lib/warehouseState";
+import { isWarehouseState, measuredLines, storageWords, WAREHOUSE_STATE_TONE, warehouseStateHint, warehouseStateWords, type ShipmentWarehouseState } from "../_lib/warehouseState";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { businessToday, formatDate, formatDateTime } from "@/lib/date";
 import { placeCodeOf } from "@/lib/places";
@@ -89,16 +89,35 @@ export function SailingShipmentsTab({
   const shipments = sortBy ? [...linked].sort((a, b) => figuresOf(b)[sortBy] - figuresOf(a)[sortBy]) : linked;
   // Where each one's cargo stands in our own warehouse: shown only for a company that works in Warehouse Concept.
   const warehouse = useCoLoadingWarehouseStates(linked.map((s) => s.id));
-  const warehouseCell = (w: ShipmentWarehouseState | undefined) =>
-    !w ? (
-      <Tooltip title="The warehouse has no record of this shipment">{EMPTY_CELL}</Tooltip>
-    ) : (
-      <Tooltip title={warehouseStateHint(w, formatDateTime)}>
-        <span>
-          <Pill tone={isWarehouseState(w.state) ? WAREHOUSE_STATE_TONE[w.state] : "slate"}>{warehouseStateWords(w)}</Pill>
-        </span>
-      </Tooltip>
+  const warehouseCell = (w: ShipmentWarehouseState | undefined, declared: { weightKg: number; volumeCbm: number }) => {
+    if (!w) return <Tooltip title="The warehouse has no record of this shipment">{EMPTY_CELL}</Tooltip>;
+    // What the warehouse measured beside what was declared (Owl Council 2, F4), and storage past free time (F7).
+    const lines = measuredLines(w, declared, warehouse.tolerancePct);
+    const storage = storageWords(w);
+    return (
+      <div className="flex flex-col items-start gap-0.5">
+        <Tooltip title={warehouseStateHint(w, formatDateTime)}>
+          <span>
+            <Pill tone={isWarehouseState(w.state) ? WAREHOUSE_STATE_TONE[w.state] : "slate"}>{warehouseStateWords(w)}</Pill>
+          </span>
+        </Tooltip>
+        {lines.map((l) => (
+          <span
+            key={l.text}
+            className={`whitespace-normal text-[11px] tabular-nums ${l.over ? "font-semibold text-red-600" : "text-slate-500"}`}
+            title={l.over ? `More than the warehouse's ${warehouse.tolerancePct} % tolerance off the declared figure — the co-loader bills what was measured` : undefined}
+          >
+            {l.text}
+          </span>
+        ))}
+        {storage && (
+          <span className="whitespace-normal text-[11px] font-semibold text-amber-700" title="Bill it, unless we rolled the cargo ourselves">
+            {storage}
+          </span>
+        )}
+      </div>
     );
+  };
   // On a sailing set to Departed or later: the shipments whose status still says they have not sailed.
   const behind = stageHasLeft(sailing) ? linked.filter((s) => statusBeforeDeparture(s.status)) : [];
   // Where each stands in the box, marked by hand (Owl Council 2, L1): what "sailed" and the load list go by.
@@ -391,7 +410,7 @@ export function SailingShipmentsTab({
                   )}
                 </td>
                 {/* Read-only, from the warehouse (Owl Council 2, T14): expected, at the gate, received, short, released. */}
-                {warehouse.shown && <td className={TD}>{warehouseCell(warehouse.byShipment.get(s.id))}</td>}
+                {warehouse.shown && <td className={TD}>{warehouseCell(warehouse.byShipment.get(s.id), { weightKg, volumeCbm })}</td>}
                 {/* A figure that is missing is a dash, never a 0. */}
                 <td className={`${TD} text-right tabular-nums`}>{colli > 0 ? colli.toLocaleString("en-US") : EMPTY_CELL}</td>
                 <td className={`${TD} text-right tabular-nums`}>{weightKg > 0 ? tableKg(weightKg) : EMPTY_CELL}</td>

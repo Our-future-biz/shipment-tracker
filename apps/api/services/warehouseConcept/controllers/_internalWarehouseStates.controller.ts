@@ -3,8 +3,13 @@ import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { gateExceptionRepository } from "../repositories/gateException.repository";
+import { reweighRepository } from "../repositories/reweigh.repository";
+import { warehouseSectionRepository } from "../repositories/warehouseSection.repository";
 import { warehouseSwitchService } from "../services/warehouseSwitch.service";
-import { warehouseStates, type ShipmentWarehouseState } from "../services/warehouseState";
+import { settingsService } from "../services/settings.service";
+import { movementStorage } from "../services/storage";
+import { remeasureTotals } from "../services/remeasure";
+import { warehouseStates, type ShipmentWarehouseState, type StateExtras } from "../services/warehouseState";
 
 interface WarehouseStatesRequest {
   /** The shipments asked about; ids that are not uuids are left out. */
@@ -16,19 +21,54 @@ interface WarehouseStatesResponse {
   states: ShipmentWarehouseState[];
   /** The company works in Warehouse Concept (switched, and its cut-over day has come): only then is this its real warehouse. */
   switched: boolean;
+  /** The company's tolerance on weight and volume, in percent (a remeasurement beyond it is a variance). */
+  tolerancePct: number;
 }
 
-// Internal API of the warehouse for Co-Loading (Owl Council 2, T14): where each shipment's cargo
-// stands - expected, at the gate, received, short, released - read from its live gate record.
+// Internal API of the warehouse for Co-Loading and the job's Costs (Owl Council 2, T14 / F4 / F7):
+// where each shipment's cargo stands - expected, at the gate, received, short, released - what the
+// warehouse measured, and storage past free time, read from its live gate record.
 // READ ONLY. The company is the caller's, never the request's.
 export const _internalWarehouseStates = api(
   { expose: false, auth: true, method: "POST", path: "/internal/warehouse-concept/states" },
   async ({ shipmentIds }: WarehouseStatesRequest): Promise<WarehouseStatesResponse> => {
     const { companyID } = getAuthData()!;
-    const [rows, switched] = await Promise.all([gateMovementRepository.listForShipments(shipmentIds, companyID), warehouseSwitchService.switched(companyID)]);
-    const exceptions = await gateExceptionRepository.listForMovements(rows.map((r) => r.id), companyID);
+    const [rows, switched, settings] = await Promise.all([
+      gateMovementRepository.listForShipments(shipmentIds, companyID),
+      warehouseSwitchService.switched(companyID),
+      settingsService.effective(companyID).catch(() => null),
+    ]);
+    const ids = rows.map((r) => r.id);
+    const [exceptions, reweighs, sections] = await Promise.all([
+      gateExceptionRepository.listForMovements(ids, companyID),
+      reweighRepository.listForMovements(ids, companyID),
+      warehouseSectionRepository.listForTaskIds(companyID, "job", rows.map((r) => r.warehouseTaskId).filter((x): x is string => !!x)),
+    ]);
     const short = new Map<string, number>();
     for (const e of exceptions) if (e.type === "Short" && e.status === "open") short.set(e.movementId, (short.get(e.movementId) ?? 0) + (e.pieces || 0));
-    return { states: warehouseStates(rows.map((r) => ({ ...r, ref: r.positionRef || r.gateRef })), short), switched };
+    const extras = new Map<string, StateExtras>();
+    const now = new Date();
+    for (const r of rows) {
+      const rw = reweighs.find((x) => x.movementId === r.id);
+      const data = sections.find((s) => s.taskId === r.warehouseTaskId)?.data as Record<string, unknown> | undefined;
+      let remeasured: StateExtras["remeasured"] = null;
+      try {
+        const t = data?.remeasure_rows ? remeasureTotals(data.remeasure_rows) : null;
+        if (t && (t.pieces > 0 || t.weightKg > 0 || t.cbm > 0)) remeasured = { colli: t.pieces, kg: t.weightKg, cbm: t.cbm };
+      } catch {
+        remeasured = null;
+      }
+      const s = movementStorage(r, now);
+      extras.set(r.id, {
+        reweigh: rw ? { weighedKg: rw.weighedKg, variancePct: rw.variancePct, flagged: rw.flagged } : null,
+        remeasured,
+        storage: { started: s.started, stopped: s.stopped, chargeableDays: s.chargeableDays, estimatedCzk: s.estimatedCzk },
+      });
+    }
+    return {
+      states: warehouseStates(rows.map((r) => ({ ...r, ref: r.positionRef || r.gateRef })), short, extras),
+      switched,
+      tolerancePct: settings?.tolerancePct ?? 5,
+    };
   },
 );

@@ -12,7 +12,8 @@ import {
 import { gateMovementRepository, type GateMovementRow } from "../repositories/gateMovement.repository";
 import { shipmentOutboxRepository } from "../repositories/shipmentOutbox.repository";
 import { addDays, movementStorage, pragueDate } from "./storage";
-import { directionFits, equipmentCapacityCbm } from "./containerRules";
+import { directionFits, equipmentCapacityCbm, equipmentType } from "./containerRules";
+import { shipments } from "~encore/clients";
 import { planningShareFor } from "./planningShare";
 import { normalizeContainerNumber } from "../../../lib/containerNumber";
 import { containerService, houseRaceError } from "./container.service";
@@ -21,6 +22,7 @@ import { isManager, userName } from "./users";
 import { sql } from "drizzle-orm";
 import { warehouseContainerTable } from "../schemas/warehouseRecords.schema";
 import type { GateEvent } from "../schemas/gateMovement.schema";
+import type { MasterJobBoxItem } from "../interfaces/records.interfaces";
 import {
   DOCK_SLOT_DEFAULT_MIN,
   DOCK_SLOT_MAX_MIN,
@@ -132,7 +134,7 @@ class WarehouseRecordsService {
   // written in one transaction, so a house refused (the position taken by another container at
   // the same moment) leaves no container behind. The new row is seen by no one else until the
   // commit, so it needs no lock of its own; the position is locked and checked in addPositionsInTx.
-  async createContainer(companyId: string, input: WarehouseContainerInput, userId = "") {
+  async createContainer(companyId: string, input: WarehouseContainerInput, userId = "", extra: { masterJobId?: string; events?: GateEvent[] } = {}) {
     if (!input.number?.trim()) throw APIError.invalidArgument("Container number is required");
     // Read before the transaction for the direction it gives and to answer "not found" early; it is
     // read again under its lock in the transaction.
@@ -151,7 +153,11 @@ class WarehouseRecordsService {
         // then finds the position taken.
         if (movement) await gateMovementRepository.lockLive(tx, [movement.id], companyId);
         await refuseNumberTaken(tx, companyId, fields.number);
-        const row = await containerRepository.insertTx(tx, companyId, fields as Omit<typeof warehouseContainerTable.$inferInsert, "companyId">);
+        const row = await containerRepository.insertTx(tx, companyId, {
+          ...(fields as Omit<typeof warehouseContainerTable.$inferInsert, "companyId">),
+          ...(extra.masterJobId ? { masterJobId: extra.masterJobId } : {}),
+          ...(extra.events?.length ? { events: extra.events } : {}),
+        });
         if (movement) {
           await this.checkRegisterLink(tx, companyId, row.direction, movement);
           await containerService.addPositionsInTx(tx, row, companyId, by, [movement.id], { fromRegister: true });
@@ -162,6 +168,68 @@ class WarehouseRecordsService {
       throw houseRaceError(err);
     }
     return this.containerById(id, companyId);
+  }
+
+  /**
+   * A Master Job as the "From a master job" form shows it (Owl Council 2, L7 / W9): its booking, Master
+   * B/L, vessel and container lines, each with whether a live warehouse container of that number exists.
+   */
+  async masterJobBox(companyId: string, mczNumber: string): Promise<MasterJobBoxItem> {
+    const mcz = (mczNumber ?? "").trim();
+    if (!mcz) throw APIError.invalidArgument("Type the master job's MCZ number");
+    const [box] = (await shipments._internalMasterJobBoxes({ mczNumbers: [mcz] })).masterJobs;
+    if (!box) throw APIError.notFound(`No master job ${mcz}`);
+    const live = await containerRepository.listForCompany(companyId, 5000);
+    const open = new Map(live.filter((c) => !c.gateOutAt).map((c) => [normalizeContainerNumber(c.number), c.id]));
+    return {
+      id: box.id,
+      mczNumber: box.mczNumber,
+      tradeDirection: box.tradeDirection,
+      bookingNumber: box.bookingNumber,
+      masterBolNumber: box.masterBolNumber,
+      vessel: box.vessel,
+      voyage: box.voyage,
+      pod: box.pod,
+      containers: box.containers.map((l) => ({ containerNumber: l.containerNumber, sealNumber: l.sealNumber, type: l.type, houses: l.shipmentIds.length, inWarehouse: open.get(normalizeContainerNumber(l.containerNumber)) ?? null })),
+    };
+  }
+
+  /**
+   * A warehouse container made from a Master Job's container line (L7 / W9): its number, type and the
+   * Master Job's booking, Master B/L, vessel, Port of Discharge and carrier are taken from the Master
+   * Job - nothing typed again. An import box keeps the line's seal as the seal on the papers (the seal
+   * on the door is recorded at the customs step); an export box gets its seal at the close, which then
+   * goes back onto the line. The houses on the line are offered first (and ticked) in the house picker.
+   */
+  async createFromMasterJob(companyId: string, userId: string, mczNumber: string, containerNumber: string) {
+    const mcz = (mczNumber ?? "").trim();
+    const [box] = mcz ? (await shipments._internalMasterJobBoxes({ mczNumbers: [mcz] })).masterJobs : [];
+    if (!box) throw APIError.notFound(`No master job ${mcz || "named"}`);
+    const line = box.containers.find((l) => normalizeContainerNumber(l.containerNumber) === normalizeContainerNumber(containerNumber));
+    if (!line) throw APIError.notFound(`Master job ${box.mczNumber} has no container ${containerNumber}`);
+    const direction = /export/i.test(box.tradeDirection) ? "Loading" : "Unloading";
+    const by = await userName(userId);
+    return this.createContainer(
+      companyId,
+      {
+        number: line.containerNumber,
+        equipment: equipmentType(line.type),
+        direction,
+        seal: direction === "Unloading" ? line.sealNumber : "",
+        bookingNumber: box.bookingNumber,
+        mblNumber: box.masterBolNumber,
+        vessel: box.vessel,
+        voyage: box.voyage,
+        masterJob: box.mczNumber,
+        dischargePort: box.pod,
+        carrier: box.shippingLine,
+      },
+      userId,
+      {
+        masterJobId: box.id,
+        events: [{ kind: "fromMasterJob", label: `Made from master job ${box.mczNumber}, container ${line.containerNumber} (${line.shipmentIds.length} house${line.shipmentIds.length === 1 ? "" : "s"} on it)`, at: new Date().toISOString(), by }],
+      },
+    );
   }
 
   // The register form's position becomes a house of the container: only the direction and the

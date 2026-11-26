@@ -180,6 +180,15 @@ class WarehouseSectionRepository extends TenantRepository<typeof warehouseSectio
   }
 
   // Live sections of one kind that belong to positions, for the worklist summary.
+  /** The sections of these tasks (the remeasured lines of a few positions). */
+  async listForTaskIds(companyId: string, section: string, taskIds: string[]) {
+    if (!taskIds.length) return [];
+    return db
+      .select({ taskId: s.taskId, data: s.data })
+      .from(s)
+      .where(and(live(companyId, section), inArray(s.taskId, taskIds)));
+  }
+
   async listForTasks(companyId: string, section: string) {
     return db
       .select({ taskId: s.taskId, data: s.data, version: s.version, updatedAt: s.updatedAt })

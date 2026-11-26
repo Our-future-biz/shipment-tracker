@@ -1,0 +1,280 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { Button, Input, Modal, Radio } from "antd";
+import type { useWarehouseContainer, WarehouseContainer } from "@/hooks/useWarehouseRecords";
+import { DecimalInput } from "@/components/DecimalInput";
+import { formatDateTime } from "@/lib/date";
+import { useToast } from "@/lib/toast";
+import { HINT, LABEL_TEXT, LINK, REF } from "@/styles/ui";
+import { Badge, errorMessage } from "@/app/warehouse-concept/gate-log/_lib/gate";
+import { btnDefault, btnPrimary } from "@/app/warehouse-concept/gate-log/_components/job/fields";
+import { ReasonModal } from "@/app/warehouse-concept/gate-log/_components/job/ReleaseGatesPanel";
+import { MRN_PLACEHOLDER } from "@/app/warehouse-concept/gate-log/_lib/customsMrn";
+import { CUSTOMS_UNLOAD_HOWS, CUSTOMS_UNLOAD_LABEL, customsUnloadProblem, kgWords, sealDiffers, type CustomsUnloadDraft } from "@/app/warehouse-concept/_lib/containerSeam";
+import { Card } from "../tabs/shared";
+
+// Where the box meets the warehouse (Owl Council 2, step 10): the customs step before an import box
+// is stripped (C7), the VGM worked out from the stuffed houses (C13 / W7), what an export box may not
+// leave without (C5), and the Master Job the box is, with its seal sent back (L7 / W9).
+
+type Api = ReturnType<typeof useWarehouseContainer>;
+
+const EMPTY_UNLOAD: CustomsUnloadDraft = { how: "", t1Mrn: "", sealArrived: "", note: "" };
+
+/** "How did customs let us unload this box?" - on the container page and in floor mode. */
+export function CustomsUnloadModal({ c, open, saving, onClose, onSubmit }: { c: WarehouseContainer; open: boolean; saving: boolean; onClose: () => void; onSubmit: (d: CustomsUnloadDraft) => Promise<unknown> }) {
+  const [d, setD] = useState<CustomsUnloadDraft>(EMPTY_UNLOAD);
+  const problem = customsUnloadProblem(d, c.seal);
+  const differs = sealDiffers(c.seal, d.sealArrived);
+  const set = (patch: Partial<CustomsUnloadDraft>) => setD((x) => ({ ...x, ...patch }));
+  return (
+    <Modal
+      open={open}
+      title={`Customs before stripping — ${c.number}`}
+      okText="Record the customs step"
+      okButtonProps={{ disabled: problem !== null }}
+      confirmLoading={saving}
+      onCancel={onClose}
+      onOk={async () => {
+        try {
+          await onSubmit(d);
+          setD(EMPTY_UNLOAD);
+          onClose();
+        } catch {
+          // The caller reports it; the form keeps what was typed.
+        }
+      }}
+      destroyOnHidden
+    >
+      <p className={`${HINT} mt-0`}>The stripping starts once this is recorded — with your name and the time, in the container&rsquo;s history.</p>
+      <Radio.Group className="flex flex-col gap-1.5" value={d.how} onChange={(e) => set({ how: e.target.value })} aria-label="How customs let us unload">
+        {CUSTOMS_UNLOAD_HOWS.map((h) => (
+          <Radio key={h} value={h}>
+            {CUSTOMS_UNLOAD_LABEL[h]}
+          </Radio>
+        ))}
+      </Radio.Group>
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className="flex flex-col gap-1">
+          <span className={LABEL_TEXT}>Seal on the door</span>
+          <Input aria-label="Seal as it arrived on the door" maxLength={50} className="tabular-nums" placeholder={c.seal ? `papers: ${c.seal}` : 'or "none"'} value={d.sealArrived} onChange={(e) => set({ sealArrived: e.target.value })} />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className={LABEL_TEXT}>T1 MRN (when it came under a T1)</span>
+          <Input aria-label="T1 MRN" maxLength={30} className="tabular-nums" placeholder={MRN_PLACEHOLDER} value={d.t1Mrn} onChange={(e) => set({ t1Mrn: e.target.value })} />
+        </label>
+      </div>
+      {differs && (
+        <p className="mb-0 mt-2 text-[13px] font-semibold text-red-600">
+          The seal on the door is not the one on the papers ({c.seal}). Tell customs before anything is unloaded.
+        </p>
+      )}
+      <label className="mt-3 flex flex-col gap-1">
+        <span className={LABEL_TEXT}>Note{differs ? " (required: what customs said)" : ""}</span>
+        <Input.TextArea aria-label="Note on the customs step" autoSize={{ minRows: 2, maxRows: 4 }} maxLength={500} value={d.note} onChange={(e) => set({ note: e.target.value })} />
+      </label>
+      {problem && <p className={`${HINT} mb-0 mt-2`}>{problem}</p>}
+    </Modal>
+  );
+}
+
+/** The customs step of an import box, on its page: recorded (who, how, the seal) or still to do. */
+export function CustomsStepCard({ c, api, manager }: { c: WarehouseContainer; api: Api; manager: boolean }) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [voiding, setVoiding] = useState(false);
+  const u = c.customs.unload;
+  return (
+    <Card
+      title="Customs before stripping"
+      extra={u ? <Badge tone={c.customs.sealDiffers ? "r" : "g"}>{c.customs.sealDiffers ? "Seal differs" : "Recorded"}</Badge> : <Badge tone="a">Needed before the stripping</Badge>}
+    >
+      {u ? (
+        <div className="text-[13px]">
+          <div className="font-semibold text-slate-900">{u.label}</div>
+          <div className={HINT}>
+            {formatDateTime(u.at)}
+            {u.by ? ` · ${u.by}` : ""}
+          </div>
+          <div className="mt-1 flex flex-wrap gap-x-4 text-slate-700">
+            <span>
+              Seal on the door <span className={`${REF} font-semibold`}>{c.customs.sealArrived}</span>
+              {c.seal ? <span className={HINT}> · papers {c.seal}</span> : null}
+            </span>
+            {c.customs.t1Mrn && (
+              <span>
+                T1 <span className={`${REF} font-semibold`}>{c.customs.t1Mrn}</span>
+              </span>
+            )}
+          </div>
+          {u.note && <div className="mt-1 text-slate-700">{u.note}</div>}
+          {manager && !c.strippingStartedAt && (
+            <button type="button" className={`${btnDefault} mt-2`} onClick={() => setVoiding(true)}>
+              Clear the customs step…
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-[13px] text-slate-700">Who let us unload, the T1 it came under, and the seal as it arrived on the door against the seal on the papers{c.seal ? ` (${c.seal})` : ""}.</span>
+          <button type="button" className={btnPrimary} disabled={!!c.gateOutAt} onClick={() => setOpen(true)}>
+            Record the customs step…
+          </button>
+        </div>
+      )}
+      <CustomsUnloadModal
+        c={c}
+        open={open}
+        saving={api.customsUnload.isPending}
+        onClose={() => setOpen(false)}
+        onSubmit={(d) =>
+          api.customsUnload
+            .mutateAsync({ how: d.how, sealArrived: d.sealArrived.trim(), ...(d.t1Mrn.trim() ? { t1Mrn: d.t1Mrn.trim() } : {}), ...(d.note.trim() ? { note: d.note.trim() } : {}) })
+            .then(() => toast.success("Customs step recorded — the stripping can start"))
+            .catch((e) => {
+              toast.error(errorMessage(e, "Failed to record the customs step"));
+              throw e;
+            })
+        }
+      />
+      <ReasonModal
+        open={voiding}
+        title="Clear the customs step"
+        hint="The step is cleared and has to be recorded again before the stripping. Who, when and the reason are logged."
+        okText="Clear"
+        danger
+        minLength={5}
+        onClose={() => setVoiding(false)}
+        onSubmit={(reason) =>
+          api.voidCustomsUnload
+            .mutateAsync(reason)
+            .then(() => toast.success("Customs step cleared — logged on the container"))
+            .catch((e) => {
+              toast.error(errorMessage(e, "Failed to clear the customs step"));
+              throw e;
+            })
+        }
+      />
+    </Card>
+  );
+}
+
+/** The VGM of an export box: the stuffed houses' weights, the tare and dunnage, and "VGM sent". */
+export function VgmCard({ c, api }: { c: WarehouseContainer; api: Api }) {
+  const toast = useToast();
+  const v = c.vgm;
+  const [tare, setTare] = useState<number | null>(v.tareKg);
+  const [dunnage, setDunnage] = useState<number | null>(v.dunnageKg || null);
+  const shown = tare !== null && tare > 0 ? Math.round((tare + v.cargoKg + (dunnage ?? 0)) * 10) / 10 : null;
+  const done = !!v.sent && !v.sentDiffers;
+  const send = () =>
+    api.sendVgm
+      .mutateAsync({ tareKg: tare, dunnageKg: dunnage ?? 0 })
+      .then((res) => toast.success(`VGM sent: ${kgWords(res.container.vgm.vgmKg)} — logged on the container`))
+      .catch((e) => toast.error(errorMessage(e, "Failed to send the VGM")));
+  return (
+    <Card
+      title="VGM"
+      extra={v.sent ? <Badge tone={v.sentDiffers ? "r" : "g"}>{v.sentDiffers ? "Sent — the weight changed since" : `Sent ${kgWords(v.sent.kg)}`}</Badge> : <Badge tone="a">Not sent</Badge>}
+    >
+      {v.houses.length === 0 ? (
+        <div className={HINT}>Nothing is stuffed yet — the VGM is the stuffed houses&rsquo; weight with the box.</div>
+      ) : (
+        <div className="text-[13px]">
+          <ul className="m-0 list-none p-0">
+            {v.houses.map((h) => (
+              <li key={h.movementId} className="flex justify-between gap-3 border-b border-slate-100 py-1 last:border-b-0">
+                <span className={`${REF} font-semibold`}>{h.ref}</span>
+                <span className="tabular-nums">
+                  {kgWords(h.kg)} <span className={h.source === "gate" ? "text-amber-700" : HINT}>{h.source === "reweigh" ? "re-weighed" : "gate record — not re-weighed"}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3 flex flex-wrap items-end gap-3">
+            <label className="flex flex-col gap-1">
+              <span className={LABEL_TEXT}>Tare (kg, on the door)</span>
+              <DecimalInput aria-label="Tare in kg" min={0} max={10_000} precision={1} className="!w-[140px]" value={tare} disabled={!!c.gateOutAt} onChange={(x) => setTare(typeof x === "number" ? x : null)} />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className={LABEL_TEXT}>Dunnage and lashing (kg)</span>
+              <DecimalInput aria-label="Dunnage in kg" min={0} max={10_000} precision={1} className="!w-[140px]" value={dunnage} disabled={!!c.gateOutAt} onChange={(x) => setDunnage(typeof x === "number" ? x : null)} />
+            </label>
+            <div className="flex flex-col">
+              <span className={LABEL_TEXT}>VGM</span>
+              <span className="text-[16px] font-semibold tabular-nums text-slate-900">{kgWords(shown)}</span>
+              <span className={HINT}>cargo {kgWords(v.cargoKg)}</span>
+            </div>
+            {!c.gateOutAt && (
+              <Button type={done ? "default" : "primary"} loading={api.sendVgm.isPending} disabled={tare === null || tare <= 0} onClick={send}>
+                {v.sent ? "Send the VGM again" : "Mark VGM as sent"}
+              </Button>
+            )}
+          </div>
+          {v.notReweighed > 0 && (
+            <p className="mb-0 mt-2 text-[12px] text-amber-700">
+              {v.notReweighed} house{v.notReweighed === 1 ? " is" : "s are"} counted at the gate record&rsquo;s weight — not re-weighed.
+            </p>
+          )}
+          {v.sent && (
+            <p className={`${HINT} mb-0 mt-1`}>
+              Sent {formatDateTime(v.sent.at)}
+              {v.sent.by ? ` by ${v.sent.by}` : ""} as {kgWords(v.sent.kg)}
+              {v.sentDiffers ? ` — the box now weighs ${kgWords(v.vgmKg)}: send it again before the gate-out.` : "."}
+            </p>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** What the export box may not leave without (the gate-out dialog and the container page). */
+export function GateOutIssues({ issues, manager }: { issues: string[]; manager: boolean }) {
+  if (!issues.length) return null;
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800">
+      <div className="font-semibold">Not ready to leave:</div>
+      <ul className="m-0 mt-1 list-disc pl-5">
+        {issues.map((i) => (
+          <li key={i}>{i}</li>
+        ))}
+      </ul>
+      <div className="mt-1 text-[12px]">{manager ? "You can let it go anyway with a reason, kept in its history." : "A manager can let it go anyway with a reason."}</div>
+    </div>
+  );
+}
+
+/** The Master Job the box is, in the container page's header, with whether its seal went back. */
+export function MasterJobLine({ c, api }: { c: WarehouseContainer; api: Api }) {
+  const toast = useToast();
+  const mj = c.fromMasterJob;
+  if (!mj) return null;
+  const sealOwed = !!c.closedAt && !!c.seal.trim() && c.masterSealSent !== c.seal.trim();
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2">
+      Master job{" "}
+      <Link href={`/master-jobs?open=${mj.id}`} className={`${REF} ${LINK} font-semibold`}>
+        {mj.mczNumber || "—"}
+      </Link>
+      {!mj.line && <Badge tone="a" title="The master job no longer lists this container, or could not be read">not on the master job</Badge>}
+      {c.closedAt && c.seal && c.masterSealSent === c.seal.trim() && <span className={HINT}>· seal sent back</span>}
+      {sealOwed && (
+        <button
+          type="button"
+          className={`${btnDefault} !py-0`}
+          onClick={() =>
+            api.sealBack
+              .mutateAsync()
+              .then(() => toast.success("Seal sent to the master job"))
+              .catch((e) => toast.error(errorMessage(e, "The seal could not be sent")))
+          }
+        >
+          Send the seal to the master job
+        </button>
+      )}
+    </span>
+  );
+}

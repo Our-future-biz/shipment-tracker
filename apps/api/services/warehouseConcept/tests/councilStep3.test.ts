@@ -11,6 +11,7 @@ import { gateMovementRepository } from "../repositories/gateMovement.repository"
 import { reopenChargeableStorage } from "../services/storageSettled.service";
 import { addDays, pragueDate } from "../services/storage";
 import { shipmentData } from "./shipmentFakes";
+import { letUnload } from "./seamHelpers";
 
 // Council Outlay 5, step 3: the warehouse behaviours the managers' cockpit asked for.
 
@@ -66,6 +67,7 @@ describe("the stripping tally opens the Short exception itself (decision 11)", (
     const { c, box, houses } = await importContainer(1);
     const h = houses[0]!;
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     const res = await containerService.tally(box.id, c, user, "user", h, { outcome: "not_arrived", reason: "not on the manifest" });
     expect(res.suggestException).toBeNull();
     const held = await gateMovementService.get(h, c);
@@ -82,6 +84,7 @@ describe("the stripping tally opens the Short exception itself (decision 11)", (
   it("a short count without pieces counted is refused", async () => {
     const { c, box, houses } = await importContainer(1);
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await expect(containerService.tally(box.id, c, user, "user", houses[0]!, { outcome: "short", reason: "seems short" })).rejects.toThrow(/enter the colli counted/);
     expect((await gateMovementService.get(houses[0]!, c)).openExceptions).toBe(0);
   });
@@ -99,6 +102,7 @@ describe("a container with T1 / RDT houses leaves only with their MRN (decision 
     const box = await records.createContainer(c, { number: "TGHU 123 456-0", equipment: "20' DV", direction: "Loading" }, user);
     await containerService.addPositions(box.id, c, user, [id]);
     await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
     await containerService.setStuffed(box.id, c, user, id, true);
     await containerService.stamp(box.id, c, user, "user", "close", { seal: "CZ0084412" });
     await expect(containerService.stamp(box.id, c, user, "user", "gateOut")).rejects.toThrow(/under customs control \(T1 transit\) with no MRN/);
@@ -106,6 +110,8 @@ describe("a container with T1 / RDT houses leaves only with their MRN (decision 
     await gateMovementService.override(id, c, user, "supervisor lets it go");
     await expect(containerService.stamp(box.id, c, user, "user", "gateOut")).rejects.toThrow(/with no MRN/);
     await gateMovementRepository.update(id, c, { mrn: "26CZ510000001234A7" });
+    // The VGM is sent before the box leaves (Owl Council 2, C13); a T1 house leaves under its transit MRN.
+    await containerService.sendVgm(box.id, c, user, { tareKg: 2300 });
     const out = await containerService.stamp(box.id, c, user, "user", "gateOut");
     expect(out.container.status).toBe("Gone out");
   });

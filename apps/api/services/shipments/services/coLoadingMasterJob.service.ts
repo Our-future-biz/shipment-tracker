@@ -51,6 +51,12 @@ class CoLoadingMasterJobService {
         id: detail.masterJob.id,
         mczNumber: detail.masterJob.mczNumber,
         masterBolNumber: detail.masterJob.masterBolNumber,
+        // The box's facts the sailing shows once its Master Job is linked (Owl Council 2, L7): the booking and its closings.
+        bookingNumber: detail.masterJob.bookingNumber ?? "",
+        closingDate: detail.masterJob.closingDate ?? null,
+        closingTime: detail.masterJob.closingTime ?? "",
+        vgmClosing: detail.masterJob.vgmClosing ?? null,
+        vgmClosingTime: detail.masterJob.vgmClosingTime ?? "",
         vessel: detail.masterJob.vessel,
         voyage: detail.masterJob.voyage,
         containers: detail.containers.map((c) => ({ containerNumber: c.containerNumber, sealNumber: c.sealNumber, type: c.type })),

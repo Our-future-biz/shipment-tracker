@@ -6,6 +6,7 @@ import { Alert, App, Input, Select, Checkbox, Tooltip, Modal, Popover } from "an
 import { RemeasureCostsNotice } from "./RemeasureCostsNotice";
 import { RemeasureNotToldNotice } from "@/components/finance/RemeasureNotToldNotice";
 import { ChargesToBillCard } from "@/components/finance/ChargesToBillCard";
+import { ReweighCostsNotice } from "@/components/finance/ReweighCostsNotice";
 import { useMessages } from "@/lib/toast";
 import { CloseOutlined, DeleteOutlined, FileDoneOutlined, PlusOutlined, RollbackOutlined, SendOutlined, DownOutlined, CopyOutlined, WarningOutlined, LockOutlined } from "@ant-design/icons";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -801,6 +802,8 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
       <RemeasureNotToldNotice shipmentId={shipment.id} reference={shipment.jobNumber} />
       {/* What the warehouse did for the job that may be charged, to add as selling lines (Owl Council 2, F5). */}
       <ChargesToBillCard shipmentId={shipment.id} />
+      {/* A re-weigh beyond the tolerance of the declared weight (Owl Council 2, F4). */}
+      <ReweighCostsNotice shipmentId={shipment.id} />
       {billed && (
         <Alert
           className="mb-4"

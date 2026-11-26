@@ -203,7 +203,7 @@ export const useWarehouseContainer = (id: string | undefined) => {
     mutationFn: (movementIds: string[]) => w.warehouseContainerReorder(id!, { movementIds }).then(withContainer),
   });
   const stamp = useMutation({
-    mutationFn: (input: { kind: ContainerStampKind; seal?: string; plate?: string }) => w.warehouseContainerStamp(id!, input).then(withContainer),
+    mutationFn: (input: { kind: ContainerStampKind; seal?: string; plate?: string; overrideReason?: string }) => w.warehouseContainerStamp(id!, input).then(withContainer),
   });
   const setStuffed = useMutation({
     mutationFn: ({ movementId, stuffed }: { movementId: string; stuffed: boolean }) => w.warehouseContainerSetStuffed(id!, movementId, { stuffed }).then(withContainer),
@@ -219,6 +219,19 @@ export const useWarehouseContainer = (id: string | undefined) => {
   });
   const update = useMutation({
     mutationFn: (input: interfaces.WarehouseContainerInput) => w.warehouseContainerUpdate(id!, input).then(withContainer),
+  });
+  // The seam (Owl Council 2, step 10): the customs step before stripping, the VGM from the houses, the seal back to the Master Job.
+  const customsUnload = useMutation({
+    mutationFn: (input: { how: string; t1Mrn?: string; sealArrived: string; note?: string }) => w.warehouseContainerCustomsUnload(id!, input).then(withContainer),
+  });
+  const voidCustomsUnload = useMutation({
+    mutationFn: (reason: string) => w.warehouseContainerCustomsUnloadVoid(id!, { reason }).then(withContainer),
+  });
+  const sendVgm = useMutation({
+    mutationFn: (input: { tareKg?: number | null; dunnageKg?: number | null }) => w.warehouseContainerVgmSent(id!, input).then(withContainer),
+  });
+  const sealBack = useMutation({
+    mutationFn: () => w.warehouseContainerSealBack(id!).then(withContainer),
   });
 
   return {
@@ -236,5 +249,9 @@ export const useWarehouseContainer = (id: string | undefined) => {
     voidTally,
     voidStamp,
     update,
+    customsUnload,
+    voidCustomsUnload,
+    sendVgm,
+    sealBack,
   };
 };

@@ -198,14 +198,15 @@ export async function followCustoms(
     // Cleared in Shipments, with the declaration's MRN on the shipment: outbound cargo's release MRN
     // is taken from it while none is recorded here, with the name behind "cleared" (Owl Council 2,
     // C3: the Customs line of cleared cargo waits for that MRN). One already recorded here is kept.
-    if (f.ok && m.visit === "výdej" && !cleanMrn(m.departureMrn) && f.customsStatus === CUSTOMS_CLEARED && validMrn(f.mrn)) {
+    // Export cargo the same (Owl Council 2, C5): the declaration's MRN is its export MRN, checked at the container gate-out.
+    if (f.ok && (m.visit === "výdej" || m.handling === "Export") && !cleanMrn(m.departureMrn) && f.customsStatus === CUSTOMS_CLEARED && validMrn(f.mrn)) {
       const mrn = cleanMrn(f.mrn);
       const by = await clearedBy(m.shipmentId!, opts.authData);
       const row = await gateMovementRepository.conditionalUpdate(
         m.id,
         companyId,
         { departureMrn: mrn, departureMrnBy: by, shipmentCheckedAt: at },
-        [{ kind: "customsFromShipment", label: `Release MRN from shipment: ${mrn}`, at: at.toISOString(), by: "Shipments", detail: `cleared by ${by}` }],
+        [{ kind: "customsFromShipment", label: `${m.visit === "výdej" ? "Release" : "Export"} MRN from shipment: ${mrn}`, at: at.toISOString(), by: "Shipments", detail: `cleared by ${by}` }],
         sql`${t.departureMrn} = '' AND ${t.impRelease} IS NULL`,
       );
       if (row) {

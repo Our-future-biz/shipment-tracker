@@ -8,9 +8,12 @@ import { SectionCard } from "@/components/SectionCard";
 import { useSailingMasterJob } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
+import { formatDate } from "@/lib/date";
 import { HINT, LABEL_TEXT, LINK, REF } from "@/styles/ui";
 
 const many = (n: number) => (n === 1 ? "1 shipment" : `${n} shipments`);
+/** "24.11.2026 16:00", the date alone when no time is known, "—" when none. */
+const closingText = (date: string | null, time: string) => (date ? `${formatDate(date)}${time ? ` ${time}` : ""}` : "—");
 
 // The sailing's Master Job, on its Linked shipments tab (Council Outlay 14, C2; one per sailing, D16):
 // "Create master job" with the sailing's shipments ticked, or an existing one linked by its MCZ
@@ -81,6 +84,17 @@ export function SailingMasterJobCard({ sailingId, sailingName, closed }: { saili
             <div>
               <div className={LABEL_TEXT}>Master B/L</div>
               <span className="text-[13px] text-slate-900">{masterJob.masterBolNumber || "—"}</span>
+            </div>
+            {/* The booking and its closings, as the Master Job holds them (Owl Council 2, L7: one box, one record). */}
+            <div>
+              <div className={LABEL_TEXT}>Booking</div>
+              <span className="text-[13px] text-slate-900">{masterJob.bookingNumber || "—"}</span>
+            </div>
+            <div>
+              <div className={LABEL_TEXT}>Cargo / VGM closing</div>
+              <span className="text-[13px] text-slate-900">
+                {closingText(masterJob.closingDate, masterJob.closingTime)} / {closingText(masterJob.vgmClosing, masterJob.vgmClosingTime)}
+              </span>
             </div>
             <div>
               <div className={LABEL_TEXT}>Vessel · Voyage</div>
