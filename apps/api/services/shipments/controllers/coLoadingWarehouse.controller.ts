@@ -12,8 +12,10 @@ interface CoLoadingWarehouseStatesRequest {
 /** Where a shipment's cargo stands in the warehouse (warehouseConcept services/warehouseState). */
 interface CoLoadingWarehouseState {
   shipmentId: string;
-  /** expected | at_gate | received | short | released */
+  /** expected | at_gate | received | ready (for pick-up) | short | released */
   state: string;
+  /** Received: what the pick-up still waits for, by the release lines' names (Owl Council 2, S9); [] otherwise. */
+  waitingFor: string[];
   movementId: string;
   /** The warehouse position's reference (WCZ...). */
   ref: string;

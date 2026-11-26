@@ -365,6 +365,32 @@ export interface GatePositionContainer {
   tallyRequired: boolean;
 }
 
+/** Who took the cargo at the WH release (Owl Council 2, C12). */
+export interface GateHandoverItem {
+  driver: string;
+  plate: string;
+  /** The last characters of the driver's ID document. */
+  idLast: string;
+  /** The driver's signature, drawn on the screen: data:image/png;base64,… */
+  signature: string;
+  /** How the plate compared with the trucks announced for the pick-up. */
+  plateCheck: "matches" | "differs" | "not_announced";
+  /** Why a truck other than the announced one was let take the cargo; "" otherwise. */
+  plateReason: string;
+  at: string;
+  by: string;
+}
+
+/** What a WH release asks of who takes the cargo (C12). */
+export interface GateHandoverInput {
+  driver: string;
+  plate: string;
+  idLast: string;
+  signature: string;
+  /** Needed when the plate is none of the trucks announced for the pick-up. */
+  plateReason?: string;
+}
+
 export interface GateMovementItem {
   id: string;
   gateRef: string;
@@ -449,6 +475,15 @@ export interface GateMovementItem {
   releaseGates: GateReleaseLine[];
   /** Follows the release gates; a refusal disarms, a supervisor override arms. Never set by hand. */
   armed: boolean;
+  /**
+   * What the pick-up still waits for, by the release lines' names (Owl Council 2, S9): [] when the
+   * cargo is ready for pick-up; null when the question does not arise (not in yet, left, export).
+   */
+  pickupWaitingFor: string[] | null;
+  /** Who took the cargo at the WH release (C12); null before it. */
+  handover: GateHandoverItem | null;
+  /** A two-person override asked for and not yet confirmed (C12); null when none is waiting. */
+  overrideRequest: { by: string; at: string; reason: string; lines: string[] } | null;
   needsAttention: boolean;
   overridden: boolean;
   refusalLog: string;

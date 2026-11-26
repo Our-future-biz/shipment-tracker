@@ -236,3 +236,51 @@ export interface WarehouseStockSyncResult {
   /** WCZ refs that already have a manual line linked (no automatic line made — check them). */
   manualLineExists: string[];
 }
+
+// ---- stock count (Owl Council 2, W13) ----
+
+/** A stock line as a count expected it when it started. */
+export interface StockCountExpectedItem {
+  lineId: string;
+  movementId: string | null;
+  job: string;
+  customer: string;
+  pieces: number;
+  location: string;
+}
+
+/** One label scanned in a count, and where it was found. */
+export interface StockCountLineItem {
+  code: string;
+  lineId: string | null;
+  movementId: string | null;
+  job: string;
+  recordedLocation: string;
+  foundLocation: string;
+  /** found: in its recorded place · moved: in the zone, at another place · extra: recorded elsewhere or nowhere · unknown: no stock line has the label */
+  state: "found" | "moved" | "extra" | "unknown";
+  at: string;
+  by: string;
+}
+
+export interface StockCountItem {
+  id: string;
+  /** The zone counted ("A"); "" for every location. */
+  zone: string;
+  startedBy: string;
+  startedAt: string;
+  finishedAt: string | null;
+  finishedBy: string;
+  placesCorrected: number;
+  expected: StockCountExpectedItem[];
+  lines: StockCountLineItem[];
+  summary: {
+    expected: number;
+    counted: number;
+    found: number;
+    moved: number;
+    extra: number;
+    unknown: number;
+    missing: StockCountExpectedItem[];
+  };
+}

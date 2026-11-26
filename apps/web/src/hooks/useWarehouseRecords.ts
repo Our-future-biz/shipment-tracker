@@ -255,3 +255,42 @@ export const useWarehouseContainer = (id: string | undefined) => {
     sealBack,
   };
 };
+
+// ---------- Stock count (Owl Council 2, W13) ----------
+
+export type StockCount = interfaces.StockCountItem;
+
+/** The company's counts, the newest first. */
+export const useStockCounts = (enabled = true) => {
+  const query = useQuery({ queryKey: warehouseRecordKeys.of("stock-counts"), queryFn: async () => (await w.stockCountList()).data, enabled });
+  return { counts: query.data ?? [], isLoading: query.isLoading, isError: query.isError };
+};
+
+/**
+ * One count: started (or the zone's count under way opened), scanned and finished. Each answer is the
+ * count as it stands; finishing writes places onto stock lines, so the stock lists are read again.
+ */
+export const useStockCount = (id: string | null) => {
+  const queryClient = useQueryClient();
+  const key = warehouseRecordKeys.of(`stock-count:${id ?? ""}`);
+  const query = useQuery({ queryKey: key, queryFn: () => w.stockCountGet(id!), enabled: !!id });
+  const keep = (count: StockCount) => {
+    queryClient.setQueryData(warehouseRecordKeys.of(`stock-count:${count.id}`), count);
+    void queryClient.invalidateQueries({ queryKey: warehouseRecordKeys.of("stock-counts") });
+  };
+  const start = useMutation({ mutationFn: (zone: string) => w.stockCountStart({ zone }), onSuccess: keep });
+  const scan = useMutation({
+    mutationFn: (input: { code: string; movementId?: string | null; location: string }) => w.stockCountScan(id!, input),
+    onSuccess: keep,
+  });
+  const finish = useMutation({
+    mutationFn: () => w.stockCountFinish(id!),
+    onSuccess: (count) => {
+      keep(count);
+      void queryClient.invalidateQueries({ queryKey: warehouseRecordKeys.of("stock-lines") });
+      void queryClient.invalidateQueries({ queryKey: warehouseRecordKeys.of("stock-movements") });
+      void queryClient.invalidateQueries({ queryKey: warehouseRecordKeys.of("zones") });
+    },
+  });
+  return { count: query.data ?? null, isLoading: query.isLoading, isError: query.isError, start, scan, finish };
+};

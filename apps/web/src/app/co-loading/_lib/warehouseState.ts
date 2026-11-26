@@ -2,7 +2,7 @@
 // column on a sailing's Linked shipments, from the warehouse's own gate records. The server's rule is
 // warehouseConcept/services/warehouseState.ts; this is how the column words it.
 
-export type WarehouseState = "expected" | "at_gate" | "received" | "short" | "released";
+export type WarehouseState = "expected" | "at_gate" | "received" | "ready" | "short" | "released";
 
 export interface ShipmentWarehouseState {
   shipmentId: string;
@@ -11,6 +11,8 @@ export interface ShipmentWarehouseState {
   ref: string;
   at: string | null;
   shortColli: number;
+  /** Received: what the pick-up still waits for (Owl Council 2, S9). */
+  waitingFor?: string[];
   more: number;
   measured?: {
     weighedKg: number | null;
@@ -21,8 +23,22 @@ export interface ShipmentWarehouseState {
   storage?: { chargeableDays: number; estimatedCzk: number } | null;
 }
 
-export const WAREHOUSE_STATE_LABEL: Record<WarehouseState, string> = { expected: "Expected", at_gate: "At the gate", received: "Received", short: "Short", released: "Released" };
-export const WAREHOUSE_STATE_TONE: Record<WarehouseState, "slate" | "amber" | "green" | "red" | "indigo"> = { expected: "slate", at_gate: "amber", received: "green", short: "red", released: "indigo" };
+export const WAREHOUSE_STATE_LABEL: Record<WarehouseState, string> = {
+  expected: "Expected",
+  at_gate: "At the gate",
+  received: "Received",
+  ready: "Ready for pick-up",
+  short: "Short",
+  released: "Released",
+};
+export const WAREHOUSE_STATE_TONE: Record<WarehouseState, "slate" | "amber" | "green" | "red" | "indigo"> = {
+  expected: "slate",
+  at_gate: "amber",
+  received: "green",
+  ready: "green",
+  short: "red",
+  released: "indigo",
+};
 
 export const isWarehouseState = (s: string): s is WarehouseState => Object.hasOwn(WAREHOUSE_STATE_LABEL, s);
 
@@ -36,7 +52,9 @@ export function warehouseStateWords(s: Pick<ShipmentWarehouseState, "state" | "s
 export function warehouseStateHint(s: ShipmentWarehouseState, when: (iso: string) => string): string {
   const since = s.at ? ` since ${when(s.at)}` : "";
   const more = s.more > 0 ? ` · ${s.more} more warehouse record${s.more === 1 ? "" : "s"} of this shipment` : "";
-  return `Warehouse position ${s.ref}: ${warehouseStateWords(s).toLowerCase()}${since}${more}. Read from the warehouse; nothing is changed from here.`;
+  // Received and not ready yet: what the pick-up waits for (Owl Council 2, S9).
+  const waiting = s.state === "received" && (s.waitingFor ?? []).length > 0 ? ` · waiting for ${s.waitingFor!.join(", ")} before pick-up` : "";
+  return `Warehouse position ${s.ref}: ${warehouseStateWords(s).toLowerCase()}${since}${waiting}${more}. Read from the warehouse; nothing is changed from here.`;
 }
 
 // ---- what the warehouse measured, beside what was declared (Owl Council 2, F4) --------------------

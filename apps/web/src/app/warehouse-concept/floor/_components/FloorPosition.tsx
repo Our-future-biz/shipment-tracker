@@ -11,6 +11,8 @@ import { releaseStopOf } from "@/lib/paymentWarnings";
 import { floorReleaseStopText } from "../_lib/releaseStop";
 import { businessToday, formatDateTime } from "@/lib/date";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { HandoverModal, type HandoverInput } from "@/app/warehouse-concept/_components/HandoverModal";
+import { announcedPlatesOf } from "@/app/warehouse-concept/gate-log/_lib/releaseProof";
 import { KpiTile } from "@/components/KpiTile";
 import { CARD, LABEL_TEXT, LINK, PAGE_TITLE, REF } from "@/styles/ui";
 import { TERMS, directionOf } from "@/app/warehouse-concept/_lib/glossary";
@@ -129,18 +131,26 @@ export function FloorPosition({ id }: { id: string }) {
     setConfirm(step);
   };
 
-  const doStamp = async (step: GateStep, receipt?: ExportReceiptFacts): Promise<boolean> => {
+  const doStamp = async (step: GateStep, receipt?: ExportReceiptFacts, handover?: HandoverInput): Promise<boolean> => {
     setBusy(true);
+    // A refused hand-over keeps its dialog open, with what was typed.
+    let keepOpen = false;
     try {
       if (releaseNeedsServer(step.kind)) {
-        // The WH release is the server's decision: sent now or not at all.
+        // The WH release is the server's decision: sent now or not at all. It says who takes the cargo (Owl Council 2, C12).
         try {
-          const res = await stampMovement(m.id, { kind: step.kind, clientRequestId: uuid() });
+          const res = await stampMovement(m.id, { kind: step.kind, clientRequestId: uuid(), ...(handover ? { handover } : {}) });
           void refreshAfterStamp();
-          if (res.outcome === "stamped") toast.success(`${step.label} stamped`);
+          if (res.outcome === "stamped") toast.success(handover ? `${step.label} stamped — released to ${handover.driver}` : `${step.label} stamped`);
           else toast.info(res.notice || `${step.label} was already stamped`);
         } catch (e) {
           const stop = step.kind === "impRelease" ? releaseStopOf(e) : null;
+          // A refusal of the hand-over itself (another truck, no signature) keeps the dialog open to correct it.
+          if (!stop && handover && !q.noteNetworkError(e)) {
+            toast.error(errorMessage(e, `Failed to stamp ${step.label}`));
+            keepOpen = true;
+            throw e;
+          }
           // Held for payment: floor mode has no reason field - said here, with the way to the full gate job (n28).
           if (stop) setPaymentStop(floorReleaseStopText(stop.message, isManager(user)));
           else if (q.noteNetworkError(e)) toast.warning(`${step.label} needs a connection — not stamped. Try again when back online.`);
@@ -157,7 +167,7 @@ export function FloorPosition({ id }: { id: string }) {
       return res.type === "sent" || res.type === "queued";
     } finally {
       setBusy(false);
-      setConfirm(null);
+      if (!keepOpen) setConfirm(null);
     }
   };
 
@@ -459,7 +469,19 @@ export function FloorPosition({ id }: { id: string }) {
         </div>
       )}
 
-      {confirm && (
+      {/* The WH release asks who takes the cargo (Owl Council 2, C12): the driver signs on the phone. */}
+      {confirm && confirm.kind === "impRelease" && (
+        <HandoverModal
+          open
+          title={confirm.label}
+          description={stampConfirmText(m, confirm.kind, confirm.label)}
+          announced={announcedPlatesOf([m])}
+          releasing={busy}
+          onClose={() => setConfirm(null)}
+          onRelease={(handover) => doStamp(confirm, undefined, handover)}
+        />
+      )}
+      {confirm && confirm.kind !== "impRelease" && (
         <ConfirmModal
           open
           onClose={() => setConfirm(null)}

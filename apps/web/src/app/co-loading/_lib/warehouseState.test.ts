@@ -49,3 +49,13 @@ describe("the measured figures and storage in the Warehouse column", () => {
     expect(storageWords({ storage: null })).toBeNull();
   });
 });
+
+describe("ready for pick-up (Owl Council 2, S9)", () => {
+  const when = () => "20.11.2026 10:00";
+  it("is said in the column, and a received house says what its pick-up waits for", () => {
+    expect(warehouseStateWords(state({ state: "ready" }))).toBe("Ready for pick-up");
+    expect(warehouseStateHint(state({ waitingFor: ["B/L / release order", "Customs"] }), when)).toBe(
+      "Warehouse position WCZ2026000045: received since 20.11.2026 10:00 · waiting for B/L / release order, Customs before pick-up. Read from the warehouse; nothing is changed from here.",
+    );
+  });
+});

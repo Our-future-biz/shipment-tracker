@@ -104,8 +104,9 @@ export const useGateMovement = (id: string | undefined) => {
     mutationFn: (data: controllers.GateMovementUpdateRequest) => api.warehouseConcept.gateMovementUpdate(id!, data),
     onSuccess: onGateEvent,
   });
+  // A WH release says who takes the cargo (Owl Council 2, C12): `{ kind, handover }`.
   const stamp = useMutation({
-    mutationFn: (kind: GateStampKind) => api.warehouseConcept.gateMovementStamp(id!, { kind }),
+    mutationFn: (input: GateStampKind | controllers.GateStampRequest) => api.warehouseConcept.gateMovementStamp(id!, typeof input === "string" ? { kind: input } : input),
     onSuccess: onGateEvent,
   });
   const requestRelease = useMutation({
@@ -122,6 +123,11 @@ export const useGateMovement = (id: string | undefined) => {
   });
   const override = useMutation({
     mutationFn: (reason: string) => api.warehouseConcept.gateMovementOverride(id!, { reason }),
+    onSuccess: onRow,
+  });
+  // An override waiting for its second person, taken back by who asked or a manager (C12).
+  const withdrawOverride = useMutation({
+    mutationFn: () => api.warehouseConcept.gateMovementOverrideWithdraw(id!),
     onSuccess: onRow,
   });
   const setReleaseGate = useMutation({
@@ -229,6 +235,7 @@ export const useGateMovement = (id: string | undefined) => {
     requestMrn,
     refuse,
     override,
+    withdrawOverride,
     setReleaseGate,
     verifyPin,
     saveSurvey,

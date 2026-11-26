@@ -220,6 +220,8 @@ class GateAdminService {
       }
       const set: Record<string, unknown> = { status, updatedBy: by };
       for (const c of cleared) set[c] = null;
+      // Who took the cargo goes with the release it was given at (Owl Council 2, C12): kept in the history, off the record.
+      if (kind === "impRelease") set.handover = null;
       const row = await gateMovementRepository.conditionalUpdate(
         id,
         companyId,

@@ -7249,6 +7249,12 @@ export namespace warehouseConcept {
             this.gateMovementLabelPrinted = this.gateMovementLabelPrinted.bind(this)
             this.gateMovementList = this.gateMovementList.bind(this)
             this.gateMovementOverride = this.gateMovementOverride.bind(this)
+            this.gateMovementOverrideWithdraw = this.gateMovementOverrideWithdraw.bind(this)
+            this.stockCountList = this.stockCountList.bind(this)
+            this.stockCountStart = this.stockCountStart.bind(this)
+            this.stockCountGet = this.stockCountGet.bind(this)
+            this.stockCountScan = this.stockCountScan.bind(this)
+            this.stockCountFinish = this.stockCountFinish.bind(this)
             this.gateMovementReceipt = this.gateMovementReceipt.bind(this)
             this.gateMovementRefreshFromShipment = this.gateMovementRefreshFromShipment.bind(this)
             this.gateMovementRefuse = this.gateMovementRefuse.bind(this)
@@ -7544,6 +7550,42 @@ export namespace warehouseConcept {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/override`, JSON.stringify(params))
             return await resp.json() as controllers.GateMovementResponse
+        }
+
+        /**
+         * Takes back an override still waiting for its second person (Owl Council 2, C12): who asked, or a manager.
+         */
+        public async gateMovementOverrideWithdraw(id: string): Promise<controllers.GateMovementResponse> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/override/withdraw`)
+            return await resp.json() as controllers.GateMovementResponse
+        }
+
+        /**
+         * A stock count of a zone on the floor (Owl Council 2, W13).
+         */
+        public async stockCountList(): Promise<{ data: interfaces.StockCountItem[] }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/stock-counts`)
+            return await resp.json() as { data: interfaces.StockCountItem[] }
+        }
+
+        public async stockCountStart(params: { zone: string }): Promise<interfaces.StockCountItem> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/stock-counts`, JSON.stringify(params))
+            return await resp.json() as interfaces.StockCountItem
+        }
+
+        public async stockCountGet(id: string): Promise<interfaces.StockCountItem> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/stock-counts/${encodeURIComponent(id)}`)
+            return await resp.json() as interfaces.StockCountItem
+        }
+
+        public async stockCountScan(id: string, params: { code: string; movementId?: string | null; location: string }): Promise<interfaces.StockCountItem> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/stock-counts/${encodeURIComponent(id)}/scan`, JSON.stringify(params))
+            return await resp.json() as interfaces.StockCountItem
+        }
+
+        public async stockCountFinish(id: string): Promise<interfaces.StockCountItem> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/stock-counts/${encodeURIComponent(id)}/finish`)
+            return await resp.json() as interfaces.StockCountItem
         }
 
         /**
@@ -10902,9 +10944,13 @@ export namespace controllers {
         states: {
             shipmentId: string
             /**
-             * expected | at_gate | received | short | released
+             * expected | at_gate | received | ready (for pick-up) | short | released
              */
             state: string
+            /**
+             * Received: what the pick-up still waits for, by the release lines' names (Owl Council 2, S9); [] otherwise.
+             */
+            waitingFor?: string[]
             movementId: string
             ref: string
             at: string | null
@@ -11145,6 +11191,11 @@ export namespace controllers {
             condition?: string
             location?: string
         }
+
+        /**
+         * Who takes the cargo at the WH release (Owl Council 2, C12): asked of every WH release.
+         */
+        handover?: interfaces.GateHandoverInput
     }
 
     export interface GateStampResponse {
@@ -20127,6 +20178,77 @@ export namespace interfaces {
         done: boolean
     }
 
+    /**
+     * Who took the cargo at the WH release (Owl Council 2, C12).
+     */
+    export interface GateHandoverItem {
+        driver: string
+        plate: string
+        idLast: string
+        /** data:image/png;base64,… */
+        signature: string
+        plateCheck: "matches" | "differs" | "not_announced"
+        plateReason: string
+        at: string
+        by: string
+    }
+
+    /**
+     * What a WH release asks of who takes the cargo (C12).
+     */
+    export interface GateHandoverInput {
+        driver: string
+        plate: string
+        idLast: string
+        signature: string
+        plateReason?: string
+    }
+
+    /**
+     * A stock count of a zone on the floor (Owl Council 2, W13).
+     */
+    export interface StockCountExpectedItem {
+        lineId: string
+        movementId: string | null
+        job: string
+        customer: string
+        pieces: number
+        location: string
+    }
+
+    export interface StockCountLineItem {
+        code: string
+        lineId: string | null
+        movementId: string | null
+        job: string
+        recordedLocation: string
+        foundLocation: string
+        state: "found" | "moved" | "extra" | "unknown"
+        at: string
+        by: string
+    }
+
+    export interface StockCountItem {
+        id: string
+        zone: string
+        startedBy: string
+        startedAt: string
+        finishedAt: string | null
+        finishedBy: string
+        placesCorrected: number
+        expected: StockCountExpectedItem[]
+        lines: StockCountLineItem[]
+        summary: {
+            expected: number
+            counted: number
+            found: number
+            moved: number
+            extra: number
+            unknown: number
+            missing: StockCountExpectedItem[]
+        }
+    }
+
     export interface GateMovementItem {
         id: string
         gateRef: string
@@ -20243,6 +20365,22 @@ export namespace interfaces {
          * Follows the release gates; a refusal disarms, a supervisor override arms. Never set by hand.
          */
         armed: boolean
+
+        /**
+         * What the pick-up still waits for, by the release lines' names (Owl Council 2, S9): [] when the cargo is ready
+         * for pick-up; null when the question does not arise (not in yet, left, export).
+         */
+        pickupWaitingFor?: string[] | null
+
+        /**
+         * Who took the cargo at the WH release (C12); null before it.
+         */
+        handover?: GateHandoverItem | null
+
+        /**
+         * A two-person override asked for and not yet confirmed (C12); null when none is waiting.
+         */
+        overrideRequest?: { by: string; at: string; reason: string; lines: string[] } | null
 
         needsAttention: boolean
         overridden: boolean
@@ -24787,6 +24925,10 @@ export namespace interfaces {
 
         ourEmail: string
         milestones: PublicMilestone[]
+        /**
+         * The cargo is ready for pick-up in our warehouse (Owl Council 2, S9).
+         */
+        pickupReady?: boolean
         asOf: string
     }
 

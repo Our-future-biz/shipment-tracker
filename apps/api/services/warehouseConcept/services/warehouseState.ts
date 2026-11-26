@@ -1,13 +1,22 @@
+import { pickupWaitingFor, type PickupReadyInput } from "./pickupReady";
+
 // Where a shipment's cargo stands in the warehouse, in one word (Owl Council 2, T14: the smallest
 // sound seam between Co-Loading and the warehouse is read-only, through the shipment). A sailing's
 // Linked shipments show it beside each house; nothing is written either way. Pure.
 
 /** Written out (not derived): the type is part of an API answer, which Encore reads. */
-export type WarehouseState = "expected" | "at_gate" | "received" | "short" | "released";
+export type WarehouseState = "expected" | "at_gate" | "received" | "ready" | "short" | "released";
 
-export const WAREHOUSE_STATE_LABEL: Record<WarehouseState, string> = { expected: "Expected", at_gate: "At the gate", received: "Received", short: "Short", released: "Released" };
+export const WAREHOUSE_STATE_LABEL: Record<WarehouseState, string> = {
+  expected: "Expected",
+  at_gate: "At the gate",
+  received: "Received",
+  ready: "Ready for pick-up",
+  short: "Short",
+  released: "Released",
+};
 
-export interface StateRecord {
+export interface StateRecord extends Partial<Omit<PickupReadyInput, "gateIn" | "receivedAt" | "expReceipt" | "impRelease" | "leftAt">> {
   id: string;
   /** The position's reference (WCZ...), else the gate reference. */
   ref: string;
@@ -29,6 +38,11 @@ export interface ShipmentWarehouseState {
   at: string | null;
   /** Short: the colli short, added up over its open Short exceptions (0 when none is counted). */
   shortColli: number;
+  /**
+   * Received: what the pick-up still waits for, by the release lines' names (Owl Council 2, S9); []
+   * once it is ready for pick-up, and for every other state.
+   */
+  waitingFor: string[];
   /** The shipment has more live gate records than this one. */
   more: number;
   /**
@@ -56,15 +70,23 @@ export interface StateExtras {
   storage: { started: boolean; stopped: boolean; chargeableDays: number; estimatedCzk: number };
 }
 
-const stateOf = (m: StateRecord, shortOpen: boolean): { state: WarehouseState; at: Date | null } => {
+/** What the pick-up waits for, read from the record's release lines; null where the record carries none to read. */
+const waitingOf = (m: StateRecord): string[] | null =>
+  m.releaseGates && m.status !== undefined && m.overridden !== undefined ? pickupWaitingFor({ ...m, releaseGates: m.releaseGates, status: m.status, overridden: m.overridden, gateOut: m.gateOut ?? null }) : null;
+
+const stateOf = (m: StateRecord, shortOpen: boolean): { state: WarehouseState; at: Date | null; waitingFor: string[] } => {
   const left = m.impRelease ?? m.leftAt;
-  if (left) return { state: "released", at: left };
+  if (left) return { state: "released", at: left, waitingFor: [] };
   const received = m.receivedAt ?? m.expReceipt;
   // Short is cargo that came in part: said while the Short exception is open, once anything of it is in.
-  if (shortOpen && (received || m.gateIn)) return { state: "short", at: received ?? m.gateIn };
-  if (received) return { state: "received", at: received };
-  if (m.gateIn) return { state: "at_gate", at: m.gateIn };
-  return { state: "expected", at: null };
+  if (shortOpen && (received || m.gateIn)) return { state: "short", at: received ?? m.gateIn, waitingFor: [] };
+  if (received) {
+    // Ready for pick-up (S9): every release line clear but the driver's PIN.
+    const waiting = waitingOf(m);
+    return waiting && waiting.length === 0 ? { state: "ready", at: received, waitingFor: [] } : { state: "received", at: received, waitingFor: waiting ?? [] };
+  }
+  if (m.gateIn) return { state: "at_gate", at: m.gateIn, waitingFor: [] };
+  return { state: "expected", at: null, waitingFor: [] };
 };
 
 /**
@@ -83,7 +105,7 @@ export function warehouseStates(
   }
   return [...byShipment].map(([shipmentId, own]) => {
     const m = [...own].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0]!;
-    const { state, at } = stateOf(m, short.has(m.id));
+    const { state, at, waitingFor } = stateOf(m, short.has(m.id));
     const x = extras.get(m.id);
     const storing = x && x.storage.started && !x.storage.stopped && x.storage.chargeableDays > 0 && state !== "released";
     return {
@@ -93,6 +115,7 @@ export function warehouseStates(
       ref: m.ref,
       at: at ? at.toISOString() : null,
       shortColli: state === "short" ? (short.get(m.id) ?? 0) : 0,
+      waitingFor,
       more: own.length - 1,
       measured: {
         weighedKg: x?.reweigh?.weighedKg ?? null,

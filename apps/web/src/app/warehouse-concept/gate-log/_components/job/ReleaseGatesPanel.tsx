@@ -6,7 +6,7 @@ import { CheckCircleFilled, ClockCircleOutlined, CloseCircleFilled, UnlockOutlin
 import type { GateMovement, LineSettlement } from "@/hooks/useGateLog";
 import { DecimalInput } from "@/components/DecimalInput";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { formatDateTime } from "@/lib/date";
+import { businessDateTime, formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
 import { Badge, isManager, type Tone } from "../../_lib/gate";
 import { BL_GATE, blFollowsShipment, PICKUP_PIN_GATE, reasonReady, waitingGates } from "../../_lib/steps";
@@ -17,6 +17,7 @@ import { HINT } from "@/styles/ui";
 import { PaymentNotCheckedNote, ReleasePaymentWarning, useReleaseCheckState } from "@/components/finance/ReleasePaymentWarning";
 import { overrideLogParts, overrideSummary } from "../../_lib/overrideLog";
 import { isSettledGate, REFERENCE_MAX, settlementOf, settlementProblem, waiverStartAmount, WAIVER_AMOUNT_MAX, WAIVER_REASON_MAX, type SettlementDraft } from "../../_lib/lineSettlement";
+import { twoPersonLinesOf } from "../../_lib/releaseProof";
 
 const isEmptyReturn = (g: string) => /empty return/i.test(g);
 const isCharges = (g: string) => /^charges$/i.test(g);
@@ -60,11 +61,14 @@ export function ReleaseGatesPanel({
   m,
   refuse,
   override,
+  withdrawOverride,
   setReleaseGate,
 }: {
   m: GateMovement;
   refuse: (reason: string) => Promise<unknown>;
   override: (reason: string) => Promise<unknown>;
+  /** Takes back an override waiting for its second person (Owl Council 2, C12). */
+  withdrawOverride?: () => Promise<unknown>;
   /** Rejects when the server refused, so the "how is it settled" dialog stays open. */
   setReleaseGate: (gate: string, ok: boolean, settle?: LineSettlement) => Promise<unknown>;
 }) {
@@ -77,6 +81,9 @@ export function ReleaseGatesPanel({
   const supervisor = isManager(user);
   // Once an override is in force there is nothing more for one to clear (Customs it never clears).
   const canOverride = supervisor && !m.impRelease && !m.armed && !m.overridden;
+  // An override while the B/L or the pick-up PIN line is open takes two people (C12): one asks, a second confirms.
+  const twoPerson = twoPersonLinesOf(m.releaseGates);
+  const request = m.overrideRequest ?? null;
   const isCustoms = isCustomsLine;
   const overrideParts = m.overridden ? overrideLogParts(m.overrideLog) : null;
   const isPickupPin = (g: string) => g === PICKUP_PIN_GATE;
@@ -153,6 +160,20 @@ export function ReleaseGatesPanel({
         {m.releaseGates.length === 0 && <li className={`py-2 ${HINT}`}>No release gates on this movement.</li>}
       </ul>
 
+      {request && !m.overridden && !m.impRelease && (
+        <div role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900">
+          <div className="font-semibold">Override asked - a second person confirms</div>
+          <div className="break-words">
+            {request.by || "—"} · {businessDateTime(request.at)} · {request.lines.join(", ")} open · reason: {request.reason}
+          </div>
+          {withdrawOverride && (
+            <button type="button" className={`${btnDefault} mt-2`} onClick={() => void withdrawOverride().catch(() => undefined)}>
+              Take the request back
+            </button>
+          )}
+        </div>
+      )}
+
       {(canRefuse || canOverride) && (
         <div className="flex flex-wrap gap-2 mt-3">
           {canRefuse && (
@@ -162,7 +183,7 @@ export function ReleaseGatesPanel({
           )}
           {canOverride && (
             <button type="button" className={btnDefault} onClick={() => setDialog("override")}>
-              Supervisor override
+              {request ? "Confirm the override" : "Supervisor override"}
             </button>
           )}
         </div>
@@ -186,8 +207,14 @@ export function ReleaseGatesPanel({
       />
       <ReasonModal
         open={dialog === "override"}
-        title="Supervisor override"
-        hint="Clears the other release lines whatever they say — B/L, the pick-up PIN, an open exception, the Charges line and the rest. Never Customs: a position not cleared by customs stays held until it is (transit cargo, T1 / T2L, passes Customs once its MRN is recorded). The prepayment stop at the WH release still asks a manager for a reason. Who, when, the lines at this moment and the reason are logged."
+        title={request ? "Confirm the override" : "Supervisor override"}
+        hint={`Clears the other release lines whatever they say — B/L, the pick-up PIN, an open exception, the Charges line and the rest. Never Customs: a position not cleared by customs stays held until it is (transit cargo, T1 / T2L, passes Customs once its MRN is recorded). The prepayment stop at the WH release still asks a manager for a reason. Who, when, the lines at this moment and the reason are logged.${
+          twoPerson.length > 0
+            ? request
+              ? ` You confirm ${request.by || "a colleague"}'s request: the log names you both. Who asked cannot confirm it.`
+              : ` ${twoPerson.join(" and ")} ${twoPerson.length === 1 ? "is" : "are"} open: your override is asked first, and a second person confirms it.`
+            : ""
+        }`}
         okText="Override"
         onClose={() => setDialog(null)}
         onSubmit={override}

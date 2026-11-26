@@ -1,0 +1,81 @@
+"use client";
+
+import { useState } from "react";
+import { CarOutlined } from "@ant-design/icons";
+import type { GateMovement } from "@/hooks/useGateLog";
+import { businessDateTime } from "@/lib/date";
+import { useToast } from "@/lib/toast";
+import { HINT, LABEL_TEXT } from "@/styles/ui";
+import { pickupNotice, pickupReadyWords } from "../../_lib/releaseProof";
+import { btnDefault, Section } from "./fields";
+
+// The pick-up on the record (Owl Council 2, S9 and C12). Before the release: whether the cargo is
+// ready for pick-up - every release line clear but the driver's PIN - or what it still waits for,
+// and, once ready, the notice to the customer to copy into an e-mail (the app sends nothing). After
+// the release: who took the cargo - the driver, the plate, the ID's last digits and the signature.
+export function PickupCard({ m }: { m: GateMovement }) {
+  const toast = useToast();
+  const [shown, setShown] = useState(false);
+  const h = m.handover ?? null;
+
+  if (h)
+    return (
+      <Section title="Taken by" icon={<CarOutlined />}>
+        <dl className="m-0 grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[13px]">
+          <dt className={LABEL_TEXT}>Driver</dt>
+          <dd className="m-0 font-semibold text-slate-900">{h.driver}</dd>
+          <dt className={LABEL_TEXT}>Plate</dt>
+          <dd className="m-0">
+            {h.plate}
+            {h.plateCheck === "matches" && <span className="ml-1.5 text-[12px] text-emerald-700">the announced truck</span>}
+            {h.plateCheck === "not_announced" && <span className="ml-1.5 text-[12px] text-slate-500">no truck was announced</span>}
+            {h.plateCheck === "differs" && <div className="text-[12px] text-amber-700">Not the announced truck: {h.plateReason}</div>}
+          </dd>
+          <dt className={LABEL_TEXT}>ID</dt>
+          <dd className="m-0">…{h.idLast}</dd>
+        </dl>
+        {h.signature && (
+          // eslint-disable-next-line @next/next/no-img-element -- a data URL, nothing for next/image to optimise
+          <img src={h.signature} alt={`Signature of ${h.driver}`} className="mt-3 h-[90px] w-full max-w-[320px] rounded-md border border-slate-200 bg-white object-contain" />
+        )}
+        <p className={`${HINT} m-0 mt-2`}>
+          Released by {h.by || "—"} · {businessDateTime(h.at)}
+        </p>
+      </Section>
+    );
+
+  const ready = pickupReadyWords(m.pickupWaitingFor);
+  if (!ready) return null;
+  const notice = pickupNotice(m);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(`${notice.subject}\n\n${notice.body}`);
+      toast.success("Notice copied - paste it into an e-mail to the customer");
+    } catch {
+      setShown(true);
+      toast.info("Copying is not allowed here: select the notice below and copy it");
+    }
+  };
+
+  return (
+    <Section title="Pick-up" icon={<CarOutlined />}>
+      <p className={`m-0 text-[13px] font-semibold ${ready.ready ? "text-emerald-700" : "text-amber-700"}`}>{ready.text}</p>
+      {ready.ready && (
+        <>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className={btnDefault} onClick={copy}>
+              Copy notice to the customer
+            </button>
+            <button type="button" className={btnDefault} onClick={() => setShown((on) => !on)}>
+              {shown ? "Hide notice" : "Show notice"}
+            </button>
+          </div>
+          {shown && (
+            <pre className="m-0 mt-3 whitespace-pre-wrap rounded-lg border border-slate-200 bg-slate-50 p-3 font-sans text-[12px] text-slate-700">{`${notice.subject}\n\n${notice.body}`}</pre>
+          )}
+          <p className={`${HINT} m-0 mt-2`}>The app sends nothing: copy the notice into an e-mail. The customer&apos;s tracking link says &quot;Ready for pick-up&quot; too.</p>
+        </>
+      )}
+    </Section>
+  );
+}

@@ -21,6 +21,8 @@ import { ExpectedTodayPanel } from "./ExpectedTodayPanel";
 import { ScanBox } from "./ScanBox";
 import { gateSteps } from "../_lib/steps";
 import { skippedText, skippingPaymentStops } from "../_lib/bulkStamps";
+import { announcedPlatesOf } from "../_lib/releaseProof";
+import { HandoverModal, type HandoverInput } from "@/app/warehouse-concept/_components/HandoverModal";
 import { shipmentOwnerOf } from "../_lib/owner";
 import { OwnerCell } from "./OwnerCell";
 import { BTN, BTN_PRIMARY, EMPTY, LABEL_TEXT, REF } from "@/styles/ui";
@@ -241,10 +243,11 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
   // Stamps row by row: one rejected movement does not stop the others, and the toast reports
   // how many were stamped and why the rest were not. Failed rows stay ticked to retry.
   // A WH release the prepayment stop holds is skipped, not failed: the bulk bar takes no reason (_lib/bulkStamps).
-  const runStamp = async (a: StampAction) => {
+  const runStamp = async (a: StampAction, handover?: HandoverInput) => {
     setStamping(true);
     try {
-      const bulk = skippingPaymentStops(a.kind, (m: GateMovement) => stampMovement(m.id, { kind: a.kind }));
+      // A WH release of several records hands them all to one driver (Owl Council 2, C12).
+      const bulk = skippingPaymentStops(a.kind, (m: GateMovement) => stampMovement(m.id, { kind: a.kind, ...(handover ? { handover } : {}) }));
       const { skipped, ...result } = bulk.split(await runBulk(eligible(a), bulk.run));
       await refreshAfterStamps();
       setStampAction(null);
@@ -406,7 +409,23 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
         onSelectionChange={archived ? undefined : onSelectionChange}
       />
 
-      {stampAction && (
+      {/* A WH release asks who takes the cargo (Owl Council 2, C12): one driver takes the selected records. */}
+      {stampAction && stampAction.kind === "impRelease" && (
+        <HandoverModal
+          open
+          title={stampAction.label}
+          description={`Release ${eligible(stampAction).length} selected movement${eligible(stampAction).length === 1 ? "" : "s"} to one driver.${
+            selection.rows.length - eligible(stampAction).length > 0
+              ? ` ${selection.rows.length - eligible(stampAction).length} selected movement(s) are skipped (${stampAction.skipHint}).`
+              : ""
+          } The stamp cannot be taken back and sets the linked shipment's ${stampAction.shipment} (if any).`}
+          announced={announcedPlatesOf(eligible(stampAction))}
+          releasing={stamping}
+          onClose={() => setStampAction(null)}
+          onRelease={(handover) => runStamp(stampAction, handover)}
+        />
+      )}
+      {stampAction && stampAction.kind !== "impRelease" && (
         <ConfirmModal
           open
           onClose={() => setStampAction(null)}

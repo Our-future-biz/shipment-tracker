@@ -12,7 +12,7 @@ import { ScanBox } from "@/app/warehouse-concept/gate-log/_components/ScanBox";
 import { Badge, VISIT_TONE } from "@/app/warehouse-concept/gate-log/_lib/gate";
 import { REF } from "@/styles/ui";
 import { CameraScan, cameraScanSupported } from "./CameraScan";
-import { FloorCard } from "./floorUi";
+import { bigDefault, FloorCard } from "./floorUi";
 
 const KEYBOARD_KEY = "warehouse-floor:keyboard";
 
@@ -87,6 +87,11 @@ export function FloorHome() {
           </>
         }
       />
+
+      {/* The stock count of a zone (Owl Council 2, W13). */}
+      <Link href="/warehouse-concept/floor/count" className={`${bigDefault} flex items-center justify-center !text-slate-700`}>
+        Stock count
+      </Link>
 
       <FloorCard title={`Expected today (${expected.length})`}>
         {isLoading ? (

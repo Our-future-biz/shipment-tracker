@@ -34,6 +34,8 @@ import { HistoryTab } from "./HistoryTab";
 import { ReweighModal } from "./ReweighSection";
 import { lastReceipt } from "@/app/warehouse-concept/_lib/tallyCondition";
 import { LifecycleStrip } from "@/app/warehouse-concept/_components/LifecycleStrip";
+import { HandoverModal, type HandoverInput } from "@/app/warehouse-concept/_components/HandoverModal";
+import { announcedPlatesOf } from "../../_lib/releaseProof";
 import { Badge } from "@/components/Badge";
 import { CARD, EMPTY, HINT, ICON_BTN_GHOST, LABEL_TEXT, LINK, PAGE_TITLE, REF } from "@/styles/ui";
 import { BackLink } from "@/components/BackLink";
@@ -220,6 +222,7 @@ export function GateJobView({ id }: { id: string }) {
     requestMrn,
     refuse,
     override,
+    withdrawOverride,
     setReleaseGate,
     verifyPin,
     saveSurvey,
@@ -243,7 +246,7 @@ export function GateJobView({ id }: { id: string }) {
   const [printOpen, setPrintOpen] = useState(false);
   const [confirmStamp, setConfirmStamp] = useState<{ kind: GateStampKind; label: string } | null>(null);
   // A WH release the prepayment stop refused, waiting for a manager's reason.
-  const [paymentStop, setPaymentStop] = useState<{ label: string; message: string } | null>(null);
+  const [paymentStop, setPaymentStop] = useState<{ label: string; message: string; handover?: HandoverInput } | null>(null);
   // The same refusal of a user's WH release: told why, and offered to ask a manager.
   const [userStop, setUserStop] = useState<{ label: string; message: string } | null>(null);
   const { stamp: stampMovement, refresh: refreshAfterStamp } = useStampMovement();
@@ -307,26 +310,35 @@ export function GateJobView({ id }: { id: string }) {
     }
     setConfirmStamp({ kind, label });
   };
-  const doStamp = async (kind: GateStampKind, label: string) => {
+  const doStamp = async (kind: GateStampKind, label: string, handover?: HandoverInput) => {
     try {
-      await stamp.mutateAsync(kind);
-      toast.success(`${label} stamped`);
+      await stamp.mutateAsync(handover ? { kind, handover } : kind);
+      toast.success(handover ? `${label} stamped — released to ${handover.driver}` : `${label} stamped`);
     } catch (e) {
       // The prepayment stop (warehouseConcept services/releasePayment): a manager may let the cargo out with a
       // reason, asked for next with the server's sentence; a user is told why, as for any refusal.
       const stop = kind === "impRelease" ? releaseStopOf(e) : null;
       // A user is offered "Ask a manager to release" beside the refusal - the same request as in Shipments (P17).
-      if (stop && manager) setPaymentStop({ label, message: stop.message });
+      if (stop && manager) setPaymentStop({ label, message: stop.message, handover });
       else if (stop && m.shipmentId) setUserStop({ label, message: stop.message });
-      else toast.error(errorMessage(e, `Failed to stamp ${label}`));
+      else {
+        toast.error(errorMessage(e, `Failed to stamp ${label}`));
+        // The hand-over dialog stays open with what was typed, to correct it.
+        if (handover) throw e;
+      }
     } finally {
-      setConfirmStamp(null);
+      if (!handover) setConfirmStamp(null);
     }
+  };
+  // The WH release from the hand-over dialog: closed once stamped, or once the prepayment stop takes over.
+  const releaseTo = async (label: string, handover: HandoverInput) => {
+    await doStamp("impRelease", label, handover);
+    setConfirmStamp(null);
   };
   // The WH release again, with the manager's reason: recorded on the record's history with the release.
   const releaseWithReason = async (label: string, reason: string) => {
     try {
-      await stampMovement(m.id, { kind: "impRelease", paymentOverrideReason: reason });
+      await stampMovement(m.id, { kind: "impRelease", paymentOverrideReason: reason, ...(paymentStop?.handover ? { handover: paymentStop.handover } : {}) });
       void refreshAfterStamp();
       toast.success(`${label} stamped with your reason`);
     } catch (e) {
@@ -684,13 +696,25 @@ export function GateJobView({ id }: { id: string }) {
               override
                 .mutateAsync(reason)
                 .then((res) =>
-                  // An override never clears Customs (Q18 (b)): say so when Customs still holds the cargo.
-                  customsHeld(res.movement)
-                    ? toast.info("Override logged — the other lines are cleared; Customs still holds the cargo until customs clears it")
-                    : toast.success(`${TERMS.releaseGates} cleared by supervisor override — logged on the movement`),
+                  // An open B/L or PIN line: the override is asked, a second person confirms it (Owl Council 2, C12).
+                  !res.movement.overridden && res.movement.overrideRequest
+                    ? toast.info("Override asked — a second person confirms it; logged on the movement")
+                    : // An override never clears Customs (Q18 (b)): say so when Customs still holds the cargo.
+                      customsHeld(res.movement)
+                      ? toast.info("Override logged — the other lines are cleared; Customs still holds the cargo until customs clears it")
+                      : toast.success(`${TERMS.releaseGates} cleared by supervisor override — logged on the movement`),
                 )
                 .catch((e) => {
                   toast.error(errorMessage(e, "Failed to override"));
+                  throw e;
+                })
+            }
+            withdrawOverride={() =>
+              withdrawOverride
+                .mutateAsync()
+                .then(() => toast.success("Override request taken back — logged on the movement"))
+                .catch((e) => {
+                  toast.error(errorMessage(e, "Failed to take the request back"));
                   throw e;
                 })
             }
@@ -724,7 +748,19 @@ export function GateJobView({ id }: { id: string }) {
         {tab === "history" && <HistoryTab m={m} onVoid={manager && !archived ? setVoidStep : undefined} manager={manager} />}
       </div>
 
-      {confirmStamp && (
+      {/* The WH release asks who takes the cargo (Owl Council 2, C12): the dialog is its confirmation. */}
+      {confirmStamp && confirmStamp.kind === "impRelease" && (
+        <HandoverModal
+          open
+          title={confirmStamp.label}
+          description={`${stampConfirmText(m, confirmStamp.kind, confirmStamp.label)} Who takes the cargo is kept on the record with the release.`}
+          announced={announcedPlatesOf([m])}
+          releasing={stamp.isPending}
+          onClose={() => setConfirmStamp(null)}
+          onRelease={(handover) => releaseTo(confirmStamp.label, handover)}
+        />
+      )}
+      {confirmStamp && confirmStamp.kind !== "impRelease" && (
         <ConfirmModal
           open
           onClose={() => setConfirmStamp(null)}

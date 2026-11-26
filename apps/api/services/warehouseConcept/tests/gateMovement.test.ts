@@ -42,6 +42,12 @@ vi.mock("~encore/clients", async () => {
 const company = () => randomUUID();
 const user = randomUUID();
 const allOk = (gates: ReturnType<typeof defaultReleaseGates>) => gates.map((g) => ({ ...g, s: "OK" as const }));
+// An override while the B/L or the pick-up PIN line is open takes two people (Owl Council 2, C12): one asks, a second confirms.
+const second = randomUUID();
+const overrideByTwo = async (id: string, c: string, reason: string) => {
+  const first = await gateMovementService.override(id, c, user, reason);
+  return first.overridden ? first : gateMovementService.override(id, c, second, reason);
+};
 // Loose import cargo (no container) is received before its WH release (Q19): the typed date, today.
 const received = () => pragueDate(new Date());
 
@@ -674,7 +680,7 @@ describe("gate movement flow", () => {
     expect(refused.refusalLog).toMatch(/plate 3AB 1234 · REFUSED: customs not discharged/);
 
     await expect(gateMovementService.override(m.id, c, user, "")).rejects.toThrow(/reason/);
-    const overridden = await gateMovementService.override(m.id, c, user, "duty paid, papers on the way");
+    const overridden = await overrideByTwo(m.id, c, "duty paid, papers on the way");
     // Customs is not cleared: the override clears the other lines, the Customs line still holds (Q18 (b)).
     expect(overridden).toMatchObject({ status: "In Warehouse", overridden: true, armed: false });
     expect(overridden.overrideLog).toMatch(/^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2} · OVERRIDE by .* · gates at moment of override: .*Customs: Pending.*reason: duty paid/);
@@ -706,7 +712,7 @@ describe("gate movement flow", () => {
     // T1 with a departure MRN, overridden: not held by Customs, and the override's snapshot shows the gates as the
     // release read them, and what is stored under the transit rule.
     const t1b = await gateMovementService.create(c, user, { gateRef: "WCZ2026112012", visit: "výdej", handling: "Import", customsMode: "T1", departureMrn: "26CZ510000009999A1", loadInDate: received() });
-    const t1bOverridden = await gateMovementService.override(t1b.id, c, user, "papers checked");
+    const t1bOverridden = await overrideByTwo(t1b.id, c, "papers checked");
     expect(t1bOverridden.armed).toBe(true);
     expect(t1bOverridden.overrideLog).toMatch(/Customs: OK \(T1 transit — leaves under departure MRN 26CZ510000009999A1[^;]*; stored \w+/);
     expect(t1bOverridden.events.find((e) => e.kind === "override")).toMatchObject({ gates: expect.arrayContaining([{ g: "Customs", s: "OK" }]) });
@@ -715,13 +721,13 @@ describe("gate movement flow", () => {
     const arrival = await gateMovementService.create(c, user, { gateRef: "WCZ2026112017", visit: "výdej", handling: "Import", customsMode: "T1", mrn: "26CZ510000001234A7", loadInDate: received() });
     await gateMovementRepository.update(arrival.id, c, { releaseGates: notCustoms(arrival.releaseGates) });
     expect((await gateMovementService.get(arrival.id, c)).armed).toBe(false);
-    await gateMovementService.override(arrival.id, c, user, "papers checked");
+    await overrideByTwo(arrival.id, c, "papers checked");
     await gateMovementService.stamp(arrival.id, c, user, "gateIn");
     await expect(gateMovementService.stamp(arrival.id, c, user, "impRelease")).rejects.toThrow(/Held by Customs/);
 
     // A T2L proves Union status; it is no transit document: with an MRN it still waits for customs.
     const t2 = await gateMovementService.create(c, user, { gateRef: "WCZ2026112018", visit: "výdej", handling: "Import", customsMode: "T2L", departureMrn: "26CZ510000009999A1", loadInDate: received() });
-    expect((await gateMovementService.override(t2.id, c, user, "papers checked")).armed).toBe(false);
+    expect((await overrideByTwo(t2.id, c, "papers checked")).armed).toBe(false);
     await gateMovementService.stamp(t2.id, c, user, "gateIn");
     await expect(gateMovementService.stamp(t2.id, c, user, "impRelease")).rejects.toThrow(/Held by Customs/);
 
@@ -729,7 +735,7 @@ describe("gate movement flow", () => {
     const none = await gateMovementService.create(c, user, { gateRef: "WCZ2026112013", visit: "výdej", handling: "Import", customsMode: "T1", loadInDate: received() });
     await gateMovementRepository.update(none.id, c, { releaseGates: notCustoms(none.releaseGates) });
     expect((await gateMovementService.get(none.id, c)).armed).toBe(false);
-    await gateMovementService.override(none.id, c, user, "papers checked");
+    await overrideByTwo(none.id, c, "papers checked");
     await gateMovementService.stamp(none.id, c, user, "gateIn");
     await expect(gateMovementService.stamp(none.id, c, user, "impRelease")).rejects.toThrow(/Held by Customs/);
 

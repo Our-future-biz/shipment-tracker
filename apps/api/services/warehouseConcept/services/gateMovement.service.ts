@@ -8,7 +8,7 @@ import { gateMovementRepository, hasStamp, hasStampSql, type GateMovementRow } f
 import { containerRepository, dockSlotRepository } from "../repositories/warehouseRecords.repository";
 import { warehouseSectionRepository } from "../repositories/warehouseSection.repository";
 import { shipmentOutboxRepository } from "../repositories/shipmentOutbox.repository";
-import { gateMovementTable, type GateChecklist, type GateEvent, type GateMovementRecord, type GateReleaseLine, type GateSubPosition, type GateSurvey, type GateSurveyLine, type GateTransportLeg, type NewGateMovementRecord } from "../schemas/gateMovement.schema";
+import { gateMovementTable, type GateChecklist, type GateEvent, type GateMovementRecord, type GateOverrideRequest, type GateReleaseLine, type GateSubPosition, type GateSurvey, type GateSurveyLine, type GateTransportLeg, type NewGateMovementRecord } from "../schemas/gateMovement.schema";
 import type { NewShipmentOutboxRecord, ShipmentOutboxRecord } from "../schemas/shipmentOutbox.schema";
 import { gateExceptionRepository } from "../repositories/gateException.repository";
 import type { WarehouseExceptionRecord } from "../schemas/warehouseException.schema";
@@ -65,6 +65,8 @@ import {
   type OverrideEvent,
   type TransitInputs,
 } from "./overrideCustoms";
+import { pickupWaitingFor } from "./pickupReady";
+import { announcedPlates, handoverOf, handoverRefusal, handoverWords, liveOverrideRequest, overrideStep, twoPersonLinesOf, type HandoverInput } from "./releaseProof";
 import { checkChangeProblem, legChangeProblem, mergeLegChange, TRIP_LEG_READ_ONLY, type GateCheckChange, type GateLegChange } from "./gateLegChange";
 import { reweighRepository } from "../repositories/reweigh.repository";
 import type { WarehouseReweighRecord } from "../schemas/warehouseReweigh.schema";
@@ -312,7 +314,7 @@ function toItem(
   dockSlots: GateDockSlot[] = [],
   extras: MovementExtras = {},
 ): GateMovementItem {
-  const { pinHash, companyId: _companyId, deletedAt, releaseStatus: _releaseStatus, shipmentCheckedAt, receivedAt, leftAt, ...rest } = m;
+  const { pinHash, companyId: _companyId, deletedAt, releaseStatus: _releaseStatus, shipmentCheckedAt, receivedAt, leftAt, handover, overrideRequest, ...rest } = m;
   const pick = isLinkedOutbound(m) ? pickupInfo(pickup ?? readPickup(null)) : null;
   const storage = movementStorage(m, now);
   const house = extras.house ?? null;
@@ -354,6 +356,9 @@ function toItem(
     pinLocked: pick ? pick.locked : m.pinTries >= MAX_PIN_TRIES,
     pickup: pick,
     armed,
+    pickupWaitingFor: pickupWaitingFor(m),
+    handover: handover ?? null,
+    overrideRequest: overrideRequest ? { by: overrideRequest.by, at: overrideRequest.at, reason: overrideRequest.reason, lines: overrideRequest.lines } : null,
     needsAttention: needsAttention(m),
     gateIn: iso(m.gateIn),
     gateOut: iso(m.gateOut),
@@ -543,6 +548,12 @@ export interface StampOptions {
   paymentOverrideReason?: string;
   /** The WH receipt of inbound cargo: what was counted, its condition and where it was put (Owl Council 2, W5). */
   receipt?: { pieces?: number | null; condition?: string | null; location?: string | null };
+  /**
+   * Who takes the cargo at the WH release (Owl Council 2, C12): the driver, the plate, the last digits of the ID and the
+   * signature. `requireHandover` makes it a must - the Gate Log and floor mode always ask it.
+   */
+  handover?: HandoverInput;
+  requireHandover?: boolean;
   /** A survey save: the saving person's role, and a manager's reason to save over a pass of cargo that has left (services/evidenceLock). */
   role?: string;
   evidenceReason?: string;
@@ -550,6 +561,8 @@ export interface StampOptions {
 
 /** What the prepayment stop decided of a WH release (services/releasePayment): both null for any other stamp. */
 interface ReleaseDecision {
+  /** The trucks announced for the pick-up, the WH release's plate is compared with (C12); [] for other stamps. */
+  announced?: string[];
   /** Let through on unpaid prepayment, by a manager's reason or an approved request: recorded with the release. */
   paymentOverride: GateReleaseOverride | null;
   /** The job's Warehouse Released set in Shipments already (Y6): said on the record, and its day not sent. */
@@ -1399,6 +1412,14 @@ class GateMovementService {
     if (known) return { movement: await this.get(id, companyId), ...known };
     const blocked = stampBlocked(m, kind, await this.stampContext(m, companyId));
     if (blocked) throw APIError.failedPrecondition(blocked);
+    // Who takes the cargo (C12): asked before the money, so a refusal of the truck says that first.
+    let announced: string[] = [];
+    if (kind === "impRelease" && (opts.handover || opts.requireHandover)) {
+      const section = isLinkedOutbound(m) ? await warehouseSectionRepository.findPickup(m.shipmentId!, companyId) : null;
+      announced = announcedPlates(m, readPickup(section?.data).rows);
+      const refusal = handoverRefusal(opts.handover, announced);
+      if (refusal) throw APIError.invalidArgument(refusal);
+    }
     // The prepayment stop (services/releasePayment): the WH release sets the shipment's Warehouse Released, so a
     // job on prepayment that is not paid is refused to a user, and let out by a manager with a reason - recorded
     // on the record in the release's own update. Asked after the gates, so a release they hold says that first.
@@ -1428,7 +1449,7 @@ class GateMovementService {
         if (!released) unchecked = verdictOf.unchecked ?? null;
       }
     }
-    return this.stampWritten(id, companyId, userId, kind, role, opts, m, requestId, { paymentOverride, released, unchecked });
+    return this.stampWritten(id, companyId, userId, kind, role, opts, m, requestId, { paymentOverride, released, unchecked, announced });
   }
 
   // The stamp's own write, once its gates and the prepayment stop let it through (stampWithOutcome). A release on
@@ -1512,7 +1533,7 @@ class GateMovementService {
     opts: StampOptions,
     m: Awaited<ReturnType<GateMovementService["load"]>>,
     requestId: string | undefined,
-    { paymentOverride, released, unchecked }: ReleaseDecision,
+    { paymentOverride, released, unchecked, announced = [] }: ReleaseDecision,
   ) {
     const now = new Date();
     const at = opts.recordedAt ? acceptRecordedAt(opts.recordedAt, now, { ...stampNotBefore(m, kind), requestId }) : now;
@@ -1557,18 +1578,29 @@ class GateMovementService {
             tx,
           );
           break;
-        case "impRelease":
+        case "impRelease": {
           // Its container (if any) and the position are locked first, so a stuffed mark or a tally
           // tick under way is seen by the release check below.
           await lockHouse(tx, id, companyId);
+          // Who took the cargo (C12): kept on the record, and in words on the release's own history line.
+          const handover = opts.handover ? handoverOf(opts.handover, announced, by, at) : null;
+          const own = evt(kind, STAMP_LABEL.impRelease, true);
+          if (handover) own.detail = [own.detail, handoverWords(handover)].filter(Boolean).join(" · ");
           row = await gateMovementRepository.conditionalUpdate(
             id,
             companyId,
-            { impRelease: at, status: "Released", gateOut: sql`COALESCE(${t.gateOut}, ${at.toISOString()}::timestamptz)` },
+            {
+              impRelease: at,
+              status: "Released",
+              gateOut: sql`COALESCE(${t.gateOut}, ${at.toISOString()}::timestamptz)`,
+              ...(handover ? { handover } : {}),
+              // An override still waiting for its second person is over once the cargo has left.
+              overrideRequest: null,
+            },
             // A manager's release of an unpaid prepayment job is recorded with the release, or not at all - and so is
             // the word that Shipments released the job first (Y6).
             [
-              evt(kind, STAMP_LABEL.impRelease, true),
+              own,
               ...(paymentOverride ? [gateOverrideEvent(paymentOverride, at.toISOString(), by)] : []),
               ...(released ? [releasedInShipmentsEvent(released, at.toISOString(), by)] : []),
               ...(unchecked ? [paymentUncheckedEvent(at.toISOString(), by, unchecked)] : []),
@@ -1577,6 +1609,7 @@ class GateMovementService {
             tx,
           );
           break;
+        }
         case "expDraft": {
           const a = arrival(evt(kind, STAMP_LABEL.expDraft, true));
           row = await gateMovementRepository.conditionalUpdate(
@@ -1738,6 +1771,10 @@ class GateMovementService {
   // a snapshot of the gates at that moment (in the override log, and as data on the history
   // event) and the mandatory reason. An exception opened later takes the override back
   // (gateException.service openExceptionInTx; Council Outlay 5, decision 14).
+  // An override while the B/L or the pick-up PIN line is open needs a second person (Owl Council 2,
+  // C12): the first call keeps the request and overrides nothing; a call by somebody else confirms
+  // it, and the log names both. The person who asked cannot confirm. A request older than a day is
+  // stale and a new one replaces it.
   async override(id: string, companyId: string, userId: string, reason: string) {
     if (!reason.trim()) throw APIError.invalidArgument("An override reason is required");
     const m = await this.load(id, companyId);
@@ -1746,18 +1783,50 @@ class GateMovementService {
     // The gates as the release read them at that moment (releaseGatesFor: transit cargo with an MRN
     // passes Customs); a line the transit rule passes also says what is stored (review of C1).
     const effective = releaseGatesFor(m, m.releaseGates);
+    const request = liveOverrideRequest(m.overrideRequest, now);
+    const step = overrideStep(twoPersonLinesOf(effective), request, userId);
+    if (typeof step === "object") throw APIError.failedPrecondition(step.refused);
+    if (step === "ask") {
+      const lines = twoPersonLinesOf(effective);
+      const asked: GateOverrideRequest = { byUserId: userId, by, at: now.toISOString(), reason: reason.trim(), lines };
+      const event: GateEvent = { kind: "overrideAsked", label: "Override asked — a second person confirms", at: now.toISOString(), by, detail: `${lines.join(", ")} open · reason: ${reason.trim()}` };
+      const row = await gateMovementRepository.conditionalUpdate(id, companyId, { overrideRequest: asked }, [event]);
+      if (!row) throw APIError.notFound("Gate movement not found");
+      return this.get(id, companyId);
+    }
+    const asker = step === "confirm" && request ? ` · asked by ${request.by || "—"} (${request.reason}) · confirmed by ${by || "—"}` : "";
     const snapshot = effective
       .map((x, i) => (x.s === m.releaseGates[i].s ? `${x.g}: ${x.s}` : `${x.g}: ${x.s} (${x.note}; stored ${m.releaseGates[i].s})`))
       .join("; ");
-    const overrideLog = `${stampText(now)} · OVERRIDE by ${by || "—"} · gates at moment of override: ${snapshot || "none"} · reason: ${reason.trim()}`;
-    const event: OverrideEvent = { kind: "override", label: "Supervisor override", at: now.toISOString(), by, detail: reason.trim(), gates: effective.map(({ g, s }) => ({ g, s })), customsKept: true };
+    const overrideLog = `${stampText(now)} · OVERRIDE by ${by || "—"}${asker} · gates at moment of override: ${snapshot || "none"} · reason: ${reason.trim()}`;
+    const event: OverrideEvent = {
+      kind: "override",
+      label: step === "confirm" ? "Supervisor override (two people)" : "Supervisor override",
+      at: now.toISOString(),
+      by,
+      detail: `${reason.trim()}${asker}`,
+      gates: effective.map(({ g, s }) => ({ g, s })),
+      customsKept: true,
+    };
     const row = await gateMovementRepository.conditionalUpdate(
       id,
       companyId,
-      { overridden: true, overrideLog, status: sql`CASE WHEN ${t.status} = 'Refused' THEN 'In Warehouse' ELSE ${t.status} END` },
+      { overridden: true, overrideLog, overrideRequest: null, status: sql`CASE WHEN ${t.status} = 'Refused' THEN 'In Warehouse' ELSE ${t.status} END` },
       [event],
     );
     if (!row) throw APIError.notFound("Gate movement not found");
+    return this.get(id, companyId);
+  }
+
+  // Takes back an override still waiting for its second person: the one who asked, or a manager.
+  async withdrawOverride(id: string, companyId: string, userId: string, role: string) {
+    const m = await this.load(id, companyId);
+    if (!m.overrideRequest) throw APIError.failedPrecondition("No override is waiting for a second person");
+    if (m.overrideRequest.byUserId !== userId && !isManagerRole(role)) throw APIError.permissionDenied("Only who asked for the override, or a manager, takes it back");
+    const by = await this.userName(userId);
+    const event: GateEvent = { kind: "overrideWithdrawn", label: "Override request taken back", at: new Date().toISOString(), by, detail: `asked by ${m.overrideRequest.by || "—"}` };
+    const row = await gateMovementRepository.conditionalUpdate(id, companyId, { overrideRequest: null }, [event], sql`${t.overrideRequest} IS NOT NULL`);
+    if (!row) throw APIError.failedPrecondition("No override is waiting for a second person");
     return this.get(id, companyId);
   }
 

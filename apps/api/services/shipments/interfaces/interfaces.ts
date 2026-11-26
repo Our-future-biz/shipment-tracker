@@ -1624,6 +1624,8 @@ export interface PublicShipmentStatus {
   ourPhone: string;
   ourEmail: string;
   milestones: PublicMilestone[];
+  /** The cargo is ready for pick-up in our warehouse (Owl Council 2, S9): in, every release line clear but the driver's PIN. */
+  pickupReady: boolean;
   asOf: string;
 }
 

@@ -38,6 +38,7 @@ import {
   isManager,
 } from "../../_lib/gate";
 import { ReasonModal, ReleaseGatesPanel, releaseState } from "./ReleaseGatesPanel";
+import { PickupCard } from "./PickupCard";
 import { PickupPinCheck } from "./PickupPinCheck";
 import { ExceptionsPanel } from "./ExceptionsPanel";
 import { StorageLine } from "@/app/warehouse-concept/_lib/storageText";
@@ -133,6 +134,7 @@ export function OverviewTab({
   requestingMrn,
   refuse,
   override,
+  withdrawOverride,
   setReleaseGate,
   verifyPin,
 }: {
@@ -145,6 +147,8 @@ export function OverviewTab({
   requestingMrn: boolean;
   refuse: (reason: string) => Promise<unknown>;
   override: (reason: string) => Promise<unknown>;
+  /** Takes back an override waiting for its second person (Owl Council 2, C12). */
+  withdrawOverride: () => Promise<unknown>;
   setReleaseGate: (gate: string, ok: boolean, settle?: LineSettlement) => Promise<unknown>;
   verifyPin: (pin: string) => Promise<{ result: PinCheckResult; tries: number }>;
 }) {
@@ -522,8 +526,11 @@ export function OverviewTab({
           {/* ============ pick-up PIN (linked outbound) ============ */}
           {m.pickup && !m.impRelease && <PickupPinCheck m={m} verifyPin={verifyPin} />}
 
+          {/* ============ ready for pick-up, and who took the cargo (Owl Council 2, S9, C12) ============ */}
+          <PickupCard m={m} />
+
           {/* ============ release gates ============ */}
-          <ReleaseGatesPanel m={m} refuse={refuse} override={override} setReleaseGate={setReleaseGate} />
+          <ReleaseGatesPanel m={m} refuse={refuse} override={override} withdrawOverride={withdrawOverride} setReleaseGate={setReleaseGate} />
 
           {/* ============ damage / short / over ============ */}
           <ExceptionsPanel m={m} />

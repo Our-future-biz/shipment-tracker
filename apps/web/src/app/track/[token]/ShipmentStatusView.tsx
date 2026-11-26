@@ -133,6 +133,18 @@ export function ShipmentStatusView({ token }: { token: string }) {
           {status.containers.length > 0 && <div className={`${PAGE_SUBTITLE} ${REF}`}>{status.containers.join(", ")}</div>}
         </header>
 
+        {/* Ready for pick-up in our warehouse (Owl Council 2, S9): a yes, never the reasons it waits. */}
+        {status.pickupReady && (
+          <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-900">
+            <p className="m-0 text-[15px] font-semibold">
+              <Bi text={TEXT.pickupReady} />
+            </p>
+            <p className="m-0 mt-1 text-[13px]">
+              <Bi text={TEXT.pickupReadyHint} />
+            </p>
+          </div>
+        )}
+
         {LEG_TITLES.map((leg) => {
           const rows = status.milestones.filter((m) => m.leg === leg.key);
           if (rows.length === 0) return null;

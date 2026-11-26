@@ -138,6 +138,12 @@ export const TEXT = {
   linkInvalid: { cs: "Tento odkaz již neplatí.", en: "This link is no longer valid." },
   loadFailed: { cs: "Stránku se nepodařilo načíst. Zkuste to prosím za chvíli.", en: "Could not load this page. Please try again in a moment." },
   tryAgain: { cs: "Zkusit znovu", en: "Try again" },
+  // Owl Council 2, S9: the warehouse's word that the driver can come.
+  pickupReady: { cs: "Zboží je připraveno k vyzvednutí v našem skladu.", en: "Your cargo is ready for pick-up at our warehouse." },
+  pickupReadyHint: {
+    cs: "Řidič se při výdeji prokáže dokladem totožnosti a podepíše převzetí. Den vyzvednutí, dopravce a SPZ nám prosím dejte vědět předem.",
+    en: "The driver shows an ID document and signs for the cargo at the release. Please tell us the day of the pick-up, the haulier and the plate beforehand.",
+  },
 } satisfies Record<string, BiText>;
 
 /** "As of …, Prague time." in both languages. */

@@ -88,7 +88,7 @@ function publicStates(milestones: readonly TrackingMilestone[]): PublicState[] {
 }
 
 /** What a customer sees of a shipment: nothing that isn't named here. */
-export function publicStatusOf(shipment: StatusShipment, milestones: readonly TrackingMilestone[], containers: readonly string[], our: OurContact, now: Date): PublicShipmentStatus {
+export function publicStatusOf(shipment: StatusShipment, milestones: readonly TrackingMilestone[], containers: readonly string[], our: OurContact, now: Date, pickupReady = false): PublicShipmentStatus {
   const states = publicStates(milestones);
   return {
     ourCompany: our.name,
@@ -119,6 +119,8 @@ export function publicStatusOf(shipment: StatusShipment, milestones: readonly Tr
       detail: m.key === "customs" ? m.detail : "",
       state: states[i]!,
     })),
+    // The warehouse's word that the driver can come (Owl Council 2, S9): a yes, never the reasons it waits.
+    pickupReady,
     asOf: now.toISOString(),
   };
 }

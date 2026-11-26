@@ -8,7 +8,7 @@ import { gateAdminService } from "../services/gateAdmin.service";
 import { gateExceptionService } from "../services/gateException.service";
 import { reweighService } from "../services/reweigh.service";
 import type { GateCheckChange, GateLegChange } from "../services/gateLegChange";
-import type { GateExceptionInput, GateFileItem, GateMovementInput, GateMovementItem, GateReweighInput, GateSurveyInput } from "../interfaces/gate.interfaces";
+import type { GateExceptionInput, GateFileItem, GateHandoverInput, GateMovementInput, GateMovementItem, GateReweighInput, GateSurveyInput } from "../interfaces/gate.interfaces";
 
 interface GateMovementResponse {
   movement: GateMovementItem;
@@ -130,6 +130,8 @@ interface GateStampRequest {
   paymentOverrideReason?: string & MaxLen<500>;
   /** The WH receipt of inbound cargo (expReceipt): the colli counted, the condition and the location (Owl Council 2, W5). */
   receipt?: { pieces?: number | null; condition?: string; location?: string };
+  /** Who takes the cargo at the WH release (Owl Council 2, C12): asked of every WH release. */
+  handover?: GateHandoverInput;
 }
 
 interface GateStampResponse {
@@ -145,9 +147,10 @@ interface GateStampResponse {
 
 export const gateMovementStamp = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/gate/:id/stamp" },
-  async ({ id, kind, recordedAt, clientRequestId, paymentOverrideReason, receipt }: GateStampRequest): Promise<GateStampResponse> => {
+  async ({ id, kind, recordedAt, clientRequestId, paymentOverrideReason, receipt, handover }: GateStampRequest): Promise<GateStampResponse> => {
     const { companyID, userID, role } = getAuthData()!;
-    return gateMovementService.stampWithOutcome(id, companyID, userID, kind, role, { recordedAt, clientRequestId, paymentOverrideReason, receipt });
+    // Every WH release says who took the cargo (C12): the driver, the plate, the ID's last digits, the signature.
+    return gateMovementService.stampWithOutcome(id, companyID, userID, kind, role, { recordedAt, clientRequestId, paymentOverrideReason, receipt, handover, requireHandover: kind === "impRelease" });
   },
 );
 
@@ -292,6 +295,15 @@ export const gateMovementOverride = api(
   async ({ id, reason }: { id: string; reason: string }): Promise<GateMovementResponse> => {
     const { companyID, userID } = requireRole("superadmin", "admin", "manager");
     return { movement: await gateMovementService.override(id, companyID, userID, reason) };
+  },
+);
+
+// Takes back an override still waiting for its second person (Owl Council 2, C12): who asked, or a manager.
+export const gateMovementOverrideWithdraw = api(
+  { expose: true, auth: true, method: "POST", path: "/warehouse-concept/gate/:id/override/withdraw" },
+  async ({ id }: { id: string }): Promise<GateMovementResponse> => {
+    const { companyID, userID, role } = getAuthData()!;
+    return { movement: await gateMovementService.withdrawOverride(id, companyID, userID, role) };
   },
 );
 

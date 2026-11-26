@@ -106,6 +106,37 @@ export interface GateEvent {
   gates?: { g: string; s: string }[];
 }
 
+/**
+ * Who took the cargo at the WH release (Owl Council 2, C12): the driver's name, the truck's plate,
+ * the last characters of the driver's ID document and their signature (a PNG drawn on the screen),
+ * with how the plate compared with the trucks announced for the pick-up and, where it differed,
+ * why it was let go. Kept with who released and when; taken off with the release when it is voided.
+ */
+export interface GateHandover {
+  driver: string;
+  plate: string;
+  idLast: string;
+  /** data:image/png;base64,… */
+  signature: string;
+  plateCheck: "matches" | "differs" | "not_announced";
+  plateReason: string;
+  at: string;
+  by: string;
+}
+
+/**
+ * An override asked for while the B/L or the pick-up PIN line is open (Owl Council 2, C12): one
+ * person asks, a second one confirms. Kept until confirmed or withdrawn.
+ */
+export interface GateOverrideRequest {
+  byUserId: string;
+  by: string;
+  at: string;
+  reason: string;
+  /** The open lines that make it a two-person override. */
+  lines: string[];
+}
+
 // Gate desk row: one expected movement (a position, a delivery run or a container)
 // passing the warehouse gate. Carrier, driver and plate are written here once.
 export const gateMovementTable = pgTable(
@@ -201,6 +232,10 @@ export const gateMovementTable = pgTable(
     overridden: boolean("overridden").notNull().default(false),
     refusalLog: text("refusal_log").notNull().default(""),
     overrideLog: text("override_log").notNull().default(""),
+    // A two-person override still waiting for its second person (C12); null when none is asked.
+    overrideRequest: jsonb("override_request").$type<GateOverrideRequest | null>(),
+    // Who took the cargo at the WH release (C12); null before it, and for cargo that left in a box.
+    handover: jsonb("handover").$type<GateHandover | null>(),
     loadInDate: text("load_in_date").notNull().default(""), // YYYY-MM-DD
     freeDays: integer("free_days"),
     note: text("note").notNull().default(""),

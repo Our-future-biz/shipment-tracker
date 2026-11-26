@@ -14,6 +14,7 @@ import { DETAILS_REFUSAL } from "../lib/shipmentEditRule";
 import { TRACKING_EVENTS_LIMIT, type TrackingActor } from "./tracking.service";
 import { shipmentService } from "./shipment.service";
 import { ourContact } from "./ourContact";
+import { pickupReadyOf } from "./pickupReadyOf";
 
 class CustomerLinkService {
   private async requireShipment(shipmentId: string, companyId: string) {
@@ -71,7 +72,7 @@ class CustomerLinkService {
     const { companyId, shipmentId } = link;
     const shipment = await shipmentRepository.getByIdForCompany(shipmentId, companyId);
     if (!shipment || !linkMayOpen(shipment, businessDay(now))) throw invalid();
-    const [events, customsStatus, containers, our, shown] = await Promise.all([
+    const [events, customsStatus, containers, our, shown, pickupReady] = await Promise.all([
       shipmentTrackingEventRepository.listByShipmentId(shipmentId, companyId, TRACKING_EVENTS_LIMIT),
       shipmentService.customsStatusOf(shipment, companyId),
       containerRepository.listByShipmentId(shipmentId, companyId),
@@ -79,13 +80,15 @@ class CustomerLinkService {
       // The pieces and weight as the job page shows them (the cargo lines' totals win over typed values). Read
       // with no login of the company's: its Booked Dimensions are never filled from here (review of system-23).
       shipmentService.getById(shipmentId, companyId, { fillBookedDimensions: false }),
+      // "Ready for pick-up" from the warehouse (Owl Council 2, S9): only a company working in Warehouse Concept live.
+      pickupReadyOf(shipmentId, companyId),
     ]);
     // No names, audit or ticks go in, so none can come out.
     const { milestones } = buildTracking({ shipment, customsStatus, audit: [], changesCapped: false, events, notices: [], mayChangeDetails: false, tasks: [], names: new Map(), invoiced: null, now });
     // Knowing it was opened isn't worth failing the customer's page for.
     await shipmentCustomerLinkRepository.touchOpened(link.id, now).catch((err: unknown) => log.warn(err, "customer link: could not note the opening", { shipmentId }));
     const cargo = { pcs: shown?.pcs ?? shipment.pcs, typeOfPackages: shown?.typeOfPackages ?? shipment.typeOfPackages, totalGrossWeightKg: shown?.totalGrossWeightKg ?? "" };
-    return publicStatusOf({ ...shipment, ...cargo }, milestones, containers.map((c) => c.containerNumber).filter(Boolean), our, now);
+    return publicStatusOf({ ...shipment, ...cargo }, milestones, containers.map((c) => c.containerNumber).filter(Boolean), our, now, pickupReady);
   }
 }
 

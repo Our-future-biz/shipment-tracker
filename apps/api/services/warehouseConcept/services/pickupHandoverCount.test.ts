@@ -1,0 +1,165 @@
+import { describe, expect, it } from "vitest";
+import { pickupWaitingFor, readyForPickup, REFUSED_AT_GATE, type PickupReadyInput } from "./pickupReady";
+import { warehouseStates } from "./warehouseState";
+import { announcedPlates, handoverOf, handoverRefusal, handoverWords, liveOverrideRequest, normalizePlate, overrideStep, plateCheck, twoPersonLinesOf } from "./releaseProof";
+import { countSummary, expectedOf, inZone, lineOfScan, placesToCorrect, scanLine, scanRefusal, withScan, type CountableLine } from "./stockCount";
+
+// Owl Council 2, step 11, part 3: ready for pick-up (S9), proof of who took the cargo (C12), the stock count (W13). Pure.
+
+const IN = new Date("2026-11-20T08:00:00Z");
+const ok = (g: string) => ({ g, s: "OK", note: "" });
+const pending = (g: string) => ({ g, s: "Pending", note: "" });
+const record = (more: Partial<PickupReadyInput> = {}): PickupReadyInput => ({
+  visit: "výdej",
+  handling: "Import",
+  customsMode: "",
+  departureMrn: "26CZ51000012345678",
+  status: "In Warehouse",
+  overridden: false,
+  releaseGates: [ok("B/L / release order"), ok("Customs"), ok("Charges"), ok("Storage settled"), pending("Pick-up PIN verified")],
+  gateIn: null,
+  receivedAt: IN,
+  expReceipt: null,
+  impRelease: null,
+  leftAt: null,
+  gateOut: null,
+  ...more,
+});
+
+describe("ready for pick-up (S9)", () => {
+  it("is cargo in the warehouse with every release line clear but the driver's PIN", () => {
+    expect(pickupWaitingFor(record())).toEqual([]);
+    expect(readyForPickup(record())).toBe(true);
+  });
+
+  it("names what it still waits for, the empty return never among it", () => {
+    const m = record({ releaseGates: [pending("B/L / release order"), ok("Customs"), pending("Storage settled"), pending("Empty return planned"), pending("Pick-up PIN verified")] });
+    expect(pickupWaitingFor(m)).toEqual(["B/L / release order", "Storage settled"]);
+    expect(readyForPickup(m)).toBe(false);
+    expect(pickupWaitingFor(record({ status: "Refused" }))).toEqual([REFUSED_AT_GATE]);
+  });
+
+  it("reads the lines as the release does: a cleared Customs line without its release MRN still holds", () => {
+    expect(pickupWaitingFor(record({ departureMrn: "" }))).toEqual(["Customs"]);
+    expect(pickupWaitingFor(record({ departureMrn: "", customsMode: "T2L" }))).toEqual([]);
+  });
+
+  it("after a supervisor's override waits for Customs only", () => {
+    expect(pickupWaitingFor(record({ overridden: true, releaseGates: [pending("B/L / release order"), ok("Customs")] }))).toEqual([]);
+    expect(pickupWaitingFor(record({ overridden: true, releaseGates: [pending("B/L / release order"), pending("Customs")] }))).toEqual(["Customs"]);
+  });
+
+  it("does not arise before the cargo is in, once it has left, or for export cargo", () => {
+    expect(pickupWaitingFor(record({ receivedAt: null }))).toBeNull();
+    expect(pickupWaitingFor(record({ impRelease: IN }))).toBeNull();
+    expect(pickupWaitingFor(record({ leftAt: IN }))).toBeNull();
+    expect(pickupWaitingFor(record({ handling: "Export" }))).toBeNull();
+    // Domestic cargo: its gate-in is its receipt.
+    expect(pickupWaitingFor(record({ handling: "Domestic", receivedAt: null, gateIn: IN, releaseGates: [ok("Charges")] }))).toEqual([]);
+  });
+
+  it("is a shipment's warehouse state, with what a received one waits for", () => {
+    const base = { id: "m1", ref: "WCZ1", gateIn: null, expReceipt: null, impRelease: null, leftAt: null, createdAt: IN, shipmentId: "s1" };
+    const [ready] = warehouseStates([{ ...base, ...record() }], new Map());
+    expect(ready).toMatchObject({ state: "ready", waitingFor: [] });
+    const [waiting] = warehouseStates([{ ...base, ...record({ releaseGates: [pending("B/L / release order")] }) }], new Map());
+    expect(waiting).toMatchObject({ state: "received", waitingFor: ["B/L / release order"] });
+    // A record read without its lines stays "received", as before.
+    const [bare] = warehouseStates([{ ...base, receivedAt: IN }], new Map());
+    expect(bare).toMatchObject({ state: "received", waitingFor: [] });
+  });
+});
+
+const SIGNATURE = `data:image/png;base64,${"A".repeat(400)}`;
+
+describe("who took the cargo (C12)", () => {
+  it("compares the plate with the trucks announced, letters and digits only", () => {
+    expect(normalizePlate(" 1ab 23-45 ")).toBe("1AB2345");
+    const announced = announcedPlates({ plate: "", transportLegs: [{ leg: "IN", plate: "9Z9 9999" }, { leg: "OUT", plate: "1AB 2345" }] }, [{ licensePlate: "2CD-6789" }]);
+    expect(announced).toEqual(["1AB 2345", "2CD-6789"]);
+    expect(plateCheck("1ab2345", announced)).toBe("matches");
+    expect(plateCheck("5EF 0000", announced)).toBe("differs");
+    expect(plateCheck("5EF 0000", [])).toBe("not_announced");
+  });
+
+  it("asks the driver's name, the plate, the ID's last digits and a signature", () => {
+    const input = { driver: "Jan Novák", plate: "1AB 2345", idLast: "1234", signature: SIGNATURE };
+    expect(handoverRefusal(input, [])).toBeNull();
+    expect(handoverRefusal(null, [])).toContain("Say who takes the cargo");
+    expect(handoverRefusal({ ...input, driver: " " }, [])).toBe("Give the driver's name.");
+    expect(handoverRefusal({ ...input, plate: "-" }, [])).toBe("Give the truck's plate.");
+    expect(handoverRefusal({ ...input, idLast: "12" }, [])).toContain("last 3 to 6");
+    expect(handoverRefusal({ ...input, signature: "data:image/png;base64,AA" }, [])).toBe("Let the driver sign on the screen.");
+    expect(handoverRefusal({ ...input, signature: `data:image/png;base64,${"A".repeat(400_001)}` }, [])).toContain("too large");
+  });
+
+  it("lets another truck than the announced one take the cargo only with the reason, kept with it", () => {
+    const input = { driver: "Jan Novák", plate: "5EF 0000", idLast: "x1234", signature: SIGNATURE };
+    expect(handoverRefusal(input, ["1AB 2345"])).toContain("5EF0000 is not a truck announced for this pick-up (1AB2345)");
+    const withReason = { ...input, plateReason: "Haulier sent a replacement truck" };
+    expect(handoverRefusal(withReason, ["1AB 2345"])).toBeNull();
+    const kept = handoverOf(withReason, ["1AB 2345"], "Eva", IN);
+    expect(kept).toEqual({ driver: "Jan Novák", plate: "5EF 0000", idLast: "X1234", signature: SIGNATURE, plateCheck: "differs", plateReason: "Haulier sent a replacement truck", at: IN.toISOString(), by: "Eva" });
+    expect(handoverWords(kept)).toBe("taken by Jan Novák · 5EF 0000 (not the announced truck: Haulier sent a replacement truck) · ID …X1234");
+    expect(handoverOf({ ...withReason, plate: "1ab2345" }, ["1AB 2345"], "Eva", IN)).toMatchObject({ plateCheck: "matches", plateReason: "" });
+  });
+
+  it("needs a second person to override an open B/L or PIN line, and one manager for the rest", () => {
+    const lines = twoPersonLinesOf([pending("B/L / release order"), pending("Storage settled"), ok("Pick-up PIN verified")]);
+    expect(lines).toEqual(["B/L / release order"]);
+    expect(overrideStep([], null, "u1")).toBe("single");
+    expect(overrideStep(lines, null, "u1")).toBe("ask");
+    const request = { byUserId: "u1", by: "Eva", at: IN.toISOString(), reason: "telex confirmed by phone", lines };
+    expect(overrideStep(lines, request, "u1")).toEqual({ refused: "You asked for this override: a second person confirms an override of B/L / release order." });
+    expect(overrideStep(lines, request, "u2")).toBe("confirm");
+    // A request older than a day is stale.
+    expect(liveOverrideRequest(request, new Date("2026-11-20T20:00:00Z"))).toBe(request);
+    expect(liveOverrideRequest(request, new Date("2026-11-21T09:00:00Z"))).toBeNull();
+  });
+});
+
+describe("the stock count (W13)", () => {
+  const line = (id: string, location: string, more: Partial<CountableLine> = {}): CountableLine => ({ id, movementId: `m-${id}`, job: `WCZ${id}`, customer: "Acme", pieces: 2, location, status: "Available", closedAt: null, ...more });
+  const lines = [line("1", "A-01-1"), line("2", "A-02-1"), line("3", "B-01-1"), line("4", ""), line("5", "A-03", { status: "Picked" }), line("6", "AB-1")];
+
+  it("takes a zone's lines on hand: the code, then a dash, a digit or nothing", () => {
+    expect(["A-04-2", "a04", "A", "AB-01", "B-01"].map((l) => inZone(l, "A"))).toEqual([true, true, true, false, false]);
+    expect(expectedOf(lines, "a").map((e) => e.lineId)).toEqual(["1", "2"]);
+    expect(expectedOf(lines, "").map((e) => e.lineId)).toEqual(["1", "2", "6", "3"]);
+  });
+
+  it("reads a label as its gate record's line, else as a job", () => {
+    expect(lineOfScan(lines, "anything", "m-2")?.id).toBe("2");
+    expect(lineOfScan(lines, "wcz3", null)?.id).toBe("3");
+    expect(lineOfScan(lines, "WCZ5", null)).toBeNull();
+    expect(lineOfScan(lines, "nothing", null)).toBeNull();
+  });
+
+  it("asks a label and the place it stands in", () => {
+    expect(scanRefusal({ code: "WCZ1", location: "A-01-1" }, false)).toBeNull();
+    expect(scanRefusal({ code: " ", location: "A-01-1" }, false)).toContain("Scan a label");
+    expect(scanRefusal({ code: "WCZ1", location: "" }, false)).toContain("Say where it stands");
+    expect(scanRefusal({ code: "WCZ1", location: "A" }, true)).toContain("finished");
+  });
+
+  it("says found, moved, extra or unknown; a line scanned again keeps its last scan; what is missing is listed", () => {
+    const count = { expected: expectedOf(lines, "A"), lines: [] as ReturnType<typeof scanLine>[] };
+    const at = IN;
+    let scanned = withScan(count.lines, scanLine(count, lines[0]!, { code: "WCZ1", location: "a-01-1" }, "Petr", at));
+    scanned = withScan(scanned, scanLine(count, lines[2]!, { code: "WCZ3", location: "A-05" }, "Petr", at));
+    scanned = withScan(scanned, scanLine(count, null, { code: "XYZ", location: "A-05" }, "Petr", at));
+    scanned = withScan(scanned, scanLine(count, lines[0]!, { code: "WCZ1", location: "A-09" }, "Petr", at));
+    expect(scanned.map((l) => [l.code, l.state, l.recordedLocation, l.foundLocation])).toEqual([
+      ["WCZ3", "extra", "B-01-1", "A-05"],
+      ["XYZ", "unknown", "", "A-05"],
+      ["WCZ1", "moved", "A-01-1", "A-09"],
+    ]);
+    const summary = countSummary({ ...count, lines: scanned });
+    expect(summary).toMatchObject({ expected: 2, counted: 1, found: 0, moved: 1, extra: 1, unknown: 1 });
+    expect(summary.missing.map((m) => m.lineId)).toEqual(["2"]);
+    expect(placesToCorrect(scanned).map((l) => [l.lineId, l.foundLocation])).toEqual([
+      ["3", "A-05"],
+      ["1", "A-09"],
+    ]);
+  });
+});

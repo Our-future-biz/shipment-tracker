@@ -27,6 +27,7 @@ import { useStockSync } from "@/hooks/useStockSync";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
 import { useUrlParam } from "@/hooks/useUrlParam";
 import { BulkDeleteButton, Callout, Card, Kpi, RecordFormModal, StatusTag, SubTabs, dim, nf, type FieldDef } from "./shared";
+import { StockCounts } from "./StockCounts";
 import { businessToday } from "@/lib/date";
 import type { Tone } from "@/components/Badge";
 import { BTN_PRIMARY, EMPTY, HINT, LABEL_TEXT, REF, TD, TH } from "@/styles/ui";
@@ -169,7 +170,13 @@ export function StockTab() {
         onChange={setSub}
       />
       {sub === "onhand" && <StockOnHand />}
-      {sub === "locations" && <Locations />}
+      {sub === "locations" && (
+        <>
+          <Locations />
+          {/* The counts done on the floor (Owl Council 2, W13): what is missing, what was found elsewhere. */}
+          <StockCounts />
+        </>
+      )}
       {sub === "movements" && <Movements />}
       {sub === "ageing" && <Ageing />}
       {sub === "bonded" && <Bonded />}

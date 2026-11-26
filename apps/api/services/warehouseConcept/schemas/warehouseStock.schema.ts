@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, integer, uuid, timestamp, index, uniqueIndex, numeric, foreignKey } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, uuid, timestamp, index, uniqueIndex, numeric, foreignKey, jsonb } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import { gateMovementTable } from "./gateMovement.schema";
 import { warehouseTaskTable } from "./warehouseTask.schema";
@@ -70,6 +70,62 @@ export const warehouseZoneTable = pgTable(
   },
   (table) => [...defaultTableIndexes("warehouse_zone", table), tenantIndex("warehouse_zone", table)],
 );
+
+/** A stock line as a count expects it, taken when the count starts. */
+export interface StockCountExpected {
+  lineId: string;
+  movementId: string | null;
+  job: string;
+  customer: string;
+  pieces: number;
+  location: string;
+}
+
+/**
+ * One label scanned in a count: where the line was recorded and where it was found. found: in its
+ * recorded place; moved: in the zone, at another place; extra: in the zone, though recorded
+ * elsewhere or nowhere; unknown: a label no open stock line has.
+ */
+export interface StockCountLine {
+  code: string;
+  lineId: string | null;
+  movementId: string | null;
+  job: string;
+  recordedLocation: string;
+  foundLocation: string;
+  state: "found" | "moved" | "extra" | "unknown";
+  at: string;
+  by: string;
+}
+
+// A stock count of a zone on the floor (Owl Council 2, W13): its stock lines as expected when it
+// started, the labels scanned with the place each was found in, and, once finished, what is missing.
+// Finishing writes the places found onto the stock lines (a Transfer movement each). One count open
+// per zone at a time: starting another one opens it again.
+export const warehouseStockCountTable = pgTable(
+  "warehouse_stock_count",
+  {
+    ...defaultTableColumns,
+    ...tenantColumns,
+    // The zone's code ("A"); "" for every location.
+    zone: text("zone").notNull().default(""),
+    startedBy: text("started_by").notNull().default(""),
+    startedByUserId: uuid("started_by_user_id"),
+    expected: jsonb("expected").$type<StockCountExpected[]>().notNull().default([]),
+    lines: jsonb("lines").$type<StockCountLine[]>().notNull().default([]),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    finishedBy: text("finished_by").notNull().default(""),
+    // How many stock lines got the place they were found in, at the finish.
+    placesCorrected: integer("places_corrected").notNull().default(0),
+  },
+  (table) => [
+    ...defaultTableIndexes("warehouse_stock_count", table),
+    tenantIndex("warehouse_stock_count", table),
+    uniqueIndex("warehouse_stock_count_open_zone_unique").on(table.companyId, table.zone).where(sql`finished_at IS NULL AND deleted_at IS NULL`),
+  ],
+);
+
+export type WarehouseStockCountRecord = typeof warehouseStockCountTable.$inferSelect;
 
 // Movement / audit trail. Rows are only ever added: a movement is never edited or deleted.
 export const warehouseStockMovementTable = pgTable(
