@@ -54,6 +54,8 @@ export interface ConsignmentGuard {
   tripId?: string;
   /** Not cancelled */
   live?: boolean;
+  /** The POD is in and not checked yet (Owl Council 3, R9 · C2), not cancelled */
+  podUnchecked?: boolean;
 }
 
 function guardSql(g: ConsignmentGuard): SQL[] {
@@ -65,6 +67,7 @@ function guardSql(g: ConsignmentGuard): SQL[] {
   if (g.withoutTrip) out.push(isNull(c.tripId), isNull(c.cancelledAt));
   if (g.tripId) out.push(eq(c.tripId, g.tripId));
   if (g.live) out.push(isNull(c.cancelledAt));
+  if (g.podUnchecked) out.push(isNotNull(c.podReceivedAt), isNull(c.podCheckedAt), isNull(c.cancelledAt));
   return out;
 }
 

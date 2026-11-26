@@ -6,7 +6,7 @@ import { truckingDocumentRepository } from "../repositories/truckingDocument.rep
 import { appendEvent } from "../repositories/event.repository";
 import { truckingDocumentBucket } from "../storage/documentBucket";
 import type { TruckingDocumentRecord } from "../schemas/truckingConsignment.schema";
-import type { FileDownload, TruckingDocumentItem } from "../interfaces/interfaces";
+import type { FileDownload, PodCondition, TruckingDocumentItem } from "../interfaces/interfaces";
 import type { Actor } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
 import { servedFileType } from "../../../lib/fileType";
@@ -35,6 +35,8 @@ export const documentItem = (d: TruckingDocumentRecord): TruckingDocumentItem =>
   uploadedAt: d.createdAt.toISOString(),
   uploadedBy: d.uploadedBy,
   source: d.source,
+  haulierCondition: d.haulierCondition ?? null,
+  haulierRemarks: d.haulierRemarks ?? "",
 });
 
 /** Stores the bytes, then (in the caller's transaction) the row and its event. */
@@ -71,6 +73,8 @@ export async function insertDocument(
   file: CheckedFile,
   storageKey: string,
   who: { kind: TruckingDocumentItem["kind"]; source: "USER" | "HAULIER"; userId: string | null; name: string },
+  /** A haulier's POD: its own word on it (Owl Council 3, R9 · C2) */
+  word?: { condition: PodCondition; remarks: string },
 ): Promise<TruckingDocumentRecord> {
   const row = await truckingDocumentRepository.insert(tx, {
     companyId,
@@ -84,6 +88,7 @@ export async function insertDocument(
     source: who.source,
     uploadedByUserId: who.userId,
     uploadedBy: who.name,
+    ...(word ? { haulierCondition: word.condition, haulierRemarks: word.remarks } : {}),
   });
   await appendEvent(tx, companyId, {
     kind: "document_uploaded",
@@ -92,8 +97,10 @@ export async function insertDocument(
     byName: who.name,
     payload: {
       changes: {},
-      summary: `${who.kind === "DELIVERY_NOTE" ? "Delivery note" : who.kind === "OTHER" ? "Document" : who.kind} uploaded${who.source === "HAULIER" ? " by the haulier" : ""}: ${file.fileName}`,
-      facts: { documentId: row.id, kind: who.kind, source: who.source, sha256: file.sha256 },
+      summary: `${who.kind === "DELIVERY_NOTE" ? "Delivery note" : who.kind === "OTHER" ? "Document" : who.kind} uploaded${who.source === "HAULIER" ? " by the haulier" : ""}: ${file.fileName}${
+        word ? (word.condition === "CLEAN" ? " — no remarks, says the haulier" : ` — with remarks, says the haulier: ${word.remarks.slice(0, 200)}`) : ""
+      }`,
+      facts: { documentId: row.id, kind: who.kind, source: who.source, sha256: file.sha256, ...(word ? { haulierCondition: word.condition } : {}) },
     },
   });
   return row;

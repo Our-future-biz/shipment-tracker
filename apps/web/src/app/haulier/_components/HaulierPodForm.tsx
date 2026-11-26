@@ -5,7 +5,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { formatFileSize } from "@/lib/files";
 import type { PublicPod } from "@/hooks/useTruckingConsignments";
 import { POD_ACCEPT, readUpload, uploadProblem } from "@/app/trucking/_lib/uploads";
-import { DELIVERED_NOW_HINT, deliveredAtToSend, podProblem } from "../_lib/publicOrder";
+import { POD_WORD_LABELS, deliveredAtToSend, podFormProblem, type PodWord } from "../_lib/publicOrder";
 import { PORTAL_INPUT, PORTAL_LABEL, PORTAL_PRIMARY, PORTAL_SECONDARY } from "../_lib/portalStyles";
 import { Bi } from "./Bi";
 import { PortalCard } from "./PortalCard";
@@ -17,23 +17,30 @@ interface HaulierPodFormProps {
   accept?: string;
   /** Adds a "Take a photo" button that opens the phone's camera straight away. */
   withCamera?: boolean;
+  /** The delivery is not stamped yet: the form asks when it was delivered (default). */
+  deliveryTimeRequired?: boolean;
 }
 
-// The signed CMR or delivery note (photo or PDF, up to 10 MB) with who took the goods and when
-// (left empty: the moment it is sent).
-export const HaulierPodForm = ({ busy, onUpload, accept = POD_ACCEPT, withCamera = false }: HaulierPodFormProps) => {
+const WORDS: PodWord[] = ["CLEAN", "REMARKS"];
+
+// The signed CMR or delivery note (photo or PDF, up to 10 MB) with who took the goods, when, and
+// whether the document carries remarks (Owl Council 3, R9 · C2): our team then checks the POD.
+export const HaulierPodForm = ({ busy, onUpload, accept = POD_ACCEPT, withCamera = false, deliveryTimeRequired = true }: HaulierPodFormProps) => {
   const [file, setFile] = useState<File | null>(null);
   const [receiver, setReceiver] = useState("");
   const [deliveredAt, setDeliveredAt] = useState("");
+  const [word, setWord] = useState<PodWord | null>(null);
+  const [remarks, setRemarks] = useState("");
   const [error, setError] = useState<string | null>(null);
   const fileProblem = file ? uploadProblem(file, { imagesAndPdfOnly: true }) : null;
-  const problem = podProblem(!!file, receiver, deliveredAtToSend(deliveredAt));
+  const at = deliveryTimeRequired ? deliveredAtToSend(deliveredAt) : null;
+  const problem = podFormProblem({ hasFile: !!file, receiverName: receiver, deliveredAt: at, deliveredAtNeeded: deliveryTimeRequired, word, remarks });
 
   const handleSubmit = async () => {
-    if (!file || problem || fileProblem) return;
+    if (!file || problem || fileProblem || !word) return;
     setError(null);
     try {
-      await onUpload({ ...(await readUpload(file)), receiverName: receiver.trim(), deliveredAt: deliveredAtToSend(deliveredAt) });
+      await onUpload({ ...(await readUpload(file)), receiverName: receiver.trim(), deliveredAt: at, condition: word, remarks: word === "REMARKS" ? remarks.trim() : "" });
     } catch (e) {
       setError(apiErrorMessage(e));
     }
@@ -68,15 +75,33 @@ export const HaulierPodForm = ({ busy, onUpload, accept = POD_ACCEPT, withCamera
         </span>
         <input className={PORTAL_INPUT} value={receiver} onChange={(e) => setReceiver(e.target.value)} />
       </label>
-      <label className="mt-3 block">
-        <span className={PORTAL_LABEL}>
-          <Bi text={{ cs: "Doručeno", en: "Delivered at" }} />
-        </span>
-        <input type="datetime-local" className={`${PORTAL_INPUT} min-h-11`} value={deliveredAt} onChange={(e) => setDeliveredAt(e.target.value)} />
-      </label>
-      <p className="mb-0 mt-1 text-[13px] text-slate-500">
-        <Bi text={DELIVERED_NOW_HINT} />
-      </p>
+      {deliveryTimeRequired && (
+        <label className="mt-3 block">
+          <span className={PORTAL_LABEL}>
+            <Bi text={{ cs: "Doručeno (den a čas)", en: "Delivered at (day and time)" }} />
+          </span>
+          <input type="datetime-local" required className={`${PORTAL_INPUT} min-h-11`} value={deliveredAt} onChange={(e) => setDeliveredAt(e.target.value)} />
+        </label>
+      )}
+      <fieldset className="mt-3 border-0 p-0">
+        <legend className={PORTAL_LABEL}>
+          <Bi text={{ cs: "Má doklad výhrady?", en: "Does the document have remarks?" }} />
+        </legend>
+        {WORDS.map((w) => (
+          <label key={w} className="mt-1 flex min-h-11 cursor-pointer items-start gap-2 text-[14px]">
+            <input type="radio" name="pod-word" className="mt-1" checked={word === w} onChange={() => setWord(w)} />
+            <Bi text={POD_WORD_LABELS[w]} />
+          </label>
+        ))}
+      </fieldset>
+      {word === "REMARKS" && (
+        <label className="mt-2 block">
+          <span className={PORTAL_LABEL}>
+            <Bi text={{ cs: "Jaké výhrady doklad má", en: "What the remarks say" }} />
+          </span>
+          <textarea className={`${PORTAL_INPUT} min-h-20`} maxLength={1000} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+        </label>
+      )}
       {problem && file && (
         <p className="mb-0 mt-2 text-[13px] text-red-600">
           <Bi text={problem} />

@@ -21,6 +21,8 @@ export type TruckingEventKind =
   | "margin_approved"
   | "stamp_set"
   | "stamp_voided"
+  // Our team looked at the POD: clean, or with remarks (Owl Council 3, R9 · C2)
+  | "pod_checked"
   | "ready_to_bill"
   | "trip_created"
   | "trip_updated"

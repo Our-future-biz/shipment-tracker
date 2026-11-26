@@ -112,6 +112,7 @@ export function listItem(
     belowFloor: money.belowFloor,
     marginApproved: money.marginApproved,
     podReceivedAt: iso(c.podReceivedAt),
+    podCheckedAt: iso(c.podCheckedAt ?? null),
     needsAttention: attentionReasons(
       {
         ...factsOf(c, trip),
@@ -125,6 +126,7 @@ export function listItem(
         tripRejectedAt: liveTrip?.rejectedAt ?? null,
         notices: (c.notices ?? []).map((n) => n.text),
         findings: [...(c.internal ? [] : (c.sell?.findings ?? [])), ...(liveTrip?.buy?.findings ?? [])],
+        podCheckedAt: c.podCheckedAt ?? null,
       },
       today,
       now,
@@ -191,6 +193,9 @@ export function detail(
     sell: c.internal ? null : c.sell,
     quoteNumber: c.quoteNumber,
     stamps,
+    podCheck: c.podCheckedAt
+      ? { at: c.podCheckedAt.toISOString(), by: c.podCheckedBy ?? "", condition: c.podCondition ?? null, remarks: c.podRemarks ?? "" }
+      : null,
     marginApproval: c.marginApproval
       ? { byName: c.marginApproval.byName, at: c.marginApproval.at, reason: c.marginApproval.reason, marginCzk: c.marginApproval.marginCzk ?? 0 }
       : null,

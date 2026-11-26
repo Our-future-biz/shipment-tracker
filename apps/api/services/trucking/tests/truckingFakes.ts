@@ -155,6 +155,11 @@ export const consignmentRepository = {
       podReceivedAt: null,
       podReceivedBy: null,
       podSource: null,
+      podCheckedAt: null,
+      podCheckedBy: null,
+      podCheckedByUserId: null,
+      podCondition: null,
+      podRemarks: "",
       readyToBillAt: null,
       cancelledAt: null,
       cancelledBy: null,
@@ -406,7 +411,7 @@ export const legRepository = {
 export const truckingDocumentRepository = {
   insert: vi.fn(async (_tx: unknown, values: Partial<TruckingDocumentRecord>) => {
     remember(values);
-    const row = { id: randomUUID(), createdAt: new Date(), updatedAt: new Date(), deletedAt: null, uploadedByUserId: null, ...values } as TruckingDocumentRecord;
+    const row = { id: randomUUID(), createdAt: new Date(), updatedAt: new Date(), deletedAt: null, uploadedByUserId: null, haulierCondition: null, haulierRemarks: "", ...values } as TruckingDocumentRecord;
     store.documents.push(row);
     return copy(row);
   }),

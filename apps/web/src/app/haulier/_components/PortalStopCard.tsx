@@ -16,7 +16,7 @@ interface PortalStopCardProps {
   index: number;
   busy: boolean;
   onDelivered: (req: { at: string | null; receiverName: string }) => Promise<unknown>;
-  onUploadPod: (req: { fileName: string; fileBase64: string; receiverName: string; deliveredAt: string | null }) => Promise<unknown>;
+  onUploadPod: (req: { fileName: string; fileBase64: string; receiverName: string; deliveredAt: string | null; condition?: string; remarks?: string }) => Promise<unknown>;
 }
 
 const Row = ({ label, value }: { label: BiText; value: string }) =>
@@ -99,7 +99,7 @@ export const PortalStopCard = ({ order, stop, index, busy, onDelivered, onUpload
           )}
           {stop.canUploadPod && (
             <div className="mt-3">
-              <HaulierPodForm busy={busy} onUpload={onUploadPod} accept="image/*,application/pdf" withCamera />
+              <HaulierPodForm busy={busy} onUpload={onUploadPod} accept="image/*,application/pdf" withCamera deliveryTimeRequired={!stop.deliveredAt} />
             </div>
           )}
           {!stop.podUploaded && (

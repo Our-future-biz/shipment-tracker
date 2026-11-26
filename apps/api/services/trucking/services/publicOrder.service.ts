@@ -8,7 +8,7 @@ import { truckingDocumentRepository } from "../repositories/truckingDocument.rep
 import { appendEvent } from "../repositories/event.repository";
 import type { TruckingConsignmentRecord, TruckingHaulierLinkRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { PublicTransportOrder, Stop } from "../interfaces/interfaces";
-import { consignmentStatus, stampTime, tripStatus } from "../lib/consignmentRules";
+import { cleanHaulierPodWord, consignmentStatus, POD_DELIVERED_AT_NEEDED, stampTime, tripStatus } from "../lib/consignmentRules";
 import { ltlTripStatus } from "../lib/ltlRules";
 import { factsOf } from "../lib/consignmentView";
 import { hashToken, looksLikeToken, tokenMatches } from "../lib/haulierToken";
@@ -158,11 +158,17 @@ class PublicOrderService {
    * deliveredAt, default now) and POD received (source HAULIER). The file is removed again when
    * the transaction fails.
    */
-  async pod(token: string, input: { fileName: unknown; fileBase64: unknown; deliveredAt: string | null; receiverName: unknown }): Promise<PublicTransportOrder> {
+  async pod(
+    token: string,
+    input: { fileName: unknown; fileBase64: unknown; deliveredAt: string | null; receiverName: unknown; condition?: unknown; remarks?: unknown },
+  ): Promise<PublicTransportOrder> {
     const o = await this.open(token);
     const { trip } = o;
     if (trip.rejectedAt && !trip.confirmedAt) throw APIError.failedPrecondition("This transport order was rejected");
     if (!trip.confirmedAt) throw APIError.failedPrecondition(CONFIRM_BEFORE_POD);
+    // Its word on the POD and, for a delivery not stamped yet, when it was delivered (Owl Council 3, R9 · C2).
+    const word = cleanHaulierPodWord(input.condition, input.remarks);
+    if (!o.c.deliveredAt && !input.deliveredAt) throw APIError.invalidArgument(POD_DELIVERED_AT_NEEDED);
     const companyId = trip.companyId;
     if (await truckingDocumentRepository.hasPod(companyId, o.c.id)) throw APIError.failedPrecondition(POD_ON_FILE_HAULIER);
     if (!o.c.deliveredAt) {
@@ -187,7 +193,7 @@ class PublicOrderService {
         // then settles the job's Billing over all its consignments (consignmentService.lockJob).
         // After the POD's own lock, which an upload takes before its document too.
         await consignmentService.lockJob(tx, companyId, o.c.shipmentId);
-        await insertDocument(tx, companyId, o.c.id, file, key, { kind: "POD", source: "HAULIER", userId: null, name: receiver ? `${by}, received by ${receiver}` : by });
+        await insertDocument(tx, companyId, o.c.id, file, key, { kind: "POD", source: "HAULIER", userId: null, name: receiver ? `${by}, received by ${receiver}` : by }, word);
         // The stamps the POD proves, in order; each one guarded, each on the row the previous one left.
         let c = (await consignmentRepository.find(companyId, o.c.id, tx))!;
         if (!c.pickedUpAt) c = await consignmentService.stampInTx(tx, actor, c, trip, "pickedUp", deliveredAt, by, "HAULIER");

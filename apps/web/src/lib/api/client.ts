@@ -5962,6 +5962,7 @@ export namespace trucking {
             this.truckingConsignmentList = this.truckingConsignmentList.bind(this)
             this.truckingConsignmentSendAgain = this.truckingConsignmentSendAgain.bind(this)
             this.truckingConsignmentStamp = this.truckingConsignmentStamp.bind(this)
+            this.truckingConsignmentPodCheck = this.truckingConsignmentPodCheck.bind(this)
             this.truckingConsignmentUpdate = this.truckingConsignmentUpdate.bind(this)
             this.truckingConsignmentVoidStamp = this.truckingConsignmentVoidStamp.bind(this)
             this.truckingDepartmentRefresh = this.truckingDepartmentRefresh.bind(this)
@@ -6351,6 +6352,16 @@ export namespace trucking {
         public async truckingConsignmentStamp(id: string, kind: string, params: controllers.TruckingConsignmentStampRequest): Promise<controllers.TruckingConsignmentResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/stamps/${encodeURIComponent(kind)}`, JSON.stringify(params))
+            return await resp.json() as controllers.TruckingConsignmentResponse
+        }
+
+        /**
+         * Our team's check of a POD that is in (any user): clean, or with remarks, which open a delivery
+         * exception. Billing and the haulier's payment wait for it (Owl Council 3, R9 · C2).
+         */
+        public async truckingConsignmentPodCheck(id: string, params: controllers.TruckingConsignmentPodCheckRequest): Promise<controllers.TruckingConsignmentResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/pod-check`, JSON.stringify(params))
             return await resp.json() as controllers.TruckingConsignmentResponse
         }
 
@@ -12319,9 +12330,19 @@ export namespace controllers {
 
         receiverName: string
         /**
-         * null = now; at most 7 days back
+         * When it was delivered, at most 7 days back: required unless the delivery is stamped already (null = not given)
          */
         deliveredAt: string | null
+
+        /**
+         * The haulier's word on the POD: CLEAN (no remarks on the CMR / delivery note) or REMARKS (Owl Council 3, R9 · C2)
+         */
+        condition?: string
+
+        /**
+         * With remarks: what they say (3 to 1,000 characters)
+         */
+        remarks?: string
 
         session?: string
     }
@@ -12520,11 +12541,20 @@ export namespace controllers {
         fileBase64: string
 
         /**
-         * null = now; at most 7 days back
+         * When it was delivered, at most 7 days back: required unless the delivery is stamped already (null = not given)
          */
         deliveredAt: string | null
 
         receiverName: string
+        /**
+         * The haulier's word on the POD: CLEAN (no remarks on the CMR / delivery note) or REMARKS (Owl Council 3, R9 · C2)
+         */
+        condition?: string
+
+        /**
+         * With remarks: what they say (3 to 1,000 characters)
+         */
+        remarks?: string
     }
 
     export interface PublicTransportOrderRespondRequest {
@@ -14709,6 +14739,24 @@ export namespace controllers {
          * null = now; a past time within 7 days is allowed
          */
         at: string | null
+
+        /**
+         * POD received: how the POD came back (required for it; Owl Council 3, R9 · C2)
+         */
+        podCheck?: interfaces.PodCheckInput | null
+    }
+
+    export interface TruckingConsignmentPodCheckRequest {
+        condition: interfaces.PodCondition
+        /**
+         * With remarks: what the remarks are about
+         */
+        remarkKind?: interfaces.PodRemarkKind | null
+
+        /**
+         * With remarks: what the POD says (3 to 1,000 characters)
+         */
+        remarks?: string | null
     }
 
     export interface TruckingConsignmentUpdateRequest {
@@ -18490,6 +18538,11 @@ export namespace interfaces {
                 by: string
             } | null
         }
+        /**
+         * Our team's check of the POD (Owl Council 3, R9 · C2); null until a person checked it
+         */
+        podCheck: PodCheck | null
+
         marginApproval: {
             byName: string
             at: string
@@ -18580,6 +18633,11 @@ export namespace interfaces {
         belowFloor: boolean
         marginApproved: boolean
         podReceivedAt: string | null
+        /**
+         * Our team checked the POD (null = not yet; Billing and the haulier's payment wait for it)
+         */
+        podCheckedAt: string | null
+
         /**
          * Plain-English reasons, e.g. "Pick-up within 24 h and no trip"
          */
@@ -18676,6 +18734,11 @@ export namespace interfaces {
         belowFloor: boolean
         marginApproved: boolean
         podReceivedAt: string | null
+        /**
+         * Our team checked the POD (null = not yet; Billing and the haulier's payment wait for it)
+         */
+        podCheckedAt: string | null
+
         /**
          * Plain-English reasons, e.g. "Pick-up within 24 h and no trip"
          */
@@ -30719,6 +30782,53 @@ export namespace interfaces {
         uploadedAt: string
         uploadedBy: string
         source: "USER" | "HAULIER"
+        /**
+         * A POD the haulier uploaded: its own word on it (null for a user's upload, or one before it was asked)
+         */
+        haulierCondition: PodCondition | null
+
+        haulierRemarks: string
+    }
+
+    /**
+     * How a POD came back: no remarks on the CMR / delivery note, or with remarks (damage, shortage, …).
+     */
+    export type PodCondition = "CLEAN" | "REMARKS"
+
+    /**
+     * The kinds of exception a POD's remarks open (Owl Council 3, R9 · C2).
+     */
+    export type PodRemarkKind = "DAMAGE" | "SHORTAGE" | "OTHER"
+
+    /**
+     * Our team's check of a POD: a person looked at it. With remarks, what they are about and in a few
+     * words - that opens a delivery exception, which holds Billing until it is closed.
+     */
+    export interface PodCheckInput {
+        condition: PodCondition
+        /**
+         * With remarks: what the remarks are about
+         */
+        remarkKind?: PodRemarkKind | null
+
+        /**
+         * With remarks: what the POD says (3 to 1,000 characters)
+         */
+        remarks?: string | null
+    }
+
+    /**
+     * The check of a consignment's POD (null until our team checked it).
+     */
+    export interface PodCheck {
+        at: string
+        by: string
+        /**
+         * null: checked before the check was asked (the POD received then counts as checked)
+         */
+        condition: PodCondition | null
+
+        remarks: string
     }
 
     export type TruckingDocumentKind = "POD" | "CMR" | "DELIVERY_NOTE" | "OTHER"

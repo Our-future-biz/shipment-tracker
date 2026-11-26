@@ -262,14 +262,14 @@ describe("the job's department: followed before the POD, frozen after it (C7, de
     jobs("Road Department");
     const c = await delivered({ internal: false, department: "Road Department" });
     jobs("Ocean Department");
-    await consignmentService.stamp(manager, c.id, "podReceived", null);
+    await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
     expect(store.consignments[0]).toMatchObject({ internal: true, department: "Ocean Department" });
     expect(store.internalCharges).toEqual([expect.objectContaining({ kind: "CHARGE", amount: 7000, department: "Ocean Department" })]);
   });
 
   it("after the POD a department change is logged once as a warning; billing and the ledger stay", async () => {
     const c = await delivered();
-    await consignmentService.stamp(manager, c.id, "podReceived", null);
+    await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
     store.outbox = [];
     jobs("Road Department");
     await consignmentService.get(user, c.id);
@@ -325,7 +325,7 @@ describe("the job's department: followed before the POD, frozen after it (C7, de
 describe("internal charges", () => {
   it("POD received: the Internal tariff's price in the month of the delivery, and the job's one internal buying line", async () => {
     const c = await delivered();
-    await consignmentService.stamp(manager, c.id, "podReceived", null);
+    await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
     expect(rateService.rate).toHaveBeenLastCalledWith(COMPANY, expect.objectContaining({ includeInternal: true, includeBuy: false, pickupDate: "2026-09-29", serviceLevels: ["D1"], scope: "FTL" }), ["INTERNAL"]);
     expect(store.internalCharges).toEqual([
       expect.objectContaining({ kind: "CHARGE", month: "2026-09", amount: 7000, department: "Ocean Department", consignmentRef: c.ref, notPriced: false, tariffVersionId: "00000000-0000-0000-0000-0000000000e1" }),
@@ -342,20 +342,20 @@ describe("internal charges", () => {
   it("the delivery month closed: the charge goes into the current month as an adjustment saying so", async () => {
     store.closedMonths.push({ id: "m", companyId: COMPANY, month: "2026-09", status: "CLOSED", closedAt: new Date(), closedBy: "x", closedByUserId: null });
     const c = await delivered();
-    await consignmentService.stamp(manager, c.id, "podReceived", null);
+    await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
     expect(store.internalCharges).toEqual([expect.objectContaining({ kind: "ADJUSTMENT", month: "2026-10", amount: 7000, description: expect.stringContaining("belongs to 2026-09, which is closed") })]);
   });
 
   it("a voided POD reverses the charge (in the current month when its own is closed); never edits a closed month", async () => {
     const c = await delivered();
-    await consignmentService.stamp(manager, c.id, "podReceived", null);
+    await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
     store.closedMonths.push({ id: "m", companyId: COMPANY, month: "2026-09", status: "CLOSED", closedAt: new Date(), closedBy: "x", closedByUserId: null });
     await consignmentService.voidStamp(manager, c.id, "podReceived", "Wrong consignment");
     const [charge, reversal] = store.internalCharges;
     expect(reversal).toMatchObject({ kind: "ADJUSTMENT", month: "2026-10", amount: -7000, reversesId: charge!.id });
     expect(costs().at(-1)!.buying).toEqual([expect.objectContaining({ amount: 0 })]);
     // Voided twice (after a new POD): only what is not reversed yet is reversed.
-    await consignmentService.stamp(manager, c.id, "podReceived", null);
+    await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
     await consignmentService.voidStamp(manager, c.id, "podReceived", "Again");
     expect(store.internalCharges.filter((x) => x.reversesId)).toHaveLength(2);
   });
@@ -363,7 +363,7 @@ describe("internal charges", () => {
   it("no valid Internal tariff: recorded at 0 as Not priced", async () => {
     vi.mocked(rateService.rate).mockResolvedValue(rated(12000, [], { reason: "No internal FTL tariff" }));
     const c = await delivered();
-    await consignmentService.stamp(manager, c.id, "podReceived", null);
+    await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
     expect(store.internalCharges).toEqual([expect.objectContaining({ amount: 0, notPriced: true, description: "Not priced: No internal FTL tariff" })]);
     // Never silent: it is in Needs attention until the charge is reversed.
     expect((await consignmentService.get(user, c.id)).needsAttention).toContain("Internal charge not priced (No internal FTL tariff): 2026-09 cannot be closed until it is reversed and charged again");
@@ -375,9 +375,9 @@ describe("internal charges", () => {
 describe("month close", () => {
   async function chargedSeptember() {
     const a = await delivered();
-    await consignmentService.stamp(manager, a.id, "podReceived", null);
+    await consignmentService.stamp(manager, a.id, "podReceived", null, { condition: "CLEAN" });
     const b = await delivered({ shipmentId: AIR_JOB, department: "Air Department", jobNumber: "CZ00000088" });
-    await consignmentService.stamp(manager, b.id, "podReceived", null);
+    await consignmentService.stamp(manager, b.id, "podReceived", null, { condition: "CLEAN" });
     return { a, b };
   }
 
@@ -414,7 +414,7 @@ describe("month close", () => {
   it("numbers a statement in the billed month's year: December 2026 closed in January 2027 is ICZ2026… (decision 12)", async () => {
     vi.setSystemTime(new Date("2026-12-20T10:00:00Z"));
     const c = await delivered({ pickupDate: "2026-12-14", deliveredAt: new Date("2026-12-15T08:00:00Z") });
-    await consignmentService.stamp(manager, c.id, "podReceived", null);
+    await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
     vi.setSystemTime(new Date("2027-01-05T10:00:00Z"));
     expect(await internalMonthService.close(manager, "2026-12")).toMatchObject({ statementNumbers: ["ICZ20260001"] });
   });
@@ -422,7 +422,7 @@ describe("month close", () => {
   it("is refused while a charge of the month is not priced, until it is reversed", async () => {
     vi.mocked(rateService.rate).mockResolvedValue(rated(12000, [], { reason: "No internal FTL tariff" }));
     const c = await delivered();
-    await consignmentService.stamp(manager, c.id, "podReceived", null);
+    await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
     await expect(internalMonthService.close(manager, "2026-09")).rejects.toMatchObject({ message: expect.stringContaining("not priced") });
     await consignmentService.voidStamp(manager, c.id, "podReceived", "Price it again");
     expect((await internalMonthService.close(manager, "2026-09")).status).toBe("CLOSED");

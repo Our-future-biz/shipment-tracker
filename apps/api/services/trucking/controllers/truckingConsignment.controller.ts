@@ -11,6 +11,7 @@ import type {
   ConsignmentView,
   LastMile,
   LoadInput,
+  PodCheckInput,
   ServiceLevelCode,
   StampKind,
   StopInput,
@@ -156,13 +157,28 @@ interface TruckingConsignmentStampRequest {
   kind: string;
   /** null = now; a past time within 7 days is allowed */
   at: string | null;
+  /** POD received: how the POD came back (required for it; Owl Council 3, R9 · C2) */
+  podCheck?: PodCheckInput | null;
 }
 
 // Sets a stamp once (any user; POD received without a POD document: a manager). Twice → 409 "Already stamped".
 export const truckingConsignmentStamp = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/consignments/:id/stamps/:kind" },
-  async ({ id, kind, at }: TruckingConsignmentStampRequest): Promise<TruckingConsignmentResponse> => {
-    return { consignment: await consignmentService.stamp(requireRole(), id, kind as StampKind, at ?? null) };
+  async ({ id, kind, at, podCheck }: TruckingConsignmentStampRequest): Promise<TruckingConsignmentResponse> => {
+    return { consignment: await consignmentService.stamp(requireRole(), id, kind as StampKind, at ?? null, podCheck ?? undefined) };
+  },
+);
+
+interface TruckingConsignmentPodCheckRequest extends PodCheckInput {
+  id: string;
+}
+
+// Our team's check of a POD that is in (any user): clean, or with remarks, which open a delivery
+// exception. Billing and the haulier's payment wait for it (Owl Council 3, R9 · C2).
+export const truckingConsignmentPodCheck = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/consignments/:id/pod-check" },
+  async ({ id, ...check }: TruckingConsignmentPodCheckRequest): Promise<TruckingConsignmentResponse> => {
+    return { consignment: await consignmentService.checkPod(requireRole(), id, check) };
   },
 );
 

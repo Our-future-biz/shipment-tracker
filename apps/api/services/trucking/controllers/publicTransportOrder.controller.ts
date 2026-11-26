@@ -42,12 +42,16 @@ interface PublicTransportOrderPodRequest {
   fileName: string;
   /** A photo or a PDF, at most 10 MB */
   fileBase64: string;
-  /** null = now; at most 7 days back */
+  /** When it was delivered, at most 7 days back: required unless the delivery is stamped already (null = not given) */
   deliveredAt: string | null;
   receiverName: string;
+  /** The haulier's word on the POD: CLEAN (no remarks on the CMR / delivery note) or REMARKS (Owl Council 3, R9 · C2) */
+  condition?: string;
+  /** With remarks: what they say (3 to 1,000 characters) */
+  remarks?: string;
 }
 
-// Uploads the POD: stamps delivered (when missing) and POD received.
+// Uploads the POD: stamps delivered (when missing) and POD received; our team then checks it.
 export const publicTransportOrderPod = api(
   { expose: true, auth: false, method: "POST", path: "/public/transport-orders/:token/pod", bodyLimit: 15 * 1024 * 1024, sensitive: true },
   async ({ token, ...input }: PublicTransportOrderPodRequest): Promise<PublicTransportOrderResponse> => {

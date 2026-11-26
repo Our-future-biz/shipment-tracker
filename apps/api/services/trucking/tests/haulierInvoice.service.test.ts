@@ -109,7 +109,13 @@ vi.mock("../repositories/consignment.repository", () => ({
   consignmentRepository: {
     findMany: vi.fn(async (_c: string, ids: string[]) => mem.consignments.filter((c) => ids.includes(c.id))),
     findByTrip: vi.fn(async (_c: string, tripId: string) => mem.consignments.find((c) => c.tripId === tripId) ?? null),
+    findByTrips: vi.fn(async (_c: string, tripIds: string[]) => mem.consignments.filter((c) => !!c.tripId && tripIds.includes(c.tripId))),
   },
+}));
+// The delivery exceptions open per consignment (none unless a test opens one).
+const openExceptions = vi.hoisted(() => new Map<string, number>());
+vi.mock("../repositories/exception.repository", () => ({
+  exceptionRepository: { openCounts: vi.fn(async (_c: string, ids: string[]) => new Map(ids.filter((id) => openExceptions.has(id)).map((id) => [id, openExceptions.get(id)!]))) },
 }));
 vi.mock("../repositories/truckingOutbox.repository", () => ({
   truckingOutboxRepository: { enqueue: vi.fn(async (_tx: unknown, _c: string, rows: unknown[]) => void mem.outbox.push(...(rows as OutboxRow[]))) },
@@ -278,9 +284,10 @@ function seed() {
   FTL = randomUUID();
   LTL = randomUUID();
   LEG = randomUUID();
-  const c1 = { id: randomUUID(), ref: "TCZ2026000001", shipmentId: S_ROAD, tripId: FTL, cancelledAt: null, deliveredAt: new Date("2026-10-05T10:00:00Z"), pickupDate: "2026-10-04" };
-  const c2 = { id: randomUUID(), ref: "TCZ2026000002", shipmentId: S_ROAD2, tripId: null, cancelledAt: null, deliveredAt: null, pickupDate: "2026-10-06" };
-  const c3 = { id: randomUUID(), ref: "TCZ2026000003", shipmentId: S_OPS, tripId: null, cancelledAt: null, deliveredAt: new Date("2026-10-08T09:00:00Z"), pickupDate: "2026-10-06" };
+  const checked = { podReceivedAt: new Date("2026-10-05T12:00:00Z"), podCheckedAt: new Date("2026-10-05T13:00:00Z") };
+  const c1 = { id: randomUUID(), ref: "TCZ2026000001", shipmentId: S_ROAD, tripId: FTL, cancelledAt: null, deliveredAt: new Date("2026-10-05T10:00:00Z"), pickupDate: "2026-10-04", ...checked };
+  const c2 = { id: randomUUID(), ref: "TCZ2026000002", shipmentId: S_ROAD2, tripId: null, cancelledAt: null, deliveredAt: null, pickupDate: "2026-10-06", podReceivedAt: null, podCheckedAt: null };
+  const c3 = { id: randomUUID(), ref: "TCZ2026000003", shipmentId: S_OPS, tripId: null, cancelledAt: null, deliveredAt: new Date("2026-10-08T09:00:00Z"), pickupDate: "2026-10-06", ...checked };
   mem.consignments.push(c1, c2, c3);
   mem.trips.push(
     { id: FTL, ref: "LCZ2026000001", kind: "FTL", status: "DONE", haulierCustomerId: H, cancelledAt: null, plannedPickupDate: "2026-10-04", buy: snapshot([9000, 1000]) },
@@ -314,6 +321,7 @@ const invoice = (over: Partial<HaulierInvoiceInput> = {}): HaulierInvoiceInput =
 
 beforeEach(() => {
   vi.clearAllMocks();
+  openExceptions.clear();
   mem.invoices = [];
   mem.lines = [];
   mem.trips = [];
@@ -774,5 +782,58 @@ describe("no automatic approval after a bank-account change or a reprice (decisi
     await expect(haulierInvoiceService.create(user, invoice({ fileName: "inv.pdf", fileBase64: Buffer.from("%PDF-1.4 x").toString("base64") }))).rejects.toMatchObject({ code: "already_exists" });
     const key = vi.mocked(truckingDocumentBucket.upload).mock.calls[0]![0];
     expect(truckingDocumentBucket.remove).toHaveBeenCalledWith(key);
+  });
+});
+
+// Owl Council 3, D12 (F3 · H3 · C1): a haulier is paid once our team has checked the POD of what it
+// delivered and no delivery exception of it is open. Until then the invoice does not approve itself;
+// a manager may approve the payment anyway, with the reason.
+describe("the POD check before the haulier is paid", () => {
+  const consignment = (ref: string) => mem.consignments.find((c) => c.ref === ref)! as unknown as { podReceivedAt: Date | null; podCheckedAt: Date | null; id: string };
+
+  it("holds an exact match on a trip whose POD our team has not checked yet, and says why", async () => {
+    consignment("TCZ2026000001").podCheckedAt = null;
+    const inv = await haulierInvoiceService.create(user, invoice());
+    expect(inv.status).toBe("NEEDS_APPROVAL");
+    expect(inv.holdReasons).toEqual(["TCZ2026000001: our team has not checked the POD yet: a manager must approve the payment"]);
+    expect(mem.outbox).toEqual([]);
+  });
+
+  it("holds it while no POD is in, and while a delivery exception is open", async () => {
+    Object.assign(consignment("TCZ2026000001"), { podReceivedAt: null, podCheckedAt: null });
+    openExceptions.set(consignment("TCZ2026000001").id, 1);
+    const inv = await haulierInvoiceService.create(user, invoice());
+    expect(inv.holdReasons).toEqual([
+      "TCZ2026000001: no POD is in yet: a manager must approve the payment",
+      "TCZ2026000001: a delivery exception is open: a manager must approve the payment",
+    ]);
+  });
+
+  it("holds a partner delivery until its consignment's POD is checked", async () => {
+    consignment("TCZ2026000003").podCheckedAt = null;
+    const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 800, vatAmount: 168, lines: [{ targetKind: "PARTNER_LEG", targetId: LEG, invoiced: 800, note: "" }] }));
+    expect(inv.status).toBe("NEEDS_APPROVAL");
+    expect(inv.holdReasons).toEqual(["TCZ2026000003: our team has not checked the POD yet: a manager must approve the payment"]);
+  });
+
+  it("waits for nothing on a pick-up run: our warehouse's gate-in is its proof", async () => {
+    const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 1000, vatAmount: 210, lines: [{ targetKind: "TRIP", targetId: LTL, invoiced: 1000, note: "" }] }));
+    expect(inv.status).toBe("APPROVED");
+    expect(inv.holdReasons).toEqual([]);
+  });
+
+  it("approves itself when saved again once the POD is checked; a manager may approve it before, with the reason", async () => {
+    consignment("TCZ2026000001").podCheckedAt = null;
+    const held = await haulierInvoiceService.create(user, invoice());
+    consignment("TCZ2026000001").podCheckedAt = new Date();
+    const saved = await haulierInvoiceService.update(user, held.id, { ...invoice(), version: held.version });
+    expect(saved.status).toBe("APPROVED");
+
+    consignment("TCZ2026000001").podCheckedAt = null;
+    mem.invoices = [];
+    mem.lines = [];
+    const again = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2026/102" }));
+    const approved = await haulierInvoiceService.approve(manager, again.id, "POD seen by phone with the consignee");
+    expect(approved).toMatchObject({ status: "APPROVED", approval: { reason: "POD seen by phone with the consignee" } });
   });
 });

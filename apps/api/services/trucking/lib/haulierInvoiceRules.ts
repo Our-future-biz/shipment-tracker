@@ -67,6 +67,30 @@ export function autoApprovalHolds(p: BankChange | null, enteredBy: (string | nul
   return out;
 }
 
+/** A consignment a line's payment waits for: its POD and its open delivery exceptions (Owl Council 3, D12). */
+export interface PodProof {
+  ref: string;
+  podReceivedAt: Date | null;
+  podCheckedAt: Date | null;
+  openExceptions: number;
+}
+
+/**
+ * Why a line's trip or partner delivery is not proven to us yet (Owl Council 3, D12; F3 · H3 · C1): a
+ * consignment's POD not in, or not checked by our team, or one of its delivery exceptions open. Like
+ * the other holds, it stops the invoice approving itself; a manager may approve the payment anyway,
+ * with the reason. A pick-up run or line haul has none: our warehouse's gate-in is its proof.
+ */
+export function podHolds(consignments: PodProof[]): string[] {
+  const out: string[] = [];
+  for (const c of [...consignments].sort((a, b) => a.ref.localeCompare(b.ref))) {
+    if (!c.podReceivedAt) out.push(`${c.ref}: no POD is in yet: a manager must approve the payment`);
+    else if (!c.podCheckedAt) out.push(`${c.ref}: our team has not checked the POD yet: a manager must approve the payment`);
+    if (c.openExceptions > 0) out.push(`${c.ref}: a delivery exception is open: a manager must approve the payment`);
+  }
+  return out;
+}
+
 export const FOUR_EYES = "Who entered or changed this invoice, or last changed the haulier's bank accounts, cannot approve its payment: another manager must";
 export const FIGURES_CHANGED = "The expected amounts changed since the invoice was saved (a claim was decided or a price changed): open the invoice and save it again";
 

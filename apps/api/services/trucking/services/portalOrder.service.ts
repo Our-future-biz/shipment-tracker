@@ -10,7 +10,7 @@ import type { FileDownload, LoadInput, StampKind, StopInput } from "../interface
 import type { PortalOrder, PortalOrderItem, PortalOrderKind, PortalStop } from "../interfaces/portal.interfaces";
 import type { TruckingEventPayload } from "../schemas/truckingEvent.schema";
 import { isUuid } from "../../../lib/uuid";
-import { stampRefusal, stampTime } from "../lib/consignmentRules";
+import { cleanHaulierPodWord, POD_DELIVERED_AT_NEEDED, stampRefusal, stampTime } from "../lib/consignmentRules";
 import { factsOf } from "../lib/consignmentView";
 import { ltlStampRefusal } from "../lib/ltlRules";
 import { inStopOrder } from "../lib/ltlView";
@@ -391,11 +391,14 @@ class PortalOrderService {
     caller: PortalCaller,
     id: string,
     consignmentId: string,
-    input: { fileName: unknown; fileBase64: unknown; receiverName: unknown; deliveredAt: string | null },
+    input: { fileName: unknown; fileBase64: unknown; receiverName: unknown; deliveredAt: string | null; condition?: unknown; remarks?: unknown },
   ): Promise<PortalOrder> {
     const o = await this.load(caller, id);
     const c = this.deliveryStop(o, consignmentId);
     if (o.trip && !o.trip.confirmedAt) throw APIError.failedPrecondition(CONFIRM_BEFORE_POD);
+    // Its word on the POD and, for a delivery not stamped yet, when it was delivered (Owl Council 3, R9 · C2).
+    const word = cleanHaulierPodWord(input.condition, input.remarks);
+    if (!c.deliveredAt && !input.deliveredAt) throw APIError.invalidArgument(POD_DELIVERED_AT_NEEDED);
     const companyId = caller.companyId;
     if (await truckingDocumentRepository.hasPod(companyId, c.id)) throw APIError.failedPrecondition(POD_ON_FILE_HAULIER);
     const trip = o.kind === "FTL" ? o.trip : null;
@@ -419,7 +422,7 @@ class PortalOrderService {
       // then settles the job's Billing over all its consignments (consignmentService.lockJob).
       // After the POD's own lock, which an upload takes before its document too.
       await consignmentService.lockJob(tx, companyId, c.shipmentId);
-      await insertDocument(tx, companyId, c.id, file, key, { kind: "POD", source: "HAULIER", userId: null, name: by });
+      await insertDocument(tx, companyId, c.id, file, key, { kind: "POD", source: "HAULIER", userId: null, name: by }, word);
       // The stamps the POD proves, in order; each one guarded, each on the row the previous one left.
       let row = (await consignmentRepository.find(companyId, c.id, tx))!;
       if (trip && !row.pickedUpAt) row = await consignmentService.stampInTx(tx, actor, row, trip, "pickedUp", deliveredAt, by, "HAULIER");

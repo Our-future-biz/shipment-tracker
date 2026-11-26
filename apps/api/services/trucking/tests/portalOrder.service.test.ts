@@ -54,6 +54,11 @@ import type { HaulierDetail, TripKind } from "../interfaces/interfaces";
 import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { PortalUserRecord } from "../schemas/portal.schema";
 import { COMPANY, CUSTOMER, HAULIER, HAULIER2, SERVICE_USER, SHIPMENT, TX, USER, eventsOf, load, outboxOf, resetStore, stop, store } from "./truckingFakes";
+import { consignmentService } from "../services/consignment.service";
+
+// Our team's check of a haulier's POD (Owl Council 3, R9 · C2): Billing waits for it.
+const CHECKER = "00000000-0000-0000-0000-0000000000f1";
+const checker = { userID: CHECKER, companyID: COMPANY, role: "user" };
 
 const SENDER = "00000000-0000-0000-0000-000000000003";
 const SHIPMENT2 = "00000000-0000-0000-0000-0000000000d2";
@@ -210,7 +215,7 @@ describe("scope: a portal user sees and acts on its own haulier's orders only", 
       await expect(portalOrderService.transportOrder(other, id)).rejects.toMatchObject(notFound);
     }
     await expect(portalOrderService.delivered(other, own.trip.id, own.c.id, { at: null, receiverName: "" })).rejects.toMatchObject(notFound);
-    await expect(portalOrderService.pod(other, p.leg.id, p.c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: null })).rejects.toMatchObject(notFound);
+    await expect(portalOrderService.pod(other, p.leg.id, p.c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" })).rejects.toMatchObject(notFound);
     for (const id of [cancelled.trip.id, draft.trip.id, "00000000-0000-0000-0000-00000000ffff", "not-a-uuid"]) {
       await expect(portalOrderService.get(eva, id)).rejects.toMatchObject(notFound);
     }
@@ -330,7 +335,7 @@ describe("order views", () => {
     await portalOrderService.stamp(eva, t.id, { kind: "LOADED", at: null });
     await portalOrderService.delivered(eva, t.id, c.id, { at: null, receiverName: "" });
     expect((await portalOrderService.list(eva, "open"))[0]!.needsAction).toBe("Upload POD for 1 stop");
-    await portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.jpg", fileBase64: PDF, receiverName: "", deliveredAt: null });
+    await portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.jpg", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" });
     expect(await portalOrderService.list(eva, "open")).toHaveLength(0);
     expect((await portalOrderService.list(eva, "done")).map((o) => o.id)).toEqual([t.id]);
     await expect(portalOrderService.list(eva, "everything")).rejects.toMatchObject({ code: "invalid_argument" });
@@ -369,7 +374,7 @@ describe("what each stop offers: Delivered and the POD only where the server tak
     expect(offers(await deliveryOf(t.id))).toEqual([true, true]);
     await portalOrderService.delivered(eva, t.id, c.id, { at: null, receiverName: "" });
     expect(offers(await deliveryOf(t.id))).toEqual([false, true]);
-    await portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: null });
+    await portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" });
     expect(offers(await deliveryOf(t.id))).toEqual([false, false]);
   });
 
@@ -380,7 +385,7 @@ describe("what each stop offers: Delivered and the POD only where the server tak
     const [drop] = (await portalOrderService.get(eva, t.id)).stops;
     expect(drop).toMatchObject({ kind: "DELIVERY", canDeliver: false, canUploadPod: false });
     await expect(portalOrderService.delivered(eva, t.id, a.id, { at: null, receiverName: "" })).rejects.toMatchObject({ code: "not_found" });
-    await expect(portalOrderService.pod(eva, t.id, a.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: null })).rejects.toMatchObject({ code: "not_found" });
+    await expect(portalOrderService.pod(eva, t.id, a.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" })).rejects.toMatchObject({ code: "not_found" });
   });
 
   it("delivery run: Delivered after our warehouse's gate-in, the POD once the run is confirmed as well", async () => {
@@ -505,43 +510,54 @@ describe("stamps through the trucking services' own checks", () => {
     const order = await portalOrderService.delivered(eva, t.id, a.id, { at: null, receiverName: "" });
     expect(order.stops[0]!.deliveredAt).toBe("2026-10-15T10:00:00.000Z");
     expect(order.needsAction).toBe("Upload POD for 1 stop");
-    await portalOrderService.pod(eva, t.id, a.id, { fileName: "a.pdf", fileBase64: PDF, receiverName: "", deliveredAt: null });
+    await portalOrderService.pod(eva, t.id, a.id, { fileName: "a.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" });
     expect(cOf(a.id)).toMatchObject({ podSource: "HAULIER" });
     expect(outboxOf("billing")).toHaveLength(0);
     // The second stop: the POD stamps the delivery it proves, then POD received.
-    const done = await portalOrderService.pod(eva, t.id, b.id, { fileName: "b.jpg", fileBase64: PDF, receiverName: "Jana", deliveredAt: null });
+    const done = await portalOrderService.pod(eva, t.id, b.id, { fileName: "b.jpg", fileBase64: PDF, receiverName: "Jana", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" });
     expect(cOf(b.id)).toMatchObject({ deliveredBy: "Eva Malá (haulier), received by Jana", podReceivedBy: "Eva Malá (haulier), received by Jana" });
     expect(done.stops.every((s) => s.podUploaded)).toBe(true);
+    // In, and waiting for our team's check: the last check sends the job to Billing.
+    expect([cOf(a.id).status, cOf(b.id).status]).toEqual(["POD_RECEIVED", "POD_RECEIVED"]);
+    expect(outboxOf("billing")).toHaveLength(0);
+    await consignmentService.checkPod(checker, a.id, { condition: "CLEAN" });
+    expect(outboxOf("billing")).toHaveLength(0);
+    await consignmentService.checkPod(checker, b.id, { condition: "CLEAN" });
     expect([cOf(a.id).status, cOf(b.id).status]).toEqual(["READY_TO_BILL", "READY_TO_BILL"]);
-    expect(outboxOf("billing")).toEqual([expect.objectContaining({ shipmentId: SHIPMENT, actingUserId: SERVICE_USER })]);
+    expect(outboxOf("billing")).toEqual([expect.objectContaining({ shipmentId: SHIPMENT, actingUserId: CHECKER })]);
   });
 
   it("partner delivery: Delivered and the POD per stop (acting as the portal user's creator); no Loaded / Departed, no transport order", async () => {
     const { c, leg } = await partner({ shipmentId: SHIPMENT2 });
     await expect(portalOrderService.stamp(eva, leg.id, { kind: "LOADED", at: null })).rejects.toMatchObject({ code: "failed_precondition" });
     await expect(portalOrderService.transportOrder(eva, leg.id)).rejects.toMatchObject({ code: "failed_precondition" });
-    await expect(portalOrderService.pod(eva, leg.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: null })).rejects.toMatchObject({ message: expect.stringContaining("no gate-in") });
+    await expect(portalOrderService.pod(eva, leg.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" })).rejects.toMatchObject({ message: expect.stringContaining("no gate-in") });
     expect(store.documents).toHaveLength(0);
     gateIn(c.id);
-    const order = await portalOrderService.pod(eva, leg.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T09:00:00Z" });
+    const order = await portalOrderService.pod(eva, leg.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T09:00:00Z", condition: "CLEAN" });
     expect(order).toMatchObject({ status: "DONE", stops: [expect.objectContaining({ deliveredAt: "2026-10-15T09:00:00.000Z", podUploaded: true })] });
     expect(store.ltlLegs.find((l) => l.id === leg.id)!.status).toBe("DONE");
-    expect(store.documents[0]).toMatchObject({ kind: "POD", source: "HAULIER", uploadedByUserId: null, uploadedBy: "Eva Malá (haulier)" });
-    expect(outboxOf("billing")).toEqual([expect.objectContaining({ shipmentId: SHIPMENT2, actingUserId: SERVICE_USER })]);
+    expect(store.documents[0]).toMatchObject({ kind: "POD", source: "HAULIER", uploadedByUserId: null, uploadedBy: "Eva Malá (haulier)", haulierCondition: "CLEAN" });
+    expect(outboxOf("billing")).toHaveLength(0);
+    await consignmentService.checkPod(checker, c.id, { condition: "CLEAN" });
+    expect(outboxOf("billing")).toEqual([expect.objectContaining({ shipmentId: SHIPMENT2, actingUserId: CHECKER })]);
   });
 
   it("FTL POD: only once the order is confirmed; a photo or PDF only; stamps the pick-up and delivery it proves, POD received, and Billing", async () => {
     const { trip: t, c } = await ftl();
-    await expect(portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: null })).rejects.toMatchObject({
+    await expect(portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" })).rejects.toMatchObject({
       code: "failed_precondition",
       message: "Confirm the transport order first: the POD can be uploaded once the order is confirmed.",
     });
     await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "" });
-    await expect(portalOrderService.pod(eva, t.id, c.id, { fileName: "x.html", fileBase64: HTML, receiverName: "", deliveredAt: null })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(portalOrderService.pod(eva, t.id, c.id, { fileName: "x.html", fileBase64: HTML, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" })).rejects.toMatchObject({ code: "invalid_argument" });
     expect(store.documents).toHaveLength(0);
-    await portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: null });
-    expect(cOf(c.id)).toMatchObject({ pickedUpBy: "Eva Malá (haulier)", deliveredBy: "Eva Malá (haulier)", podSource: "HAULIER", status: "READY_TO_BILL" });
-    expect(outboxOf("billing")).toEqual([expect.objectContaining({ actingUserId: SERVICE_USER })]);
+    await portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" });
+    expect(cOf(c.id)).toMatchObject({ pickedUpBy: "Eva Malá (haulier)", deliveredBy: "Eva Malá (haulier)", podSource: "HAULIER", status: "POD_RECEIVED", podCheckedAt: null });
+    expect(outboxOf("billing")).toHaveLength(0);
+    await consignmentService.checkPod(checker, c.id, { condition: "CLEAN" });
+    expect(cOf(c.id)).toMatchObject({ status: "READY_TO_BILL", podCondition: "CLEAN", podCheckedBy: "Jana Nováková" });
+    expect(outboxOf("billing")).toEqual([expect.objectContaining({ actingUserId: CHECKER })]);
   });
 
   // As the link's POD: the job is locked after the POD's own lock and before the document and the
@@ -549,7 +565,7 @@ describe("stamps through the trucking services' own checks", () => {
   it("locks the job's consignments before the document and the stamps are written", async () => {
     const { trip: t, c } = await ftl({ confirmedAt: new Date("2026-10-14T09:00:00Z"), status: "CONFIRMED" });
     vi.clearAllMocks();
-    await portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: null });
+    await portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" });
     const locks = vi.mocked(consignmentRepository.forShipmentLocked).mock;
     expect(locks.calls[0]![2]).toBe(SHIPMENT);
     expect(locks.invocationCallOrder[0]!).toBeGreaterThan(vi.mocked(truckingDocumentRepository.lockPod).mock.invocationCallOrder[0]!);
@@ -559,9 +575,9 @@ describe("stamps through the trucking services' own checks", () => {
 
   it("one POD per stop: a second is refused before anything is stored", async () => {
     const { trip: t, c } = await ftl({ confirmedAt: new Date("2026-10-14T09:00:00Z"), status: "CONFIRMED" });
-    await portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: null });
+    await portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" });
     vi.mocked(truckingDocumentBucket.upload).mockClear();
-    await expect(portalOrderService.pod(eva, t.id, c.id, { fileName: "pod2.pdf", fileBase64: PDF, receiverName: "", deliveredAt: null })).rejects.toMatchObject({
+    await expect(portalOrderService.pod(eva, t.id, c.id, { fileName: "pod2.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" })).rejects.toMatchObject({
       code: "failed_precondition",
       message: expect.stringContaining("A POD for this stop is already uploaded"),
     });

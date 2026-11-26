@@ -68,7 +68,7 @@ export const HaulierOrderView = ({ token }: HaulierOrderViewProps) => {
         )}
         {order.podUploaded && (
           <div className="rounded-xl bg-emerald-50 p-4 text-[14px] font-semibold text-emerald-700">
-            <Bi text={{ cs: "POD jsme obdrželi. Děkujeme!", en: "We have received the POD. Thank you!" }} />
+            <Bi text={{ cs: "POD jsme obdrželi, náš tým ho zkontroluje. Děkujeme!", en: "We have received the POD; our team will check it. Thank you!" }} />
           </div>
         )}
 

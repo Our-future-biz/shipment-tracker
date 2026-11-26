@@ -8,6 +8,7 @@ import { haulierRepository } from "../repositories/haulier.repository";
 import { tripRepository } from "../repositories/trip.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { consignmentRepository } from "../repositories/consignment.repository";
+import { exceptionRepository } from "../repositories/exception.repository";
 import { truckingOutboxRepository, type TruckingOutboxInput } from "../repositories/truckingOutbox.repository";
 import { appendEvent } from "../repositories/event.repository";
 import { truckingDocumentBucket } from "../storage/documentBucket";
@@ -42,9 +43,11 @@ import {
   invoiceBlockReasons,
   matchInvoice,
   OPEN_STATUSES,
+  podHolds,
   vatRegimeHolds,
   type CleanInvoice,
   type HaulierVatParty,
+  type PodProof,
 } from "../lib/haulierInvoiceRules";
 import { realCosts, type RealTarget, type TargetJob } from "../lib/haulierInvoiceReal";
 import { partnerLegRef } from "../lib/truckingLinks";
@@ -84,6 +87,8 @@ interface ResolvedLine {
   buyTotal: number;
   /** A manager changed the price after the order went out (owner decision 7) */
   repriced: boolean;
+  /** What the line's payment waits for (Owl Council 3, D12): a trip's kind, a partner delivery's consignment */
+  proof: { tripKind: string } | { consignmentId: string };
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -265,6 +270,7 @@ class HaulierInvoiceService {
       let ref: string;
       let buy: PriceSnapshot | null;
       let repriced: boolean;
+      let proof: ResolvedLine["proof"];
       if (input.targetKind === "TRIP") {
         const t = tripOf.get(input.targetId);
         if (!t) throw bad(`Line ${n}: trip not found`);
@@ -273,6 +279,7 @@ class HaulierInvoiceService {
         if (t.cancelledAt || t.status !== "DONE") throw bad(`Line ${n}: trip ${ref} is not done`);
         buy = t.buy;
         repriced = !!t.buyRepricedAt;
+        proof = { tripKind: t.kind };
       } else {
         const l = legOf.get(input.targetId);
         const c = l ? consignmentOf.get(l.consignmentId) : undefined;
@@ -282,12 +289,39 @@ class HaulierInvoiceService {
         if (c.cancelledAt || l.status !== "DONE") throw bad(`Line ${n}: ${ref} is not delivered`);
         buy = l.buy;
         repriced = !!l.buyRepricedAt;
+        proof = { consignmentId: c.id };
       }
       if (!buy) throw bad(`Line ${n}: ${ref} has no price to match against`);
       if (buy.currency !== currency) throw bad(`Line ${n}: ${ref} is priced in ${buy.currency}; enter it on a ${buy.currency} invoice`);
       const claimed = round2(claims.get(input.targetId) ?? 0);
-      return { input, ref, cost: buy.total, claimed, expected: round2(buy.total - claimed), currency: buy.currency, buyTotal: buy.total, repriced };
+      return { input, ref, cost: buy.total, claimed, expected: round2(buy.total - claimed), currency: buy.currency, buyTotal: buy.total, repriced, proof };
     });
+  }
+
+  /**
+   * What the lines' payment waits for (Owl Council 3, D12): the POD of each consignment a line's
+   * target delivered - an FTL trip's one, an LTL delivery run's, a partner delivery's - in and checked
+   * by our team, and none of their delivery exceptions open. A pick-up run or a line haul ends at our
+   * warehouse: its gate-in is the proof, and it waits for nothing here.
+   */
+  private async proofHolds(companyId: string, resolved: ResolvedLine[]): Promise<string[]> {
+    const trips = resolved.filter((r) => r.input.targetKind === "TRIP" && "tripKind" in r.proof);
+    const ftl = trips.filter((r) => "tripKind" in r.proof && r.proof.tripKind === "FTL").map((r) => r.input.targetId);
+    const deliveryRuns = trips.filter((r) => "tripKind" in r.proof && r.proof.tripKind === "DELIVERY_RUN").map((r) => r.input.targetId);
+    const [ftlConsignments, runLegs] = await Promise.all([
+      consignmentRepository.findByTrips(companyId, ftl),
+      deliveryRuns.length ? legRepository.forTrips(companyId, deliveryRuns) : Promise.resolve([]),
+    ]);
+    const others = new Set([
+      ...resolved.flatMap((r) => ("consignmentId" in r.proof ? [r.proof.consignmentId] : [])),
+      ...runLegs.filter((l) => l.kind === "DELIVERY").map((l) => l.consignmentId),
+    ]);
+    for (const c of ftlConsignments) others.delete(c.id);
+    const consignments = [...ftlConsignments, ...(others.size ? await consignmentRepository.findMany(companyId, [...others]) : [])].filter((c) => !c.cancelledAt);
+    if (!consignments.length) return [];
+    const open = await exceptionRepository.openCounts(companyId, consignments.map((c) => c.id));
+    const proofs: PodProof[] = consignments.map((c) => ({ ref: c.ref, podReceivedAt: c.podReceivedAt, podCheckedAt: c.podCheckedAt, openExceptions: open.get(c.id) ?? 0 }));
+    return podHolds(proofs);
   }
 
   /** The jobs sharing a target's cost and its price (for the real cost on approval). */
@@ -493,11 +527,13 @@ class HaulierInvoiceService {
     resolved: ResolvedLine[],
     enteredBy: (string | null)[],
     party: HaulierVatParty | null,
+    proofHolds: string[],
   ) {
     const blockReasons = invoiceBlockReasons(profile, clean.bankAccount);
     const holdReasons = [
       ...autoApprovalHolds(profile, enteredBy, new Date(), resolved.filter((r) => r.repriced).map((r) => r.ref)),
       ...vatRegimeHolds(party, clean.vatAmount),
+      ...proofHolds,
     ];
     const match = matchInvoice(
       clean.totalNet,
@@ -521,7 +557,7 @@ class HaulierInvoiceService {
     const clean = cleanInvoiceInput(input);
     const profile = await this.profile(companyId, haulierId);
     const resolved = await this.resolve(companyId, haulierId, clean.currency, clean.lines);
-    const { blockReasons, holdReasons, match, published } = this.assess(profile, clean, resolved, [actor.userID || null], party);
+    const { blockReasons, holdReasons, match, published } = this.assess(profile, clean, resolved, [actor.userID || null], party, await this.proofHolds(companyId, resolved));
     const by = await userName(actor.userID);
     const approved = match.status === "APPROVED";
     const plans = approved
@@ -577,7 +613,14 @@ class HaulierInvoiceService {
     const profile = await this.profile(companyId, haulierId);
     const resolved = await this.resolve(companyId, haulierId, clean.currency, clean.lines);
     const party = await this.vatParty(haulierId);
-    const { blockReasons, holdReasons, match, published } = this.assess(profile, clean, resolved, [actor.userID || null, cur.invoice.createdByUserId, ...cur.invoice.enteredByUserIds], party);
+    const { blockReasons, holdReasons, match, published } = this.assess(
+      profile,
+      clean,
+      resolved,
+      [actor.userID || null, cur.invoice.createdByUserId, ...cur.invoice.enteredByUserIds],
+      party,
+      await this.proofHolds(companyId, resolved),
+    );
     const by = await userName(actor.userID);
     const approved = match.status === "APPROVED";
     const plans = approved

@@ -11,6 +11,7 @@ import type {
   LoadInput,
   PricedSide,
   PriceSnapshot,
+  PodCondition,
   ConsignmentNotice,
   ServiceLevelCode,
   Stop,
@@ -106,6 +107,17 @@ export const truckingConsignmentTable = pgTable(
     podReceivedAt: timestamp("pod_received_at", { withTimezone: true }),
     podReceivedBy: text("pod_received_by"),
     podSource: text("pod_source").$type<"USER" | "HAULIER">(),
+    /**
+     * Our team's check of the POD (Owl Council 3, R9 · C2): a person looked at it - clean, or with
+     * remarks (which opened a delivery exception). A POD the haulier uploads waits for it, and Billing
+     * and the haulier's payment wait for it; a user's POD received stamp is checked with it.
+     */
+    podCheckedAt: timestamp("pod_checked_at", { withTimezone: true }),
+    podCheckedBy: text("pod_checked_by"),
+    podCheckedByUserId: uuid("pod_checked_by_user_id"),
+    /** CLEAN | REMARKS; null for a POD received before the check was asked (counted as checked, migration 0017) */
+    podCondition: text("pod_condition").$type<PodCondition>(),
+    podRemarks: text("pod_remarks").notNull().default(""),
     /** Every live consignment of the job has its POD: the job went to Billing */
     readyToBillAt: timestamp("ready_to_bill_at", { withTimezone: true }),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
@@ -154,6 +166,11 @@ export const truckingConsignmentTable = pgTable(
       sql`(${table.deliveredAt} IS NULL OR ${table.pickedUpAt} IS NOT NULL OR ${table.gateInAt} IS NOT NULL) AND (${table.podReceivedAt} IS NULL OR ${table.deliveredAt} IS NOT NULL) AND (${table.readyToBillAt} IS NULL OR ${table.podReceivedAt} IS NOT NULL)`,
     ),
     check("trucking_consignment_cancelled_check", sql`(${table.status} = 'CANCELLED') = (${table.cancelledAt} IS NOT NULL)`),
+    // A POD is checked only once it is in; its condition is one of the two.
+    check(
+      "trucking_consignment_pod_check_check",
+      sql`(${table.podCheckedAt} IS NULL OR ${table.podReceivedAt} IS NOT NULL) AND (${table.podCondition} IS NULL OR ${table.podCondition} IN ('CLEAN', 'REMARKS'))`,
+    ),
   ],
 );
 
@@ -322,6 +339,9 @@ export const truckingDocumentTable = pgTable(
     source: text("source").$type<"USER" | "HAULIER">().notNull(),
     uploadedByUserId: uuid("uploaded_by_user_id"),
     uploadedBy: text("uploaded_by").notNull().default(""),
+    /** A POD the haulier uploaded: its own word on it - CLEAN or REMARKS (null for a user's upload, or one before it was asked) */
+    haulierCondition: text("haulier_condition").$type<PodCondition>(),
+    haulierRemarks: text("haulier_remarks").notNull().default(""),
   },
   (table) => [
     ...defaultTableIndexes("trucking_document", table),
@@ -330,6 +350,7 @@ export const truckingDocumentTable = pgTable(
     foreignKey({ name: "trucking_document_consignment_fk", columns: [table.consignmentId], foreignColumns: [truckingConsignmentTable.id] }).onDelete("restrict"),
     check("trucking_document_kind_check", sql`${table.kind} IN ('POD', 'CMR', 'DELIVERY_NOTE', 'OTHER')`),
     check("trucking_document_source_check", sql`${table.source} IN ('USER', 'HAULIER')`),
+    check("trucking_document_haulier_condition_check", sql`${table.haulierCondition} IS NULL OR ${table.haulierCondition} IN ('CLEAN', 'REMARKS')`),
   ],
 );
 

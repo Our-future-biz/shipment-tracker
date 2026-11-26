@@ -227,7 +227,7 @@ describe("exceptions", () => {
   it("an open exception keeps the job from Billing; closing the last one makes it ready to bill", async () => {
     const { c } = await seed({ deliveredAt: new Date("2026-10-15T08:00:00Z"), status: "DELIVERED" });
     const e = await exceptionService.create(user, c.id, exception());
-    const d = await consignmentService.stamp(manager, c.id, "podReceived", null);
+    const d = await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
     expect(d.status).toBe("POD_RECEIVED");
     expect(outboxOf("billing")).toEqual([]);
     await exceptionService.decide(manager, e.id, decide("ABSORB"));

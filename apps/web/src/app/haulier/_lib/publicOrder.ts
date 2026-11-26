@@ -47,11 +47,38 @@ export function podProblem(hasFile: boolean, receiverName: string, deliveredAt: 
 /** What a delivery-time field says while it is left empty. */
 export const DELIVERED_NOW_HINT: BiText = { cs: "Prázdné = teď (čas odeslání)", en: "Empty = now (the time you send it)" };
 
+/** The haulier's word on the POD it uploads (Owl Council 3, R9 · C2): our team then checks the POD. */
+export type PodWord = "CLEAN" | "REMARKS";
+
+export const POD_WORD_LABELS: Record<PodWord, BiText> = {
+  CLEAN: { cs: "Bez výhrad – na CMR / dodacím listu nejsou žádné poznámky", en: "Clean – no remarks on the CMR / delivery note" },
+  REMARKS: { cs: "S výhradami – poškození, chybějící kusy nebo jiné poznámky příjemce", en: "With remarks – damage, missing pieces or other notes by the receiver" },
+};
+
+/** A POD of a delivery not stamped yet says when the goods were delivered: the upload's own time is not it. */
+export const DELIVERED_AT_NEEDED: BiText = { cs: "Uveďte den a čas doručení.", en: "Give the day and time of delivery." };
+
+/** Why the haulier's word on the POD is not complete yet, or null. */
+export function podWordProblem(word: PodWord | null, remarks: string): BiText | null {
+  if (!word) return { cs: "Uveďte, zda má doklad výhrady.", en: "Say whether the document has remarks." };
+  if (word === "REMARKS" && remarks.trim().length < 3) return { cs: "Napište, jaké výhrady doklad má.", en: "Write what the remarks say." };
+  return null;
+}
+
+/** Why the POD form cannot be sent yet, or null: the file and receiver, the delivery time when it is needed, the haulier's word. */
+export function podFormProblem(
+  f: { hasFile: boolean; receiverName: string; deliveredAt: string | null; deliveredAtNeeded: boolean; word: PodWord | null; remarks: string },
+  now: Date = new Date(),
+): BiText | null {
+  return podProblem(f.hasFile, f.receiverName, f.deliveredAt, now) ?? (f.deliveredAtNeeded && !f.deliveredAt ? DELIVERED_AT_NEEDED : null) ?? podWordProblem(f.word, f.remarks);
+}
+
 /**
  * The delivery time a driver's form sends from its datetime-local field (the phone's own time):
- * null while the field is left empty, which the server stamps as the moment it receives it (also
- * for what is not a time); otherwise the time the driver set, as ISO. Never a time filled in when
- * the page opened: on a run of several stops that would record every stop delivered then.
+ * null while the field is left empty (the Delivered stamp then takes the moment the server receives
+ * it; a POD of a delivery not stamped yet needs the time); otherwise the time the driver set, as
+ * ISO. Never a time filled in when the page opened: on a run of several stops that would record
+ * every stop delivered then.
  */
 export function deliveredAtToSend(fieldValue: string): string | null {
   if (!fieldValue) return null;

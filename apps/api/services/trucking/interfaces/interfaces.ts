@@ -749,6 +749,8 @@ export interface ConsignmentListItem {
   belowFloor: boolean;
   marginApproved: boolean;
   podReceivedAt: string | null;
+  /** Our team checked the POD (null = not yet; Billing and the haulier's payment wait for it) */
+  podCheckedAt: string | null;
   /** Plain-English reasons, e.g. "Pick-up within 24 h and no trip" */
   needsAttention: string[];
   createdAt: string;
@@ -797,6 +799,8 @@ export interface ConsignmentDetail extends ConsignmentListItem {
   sell: PriceSnapshot | null;
   quoteNumber: string | null;
   stamps: Record<StampKind, { at: string; by: string } | null>;
+  /** Our team's check of the POD (Owl Council 3, R9 · C2); null until a person checked it */
+  podCheck: PodCheck | null;
   marginApproval: { byName: string; at: string; reason: string; marginCzk: number } | null;
   version: number;
   /** Newest first */
@@ -969,6 +973,9 @@ export interface ConsignmentFields {
 
 export type TruckingDocumentKind = "POD" | "CMR" | "DELIVERY_NOTE" | "OTHER";
 
+/** How a POD came back: no remarks on the CMR / delivery note, or with remarks (damage, shortage, …). */
+export type PodCondition = "CLEAN" | "REMARKS";
+
 export interface TruckingDocumentItem {
   id: string;
   kind: TruckingDocumentKind;
@@ -976,6 +983,33 @@ export interface TruckingDocumentItem {
   uploadedAt: string;
   uploadedBy: string;
   source: "USER" | "HAULIER";
+  /** A POD the haulier uploaded: its own word on it (null for a user's upload, or one before it was asked) */
+  haulierCondition: PodCondition | null;
+  haulierRemarks: string;
+}
+
+/** The kinds of exception a POD's remarks open (Owl Council 3, R9 · C2). */
+export type PodRemarkKind = "DAMAGE" | "SHORTAGE" | "OTHER";
+
+/**
+ * Our team's check of a POD: a person looked at it. With remarks, what they are about and in a few
+ * words - that opens a delivery exception, which holds Billing until it is closed.
+ */
+export interface PodCheckInput {
+  condition: PodCondition;
+  /** With remarks: what the remarks are about */
+  remarkKind?: PodRemarkKind | null;
+  /** With remarks: what the POD says (3 to 1,000 characters) */
+  remarks?: string | null;
+}
+
+/** The check of a consignment's POD (null until our team checked it). */
+export interface PodCheck {
+  at: string;
+  by: string;
+  /** null: checked before the check was asked (the POD received then counts as checked) */
+  condition: PodCondition | null;
+  remarks: string;
 }
 
 export type DocLanguageCode = "cs" | "en" | "both";

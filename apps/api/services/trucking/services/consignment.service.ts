@@ -46,9 +46,14 @@ import { sameSalesReference } from "../../../lib/salesReference";
 import {
   agreedPriceChanged,
   cleanFields,
+  cleanPodCheck,
   cleanReason,
   consignmentStatus,
+  HUB_NOTED_DAMAGE,
   marginOf,
+  POD_ALREADY_CHECKED,
+  podCheckRefusal,
+  podRemarksException,
   STAMP_KINDS,
   STAMP_LABEL,
   stampRefusal,
@@ -57,11 +62,12 @@ import {
   truckingRefYear,
   voidRefusal,
   type ConsignmentFacts,
+  type PodCheckValues,
 } from "../lib/consignmentRules";
 import { detail, eventItem, factsOf, listItem, moneyOf } from "../lib/consignmentView";
 import { buyCosts, consignmentSourceRef, differenceLabel, internalSourceRef, legSourceRef, noCosts, partnerLegCosts, sellCosts, tripSourceRef } from "../lib/truckingLinks";
 import { departmentPlan, isInternalDepartment, ROAD_DEPARTMENT, type DepartmentPlan } from "../lib/internalRules";
-import { avizacePending, exceptionItem, podMissing } from "../lib/avizaceRules";
+import { avizacePending, exceptionItem, exceptionLineText, podMissing } from "../lib/avizaceRules";
 import { cleanLtlChoice, hubPlace, LEG_SEQ, legEnds, legKindsFor, ltlPromise, ltlStampRefusal, ltlStatus, type LtlChoice } from "../lib/ltlRules";
 import { ltlFactsOf, ltlLegsOf } from "../lib/ltlView";
 import { assertLtlWarehouse } from "../lib/warehouseLink";
@@ -1177,9 +1183,109 @@ class ConsignmentService {
    * second stamp is refused with "Already stamped". In the lifecycle order; at = null is now, a
    * past time within 7 days is allowed.
    */
-  async stamp(actor: Actor, id: string, kind: StampKind, at: string | null): Promise<ConsignmentDetail> {
-    await this.stampChecked(actor, id, kind, at, { by: await userName(actor.userID), source: "USER", manager: isManager(actor.role) });
+  async stamp(actor: Actor, id: string, kind: StampKind, at: string | null, podCheck?: unknown): Promise<ConsignmentDetail> {
+    // A user who stamps POD received has the POD in front of them: they say how it came back (Owl Council 3, R9 · C2).
+    const check = kind === "podReceived" ? cleanPodCheck(podCheck) : undefined;
+    if (check) await this.assertCheckFits(actor.companyID, id, check);
+    await this.stampChecked(actor, id, kind, at, { by: await userName(actor.userID), source: "USER", manager: isManager(actor.role), check });
     return this.get(actor, id);
+  }
+
+  /** LTL: a clean POD while our warehouse noted damaged or missing pieces of the job is refused. */
+  private async assertCheckFits(companyId: string, id: string, check: PodCheckValues): Promise<void> {
+    if (check.condition !== "CLEAN") return;
+    const { c } = await this.load(companyId, id);
+    if (c.scope === "LTL" && (await hubNotedDamage(c.shipmentId))) throw APIError.failedPrecondition(HUB_NOTED_DAMAGE);
+  }
+
+  /**
+   * Any user: our team's check of a POD that is in - one the haulier uploaded (Owl Council 3, R9 ·
+   * C2). Clean, or with remarks, which open a delivery exception of their kind: it holds Billing until
+   * it is closed. Billing then settles as for a POD stamped in the app.
+   */
+  async checkPod(actor: Actor, id: string, input: unknown): Promise<ConsignmentDetail> {
+    const check = cleanPodCheck(input);
+    const companyId = actor.companyID;
+    const { c } = await this.load(companyId, id);
+    const refusal = podCheckRefusal(c, check, c.scope === "LTL" && check.condition === "CLEAN" && (await hubNotedDamage(c.shipmentId)));
+    if (refusal) throw APIError.failedPrecondition(refusal);
+    const by = await userName(actor.userID);
+    await inTx(async (tx) => {
+      await this.lockJob(tx, companyId, c.shipmentId);
+      await this.writePodCheck(tx, actor, c, check, by, { version: c.version });
+      await this.settleBilling(tx, actor, c.shipmentId, c.id, by);
+    });
+    await deliverDue(id);
+    return this.get(actor, id);
+  }
+
+  /**
+   * In the caller's transaction (the job locked): the POD's check on the consignment - guarded, the
+   * POD in and not checked yet - with its event, and with remarks the delivery exception they open.
+   */
+  private async writePodCheck(
+    tx: Tx,
+    actor: Pick<Actor, "userID" | "role" | "companyID">,
+    c: TruckingConsignmentRecord,
+    check: PodCheckValues,
+    by: string,
+    guard: { version?: number },
+  ): Promise<TruckingConsignmentRecord> {
+    const companyId = actor.companyID;
+    const row = await consignmentRepository.update(
+      tx,
+      companyId,
+      c.id,
+      { podCheckedAt: new Date(), podCheckedBy: by, podCheckedByUserId: actor.userID || null, podCondition: check.condition, podRemarks: check.remarks },
+      { ...guard, podUnchecked: true },
+    );
+    if (!row) {
+      const now = await consignmentRepository.find(companyId, c.id, tx);
+      if (now?.podCheckedAt) throw APIError.alreadyExists(POD_ALREADY_CHECKED);
+      throw APIError.aborted(CONSIGNMENT_CONFLICT);
+    }
+    await appendEvent(tx, companyId, {
+      kind: "pod_checked",
+      consignmentId: c.id,
+      tripId: c.tripId,
+      byUserId: actor.userID || null,
+      byName: by,
+      payload: {
+        changes: {},
+        summary: check.condition === "CLEAN" ? "POD checked: clean, no remarks" : `POD checked: with remarks (${check.remarkKind?.toLowerCase()}): ${check.remarks.slice(0, 200)}`,
+        facts: { condition: check.condition, remarkKind: check.remarkKind },
+      },
+    });
+    if (check.condition === "REMARKS") {
+      const x = podRemarksException(check);
+      const created = await exceptionRepository.insert(tx, {
+        companyId,
+        consignmentId: c.id,
+        legId: null,
+        kind: x.kind,
+        failedReason: null,
+        cause: "UNKNOWN",
+        amount: null,
+        currency: "CZK",
+        description: x.description,
+        pieces: null,
+        waitingMinutes: null,
+        createdByUserId: actor.userID || null,
+        createdBy: by,
+      });
+      await appendEvent(tx, companyId, {
+        kind: "exception_created",
+        consignmentId: c.id,
+        byUserId: actor.userID || null,
+        byName: by,
+        payload: {
+          changes: {},
+          summary: `${exceptionLineText(created)} recorded from the POD's remarks: ${check.remarks.slice(0, 200)}`,
+          facts: { exceptionId: created.id, kind: x.kind, failedReason: null, cause: "UNKNOWN", fromPodCheck: true },
+        },
+      });
+    }
+    return row;
   }
 
   /**
@@ -1192,9 +1298,11 @@ class ConsignmentService {
     id: string,
     kind: StampKind,
     at: string | null,
-    who: { by: string; source: "USER" | "HAULIER"; manager: boolean },
+    who: { by: string; source: "USER" | "HAULIER"; manager: boolean; check?: PodCheckValues },
   ): Promise<void> {
     if (!STAMP_KINDS.includes(kind)) throw bad("Unknown stamp");
+    // A user's POD received comes with its check; the haulier's waits for ours (Owl Council 3, R9 · C2).
+    if (kind === "podReceived" && who.source === "USER" && !who.check) throw bad("Say how the POD came back: clean, or with remarks");
     const loaded = await this.load(actor.companyID, id);
     // The POD freezes the consignment's department: take the job's as it is now first (C7).
     const refreshed = kind === "podReceived" && !loaded.c.podReceivedAt && (await this.refreshDepartments(actor, [loaded.c], { warn: false }));
@@ -1205,7 +1313,7 @@ class ConsignmentService {
     if (refusal) throw APIError.failedPrecondition(refusal);
     const time = stampTime(at, new Date());
     assertAfterEarlier(kind, facts, time);
-    await inTx((tx) => this.stampInTx(tx, actor, c, trip, kind, time, who.by, who.source));
+    await inTx((tx) => this.stampInTx(tx, actor, c, trip, kind, time, who.by, who.source, who.check));
     await deliverDue(id);
   }
 
@@ -1232,6 +1340,8 @@ class ConsignmentService {
     time: Date,
     by: string,
     source: "USER" | "HAULIER",
+    /** POD received by a user: its check, written with the stamp (Owl Council 3, R9 · C2) */
+    check?: PodCheckValues,
   ): Promise<TruckingConsignmentRecord> {
     const companyId = actor.companyID;
     // The job first: a POD settles the job's Billing over all its consignments (a no-op when the
@@ -1271,6 +1381,8 @@ class ConsignmentService {
     if (kind === "podReceived") {
       // A job of another department is charged from the Internal tariff once the POD is in.
       if (row.internal) await internalBillingService.chargeDelivered(tx, actor, row, by, internalRateRequest(row));
+      // A user's stamp is checked with it; a haulier's POD waits for our check before Billing (Owl Council 3, R9 · C2).
+      if (check) await this.writePodCheck(tx, actor, row, check, by, {});
       await this.settleBilling(tx, actor, c.shipmentId, c.id, by);
       // The job's people and its customer ask for the POD on the shipment, not in Trucking.
       const pod = await truckingDocumentRepository.podOf(companyId, c.id, tx);
@@ -1310,16 +1422,17 @@ class ConsignmentService {
   }
 
   /**
-   * The Billing rule: when every live (not cancelled) consignment of the job has its POD and no
-   * delivery exception of theirs is open, they become READY_TO_BILL and the job is owed the
-   * "Billing" step (once). Runs in the transaction of the change, with the job's consignments
-   * locked (closing the last exception runs it again). Returns how many became ready.
+   * The Billing rule: when every live (not cancelled) consignment of the job has its POD, checked by
+   * our team (Owl Council 3, R9 · C2), and no delivery exception of theirs is open, they become
+   * READY_TO_BILL and the job is owed the "Billing" step (once). Runs in the transaction of the
+   * change, with the job's consignments locked (checking the last POD or closing the last exception
+   * runs it again). Returns how many became ready.
    */
   async settleBilling(tx: Tx, actor: Pick<Actor, "userID" | "role" | "companyID">, shipmentId: string, causedBy: string, by: string): Promise<number> {
     const companyId = actor.companyID;
     const all = await consignmentRepository.forShipmentLocked(tx, companyId, shipmentId);
     const live = all.filter((x) => !x.cancelledAt);
-    if (!live.length || !live.every((x) => x.podReceivedAt)) return 0;
+    if (!live.length || !live.every((x) => x.podReceivedAt && x.podCheckedAt)) return 0;
     const open = await exceptionRepository.openCounts(companyId, live.map((x) => x.id), tx);
     if ([...open.values()].some((n) => n > 0)) return 0;
     const pending = live.filter((x) => !x.readyToBillAt);
@@ -1363,7 +1476,10 @@ class ConsignmentService {
           : consignmentStatus(next);
       const values: ConsignmentValues = { [cols.at]: null, [cols.by]: null, status };
       if (c.scope === "LTL" && kind === "delivered") await this.markDeliveryLeg(tx, companyId, c.id, false);
-      if (kind === "podReceived") Object.assign(values, { podSource: null, readyToBillAt: null });
+      // A voided POD takes its check with it: the next one is checked again (Owl Council 3, R9 · C2).
+      if (kind === "podReceived") {
+        Object.assign(values, { podSource: null, readyToBillAt: null, podCheckedAt: null, podCheckedBy: null, podCheckedByUserId: null, podCondition: null, podRemarks: "" });
+      }
       const row = await consignmentRepository.update(tx, companyId, id, values, { stampSet: kind, version: c.version, live: true });
       if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
       if (trip && !trip.cancelledAt) {
@@ -1629,3 +1745,8 @@ async function warehouseExceptionsOf(shipmentId: string): Promise<WarehouseExcep
 }
 
 export const consignmentService = new ConsignmentService();
+
+/** LTL: whether our warehouse has an open Damaged or Short exception for the job (a clean POD does not fit it). Best effort: not read = none. */
+async function hubNotedDamage(shipmentId: string): Promise<boolean> {
+  return (await warehouseExceptionsOf(shipmentId)).some((x) => x.status === "open" && (x.kind === "Damaged" || x.kind === "Short"));
+}

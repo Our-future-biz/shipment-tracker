@@ -9,6 +9,9 @@ import type {
   ConsignmentPriceInput,
   ConsignmentStatus,
   LoadInput,
+  PodCheckInput,
+  PodCondition,
+  PodRemarkKind,
   PriceSnapshot,
   StampKind,
   StopInput,
@@ -351,6 +354,8 @@ export interface AttentionFacts extends ConsignmentFacts {
   notices?: string[];
   /** What the rate engine priced on a fallback (a missing or an earlier month's fuel index) */
   findings?: string[];
+  /** Our team checked the POD (Owl Council 3, R9 · C2): a POD in and not checked needs attention */
+  podCheckedAt?: Date | null;
 }
 
 /** Days after the delivery when a missing POD needs attention. */
@@ -383,8 +388,69 @@ export function attentionReasons(c: AttentionFacts, today: string, now: Date): s
   if (c.deliveredAt && !c.podReceivedAt && now.getTime() - c.deliveredAt.getTime() > POD_OVERDUE_DAYS * 86_400_000) {
     reasons.push(`POD missing for more than ${POD_OVERDUE_DAYS} days`);
   }
+  // Only when the check is known to be missing (null): a caller that passes no check says nothing of it.
+  if (c.podReceivedAt && c.podCheckedAt === null) reasons.push(POD_TO_CHECK);
   return reasons;
 }
+
+// ---- the POD check (Owl Council 3, R9 · C2) ------------------------------------------------------
+
+/** A POD that is in and that nobody of ours has looked at yet: Billing and the haulier's payment wait for it. */
+export const POD_TO_CHECK = "POD to check: look at it and accept it, clean or with remarks";
+export const POD_NOT_IN = "There is no POD to check yet: stamp POD received first";
+export const POD_ALREADY_CHECKED = "The POD is already checked";
+/** Our warehouse noted damaged or missing pieces of the job: that is no clean delivery. */
+export const HUB_NOTED_DAMAGE = "Our warehouse noted damaged or missing pieces on this job: check the POD with remarks";
+const MIN_REMARKS = 3;
+export const MAX_POD_REMARKS = 1000;
+const REMARK_KINDS = ["DAMAGE", "SHORTAGE", "OTHER"] as const;
+
+/** A POD check as it is stored. */
+export interface PodCheckValues {
+  condition: PodCondition;
+  remarkKind: PodRemarkKind | null;
+  remarks: string;
+}
+
+/** The check of a POD as given: clean, or with remarks - what they are about and what the POD says. */
+export function cleanPodCheck(input: unknown): PodCheckValues {
+  const p = (input && typeof input === "object" ? input : {}) as Partial<PodCheckInput>;
+  if (p.condition === "CLEAN") return { condition: "CLEAN", remarkKind: null, remarks: "" };
+  if (p.condition !== "REMARKS") throw bad("Say how the POD came back: clean, or with remarks");
+  if (!REMARK_KINDS.includes(p.remarkKind as PodRemarkKind)) throw bad("Say what the remarks are about: damage, shortage or other");
+  const remarks = typeof p.remarks === "string" ? p.remarks.trim() : "";
+  if (remarks.length < MIN_REMARKS || remarks.length > MAX_POD_REMARKS) throw bad(`Write what the POD says (${MIN_REMARKS} to ${MAX_POD_REMARKS} characters)`);
+  return { condition: "REMARKS", remarkKind: p.remarkKind as PodRemarkKind, remarks };
+}
+
+/** A haulier's POD of a delivery not stamped yet says when it was delivered: the upload's own time is not it. */
+export const POD_DELIVERED_AT_NEEDED = "Give the day and time of delivery / Uveďte den a čas doručení";
+
+/** The haulier's own word on the POD it uploads: clean, or with remarks in a few words. */
+export function cleanHaulierPodWord(condition: unknown, remarks: unknown): { condition: PodCondition; remarks: string } {
+  if (condition === "CLEAN") return { condition: "CLEAN", remarks: "" };
+  if (condition !== "REMARKS") throw bad("Say whether the CMR / delivery note has remarks / Uveďte, zda má CMR / dodací list výhrady");
+  const text = typeof remarks === "string" ? remarks.trim() : "";
+  if (text.length < MIN_REMARKS || text.length > MAX_POD_REMARKS) {
+    throw bad(`Write the remarks (${MIN_REMARKS} to ${MAX_POD_REMARKS} characters) / Napište výhrady (${MIN_REMARKS} až ${MAX_POD_REMARKS} znaků)`);
+  }
+  return { condition: "REMARKS", remarks: text };
+}
+
+/** Why the POD may not be checked now as given, or null. `hubNotedDamage`: our warehouse has an open Damaged / Short exception for the job. */
+export function podCheckRefusal(c: { podReceivedAt: Date | null; podCheckedAt: Date | null; cancelledAt: Date | null }, check: PodCheckValues, hubNotedDamage: boolean): string | null {
+  if (c.cancelledAt) return "The consignment is cancelled";
+  if (!c.podReceivedAt) return POD_NOT_IN;
+  if (c.podCheckedAt) return POD_ALREADY_CHECKED;
+  if (hubNotedDamage && check.condition === "CLEAN") return HUB_NOTED_DAMAGE;
+  return null;
+}
+
+/** The delivery exception a POD with remarks opens: its kind and description. */
+export const podRemarksException = (check: PodCheckValues): { kind: PodRemarkKind; description: string } => ({
+  kind: check.remarkKind ?? "OTHER",
+  description: `Remarks on the POD: ${check.remarks}`.slice(0, MAX_POD_REMARKS + 20),
+});
 
 // ---- transport order -------------------------------------------------------------------------------
 

@@ -442,21 +442,21 @@ describe("stamps", () => {
 
   it("POD received needs a POD document - or a manager", async () => {
     const { c } = await seed(delivered, { trip: true, sent: true });
-    await expect(consignmentService.stamp(user, c.id, "podReceived", null)).rejects.toMatchObject({ code: "failed_precondition" });
-    const d = await consignmentService.stamp(manager, c.id, "podReceived", null);
+    await expect(consignmentService.stamp(user, c.id, "podReceived", null, { condition: "CLEAN" })).rejects.toMatchObject({ code: "failed_precondition" });
+    const d = await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
     expect(d.stamps.podReceived).not.toBeNull();
   });
 
   it("hands the POD on file to the job when it is stamped", async () => {
     const { c } = await seed(delivered, { trip: true, sent: true });
     store.documents.push({ consignmentId: c.id, kind: "POD", fileName: "pod.pdf", contentType: "application/pdf", sha256: "abc", storageKey: "k/1" } as never);
-    await consignmentService.stamp(user, c.id, "podReceived", null);
+    await consignmentService.stamp(user, c.id, "podReceived", null, { condition: "CLEAN" });
     expect(outboxOf("pod")).toEqual([expect.objectContaining({ shipmentId: SHIPMENT, payload: expect.objectContaining({ fileName: "pod.pdf", sha256: "abc", storageKey: "k/1" }) })]);
   });
 
   it("hands over nothing when a manager stamps it with no file", async () => {
     const { c } = await seed(delivered, { trip: true, sent: true });
-    await consignmentService.stamp(manager, c.id, "podReceived", null);
+    await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
     expect(outboxOf("pod")).toEqual([]);
   });
 
@@ -466,11 +466,11 @@ describe("stamps", () => {
     await seed({ cancelledAt: new Date(), status: "CANCELLED" });
     store.documents.push({ consignmentId: a.c.id, kind: "POD" } as never, { consignmentId: b.c.id, kind: "POD" } as never);
 
-    const first = await consignmentService.stamp(user, a.c.id, "podReceived", null);
+    const first = await consignmentService.stamp(user, a.c.id, "podReceived", null, { condition: "CLEAN" });
     expect(first.status).toBe("POD_RECEIVED");
     expect(outboxOf("billing")).toHaveLength(0);
 
-    const second = await consignmentService.stamp(user, b.c.id, "podReceived", null);
+    const second = await consignmentService.stamp(user, b.c.id, "podReceived", null, { condition: "CLEAN" });
     expect(second.status).toBe("READY_TO_BILL");
     expect(row(a.c.id).status).toBe("READY_TO_BILL");
     expect(outboxOf("billing")).toEqual([expect.objectContaining({ shipmentId: SHIPMENT, payload: {} })]);
@@ -514,7 +514,7 @@ describe("stamps", () => {
       const locks = vi.mocked(consignmentRepository.forShipmentLocked).mock;
       return at >= 0 && locks.calls.some((call, i) => call[2] === SHIPMENT && locks.invocationCallOrder[i]! < writes.invocationCallOrder[at]!);
     };
-    await consignmentService.stamp(manager, a.c.id, "podReceived", null);
+    await consignmentService.stamp(manager, a.c.id, "podReceived", null, { condition: "CLEAN" });
     expect(lockedBefore((v) => !!v.podReceivedAt)).toBe(true);
     vi.clearAllMocks();
     await consignmentService.voidStamp(manager, a.c.id, "podReceived", "Wrong file");
@@ -532,10 +532,10 @@ describe("stamps", () => {
   it("a voided POD takes its fact off the job's timeline (the file stays in its Documents); a corrected one is a new fact", async () => {
     const { c } = await seed(delivered, { trip: true, sent: true });
     store.documents.push({ consignmentId: c.id, kind: "POD", fileName: "pod.pdf", contentType: "application/pdf", sha256: "abc", storageKey: "k/1" } as never);
-    await consignmentService.stamp(user, c.id, "podReceived", null);
+    await consignmentService.stamp(user, c.id, "podReceived", null, { condition: "CLEAN" });
     await consignmentService.voidStamp(manager, c.id, "podReceived", "Wrong file");
     vi.setSystemTime(new Date("2026-10-15T11:30:00Z"));
-    await consignmentService.stamp(user, c.id, "podReceived", null);
+    await consignmentService.stamp(user, c.id, "podReceived", null, { condition: "CLEAN" });
     expect(outboxOf("pod").map((r) => r.payload)).toEqual([
       expect.objectContaining({ sha256: "abc", stampedAt: "2026-10-15T10:00:00.000Z" }),
       { stampedAt: "2026-10-15T10:00:00.000Z", voided: true },
@@ -567,7 +567,7 @@ describe("cancel and margin approval", () => {
   });
 
   it("cancelling the job's last consignment without POD makes the others ready to bill", async () => {
-    const done = await seed({ pickedUpAt: new Date("2026-10-14T06:00:00Z"), deliveredAt: new Date("2026-10-14T09:00:00Z"), podReceivedAt: new Date("2026-10-14T10:00:00Z"), status: "POD_RECEIVED" });
+    const done = await seed({ pickedUpAt: new Date("2026-10-14T06:00:00Z"), deliveredAt: new Date("2026-10-14T09:00:00Z"), podReceivedAt: new Date("2026-10-14T10:00:00Z"), podCheckedAt: new Date("2026-10-14T10:30:00Z"), status: "POD_RECEIVED" });
     const open = await seed();
     await consignmentService.cancel(manager, open.c.id, "Not needed");
     expect(row(done.c.id).status).toBe("READY_TO_BILL");
@@ -1079,5 +1079,64 @@ describe("a price change after the customer invoice (decision 9, C8)", () => {
     // A credit owed, not a charge: the job stays Invoiced, and a credit note of the invoice gives it (Y1 / P1).
     expect(consignments.map((x) => [x.status, x.needsAttention])).toEqual([["CANCELLED", ["Price change after invoice: −12,000 CZK on job CZ00000042 — a credit is owed: give it on a credit note of the invoice"]]]);
     expect(counts.attention).toBe(1);
+  });
+});
+
+// Owl Council 3, R9 · C2: a person of our team looks at every POD and says how it came back - clean,
+// or with remarks, which open a delivery exception. Billing waits for the check; a user who stamps
+// POD received has the POD in front of them and says it with the stamp.
+describe("the POD check", () => {
+  const delivered = { pickedUpAt: new Date("2026-10-14T06:00:00Z"), deliveredAt: new Date("2026-10-14T14:00:00Z"), status: "DELIVERED" as const };
+  // A POD the haulier uploaded: in (stamped by the haulier) and waiting for our check.
+  const haulierPod = { ...delivered, podReceivedAt: new Date("2026-10-14T15:00:00Z"), podReceivedBy: "Bravo (haulier)", podSource: "HAULIER" as const, status: "POD_RECEIVED" as const };
+
+  it("asks how the POD came back when a user stamps POD received", async () => {
+    const { c } = await seed(delivered, { trip: true, sent: true });
+    store.documents.push({ consignmentId: c.id, kind: "POD" } as never);
+    await expect(consignmentService.stamp(user, c.id, "podReceived", null)).rejects.toMatchObject({ code: "invalid_argument", message: "Say how the POD came back: clean, or with remarks" });
+    const d = await consignmentService.stamp(user, c.id, "podReceived", null, { condition: "CLEAN" });
+    expect(d).toMatchObject({ status: "READY_TO_BILL", podCheck: { by: "Jana Nováková", condition: "CLEAN", remarks: "" } });
+    expect(eventsOf("pod_checked")).toHaveLength(1);
+  });
+
+  it("checks a haulier's POD clean: the job goes to Billing once every POD of it is checked", async () => {
+    const a = await seed(haulierPod, { trip: true, sent: true });
+    const b = await seed(haulierPod);
+    expect((await consignmentService.get(user, a.c.id)).needsAttention).toContain("POD to check: look at it and accept it, clean or with remarks");
+    await consignmentService.checkPod(user, a.c.id, { condition: "CLEAN" });
+    expect(row(a.c.id).status).toBe("POD_RECEIVED");
+    expect(outboxOf("billing")).toHaveLength(0);
+    const d = await consignmentService.checkPod(user, b.c.id, { condition: "CLEAN" });
+    expect(d.needsAttention).not.toContain("POD to check: look at it and accept it, clean or with remarks");
+    expect([row(a.c.id).status, row(b.c.id).status]).toEqual(["READY_TO_BILL", "READY_TO_BILL"]);
+    expect(outboxOf("billing")).toHaveLength(1);
+  });
+
+  it("with remarks opens a delivery exception of their kind, which holds Billing until it is closed", async () => {
+    const { c } = await seed(haulierPod, { trip: true, sent: true });
+    const d = await consignmentService.checkPod(user, c.id, { condition: "REMARKS", remarkKind: "DAMAGE", remarks: "2 cartons crushed, noted on the CMR" });
+    expect(d.podCheck).toMatchObject({ condition: "REMARKS", remarks: "2 cartons crushed, noted on the CMR" });
+    expect(store.exceptions).toEqual([expect.objectContaining({ consignmentId: c.id, kind: "DAMAGE", description: "Remarks on the POD: 2 cartons crushed, noted on the CMR", cause: "UNKNOWN" })]);
+    expect(row(c.id).status).toBe("POD_RECEIVED");
+    expect(outboxOf("billing")).toHaveLength(0);
+  });
+
+  it("refuses a check with nothing to check, a second check, and one that says too little", async () => {
+    const none = await seed(delivered, { trip: true, sent: true });
+    await expect(consignmentService.checkPod(user, none.c.id, { condition: "CLEAN" })).rejects.toMatchObject({ code: "failed_precondition", message: "There is no POD to check yet: stamp POD received first" });
+    const { c } = await seed(haulierPod);
+    await expect(consignmentService.checkPod(user, c.id, { condition: "REMARKS", remarkKind: "DAMAGE", remarks: "x" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(consignmentService.checkPod(user, c.id, { condition: "REMARKS", remarks: "Wet pallets" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(consignmentService.checkPod(user, c.id, {} as never)).rejects.toMatchObject({ code: "invalid_argument" });
+    await consignmentService.checkPod(user, c.id, { condition: "CLEAN" });
+    await expect(consignmentService.checkPod(user, c.id, { condition: "CLEAN" })).rejects.toMatchObject({ code: "failed_precondition", message: "The POD is already checked" });
+  });
+
+  it("a voided POD takes its check with it: the next POD is checked again", async () => {
+    const { c } = await seed(haulierPod, { trip: true, sent: true });
+    await consignmentService.checkPod(user, c.id, { condition: "CLEAN" });
+    const d = await consignmentService.voidStamp(manager, c.id, "podReceived", "Wrong file");
+    expect(d.podCheck).toBeNull();
+    expect(row(c.id)).toMatchObject({ podCheckedAt: null, podCondition: null, podRemarks: "" });
   });
 });

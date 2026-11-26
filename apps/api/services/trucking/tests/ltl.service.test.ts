@@ -14,7 +14,11 @@ vi.mock("~encore/clients", () => ({
   quotes: {},
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
   // The company works in Warehouse Concept (LTL is refused otherwise: Owl Council 3, D6); a test says when it does not.
-  warehouseConcept: { _internalWarehouseSwitchState: vi.fn(async () => ({ mode: "concept", cutoverDay: "", switched: true })) },
+  warehouseConcept: {
+    _internalWarehouseSwitchState: vi.fn(async () => ({ mode: "concept", cutoverDay: "", switched: true })),
+    // What our warehouse noted on the job (none unless a test says).
+    _internalWarehouseExceptionsForShipments: vi.fn(async () => ({ exceptions: [] as unknown[] })),
+  },
 }));
 vi.mock("../db/db", async () => (await import("./truckingFakes")).dbModule);
 vi.mock("../../../lib/outbox/serviceIdentity", async () => (await import("./truckingFakes")).serviceIdentityModule);
@@ -170,6 +174,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-10-15T08:00:00Z"));
   vi.mocked(settingsService.get).mockResolvedValue(withHub());
   vi.mocked(warehouseConcept._internalWarehouseSwitchState).mockResolvedValue({ mode: "concept", cutoverDay: "", switched: true });
+  vi.mocked(warehouseConcept._internalWarehouseExceptionsForShipments).mockResolvedValue({ exceptions: [] } as never);
   vi.mocked(rateService.rate).mockImplementation(rate);
   vi.mocked(haulierService.get).mockImplementation(async (_c, id) => (id === HAULIER ? haulier(HAULIER, "Bravo") : haulier(HAULIER2, "Gama")));
   vi.mocked(haulierRepository.findMany).mockResolvedValue([]);
@@ -795,5 +800,36 @@ describe("LTL for a company whose warehouse is still the live one", () => {
     vi.mocked(warehouseConcept._internalWarehouseSwitchState).mockClear();
     await consignmentService.create(user, booking("FTL"));
     expect(warehouseConcept._internalWarehouseSwitchState).not.toHaveBeenCalled();
+  });
+});
+
+// Owl Council 3, R9 · C2: damage or a shortage our warehouse noted on the job is no clean delivery.
+describe("the POD check of an LTL consignment", () => {
+  const hubNoted = (kind: string, status = "open") =>
+    vi.mocked(warehouseConcept._internalWarehouseExceptionsForShipments).mockResolvedValue({ exceptions: [{ id: "x", shipmentId: SHIPMENT, kind, pieces: 1, note: "", status, createdAt: "" }] } as never);
+  const podIn = async () => {
+    const c = await ltl();
+    Object.assign(cOf(c.id), { pickedUpAt: new Date("2026-10-15T06:00:00Z"), deliveredAt: new Date("2026-10-15T07:00:00Z"), podReceivedAt: new Date("2026-10-15T07:30:00Z"), podSource: "HAULIER", status: "POD_RECEIVED" });
+    return c;
+  };
+
+  it("is not clean while our warehouse has damaged or missing pieces of the job open; with remarks it goes", async () => {
+    const c = await podIn();
+    hubNoted("Damaged");
+    await expect(consignmentService.checkPod(user, c.id, { condition: "CLEAN" })).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Our warehouse noted damaged or missing pieces on this job: check the POD with remarks",
+    });
+    const d = await consignmentService.checkPod(user, c.id, { condition: "REMARKS", remarkKind: "DAMAGE", remarks: "As noted at our warehouse" });
+    expect(d.podCheck).toMatchObject({ condition: "REMARKS" });
+  });
+
+  it("is clean once what our warehouse noted is resolved, or when it noted only extra pieces", async () => {
+    const c = await podIn();
+    hubNoted("Short", "resolved");
+    await expect(consignmentService.checkPod(user, c.id, { condition: "CLEAN" })).resolves.toMatchObject({ podCheck: { condition: "CLEAN" } });
+    const o = await podIn();
+    hubNoted("Over");
+    await expect(consignmentService.checkPod(user, o.id, { condition: "CLEAN" })).resolves.toMatchObject({ podCheck: { condition: "CLEAN" } });
   });
 });

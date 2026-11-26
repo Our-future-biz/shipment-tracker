@@ -23,6 +23,9 @@ export type StopInput = ConsignmentCreate["pickup"];
 export type LoadInput = ConsignmentCreate["load"];
 // The stamp a path names: the client types a path part as plain text, the stamps say which exist.
 export type StampKind = keyof ConsignmentDetail["stamps"];
+/** Our team's check of a POD: clean, or with remarks (Owl Council 3, R9 · C2). */
+export type PodCheckInput = Parameters<typeof api.trucking.truckingConsignmentPodCheck>[1];
+export type PodCheck = NonNullable<ConsignmentDetail["podCheck"]>;
 export type PriceSnapshot = NonNullable<ConsignmentDetail["sell"]>;
 export type TruckingEvent = ConsignmentDetail["events"][number];
 export type TripDetail = Awaited<ReturnType<typeof api.trucking.truckingTripGet>>["trip"];
@@ -128,10 +131,14 @@ export function useConsignment(id: string) {
   const approveMargin = useMutation({ mutationFn: (reason: string) => api.trucking.truckingConsignmentApproveMargin(id, { reason }), onSuccess: onChanged });
   // A manager clears a notice (price change after the invoice, credit from the haulier, …) saying how it was dealt with.
   const clearNotice = useMutation({ mutationFn: ({ key, reason }: { key: string; reason: string }) => api.trucking.truckingConsignmentClearNotice(id, { key, reason }), onSuccess: onChanged });
+  // POD received comes with how the POD came back (Owl Council 3, R9 · C2).
   const stamp = useMutation({
-    mutationFn: ({ kind, at }: { kind: StampKind; at: string | null }) => api.trucking.truckingConsignmentStamp(id, kind, { at }),
+    mutationFn: ({ kind, at, podCheck }: { kind: StampKind; at: string | null; podCheck?: PodCheckInput }) =>
+      api.trucking.truckingConsignmentStamp(id, kind, { at, ...(podCheck ? { podCheck } : {}) }),
     onSuccess: onChanged,
   });
+  // Our team's check of a POD the haulier uploaded: clean, or with remarks (they open an exception).
+  const checkPod = useMutation({ mutationFn: (req: PodCheckInput) => api.trucking.truckingConsignmentPodCheck(id, req), onSuccess: onChanged });
   const voidStamp = useMutation({
     mutationFn: ({ kind, reason }: { kind: StampKind; reason: string }) => api.trucking.truckingConsignmentVoidStamp(id, kind, { reason }),
     onSuccess: onChanged,
@@ -161,6 +168,8 @@ export function useConsignment(id: string) {
     clearNotice: clearNotice.mutateAsync,
     stamp: stamp.mutateAsync,
     isStamping: stamp.isPending,
+    checkPod: checkPod.mutateAsync,
+    isCheckingPod: checkPod.isPending,
     voidStamp: voidStamp.mutateAsync,
     planTrip: planTrip.mutateAsync,
     isPlanning: planTrip.isPending,

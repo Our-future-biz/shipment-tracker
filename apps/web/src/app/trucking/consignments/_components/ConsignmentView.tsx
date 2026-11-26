@@ -4,13 +4,12 @@ import { useState } from "react";
 import Link from "next/link";
 import { Alert, Dropdown, Spin, Tabs, Tooltip } from "antd";
 import { DownOutlined, UploadOutlined } from "@ant-design/icons";
-import { ConfirmModal } from "@/components/ConfirmModal";
 import { apiErrorMessage, isNotFound } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { businessToday, businessDateTime } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { useTruckingSettings } from "@/hooks/useTrucking";
-import { useConsignment, useConsignmentDocuments, useTrip, type ConsignmentDetail, type DocumentUpload, type Leg, type StampKind } from "@/hooks/useTruckingConsignments";
+import { useConsignment, useConsignmentDocuments, useTrip, type ConsignmentDetail, type DocumentUpload, type Leg, type PodCheckInput, type StampKind } from "@/hooks/useTruckingConsignments";
 import { useConsignmentControl, type DeliveryException } from "@/hooks/useTruckingControl";
 import { useInternalCharges } from "@/hooks/useTruckingMoney";
 import { Badge } from "@/components/Badge";
@@ -23,6 +22,7 @@ import { CONSIGNMENT_STATUS_CHIP, STAMP_LABELS, consignmentActions, consignmentL
 import { isExceptionOpen } from "../../_lib/exceptions";
 import { consignmentInternalAmount, monthOf } from "../../_lib/internalBilling";
 import { podWait } from "../../_lib/podMissing";
+import { POD_TO_CHECK_PREFIX, hubNotedDamage, podCheckText } from "../../_lib/podCheck";
 import { waitingFreeOf } from "../../_lib/settings";
 import { TERMS } from "../../_lib/glossary";
 import { isTruckingManager, managerOnlyReason } from "../../_lib/roles";
@@ -53,6 +53,7 @@ import { ExceptionDecideModal } from "./ExceptionDecideModal";
 import { ExceptionPhotoModal } from "./ExceptionPhotoModal";
 import { PartnerLegModal } from "./PartnerLegModal";
 import { PlanTripModal } from "./PlanTripModal";
+import { PodCheckModal } from "./PodCheckModal";
 import { StampModal } from "./StampModal";
 import { BackLink } from "@/components/BackLink";
 
@@ -66,7 +67,7 @@ type Dialog =
   | { kind: "stamp"; stamp: StampKind }
   | { kind: "void"; stamp: StampKind }
   | { kind: "upload" }
-  | { kind: "offerPod" }
+  | { kind: "checkPod" }
   | { kind: "cancel" }
   | { kind: "approve" }
   | { kind: "clearNotice"; notice: ConsignmentDetail["notices"][number] }
@@ -100,7 +101,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const toast = useToast();
   const { user } = useAuth();
   const { settings } = useTruckingSettings();
-  const { consignment: c, isLoading, error, update, cancel, approveMargin, clearNotice, stamp, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
+  const { consignment: c, isLoading, error, update, cancel, approveMargin, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
   const { trip } = useTrip(c?.tripId ?? null);
   const { documents, isLoading: docsLoading, upload } = useConsignmentDocuments(consignmentId);
   const [tab, setTab] = useUrlParam<Tab>("tab", TABS, "overview");
@@ -144,16 +145,20 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
     if (kind === "confirmed") setTripDialog("confirm");
     else setDialog({ kind: "stamp", stamp: kind });
   };
-  const doStamp = (kind: StampKind, at: string | null) =>
-    stamp({ kind, at })
+  const doStamp = (kind: StampKind, at: string | null, podCheck?: PodCheckInput) =>
+    stamp({ kind, at, podCheck })
       .then(() => toast.success(`${STAMP_LABELS[kind]} stamped`))
       .catch(fail(`Could not stamp ${STAMP_LABELS[kind]}`));
+  const doCheckPod = (req: PodCheckInput) =>
+    checkPod(req)
+      .then(() => toast.success(req.condition === "CLEAN" ? "POD checked: clean" : "POD checked with remarks: an exception is open"))
+      .catch(fail("Could not save the check"));
   const doUpload = (req: DocumentUpload) =>
     upload(req)
       .then(() => {
         toast.success(`${req.fileName} uploaded`);
-        // A POD uploaded by a user does not stamp POD received by itself; it is offered.
-        if (req.kind === "POD" && c.status === "DELIVERED") setDialog({ kind: "offerPod" });
+        // A POD uploaded by a user does not stamp POD received by itself; it is offered, with its check.
+        if (req.kind === "POD" && c.status === "DELIVERED") setDialog({ kind: "stamp", stamp: "podReceived" });
       })
       .catch(fail("Could not upload the file"));
 
@@ -192,7 +197,11 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const internalPrice = c.internal ? consignmentInternalAmount(internalCharges, c.id) : null;
   const internalDepartment = internalCharges.find((x) => x.consignmentId === c.id)?.department || "another department";
   const handleExceptionAction = (exception: DeliveryException, action: ExceptionAction) => setDialog({ kind: "exception", action, exception });
-  const otherAttention = reasonsBesideNotices(c);
+  // The POD to check has its own line with the button below.
+  const otherAttention = reasonsBesideNotices(c).filter((r) => !r.startsWith(POD_TO_CHECK_PREFIX));
+  const podDoc = documents.find((d) => d.kind === "POD");
+  const hubDamage = c.scope === "LTL" && hubNotedDamage(c.warehouseExceptions ?? []);
+  const podToCheck = c.status !== "CANCELLED" && !!c.podReceivedAt && !c.podCheck;
 
   return (
     <div className="bg-slate-50 min-h-full">
@@ -288,6 +297,23 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           />
         )}
         {podWaiting && <Alert className="mt-3" type={podWaiting.missing ? "error" : "info"} showIcon message={podWaiting.text} />}
+        {podToCheck && (
+          <Alert
+            className="mt-3"
+            type="warning"
+            showIcon
+            message="POD to check"
+            description={`The POD of ${c.ref} is in${podDoc?.source === "HAULIER" ? ", uploaded by the haulier" : ""}. Look at it and say how it came back: Billing and the haulier's payment wait for the check.`}
+            action={
+              <button type="button" className={btnPrimary} onClick={() => setDialog({ kind: "checkPod" })}>
+                Check POD…
+              </button>
+            }
+          />
+        )}
+        {c.podCheck && c.podCheck.condition && (
+          <div className={`mt-3 text-[13px] ${c.podCheck.condition === "REMARKS" ? "text-amber-700" : "text-slate-600"}`}>{podCheckText(c.podCheck)}</div>
+        )}
         {c.status !== "CANCELLED" && otherAttention.length > 0 && (
           <Alert className="mt-3" type="error" showIcon message="Needs attention" description={otherAttention.join(" · ")} />
         )}
@@ -381,8 +407,9 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
         <StampModal
           kind={dialog.stamp}
           note={dialog.stamp === "podReceived" && !hasPod ? "No POD document is uploaded: as a manager you stamp it without one (logged)." : undefined}
+          hubDamage={dialog.stamp === "podReceived" && hubDamage}
           onClose={close}
-          onSubmit={(at) => doStamp(dialog.stamp, at)}
+          onSubmit={(at, podCheck) => doStamp(dialog.stamp, at, podCheck)}
         />
       )}
       {dialog?.kind === "void" && (
@@ -408,18 +435,8 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           onUpload={doUpload}
         />
       )}
-      {dialog?.kind === "offerPod" && (
-        <ConfirmModal
-          open
-          onClose={close}
-          onConfirm={() => {
-            void doStamp("podReceived", null).catch(() => undefined);
-            close();
-          }}
-          title="Stamp POD received?"
-          description={`The POD of ${c.ref} is uploaded. Stamp POD received now? When every consignment of job ${c.jobNumber} has its POD, the job moves to Billing.`}
-          confirmLabel="Stamp POD received"
-        />
+      {dialog?.kind === "checkPod" && (
+        <PodCheckModal consignmentRef={c.ref} jobNumber={c.jobNumber} pod={podDoc} hubDamage={hubDamage} onClose={close} onSubmit={doCheckPod} />
       )}
       {dialog?.kind === "cancel" && (
         <TruckingTextModal

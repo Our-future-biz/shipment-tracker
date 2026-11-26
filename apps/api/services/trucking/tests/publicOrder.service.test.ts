@@ -159,7 +159,7 @@ describe("POD through the link", () => {
   it("takes the job's department as it is now before the POD freezes it, as a POD stamped in the app does (C7)", async () => {
     const { token, c } = await ordered({ confirmed: true });
     const refresh = vi.spyOn(consignmentService, "refreshDepartments");
-    await publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "" });
+    await publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "", condition: "CLEAN" });
     expect(refresh).toHaveBeenCalledWith(expect.objectContaining({ companyID: COMPANY }), [expect.objectContaining({ id: c.id, podReceivedAt: null })], { warn: false });
     expect(refresh.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(truckingDocumentBucket.upload).mock.invocationCallOrder[0]!);
     refresh.mockRestore();
@@ -176,7 +176,7 @@ describe("POD through the link", () => {
     });
     Object.assign(shipments, { _internalShipmentBasics: basics });
     try {
-      await publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "" });
+      await publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "", condition: "CLEAN" });
     } finally {
       Object.assign(shipments, { _internalShipmentBasics: undefined });
     }
@@ -186,22 +186,28 @@ describe("POD through the link", () => {
     expect(row.podReceivedAt).not.toBeNull();
   });
 
-  it("stores the file and stamps picked up, delivered and POD received (source HAULIER); owes the job its dates and Billing", async () => {
+  it("stores the file and stamps picked up, delivered and POD received (source HAULIER); owes the job its dates, and Billing once our team checked the POD", async () => {
     const { token, c } = await ordered({ confirmed: true });
-    const order = await publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "K. Malá" });
+    const order = await publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "K. Malá", condition: "CLEAN" });
     expect(order).toMatchObject({ status: "DELIVERED", podUploaded: true });
     expect(truckingDocumentBucket.upload).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^${COMPANY}/${c.id}/`)), expect.any(Buffer), { contentType: "application/pdf" });
-    expect(store.documents[0]).toMatchObject({ kind: "POD", source: "HAULIER", contentType: "application/pdf", uploadedBy: "Bravo Trans (haulier), received by K. Malá" });
+    expect(store.documents[0]).toMatchObject({ kind: "POD", source: "HAULIER", contentType: "application/pdf", uploadedBy: "Bravo Trans (haulier), received by K. Malá", haulierCondition: "CLEAN" });
     const row = store.consignments.find((x) => x.id === c.id)!;
-    expect(row).toMatchObject({ status: "READY_TO_BILL", podSource: "HAULIER" });
+    // In, and waiting for our team's check (Owl Council 3, R9 · C2): no Billing yet.
+    expect(row).toMatchObject({ status: "POD_RECEIVED", podSource: "HAULIER", podCheckedAt: null });
+    expect(outboxOf("billing")).toEqual([]);
+    await consignmentService.checkPod({ userID: "00000000-0000-0000-0000-0000000000f1", companyID: COMPANY, role: "user" }, c.id, { condition: "CLEAN" });
+    expect(store.consignments.find((x) => x.id === c.id)).toMatchObject({ status: "READY_TO_BILL", podCondition: "CLEAN" });
     expect(row.pickedUpAt!.toISOString()).toBe("2026-10-15T08:30:00.000Z");
     expect(row.deliveredAt!.toISOString()).toBe("2026-10-15T08:30:00.000Z");
     expect(row.podReceivedAt!.toISOString()).toBe("2026-10-15T10:00:00.000Z");
     expect(store.trips[0]!.status).toBe("DONE");
     // Sent to Shipments as the user who sent the transport order.
     expect(outboxOf("delivered")).toEqual([expect.objectContaining({ payload: { actualDeliveryDate: "2026-10-15" }, actingUserId: SERVICE_USER, actingRole: "user" })]);
-    expect(outboxOf("billing")).toEqual([expect.objectContaining({ shipmentId: SHIPMENT, actingUserId: SERVICE_USER })]);
+    // Billing goes out as the person who checked the POD.
+    expect(outboxOf("billing")).toEqual([expect.objectContaining({ shipmentId: SHIPMENT, actingUserId: "00000000-0000-0000-0000-0000000000f1" })]);
     expect(eventsOf("stamp_set").map((e) => (e.payload as { facts: { kind: string } }).facts.kind)).toEqual(["pickedUp", "delivered", "podReceived"]);
+    expect(eventsOf("pod_checked")).toHaveLength(1);
   });
 
   // The document's row locks the consignment, and the POD then settles the job's Billing over all
@@ -209,7 +215,7 @@ describe("POD through the link", () => {
   // the same moment deadlock.
   it("locks the job's consignments before the document and the stamps are written", async () => {
     const { token } = await ordered({ confirmed: true });
-    await publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "" });
+    await publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "", condition: "CLEAN" });
     const lock = vi.mocked(consignmentRepository.forShipmentLocked).mock.invocationCallOrder[0]!;
     expect(vi.mocked(consignmentRepository.forShipmentLocked).mock.calls[0]![2]).toBe(SHIPMENT);
     expect(lock).toBeGreaterThan(vi.mocked(truckingDocumentRepository.lockPod).mock.invocationCallOrder[0]!);
@@ -217,23 +223,42 @@ describe("POD through the link", () => {
     expect(lock).toBeLessThan(vi.mocked(consignmentRepository.update).mock.invocationCallOrder[0]!);
   });
 
+  // Owl Council 3, R9 · C2: the haulier says whether the CMR has remarks, and when it delivered - the
+  // upload's own time is not the delivery's. Refused before anything is stored.
+  it("asks the haulier's word on the POD and, for a delivery not stamped yet, when it was delivered", async () => {
+    const { token } = await ordered({ confirmed: true });
+    await expect(publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "" })).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: expect.stringContaining("Uveďte, zda má CMR / dodací list výhrady"),
+    });
+    await expect(publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: null, receiverName: "", condition: "CLEAN" })).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: "Give the day and time of delivery / Uveďte den a čas doručení",
+    });
+    expect(truckingDocumentBucket.upload).not.toHaveBeenCalled();
+    await publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "", condition: "REMARKS", remarks: "1 carton dented" });
+    expect(store.documents[0]).toMatchObject({ haulierCondition: "REMARKS", haulierRemarks: "1 carton dented" });
+    expect(eventsOf("document_uploaded")[0]!.payload).toMatchObject({ summary: expect.stringContaining("with remarks, says the haulier: 1 carton dented") });
+  });
+
   it("one POD per stop: a second is refused before anything is stored (a manager replaces it in the app)", async () => {
     const { token } = await ordered({ confirmed: true });
-    await publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: null, receiverName: "" });
+    await publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "", condition: "CLEAN" });
     vi.mocked(truckingDocumentBucket.upload).mockClear();
-    await expect(publicOrderService.pod(token, { fileName: "pod2.pdf", fileBase64: PDF, deliveredAt: null, receiverName: "" })).rejects.toMatchObject({
+    await expect(publicOrderService.pod(token, { fileName: "pod2.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "", condition: "CLEAN" })).rejects.toMatchObject({
       code: "failed_precondition",
       message: expect.stringContaining("A POD for this stop is already uploaded"),
     });
     expect(truckingDocumentBucket.upload).not.toHaveBeenCalled();
     expect(store.documents).toHaveLength(1);
     expect(eventsOf("stamp_set")).toHaveLength(3);
-    expect(outboxOf("billing")).toHaveLength(1);
+    // Billing waits for our team's check of the one POD.
+    expect(outboxOf("billing")).toHaveLength(0);
   });
 
   it("only once the order is confirmed: nothing is stamped or stored before", async () => {
     const { token } = await ordered();
-    await expect(publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: null, receiverName: "" })).rejects.toMatchObject({
+    await expect(publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "", condition: "CLEAN" })).rejects.toMatchObject({
       code: "failed_precondition",
       message: "Confirm the transport order first: the POD can be uploaded once the order is confirmed.",
     });
@@ -246,7 +271,7 @@ describe("POD through the link", () => {
     // The trip's order is taken back meanwhile: the pick-up may not be stamped.
     const row = store.trips[0]!;
     row.orderSentAt = null;
-    await expect(publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: null, receiverName: "" })).rejects.toMatchObject({
+    await expect(publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "", condition: "CLEAN" })).rejects.toMatchObject({
       code: "failed_precondition",
       message: "Send the transport order before stamping the pick-up",
     });
@@ -254,7 +279,7 @@ describe("POD through the link", () => {
     row.orderSentAt = new Date("2026-10-14T08:00:00Z");
     // A stamp refused inside the transaction (the consignment changed meanwhile): the stored file goes.
     vi.spyOn(consignmentRepository, "update").mockResolvedValueOnce(null);
-    await expect(publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: null, receiverName: "" })).rejects.toBeTruthy();
+    await expect(publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "", condition: "CLEAN" })).rejects.toBeTruthy();
     const key = vi.mocked(truckingDocumentBucket.upload).mock.calls[0]![0];
     expect(key).toMatch(new RegExp(`^${COMPANY}/${c.id}/`));
     expect(truckingDocumentBucket.remove).toHaveBeenCalledWith(key);
@@ -262,15 +287,15 @@ describe("POD through the link", () => {
 
   it("takes photos and PDFs only, at most 10 MB, and not on a rejected order", async () => {
     const { token } = await ordered({ confirmed: true });
-    await expect(publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: HTML, deliveredAt: null, receiverName: "" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: HTML, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "", condition: "CLEAN" })).rejects.toMatchObject({ code: "invalid_argument" });
     const big = Buffer.alloc(10 * 1024 * 1024 + 1, 0);
     big.write("%PDF-");
-    await expect(publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: big.toString("base64"), deliveredAt: null, receiverName: "" })).rejects.toMatchObject({
+    await expect(publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: big.toString("base64"), deliveredAt: "2026-10-15T08:30:00Z", receiverName: "", condition: "CLEAN" })).rejects.toMatchObject({
       message: "The file is larger than 10 MB",
     });
     const rejected = await ordered();
     await publicOrderService.respond(rejected.token, { action: "REJECT", name: "Eva", reason: "No truck" });
-    await expect(publicOrderService.pod(rejected.token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: null, receiverName: "" })).rejects.toMatchObject({
+    await expect(publicOrderService.pod(rejected.token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "", condition: "CLEAN" })).rejects.toMatchObject({
       message: "This transport order was rejected",
     });
     expect(store.documents).toHaveLength(0);

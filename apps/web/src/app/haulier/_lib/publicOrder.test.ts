@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PUBLIC_STATUS, canRespond, canUploadPod, deliveredAtToSend, podProblem, respondProblem } from "./publicOrder";
+import { DELIVERED_AT_NEEDED, PUBLIC_STATUS, canRespond, canUploadPod, deliveredAtToSend, podFormProblem, podProblem, podWordProblem, respondProblem } from "./publicOrder";
 
 describe("haulier page", () => {
   it("names every status in Czech and English", () => {
@@ -36,5 +36,24 @@ describe("haulier page", () => {
     expect(deliveredAtToSend("")).toBeNull();
     expect(deliveredAtToSend("not a time")).toBeNull();
     expect(deliveredAtToSend("2026-10-15T14:05")).toBe(new Date(2026, 9, 15, 14, 5).toISOString());
+  });
+});
+
+// Owl Council 3, R9 · C2: the haulier says whether the CMR has remarks, and when it delivered.
+describe("the haulier's word on its POD", () => {
+  it("asks whether the document has remarks, and what they say", () => {
+    expect(podWordProblem(null, "")).toEqual({ cs: "Uveďte, zda má doklad výhrady.", en: "Say whether the document has remarks." });
+    expect(podWordProblem("REMARKS", " a ")).toEqual({ cs: "Napište, jaké výhrady doklad má.", en: "Write what the remarks say." });
+    expect(podWordProblem("CLEAN", "")).toBeNull();
+    expect(podWordProblem("REMARKS", "Box dented")).toBeNull();
+  });
+
+  it("needs the delivery time for a delivery not stamped yet, after the file and the receiver", () => {
+    const f = { hasFile: true, receiverName: "Jana", deliveredAt: null, deliveredAtNeeded: true, word: "CLEAN" as const, remarks: "" };
+    expect(podFormProblem({ ...f, hasFile: false })).toMatchObject({ en: "Choose a photo or PDF of the document." });
+    expect(podFormProblem(f)).toBe(DELIVERED_AT_NEEDED);
+    expect(podFormProblem({ ...f, deliveredAtNeeded: false })).toBeNull();
+    expect(podFormProblem({ ...f, deliveredAt: "2026-10-15T08:30:00.000Z", word: null }, new Date("2026-10-15T10:00:00Z"))).toMatchObject({ en: "Say whether the document has remarks." });
+    expect(podFormProblem({ ...f, deliveredAt: "2026-10-15T08:30:00.000Z" }, new Date("2026-10-15T10:00:00Z"))).toBeNull();
   });
 });
