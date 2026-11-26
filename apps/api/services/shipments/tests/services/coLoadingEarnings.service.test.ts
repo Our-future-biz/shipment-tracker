@@ -24,6 +24,7 @@ const repo = vi.hoisted(() => ({
   setOverNotified: vi.fn(),
   claimOverNotice: vi.fn(),
   dropDeletedShipment: vi.fn(),
+  onTheWaterOfServices: vi.fn(async (): Promise<object[]> => []),
   peopleOf: vi.fn(),
   setLoadStates: vi.fn(),
   claimDangerousNotice: vi.fn(),
@@ -45,6 +46,7 @@ const boxCosts = vi.hoisted(() => {
   }
   return { BoxCostsChangedMeanwhile, repo: { list: vi.fn(), listOf: vi.fn(), save: vi.fn(), changes: vi.fn(), costedContainers: vi.fn() } };
 });
+const told = vi.hoisted(() => ({ log: { noticeLinksOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) }, notices: { ofKind: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) } }));
 const chat = vi.hoisted(() => ({ users: vi.fn(async () => [] as { id: string; email: string; displayName: string }[]), post: vi.fn() }));
 const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), requireOpen: vi.fn(), planningVolumePct: vi.fn(), money: vi.fn(), setInlandWeight: vi.fn(), saveSettings: vi.fn() }));
 const fx = vi.hoisted(() => ({ fxRatesOn: vi.fn() }));
@@ -57,6 +59,8 @@ vi.mock("../../lib/userName", () => names);
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo, SailingChangedMeanwhile: meanwhile.SailingChangedMeanwhile }));
 // A cargo change that takes a box over is told in the shipment's chat: the users and the chat are stand-ins.
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: chat.users }));
+vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: told.log }));
+vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmentCustomerNoticeRepository: told.notices }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: chat.post } }));
 vi.mock("../../repositories/coLoadingBoxCost.repository", () => ({ coLoadingBoxCostRepository: boxCosts.repo, BoxCostsChangedMeanwhile: boxCosts.BoxCostsChangedMeanwhile }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
@@ -348,10 +352,16 @@ describe("\"Edit sailing\" once a container has box costs", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("refuses a plain user who changes the number of containers or the departure date: nothing is written", async () => {
-    await expect(service.setDetails(SAILING, details({ containerCount: 2 }), USER)).rejects.toMatchObject({ code: "permission_denied" });
-    await expect(service.setDetails(SAILING, details({ departureDate: "2026-11-20" }), USER)).rejects.toMatchObject({ code: "permission_denied" });
+  it("refuses a plain user who changes the number of containers, also together with the departure date: nothing is written", async () => {
+    await expect(service.setDetails(SAILING, details({ containerCount: 2 }), USER)).rejects.toMatchObject({ code: "permission_denied", message: "This sailing has box costs: only managers and admins change its container type or its number of containers." });
+    await expect(service.setDetails(SAILING, details({ containerCount: 2, departureDate: "2026-11-20" }), USER)).rejects.toMatchObject({ code: "permission_denied" });
     expect(written).toEqual([]);
+  });
+
+  it("lets a plain user move the departure date though the box has costs, and records it (Owl Council 2, L5)", async () => {
+    await service.setDetails(SAILING, details({ departureDate: "2026-11-20" }), USER);
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({ changes: [expect.objectContaining({ kind: "departure", newNote: "2026-11-20" })], by: { id: "u-user", name: "Jana Nová" } });
   });
 
   it("lets a plain user change the cut-off alone, and records it", async () => {
@@ -933,6 +943,35 @@ describe("the board of all services (Council Outlay 14, A6)", () => {
       { serviceName: "domestic", freightMode: "Sea Freight", loadType: "Consolidation", shipments: 9 },
     ]);
     expect((await service.board(COMPANY)).services).toEqual([{ id: SERVICE, name: "Import from Shanghai", frequency: "weekly", waiting: 3 }]);
+  });
+
+  it("marks how many customers are still to tell, and lists the boxes on the water with what is left on them (Owl Council 2, S2, L6)", async () => {
+    const WATER = "99999999-9999-4999-8999-999999999999";
+    const [rolledAway, loaded, behind] = ["00000000-0000-4000-8000-0000000000b1", "00000000-0000-4000-8000-0000000000b2", "00000000-0000-4000-8000-0000000000b3"];
+    repo.comingOfServices.mockResolvedValue([sailing()]);
+    repo.onTheWaterOfServices.mockResolvedValue([sailing({ id: WATER, vessel: "WEEK 50", stage: "departed", departureDate: "2026-11-12" })]);
+    repo.boxShipmentsOf.mockResolvedValue(new Map([[WATER, [shipment({ id: loaded, loadState: "loaded" }), shipment({ id: behind, loadState: "short_shipped" })]]]));
+    const link = (sailingId: string, shipmentId: string, more = {}) => ({ sailingId, shipmentId, jobNumber: "CZLCL1", customer: "Alfa", status: "Booked [IMP]", linkedAt: new Date("2026-11-10T08:00:00Z"), removedAt: null, removedReason: "", removedNote: "", loadState: "booked", ...more });
+    told.log.noticeLinksOf.mockResolvedValue([
+      // Rolled on from the coming sailing, its customer not told yet.
+      link(SAILING, rolledAway, { removedAt: new Date("2026-11-20T08:00:00Z"), removedReason: "moved" }),
+      // On the water: one sailed and its customer was told, one was left behind (never on "sailed").
+      link(WATER, loaded, { loadState: "loaded" }),
+      link(WATER, behind, { loadState: "short_shipped" }),
+    ]);
+    told.notices.ofKind.mockImplementation(async (_ids: unknown, kind: unknown) => (kind === "sailed" ? [{ shipmentId: loaded, createdAt: new Date("2026-11-13T08:00:00Z"), channel: "email" }] : []));
+    const board = await service.board(COMPANY);
+    expect(repo.onTheWaterOfServices).toHaveBeenCalledWith([SERVICE], COMPANY);
+    expect(board.sailings).toMatchObject([{ id: SAILING, notTold: 1, shortShipped: 0 }]);
+    expect(board.onTheWater).toMatchObject([{ id: WATER, serviceLabel: "Import from Shanghai", stage: "departed", notTold: 0, shortShipped: 1 }]);
+    expect(told.log.noticeLinksOf).toHaveBeenCalledWith([SAILING, WATER], COMPANY);
+    // The count could not be read: no mark at all, never a 0.
+    told.log.noticeLinksOf.mockRejectedValue(new Error("db down"));
+    expect((await service.board(COMPANY)).sailings[0]).not.toHaveProperty("notTold");
+    // As the other tests find them.
+    repo.onTheWaterOfServices.mockResolvedValue([]);
+    told.log.noticeLinksOf.mockResolvedValue([]);
+    told.notices.ofKind.mockResolvedValue([]);
   });
 
   it("gives managers the profit of the coming sailings only", async () => {

@@ -5,6 +5,7 @@ import { Button, Input, InputNumber } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { useCoLoadingSettings } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
+import { formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { afterChecklistSave, checklistTexts, type ChecklistDirection } from "../_lib/sailingLog";
@@ -21,7 +22,7 @@ const EXAMPLES: [string, number][] = [
 // cargo never fills the whole box, so Box utilization measures against this planning volume.
 // Everyone sees the figure; managers and admins change it.
 export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { settings, isLoading, isError, save, saveChecklist } = useCoLoadingSettings();
+  const { settings, isLoading, isError, save, saveChecklist, saveWaitingFrom } = useCoLoadingSettings();
   const message = useMessages();
   const stored = settings?.planningVolumePct ?? START_PCT;
   const canEdit = settings?.canEdit ?? false;
@@ -43,6 +44,22 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
     // Only opening and the first read set this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, isLoading]);
+  // The day the waiting lists count from (Owl Council 2, L3): saved by itself, like a checklist.
+  const storedFrom = settings?.waitingFrom ?? "";
+  const [from, setFrom] = useState(storedFrom);
+  useEffect(() => {
+    if (open) setFrom(storedFrom);
+    // Only opening and the first read set this off.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, isLoading]);
+  const saveFrom = async () => {
+    try {
+      await saveWaitingFrom.mutateAsync(from || null);
+      message.success(from ? `Waiting lists count shipments made from ${formatDate(from)}` : "Waiting lists count every shipment not yet departed");
+    } catch (err) {
+      message.error(apiErrorMessage(err));
+    }
+  };
   const saveList = async (direction: ChecklistDirection) => {
     try {
       const saved = await saveChecklist.mutateAsync({ direction, steps: lists[direction].split("\n") });
@@ -116,6 +133,20 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
             {EXAMPLES.map(([name, inside]) => `a ${name} is planned to ${(Math.round(inside * pct) / 100).toLocaleString("en-US", { maximumFractionDigits: 1 })} of ${inside} cbm`).join(", ")}.
           </p>
         )}
+        <div className="flex flex-col gap-2 border-t border-slate-100 pt-4">
+          <span className={LABEL_TEXT}>Waiting lists count shipments made from</span>
+          <span className={HINT}>
+            A shipment waits for a sailing while it is on none, is not cancelled and has not departed (no ATD). Set the day Co-Loading started to be worked, and older jobs stop waiting; they can still be linked by hand. Empty: every shipment not yet departed waits.
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input type="date" aria-label="The day the waiting lists count from" className="!w-[170px]" disabled={!canEdit || isLoading} value={from} onChange={(e) => setFrom(e.target.value)} />
+            {canEdit && (
+              <Button size="small" loading={saveWaitingFrom.isPending} disabled={from === storedFrom} onClick={() => void saveFrom()}>
+                Save the day
+              </Button>
+            )}
+          </div>
+        </div>
         <div className="flex flex-col gap-2 border-t border-slate-100 pt-4">
           <span className={LABEL_TEXT}>Sailing checklist</span>
           <span className={HINT}>

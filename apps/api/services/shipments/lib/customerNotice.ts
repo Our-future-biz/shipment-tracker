@@ -27,7 +27,8 @@ export const isNoticeKind = (kind: string): kind is NoticeKind => Object.hasOwn(
 export const isNoticeChannel = (channel: string): channel is NoticeChannel => (NOTICE_CHANNELS as readonly string[]).includes(channel);
 
 /** Worth a line in the Customer Database's Communication log; a plain status mail would bury sales' own notes (D13). */
-export const LOGGED_NOTICE_KINDS: ReadonlySet<string> = new Set<NoticeKind>(["arrival_notice", "eta_change", "pod_sent"]);
+// "rolled" too (Owl Council 2, S2): a customer told that their cargo did not sail is news sales must find in the customer's own log.
+export const LOGGED_NOTICE_KINDS: ReadonlySet<string> = new Set<NoticeKind>(["arrival_notice", "eta_change", "pod_sent", "rolled"]);
 
 /** A checklist tick that means the customer was told: the notice writes the tick. */
 export const TICK_NOTICES: Readonly<Record<string, NoticeKind>> = {

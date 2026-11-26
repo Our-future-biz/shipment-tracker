@@ -20,6 +20,8 @@ export interface NoticeLink {
   removedNote: string;
   /** Where it stands in the box, as marked (lib/coLoadingLoadState); left out reads as loaded, as before the marks. */
   loadState?: string;
+  /** The shipment's customer in the Customer Database, for the Communication log; null or left out when it has none. */
+  customerId?: string | null;
   /** Where a moved shipment went: "WEEK 52"; "" when not known. */
   movedTo: string;
 }
@@ -86,6 +88,15 @@ export function rolledRows(links: readonly NoticeLink[], notices: readonly ToldN
       movedAt: l.removedAt!.toISOString(),
       told: toldSince(notices, l.shipmentId, l.removedAt!),
     }));
+}
+
+/**
+ * How many customers of a sailing are still to tell (the board's mark, Owl Council 2, S2): those of
+ * the shipments rolled on from it, and - once it has left - those of the shipments that sailed.
+ */
+export function notToldCount(links: readonly NoticeLink[], told: { sailed: readonly ToldNotice[]; rolled: readonly ToldNotice[] }, hasSailed: boolean, cancelledStatus: string): number {
+  const open = (rows: readonly NoticeRow[]) => rows.filter((r) => r.told === null).length;
+  return (hasSailed ? open(sailedRows(links, told.sailed, cancelledStatus)) : 0) + open(rolledRows(links, told.rolled, cancelledStatus));
 }
 
 /** Why these shipments cannot be recorded as told, or null: each must be on the list of that kind. */

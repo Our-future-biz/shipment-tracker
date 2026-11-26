@@ -4,11 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // user comes from a stubbed getAuthData. The role check itself (lib/rbac requireRole) is the real one.
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const who = vi.hoisted(() => ({ role: "user" }));
+const roll = vi.hoisted(() => ({ move: vi.fn() }));
 const service = vi.hoisted(() => ({ earnings: vi.fn(), profits: vi.fn(), saveBoxCosts: vi.fn(), boxCostChanges: vi.fn(), utilization: vi.fn(), page: vi.fn(), list: vi.fn(), setDetails: vi.fn(), linkShipments: vi.fn() }));
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: COMPANY, role: who.role }) }));
 // The copy to shipments goes through the shipment service, which needs the database: a stand-in keeps this file to the controller.
 vi.mock("../services/coLoadingCopy.service", () => ({ coLoadingCopyService: { facts: vi.fn(), copy: vi.fn() } }));
+vi.mock("../services/coLoadingRoll.service", () => ({ coLoadingRollService: roll, coLoadingDepartureService: { setStage: vi.fn() } }));
 // The checklist, note and history read the database: a stand-in, as for the copy.
 vi.mock("../services/coLoadingMasterJob.service", () => ({ coLoadingMasterJobService: { get: vi.fn(), create: vi.fn(), link: vi.fn(), unlink: vi.fn(), putOn: vi.fn() } }));
 vi.mock("../services/coLoadingNotices.service", () => ({ coLoadingNoticesService: { list: vi.fn(), record: vi.fn() } }));
@@ -100,6 +102,14 @@ describe("a sailing's money, asked for over the API", () => {
     service.setDetails.mockResolvedValue({});
     await call("coLoadingSailingDetails", { containerCount: 1, cutoffDate: null });
     expect(service.setDetails).toHaveBeenCalledWith("s1", { containerCount: 1, cutoffDate: null }, expect.objectContaining({ role: "user", companyID: COMPANY }), null);
+  });
+
+  it("moves shipments as a roll, with only what was asked with it (Owl Council 2, L4)", async () => {
+    roll.move.mockResolvedValue({ moved: 1, copied: 1, leftMasterJob: 0, notes: [] });
+    await call("coLoadingSailingMoveShipment", { shipmentId: "a", toSailingId: "s2", reason: "Box full", copyFacts: true });
+    expect(roll.move).toHaveBeenLastCalledWith("s1", ["a"], "s2", "Box full", { copyFacts: true, leaveMasterJob: false }, expect.objectContaining({ companyID: COMPANY }), true);
+    await call("coLoadingSailingMoveShipments", { shipmentIds: ["a", "b"], toSailingId: "s2", reason: "Box full", leaveMasterJob: true });
+    expect(roll.move).toHaveBeenLastCalledWith("s1", ["a", "b"], "s2", "Box full", { copyFacts: false, leaveMasterJob: true }, expect.objectContaining({ companyID: COMPANY }));
   });
 
   it("hands on the sailing as the form showed it, so a save over a colleague's change is refused (Owl Council 2, T6)", async () => {

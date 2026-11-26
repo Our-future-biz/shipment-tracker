@@ -16,6 +16,7 @@ import { WhatIfCard } from "./WhatIfCard";
 import { BTN, BTN_PRIMARY, CARD, EMPTY_STATE, HINT, LINK, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 import { tableFreightTons } from "../_lib/boxUtilization";
 import { floorWords,
+  departureMovedSinceCosts,
   BOX_COST_LABEL,
   amountWords,
   boxCostWords,
@@ -51,12 +52,22 @@ function Amount({ amount, known = true, negativeRed = false }: { amount: Earning
   );
 }
 
-/** The record of the box costs' changes, read once it is opened: who, when, the old figure and the new. */
+/**
+ * The record of the box costs' changes: who, when, the old figure and the new. Read with the tab,
+ * so a departure date moved after the costs were set is said without opening the record (Owl
+ * Council 2, L5): anyone moves the date, and the costs are valued at its day's rates.
+ */
 function BoxCostChanges({ sailingId, several }: { sailingId: string; several: boolean }) {
   const [open, setOpen] = useState(false);
-  const { changes, isLoading, isError } = useSailingBoxCostChanges(sailingId, open);
+  const { changes, isLoading, isError } = useSailingBoxCostChanges(sailingId, true);
+  const moved = departureMovedSinceCosts(changes);
   return (
     <div className="border-t border-slate-100 px-4 py-3">
+      {moved && (
+        <p className="m-0 mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
+          The departure date was moved{moved.by ? ` by ${moved.by}` : ""} on {formatDateTime(moved.at)}, after the box costs were set: {moved.from ? formatDate(moved.from) : "none"} → {moved.to ? formatDate(moved.to) : "none"}. The costs are valued at the new day&apos;s rates; check them.
+        </p>
+      )}
       <button type="button" className={`${LINK} cursor-pointer border-0 bg-transparent p-0 text-[13px] font-medium`} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         {open ? "Hide the record of changes" : "Show the record of changes"}
       </button>

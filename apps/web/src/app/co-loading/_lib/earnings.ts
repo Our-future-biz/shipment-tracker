@@ -299,3 +299,17 @@ export function trendWords(t: { sailings: readonly unknown[]; averageFillPct: nu
     ].join(", "),
   ].join(" ") + ".";
 }
+
+/**
+ * The departure date was moved after the box costs were last set (Owl Council 2, L5): who moved it,
+ * when, and from which day to which. Anyone may move the date, and the box costs are valued at its
+ * day's rates - so the managers are told here, where they look at the money. Null when the date was
+ * not moved since the costs were set, or when no cost was ever set by a change on record.
+ */
+export function departureMovedSinceCosts(changes: readonly BoxCostChange[]): { by: string; at: string; from: string; to: string } | null {
+  // A box cost's change is one of a container (1 and up); the sailing's own changes carry container 0.
+  const lastCost = changes.filter((c) => c.containerNo > 0).reduce<string | null>((latest, c) => (latest === null || c.changedAt > latest ? c.changedAt : latest), null);
+  if (lastCost === null) return null;
+  const moved = changes.filter((c) => c.containerNo === 0 && c.kind === "departure" && c.changedAt > lastCost).sort((a, b) => b.changedAt.localeCompare(a.changedAt))[0];
+  return moved ? { by: moved.changedByName, at: moved.changedAt, from: moved.oldNote, to: moved.newNote } : null;
+}

@@ -60,6 +60,17 @@ export function stagePick(sailing: { stage?: string | null }, next: SailingStage
   return { kind: "set" };
 }
 
+/**
+ * What a move to another sailing did, for the message after it (Owl Council 2, L4): how many moved
+ * and where, what went with them, and - `notes` - what was not done, each a sentence.
+ */
+export function moveWords(result: { moved: number; copied: number; leftMasterJob: number; notes: readonly string[] }, toName: string): { done: string; notes: string[] } {
+  const parts = [`${result.moved === 1 ? "1 shipment" : `${result.moved} shipments`} moved${toName ? ` to ${toName}` : ""}`];
+  if (result.copied > 0) parts.push(`vessel and dates written to ${result.copied}`);
+  if (result.leftMasterJob > 0) parts.push(`${result.leftMasterJob} taken off the old Master Job`);
+  return { done: parts.join(" · "), notes: [...result.notes] };
+}
+
 /** Taking a shipment off this sailing asks for a reason: once it is closed for cargo, or has left. */
 export const removalNeedsReason = (sailing: { stage?: string | null }): boolean => stageOf(sailing) !== "open";
 

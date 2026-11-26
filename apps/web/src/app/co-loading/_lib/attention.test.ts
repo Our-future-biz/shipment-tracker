@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byCutoff, freeWords, sailingAttention, serviceAttention } from "./attention";
+import { byCutoff, freeWords, sailingAttention, serviceAttention, waterAttention } from "./attention";
 
 const TODAY = "2026-11-24";
 const meter = (pct: number, state: "room" | "nearly_full" | "over" | "beyond" = "room") => ({ pct, state });
@@ -12,7 +12,7 @@ describe("what needs a look on a sailing (Council Outlay 14, A7)", () => {
     expect(sailingAttention(sailing(), TODAY)).toEqual([]);
     expect(sailingAttention(sailing({ cutoffDate: "2026-11-10", departureDate: "2026-11-19", stage: "departed", fill: fill({ missing: 2 }) }), TODAY)).toEqual([]);
     // Left by its date, its stage never moved on: that alone is marked (C3).
-    expect(sailingAttention(sailing({ cutoffDate: "2026-11-10", departureDate: "2026-11-19", fill: fill({ missing: 2 }) }), TODAY)).toEqual([{ key: "stage", tone: "amber", text: "Departure date passed, still open" }]);
+    expect(sailingAttention(sailing({ cutoffDate: "2026-11-10", departureDate: "2026-11-19", fill: fill({ missing: 2 }) }), TODAY)).toEqual([{ key: "stage", tone: "red", text: "Departure date passed, still open" }]);
   });
 
   it("marks a cut-off amber from 3 days before and red once passed", () => {
@@ -63,5 +63,25 @@ describe("the board's order and words", () => {
     expect(freeWords({ cbm: -2.14, kg: 1200 })).toBe("over by 2.1 cbm · 1,200 kg");
     expect(freeWords({ cbm: null, kg: 800 })).toBe("800 kg");
     expect(freeWords({ cbm: null, kg: null })).toBe("—");
+  });
+});
+
+describe("customers not told, and the boxes on the water (Owl Council 2, S2, L6)", () => {
+  const TODAY = "2026-11-26";
+
+  it("marks a coming sailing whose rolled shipments' customers were not told, also beside a date that has passed", () => {
+    expect(sailingAttention({ cutoffDate: null, departureDate: "2026-12-10", notTold: 2 }, TODAY)).toContainEqual({ key: "told", tone: "amber", text: "2 customers not told" });
+    expect(sailingAttention({ cutoffDate: null, departureDate: "2026-11-20", stage: "open", notTold: 1 }, TODAY).map((f) => f.key)).toEqual(["stage", "told"]);
+    // All told, or the count was not read: no mark.
+    expect(sailingAttention({ cutoffDate: null, departureDate: "2026-12-10", notTold: 0 }, TODAY).map((f) => f.key)).not.toContain("told");
+    expect(sailingAttention({ cutoffDate: null, departureDate: "2026-12-10" }, TODAY).map((f) => f.key)).not.toContain("told");
+  });
+
+  it("marks a box on the water for cargo left behind that is still on it, and for customers not told", () => {
+    expect(waterAttention({ cutoffDate: null, departureDate: "2026-11-12", stage: "departed", shortShipped: 1, notTold: 3 })).toEqual([
+      { key: "short", tone: "red", text: "1 short-shipped shipment still on it" },
+      { key: "told", tone: "amber", text: "3 customers not told" },
+    ]);
+    expect(waterAttention({ cutoffDate: null, departureDate: "2026-11-12", stage: "arrived", shortShipped: 0, notTold: 0 })).toEqual([]);
   });
 });

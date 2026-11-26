@@ -20,6 +20,12 @@ export const CO_LOADING_KEY = LIST_KEY;
  */
 export const sailingKey = (id: string, ...view: string[]) => [...LIST_KEY, "sailing", id, ...view];
 
+/** What a move to another sailing may take with it (Owl Council 2, L4): the new sailing's vessel and dates on the shipments, and off the old sailing's Master Job. */
+export interface RollOptions {
+  copyFacts: boolean;
+  leaveMasterJob: boolean;
+}
+
 /** What linking shipments to a sailing or taking them off leaves stale: see useSailingShipmentLinks. */
 export function invalidateAfterSailingLinks(qc: QueryClient, sailingId: string) {
   return Promise.all([
@@ -82,7 +88,12 @@ export function useCoLoadingSettings() {
     mutationFn: (input: { direction: "import" | "export"; steps: string[] }) => api.shipments.coLoadingSettingsChecklist(input),
     onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
   });
-  return { settings: query.data ?? null, isLoading: query.isLoading, isError: query.isError, save, saveChecklist };
+  // The day the waiting lists count from (Owl Council 2, L3): the board's waiting counts and every waiting list are read again.
+  const saveWaitingFrom = useMutation({
+    mutationFn: (waitingFrom: string | null) => api.shipments.coLoadingSettingsWaitingFrom({ waitingFrom }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments", "co-loading-waiting"] })]),
+  });
+  return { settings: query.data ?? null, isLoading: query.isLoading, isError: query.isError, save, saveChecklist, saveWaitingFrom };
 }
 
 /**
@@ -256,8 +267,9 @@ export function useSailingStage(id: string) {
   const qc = useQueryClient();
   return useMutation({
     // `markLoaded`: on leaving, the shipments not yet marked Loaded or Short-shipped are marked Loaded in the same turn (Owl Council 2, L1).
-    mutationFn: (input: { stage: string; markLoaded?: boolean }) => api.shipments.coLoadingSailingStage(id, input),
-    onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
+    // `actualDeparture` (with Departed): the day it left, written to its Master Job and its loaded shipments (L13) - so the shipments lists are read again too.
+    mutationFn: (input: { stage: string; markLoaded?: boolean; actualDeparture?: string }) => api.shipments.coLoadingSailingStage(id, input),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments"] })]),
   });
 }
 
@@ -299,9 +311,10 @@ export function useShipmentSailing(shipmentId: string, kind = "") {
   const settle = () => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments"] })]);
   const link = useMutation({ mutationFn: (input: { sailingId: string; reason?: string }) => api.shipments.coLoadingSailingLinkShipments(input.sailingId, { shipmentIds: [shipmentId], reason: input.reason }), onSuccess: settle });
   const unlink = useMutation({ mutationFn: (input: { sailingId: string; reason?: string }) => api.shipments.coLoadingSailingUnlinkShipment(input.sailingId, shipmentId, { reason: input.reason }), onSuccess: settle });
+  // From the shipment's own page a move is a roll with all of it (Owl Council 2, L4): the new sailing's vessel and dates, and off the old sailing's Master Job.
   const move = useMutation({
     mutationFn: (input: { fromSailingId: string; toSailingId: string; reason: string }) =>
-      api.shipments.coLoadingSailingMoveShipment(input.fromSailingId, shipmentId, { toSailingId: input.toSailingId, reason: input.reason }),
+      api.shipments.coLoadingSailingMoveShipment(input.fromSailingId, shipmentId, { toSailingId: input.toSailingId, reason: input.reason, copyFacts: true, leaveMasterJob: true }),
     onSuccess: settle,
   });
   // A failed first read is said (isLoadingError); a failed refresh keeps the sailing as last read.
@@ -351,14 +364,14 @@ export function useSailingShipmentLinks(sailingId: string) {
   });
   // The shipment leaves this sailing for another: both boxes change, so all of Co-Loading is read again.
   const move = useMutation({
-    mutationFn: (input: { shipmentId: string; toSailingId: string; reason: string }) =>
-      api.shipments.coLoadingSailingMoveShipment(sailingId, input.shipmentId, { toSailingId: input.toSailingId, reason: input.reason }),
+    mutationFn: (input: { shipmentId: string; toSailingId: string; reason: string } & RollOptions) =>
+      api.shipments.coLoadingSailingMoveShipment(sailingId, input.shipmentId, { toSailingId: input.toSailingId, reason: input.reason, copyFacts: input.copyFacts, leaveMasterJob: input.leaveMasterJob }),
     onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: LIST_KEY })]),
   });
   // Several at once, all or none (Council Outlay 14, A9).
   const settleAll = () => Promise.all([qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: LIST_KEY })]);
   const moveMany = useMutation({
-    mutationFn: (input: { shipmentIds: string[]; toSailingId: string; reason: string }) => api.shipments.coLoadingSailingMoveShipments(sailingId, input),
+    mutationFn: (input: { shipmentIds: string[]; toSailingId: string; reason: string } & RollOptions) => api.shipments.coLoadingSailingMoveShipments(sailingId, input),
     onSuccess: settleAll,
   });
   const unlinkMany = useMutation({
@@ -378,13 +391,15 @@ export function useLinkToSailing() {
 }
 
 /**
- * A service's shipments on no sailing yet: its Service Name's jobs with no live link, the newest
- * 100, with how many there are in all. A shipments list, so a link reads it again.
+ * A service's shipments waiting for a sailing (Owl Council 2, L3): its Service Name's jobs on no
+ * sailing that have not departed and are not cancelled, made since the day the company's waiting
+ * lists count from - the newest 100, with how many there are in all. A shipments list, so a link
+ * reads it again. (Link shipments still offers every job on no sailing: useSailingCandidates.)
  */
 export function useWaitingShipments(serviceName: string, enabled = true) {
   const query = useQuery({
     queryKey: ["shipments", "co-loading-waiting", serviceName],
-    queryFn: () => api.shipments.shipmentList({ serviceName, sailing: "none", limit: 100 }),
+    queryFn: () => api.shipments.shipmentList({ serviceName, sailing: "waiting", limit: 100 }),
     enabled: enabled && !!serviceName,
     staleTime: 0,
     refetchOnWindowFocus: true,

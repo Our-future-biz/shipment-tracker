@@ -106,8 +106,10 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
       if (!to) return setError("Pick the sailing.");
       if (dialog === "move" && on) {
         if (!reason.trim()) return setError("Say why the shipment is moved.");
-        await move.mutateAsync({ fromSailingId: on.id, toSailingId: to.id, reason: reason.trim() });
+        const result = await move.mutateAsync({ fromSailingId: on.id, toSailingId: to.id, reason: reason.trim() });
         message.success(`${shipment.jobNumber} moved to ${sailingTitle(to)}`);
+        // What the roll could not do with it (its dates, the old Master Job): said, to be put right by hand.
+        for (const note of result.notes) message.warning(note);
       } else {
         if (linkNeedsReason(to) && !reason.trim()) return setError(`This sailing is ${SAILING_STAGE_LABEL[stageOf(to)].toLowerCase()}: say why the shipment still goes on it.`);
         await link.mutateAsync({ sailingId: to.id, reason: linkNeedsReason(to) ? reason.trim() : undefined });
@@ -166,7 +168,7 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
         title={dialog === "move" && on ? `Move ${shipment.jobNumber} to another sailing` : `Put ${shipment.jobNumber} on a sailing`}
         subtitle={
           dialog === "move" && on
-            ? `It leaves ${sailingTitle(on)}. That sailing's history keeps where it went and why.`
+            ? `It leaves ${sailingTitle(on)}, takes the new sailing's vessel and dates, and comes off the old sailing's Master Job. That sailing's history keeps where it went and why.`
             : "The sailings still to come of the services for its Service Name, the soonest first."
         }
         footer={

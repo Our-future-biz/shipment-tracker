@@ -1,6 +1,8 @@
 import { APIError } from "encore.dev/api";
+import log from "encore.dev/log";
+import { customers } from "~encore/clients";
 import type { SailingCustomerNotices } from "../interfaces/interfaces";
-import { isNoticeChannel } from "../lib/customerNotice";
+import { isNoticeChannel, noteTypeOf } from "../lib/customerNotice";
 import { isSailingNoticeKind, NOTICE_NOTE_MAX, noticeSubject, recordRefusal, rolledRows, sailedRows, type ToldNotice } from "../lib/coLoadingNotices";
 import { stageHasLeft } from "../lib/coLoadingSailing";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
@@ -68,6 +70,22 @@ class CoLoadingNoticesService {
       return { shipmentId, kind, channel, toldTo: row.customer.trim(), subject: noticeSubject(kind, name, row).trim(), note, toldById: actor.userID };
     });
     if (!(await noticeRepo.createForShipments(actor.companyID, notices))) throw APIError.notFound("A ticked shipment was not found: nothing was recorded. Read the list again.");
+    // A customer told that their cargo was rolled is news sales must find in the customer's own
+    // Communication log (Owl Council 2, S2), as a notice written on the shipment's page is
+    // (customerNotice.service). Best effort: the notices stand either way.
+    if (kind === "rolled") {
+      const customerOf = new Map((await logRepo.noticeLinks(sailing.id, actor.companyID)).map((l) => [l.shipmentId, l.customerId]));
+      for (const n of notices) {
+        const customerId = customerOf.get(n.shipmentId);
+        if (!customerId) continue;
+        const jobNumber = rows.find((r) => r.shipmentId === n.shipmentId)?.jobNumber ?? "";
+        try {
+          await customers._internalNoteFromShipment({ customerId, type: noteTypeOf(channel), content: [n.subject, jobNumber && `job ${jobNumber}`, n.toldTo && `to ${n.toldTo}`].filter(Boolean).join(" · ") });
+        } catch (err) {
+          log.warn(err, "Co-Loading: a \"rolled\" notice did not reach the Communication log", { shipmentId: n.shipmentId });
+        }
+      }
+    }
     return this.list(sailing.id, actor.companyID);
   }
 }

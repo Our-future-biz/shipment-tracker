@@ -9,6 +9,9 @@ import { coLoadingBoxCostChangeTable as changes, coLoadingBoxCostTable as costs 
 import { coLoadingSailingTable as sailings, type CoLoadingSailingRecord } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../../schemas/coLoadingSailingShipment.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
+import { coLoadingSettingRepository } from "../../repositories/coLoadingSetting.repository";
+import { coLoadingLogRepository } from "../../repositories/coLoadingLog.repository";
+import { shipmentRepository } from "../../repositories/shipment.repository";
 
 // The SQL a sailing's box and Edit sailing rely on (migrations 0098-0110), against the shipments
 // database: linking all or none under the one live link per shipment, a move that says where the
@@ -388,11 +391,34 @@ describe("the shipments waiting for a box (Council Outlay 14, A6)", () => {
     await newShipment(companyId, { serviceName: "ISHA", deletedAt: new Date(), ...kind });
     await newShipment(companyId, { serviceName: " \t ", ...kind });
     await newShipment(randomUUID(), { serviceName: "ISHA", ...kind });
-    const waiting = await repo.waitingByKind(companyId, "Cancelled Shipment");
+    const waiting = await repo.waitingByKind(companyId);
     expect(waiting.map((w) => [w.serviceName, w.loadType, Number(w.shipments)]).sort()).toEqual([
       ["isha", "Consolidation", 2],
       ["isha", "Full Load", 1],
     ]);
+  });
+
+  it("holds only live work (Owl Council 2, L3): not a shipment that has departed, nor one made before the day the company's waiting lists count from", async () => {
+    const companyId = randomUUID();
+    const kind = { serviceName: "ISHA", freightMode: "Sea Freight", loadType: "Consolidation" };
+    const waits = await newShipment(companyId, kind);
+    const departed = await newShipment(companyId, { ...kind, actualDeparture: "2026-11-01" });
+    const old = await newShipment(companyId, { ...kind, createdAt: new Date("2026-09-30T10:00:00Z") });
+    const count = async () => (await repo.waitingByKind(companyId)).reduce((n, w) => n + Number(w.shipments), 0);
+    const listed = async (sailing: string) => (await shipmentRepository.listFiltered(companyId, { sailing, limit: 50, offset: 0, sortDirection: "desc" })).data.map((r) => r.id).sort();
+    // No day set: everything not yet departed waits, an old job too.
+    expect(await count()).toBe(2);
+    expect(await listed("waiting")).toEqual([waits.id, old.id].sort());
+    // "none" still offers all three to link by hand.
+    expect(await listed("none")).toEqual([waits.id, departed.id, old.id].sort());
+    await coLoadingSettingRepository.saveWaitingFrom(companyId, "2026-10-01", JANA.id, 85);
+    expect(await count()).toBe(1);
+    expect(await listed("waiting")).toEqual([waits.id]);
+    // Another company's day does not reach this one's shipments.
+    await coLoadingSettingRepository.saveWaitingFrom(randomUUID(), "2030-01-01", JANA.id, 85);
+    expect(await count()).toBe(1);
+    await coLoadingSettingRepository.saveWaitingFrom(companyId, null, JANA.id, 85);
+    expect(await count()).toBe(2);
   });
 });
 
@@ -615,5 +641,36 @@ describe("what really sailed: the marks, the reason of a removal and Edit sailin
     await repo.rememberLinked(x.id, companyId, [{ shipmentId: a.id, weightKg: 100, volumeCbm: 1, dangerous: false }]);
     await repo.setLoadStates(x.id, [a.id], companyId, "loaded", EVA);
     expect(await repo.boxShipments(x.id, companyId)).toEqual([expect.objectContaining({ id: a.id, loadState: "loaded", dangerousAtLink: false })]);
+  });
+});
+
+describe("the board's reads (Owl Council 2, S2, L6)", () => {
+  it("finds the sailings on the water: Departed or Arrived, not Devanned, the last to leave first, the company's own only", async () => {
+    const [companyId, serviceId] = [randomUUID(), randomUUID()];
+    const open = await newSailing(companyId, { serviceId });
+    const early = await newSailing(companyId, { serviceId, stage: "arrived", departureDate: "2026-11-05" });
+    const late = await newSailing(companyId, { serviceId, stage: "departed", departureDate: "2026-11-19" });
+    await newSailing(companyId, { serviceId, stage: "devanned", departureDate: "2026-10-01" });
+    await newSailing(randomUUID(), { serviceId, stage: "departed" });
+    expect((await repo.onTheWaterOfServices([serviceId], companyId)).map((r) => r.id)).toEqual([late.id, early.id]);
+    expect(await repo.onTheWaterOfServices([], companyId)).toEqual([]);
+    expect((await repo.comingOfServices([serviceId], companyId, "2026-11-26", true)).map((r) => r.id)).toEqual([open.id]);
+  });
+
+  it("reads the links of several sailings in one go, each with its sailing and its mark, a removed one too", async () => {
+    const companyId = randomUUID();
+    const [x, y] = [await newSailing(companyId), await newSailing(companyId)];
+    const [a, b] = [await newShipment(companyId), await newShipment(companyId)];
+    await repo.link(x.id, [a.id, b.id], companyId, JANA, () => "");
+    await repo.setLoadStates(x.id, [a.id], companyId, "loaded", JANA);
+    await repo.moveMany(x.id, y.id, [b.id], companyId, EVA, "Box full", () => "");
+    const links = await coLoadingLogRepository.noticeLinksOf([x.id, y.id], companyId);
+    expect(links.map((l) => [l.sailingId === x.id ? "x" : "y", l.shipmentId === a.id ? "a" : "b", l.loadState, l.removedReason]).sort()).toEqual([
+      ["x", "a", "loaded", ""],
+      ["x", "b", "booked", "moved"],
+      ["y", "b", "booked", ""],
+    ]);
+    expect(await coLoadingLogRepository.noticeLinksOf([x.id], randomUUID())).toEqual([]);
+    expect(await coLoadingLogRepository.noticeLinksOf([], companyId)).toEqual([]);
   });
 });

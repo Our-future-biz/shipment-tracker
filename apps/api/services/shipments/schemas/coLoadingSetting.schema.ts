@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, integer, jsonb, pgTable, timestamp, uuid } from "drizzle-orm/pg-core";
+import { check, date, integer, jsonb, pgTable, timestamp, uuid } from "drizzle-orm/pg-core";
 
 // A company's Co-Loading Concept settings: one row per company, written when a manager first
 // changes them. A company without a row plans with the starting figure (lib/coLoadingSettings).
@@ -14,6 +14,9 @@ export const coLoadingSettingTable = pgTable(
     // C5, D12); null while the company uses the starting list (lib/coLoadingLog).
     checklistImport: jsonb("checklist_import").$type<string[]>(),
     checklistExport: jsonb("checklist_export").$type<string[]>(),
+    // The day the waiting lists count from (Owl Council 2, L3): a shipment made before it waits for
+    // no box - it was handled before Co-Loading was. Null: every shipment not yet departed counts.
+    waitingFrom: date("waiting_from", { mode: "string" }),
     updatedById: uuid("updated_by_id"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

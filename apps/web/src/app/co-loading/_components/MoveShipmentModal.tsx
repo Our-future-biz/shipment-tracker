@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, Input, Select } from "antd";
+import { Button, Checkbox, Input, Select } from "antd";
 import { AppModal } from "@/components/AppModal";
-import { useCoLoadingSailings, type CoLoadingSailing } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingSailings, type CoLoadingSailing, type RollOptions } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
@@ -21,23 +21,30 @@ interface MoveShipmentModalProps {
   several?: number;
   /** The sailing picked on opening: the next one, for "Roll to next sailing". */
   initialTo?: string | null;
-  onMove: (toSailingId: string, reason: string) => Promise<void>;
+  /** `options`: what the move takes with it (Owl Council 2, L4), ticked by default. */
+  onMove: (toSailingId: string, reason: string, options: RollOptions) => Promise<void>;
   moving: boolean;
 }
 
 // "Move to another sailing": cargo left behind goes to another sailing of the same service, with
-// the reason typed. This sailing's "Taken off" list keeps where it went and why.
+// the reason typed. This sailing's "Taken off" list keeps where it went and why. A move by itself
+// changes only the box: two ticks, on by default, also write the new sailing's vessel and dates to
+// the shipment and take it off this sailing's Master Job (Owl Council 2, L4) - else the customer's
+// tracking link keeps showing the old sailing. The shipment's Person in Charge and Sales Person are
+// told in its chat either way.
 export function MoveShipmentModal({ open, onClose, sailing, shipment, several, initialTo, onMove, moving }: MoveShipmentModalProps) {
   const { sailings, isLoading } = useCoLoadingSailings(sailing.serviceId);
   // Cargo is rolled forward, never onto a sailing that has left: only those still to come are offered, the soonest first (Council Outlay 14, A2).
   const others = sailingsInOrder(sailings, businessToday()).coming.filter((s) => s.id !== sailing.id);
   const [to, setTo] = useState<string | null>(null);
   const [reason, setReason] = useState("");
+  const [options, setOptions] = useState<RollOptions>({ copyFacts: true, leaveMasterJob: true });
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (!open) return;
     setTo(initialTo ?? null);
     setReason("");
+    setOptions({ copyFacts: true, leaveMasterJob: true });
     setError(null);
     // Only opening sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -47,7 +54,7 @@ export function MoveShipmentModal({ open, onClose, sailing, shipment, several, i
     if (!to || !others.some((s) => s.id === to)) return setError("Pick the sailing to move it to.");
     if (!reason.trim()) return setError(several && several > 1 ? "Say why the shipments are moved." : "Say why the shipment is moved.");
     try {
-      await onMove(to, reason.trim());
+      await onMove(to, reason.trim(), options);
       onClose();
     } catch (err) {
       setError(apiErrorMessage(err));
@@ -107,6 +114,17 @@ export function MoveShipmentModal({ open, onClose, sailing, shipment, several, i
                 }}
               />
             </label>
+            <div className="flex flex-col gap-1.5">
+              <Checkbox checked={options.copyFacts} onChange={(e) => setOptions((o) => ({ ...o, copyFacts: e.target.checked }))}>
+                Write the new sailing&apos;s vessel, voyage, departure and cut-off to {several && several > 1 ? "the shipments" : "the shipment"}
+              </Checkbox>
+              <Checkbox checked={options.leaveMasterJob} onChange={(e) => setOptions((o) => ({ ...o, leaveMasterJob: e.target.checked }))}>
+                Take {several && several > 1 ? "them" : "it"} off this sailing&apos;s Master Job, if {several && several > 1 ? "they are" : "it is"} on it
+              </Checkbox>
+              <span className={HINT}>
+                Without these the shipment keeps the old vessel and dates, and the customer&apos;s tracking link keeps showing them. Its Person in Charge and Sales Person are told in its chat either way; the customer is told by you.
+              </span>
+            </div>
           </>
         )}
         {error && (

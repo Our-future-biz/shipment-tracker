@@ -12,6 +12,8 @@ vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: vi.fn() }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: {} }));
 vi.mock("../../repositories/coLoadingBoxCost.repository", () => ({ coLoadingBoxCostRepository: {}, BoxCostsChangedMeanwhile: class extends Error {} }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
+vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: {} }));
+vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmentCustomerNoticeRepository: {} }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
 
 import { coLoadingSailingService as service } from "../../services/coLoadingSailing.service";

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
 import { coLoadingBoxCostChangeTable as changes } from "../schemas/coLoadingBoxCost.schema";
@@ -97,6 +97,7 @@ export const coLoadingLogRepository = {
         removedReason: links.removedReason,
         removedNote: links.removedNote,
         loadState: links.loadState,
+        customerId: shipmentTable.customerId,
         movedToVessel: movedTo.vessel,
         movedToVoyage: movedTo.voyage,
       })
@@ -106,6 +107,31 @@ export const coLoadingLogRepository = {
       .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
       .orderBy(asc(shipmentTable.jobNumber), desc(links.createdAt))
       .limit(1000);
+  },
+
+  /**
+   * What the customers-to-tell lists of several sailings are worked out from, in one read (the board,
+   * Owl Council 2, S2): every link of these sailings to a live shipment, with the sailing it is of.
+   */
+  async noticeLinksOf(sailingIds: string[], companyId: string) {
+    if (sailingIds.length === 0) return [];
+    return db
+      .select({
+        sailingId: links.sailingId,
+        shipmentId: shipmentTable.id,
+        jobNumber: shipmentTable.jobNumber,
+        customer: shipmentTable.customer,
+        status: shipmentTable.status,
+        linkedAt: links.createdAt,
+        removedAt: links.deletedAt,
+        removedReason: links.removedReason,
+        removedNote: links.removedNote,
+        loadState: links.loadState,
+      })
+      .from(links)
+      .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))
+      .where(and(eq(links.companyId, companyId), inArray(links.sailingId, sailingIds), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
+      .limit(5000);
   },
 
   /** Every link the sailing ever had, live or taken off, with the shipment's job number - a deleted shipment's too - and where a moved one went. */

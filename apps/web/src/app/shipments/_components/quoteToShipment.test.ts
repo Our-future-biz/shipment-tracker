@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { computeCargo } from "@/app/sales/_lib/salesQuote";
 import type { interfaces } from "@/lib/api/client";
 import type { ExchangeRates } from "@/lib/exchangeRates";
-import { quoteToCreateRequest, shipmentToQuoteData } from "./quoteToShipment";
+import { quoteServiceName, quoteToCreateRequest, shipmentToQuoteData } from "./quoteToShipment";
 
 const NO_RATES = {} as ExchangeRates;
 
@@ -228,5 +228,17 @@ describe("quote → shipment Validity Status", () => {
     vi.useFakeTimers({ now: new Date("2026-11-10T23:30:00Z") });
     expect(quoteToCreateRequest("QCZ1", { validUntil: "2026-11-10" }, NO_RATES).validityStatus).toBe("Check");
     expect(quoteToCreateRequest("QCZ1", { validUntil: "2026-11-11" }, NO_RATES).validityStatus).toBe("Ok");
+  });
+
+  it("gives the booking of a Sea LCL quote its Co-Loading service's Service Name, so it waits for a box from the start (Owl Council 2, L2)", () => {
+    const services = [{ id: "svc-1", serviceName: " ISHA " }, { id: "svc-2", serviceName: "Domestic" }];
+    const lcl = { serviceType: "Sea LCL", coLoadingServiceId: "svc-1" };
+    expect(quoteServiceName(lcl, services)).toBe("ISHA");
+    expect(quoteToCreateRequest("QCZ1", lcl, NO_RATES, quoteServiceName(lcl, services)).serviceName).toBe("ISHA");
+    // No service named, a service not among the ones read (closed), or another kind of quote: nothing is set.
+    expect(quoteServiceName({ serviceType: "Sea LCL" }, services)).toBe("");
+    expect(quoteServiceName({ serviceType: "Sea LCL", coLoadingServiceId: "svc-9" }, services)).toBe("");
+    expect(quoteServiceName({ serviceType: "Air", coLoadingServiceId: "svc-1" }, services)).toBe("");
+    expect(quoteToCreateRequest("QCZ1", lcl, NO_RATES)).not.toHaveProperty("serviceName");
   });
 });

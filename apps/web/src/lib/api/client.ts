@@ -3459,6 +3459,7 @@ export namespace shipments {
             this.coLoadingSettingsGet = this.coLoadingSettingsGet.bind(this)
             this.coLoadingSettingsSet = this.coLoadingSettingsSet.bind(this)
             this.coLoadingSettingsChecklist = this.coLoadingSettingsChecklist.bind(this)
+            this.coLoadingSettingsWaitingFrom = this.coLoadingSettingsWaitingFrom.bind(this)
             this.coLoadingServiceMoney = this.coLoadingServiceMoney.bind(this)
             this.coLoadingServiceMoneySet = this.coLoadingServiceMoneySet.bind(this)
             this.coLoadingServiceTrend = this.coLoadingServiceTrend.bind(this)
@@ -3810,7 +3811,7 @@ export namespace shipments {
          * every counted shipment is marked Loaded or Short-shipped (markLoaded marks the rest); once it has left, only
          * managers and admins set it back.
          */
-        public async coLoadingSailingStage(id: string, params: { stage: string; markLoaded?: boolean }): Promise<interfaces.CoLoadingSailingItem> {
+        public async coLoadingSailingStage(id: string, params: { stage: string; markLoaded?: boolean; actualDeparture?: string }): Promise<interfaces.CoLoadingSailingItem> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}/stage`, JSON.stringify(params))
             return await resp.json() as interfaces.CoLoadingSailingItem
@@ -3828,10 +3829,10 @@ export namespace shipments {
         /**
          * Moves several shipments to another sailing of the service with one reason, all or none.
          */
-        public async coLoadingSailingMoveShipments(id: string, params: { shipmentIds: string[]; toSailingId: string; reason: string }): Promise<{ moved: number }> {
+        public async coLoadingSailingMoveShipments(id: string, params: { shipmentIds: string[]; toSailingId: string; reason: string; copyFacts?: boolean; leaveMasterJob?: boolean }): Promise<interfaces.SailingMoveResult> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/move-shipments`, JSON.stringify(params))
-            return await resp.json() as { moved: number }
+            return await resp.json() as interfaces.SailingMoveResult
         }
 
         /**
@@ -3922,8 +3923,9 @@ export namespace shipments {
         /**
          * "Move to another sailing": the shipment leaves this sailing for another of the service, with the reason.
          */
-        public async coLoadingSailingMoveShipment(id: string, shipmentId: string, params: { toSailingId: string; reason: string }): Promise<void> {
-            await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/shipments/${encodeURIComponent(shipmentId)}/move`, JSON.stringify(params))
+        public async coLoadingSailingMoveShipment(id: string, shipmentId: string, params: { toSailingId: string; reason: string; copyFacts?: boolean; leaveMasterJob?: boolean }): Promise<interfaces.SailingMoveResult> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/shipments/${encodeURIComponent(shipmentId)}/move`, JSON.stringify(params))
+            return await resp.json() as interfaces.SailingMoveResult
         }
 
         /**
@@ -4042,6 +4044,14 @@ export namespace shipments {
          */
         public async coLoadingSettingsChecklist(params: { direction: string; steps: string[] }): Promise<interfaces.CoLoadingSettings> {
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/settings/checklist`, JSON.stringify(params))
+            return await resp.json() as interfaces.CoLoadingSettings
+        }
+
+        /**
+         * A manager sets the day the waiting lists count from, YYYY-MM-DD, or clears it with null.
+         */
+        public async coLoadingSettingsWaitingFrom(params: { waitingFrom: string | null }): Promise<interfaces.CoLoadingSettings> {
+            const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/settings/waiting-from`, JSON.stringify(params))
             return await resp.json() as interfaces.CoLoadingSettings
         }
 
@@ -16272,6 +16282,25 @@ export namespace interfaces {
     /**
      * A shipment taken off a sailing: who took it off, when and why.
      */
+    /**
+     * What came of moving shipments to another sailing, and of what was asked with it.
+     */
+    export interface SailingMoveResult {
+        moved: number
+        /**
+         * The shipments the new sailing's vessel and dates were written to.
+         */
+        copied: number
+        /**
+         * The shipments taken off the old sailing's Master Job.
+         */
+        leftMasterJob: number
+        /**
+         * What could not be done or was left as it is, each a sentence.
+         */
+        notes: string[]
+    }
+
     export interface SailingRemovedShipment {
         shipmentId: string
         jobNumber: string
@@ -16771,6 +16800,17 @@ export namespace interfaces {
          * Counted shipments with dangerous cargo.
          */
         dangerous: number
+
+        /**
+         * On the board only: how many customers are still to tell - of the shipments rolled on from it and, once it has
+         * left, of those that sailed. Left out where it is not worked out.
+         */
+        notTold?: number
+
+        /**
+         * On the board only: counted shipments marked Short-shipped that are still on it.
+         */
+        shortShipped?: number
     }
 
     /**
@@ -16795,6 +16835,11 @@ export namespace interfaces {
      */
     export interface CoLoadingBoard {
         sailings: CoLoadingBoardSailing[]
+
+        /**
+         * The sailings on the water: set to Departed or Arrived, not yet Devanned - the last to leave first, at most 100.
+         */
+        onTheWater: CoLoadingBoardSailing[]
         services: CoLoadingBoardService[]
     }
 
@@ -16944,6 +16989,12 @@ export namespace interfaces {
          * How full its box is, on the service's list of sailings; left out where only the sailing itself is read.
          */
         fill?: BoxFill
+
+        /**
+         * On the answer of a stage change to Departed that carried an Actual Departure: how many shipments carry it now,
+         * and what was not written, each a sentence.
+         */
+        atd?: { written: number; notes: string[] }
     }
 
     /**
@@ -17054,6 +17105,11 @@ export namespace interfaces {
          */
         checklistImport: string[]
         checklistExport: string[]
+
+        /**
+         * The day the waiting lists count from, YYYY-MM-DD: a shipment made before it waits for no box. Null while none is set.
+         */
+        waitingFrom: string | null
     }
 
     /**

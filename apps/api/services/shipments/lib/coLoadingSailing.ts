@@ -214,10 +214,13 @@ export type SailingEdit = { invalid: string } | { denied: string } | { changes: 
 /**
  * "Edit sailing" judged on the sailing as it is when its row is locked: what is wrong with what was
  * typed, or who may not make the change, or the facts to save with every change, for the record.
- * The number of containers, the departure date and the container type move the box costs (what a
- * box holds, and the day its costs are valued at): once a container has box costs, only managers and
- * admins change them (Council Review 7, K13; Council Outlay 14, D3). `mayMoveCosts` says whether the
- * editor is one of them. The vessel, the voyage, the ports, the HUB and the cut-off stay anyone's.
+ * The number of containers and the container type decide what a box holds, which its costs were
+ * set for: once a container has box costs, only managers and admins change them (Council Review 7,
+ * K13; Council Outlay 14, D3). `mayMoveCosts` says whether the editor is one of them. The vessel,
+ * the voyage, the ports, the HUB and the cut-off stay anyone's - and so does the departure date
+ * (Owl Council 2, L5, D13): a vessel slips while the manager is away, and a sailing left with a
+ * date that has passed helps nobody. Moving it moves the day the box costs are valued at; the
+ * change is recorded, and Earnings says to the managers that the date moved after the costs were set.
  */
 export function sailingEdit(
   stored: SailingStored,
@@ -237,8 +240,9 @@ export function sailingEdit(
   if (problem) return { invalid: problem };
   const moving = sailingDetailChanges(stored, details);
   const typeChanged = checked.facts.containerType !== stored.containerType;
-  if ((moving.length > 0 || typeChanged) && !context.mayMoveCosts && context.costedContainers.length > 0)
-    return { denied: "This sailing has box costs: only managers and admins change its container type, its number of containers or its departure date." };
+  const boxChanged = typeChanged || moving.some((c) => c.kind === "containers");
+  if (boxChanged && !context.mayMoveCosts && context.costedContainers.length > 0)
+    return { denied: "This sailing has box costs: only managers and admins change its container type or its number of containers." };
   return { changes: [...moving, ...sailingFactChanges(stored, checked.facts, details.cutoffDate)], facts: checked.facts };
 }
 

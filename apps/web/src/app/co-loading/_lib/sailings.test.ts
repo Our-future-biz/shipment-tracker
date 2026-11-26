@@ -285,7 +285,7 @@ describe("a sailing's stage (Council Outlay 14, C3)", () => {
     expect(stageBehind({ departureDate: "2026-11-20", stage: "open" }, TODAY)).toBe(true);
     expect(stageBehind({ departureDate: "2026-11-20", stage: "departed" }, TODAY)).toBe(false);
     expect(stageBehind({ departureDate: "2026-11-24", stage: "closed" }, TODAY)).toBe(false);
-    expect(sailingAttention({ cutoffDate: null, departureDate: "2026-11-20", stage: "closed" }, TODAY)).toEqual([{ key: "stage", tone: "amber", text: "Departure date passed, still closed for cargo" }]);
+    expect(sailingAttention({ cutoffDate: null, departureDate: "2026-11-20", stage: "closed" }, TODAY)).toEqual([{ key: "stage", tone: "red", text: "Departure date passed, still closed for cargo" }]);
     expect(sailingAttention({ cutoffDate: null, departureDate: "2026-11-20", stage: "departed" }, TODAY)).toEqual([]);
   });
 

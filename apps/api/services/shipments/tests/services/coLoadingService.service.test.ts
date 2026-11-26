@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const repo = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), byName: vi.fn(), setClosed: vi.fn(), setInlandWeight: vi.fn(), setMoney: vi.fn(), create: vi.fn() }));
-const settings = vi.hoisted(() => ({ get: vi.fn(), savePlanningPct: vi.fn(), saveChecklist: vi.fn() }));
+const settings = vi.hoisted(() => ({ get: vi.fn(), savePlanningPct: vi.fn(), saveChecklist: vi.fn(), saveWaitingFrom: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
 vi.mock("../../repositories/coLoadingService.repository", () => ({ coLoadingServiceRepository: repo }));
@@ -170,6 +170,23 @@ describe("the company's planning share", () => {
     // A row made for the checklist alone still plans with the starting figure.
     expect(saved).toMatchObject({ changed: false, checklistImport: ["Booking confirmed", "Devanned"] });
     expect(saved.checklistExport).toHaveLength(6);
+  });
+});
+
+describe("the day the waiting lists count from (Owl Council 2, L3)", () => {
+  it("is none until a manager sets it, saved for the caller's company, and cleared with null", async () => {
+    settings.get.mockResolvedValue(null);
+    expect((await service.settings(COMPANY, "user")).waitingFrom).toBeNull();
+    settings.get.mockResolvedValue({ planningVolumePct: 85, checklistImport: null, checklistExport: null, waitingFrom: "2026-12-01" });
+    expect((await service.saveWaitingFrom("2026-12-01", MANAGER)).waitingFrom).toBe("2026-12-01");
+    expect(settings.saveWaitingFrom).toHaveBeenLastCalledWith(COMPANY, "2026-12-01", "u-manager", 85);
+    await service.saveWaitingFrom(null, MANAGER);
+    expect(settings.saveWaitingFrom).toHaveBeenLastCalledWith(COMPANY, null, "u-manager", 85);
+  });
+
+  it("refuses what is not a day: nothing is written", async () => {
+    for (const bad of ["1.12.2026", "2026-13-40", ""]) await expect(service.saveWaitingFrom(bad, MANAGER)).rejects.toMatchObject({ code: "invalid_argument", message: "The day the waiting lists count from is not a date." });
+    expect(settings.saveWaitingFrom).not.toHaveBeenCalled();
   });
 });
 

@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const logRepo = vi.hoisted(() => ({ noticeLinks: vi.fn() }));
 const sailings = vi.hoisted(() => ({ get: vi.fn() }));
 const notices = vi.hoisted(() => ({ ofKind: vi.fn(), createForShipments: vi.fn() }));
+const customerLog = vi.hoisted(() => ({ _internalNoteFromShipment: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
+vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
+vi.mock("~encore/clients", () => ({ customers: customerLog }));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: logRepo }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: sailings }));
@@ -42,6 +45,21 @@ describe("recording that a sailing's customers were told", () => {
       message: "This sailing is not set to Departed yet: set its stage first.",
     });
     expect(notices.createForShipments).not.toHaveBeenCalled();
+  });
+
+  it("writes a rolled notice into the customer's Communication log too, and a sailed one not (Owl Council 2, S2)", async () => {
+    logRepo.noticeLinks.mockResolvedValue([
+      link(A, "CZLCL1", { customerId: "cust-a" }),
+      link(B, "CZLCL2", { customerId: "cust-b", removedAt: new Date("2026-11-22T08:00:00Z"), removedReason: "moved", removedNote: "Box full", movedToVessel: "WEEK 52", movedToVoyage: "" }),
+    ]);
+    await service.record(SAILING, { kind: "rolled", shipmentIds: [B], channel: "phone" }, USER);
+    expect(customerLog._internalNoteFromShipment.mock.calls).toEqual([[{ customerId: "cust-b", type: "Call", content: "Rolled from MSC Anna 445W to WEEK 52: Box full · job CZLCL2 · to Alfa s.r.o." }]]);
+    await service.record(SAILING, { kind: "sailed", shipmentIds: [A], channel: "email" }, USER);
+    expect(customerLog._internalNoteFromShipment).toHaveBeenCalledTimes(1);
+    // The log cannot be reached, or the shipment has no customer of the Customer Database: the notice stands.
+    customerLog._internalNoteFromShipment.mockRejectedValue(new Error("customers down"));
+    await expect(service.record(SAILING, { kind: "rolled", shipmentIds: [B], channel: "email" }, USER)).resolves.toBeDefined();
+    expect(notices.createForShipments).toHaveBeenCalledTimes(3);
   });
 
   it("writes one notice on each shipment, each once, with its own subject, all in one go", async () => {

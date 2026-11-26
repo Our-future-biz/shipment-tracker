@@ -33,7 +33,8 @@ describe("where the dates moved from what was told", () => {
 
 describe("the Communication log", () => {
   it("takes only what matters to sales", () => {
-    expect([...LOGGED_NOTICE_KINDS].sort()).toEqual(["arrival_notice", "eta_change", "pod_sent"]);
+    // "rolled" too (Owl Council 2, S2): cargo that did not sail is news sales must find in the customer's log.
+    expect([...LOGGED_NOTICE_KINDS].sort()).toEqual(["arrival_notice", "eta_change", "pod_sent", "rolled"]);
   });
 
   it("gets one readable line", () => {

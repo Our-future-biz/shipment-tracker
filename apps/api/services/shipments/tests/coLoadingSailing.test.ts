@@ -199,9 +199,11 @@ describe("Edit sailing, judged on the sailing as it is", () => {
 
   it("lets only managers move the box costs once a container has some (K13); the cut-off and the vessel stay anyone's", () => {
     const costed = { ...anyone, costedContainers: [1] };
-    const denied = "This sailing has box costs: only managers and admins change its container type, its number of containers or its departure date.";
+    const denied = "This sailing has box costs: only managers and admins change its container type or its number of containers.";
     expect(sailingEdit(stored, { containerCount: 2, cutoffDate: null }, costed)).toEqual({ denied });
-    expect(sailingEdit(stored, { containerCount: 1, cutoffDate: null, departureDate: "2026-12-10" }, costed)).toHaveProperty("denied");
+    // The departure date is anyone's, box costs or not (Owl Council 2, L5): a vessel slips while the manager is away. The change is recorded.
+    expect(sailingEdit(stored, { containerCount: 1, cutoffDate: null, departureDate: "2026-12-10" }, costed)).toMatchObject({ changes: [expect.objectContaining({ kind: "departure", newNote: "2026-12-10" })] });
+    expect(sailingEdit(stored, { containerCount: 2, cutoffDate: null, departureDate: "2026-12-10" }, costed)).toEqual({ denied });
     expect(sailingEdit(stored, { containerCount: 1, cutoffDate: null, containerType: "20' DC" }, costed)).toEqual({ denied });
     expect(sailingEdit(stored, { containerCount: 1, cutoffDate: "2026-12-01", vessel: "MSC Anna", voyage: "445W" }, costed)).toHaveProperty("changes");
     expect(sailingEdit(stored, { containerCount: 2, cutoffDate: null, containerType: "20' DC" }, { ...costed, mayMoveCosts: true })).toHaveProperty("changes");

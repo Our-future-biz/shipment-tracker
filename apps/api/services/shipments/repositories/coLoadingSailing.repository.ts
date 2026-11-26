@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, type Tx } from "../db/db";
 import {
@@ -11,7 +11,7 @@ import { coLoadingBoxCostChangeTable as costChanges } from "../schemas/coLoading
 import { cargoDimensionTable as dimensions } from "../schemas/cargoDimension.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
 import { coLoadingBoxCostRepository } from "./coLoadingBoxCost.repository";
-import { serviceNameKey } from "./shipment.repository";
+import { serviceNameKey, waitingForBox } from "./shipment.repository";
 import type { BoxShipment } from "../lib/boxUtilization";
 import type { SailingDetails, SailingFacts } from "../lib/coLoadingSailing";
 
@@ -250,9 +250,9 @@ class CoLoadingSailingRepository {
   }
 
   /** A shipment's job number and the people on it, for a notice in its chat; null when it is not found. */
-  async peopleOf(shipmentId: string, companyId: string): Promise<{ jobNumber: string; personInCharge: string; holidayCover: string } | null> {
+  async peopleOf(shipmentId: string, companyId: string): Promise<{ jobNumber: string; personInCharge: string; holidayCover: string; salesPerson: string } | null> {
     const [row] = await db
-      .select({ jobNumber: shipmentTable.jobNumber, personInCharge: shipmentTable.personInCharge, holidayCover: shipmentTable.holidayCover })
+      .select({ jobNumber: shipmentTable.jobNumber, personInCharge: shipmentTable.personInCharge, holidayCover: shipmentTable.holidayCover, salesPerson: shipmentTable.salesPerson })
       .from(shipmentTable)
       .where(and(eq(shipmentTable.id, shipmentId), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
       .limit(1);
@@ -442,15 +442,32 @@ class CoLoadingSailingRepository {
   /**
    * The sailings of these services still to come: no departure date yet, or one of `today` or
    * later, and not set to Departed or a later stage by hand. The soonest first, the undated ones last.
+   * `withSlipped` (the board, Owl Council 2, L5): also the ones whose departure date has passed while
+   * their stage still says Open or Closed for cargo - the vessel slipped, or nobody set Departed. They
+   * stay in sight until somebody moves the date or the stage; nothing new is offered onto them.
    */
-  async comingOfServices(serviceIds: string[], companyId: string, today: string): Promise<CoLoadingSailingRecord[]> {
+  async comingOfServices(serviceIds: string[], companyId: string, today: string, withSlipped = false): Promise<CoLoadingSailingRecord[]> {
     if (serviceIds.length === 0) return [];
     return db
       .select()
       .from(sailings)
-      .where(and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt), or(isNull(sailings.departureDate), gte(sailings.departureDate, today)), inArray(sailings.stage, ["open", "closed"])))
+      .where(and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt), withSlipped ? undefined : or(isNull(sailings.departureDate), gte(sailings.departureDate, today)), inArray(sailings.stage, ["open", "closed"])))
       .orderBy(asc(sailings.departureDate), asc(sailings.createdAt))
       .limit(200);
+  }
+
+  /**
+   * The sailings of these services on the water (Owl Council 2, L6): set to Departed or Arrived and
+   * not yet Devanned - the box has left and its work is not done. The last to leave first; at most 100.
+   */
+  async onTheWaterOfServices(serviceIds: string[], companyId: string): Promise<CoLoadingSailingRecord[]> {
+    if (serviceIds.length === 0) return [];
+    return db
+      .select()
+      .from(sailings)
+      .where(and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt), inArray(sailings.stage, ["departed", "arrived"])))
+      .orderBy(desc(sailings.departureDate), desc(sailings.createdAt))
+      .limit(100);
   }
 
   /** Every live sailing of these services, the newest first: what the main search looks through. */
@@ -465,12 +482,13 @@ class CoLoadingSailingRepository {
   }
 
   /**
-   * The company's live shipments on no sailing, counted by Service Name - read as a service's page
-   * reads it (shipment.repository serviceNameKey) - mode and load type: what each service's waiting
-   * shipments are worked out from. A cancelled shipment waits for no box; one with no Service Name
+   * The company's live shipments still waiting for a box (shipment.repository waitingForBox: on no
+   * sailing, not cancelled, not yet departed, made since the day the waiting lists count from),
+   * counted by Service Name - read as a service's page reads it (serviceNameKey) - mode and load
+   * type: what each service's waiting shipments are worked out from. One with no Service Name
    * belongs to no service.
    */
-  async waitingByKind(companyId: string, cancelledStatus: string): Promise<{ serviceName: string; freightMode: string; loadType: string; shipments: number }[]> {
+  async waitingByKind(companyId: string): Promise<{ serviceName: string; freightMode: string; loadType: string; shipments: number }[]> {
     const name = sql<string>`${serviceNameKey()}`;
     return db
       .select({ serviceName: name, freightMode: shipmentTable.freightMode, loadType: shipmentTable.loadType, shipments: count() })
@@ -479,9 +497,8 @@ class CoLoadingSailingRepository {
         and(
           eq(shipmentTable.companyId, companyId),
           isNull(shipmentTable.deletedAt),
-          ne(shipmentTable.status, cancelledStatus),
           sql`${name} <> ''`,
-          sql`NOT EXISTS (SELECT 1 FROM ${links} WHERE ${links.shipmentId} = ${shipmentTable.id} AND ${links.companyId} = ${shipmentTable.companyId} AND ${links.deletedAt} IS NULL)`,
+          waitingForBox(),
         ),
       )
       // Grouped by the first column's position: the key's characters to trim go as a parameter, so

@@ -2343,6 +2343,11 @@ export interface CoLoadingSettings {
   /** The steps of a sailing's checklist on an import service, and on an export one (Council Outlay 14, C5). */
   checklistImport: string[];
   checklistExport: string[];
+  /**
+   * The day the waiting lists count from, YYYY-MM-DD (Owl Council 2, L3): a shipment made before it
+   * waits for no box. Null while none is set: every shipment not yet departed counts.
+   */
+  waitingFrom: string | null;
 }
 
 /** One step of a sailing's checklist. */
@@ -2449,6 +2454,11 @@ export interface CoLoadingSailingItem {
   createdAt: string;
   /** How full its box is, on the service's list of sailings; left out where only the sailing itself is read. */
   fill?: BoxFill;
+  /**
+   * On the answer of a stage change to Departed that carried an Actual Departure (Owl Council 2,
+   * L13): how many shipments carry it now, and what was not written, each a sentence.
+   */
+  atd?: { written: number; notes: string[] };
 }
 
 /** A sailing as a shipment's page shows it: with its service's name and how full its box is. */
@@ -2477,6 +2487,13 @@ export interface CoLoadingBoardSailing extends ShipmentSailingItem {
   cancelled: number;
   /** Counted shipments with dangerous cargo. */
   dangerous: number;
+  /**
+   * On the board only (Owl Council 2, S2): how many customers are still to tell - of the shipments
+   * rolled on from it, and, once it has left, of those that sailed. Left out where it is not worked out.
+   */
+  notTold?: number;
+  /** On the board only: counted shipments marked Short-shipped that are still on it. */
+  shortShipped?: number;
 }
 
 /** A service on the board: what waits for a box, and how often it sails. */
@@ -2493,6 +2510,11 @@ export interface CoLoadingBoardService {
 export interface CoLoadingBoard {
   /** No departure date yet, or one of today or later; the soonest departure first, the undated last. */
   sailings: CoLoadingBoardSailing[];
+  /**
+   * The sailings on the water (Owl Council 2, L6): set to Departed or Arrived, not yet Devanned -
+   * the last to leave first, at most 100. Most of an import box's work comes after it has left.
+   */
+  onTheWater: CoLoadingBoardSailing[];
   services: CoLoadingBoardService[];
 }
 
@@ -2591,6 +2613,17 @@ export interface SailingRemovedShipment {
   movedTo: string;
   linkedByName: string;
   linkedAt: string;
+}
+
+/** What came of moving shipments to another sailing, and of what was asked with it (Owl Council 2, L4). */
+export interface SailingMoveResult {
+  moved: number;
+  /** The shipments the new sailing's vessel and dates were written to. */
+  copied: number;
+  /** The shipments taken off the old sailing's Master Job. */
+  leftMasterJob: number;
+  /** What could not be done or was left as it is, each a sentence. */
+  notes: string[];
 }
 
 /** A box's fill in short, for a list of sailings: both meters' percentages and how they stand. */

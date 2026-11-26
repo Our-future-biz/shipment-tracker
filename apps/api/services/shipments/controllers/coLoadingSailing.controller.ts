@@ -3,7 +3,8 @@ import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { mainSearchInput } from "../../../lib/mainSearch";
 import { requireRole } from "../../../lib/rbac";
-import type { BoxCostChange, BoxUtilization, CoLoadingBoard, CoLoadingSailingItem, SearchCoLoadingItem, SearchMasterJobsRequest, SailingEarnings, SailingLog, SailingMasterJob, SailingProfit, SailingCopyResult, SailingCustomerNotices, SailingPlanCargo, SailingRemovedShipment, SailingShipmentFacts, ShipmentSailing } from "../interfaces/interfaces";
+import type { BoxCostChange, BoxUtilization, CoLoadingBoard, CoLoadingSailingItem, SearchCoLoadingItem, SearchMasterJobsRequest, SailingEarnings, SailingLog, SailingMasterJob, SailingMoveResult, SailingProfit, SailingCopyResult, SailingCustomerNotices, SailingPlanCargo, SailingRemovedShipment, SailingShipmentFacts, ShipmentSailing } from "../interfaces/interfaces";
+import { coLoadingDepartureService, coLoadingRollService } from "../services/coLoadingRoll.service";
 import { coLoadingCopyService } from "../services/coLoadingCopy.service";
 import { coLoadingLogService } from "../services/coLoadingLog.service";
 import { coLoadingMasterJobService } from "../services/coLoadingMasterJob.service";
@@ -109,6 +110,8 @@ interface CoLoadingSailingStageRequest {
   stage: string & MaxLen<20>;
   /** On setting it to Departed or a later stage: mark the shipments not yet marked Loaded or Short-shipped as Loaded, in the same turn */
   markLoaded?: boolean;
+  /** With "departed": the day it left, YYYY-MM-DD, not after today - written to the sailing's Master Job and its loaded shipments (the answer's `atd` says how that went) */
+  actualDeparture?: string & MaxLen<10>;
 }
 
 // Sets the sailing's stage by hand (Council Outlay 14, C3): open, closed (for cargo), departed, arrived or devanned.
@@ -117,8 +120,8 @@ interface CoLoadingSailingStageRequest {
 // admins set it back (Owl Council 2, L1, C11).
 export const coLoadingSailingStage = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id/stage" },
-  async ({ id, stage, markLoaded }: CoLoadingSailingStageRequest): Promise<CoLoadingSailingItem> => {
-    return service.setStage(id, stage, getAuthData()!, markLoaded === true);
+  async ({ id, stage, markLoaded, actualDeparture }: CoLoadingSailingStageRequest): Promise<CoLoadingSailingItem> => {
+    return coLoadingDepartureService.setStage(id, stage, markLoaded === true, actualDeparture, getAuthData()!);
   },
 );
 
@@ -213,13 +216,19 @@ interface CoLoadingSailingMoveRequest {
   toSailingId: string;
   /** Why the shipment is left behind here */
   reason: string & MaxLen<300>;
+  /** Also write the new sailing's vessel, voyage, departure and cut-off to the shipment */
+  copyFacts?: boolean;
+  /** Also take the shipment off the Master Job of the sailing it leaves, where it is on it */
+  leaveMasterJob?: boolean;
 }
 
-// "Move to another sailing": the shipment leaves this sailing for another of the service, with the reason.
+// "Move to another sailing": the shipment leaves this sailing for another of the service, with the reason. With it, when
+// asked: the new sailing's vessel and dates onto the shipment, and off the old sailing's Master Job; its Person in Charge
+// and Sales Person are told in its chat (Owl Council 2, L4, S2).
 export const coLoadingSailingMoveShipment = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/shipments/:shipmentId/move" },
-  async ({ id, shipmentId, toSailingId, reason }: CoLoadingSailingMoveRequest): Promise<void> => {
-    await service.moveShipment(id, shipmentId, toSailingId, reason, getAuthData()!);
+  async ({ id, shipmentId, toSailingId, reason, copyFacts, leaveMasterJob }: CoLoadingSailingMoveRequest): Promise<SailingMoveResult> => {
+    return coLoadingRollService.move(id, [shipmentId], toSailingId, reason, { copyFacts: copyFacts === true, leaveMasterJob: leaveMasterJob === true }, getAuthData()!, true);
   },
 );
 
@@ -231,13 +240,18 @@ interface CoLoadingSailingMoveSeveralRequest {
   toSailingId: string & MaxLen<40>;
   /** Why they are left behind here: needed, at most 300 characters */
   reason: string & MaxLen<400>;
+  /** Also write the new sailing's vessel, voyage, departure and cut-off to the shipments */
+  copyFacts?: boolean;
+  /** Also take the shipments off the Master Job of the sailing they leave, where they are on it */
+  leaveMasterJob?: boolean;
 }
 
-// Moves several shipments to another sailing of the service with one reason, all or none (Council Outlay 14, A9).
+// Moves several shipments to another sailing of the service with one reason, all or none (Council Outlay 14, A9), with
+// what is asked with it as for one (Owl Council 2, L4, S2).
 export const coLoadingSailingMoveShipments = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/move-shipments" },
-  async ({ id, shipmentIds, toSailingId, reason }: CoLoadingSailingMoveSeveralRequest): Promise<{ moved: number }> => {
-    return service.moveShipments(id, shipmentIds, toSailingId, reason, getAuthData()!);
+  async ({ id, shipmentIds, toSailingId, reason, copyFacts, leaveMasterJob }: CoLoadingSailingMoveSeveralRequest): Promise<SailingMoveResult> => {
+    return coLoadingRollService.move(id, shipmentIds, toSailingId, reason, { copyFacts: copyFacts === true, leaveMasterJob: leaveMasterJob === true }, getAuthData()!);
   },
 );
 

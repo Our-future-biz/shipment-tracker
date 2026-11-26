@@ -32,4 +32,17 @@ export const coLoadingSettingRepository = {
       .returning();
     return row!;
   },
+
+  /**
+   * Writes the day the company's waiting lists count from, or clears it (null) (Owl Council 2, L3).
+   * A company with no settings row yet gets one, with the planning share it was planning with.
+   */
+  async saveWaitingFrom(companyId: string, waitingFrom: string | null, userId: string, planningVolumePct: number): Promise<CoLoadingSettingRecord> {
+    const [row] = await db
+      .insert(t)
+      .values({ companyId, planningVolumePct, waitingFrom, updatedById: userId })
+      .onConflictDoUpdate({ target: t.companyId, set: { waitingFrom, updatedById: userId, updatedAt: sql`now()` } })
+      .returning();
+    return row!;
+  },
 };

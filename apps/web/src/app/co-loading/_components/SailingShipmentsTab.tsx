@@ -30,7 +30,7 @@ import { sinceLinkedWords, boxCargoOf, cutoffWarning, oddInBox, oddWarning, over
 import { downloadCsv } from "@/lib/csv";
 import { loadListCells, loadListFileName, loadListOf } from "../_lib/loadList";
 import { downloadLoadListPdf } from "../_lib/loadListPdf";
-import { LOAD_STATE_HINT, LOAD_STATE_LABEL, LOAD_STATE_TONE, LOAD_STATES, loadStateOf, marksLine, type LoadState } from "../_lib/loadState";
+import { LOAD_STATE_HINT, LOAD_STATE_LABEL, LOAD_STATE_TONE, LOAD_STATES, loadStateOf, marksLine, moveWords, type LoadState } from "../_lib/loadState";
 import { linkNeedsReason, nextSailingAfter, SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf, statusBeforeDeparture } from "../_lib/sailings";
 import { copyResultWords, differsWords } from "../_lib/shipmentFacts";
 import { CopyToShipmentsModal } from "./CopyToShipmentsModal";
@@ -98,6 +98,13 @@ export function SailingShipmentsTab({
     } catch (err) {
       message.error(apiErrorMessage(err));
     }
+  };
+  // What a move did, and what it could not do: the second is a warning that stays to be read (Owl Council 2, L4).
+  const said = (result: Parameters<typeof moveWords>[0], toSailingId: string) => {
+    const to = siblings.find((x) => x.id === toSailingId);
+    const words = moveWords(result, to ? sailingTitle(to) : "");
+    message.success(words.done);
+    for (const note of words.notes) message.warning(note);
   };
   const markItems = LOAD_STATES.map((state) => ({
     key: state,
@@ -483,10 +490,9 @@ export function SailingShipmentsTab({
         sailing={sailing}
         shipment={toMove}
         moving={move.isPending}
-        onMove={async (toSailingId, reason) => {
+        onMove={async (toSailingId, reason, options) => {
           if (!toMove) return;
-          await move.mutateAsync({ shipmentId: toMove.id, toSailingId, reason });
-          message.success(`${toMove.jobNumber} moved from ${name}`);
+          said(await move.mutateAsync({ shipmentId: toMove.id, toSailingId, reason, ...options }), toSailingId);
         }}
       />
       {/* The ticked ones together: rolled to the next sailing, moved to a picked one, or taken off - all or none. */}
@@ -498,10 +504,8 @@ export function SailingShipmentsTab({
         several={ticked.length}
         initialTo={bulk === "roll" ? (next?.id ?? null) : null}
         moving={moveMany.isPending}
-        onMove={async (toSailingId, reason) => {
-          const { moved } = await moveMany.mutateAsync({ shipmentIds: ticked, toSailingId, reason });
-          const to = siblings.find((x) => x.id === toSailingId);
-          message.success(`${linkedCount(moved)} moved from ${name}${to ? ` to ${sailingTitle(to)}` : ""}`);
+        onMove={async (toSailingId, reason, options) => {
+          said(await moveMany.mutateAsync({ shipmentIds: ticked, toSailingId, reason, ...options }), toSailingId);
           setTicked([]);
         }}
       />

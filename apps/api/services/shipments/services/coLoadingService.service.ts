@@ -62,7 +62,19 @@ class CoLoadingServiceService {
       canEdit: canManageServices(role),
       checklistImport: checklistFor(row, "import"),
       checklistExport: checklistFor(row, "export"),
+      waitingFrom: row?.waitingFrom ?? null,
     };
+  }
+
+  /**
+   * A manager sets the day the waiting lists count from, or clears it (null) (Owl Council 2, L3): the
+   * day Co-Loading started to be worked. Shipments made before it wait for no box; they can still
+   * be linked by hand.
+   */
+  async saveWaitingFrom(waitingFrom: string | null, actor: { userID: string; companyID: string; role: string }): Promise<CoLoadingSettings> {
+    if (waitingFrom !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(waitingFrom) || Number.isNaN(Date.parse(`${waitingFrom}T00:00:00Z`)))) throw APIError.invalidArgument("The day the waiting lists count from is not a date.");
+    await coLoadingSettingRepository.saveWaitingFrom(actor.companyID, waitingFrom, actor.userID, await this.planningVolumePct(actor.companyID));
+    return this.settings(actor.companyID, actor.role);
   }
 
   /** A manager sets the steps of the sailings' checklist, for import or for export services (Council Outlay 14, C5, D12). */

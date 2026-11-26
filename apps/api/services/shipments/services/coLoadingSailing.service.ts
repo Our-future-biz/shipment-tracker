@@ -18,6 +18,7 @@ import { isLoadState, LOAD_STATE_LABEL, marksLoadedOnLeaving, removalReasonRefus
 import { moneyOfRow, serviceTrend, trendSailings, withFloor } from "../lib/coLoadingServiceMoney";
 import { boxIsOver, overStep } from "../lib/coLoadingCargoChange";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
+import { stageHasLeft } from "../lib/coLoadingSailing";
 import { checkSailingInput, isSailingStage, LINK_AT_ONCE_MAX, linkReasonRefusal, linkRefusal, moveRefusal, stageChange, oddInBox, sailingEdit, sailingRemovalRefusal, type SailingDetails, type SailingInput } from "../lib/coLoadingSailing";
 import { userNameOf } from "../lib/userName";
 import { companyUsers } from "../../../lib/companyUsers";
@@ -25,6 +26,9 @@ import { shipmentCommentRepository } from "../repositories/shipmentComment.repos
 import { coLoadingSailingRepository as repo, SailingChangedMeanwhile, type LinkedCargo, type MoveJudge, type RemovalJudge, type SailingShown } from "../repositories/coLoadingSailing.repository";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingServiceService } from "./coLoadingService.service";
+import { coLoadingLogRepository } from "../repositories/coLoadingLog.repository";
+import { shipmentCustomerNoticeRepository } from "../repositories/shipmentCustomerNotice.repository";
+import { notToldCount } from "../lib/coLoadingNotices";
 
 const toItem = (r: CoLoadingSailingRecord): CoLoadingSailingItem => ({
   id: r.id,
@@ -404,27 +408,35 @@ class CoLoadingSailingService {
     // Open services only, as users see them: a closed one takes nothing new.
     const services = await coLoadingServiceService.list(companyId, "user");
     const [coming, planningPct, waiting] = await Promise.all([
-      repo.comingOfServices(services.map((s) => s.id), companyId, today()),
+      // With the ones whose date has passed and whose stage has not moved on: they stay on the board (Owl Council 2, L5).
+      repo.comingOfServices(services.map((s) => s.id), companyId, today(), true),
       coLoadingServiceService.planningVolumePct(companyId),
-      repo.waitingByKind(companyId, CANCELLED_STATUS),
+      repo.waitingByKind(companyId),
     ]);
-    const cargo = await repo.boxShipmentsOf(coming.map((c) => c.id), companyId);
+    // The boxes on the water (Owl Council 2, L6): left and not yet devanned, where most of an import box's work is.
+    const water = await repo.onTheWaterOfServices(services.map((s) => s.id), companyId);
+    const all = [...coming, ...water];
+    const [cargo, notTold] = await Promise.all([repo.boxShipmentsOf(all.map((c) => c.id), companyId), this.notToldOf(all, companyId)]);
+    const row = (c: CoLoadingSailingRecord) => {
+      const service = services.find((s) => s.id === c.serviceId);
+      if (!service) return [];
+      const box = fillOf(c, service, planningPct, cargo.get(c.id) ?? []);
+      return [
+        {
+          ...toItem(c),
+          serviceLabel: service.name,
+          fill: boxFillOf(box),
+          free: { cbm: box.volume?.free ?? null, kg: box.weight?.free ?? null },
+          cancelled: box.notCounted,
+          dangerous: box.rows.filter((r) => r.counted && r.dangerous).length,
+          ...(notTold ? { notTold: notTold.get(c.id) ?? 0 } : {}),
+          shortShipped: box.rows.filter((r) => r.counted && r.loadState === "short_shipped").length,
+        },
+      ];
+    };
     return {
-      sailings: coming.flatMap((c) => {
-        const service = services.find((s) => s.id === c.serviceId);
-        if (!service) return [];
-        const box = fillOf(c, service, planningPct, cargo.get(c.id) ?? []);
-        return [
-          {
-            ...toItem(c),
-            serviceLabel: service.name,
-            fill: boxFillOf(box),
-            free: { cbm: box.volume?.free ?? null, kg: box.weight?.free ?? null },
-            cancelled: box.notCounted,
-            dangerous: box.rows.filter((r) => r.counted && r.dangerous).length,
-          },
-        ];
-      }),
+      sailings: coming.flatMap(row),
+      onTheWater: water.flatMap(row),
       services: services.map((s) => {
         // The waiting shipments' Service Names come trimmed and lower-cased as the service's page reads them (shipment.repository serviceNameKey).
         const own = s.serviceName.trim().toLowerCase();
@@ -436,13 +448,38 @@ class CoLoadingSailingService {
   }
 
   /**
+   * How many customers of each of these sailings are still to tell (Owl Council 2, S2): of the
+   * shipments rolled on from it and, once it has left, of those that sailed - worked out as each
+   * sailing's own "Customers to tell" does, for all of them in three reads. Null when it could not
+   * be read: the board then shows no such mark rather than a 0.
+   */
+  private async notToldOf(sailings: readonly CoLoadingSailingRecord[], companyId: string): Promise<Map<string, number> | null> {
+    if (sailings.length === 0) return new Map();
+    try {
+      const links = await coLoadingLogRepository.noticeLinksOf(sailings.map((s) => s.id), companyId);
+      const ids = [...new Set(links.map((l) => l.shipmentId))];
+      const told = async (kind: string) => (await shipmentCustomerNoticeRepository.ofKind(ids, kind, companyId)).map((n) => ({ shipmentId: n.shipmentId, toldAt: n.createdAt, toldByName: "", channel: n.channel }));
+      const [sailed, rolled] = await Promise.all([told("sailed"), told("rolled")]);
+      return new Map(
+        sailings.map((s) => [
+          s.id,
+          notToldCount(links.filter((l) => l.sailingId === s.id).map((l) => ({ ...l, movedTo: "" })), { sailed, rolled }, stageHasLeft(s.stage), CANCELLED_STATUS),
+        ]),
+      );
+    } catch (err) {
+      log.warn(err, "Co-Loading board: the customers still to tell could not be counted", { sailings: sailings.length });
+      return null;
+    }
+  }
+
+  /**
    * The profit of every sailing still to come, for the board (D8). For managers: the controller lets
    * only them ask. Worked out as each service's own list does (profits), for the coming sailings only
    * and all of them together: the sailings that have left are not read.
    */
   async boardProfits(companyId: string): Promise<SailingProfit[]> {
     const services = await coLoadingServiceService.list(companyId, "user");
-    const coming = await repo.comingOfServices(services.map((s) => s.id), companyId, today());
+    const coming = await repo.comingOfServices(services.map((s) => s.id), companyId, today(), true);
     return (await this.earningsOf(coming, services, companyId)).map(({ row, earnings }) => sailingProfit(row.id, earnings));
   }
 

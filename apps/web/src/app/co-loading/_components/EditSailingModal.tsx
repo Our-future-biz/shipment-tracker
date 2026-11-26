@@ -203,12 +203,16 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved 
           )}
           {field(
             "Departure date",
-            <Input type="date" aria-label="Departure date" value={form.departureDate} onChange={(e) => set("departureDate", e.target.value)} disabled={locked} allowClear />,
+            <Input type="date" aria-label="Departure date" value={form.departureDate} onChange={(e) => set("departureDate", e.target.value)} allowClear />,
             wrongOrder ? "The cut-off cannot be after the departure date." : "The day the sailing leaves. Its exchange rates value the box costs on Earnings.",
             wrongOrder ? "red" : "hint",
           )}
         </div>
-        {locked && <p className={`${HINT} m-0`}>This sailing has box costs, so only managers and admins change its container type, its number of containers and its departure date.</p>}
+        {locked && (
+          <p className={`${HINT} m-0`}>
+            This sailing has box costs, so only managers and admins change its container type and its number of containers. Anyone moves the departure date: the box costs are then valued at that day&apos;s rates, and Earnings tells the managers that the date moved.
+          </p>
+        )}
         {error && (
           <p className="m-0 text-[13px] text-red-600" role="alert">
             {error}

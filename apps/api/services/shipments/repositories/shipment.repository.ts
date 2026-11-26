@@ -16,6 +16,7 @@ import { jobNumberFor } from "../lib/jobNumber";
 import { masterJobNumberForms } from "../lib/masterJobNumber";
 import { masterJobTable } from "../schemas/masterJob.schema";
 import { coLoadingSailingShipmentTable } from "../schemas/coLoadingSailingShipment.schema";
+import { coLoadingSettingTable } from "../schemas/coLoadingSetting.schema";
 import { containerTable } from "../schemas/container.schema";
 import { shipmentClaimTable } from "../schemas/shipmentClaim.schema";
 import { shipmentEventOutboxTable } from "../schemas/shipmentEventOutbox.schema";
@@ -396,8 +397,24 @@ export function serviceNameMatch(serviceName: string | undefined): SQL | undefin
 export const serviceNameKey = (): SQL => sql`lower(btrim(${shipmentTable.serviceName}, ${TRIMMED_WHITESPACE}))`;
 
 /**
- * The list's Co-Loading Concept sailing filter: the jobs linked to this sailing (its id), or with
- * "none" the jobs on no sailing - those a sailing's Link shipments offers. Undefined for anything else.
+ * A shipment still waiting for a Co-Loading box (Owl Council 2, L3): on no sailing, not cancelled,
+ * not yet departed (no Actual Departure), and made on or after the day its company's waiting lists
+ * count from (co_loading_setting.waiting_from, the company's own calendar day), when one is set.
+ * An old job nobody linked no longer waits for ever; it can still be linked by hand ("none" below).
+ */
+export function waitingForBox(): SQL {
+  const link = coLoadingSailingShipmentTable;
+  const setting = coLoadingSettingTable;
+  return sql`(NOT EXISTS (SELECT 1 FROM ${link} WHERE ${link.shipmentId} = ${shipmentTable.id} AND ${link.companyId} = ${shipmentTable.companyId} AND ${link.deletedAt} IS NULL)
+    AND ${shipmentTable.status} IS DISTINCT FROM ${CANCELLED_STATUS}
+    AND ${shipmentTable.actualDeparture} IS NULL
+    AND (${shipmentTable.createdAt} AT TIME ZONE 'Europe/Prague')::date >= COALESCE((SELECT ${setting.waitingFrom} FROM ${setting} WHERE ${setting.companyId} = ${shipmentTable.companyId}), '0001-01-01'::date))`;
+}
+
+/**
+ * The list's Co-Loading Concept sailing filter: the jobs linked to this sailing (its id); with
+ * "none" the jobs on no sailing - those a sailing's Link shipments offers; with "waiting" the jobs
+ * still waiting for a box (waitingForBox). Undefined for anything else.
  */
 export function sailingMatch(sailing: string | undefined): SQL | undefined {
   const asked = (sailing ?? "").trim();
@@ -405,6 +422,7 @@ export function sailingMatch(sailing: string | undefined): SQL | undefined {
   const link = coLoadingSailingShipmentTable;
   const onA = (sailingClause: SQL) => sql`EXISTS (SELECT 1 FROM ${link} WHERE ${link.shipmentId} = ${shipmentTable.id} AND ${link.companyId} = ${shipmentTable.companyId} AND ${link.deletedAt} IS NULL${sailingClause})`;
   if (asked === "none") return sql`NOT ${onA(sql``)}`;
+  if (asked === "waiting") return waitingForBox();
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(asked)) return undefined;
   return onA(sql` AND ${link.sailingId} = ${asked}`);
 }

@@ -74,6 +74,14 @@ export const coLoadingSettingsChecklist = api(
   },
 );
 
+// A manager sets the day the waiting lists count from, YYYY-MM-DD, or clears it with null (Owl Council 2, L3).
+export const coLoadingSettingsWaitingFrom = api(
+  { expose: true, auth: true, method: "PUT", path: "/co-loading/settings/waiting-from" },
+  async ({ waitingFrom }: { waitingFrom: (string & MaxLen<10>) | null }): Promise<CoLoadingSettings> => {
+    return service.saveWaitingFrom(waitingFrom, managers());
+  },
+);
+
 // A service's money settings (Council Outlay 14, B4): the box costs a new sailing starts with, and the minimum earning per W/M. Managers only.
 export const coLoadingServiceMoney = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/services/:id/money" },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checksSummary, earningsChecks, unpricedShipments, lead, breakEvenWords, profitGlance, unsoldWords, profitProvisional, amountWords, boxCostWords, boxRateWords, changeWords, earningsNotes, floorWords, trendArrow, trendWords, earningsWarnings, invoicedHint, marginWords, sailingProfitOf, type BoxCostChange, type EarningsAmount, type EarningsRow, type SailingBoxCosts, type SailingEarnings } from "./earnings";
+import { departureMovedSinceCosts, checksSummary, earningsChecks, unpricedShipments, lead, breakEvenWords, profitGlance, unsoldWords, profitProvisional, amountWords, boxCostWords, boxRateWords, changeWords, earningsNotes, floorWords, trendArrow, trendWords, earningsWarnings, invoicedHint, marginWords, sailingProfitOf, type BoxCostChange, type EarningsAmount, type EarningsRow, type SailingBoxCosts, type SailingEarnings } from "./earnings";
 // The server's own reading of a sailing's profit (shipments lib/coLoadingEarnings): pure, so it runs here
 // beside the header's copy, and the two cannot drift apart unseen.
 import { sailingProfit as serverSailingProfit } from "../../../../../api/services/shipments/lib/coLoadingEarnings";
@@ -210,6 +210,24 @@ describe("box costs in words", () => {
     const marked = (newNote: string, newAmount: number) => change({ containerNo: 0, kind: "load_state" as BoxCostChange["kind"], oldAmount: null, oldCurrency: "", newAmount, newCurrency: "", newNote });
     expect(changeWords(marked("loaded", 12), false)).toBe("12 shipments marked Loaded");
     expect(changeWords(marked("short_shipped", 1), true)).toBe("1 shipment marked Short-shipped");
+  });
+});
+
+describe("a departure date moved after the box costs were set (Owl Council 2, L5)", () => {
+  const change = (more: Partial<BoxCostChange>): BoxCostChange => ({ id: "1", containerNo: 0, kind: "departure" as BoxCostChange["kind"], oldAmount: null, oldCurrency: "", oldNote: "2026-12-05", newAmount: null, newCurrency: "", newNote: "2026-12-12", changedByName: "Jana", changedAt: "2026-11-26T10:00:00Z", ...more });
+  const cost = (changedAt: string) => change({ containerNo: 1, kind: "ocean", oldNote: "", newNote: "", newAmount: 2100, newCurrency: "USD", changedByName: "Eva", changedAt });
+
+  it("is said to the managers with who moved it and from which day to which", () => {
+    expect(departureMovedSinceCosts([change({}), cost("2026-11-25T09:00:00Z")])).toEqual({ by: "Jana", at: "2026-11-26T10:00:00Z", from: "2026-12-05", to: "2026-12-12" });
+    // Several moves: the last one.
+    expect(departureMovedSinceCosts([change({ changedAt: "2026-11-27T08:00:00Z", oldNote: "2026-12-12", newNote: "2026-12-19", changedByName: "Petr" }), change({}), cost("2026-11-25T09:00:00Z")])).toMatchObject({ by: "Petr", to: "2026-12-19" });
+  });
+
+  it("is not said once the costs were saved again, nor when no cost was ever set, nor for another change of the sailing", () => {
+    expect(departureMovedSinceCosts([cost("2026-11-27T09:00:00Z"), change({}), cost("2026-11-25T09:00:00Z")])).toBeNull();
+    expect(departureMovedSinceCosts([change({})])).toBeNull();
+    expect(departureMovedSinceCosts([change({ kind: "cutoff" as BoxCostChange["kind"] }), cost("2026-11-25T09:00:00Z")])).toBeNull();
+    expect(departureMovedSinceCosts([])).toBeNull();
   });
 });
 

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useBoardProfits, useCoLoadingBoard } from "@/hooks/useCoLoadingServices";
 import { businessToday, formatDate } from "@/lib/date";
 import { BTN, CARD, EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
-import { byCutoff, freeWords, sailingAttention, serviceAttention } from "../_lib/attention";
+import { byCutoff, freeWords, sailingAttention, serviceAttention, waterAttention } from "../_lib/attention";
 import { containersWords } from "../_lib/boxUtilization";
 import { profitGlance } from "../_lib/earnings";
 import { CUTOFF_TONE, cutoffState, cutoffWords, sailingHref, sailingTitle } from "../_lib/sailings";
@@ -127,7 +127,47 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
           </div>
         )}
       </section>
-      <p className={`${HINT} m-0`}>Every open service&apos;s sailings that have not left yet, by cut-off. A sailing leaves the board once its departure date has passed or it is set to Departed; one with no departure date stays until then.</p>
+      {/* The boxes on the water (Owl Council 2, L6): left and not yet devanned - where most of an import box's work is. */}
+      <section className={`${CARD} px-4 py-3`} aria-label="Sailings departed and not yet devanned">
+        <h3 className="m-0 mb-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Departed, not devanned ({board.onTheWater.length})</h3>
+        {board.onTheWater.length === 0 ? (
+          <p className={`${EMPTY_STATE} m-0 !py-3`}>No box is on the water.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse">
+              <thead>
+                <tr>
+                  <th className={TH}>Service</th>
+                  <th className={TH}>Sailing</th>
+                  <th className={TH}>Departure</th>
+                  <th className={`${TH} !text-right`}>Shipments</th>
+                  <th className={TH}>Needs a look</th>
+                </tr>
+              </thead>
+              <tbody>
+                {board.onTheWater.map((s) => (
+                  <tr key={s.id} onClick={() => router.push(sailingHref(s))} className="cursor-pointer hover:bg-slate-50">
+                    <td className={TD}>{s.serviceLabel}</td>
+                    <td className={TD}>
+                      <Link href={sailingHref(s)} onClick={(e) => e.stopPropagation()} className={`${LINK} ${REF} font-semibold`}>
+                        {sailingTitle(s)}
+                      </Link>{" "}
+                      <SailingStagePill sailing={s} />
+                      <span className="block text-[11px] text-slate-500">{containersWords(s)}</span>
+                    </td>
+                    <td className={`${TD} whitespace-nowrap tabular-nums`}>{formatDate(s.departureDate) || "—"}</td>
+                    <td className={`${TD} text-right tabular-nums`}>{s.fill ? s.fill.shipments : "—"}</td>
+                    <td className={TD}>
+                      <AttentionChips flags={waterAttention(s)} quiet="In order" />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+      <p className={`${HINT} m-0`}>Every open service&apos;s sailings that have not left yet, by cut-off. A sailing stays on the board until it is set to Departed. One whose departure date has passed is marked in red: move its date if the vessel slipped, or set its stage. Below them, the boxes that have left and are not devanned yet: set a sailing to Devanned and it leaves the board.</p>
     </div>
   );
 }
