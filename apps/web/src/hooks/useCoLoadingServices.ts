@@ -539,6 +539,24 @@ export function useServiceFillers(serviceId: string) {
   return { fillers: query.data ?? null, isLoading: query.isLoading, isError: query.isError };
 }
 
+/** The service month by month (Owl Council 2, M4): managers only, as its money. */
+export function useServiceMonths(serviceId: string, enabled: boolean) {
+  const query = useQuery({ queryKey: [...LIST_KEY, "service-months", serviceId], queryFn: () => api.shipments.coLoadingServiceMonths(serviceId), enabled: enabled && isUuid(serviceId), staleTime: 0, refetchOnWindowFocus: true });
+  return { months: query.data ?? null, isLoading: query.isLoading, isError: query.isError };
+}
+
+/** The parties a sailing carries and how each stands in sanctions screening (Owl Council 2, C9). */
+export function useSailingScreening(id: string) {
+  const query = useQuery({ queryKey: sailingKey(id, "screening"), queryFn: () => api.shipments.coLoadingSailingScreening(id), enabled: isUuid(id), staleTime: 0, refetchOnWindowFocus: true });
+  return { screening: query.data ?? null, isLoading: query.isLoading, isError: query.isError };
+}
+
+/** The month-end accrual list of a month, YYYY-MM (Owl Council 2, F10): managers only. Read while `enabled` (its dialog is open). */
+export function useCoLoadingAccruals(month: string, enabled: boolean) {
+  const query = useQuery({ queryKey: [...LIST_KEY, "accruals", month], queryFn: () => api.shipments.coLoadingAccruals({ month }), enabled: enabled && /^\d{4}-\d{2}$/.test(month), staleTime: 0 });
+  return { accruals: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error, refetch: query.refetch };
+}
+
 export function useServiceTrend(serviceId: string, enabled: boolean) {
   const query = useQuery({ queryKey: [...LIST_KEY, "service-trend", serviceId], queryFn: () => api.shipments.coLoadingServiceTrend(serviceId), enabled: enabled && isUuid(serviceId), staleTime: 0, refetchOnWindowFocus: true });
   return { trend: query.data ?? null, isLoading: query.isLoading, isError: query.isError };

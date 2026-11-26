@@ -29,6 +29,8 @@ const repo = vi.hoisted(() => ({
   setLoadStates: vi.fn(),
   claimDangerousNotice: vi.fn(),
   unclaimDangerousNotice: vi.fn(),
+  partiesOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
+  departedBetween: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
 }));
 const meanwhile = vi.hoisted(() => {
   class SailingChangedMeanwhile extends Error {
@@ -51,10 +53,11 @@ const chat = vi.hoisted(() => ({ users: vi.fn(async () => [] as { id: string; em
 const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), requireOpen: vi.fn(), planningVolumePct: vi.fn(), money: vi.fn(), setInlandWeight: vi.fn(), saveSettings: vi.fn() }));
 const fx = vi.hoisted(() => ({ fxRatesOn: vi.fn() }));
 const invoicing = vi.hoisted(() => ({ _internalCoLoadingMoney: vi.fn() }));
+const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn(async (..._args: unknown[]): Promise<{ parties: object[] }> => ({ parties: [] })) }));
 const names = vi.hoisted(() => ({ userNameOf: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
-vi.mock("~encore/clients", () => ({ fx, invoicing }));
+vi.mock("~encore/clients", () => ({ fx, invoicing, customers }));
 vi.mock("../../lib/userName", () => names);
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo, SailingChangedMeanwhile: meanwhile.SailingChangedMeanwhile }));
 // A cargo change that takes a box over is told in the shipment's chat: the users and the chat are stand-ins.
@@ -1321,5 +1324,85 @@ describe("the trend, the board's profits, the box for the planner and a plan's r
     await expect(service.referenceOf(SAILING, COMPANY)).rejects.toThrow("db down");
     repo.get.mockResolvedValue(null);
     expect(await service.referenceOf(SAILING, COMPANY)).toBeNull();
+  });
+});
+
+describe("the month view, the accrual list and the screening mark: what is read (Owl Council 2, M4, F10, C9)", () => {
+  const svc = { id: SERVICE, name: "Import from Shanghai", serviceName: "ISHA", frequency: "weekly", mode: "sea_lcl", inlandWeightKg: null, closedAt: null, origin: "", destination: "", note: "" };
+  const ACME = "a0000000-0000-4000-8000-000000000001";
+  const NINGBO = "b0000000-0000-4000-8000-000000000002";
+  const party = (sailingId: string, more = {}) => ({ sailingId, shipmentId: "s1", jobNumber: "CZLCL1", status: "Booked [IMP]", customerId: ACME, customer: "Acme", shipperId: null, shipper: "Typed Shipper", consigneeId: NINGBO, consignee: "Ningbo", ...more });
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-26T10:00:00Z"));
+    services.list.mockResolvedValue([svc]);
+    services.get.mockResolvedValue(svc);
+    repo.boxShipmentsOf.mockResolvedValue(new Map());
+    repo.comingOfServices.mockResolvedValue([sailing()]);
+    repo.waitingByKind.mockResolvedValue([]);
+    boxCosts.repo.listOf.mockResolvedValue([]);
+    customers._internalScreeningOf.mockResolvedValue({
+      parties: [
+        { id: ACME, companyName: "Acme s.r.o.", result: "match", screenedAt: "2026-11-01T08:00:00Z" },
+        { id: NINGBO, companyName: "Ningbo Tools", result: "clear", screenedAt: "2026-06-01T08:00:00Z" },
+      ],
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    repo.partiesOf.mockResolvedValue([]);
+    customers._internalScreeningOf.mockResolvedValue({ parties: [] });
+  });
+
+  it("marks the board's sailings with the parties not screened and those that matched, asking the Customer Database once", async () => {
+    repo.partiesOf.mockResolvedValue([party(SAILING)]);
+    const board = await service.board(COMPANY);
+    expect(repo.partiesOf).toHaveBeenCalledWith([SAILING], COMPANY);
+    expect(customers._internalScreeningOf).toHaveBeenCalledTimes(1);
+    expect(customers._internalScreeningOf).toHaveBeenCalledWith({ customerIds: [ACME, NINGBO] });
+    // Acme matched; the shipper typed by hand has no screening to read.
+    expect(board.sailings[0]!.screening).toEqual({ unscreened: 1, hits: 1 });
+    // The Customer Database did not answer: no mark at all, never a 0.
+    customers._internalScreeningOf.mockRejectedValue(new Error("customers down"));
+    expect((await service.board(COMPANY)).sailings[0]).not.toHaveProperty("screening");
+  });
+
+  it("lists a sailing's parties with how each stands, and says when they could not be read", async () => {
+    repo.partiesOf.mockResolvedValue([party(SAILING)]);
+    const screening = await service.screening(SAILING, COMPANY);
+    expect(screening.parties.map((p) => [p.name, p.roles, p.state])).toEqual([
+      ["Acme s.r.o.", ["Customer"], "match"],
+      ["Typed Shipper", ["Shipper"], "none"],
+      ["Ningbo Tools", ["Consignee"], "clear"],
+    ]);
+    customers._internalScreeningOf.mockRejectedValue(new Error("customers down"));
+    expect(await service.screening(SAILING, COMPANY)).toEqual({ read: false, parties: [], unscreened: 0, hits: 0 });
+  });
+
+  it("reads the accruals of a month's departures of every service, a closed one's too, and refuses a month to come", async () => {
+    repo.departedBetween.mockResolvedValue([sailing({ departureDate: "2026-10-23", stage: "departed" })]);
+    repo.boxShipmentsOf.mockResolvedValue(new Map([[SAILING, [shipment()]]]));
+    boxCosts.repo.listOf.mockResolvedValue([{ sailingId: SAILING, containerNo: 1, kind: "ocean", amount: "2000", currency: "EUR", note: "" }]);
+    const list = await service.accruals("2026-10", COMPANY);
+    expect(repo.departedBetween).toHaveBeenCalledWith(COMPANY, "2026-10-01", "2026-10-31");
+    expect(services.list).toHaveBeenCalledWith(COMPANY, "manager");
+    // Its shipments' Costs carry nothing for the box: the estimate is to accrue.
+    expect(list).toMatchObject({ month: "2026-10", monthOpen: false, sailings: 1, bookedInFull: 0 });
+    expect(list.rows).toMatchObject([{ sailingId: SAILING, serviceName: "Import from Shanghai", name: "WEEK 51", group: "nothing_booked", booked: { czk: 0 } }]);
+    expect(list.rows[0]!.toAccrue).toEqual(list.rows[0]!.estimate);
+    await expect(service.accruals("2026-12", COMPANY)).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(service.accruals("October", COMPANY)).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
+  it("works out the months from the sailings that left in the last twelve months only", async () => {
+    repo.listByService.mockResolvedValue([
+      sailing({ id: "44444444-4444-4444-8444-000000000001", departureDate: "2026-11-06", stage: "departed" }),
+      sailing({ id: "44444444-4444-4444-8444-000000000002", departureDate: "2025-10-30", stage: "departed" }),
+      sailing({ id: OTHER, departureDate: "2026-12-04" }),
+    ]);
+    const view = await service.months(SERVICE, COMPANY);
+    expect(repo.boxShipmentsOf.mock.calls[0]![0]).toEqual(["44444444-4444-4444-8444-000000000001"]);
+    expect(view).toMatchObject({ sailingsLeft: 2, enough: false, noDate: 0 });
+    expect(view.months.map((m) => [m.month, m.sailings, m.boxes])).toEqual([["2026-11", 1, 1]]);
   });
 });

@@ -1,0 +1,60 @@
+import { APIError } from "encore.dev/api";
+import { userEmailOf } from "../../../lib/companyUsers";
+import { isUuid } from "../../../lib/uuid";
+import { canManageSales } from "../../../lib/salesPolicy";
+import { screeningRefusal, type ScreeningInput, type ScreeningResult } from "../../../lib/screening";
+import type { CustomerItem, PartyScreening, ScreeningEntry } from "../interfaces/interfaces";
+import { toCustomerItem, toScreeningEntry } from "../lib/mappers";
+import { customerScreeningRepository as repo } from "../repositories/customerScreening.repository";
+import { customerService } from "./customer.service";
+
+/** How many companies another service asks about at once. */
+export const SCREENING_AT_ONCE_MAX = 2000;
+
+// A company's sanctions screening (Owl Council 2, C9). The app checks no list: whoever checked records
+// what they found, against which lists, and it is kept with who and when (lib/screening for the
+// rules). Every company of the Customer Database can be screened; a Co-Loading sailing that carries
+// one not screened, or one that matched, is flagged (Shipments).
+class ScreeningService {
+  async record(companyId: string, customerId: string, actor: { userID: string; role: string }, input: ScreeningInput): Promise<CustomerItem> {
+    const isManager = canManageSales(actor.role);
+    // The input first, as far as it goes without the stored screening.
+    const early = screeningRefusal(input, "", isManager);
+    if (early && "refused" in early) throw APIError.invalidArgument(early.refused);
+    await customerService.requireLive(customerId, companyId);
+    const row = await repo.record(
+      companyId,
+      customerId,
+      {
+        result: input.result as ScreeningResult,
+        lists: (input.lists ?? "").trim(),
+        note: (input.note ?? "").trim(),
+        screenedBy: await userEmailOf(actor.userID),
+        screenedByUserId: actor.userID || null,
+      },
+      // Judged again on what is stored, under the row's lock: clearing a party that matched is a manager's.
+      (current) => {
+        const refusal = screeningRefusal(input, current, isManager);
+        if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
+        if (refusal) throw APIError.invalidArgument(refusal.refused);
+      },
+    );
+    if (!row) throw APIError.notFound("Customer not found");
+    return toCustomerItem(row);
+  }
+
+  /** Every screening of the live company, newest first. */
+  async history(companyId: string, customerId: string): Promise<ScreeningEntry[]> {
+    await customerService.requireLive(customerId, companyId);
+    return (await repo.listForCustomer(companyId, customerId)).map(toScreeningEntry);
+  }
+
+  /** The last screening of each of the company's live customers among `ids`, for another service; an unknown or deleted id is left out. */
+  async lastOf(companyId: string, ids: string[]): Promise<PartyScreening[]> {
+    const wanted = [...new Set(ids.filter(isUuid).map((id) => id.toLowerCase()))];
+    if (wanted.length > SCREENING_AT_ONCE_MAX) throw APIError.invalidArgument(`At most ${SCREENING_AT_ONCE_MAX} companies at once.`);
+    return (await repo.lastOf(companyId, wanted)).map((r) => ({ id: r.id, companyName: r.companyName, result: r.screeningResult, screenedAt: r.screenedAt ? r.screenedAt.toISOString() : null }));
+  }
+}
+
+export const screeningService = new ScreeningService();

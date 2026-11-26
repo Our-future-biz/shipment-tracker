@@ -667,6 +667,8 @@ export namespace customers {
             this.supplierApprovalList = this.supplierApprovalList.bind(this)
             this.supplierApprovalSeen = this.supplierApprovalSeen.bind(this)
             this.supplierApprovalUndoDecline = this.supplierApprovalUndoDecline.bind(this)
+            this.screeningHistory = this.screeningHistory.bind(this)
+            this.screeningRecord = this.screeningRecord.bind(this)
             this.supplierRatingHistory = this.supplierRatingHistory.bind(this)
             this.supplierRatingSet = this.supplierRatingSet.bind(this)
             this.supplierTermsCopyFromTrucking = this.supplierTermsCopyFromTrucking.bind(this)
@@ -1205,6 +1207,22 @@ export namespace customers {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/customers/${encodeURIComponent(id)}/supplier-approval/undo-decline`)
             return await resp.json() as controllers.SupplierApprovalDecideResponse
+        }
+
+        /**
+         * Every sanctions screening of the company, newest first (Owl Council 2, C9).
+         */
+        public async screeningHistory(id: string): Promise<{ data: interfaces.ScreeningEntry[] }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/customers/${encodeURIComponent(id)}/screening/history`)
+            return await resp.json() as { data: interfaces.ScreeningEntry[] }
+        }
+
+        /**
+         * Records a sanctions screening of the company: everyone may; setting it back to clear after a match is a manager's.
+         */
+        public async screeningRecord(id: string, params: { result: string; lists: string; note?: string }): Promise<{ customer: interfaces.CustomerItem }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/customers/${encodeURIComponent(id)}/screening`, JSON.stringify(params))
+            return await resp.json() as { customer: interfaces.CustomerItem }
         }
 
         public async supplierRatingHistory(id: string): Promise<controllers.SupplierRatingHistoryResponse> {
@@ -3467,6 +3485,9 @@ export namespace shipments {
             this.coLoadingServiceMoneySet = this.coLoadingServiceMoneySet.bind(this)
             this.coLoadingServiceTrend = this.coLoadingServiceTrend.bind(this)
             this.coLoadingServiceFillers = this.coLoadingServiceFillers.bind(this)
+            this.coLoadingServiceMonths = this.coLoadingServiceMonths.bind(this)
+            this.coLoadingSailingScreening = this.coLoadingSailingScreening.bind(this)
+            this.coLoadingAccruals = this.coLoadingAccruals.bind(this)
             this.coLoadingSailingLog = this.coLoadingSailingLog.bind(this)
             this.coLoadingSailingNotices = this.coLoadingSailingNotices.bind(this)
             this.coLoadingSailingMasterJob = this.coLoadingSailingMasterJob.bind(this)
@@ -4058,9 +4079,6 @@ export namespace shipments {
         }
 
         /**
-         * The service's trend: its last sailings that have left. Managers only.
-         */
-        /**
          * Who fills the service's box, and who is missing (Owl Council 2, S12): its customers by W/M over its
          * last eight sailings that left, and those not seen for four weeks. No money.
          */
@@ -4069,6 +4087,34 @@ export namespace shipments {
             return await resp.json() as interfaces.ServiceFillers
         }
 
+        /**
+         * The service month by month (Owl Council 2, M4): boxes sailed, average fill, profit per box, rolled, customers told. Managers only.
+         */
+        public async coLoadingServiceMonths(id: string): Promise<interfaces.ServiceMonths> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/services/${encodeURIComponent(id)}/months`)
+            return await resp.json() as interfaces.ServiceMonths
+        }
+
+        /**
+         * The parties the sailing carries and how each stands in sanctions screening (Owl Council 2, C9). No money.
+         */
+        public async coLoadingSailingScreening(id: string): Promise<interfaces.SailingScreening> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/sailings/${encodeURIComponent(id)}/screening`)
+            return await resp.json() as interfaces.SailingScreening
+        }
+
+        /**
+         * The month-end accrual list (Owl Council 2, F10): a month's departed sailings with box costs not booked in full. Managers only.
+         */
+        public async coLoadingAccruals(params: { month: string }): Promise<interfaces.MonthAccruals> {
+            const query = makeRecord<string, string | string[]>({ month: params.month })
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/accruals`, undefined, { query })
+            return await resp.json() as interfaces.MonthAccruals
+        }
+
+        /**
+         * The service's trend: its last sailings that have left. Managers only.
+         */
         public async coLoadingServiceTrend(id: string): Promise<interfaces.ServiceTrend> {
             const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/services/${encodeURIComponent(id)}/trend`)
             return await resp.json() as interfaces.ServiceTrend
@@ -9939,6 +9985,11 @@ export namespace controllers {
          * Whether the signed-in user may change its payment terms and VAT / bank details: a manager, and the company is a supplier.
          */
         canEditSupplierTerms: boolean
+
+        /**
+         * Whether the signed-in user may set the company back to clear after a screening found a match (Owl Council 2, C9): a manager.
+         */
+        canClearScreening?: boolean
 
         /**
          * The haulier's terms were never saved here, so `customer.supplierTerms` are Trucking's copy (until the
@@ -17249,6 +17300,11 @@ export namespace interfaces {
          * On the board only: counted shipments marked Short-shipped that are still on it.
          */
         shortShipped?: number
+
+        /**
+         * On the board only (Owl Council 2, C9): its parties not screened for sanctions, and those that matched.
+         */
+        screening?: { unscreened: number; hits: number }
     }
 
     /**
@@ -19115,6 +19171,11 @@ export namespace interfaces {
          * When it was set (ISO); null when not rated.
          */
         supplierRatingAt: string | null
+
+        /**
+         * Its last sanctions screening (Owl Council 2, C9); null when it was never screened.
+         */
+        screening?: CustomerScreening | null
 
         /**
          * Only in the list: when the latest Communication entry was made (ISO), null when there is none.
@@ -29294,6 +29355,94 @@ export namespace interfaces {
     /**
      * One change of a supplier's rating, as it was made.
      */
+    /**
+     * A company's sanctions screening as it was recorded (Owl Council 2, C9): the app checks no list, it keeps the word of who checked.
+     */
+    export interface CustomerScreening {
+        result: "clear" | "possible_match" | "match"
+        /** The lists it was checked against: "EU, UN, OFAC". */
+        lists: string
+        note: string
+        /** The e-mail of who recorded it. */
+        by: string
+        /** When (ISO). */
+        at: string
+    }
+
+    export interface ScreeningEntry extends CustomerScreening {
+        id: string
+    }
+
+    /**
+     * The parties a Co-Loading sailing carries and how each stands in sanctions screening (Owl Council 2, C9).
+     */
+    export interface SailingScreening {
+        /** False when the Customer Database could not be read: nothing is known then. */
+        read: boolean
+        parties: {
+            customerId: string | null
+            name: string
+            roles: ("Customer" | "Shipper" | "Consignee")[]
+            jobNumbers: string[]
+            state: "clear" | "due" | "none" | "possible_match" | "match"
+            screenedAt: string | null
+        }[]
+        unscreened: number
+        hits: number
+    }
+
+    /**
+     * A Co-Loading service month by month (Owl Council 2, M4). Managers only.
+     */
+    export interface ServiceMonths {
+        months: {
+            month: string
+            sailings: number
+            boxes: number
+            averageFillPct: number | null
+            profitEur: number | null
+            profitPerBoxEur: number | null
+            profitKnown: number
+            sailed: number
+            rolled: number
+            toTell: number
+            told: number
+        }[]
+        sailingsLeft: number
+        enough: boolean
+        noDate: number
+    }
+
+    /**
+     * The month-end accrual list of Co-Loading box costs (Owl Council 2, F10). Managers only.
+     */
+    export interface MonthAccruals {
+        month: string
+        from: string
+        to: string
+        monthOpen: boolean
+        sailings: number
+        bookedInFull: number
+        rows: {
+            sailingId: string
+            serviceId: string
+            serviceName: string
+            name: string
+            departureDate: string
+            stage: string
+            containers: number
+            group: "nothing_booked" | "part_booked" | "no_costs" | "not_read"
+            estimate: EarningsAmount | null
+            costsNotSet: number
+            missingCurrencies: string[]
+            ratesProvisional: boolean
+            booked: EarningsAmount | null
+            toAccrue: EarningsAmount | null
+            stageBehind: boolean
+        }[]
+        toAccrueCzk: number
+    }
+
     export interface SupplierRatingEntry {
         id: string
         /**
@@ -31082,9 +31231,6 @@ export namespace interfaces {
     }
 
     /**
-     * A Master Job as the "From a master job" form shows it: its facts and container lines, and whether each is in the warehouse already.
-     */
-    /**
      * Who fills a service's box (Owl Council 2, S12).
      */
     export interface ServiceFillers {
@@ -31103,6 +31249,9 @@ export namespace interfaces {
         }[]
     }
 
+    /**
+     * A Master Job as the "From a master job" form shows it: its facts and container lines, and whether each is in the warehouse already.
+     */
     export interface MasterJobBoxItem {
         id: string
         mczNumber: string

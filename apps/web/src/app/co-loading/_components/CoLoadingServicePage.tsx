@@ -19,6 +19,7 @@ import { ScheduleModal } from "./ScheduleModal";
 import { transitWords } from "../_lib/sailings";
 import { ServiceMoneyModal } from "./ServiceMoneyModal";
 import { ServiceTrendCard } from "./ServiceTrendCard";
+import { ServiceMonthsCard } from "./ServiceMonthsCard";
 import { ServiceFillersCard } from "./ServiceFillersCard";
 import { CoLoadingSailings } from "./CoLoadingSailings";
 import { CoLoadingServiceShipments } from "./CoLoadingServiceShipments";
@@ -153,6 +154,8 @@ export function CoLoadingServicePage() {
               <CoLoadingSailings serviceId={service.id} closed={!!service.closedAt} frequency={service.frequency} />
               {/* How the service's last sailings did: managers only, as all of its money. */}
               {isManager && <ServiceTrendCard serviceId={service.id} />}
+              {/* The service month by month (Owl Council 2, M4): managers only, as its money. */}
+              {isManager && <ServiceMonthsCard serviceId={service.id} />}
               <ServiceFillersCard serviceId={service.id} serviceName={service.name} />
               {service.serviceName && <WaitingShipments serviceId={service.id} serviceName={service.serviceName} serviceMode={service.mode} closed={!!service.closedAt} />}
               {service.serviceName ? (

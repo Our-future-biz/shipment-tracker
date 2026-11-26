@@ -6,7 +6,8 @@ import type { CustomerInvoiceRecord } from "../schemas/customerInvoice.schema";
 import type { CustomerNoteRecord } from "../schemas/customerNote.schema";
 import type { CustomerSiteRecord } from "../schemas/customerSite.schema";
 import type { CustomerSupplierRatingRecord } from "../schemas/customerSupplierRating.schema";
-import type { AddressItem, ContactItem, CustomerItem, CustomerSiteItem, DocumentItem, InvoiceItem, NoteItem, SupplierRatingEntry, SupplierTerms } from "../interfaces/interfaces";
+import type { CustomerScreeningRecord } from "../schemas/customerScreening.schema";
+import type { AddressItem, ContactItem, CustomerItem, CustomerSiteItem, DocumentItem, InvoiceItem, NoteItem, ScreeningEntry, SupplierRatingEntry, SupplierTerms } from "../interfaces/interfaces";
 import { dateOutput } from "./dates";
 import { customerLogoUrl } from "./logoUrl";
 
@@ -56,6 +57,10 @@ export const toCustomerItem = (r: CustomerItemRow | CustomerRecord): CustomerIte
   supplierRatingReason: r.supplierRatingReason,
   supplierRatingBy: r.supplierRatingBy,
   supplierRatingAt: r.supplierRatingAt ? iso(r.supplierRatingAt) : null,
+  screening:
+    r.screeningResult && r.screenedAt
+      ? { result: r.screeningResult, lists: r.screeningLists, note: r.screeningNote, by: r.screenedBy, at: iso(r.screenedAt) }
+      : null,
   supplierTerms: toSupplierTerms(r),
   approvalStatus: r.approvalStatus,
   createdAt: iso(r.createdAt),
@@ -71,6 +76,15 @@ export const toSupplierTerms = (r: CustomerItemRow | CustomerRecord): SupplierTe
   bankAccounts: r.supplierBankAccounts,
   bankAccountsChangedAt: r.supplierBankAccountsChangedAt ? iso(r.supplierBankAccountsChangedAt) : null,
   bankAccountsChangedBy: r.supplierBankAccountsChangedBy,
+});
+
+export const toScreeningEntry = (r: CustomerScreeningRecord): ScreeningEntry => ({
+  id: r.id,
+  result: r.result,
+  lists: r.lists,
+  note: r.note,
+  by: r.screenedBy,
+  at: iso(r.createdAt),
 });
 
 export const toSupplierRatingEntry = (r: CustomerSupplierRatingRecord): SupplierRatingEntry => ({

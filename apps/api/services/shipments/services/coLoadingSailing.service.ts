@@ -1,6 +1,6 @@
 import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
-import { fx, invoicing } from "~encore/clients";
+import { customers, fx, invoicing } from "~encore/clients";
 import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
@@ -30,7 +30,10 @@ import { arrivalOf } from "../lib/coLoadingSettings";
 import { serviceFillers, type ServiceFillers } from "../lib/coLoadingFillers";
 import { coLoadingLogRepository } from "../repositories/coLoadingLog.repository";
 import { shipmentCustomerNoticeRepository } from "../repositories/shipmentCustomerNotice.repository";
-import { notToldCount } from "../lib/coLoadingNotices";
+import { notToldCount, rolledRows, sailedRows } from "../lib/coLoadingNotices";
+import { monthSailings, serviceMonths, type ServiceMonths } from "../lib/coLoadingMonths";
+import { accrualDays, monthAccruals, type MonthAccruals } from "../lib/coLoadingAccruals";
+import { partyIdsOf, sailingScreening, type LastScreening, type SailingScreening, type ShipmentParties } from "../lib/coLoadingScreening";
 
 /** The service's transit days, as a sailing's arrival is worked out from them (Owl Council 2, S7). */
 type Transit = { transitDays: number | null; hubDays: number | null } | null | undefined;
@@ -56,6 +59,9 @@ const toItem = (r: CoLoadingSailingRecord, transit?: Transit): CoLoadingSailingI
 
 /** How many shipments' money Invoicing answers in one call. */
 const MONEY_AT_ONCE = 500;
+
+/** How many companies' screening the Customer Database is asked for in one call. */
+const SCREENING_AT_ONCE = 2000;
 
 /** How many days' rates the list of sailings reads at once: the rates service's connections are shared by every page. */
 const RATE_DAYS_AT_ONCE = 4;
@@ -211,12 +217,6 @@ class CoLoadingSailingService {
   }
 
   /**
-   * The service's trend (Council Outlay 14, B5): its last sailings that have left, with how full
-   * each was, what it made and whether it covered its box. Live figures, worked out as the list of
-   * sailings works out its profits - for those sailings only, chosen first (lib/coLoadingServiceMoney
-   * trendSailings). For managers: the controller lets only them ask.
-   */
-  /**
    * Who fills the service's box, and who is missing (Owl Council 2, S12): its customers by W/M over
    * its last eight sailings that left, and those not seen for four weeks. No money: for everyone.
    */
@@ -230,6 +230,12 @@ class CoLoadingSailingService {
     );
   }
 
+  /**
+   * The service's trend (Council Outlay 14, B5): its last sailings that have left, with how full
+   * each was, what it made and whether it covered its box. Live figures, worked out as the list of
+   * sailings works out its profits - for those sailings only, chosen first (lib/coLoadingServiceMoney
+   * trendSailings). For managers: the controller lets only them ask.
+   */
   async trend(serviceId: string, companyId: string): Promise<ServiceTrend> {
     const service = await coLoadingServiceService.get(serviceId, companyId);
     const day = today();
@@ -238,6 +244,122 @@ class CoLoadingSailingService {
       chosen.map(({ row, fullPct, earnings }) => ({ sailingId: row.id, name: [row.vessel, row.voyage].filter(Boolean).join(" "), departureDate: row.departureDate, stage: row.stage, createdAt: row.createdAt, fullPct, earnings })),
       day,
     );
+  }
+
+  /**
+   * The service month by month (Owl Council 2, M4): boxes sailed, average fill, profit per box,
+   * shipments rolled, customers told - over the last twelve months, for the sailings that have left.
+   * Live figures, worked out as the trend works them out, for those sailings only (chosen first). For
+   * managers: the controller lets only them ask.
+   */
+  async months(serviceId: string, companyId: string): Promise<ServiceMonths> {
+    const service = await coLoadingServiceService.get(serviceId, companyId);
+    const day = today();
+    const all = await repo.listByService(serviceId, companyId);
+    const chosen = monthSailings(all, day);
+    const [withMoney, told] = await Promise.all([this.earningsOf(chosen, [service], companyId), this.toldOf(chosen, companyId)]);
+    return serviceMonths(
+      withMoney.map(({ row, fullPct, earnings }) => ({
+        sailingId: row.id,
+        departureDate: row.departureDate,
+        stage: row.stage,
+        containers: row.containerCount,
+        fullPct,
+        earnings,
+        ...(told.get(row.id) ?? { sailed: 0, sailedTold: 0, rolled: 0, rolledTold: 0 }),
+      })),
+      all,
+      day,
+    );
+  }
+
+  /** Of each of these sailings: its shipments that sailed and those rolled on from it, and how many of their customers were told - as its "Customers to tell" reads it. */
+  private async toldOf(sailings: readonly CoLoadingSailingRecord[], companyId: string): Promise<Map<string, { sailed: number; sailedTold: number; rolled: number; rolledTold: number }>> {
+    const out = new Map<string, { sailed: number; sailedTold: number; rolled: number; rolledTold: number }>();
+    if (sailings.length === 0) return out;
+    const links = await coLoadingLogRepository.noticeLinksOf(sailings.map((s) => s.id), companyId);
+    const ids = [...new Set(links.map((l) => l.shipmentId))];
+    const told = async (kind: string) => (await shipmentCustomerNoticeRepository.ofKind(ids, kind, companyId)).map((n) => ({ shipmentId: n.shipmentId, toldAt: n.createdAt, toldByName: "", channel: n.channel }));
+    const [sailedNotices, rolledNotices] = await Promise.all([told("sailed"), told("rolled")]);
+    for (const s of sailings) {
+      const own = links.filter((l) => l.sailingId === s.id).map((l) => ({ ...l, movedTo: "" }));
+      // Nobody is told a sailing has sailed before it is set to Departed: its "sailed" list opens with that stage, as its own list does.
+      const sailed = stageHasLeft(s.stage) ? sailedRows(own, sailedNotices, CANCELLED_STATUS) : [];
+      const rolled = rolledRows(own, rolledNotices, CANCELLED_STATUS);
+      out.set(s.id, { sailed: sailed.length, sailedTold: sailed.filter((r) => r.told).length, rolled: rolled.length, rolledTold: rolled.filter((r) => r.told).length });
+    }
+    return out;
+  }
+
+  /**
+   * The month-end accrual list (Owl Council 2, F10): the company's sailings of every service - a
+   * closed one's too - that departed in the month, with box costs estimated and not booked in full on
+   * their shipments, and those with no box costs at all. The running month is read to today. For
+   * managers: the controller lets only them ask.
+   */
+  async accruals(month: string, companyId: string): Promise<MonthAccruals> {
+    const days = accrualDays(month, today());
+    if ("error" in days) throw APIError.invalidArgument(days.error);
+    const rows = await repo.departedBetween(companyId, days.from, days.to);
+    const services = await coLoadingServiceService.list(companyId, "manager");
+    const withMoney = await this.earningsOf(rows, services, companyId);
+    return monthAccruals(
+      month,
+      days,
+      withMoney.map(({ row, earnings }) => ({
+        sailingId: row.id,
+        serviceId: row.serviceId,
+        serviceName: services.find((x) => x.id === row.serviceId)?.name ?? "",
+        name: [row.vessel, row.voyage].filter(Boolean).join(" "),
+        departureDate: row.departureDate!,
+        stage: row.stage,
+        containers: row.containerCount,
+        earnings,
+      })),
+    );
+  }
+
+  /**
+   * The parties the sailing carries and how each stands in sanctions screening (Owl Council 2, C9):
+   * each counted shipment's Customer, Shipper and Consignee. For everyone: no money. Not read - and
+   * so not flagged - when the Customer Database does not answer.
+   */
+  async screening(id: string, companyId: string): Promise<SailingScreening> {
+    const sailing = await this.get(id, companyId);
+    const parties = await repo.partiesOf([sailing.id], companyId);
+    return sailingScreening(parties, await this.lastScreenings(parties, companyId), today(), CANCELLED_STATUS);
+  }
+
+  /** The screening marks of these sailings for the board: how many parties are not screened and how many matched. Null when it could not be read. */
+  private async screeningMarksOf(sailings: readonly CoLoadingSailingRecord[], companyId: string): Promise<Map<string, { unscreened: number; hits: number }> | null> {
+    if (sailings.length === 0) return new Map();
+    const parties = await repo.partiesOf(sailings.map((s) => s.id), companyId);
+    const last = await this.lastScreenings(parties, companyId);
+    if (!last) return null;
+    const day = today();
+    return new Map(
+      sailings.map((s) => {
+        const own = sailingScreening(parties.filter((p) => p.sailingId === s.id), last, day, CANCELLED_STATUS);
+        return [s.id, { unscreened: own.unscreened, hits: own.hits }];
+      }),
+    );
+  }
+
+  /** The last screening of every Customer Database company these shipments name, by id; null when the Customer Database could not be read. */
+  private async lastScreenings(parties: readonly ShipmentParties[], companyId: string): Promise<Map<string, LastScreening> | null> {
+    const ids = partyIdsOf(parties);
+    const out = new Map<string, LastScreening>();
+    if (ids.length === 0) return out;
+    try {
+      for (let i = 0; i < ids.length; i += SCREENING_AT_ONCE) {
+        const { parties: found } = await customers._internalScreeningOf({ customerIds: ids.slice(i, i + SCREENING_AT_ONCE) });
+        for (const p of found) out.set(p.id.toLowerCase(), p);
+      }
+      return out;
+    } catch (err) {
+      log.warn(err, "Co-Loading: the parties' screening could not be read", { companyId, parties: ids.length });
+      return null;
+    }
   }
 
   /** These sailings with their earnings, read together (see `profits`); `services` holds the service of each. */
@@ -283,7 +405,6 @@ class CoLoadingSailingService {
     }
   }
 
-  /** One sailing for its page: with the containers that have box costs a person set, which decide who may edit it (K13). No money. */
   /** The service's transit days; none when it cannot be read (the sailing shows no arrival then). */
   private async transitOf(serviceId: string, companyId: string): Promise<Transit> {
     try {
@@ -293,6 +414,7 @@ class CoLoadingSailingService {
     }
   }
 
+  /** One sailing for its page: with the containers that have box costs a person set, which decide who may edit it (K13). No money. */
   async page(id: string, companyId: string): Promise<CoLoadingSailingItem> {
     const sailing = await this.get(id, companyId);
     return { ...sailing, costedContainers: await boxCostRepo.costedContainers(sailing.id, companyId) };
@@ -449,7 +571,7 @@ class CoLoadingSailingService {
     // The boxes on the water (Owl Council 2, L6): left and not yet devanned, where most of an import box's work is.
     const water = await repo.onTheWaterOfServices(services.map((s) => s.id), companyId);
     const all = [...coming, ...water];
-    const [cargo, notTold] = await Promise.all([repo.boxShipmentsOf(all.map((c) => c.id), companyId), this.notToldOf(all, companyId)]);
+    const [cargo, notTold, screening] = await Promise.all([repo.boxShipmentsOf(all.map((c) => c.id), companyId), this.notToldOf(all, companyId), this.screeningMarksOf(all, companyId)]);
     const row = (c: CoLoadingSailingRecord) => {
       const service = services.find((s) => s.id === c.serviceId);
       if (!service) return [];
@@ -464,6 +586,8 @@ class CoLoadingSailingService {
           dangerous: box.rows.filter((r) => r.counted && r.dangerous).length,
           ...(notTold ? { notTold: notTold.get(c.id) ?? 0 } : {}),
           shortShipped: box.rows.filter((r) => r.counted && r.loadState === "short_shipped").length,
+          // Its parties not screened, and those that matched (Owl Council 2, C9); left out when the Customer Database did not answer.
+          ...(screening ? { screening: screening.get(c.id) ?? { unscreened: 0, hits: 0 } } : {}),
         },
       ];
     };

@@ -183,6 +183,8 @@ export const useCustomer = (id: string | null) => {
     canRateSupplier: query.data?.canRateSupplier ?? false,
     /** Whether the signed-in user may change its payment terms and VAT / bank details (a manager, and it is a supplier). */
     canEditSupplierTerms: query.data?.canEditSupplierTerms ?? false,
+    /** Whether the signed-in user may set the company back to clear after a screening match (a manager). */
+    canClearScreening: query.data?.canClearScreening ?? false,
     supplierTermsFromTrucking: query.data?.supplierTermsFromTrucking ?? false,
     /** Never saved here and Trucking's copy could not be read: not to be edited until a reload reads it. */
     supplierTermsUnavailable: query.data?.supplierTermsUnavailable ?? false,

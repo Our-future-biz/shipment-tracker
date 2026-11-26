@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, type Tx } from "../db/db";
 import {
@@ -14,6 +14,7 @@ import { coLoadingBoxCostRepository } from "./coLoadingBoxCost.repository";
 import { serviceNameKey, waitingForBox } from "./shipment.repository";
 import type { BoxShipment } from "../lib/boxUtilization";
 import type { SailingDetails, SailingFacts } from "../lib/coLoadingSailing";
+import type { ShipmentParties } from "../lib/coLoadingScreening";
 
 /** A change of a sailing that moves its box costs, as the record of changes keeps it (lib/coLoadingBoxCosts sailingDetailChanges). */
 export interface SailingChange {
@@ -673,6 +674,45 @@ class CoLoadingSailingRepository {
       else bySailing.set(sailingId, [shipment]);
     }
     return bySailing;
+  }
+
+  /**
+   * The parties of these sailings' live shipments (Owl Council 2, C9): Customer, Shipper and
+   * Consignee, each with its Customer Database id where one was picked. One read whatever the
+   * number of sailings.
+   */
+  async partiesOf(sailingIds: string[], companyId: string): Promise<(ShipmentParties & { sailingId: string })[]> {
+    if (sailingIds.length === 0) return [];
+    return db
+      .select({
+        sailingId: links.sailingId,
+        shipmentId: shipmentTable.id,
+        jobNumber: shipmentTable.jobNumber,
+        status: shipmentTable.status,
+        customerId: shipmentTable.customerId,
+        customer: shipmentTable.customer,
+        shipperId: shipmentTable.shipperId,
+        shipper: shipmentTable.shipper,
+        consigneeId: shipmentTable.consigneeId,
+        consignee: shipmentTable.consignee,
+      })
+      .from(links)
+      .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))
+      .where(and(eq(links.companyId, companyId), inArray(links.sailingId, sailingIds), isNull(links.deletedAt), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
+      .orderBy(asc(shipmentTable.jobNumber));
+  }
+
+  /**
+   * The company's sailings, of every service, whose departure date falls between `from` and `to`
+   * (YYYY-MM-DD, both counted): a month's departures (Owl Council 2, F10).
+   */
+  async departedBetween(companyId: string, from: string, to: string): Promise<CoLoadingSailingRecord[]> {
+    return db
+      .select()
+      .from(sailings)
+      .where(and(eq(sailings.companyId, companyId), isNull(sailings.deletedAt), gte(sailings.departureDate, from), lte(sailings.departureDate, to)))
+      .orderBy(asc(sailings.departureDate), asc(sailings.createdAt))
+      .limit(2000);
   }
 
   /** The sailing's live shipments with the facts a sailing shares with them: vessel, voyage, dates and ports. By job number. */

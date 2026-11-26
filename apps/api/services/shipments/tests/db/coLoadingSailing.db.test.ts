@@ -674,3 +674,37 @@ describe("the board's reads (Owl Council 2, S2, L6)", () => {
     expect(await coLoadingLogRepository.noticeLinksOf([], companyId)).toEqual([]);
   });
 });
+
+describe("the reads of the month view, the accrual list and the screening mark (Owl Council 2, M4, F10, C9)", () => {
+  it("reads the parties of several sailings' live shipments: the ids picked from the Customer Database and the names as typed", async () => {
+    const companyId = randomUUID();
+    const [x, y] = [await newSailing(companyId), await newSailing(companyId)];
+    const [customerId, shipperId] = [randomUUID(), randomUUID()];
+    const a = await newShipment(companyId, { jobNumber: "CZLCLA1", customerId, customer: "Acme s.r.o.", shipperId, shipper: "Ningbo Tools", consignee: "Typed Ltd" });
+    const b = await newShipment(companyId, { jobNumber: "CZLCLB1", customer: "Beta" });
+    const gone = await newShipment(companyId, { jobNumber: "CZLCLC1" });
+    await repo.link(x.id, [a.id, gone.id], companyId, JANA, open);
+    await repo.link(y.id, [b.id], companyId, JANA, open);
+    await repo.unlink(x.id, gone.id, companyId, JANA);
+    const parties = await repo.partiesOf([x.id, y.id], companyId);
+    expect(parties.map((p) => [p.sailingId === x.id ? "x" : "y", p.jobNumber, p.customerId, p.customer, p.shipperId, p.shipper, p.consigneeId, p.consignee])).toEqual([
+      ["x", "CZLCLA1", customerId, "Acme s.r.o.", shipperId, "Ningbo Tools", null, "Typed Ltd"],
+      ["y", "CZLCLB1", null, "Beta", null, "", null, ""],
+    ]);
+    expect(await repo.partiesOf([x.id], randomUUID())).toEqual([]);
+    expect(await repo.partiesOf([], companyId)).toEqual([]);
+  });
+
+  it("finds a month's departures of every service, the first and the last day counted, the company's own only", async () => {
+    const companyId = randomUUID();
+    const first = await newSailing(companyId, { serviceId: randomUUID(), departureDate: "2026-10-01" });
+    const last = await newSailing(companyId, { serviceId: randomUUID(), departureDate: "2026-10-31" });
+    await newSailing(companyId, { departureDate: "2026-09-30" });
+    await newSailing(companyId, { departureDate: "2026-11-01" });
+    await newSailing(companyId, { departureDate: null });
+    await newSailing(randomUUID(), { departureDate: "2026-10-15" });
+    const removed = await newSailing(companyId, { departureDate: "2026-10-15" });
+    await db.update(sailings).set({ deletedAt: new Date() }).where(eq(sailings.id, removed.id));
+    expect((await repo.departedBetween(companyId, "2026-10-01", "2026-10-31")).map((r) => r.id)).toEqual([first.id, last.id]);
+  });
+});

@@ -85,3 +85,28 @@ describe("customers not told, and the boxes on the water (Owl Council 2, S2, L6)
     expect(waterAttention({ cutoffDate: null, departureDate: "2026-11-12", stage: "arrived", shortShipped: 0, notTold: 0 })).toEqual([]);
   });
 });
+
+describe("the parties' sanctions screening on a sailing (Owl Council 2, C9)", () => {
+  const TODAY = "2026-11-26";
+
+  it("marks a coming sailing red for a party that matched and amber for those not screened", () => {
+    const flags = sailingAttention({ cutoffDate: null, departureDate: "2026-12-10", dangerous: 1, screening: { unscreened: 2, hits: 1 } }, TODAY);
+    expect(flags.map((f) => [f.key, f.tone, f.text])).toEqual([
+      ["screening-hit", "red", "1 party matched in screening"],
+      ["dangerous", "amber", "1 dangerous shipment"],
+      ["screening", "amber", "2 parties not screened"],
+    ]);
+  });
+
+  it("keeps a match on a sailing that has left and on the water, but no longer asks for the screening of the rest", () => {
+    const gone = { cutoffDate: null, departureDate: "2026-11-20", stage: "departed", screening: { unscreened: 3, hits: 2 } };
+    expect(texts(sailingAttention(gone, TODAY))).toEqual(["2 parties matched in screening"]);
+    expect(texts(waterAttention(gone))).toEqual(["2 parties matched in screening"]);
+    expect(texts(sailingAttention({ ...gone, stage: "open" }, TODAY))).toEqual(["Departure date passed, still open", "2 parties matched in screening"]);
+  });
+
+  it("marks nothing when all are screened, or when the screening could not be read", () => {
+    expect(sailingAttention({ cutoffDate: null, departureDate: "2026-12-10", screening: { unscreened: 0, hits: 0 } }, TODAY)).toEqual([]);
+    expect(sailingAttention({ cutoffDate: null, departureDate: "2026-12-10", screening: null }, TODAY)).toEqual([]);
+  });
+});

@@ -17,6 +17,7 @@ import { byCutoff, sailingAttention, serviceAttention } from "../_lib/attention"
 import { cutoffWords, sailingTitle } from "../_lib/sailings";
 import { AttentionChips } from "./AttentionChips";
 import { CoLoadingSettingsModal } from "./CoLoadingSettingsModal";
+import { AccrualsModal } from "./AccrualsModal";
 import { SailingsBoard } from "./SailingsBoard";
 import { NewServiceModal } from "./NewServiceModal";
 
@@ -33,6 +34,7 @@ export function CoLoadingOverview() {
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [accrualsOpen, setAccrualsOpen] = useState(false);
   const shown = useMemo(() => tilesInOrder(searchServices(services, query)), [services, query]);
   // Two views of the same work (Council Outlay 14, A6): the services as tiles, or every coming sailing in one table. Kept in the address (?view=sailings).
   const router = useRouter();
@@ -96,7 +98,13 @@ export function CoLoadingOverview() {
             />
           </div>
           {/* Settings: the share of a box planned with. Everyone sees it; managers change it. */}
-          <div className="flex shrink-0 justify-end min-w-[124px] max-sm:min-w-0">
+          <div className="flex shrink-0 justify-end gap-2 min-w-[124px] max-sm:min-w-0">
+            {/* The month-end accrual list finance needs (Owl Council 2, F10): managers only, as all of the money. */}
+            {isManager && (
+              <button type="button" onClick={() => setAccrualsOpen(true)} className={BTN}>
+                Month-end accruals
+              </button>
+            )}
             <button type="button" onClick={() => setSettingsOpen(true)} className={BTN}>
               <SettingOutlined />
               Settings
@@ -179,6 +187,7 @@ export function CoLoadingOverview() {
       </div>
 
       <CoLoadingSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      {isManager && <AccrualsModal open={accrualsOpen} onClose={() => setAccrualsOpen(false)} />}
       <NewServiceModal
         open={adding}
         onClose={() => setAdding(false)}

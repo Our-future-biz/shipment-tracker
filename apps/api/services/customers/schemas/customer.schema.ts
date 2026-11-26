@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { pgTable, text, integer, smallint, numeric, date, index, uniqueIndex, check, uuid, timestamp, boolean } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
+import type { ScreeningResult } from "../../../lib/screening";
 import type { CustomerLabel, CustomerLanguage, CustomerRole, CustomerStatus, RiskLevelOverride, SupplierApprovalDecision, SupplierApprovalStatus } from "../interfaces/interfaces";
 
 export const customerTable = pgTable(
@@ -96,6 +97,17 @@ export const customerTable = pgTable(
     // When the one who asked opened the answer in their bell.
     approvalAnswerSeenAt: timestamp("approval_answer_seen_at", { withTimezone: true }),
 
+    // — Sanctions screening (Owl Council 2, C9): the last check of the company against the sanctions lists —
+    // Kept by whoever checked: the app checks no list itself. "" = never screened; every screening is
+    // also kept in customer_screening. A clear one counts for a year (lib/screening).
+    screeningResult: text("screening_result").$type<"" | ScreeningResult>().notNull().default(""),
+    screeningLists: text("screening_lists").notNull().default(""),
+    screeningNote: text("screening_note").notNull().default(""),
+    // The e-mail of who screened it, as a person is recorded, and the user (another database, so no foreign key).
+    screenedBy: text("screened_by").notNull().default(""),
+    screenedByUserId: uuid("screened_by_user_id"),
+    screenedAt: timestamp("screened_at", { withTimezone: true }),
+
     // — Logo + website (logo stored as base64 data URL in Postgres) —
     companyWebsite: text("company_website").notNull().default(""),
     logoData: text("logo_data").notNull().default(""),
@@ -131,6 +143,7 @@ export const customerTable = pgTable(
     check("customer_language_check", sql`${table.language} IN ('cs', 'en')`),
     check("customer_supplier_rating_check", sql`${table.supplierRating} BETWEEN 0 AND 5`),
     check("customer_approval_status_check", sql`${table.approvalStatus} IN ('', 'pending', 'declined')`),
+    check("customer_screening_result_check", sql`${table.screeningResult} IN ('', 'clear', 'possible_match', 'match')`),
     check("customer_approval_decision_check", sql`${table.approvalDecision} IN ('', 'approved', 'declined')`),
     // The Company approval list: what waits, and what was answered lately.
     index("customer_approval_idx").on(table.companyId, table.approvalRequestedAt).where(sql`approval_requested_at IS NOT NULL`),

@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Spin } from "antd";
 import { BackLink } from "@/components/BackLink";
-import { useCoLoadingSailing, useCoLoadingService, useSailingEarnings, useSailingUtilization } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingSailing, useCoLoadingService, useSailingEarnings, useSailingScreening, useSailingUtilization } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { businessToday, formatDate } from "@/lib/date";
@@ -19,6 +19,7 @@ import { BoxFillChip } from "./BoxFillChip";
 import { EditSailingModal } from "./EditSailingModal";
 import { SailingLogTab } from "./SailingLogTab";
 import { SailingMasterJobCard } from "./SailingMasterJobCard";
+import { SailingScreeningCard } from "./SailingScreeningCard";
 import { SailingStageControl } from "./SailingStageControl";
 import { BoxUtilizationTab } from "./BoxUtilizationTab";
 import { EarningsTab } from "./EarningsTab";
@@ -77,11 +78,13 @@ export function CoLoadingSailingPage() {
   // A failed read says so (profitGlance of nothing); while it is still being read, a dash.
   const profit = earnings ? profitGlance(sailingProfitOf(sailing?.id ?? "", earnings)) : earningsFailed ? profitGlance(null) : null;
   const [editing, setEditing] = useState(false);
+  // The parties' sanctions screening (Owl Council 2, C9): a match or a party not screened is marked on every tab.
+  const { screening } = useSailingScreening(sailing?.id ?? "");
   // What needs a look on this sailing, on every tab (Council Outlay 14, A7). Managers also hear of a box with no costs close to departure.
   const flags =
     sailing && box
       ? sailingAttention(
-          { ...sailing, fill: fillOfBox(box), cancelled: box.notCounted, dangerous: box.rows.filter((r) => r.counted && r.dangerous).length },
+          { ...sailing, fill: fillOfBox(box), cancelled: box.notCounted, dangerous: box.rows.filter((r) => r.counted && r.dangerous).length, screening: screening?.read ? screening : null },
           businessToday(),
           isManager && earnings ? sailingProfitOf(sailing.id, earnings).boxCostsSet : undefined,
         )
@@ -209,6 +212,7 @@ export function CoLoadingSailingPage() {
           service ? (
             <div className="flex flex-col gap-4">
               <SailingMasterJobCard sailingId={sailing.id} sailingName={sailingTitle(sailing)} closed={!!service.closedAt} />
+              <SailingScreeningCard sailingId={sailing.id} />
               <SailingShipmentsTab
               sailing={sailing}
               serviceLabel={service.name}

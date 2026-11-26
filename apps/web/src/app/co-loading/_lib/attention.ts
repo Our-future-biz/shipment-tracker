@@ -32,10 +32,23 @@ export interface AttentionSailing {
   notTold?: number;
   /** Counted shipments marked Short-shipped that are still on it. */
   shortShipped?: number;
+  /** Its parties not screened for sanctions (never, or not within the year), and those that matched (Owl Council 2, C9); left out when not read. */
+  screening?: { unscreened: number; hits: number } | null;
 }
 
 /** The mark for customers nobody has told yet (Owl Council 2, S2); none when all were told, or the count was not read. */
 const notToldFlag = (s: AttentionSailing): AttentionFlag[] => ((s.notTold ?? 0) > 0 ? [{ key: "told", tone: "amber", text: many(s.notTold!, "customer not told", "customers not told") }] : []);
+
+/**
+ * A party whose screening matched (Owl Council 2, C9): red on every sailing, coming or gone - one
+ * listed party holds the whole box.
+ */
+const screeningHitFlag = (s: AttentionSailing): AttentionFlag[] =>
+  (s.screening?.hits ?? 0) > 0 ? [{ key: "screening-hit", tone: "red", text: `${many(s.screening!.hits, "party", "parties")} matched in screening` }] : [];
+
+/** Parties nobody has screened, or not within the year: amber, on a sailing still to leave. */
+const unscreenedFlag = (s: AttentionSailing): AttentionFlag[] =>
+  (s.screening?.unscreened ?? 0) > 0 ? [{ key: "screening", tone: "amber", text: `${many(s.screening!.unscreened, "party", "parties")} not screened` }] : [];
 
 /**
  * The marks of a sailing on the water (Owl Council 2, L6) - set to Departed or Arrived, not yet
@@ -45,20 +58,21 @@ const notToldFlag = (s: AttentionSailing): AttentionFlag[] => ((s.notTold ?? 0) 
 export function waterAttention(s: AttentionSailing): AttentionFlag[] {
   const flags: AttentionFlag[] = [];
   if ((s.shortShipped ?? 0) > 0) flags.push({ key: "short", tone: "red", text: `${many(s.shortShipped!, "short-shipped shipment", "short-shipped shipments")} still on it` });
-  return [...flags, ...notToldFlag(s)];
+  return [...screeningHitFlag(s), ...flags, ...notToldFlag(s)];
 }
 
 /**
  * A sailing's marks, the most pressing first. `today` is YYYY-MM-DD. `boxCostsSet` only for
  * managers (the others never learn whether costs are set): undefined leaves that mark out.
- * A sailing that has left is done: it gets no marks, but for a stage left behind its date.
+ * A sailing that has left is done: it gets no marks, but for a stage left behind its date and a
+ * party that matched in screening.
  */
 export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet?: boolean): AttentionFlag[] {
   // Its date has passed and its stage was not moved on: the one thing a sailing that has left may still need (C3).
   // Red: until its date or its stage is moved, nothing can be moved onto it and no quote offers it (Owl Council 2, L5).
-  if (stageBehind(s, today)) return [{ key: "stage", tone: "red", text: `Departure date passed, still ${SAILING_STAGE_LABEL[stageOf(s)].toLowerCase()}` }, ...notToldFlag(s)];
-  if (sailingDeparted(s, today)) return [];
-  const flags: AttentionFlag[] = [];
+  if (stageBehind(s, today)) return [{ key: "stage", tone: "red", text: `Departure date passed, still ${SAILING_STAGE_LABEL[stageOf(s)].toLowerCase()}` }, ...screeningHitFlag(s), ...notToldFlag(s)];
+  if (sailingDeparted(s, today)) return screeningHitFlag(s);
+  const flags: AttentionFlag[] = [...screeningHitFlag(s)];
   const fill = s.fill ?? null;
   const over = [fill?.volume, fill?.weight].some((m) => m && (m.state === "over" || m.state === "beyond"));
   if (over) flags.push({ key: "over", tone: "red", text: "Over the limit" });
@@ -67,6 +81,7 @@ export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet
   else if (cutoff === "near") flags.push({ key: "cutoff", tone: "amber", text: `Cut-off ${cutoffWords(s.cutoffDate, today)}` });
   if (fill && fill.missing > 0) flags.push({ key: "missing", tone: "amber", text: `${fill.missing} without weight or volume` });
   if ((s.dangerous ?? 0) > 0) flags.push({ key: "dangerous", tone: "amber", text: many(s.dangerous!, "dangerous shipment", "dangerous shipments") });
+  flags.push(...unscreenedFlag(s));
   if (boxCostsSet === false && s.departureDate && daysBetween(today, s.departureDate) <= BOX_COSTS_DUE_DAYS) flags.push({ key: "costs", tone: "amber", text: "No box costs yet" });
   if ((s.cancelled ?? 0) > 0) flags.push({ key: "cancelled", tone: "slate", text: `${many(s.cancelled!, "cancelled shipment", "cancelled shipments")} still linked` });
   if (!s.departureDate) flags.push({ key: "departure", tone: "slate", text: "No departure date" });

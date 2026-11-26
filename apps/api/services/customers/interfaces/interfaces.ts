@@ -192,6 +192,8 @@ export interface CustomerItem {
   supplierRatingBy: string;
   /** When it was set (ISO); null when not rated. */
   supplierRatingAt: string | null;
+  /** Its last sanctions screening (Owl Council 2, C9); null when it was never screened. */
+  screening?: CustomerScreening | null;
   /** Only in the list: when the latest Communication entry was made (ISO), null when there is none. */
   lastContactAt?: string | null;
   /** A supplier's terms and checks (what we pay it, and the VAT register checks); defaults for a company that is none. */
@@ -209,6 +211,8 @@ export interface CustomerDetail {
   canRateSupplier: boolean;
   /** Whether the signed-in user may change its payment terms and VAT / bank details: a manager, and the company is a supplier. */
   canEditSupplierTerms: boolean;
+  /** Whether the signed-in user may set the company back to clear after a screening found a match (Owl Council 2, C9): a manager. */
+  canClearScreening: boolean;
   /**
    * The haulier's terms were never saved here, so `customer.supplierTerms` are Trucking's copy (until the
    * one-off copy, or the first save here, keeps them in the Customer Database).
@@ -270,6 +274,34 @@ export interface SupplierFacts {
   approvalStatus: string;
   /** 0–5 stars; null when not rated. */
   rating: number | null;
+}
+
+/** What a sanctions screening found (lib/screening). */
+export type ScreeningResultValue = "clear" | "possible_match" | "match";
+
+/** A company's sanctions screening as it was recorded (Owl Council 2, C9): the app checks no list, it keeps the word of who checked. */
+export interface CustomerScreening {
+  result: ScreeningResultValue;
+  /** The lists it was checked against, as typed: "EU, UN, OFAC". */
+  lists: string;
+  note: string;
+  /** The e-mail of who recorded it. */
+  by: string;
+  /** When (ISO). */
+  at: string;
+}
+
+/** One screening of the company's history, newest first. */
+export interface ScreeningEntry extends CustomerScreening {
+  id: string;
+}
+
+/** A company's last screening as another service reads it, by id; never screened = result "" and no date. */
+export interface PartyScreening {
+  id: string;
+  companyName: string;
+  result: string;
+  screenedAt: string | null;
 }
 
 /** One change of a supplier's rating, as it was made. */

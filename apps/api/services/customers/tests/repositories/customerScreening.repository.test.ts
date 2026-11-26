@@ -1,0 +1,60 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// The screening write (Owl Council 2, C9), run against a stand-in for the database that records what each statement sets.
+const fake = vi.hoisted(() => {
+  const state = { sets: [] as Record<string, unknown>[], inserts: [] as Record<string, unknown>[], returning: [] as unknown[], locked: [] as unknown[], order: [] as string[] };
+  const tx = {
+    select: () => ({ from: () => ({ where: () => ({ for: async (mode: string) => { state.order.push(`lock:${mode}`); return state.locked; } }) }) }),
+    update: () => ({ set: (values: Record<string, unknown>) => { state.order.push("update"); state.sets.push(values); return { where: () => ({ returning: async () => state.returning }) }; } }),
+    insert: () => ({ values: async (values: Record<string, unknown>) => { state.inserts.push(values); } }),
+  };
+  const db = { transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) };
+  return { state, db };
+});
+
+vi.mock("../../db/db", () => ({ db: fake.db }));
+
+import { customerScreeningRepository } from "../../repositories/customerScreening.repository";
+
+const WRITE = { result: "clear" as const, lists: "EU, UN, OFAC", note: "", screenedBy: "petra@ourfuture.biz", screenedByUserId: "u1" };
+
+beforeEach(() => {
+  fake.state.sets = [];
+  fake.state.inserts = [];
+  fake.state.returning = [{ id: "c1" }];
+  fake.state.locked = [{ id: "c1", screeningResult: "match" }];
+  fake.state.order = [];
+});
+
+describe("recording a screening", () => {
+  it("judges it on what is stored under the row's lock, then writes the company and its history at the same moment", async () => {
+    const judged: string[] = [];
+    const row = await customerScreeningRepository.record("co", "c1", WRITE, (current) => {
+      judged.push(current);
+      fake.state.order.push("judge");
+    });
+    expect(row).toEqual({ id: "c1" });
+    expect(judged).toEqual(["match"]);
+    expect(fake.state.order).toEqual(["lock:update", "judge", "update"]);
+    const [set] = fake.state.sets;
+    expect(set).toMatchObject({ screeningResult: "clear", screeningLists: "EU, UN, OFAC", screeningNote: "", screenedBy: "petra@ourfuture.biz", screenedByUserId: "u1" });
+    expect(set!.screenedAt).toBeInstanceOf(Date);
+    expect(fake.state.inserts).toEqual([{ companyId: "co", customerId: "c1", ...WRITE, createdAt: set!.screenedAt, updatedAt: set!.screenedAt }]);
+  });
+
+  it("writes nothing when the judge refuses", async () => {
+    await expect(
+      customerScreeningRepository.record("co", "c1", WRITE, () => {
+        throw new Error("only a manager");
+      }),
+    ).rejects.toThrow("only a manager");
+    expect(fake.state.sets).toEqual([]);
+    expect(fake.state.inserts).toEqual([]);
+  });
+
+  it("keeps nothing for a company that is not there", async () => {
+    fake.state.locked = [];
+    expect(await customerScreeningRepository.record("co", "gone", WRITE, () => undefined)).toBeNull();
+    expect(fake.state.inserts).toEqual([]);
+  });
+});

@@ -481,6 +481,7 @@ class CustomerService {
       customer: { ...customer, supplierTerms: terms },
       canRateSupplier: canRateSupplier(role) && supplier,
       canEditSupplierTerms: canManageSupplierTerms(role) && supplier,
+      canClearScreening: canManageSales(role),
       supplierTermsFromTrucking: fromTrucking,
       supplierTermsUnavailable: truckingUnavailable,
     };

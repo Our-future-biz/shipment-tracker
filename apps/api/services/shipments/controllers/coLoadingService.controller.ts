@@ -4,6 +4,7 @@ import { getAuthData } from "~encore/auth";
 import { requireRole } from "../../../lib/rbac";
 import type { CoLoadingServiceItem, CoLoadingSettings, ServiceMoney, ServiceTrend } from "../interfaces/interfaces";
 import type { ServiceFillers } from "../lib/coLoadingFillers";
+import type { ServiceMonths } from "../lib/coLoadingMonths";
 import { coLoadingSailingService } from "../services/coLoadingSailing.service";
 import { coLoadingServiceService as service } from "../services/coLoadingService.service";
 
@@ -113,6 +114,15 @@ export const coLoadingServiceTrend = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/services/:id/trend" },
   async ({ id }: { id: string }): Promise<ServiceTrend> => {
     return coLoadingSailingService.trend(id, managers().companyID);
+  },
+);
+
+// The service month by month (Owl Council 2, M4): boxes sailed, average fill, profit per box, shipments
+// rolled, customers told, over the last twelve months. Managers only, as its money.
+export const coLoadingServiceMonths = api(
+  { expose: true, auth: true, method: "GET", path: "/co-loading/services/:id/months" },
+  async ({ id }: { id: string }): Promise<ServiceMonths> => {
+    return coLoadingSailingService.months(id, managers().companyID);
   },
 );
 

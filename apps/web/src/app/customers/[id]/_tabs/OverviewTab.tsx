@@ -9,6 +9,7 @@ import { CustomerHaulierCard } from "../_components/CustomerHaulierCard";
 import { CustomerMainContactCard } from "../_components/CustomerMainContactCard";
 import { CustomerRecentShipmentsCard } from "../_components/CustomerRecentShipmentsCard";
 import { CustomerRegistryCard } from "../_components/CustomerRegistryCard";
+import { CustomerScreeningCard } from "../_components/CustomerScreeningCard";
 import { CustomerSnapshotTiles } from "../_components/CustomerSnapshotTiles";
 import { CustomerSupplierRatingHistoryCard } from "../_components/CustomerSupplierRatingHistoryCard";
 import { CustomerSupplierTariffsCard } from "../_components/CustomerSupplierTariffsCard";
@@ -53,6 +54,8 @@ export function OverviewTab({ customerId, onSelectTab }: OverviewTabProps) {
 
       <div className="space-y-5">
         <CustomerMainContactCard customerId={customerId} onSelectTab={onSelectTab} />
+        {/* Who checked the company against the sanctions lists, when, and what they found (Owl Council 2, C9). */}
+        <CustomerScreeningCard customer={customer} />
         {/* Only for a company we subcontract trucking to; its profile lives in Trucking. Shown to everyone (D3). */}
         {customer.roles.includes("haulier") && <CustomerHaulierCard customerId={customerId} />}
         {supplier && <CustomerSupplierTariffsCard customer={customer} />}

@@ -2520,6 +2520,11 @@ export interface CoLoadingBoardSailing extends ShipmentSailingItem {
   notTold?: number;
   /** On the board only: counted shipments marked Short-shipped that are still on it. */
   shortShipped?: number;
+  /**
+   * On the board only (Owl Council 2, C9): its parties not screened for sanctions (never, or not
+   * within the year), and those whose screening matched. Left out when it could not be read.
+   */
+  screening?: { unscreened: number; hits: number };
 }
 
 /** A service on the board: what waits for a box, and how often it sails. */

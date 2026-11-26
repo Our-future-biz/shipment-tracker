@@ -10,6 +10,8 @@ import { coLoadingLogService } from "../services/coLoadingLog.service";
 import { coLoadingMasterJobService } from "../services/coLoadingMasterJob.service";
 import { coLoadingNoticesService } from "../services/coLoadingNotices.service";
 import { coLoadingSailingService as service } from "../services/coLoadingSailing.service";
+import type { MonthAccruals } from "../lib/coLoadingAccruals";
+import type { SailingScreening } from "../lib/coLoadingScreening";
 
 // A Co-Loading Concept service's sailings (lib/coLoadingSailing), for everyone in the company.
 
@@ -34,6 +36,24 @@ export const coLoadingSailingUtilization = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/sailings/:id/utilization" },
   async ({ id }: { id: string }): Promise<BoxUtilization> => {
     return service.utilization(id, getAuthData()!.companyID);
+  },
+);
+
+// The parties the sailing carries and how each stands in sanctions screening (Owl Council 2, C9): each
+// counted shipment's Customer, Shipper and Consignee. For everyone: no money.
+export const coLoadingSailingScreening = api(
+  { expose: true, auth: true, method: "GET", path: "/co-loading/sailings/:id/screening" },
+  async ({ id }: { id: string }): Promise<SailingScreening> => {
+    return service.screening(id, getAuthData()!.companyID);
+  },
+);
+
+// The month-end accrual list (Owl Council 2, F10): the month's departed sailings of every service with
+// box costs estimated and not booked in full, and those with no box costs at all. Managers only.
+export const coLoadingAccruals = api(
+  { expose: true, auth: true, method: "GET", path: "/co-loading/accruals" },
+  async ({ month }: { month: string & MaxLen<7> }): Promise<MonthAccruals> => {
+    return service.accruals(month, requireRole("superadmin", "admin", "manager").companyID);
   },
 );
 
