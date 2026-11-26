@@ -132,6 +132,22 @@ describe("voiding a stamp", () => {
     expect(statusAfterVoid("Released", { ...none, gateIn: d })).toBe("In Warehouse");
     expect(statusAfterVoid("In Warehouse", none)).toBe("Expected");
     expect(statusAfterVoid("Refused", none)).toBe("Refused");
+    // Cargo received at its receipt or tally stays in the warehouse when a truck stamp is voided.
+    expect(statusAfterVoid("In Warehouse", { ...none, receivedAt: d })).toBe("In Warehouse");
+    expect(statusAfterVoid("Released", { ...none, receivedAt: d })).toBe("In Warehouse");
+  });
+
+  it("keeps received cargo In Warehouse when the pick-up truck's gate-in is voided, and when its WH release is", async () => {
+    const c = randomUUID();
+    // Loose import cargo received at its receipt (the received day typed), then the pick-up truck comes in.
+    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026112699-1", visit: "výdej", handling: "Import", customsMode: "T1", mrn: "26CZ00000000000001", loadInDate: pragueDate(new Date()) });
+    await gateMovementRepository.update(m.id, c, { receivedAt: new Date(), status: "In Warehouse", releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
+    await gateMovementService.stamp(m.id, c, user, "gateIn");
+    const voided = await gateAdminService.voidStamp(m.id, c, user, "manager", "gateIn", "wrong truck stamped");
+    expect(voided.movement).toMatchObject({ status: "In Warehouse", gateIn: null });
+    await gateMovementService.stamp(m.id, c, user, "gateIn");
+    await gateMovementService.stamp(m.id, c, user, "impRelease");
+    expect((await gateAdminService.voidStamp(m.id, c, user, "manager", "impRelease", "released by mistake")).movement.status).toBe("In Warehouse");
   });
 
   it("voids the WH release with its gate-out and logs that the shipment may need correcting", async () => {
