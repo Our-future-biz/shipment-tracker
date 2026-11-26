@@ -183,6 +183,13 @@
       "when": 1795357131173,
       "tag": "0025_announcement_audience_lists",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795706381451,
+      "tag": "0026_warehouse_role",
+      "breakpoints": true
     }
   ]
 }

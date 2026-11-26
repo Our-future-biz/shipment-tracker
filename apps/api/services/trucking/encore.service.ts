@@ -1,4 +1,5 @@
 import { Service } from "encore.dev/service";
+import { warehouseRoleGuard } from "../../lib/warehouseRoleGuard";
 import { appMeta } from "encore.dev";
 import log from "encore.dev/log";
 import { appUrlProblem, configureAppEnvironment, resolveAppUrl } from "../../lib/appUrl";
@@ -15,4 +16,5 @@ configureAppEnvironment(env);
 const problem = appUrlProblem(process.env.APP_URL, env);
 if (problem) log.warn("trucking: APP_URL unusable, links use the fallback", { problem, fallback: resolveAppUrl(undefined, env) });
 
-export default new Service("trucking");
+// A warehouse account (role "warehouse") works in Warehouse Concept only: lib/warehouseRole.
+export default new Service("trucking", { middlewares: [warehouseRoleGuard] });

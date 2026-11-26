@@ -27,8 +27,12 @@ export function switchRefusal(input: { mode: string; cutoverDay: string }): stri
   return null;
 }
 
-/** The roles of a company that work in Warehouse Concept once the company is switched (each endpoint keeps the roles it names). */
-export const SWITCHED_ROLES: readonly string[] = ["admin", "manager", "user"];
+/**
+ * The roles of a company that work in Warehouse Concept once the company is switched (each endpoint
+ * keeps the roles it names). "warehouse" is the warehouse hand's account (Owl Council 2, M5): it
+ * reaches nothing else in the app (lib/warehouseRole).
+ */
+export const SWITCHED_ROLES: readonly string[] = ["admin", "manager", "user", "warehouse"];
 
 /**
  * Why a call to Warehouse Concept's own endpoints is refused, or null: a superadmin always goes

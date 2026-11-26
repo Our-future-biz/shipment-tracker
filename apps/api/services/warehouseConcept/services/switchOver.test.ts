@@ -27,16 +27,16 @@ describe("a company's switch", () => {
 });
 
 describe("who reaches Warehouse Concept's endpoints", () => {
-  it("a superadmin always; a company's admins, managers and users only once the company is switched", () => {
+  it("a superadmin always; a company's admins, managers, users and warehouse hands only once the company is switched", () => {
     expect(warehouseConceptCallRefusal("superadmin", false)).toBeNull();
-    for (const role of ["admin", "manager", "user"]) {
+    for (const role of ["admin", "manager", "user", "warehouse"]) {
       expect(warehouseConceptCallRefusal(role, false), role).toBe("Warehouse Concept is not open to your account.");
       expect(warehouseConceptCallRefusal(role, true), role).toBeNull();
     }
   });
 
   it("nobody signed in and a role it does not know never, switched or not", () => {
-    for (const role of [undefined, null, "", "warehouse", "guest"]) {
+    for (const role of [undefined, null, "", "haulier", "guest"]) {
       expect(warehouseConceptCallRefusal(role, true), String(role)).not.toBeNull();
       expect(warehouseConceptCallRefusal(role, false), String(role)).not.toBeNull();
     }

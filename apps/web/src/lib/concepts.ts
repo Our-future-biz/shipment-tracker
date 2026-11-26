@@ -10,7 +10,18 @@ export interface ConceptUser {
 export const canSeeConcepts = (user: ConceptUser | null | undefined): boolean => user?.role === "superadmin";
 
 /** The roles of a company that work in Warehouse Concept once the company is switched to it (the server's SWITCHED_ROLES). */
-export const SWITCHED_ROLES: readonly string[] = ["admin", "manager", "user"];
+export const SWITCHED_ROLES: readonly string[] = ["admin", "manager", "user", "warehouse"];
+
+/**
+ * The warehouse hand's account (Owl Council 2, M5): it works in the warehouse only. The server
+ * refuses the role everywhere else (api lib/warehouseRole); here it gets the phone's floor mode and
+ * nothing of the rest of the app - no menu, no bell, no search.
+ */
+export const WAREHOUSE_ROLE = "warehouse";
+export const isWarehouseHand = (user: ConceptUser | null | undefined): boolean => user?.role === WAREHOUSE_ROLE;
+/** Where a warehouse hand lands, and the only pages they open. */
+export const WAREHOUSE_HAND_HOME = "/warehouse-concept/floor";
+export const warehouseHandPath = (pathname: string): boolean => pathname.replace(/\/$/, "") === WAREHOUSE_HAND_HOME || pathname.startsWith(`${WAREHOUSE_HAND_HOME}/`);
 
 /**
  * Whether `user` sees Warehouse Concept (Owl Council 2, M6): a superadmin always - the prototype,

@@ -4,7 +4,9 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Drawer, Modal } from "antd";
-import { ArrowLeftOutlined, CloseOutlined, CloudSyncOutlined } from "@ant-design/icons";
+import { ArrowLeftOutlined, CloseOutlined, CloudSyncOutlined, LogoutOutlined } from "@ant-design/icons";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { isWarehouseHand } from "@/lib/concepts";
 import { formatDateTime } from "@/lib/date";
 import { Badge, type Tone } from "@/components/Badge";
 import { Pill } from "@/components/Pill";
@@ -87,6 +89,8 @@ function QueueRow({ item }: { item: QueueItem }) {
 export function FloorShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const q = useFloorQueue();
+  const { user, logout } = useAuth();
+  const hand = isWarehouseHand(user);
   const [sheet, setSheet] = useState(false);
   const home = pathname.replace(/\/$/, "") === "/warehouse-concept/floor";
   const n = q.items.length;
@@ -107,9 +111,16 @@ export function FloorShell({ children }: { children: ReactNode }) {
         <Pill role="status" tone={q.online ? "green" : "red"}>
           {q.online ? "Online" : "Offline"}
         </Pill>
-        <Link href="/warehouse-concept?tab=gatelog" aria-label="Exit floor mode" title="Exit floor mode" className="flex h-12 w-12 items-center justify-center text-[18px] !text-slate-500 hover:!text-slate-900">
-          <CloseOutlined />
-        </Link>
+        {/* A warehouse hand has no desk pages to go back to (Owl Council 2, M5): their way out is signing out. */}
+        {hand ? (
+          <button type="button" onClick={logout} aria-label="Sign out" title="Sign out" className="flex h-12 w-12 items-center justify-center text-[18px] !text-slate-500 hover:!text-slate-900 border-none bg-transparent cursor-pointer">
+            <LogoutOutlined />
+          </button>
+        ) : (
+          <Link href="/warehouse-concept?tab=gatelog" aria-label="Exit floor mode" title="Exit floor mode" className="flex h-12 w-12 items-center justify-center text-[18px] !text-slate-500 hover:!text-slate-900">
+            <CloseOutlined />
+          </Link>
+        )}
       </header>
       {n > 0 && (
         <button

@@ -1,3 +1,5 @@
 import { Service } from "encore.dev/service";
+import { warehouseRoleGuard } from "../../lib/warehouseRoleGuard";
 
-export default new Service("holidays");
+// A warehouse account (role "warehouse") works in Warehouse Concept only: lib/warehouseRole.
+export default new Service("holidays", { middlewares: [warehouseRoleGuard] });

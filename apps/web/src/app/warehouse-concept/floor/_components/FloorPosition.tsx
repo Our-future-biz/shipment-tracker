@@ -45,6 +45,7 @@ import { LifecycleChip } from "@/app/warehouse-concept/_components/LifecycleStri
 import { CustomsDeadlineChip } from "@/app/warehouse-concept/_lib/customsDeadline";
 import { movementCustomsClock } from "@/app/warehouse-concept/_lib/customsClock";
 import { TALLY_LABEL, tallyReceives } from "@/app/warehouse-concept/_lib/containerPlan";
+import { isWarehouseHand } from "@/lib/concepts";
 import { lastReceipt } from "@/app/warehouse-concept/_lib/tallyCondition";
 import type { ExceptionPrefill } from "@/app/warehouse-concept/_lib/exceptionPrefill";
 
@@ -81,6 +82,8 @@ export function FloorPosition({ id }: { id: string }) {
   const [confirm, setConfirm] = useState<GateStep | null>(null);
   const [busy, setBusy] = useState(false);
   const { user } = useAuth();
+  // A warehouse hand's account has floor mode only (Owl Council 2, M5): no links to the desk's pages.
+  const hand = isWarehouseHand(user);
   // A WH release the prepayment stop refused: why, and what to do on the full gate job.
   const [paymentStop, setPaymentStop] = useState<{ why: string; next: string } | null>(null);
   // The fixed next-step bar grows with its reason / "needs connection" text: the page keeps room
@@ -246,10 +249,17 @@ export function FloorPosition({ id }: { id: string }) {
       {paymentStop && (
         <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-[14px] text-amber-900">
           {paymentStop.why}{" "}
-          <Link href={`/warehouse-concept/gate-log/${m.id}`} className={LINK}>
-            {paymentStop.next}
-          </Link>
-          .
+          {/* A warehouse hand has no gate job page: the office releases it there. */}
+          {hand ? (
+            "Ask the office to release it on the gate job."
+          ) : (
+            <>
+              <Link href={`/warehouse-concept/gate-log/${m.id}`} className={LINK}>
+                {paymentStop.next}
+              </Link>
+              .
+            </>
+          )}
         </div>
       )}
       <FloorCard>
@@ -392,12 +402,14 @@ export function FloorPosition({ id }: { id: string }) {
               <RightOutlined className="text-slate-400" />
             </button>
           ))}
-        <Link
-          href={`/warehouse-concept/gate-log/${m.id}`}
-          className={`${LINK} flex min-h-[48px] items-center justify-center rounded-xl text-[14px] font-semibold`}
-        >
-          Open full gate job
-        </Link>
+        {!hand && (
+          <Link
+            href={`/warehouse-concept/gate-log/${m.id}`}
+            className={`${LINK} flex min-h-[48px] items-center justify-center rounded-xl text-[14px] font-semibold`}
+          >
+            Open full gate job
+          </Link>
+        )}
       </nav>
 
       {/* Room for the bar beyond the frame's own bottom padding (112 px). */}

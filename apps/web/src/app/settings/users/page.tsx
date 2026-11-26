@@ -18,7 +18,8 @@ export default function CompanyUsersPage() {
   }
 
   // Admins can assign any company role; managers can only create standard users.
-  const allowedRoles = user?.role === "admin" ? ["admin", "manager", "user"] : ["user"];
+  // "warehouse": a warehouse hand's account - floor mode only, nothing else of the app (Owl Council 2, M5).
+  const allowedRoles = user?.role === "admin" ? ["admin", "manager", "user", "warehouse"] : ["user"];
 
   return (
     <div className="p-6 max-w-5xl">

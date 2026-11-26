@@ -77,11 +77,12 @@ describe("the module's guard, asked through Encore", () => {
     await expect(warehouseConcept.gateMovementList({}, as(c, "user"))).rejects.toMatchObject({ code: "permission_denied" });
     expect(await warehouseConcept.gateMovementList({}, as(c, "superadmin"))).toEqual({ movements: [] });
     await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: "" });
-    for (const role of ["user", "manager", "admin"]) {
+    for (const role of ["user", "manager", "admin", "warehouse"]) {
       expect(await warehouseConcept.gateMovementList({}, as(c, role)), role).toEqual({ movements: [] });
     }
     // A role the module does not know stays out, and so does everybody of another company.
-    await expect(warehouseConcept.gateMovementList({}, as(c, "warehouse"))).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(warehouseConcept.gateMovementList({}, as(c, "guest"))).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(warehouseConcept.gateMovementList({}, as(randomUUID(), "warehouse"))).rejects.toMatchObject({ code: "permission_denied" });
     await expect(warehouseConcept.gateMovementList({}, as(randomUUID(), "admin"))).rejects.toMatchObject({ code: "permission_denied" });
     // The switch is read by the company's people; set by a superadmin only.
     expect((await warehouseConcept.warehouseSwitchGet(as(c, "user"))).switch).toMatchObject({ mode: "concept", switched: true });

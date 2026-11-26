@@ -10,6 +10,8 @@ import { formatDateTime } from "@/lib/date";
 import type { interfaces } from "@/lib/api/client";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
 import { useUrlParam } from "@/hooks/useUrlParam";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { isSlimScope, SLIM_HIDDEN_KPIS, SLIM_HIDDEN_REPORT_SUBS, slimSub, slimTabs } from "@/app/warehouse-concept/_lib/slimScope";
 import { KpiCard, KpiPeriodBar, kpiTone } from "../kpi/KpiCards";
 import { useKpiPeriod, useKpiReport } from "@/hooks/useKpis";
 import type { Tone } from "@/components/Badge";
@@ -43,31 +45,37 @@ const REPORT_FORMATS = ["XLSX", "PDF", "CSV"];
 const SUBS = ["kpis", "throughput", "utilisation", "quality", "library"] as const satisfies readonly Sub[];
 
 export function ReportsTab() {
-  const [sub, setSub] = useUrlParam<Sub>("sub", SUBS, "kpis");
+  const [chosen, setSub] = useUrlParam<Sub>("sub", SUBS, "kpis");
+  // The slim scope (Owl Council 2, M7): a switched company's people have no lane verdicts, saved
+  // reports, hand-typed claims register or dock KPI.
+  const { user } = useAuth();
+  const slim = isSlimScope(user);
+  const tabs = slimTabs<{ key: Sub; label: string }>(
+    [
+      { key: "kpis", label: "KPIs" },
+      { key: "throughput", label: "Throughput" },
+      { key: "utilisation", label: "Consol Utilisation" },
+      { key: "quality", label: slim ? "Quality" : "Quality & Claims" },
+      { key: "library", label: "Report Library" },
+    ],
+    SLIM_HIDDEN_REPORT_SUBS,
+    slim,
+  );
+  const sub = slimSub(chosen, tabs);
   const period = useKpiPeriod();
   const { report, isLoading, isFetching, error } = useKpiReport(period.range);
   const periodBound = sub === "kpis" || sub === "throughput" || sub === "utilisation" || sub === "quality";
   return (
     <div className="flex flex-col gap-5">
       {report && <HealthLine report={report} />}
-      <SubTabs
-        tabs={[
-          { key: "kpis", label: "KPIs" },
-          { key: "throughput", label: "Throughput" },
-          { key: "utilisation", label: "Consol Utilisation" },
-          { key: "quality", label: "Quality & Claims" },
-          { key: "library", label: "Report Library" },
-        ]}
-        active={sub}
-        onChange={setSub}
-      />
+      <SubTabs tabs={tabs} active={sub} onChange={setSub} />
       {periodBound && <KpiPeriodBar preset={period.preset} range={period.range} onPreset={period.setPreset} onCustom={period.setCustom} busy={isFetching && !isLoading} />}
       {periodBound && error && <Alert type="error" showIcon message="The reports could not be worked out" description={error instanceof Error ? error.message : String(error)} />}
       {periodBound && !error && (isLoading || !report) && <Spin className="self-center my-10" />}
-      {report && sub === "kpis" && <Kpis report={report} />}
+      {report && sub === "kpis" && <Kpis report={report} slim={slim} />}
       {report && sub === "throughput" && <Throughput report={report} />}
       {report && sub === "utilisation" && <Utilisation report={report} />}
-      {sub === "quality" && <QualityAndClaims report={report} />}
+      {sub === "quality" && <QualityAndClaims report={report} slim={slim} />}
       {sub === "library" && <Library />}
     </div>
   );
@@ -108,8 +116,8 @@ export function HealthLine({ report, linked = true }: { report: Pick<Report, "sh
 
 const KPI_ORDER = ["dwell", "gateToReceipt", "receiptToRelease", "throughput", "dockUtilisation", "onTime", "reweighVariance", "exceptionRate", "outboxHealth"];
 
-function Kpis({ report }: { report: Report }) {
-  const kpis = [...report.kpis].sort((a, b) => KPI_ORDER.indexOf(a.key) - KPI_ORDER.indexOf(b.key));
+function Kpis({ report, slim }: { report: Report; slim: boolean }) {
+  const kpis = [...report.kpis].filter((k) => !slim || !SLIM_HIDDEN_KPIS.includes(k.key)).sort((a, b) => KPI_ORDER.indexOf(a.key) - KPI_ORDER.indexOf(b.key));
   const d = report.docks;
   return (
     <>
@@ -121,8 +129,8 @@ function Kpis({ report }: { report: Report }) {
       <Callout title="Where the figures come from.">
         Everything is worked out from the gate stamps, the stripping tally, the dock slots, the re-weighs and the exceptions — nothing is typed in. Received =
         WH receipt (inbound) or the stripping tally tick (outbound; the typed received date only without a container tally). Left = WH release, or the
-        gate-out of the export container the cargo was stuffed in. Days are Prague days. Dock utilisation uses {d.docks.length} docks ({d.docks.join(", ")}),
-        open {d.opensAt}–{d.closesAt}, {weekdaysText(d.workingDays)}.
+        gate-out of the export container the cargo was stuffed in. Days are Prague days.
+        {!slim && ` Dock utilisation uses ${d.docks.length} docks (${d.docks.join(", ")}), open ${d.opensAt}–${d.closesAt}, ${weekdaysText(d.workingDays)}.`}
       </Callout>
     </>
   );
@@ -316,7 +324,7 @@ function Utilisation({ report }: { report: Report }) {
 
 // ---------- Quality & claims ----------
 
-function QualityAndClaims({ report }: { report?: Report }) {
+function QualityAndClaims({ report, slim }: { report?: Report; slim: boolean }) {
   const claims = useClaims();
   const [editing, setEditing] = useState<{ claim?: Claim } | null>(null);
   const quality = (report?.kpis ?? []).filter((k) => ["exceptionRate", "reweighVariance", "onTime"].includes(k.key));
@@ -340,7 +348,7 @@ function QualityAndClaims({ report }: { report?: Report }) {
           ))}
         </div>
       )}
-      <Card title="Claims register" bodyClassName="p-4">
+      {!slim && <Card title="Claims register" bodyClassName="p-4">
         <AppGrid<Claim>
           searchPlaceholder="Search claim, job, party…"
           actions={
@@ -357,7 +365,7 @@ function QualityAndClaims({ report }: { report?: Report }) {
           exportFilePrefix="claims-register"
           emptyText="No claims raised."
         />
-      </Card>
+      </Card>}
       {editing && (
         <RecordFormModal<interfaces.WarehouseClaimInput>
           open

@@ -10,6 +10,24 @@ import { SessionChangedNotice } from "@/components/SessionChangedNotice";
 import { CameFromTracker } from "@/lib/cameFrom";
 import { pinTableHeads } from "@/lib/pinnedTableHeads";
 import { Suspense, useEffect, useState } from "react";
+import { useCanSeeWarehouseConcept } from "@/hooks/useWarehouseMode";
+import { isWarehouseHand, WAREHOUSE_HAND_HOME, warehouseHandPath } from "@/lib/concepts";
+
+// What a warehouse hand sees while their company does not work in Warehouse Concept (yet): there is
+// no page for the account to open, so it is told so, with the way out.
+function WarehouseHandWaiting({ onSignOut }: { onSignOut: () => void }) {
+  return (
+    <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50 px-6 text-center">
+      <h1 className="m-0 text-[18px] font-semibold text-slate-900">The warehouse is not switched on yet</h1>
+      <p className="m-0 max-w-[420px] text-[14px] text-slate-700">
+        Your account works in the warehouse&apos;s floor mode. Your company does not work in Warehouse Concept yet — ask your manager when it starts.
+      </p>
+      <button type="button" onClick={onSignOut} className="h-12 rounded-xl border border-slate-300 bg-white px-6 text-[15px] font-semibold text-slate-900 cursor-pointer">
+        Sign out
+      </button>
+    </main>
+  );
+}
 
 const PUBLIC_PATHS = ["/login"];
 // Pages anyone with the link opens, signed in or not, without the app around them and without a
@@ -25,10 +43,16 @@ interface AppShellProps {
 }
 
 export const AppShell = ({ children }: AppShellProps) => {
-  const { user, isLoading, serverUnreachable, retrySession } = useAuth();
+  const { user, isLoading, serverUnreachable, retrySession, logout } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const [hasRedirected, setHasRedirected] = useState(false);
+  const warehouse = useCanSeeWarehouseConcept();
+  // A warehouse hand on any page but floor mode is taken there (once their company is switched).
+  const handAway = isWarehouseHand(user) && warehouse.allowed && !warehouseHandPath(pathname);
+  useEffect(() => {
+    if (handAway) router.replace(WAREHOUSE_HAND_HOME);
+  }, [handAway, router]);
 
   // Every plain table keeps its column titles in view while its rows scroll (antd's tables do it themselves).
   useEffect(() => pinTableHeads(), []);
@@ -45,8 +69,8 @@ export const AppShell = ({ children }: AppShellProps) => {
       setHasRedirected(true);
       router.replace("/login");
     } else if (user && isPublicPath) {
-      // Authenticated on login page → go to dashboard
-      router.replace("/dashboard");
+      // Authenticated on login page → go to dashboard (a warehouse hand: to floor mode)
+      router.replace(isWarehouseHand(user) ? WAREHOUSE_HAND_HOME : "/dashboard");
     }
   }, [user, isLoading, serverUnreachable, isPublicPath, isOpenPath, hasRedirected, router]);
 
@@ -98,6 +122,26 @@ export const AppShell = ({ children }: AppShellProps) => {
           <Spin size="large" />
         </div>
       );
+    }
+
+    // A warehouse hand's account works in floor mode only (Owl Council 2, M5): any other page leads there,
+    // and while the company is not switched to Warehouse Concept there is nothing for it to open.
+    if (isWarehouseHand(user)) {
+      if (warehouse.isLoading) {
+        return (
+          <div className="flex items-center justify-center h-screen">
+            <Spin size="large" />
+          </div>
+        );
+      }
+      if (!warehouse.allowed) return <WarehouseHandWaiting onSignOut={logout} />;
+      if (!warehouseHandPath(pathname)) {
+        return (
+          <div className="flex items-center justify-center h-screen">
+            <Spin size="large" />
+          </div>
+        );
+      }
     }
 
     // Authenticated, full-screen page → no sidebar or top bar

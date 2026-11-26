@@ -1,4 +1,5 @@
 import { Service } from "encore.dev/service";
+import { warehouseRoleGuard } from "../../lib/warehouseRoleGuard";
 import { appMeta } from "encore.dev";
 import { configureAppEnvironment } from "../../lib/appUrl";
 
@@ -7,4 +8,5 @@ import { configureAppEnvironment } from "../../lib/appUrl";
 // would otherwise be taken for local development and the link would point at localhost.
 configureAppEnvironment(appMeta().environment);
 
-export default new Service("customers");
+// A warehouse account (role "warehouse") works in Warehouse Concept only: lib/warehouseRole.
+export default new Service("customers", { middlewares: [warehouseRoleGuard] });

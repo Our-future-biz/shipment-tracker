@@ -18,6 +18,8 @@ import {
 } from "@/hooks/useWarehouseRecords";
 import { useGateLog, type GateMovement } from "@/hooks/useGateLog";
 import { useToast } from "@/lib/toast";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { isSlimScope, SLIM_HIDDEN_DOCK_SUBS, slimSub, slimTabs } from "@/app/warehouse-concept/_lib/slimScope";
 import type { interfaces } from "@/lib/api/client";
 import { EQUIPMENT_TYPES } from "@/app/warehouse-concept/_lib/containerPlan";
 import { TERMS, directionOf } from "@/app/warehouse-concept/_lib/glossary";
@@ -63,18 +65,22 @@ const longDate = (iso: string) =>
 const SUBS = ["schedule", "yard", "resources"] as const satisfies readonly Sub[];
 
 export function DockYardTab() {
-  const [sub, setSub] = useUrlParam<Sub>("sub", SUBS, "schedule");
+  const [chosen, setSub] = useUrlParam<Sub>("sub", SUBS, "schedule");
+  // The slim scope (Owl Council 2, M7): a switched company's people have no labour and equipment roster.
+  const { user } = useAuth();
+  const tabs = slimTabs<{ key: Sub; label: string }>(
+    [
+      { key: "schedule", label: "Dock Schedule" },
+      { key: "yard", label: "Yard / Container Park" },
+      { key: "resources", label: "Labour & Equipment" },
+    ],
+    SLIM_HIDDEN_DOCK_SUBS,
+    isSlimScope(user),
+  );
+  const sub = slimSub(chosen, tabs);
   return (
     <div className="flex flex-col gap-5">
-      <SubTabs
-        tabs={[
-          { key: "schedule", label: "Dock Schedule" },
-          { key: "yard", label: "Yard / Container Park" },
-          { key: "resources", label: "Labour & Equipment" },
-        ]}
-        active={sub}
-        onChange={setSub}
-      />
+      <SubTabs tabs={tabs} active={sub} onChange={setSub} />
       {sub === "schedule" && <DockSchedule />}
       {sub === "yard" && <YardPark />}
       {sub === "resources" && <Resources />}

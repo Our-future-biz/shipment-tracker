@@ -23,7 +23,11 @@ import { awaySummary } from "../_lib/absences";
 import { AwayDialog } from "./AwayDialog";
 
 // The role marks in the app's badge tones: the administrators in indigo, managers amber, users grey.
-const ROLE_TONE: Record<string, Tone> = { superadmin: "i", admin: "i", manager: "a", user: "" };
+const ROLE_TONE: Record<string, Tone> = { superadmin: "i", admin: "i", manager: "a", user: "", warehouse: "b" };
+// What each role is, said under the role field (a warehouse account sees nothing but floor mode).
+const ROLE_HINT: Record<string, string> = {
+  warehouse: "A warehouse hand's account: the warehouse's floor mode on a phone only, once the company works in Warehouse Concept. It sees no jobs, prices or customers, and cannot be picked as a manager.",
+};
 
 // The roles a user may report to: the server's MANAGES (apps/api/services/auth/services/auth.service.ts),
 // which refuses anyone else as "Reports to". apps/web has no shared copy of it - keep the two in step.
@@ -84,7 +88,7 @@ export function UsersManager({
   const [addForm] = Form.useForm();
   const [editForm] = Form.useForm();
 
-  const roleOptions = allowedRoles.map((r) => ({ value: r, label: r }));
+  const roleOptions = allowedRoles.map((r) => ({ value: r, label: r, title: ROLE_HINT[r] }));
   const departmentOptions = (orgUnits?.departments ?? []).map((d) => ({ value: d.id, label: d.name }));
   const branchOptions = (orgUnits?.branches ?? []).map((b) => ({ value: b.id, label: `${b.name} (${b.country})` }));
   const managerOptions = users.filter((u) => MANAGES.includes(u.role)).map((u) => ({ value: u.id, label: u.displayName || u.email }));

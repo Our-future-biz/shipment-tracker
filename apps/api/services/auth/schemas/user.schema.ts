@@ -44,6 +44,6 @@ export const userTable = pgTable(
       .on(table.companyId)
       .where(sql`is_system AND deleted_at IS NULL`),
     // Roles are a fixed set; reject anything else at the DB level too.
-    check("app_user_role_check", sql`${table.role} IN ('superadmin', 'admin', 'manager', 'user')`),
+    check("app_user_role_check", sql`${table.role} IN ('superadmin', 'admin', 'manager', 'user', 'warehouse')`),
   ],
 );

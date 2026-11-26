@@ -203,10 +203,10 @@ class AuthService {
     const role = input.role ?? "user";
     // superadmin is never assignable through the API — only the platform provisioning script.
     if (!isCompanyRole(role)) {
-      throw APIError.invalidArgument("role must be admin, manager or user");
+      throw APIError.invalidArgument("role must be admin, manager, user or warehouse");
     }
     if (role !== "user" && !isAdminLevel(actor.role)) {
-      throw APIError.permissionDenied("Only admins can assign the admin or manager role");
+      throw APIError.permissionDenied("Only admins can assign the admin, manager or warehouse role");
     }
     if (await userRepository.findByEmail(email)) {
       throw APIError.alreadyExists(EMAIL_TAKEN);
@@ -227,7 +227,7 @@ class AuthService {
   ): Promise<AuthUserInfo> {
     if (patch.role !== undefined) {
       if (!isAdminLevel(actor.role)) throw APIError.permissionDenied("Only admins can change roles");
-      if (!isCompanyRole(patch.role)) throw APIError.invalidArgument("role must be admin, manager or user");
+      if (!isCompanyRole(patch.role)) throw APIError.invalidArgument("role must be admin, manager, user or warehouse");
       if (sameUser(id, actor.userID)) throw APIError.invalidArgument("You cannot change your own role");
     }
     const target = await userRepository.getByIdInCompany(id, companyId);

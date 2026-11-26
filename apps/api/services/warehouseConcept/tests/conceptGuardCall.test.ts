@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { warehouseConcept } from "~encore/clients";
+import { shipments, warehouse, warehouseConcept } from "~encore/clients";
 
 // The guard of Warehouse Concept's exposed endpoints (encore.service.ts; Owl Council 2, C2 / T1),
 // asked through Encore itself: the call runs the service's middleware, as a call from the web does.
@@ -29,3 +29,24 @@ describe("a call to Warehouse Concept's exposed endpoints", () => {
     expect(answer).toBeDefined();
   });
 });
+
+// Owl Council 2, M5: a warehouse hand's account works in the warehouse only. Asked through Encore,
+// so each service's own guard (lib/warehouseRole) runs as it does for a call from the web.
+describe("a warehouse account outside Warehouse Concept", () => {
+  it("is refused by the other services, whatever it asks", async () => {
+    const hand = as("warehouse");
+    const refused = { code: "permission_denied", message: expect.stringContaining("A warehouse account works in the warehouse only.") };
+    await expect(shipments.shipmentList({}, hand)).rejects.toMatchObject(refused);
+    await expect(warehouse.warehouseList({}, hand)).rejects.toMatchObject(refused);
+  });
+
+  it("still learns which warehouse its company works in", async () => {
+    expect(await warehouse.warehouseMode(as("warehouse"))).toEqual({ mode: "live", cutoverDay: "", switched: false });
+  });
+
+  it("leaves everybody else where they were", async () => {
+    expect(await warehouse.warehouseMode(as("user"))).toMatchObject({ mode: "live" });
+    expect((await warehouse.warehouseList({}, as("user"))).tasks).toEqual([]);
+  });
+});
+

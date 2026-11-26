@@ -33,7 +33,7 @@ export default function PlatformCompanyUsersPage() {
       <UsersManager
         users={cu.users}
         isLoading={cu.isLoading}
-        allowedRoles={["admin", "manager", "user"]}
+        allowedRoles={["admin", "manager", "user", "warehouse"]}
         currentUserId={user?.id ?? ""}
         currentUserRole={user?.role ?? ""}
         orgUnits={isOwnCompany ? { departments, branches } : undefined}
