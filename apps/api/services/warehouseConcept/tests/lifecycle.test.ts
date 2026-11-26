@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { positionLifecycle, type LifecycleMovement } from "../services/lifecycle";
 import { movementStorage } from "../services/storage";
-import { containerStatus, containerTotals, directionFits } from "../services/containerRules";
+import { containerStatus, containerTotals, directionFits, EQUIPMENT_TYPES, equipmentCapacity, equipmentCapacityCbm, equipmentType } from "../services/containerRules";
+import { containerCapacity } from "../../../lib/containerCapacity";
 
 const at = (s: string) => new Date(s);
 const base = (p: Partial<LifecycleMovement>): LifecycleMovement => ({
@@ -81,10 +82,26 @@ describe("container rules", () => {
     expect(containerStatus({ ...none, direction: "Unloading", gateInAt: at("2026-10-01T00:00:00Z") }, [{ ...open, addedBy: "migration" }])).toBe("Arrived");
     expect(containerStatus({ ...none, direction: "Loading" }, [open])).toBe("Planning");
     expect(containerStatus({ ...none, direction: "Loading" }, [{ ...open, stuffedAt: at("2026-10-01T00:00:00Z") }])).toBe("Stuffing");
-    expect(containerTotals("20' DV", [{ colli: 10, weightKg: 30_000, measureCbm: 20 }])).toMatchObject({ fillCbmPct: 65, fillKgPct: 106, overCapacity: true });
-    expect(containerTotals("unknown", [])).toMatchObject({ capacityCbm: null, fillCbmPct: null, overCapacity: false });
-    // The equipment types added on the web (W20): a reefer has a fill %, a flat rack (0 cbm) only by weight.
-    expect(containerTotals("40' RF HC", [{ colli: 5, weightKg: 14_500, measureCbm: 33.5 }])).toMatchObject({ capacityCbm: 67, fillCbmPct: 50, fillKgPct: 50 });
-    expect(containerTotals("20' FR", [{ colli: 1, weightKg: 34_100, measureCbm: 40 }])).toMatchObject({ capacityCbm: 0, fillCbmPct: null, fillKgPct: 110, overCapacity: true });
+    // One capacity table (Owl Council 2, M11): the app's own, planned to 85 % of the inside volume as Co-Loading plans.
+    // A 20' DC: 33.1 cbm inside, 28.1 planned, 26,200 kg - by its old warehouse name too.
+    expect(containerTotals("20' DV", [{ colli: 10, weightKg: 30_000, measureCbm: 20 }])).toMatchObject({ capacityCbm: 28.1, insideCbm: 33.1, planningPct: 85, capacityKg: 26_200, fillCbmPct: 71, fillKgPct: 115, overCapacity: true });
+    expect(containerTotals("20' DC", [{ colli: 10, weightKg: 30_000, measureCbm: 20 }])).toMatchObject({ capacityCbm: 28.1, fillCbmPct: 71, fillKgPct: 115 });
+    // The 40' HC that was full at 76 cbm here and at 64.9 in Co-Loading is full at 64.9 in both.
+    expect(containerTotals("40' HC", [{ colli: 1, weightKg: 1000, measureCbm: 70 }])).toMatchObject({ capacityCbm: 64.9, insideCbm: 76.4, fillCbmPct: 108, overCapacity: true });
+    expect(containerCapacity("40' HC")).toMatchObject({ planningCbm: 64.9, standardKg: 26_200 });
+    // The company's own planning share (Co-Loading Settings) moves both alike.
+    expect(containerTotals("40' HC", [], 0.9)).toMatchObject({ capacityCbm: 68.8, planningPct: 90 });
+    expect(containerTotals("unknown", [])).toMatchObject({ capacityCbm: null, capacityKg: null, fillCbmPct: null, overCapacity: false });
+    // The old names read as the types they are: "45' HC" the 45' HQ, "40' RF HC" the high-cube reefer.
+    expect(equipmentType("45' HC")).toBe("45' HQ");
+    expect(equipmentType("40' RF HC")).toBe("40' HRF");
+    expect(equipmentType("40' DV")).toBe("40' DC");
+    expect(equipmentCapacity("45' HC")).toEqual({ cbm: 73.1, insideCbm: 86, kg: 27_700 });
+    // A reefer has no measured volume in the app and a flat rack has no walls: a fill by weight only.
+    expect(containerTotals("40' RF HC", [{ colli: 5, weightKg: 13_800, measureCbm: 33.5 }])).toMatchObject({ capacityCbm: null, fillCbmPct: null, fillKgPct: 50 });
+    expect(containerTotals("20' FR", [{ colli: 1, weightKg: 34_375, measureCbm: 40 }])).toMatchObject({ capacityCbm: null, fillCbmPct: null, fillKgPct: 110, overCapacity: true });
+    expect(equipmentCapacityCbm("20' FR")).toBe(0);
+    // Every type offered for a new container is one the table knows.
+    for (const type of EQUIPMENT_TYPES) expect(containerCapacity(type), type).not.toBeNull();
   });
 });

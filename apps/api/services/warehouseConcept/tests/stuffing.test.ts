@@ -65,7 +65,7 @@ describe("export stuffing plan", () => {
     const planned = await containerService.addPositions(box.id, c, user, houses.map((h) => h.id));
     expect(planned.status).toBe("Planning");
     expect(planned.positions.map((p) => p.positionRef)).toEqual(houses.map((h) => h.ref));
-    expect(planned.totals).toMatchObject({ pieces: 8, kg: 4000, cbm: 12, capacityCbm: 31, fillCbmPct: 39, overCapacity: false });
+    expect(planned.totals).toMatchObject({ pieces: 8, kg: 4000, cbm: 12, capacityCbm: 28.1, insideCbm: 33.1, planningPct: 85, fillCbmPct: 43, overCapacity: false });
 
     const other = await records.createContainer(c, { number: "MSKU 000 000-1", direction: "Loading" }, user);
     await expect(containerService.addPositions(other.id, c, user, [houses[0]!.id])).rejects.toThrow(/already in container TGHU 123 456-0/);

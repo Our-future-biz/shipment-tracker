@@ -219,7 +219,8 @@ describe("KPIs from stamps", () => {
       NOW,
     );
     expect(r.monthly[0]).toMatchObject({ month: "2026-10", monthToDate: true, receipts: 1, dispatches: 1, cbmOut: 38, containersLoaded: 1, yardContainerDays: 1 });
-    expect(r.lanes).toEqual([{ lane: "Jebel Ali", containers: 1, avgCbm: 38, capacityCbm: 76, fill: 50, avgPieces: 12, verdict: "Below target" }]);
+    expect(r.lanes).toEqual([{ lane: "Jebel Ali", containers: 1, avgCbm: 38, capacityCbm: 65, fill: 59, avgPieces: 12, verdict: "Below target" }]);
+    // The capacity is the app's one table, planned as Co-Loading plans (Owl Council 2, M11): a 40' HC takes 64.9 cbm (85 % of 76.4), not 76.
     expect(r.topCustomers).toEqual([]);
   });
 });

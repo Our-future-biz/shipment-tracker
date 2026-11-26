@@ -107,8 +107,8 @@ describe("report summary", () => {
     expect(r.monthly[0]).toMatchObject({ month: "2026-09", monthToDate: true, receipts: 3, cbmIn: 30, dispatches: 1, cbmOut: 5, consolPositions: 1, fclStripped: 1, containersLoaded: 1, yardContainerDays: 2 });
     expect(r.monthly[1]).toMatchObject({ month: "2026-08", receipts: 1, cbmIn: 7 });
     expect(r.lanes).toEqual([
-      { lane: "Durban", containers: 1, avgCbm: 15.5, capacityCbm: 31, fill: 50, avgPieces: 4, verdict: "Below target" },
-      { lane: "Jebel Ali", containers: 1, avgCbm: 57, capacityCbm: 76, fill: 75, avgPieces: 20, verdict: "Acceptable" },
+      { lane: "Durban", containers: 1, avgCbm: 15.5, capacityCbm: 28, fill: 55, avgPieces: 4, verdict: "Below target" },
+      { lane: "Jebel Ali", containers: 1, avgCbm: 57, capacityCbm: 65, fill: 88, avgPieces: 20, verdict: "Healthy" },
     ]);
     expect(r.quality).toEqual({ surveyedPieces: 10, damagedPieces: 2, damageRate: 20, onTimeDispatch: 50 });
   });

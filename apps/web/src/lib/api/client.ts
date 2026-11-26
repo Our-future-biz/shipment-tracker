@@ -3459,6 +3459,7 @@ export namespace shipments {
             this.coLoadingServiceReopen = this.coLoadingServiceReopen.bind(this)
             this.coLoadingSettingsGet = this.coLoadingSettingsGet.bind(this)
             this.coLoadingSettingsSet = this.coLoadingSettingsSet.bind(this)
+            this.coLoadingWarehouseStates = this.coLoadingWarehouseStates.bind(this)
             this.coLoadingSettingsChecklist = this.coLoadingSettingsChecklist.bind(this)
             this.coLoadingSettingsWaitingFrom = this.coLoadingSettingsWaitingFrom.bind(this)
             this.coLoadingServiceMoney = this.coLoadingServiceMoney.bind(this)
@@ -4141,6 +4142,16 @@ export namespace shipments {
         public async coLoadingSailingNote(id: string, params: { note: string; expected?: string }): Promise<interfaces.SailingLog> {
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}/note`, JSON.stringify(params))
             return await resp.json() as interfaces.SailingLog
+        }
+
+        /**
+         * The "Warehouse" column of a sailing's Linked shipments (Owl Council 2, T14): where each house's
+         * cargo stands in our own warehouse. READ ONLY - nothing is written to the warehouse or the sailing.
+         */
+        public async coLoadingWarehouseStates(params: { shipmentIds: string[] }): Promise<controllers.CoLoadingWarehouseStatesResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/warehouse-states`, JSON.stringify(params))
+            return await resp.json() as controllers.CoLoadingWarehouseStatesResponse
         }
 
         /**
@@ -10744,6 +10755,30 @@ export namespace controllers {
          * False when Invoicing could not be asked what is accepted already: nothing can be added then.
          */
         invoicingRead: boolean
+    }
+
+    export interface CoLoadingWarehouseStatesResponse {
+        /**
+         * Whether the column is shown at all: the company works in Warehouse Concept, or the caller is who
+         * sees the concept modules.
+         */
+        shown: boolean
+
+        /**
+         * One line per shipment that has a live gate record.
+         */
+        states: {
+            shipmentId: string
+            /**
+             * expected | at_gate | received | short | released
+             */
+            state: string
+            movementId: string
+            ref: string
+            at: string | null
+            shortColli: number
+            more: number
+        }[]
     }
 
     export interface WarehouseWaiversResponse {
@@ -30771,6 +30806,16 @@ export namespace interfaces {
         visit: string
 
         operationType: string
+        /**
+         * Dangerous goods: the position's mark (from its shipment, or set at the gate). Shown on the tally and stuffing screens.
+         */
+        dangerous: boolean
+
+        /**
+         * The UN numbers / classes named ("UN 1263 · class 3"); "" when none or not dangerous.
+         */
+        unNumber: string
+
         pod: string
         etd: string
         /**
@@ -30927,6 +30972,20 @@ export namespace interfaces {
          */
         positions: WarehouseContainerHouse[]
 
+        /**
+         * How the number stands as a container number: "ok" (4 letters + 7 digits, the check digit right),
+         * "check_digit" (that shape, the last digit wrong - usually a typing mistake), "not_iso" (another shape).
+         */
+        numberCheck: string
+
+        /**
+         * The Co-Loading sailings its houses are booked on, each once (read-only, through the shipment); none when no house is on a sailing.
+         */
+        sailings: {
+            sailingId: string
+            serviceId: string
+            name: string
+        }[]
         totals: WarehouseContainerTotals
         /**
          * Shipment updates from this container's stamps not delivered yet (pending or failed).
@@ -31015,7 +31074,21 @@ export namespace interfaces {
         pieces: number
         kg: number
         cbm: number
+        /**
+         * The volume the box is planned to: its inside volume × the planning share (the app's one capacity table, as Co-Loading).
+         */
         capacityCbm: number | null
+
+        /**
+         * The inside volume of the type; null without one (a flat rack, a type not measured).
+         */
+        insideCbm: number | null
+
+        /**
+         * The share of the inside volume planned to, in percent (the company's Co-Loading setting; 85 unless changed).
+         */
+        planningPct: number
+
         capacityKg: number | null
         fillCbmPct: number | null
         fillKgPct: number | null

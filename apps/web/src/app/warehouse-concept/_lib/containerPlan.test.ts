@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   addBlocked,
-  CONTAINER_CAPACITY,
   EQUIPMENT_TYPES,
   containerKind,
   containerStampBlocked,
@@ -14,6 +13,9 @@ import {
   LEGACY_HOUSE,
   openHouses,
   planCandidates,
+  houseMatch,
+  housePapers,
+  matchedFirst,
   planTotals,
   strippingComplete,
   tallyExempt,
@@ -78,29 +80,33 @@ describe("who may be added", () => {
 });
 
 describe("totals against the capacity", () => {
-  it("adds up the houses and the fill of the type", () => {
-    const t = planTotals("20' DV", [
-      { pieces: 10, kg: 14_100, cbm: 15.5 },
+  // The capacity is the server's (Owl Council 2, M11: one table for the warehouse and Co-Loading):
+  // a 40' HC planned to 85 % of its 76.4 cbm takes 64.9 cbm and 26,200 kg.
+  const hc = { capacityCbm: 64.9, capacityKg: 26_200 };
+  it("adds up the houses and the fill of the container", () => {
+    const t = planTotals(hc, [
+      { pieces: 10, kg: 13_100, cbm: 32.45 },
       { pieces: 2, kg: 0, cbm: 0 },
     ]);
-    expect(t).toMatchObject({ pieces: 12, kg: 14_100, cbm: 15.5, capacityCbm: 31, capacityKg: 28_200, fillCbmPct: 50, fillKgPct: 50, overCapacity: false });
+    expect(t).toMatchObject({ pieces: 12, kg: 13_100, cbm: 32.45, capacityCbm: 64.9, capacityKg: 26_200, fillCbmPct: 50, fillKgPct: 50, overCapacity: false });
     expect(fillPct(t)).toBe(50);
   });
   it("warns over capacity by volume or weight", () => {
-    expect(planTotals("40' HC", [{ pieces: 1, kg: 1000, cbm: 80 }]).overCapacity).toBe(true);
-    expect(planTotals("40' HC", [{ pieces: 1, kg: 27_000, cbm: 10 }]).overCapacity).toBe(true);
+    // 70 cbm fits the inside of a 40' HC, and is over what it is planned to.
+    expect(planTotals(hc, [{ pieces: 1, kg: 1000, cbm: 70 }]).overCapacity).toBe(true);
+    expect(planTotals(hc, [{ pieces: 1, kg: 27_000, cbm: 10 }]).overCapacity).toBe(true);
     expect(fillTone(101)).toBe("bg-red-500");
     expect(fillTone(95)).toBe("bg-amber-500");
     expect(fillTone(40)).toBe("bg-indigo-500");
   });
-  // User council W20: reefers, the 40' open top and the 20' flat rack could not be chosen.
-  it("offers every type it has a capacity for, reefers and open tops too", () => {
-    expect([...EQUIPMENT_TYPES].sort()).toEqual(Object.keys(CONTAINER_CAPACITY).sort());
-    expect(EQUIPMENT_TYPES).toEqual(expect.arrayContaining(["20' RF", "40' RF HC", "40' OT", "20' FR"]));
-    expect(planTotals("40' OT", [{ pieces: 1, kg: 13_300, cbm: 32.5 }])).toMatchObject({ fillCbmPct: 50, fillKgPct: 50 });
+  // User council W20: reefers, the 40' open top and the 20' flat rack can be chosen - by the app's own type names.
+  it("offers the app's container types, reefers, open tops and flat racks too", () => {
+    expect(EQUIPMENT_TYPES).toEqual(["20' DC", "40' DC", "40' HC", "45' HQ", "20' RF", "40' HRF", "20' OT", "40' OT", "20' FR", "40' FR"]);
+    // A flat rack has no volume: it fills by weight only.
+    expect(planTotals({ capacityCbm: null, capacityKg: 31_250 }, [{ pieces: 1, kg: 34_375, cbm: 40 }])).toMatchObject({ fillCbmPct: null, fillKgPct: 110, overCapacity: true });
   });
-  it("knows no capacity for an unknown type", () => {
-    const t = planTotals("", [{ pieces: 1, kg: 1, cbm: 1 }]);
+  it("knows no fill for a type the server has no capacity for", () => {
+    const t = planTotals({ capacityCbm: null, capacityKg: null }, [{ pieces: 1, kg: 1, cbm: 1 }]);
     expect(t.capacityCbm).toBeNull();
     expect(fillPct(t)).toBeNull();
   });
@@ -166,5 +172,33 @@ describe("container stamps in strict order", () => {
     expect(text).toMatch(/released date and the truck plate 4AB 1234/);
     expect(text).toMatch(/1 planned house not stuffed stays/);
     expect(containerStampWrites(c, "gateIn")).toMatch(/Nothing is written/);
+  });
+});
+
+// Owl Council 2, L8: houses were picked one by one, by customer name.
+describe("positions that belong in the box by their papers", () => {
+  const box = { number: "MSKU 123 456-5", mblNumber: "MEDU1234567" };
+  const pos = (id: string, containerNumber = "", mblNumber = "") => ({ id, containerNumber, mblNumber });
+
+  it("match by the container number however it is typed, else by the Master B/L", () => {
+    expect(houseMatch(box, pos("a", "msku1234565"))).toBe("container");
+    expect(houseMatch(box, pos("b", "", "MEDU 1234567"))).toBe("mbl");
+    expect(houseMatch(box, pos("c", "TGHU1111110", "OTHER"))).toBeNull();
+    // Nothing on either side is no match.
+    expect(houseMatch({ number: "", mblNumber: "" }, pos("d"))).toBeNull();
+    expect(houseMatch(box, pos("e"))).toBeNull();
+  });
+
+  it("come first in the picker, the rest in their order, and are the ones ticked", () => {
+    const { rows, matching } = matchedFirst(box, [pos("x"), pos("m1", "", "MEDU1234567"), pos("y", "TGHU1111110"), pos("m2", "MSKU1234565")]);
+    expect(rows.map((r) => r.id)).toEqual(["m1", "m2", "x", "y"]);
+    expect(matching).toEqual(["m1", "m2"]);
+    expect(matchedFirst(box, [pos("x")])).toEqual({ rows: [pos("x")], matching: [] });
+  });
+
+  it("are named by job number and House B/L beside the warehouse ref", () => {
+    expect(housePapers({ jobNumber: "CZLCL00000153", hblNumber: "HBL778" })).toBe("CZLCL00000153 · HBL HBL778");
+    expect(housePapers({ jobNumber: " CZLCL00000153 ", hblNumber: "" })).toBe("CZLCL00000153");
+    expect(housePapers({})).toBe("");
   });
 });

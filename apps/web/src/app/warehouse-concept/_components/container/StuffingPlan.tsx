@@ -9,13 +9,14 @@ import type { useWarehouseContainer, WarehouseContainer, ContainerHouse } from "
 import { useToast } from "@/lib/toast";
 import { formatDate, formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
-import { dropHouse, moveHouse, planCandidates, planTotals } from "@/app/warehouse-concept/_lib/containerPlan";
+import { dropHouse, HOUSE_MATCH_LABEL, houseMatch, housePapers, matchedFirst, moveHouse, planCandidates, planTotals } from "@/app/warehouse-concept/_lib/containerPlan";
 import { stageLabel, stageTone } from "@/app/warehouse-concept/_lib/lifecycle";
 import { Badge, errorMessage, nf } from "@/app/warehouse-concept/gate-log/_lib/gate";
 import { btnPrimary } from "@/app/warehouse-concept/gate-log/_components/job/fields";
 import { Card } from "../tabs/shared";
 import { FillBar } from "./FillBar";
 import { EMPTY, ICON_BTN, LINK, REF, TD, TH } from "@/styles/ui";
+import { DangerousMark } from "./DangerousMark";
 
 // The stuffing plan of an export container: which inbound positions go in, in order, with their
 // pieces / weight / volume against the capacity of the container type (over capacity is a warning).
@@ -36,9 +37,20 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
   const closed = !!c.closedAt || !!c.gateOutAt;
   const order = c.positions.map((h) => h.movementId);
 
-  const candidates = useMemo(() => (closed ? [] : planCandidates(movements, c.direction, c.id)), [movements, c.direction, c.id, closed]);
+  // Those whose container number or Master B/L is this container's come first (Owl Council 2, L8) ...
+  const { rows: candidates, matching } = useMemo(
+    () => matchedFirst(c, closed ? [] : planCandidates(movements, c.direction, c.id)),
+    [movements, c, closed],
+  );
+  // ... and are ticked once, when the list first has them; what is ticked after that is the user's.
+  const [preTicked, setPreTicked] = useState(false);
+  if (!preTicked && matching.length > 0) {
+    setPreTicked(true);
+    setPicked(matching);
+  }
   const pickedRows = candidates.filter((m) => picked.includes(m.id));
-  const projected = planTotals(c.equipment, [
+  // Against what the container takes as the server says it: the app's one capacity table, planned as Co-Loading plans.
+  const projected = planTotals(c.totals, [
     ...c.positions.map((h) => ({ pieces: h.pieces, kg: h.weightKg, cbm: h.cbm })),
     ...pickedRows.map((m) => ({ pieces: m.colli, kg: m.weightKg, cbm: m.measureCbm })),
   ]);
@@ -120,6 +132,7 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
                       <Link href={`/warehouse-concept/gate-log/${h.movementId}`} className={`${REF} font-bold ${LINK}`}>
                         {h.positionRef || h.gateRef}
                       </Link>
+                      <DangerousMark house={h} className="ml-1.5" />
                       {h.addedBy === "migration" && <div className="text-[10px] text-slate-400">from the old register</div>}
                     </td>
                     <td className={TD}>{h.customer || <span className={EMPTY}>—</span>}</td>
@@ -203,6 +216,7 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
         <Card title="Add positions in the warehouse" extra={`${candidates.length} available`} bodyClassName="p-0">
           <p className="m-0 px-4 pt-3 text-[11px] text-slate-500">
             Inbound positions received in the warehouse, not on hold and not in another container — by Port of Discharge, then ETD.
+            {matching.length > 0 ? ` ${matching.length} booked under this container number or Master B/L come first and are ticked.` : ""}
           </p>
           {candidates.length === 0 ? (
             <div className="p-4 text-xs text-slate-400">Nothing to add right now.</div>
@@ -217,6 +231,13 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
                   >
                     <span className="tabular-nums font-semibold text-slate-900">{m.positionRef || m.gateRef}</span>
                     <span className="text-slate-500"> · {m.customer || "—"}</span>
+                    {housePapers(m) && <span className="text-slate-500 tabular-nums"> · {housePapers(m)}</span>}
+                    <DangerousMark house={m} className="ml-1.5" />
+                    {houseMatch(c, m) && (
+                      <Badge tone="g" className="ml-1.5">
+                        {HOUSE_MATCH_LABEL[houseMatch(c, m)!]}
+                      </Badge>
+                    )}
                     <span className="block text-[11px] text-slate-500 tabular-nums">
                       {m.pod || "—"} · ETD {formatDate(m.etd) || "—"} · {nf(m.colli)} colli · {nf(m.weightKg)} kg · {nf(m.measureCbm, 2)} cbm
                       {m.needsReweigh && !m.reweigh ? " · not re-weighed" : ""}

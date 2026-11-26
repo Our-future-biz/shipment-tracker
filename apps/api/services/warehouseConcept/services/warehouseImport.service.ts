@@ -25,7 +25,7 @@ import { PICKUP_PIN_GATE } from "./pickupPin";
 import { EXCEPTION_GATE } from "./osd";
 import { isManager, userName } from "./users";
 import { syncStockForMovement } from "./warehouseStockSync";
-import { copiedCargo } from "./copiedCargo";
+import { copiedCargo, copiedDangerous, importedDangerous, refreshedDangerous } from "./copiedCargo";
 import { carriedReceivedDay, importRefusal } from "./switchOver";
 import { pragueDayStart } from "./storage";
 import { isUniqueViolation } from "../../../lib/db/errors";
@@ -190,6 +190,8 @@ export function linkedRecord(companyId: string, task: Pick<WarehouseTaskRecord, 
     warehouseTaskId: task.id,
     ...g,
     ...copiedFields(s),
+    // The shipment's dangerous-goods mark and the UN numbers its cargo lines name (Owl Council 2, T8).
+    ...importedDangerous(copiedDangerous(s)),
     ...carriedOver,
     transportLegs: normalizeLegs([]),
     checklist: DEFAULT_CHECKLIST,
@@ -349,6 +351,15 @@ class WarehouseImportService {
       (changes as Record<string, unknown>)[k] = v;
       names.push(label);
       details.push(`${label}: ${shown(m[k])} → ${shown(v)}`);
+    }
+
+    // Dangerous goods: the shipment's mark turns the gate's on and brings its UN numbers; it never takes a mark off.
+    const dangerous = refreshedDangerous(m, copiedDangerous(shipment));
+    if (dangerous) {
+      changes.dangerousGoods = true;
+      changes.unNumber = dangerous.unNumber;
+      names.push("dangerous goods");
+      details.push(`dangerous goods: ${m.dangerousGoods ? "Yes" : "—"} ${shown(m.unNumber)} → Yes ${shown(dangerous.unNumber)}`);
     }
 
     const mapped = gateFieldsFromShipment({ ...shipment, tradeDirection: m.handling });

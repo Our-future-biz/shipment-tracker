@@ -231,7 +231,7 @@ describe("containers", () => {
     expect(containerSignals(stripping, NOW).map((s) => s.text)).toEqual([`Stripping open since ${stampText(hoursAgo(30))} · 1 house not ticked`]);
     expect(containerSignals(container({ kind: "import", status: "Stripping", gateInAt: hoursAgo(3) }), NOW)).toEqual([]);
     expect(containerSignals(container({ status: "Closed", closedAt: hoursAgo(26) }), NOW).map((s) => s.text)).toEqual([`Closed ${stampText(hoursAgo(26))}, no gate-out`]);
-    const over = container({ totals: { pieces: 1, kg: 1, cbm: 80, capacityCbm: 76, capacityKg: 26_500, fillCbmPct: 104.2, fillKgPct: 40, overCapacity: true } });
+    const over = container({ totals: { pieces: 1, kg: 1, cbm: 80, capacityCbm: 76, insideCbm: 76.4, planningPct: 85, capacityKg: 26_500, fillCbmPct: 104.2, fillKgPct: 40, overCapacity: true } });
     expect(containerSignals(over, NOW).map((s) => s.text)).toEqual(["Over capacity: 104 % cbm"]);
   });
 });

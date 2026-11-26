@@ -21,6 +21,8 @@ import { useCoLoadingSailings, useSailingCandidates, useSailingRemoved, useSaili
 import { linkedCount } from "@/app/shipments/_components/MasterJobDialog";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
+import { useCoLoadingWarehouseStates } from "@/hooks/useCoLoadingWarehouseStates";
+import { isWarehouseState, WAREHOUSE_STATE_TONE, warehouseStateHint, warehouseStateWords, type ShipmentWarehouseState } from "../_lib/warehouseState";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { businessToday, formatDate, formatDateTime } from "@/lib/date";
 import { placeCodeOf } from "@/lib/places";
@@ -85,6 +87,18 @@ export function SailingShipmentsTab({
   const partOf = new Map((box?.rows ?? []).map((row) => [row.shipmentId, row]));
   const figuresOf = (s: ShipmentItem) => partOf.get(s.id) ?? boxCargoOf(s);
   const shipments = sortBy ? [...linked].sort((a, b) => figuresOf(b)[sortBy] - figuresOf(a)[sortBy]) : linked;
+  // Where each one's cargo stands in our own warehouse: shown only for a company that works in Warehouse Concept.
+  const warehouse = useCoLoadingWarehouseStates(linked.map((s) => s.id));
+  const warehouseCell = (w: ShipmentWarehouseState | undefined) =>
+    !w ? (
+      <Tooltip title="The warehouse has no record of this shipment">{EMPTY_CELL}</Tooltip>
+    ) : (
+      <Tooltip title={warehouseStateHint(w, formatDateTime)}>
+        <span>
+          <Pill tone={isWarehouseState(w.state) ? WAREHOUSE_STATE_TONE[w.state] : "slate"}>{warehouseStateWords(w)}</Pill>
+        </span>
+      </Tooltip>
+    );
   // On a sailing set to Departed or later: the shipments whose status still says they have not sailed.
   const behind = stageHasLeft(sailing) ? linked.filter((s) => statusBeforeDeparture(s.status)) : [];
   // Where each stands in the box, marked by hand (Owl Council 2, L1): what "sailed" and the load list go by.
@@ -268,7 +282,7 @@ export function SailingShipmentsTab({
         </div>
       )}
       <div className="px-4 py-3 overflow-x-auto">
-        <table className="w-full min-w-[1110px] table-fixed border-collapse">
+        <table className={`w-full ${warehouse.shown ? "min-w-[1240px]" : "min-w-[1110px]"} table-fixed border-collapse`}>
           <thead>
             <tr>
               <th className={`${TH} w-10`}>
@@ -290,6 +304,13 @@ export function SailingShipmentsTab({
                   <span>In the box</span>
                 </Tooltip>
               </th>
+              {warehouse.shown && (
+                <th className={`${TH} w-[130px]`}>
+                  <Tooltip title="Where the cargo stands in our own warehouse, read from the warehouse's gate record. Nothing is changed from here.">
+                    <span>Warehouse</span>
+                  </Tooltip>
+                </th>
+              )}
               <th className={`${TH} w-[70px] text-right`}>Colli</th>
               <th className={`${TH} w-[110px] text-right`}>{sortHead("weightKg", "Weight (kg)")}</th>
               <th className={`${TH} w-[110px] text-right`}>{sortHead("volumeCbm", "Volume (cbm)")}</th>
@@ -369,6 +390,8 @@ export function SailingShipmentsTab({
                     </Dropdown>
                   )}
                 </td>
+                {/* Read-only, from the warehouse (Owl Council 2, T14): expected, at the gate, received, short, released. */}
+                {warehouse.shown && <td className={TD}>{warehouseCell(warehouse.byShipment.get(s.id))}</td>}
                 {/* A figure that is missing is a dash, never a 0. */}
                 <td className={`${TD} text-right tabular-nums`}>{colli > 0 ? colli.toLocaleString("en-US") : EMPTY_CELL}</td>
                 <td className={`${TD} text-right tabular-nums`}>{weightKg > 0 ? tableKg(weightKg) : EMPTY_CELL}</td>
@@ -421,6 +444,7 @@ export function SailingShipmentsTab({
                   Total{box.notCounted > 0 ? ` (${box.notCounted} cancelled, not counted)` : ""}
                 </td>
                 <td className={`${TD_TOTAL} font-normal text-slate-500`}>{marks}</td>
+                {warehouse.shown && <td className={TD_TOTAL} />}
                 <td className={`${TD_TOTAL} text-right tabular-nums`}>{box.totals.colli.toLocaleString("en-US")}</td>
                 <td className={`${TD_TOTAL} text-right tabular-nums`}>{tableKg(box.totals.weightKg)}</td>
                 <td className={`${TD_TOTAL} text-right tabular-nums`}>{tableCbm(box.totals.volumeCbm)}</td>

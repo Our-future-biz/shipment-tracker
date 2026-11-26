@@ -72,6 +72,22 @@ class WarehouseContainerRepository extends TenantRepository<typeof warehouseCont
     return row ?? null;
   }
 
+  /**
+   * Another live container of the company that still holds this number (Owl Council 2, T14: one box,
+   * one warehouse container - the number is what the Master Job and the sailing will know it by):
+   * compared without spaces and hyphens, and only among containers that have not gated out. Takes
+   * the number's lock for the transaction, so two forms saving the same number at once are told apart.
+   */
+  async otherWithNumber(tx: Tx, companyId: string, normalized: string, exceptId?: string): Promise<{ id: string; number: string } | null> {
+    if (!normalized) return null;
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`wh-container:${companyId}:${normalized}`}))`);
+    const rows = await tx
+      .select({ id: ct.id, number: ct.number })
+      .from(ct)
+      .where(and(eq(ct.companyId, companyId), isNull(ct.deletedAt), isNull(ct.gateOutAt), sql`regexp_replace(upper(${ct.number}), '[^A-Z0-9]', '', 'g') = ${normalized}`));
+    return rows.find((r) => r.id !== exceptId) ?? null;
+  }
+
   // The register form's writes, in its transaction (with the container's house written in the same one).
   async insertTx(tx: Tx, companyId: string, values: Omit<typeof ct.$inferInsert, "companyId">) {
     const [row] = await tx.insert(ct).values({ ...values, companyId }).returning();

@@ -58,6 +58,10 @@ export interface WarehouseContainerHouse {
   /** příjem | výdej */
   visit: string;
   operationType: string;
+  /** Dangerous goods: the position's mark (from its shipment, or set at the gate). Shown on the tally and stuffing screens. */
+  dangerous: boolean;
+  /** The UN numbers / classes named ("UN 1263 · class 3"); "" when none or not dangerous. */
+  unNumber: string;
   pod: string;
   etd: string;
   /** The shipment's closing date (cargo cut-off, YYYY-MM-DD); "" when none. */
@@ -102,7 +106,12 @@ export interface WarehouseContainerTotals {
   pieces: number;
   kg: number;
   cbm: number;
+  /** The volume the box is planned to: its inside volume × the planning share (the app's one capacity table, as Co-Loading). */
   capacityCbm: number | null;
+  /** The inside volume of the type; null without one (a flat rack, a type not measured). */
+  insideCbm: number | null;
+  /** The share of the inside volume planned to, in percent (the company's Co-Loading setting; 85 unless changed). */
+  planningPct: number;
   capacityKg: number | null;
   fillCbmPct: number | null;
   fillKgPct: number | null;
@@ -136,6 +145,13 @@ export interface WarehouseContainerItem extends WarehouseContainerFields {
   gateOutAt: string | null;
   /** The houses, in their order. */
   positions: WarehouseContainerHouse[];
+  /**
+   * How the number stands as a container number: "ok" (4 letters + 7 digits, the check digit right),
+   * "check_digit" (that shape, the last digit wrong - usually a typing mistake), "not_iso" (another shape).
+   */
+  numberCheck: string;
+  /** The Co-Loading sailings its houses are booked on, each once (read-only, through the shipment); none when no house is on a sailing. */
+  sailings: { sailingId: string; serviceId: string; name: string }[];
   totals: WarehouseContainerTotals;
   /** Shipment updates from this container's stamps not delivered yet (pending or failed). */
   shipmentUpdatesWaiting: number;

@@ -11,7 +11,7 @@ import { useToast } from "@/lib/toast";
 import { uuid } from "@/lib/uuid";
 import { formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
-import { shortCountProblem, TALLY_CONDITIONS, TALLY_LABEL, TALLY_TONE, openHouses, planCandidates, strippingComplete, tallyExempt, tallyHouses } from "@/app/warehouse-concept/_lib/containerPlan";
+import { shortCountProblem, TALLY_CONDITIONS, TALLY_LABEL, TALLY_TONE, openHouses, planCandidates, strippingComplete, tallyExempt, tallyHouses, HOUSE_MATCH_LABEL, houseMatch, housePapers, matchedFirst } from "@/app/warehouse-concept/_lib/containerPlan";
 import { stageLabel, stageTone } from "@/app/warehouse-concept/_lib/lifecycle";
 import { conditionNotGood } from "@/app/warehouse-concept/_lib/tallyCondition";
 import { Badge, errorMessage, nf } from "@/app/warehouse-concept/gate-log/_lib/gate";
@@ -21,6 +21,7 @@ import { ReweighModal } from "@/app/warehouse-concept/gate-log/_components/job/R
 import { Card } from "../tabs/shared";
 import { warehouseRecordKeys } from "@/hooks/warehouseKeys";
 import { EMPTY, HINT, ICON_BTN, LINK, REF, TD, TH } from "@/styles/ui";
+import { DangerousMark } from "./DangerousMark";
 
 // The stripping tally of an import container: after its gate-in each house is counted (pieces,
 // condition, location) and ticked off. Ticking a house off RECEIVES it — its "Received in
@@ -51,7 +52,8 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
   const [picked, setPicked] = useState<string[]>([]);
   const gone = !!c.gateOutAt;
 
-  const candidates = useMemo(() => (gone ? [] : planCandidates(movements, c.direction, c.id)), [movements, c.direction, c.id, gone]);
+  // Those whose container number or Master B/L is this container's come first (Owl Council 2, L8).
+  const { rows: candidates, matching } = useMemo(() => matchedFirst(c, gone ? [] : planCandidates(movements, c.direction, c.id)), [movements, c, gone]);
   // The count starts empty (Owl Council 2, W12: pre-filled with the expected colli, one click confirmed a shortage away).
   const draftOf = (h: ContainerHouse): Draft => drafts[h.movementId] ?? { pieces: null, condition: "Good", location: "", note: "" };
   const setDraft = (h: ContainerHouse, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [h.movementId]: { ...draftOf(h), ...patch } }));
@@ -204,8 +206,9 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
                         <Link href={`/warehouse-concept/gate-log/${h.movementId}`} className={`${REF} font-bold ${LINK}`}>
                           {ref}
                         </Link>
-                        <div>
+                        <div className="flex flex-wrap items-center gap-1">
                           <Badge tone={stageTone(h.stage)}>{stageLabel(h.stage, h.stageLabel)}</Badge>
+                          <DangerousMark house={h} />
                         </div>
                         {exempt && <div className="text-[11px] text-slate-500 max-w-[220px] whitespace-normal">Not tallied. {exempt}</div>}
                       </td>
@@ -359,7 +362,7 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
         )}
       </Card>
 
-      {!gone && <AddHouses candidates={candidates} picked={picked} setPicked={setPicked} saving={api.addPositions.isPending} onAdd={() => api.addPositions.mutateAsync(picked).then(() => {
+      {!gone && <AddHouses container={c} matching={matching} candidates={candidates} picked={picked} setPicked={setPicked} saving={api.addPositions.isPending} onAdd={() => api.addPositions.mutateAsync(picked).then(() => {
         toast.success(`${picked.length} house${picked.length === 1 ? "" : "s"} added`);
         setPicked([]);
       }).catch((e) => toast.error(errorMessage(e, "Failed to add the houses")))} />}
@@ -409,12 +412,18 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
 }
 
 function AddHouses({
+  container,
+  matching,
   candidates,
   picked,
   setPicked,
   saving,
   onAdd,
 }: {
+  /** The container the houses are added to: a position booked under its number or Master B/L is marked. */
+  container: { number: string; mblNumber: string };
+  /** The candidates that belong in it by their papers: ticked when the picker opens. */
+  matching: string[];
   candidates: ReturnType<typeof useGateLog>["movements"];
   picked: string[];
   setPicked: (fn: (p: string[]) => string[]) => void;
@@ -425,8 +434,17 @@ function AddHouses({
   return (
     <Card title="Add houses" extra={`${candidates.length} outbound positions not received yet`}>
       {!show ? (
-        <button type="button" className={btnDefault} disabled={!candidates.length} onClick={() => setShow(true)}>
-          Choose positions…
+        <button
+          type="button"
+          className={btnDefault}
+          disabled={!candidates.length}
+          onClick={() => {
+            // Opened with those booked under this container number or Master B/L ticked; untick what is not in the box.
+            setPicked((p) => (p.length ? p : matching));
+            setShow(true);
+          }}
+        >
+          Choose positions…{matching.length > 0 ? ` (${matching.length} match the container)` : ""}
         </button>
       ) : (
         <Modal
@@ -442,12 +460,22 @@ function AddHouses({
           }}
           destroyOnHidden
         >
-          <p className={`${HINT} mt-0`}>Outbound positions not received yet and not in another container.</p>
+          <p className={`${HINT} mt-0`}>
+            Outbound positions not received yet and not in another container.
+            {matching.length > 0 ? ` Those booked under this container number or Master B/L come first and are ticked — untick what is not in the box.` : ""}
+          </p>
           <div className="max-h-[360px] overflow-y-auto">
             {candidates.map((m) => (
               <div key={m.id} className="py-1 border-b border-slate-100 last:border-b-0">
                 <Checkbox checked={picked.includes(m.id)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, m.id] : p.filter((x) => x !== m.id)))}>
-                  <span className="tabular-nums font-semibold">{m.positionRef || m.gateRef}</span> · {m.customer || "—"} · {nf(m.colli)} colli · {nf(m.weightKg)} kg
+                  <span className="tabular-nums font-semibold">{m.positionRef || m.gateRef}</span> · {m.customer || "—"}
+                  {housePapers(m) && <span className="tabular-nums"> · {housePapers(m)}</span>} · {nf(m.colli)} colli · {nf(m.weightKg)} kg
+                  <DangerousMark house={m} className="ml-1.5" />
+                  {houseMatch(container, m) && (
+                    <Badge tone="g" className="ml-1.5">
+                      {HOUSE_MATCH_LABEL[houseMatch(container, m)!]}
+                    </Badge>
+                  )}
                 </Checkbox>
               </div>
             ))}

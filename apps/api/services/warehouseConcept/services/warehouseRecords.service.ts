@@ -12,7 +12,9 @@ import {
 import { gateMovementRepository, type GateMovementRow } from "../repositories/gateMovement.repository";
 import { shipmentOutboxRepository } from "../repositories/shipmentOutbox.repository";
 import { addDays, movementStorage, pragueDate } from "./storage";
-import { directionFits, EQUIPMENT_CAPACITY_CBM } from "./containerRules";
+import { directionFits, equipmentCapacityCbm } from "./containerRules";
+import { planningShareFor } from "./planningShare";
+import { normalizeContainerNumber } from "../../../lib/containerNumber";
 import { containerService, houseRaceError } from "./container.service";
 import { deliverDue } from "./shipmentOutbox.service";
 import { isManager, userName } from "./users";
@@ -88,9 +90,6 @@ const checkDate = (value: string | undefined, label: string) => {
 
 // ---------- Containers ----------
 
-// Usable volume per equipment type, for fill rates (kept here for the reports; the capacities
-// live with the container rules).
-export { EQUIPMENT_CAPACITY_CBM } from "./containerRules";
 
 function containerFields(input: WarehouseContainerInput) {
   requireText(input.number, "Container number");
@@ -107,6 +106,12 @@ function containerFields(input: WarehouseContainerInput) {
   const out: WarehouseContainerInput = { ...input, ...(input.number !== undefined ? { number: input.number.trim().toUpperCase() } : {}) };
   for (const key of ["bookingNumber", "mblNumber", "vessel", "voyage", "plate"] as const) if (out[key] !== undefined) out[key] = out[key]!.trim();
   return out;
+}
+
+/** Refuses a container number another live container of the company (not gated out yet) holds. */
+async function refuseNumberTaken(tx: Parameters<typeof containerRepository.otherWithNumber>[0], companyId: string, number: string | undefined, exceptId?: string) {
+  const other = await containerRepository.otherWithNumber(tx, companyId, normalizeContainerNumber(number), exceptId);
+  if (other) throw APIError.failedPrecondition(`Container ${other.number} is in the warehouse already — open it instead of making a second one (it can be made again once that one has gated out)`);
 }
 
 /** The container direction a position belongs in: výdej (import cargo) is stripped, příjem stuffed. */
@@ -145,6 +150,7 @@ class WarehouseRecordsService {
         // would deadlock their FOR UPDATE of the position. Locked first, the second create waits and
         // then finds the position taken.
         if (movement) await gateMovementRepository.lockLive(tx, [movement.id], companyId);
+        await refuseNumberTaken(tx, companyId, fields.number);
         const row = await containerRepository.insertTx(tx, companyId, fields as Omit<typeof warehouseContainerTable.$inferInsert, "companyId">);
         if (movement) {
           await this.checkRegisterLink(tx, companyId, row.direction, movement);
@@ -203,6 +209,10 @@ class WarehouseRecordsService {
         // Once the container is gated in, only its gate-out stamp takes it out (it checks the houses).
         if (fields.gatedOut !== undefined && stored.gateInAt && !stored.gateOutAt && fields.gatedOut !== stored.gatedOut) {
           throw APIError.failedPrecondition("The container is gated in — stamp its Container gate-out on the container page (Gated out follows that stamp)");
+        }
+        // A number changed to one another live container holds is refused (Owl Council 2, T14).
+        if (fields.number !== undefined && normalizeContainerNumber(fields.number) !== normalizeContainerNumber(stored.number) && !stored.gateOutAt) {
+          await refuseNumberTaken(tx, companyId, fields.number, id);
         }
         // A container that has gated out: its number and seal are evidence (Owl Council 2, C6) - a
         // manager corrects them, and the container's history keeps what they were.
@@ -534,7 +544,9 @@ class WarehouseRecordsService {
       dockSlotRepository.listForCompany(companyId, 5000),
       shipmentOutboxRepository.health(companyId),
     ]);
-    return buildReportSummary(movements, containerRows, slots, now, health);
+    // Lane fill against the volume a box is planned to, as Co-Loading plans it.
+    const planningShare = await planningShareFor(companyId);
+    return buildReportSummary(movements, containerRows, slots, now, health, planningShare);
   }
 }
 
@@ -573,6 +585,8 @@ export function buildReportSummary(
   slots: SlotRow[],
   now = new Date(),
   shipmentUpdates: ShipmentUpdateHealth = { pending: 0, failed: 0, blockedByFailed: 0, oldestPendingAt: null },
+  /** The share of a box's inside volume the company plans to (as Co-Loading); the table's own when left out. */
+  planningShare?: number,
 ): WarehouseReportSummary {
   const today = todayIso(now);
 
@@ -644,7 +658,7 @@ export function buildReportSummary(
   const since = addDays(today, -90);
   const byLane = new Map<string, { n: number; cbm: number; cap: number; fill: number; pieces: number }>();
   for (const c of containers) {
-    const cap = EQUIPMENT_CAPACITY_CBM[c.equipment];
+    const cap = equipmentCapacityCbm(c.equipment, planningShare);
     const when = c.gatedOut || pragueDate(c.createdAt);
     if (c.direction !== "Loading" || !cap || c.cbm == null || when < since) continue;
     const lane = c.dischargePort || "(no Port of Discharge)";

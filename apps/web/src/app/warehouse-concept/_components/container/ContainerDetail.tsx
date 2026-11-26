@@ -106,6 +106,12 @@ export function ContainerDetail({ id }: { id: string }) {
 <BackLink href={CONTAINERS_HREF} className="mb-1">Containers</BackLink>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className={`${PAGE_TITLE} ${REF}`}>{c.number}</h1>
+                {/* A wrong check digit is usually a typing mistake: shown, never refused (Owl Council 2, T14). */}
+                {c.numberCheck === "check_digit" && (
+                  <Badge tone="a" title="The last digit is not the check digit of this number (ISO 6346) — it is usually a typing mistake. Compare it with the door of the container.">
+                    Check the number
+                  </Badge>
+                )}
                 <Badge tone={kind === "export" ? "i" : "b"}>{KIND_LABEL[kind]}</Badge>
                 <Badge tone={CONTAINER_STATUS_TONE[c.status] ?? ""}>{c.status}</Badge>
               </div>
@@ -116,6 +122,20 @@ export function ContainerDetail({ id }: { id: string }) {
                 <span>
                   Seal <span className={`${REF} font-semibold text-slate-900`}>{c.seal || "—"}</span>
                 </span>
+                {/* The Co-Loading sailing its houses are booked on (read-only, through the shipment). */}
+                {c.sailings.length > 0 && (
+                  <span>
+                    Sailing{" "}
+                    {c.sailings.map((s, i) => (
+                      <span key={s.sailingId}>
+                        {i > 0 && ", "}
+                        <Link href={`/co-loading/${s.serviceId}/sailings/${s.sailingId}`} className={`${LINK} font-semibold`}>
+                          {s.name || "(no vessel yet)"}
+                        </Link>
+                      </span>
+                    ))}
+                  </span>
+                )}
                 {(c.vessel || c.voyage) && (
                   <span>
                     Vessel <span className="font-semibold text-slate-900">{[c.vessel, c.voyage].filter(Boolean).join(" / ")}</span>
@@ -355,7 +375,8 @@ function Totals({ c }: { c: WarehouseContainer }) {
       {tile("Houses", String(c.positions.length))}
       {tile(TERMS.pieces, nf(t.pieces))}
       {tile(TERMS.weightKg, nf(t.kg), t.capacityKg ? `of ${nf(t.capacityKg)} kg` : undefined)}
-      {tile(TERMS.volumeCbm, nf(t.cbm, 2), t.capacityCbm ? `of ${nf(t.capacityCbm)} cbm` : undefined)}
+      {/* The volume a box is planned to, as the Co-Loading box meter plans it: a share of the inside volume. */}
+      {tile(TERMS.volumeCbm, nf(t.cbm, 2), t.capacityCbm ? `of ${nf(t.capacityCbm, 1)} cbm${t.insideCbm ? ` (${t.planningPct} % of ${nf(t.insideCbm, 1)})` : ""}` : undefined)}
       <div className={`${KPI_TILE_CLASS} col-span-2 md:col-span-1`}>
         <div className={`${LABEL_TEXT} mb-2`}>{TERMS.capacity}</div>
         <FillBar totals={t} />

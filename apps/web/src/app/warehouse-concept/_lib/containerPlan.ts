@@ -1,5 +1,6 @@
 import type { interfaces } from "@/lib/api/client";
 import type { Tone } from "../gate-log/_lib/gate";
+import { normalizeContainerNumber } from "@/lib/container";
 
 // One container, many positions (houses): what the container screens work out on the phone or
 // desk before the server answers — which positions may be added, in what order they are offered,
@@ -9,23 +10,17 @@ import type { Tone } from "../gate-log/_lib/gate";
 type Movement = interfaces.GateMovementItem;
 type Container = interfaces.WarehouseContainerItem;
 
-/** Usable volume (cbm) and typical payload (kg) per container type — the same figures as the server. */
-export const CONTAINER_CAPACITY: Record<string, { cbm: number; kg: number }> = {
-  "20' DV": { cbm: 31, kg: 28_200 },
-  "40' DV": { cbm: 66, kg: 26_700 },
-  "40' HC": { cbm: 76, kg: 26_500 },
-  "45' HC": { cbm: 84, kg: 27_600 },
-  "20' OT": { cbm: 31, kg: 28_000 },
-  "40' FR": { cbm: 0, kg: 40_000 },
-  // Reefers, the 40' open top and the 20' flat rack (user council W20: they could not be chosen).
-  "20' RF": { cbm: 28, kg: 27_400 },
-  "40' RF HC": { cbm: 67, kg: 29_000 },
-  "40' OT": { cbm: 65, kg: 26_600 },
-  "20' FR": { cbm: 0, kg: 31_000 },
-};
+// The capacity of a container is the server's (Owl Council 2, M11: the warehouse had a capacity table
+// of its own here, with other figures and type names than Co-Loading's). Each container item carries
+// what its type takes - the app's one table, planned to the company's Co-Loading share - so nothing
+// is kept on the web to drift.
 
-/** The equipment a container may be: every type with a capacity, dry first, then reefer, open top, flat rack. */
-export const EQUIPMENT_TYPES = ["20' DV", "40' DV", "40' HC", "45' HC", "20' RF", "40' RF HC", "20' OT", "40' OT", "20' FR", "40' FR"];
+/**
+ * The equipment a new container may be: the app's dictionary names, dry first, then reefer, open
+ * top, flat rack (the server's containerRules EQUIPMENT_TYPES). Containers made before keep the
+ * name they were made with ("40' DV"); the server reads them as the type they are.
+ */
+export const EQUIPMENT_TYPES = ["20' DC", "40' DC", "40' HC", "45' HQ", "20' RF", "40' HRF", "20' OT", "40' OT", "20' FR", "40' FR"];
 
 export type ContainerKind = "import" | "export";
 
@@ -80,20 +75,22 @@ export type PlanTotals = Figures & {
 
 const round = (n: number, d: number) => Math.round(n * 10 ** d) / 10 ** d;
 
-/** Pieces / kg / cbm of these houses against the capacity of the container type. */
-export function planTotals(equipment: string, houses: Figures[]): PlanTotals {
+/** What the container takes, as its item says it (totals.capacityCbm / capacityKg); null = not known for its type. */
+export type PlanCapacity = { capacityCbm: number | null; capacityKg: number | null };
+
+/** Pieces / kg / cbm of these houses against what the container takes. */
+export function planTotals(capacity: PlanCapacity, houses: Figures[]): PlanTotals {
   const pieces = houses.reduce((a, h) => a + (h.pieces || 0), 0);
   const kg = round(houses.reduce((a, h) => a + (h.kg || 0), 0), 2);
   const cbm = round(houses.reduce((a, h) => a + (h.cbm || 0), 0), 3);
-  const cap = CONTAINER_CAPACITY[equipment];
-  const fillCbmPct = cap && cap.cbm > 0 ? Math.round((cbm / cap.cbm) * 100) : null;
-  const fillKgPct = cap && cap.kg > 0 ? Math.round((kg / cap.kg) * 100) : null;
+  const fillCbmPct = capacity.capacityCbm ? Math.round((cbm / capacity.capacityCbm) * 100) : null;
+  const fillKgPct = capacity.capacityKg ? Math.round((kg / capacity.capacityKg) * 100) : null;
   return {
     pieces,
     kg,
     cbm,
-    capacityCbm: cap ? cap.cbm : null,
-    capacityKg: cap ? cap.kg : null,
+    capacityCbm: capacity.capacityCbm,
+    capacityKg: capacity.capacityKg,
     fillCbmPct,
     fillKgPct,
     overCapacity: (fillCbmPct ?? 0) > 100 || (fillKgPct ?? 0) > 100,
@@ -148,6 +145,35 @@ export function planCandidates<M extends Parameters<typeof addBlocked>[0] & Pick
         (a.positionRef || a.gateRef).localeCompare(b.positionRef || b.gateRef),
     );
 }
+
+// ---- which positions belong in the box by their papers (Owl Council 2, L8) ---------------------
+// Houses were picked one by one, by customer name, though each position already carries the
+// container number and the Master B/L its shipment is booked under. A position whose container
+// number or Master B/L is the container's is offered first and ticked when the picker opens.
+
+const sameNumber = (a: string | null | undefined, b: string | null | undefined) => {
+  const [x, y] = [normalizeContainerNumber(a), normalizeContainerNumber(b)];
+  return x !== "" && x === y;
+};
+
+/** Why a position belongs in this container by its papers: its container number, else its Master B/L, is the container's; null when neither is. */
+export function houseMatch(c: { number?: string | null; mblNumber?: string | null }, m: { containerNumber?: string | null; mblNumber?: string | null }): "container" | "mbl" | null {
+  if (sameNumber(c.number, m.containerNumber)) return "container";
+  return sameNumber(c.mblNumber, m.mblNumber) ? "mbl" : null;
+}
+
+export const HOUSE_MATCH_LABEL = { container: "Same container number", mbl: "Same Master B/L" } as const;
+
+/** The candidates with those that belong in the container first (the order otherwise kept), and the ids of those. */
+export function matchedFirst<M extends { id: string; containerNumber?: string | null; mblNumber?: string | null }>(c: { number?: string | null; mblNumber?: string | null }, candidates: M[]): { rows: M[]; matching: string[] } {
+  const hit = candidates.filter((m) => houseMatch(c, m) !== null);
+  const ids = new Set(hit.map((m) => m.id));
+  return { rows: [...hit, ...candidates.filter((m) => !ids.has(m.id))], matching: hit.map((m) => m.id) };
+}
+
+/** What names a position in the picker beside its warehouse ref: job number and House B/L, when it has them. */
+export const housePapers = (m: { jobNumber?: string | null; hblNumber?: string | null }): string =>
+  [m.jobNumber?.trim(), m.hblNumber?.trim() ? `HBL ${m.hblNumber.trim()}` : ""].filter(Boolean).join(" · ");
 
 /** Houses linked from the old one-position register (migration 0017): not tallied, they keep the typed received date. */
 export const LEGACY_HOUSE = "migration";

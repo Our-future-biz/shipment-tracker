@@ -33,6 +33,7 @@ import { exceptionViewQuery, tallyPrefill, type ExceptionPrefill } from "@/app/w
 import { useFloorQueue, type SubmitResult } from "../_lib/useFloorQueue";
 import { applyPendingContainer, pendingInContainer } from "../_lib/queue";
 import { CountStepper, Chip, FloorCard, NeedsConnection, bigDanger, bigDefault, bigDefaultLink, bigPrimary, bigPrimaryLink } from "./floorUi";
+import { DangerousMark } from "@/app/warehouse-concept/_components/container/DangerousMark";
 
 // A container on the phone (scan its number): an import container's stripping tally — tick each
 // house off as it comes out (pieces counted, condition, location), or mark it short / not arrived
@@ -243,7 +244,9 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
                   <span className="h-6 w-6 rounded-full border-2 border-indigo-500" />
                 )}
                 <span className="min-w-0 flex-1">
-                  <span className={`block ${REF} text-[16px] font-bold text-slate-900`}>{ref}</span>
+                  <span className={`block ${REF} text-[16px] font-bold text-slate-900`}>
+                    {ref} <DangerousMark house={h} />
+                  </span>
                   <span className="block truncate text-[13px] text-slate-500">
                     {h.customer || "—"} · {nf(h.pieces)} colli expected
                   </span>
@@ -361,7 +364,9 @@ function StuffList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
             <li key={h.id} className="flex items-center gap-3 border-t border-slate-100 px-4 py-3 first:border-t-0">
               <span className="w-6 text-center text-[14px] font-bold tabular-nums text-slate-400">{i + 1}</span>
               <span className="min-w-0 flex-1">
-                <span className={`block ${REF} text-[16px] font-bold text-slate-900`}>{ref}</span>
+                <span className={`block ${REF} text-[16px] font-bold text-slate-900`}>
+                  {ref} <DangerousMark house={h} />
+                </span>
                 <span className="block truncate text-[13px] text-slate-500">
                   {h.customer || "—"} · {nf(h.pieces)} colli · {nf(h.weightKg)} kg
                 </span>

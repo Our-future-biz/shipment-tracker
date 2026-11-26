@@ -1,4 +1,4 @@
-import { EQUIPMENT_CAPACITY_CBM } from "./containerRules";
+import { equipmentCapacityCbm } from "./containerRules";
 import { DEFAULT_DOCKS } from "./settingsRules";
 import { pragueInstant } from "./dockSlots";
 import { reweighVariance, REWEIGH_TOLERANCE, toleranceText } from "./reweigh";
@@ -92,6 +92,8 @@ export interface KpiInput {
   docks?: KpiDockSettings;
   /** The company's variance tolerance as a share (0.05 = 5 %); the default when left out. */
   tolerance?: number;
+  /** The share of a box's inside volume the company plans to (as Co-Loading); the table's own when left out. */
+  planningShare?: number;
 }
 
 export interface KpiPeriod {
@@ -195,7 +197,7 @@ export function buildKpiReport(input: KpiInput, period: KpiPeriod, now = new Dat
     throughput: throughputBuckets(receivedIn, leftIn, period),
     topCustomers: topCustomers(receivedIn.map((r) => r.m)),
     monthly: monthlySummary(rows, input.containers, now),
-    lanes: laneFill(input.containers, input.houses, input.movements, inPeriod),
+    lanes: laneFill(input.containers, input.houses, input.movements, inPeriod, input.planningShare),
     storage: storageNow(input.movements, now),
     shipmentUpdates: input.shipmentUpdates,
     docks,
@@ -542,11 +544,11 @@ function monthlySummary(rows: Row[], containers: KpiContainer[], now: Date): Mon
   });
 }
 
-function laneFill(containers: KpiContainer[], houses: KpiHouse[], movements: KpiMovement[], inPeriod: (day: string) => boolean): LaneFill[] {
+function laneFill(containers: KpiContainer[], houses: KpiHouse[], movements: KpiMovement[], inPeriod: (day: string) => boolean, planningShare?: number): LaneFill[] {
   const byId = new Map(movements.map((m) => [m.id, m]));
   const byLane = new Map<string, { n: number; cbm: number; cap: number; fill: number; pieces: number }>();
   for (const c of containers) {
-    const cap = EQUIPMENT_CAPACITY_CBM[c.equipment];
+    const cap = equipmentCapacityCbm(c.equipment, planningShare);
     if (c.direction !== "Loading" || !cap || !inPeriod(containerOutDay(c))) continue;
     // The stuffed houses' gate figures; the typed container cbm when no house is stuffed.
     const stuffed = houses.filter((h) => h.containerId === c.id && h.stuffedAt).map((h) => byId.get(h.movementId)).filter((m): m is KpiMovement => !!m);

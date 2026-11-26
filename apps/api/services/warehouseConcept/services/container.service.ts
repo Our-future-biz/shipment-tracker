@@ -1,3 +1,5 @@
+import log from "encore.dev/log";
+import { shipments } from "~encore/clients";
 import { jobFreeTime } from "./jobFreeTime";
 import { APIError } from "encore.dev/api";
 import { sql } from "drizzle-orm";
@@ -41,6 +43,8 @@ import {
   tallyReceives,
   type TallyResult,
 } from "./containerRules";
+import { planningShareFor } from "./planningShare";
+import { containerNumberCheck } from "../../../lib/containerNumber";
 import { positionLifecycle } from "./lifecycle";
 import { mayReweigh, needsReweigh, needsReweighSql } from "./reweigh";
 import { acceptRecordedAt, checkRequestId, offlineDetail, pragueHhmm } from "./offline";
@@ -141,6 +145,38 @@ const text = (v: string | undefined, max: number, label: string) => {
   return s;
 };
 
+/** A Co-Loading sailing as a warehouse container names it. */
+export interface ContainerSailing {
+  sailingId: string;
+  serviceId: string;
+  /** "MSC ANNA 123E": vessel and voyage. */
+  name: string;
+}
+
+/** The sailings these houses' shipments are linked to, each once, in the houses' order. Pure. */
+export function sailingsOfHouses(shipmentIds: readonly (string | null)[], sailings: ReadonlyMap<string, ContainerSailing> | undefined): ContainerSailing[] {
+  const out = new Map<string, ContainerSailing>();
+  for (const id of shipmentIds) {
+    const s = id ? sailings?.get(id) : undefined;
+    if (s && !out.has(s.sailingId)) out.set(s.sailingId, s);
+  }
+  return [...out.values()];
+}
+
+// The Co-Loading sailing of each shipment (Owl Council 2, T14): asked of the shipments service, read
+// only. Co-Loading not answering leaves the containers without a sailing; it never fails the list.
+async function sailingsFor(shipmentIds: string[]): Promise<Map<string, ContainerSailing> | undefined> {
+  const ids = [...new Set(shipmentIds)];
+  if (!ids.length) return new Map();
+  try {
+    const { sailings } = await shipments._internalCoLoadingSailingsOf({ shipmentIds: ids });
+    return new Map(sailings.map((s) => [s.shipmentId, { sailingId: s.sailingId, serviceId: s.serviceId, name: [s.vessel, s.voyage].filter(Boolean).join(" ") }]));
+  } catch (err) {
+    log.warn(err, "the sailings of a container's houses could not be read from Co-Loading");
+    return undefined;
+  }
+}
+
 /** The plain fields and derived state of a container, with its houses. */
 export function containerItem(
   c: WarehouseContainerRecord,
@@ -150,6 +186,10 @@ export function containerItem(
     reweighs: WarehouseReweighRecord[];
     exceptions: WarehouseExceptionRecord[];
     waiting: ShipmentOutboxRecord[];
+    /** The share of the inside volume the company plans a box to (as Co-Loading); the table's own when left out. */
+    planningShare?: number;
+    /** The Co-Loading sailing each shipment is linked to, by shipment id; left out when Co-Loading could not be asked. */
+    sailings?: Map<string, ContainerSailing>;
   },
   now = new Date(),
 ): WarehouseContainerItem {
@@ -183,6 +223,8 @@ export function containerItem(
       pieces: m.colli,
       weightKg: m.weightKg,
       cbm: m.measureCbm,
+      dangerous: m.dangerousGoods === true,
+      unNumber: m.dangerousGoods === true ? m.unNumber : "",
       sequence: l.sequence,
       addedBy: l.addedBy,
       stage: lc.stage,
@@ -209,6 +251,10 @@ export function containerItem(
   const linkedIds = new Set(ctx.links.map((l) => l.movementId));
   return {
     ...fields,
+    // How the number stands as a container number (Owl Council 2, T14): a wrong check digit is shown, not refused.
+    numberCheck: containerNumberCheck(c.number),
+    // The Co-Loading sailings its houses are booked on, each once (read-only, through the shipment).
+    sailings: sailingsOfHouses(ctx.links.map((l) => ctx.movements.get(l.movementId)?.shipmentId ?? null), ctx.sailings),
     warehouseTaskId: legacy?.warehouseTaskId ?? null,
     positionRef: legacy?.positionRef ?? "",
     customer: legacy?.customer ?? "",
@@ -226,6 +272,7 @@ export function containerItem(
     totals: containerTotals(
       c.equipment,
       houses.map((h) => ({ colli: h.pieces, weightKg: h.weightKg, measureCbm: h.cbm })),
+      ctx.planningShare,
     ),
     shipmentUpdatesWaiting: ctx.waiting.filter((o) => linkedIds.has(o.movementId) && (o.stamp === TALLY_STAMP || o.stamp === CONTAINER_GATE_OUT_STAMP)).length,
     events: Array.isArray(events) ? events : [],
@@ -248,7 +295,8 @@ class ContainerService {
       companyId,
     );
     const ids = [...new Set([...links.map((l) => l.movementId), ...rows.map((c) => c.movementId).filter((x): x is string => !!x)])];
-    const [movements, reweighs, exceptions, waiting] = await Promise.all([
+    const [planningShare, movements, reweighs, exceptions, waiting] = await Promise.all([
+      planningShareFor(companyId),
       gateMovementRepository.findByIdsAny(ids, companyId),
       reweighRepository.listForMovements(links.map((l) => l.movementId), companyId),
       gateExceptionRepository.listForMovements(
@@ -261,6 +309,7 @@ class ContainerService {
       ),
     ]);
     const byId = new Map(movements.map((m) => [m.id, m]));
+    const sailings = await sailingsFor(movements.map((m) => m.shipmentId).filter((x): x is string => !!x));
     // The legacy one-position link shows only a live position (as before).
     const live = new Map(movements.filter((m) => !m.deletedAt).map((m) => [m.id, m]));
     const items = rows.map((c) =>
@@ -272,6 +321,8 @@ class ContainerService {
           reweighs,
           exceptions,
           waiting,
+          planningShare,
+          sailings,
         },
         now,
       ),

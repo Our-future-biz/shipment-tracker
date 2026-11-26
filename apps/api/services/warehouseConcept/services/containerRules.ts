@@ -7,26 +7,45 @@
 //     the warehouse → gate-in (empty at the dock) → houses stuffed → closed with the seal →
 //     gate-out, which is when every stuffed position leaves the warehouse.
 
+import { containerCapacity, PLANNING_VOLUME_SHARE } from "../../../lib/containerCapacity";
+import { containerType } from "../../../lib/containerTares";
+
 export type ContainerKind = "import" | "export";
 
-/** Usable volume (cbm) and typical payload (kg) per equipment type, for fill and capacity checks. */
-export const CONTAINER_CAPACITY: Record<string, { cbm: number; kg: number }> = {
-  "20' DV": { cbm: 31, kg: 28_200 },
-  "40' DV": { cbm: 66, kg: 26_700 },
-  "40' HC": { cbm: 76, kg: 26_500 },
-  "45' HC": { cbm: 84, kg: 27_600 },
-  "20' OT": { cbm: 31, kg: 28_000 },
-  "40' FR": { cbm: 0, kg: 40_000 },
-  // Reefers, the 40' open top and the 20' flat rack (user council W20), as the web's containerPlan.ts.
-  // A flat rack has no volume (0 cbm): no cbm fill % is made of it, here and in the lane fill rates.
-  "20' RF": { cbm: 28, kg: 27_400 },
-  "40' RF HC": { cbm: 67, kg: 29_000 },
-  "40' OT": { cbm: 65, kg: 26_600 },
-  "20' FR": { cbm: 0, kg: 31_000 },
+// One capacity table (Owl Council 2, M11 / T9): the warehouse had figures and type names of its own -
+// a 40' HC was full at 76 cbm in the stuffing plan and at 64.9 cbm (85 % of 76.4) in Co-Loading. The
+// figures are now the app's one table (lib/containerCapacity), planned to the same share of the
+// inside volume as Co-Loading plans to (the company's Co-Loading setting, 85 % unless changed).
+
+/** The container types a warehouse container is made with today: the app's dictionary names. */
+export const EQUIPMENT_TYPES = ["20' DC", "40' DC", "40' HC", "45' HQ", "20' RF", "40' HRF", "20' OT", "40' OT", "20' FR", "40' FR"] as const;
+
+/** What the warehouse called its types before, as the dictionary names them (containers made before keep their name). */
+const EQUIPMENT_ALIAS: Record<string, string> = { "20' DV": "20' DC", "40' DV": "40' DC", "45' HC": "45' HQ", "40' RF HC": "40' HRF" };
+
+/** An equipment type as the app's dictionary names it: "40' DV" is the "40' DC". */
+export const equipmentType = (equipment: string | null | undefined): string => {
+  const key = containerType(equipment);
+  return Object.hasOwn(EQUIPMENT_ALIAS, key) ? EQUIPMENT_ALIAS[key]! : key;
 };
 
-/** Usable volume per equipment type (the Reports fill rates read this). */
-export const EQUIPMENT_CAPACITY_CBM: Record<string, number> = Object.fromEntries(Object.entries(CONTAINER_CAPACITY).map(([k, v]) => [k, v.cbm]));
+export interface EquipmentCapacity {
+  /** The volume a box is planned to: the inside volume × the planning share; null for a type with no volume (a flat rack, a type not measured). */
+  cbm: number | null;
+  /** The inside volume; null as above. */
+  insideCbm: number | null;
+  /** The cargo weight any box of the type takes. */
+  kg: number;
+}
+
+/** What a container of this equipment takes, from the app's one table; null for a type the table does not have. */
+export function equipmentCapacity(equipment: string | null | undefined, planningShare = PLANNING_VOLUME_SHARE): EquipmentCapacity | null {
+  const cap = containerCapacity(equipmentType(equipment), planningShare);
+  return cap ? { cbm: cap.planningCbm, insideCbm: cap.insideCbm, kg: cap.standardKg } : null;
+}
+
+/** The planning volume of an equipment type (the Reports fill rates read this); 0 when it has none. */
+export const equipmentCapacityCbm = (equipment: string | null | undefined, planningShare = PLANNING_VOLUME_SHARE): number => equipmentCapacity(equipment, planningShare)?.cbm ?? 0;
 
 /** "Unloading" is an import container (stripped), "Loading" an export one (stuffed). */
 export const containerKind = (direction: string): ContainerKind => (direction === "Loading" ? "export" : "import");
@@ -132,6 +151,10 @@ export interface ContainerTotals {
   capacityCbm: number | null;
   capacityKg: number | null;
   /** Percent of the capacity used by volume and by weight; null without a known capacity. */
+  /** The inside volume of the type; null without one. */
+  insideCbm: number | null;
+  /** The share of the inside volume planned to, in percent. */
+  planningPct: number;
   fillCbmPct: number | null;
   fillKgPct: number | null;
   overCapacity: boolean;
@@ -140,18 +163,20 @@ export interface ContainerTotals {
 const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 
 /** Pieces / kg / cbm of the houses against the capacity of the equipment type. */
-export function containerTotals(equipment: string, houses: CargoFigures[]): ContainerTotals {
+export function containerTotals(equipment: string, houses: CargoFigures[], planningShare = PLANNING_VOLUME_SHARE): ContainerTotals {
   const pieces = houses.reduce((a, h) => a + (h.colli || 0), 0);
   const kg = round(houses.reduce((a, h) => a + (h.weightKg || 0), 0));
   const cbm = round(houses.reduce((a, h) => a + (h.measureCbm || 0), 0), 3);
-  const cap = CONTAINER_CAPACITY[equipment];
-  const fillCbmPct = cap && cap.cbm > 0 ? Math.round((cbm / cap.cbm) * 100) : null;
+  const cap = equipmentCapacity(equipment, planningShare);
+  const fillCbmPct = cap?.cbm ? Math.round((cbm / cap.cbm) * 100) : null;
   const fillKgPct = cap && cap.kg > 0 ? Math.round((kg / cap.kg) * 100) : null;
   return {
     pieces,
     kg,
     cbm,
     capacityCbm: cap ? cap.cbm : null,
+    insideCbm: cap ? cap.insideCbm : null,
+    planningPct: Math.round(planningShare * 100),
     capacityKg: cap ? cap.kg : null,
     fillCbmPct,
     fillKgPct,

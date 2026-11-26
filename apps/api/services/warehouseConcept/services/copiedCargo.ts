@@ -58,3 +58,51 @@ export function copiedCargo(s: ShipmentCargo): CopiedCargo {
     measureCbm: cbm > 0 ? cbm : fallbackCbm > 0 ? fallbackCbm : 0,
   };
 }
+
+// ---- dangerous goods (Owl Council 2, T8) ---------------------------------------------------------
+// Dangerous cargo did not travel to the warehouse: the import copied no dangerous mark and no UN
+// number, and the gate had a hand-typed field of its own. The shipment's mark is copied on import and
+// on "Refresh from shipment": its own tick, or a cargo line that names a UN number or a class - as
+// Co-Loading reads it (shipments lib/boxUtilization adrOf).
+
+export interface ShipmentDangerous {
+  /** "Yes" / "No" / "" as the shipment holds it. */
+  dangerous?: string | null;
+  cargoDimensions?: readonly { adrUn?: string | null; adrClass?: string | null }[] | null;
+}
+
+export interface CopiedDangerous {
+  /** The shipment says the cargo is dangerous: its tick, or a line naming a UN number or a class. */
+  dangerous: boolean;
+  /** The shipment says something either way: dangerous, or ticked "No". */
+  said: boolean;
+  /** What its lines name, each once: "UN 1263 · class 3; UN 1993 · class 3"; "" when none is named. */
+  unNumber: string;
+}
+
+export const UN_NUMBER_MAX = 120;
+
+export function copiedDangerous(s: ShipmentDangerous): CopiedDangerous {
+  const tick = (s.dangerous ?? "").trim().toLowerCase();
+  const named = (s.cargoDimensions ?? [])
+    .map((l) => [l.adrUn?.trim() ? `UN ${l.adrUn.trim()}` : "", l.adrClass?.trim() ? `class ${l.adrClass.trim()}` : ""].filter(Boolean).join(" · "))
+    .filter(Boolean);
+  const marks = [...new Set(named)];
+  const dangerous = tick === "yes" || marks.length > 0;
+  return { dangerous, said: dangerous || tick === "no", unNumber: marks.join("; ").slice(0, UN_NUMBER_MAX) };
+}
+
+/** A new gate record's mark: dangerous, not dangerous when the shipment says so, else not known yet. */
+export const importedDangerous = (d: CopiedDangerous): { dangerousGoods: boolean | null; unNumber: string } => ({ dangerousGoods: d.dangerous ? true : d.said ? false : null, unNumber: d.dangerous ? d.unNumber : "" });
+
+/**
+ * What "Refresh from shipment" changes on a gate record that holds `now`, or null: the shipment's
+ * mark only ever turns the gate's on (and brings the UN numbers its lines name) - a mark the
+ * warehouse set by hand, from the labels on the cargo, is never taken off by a shipment that names
+ * nothing.
+ */
+export function refreshedDangerous(now: { dangerousGoods: boolean | null; unNumber: string }, d: CopiedDangerous): { dangerousGoods: true; unNumber: string } | null {
+  if (!d.dangerous) return null;
+  const unNumber = d.unNumber || now.unNumber;
+  return now.dangerousGoods === true && unNumber === now.unNumber ? null : { dangerousGoods: true, unNumber };
+}
