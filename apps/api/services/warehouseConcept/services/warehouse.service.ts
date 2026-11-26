@@ -12,6 +12,7 @@ import { gateAdminService } from "./gateAdmin.service";
 import { pickedUserFromRequest } from "./pickedUser";
 import { companyUsers } from "../../../lib/companyUsers";
 import { tellOperations, type ComparedWith } from "../../../lib/operationsNotice";
+import { settingsService } from "./settings.service";
 import { remeasureTotals } from "./remeasure";
 import { inputMessage } from "./inputError";
 import type { NewWarehouseTaskRecord, WarehouseTaskRecord } from "../schemas/warehouseTask.schema";
@@ -113,7 +114,7 @@ export interface InformedOperations {
 
 // The notice of Inform Operations: the saved remeasured lines' totals (none is "—"), read strictly -
 // lines that cannot be read are refused rather than told as 0.
-async function tellAboutLines(shipmentId: string, data: unknown, comparedWith: ComparedWith, note: string): Promise<string[]> {
+async function tellAboutLines(shipmentId: string, data: unknown, comparedWith: ComparedWith, note: string, companyId: string): Promise<string[]> {
   const d = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
   let t;
   try {
@@ -121,7 +122,8 @@ async function tellAboutLines(shipmentId: string, data: unknown, comparedWith: C
   } catch (err) {
     throw APIError.failedPrecondition(`The remeasured lines cannot be read: ${inputMessage(err, "they cannot be read")} — correct them first`);
   }
-  return tellOperations(shipmentId, { colli: t.pieces, weightKg: t.weightKg, volumeCbm: t.cbm }, comparedWith, "warehouseConcept", note);
+  // The company's tolerance goes with the notice: the shipment's side judges it as this screen did.
+  return tellOperations(shipmentId, { colli: t.pieces, weightKg: t.weightKg, volumeCbm: t.cbm }, comparedWith, "warehouseConcept", note, await settingsService.tolerance(companyId));
 }
 
 function checkChanges(section: string, changes: SectionKeyChange[]) {
@@ -336,7 +338,7 @@ class WarehouseService {
     let tagged: string[] | null = null;
     const row = await this.recordSent(taskId, "inform_operations", note, companyId, userId, {
       after: async (_tx, saved) => {
-        if (saved.shipmentId) tagged = await tellAboutLines(saved.shipmentId, saved.data, "declared", (note ?? "").trim());
+        if (saved.shipmentId) tagged = await tellAboutLines(saved.shipmentId, saved.data, "declared", (note ?? "").trim(), companyId);
       },
     });
     return { row, tagged };
@@ -359,7 +361,7 @@ class WarehouseService {
     // The notice is posted as the shipment's own: a shipment that is no live shipment of the
     // company is refused there (not found), and nothing is recorded.
     const row = await warehouseSectionRepository.markSent({ kind: "shipment", shipmentId }, "job", companyId, "inform_operations_sent", at, { at, note: text, by }, async (_tx, saved) => {
-      tagged = await tellAboutLines(shipmentId, saved.data, "dimensions", text);
+      tagged = await tellAboutLines(shipmentId, saved.data, "dimensions", text, companyId);
     });
     return { row, tagged };
   }

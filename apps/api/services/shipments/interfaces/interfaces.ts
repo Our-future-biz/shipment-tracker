@@ -735,6 +735,13 @@ export interface RemeasureAcceptance {
  */
 export interface RemeasureInformedItem {
   id: string;
+  /**
+   * When somebody marked that the customer was told of this remeasurement; null when not yet.
+   * Invoicing warns while a difference is not told (Owl Council 2, S5).
+   */
+  customerToldAt: string | null;
+  /** The name of the user who marked it, "" when not told or not known. */
+  customerToldBy: string;
   informedAt: string;
   /** The name of the user who clicked Inform Operations, "" when not known. */
   informedBy: string;

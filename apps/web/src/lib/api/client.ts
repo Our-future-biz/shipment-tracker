@@ -3412,6 +3412,7 @@ export namespace shipments {
             this.baseClient = baseClient
             this.alertMarkRead = this.alertMarkRead.bind(this)
             this.alertReadGet = this.alertReadGet.bind(this)
+            this.alertRemeasureCustomerTold = this.alertRemeasureCustomerTold.bind(this)
             this.alertRemeasureInformed = this.alertRemeasureInformed.bind(this)
             this.attachmentClassify = this.attachmentClassify.bind(this)
             this.attachmentContent = this.attachmentContent.bind(this)
@@ -3608,6 +3609,20 @@ export namespace shipments {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/shipments/${encodeURIComponent(shipmentId)}/alerts/read`)
             return await resp.json() as controllers.AlertReadResponse
+        }
+
+        /**
+         * "Customer told" of a remeasurement the warehouse informed of (Owl Council 2, S5): invoicing warns
+         * while a difference is not told; the mark keeps who told and when in the shipment's History.
+         */
+        public async alertRemeasureCustomerTold(shipmentId: string, informedId: string): Promise<{
+    informed: interfaces.RemeasureInformedItem[]
+}> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/shipments/${encodeURIComponent(shipmentId)}/alerts/remeasurements/${encodeURIComponent(informedId)}/customer-told`)
+            return await resp.json() as {
+    informed: interfaces.RemeasureInformedItem[]
+}
         }
 
         /**
@@ -7218,6 +7233,9 @@ export namespace warehouseConcept {
             this.warehouseKpis = this.warehouseKpis.bind(this)
             this.warehouseList = this.warehouseList.bind(this)
             this.warehouseHandoversForMe = this.warehouseHandoversForMe.bind(this)
+            this.warehouseWaivers = this.warehouseWaivers.bind(this)
+            this.warehouseChargesToBill = this.warehouseChargesToBill.bind(this)
+            this.warehouseChargeAccept = this.warehouseChargeAccept.bind(this)
             this.warehouseSwitchGet = this.warehouseSwitchGet.bind(this)
             this.warehouseSwitchSet = this.warehouseSwitchSet.bind(this)
             this.warehouseManagersCockpit = this.warehouseManagersCockpit.bind(this)
@@ -7481,6 +7499,12 @@ export namespace warehouseConcept {
         public async gateMovementReleaseGate(id: string, params: {
     gate: string
     ok: boolean
+    settle?: {
+        how?: string
+        reference?: string
+        reason?: string
+        amountCzk?: number
+    }
 }): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/release-gate`, JSON.stringify(params))
@@ -8040,6 +8064,47 @@ export namespace warehouseConcept {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/managers/handovers`)
             return await resp.json() as controllers.WarehouseHandoversForMe
+        }
+
+        /**
+         * The month's waiver list (Owl Council 2, F6): every "Storage settled" or "Charges" line a manager
+         * waived, with the amount, the reason and who. Managers only.
+         */
+        /**
+         * "Charges to bill" of a job (Owl Council 2, F5): what the warehouse did that may be charged, as
+         * proposed selling lines - storage priced by the storage clock, the other work for the one
+         * accepting to price.
+         */
+        public async warehouseChargesToBill(shipmentId: string): Promise<controllers.ChargesToBillResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/charges-to-bill/${encodeURIComponent(shipmentId)}`)
+            return await resp.json() as controllers.ChargesToBillResponse
+        }
+
+        /**
+         * Operations accept a proposed charge: it becomes a selling line of the job, ticked for the invoice.
+         */
+        public async warehouseChargeAccept(shipmentId: string, params: {
+    movementId: string
+    key: string
+    unitPriceCzk?: number
+}): Promise<controllers.ChargesToBillResponse & { created: boolean }> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/charges-to-bill/${encodeURIComponent(shipmentId)}/accept`, JSON.stringify(params))
+            return await resp.json() as controllers.ChargesToBillResponse & { created: boolean }
+        }
+
+        public async warehouseWaivers(params: {
+    month?: string
+}): Promise<controllers.WarehouseWaiversResponse> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                month: params.month,
+            })
+
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/managers/waivers`, undefined, {query})
+            return await resp.json() as controllers.WarehouseWaiversResponse
         }
 
         /**
@@ -10626,6 +10691,79 @@ export namespace controllers {
          * Why, kept with the change.
          */
         note?: string
+    }
+
+    export interface ChargeToBill {
+        /**
+         * storage | stripping | stuffing | reweigh | labels | survey
+         */
+        key: string
+        ref: string
+        label: string
+        category: string
+        description: string
+        qty: number
+        unit: string
+        /**
+         * Per unit, in CZK; null when the app has no tariff for it - the one accepting gives the price.
+         */
+        unitPriceCzk: number | null
+        amountCzk: number | null
+        basis: string
+        /**
+         * Storage only: the cargo is still in the warehouse, so the days still grow.
+         */
+        running: boolean
+        accepted: {
+            sellingId: string
+            qty: number
+            unitPrice: number
+            amount: number
+            currency: string
+            addedAt: string
+        } | null
+        /**
+         * Accepted, and the storage has grown since (or the line was changed): what the tariff says now less the line, in CZK.
+         */
+        differsByCzk: number | null
+    }
+
+    export interface PositionCharges {
+        movementId: string
+        ref: string
+        /**
+         * The cargo has left (released, or gone in its container): the storage days are final.
+         */
+        left: boolean
+        charges: ChargeToBill[]
+    }
+
+    export interface ChargesToBillResponse {
+        positions: PositionCharges[]
+        /**
+         * False when Invoicing could not be asked what is accepted already: nothing can be added then.
+         */
+        invoicingRead: boolean
+    }
+
+    export interface WarehouseWaiversResponse {
+        /**
+         * YYYY-MM, by the Prague day the waiver was made on.
+         */
+        month: string
+
+        rows: {
+            movementId: string
+            ref: string
+            jobNumber: string
+            customer: string
+            gate: string
+            amountCzk: number
+            reason: string
+            by: string
+            at: string
+        }[]
+        totalCzk: number
     }
 
     export interface WarehouseHandoversForMe {
@@ -15566,6 +15704,10 @@ export namespace controllers {
         }
 
         docks?: interfaces.DockSettingsItem
+        /**
+         * The variance tolerance in percent, 0 to 50.
+         */
+        tolerancePct?: number
     }
 
     export interface WarehouseUpdateRequest {
@@ -26419,6 +26561,17 @@ export namespace interfaces {
      */
     export interface RemeasureInformedItem {
         id: string
+        /**
+         * When somebody marked that the customer was told of this remeasurement; null when not yet.
+         * Invoicing warns while a difference is not told (Owl Council 2, S5).
+         */
+        customerToldAt: string | null
+
+        /**
+         * The name of the user who marked it, "" when not told or not known.
+         */
+        customerToldBy: string
+
         informedAt: string
         /**
          * The name of the user who clicked Inform Operations, "" when not known.
@@ -27502,6 +27655,11 @@ export namespace interfaces {
          * The partial credit note that put this negative row on the shipment (lib/partialCredit); null otherwise
          */
         sourceCreditNoteId: string | null
+
+        /**
+         * The warehouse charge the row was accepted from ("warehouse:<gate record id>:<charge>"); null otherwise. An ordinary line: it may be changed.
+         */
+        sourceWarehouseRef: string | null
 
         /**
          * When the row was added: on a billed shipment, before or after its first invoice
@@ -31259,6 +31417,11 @@ export namespace interfaces {
     export interface WarehouseSettingsItem {
         supplierEmail: SupplierEmailSettingsItem
         docks: DockSettingsItem
+        /**
+         * How far a re-weigh or a remeasurement may be off the declared weight / volume before it is a variance, in percent (5 when never set).
+         */
+        tolerancePct: number
+
         /**
          * 0 = nothing saved yet (the defaults are shown). Send it back as expectedVersion.
          */

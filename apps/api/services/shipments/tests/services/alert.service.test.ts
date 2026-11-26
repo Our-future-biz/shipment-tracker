@@ -88,8 +88,11 @@ describe("the warehouse's Inform Operations on the Alerts tab", () => {
   });
 
   // The history as stored: the Inform Operations, and the acceptances on Cargo Details.
-  const history = (informedRows: object[], acceptedRows: object[] = []) =>
-    audit.listByShipmentId.mockImplementation(async (_s: string, _c: string, fields: string[]) => (fields[0] === "remeasureInformed" ? informedRows : acceptedRows));
+  // ... and the times somebody said the customer was told (Owl Council 2, S5).
+  const history = (informedRows: object[], acceptedRows: object[] = [], toldRows: object[] = []) =>
+    audit.listByShipmentId.mockImplementation(async (_s: string, _c: string, fields: string[]) =>
+      fields[0] === "remeasureInformed" ? informedRows : fields[0] === "remeasurementCustomerTold" ? toldRows : acceptedRows,
+    );
   // The shipment as it is now: 1 piece of 300 kg, 0.96 m³ on its cargo line.
   const shipmentNow = (over = {}) =>
     shipments.get.mockResolvedValue({
@@ -113,6 +116,8 @@ describe("the warehouse's Inform Operations on the Alerts tab", () => {
     expect(list).toEqual([
       {
         id: "a2",
+        customerToldAt: null,
+        customerToldBy: "",
         informedAt: at.toISOString(),
         informedBy: "Petr",
         shipment: { colli: 1, weightKg: 300, volumeCbm: 0.96 },
@@ -128,6 +133,19 @@ describe("the warehouse's Inform Operations on the Alerts tab", () => {
       },
       expect.objectContaining({ id: "a1", comparedWith: "declared", source: "warehouseConcept", verdict: "matches", difference: "" }),
     ]);
+  });
+
+  it("says when the customer was told of a remeasurement, and by whom: the first telling of that very one", async () => {
+    lookup.companyUsers.mockResolvedValue([{ id: "u2", email: "eva@firma.cz", displayName: "Eva" }]);
+    const told = (of: string, when: string, userId = "u2") => ({ id: `t-${when}`, userId, changedAt: new Date(when), oldValue: null, newValue: of });
+    history(
+      [informed("a2", { colli: 1, weightKg: 300, volumeCbm: 0.96 }, { colli: 1, weightKg: 500, volumeCbm: 6.292 }), informed("a1", { colli: 1, weightKg: 300, volumeCbm: 0.96 }, { colli: 1, weightKg: 400, volumeCbm: 0.96 })],
+      [],
+      [told("a2", "2026-11-19T10:00:00Z", "u9"), told("a2", "2026-11-18T12:00:00Z")],
+    );
+    const [newest, older] = await alertService.remeasureInformed("s1", "c1");
+    expect(newest).toMatchObject({ id: "a2", customerToldAt: "2026-11-18T12:00:00.000Z", customerToldBy: "Eva" });
+    expect(older).toMatchObject({ id: "a1", customerToldAt: null, customerToldBy: "" });
   });
 
   it("still lists them when the users can't be read, without a name", async () => {

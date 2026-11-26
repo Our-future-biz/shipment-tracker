@@ -694,11 +694,22 @@ export function GateJobView({ id }: { id: string }) {
                   throw e;
                 })
             }
-            setReleaseGate={(gate, ok) =>
+            setReleaseGate={(gate, ok, settle) =>
               setReleaseGate
-                .mutateAsync({ gate, ok })
-                .then(() => toast.success(ok ? `${gate}: OK — logged on the movement` : `${gate}: back to Pending — logged on the movement`))
-                .catch((e) => toast.error(errorMessage(e, "Failed to change the release gate")))
+                .mutateAsync({ gate, ok, settle })
+                .then(() =>
+                  toast.success(
+                    !ok
+                      ? `${gate}: back to Pending — logged on the movement`
+                      : settle?.how === "waived"
+                        ? `${gate}: waived — logged, and on the month's waiver list`
+                        : `${gate}: OK — logged on the movement`,
+                  ),
+                )
+                .catch((e) => {
+                  toast.error(errorMessage(e, "Failed to change the release gate"));
+                  throw e;
+                })
             }
             verifyPin={(pin) =>
               verifyPin.mutateAsync(pin).catch((e) => {

@@ -1,0 +1,38 @@
+import { api } from "encore.dev/api";
+import { getAuthData } from "~encore/auth";
+import { warehouseChargesService, type WarehouseChargeLine } from "../services/warehouseCharges.service";
+
+/**
+ * Internal API of Warehouse Concept (Owl Council 2, F5): which warehouse charges a job's Selling
+ * holds already, so its "charges to bill" list says what is still to accept.
+ */
+export const _internalWarehouseChargeList = api(
+  { expose: false, auth: true, method: "GET", path: "/internal/invoicing/warehouse-charges/:shipmentId" },
+  async ({ shipmentId }: { shipmentId: string }): Promise<{ lines: WarehouseChargeLine[] }> => {
+    return { lines: await warehouseChargesService.list(getAuthData()!.companyID, shipmentId) };
+  },
+);
+
+interface WarehouseChargeAcceptRequest {
+  shipmentId: string;
+  /** "warehouse:<gate record id>:<charge>" */
+  ref: string;
+  /** Charge code */
+  category: string;
+  description: string;
+  qty: number;
+  /** Per unit, in `currency` */
+  unitPrice: number;
+  currency: string;
+}
+
+/**
+ * Internal API of Warehouse Concept: a proposed warehouse charge accepted by Operations becomes a
+ * selling line of the job, as the user accepting. A charge already on the job adds nothing.
+ */
+export const _internalWarehouseChargeAccept = api(
+  { expose: false, auth: true, method: "POST", path: "/internal/invoicing/warehouse-charges/:shipmentId" },
+  async ({ shipmentId, ...input }: WarehouseChargeAcceptRequest): Promise<{ line: WarehouseChargeLine; created: boolean }> => {
+    return warehouseChargesService.accept(getAuthData()!.companyID, shipmentId, input);
+  },
+);

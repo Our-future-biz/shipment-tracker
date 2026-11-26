@@ -16,6 +16,7 @@ import { CHIPS, type ChipId } from "../../_lib/worklist";
 import { HealthLine } from "../../_components/tabs/ReportsTab";
 import { useWarehouseInquiries } from "@/hooks/useWarehouseInquiries";
 import { QuoteInquiries } from "./QuoteInquiries";
+import { WaiverList } from "./WaiverList";
 import { shipmentsManagersHref } from "@/app/shipments/managers/_lib/cockpitAddress";
 import { useCustomsOfficeApprovals } from "@/hooks/useCustomsOfficeRequests";
 import { useDocumentChangeApprovals } from "@/hooks/useDocumentChangeRequests";
@@ -373,6 +374,8 @@ export function ManagersCockpit() {
             <AuditLine cockpit={cockpit} linked={linked} />
           </>
         )}
+
+        <WaiverList linked={linked} />
           </>
         )}
       </div>

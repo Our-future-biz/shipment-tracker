@@ -99,6 +99,15 @@ class GateMovementRepository {
     return rows.map(toRow);
   }
 
+  /** The company's records, archived ones too, whose history holds an event of `kind` (the month's waiver list reads them). */
+  async withEventKind(companyId: string, kind: string): Promise<GateMovementRow[]> {
+    const t = gateMovementTable;
+    const rows = await this.select()
+      .where(and(eq(t.companyId, companyId), sql`${t.events} @> ${JSON.stringify([{ kind }])}::jsonb`))
+      .orderBy(desc(t.createdAt));
+    return rows.map(toRow);
+  }
+
   /**
    * The records the day's work is about (Owl Council 2, T4: the Gate Log read every record ever made,
    * also for the phone's check every few seconds): those whose cargo has not left - not released, not

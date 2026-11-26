@@ -38,6 +38,39 @@ const newShipment = async () => {
 };
 const messagesOf = (shipmentId: string) => db.select().from(shipmentCommentTable).where(eq(shipmentCommentTable.shipmentId, shipmentId));
 
+// Owl Council 2, S5 and the tolerance setting.
+describe("a remeasure difference and the customer", () => {
+  it("is not told until somebody says so; said once, with who and when, and only of a remeasurement of this shipment", async () => {
+    const s = await newShipment();
+    await commentService.postRemeasureNotice(s.id, s.companyId, USER, { remeasured: { colli: 1, weightKg: 500, volumeCbm: 6.292 }, comparedWith: "dimensions", source: "warehouse", note: "" });
+    const [informed] = await alertService.remeasureInformed(s.id, s.companyId);
+    expect(informed).toMatchObject({ verdict: "differs", customerToldAt: null, customerToldBy: "" });
+    await expect(alertService.markCustomerTold(s.id, randomUUID(), s.companyId, USER)).rejects.toMatchObject({ code: "not_found" });
+    const [told] = await alertService.markCustomerTold(s.id, informed!.id, s.companyId, USER);
+    expect(told!.customerToldAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    // A second click changes nothing: the first telling stands.
+    const [again] = await alertService.markCustomerTold(s.id, informed!.id, s.companyId, randomUUID());
+    expect(again!.customerToldAt).toBe(told!.customerToldAt);
+    expect(await shipmentAuditRepository.listByShipmentId(s.id, s.companyId, ["remeasurementCustomerTold"], 10)).toHaveLength(1);
+    // Another company's shipment is not found.
+    await expect(alertService.markCustomerTold(s.id, informed!.id, randomUUID(), USER)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("keeps the tolerance Warehouse Concept informed with, and judges the entry by it", async () => {
+    const s = await newShipment();
+    // 300 kg declared, 312 kg measured (+4 %): a difference at 3 %, within the 5 %.
+    const measured = { colli: 1, weightKg: 312, volumeCbm: 0.96 };
+    await commentService.postRemeasureNotice(s.id, s.companyId, USER, { remeasured: measured, comparedWith: "dimensions", source: "warehouseConcept", note: "", tolerance: 0.03 });
+    await new Promise((r) => setTimeout(r, 5));
+    await commentService.postRemeasureNotice(s.id, s.companyId, USER, { remeasured: measured, comparedWith: "dimensions", source: "warehouseConcept", note: "" });
+    const [plain, strict] = await alertService.remeasureInformed(s.id, s.companyId);
+    expect(strict).toMatchObject({ verdict: "differs" });
+    expect(plain).toMatchObject({ verdict: "matches" });
+    const messages = (await messagesOf(s.id)).map((m) => m.message).join("\n");
+    expect(messages).toContain("within the 5 % tolerance.");
+  });
+});
+
 describe("the warehouse's Inform Operations", () => {
   it("saves the chat message and its record, and lists a difference first-newest with by how much", async () => {
     const s = await newShipment();

@@ -75,6 +75,7 @@ import { correctionNeeded } from "./correction";
 import { checkEditEvents, customsEditEvents, legEditEvents } from "./gateEditEvents";
 import { BL_FROM_SHIPMENT, BL_GATE, blFollowsShipment } from "./releaseLines";
 import { evidenceLocked, evidenceLockRefusal, SURVEY_REPLACED_EVENT } from "./evidenceLock";
+import { isSettlementNote, isSettledGate, settlementLabel, settlementNote, settlementOf, waiverEvent, type Settlement, type SettlementInput } from "./lineSettlement";
 import { syncStockForMovement, syncStockForMovements } from "./warehouseStockSync";
 import { houseBlocksRelease, houseContexts, houseReleaseOkSql, isExportContainer, lockHouse, looseReceivedOkSql, positionContainer, releaseHousesForArchive, tallyRequired, type HouseCtx } from "./houses";
 import {
@@ -295,7 +296,8 @@ export const exceptionItem = (e: WarehouseExceptionRecord): GateExceptionItem =>
 // The "Storage settled" line shows the storage clock in its note (display only: the stored
 // gates keep their own note, and the line stays a manual tick).
 const withStorageNote = (gates: GateMovementRow["releaseGates"], storage: StorageInfo) =>
-  gates.map((g) => (g.g === "Storage settled" ? { ...g, note: storageNote(storage) } : g));
+  // A line settled by a person keeps what they said (invoiced on ... / waived ...), before the clock.
+  gates.map((g) => (g.g === "Storage settled" ? { ...g, note: isSettlementNote(g.note) ? `${g.note} · ${storageNote(storage)}` : storageNote(storage) } : g));
 
 // `pickup` is the shipment's pick-up section; it is read only for linked outbound rows, whose
 // PIN state then comes from it instead of the gate row's own PIN. `outbox` are the record's
@@ -1764,7 +1766,10 @@ class GateMovementService {
   // hand, and neither is the B/L line of an import record linked to a shipment (it follows the
   // shipment's originals / telex release / delivery order); nothing changes once the WH release is stamped. The write only lands on the gates
   // as they were read, so two people ticking at once cannot lose each other's change.
-  async setReleaseGate(id: string, companyId: string, userId: string, gate: string, ok: boolean) {
+  // The money lines ("Storage settled", "Charges") say how they are settled when ticked (Owl
+  // Council 2, F6; services/lineSettlement): invoiced, with the invoice or line - or waived, by a
+  // manager with a reason and the amount, kept for the month's waiver list.
+  async setReleaseGate(id: string, companyId: string, userId: string, gate: string, ok: boolean, settle?: SettlementInput, role = "user") {
     if (/^customs$/i.test(gate)) throw APIError.invalidArgument("The Customs line follows the customs status");
     if (gate.trim().toLowerCase() === PICKUP_PIN_GATE.toLowerCase()) {
       throw APIError.invalidArgument(`The ${PICKUP_PIN_GATE} line is set by the PIN check at the gate`);
@@ -1782,12 +1787,23 @@ class GateMovementService {
     if (line.s === s) return this.get(id, companyId);
     const now = new Date();
     const by = await this.userName(userId);
-    const releaseGates = m.releaseGates.map((x) => (x.g === gate ? { ...x, s } : x));
+    let settled: Settlement | null = null;
+    if (ok && isSettledGate(gate)) {
+      const answer = settlementOf(gate, settle, isManagerRole(role));
+      if ("denied" in answer) throw APIError.permissionDenied(answer.denied);
+      if ("refused" in answer) throw APIError.invalidArgument(answer.refused);
+      settled = answer.settlement;
+    }
+    // Settled: the line says how. Back to Pending: what it said is no longer true, so it goes (History keeps it).
+    const note = settled ? { note: settlementNote(settled, by) } : !ok && isSettledGate(gate) ? { note: "" } : {};
+    const releaseGates = m.releaseGates.map((x) => (x.g === gate ? { ...x, s, ...note } : x));
+    const tick: GateEvent[] = [{ kind: "releaseGate", label: settled ? settlementLabel(gate, settled) : ok ? `${gate}: OK` : `${gate}: back to Pending`, at: now.toISOString(), by, ...(settled?.how === "waived" ? { detail: settled.reason } : {}) }];
+    if (settled?.how === "waived") tick.push(waiverEvent(gate, settled, now.toISOString(), by));
     const row = await gateMovementRepository.conditionalUpdate(
       id,
       companyId,
       { releaseGates },
-      [{ kind: "releaseGate", label: ok ? `${gate}: OK` : `${gate}: back to Pending`, at: now.toISOString(), by }],
+      tick,
       sql`${t.releaseGates} = ${JSON.stringify(m.releaseGates)}::jsonb AND ${t.impRelease} IS NULL`,
     );
     if (!row) throw APIError.aborted("The release gates changed meanwhile — reload and try again");

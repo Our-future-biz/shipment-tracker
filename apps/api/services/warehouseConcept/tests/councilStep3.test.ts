@@ -131,7 +131,7 @@ describe("Storage settled goes back to Pending when storage becomes chargeable (
     expect(await reopenChargeableStorage(c)).toBe(1);
     expect(await settled(id, c)).toMatchObject({ s: "Pending" });
     expect((await gateMovementService.get(id, c)).events.at(-1)).toMatchObject({ kind: "storageSettledReopened", by: "Warehouse" });
-    await gateMovementService.setReleaseGate(id, c, user, "Storage settled", true);
+    await gateMovementService.setReleaseGate(id, c, user, "Storage settled", true, { how: "invoiced", reference: "FV2026001" });
     expect(await reopenChargeableStorage(c)).toBe(0);
     expect(await settled(id, c)).toMatchObject({ s: "OK" });
   });

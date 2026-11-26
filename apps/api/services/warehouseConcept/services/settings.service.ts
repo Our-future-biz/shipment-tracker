@@ -10,6 +10,9 @@ import {
   DEFAULT_SUPPLIER_EMAIL,
   cleanDocks,
   cleanRecipients,
+  cleanTolerance,
+  DEFAULT_TOLERANCE_PCT,
+  readTolerance,
   readDocks,
   readSupplierEmail,
   settingsChanges,
@@ -22,11 +25,14 @@ import {
 export interface WarehouseSettingsPatch {
   supplierEmail?: Partial<Record<(typeof SUPPLIER_KINDS)[number], unknown>>;
   docks?: unknown;
+  /** How far a re-weigh or remeasurement may be off the declared figure before it is a variance, in percent. */
+  tolerancePct?: unknown;
 }
 
 export interface EffectiveSettings {
   supplierEmail: SupplierEmailSettings;
   docks: DockSettings;
+  tolerancePct: number;
   version: number;
   row: WarehouseSettingsRecord | null;
 }
@@ -40,9 +46,19 @@ class SettingsService {
     return {
       supplierEmail: row ? readSupplierEmail(row.supplierEmail) : DEFAULT_SUPPLIER_EMAIL,
       docks: row ? readDocks(row.docks) : DEFAULT_DOCKS,
+      tolerancePct: row ? readTolerance(row.tolerancePct) : DEFAULT_TOLERANCE_PCT,
       version: row?.version ?? 0,
       row,
     };
+  }
+
+  /** The company's tolerance as a share (0.05 for 5 %); the default when the settings can't be read. */
+  async tolerance(companyId: string): Promise<number> {
+    try {
+      return (await this.effective(companyId)).tolerancePct / 100;
+    } catch {
+      return DEFAULT_TOLERANCE_PCT / 100;
+    }
   }
 
   async get(companyId: string, role: string): Promise<WarehouseSettingsItem> {
@@ -56,7 +72,7 @@ class SettingsService {
     if (!Number.isInteger(expectedVersion) || expectedVersion < 0) throw APIError.invalidArgument("expectedVersion must be the version you read (0 when none is saved yet)");
     const cur = await this.effective(companyId);
     if (cur.version !== expectedVersion) throw APIError.aborted("Someone else changed the warehouse settings meanwhile — reload and make your change again");
-    const next = { supplierEmail: { ...cur.supplierEmail }, docks: cur.docks };
+    const next = { supplierEmail: { ...cur.supplierEmail }, docks: cur.docks, tolerancePct: cur.tolerancePct };
     try {
       if (patch.supplierEmail !== undefined) {
         if (!patch.supplierEmail || typeof patch.supplierEmail !== "object" || Array.isArray(patch.supplierEmail)) throw new InputError("Supplier e-mail settings are not valid");
@@ -68,6 +84,7 @@ class SettingsService {
         }
       }
       if (patch.docks !== undefined) next.docks = cleanDocks(patch.docks);
+      if (patch.tolerancePct !== undefined) next.tolerancePct = cleanTolerance(patch.tolerancePct);
     } catch (err) {
       throw APIError.invalidArgument(inputMessage(err, "The settings are not valid"));
     }
@@ -83,7 +100,7 @@ class SettingsService {
       changes.map((label) => ({ at, by, label })),
     );
     if (!saved) throw APIError.aborted("Someone else changed the warehouse settings meanwhile — reload and make your change again");
-    return this.item({ supplierEmail: readSupplierEmail(saved.supplierEmail), docks: readDocks(saved.docks), version: saved.version, row: saved }, role);
+    return this.item({ supplierEmail: readSupplierEmail(saved.supplierEmail), docks: readDocks(saved.docks), tolerancePct: readTolerance(saved.tolerancePct), version: saved.version, row: saved }, role);
   }
 
   private item(s: EffectiveSettings, role: string): WarehouseSettingsItem {
@@ -91,6 +108,7 @@ class SettingsService {
     return {
       supplierEmail: s.supplierEmail,
       docks: s.docks,
+      tolerancePct: s.tolerancePct,
       version: s.version,
       updatedAt: s.row ? s.row.updatedAt.toISOString() : null,
       updatedBy: s.row?.updatedBy ?? "",

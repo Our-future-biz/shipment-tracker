@@ -7,7 +7,7 @@ import { NUDGE_FIELD } from "./nudge";
 import { RELEASE_REQUEST_FIELD } from "./releaseRequest";
 import { PREPAYMENT_UNCHECKED_FIELD } from "./releaseUnchecked";
 import { REMEASURE_ACCEPTED, REMEASURE_COSTS_CHECKED } from "./remeasureAccept";
-import { REMEASURE_INFORMED } from "./remeasureNotice";
+import { REMEASURE_CUSTOMER_TOLD, REMEASURE_INFORMED } from "./remeasureNotice";
 
 // A job's history as a manager reads it (Council Outlay 11, step 6): every row of shipment_audit,
 // the newest first, with who and when. The API keeps no catalogue of the job's field labels - the
@@ -34,6 +34,7 @@ const OWN_LABELS: Record<string, string> = {
   [REMEASURE_ACCEPTED]: "Remeasurement accepted",
   [REMEASURE_COSTS_CHECKED]: "Remeasurement: quantities checked on Costs",
   [REMEASURE_INFORMED]: "Remeasurement: Operations informed",
+  [REMEASURE_CUSTOMER_TOLD]: "Remeasurement: customer told",
   paymentOverride: "Released before payment",
   [PREPAYMENT_UNCHECKED_FIELD]: "Prepayment not checked",
   freeTime: "Free time",

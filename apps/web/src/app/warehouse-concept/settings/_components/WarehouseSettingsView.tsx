@@ -13,6 +13,7 @@ import { isEmailAddress, normaliseList, recipientsProblem, splitAddresses } from
 import { useWarehouseSettings, type SupplierKind, type SupplierRecipients, type WarehouseSettings } from "@/hooks/useWarehouseSettings";
 import { HINT, LABEL_TEXT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { BackLink } from "@/components/BackLink";
+import { DecimalInput } from "@/components/DecimalInput";
 import { SwitchOverCard } from "./SwitchOverCard";
 
 // Warehouse settings: who gets the supplier e-mails (VGM, Survey, Remeasurement) — an on/off switch
@@ -35,8 +36,10 @@ const WEEKDAYS = [
 ];
 const TIMES = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
 
-type Draft = Pick<WarehouseSettings, "supplierEmail" | "docks">;
-const draftOf = (s: WarehouseSettings): Draft => ({ supplierEmail: structuredClone(s.supplierEmail), docks: structuredClone(s.docks) });
+// The tolerance may be emptied while typing (null); it is saved only as a number.
+type Draft = Pick<WarehouseSettings, "supplierEmail" | "docks"> & { tolerancePct: number | null };
+const draftOf = (s: WarehouseSettings): Draft => ({ supplierEmail: structuredClone(s.supplierEmail), docks: structuredClone(s.docks), tolerancePct: s.tolerancePct });
+const MAX_TOLERANCE_PCT = 50;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export function WarehouseSettingsView() {
@@ -73,6 +76,7 @@ export function WarehouseSettingsView() {
     if (!draft.docks.docks.length) out.push("Docks: add at least one dock");
     if (draft.docks.closesAt <= draft.docks.opensAt) out.push("Docks: closing time must be after opening time");
     if (!draft.docks.workingDays.length) out.push("Docks: choose at least one working day");
+    if (draft.tolerancePct === null || draft.tolerancePct < 0 || draft.tolerancePct > MAX_TOLERANCE_PCT) out.push(`Tolerance: a percentage from 0 to ${MAX_TOLERANCE_PCT}`);
     return out;
   }, [draft]);
 
@@ -112,6 +116,7 @@ export function WarehouseSettingsView() {
         expectedVersion: settings.version,
         ...(Object.keys(changed).length ? { supplierEmail: changed } : {}),
         ...(!same(draft.docks, settings.docks) ? { docks: draft.docks } : {}),
+        ...(draft.tolerancePct !== null && draft.tolerancePct !== settings.tolerancePct ? { tolerancePct: draft.tolerancePct } : {}),
       });
       setDraft(draftOf(res.settings));
       setBase(draftOf(res.settings));
@@ -203,6 +208,29 @@ export function WarehouseSettingsView() {
                 onChange={(v) => setDocks({ workingDays: (v as number[]).slice().sort((a, b) => a - b) })}
               />
             </Field>
+          </div>
+        </Card>
+
+        <Card title="Tolerance" extra="Re-weigh, Cargo comparison, the supplier e-mails and Reports">
+          <div className="flex flex-wrap items-start gap-4">
+            <Field label="Weight / volume tolerance (%)">
+              <DecimalInput
+                aria-label="Weight and volume tolerance in percent"
+                min={0}
+                max={MAX_TOLERANCE_PCT}
+                precision={1}
+                step={0.5}
+                disabled={!canEdit}
+                value={draft.tolerancePct}
+                onChange={(v) => setDraft((d) => (d ? { ...d, tolerancePct: typeof v === "number" ? v : null } : d))}
+                className="!w-[120px]"
+              />
+            </Field>
+            <p className={`${HINT} m-0 max-w-[640px] pt-6`}>
+              A re-weigh or a remeasurement more than this off the declared weight, volume or W/M is a variance: it is flagged, and Operations get an Alert instead of a plain message. Any
+              difference in colli is always a variance. On W/M billing, every difference under the tolerance is given away — the lower it is, the more is told. A change counts from the next
+              re-weigh and the next Inform Operations; what was recorded before keeps the tolerance of its day.
+            </p>
           </div>
         </Card>
 

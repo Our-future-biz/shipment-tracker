@@ -1,4 +1,7 @@
-import { api } from "encore.dev/api";
+import { api, Query } from "encore.dev/api";
+import { gateMovementRepository } from "../repositories/gateMovement.repository";
+import { WAIVER_EVENT, waiversOf, type WaiverRow } from "../services/lineSettlement";
+import { pragueDate } from "../services/storage";
 import { requireRole } from "../../../lib/rbac";
 import type { WarehouseManagersCockpit } from "../interfaces/cockpit.interfaces";
 import { managersCockpitService } from "../services/managersCockpit.service";
@@ -14,6 +17,25 @@ export const warehouseManagersCockpit = api(
   async (): Promise<{ cockpit: WarehouseManagersCockpit }> => {
     const { companyID } = requireRole("superadmin", "admin", "manager");
     return { cockpit: await managersCockpitService.cockpit(companyID) };
+  },
+);
+
+interface WarehouseWaiversResponse {
+  /** YYYY-MM */
+  month: string;
+  rows: WaiverRow[];
+  totalCzk: number;
+}
+
+// The month's waiver list (Owl Council 2, F6): every "Storage settled" or "Charges" line a manager
+// waived, with the amount, the reason and who. Managers only.
+export const warehouseWaivers = api(
+  { expose: true, auth: true, method: "GET", path: "/warehouse-concept/managers/waivers" },
+  async ({ month }: { month?: Query<string> }): Promise<WarehouseWaiversResponse> => {
+    const { companyID } = requireRole("superadmin", "admin", "manager");
+    const wanted = /^\d{4}-\d{2}$/.test(month ?? "") ? (month as string) : pragueDate(new Date()).slice(0, 7);
+    const movements = await gateMovementRepository.withEventKind(companyID, WAIVER_EVENT);
+    return { month: wanted, ...waiversOf(movements, wanted, pragueDate) };
   },
 );
 

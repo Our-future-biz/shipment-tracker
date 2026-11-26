@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Checkbox, Input, Modal } from "antd";
+import { Checkbox, Input, Modal, Radio } from "antd";
 import { CheckCircleFilled, ClockCircleOutlined, CloseCircleFilled, UnlockOutlined } from "@ant-design/icons";
-import type { GateMovement } from "@/hooks/useGateLog";
+import type { GateMovement, LineSettlement } from "@/hooks/useGateLog";
+import { DecimalInput } from "@/components/DecimalInput";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
@@ -15,6 +16,7 @@ import { customsDue, movementCustomsClock } from "@/app/warehouse-concept/_lib/c
 import { HINT } from "@/styles/ui";
 import { PaymentNotCheckedNote, ReleasePaymentWarning, useReleaseCheckState } from "@/components/finance/ReleasePaymentWarning";
 import { overrideLogParts, overrideSummary } from "../../_lib/overrideLog";
+import { isSettledGate, REFERENCE_MAX, settlementOf, settlementProblem, waiverStartAmount, WAIVER_AMOUNT_MAX, WAIVER_REASON_MAX, type SettlementDraft } from "../../_lib/lineSettlement";
 
 const isEmptyReturn = (g: string) => /empty return/i.test(g);
 const isCharges = (g: string) => /^charges$/i.test(g);
@@ -51,6 +53,9 @@ export function releaseState(m: GateMovement): { tone: Tone; label: string; deta
 // Pending) once it is met, each change logged; Customs follows the customs status and the
 // Pick-up PIN line is set by the PIN check at the gate. The gate
 // can Refuse (with a reason); a supervisor can override (with a reason).
+// The money lines - "Storage settled" and "Charges" - are ticked with what happened (Owl Council
+// 2, F6): invoiced, naming the invoice or the selling line, or waived by a manager with a reason
+// and the amount.
 export function ReleaseGatesPanel({
   m,
   refuse,
@@ -60,10 +65,12 @@ export function ReleaseGatesPanel({
   m: GateMovement;
   refuse: (reason: string) => Promise<unknown>;
   override: (reason: string) => Promise<unknown>;
-  setReleaseGate: (gate: string, ok: boolean) => Promise<unknown>;
+  /** Rejects when the server refused, so the "how is it settled" dialog stays open. */
+  setReleaseGate: (gate: string, ok: boolean, settle?: LineSettlement) => Promise<unknown>;
 }) {
   const { user } = useAuth();
   const [dialog, setDialog] = useState<"refuse" | "override" | null>(null);
+  const [settling, setSettling] = useState<string | null>(null);
   const [busyGate, setBusyGate] = useState<string | null>(null);
   const state = releaseState(m);
   const canRefuse = !m.impRelease && m.status !== "Refused";
@@ -84,8 +91,12 @@ export function ReleaseGatesPanel({
   // and the server stops the WH release of a job on prepayment that is not paid (a manager releases with a reason).
   const payment = useReleaseCheckState(m.shipmentId, !m.impRelease && m.releaseGates.some((x) => isCharges(x.g)));
   const toggle = (gate: string, ok: boolean) => {
+    // A money line is ticked OK with how it was settled; back to Pending needs nothing.
+    if (ok && isSettledGate(gate)) return setSettling(gate);
     setBusyGate(gate);
-    setReleaseGate(gate, ok).finally(() => setBusyGate(null));
+    setReleaseGate(gate, ok)
+      .catch(() => undefined)
+      .finally(() => setBusyGate(null));
   };
 
   return (
@@ -157,6 +168,13 @@ export function ReleaseGatesPanel({
         </div>
       )}
 
+      <SettleLineModal
+        gate={settling}
+        isManager={supervisor}
+        startAmount={settling ? waiverStartAmount(settling, m.storage) : null}
+        onClose={() => setSettling(null)}
+        onSubmit={(settle) => setReleaseGate(settling!, true, settle)}
+      />
       <ReasonModal
         open={dialog === "refuse"}
         title="Refuse at the gate"
@@ -193,6 +211,89 @@ function OverrideLog({ log }: { log: string }) {
       {p.reason && <span>Reason: {p.reason}</span>}
       {p.lines.length > 0 && <span>Lines at that moment: {p.lines.map((x) => `${x.g} ${x.s}`.trim()).join(" · ")}</span>}
     </div>
+  );
+}
+
+const EMPTY_SETTLEMENT: SettlementDraft = { how: "invoiced", reference: "", reason: "", amountCzk: null };
+
+// "How is it settled?" for a money line: invoiced (anybody), or waived (a manager). The waiver's
+// amount starts from the storage estimate when the line is "Storage settled".
+function SettleLineModal({
+  gate,
+  isManager,
+  startAmount,
+  onClose,
+  onSubmit,
+}: {
+  /** The line being ticked; null = closed. */
+  gate: string | null;
+  isManager: boolean;
+  startAmount: number | null;
+  onClose: () => void;
+  /** Rejects when the server refused: the dialog stays open with what was typed. */
+  onSubmit: (settle: LineSettlement) => Promise<unknown>;
+}) {
+  const [draft, setDraft] = useState<SettlementDraft>(EMPTY_SETTLEMENT);
+  const [busy, setBusy] = useState(false);
+  // A newly opened line starts empty (set while rendering, not in an effect).
+  const [seen, setSeen] = useState<string | null>(null);
+  if (gate !== seen) {
+    setSeen(gate);
+    if (gate) setDraft({ ...EMPTY_SETTLEMENT, amountCzk: startAmount });
+  }
+  const problem = settlementProblem(draft, isManager);
+  const set = (patch: Partial<SettlementDraft>) => setDraft((d) => ({ ...d, ...patch }));
+  return (
+    <Modal
+      open={gate !== null}
+      title={gate ? `${gate}: how is it settled?` : ""}
+      okText={draft.how === "waived" ? "Waive" : "Mark as invoiced"}
+      okButtonProps={{ disabled: problem !== null }}
+      confirmLoading={busy}
+      onCancel={onClose}
+      onOk={async () => {
+        setBusy(true);
+        try {
+          await onSubmit(settlementOf(draft));
+          onClose();
+        } catch {
+          // The caller reports the error; the dialog stays open with what was typed.
+        } finally {
+          setBusy(false);
+        }
+      }}
+      destroyOnHidden
+    >
+      <p className={`${HINT} mt-0`}>The line is set to OK with what you say here, on the line and in History. A waiver goes on the month&rsquo;s waiver list.</p>
+      <Radio.Group
+        aria-label="How it is settled"
+        value={draft.how}
+        onChange={(e) => set({ how: e.target.value })}
+        options={[
+          { value: "invoiced", label: "Invoiced" },
+          { value: "waived", label: isManager ? "Waived" : "Waived (managers only)", disabled: !isManager },
+        ]}
+      />
+      {draft.how === "invoiced" ? (
+        <label className="mt-3 flex flex-col gap-1.5">
+          <span className="text-[12px] font-semibold text-slate-600">Invoice number or selling line</span>
+          <Input autoFocus aria-label="Invoice number or selling line" maxLength={REFERENCE_MAX} placeholder="e.g. FV2026001234, or “Storage” on the job’s Selling" value={draft.reference} onChange={(e) => set({ reference: e.target.value })} />
+        </label>
+      ) : (
+        <div className="mt-3 flex flex-col gap-3">
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[12px] font-semibold text-slate-600">Amount waived (CZK)</span>
+            <DecimalInput aria-label="Amount waived in CZK" min={0} max={WAIVER_AMOUNT_MAX} precision={2} className="!w-[180px]" placeholder="0 when nothing was due" value={draft.amountCzk} onChange={(v) => set({ amountCzk: typeof v === "number" ? v : null })} />
+            {startAmount !== null && <span className={HINT}>The storage estimate is {startAmount.toLocaleString("en-GB")} CZK.</span>}
+          </label>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[12px] font-semibold text-slate-600">Why</span>
+            <Input.TextArea aria-label="Why it is waived" autoSize={{ minRows: 2, maxRows: 5 }} maxLength={WAIVER_REASON_MAX} placeholder="e.g. We rolled the cargo ourselves" value={draft.reason} onChange={(e) => set({ reason: e.target.value })} />
+          </label>
+        </div>
+      )}
+      {problem && <p className={`${HINT} mb-0 mt-2`}>{problem}</p>}
+    </Modal>
   );
 }
 

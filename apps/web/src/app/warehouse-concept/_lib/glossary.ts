@@ -140,7 +140,7 @@ export const GLOSSARY: { term: string; meaning: string; replaces?: string }[] = 
   {
     term: TERMS.reweigh,
     meaning:
-      "The warehouse re-weighs every LCL shipment (operation type LCL, or load type Consolidation) when it is received: inbound cargo before the Receipt stamp, import cargo before its house is ticked off at the stripping tally. Weighed gross kg, who, when, an optional scale photo and a note. It is compared with the declared weight of the shipment (the gate weight when there is none): more than 5 % off is a variance — flagged, and Operations can be informed. A correction is a new re-weigh: the history is kept and the latest counts. It turns the gate checklist's VGM icon green, and Mark VGM as sent records the re-weighed weight. FCL cargo is not re-weighed here.",
+      "The warehouse re-weighs every LCL shipment (operation type LCL, or load type Consolidation) when it is received: inbound cargo before the Receipt stamp, import cargo before its house is ticked off at the stripping tally. Weighed gross kg, who, when, an optional scale photo and a note. It is compared with the declared weight of the shipment (the gate weight when there is none): more than the tolerance (5 % unless changed in Warehouse settings) off is a variance — flagged, and Operations can be informed. A correction is a new re-weigh: the history is kept and the latest counts. It turns the gate checklist's VGM icon green, and Mark VGM as sent records the re-weighed weight. FCL cargo is not re-weighed here.",
     replaces: "VGM (for LCL cargo)",
   },
   {
@@ -225,7 +225,7 @@ export const GLOSSARY: { term: string; meaning: string; replaces?: string }[] = 
   { term: TERMS.receiptToRelease, meaning: "Days from the receipt to the WH release stamp." },
   { term: TERMS.dockUtilisation, meaning: "Booked dock-slot minutes inside opening hours ÷ docks × opening minutes × working days (Warehouse settings)." },
   { term: TERMS.onTimeVsSlot, meaning: "Arrival (inbound) or WH release (outbound) no later than the end of its booked slot; early counts as on time." },
-  { term: TERMS.reweighVarianceRate, meaning: "Share of positions whose latest re-weigh is more than 5 % off the declared weight." },
+  { term: TERMS.reweighVarianceRate, meaning: "Share of positions whose latest re-weigh is more than the tolerance off the declared weight (5 % unless changed in Warehouse settings)." },
   { term: TERMS.exceptionRate, meaning: "Damage / short / over exceptions per 100 positions received in the period." },
   {
     term: TERMS.warehouseSettings,

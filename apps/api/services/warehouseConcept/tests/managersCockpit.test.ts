@@ -195,6 +195,22 @@ describe("attention signals", () => {
     expect(texts({ ...m, shipmentCheckedAt: hoursAgo(2) } as GateMovementItem)).toEqual([]);
   });
 
+  // Owl Council 2, F7: export cargo leaves in a container, never through the release gates, so
+  // nobody was asked for its storage.
+  it("export cargo still here past its free time: bill it unless we rolled it", () => {
+    const m = item({ visit: "příjem", handling: "Export", releaseGates: [], storage: running({ state: "Chargeable", chargeableDays: 9, estimatedCzk: 1980, freeDaysLeft: 0 }) });
+    expect(texts(m)).toContain("A Export storage chargeable: 9 days past free time (est. CZK 1,980) — bill it unless we rolled the cargo");
+    expect(texts({ ...m, storage: running({ state: "Chargeable", chargeableDays: 1, estimatedCzk: 120, freeDaysLeft: 0 }) })).toContain(
+      "A Export storage chargeable: 1 day past free time (est. CZK 120) — bill it unless we rolled the cargo",
+    );
+    // Within free time, gone in its box, or domestic (which has its release gates): no mark.
+    const marked = (x: GateMovementItem) => texts(x).some((t) => t.includes("Export storage chargeable"));
+    expect(marked({ ...m, storage: running() })).toBe(false);
+    expect(marked({ ...m, leftAt: hoursAgo(2), storage: storage({ started: true, stopped: true, state: "Chargeable", chargeableDays: 9, estimatedCzk: 1980 }) })).toBe(false);
+    expect(marked({ ...m, handling: "Domestic" })).toBe(false);
+    expect(marked({ ...m, visit: "výdej", handling: "Import" })).toBe(false);
+  });
+
   it("chargeable storage whose 'Storage settled' line was never ticked by a person", () => {
     const m = item({ storage: running({ state: "Chargeable", chargeableDays: 3, estimatedCzk: 1280, freeDaysLeft: 0 }), releaseGates: [{ g: "Storage settled", s: "OK", note: "" }] });
     expect(texts(m)).toEqual(['A Storage chargeable (est. CZK 1,280), "Storage settled" OK by default']);

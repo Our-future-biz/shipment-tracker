@@ -14,7 +14,7 @@ import {
   SafetyCertificateOutlined,
 } from "@ant-design/icons";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { gateKeys, invalidateAfterGateEvent, type GateMovement } from "@/hooks/useGateLog";
+import { gateKeys, invalidateAfterGateEvent, type GateMovement, type LineSettlement } from "@/hooks/useGateLog";
 import { api } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 import { RELEASE_TIME_REASON_MIN, releaseStampedAt, releaseTimeProblem } from "../../_lib/releaseTime";
@@ -45,6 +45,7 @@ import { conditionAndLocation, conditionNotGood } from "@/app/warehouse-concept/
 import { CONTAINER_STATUS_TONE, KIND_LABEL, TALLY_LABEL, TALLY_TONE, containerKind } from "@/app/warehouse-concept/_lib/containerPlan";
 import { positionRemeasurementHref } from "@/app/warehouse-concept/_components/remeasurementLinks";
 import { ReweighSection, kgText } from "./ReweighSection";
+import { ChargesToBillCard } from "@/components/finance/ChargesToBillCard";
 import { CUSTOMS_FROM_SHIPMENT, customsFromShipment, isLooseImport, MIN_REASON, reweighMissing, type PinCheckResult } from "../../_lib/steps";
 import { CUSTOMS_MANAGER_ONLY, CUSTOMS_REASON_MIN, MRN_PLACEHOLDER, cleanMrn, customsChangeNeedsManager, hasDepartureMrn, mrnProblem, type CustomsPatch } from "../../_lib/customsMrn";
 import { shipmentOwnerHint, shipmentOwnerOf } from "../../_lib/owner";
@@ -144,7 +145,7 @@ export function OverviewTab({
   requestingMrn: boolean;
   refuse: (reason: string) => Promise<unknown>;
   override: (reason: string) => Promise<unknown>;
-  setReleaseGate: (gate: string, ok: boolean) => Promise<unknown>;
+  setReleaseGate: (gate: string, ok: boolean, settle?: LineSettlement) => Promise<unknown>;
   verifyPin: (pin: string) => Promise<{ result: PinCheckResult; tries: number }>;
 }) {
   // Release follows the release gates (see the Release gates card); nothing here sets it by hand.
@@ -529,6 +530,9 @@ export function OverviewTab({
 
           {/* ============ container (one container, many positions) ============ */}
           {m.container && <ContainerCard m={m} />}
+
+          {/* ============ charges to bill (Owl Council 2, F5) ============ */}
+          <ChargesToBillCard shipmentId={m.shipmentId} movementId={m.id} className="" />
 
           {/* ============ re-weigh (LCL) ============ */}
           <ReweighSection m={m} informHref={m.warehouseTaskId ? positionRemeasurementHref(m.warehouseTaskId) : undefined} />

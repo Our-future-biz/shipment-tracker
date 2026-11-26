@@ -130,3 +130,24 @@ export const useShipmentAlerts = (shipmentId: string) => {
     markRead,
   };
 };
+
+/** The remeasurement the customer has to hear of: the newest one whose figures differ; null when there is none. */
+export const remeasureToTell = (informed: readonly RemeasureInformed[]): RemeasureInformed | null => remeasureAlerts(informed)[0] ?? null;
+
+/**
+ * The warehouse's remeasurements of a shipment and "Customer told" (Owl Council 2, S5): invoicing
+ * warns while a difference is not told. The same list the Alerts tab reads.
+ */
+export const useRemeasureToTell = (shipmentId: string) => {
+  const queryClient = useQueryClient();
+  const informed = useQuery({
+    queryKey: remeasureInformedKey(shipmentId),
+    queryFn: async () => (await api.shipments.alertRemeasureInformed(shipmentId)).informed,
+    enabled: !!shipmentId,
+  });
+  const told = useMutation({
+    mutationFn: (informedId: string) => api.shipments.alertRemeasureCustomerTold(shipmentId, informedId),
+    onSuccess: (res) => queryClient.setQueryData(remeasureInformedKey(shipmentId), res.informed),
+  });
+  return { toTell: remeasureToTell(informed.data ?? []), markTold: told.mutateAsync, isMarking: told.isPending };
+};

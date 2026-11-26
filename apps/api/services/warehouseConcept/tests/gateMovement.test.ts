@@ -945,9 +945,11 @@ describe("release gate lines", () => {
     const c = company();
     const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091632", visit: "výdej", handling: "Import", operationType: "FCL stripping", mrn: "26CZ00000000000011" });
     const pending = m.releaseGates.filter((g) => g.s === "Pending" && g.g !== "Customs").map((g) => g.g);
-    const results = await Promise.allSettled(pending.map((g) => gateMovementService.setReleaseGate(m.id, c, user, g, true)));
+    // The money lines are ticked with how they were settled (Owl Council 2, F6).
+    const invoiced = { how: "invoiced", reference: "FV2026001" };
+    const results = await Promise.allSettled(pending.map((g) => gateMovementService.setReleaseGate(m.id, c, user, g, true, invoiced)));
     // A tick that lost the race is refused, never silently dropped: retry those and all land.
-    for (const [i, r] of results.entries()) if (r.status === "rejected") await gateMovementService.setReleaseGate(m.id, c, user, pending[i]!, true);
+    for (const [i, r] of results.entries()) if (r.status === "rejected") await gateMovementService.setReleaseGate(m.id, c, user, pending[i]!, true, invoiced);
     const after = await gateMovementService.get(m.id, c);
     expect(after.releaseGates.filter((g) => pending.includes(g.g)).every((g) => g.s === "OK")).toBe(true);
     expect(after.events.filter((e) => e.kind === "releaseGate")).toHaveLength(pending.length);

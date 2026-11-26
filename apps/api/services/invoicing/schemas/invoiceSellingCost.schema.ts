@@ -58,6 +58,13 @@ export const invoiceSellingCostTable = pgTable(
      * source, so it counts as invoiced - and can't be changed - while the invoice it corrects stands.
      */
     sourceCreditNoteId: uuid("source_credit_note_id"),
+    /**
+     * The warehouse charge the row was accepted from ("warehouse:<gate record id>:<charge>", Owl
+     * Council 2, F5: the warehouse proposes, Operations accept); null for any other row. One live
+     * row per reference: accepting twice adds nothing. The row is an ordinary selling line - its
+     * price and text may be changed, and deleting it puts the proposal back.
+     */
+    sourceWarehouseRef: text("source_warehouse_ref"),
   },
   (table) => [
     ...defaultTableIndexes("invoice_selling_cost", table),

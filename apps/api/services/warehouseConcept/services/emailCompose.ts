@@ -13,7 +13,9 @@ import { SUPPLIER_KIND_LABEL, type SupplierKind } from "./settingsRules";
 export const MAX_ATTACHMENTS = 5;
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 /** Variance threshold of the warehouse (more than 5 % off is a variance). */
+/** The variance tolerance when the company has set none (a warehouse setting, as a share). */
 const TOLERANCE = 0.05;
+const share = (tolerance: number) => `${Math.round(tolerance * 1000) / 10} %`;
 
 const pragueTime = (iso: string | Date) => {
   const d = typeof iso === "string" ? new Date(iso) : iso;
@@ -120,6 +122,8 @@ export interface ComposeInput {
   senderName: string;
   /** Name of the company / warehouse that signs the e-mail. */
   signature: string;
+  /** The company's variance tolerance as a share (0.05 = 5 %); the default when left out. */
+  tolerance?: number;
 }
 
 export function emailSubject(kind: SupplierKind, p: Pick<EmailPosition, "wczRef" | "jobNumber">) {
@@ -139,7 +143,7 @@ function refsBlock(p: EmailPosition): string[] {
   return rows.filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`);
 }
 
-function vgmBody(c: Extract<EmailContent, { kind: "vgm" }>, p: EmailPosition): string[] {
+function vgmBody(c: Extract<EmailContent, { kind: "vgm" }>, p: EmailPosition, tolerance = TOLERANCE): string[] {
   const out = ["Weighing of the cargo at our warehouse (re-weighed on receipt):", ""];
   const rw = c.reweigh;
   if (!rw) {
@@ -154,7 +158,7 @@ function vgmBody(c: Extract<EmailContent, { kind: "vgm" }>, p: EmailPosition): s
       const p2 = rw.variancePct ?? rel(rw.declaredKg, rw.weighedKg);
       out.push(
         `Difference: ${kg(Math.abs(rw.weighedKg - rw.declaredKg))} ${rw.weighedKg >= rw.declaredKg ? "heavier" : "lighter"} (${pct(p2)})` +
-          (rw.flagged ? " — more than 5 %, please check the declared weight" : " — within 5 %"),
+          (rw.flagged ? ` — more than ${share(tolerance)}, please check the declared weight` : ` — within ${share(tolerance)}`),
       );
     } else {
       out.push("Declared gross weight: not known — nothing to compare with.");
@@ -208,17 +212,17 @@ function totalsLine(label: string, t: EmailTotals) {
   return `${label}: ${t.pieces} colli · ${kg(t.kg)} · ${cbm(t.cbm)}`;
 }
 
-function compareLine(label: string, base: EmailTotals, t: EmailTotals): string {
+function compareLine(label: string, base: EmailTotals, t: EmailTotals, tolerance = TOLERANCE): string {
   const parts: string[] = [];
   parts.push(base.pieces === t.pieces ? "colli match" : `colli ${t.pieces - base.pieces > 0 ? "+" : ""}${t.pieces - base.pieces}`);
   const k = rel(base.kg, t.kg);
   const c = rel(base.cbm, t.cbm);
-  parts.push(k == null ? "weight not comparable" : `weight ${pct(k)}${Math.abs(k) > TOLERANCE + 1e-9 ? " (more than 5 %)" : ""}`);
-  parts.push(c == null ? "volume not comparable" : `volume ${pct(c)}${Math.abs(c) > TOLERANCE + 1e-9 ? " (more than 5 %)" : ""}`);
+  parts.push(k == null ? "weight not comparable" : `weight ${pct(k)}${Math.abs(k) > tolerance + 1e-9 ? ` (more than ${share(tolerance)})` : ""}`);
+  parts.push(c == null ? "volume not comparable" : `volume ${pct(c)}${Math.abs(c) > tolerance + 1e-9 ? ` (more than ${share(tolerance)})` : ""}`);
   return `Compared with ${label}: ${parts.join(", ")}`;
 }
 
-function remeasureBody(c: Extract<EmailContent, { kind: "remeasurement" }>, p: EmailPosition): string[] {
+function remeasureBody(c: Extract<EmailContent, { kind: "remeasurement" }>, p: EmailPosition, tolerance = TOLERANCE): string[] {
   const out = ["Remeasurement of the cargo at our warehouse:", ""];
   if (!c.lines.length) {
     out.push("No remeasured lines have been saved for this position yet.");
@@ -233,14 +237,14 @@ function remeasureBody(c: Extract<EmailContent, { kind: "remeasurement" }>, p: E
   out.push("");
   if (c.declared) {
     out.push(totalsLine("Declared (shipment)", c.declared));
-    if (c.lines.length) out.push(compareLine("the declared figures", c.declared, c.totals));
+    if (c.lines.length) out.push(compareLine("the declared figures", c.declared, c.totals, tolerance));
   } else {
     out.push("Declared (shipment): not known.");
   }
   const gate = { pieces: p.colli, kg: p.weightKg, cbm: p.measureCbm };
   if (gate.pieces || gate.kg || gate.cbm) {
     out.push(totalsLine("Warehouse gate record", gate));
-    if (c.lines.length) out.push(compareLine("the gate record", gate, c.totals));
+    if (c.lines.length) out.push(compareLine("the gate record", gate, c.totals, tolerance));
   }
   return out;
 }
@@ -259,7 +263,7 @@ function filesBlock(f: EmailFiles): string[] {
 /** The plain-text body of a supplier e-mail. */
 export function emailText(input: ComposeInput): string {
   const { position: p, content: c } = input;
-  const body = c.kind === "vgm" ? vgmBody(c, p) : c.kind === "survey" ? surveyBody(c, input.files) : remeasureBody(c, p);
+  const body = c.kind === "vgm" ? vgmBody(c, p, input.tolerance) : c.kind === "survey" ? surveyBody(c, input.files) : remeasureBody(c, p, input.tolerance);
   const files = filesBlock(input.files);
   const lines = [
     "Hello,",

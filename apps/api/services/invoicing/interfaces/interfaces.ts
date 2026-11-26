@@ -64,6 +64,8 @@ export interface SellingCostItem {
   sourceMasterJobRef: string | null;
   /** The partial credit note that put this negative row on the shipment (lib/partialCredit); null otherwise */
   sourceCreditNoteId: string | null;
+  /** The warehouse charge the row was accepted from ("warehouse:<gate record id>:<charge>"); null otherwise. An ordinary line: it may be changed. */
+  sourceWarehouseRef: string | null;
   /** When the row was added: on a billed shipment, before or after its first invoice */
   createdAt: string;
 }

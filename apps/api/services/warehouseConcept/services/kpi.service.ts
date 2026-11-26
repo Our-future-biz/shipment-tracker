@@ -33,7 +33,7 @@ class KpiService {
     const slotFrom = pragueInstant(addDays(period.from, -SLOT_MARGIN_DAYS), "00:00");
     const slotTo = pragueInstant(addDays(period.to, SLOT_MARGIN_DAYS + 1), "00:00");
     const exceptionsFrom = pragueInstant(addDays(period.from, -1), "00:00");
-    const [movements, containers, houses, slots, reweighs, exceptions, shipmentUpdates, docks] = await Promise.all([
+    const [movements, containers, houses, slots, reweighs, exceptions, shipmentUpdates, docks, tolerance] = await Promise.all([
       // Every live record (a full read, kept): the period's figures count the stamps of any record,
       // whenever it was made, and the storage figures all cargo in the warehouse now.
       gateMovementRepository.listAll(companyId),
@@ -44,8 +44,9 @@ class KpiService {
       kpiRepository.exceptionsSince(companyId, exceptionsFrom),
       shipmentOutboxRepository.health(companyId),
       this.docksFor(companyId),
+      settingsService.tolerance(companyId),
     ]);
-    return buildKpiReport({ movements, containers, houses, slots, reweighs, exceptions, shipmentUpdates, docks }, period, now);
+    return buildKpiReport({ movements, containers, houses, slots, reweighs, exceptions, shipmentUpdates, docks, tolerance }, period, now);
   }
 }
 

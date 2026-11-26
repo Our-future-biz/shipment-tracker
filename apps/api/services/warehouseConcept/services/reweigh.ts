@@ -15,7 +15,10 @@ import { warehouseReweighTable } from "../schemas/warehouseReweigh.schema";
 //                  than 5 % either way is a variance (flagged, "Inform Operations").
 //   history        append-only; a correction is a new weighing and the latest counts.
 
-/** More than this share off the declared weight is a variance (the remeasurement tolerance). */
+/**
+ * More than this share off the declared weight is a variance (the remeasurement tolerance), when
+ * the company has set none: the tolerance is a warehouse setting (settingsRules, tolerancePct).
+ */
 export const REWEIGH_TOLERANCE = 0.05;
 export const MAX_REWEIGH_KG = 100_000;
 
@@ -49,11 +52,14 @@ export const reweighOkSql = sql`(NOT ${needsReweighSql} OR ${hasReweighSql})`;
 export const REWEIGH_FIRST = "LCL cargo is re-weighed before the receipt — record the re-weigh first";
 
 /** Weighed against declared: the share off (+ heavier, − lighter) and whether it is a variance. */
-export function reweighVariance(weighedKg: number, declaredKg: number | null | undefined): { pct: number | null; flagged: boolean } {
+export function reweighVariance(weighedKg: number, declaredKg: number | null | undefined, tolerance = REWEIGH_TOLERANCE): { pct: number | null; flagged: boolean } {
   if (!declaredKg || declaredKg <= 0 || !(weighedKg > 0)) return { pct: null, flagged: false };
   const pct = (weighedKg - declaredKg) / declaredKg;
-  return { pct: Math.round(pct * 10_000) / 10_000, flagged: Math.abs(pct) > REWEIGH_TOLERANCE + 1e-9 };
+  return { pct: Math.round(pct * 10_000) / 10_000, flagged: Math.abs(pct) > tolerance + 1e-9 };
 }
+
+/** "5 %" / "7.5 %" of a tolerance given as a share. */
+export const toleranceText = (tolerance: number) => `${Math.round(tolerance * 1000) / 10} %`;
 
 /** "+4.6 %" / "−3.0 %" */
 export const pctText = (p: number | null) => (p == null ? "" : `${p >= 0 ? "+" : "−"}${Math.abs(p * 100).toFixed(1)} %`);

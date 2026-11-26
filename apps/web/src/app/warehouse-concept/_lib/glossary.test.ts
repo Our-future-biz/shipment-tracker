@@ -63,7 +63,7 @@ describe("containers, the tally, stuffing and the re-weigh", () => {
   it("explains the re-weigh as the warehouse means VGM", () => {
     expect(TERMS.reweigh).toBe("Re-weigh (VGM)");
     expect(meaning(TERMS.reweigh)).toMatch(/every LCL shipment/);
-    expect(meaning(TERMS.reweigh)).toMatch(/more than 5 % off/);
+    expect(meaning(TERMS.reweigh)).toMatch(/more than the tolerance \(5 % unless changed in Warehouse settings\) off/);
     expect(meaning(TERMS.reweigh)).toMatch(/latest counts/);
   });
   it("explains the tick-off as the receipt and the stuffed container's gate-out as the release", () => {

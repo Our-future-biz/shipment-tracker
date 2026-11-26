@@ -31,6 +31,8 @@ export interface SettingsEventItem {
 export interface WarehouseSettingsItem {
   supplierEmail: SupplierEmailSettingsItem;
   docks: DockSettingsItem;
+  /** How far a re-weigh or a remeasurement may be off the declared weight / volume before it is a variance, in percent (5 when never set). */
+  tolerancePct: number;
   /** 0 = nothing saved yet (the defaults are shown). Send it back as expectedVersion. */
   version: number;
   updatedAt: string | null;

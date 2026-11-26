@@ -159,7 +159,8 @@ describe("sections stored per position", () => {
     notices.posted = [];
     const told = await warehouseService.informOperations(taskId, " 2 crates crushed ", c, user);
     expect(told.tagged).toEqual(["pic@firma.cz"]);
-    expect(notices.posted).toEqual([{ shipmentId, remeasured: { colli: 11, weightKg: 2750, volumeCbm: 15.84 }, comparedWith: "declared", source: "warehouseConcept", note: "2 crates crushed" }]);
+    expect(notices.posted).toEqual([{ shipmentId, remeasured: { colli: 11, weightKg: 2750, volumeCbm: 15.84 }, comparedWith: "declared", source: "warehouseConcept", note: "2 crates crushed", tolerance: 0.05 }]);
+    // The company's own tolerance (a warehouse setting) goes with the notice, so the shipment's side judges it the same.
     const informed = (told.row.data as Record<string, string>).inform_operations_sent;
     expect(informed).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     // A notice that cannot be posted takes the record and its History line back with it.

@@ -31,7 +31,7 @@ import {
 import { unlimited, type Limit } from "../lib/readLimiter";
 import { REMEASURE_ACCEPTED, REMEASURE_COSTS_CHECKED, readFigures } from "../lib/remeasureAccept";
 import { judgedCharge, matchesNow, shownCargo, type CargoRows } from "../lib/remeasureMatch";
-import { REMEASURE_INFORMED, chargeKindOf, informedSource, remeasureVerdict, type ChargeKind, type RemeasureFrom } from "../lib/remeasureNotice";
+import { REMEASURE_INFORMED, chargeKindOf, informedSource, informedTolerance, remeasureVerdict, type ChargeKind, type RemeasureFrom } from "../lib/remeasureNotice";
 import { cargoDimensionRepository } from "../repositories/cargoDimension.repository";
 import { cargoItemRepository } from "../repositories/cargoItem.repository";
 import { containerRepository } from "../repositories/container.repository";
@@ -193,7 +193,7 @@ export async function extraSignals(jobs: readonly ExtraJob[], ctx: ExtraContext)
             // Warehouse Concept's tolerance counts as a match, as in its chat message (lib/remeasureNotice remeasureVerdict);
             // judged by the charge the entry kept, else the job's own - as Alerts and the chat judged it. Without
             // one, a Full Load job with no volume measured at 20 m³ read as an urgent W/M change.
-            verdict: remeasureVerdict(readFigures(informed.oldValue), readFigures(informed.newValue), remeasureSource(informed.newValue), judgedCharge(informed.newValue, jobChargeOf(job))),
+            verdict: remeasureVerdict(readFigures(informed.oldValue), readFigures(informed.newValue), remeasureSource(informed.newValue), judgedCharge(informed.newValue, jobChargeOf(job)), informedTolerance(informed.newValue)),
             source: remeasureSource(informed.newValue),
             matchesCargoDetails: false,
             remeasured: readFigures(informed.newValue),

@@ -9,6 +9,9 @@ import { gateKeys, invalidateAfterGateEvent, warehouseRecordKeys, sectionKeys } 
 
 export { gateKeys, invalidateAfterGateEvent } from "./warehouseKeys";
 
+/** How a money line of the release gates is settled ("Storage settled", "Charges"): invoiced, or waived by a manager. */
+export type LineSettlement = { how: "invoiced"; reference: string } | { how: "waived"; reason: string; amountCzk: number };
+
 export type GateMovement = interfaces.GateMovementItem;
 export type GateStampKind = "gateIn" | "gateOut" | "impRelease" | "expDraft" | "expReceipt";
 
@@ -122,7 +125,7 @@ export const useGateMovement = (id: string | undefined) => {
     onSuccess: onRow,
   });
   const setReleaseGate = useMutation({
-    mutationFn: ({ gate, ok }: { gate: string; ok: boolean }) => api.warehouseConcept.gateMovementReleaseGate(id!, { gate, ok }),
+    mutationFn: ({ gate, ok, settle }: { gate: string; ok: boolean; settle?: LineSettlement }) => api.warehouseConcept.gateMovementReleaseGate(id!, { gate, ok, ...(settle ? { settle } : {}) }),
     onSuccess: onRow,
   });
   const verifyPin = useMutation({

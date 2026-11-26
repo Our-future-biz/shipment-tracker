@@ -167,6 +167,8 @@ interface Prepared {
   attach: GateFileRecord[];
   rest: GateFileRecord[];
   photoCount: number;
+  /** The company's variance tolerance, as a share. */
+  tolerance: number;
 }
 
 class EmailSupplierService {
@@ -263,11 +265,12 @@ class EmailSupplierService {
       attach,
       rest,
       photoCount: kind === "survey" ? photoCount : attach.length + rest.length,
+      tolerance: settings.tolerancePct / 100,
     };
   }
 
   private compose(p: Prepared, files: EmailFiles, note: string, from: Sender) {
-    return emailText({ position: p.position, content: p.content, files, note, senderName: from.name, signature: process.env.WAREHOUSE_EMAIL_SIGNATURE || "" });
+    return emailText({ position: p.position, content: p.content, files, note, senderName: from.name, signature: process.env.WAREHOUSE_EMAIL_SIGNATURE || "", tolerance: p.tolerance });
   }
 
   /** What "Send" would e-mail now (nothing is sent or recorded). */

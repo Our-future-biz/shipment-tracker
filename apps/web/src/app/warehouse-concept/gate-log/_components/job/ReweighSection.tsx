@@ -22,7 +22,8 @@ import { HINT, LABEL_TEXT } from "@/styles/ui";
 // Re-weighing ("VGM" as the warehouse uses the word): every LCL shipment is weighed on receipt —
 // inbound cargo before its Receipt stamp, import cargo before its house is ticked off at the
 // stripping tally. Weighed gross kg, who and when, an optional scale photo (gate files) and a note;
-// compared with the declared weight (more than 5 % off is a variance). A correction is a new
+// compared with the declared weight (more than the company's tolerance off is a variance - a
+// warehouse setting, 5 % when never set; the flag is the server's, set when it was weighed). A correction is a new
 // re-weigh: the history stays and the latest counts. FCL cargo is not re-weighed here.
 
 type Reweigh = interfaces.GateReweighItem;
@@ -43,7 +44,7 @@ export function reweighLine(r: Reweigh): string {
 /** The re-weigh tag: green within tolerance, amber as a variance, grey when not compared. */
 export function ReweighTag({ r }: { r: Pick<Reweigh, "weighedKg" | "variancePct" | "flagged"> }) {
   return (
-    <Badge tone={r.flagged ? "a" : r.variancePct == null ? "" : "g"} title={r.flagged ? "More than 5 % off the declared weight" : undefined}>
+    <Badge tone={r.flagged ? "a" : r.variancePct == null ? "" : "g"} title={r.flagged ? "Beyond the tolerance off the declared weight" : undefined}>
       Re-weighed {kgText(r.weighedKg)}
       {r.variancePct != null ? ` · ${pctText(r.variancePct)}` : ""}
       {r.flagged ? " · variance" : ""}
@@ -85,7 +86,7 @@ export function ReweighSection({ m, informHref }: { m: GateMovement; /** Shipmen
           )}
           {r.flagged && (
             <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-700 flex flex-wrap items-center gap-2">
-              <span>More than 5 % off the declared weight.</span>
+              <span>Beyond the tolerance off the declared weight.</span>
               {informHref && (
                 <Link href={informHref} className={btnInline}>
                   Inform Operations
@@ -176,7 +177,7 @@ export function ReweighModal({
     sent.current = writeIdFor(sent.current, JSON.stringify(weighing), uuid);
     try {
       const res = await reweigh.mutateAsync({ ...weighing, clientRequestId: sent.current.id });
-      if (res.notice) toast.notify({ type: /variance|5 %/.test(res.notice) ? "warning" : "info", title: `Re-weighed ${kgText(kg!)}`, description: res.notice });
+      if (res.notice) toast.notify({ type: /variance|More than /.test(res.notice) ? "warning" : "info", title: `Re-weighed ${kgText(kg!)}`, description: res.notice });
       else toast.success(`Re-weighed ${kgText(kg!)} — logged on the position`);
       onDone?.(res);
       onClose();
@@ -198,7 +199,7 @@ export function ReweighModal({
       width={520}
     >
       <p className={`${HINT} mt-0`}>
-        The weighed gross weight of the whole position. It is compared with the shipment&rsquo;s declared weight (more than 5 % off is a variance). A correction is a new
+        The weighed gross weight of the whole position. It is compared with the shipment&rsquo;s declared weight (more than the tolerance off is a variance). A correction is a new
         re-weigh: the history is kept and the latest counts.
       </p>
       <label className="flex flex-col gap-1">

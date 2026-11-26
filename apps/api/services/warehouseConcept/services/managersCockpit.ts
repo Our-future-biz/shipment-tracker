@@ -306,6 +306,12 @@ export function recordSignals(m: Item, today: string, now: Date, ctx: RecordCont
       }
     }
   }
+  // Export cargo past its free time (Owl Council 2, F7): it leaves in a container, never through
+  // the release gates, so nobody was asked for its storage - a house rolled twice left with weeks
+  // of storage unbilled. Marked while it is here; charged unless we rolled it ourselves.
+  if (m.visit !== "výdej" && !isDomestic(m.handling) && running && m.storage.chargeableDays > 0) {
+    out.push(attention(`Export storage chargeable: ${m.storage.chargeableDays} day${m.storage.chargeableDays === 1 ? "" : "s"} past free time (est. CZK ${nf(m.storage.estimatedCzk)}) — bill it unless we rolled the cargo`, 435));
+  }
   if (running && m.freeDays !== null && m.freeDays > DEFAULT_FREE_DAYS) {
     const e = lastEvent(m, "storageClockChanged", (x) => x.label.startsWith("Free days:"));
     out.push(attention(`Free days: ${m.freeDays} (default ${DEFAULT_FREE_DAYS})${e?.by ? ` · set by ${e.by}` : ""}`, 440));

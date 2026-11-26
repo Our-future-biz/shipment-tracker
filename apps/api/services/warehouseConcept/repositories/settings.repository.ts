@@ -29,7 +29,7 @@ class SettingsRepository extends TenantRepository<typeof warehouseSettingsTable>
   async save(
     companyId: string,
     expectedVersion: number,
-    values: { supplierEmail: SupplierEmailSettings; docks: DockSettings },
+    values: { supplierEmail: SupplierEmailSettings; docks: DockSettings; tolerancePct: number },
     by: string,
     events: SettingsEvent[],
   ) {
@@ -49,6 +49,7 @@ class SettingsRepository extends TenantRepository<typeof warehouseSettingsTable>
       .set({
         supplierEmail: values.supplierEmail,
         docks: values.docks,
+        tolerancePct: values.tolerancePct,
         version: sql`${s.version} + 1`,
         updatedBy: by,
         events: capped,

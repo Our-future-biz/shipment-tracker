@@ -218,6 +218,13 @@
       "when": 1795705348528,
       "tag": "0030_warehouse_switch",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795707826288,
+      "tag": "0031_tolerance_setting",
+      "breakpoints": true
     }
   ]
 }

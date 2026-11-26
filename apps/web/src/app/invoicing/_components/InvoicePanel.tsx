@@ -45,6 +45,7 @@ import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
 import { CARD, HINT, ICON_BTN, ICON_BTN_GHOST, LABEL_TEXT, LINK, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 import { useCostsData } from "@/app/shipments/[jobNumber]/tabs/useCostsData";
+import { RemeasureNotToldNotice } from "@/components/finance/RemeasureNotToldNotice";
 import { lineTableRows, type LineTableRow as TableRow } from "../_lib/lineTable";
 import { fxRateText } from "../_lib/fxRateText";
 import { invoiceRecipient } from "../_lib/invoiceRecipient";
@@ -500,6 +501,8 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
       {section === "invoice" && (
         // Two cards in the SectionCard frame: who and when on top, what and how much below
         <div className="flex flex-col gap-4">
+        {/* A remeasure difference the customer has not been told of yet: a warning, never a stop (Owl Council 2, S5). */}
+        <RemeasureNotToldNotice shipmentId={shipment.id} reference={shipment.jobNumber} className="" />
         {/* ── Customer and terms, in the job card's style ── */}
         <div className={CARD}>
           <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-[repeat(2,minmax(0,1.6fr))_repeat(4,minmax(0,1fr))] gap-x-4 gap-y-3 px-4 py-4">

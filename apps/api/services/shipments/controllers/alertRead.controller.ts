@@ -44,3 +44,13 @@ export const alertRemeasureInformed = api(
     return { informed: await alertService.remeasureInformed(shipmentId, getAuthData()!.companyID) };
   },
 );
+
+// "Customer told" of a remeasurement the warehouse informed of (Owl Council 2, S5): invoicing warns
+// while a difference is not told; the mark keeps who told and when in the shipment's History.
+export const alertRemeasureCustomerTold = api(
+  { expose: true, auth: true, method: "POST", path: "/shipments/:shipmentId/alerts/remeasurements/:informedId/customer-told" },
+  async ({ shipmentId, informedId }: { shipmentId: string; informedId: string }): Promise<{ informed: RemeasureInformedItem[] }> => {
+    const { companyID, userID } = getAuthData()!;
+    return { informed: await alertService.markCustomerTold(shipmentId, informedId, companyID, userID) };
+  },
+);

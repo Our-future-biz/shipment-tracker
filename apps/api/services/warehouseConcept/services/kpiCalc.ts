@@ -1,7 +1,7 @@
 import { EQUIPMENT_CAPACITY_CBM } from "./containerRules";
 import { DEFAULT_DOCKS } from "./settingsRules";
 import { pragueInstant } from "./dockSlots";
-import { reweighVariance, REWEIGH_TOLERANCE } from "./reweigh";
+import { reweighVariance, REWEIGH_TOLERANCE, toleranceText } from "./reweigh";
 import { addDays, dayNo, isIsoDate, movementStorage, pragueDate, type StorageMovement } from "./storage";
 import { leftOf, receiptOf, type StampPoint } from "./kpiStamps";
 import type { KpiDockSettings, KpiThroughputBucket, WarehouseKpi, WarehouseKpiPart, WarehouseKpiReport } from "../interfaces/kpi.interfaces";
@@ -90,6 +90,8 @@ export interface KpiInput {
   exceptions: KpiException[];
   shipmentUpdates: ShipmentUpdateHealth;
   docks?: KpiDockSettings;
+  /** The company's variance tolerance as a share (0.05 = 5 %); the default when left out. */
+  tolerance?: number;
 }
 
 export interface KpiPeriod {
@@ -181,7 +183,7 @@ export function buildKpiReport(input: KpiInput, period: KpiPeriod, now = new Dat
     throughputKpi(receivedIn, leftIn, days),
     dockUtilisationKpi(input.slots, docks, period),
     onTimeKpi(rows, input.slots, inPeriod),
-    reweighKpi(input.reweighs, inPeriod),
+    reweighKpi(input.reweighs, inPeriod, input.tolerance ?? REWEIGH_TOLERANCE),
     exceptionKpi(input.exceptions, receivedIn.length, inPeriod),
     outboxKpi(input.shipmentUpdates, now),
   ];
@@ -396,7 +398,7 @@ function onTimeKpi(rows: Row[], slots: KpiSlot[], inPeriod: (day: string) => boo
   };
 }
 
-function reweighKpi(reweighs: KpiReweigh[], inPeriod: (day: string) => boolean): WarehouseKpi {
+function reweighKpi(reweighs: KpiReweigh[], inPeriod: (day: string) => boolean, tolerance = REWEIGH_TOLERANCE): WarehouseKpi {
   // The latest re-weighing of each position counts (corrections are new rows).
   const latest = new Map<string, KpiReweigh>();
   for (const r of reweighs) {
@@ -405,7 +407,7 @@ function reweighKpi(reweighs: KpiReweigh[], inPeriod: (day: string) => boolean):
   }
   const inP = [...latest.values()].filter((r) => inPeriod(pragueDate(r.weighedAt)));
   const withDeclared = inP.filter((r) => r.declaredKg && r.declaredKg > 0);
-  const flagged = withDeclared.filter((r) => reweighVariance(r.weighedKg, r.declaredKg).flagged).length;
+  const flagged = withDeclared.filter((r) => reweighVariance(r.weighedKg, r.declaredKg, tolerance).flagged).length;
   const n = withDeclared.length;
   return {
     key: "reweighVariance",
@@ -413,7 +415,7 @@ function reweighKpi(reweighs: KpiReweigh[], inPeriod: (day: string) => boolean):
     value: n ? round((flagged / n) * 100) : null,
     unit: "%",
     n,
-    measured: `Share of positions whose latest re-weigh in the period is more than ${Math.round(REWEIGH_TOLERANCE * 100)} % off the declared gross weight (either way).`,
+    measured: `Share of positions whose latest re-weigh in the period is more than ${toleranceText(tolerance)} off the declared gross weight (either way).`,
     notMeasured: [n ? "" : "No re-weigh with a declared weight in this period", inP.length - n ? `${inP.length - n} weighed without a declared weight are not counted` : ""].filter(Boolean).join(" · "),
     breakdown: [part("Over tolerance", flagged, "positions", n, 0), part("Weighed", inP.length, "positions", inP.length, 0)],
   };

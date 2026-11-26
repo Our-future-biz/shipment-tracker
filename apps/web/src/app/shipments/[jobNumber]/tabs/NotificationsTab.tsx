@@ -131,6 +131,12 @@ function RemeasuredAlert({ informed, shipmentId, onOpen }: { informed: Remeasure
           {[`${against} ${figures(informed.shipment)} → ${figures(informed.remeasured)}`, informed.informedBy, formatDateTime(informed.informedAt)].filter(Boolean).join(" · ")}
         </span>
         {settledText && <span className="block text-[12px] font-medium text-emerald-700">{settledText}</span>}
+        {/* Whether the customer has heard of it (Owl Council 2, S5); told from Costs Breakdown or Issue invoice. */}
+        <span className={`block text-[12px] font-medium ${informed.customerToldAt ? "text-emerald-700" : "text-amber-700"}`}>
+          {informed.customerToldAt
+            ? `Customer told on ${formatDateTime(informed.customerToldAt)}${informed.customerToldBy ? ` by ${informed.customerToldBy}` : ""}`
+            : "Customer not told yet — the notice to copy is on Costs Breakdown"}
+        </span>
       </span>
     </>
   );

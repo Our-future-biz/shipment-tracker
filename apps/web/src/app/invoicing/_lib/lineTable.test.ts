@@ -18,6 +18,7 @@ const selling = (id: string, partial: Partial<interfaces.SellingCostItem> = {}):
   sourceTruckingRef: null,
   sourceMasterJobRef: null,
   sourceCreditNoteId: null,
+  sourceWarehouseRef: null,
   createdAt: "2026-11-09T08:00:00.000Z",
   ...partial,
 });

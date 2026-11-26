@@ -266,12 +266,23 @@ export const gateMovementRequestMrn = api(
   },
 );
 
+interface GateReleaseGateRequest {
+  id: string;
+  gate: string;
+  ok: boolean;
+  /**
+   * How "Storage settled" or "Charges" is settled when it is ticked OK (Owl Council 2, F6): invoiced
+   * (anybody, with the invoice or selling line), or waived (a manager, with a reason and the amount).
+   */
+  settle?: { how?: string; reference?: string & MaxLen<100>; reason?: string & MaxLen<500>; amountCzk?: number };
+}
+
 // Ticks one release-gate line OK (or back to Pending); any user, logged on the movement.
 export const gateMovementReleaseGate = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/gate/:id/release-gate" },
-  async ({ id, gate, ok }: { id: string; gate: string; ok: boolean }): Promise<GateMovementResponse> => {
-    const { companyID, userID } = getAuthData()!;
-    return { movement: await gateMovementService.setReleaseGate(id, companyID, userID, gate, ok) };
+  async ({ id, gate, ok, settle }: GateReleaseGateRequest): Promise<GateMovementResponse> => {
+    const { companyID, userID, role } = getAuthData()!;
+    return { movement: await gateMovementService.setReleaseGate(id, companyID, userID, gate, ok, settle, role) };
   },
 );
 

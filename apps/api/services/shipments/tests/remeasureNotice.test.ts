@@ -11,9 +11,11 @@ import {
   dimensionFiguresFilled,
   informedCharge,
   informedSource,
+  informedTolerance,
   remeasureNotice,
   remeasureVerdict,
   shipmentFiguresFor,
+  toleranceOf,
   withinConceptTolerance,
 } from "../lib/remeasureNotice";
 
@@ -38,6 +40,17 @@ describe("remeasureNotice", () => {
       ].join("\n"),
     );
     expect(n.tagged.map((u) => u.id)).toEqual(["u1", "u2"]);
+  });
+
+  // Owl Council 2, S5: in a remeasure dispute the customer was the last to know - Sales was not told.
+  it("tags the Sales Person too when the figures differ; a match is only for the shipment's own people", () => {
+    const people = { personInCharge: "lukas@ourfuture.biz", holidayCover: "", salesPerson: "martin@ourfuture.biz" };
+    const differs = remeasureNotice(people, users, shipment, remeasured);
+    expect(differs.tagged.map((u) => u.id)).toEqual(["u1", "u3"]);
+    expect(differs.message.split("\n").at(-1)).toBe("@Lukáš @Martin");
+    expect(remeasureNotice(people, users, shipment, shipment).tagged.map((u) => u.id)).toEqual(["u1"]);
+    // Named as Person in Charge too: tagged once.
+    expect(remeasureNotice({ ...people, salesPerson: "lukas@ourfuture.biz" }, users, shipment, remeasured).tagged.map((u) => u.id)).toEqual(["u1"]);
   });
 
   it("tags someone named in both fields once", () => {
@@ -208,6 +221,35 @@ describe("a remeasurement from Warehouse Concept", () => {
     expect(remeasureVerdict(ours, { colli: 10, weightKg: 1040, volumeCbm: 2.05 })).toBe("differs");
     const message = remeasureNotice({}, [], ours, { colli: 10, weightKg: 1040, volumeCbm: 2 }, "", "warehouseConcept").message;
     expect(message).toContain("Difference: weight +40.0 kg - within the 5 % tolerance.");
+  });
+
+  // Owl Council 2: the tolerance is a setting of the warehouse. It comes with each Inform Operations
+  // and is kept on the history entry, so an older entry is judged by the tolerance of its day.
+  it("is judged by the tolerance the warehouse informed with", () => {
+    const four = { colli: 10, weightKg: 1040, volumeCbm: 2 };
+    expect(remeasureVerdict(ours, four, "warehouseConcept", undefined, 0.03)).toBe("differs");
+    expect(remeasureVerdict(ours, four, "warehouseConcept", undefined, 0.1)).toBe("matches");
+    expect(withinConceptTolerance(ours, four, 0.03)).toBe(false);
+    // A figure only the remeasurement has, moving the charge by 4 %: a difference at 3 %.
+    const noVolume = { colli: 10, weightKg: 1000, volumeCbm: 0 };
+    expect(chargeChanged(noVolume, { colli: 10, weightKg: 1000, volumeCbm: 1.04 }, "wm", "warehouseConcept", 0.03)).toBe(true);
+    expect(chargeChanged(noVolume, { colli: 10, weightKg: 1000, volumeCbm: 1.04 }, "wm", "warehouseConcept")).toBe(false);
+    // The message names the tolerance it was judged by.
+    expect(remeasureNotice({}, [], ours, four, "", "warehouseConcept", undefined, 0.075).message).toContain("within the 7.5 % tolerance.");
+    expect(remeasureNotice({}, [], ours, four, "", "warehouseConcept", undefined, 0.03).message).toContain("Difference: weight +40.0 kg");
+    expect(remeasureNotice({}, [], ours, four, "", "warehouseConcept", undefined, 0.03).message).not.toContain("tolerance");
+    // The Warehouse's own remeasurement has none, whatever is passed.
+    expect(remeasureVerdict(ours, four, "warehouse", undefined, 0.5)).toBe("differs");
+  });
+
+  it("reads the tolerance kept on an Inform Operations' entry; the 5 % for one written before it was kept", () => {
+    expect(informedTolerance(JSON.stringify({ source: "warehouseConcept", tolerance: 0.03 }))).toBe(0.03);
+    expect(informedTolerance(JSON.stringify({ source: "warehouseConcept" }))).toBe(0.05);
+    expect(informedTolerance(JSON.stringify({ tolerance: "0.03" }))).toBe(0.05);
+    expect(informedTolerance(JSON.stringify({ tolerance: 3 }))).toBe(0.05);
+    expect(informedTolerance("nonsense")).toBe(0.05);
+    expect(toleranceOf(0)).toBe(0);
+    expect(toleranceOf(undefined)).toBe(0.05);
   });
 
   it("differs on any piece, or more than 5 % on weight, volume or W/M", () => {

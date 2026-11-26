@@ -7,7 +7,10 @@ import type { interfaces } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/date";
 import { TERMS } from "../../_lib/glossary";
 import { nf } from "../../gate-log/_lib/gate";
-import { declaredTotals, linesTotals, parseLines, pctText, reweighVariance, TOLERANCE, variance, wm, type CargoTotals, type RemeasureLine } from "../../_lib/cargoCompare";
+import { declaredTotals, linesTotals, parseLines, pctText, reweighVariance, variance, wm, type CargoTotals, type RemeasureLine } from "../../_lib/cargoCompare";
+import { toleranceText, useWarehouseTolerance } from "@/hooks/useWarehouseSettings";
+import { PrinterOutlined } from "@ant-design/icons";
+import { proofSheetHtml, proofSheetReady } from "../../_lib/proofSheet";
 import { Card } from "../tabs/shared";
 import { sentHistory } from "./NotesAndSent";
 import { Badge } from "@/components/Badge";
@@ -15,7 +18,8 @@ import { EMPTY, HINT, LABEL_TEXT, TD, TH } from "@/styles/ui";
 
 // Block B — the cargo side by side: declared on the shipment, received at the gate (the gate
 // figures) and remeasured by the warehouse (the lines below, as typed). A difference is flagged
-// when any piece differs or weight / volume differ by more than 5 %. "Use remeasured figures for
+// when any piece differs or weight / volume differ by more than the company's tolerance (a
+// warehouse setting, 5 % when never set). "Use remeasured figures for
 // the warehouse" sets the GATE figures from the saved lines — the shipment's cargo never changes.
 
 type Row = { key: "pieces" | "kg" | "cbm" | "wm"; label: string; digits: number };
@@ -60,6 +64,8 @@ export function CargoComparison({
   applying: boolean;
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
+  // The company's tolerance, as the server judges a re-weigh and Inform Operations by.
+  const pct = useWarehouseTolerance();
   const declared = declaredTotals(shipment);
   const gate: CargoTotals | null = m ? { pieces: m.colli, kg: m.weightKg, cbm: m.measureCbm } : null;
   const typed = linesTotals(rows);
@@ -69,13 +75,13 @@ export function CargoComparison({
 
   // Compared with what the shipment declares; a stand-alone position against its gate figures.
   const reference = declared ?? (hasAny(gate) ? gate : null);
-  const gateVsDeclared = variance(declared, hasAny(gate) ? gate : null);
-  const remVsRef = variance(reference, remeasured);
-  const remVsGate = variance(hasAny(gate) ? gate : null, remeasured);
+  const gateVsDeclared = variance(declared, hasAny(gate) ? gate : null, { pct });
+  const remVsRef = variance(reference, remeasured, { pct });
+  const remVsGate = variance(hasAny(gate) ? gate : null, remeasured, { pct });
   // LCL cargo is re-weighed by the warehouse: the weight row also shows the re-weighed weight,
   // compared with the same reference and tolerance (recomputed against the live shipment).
   const reweighed = m?.reweigh ?? null;
-  const reweighVar = reweighVariance(reweighed?.weighedKg, reference?.kg);
+  const reweighVar = reweighVariance(reweighed?.weighedKg, reference?.kg, { pct });
   const anyVariance = gateVsDeclared.any || remVsRef.any || reweighVar.flagged;
 
   const flag = (v: ReturnType<typeof variance>, key: Row["key"]) => (key === "pieces" ? v.pieces : key === "kg" ? v.kg : key === "cbm" ? v.cbm : v.wm);
@@ -111,11 +117,56 @@ export function CargoComparison({
               ? "The gate figures already match the remeasurement"
               : null;
 
+  // The proof sheet prints what is saved - the figures Operations and the customer are told.
+  const savedLines = parseLines(data.remeasure_rows);
+  const canPrintProof = proofSheetReady(savedLines, reweighed);
+  const printProof = () => {
+    const w = window.open("", "_blank", "width=860,height=900");
+    if (!w) return;
+    w.document.write(
+      proofSheetHtml({
+        ref: m?.positionRef || m?.gateRef || "",
+        jobNumber: m?.jobNumber ?? "",
+        customer: m?.customer ?? "",
+        containerNumber: m?.containerNumber ?? "",
+        declared,
+        gate: hasAny(gate) ? gate : null,
+        measured: savedRemeasured,
+        lines: savedLines,
+        savedAt: linesSavedAt ? formatDateTime(linesSavedAt) : "",
+        reweigh: reweighed
+          ? { weighedKg: reweighed.weighedKg, weighedAt: formatDateTime(reweighed.weighedAt), weighedBy: reweighed.weighedBy ?? "", declaredKg: reference?.kg ?? null, variancePct: reweighVar.pct, flagged: reweighVar.flagged }
+          : null,
+        tolerance: toleranceText(pct),
+        note: typeof data.notes === "string" ? data.notes : "",
+        printedAt: formatDateTime(new Date().toISOString()),
+      }),
+    );
+    w.document.close();
+    w.focus();
+    w.print();
+  };
+
   const cell = `${TD} text-right tabular-nums`;
   // A row's label, in the first column.
   const rowHead = `text-left px-2 py-2 border-b border-slate-100 ${LABEL_TEXT}`;
   return (
-    <Card title="Cargo comparison" extra={`Tolerance: any colli difference, or more than ${TOLERANCE * 100} % on weight / volume`}>
+    <Card
+      title="Cargo comparison"
+      extra={
+        <span className="flex flex-wrap items-center gap-3">
+          <span>{`Tolerance: any colli difference, or more than ${toleranceText(pct)} on weight / volume`}</span>
+          {/* The proof for a remeasure dispute (Owl Council 2, S5): the saved lines and the re-weigh on one page. */}
+          <Tooltip title={!canPrintProof ? "Save measured lines or re-weigh first" : linesUnsaved ? "The sheet prints the saved lines — save first to print what is typed" : undefined}>
+            <span className="inline-flex">
+              <Button size="small" icon={<PrinterOutlined />} disabled={!canPrintProof} onClick={printProof}>
+                Print proof sheet
+              </Button>
+            </span>
+          </Tooltip>
+        </span>
+      }
+    >
       <div className="overflow-x-auto">
         <table className="w-full min-w-[620px] border-collapse">
           <thead>
@@ -207,7 +258,7 @@ export function CargoComparison({
               // A remeasurement within tolerance is told too (owner decision, 18 Nov 2026), in the
               // shipment's chat (its Notifications) only: within the tolerance is no variance, so no
               // Alert even when a figure is not quite the same - the message says "within the 5 %
-              // tolerance" (council finding L6, mock test S20-107; the server's remeasureVerdict).
+              // tolerance" (the company's own, sent with the notice) (council finding L6, mock test S20-107; the server's remeasureVerdict).
               savedRemeasured && (
                 <Tooltip title={linesUnsaved ? "Save the lines first — Operations are told the saved figures" : undefined}>
                   <span className="inline-flex">

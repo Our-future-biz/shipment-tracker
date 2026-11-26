@@ -16,6 +16,8 @@ interface RemeasureNoticeRequest {
   source: RemeasureSource;
   /** Typed with Inform Operations; "" or left out for none. */
   note?: string;
+  /** Warehouse Concept's tolerance as a share (0.05 = 5 %), a setting there; left out, 5 %. */
+  tolerance?: number;
 }
 
 /**
@@ -33,6 +35,7 @@ export const _internalShipmentRemeasureNotice = api(
       comparedWith: req.comparedWith,
       source: req.source,
       note: req.note ?? "",
+      tolerance: req.tolerance,
     });
   },
 );

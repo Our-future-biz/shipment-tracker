@@ -123,6 +123,42 @@ class SellingCostRepository extends TenantRepository<typeof t> {
     });
   }
 
+  /** The live rows of a shipment that were accepted from a warehouse charge (sourceWarehouseRef). */
+  async listWarehouseLines(shipmentId: string, companyId: string): Promise<InvoiceSellingCostRecord[]> {
+    return this.db
+      .select()
+      .from(t)
+      .where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), isNull(t.deletedAt), sql`${t.sourceWarehouseRef} is not null`))
+      .orderBy(asc(t.sortOrder), asc(t.createdAt));
+  }
+
+  /**
+   * Adds the line of a warehouse charge unless the shipment has a live one of that reference
+   * already (then that one is answered, `created` false) - under the shipment's lock, so two clicks
+   * at once add one line. What a new line owes (`after`) is written with it.
+   */
+  async createWarehouseLine(
+    companyId: string,
+    values: Omit<NewInvoiceSellingCostRecord, "companyId"> & { sourceWarehouseRef: string },
+    after?: AfterSellingWrite,
+  ): Promise<{ row: InvoiceSellingCostRecord; created: boolean }> {
+    return this.db.transaction(async (tx) => {
+      await truckingLinesLock(tx, values.shipmentId);
+      const [existing] = await tx
+        .select()
+        .from(t)
+        .where(and(eq(t.companyId, companyId), eq(t.shipmentId, values.shipmentId), eq(t.sourceWarehouseRef, values.sourceWarehouseRef), isNull(t.deletedAt)))
+        .limit(1);
+      if (existing) return { row: existing, created: false };
+      const [row] = await tx
+        .insert(t)
+        .values({ ...values, companyId })
+        .returning();
+      await after?.(tx, null, row!);
+      return { row: row!, created: true };
+    });
+  }
+
   async updateLine(
     id: string,
     companyId: string,

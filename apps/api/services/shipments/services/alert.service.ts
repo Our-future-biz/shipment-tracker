@@ -1,8 +1,9 @@
+import { APIError } from "encore.dev/api";
 import { iso } from "../../../lib/db/serialize";
 import { userEmailOf } from "../../../lib/companyUsers";
 import type { CustomsVerdictNotice, RemeasureInformedItem, RemeasureSource } from "../interfaces/interfaces";
 import { companyUsers } from "../../../lib/companyUsers";
-import { REMEASURE_INFORMED, chargeKindOf, differenceText, informedSource, remeasureVerdict } from "../lib/remeasureNotice";
+import { REMEASURE_CUSTOMER_TOLD, REMEASURE_INFORMED, chargeKindOf, differenceText, informedSource, informedTolerance, remeasureVerdict } from "../lib/remeasureNotice";
 import { judgedCharge, matchesNow, type ShownCargo } from "../lib/remeasureMatch";
 import { REMEASURE_ACCEPTED, readFigures, sameRemeasuredFigures } from "../lib/remeasureAccept";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
@@ -41,9 +42,10 @@ class AlertService {
     await shipmentService.requireLive(shipmentId, companyId);
     const rows = await shipmentAuditRepository.listByShipmentId(shipmentId, companyId, [REMEASURE_INFORMED], REMEASURE_INFORMED_LIMIT);
     if (rows.length === 0) return [];
-    const [users, accepted, current] = await Promise.all([
+    const [users, accepted, tolds, current] = await Promise.all([
       companyUsers().catch(() => []),
       shipmentAuditRepository.listByShipmentId(shipmentId, companyId, [REMEASURE_ACCEPTED], REMEASURE_INFORMED_LIMIT),
+      shipmentAuditRepository.listByShipmentId(shipmentId, companyId, [REMEASURE_CUSTOMER_TOLD], REMEASURE_INFORMED_LIMIT),
       shipmentService.get(shipmentId, companyId),
     ]);
     const nameOf = (userId: string) => {
@@ -84,21 +86,41 @@ class AlertService {
       const settledBy =
         acceptances.find((a) => a.changedAt >= r.changedAt && remeasureVerdict(readFigures(a.newValue), remeasured, "warehouse", charge) === "matches") ??
         (lastBefore && sameRemeasuredFigures(readFigures(lastBefore.newValue), remeasured) ? lastBefore : undefined);
+      // The first time somebody said the customer was told of this very remeasurement.
+      const told = tolds.filter((t) => t.newValue === r.id).sort((a, b) => a.changedAt.getTime() - b.changedAt.getTime())[0];
       return {
         id: r.id,
+        customerToldAt: told ? iso(told.changedAt)! : null,
+        customerToldBy: told ? nameOf(told.userId) : "",
         informedAt: iso(r.changedAt)!,
         informedBy: nameOf(r.userId),
         shipment,
         remeasured,
         comparedWith,
         source,
-        verdict: remeasureVerdict(shipment, remeasured, source, charge),
+        verdict: remeasureVerdict(shipment, remeasured, source, charge, informedTolerance(r.newValue)),
         difference: differenceText(shipment, remeasured),
         acceptedAt: settledBy ? iso(settledBy.changedAt)! : null,
         acceptedBy: settledBy ? nameOf(settledBy.userId) : "",
         nowMatches: matchesNow(shown, r.newValue, chargeNow),
       };
     });
+  }
+
+  /**
+   * "Customer told" of one remeasurement the warehouse informed of (Owl Council 2, S5): who and when,
+   * kept in the shipment's History. Any user who works on the company's shipments may say so - it is
+   * a fact with a name on it, not an approval. Said once: a second click changes nothing.
+   */
+  async markCustomerTold(shipmentId: string, informedId: string, companyId: string, userId: string): Promise<RemeasureInformedItem[]> {
+    await shipmentService.requireLive(shipmentId, companyId);
+    const rows = await shipmentAuditRepository.listByShipmentId(shipmentId, companyId, [REMEASURE_INFORMED], REMEASURE_INFORMED_LIMIT);
+    if (!rows.some((r) => r.id === informedId)) throw APIError.notFound("This remeasurement is not on the shipment");
+    const tolds = await shipmentAuditRepository.listByShipmentId(shipmentId, companyId, [REMEASURE_CUSTOMER_TOLD], REMEASURE_INFORMED_LIMIT);
+    if (!tolds.some((t) => t.newValue === informedId)) {
+      await shipmentAuditRepository.create({ companyId, shipmentId, userId, field: REMEASURE_CUSTOMER_TOLD, oldValue: null, newValue: informedId });
+    }
+    return this.remeasureInformed(shipmentId, companyId);
   }
 
   /**

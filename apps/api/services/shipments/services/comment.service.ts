@@ -10,7 +10,7 @@ import { nameOf, userNames } from "../../../lib/userNames";
 import { attachmentContentUrl } from "../lib/contentToken";
 import { customsOfficeRequestNotice, documentChangeNotice } from "../lib/customsOfficeNotice";
 import { canManageDocuments } from "../lib/documentRules";
-import { COMPARED_WITH, REMEASURE_INFORMED, chargeKindOf, remeasureNotice, shipmentFiguresFor, type CargoFigures, type ComparedWith } from "../lib/remeasureNotice";
+import { COMPARED_WITH, REMEASURE_INFORMED, chargeKindOf, remeasureNotice, shipmentFiguresFor, toleranceOf, type CargoFigures, type ComparedWith } from "../lib/remeasureNotice";
 import { roundedFigures } from "../lib/remeasureAccept";
 import { chatDeleteRefusal, chatStrikeRefusal } from "../../../lib/chatRule";
 import { iso } from "../../../lib/db/serialize";
@@ -37,6 +37,8 @@ export interface RemeasureNoticeInput {
   source: RemeasureSource;
   /** Typed with Inform Operations; "" for none. */
   note: string;
+  /** Warehouse Concept's tolerance as a share (a setting there); left out or unreadable, its 5 %. */
+  tolerance?: number;
 }
 
 const MAX_NOTICE_NOTE = 2_000;
@@ -170,7 +172,10 @@ class CommentService {
     // What the freight is charged by decides whether a figure only the warehouse measured is a
     // difference (mock test council Y9); kept with the record, so the Alerts tab reads it as told.
     const charge = chargeKindOf(shipment.freightMode, shipment.loadType);
-    const notice = remeasureNotice(shipment, users, ours, remeasured, note, source === "warehouseConcept" ? "warehouseConcept" : "warehouse", charge);
+    // Warehouse Concept's own tolerance (a company setting there), kept with the record so every
+    // later reader judges the difference as the warehouse's screen did when it informed.
+    const tolerance = source === "warehouseConcept" ? toleranceOf(input.tolerance) : undefined;
+    const notice = remeasureNotice(shipment, users, ours, remeasured, note, source === "warehouseConcept" ? "warehouseConcept" : "warehouse", charge, tolerance);
     // The message and its record (the Alerts tab lists those whose figures differ), together.
     const comment = await shipmentCommentRepository.createWithHistory(
       companyId,
@@ -178,7 +183,7 @@ class CommentService {
       (commentId) => ({
         field: REMEASURE_INFORMED,
         oldValue: JSON.stringify(ours),
-        newValue: JSON.stringify({ colli: remeasured.colli, weightKg: remeasured.weightKg, volumeCbm: remeasured.volumeCbm, comparedWith, source, charge, commentId }),
+        newValue: JSON.stringify({ colli: remeasured.colli, weightKg: remeasured.weightKg, volumeCbm: remeasured.volumeCbm, comparedWith, source, charge, ...(tolerance === undefined ? {} : { tolerance }), commentId }),
       }),
     );
     return { commentId: comment.id, tagged: notice.tagged.map((u) => u.email) };

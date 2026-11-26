@@ -11,7 +11,8 @@ import type { GateMovementItem, GateReweighInput } from "../interfaces/gate.inte
 import { gateMovementService } from "./gateMovement.service";
 import { houseContexts, tallyRequired } from "./houses";
 import { acceptRecordedAt, checkRequestId, offlineDetail, pragueHhmm } from "./offline";
-import { kgText, MAX_REWEIGH_KG, pctText, reweighVariance } from "./reweigh";
+import { kgText, MAX_REWEIGH_KG, pctText, reweighVariance, toleranceText } from "./reweigh";
+import { settingsService } from "./settings.service";
 import { userName } from "./users";
 import { isUniqueViolation } from "../../../lib/db/errors";
 
@@ -98,7 +99,9 @@ class ReweighService {
       if (!UUID.test(f) || !(await gateFileRepository.findById(f, id, companyId))) throw APIError.invalidArgument("A photo does not belong to this gate record");
     }
     const declared = await declaredWeight(m);
-    const v = reweighVariance(weighedKg, declared.kg);
+    // The company's tolerance (a warehouse setting; 5 % when never set).
+    const tolerance = await settingsService.tolerance(companyId);
+    const v = reweighVariance(weighedKg, declared.kg, tolerance);
     const by = await userName(userId);
     let created: Awaited<ReturnType<typeof reweighRepository.create>> | null = null;
     let newerExists = false;
@@ -159,7 +162,7 @@ class ReweighService {
     const notices = [
       input.recordedAt ? `Re-weighed — recorded offline at ${pragueHhmm(at)}` : "",
       newerExists ? "Kept in history; a newer re-weigh counts" : "",
-      v.flagged ? `More than 5 % off the declared weight (${pctText(v.pct)}) — inform operations` : "",
+      v.flagged ? `More than ${toleranceText(tolerance)} off the declared weight (${pctText(v.pct)}) — inform operations` : "",
     ].filter(Boolean);
     return { movement: await gateMovementService.get(id, companyId), outcome: "recorded", notice: notices.join(" · ") };
   }

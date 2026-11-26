@@ -156,6 +156,7 @@ const toSellingItem = (r: InvoiceSellingCostRecord): SellingCostItem => ({
   sourceTruckingRef: r.sourceTruckingRef,
   sourceMasterJobRef: r.sourceMasterJobRef,
   sourceCreditNoteId: r.sourceCreditNoteId,
+  sourceWarehouseRef: r.sourceWarehouseRef,
   createdAt: r.createdAt.toISOString(),
 });
 

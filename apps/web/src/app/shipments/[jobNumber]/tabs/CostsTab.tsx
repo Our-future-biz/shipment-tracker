@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Alert, App, Input, Select, Checkbox, Tooltip, Modal, Popover } from "antd";
 import { RemeasureCostsNotice } from "./RemeasureCostsNotice";
+import { RemeasureNotToldNotice } from "@/components/finance/RemeasureNotToldNotice";
+import { ChargesToBillCard } from "@/components/finance/ChargesToBillCard";
 import { useMessages } from "@/lib/toast";
 import { CloseOutlined, DeleteOutlined, FileDoneOutlined, PlusOutlined, RollbackOutlined, SendOutlined, DownOutlined, CopyOutlined, WarningOutlined, LockOutlined } from "@ant-design/icons";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -795,6 +797,10 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     <div>
       {/* An accepted remeasurement: its quantities to check. */}
       <RemeasureCostsNotice shipmentId={shipment.id} />
+      {/* A remeasure difference the customer has not been told of yet (Owl Council 2, S5). */}
+      <RemeasureNotToldNotice shipmentId={shipment.id} reference={shipment.jobNumber} />
+      {/* What the warehouse did for the job that may be charged, to add as selling lines (Owl Council 2, F5). */}
+      <ChargesToBillCard shipmentId={shipment.id} />
       {billed && (
         <Alert
           className="mb-4"

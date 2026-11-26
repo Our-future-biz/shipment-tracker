@@ -1,7 +1,7 @@
 import type { PieceSizes } from "../../../lib/cargoVolume";
 import { projectCargo } from "./cargoProjection";
 import { readFigures, roundedFigures } from "./remeasureAccept";
-import { informedCharge, informedSource, remeasureVerdict, shipmentFiguresFor, type ChargeKind, type ComparedWith } from "./remeasureNotice";
+import { informedCharge, informedSource, informedTolerance, remeasureVerdict, shipmentFiguresFor, type ChargeKind, type ComparedWith } from "./remeasureNotice";
 
 // Whether a shipment's Cargo Details now say what the warehouse remeasured: the one judgement of
 // "matches now", for every reader of an Inform Operations - the shipment's Alerts tab
@@ -80,7 +80,7 @@ export function informedComparedWith(newValue: string | null | undefined): Compa
  */
 export function matchesNow(shown: ShownCargo, informedNewValue: string | null | undefined, jobCharge?: ChargeKind): boolean {
   const ours = shipmentFiguresFor(shown, informedComparedWith(informedNewValue));
-  return remeasureVerdict(ours, roundedFigures(readFigures(informedNewValue)), informedSource(informedNewValue), judgedCharge(informedNewValue, jobCharge)) === "matches";
+  return remeasureVerdict(ours, roundedFigures(readFigures(informedNewValue)), informedSource(informedNewValue), judgedCharge(informedNewValue, jobCharge), informedTolerance(informedNewValue)) === "matches";
 }
 
 /**

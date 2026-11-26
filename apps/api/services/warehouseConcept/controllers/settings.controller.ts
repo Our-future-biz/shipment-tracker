@@ -25,14 +25,16 @@ interface WarehouseSettingsUpdateRequest {
     remeasurement?: SupplierRecipientsItem;
   };
   docks?: DockSettingsItem;
+  /** The variance tolerance in percent, 0 to 50. */
+  tolerancePct?: number;
 }
 
 // Saves the settings (manager only). Addresses are checked, trimmed, lower-cased and
 // de-duplicated; each change is logged ("Supplier e-mail VGM: To a@x → a@x, b@y").
 export const warehouseSettingsUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/warehouse-concept/settings" },
-  async ({ expectedVersion, supplierEmail, docks }: WarehouseSettingsUpdateRequest): Promise<{ settings: WarehouseSettingsItem }> => {
+  async ({ expectedVersion, supplierEmail, docks, tolerancePct }: WarehouseSettingsUpdateRequest): Promise<{ settings: WarehouseSettingsItem }> => {
     const { userID, companyID, role } = requireRole("superadmin", "admin", "manager");
-    return { settings: await settingsService.update(companyID, userID, role, expectedVersion, { supplierEmail, docks }) };
+    return { settings: await settingsService.update(companyID, userID, role, expectedVersion, { supplierEmail, docks, tolerancePct }) };
   },
 );

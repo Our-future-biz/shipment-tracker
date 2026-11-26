@@ -24,7 +24,7 @@ export function useWarehouseSettings(enabled = true) {
 
   // A save on top of a newer version is refused (aborted); the settings are reloaded then.
   const update = useMutation({
-    mutationFn: (req: { expectedVersion: number; supplierEmail?: Partial<Record<SupplierKind, SupplierRecipients>>; docks?: interfaces.DockSettingsItem }) =>
+    mutationFn: (req: { expectedVersion: number; supplierEmail?: Partial<Record<SupplierKind, SupplierRecipients>>; docks?: interfaces.DockSettingsItem; tolerancePct?: number }) =>
       api.warehouseConcept.warehouseSettingsUpdate(req),
     onSuccess: (res) => queryClient.setQueryData(WAREHOUSE_SETTINGS_KEY, res),
     onError: () => queryClient.invalidateQueries({ queryKey: WAREHOUSE_SETTINGS_KEY }),
@@ -38,6 +38,21 @@ export function useWarehouseSettings(enabled = true) {
     isSaving: update.isPending,
   };
 }
+
+/** The tolerance when the company has set none, in percent (the server's settingsRules DEFAULT_TOLERANCE_PCT). */
+export const DEFAULT_TOLERANCE_PCT = 5;
+
+/**
+ * The company's variance tolerance as a share (0.05 for 5 %): how far a re-weigh or a remeasurement
+ * may be off the declared weight / volume. A warehouse setting (Owl Council 2); the 5 % until read.
+ */
+export function useWarehouseTolerance(): number {
+  const { settings } = useWarehouseSettings();
+  return (settings?.tolerancePct ?? DEFAULT_TOLERANCE_PCT) / 100;
+}
+
+/** "5 %" / "7.5 %" of a tolerance given as a share. */
+export const toleranceText = (tolerance: number) => `${Math.round(tolerance * 1000) / 10} %`;
 
 /** The recipients a send of `kind` goes to, or null when it is only recorded (off / no To). */
 export function emailedTo(settings: WarehouseSettings | null | undefined, kind: SupplierKind): { to: string[]; cc: string[] } | null {

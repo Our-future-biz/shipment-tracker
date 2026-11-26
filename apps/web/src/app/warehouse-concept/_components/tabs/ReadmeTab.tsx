@@ -358,7 +358,7 @@ export function ReadmeTab() {
         <ul>
           <li>
             Opened for one position: the header (reference, {TERMS.jobNo}, customer, status, customs, days in the warehouse and free time, chargeable W/M), the cargo
-            comparison — declared on the shipment, received at the gate, remeasured — with the differences beyond the tolerance (any colli difference, or more than 5 % on
+            comparison — declared on the shipment, received at the gate, remeasured — with the differences beyond the tolerance (any colli difference, or more than the tolerance (5 % unless changed in Warehouse settings) on
             weight or volume), the remeasured lines, notes, &ldquo;Mark as sent&rdquo; with its history, the exceptions and the release readiness.
           </li>
           <li>
@@ -396,7 +396,7 @@ export function ReadmeTab() {
           </li>
           <li>
             <b>{TERMS.reweigh}</b>: LCL cargo is re-weighed on receipt — inbound before the {TERMS.receipt} stamp, import before its tick-off. The re-weighed weight
-            shows on the gate job, in the Remeasurement / Release cargo comparison and with &ldquo;Mark VGM as sent&rdquo;; more than 5 % off the declared weight is a
+            shows on the gate job, in the Remeasurement / Release cargo comparison and with &ldquo;Mark VGM as sent&rdquo;; more than the tolerance (5 % unless changed in Warehouse settings) off the declared weight is a
             variance.
           </li>
           <li>

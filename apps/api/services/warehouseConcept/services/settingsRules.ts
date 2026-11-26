@@ -145,11 +145,25 @@ const listText = (l: string[]) => (l.length ? l.join(", ") : "none");
 const WEEKDAY = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /** Plain-English lines for the change log: what changed from `a` to `b`. */
+/** The share a re-weigh or a remeasurement may be off the declared figure before it is a variance, when none is set. */
+export const DEFAULT_TOLERANCE_PCT = 5;
+export const MAX_TOLERANCE_PCT = 50;
+
+/** The tolerance as stored: a number from 0 to 50 percent, to one decimal. Throws an InputError otherwise. */
+export function cleanTolerance(v: unknown): number {
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > MAX_TOLERANCE_PCT) throw new InputError(`The tolerance is a percentage from 0 to ${MAX_TOLERANCE_PCT}`);
+  return Math.round(v * 10) / 10;
+}
+
+/** A stored tolerance read back (an unreadable one is the default). */
+export const readTolerance = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= MAX_TOLERANCE_PCT ? v : DEFAULT_TOLERANCE_PCT);
+
 export function settingsChanges(
-  a: { supplierEmail: SupplierEmailSettings; docks: DockSettings },
-  b: { supplierEmail: SupplierEmailSettings; docks: DockSettings },
+  a: { supplierEmail: SupplierEmailSettings; docks: DockSettings; tolerancePct?: number },
+  b: { supplierEmail: SupplierEmailSettings; docks: DockSettings; tolerancePct?: number },
 ): string[] {
   const out: string[] = [];
+  if (a.tolerancePct !== undefined && b.tolerancePct !== undefined && a.tolerancePct !== b.tolerancePct) out.push(`Tolerance: ${a.tolerancePct} % → ${b.tolerancePct} %`);
   for (const k of SUPPLIER_KINDS) {
     const x = a.supplierEmail[k];
     const y = b.supplierEmail[k];

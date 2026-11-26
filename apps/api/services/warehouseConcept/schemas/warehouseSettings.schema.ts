@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, uuid, integer, jsonb, timestamp, index, uniqueIndex, foreignKey } from "drizzle-orm/pg-core";
+import { pgTable, text, uuid, integer, jsonb, numeric, timestamp, index, uniqueIndex, foreignKey } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import type { SupplierEmailSettings, DockSettings, SettingsEvent } from "../services/settingsRules";
 import { gateMovementTable } from "./gateMovement.schema";
@@ -16,6 +16,9 @@ export const warehouseSettingsTable = pgTable(
     ...tenantColumns,
     supplierEmail: jsonb("supplier_email").$type<SupplierEmailSettings>().notNull(),
     docks: jsonb("docks").$type<DockSettings>().notNull(),
+    // How far a re-weigh or a remeasurement may be off the declared weight / volume before it is a
+    // variance, in percent (Owl Council 2: the 5 % was fixed in the code).
+    tolerancePct: numeric("tolerance_pct", { precision: 5, scale: 2, mode: "number" }).notNull().default(5),
     version: integer("version").notNull().default(1),
     updatedBy: text("updated_by").notNull().default(""),
     events: jsonb("events").$type<SettingsEvent[]>().notNull().default([]),
