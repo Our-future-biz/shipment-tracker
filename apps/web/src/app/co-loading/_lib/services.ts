@@ -96,3 +96,18 @@ export function isServiceShipment(shipmentServiceName: string | null | undefined
   const own = serviceName.trim().toLowerCase();
   return !!own && (shipmentServiceName ?? "").trim().toLowerCase() === own;
 }
+
+/**
+ * What the module's own page says under its title while Co-Loading is a Concept on trial (Owl Council
+ * 2, M1): it is in everyone's menu, so it says whether to rely on it. Each line is a fact of the module
+ * as built - what is set by hand, what the app does not do. The last is for managers: only they see
+ * Earnings.
+ */
+export function trialNotice(isManager: boolean): string[] {
+  return [
+    "A sailing's stage and its \"customers told\" marks are set by hand. The app sends nothing to customers.",
+    "\"Sailed\" lists every shipment linked to the sailing, also one that was left behind: take it off or move it first.",
+    "Moving a shipment to another sailing does not change its vessel, its dates or its Master Job: use \"Copy to shipments\" on the new sailing, and check its Master Job.",
+    ...(isManager ? ["Earnings are estimates from the box costs typed here, not booked figures."] : []),
+  ];
+}

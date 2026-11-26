@@ -12,7 +12,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN, BTN_PRIMARY, CARD, HINT, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
-import { canManageServices, closedLine, searchServices, tileLine, tilesInOrder } from "../_lib/services";
+import { canManageServices, closedLine, searchServices, tileLine, tilesInOrder, trialNotice } from "../_lib/services";
 import { byCutoff, sailingAttention, serviceAttention } from "../_lib/attention";
 import { cutoffWords, sailingTitle } from "../_lib/sailings";
 import { AttentionChips } from "./AttentionChips";
@@ -62,6 +62,16 @@ export function CoLoadingOverview() {
             <p className={`${PAGE_SUBTITLE} mt-0.5`}>The consolidation hub for customer service in operations. Pick the service to work in, or see every sailing still to come.</p>
           </div>
         </div>
+
+        {/* In everyone's menu and still a Concept: what to know before relying on it (Owl Council 2, M1). */}
+        <aside aria-label="Co-Loading is on trial" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-900">
+          <p className="m-0 font-semibold">Co-Loading is a Concept on trial, on one service for now.</p>
+          <ul className="m-0 mt-1 list-disc pl-5">
+            {trialNotice(isManager).map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </aside>
 
         <div className={`flex flex-wrap items-center justify-between gap-3 ${CARD} px-4 py-3`}>
           {/* New Service is a manager's; without it the space stays, so the search stays in the middle. */}

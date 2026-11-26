@@ -91,3 +91,39 @@ export const servicesSeenBy = <T extends { closedAt: Date | null }>(services: T[
  */
 export const closedServiceError = (s: { name: string; closedAt: Date | null }): string | null =>
   s.closedAt === null ? null : `"${s.name}" is closed. Nothing new can be put in it until a manager reopens it.`;
+
+// ─── One open service per Service Name and kind of freight ───
+
+/** A service as its lane is judged: the Service Name it finds its shipments by, and its mode of transport. */
+export interface ServiceLane {
+  serviceName: string;
+  mode: string;
+}
+
+// The kind of freight a service's box takes. Sea LCL and Sea FCL both take sea freight (oddInBox,
+// lib/coLoadingSailing), so the two would share the LCL shipments of one Service Name.
+const FREIGHT_OF: Record<string, { key: string; words: string }> = {
+  sea_lcl: { key: "sea", words: "sea freight" },
+  sea_fcl: { key: "sea", words: "sea freight" },
+  air: { key: "air", words: "air freight" },
+  rail: { key: "rail", words: "rail freight" },
+  road: { key: "road", words: "road freight" },
+};
+
+const laneKey = (s: ServiceLane) => `${s.serviceName.trim().toLowerCase()} ${FREIGHT_OF[s.mode]?.key ?? s.mode}`;
+
+/**
+ * The open service that already takes this Service Name's shipments of the same kind of freight, or
+ * null (Owl Council 2, M2). A service finds its shipments by Service Name (read trimmed, in any case),
+ * and its box takes its own kind of freight only: two open services of one Service Name and freight
+ * would both count the same shipments as waiting and both offer to link them. A closed service takes
+ * nothing new, so it is no clash. `exceptId`: the service itself, when it is the one being reopened.
+ */
+export function sameLaneService<T extends ServiceLane & { id: string; closedAt: Date | null }>(services: readonly T[], lane: ServiceLane, exceptId?: string): T | null {
+  const wanted = laneKey(lane);
+  return services.find((s) => s.id !== exceptId && s.closedAt === null && laneKey(s) === wanted) ?? null;
+}
+
+/** What a manager is told when a second open service of a lane is refused, naming the one that has it. */
+export const sameLaneError = (taken: ServiceLane & { name: string }): string =>
+  `"${taken.name}" is open and already takes the ${taken.serviceName.trim()} shipments by ${FREIGHT_OF[taken.mode]?.words ?? taken.mode}. A second open service would claim the same shipments: use that one, or close it first.`;

@@ -5,7 +5,7 @@ import { cleanServiceMoney, moneyOfRow, type ServiceMoneyInput } from "../lib/co
 import { checklistFor, cleanChecklist, isChecklistDirection } from "../lib/coLoadingLog";
 import { DEFAULT_PLANNING_VOLUME_PCT, inlandWeightProblem, planningPctProblem } from "../lib/coLoadingSettings";
 import { coLoadingSettingRepository } from "../repositories/coLoadingSetting.repository";
-import { canManageServices, checkServiceInput, closedServiceError, servicesSeenBy, type CoLoadingServiceInput } from "../lib/coLoadingService";
+import { canManageServices, checkServiceInput, closedServiceError, sameLaneError, sameLaneService, servicesSeenBy, type CoLoadingServiceInput, type ServiceLane } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
 import { coLoadingServiceRepository as repo } from "../repositories/coLoadingService.repository";
 import type { CoLoadingServiceRecord } from "../schemas/coLoadingService.schema";
@@ -120,9 +120,17 @@ class CoLoadingServiceService {
   async reopen(id: string, companyId: string): Promise<CoLoadingServiceItem> {
     const row = await this.row(id, companyId);
     if (!row.closedAt) return toItem(row);
+    // Another service took its lane while it was closed: two open ones would claim the same shipments.
+    const taken = await this.sameLane(row, companyId, row.id);
+    if (taken) throw APIError.failedPrecondition(sameLaneError(taken));
     const open = await repo.setClosed(id, companyId, null);
     if (!open) throw APIError.notFound("Service not found");
     return toItem(open);
+  }
+
+  /** The company's open service that already takes this lane's shipments, or null (lib sameLaneService). */
+  private async sameLane(lane: ServiceLane, companyId: string, exceptId?: string): Promise<CoLoadingServiceRecord | null> {
+    return sameLaneService(await repo.list(companyId), lane, exceptId);
   }
 
   /**
@@ -139,6 +147,9 @@ class CoLoadingServiceService {
   async create(input: CoLoadingServiceInput, actor: { userID: string; companyID: string }): Promise<CoLoadingServiceItem> {
     const checked = checkServiceInput(input);
     if ("error" in checked) throw APIError.invalidArgument(checked.error);
+    // One open service per Service Name and kind of freight (Owl Council 2, M2).
+    const lane = await this.sameLane(checked.values, actor.companyID);
+    if (lane) throw APIError.alreadyExists(sameLaneError(lane));
     const row = await repo.create({
       companyId: actor.companyID,
       ...checked.values,

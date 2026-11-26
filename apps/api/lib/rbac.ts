@@ -47,3 +47,12 @@ export function requireRole(...allowed: Role[]): Actor {
  * server twin of the web's canSeeConcepts (apps/web/src/lib/concepts.ts) - superadmins only.
  */
 export const seesConcepts = (role: string | null | undefined): boolean => role === "superadmin";
+
+/**
+ * Why a call to a concept module's own endpoints is refused for this role, or null when it goes
+ * through (Owl Council 2, C2 / T1; Council Outlay 15, P1). The menu hides a concept module from
+ * everybody who does not see it; this is the same rule on the server, asked once for every exposed
+ * endpoint of the module (its encore.service.ts). An endpoint's own role check comes after it.
+ */
+export const conceptCallRefusal = (role: string | null | undefined, module = "Warehouse Concept"): string | null =>
+  seesConcepts(role) ? null : `${module} is a prototype and is not open to your account.`;

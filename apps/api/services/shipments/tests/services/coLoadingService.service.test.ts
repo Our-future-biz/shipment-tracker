@@ -43,6 +43,7 @@ const input = { name: "Import from Shanghai", serviceName: "ISHA", frequency: "w
 beforeEach(() => {
   vi.clearAllMocks();
   repo.get.mockResolvedValue(row());
+  repo.list.mockResolvedValue([]);
 });
 
 describe("a new service", () => {
@@ -59,6 +60,47 @@ describe("a new service", () => {
     repo.create.mockImplementation(async (values: object) => row(values));
     await service.create({ ...input, name: "  Import  from Shanghai " }, MANAGER);
     expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ companyId: COMPANY, name: "Import from Shanghai", createdById: "u-manager", createdByName: "Jana Nová" }));
+  });
+});
+
+describe("one open service per Service Name and kind of freight (Owl Council 2, M2)", () => {
+  const OTHER = "22222222-2222-4222-8222-222222222222";
+  const second = { ...input, name: "Shanghai second box" };
+
+  it("refuses a second open one: both would claim the same shipments, and nothing is written", async () => {
+    repo.list.mockResolvedValue([row()]);
+    await expect(service.create(second, MANAGER)).rejects.toMatchObject({
+      code: "already_exists",
+      message: '"Import from Shanghai" is open and already takes the ISHA shipments by sea freight. A second open service would claim the same shipments: use that one, or close it first.',
+    });
+    // Sea FCL takes sea freight too, and the Service Name is read in any case.
+    await expect(service.create({ ...second, mode: "sea_fcl" }, MANAGER)).rejects.toMatchObject({ code: "already_exists" });
+    repo.list.mockResolvedValue([row({ serviceName: " isha " })]);
+    await expect(service.create(second, MANAGER)).rejects.toMatchObject({ code: "already_exists" });
+    expect(repo.create).not.toHaveBeenCalled();
+    expect(repo.list).toHaveBeenCalledWith(COMPANY);
+  });
+
+  it("lets through another Service Name, another kind of freight, and a lane whose service is closed", async () => {
+    repo.create.mockImplementation(async (values: object) => row(values));
+    repo.list.mockResolvedValue([row()]);
+    await service.create({ ...second, serviceName: "Domestic" }, MANAGER);
+    await service.create({ ...second, mode: "air" }, MANAGER);
+    repo.list.mockResolvedValue([row({ closedAt: new Date() })]);
+    await service.create(second, MANAGER);
+    expect(repo.create).toHaveBeenCalledTimes(3);
+  });
+
+  it("refuses to reopen a service whose lane another open one took meanwhile, and reopens it when it is the only one", async () => {
+    repo.get.mockResolvedValue(row({ closedAt: new Date() }));
+    repo.list.mockResolvedValue([row({ closedAt: new Date() }), row({ id: OTHER, name: "Shanghai second box" })]);
+    await expect(service.reopen(SERVICE, COMPANY)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining('"Shanghai second box" is open and already takes the ISHA shipments') });
+    expect(repo.setClosed).not.toHaveBeenCalled();
+    // Itself in the list is no clash.
+    repo.list.mockResolvedValue([row({ closedAt: new Date() })]);
+    repo.setClosed.mockResolvedValue(row());
+    await service.reopen(SERVICE, COMPANY);
+    expect(repo.setClosed).toHaveBeenCalledWith(SERVICE, COMPANY, null);
   });
 });
 

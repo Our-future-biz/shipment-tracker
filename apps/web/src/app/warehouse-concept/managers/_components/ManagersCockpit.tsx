@@ -243,6 +243,11 @@ function ApprovalsMoved({ waiting, partial, loading }: { waiting: number; partia
 // the approvals that moved to Shipments → Managers (?tab=approvals: the count and the way there).
 type PageTab = "cockpit" | "inquiries" | "approvals";
 const PAGE_TABS: readonly PageTab[] = ["cockpit", "inquiries", "approvals"];
+// An admin or a manager gets no Cockpit tab (Owl Council 2, M9): the cockpit reads Warehouse Concept's
+// own records only, and nobody but a superadmin works there yet. "Nothing urgent in the warehouse"
+// would be a false calm while the real cargo sits in the normal Warehouse. The two tabs that are in
+// daily use stay: Sales' heavy-piece questions and the way to the approvals.
+const MANAGER_ONLY_TABS: readonly PageTab[] = ["inquiries", "approvals"];
 
 export function ManagersCockpit() {
   const router = useRouter();
@@ -256,13 +261,14 @@ export function ManagersCockpit() {
   const linked = !managerOnly;
   const defaultTab: PageTab = managerOnly ? "approvals" : "cockpit";
   const asked = searchParams.get("tab");
-  const tab: PageTab = PAGE_TABS.find((t) => t === asked) ?? defaultTab;
+  const tabs = managerOnly ? MANAGER_ONLY_TABS : PAGE_TABS;
+  const tab: PageTab = tabs.find((t) => t === asked) ?? defaultTab;
   const setTab = (next: PageTab) => router.replace(next === defaultTab ? pathname : `${pathname}?tab=${next}`);
   const { waiting: inquiriesWaiting } = useWarehouseInquiries();
   const { waiting: officesWaiting, isError: officesFailed, isLoading: officesLoading } = useCustomsOfficeApprovals();
   const { waiting: documentsWaiting, isError: documentsFailed, isLoading: documentsLoading } = useDocumentChangeApprovals();
   const approvalsWaiting = officesWaiting + documentsWaiting;
-  const { cockpit, isLoading, isError } = useManagersCockpit();
+  const { cockpit, isLoading, isError } = useManagersCockpit({ enabled: !managerOnly });
   const [openCard, setOpenCard] = useState<CockpitCardKey | null>(null);
 
   // A row opens its record; its Warehouse ref is a link, so the keyboard reaches it too.
@@ -327,7 +333,7 @@ export function ManagersCockpit() {
           onChange={(k) => setTab(k as PageTab)}
           className="[&>.ant-tabs-nav]:!mb-0"
           items={[
-            { key: "cockpit", label: "Cockpit" },
+            ...(managerOnly ? [] : [{ key: "cockpit", label: "Cockpit" }]),
             {
               key: "inquiries",
               label: (
