@@ -214,7 +214,11 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
   // Show archived (?archived=1): archived records only, read-only here; managers restore them on the job.
   const [archivedParam, setArchivedParam] = useUrlParam("archived", ["0", "1"] as const, "0");
   const archived = archivedParam === "1";
-  const { movements, isLoading, isError } = useGateLog({ archived });
+  // Older records (?older=1): every record ever made. Without it the list holds the cargo that has not
+  // left and the records changed in the last 30 days (Owl Council 2, T4).
+  const [olderParam, setOlderParam] = useUrlParam("older", ["0", "1"] as const, "0");
+  const older = olderParam === "1" && !archived;
+  const { movements, isLoading, isError } = useGateLog({ archived, all: older });
   const [selection, setSelection] = useState<{ rows: GateMovement[]; clear: () => void }>({ rows: [], clear: () => {} });
   const [stampAction, setStampAction] = useState<StampAction | null>(null);
   const [stamping, setStamping] = useState(false);
@@ -274,11 +278,21 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
       Show archived
     </label>
   );
+  const olderSwitch = (
+    <label
+      className="flex items-center gap-1.5 shrink-0 text-[13px] text-slate-700 cursor-pointer"
+      title="The list shows the cargo that has not left and the records changed in the last 30 days. Switch on for every record ever made; the top search finds an old record by its warehouse reference."
+    >
+      <Switch size="small" checked={older} onChange={(on) => setOlderParam(on ? "1" : "0")} />
+      Show older
+    </label>
+  );
   const actions = archived ? (
     archivedSwitch
   ) : (
     <div className="flex items-center gap-2 flex-wrap">
       {archivedSwitch}
+      {olderSwitch}
       {STAMP_ACTIONS.map((a) => (
         <button
           key={a.kind}

@@ -21,7 +21,7 @@ import {
   uncheckedRecorded,
 } from "./shipmentFakes";
 import { shipments } from "~encore/clients";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "../db/db";
 import { shipmentOutboxRepository } from "../repositories/shipmentOutbox.repository";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
@@ -892,6 +892,28 @@ describe("direction", () => {
     expect(back).toMatchObject({ handling: "Import", visit: "výdej" });
     await gateMovementService.stamp(m.id, c, user, "gateIn");
     await expect(gateMovementService.update(m.id, c, user, { handling: "Export" })).rejects.toThrow(/cannot change/);
+  });
+});
+
+// Owl Council 2, T4: the Gate Log read every record ever made, also for the phone's check every few seconds.
+describe("the Gate Log's live list", () => {
+  it("holds the cargo that has not left and the records changed in the last 30 days; all of them on request", async () => {
+    const c = company();
+    const open = await gateMovementService.create(c, user, { gateRef: "WCZ2026112701", visit: "výdej", handling: "Import" });
+    const recent = await gateMovementService.create(c, user, { gateRef: "WCZ2026112702", visit: "výdej", handling: "Import" });
+    const old = await gateMovementService.create(c, user, { gateRef: "WCZ2026112703", visit: "výdej", handling: "Import" });
+    const oldOpen = await gateMovementService.create(c, user, { gateRef: "WCZ2026112704", visit: "výdej", handling: "Import" });
+    const longAgo = new Date(Date.now() - 45 * 86_400_000);
+    await gateMovementRepository.update(recent.id, c, { impRelease: new Date(), status: "Released" });
+    // Released long ago, and not touched since.
+    await db.execute(sql`UPDATE warehouse_gate_movement SET imp_release = ${longAgo.toISOString()}::timestamptz, status = 'Released', updated_at = ${longAgo.toISOString()}::timestamptz WHERE id = ${old.id}`);
+    // Not touched for as long, but its cargo is still here.
+    await db.execute(sql`UPDATE warehouse_gate_movement SET updated_at = ${longAgo.toISOString()}::timestamptz WHERE id = ${oldOpen.id}`);
+    const refs = async (opts?: { all?: boolean }) => (await gateMovementService.list(c, opts)).map((m) => m.gateRef).sort();
+    expect(await refs()).toEqual([open.gateRef, recent.gateRef, oldOpen.gateRef].sort());
+    expect(await refs({ all: true })).toEqual([open.gateRef, recent.gateRef, old.gateRef, oldOpen.gateRef].sort());
+    // The old record is still opened by its id (the top search finds it by its reference).
+    expect((await gateMovementService.get(old.id, c)).gateRef).toBe(old.gateRef);
   });
 });
 

@@ -78,10 +78,11 @@ describe("the stripping tally opens the Short exception itself (decision 11)", (
     expect(after.exceptions[0]).toMatchObject({ status: "resolved", resolutionNote: "Tally voided: wrong house" });
   });
 
-  it("a short count without pieces counted opens nothing", async () => {
+  // Owl Council 2, W2: Short is received with the colli that came, so it needs the count.
+  it("a short count without pieces counted is refused", async () => {
     const { c, box, houses } = await importContainer(1);
     await containerService.stamp(box.id, c, user, "user", "gateIn");
-    await containerService.tally(box.id, c, user, "user", houses[0]!, { outcome: "short", reason: "seems short" });
+    await expect(containerService.tally(box.id, c, user, "user", houses[0]!, { outcome: "short", reason: "seems short" })).rejects.toThrow(/enter the colli counted/);
     expect((await gateMovementService.get(houses[0]!, c)).openExceptions).toBe(0);
   });
 });

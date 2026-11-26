@@ -45,10 +45,10 @@ beforeEach(() => {
 });
 
 describe("receipt of loose import cargo (Q19)", () => {
-  it("refuses LCL cargo before the re-weigh, then receives it: date, status, stock location, write-back", async () => {
+  // Owl Council 2, W6: import cargo is no longer held for the scale - weighed only when the paperwork looks wrong.
+  it("receives LCL cargo without a re-weigh: date, status, stock location, write-back", async () => {
     const { c, id, ref, shipmentId } = await loosePosition();
-    await expect(positionReceiptService.record(id, c, user, "user", { pieces: 10 })).rejects.toThrow(/re-weighed before the receipt/);
-    await reweighService.record(id, c, user, { weighedKg: 1000 });
+    expect(await gateMovementService.get(id, c)).toMatchObject({ needsReweigh: false, mayReweigh: true });
     const res = await positionReceiptService.record(id, c, user, "user", { pieces: 10, condition: "Good", location: "a-03-2" });
     expect(res.outcome).toBe("done");
     expect(res.suggestExceptions).toEqual([]);

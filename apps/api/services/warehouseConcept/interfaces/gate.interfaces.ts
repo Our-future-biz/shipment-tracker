@@ -490,6 +490,8 @@ export interface GateMovementItem {
   container: GatePositionContainer | null;
   /** LCL cargo: re-weighed before the receipt (export) or the tally tick (import). */
   needsReweigh: boolean;
+  /** LCL cargo: it can be re-weighed. Import cargo is not held for it (only when the paperwork looks wrong). */
+  mayReweigh: boolean;
   /** The re-weighing that counts (the latest); null when none. */
   reweigh: GateReweighItem | null;
   /** Every re-weighing, latest first. */

@@ -29,6 +29,7 @@ export const OUTBOX_WHAT: Record<OutboxKind, string> = {
   plate: "plate number",
   override: "release on prepayment recorded",
   passBack: "approval given back",
+  exception: "exception told to the shipment's people",
 };
 
 /**
@@ -93,6 +94,24 @@ async function sendRow(row: ShipmentOutboxRecord): Promise<void> {
       // gone already (given back by an earlier delivery of this row) has nothing left to do.
       if (!answer.givenBack && answer.stillUsed !== false) throw APIError.failedPrecondition("the approval was not given back");
     }
+    return;
+  }
+  // A damage / short / over exception: a line in the shipment's chat tagging its people (W3 / S4). The row's id
+  // is the notice's key in Shipments, so a delivery sent again posts nothing more.
+  if (row.kind === "exception") {
+    await shipments._internalWarehouseExceptionNotice(
+      {
+        shipmentId: row.shipmentId,
+        type: row.payload.type ?? "",
+        pieces: Number(row.payload.pieces ?? 0) || 0,
+        note: row.payload.note ?? "",
+        container: row.payload.container ?? "",
+        ref: row.payload.ref ?? "",
+        held: row.payload.held === "true",
+        idempotencyKey: row.id,
+      },
+      { authData: await actingAuthNow(row) },
+    );
     return;
   }
   if (row.kind === "released") return sendReleased(row, await actingAuthNow(row));

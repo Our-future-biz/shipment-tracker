@@ -15,8 +15,13 @@ import { errorMessage, isManager } from "../gate-log/_lib/gate";
 export function WarehouseTaskDetailContent() {
   const { taskId } = useParams<{ taskId: string }>();
   const router = useRouter();
-  const { movements, isLoading, isError } = useGateLog();
-  const movementId = movements.find((x) => x.warehouseTaskId === taskId)?.id;
+  // The live list first; a position whose cargo left long ago is looked up among all records (T4).
+  const live = useGateLog();
+  const liveId = live.movements.find((x) => x.warehouseTaskId === taskId)?.id;
+  const older = useGateLog({ all: true, enabled: !live.isLoading && !live.isError && !liveId });
+  const movementId = liveId ?? older.movements.find((x) => x.warehouseTaskId === taskId)?.id;
+  const isLoading = live.isLoading || (!liveId && older.isLoading);
+  const isError = live.isError || (!liveId && older.isError);
   const { user } = useAuth();
   const toast = useToast();
   // Manager only: gate records for positions of shipments that have none (from before every

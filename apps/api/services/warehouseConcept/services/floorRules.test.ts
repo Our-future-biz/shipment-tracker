@@ -1,0 +1,86 @@
+import { describe, expect, it } from "vitest";
+import { secondCountDiffers, shortCountRefusal, tallyCount, tallyReceives } from "./containerRules";
+import { exportReceiptFacts, exportReceiptOf, ZERO_PIECES } from "./positionReceipt";
+import { mayReweigh, needsReweigh } from "./reweigh";
+
+// Owl Council 2, step 7 (the floor): Short keeps what came (W2), two different counts are both kept
+// (T7), import cargo is not held for the scale (W6), the export receipt counts and places (W5).
+// Pure rules; the tally and the stamps that use them are tested with the database.
+
+describe("a house marked Short is received with what came (W2)", () => {
+  it("the tally receives a tick, and a Short with the colli counted - never a house not arrived", () => {
+    expect(tallyReceives("received", null)).toBe(true);
+    expect(tallyReceives("short", 7)).toBe(true);
+    expect(tallyReceives("short", null)).toBe(false);
+    expect(tallyReceives("short", 0)).toBe(false);
+    expect(tallyReceives("not_arrived", 0)).toBe(false);
+    expect(tallyReceives("", null)).toBe(false);
+  });
+
+  it("Short is part of the house: counted, more than none, fewer than expected", () => {
+    expect(shortCountRefusal(7, 10)).toBeNull();
+    expect(shortCountRefusal(null, 10)).toMatch(/enter the colli counted/);
+    expect(shortCountRefusal(0, 10)).toMatch(/Not arrived/);
+    expect(shortCountRefusal(10, 10)).toMatch(/tick the house Received/);
+    expect(shortCountRefusal(12, 10)).toMatch(/is not short/);
+    // The expected colli are not known: any count above none can be short.
+    expect(shortCountRefusal(3, 0)).toBeNull();
+  });
+});
+
+describe("a second count of a house (T7)", () => {
+  it("differs when the outcome or the count differs; an uncounted tick stands for all of it", () => {
+    const received = { outcome: "received", pieces: null };
+    expect(tallyCount("received", null, 10)).toBe(10);
+    expect(tallyCount("not_arrived", null, 10)).toBe(0);
+    expect(secondCountDiffers(received, { outcome: "received", pieces: null }, 10)).toBe(false);
+    expect(secondCountDiffers(received, { outcome: "received", pieces: 10 }, 10)).toBe(false);
+    expect(secondCountDiffers(received, { outcome: "received", pieces: 9 }, 10)).toBe(true);
+    expect(secondCountDiffers(received, { outcome: "short", pieces: 8 }, 10)).toBe(true);
+    expect(secondCountDiffers({ outcome: "short", pieces: 8 }, { outcome: "short", pieces: 8 }, 10)).toBe(false);
+    expect(secondCountDiffers({ outcome: "short", pieces: 8 }, { outcome: "not_arrived", pieces: null }, 10)).toBe(true);
+  });
+});
+
+describe("the re-weigh (W6)", () => {
+  const lcl = { operationType: "LCL consolidation", loadType: "", handling: "Export" };
+  it("is required of LCL cargo coming in for export, and only offered for import cargo", () => {
+    expect(needsReweigh({ ...lcl, visit: "příjem" })).toBe(true);
+    expect(needsReweigh({ ...lcl, handling: "Import", visit: "výdej" })).toBe(false);
+    expect(mayReweigh({ ...lcl, handling: "Import" })).toBe(true);
+  });
+  it("is neither for a full container, the yard or Domestic cargo", () => {
+    for (const m of [{ ...lcl, operationType: "FCL stuffing" }, { ...lcl, operationType: "Container yard storage" }, { ...lcl, handling: "Domestic" }]) {
+      expect(needsReweigh({ ...m, visit: "příjem" })).toBe(false);
+      expect(mayReweigh(m)).toBe(false);
+    }
+    expect(needsReweigh({ operationType: "Cargo storage", loadType: "Consolidation", handling: "Export", visit: "příjem" })).toBe(true);
+  });
+});
+
+describe("what the export receipt counted (W5)", () => {
+  it("is checked and trimmed; nothing sent is no facts", () => {
+    expect(exportReceiptFacts(undefined)).toBeNull();
+    expect(exportReceiptFacts({})).toBeNull();
+    expect(exportReceiptFacts({ pieces: 7, condition: " Good ", location: " A-01 " })).toEqual({ pieces: 7, condition: "Good", location: "A-01" });
+    expect(exportReceiptFacts({ location: "A-01" })).toEqual({ pieces: null, condition: "", location: "A-01" });
+    expect(() => exportReceiptFacts({ pieces: 0 })).toThrow(ZERO_PIECES);
+    expect(() => exportReceiptFacts({ pieces: 1.5 })).toThrow(/whole number/);
+    expect(() => exportReceiptFacts({ location: "x".repeat(101) })).toThrow(/location is too long/);
+  });
+
+  it("is read from the receipt's own line, only while the receipt stands", () => {
+    const facts = { pieces: 7, condition: "Good", location: "A-01" };
+    const events = [
+      { kind: "expDraft", label: "", at: "", by: "" },
+      { kind: "expReceipt", label: "", at: "", by: "", receipt: { pieces: 5, condition: "", location: "" } },
+      { kind: "stampVoided", label: "", at: "", by: "" },
+      { kind: "expReceipt", label: "", at: "", by: "", receipt: facts },
+    ];
+    expect(exportReceiptOf({ expReceipt: new Date(), events })).toEqual(facts);
+    // Voided (the column is empty): nothing counts.
+    expect(exportReceiptOf({ expReceipt: null, events })).toBeNull();
+    // A receipt stamped with no count.
+    expect(exportReceiptOf({ expReceipt: new Date(), events: [{ kind: "expReceipt", label: "", at: "", by: "" }] })).toBeNull();
+  });
+});

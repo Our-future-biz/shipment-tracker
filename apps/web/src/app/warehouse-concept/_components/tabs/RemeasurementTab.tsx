@@ -177,7 +177,7 @@ function PositionPart({ task, onBack }: { task: interfaces.WarehouseConceptTaskI
 
       <SaveBar count={draft.count} saving={section.isSaving} blocked={blocked} onSave={save} onDiscard={draft.discard} />
       <MarkSentModal what={markWhat} saving={section.isMarking} onClose={() => setMarkWhat(null)} onSubmit={mark} m={m} />
-      <SendToSupplierModal taskId={task.id} what={sendWhat} onClose={() => setSendWhat(null)} />
+      <SendToSupplierModal taskId={task.id} what={sendWhat} onClose={() => setSendWhat(null)} onMarkSent={(what, note) => mark(what, note)} />
     </div>
   );
 }

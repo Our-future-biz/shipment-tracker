@@ -3,6 +3,9 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "../db/db";
 import { gateExceptionRepository } from "../repositories/gateException.repository";
 import { gateFileRepository } from "../repositories/gateFile.repository";
+import { shipmentOutboxRepository } from "../repositories/shipmentOutbox.repository";
+import { gateMovementRepository } from "../repositories/gateMovement.repository";
+import { deliverDue } from "./shipmentOutbox.service";
 import { gateMovementTable, type GateEvent, type GateReleaseLine } from "../schemas/gateMovement.schema";
 import type { Tx } from "../repositories/warehouseSection.repository";
 import type { GateExceptionInput } from "../interfaces/gate.interfaces";
@@ -34,7 +37,7 @@ const hhmm = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/P
 // Locks the live movement until the transaction ends; null when there is none.
 async function lockMovement(tx: Tx, id: string, companyId: string) {
   const [row] = await tx
-    .select({ id: t.id, impRelease: t.impRelease, leftAt: t.leftAt, overridden: t.overridden, warehouseTaskId: t.warehouseTaskId, shipmentOwner: t.shipmentOwner })
+    .select({ id: t.id, impRelease: t.impRelease, leftAt: t.leftAt, overridden: t.overridden, warehouseTaskId: t.warehouseTaskId, shipmentOwner: t.shipmentOwner, gateRef: t.gateRef })
     .from(t)
     .where(and(eq(t.id, id), eq(t.companyId, companyId), isNull(t.deletedAt)))
     .for("update");
@@ -73,7 +76,16 @@ export interface OpenExceptionFields {
   clientRequestId?: string;
   /** Extra text for the history line (e.g. recorded offline). */
   detail?: string;
+  /**
+   * Who records it: the exception of a record linked to a shipment is then told to the shipment's
+   * people (its chat, tagging the Person in Charge, the Holiday Cover and the Sales Person) through
+   * the gate's shipment outbox, as that person (Owl Council 2, W3 / S4).
+   */
+  actor?: { userId: string; role: string };
 }
+
+/** The outbox stamp of the row that tells a shipment's people of an exception. */
+export const EXCEPTION_STAMP = "exception";
 
 /**
  * Opens an exception on a gate record in the caller's transaction: the record is locked, the
@@ -115,6 +127,33 @@ export async function openExceptionInTx(tx: Tx, id: string, companyId: string, b
   if (clearOverride) {
     events.push({ kind: "overrideCleared", label: "Supervisor override cleared — a new exception was opened; the release gates count again", at, by });
   }
+  // Told to the shipment's people (W3 / S4): damage, short and over were told to nobody - the
+  // consignee's driver found out at the gate, and claim periods to carriers are short.
+  // (The shipment is the position's: the gate row itself carries only its task.)
+  const task = f.actor && m.warehouseTaskId ? await gateMovementRepository.findTask(m.warehouseTaskId, companyId) : null;
+  if (task?.shipmentId && f.actor) {
+    await shipmentOutboxRepository.enqueue(tx, [
+      {
+        companyId,
+        movementId: id,
+        shipmentId: task.shipmentId,
+        kind: "exception",
+        stamp: EXCEPTION_STAMP,
+        payload: {
+          exceptionId: row.id,
+          type: f.type,
+          pieces: String(f.pieces),
+          note: (f.note ?? "").slice(0, 1000),
+          container: (f.container ?? "").trim().slice(0, 50),
+          ref: task.taskId || m.gateRef || "",
+          held: held ? "true" : "false",
+        },
+        actingUserId: f.actor.userId,
+        actingRole: f.actor.role,
+      },
+    ]);
+    events.push({ kind: "exceptionToldQueued", label: "The shipment's people are told of the exception", at, by });
+  }
   await syncLine(tx, id, companyId, !!m.impRelease, events, by, clearOverride);
   return row;
 }
@@ -151,6 +190,7 @@ class GateExceptionService {
     companyId: string,
     userId: string,
     input: GateExceptionInput,
+    role = "user",
   ): Promise<{ movement: GateMovementItem; outcome: ExceptionOutcome; notice: string }> {
     const type = (input?.type ?? "").trim();
     if (!(EXCEPTION_TYPES as readonly string[]).includes(type)) throw APIError.invalidArgument(`Type must be one of: ${EXCEPTION_TYPES.join(", ")}`);
@@ -192,6 +232,7 @@ class GateExceptionService {
         if (requestId && (await gateExceptionRepository.findByRequestId(tx, id, companyId, requestId))) return false;
         const detail = [note, input.recordedAt ? offlineDetail(at, now) : ""].filter(Boolean).join(" · ");
         await openExceptionInTx(tx, id, companyId, by, {
+          actor: { userId, role },
           type,
           pieces,
           note,
@@ -214,6 +255,8 @@ class GateExceptionService {
       const again = await already();
       if (again) return again;
     }
+    // The shipment's people are told at once; a failure is retried by the outbox and shown on the record.
+    await deliverDue(id).catch(() => undefined);
     const notice = input.recordedAt ? `Exception recorded — recorded offline at ${pragueHhmm(at)}` : "";
     return { movement: await gateMovementService.get(id, companyId), outcome: "recorded", notice };
   }

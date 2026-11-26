@@ -11,10 +11,22 @@ import type { SupplierKind } from "@/hooks/useWarehouseSettings";
 import { useSendToSupplier, useSupplierEmailPreview } from "@/hooks/useSupplierEmail";
 import { Badge } from "@/components/Badge";
 import { LABEL_TEXT } from "@/styles/ui";
+import { mailtoLink, MAILTO_LINK_TARGET } from "@/lib/mailto";
+
+/** The note a hand-sent message is recorded with (Mark as sent), before the user's own note. */
+export const SENT_BY_HAND = "Sent by hand (copied / own mail program)";
+
+/** A mail program takes a link of about 2,000 characters: a longer text is cut, and the full one is copied instead. */
+export const MAILTO_BODY_MAX = 1500;
+export const mailBody = (text: string) => (text.length > MAILTO_BODY_MAX ? `${text.slice(0, MAILTO_BODY_MAX)}\n\n[… the text is longer: use Copy and paste it]` : text);
 
 // "Send VGM / survey / remeasurement": shows who gets it, the subject, the text and the files, then
 // e-mails it. Only when the provider took it is it recorded as sent; a failure is shown here in red
 // with "Retry" and nothing is marked as sent.
+// The message can also leave by hand (Owl Council 2, S3: with e-mail off Send always failed and the
+// row offered only Retry): Copy, or Open in mail (the user's own mail program, as "Tell the
+// customer" has), then Mark as sent records it - by hand, never as e-mailed. Files do not travel
+// with a copied text: the hint says to attach them.
 
 export const SEND_LABEL: Record<SupplierKind, string> = { vgm: "VGM", survey: "survey", remeasurement: "remeasurement" };
 const TITLE: Record<SupplierKind, string> = { vgm: "VGM", survey: "Survey", remeasurement: "Remeasurement" };
@@ -22,7 +34,18 @@ const HOW: Record<string, string> = { attached: "attached", linked: "download li
 
 const size = (b: number) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} kB`);
 
-export function SendToSupplierModal({ taskId, what, onClose }: { taskId: string; what: SupplierKind | null; onClose: () => void }) {
+export function SendToSupplierModal({
+  taskId,
+  what,
+  onClose,
+  onMarkSent,
+}: {
+  taskId: string;
+  what: SupplierKind | null;
+  onClose: () => void;
+  /** Records it as sent by hand (after Copy or Open in mail); the row then reads "recorded only". */
+  onMarkSent?: (what: SupplierKind, note: string) => Promise<unknown>;
+}) {
   const toast = useToast();
   const preview = useSupplierEmailPreview(taskId, what);
   const send = useSendToSupplier(taskId);
@@ -68,6 +91,32 @@ export function SendToSupplierModal({ taskId, what, onClose }: { taskId: string;
   };
 
   const p = preview.data;
+  // The message as it is shown, with the note typed under it (the server adds the note the same way when it e-mails).
+  const fullText = p ? (note.trim() ? `${p.text}\n\n${note.trim()}` : p.text) : "";
+  const [byHand, setByHand] = useState(false);
+  const [marking, setMarking] = useState(false);
+  useEffect(() => setByHand(false), [what]);
+  const copy = () =>
+    p &&
+    navigator.clipboard.writeText(`To: ${p.to.join(", ")}${p.cc.length ? `\nCc: ${p.cc.join(", ")}` : ""}\nSubject: ${p.subject}\n\n${fullText}`).then(
+      () => {
+        setByHand(true);
+        toast.success("Copied — paste it into your e-mail, attach the files, then Mark as sent");
+      },
+      () => toast.error("Could not copy the message"),
+    );
+  const markSent = async () => {
+    if (!what || !onMarkSent) return;
+    setMarking(true);
+    try {
+      await onMarkSent(what, [SENT_BY_HAND, note.trim()].filter(Boolean).join(" — "));
+      onClose();
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not mark it as sent"));
+    } finally {
+      setMarking(false);
+    }
+  };
   const notSetUp = preview.error instanceof APIError && preview.error.code === ErrCode.FailedPrecondition;
   return (
     <Modal
@@ -80,6 +129,19 @@ export function SendToSupplierModal({ taskId, what, onClose }: { taskId: string;
         <Button key="cancel" onClick={close} disabled={send.isPending}>
           Cancel
         </Button>,
+        <Button key="copy" onClick={copy} disabled={!p}>
+          Copy
+        </Button>,
+        <Button key="mail" href={p ? mailtoLink({ to: p.to.join(","), cc: p.cc.join(","), subject: p.subject, message: mailBody(fullText) }) : undefined} {...MAILTO_LINK_TARGET} disabled={!p} onClick={() => setByHand(true)}>
+          Open in mail
+        </Button>,
+        ...(onMarkSent && (byHand || (!!failure && outcome !== "unsure"))
+          ? [
+              <Button key="mark" onClick={markSent} loading={marking} disabled={!p || send.isPending}>
+                Mark as sent
+              </Button>,
+            ]
+          : []),
         <Button key="send" type="primary" onClick={doSend} loading={send.isPending} disabled={!p || preview.isFetching || (!!failure && outcome === "sent")}>
           {failure ? (outcome === "unsure" ? "Send again anyway" : outcome === "sent" ? "Already e-mailed" : "Retry") : what ? `Send ${SEND_LABEL[what]}` : "Send"}
         </Button>,
@@ -162,6 +224,9 @@ export function SendToSupplierModal({ taskId, what, onClose }: { taskId: string;
             </div>
           )}
           <Input.TextArea placeholder="Add a note to the e-mail (optional)…" rows={3} value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} aria-label="Note to the supplier" />
+          <p className="m-0 text-[11px] text-slate-500">
+            Sending it yourself: Copy or Open in mail, attach the files named above, send it, then Mark as sent — recorded as sent by hand.
+          </p>
           <p className="m-0 text-[11px] text-slate-500">
             It is recorded as sent only once the e-mail went out — with the recipients, in the history and in History.
             {what === "vgm" ? " This is a summary of the warehouse weighing, not a signed SOLAS VGM declaration." : ""}

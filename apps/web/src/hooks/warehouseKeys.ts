@@ -8,6 +8,8 @@ export const gateKeys = {
   all: ["warehouse-concept-gate"] as const,
   list: () => [...gateKeys.all] as const,
   archived: () => [...gateKeys.all, "archived"] as const,
+  /** Every record ever made (history); the plain list holds the live ones (Owl Council 2, T4). */
+  everything: () => [...gateKeys.all, "everything"] as const,
   one: (id: string | undefined) => [...gateKeys.all, id] as const,
   files: (movementId: string) => [...gateKeys.all, movementId, "files"] as const,
   fileBlob: (movementId: string, fileId: string | undefined) => [...gateKeys.all, movementId, "files", fileId, "blob"] as const,

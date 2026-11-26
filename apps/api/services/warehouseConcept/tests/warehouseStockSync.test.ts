@@ -77,6 +77,26 @@ describe("stock line from the gate", () => {
     expect(await stock.listStockLines(c, { openOnly: true })).toEqual([]);
   });
 
+  // Owl Council 2, W5: the WH receipt of inbound cargo was a bare stamp - declared colli, no location.
+  it("the WH receipt keeps what was counted and where it was put: the stock line opens with them", async () => {
+    const { c, id } = await inbound();
+    await expect(gateMovementService.stampWithOutcome(id, c, user, "expReceipt", "user", { receipt: { pieces: 0 } })).rejects.toThrow(/0 colli counted is not a receipt/);
+    const res = await gateMovementService.stampWithOutcome(id, c, user, "expReceipt", "user", { receipt: { pieces: 7, condition: "Damaged packaging", location: " b-02-1 " } });
+    expect(res.outcome).toBe("stamped");
+    // The count differs and the condition is not Good: the exception is asked for, as a tally tick asks.
+    expect(res.notice).toMatch(/Short 1 colli against the expected 8/);
+    expect(res.notice).toMatch(/Damaged packaging — record a Damaged exception\?/);
+    const stamp = res.movement.events.find((e) => e.kind === "expReceipt");
+    expect(stamp).toMatchObject({ detail: "7 of 8 colli counted · Damaged packaging · at b-02-1" });
+    const [line] = await linesOf(c, id);
+    expect(line).toMatchObject({ pieces: 7, location: "B-02-1", status: "Available" });
+    // Voided and stamped again with no count: the declared colli, as before.
+    await gateAdminService.voidStamp(id, c, user, "manager", "expReceipt", "counted the wrong pallet");
+    await gateMovementService.stamp(id, c, user, "expReceipt");
+    const open = (await linesOf(c, id)).filter((l) => !l.closedAt);
+    expect(open).toEqual([expect.objectContaining({ pieces: 8 })]);
+  });
+
   it("parallel receipts make one line", async () => {
     const { c, id } = await inbound();
     await Promise.allSettled([gateMovementService.stamp(id, c, user, "expReceipt"), gateMovementService.stamp(id, c, user, "expReceipt")]);

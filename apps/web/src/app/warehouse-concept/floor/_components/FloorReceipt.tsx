@@ -13,7 +13,7 @@ import { reweighMissing } from "@/app/warehouse-concept/gate-log/_lib/steps";
 import { REF } from "@/styles/ui";
 import { useFloorQueue } from "../_lib/useFloorQueue";
 import { useRecordReceipt, type ReceiptResult } from "../_lib/useReceipt";
-import { Chip, FloorCard, NeedsConnection, Stepper, bigDefault, bigPrimary } from "./floorUi";
+import { Chip, CountStepper, FloorCard, NeedsConnection, bigDefault, bigPrimary } from "./floorUi";
 import { FloorBack } from "./FloorBack";
 
 // The receipt of loose import cargo on the phone (Q19, User Council 20 Nov): an outbound position
@@ -41,7 +41,8 @@ export function FloorReceipt({
   const toast = useToast();
   const q = useFloorQueue();
   const record = useRecordReceipt();
-  const [pieces, setPieces] = useState(m.colli);
+  // The count starts empty (Owl Council 2, W12): nothing is received on the expected figure alone.
+  const [pieces, setPieces] = useState<number | null>(null);
   const [condition, setCondition] = useState("Good");
   const [location, setLocation] = useState("");
   const [note, setNote] = useState("");
@@ -51,7 +52,7 @@ export function FloorReceipt({
   const [done, setDone] = useState<ReceiptResult | null>(null);
   const ref = m.positionRef || m.gateRef;
   const weighFirst = reweighMissing(m);
-  const diff = m.colli > 0 && pieces !== m.colli;
+  const diff = pieces !== null && m.colli > 0 && pieces !== m.colli;
 
   const send = async () => {
     try {
@@ -109,10 +110,11 @@ export function FloorReceipt({
                 </button>
               </>
             )}
-            <Stepper label="Colli counted" value={pieces} onChange={setPieces} />
+            <CountStepper label="Colli counted" value={pieces} onChange={setPieces} />
+            {pieces === null && <div className="text-[13px] font-semibold text-amber-700">Count the colli first — {nf(m.colli)} expected.</div>}
             {/* Nothing counted is not a receipt (R29): the server refuses it too. */}
             {pieces === 0 && <div className="text-[13px] font-semibold text-red-600">{ZERO_PIECES_RECEIPT}</div>}
-            {diff && pieces > 0 && (
+            {diff && pieces !== null && pieces > 0 && (
               <div className="text-[13px] font-semibold text-amber-700">
                 {pieces < m.colli ? "Short" : "Over"} {Math.abs(m.colli - pieces)} — an exception is offered after the receipt
               </div>
@@ -138,8 +140,8 @@ export function FloorReceipt({
                 <NeedsConnection what={`The ${TERMS.receipt.toLowerCase()}`} />
               </div>
             )}
-            <button type="button" className={bigPrimary} disabled={record.isPending || weighFirst || pieces === 0 || !q.online || !!m.archivedAt} onClick={send}>
-              {record.isPending ? "Recording…" : `Record receipt — ${nf(pieces)} colli`}
+            <button type="button" className={bigPrimary} disabled={record.isPending || weighFirst || pieces === null || pieces === 0 || !q.online || !!m.archivedAt} onClick={send}>
+              {record.isPending ? "Recording…" : pieces === null ? "Record receipt — count the colli first" : `Record receipt — ${nf(pieces)} colli`}
             </button>
           </div>
         </div>

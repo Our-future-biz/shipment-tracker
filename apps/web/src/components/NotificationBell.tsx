@@ -6,6 +6,7 @@ import { BellOutlined, SearchOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { canSeeConcepts } from "@/lib/concepts";
 import { useToast } from "@/lib/toast";
 import { useNoticeboard } from "@/hooks/useNoticeboard";
 import { useFxAlerts, useInvalidateFx } from "@/hooks/useFx";
@@ -163,6 +164,7 @@ const changeAnswerText = (r: InvoiceChangeRequestItem) =>
         : `Rejected: ${r.comment}`;
 // Accounts Payable (Council Outlay 9, D10): how many supplier invoices wait for a manager (approved on the
 // Accounts Payable page), and an invoice someone else booked on one of the user's jobs, until it is opened.
+const handoversTitle = (n: number) => `${n} warehouse hand-over${n === 1 ? "" : "s"} failed`;
 const payablesWaitingTitle = (n: number) => `${n} supplier invoice${n === 1 ? "" : "s"} to approve`;
 const payableBookedTitle = (b: PayableNotice) => `${b.supplier || "A supplier"} invoice ${b.invoiceNumber || "(no number)"} booked on ${b.jobs.join(", ") || "a job"}`;
 const payableBookedText = (b: PayableNotice) => b.amounts.map((a) => formatAmount(a.amount, a.currency)).join(" + ");
@@ -283,6 +285,15 @@ export function NotificationBell() {
   const { waiting: changeWaiting, answers: changeAnswers, hasLoaded: changeLoaded, seen: changeSeen } = useInvoiceChangeRequestBell();
   // Supplier invoices: how many wait for a manager (0 for anyone else), and the ones booked on this user's jobs (D10).
   const { toApprove: payablesToApprove, booked: payablesBooked, hasLoaded: payablesLoaded, seen: payableSeen } = useSupplierInvoiceNotices();
+  // Warehouse Concept: hand-overs that failed for good and wait for a manager to send them again (Owl Council 2, T10).
+  // Asked only for who sees the concept modules; 0 for everyone else.
+  const { data: handovers } = useQuery({
+    queryKey: ["warehouse-concept-handovers-for-me"],
+    queryFn: () => api.warehouseConcept.warehouseHandoversForMe(),
+    enabled: canSeeConcepts(user),
+    refetchInterval: 60_000,
+  });
+  const handoversFailed = (handovers?.shipmentUpdatesFailed ?? 0) + (handovers?.truckingFailed ?? 0);
   // Customer invoices overdue on the user's jobs or customers, and late ones paid (D18).
   const { data: receivablesForMe } = useReceivableNotices();
   const receivableNotices = receivablesForMe?.notices ?? NO_RECEIVABLE_NOTICES;
@@ -343,6 +354,8 @@ export function NotificationBell() {
   // Both stay until acted on, whatever the view: the count until the invoices are approved, a booked one until opened
   // (the server lists it only until then).
   const payablesWaitingShown = payablesToApprove > 0 && matchesAll(query, payablesWaitingTitle(payablesToApprove), "Accounts Payable") ? 1 : 0;
+  // Stays until a manager sent them again (or dismissed them) on the record.
+  const handoversShown = handoversFailed > 0 && matchesAll(query, handoversTitle(handoversFailed), "Warehouse") ? 1 : 0;
   const payablesBookedShown = payablesBooked.filter((b) => matchesAll(query, payableBookedTitle(b), payableBookedText(b), ...payableBookedFlags(b)));
   // Each stays until opened, whatever the view (the server lists it only until then).
   const receivablesShown = receivableNotices.filter((n) => matchesAll(query, receivableTitle(n), receivableText(n), "Accounts Receivable"));
@@ -619,7 +632,7 @@ export function NotificationBell() {
   const total =
     importInstructions.length +
     approvalChats.length +
-    unreadTracking.length + coverNotices.length + unreadDocumentAnswers.length + unreadVerdicts.length + unreadOfficeAnswers.length + unreadReleaseAnswers.length + (approvalsLine ? 1 : 0) + unreadMentions.length + notices.length + fxAlerts.length + unreadAnswers.length + marginWaiting.length + unreadMarginAnswers.length + sellingWaiting.length + unreadSellingAnswers.length + creditWaiting.length + unreadCreditAnswers.length + (payablesToApprove > 0 ? 1 : 0) + payablesBooked.length + receivableNotices.length + changeWaiting.length + unreadChangeAnswers.length + supplierWaiting.length + unreadSupplierAnswers.length;
+    unreadTracking.length + coverNotices.length + unreadDocumentAnswers.length + unreadVerdicts.length + unreadOfficeAnswers.length + unreadReleaseAnswers.length + (approvalsLine ? 1 : 0) + (handoversFailed > 0 ? 1 : 0) + unreadMentions.length + notices.length + fxAlerts.length + unreadAnswers.length + marginWaiting.length + unreadMarginAnswers.length + sellingWaiting.length + unreadSellingAnswers.length + creditWaiting.length + unreadCreditAnswers.length + (payablesToApprove > 0 ? 1 : 0) + payablesBooked.length + receivableNotices.length + changeWaiting.length + unreadChangeAnswers.length + supplierWaiting.length + unreadSupplierAnswers.length;
   const openSupplierAnswer = (a: SupplierApprovalItem) => {
     if (!a.answerSeen) supplierSeen.mutate([a.threadId]);
     go(a.quoteNumber ? `/sales/quote/${encodeURIComponent(a.quoteNumber)}` : a.decision === "approved" && a.customerId ? `/customers/${a.customerId}` : "/customers");
@@ -821,6 +834,26 @@ export function NotificationBell() {
               <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{approvalsLine.title}</span>
             </span>
             <span className="text-[12px] text-slate-700">{OPERATIONS_APPROVALS_TEXT}</span>
+          </button>
+        </>
+      )}
+      {handoversShown > 0 && (
+        <>
+          <div className={headingClass}>Warehouse, not handed over</div>
+          <button type="button" onClick={() => go("/warehouse-concept/managers")} className={rowClass}>
+            <span className="flex items-center gap-2">
+              <span role="img" aria-label="Failed" className="shrink-0 w-2 h-2 rounded-full bg-red-500" />
+              <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{handoversTitle(handoversFailed)}</span>
+            </span>
+            <span className="text-[12px] text-slate-700">
+              {[
+                handovers?.shipmentUpdatesFailed ? `${handovers.shipmentUpdatesFailed} to Shipments` : "",
+                handovers?.truckingFailed ? `${handovers.truckingFailed} to Trucking` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}{" "}
+              — open the record and send again
+            </span>
           </button>
         </>
       )}
@@ -1050,7 +1083,7 @@ export function NotificationBell() {
           </span>
         </button>
       ))}
-      {trackingShown.length + coverShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && (
+      {trackingShown.length + coverShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + handoversShown + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && (
         <p className={`px-4 py-6 text-center ${HINT}`}>
           {query.trim() ? `Nothing matches “${query.trim()}”.` : view === "unread" ? "Nothing new." : `Nothing in the last ${READ_KEEP_DAYS} days.`}
         </p>

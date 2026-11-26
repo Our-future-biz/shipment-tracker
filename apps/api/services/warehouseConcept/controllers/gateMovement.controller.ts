@@ -17,13 +17,15 @@ interface GateMovementResponse {
 interface GateMovementListRequest {
   /** true: archived records only (newest archive first). */
   archived?: Query<boolean>;
+  /** true: every record ever made. Without it: the records whose cargo has not left, and those changed in the last 30 days (Owl Council 2, T4). */
+  all?: Query<boolean>;
 }
 
 // The Gate Log (reads only; the shipments' customs status comes in through gateMovementFollow).
 export const gateMovementList = api(
   { expose: true, auth: true, method: "GET", path: "/warehouse-concept/gate" },
-  async ({ archived }: GateMovementListRequest): Promise<{ movements: GateMovementItem[] }> => {
-    return { movements: await gateMovementService.list(getAuthData()!.companyID, { archived: !!archived }) };
+  async ({ archived, all }: GateMovementListRequest): Promise<{ movements: GateMovementItem[] }> => {
+    return { movements: await gateMovementService.list(getAuthData()!.companyID, { archived: !!archived, all: !!all }) };
   },
 );
 
@@ -126,6 +128,8 @@ interface GateStampRequest {
    * refused without it (services/releasePayment), and recorded with it on the record's history.
    */
   paymentOverrideReason?: string & MaxLen<500>;
+  /** The WH receipt of inbound cargo (expReceipt): the colli counted, the condition and the location (Owl Council 2, W5). */
+  receipt?: { pieces?: number | null; condition?: string; location?: string };
 }
 
 interface GateStampResponse {
@@ -141,9 +145,9 @@ interface GateStampResponse {
 
 export const gateMovementStamp = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/gate/:id/stamp" },
-  async ({ id, kind, recordedAt, clientRequestId, paymentOverrideReason }: GateStampRequest): Promise<GateStampResponse> => {
+  async ({ id, kind, recordedAt, clientRequestId, paymentOverrideReason, receipt }: GateStampRequest): Promise<GateStampResponse> => {
     const { companyID, userID, role } = getAuthData()!;
-    return gateMovementService.stampWithOutcome(id, companyID, userID, kind, role, { recordedAt, clientRequestId, paymentOverrideReason });
+    return gateMovementService.stampWithOutcome(id, companyID, userID, kind, role, { recordedAt, clientRequestId, paymentOverrideReason, receipt });
   },
 );
 
@@ -400,8 +404,8 @@ interface GateExceptionCreateResponse {
 export const gateExceptionCreate = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/gate/:id/exceptions" },
   async ({ id, exception }: { id: string; exception: GateExceptionInput }): Promise<GateExceptionCreateResponse> => {
-    const { companyID, userID } = getAuthData()!;
-    return gateExceptionService.createWithOutcome(id, companyID, userID, exception);
+    const { companyID, userID, role } = getAuthData()!;
+    return gateExceptionService.createWithOutcome(id, companyID, userID, exception, role);
   },
 );
 

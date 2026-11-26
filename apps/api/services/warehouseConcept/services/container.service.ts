@@ -25,9 +25,24 @@ import type {
   WarehouseContainerItem,
 } from "../interfaces/records.interfaces";
 import { isArmed } from "./gateMovement.service";
-import { containerKind, containerStatus, containerTotals, directionFits, LEGACY_LINK, strippingCompletedAt, tallyLinks, TALLY_LABEL, TALLY_OUTCOMES, type TallyResult } from "./containerRules";
+import {
+  containerKind,
+  containerStatus,
+  containerTotals,
+  directionFits,
+  LEGACY_LINK,
+  secondCountDiffers,
+  shortCountRefusal,
+  strippingCompletedAt,
+  tallyCount,
+  tallyLinks,
+  TALLY_LABEL,
+  TALLY_OUTCOMES,
+  tallyReceives,
+  type TallyResult,
+} from "./containerRules";
 import { positionLifecycle } from "./lifecycle";
-import { needsReweigh, needsReweighSql } from "./reweigh";
+import { mayReweigh, needsReweigh, needsReweighSql } from "./reweigh";
 import { acceptRecordedAt, checkRequestId, offlineDetail, pragueHhmm } from "./offline";
 import { keptReceivedDay, pragueDate, pragueDayStart } from "./storage";
 import { customsRegime } from "./warehouseStockCustoms";
@@ -183,6 +198,7 @@ export function containerItem(
       tickedAt: iso(l.tickedAt),
       tickedBy: l.tickedBy,
       needsReweigh: needsReweigh(m),
+      mayReweigh: mayReweigh(m),
       reweighKg: rw ? rw.weighedKg : null,
       reweighFlagged: rw ? rw.flagged : false,
       openExceptions: ctx.exceptions.filter((e) => e.movementId === m.id && e.status === "open").length,
@@ -715,6 +731,17 @@ class ContainerService {
       if (!c.gateInAt) throw APIError.failedPrecondition("Stamp the container gate-in first — the house is tallied when the container is stripped");
       if (link.tallyOutcome) {
         const what = `already tallied (${TALLY_LABEL[link.tallyOutcome as TallyResult] ?? link.tallyOutcome}) ${link.tickedAt ? pragueHhmm(link.tickedAt) : ""}${link.tickedBy ? ` by ${link.tickedBy}` : ""}`.trim();
+        // A second count that says something else is kept beside the first, with an exception that
+        // holds the cargo until somebody settles it (T7) - it is not thrown away.
+        const [held] = await gateMovementRepository.lockLive(tx, [movementId], companyId);
+        if (held && secondCountDiffers({ outcome: link.tallyOutcome, pieces: link.tallyPieces }, { outcome, pieces }, held.colli)) {
+          // (A second "Short" is a count too: with the colli that came.)
+          const refusal = outcome === "short" ? shortCountRefusal(pieces, held.colli) : null;
+          if (refusal) throw APIError.invalidArgument(refusal);
+          const second = await this.keepSecondCount(tx, c, held, link, { outcome, pieces, condition, location, reason, by, at: now, requestId: requestId ?? null, actor: { userId, role } });
+          if (held.shipmentId) delivered = true;
+          return { outcome: "done_by_someone_else" as const, notice: `The house was ${what}. ${second}` };
+        }
         if (requestId) return { outcome: "done_by_someone_else" as const, notice: `The house was ${what}` };
         throw APIError.failedPrecondition(`The house was ${what} — a manager can void the tally`);
       }
@@ -733,7 +760,12 @@ class ContainerService {
       const offline = opts.recordedAt ? offlineDetail(at, now) : "";
       const counted = countedText(pieces, m.colli, condition, location);
       const movementEvents: GateEvent[] = [];
-      if (outcome === "received") {
+      // Short is received with the colli that came, and a Short exception for the rest (W2).
+      if (outcome === "short") {
+        const refusal = shortCountRefusal(pieces, m.colli);
+        if (refusal) throw APIError.invalidArgument(refusal);
+      }
+      if (outcome !== "not_arrived") {
         if (m.receivedAt || m.impRelease) throw APIError.failedPrecondition(`${ref(m)} is already received`);
         // LCL cargo is re-weighed before it is ticked off (checked under the position's lock).
         const res = await tx.execute(sql`SELECT (NOT ${needsReweighSql} OR EXISTS (SELECT 1 FROM warehouse_reweigh rw WHERE rw.movement_id = ${t.id} AND rw.deleted_at IS NULL)) AS ok FROM ${t} WHERE ${t.id} = ${m.id}`);
@@ -749,11 +781,14 @@ class ContainerService {
           [
             {
               kind: "tallyReceived",
-              label: `Received — ticked off at the stripping tally of container ${c.number}`,
+              label:
+                outcome === "short"
+                  ? `Received short — ${pieces} of ${m.colli || "?"} colli at the stripping tally of container ${c.number}`
+                  : `Received — ticked off at the stripping tally of container ${c.number}`,
               at: atIso,
               by,
               detail:
-                [counted, kept ? `Received in warehouse ${kept} kept` : m.loadInDate && m.loadInDate !== day ? `Received in warehouse was ${m.loadInDate}` : "", offline]
+                [outcome === "short" ? reason : "", counted, kept ? `Received in warehouse ${kept} kept` : m.loadInDate && m.loadInDate !== day ? `Received in warehouse was ${m.loadInDate}` : "", offline]
                   .filter(Boolean)
                   .join(" · ") || undefined,
               // The typed received date the tick replaces, restored if the tally is voided.
@@ -772,19 +807,22 @@ class ContainerService {
         }
       } else {
         movementEvents.push({
-          kind: outcome === "short" ? "tallyShort" : "tallyNotArrived",
+          kind: "tallyNotArrived",
           label: `${TALLY_LABEL[outcome]} at the stripping tally of container ${c.number}`,
           at: atIso,
           by,
           detail: [reason, counted, offline].filter(Boolean).join(" · "),
         });
+      }
+      if (outcome !== "received") {
         // A house short or not arrived opens its Short exception here, with the reason as the
         // note (Council Outlay 5, decision 11): the shortage is a claim, not a choice to make later.
-        // Not arrived: every piece is missing; short: the pieces counted tell how many (a short
-        // without a count opens nothing — the shortage is not known).
+        // Not arrived: every piece is missing; short: the pieces counted tell how many (a house
+        // whose expected colli are not known opens nothing — the shortage is not known).
         const missing = outcome === "not_arrived" ? m.colli : pieces !== null && m.colli > pieces ? m.colli - pieces : 0;
         if (missing > 0) {
           await openExceptionInTx(tx, m.id, companyId, by, {
+            actor: { userId, role },
             type: "Short",
             pieces: missing,
             note: reason,
@@ -794,6 +832,7 @@ class ContainerService {
             detail: [`${TALLY_LABEL[outcome]} at the stripping tally of container ${c.number}`, reason, offline].filter(Boolean).join(" · "),
           });
           autoException = { type: "Short", pieces: missing };
+          if (m.shipmentId) delivered = true;
         }
       }
       const updated = await containerPositionRepository.update(
@@ -814,8 +853,8 @@ class ContainerService {
         sql`${cp.tallyOutcome} = ''`,
       );
       if (!updated) throw APIError.aborted("The house changed meanwhile — reload and try again");
-      // Ticked received: the stock line opens with the counted pieces and the tally location.
-      if (outcome === "received") await syncStockForMovement(tx, companyId, m.id, { by, at, why: `stripping tally of container ${c.number}` });
+      // Ticked received (also short): the stock line opens with the counted pieces and the tally location.
+      if (outcome !== "not_arrived") await syncStockForMovement(tx, companyId, m.id, { by, at, why: `stripping tally of container ${c.number}` });
       const containerEvents: GateEvent[] = [];
       if (!c.strippingStartedAt) {
         await containerRepository.conditionalUpdate(tx, id, companyId, { strippingStartedAt: at }, [], sql`${ct.strippingStartedAt} IS NULL`);
@@ -836,6 +875,7 @@ class ContainerService {
       const auto = autoException as TallySuggestion | null;
       const notice = [
         opts.recordedAt ? `Tallied — recorded offline at ${pragueHhmm(at)}` : "",
+        outcome === "short" ? `Received with ${pieces} colli` : "",
         auto ? `Exception recorded: Short ${auto.pieces} colli — the cargo is on hold until it is resolved` : "",
         suggestException ? `${suggestException.type} ${suggestException.pieces} colli against the expected ${m.colli} — record an exception?` : "",
         // A damaged tick gets the same question a count difference gets (Q20 of the User Council,
@@ -849,6 +889,45 @@ class ContainerService {
     });
     if (delivered) await deliverDue(movementId);
     return { container: await this.detail(id, companyId), ...result, suggestException };
+  }
+
+  // A second, different count of a house already tallied (T7): kept in the house's and the
+  // container's history beside the first, with an exception for the difference that holds the
+  // cargo until the Shipment Owner or a manager settles it. The first tally stands as it is - what
+  // it received stays received. Returns the words for the second counter.
+  private async keepSecondCount(
+    tx: Tx,
+    c: WarehouseContainerRecord,
+    m: GateMovementRow,
+    link: { tallyOutcome: string; tallyPieces: number | null; tickedAt: Date | null; tickedBy: string },
+    second: { outcome: TallyResult; pieces: number | null; condition: string; location: string; reason: string; by: string; at: Date; requestId: string | null; actor: { userId: string; role: string } },
+  ): Promise<string> {
+    const words = (outcome: string, pieces: number | null, by: string, at: Date | null) =>
+      `${TALLY_LABEL[outcome as TallyResult] ?? outcome}${pieces !== null ? `, ${pieces} colli` : ""}${by ? ` by ${by}` : ""}${at ? ` at ${pragueHhmm(at)}` : ""}`;
+    const first = words(link.tallyOutcome, link.tallyPieces, link.tickedBy, link.tickedAt);
+    const now2 = words(second.outcome, second.pieces, second.by, second.at);
+    const detail = [`first count: ${first}`, `second count: ${now2}`, second.reason, countedText(null, m.colli, second.condition, second.location)].filter(Boolean).join(" · ");
+    const atIso = second.at.toISOString();
+    // The same second count sent again (a retry from the phone) is kept once.
+    if (second.requestId && m.events.some((e) => e.kind === "tallySecondCount" && e.requestId === second.requestId)) return "Your count was kept beside it";
+    const diff = Math.abs(tallyCount(link.tallyOutcome, link.tallyPieces, m.colli) - tallyCount(second.outcome, second.pieces, m.colli));
+    if (diff > 0) {
+      await openExceptionInTx(tx, m.id, m.companyId, second.by, {
+        actor: second.actor,
+        type: "Short",
+        pieces: diff,
+        note: `Two counts of this house differ — ${first}; ${now2}`.slice(0, MAX_NOTE),
+        container: c.number,
+        source: "tally",
+        createdAt: second.at,
+        detail: `Two counts differ at the stripping tally of container ${c.number}`,
+      });
+    }
+    const event = (label: string): GateEvent => ({ kind: "tallySecondCount", label, at: atIso, by: second.by, detail, ...(second.requestId ? { requestId: second.requestId } : {}) });
+    await this.log(tx, c, m.companyId, [event(`Second count differs: ${ref(m)}`)], new Map([[m.id, [event(`A second count at the stripping tally of container ${c.number} differs`)]]]));
+    return diff > 0
+      ? `Your count differs (${now2}): both are kept, and a Short exception of ${diff} colli holds the cargo until it is settled`
+      : `Your count differs (${now2}): both are kept in the history`;
   }
 
   // ---------- manager voids ----------
@@ -873,7 +952,9 @@ class ContainerService {
       const at = new Date().toISOString();
       const was = `${TALLY_LABEL[link.tallyOutcome as TallyResult] ?? link.tallyOutcome}${link.tickedAt ? ` ${pragueHhmm(link.tickedAt)}` : ""}${link.tickedBy ? ` by ${link.tickedBy}` : ""}`;
       const events: GateEvent[] = [{ kind: "tallyVoided", label: `Tally voided (container ${c.number})`, at, by, detail: `${why} · was ${was}` }];
-      if (link.tallyOutcome === "received") {
+      // What the tally received (a tick, or a short with its count) is not received any more.
+      const received = tallyReceives(link.tallyOutcome, link.tallyPieces) && !!m.receivedAt;
+      if (received) {
         const tallyDay = link.tickedAt ? pragueDate(link.tickedAt) : "";
         // The typed "Received in warehouse" date the tick replaced comes back (free time starts there again).
         const previous = [...m.events].reverse().find((e) => e.kind === "tallyReceived")?.previous ?? "";
@@ -923,7 +1004,7 @@ class ContainerService {
       // A voided short / not arrived takes back the Short exception that tally opened.
       if (link.tallyOutcome !== "received") await resolveTallyExceptionsInTx(tx, m.id, companyId, by, c.number, `Tally voided: ${why}`);
       // A voided tick-off voids the stock line (and bonded entry); a new tick opens the same rows.
-      await syncStockForMovement(tx, companyId, m.id, { by, why: `${COUNT_VOIDED.tally}: ${why}`, countVoided: link.tallyOutcome === "received" });
+      await syncStockForMovement(tx, companyId, m.id, { by, why: `${COUNT_VOIDED.tally}: ${why}`, countVoided: received });
       await this.log(tx, c, companyId, [{ kind: "tallyVoided", label: `Tally voided: ${ref(m)}`, at, by, detail: `${why} · was ${was}` }]);
     });
     return { container: await this.detail(id, companyId), notice };

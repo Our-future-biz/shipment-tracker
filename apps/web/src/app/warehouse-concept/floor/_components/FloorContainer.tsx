@@ -11,7 +11,7 @@ import { ConfirmModal } from "@/components/ConfirmModal";
 import { KpiTile } from "@/components/KpiTile";
 import { LABEL_TEXT, LINK, PAGE_TITLE, REF } from "@/styles/ui";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
-import {
+import { shortCountProblem, tallyReceives,
   CONTAINER_STAMP_LABEL,
   CONTAINER_STATUS_TONE,
   KIND_LABEL,
@@ -32,7 +32,7 @@ import { conditionAndLocation, conditionNotGood, tallyQuestions } from "@/app/wa
 import { exceptionViewQuery, tallyPrefill, type ExceptionPrefill } from "@/app/warehouse-concept/_lib/exceptionPrefill";
 import { useFloorQueue, type SubmitResult } from "../_lib/useFloorQueue";
 import { applyPendingContainer, pendingInContainer } from "../_lib/queue";
-import { Chip, FloorCard, NeedsConnection, Stepper, bigDanger, bigDefault, bigDefaultLink, bigPrimary, bigPrimaryLink } from "./floorUi";
+import { CountStepper, Chip, FloorCard, NeedsConnection, bigDanger, bigDefault, bigDefaultLink, bigPrimary, bigPrimaryLink } from "./floorUi";
 
 // A container on the phone (scan its number): an import container's stripping tally — tick each
 // house off as it comes out (pieces counted, condition, location), or mark it short / not arrived
@@ -44,7 +44,8 @@ import { Chip, FloorCard, NeedsConnection, Stepper, bigDanger, bigDefault, bigDe
 // to the position's Damage / short / over screen (Q20, User Council 20 Nov); the ticked line shows
 // the condition and the location.
 
-type Draft = { pieces: number; condition: string; location: string; reason: string };
+// The count starts empty (W12): null until somebody counted.
+type Draft = { pieces: number | null; condition: string; location: string; reason: string };
 
 export function FloorContainer({ id }: { id: string }) {
   const q = useFloorQueue();
@@ -169,7 +170,7 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
   const [ask, setAsk] = useState<{ movementId: string; ref: string; questions: string[]; prefill: ExceptionPrefill | null } | null>(null);
   const blocked = !c.gateInAt ? "Stamp the container gate-in first" : c.gateOutAt ? "The container has gone out" : null;
 
-  const draftOf = (h: ContainerHouse): Draft => drafts[h.movementId] ?? { pieces: h.pieces, condition: "Good", location: "", reason: "" };
+  const draftOf = (h: ContainerHouse): Draft => drafts[h.movementId] ?? { pieces: null, condition: "Good", location: "", reason: "" };
   const set = (h: ContainerHouse, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [h.movementId]: { ...draftOf(h), ...patch } }));
 
   const send = async (h: ContainerHouse, outcome: "received" | "short" | "not_arrived") => {
@@ -187,7 +188,8 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
           tally: { outcome, pieces: d.pieces, condition: d.condition, location: d.location.trim(), reason: d.reason.trim() },
         },
       });
-      if (report(res, outcome === "received" ? `${ref} ticked off — received` : `${ref} marked ${TALLY_LABEL[outcome]!.toLowerCase()}`)) {
+      const said = outcome === "received" ? `${ref} ticked off — received` : outcome === "short" ? `${ref} received short with ${d.pieces} colli — a Short exception holds it` : `${ref} marked ${TALLY_LABEL[outcome]!.toLowerCase()}`;
+      if (report(res, said)) {
         setOpenId(null);
         const questions = tallyQuestions(outcome, h.pieces, d.pieces, d.condition);
         // The exception screen opens with what the tick found (mock council S11-1).
@@ -258,6 +260,7 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
                   )}
                   {exempt && <span className="block text-[13px] text-slate-500">Not tallied. {exempt}</span>}
                   {!done && !exempt && needsWeigh && <span className="block text-[13px] font-semibold text-red-600">Re-weigh first (LCL)</span>}
+                  {done && h.tallyOutcome === "short" && tallyReceives(h.tallyOutcome, h.tallyPieces) && <span className="block text-[13px] text-slate-500">Received with what came; the rest is a Short exception.</span>}
                 </span>
               </button>
               {open && (
@@ -267,11 +270,21 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
                       {TERMS.reweigh} {ref}
                     </Link>
                   )}
-                  <Stepper label="Colli counted" value={d.pieces} onChange={(v) => set(h, { pieces: v })} />
-                  {d.pieces !== h.pieces && (
+                  {/* An import house is not held for the scale (W6): weighed only when the paperwork looks wrong. */}
+                  {!needsWeigh && h.mayReweigh && h.reweighKg == null && (
+                    <Link href={`/warehouse-concept/floor/${h.movementId}?view=reweigh`} className={`${LINK} text-[14px] font-semibold`}>
+                      {TERMS.reweigh} {ref} — only if the paperwork looks wrong
+                    </Link>
+                  )}
+                  <CountStepper label="Colli counted" value={d.pieces} onChange={(v) => set(h, { pieces: v })} />
+                  {d.pieces === null && <div className="text-[13px] font-semibold text-amber-700">Count the colli first — {nf(h.pieces)} expected.</div>}
+                  {d.pieces !== null && h.pieces > 0 && d.pieces < h.pieces && (
                     <div className="text-[13px] font-semibold text-amber-700">
-                      {d.pieces < h.pieces ? "Short" : "Over"} {Math.abs(h.pieces - d.pieces)} — record an exception after the tally (Damage / short / over)
+                      Short {h.pieces - d.pieces} — give the reason and press {TERMS.short}: the house is received with the {d.pieces} that came, the rest is a Short exception.
                     </div>
+                  )}
+                  {d.pieces !== null && d.pieces > h.pieces && h.pieces > 0 && (
+                    <div className="text-[13px] font-semibold text-amber-700">Over {d.pieces - h.pieces} — record an exception after the tally (Damage / short / over)</div>
                   )}
                   <div className="flex flex-wrap gap-2" role="group" aria-label="Condition">
                     {TALLY_CONDITIONS.map((x) => (
@@ -281,7 +294,7 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
                     ))}
                   </div>
                   <Input value={d.location} placeholder="Location (zone / rack)" maxLength={100} onChange={(e) => set(h, { location: e.target.value })} className="!h-12 !text-[16px]" />
-                  <button type="button" className={bigPrimary} disabled={busy || needsWeigh} onClick={() => send(h, "received")}>
+                  <button type="button" className={bigPrimary} disabled={busy || needsWeigh || d.pieces === null || (h.pieces > 0 && d.pieces < h.pieces)} onClick={() => send(h, "received")}>
                     Tick received
                   </button>
                   <Input.TextArea
@@ -292,7 +305,7 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
                     className="!text-[16px]"
                   />
                   <div className="grid grid-cols-2 gap-2">
-                    <button type="button" className={bigDefault} disabled={busy || !d.reason.trim()} onClick={() => send(h, "short")}>
+                    <button type="button" className={bigDefault} disabled={busy || needsWeigh || !d.reason.trim() || !!shortCountProblem(d.pieces, h.pieces)} onClick={() => send(h, "short")}>
                       {TERMS.short}
                     </button>
                     <button type="button" className={bigDanger} disabled={busy || !d.reason.trim()} onClick={() => send(h, "not_arrived")}>

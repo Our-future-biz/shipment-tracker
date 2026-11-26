@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, isNotNull, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, isNotNull, lt, or, sql, type SQL } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
 import { gateMovementTable, type GateEvent, type GateMovementRecord, type NewGateMovementRecord } from "../schemas/gateMovement.schema";
@@ -96,6 +96,19 @@ class GateMovementRepository {
    */
   async listAll(companyId: string): Promise<GateMovementRow[]> {
     const rows = await this.select().where(liveRow(companyId)).orderBy(desc(gateMovementTable.createdAt));
+    return rows.map(toRow);
+  }
+
+  /**
+   * The records the day's work is about (Owl Council 2, T4: the Gate Log read every record ever made,
+   * also for the phone's check every few seconds): those whose cargo has not left - not released, not
+   * gone in a container - and those changed since `since`. Newest first, as listAll.
+   */
+  async listLive(companyId: string, since: Date): Promise<GateMovementRow[]> {
+    const t = gateMovementTable;
+    const rows = await this.select()
+      .where(and(liveRow(companyId), or(and(isNull(t.impRelease), isNull(t.leftAt)), gte(t.updatedAt, since))))
+      .orderBy(desc(t.createdAt));
     return rows.map(toRow);
   }
 

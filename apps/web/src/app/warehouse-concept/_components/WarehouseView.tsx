@@ -475,7 +475,8 @@ export const WarehouseView = () => {
   };
 
   const { tasks, isLoading: tasksLoading, isError: tasksError, deleteTask } = useWarehouse();
-  const { movements, isLoading: movementsLoading, isError: movementsError } = useGateLog();
+  // The positions list shows every position with its gate record, old ones too: it reads all of them (T4).
+  const { movements, isLoading: movementsLoading, isError: movementsError } = useGateLog({ all: true });
   const [createOpen, setCreateOpen] = useState(false);
   // The Positions layout moves to its v3 key once, in the first render: before the grid's own effect reads it.
   useState(carryPositionsLayoutHere);

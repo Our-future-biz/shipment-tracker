@@ -226,7 +226,7 @@ export function FloorQueueProvider({ children }: { children: ReactNode }) {
         switch (item.kind) {
           case "stamp": {
             const res = await withTimeout(
-              api.warehouseConcept.gateMovementStamp(item.movementId, { kind: item.payload.kind, clientRequestId: item.id, recordedAt }),
+              api.warehouseConcept.gateMovementStamp(item.movementId, { kind: item.payload.kind, clientRequestId: item.id, recordedAt, ...(item.payload.receipt ? { receipt: item.payload.receipt } : {}) }),
               CALL_TIMEOUT_MS,
             );
             writeRow(res.movement);

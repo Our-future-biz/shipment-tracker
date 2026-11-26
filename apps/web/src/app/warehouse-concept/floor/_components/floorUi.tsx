@@ -48,6 +48,38 @@ export function Chip({ on, onClick, children, tone = "indigo" }: { on: boolean; 
 }
 
 /** − value + with 48 px buttons; the value can also be typed. */
+/**
+ * A count that starts empty (Owl Council 2, W12: pre-filled with the expected colli, one tap
+ * confirmed a shortage away). Nothing counted is null; the buttons count from 0.
+ */
+export function CountStepper({ label, value, onChange, max }: { label: string; value: number | null; onChange: (v: number | null) => void; max?: number }) {
+  const clamp = (v: number) => Math.max(0, max != null && max > 0 ? Math.min(max, v) : v);
+  const btn = "w-12 h-12 shrink-0 rounded-xl border border-slate-300 bg-white text-[22px] font-bold text-slate-700 active:bg-slate-100 cursor-pointer disabled:opacity-40";
+  return (
+    <div className="flex items-center gap-2">
+      <span className="flex-1 text-[14px] font-semibold text-slate-900">{label}</span>
+      <button type="button" className={btn} aria-label={`${label}: one less`} disabled={value === null || value <= 0} onClick={() => onChange(clamp((value ?? 0) - 1))}>
+        −
+      </button>
+      <input
+        type="text"
+        inputMode="numeric"
+        aria-label={label}
+        placeholder="?"
+        className={`w-16 h-12 rounded-xl border text-center text-[20px] font-bold text-slate-900 tabular-nums ${value === null ? "border-amber-400 bg-amber-50" : "border-slate-300"}`}
+        value={value === null ? "" : String(value)}
+        onChange={(e) => {
+          const digits = e.target.value.replace(/\D/g, "");
+          onChange(digits === "" ? null : clamp(Number(digits)));
+        }}
+      />
+      <button type="button" className={btn} aria-label={`${label}: one more`} disabled={value !== null && max != null && max > 0 && value >= max} onClick={() => onChange(clamp((value ?? 0) + 1))}>
+        +
+      </button>
+    </div>
+  );
+}
+
 export function Stepper({ label, value, onChange, min = 0, max }: { label: string; value: number; onChange: (v: number) => void; min?: number; max?: number }) {
   const clamp = (v: number) => Math.max(min, max != null && max > 0 ? Math.min(max, v) : v);
   const btn = "w-12 h-12 shrink-0 rounded-xl border border-slate-300 bg-white text-[22px] font-bold text-slate-700 active:bg-slate-100 cursor-pointer disabled:opacity-40";

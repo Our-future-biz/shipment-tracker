@@ -51,6 +51,16 @@ class ShipmentAuditRepository {
       .limit(limit);
   }
 
+  /** Whether the shipment's history has a line of `field` whose old value is `oldValue` (a key another service wrote it with). */
+  async hasValue(companyId: string, shipmentId: string, field: string, oldValue: string): Promise<boolean> {
+    const [row] = await db
+      .select({ id: shipmentAuditTable.id })
+      .from(shipmentAuditTable)
+      .where(and(eq(shipmentAuditTable.companyId, companyId), eq(shipmentAuditTable.shipmentId, shipmentId), eq(shipmentAuditTable.field, field), eq(shipmentAuditTable.oldValue, oldValue)))
+      .limit(1);
+    return !!row;
+  }
+
   /**
    * The newest change of a field on a shipment, for each ask: one row per shipment and field, all
    * asks in one query. An ask names the fields and the shipments it wants them for, so a field

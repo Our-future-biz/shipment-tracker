@@ -15,6 +15,7 @@ vi.mock("../../../lib/userNames", () => ({
 }));
 vi.mock("../services/attachment.service", () => ({ attachmentService: {} }));
 vi.mock("../services/shipment.service", () => ({ shipmentService: { requireLive: vi.fn(), get: vi.fn() } }));
+vi.mock("../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: { hasValue: vi.fn(async () => false) } }));
 // The company's users, as the warehouse's notice resolves whom to tag.
 vi.mock("../../../lib/companyUsers", () => ({
   companyUsers: vi.fn(async () => [
@@ -26,6 +27,7 @@ vi.mock("../lib/contentToken", () => ({ attachmentContentUrl: vi.fn() }));
 
 import { shipmentCommentRepository } from "../repositories/shipmentComment.repository";
 import { shipmentService } from "../services/shipment.service";
+import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
 import { companyUsers } from "../../../lib/companyUsers";
 import { commentService, READ_MENTION_KEEP_DAYS } from "../services/comment.service";
 
@@ -174,6 +176,35 @@ describe("the warehouse's remeasurement notice", () => {
       expect.objectContaining({ code: "invalid_argument" }),
     );
     await expect(commentService.postRemeasureNotice("s1", "c1", "u-me", { remeasured, comparedWith: "gate", source: "warehouse", note: "" })).rejects.toThrow(/comparedWith/);
+    expect(repo.createWithHistory).not.toHaveBeenCalled();
+  });
+});
+
+// Owl Council 2, W3 / S4: an exception recorded at the warehouse reaches the shipment's chat and its people.
+describe("a warehouse exception told to the shipment's people", () => {
+  const e = { type: "Damaged", pieces: 2, note: "wet cartons", container: "", ref: "WCZ2026000007", held: true };
+
+  it("posts the line as the one who recorded it, tags the job's people, and keeps the gate's key in the history", async () => {
+    shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "me@firma.cz" } as never);
+    repo.createWithHistory.mockClear();
+    repo.createWithHistory.mockImplementation(async (_companyId, c, history) => {
+      expect(history("c9")).toEqual({ field: "warehouseExceptionTold", oldValue: "row-1", newValue: "Damaged 2 colli on WCZ2026000007" });
+      return { id: "c9", ...c } as never;
+    });
+    expect(await commentService.postWarehouseExceptionNotice("s1", "c1", "u-gate", e, "row-1")).toBe(true);
+    expect(repo.createWithHistory).toHaveBeenCalledWith(
+      "c1",
+      { shipmentId: "s1", authorId: "u-gate", message: expect.stringMatching(/^Warehouse exception: Damaged 2 colli on WCZ2026000007 — wet cartons\n/), mentionedUserIds: ["u-eva", "u-me"] },
+      expect.any(Function),
+    );
+  });
+
+  it("posts nothing when the same delivery comes again", async () => {
+    shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "" } as never);
+    vi.mocked(shipmentAuditRepository.hasValue).mockResolvedValueOnce(true);
+    repo.createWithHistory.mockClear();
+    expect(await commentService.postWarehouseExceptionNotice("s1", "c1", "u-gate", e, "row-1")).toBe(false);
+    expect(shipmentAuditRepository.hasValue).toHaveBeenCalledWith("c1", "s1", "warehouseExceptionTold", "row-1");
     expect(repo.createWithHistory).not.toHaveBeenCalled();
   });
 });

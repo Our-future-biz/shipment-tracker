@@ -14,10 +14,16 @@ export type GateStampKind = "gateIn" | "gateOut" | "impRelease" | "expDraft" | "
 
 
 // The Gate Log; `archived` lists the archived records instead (managers restore them there).
-export const useGateLog = ({ archived = false }: { archived?: boolean } = {}) => {
+/**
+ * The Gate Log's records. By default the live ones (Owl Council 2, T4): cargo that has not left,
+ * and records changed in the last 30 days - what the phone, the docks and the day's lists work
+ * with. `all`: every record ever made (history; the positions list and an old position's page).
+ */
+export const useGateLog = ({ archived = false, all = false, enabled = true }: { archived?: boolean; all?: boolean; enabled?: boolean } = {}) => {
   const query = useQuery({
-    queryKey: archived ? gateKeys.archived() : gateKeys.list(),
-    queryFn: () => api.warehouseConcept.gateMovementList(archived ? { archived: true } : {}),
+    queryKey: archived ? gateKeys.archived() : all ? gateKeys.everything() : gateKeys.list(),
+    queryFn: () => api.warehouseConcept.gateMovementList(archived ? { archived: true } : all ? { all: true } : {}),
+    enabled,
   });
   // isError: a failed read must not read as "no movements".
   return { movements: query.data?.movements ?? [], isLoading: query.isLoading, isError: query.isError };
@@ -32,9 +38,11 @@ export const useGateRowCache = () => {
   return useCallback(
     (movement: GateMovement) => {
       queryClient.setQueryData(gateKeys.one(movement.id), { movement });
-      queryClient.setQueryData<{ movements: GateMovement[] }>(gateKeys.list(), (old) =>
-        old ? { ...old, movements: old.movements.map((m) => (m.id === movement.id ? movement : m)) } : old,
-      );
+      for (const key of [gateKeys.list(), gateKeys.everything()]) {
+        queryClient.setQueryData<{ movements: GateMovement[] }>(key, (old) =>
+          old ? { ...old, movements: old.movements.map((m) => (m.id === movement.id ? movement : m)) } : old,
+        );
+      }
     },
     [queryClient],
   );

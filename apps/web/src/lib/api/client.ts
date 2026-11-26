@@ -7150,6 +7150,7 @@ export namespace warehouseConcept {
             this.gateMovementReceipt = this.gateMovementReceipt.bind(this)
             this.gateMovementRefreshFromShipment = this.gateMovementRefreshFromShipment.bind(this)
             this.gateMovementRefuse = this.gateMovementRefuse.bind(this)
+            this.gateMovementReleaseTime = this.gateMovementReleaseTime.bind(this)
             this.gateMovementReleaseGate = this.gateMovementReleaseGate.bind(this)
             this.gateMovementRepairMissing = this.gateMovementRepairMissing.bind(this)
             this.gateMovementRequestMrn = this.gateMovementRequestMrn.bind(this)
@@ -7205,6 +7206,7 @@ export namespace warehouseConcept {
             this.warehouseImport = this.warehouseImport.bind(this)
             this.warehouseKpis = this.warehouseKpis.bind(this)
             this.warehouseList = this.warehouseList.bind(this)
+            this.warehouseHandoversForMe = this.warehouseHandoversForMe.bind(this)
             this.warehouseManagersCockpit = this.warehouseManagersCockpit.bind(this)
             this.warehousePositionCreate = this.warehousePositionCreate.bind(this)
             this.warehousePositionMarkSent = this.warehousePositionMarkSent.bind(this)
@@ -7409,6 +7411,7 @@ export namespace warehouseConcept {
 }> {
             // Convert our params into the objects we need for the request
             const query = makeRecord<string, string | string[]>({
+                all:      params.all === undefined ? undefined : String(params.all),
                 archived: params.archived === undefined ? undefined : String(params.archived),
             })
 
@@ -8016,6 +8019,16 @@ export namespace warehouseConcept {
          * turn into an issue, counted over every record of the company. Managers only (the same roles as
          * the supervisor override); the page polls it every minute.
          */
+        /**
+         * The bell's line for warehouse managers (Owl Council 2, T10): how many hand-overs failed for good and
+         * wait for a manager to send them again. Managers only.
+         */
+        public async warehouseHandoversForMe(): Promise<controllers.WarehouseHandoversForMe> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/managers/handovers`)
+            return await resp.json() as controllers.WarehouseHandoversForMe
+        }
+
         public async warehouseManagersCockpit(): Promise<{
     cockpit: interfaces.WarehouseManagersCockpit
 }> {
@@ -10541,11 +10554,28 @@ export namespace controllers {
         force?: boolean
     }
 
+    export interface WarehouseHandoversForMe {
+        /**
+         * Updates the gate owes shipments (received / released days, plates, exceptions told) that failed for good.
+         */
+        shipmentUpdatesFailed: number
+
+        /**
+         * Gate events for Trucking that failed for good.
+         */
+        truckingFailed: number
+    }
+
     export interface GateMovementListRequest {
         /**
          * true: archived records only (newest archive first).
          */
         archived?: boolean
+
+        /**
+         * true: every record ever made. Without it: the records whose cargo has not left, and those changed in the last 30 days (Owl Council 2, T4).
+         */
+        all?: boolean
     }
 
     export interface GateMovementResponse {
@@ -10710,6 +10740,15 @@ export namespace controllers {
          * refused without it (services/releasePayment), and recorded with it on the record's history.
          */
         paymentOverrideReason?: string
+
+        /**
+         * The WH receipt of inbound cargo (expReceipt): the colli counted, the condition and the location (Owl Council 2, W5).
+         */
+        receipt?: {
+            pieces?: number | null
+            condition?: string
+            location?: string
+        }
     }
 
     export interface GateStampResponse {
@@ -19850,6 +19889,10 @@ export namespace interfaces {
          * LCL cargo: re-weighed before the receipt (export) or the tally tick (import).
          */
         needsReweigh: boolean
+        /**
+         * LCL cargo: it can be re-weighed. Import cargo is not held for it (only when the paperwork looks wrong).
+         */
+        mayReweigh: boolean
 
         /**
          * The re-weighing that counts (the latest); null when none.
@@ -30536,6 +30579,10 @@ export namespace interfaces {
          * LCL: re-weighed before the tick (import) or the receipt (export).
          */
         needsReweigh: boolean
+        /**
+         * LCL cargo: it can be re-weighed (an import house is not held for it).
+         */
+        mayReweigh: boolean
 
         /**
          * The re-weighing that counts; null when none.

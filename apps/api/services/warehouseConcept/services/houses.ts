@@ -12,7 +12,7 @@ import {
   type WarehouseContainerRecord,
 } from "../schemas/warehouseRecords.schema";
 import type { GatePositionContainer } from "../interfaces/gate.interfaces";
-import { containerKind, containerStatus, LEGACY_LINK } from "./containerRules";
+import { containerKind, containerStatus, LEGACY_LINK, tallyReceives } from "./containerRules";
 import type { db } from "../db/db";
 
 // A position as a house of a container: what the gate job reads of it and the rules the gate
@@ -74,13 +74,14 @@ export function positionContainer(h: HouseCtx): GatePositionContainer {
 }
 
 /** Why the WH release of this position is refused because of its container; null when it is not. */
-export function houseBlocksRelease(m: { visit: string; leftAt: Date | null }, h: HouseCtx | null | undefined): string | null {
+export function houseBlocksRelease(m: { visit: string; leftAt: Date | null; receivedAt?: Date | null }, h: HouseCtx | null | undefined): string | null {
   if (m.leftAt) return "This cargo already left the warehouse in a container";
   if (!h) return null;
   if (isExportContainer(h.container) && h.link.stuffedAt) {
     return `Stuffed in container ${h.container.number} — it leaves with the container (its gate-out), not through WH release`;
   }
-  if (m.visit === "výdej" && tallyRequired(h) && h.link.tallyOutcome !== "received") {
+  // Ticked Received, or Short with the colli that came (W2: its Short exception holds it instead).
+  if (m.visit === "výdej" && tallyRequired(h) && !(h.link.tallyOutcome === "received" || (tallyReceives(h.link.tallyOutcome, h.link.tallyPieces) && !!m.receivedAt))) {
     return `Not received yet — tick this house off at the stripping tally of container ${h.container.number} first`;
   }
   return null;
@@ -107,7 +108,8 @@ export const houseReleaseOkSql = sql`(${t.leftAt} IS NULL AND NOT EXISTS (
   SELECT 1 FROM ${cp} p JOIN ${ct} c ON c.id = p.container_id AND c.deleted_at IS NULL
   WHERE p.movement_id = ${t.id} AND p.deleted_at IS NULL
     AND ((c.direction = 'Loading' AND p.stuffed_at IS NOT NULL)
-      OR (c.direction <> 'Loading' AND ${t.visit} = 'výdej' AND p.added_by <> ${LEGACY_LINK} AND p.tally_outcome <> 'received'))))`;
+      OR (c.direction <> 'Loading' AND ${t.visit} = 'výdej' AND p.added_by <> ${LEGACY_LINK}
+        AND NOT (p.tally_outcome = 'received' OR (p.tally_outcome = 'short' AND COALESCE(p.tally_pieces, 0) > 0 AND ${t.receivedAt} IS NOT NULL))))))`;
 
 /**
  * receiptMissing and tallyMissing in SQL, on the movement being released: import cargo that is no

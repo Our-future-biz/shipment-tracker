@@ -1,4 +1,5 @@
-import { exceptionNotice } from "../lib/trackingChatNotice";
+import { exceptionNotice, WAREHOUSE_EXCEPTION_TOLD, warehouseExceptionNotice, type WarehouseExceptionFacts } from "../lib/trackingChatNotice";
+import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
 import { isUuid } from "../../../lib/uuid";
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
@@ -200,6 +201,25 @@ class CommentService {
       message: notice.message,
       mentionedUserIds: notice.tagged.map((u) => u.id),
     });
+  }
+
+  /**
+   * A damage / short / over exception the warehouse recorded, in the shipment's chat as the one who
+   * recorded it, tagging the Person in Charge, the Holiday Cover and the Sales Person - and a line in
+   * the shipment's history that carries the gate's key (`idempotencyKey`, its outbox row): a delivery
+   * sent again finds the key and posts nothing more. False when it was told before.
+   */
+  async postWarehouseExceptionNotice(shipmentId: string, companyId: string, authorId: string, e: WarehouseExceptionFacts, idempotencyKey: string): Promise<boolean> {
+    const shipment = await shipmentService.get(shipmentId, companyId);
+    const key = idempotencyKey.trim();
+    if (key && (await shipmentAuditRepository.hasValue(companyId, shipmentId, WAREHOUSE_EXCEPTION_TOLD, key))) return false;
+    const notice = warehouseExceptionNotice(shipment, await companyUsers(), e, authorId);
+    await shipmentCommentRepository.createWithHistory(
+      companyId,
+      { shipmentId, authorId, message: notice.message, mentionedUserIds: notice.tagged.map((u) => u.id) },
+      () => ({ field: WAREHOUSE_EXCEPTION_TOLD, oldValue: key || null, newValue: `${e.type} ${e.pieces} colli${e.ref ? ` on ${e.ref}` : ""}` }),
+    );
+    return true;
   }
 
   /**

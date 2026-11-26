@@ -11,7 +11,7 @@ import { useToast } from "@/lib/toast";
 import { uuid } from "@/lib/uuid";
 import { formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
-import { TALLY_CONDITIONS, TALLY_LABEL, TALLY_TONE, openHouses, planCandidates, strippingComplete, tallyExempt, tallyHouses } from "@/app/warehouse-concept/_lib/containerPlan";
+import { shortCountProblem, TALLY_CONDITIONS, TALLY_LABEL, TALLY_TONE, openHouses, planCandidates, strippingComplete, tallyExempt, tallyHouses } from "@/app/warehouse-concept/_lib/containerPlan";
 import { stageLabel, stageTone } from "@/app/warehouse-concept/_lib/lifecycle";
 import { conditionNotGood } from "@/app/warehouse-concept/_lib/tallyCondition";
 import { Badge, errorMessage, nf } from "@/app/warehouse-concept/gate-log/_lib/gate";
@@ -52,7 +52,8 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
   const gone = !!c.gateOutAt;
 
   const candidates = useMemo(() => (gone ? [] : planCandidates(movements, c.direction, c.id)), [movements, c.direction, c.id, gone]);
-  const draftOf = (h: ContainerHouse): Draft => drafts[h.movementId] ?? { pieces: h.pieces || null, condition: "Good", location: "", note: "" };
+  // The count starts empty (Owl Council 2, W12: pre-filled with the expected colli, one click confirmed a shortage away).
+  const draftOf = (h: ContainerHouse): Draft => drafts[h.movementId] ?? { pieces: null, condition: "Good", location: "", note: "" };
   const setDraft = (h: ContainerHouse, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [h.movementId]: { ...draftOf(h), ...patch } }));
 
   const tallyBlocked = !c.gateInAt ? "Stamp the container gate-in first — houses are tallied when the container is stripped" : gone ? "The container has gone out" : null;
@@ -70,6 +71,7 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
       const ref = h.positionRef || h.gateRef;
       if (res.outcome !== "done") toast.info(res.notice);
       else if (outcome === "received") toast.success(`${ref} ticked off — received; its shipment gets the received date`);
+      else if (outcome === "short") toast.success(`${ref} received short with ${d.pieces} colli — a Short exception holds it; its shipment gets the received date`);
       else toast.success(`${ref} marked ${TALLY_LABEL[outcome]!.toLowerCase()} — logged`);
       const next: typeof suggestions = [];
       if (res.suggestException) next.push({ h, ...res.suggestException, requestId: uuid() });
@@ -187,7 +189,15 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
                   // Old register links and inbound cargo are not tallied (the server refuses them too).
                   const exempt = done ? null : tallyExempt(h, c.direction);
                   const inputsBlocked = tallyBlocked ?? exempt;
-                  const tickBlocked = inputsBlocked ?? (needsWeigh ? "LCL cargo is re-weighed before the tick-off — re-weigh it first" : null);
+                  const tickBlocked =
+                    inputsBlocked ??
+                    (needsWeigh
+                      ? "LCL cargo is re-weighed before the tick-off — re-weigh it first"
+                      : d.pieces === null
+                        ? "Enter the colli counted first"
+                        : h.pieces > 0 && d.pieces < h.pieces
+                          ? `${d.pieces} of ${h.pieces} colli: that is Short — use Short… (it is received with what came)`
+                          : null);
                   return (
                     <tr key={h.id} className={`${ROW} ${done ? "bg-slate-50/60" : ""}`}>
                       <td className={TD}>
@@ -257,9 +267,11 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
                         ) : h.needsReweigh ? (
                           <Badge tone="r">Missing</Badge>
                         ) : (
-                          <span className={EMPTY}>Not needed</span>
+                          <span className={EMPTY} title={h.mayReweigh ? "An import house is weighed only when the paperwork looks wrong" : undefined}>
+                            Not needed
+                          </span>
                         )}
-                        {h.needsReweigh && !gone && h.stage !== "left" && c.gateInAt && (
+                        {(h.needsReweigh || h.mayReweigh) && !gone && h.stage !== "left" && c.gateInAt && (
                           <button type="button" className={`${btnInline} ml-1`} onClick={() => setReweighFor(h)}>
                             {h.reweighKg != null ? "Again" : "Re-weigh"}
                           </button>
@@ -289,7 +301,15 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
                               trigger={["click"]}
                               menu={{
                                 items: [
-                                  { key: "short", label: `${TERMS.short}…`, onClick: () => setReasonFor({ h, outcome: "short" }) },
+                                  {
+                                    key: "short",
+                                    label: `${TERMS.short}…`,
+                                    onClick: () => {
+                                      const problem = shortCountProblem(d.pieces, h.pieces);
+                                      if (problem) toast.warning(problem);
+                                      else setReasonFor({ h, outcome: "short" });
+                                    },
+                                  },
                                   { key: "not_arrived", label: `${TERMS.notArrived}…`, onClick: () => setReasonFor({ h, outcome: "not_arrived" }) },
                                 ],
                               }}
@@ -347,7 +367,11 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
       <ReasonModal
         open={!!reasonFor}
         title={reasonFor ? `${TALLY_LABEL[reasonFor.outcome]} — ${reasonFor.h.positionRef || reasonFor.h.gateRef}` : ""}
-        hint={`The house is not received; the reason, the count and who are logged. ${reasonFor?.outcome === "short" ? "Enter the colli counted in the list first." : ""}`}
+        hint={
+          reasonFor?.outcome === "short"
+            ? "The house is received with the colli counted: its free time starts and its shipment gets the received date. The colli that did not come become a Short exception, which holds the cargo until it is resolved. The reason, the count and who are logged."
+            : "The house is not received; a Short exception for all of it holds the cargo. The reason and who are logged."
+        }
         okText={reasonFor ? `Mark ${TALLY_LABEL[reasonFor.outcome]!.toLowerCase()}` : "Save"}
         onClose={() => setReasonFor(null)}
         onSubmit={(reason) => tally(reasonFor!.h, reasonFor!.outcome, reason)}

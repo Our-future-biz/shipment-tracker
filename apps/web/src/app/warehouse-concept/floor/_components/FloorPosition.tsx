@@ -40,15 +40,22 @@ import { FloorPinCheck } from "./FloorPinCheck";
 import { FloorReadiness } from "./FloorReadiness";
 import { FloorReweigh } from "./FloorReweigh";
 import { FloorReceipt } from "./FloorReceipt";
+import { FloorExportReceipt, type ExportReceiptFacts } from "./FloorExportReceipt";
 import { LifecycleChip } from "@/app/warehouse-concept/_components/LifecycleStrip";
 import { CustomsDeadlineChip } from "@/app/warehouse-concept/_lib/customsDeadline";
 import { movementCustomsClock } from "@/app/warehouse-concept/_lib/customsClock";
-import { TALLY_LABEL } from "@/app/warehouse-concept/_lib/containerPlan";
+import { TALLY_LABEL, tallyReceives } from "@/app/warehouse-concept/_lib/containerPlan";
 import { lastReceipt } from "@/app/warehouse-concept/_lib/tallyCondition";
 import type { ExceptionPrefill } from "@/app/warehouse-concept/_lib/exceptionPrefill";
 
-const VIEWS = ["main", "survey", "damage", "photos", "pin", "release", "reweigh", "receipt"] as const;
+const VIEWS = ["main", "survey", "damage", "photos", "pin", "release", "reweigh", "receipt", "expReceipt"] as const;
 type View = (typeof VIEWS)[number];
+
+// The export receipt's screen opened for a step that is no longer due (stamped meanwhile).
+function FloorReceiptGone({ onBack }: { onBack: () => void }) {
+  useEffect(() => onBack(), [onBack]);
+  return null;
+}
 
 // The later of two copies of the same movement (the list and the detail are cached apart).
 const newer = (a: GateMovement | undefined, b: GateMovement | undefined) => (!a ? b : !b ? a : a.updatedAt >= b.updatedAt ? a : b);
@@ -113,11 +120,13 @@ export function FloorPosition({ id }: { id: string }) {
     const info = stampPrecheck(m, step.kind, step.label, step.at, formatDateTime);
     if (info) return toast.info(info);
     if (step.state !== "next") return toast.info(step.reason);
+    // The WH receipt of inbound cargo counts and places it (W5): its own screen, not a bare stamp.
+    if (step.kind === "expReceipt") return setView("expReceipt");
     if (releaseNeedsServer(step.kind) && !q.online) return toast.warning(`${step.label} needs a connection — the release gates and the PIN are checked by the server`);
     setConfirm(step);
   };
 
-  const doStamp = async (step: GateStep) => {
+  const doStamp = async (step: GateStep, receipt?: ExportReceiptFacts): Promise<boolean> => {
     setBusy(true);
     try {
       if (releaseNeedsServer(step.kind)) {
@@ -134,14 +143,15 @@ export function FloorPosition({ id }: { id: string }) {
           else if (q.noteNetworkError(e)) toast.warning(`${step.label} needs a connection — not stamped. Try again when back online.`);
           else toast.error(errorMessage(e, `Failed to stamp ${step.label}`));
         }
-        return;
+        return false;
       }
-      const res = await q.submit({ kind: "stamp", movement: m, label: step.label, payload: { kind: step.kind } });
+      const res = await q.submit({ kind: "stamp", movement: m, label: step.label, payload: { kind: step.kind, ...(receipt ? { receipt } : {}) } });
       if (res.type === "sent") {
         if (res.outcome === "stamped") toast.success(`${step.label} stamped`);
         else toast.info(res.notice || `${step.label} was already stamped`);
       } else if (res.type === "queued") toast.info(`${step.label} recorded at ${hhmm(res.recordedAt)} — waiting to send`);
       else toast.error(res.type === "refused" ? res.error : `Failed to stamp ${step.label}`);
+      return res.type === "sent" || res.type === "queued";
     } finally {
       setBusy(false);
       setConfirm(null);
@@ -158,13 +168,30 @@ export function FloorPosition({ id }: { id: string }) {
   if (view === "pin") return <FloorPinCheck m={m} onBack={back} />;
   if (view === "release") return <FloorReadiness m={m} onBack={back} />;
   // After the re-weigh, on to what it held: the receipt of loose cargo, or the house's tally.
-  const tallyOpen = !!m.container && m.container.kind === "import" && m.container.tallyRequired && m.container.tallyOutcome !== "received";
+  const tallyOpen = !!m.container && m.container.kind === "import" && m.container.tallyRequired && !tallyReceives(m.container.tallyOutcome, m.container.tallyPieces);
   const afterReweigh = () => {
     if (receiptMissing(m)) setView("receipt");
     else if (tallyOpen && m.container) router.push(`/warehouse-concept/floor/container/${m.container.id}`);
     else back();
   };
   if (view === "reweigh") return <FloorReweigh m={m} onBack={back} onDone={afterReweigh} />;
+  if (view === "expReceipt") {
+    const step = steps.find((s) => s.kind === "expReceipt" && s.state === "next");
+    // Stamped meanwhile (or not due any more): back to the position.
+    if (!step) return <FloorReceiptGone onBack={back} />;
+    return (
+      <FloorExportReceipt
+        m={m}
+        busy={busy}
+        onBack={back}
+        onStamp={(facts) => doStamp(step, facts)}
+        onException={(p) => {
+          setDamagePrefill(p);
+          setView("damage");
+        }}
+      />
+    );
+  }
   if (view === "receipt") {
     return (
       <FloorReceipt
@@ -190,9 +217,12 @@ export function FloorPosition({ id }: { id: string }) {
       label: TERMS.reweigh,
       hint: m.reweigh
         ? `${nf(m.reweigh.weighedKg)} kg · ${formatDateTime(m.reweigh.weighedAt)}${m.reweigh.flagged ? " · variance" : ""}`
-        : `Required before the ${out && m.container ? "tick-off" : "receipt"} (LCL)`,
+        : m.needsReweigh
+          ? "Required before the receipt (LCL)"
+          : "Only if the paperwork looks wrong — nothing waits for it",
       alert: reweighDue,
-      show: m.needsReweigh || !!m.reweigh,
+      // Import LCL cargo can be weighed, and is not held for it (Owl Council 2, W6).
+      show: m.needsReweigh || m.mayReweigh || !!m.reweigh,
     },
     // Loose import cargo: its receipt (pieces, condition, location), or when it was received.
     {

@@ -51,6 +51,21 @@ export const CONTAINER_STATUS_TONE: Record<string, Tone> = {
 export const TALLY_CONDITIONS = ["Good", "Damaged packaging", "Damaged cargo", "Wet", "Re-packed"];
 
 export const TALLY_LABEL: Record<string, string> = { received: "Received", short: "Short", not_arrived: "Not arrived" };
+
+/**
+ * The tally received the house: ticked Received, or Short with the colli that came counted (Owl
+ * Council 2, W2 - its Short exception holds the cargo, not a missing receipt). The server's
+ * tallyReceives (containerRules.ts).
+ */
+export const tallyReceives = (outcome: string | null | undefined, pieces: number | null | undefined): boolean => outcome === "received" || (outcome === "short" && (pieces ?? 0) > 0);
+
+/** Why a house cannot be marked Short with this count ("" when it can): the server's shortCountRefusal. */
+export function shortCountProblem(pieces: number | null, expected: number): string {
+  if (pieces === null) return "Enter the colli counted — Short is received with what came (none came: Not arrived)";
+  if (pieces === 0) return "0 colli counted is not Short — mark the house Not arrived";
+  if (expected > 0 && pieces >= expected) return `${pieces} of ${expected} colli counted is not short — tick the house Received`;
+  return "";
+}
 export const TALLY_TONE: Record<string, Tone> = { received: "g", short: "a", not_arrived: "r" };
 
 type Figures = { pieces: number; kg: number; cbm: number };

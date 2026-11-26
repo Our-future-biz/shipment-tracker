@@ -40,6 +40,32 @@ export type TallyResult = (typeof TALLY_OUTCOMES)[number];
 
 export const TALLY_LABEL: Record<TallyResult, string> = { received: "Received", short: "Short", not_arrived: "Not arrived" };
 
+/**
+ * The tally received the house: ticked Received, or Short with the colli that came counted (Owl
+ * Council 2, W2: a house marked Short was not received at all - the 8 of 10 colli on the floor had
+ * no stock line, no storage and could not be released). Not arrived is none of it.
+ */
+export const tallyReceives = (outcome: string, pieces: number | null | undefined): boolean => outcome === "received" || (outcome === "short" && (pieces ?? 0) > 0);
+
+/** Why a house cannot be marked Short with this count, or null: Short is part of it - counted, more than none, fewer than expected. */
+export function shortCountRefusal(pieces: number | null, expected: number): string | null {
+  if (pieces === null) return "Short means part of the house came — enter the colli counted (none came: Not arrived)";
+  if (pieces === 0) return "0 colli counted is not Short — mark the house Not arrived";
+  if (expected > 0 && pieces >= expected) return `${pieces} of ${expected} colli counted is not short — tick the house Received`;
+  return null;
+}
+
+/** The count a tally stands for, to set two counts of one house side by side: what was counted, else all of it (Received) or none. */
+export const tallyCount = (outcome: string, pieces: number | null | undefined, expected: number): number => pieces ?? (outcome === "received" ? expected : 0);
+
+/**
+ * A second tally of a house already tallied says something else (Owl Council 2, T7: one phone said
+ * Received, the other Short, and the record kept one - that is the shortage dispute): the outcome
+ * or the count differs.
+ */
+export const secondCountDiffers = (first: { outcome: string; pieces: number | null }, second: { outcome: string; pieces: number | null }, expected: number): boolean =>
+  first.outcome !== second.outcome || tallyCount(first.outcome, first.pieces, expected) !== tallyCount(second.outcome, second.pieces, expected);
+
 export type ContainerStatus = "Expected" | "Arrived" | "Stripping" | "Stripped" | "Planning" | "Stuffing" | "Closed" | "Gone out";
 
 export interface ContainerStamps {

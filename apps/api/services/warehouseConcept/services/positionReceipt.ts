@@ -105,6 +105,31 @@ export function receiptOf(events: readonly GateEvent[]): ReceiptFacts | null {
   return last?.kind === RECEIPT_EVENT ? (last.receipt ?? null) : null;
 }
 
+/**
+ * What the export receipt counted (Owl Council 2, W5: the WH receipt of inbound cargo was a bare
+ * stamp - the stock line opened with the declared colli and no location, and on stuffing day nobody
+ * knew where the cargo was). The facts live on the stamp's own gate event, as a loose import
+ * receipt's do; a voided stamp clears the column, so they count only while the receipt stands.
+ */
+export function exportReceiptOf(m: { expReceipt?: Date | string | null; events?: readonly GateEvent[] | null }): ReceiptFacts | null {
+  if (!m.expReceipt) return null;
+  const stamp = [...(m.events ?? [])].reverse().find((e) => e.kind === "expReceipt") as ReceiptEvent | undefined;
+  return stamp?.receipt ?? null;
+}
+
+/** The facts sent with an export receipt, checked and trimmed; null when none were sent. Throws an Error naming what is wrong. */
+export function exportReceiptFacts(input: { pieces?: number | null; condition?: string | null; location?: string | null } | null | undefined): ReceiptFacts | null {
+  if (!input) return null;
+  const pieces = input.pieces ?? null;
+  const refusal = receiptPiecesRefusal(pieces);
+  if (refusal) throw new Error(refusal);
+  const condition = (input.condition ?? "").trim();
+  const location = (input.location ?? "").trim();
+  if (condition.length > 200) throw new Error("The condition is too long (at most 200 characters)");
+  if (location.length > 100) throw new Error("The location is too long (at most 100 characters)");
+  return pieces === null && !condition && !location ? null : { pieces, condition, location };
+}
+
 /** The last receipt event not voided since (to restore what it replaced); null when none. */
 export function lastReceiptEvent(events: readonly GateEvent[]): ReceiptEvent | null {
   const last = [...events].reverse().find((e) => e.kind === RECEIPT_EVENT || e.kind === RECEIPT_VOIDED_EVENT) as ReceiptEvent | undefined;

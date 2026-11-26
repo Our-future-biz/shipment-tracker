@@ -20,7 +20,8 @@ export const QUEUE_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 /** Photo ids an exception refers to before the photo is uploaded. */
 export const LOCAL_PHOTO = "local:";
 
-export type StampPayload = { kind: StepKind };
+/** `receipt`: what the WH receipt of inbound cargo counted, its condition and where it was put (Owl Council 2, W5). */
+export type StampPayload = { kind: StepKind; receipt?: { pieces: number | null; condition: string; location: string } };
 export type SurveyPayload = { survey: interfaces.GateSurveyInput };
 export type ExceptionPayload = { exception: Omit<interfaces.GateExceptionInput, "clientRequestId" | "recordedAt"> };
 /** The photo's bytes are kept beside the item (queueStore blobs, key = item id). */

@@ -204,6 +204,13 @@
       "when": 1795701611433,
       "tag": "0028_departure_mrn",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795704441501,
+      "tag": "0029_outbox_exception_kind",
+      "breakpoints": true
     }
   ]
 }

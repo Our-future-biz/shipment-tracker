@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import { datesMovedNotices, notToldNotices, proposedNotices, type DateMovedRow, type ProposedRow, type ToldRow } from "../lib/trackingBell";
-import { exceptionNotice } from "../lib/trackingChatNotice";
+import { exceptionNotice, warehouseExceptionNotice } from "../lib/trackingChatNotice";
 
 const names = new Map([["u2", "petr@firma.cz"]]);
 const moved = (over: Partial<DateMovedRow> = {}): DateMovedRow => ({
@@ -123,5 +123,33 @@ describe("an exception's chat line", () => {
     const out = exceptionNotice({ personInCharge: "jan@firma.cz", holidayCover: "" }, [JAN, EVA], exception, "u1");
     expect(out.message).toBe("Rolled since 05.11.2026: No space");
     expect(out.tagged).toEqual([]);
+  });
+});
+
+// Owl Council 2, W3 / S4: damage, short and over at the warehouse were told to nobody.
+describe("a warehouse exception in the shipment's chat", () => {
+  const JAN = { id: "u1", email: "jan@firma.cz", displayName: "Jan" };
+  const EVA = { id: "u2", email: "eva@firma.cz", displayName: "Eva" };
+  const SALES = { id: "u9", email: "sales@firma.cz", displayName: "Sára" };
+  const e = { type: "Short", pieces: 3, note: " 3 cartons missing ", container: "MSKU 611 902-7", ref: "WCZ2026000007", held: true };
+
+  it("says what, where and that the cargo is on hold, tagging the Person in Charge, the Holiday Cover and the Sales Person", () => {
+    const out = warehouseExceptionNotice({ personInCharge: "jan@firma.cz", holidayCover: "eva@firma.cz — Eva", salesPerson: "sales@firma.cz" }, [JAN, EVA, SALES], e, "gate-user");
+    expect(out.message).toBe(
+      [
+        "Warehouse exception: Short 3 colli on WCZ2026000007, container MSKU 611 902-7 — 3 cartons missing",
+        "The cargo is on hold at the warehouse until the exception is resolved. Tell the customer, and mind the claim period to the carrier.",
+        "@Jan @Eva @Sára",
+      ].join("\n"),
+    );
+    expect(out.tagged).toEqual([JAN, EVA, SALES]);
+  });
+
+  it("tags nobody twice and never the one who recorded it; says so when the cargo has left", () => {
+    const out = warehouseExceptionNotice({ personInCharge: "jan@firma.cz", holidayCover: "", salesPerson: "jan@firma.cz" }, [JAN, EVA], { ...e, note: "", container: "", held: false }, EVA.id);
+    expect(out.tagged).toEqual([JAN]);
+    expect(out.message.split("\n")[0]).toBe("Warehouse exception: Short 3 colli on WCZ2026000007");
+    expect(out.message).toMatch(/Recorded after the cargo left the warehouse/);
+    expect(warehouseExceptionNotice({ personInCharge: "jan@firma.cz", holidayCover: "" }, [JAN], e, JAN.id).tagged).toEqual([]);
   });
 });

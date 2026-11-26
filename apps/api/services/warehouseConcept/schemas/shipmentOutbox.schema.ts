@@ -9,7 +9,8 @@ import { gateMovementTable } from "./gateMovement.schema";
  * release on prepayment let through, the override recorded on the shipment ahead of the released date, or an
  * approval given back when the release was not made (mock test council n27: retried as the dates are).
  */
-export type OutboxKind = "received" | "released" | "plate" | "override" | "passBack";
+// "exception": a damage / short / over exception told to the shipment's people (Owl Council 2, W3 / S4).
+export type OutboxKind = "received" | "released" | "plate" | "override" | "passBack" | "exception";
 export type { OutboxStatus } from "../../../lib/outbox/outbox.columns";
 
 // One shipment update owed by a gate stamp. It is written in the same transaction as the stamp
@@ -42,7 +43,7 @@ export const shipmentOutboxTable = pgTable(
     // The gate's own released days of a shipment, of every status (repository sentReleasedDays, round-4 review).
     index("warehouse_shipment_outbox_shipment_all_idx").on(table.companyId, table.shipmentId),
     foreignKey({ name: "wh_outbox_movement_fk", columns: [table.movementId], foreignColumns: [gateMovementTable.id] }).onDelete("restrict"),
-    check("wh_outbox_kind_check", sql`${table.kind} IN ('received', 'released', 'plate', 'override', 'passBack')`),
+    check("wh_outbox_kind_check", sql`${table.kind} IN ('received', 'released', 'plate', 'override', 'passBack', 'exception')`),
     outboxStatusCheck("wh_outbox_status_check", table),
   ],
 );

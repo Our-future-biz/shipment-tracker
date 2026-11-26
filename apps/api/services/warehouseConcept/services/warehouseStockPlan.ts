@@ -7,10 +7,10 @@ import type {
   StockSyncMovement,
 } from "../repositories/warehouseStock.repository";
 import type { HouseCtx } from "./houses";
-import { containerKind, LEGACY_LINK } from "./containerRules";
+import { containerKind, LEGACY_LINK, tallyReceives } from "./containerRules";
 import { CUSTOMS_CLEARED } from "./customs";
 import { positionLifecycle } from "./lifecycle";
-import { receiptOf } from "./positionReceipt";
+import { exportReceiptOf, receiptOf } from "./positionReceipt";
 import { isDomestic, releasePlate } from "./direction";
 import { DEFAULT_FREE_DAYS, isIsoDate, movementStorage, pragueDate, pragueStamp } from "./storage";
 import { customsDeadline, customsRegime, type CustomsRegime } from "./warehouseStockCustoms";
@@ -147,10 +147,12 @@ export function planStockSync(s: StockSyncState, opts: StockSyncOptions): StockS
   const ref = m.positionRef || m.gateRef;
   const regime = customsRegime(m);
   const receiptDay = receipt ? dayOf(receipt) : "";
-  const tally = tallied(house) && house.link.tallyOutcome === "received" ? house.link : null;
+  // Ticked Received, or Short with the colli that came: the stock line holds what was counted (W2).
+  const tally = tallied(house) && tallyReceives(house.link.tallyOutcome, house.link.tallyPieces) ? house.link : null;
   // Loose import cargo (a position with no house) received by its receipt: its counted pieces and
   // location, as a tally tick gives a house its own (Q19).
-  const counted = !house ? receiptOf(m.events ?? []) : null;
+  // Inbound (export) cargo: what its WH receipt counted and where it was put (Owl Council 2, W5).
+  const counted = (!house ? receiptOf(m.events ?? []) : null) ?? exportReceiptOf(m);
   const pieces = tally?.tallyPieces ?? counted?.pieces ?? m.colli;
   const countedLocation = (tally?.tallyLocation ?? counted?.location ?? "").trim().toUpperCase();
   const exportHouse = house && isExport(house) ? house : null;

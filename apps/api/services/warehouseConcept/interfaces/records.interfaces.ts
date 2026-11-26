@@ -84,6 +84,8 @@ export interface WarehouseContainerHouse {
   tickedBy: string;
   /** LCL: re-weighed before the tick (import) or the receipt (export). */
   needsReweigh: boolean;
+  /** LCL cargo: it can be re-weighed (an import house is not held for it). */
+  mayReweigh: boolean;
   /** The re-weighing that counts; null when none. */
   reweighKg: number | null;
   reweighFlagged: boolean;

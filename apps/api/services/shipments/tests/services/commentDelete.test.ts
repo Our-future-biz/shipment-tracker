@@ -13,6 +13,7 @@ vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommen
 vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAttachmentRepository: files }));
 vi.mock("../../services/attachment.service", () => ({ attachmentService }));
 vi.mock("../../services/shipment.service", () => ({ shipmentService }));
+vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: {} }));
 
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import { commentService } from "../../services/comment.service";

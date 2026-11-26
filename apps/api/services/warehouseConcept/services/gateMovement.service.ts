@@ -68,9 +68,9 @@ import {
 import { checkChangeProblem, legChangeProblem, mergeLegChange, TRIP_LEG_READ_ONLY, type GateCheckChange, type GateLegChange } from "./gateLegChange";
 import { reweighRepository } from "../repositories/reweigh.repository";
 import type { WarehouseReweighRecord } from "../schemas/warehouseReweigh.schema";
-import { needsReweigh, REWEIGH_FIRST, reweighOkSql } from "./reweigh";
+import { mayReweigh, needsReweigh, REWEIGH_FIRST, reweighOkSql } from "./reweigh";
 import { positionLifecycle } from "./lifecycle";
-import { RECEIPT_FIRST, RECEIPT_STAMP, receiptDateMoveRefusal, receiptMissing, tallyFirst, tallyMissing } from "./positionReceipt";
+import { countedText, exportReceiptFacts, RECEIPT_FIRST, RECEIPT_STAMP, receiptDateMoveRefusal, receiptMissing, receiptSuggestions, suggestionsNotice, tallyFirst, tallyMissing, type ReceiptFacts } from "./positionReceipt";
 import { correctionNeeded } from "./correction";
 import { checkEditEvents, customsEditEvents, legEditEvents } from "./gateEditEvents";
 import { BL_FROM_SHIPMENT, BL_GATE, blFollowsShipment } from "./releaseLines";
@@ -331,6 +331,7 @@ function toItem(
     ),
     container: house ? positionContainer(house) : null,
     needsReweigh: needsReweigh(m),
+    mayReweigh: mayReweigh(m),
     reweigh: reweighs[0] ?? null,
     reweighs,
     // As the release reads them: a transit Customs line passed by its MRN shows OK (mock council C1).
@@ -423,6 +424,8 @@ const armedSql = sql`${t.status} <> 'Refused' AND NOT ${clearedNeedsMrnSql} AND 
   AND (${t.overridden} OR NOT ${linkedOutboundCond} OR ${pickupLineOkSql})
   AND (${t.overridden} OR ${t.pickupShipmentId} IS NULL OR ${pickupLineOkSql})
   AND (${t.overridden} OR ${noOpenExceptionSql})`;
+/** A record whose cargo has left stays in the Gate Log's live list this many days after its last change (T4). */
+export const LIVE_LIST_DAYS = 30;
 const PICKUP_PIN_FROM_SHIPMENTS = "This movement uses the pick-up PIN from Shipments";
 
 const MRN_FIELDS = [
@@ -536,6 +539,8 @@ export interface StampOptions {
   clientRequestId?: string;
   /** A manager's reason to WH-release a job on prepayment that is not paid (services/releasePayment). */
   paymentOverrideReason?: string;
+  /** The WH receipt of inbound cargo: what was counted, its condition and where it was put (Owl Council 2, W5). */
+  receipt?: { pieces?: number | null; condition?: string | null; location?: string | null };
   /** A survey save: the saving person's role, and a manager's reason to save over a pass of cargo that has left (services/evidenceLock). */
   role?: string;
   evidenceReason?: string;
@@ -620,8 +625,14 @@ class GateMovementService {
   // Every record, with its related rows read for exactly those ids (itemsFor): a full read, kept
   // as it is - the Gate Log is one list the client filters, searches and counts as a whole (its
   // chips and totals), so a page of it would show other numbers. Paging it is a change of screen.
-  async list(companyId: string, opts: { archived?: boolean } = {}) {
-    const movements = opts.archived ? await gateMovementRepository.listArchived(companyId) : await gateMovementRepository.listAll(companyId);
+  // The Gate Log's list: the records whose cargo has not left plus those changed in the last
+  // LIVE_LIST_DAYS days (T4); `all` reads every record (history), `archived` the archive.
+  async list(companyId: string, opts: { archived?: boolean; all?: boolean } = {}) {
+    const movements = opts.archived
+      ? await gateMovementRepository.listArchived(companyId)
+      : opts.all
+        ? await gateMovementRepository.listAll(companyId)
+        : await gateMovementRepository.listLive(companyId, new Date(Date.now() - LIVE_LIST_DAYS * 86_400_000));
     return this.itemsFor(movements, companyId);
   }
 
@@ -1459,7 +1470,9 @@ class GateMovementService {
     }
     if (owed.length) await deliverDue(id);
     if (published) await deliverGateEvents(id);
-    const notice = opts.recordedAt ? `${stampLabel(m, kind)} stamped ${pragueHhmm(at)} (recorded offline, sent ${pragueHhmm(now)})` : "";
+    // An export receipt whose count differs, or whose condition is not Good, asks for the exception (as a tally tick does).
+    const counted = kind === "expReceipt" && opts.receipt ? suggestionsNotice(receiptSuggestions(m.colli, opts.receipt.pieces ?? null, opts.receipt.condition ?? ""), m.colli, opts.receipt.condition ?? "") : "";
+    const notice = [opts.recordedAt ? `${stampLabel(m, kind)} stamped ${pragueHhmm(at)} (recorded offline, sent ${pragueHhmm(now)})` : "", counted].filter(Boolean).join(" · ");
     return { movement: await this.get(id, companyId), outcome: "stamped", notice };
   }
 
@@ -1511,6 +1524,14 @@ class GateMovementService {
       ...offline,
       ...(own && requestId ? { requestId } : {}),
     });
+    let receiptFacts: ReceiptFacts | null = null;
+    if (kind === "expReceipt") {
+      try {
+        receiptFacts = exportReceiptFacts(opts.receipt);
+      } catch (err) {
+        throw APIError.invalidArgument((err as Error).message);
+      }
+    }
     const toWarehouse = sql`CASE WHEN ${t.status} = 'Expected' THEN 'In Warehouse' ELSE ${t.status} END`;
     // Export arrival: gate-in too when it is still empty, logged before the stamp itself.
     const arrival = (own: GateEvent) => ({
@@ -1567,7 +1588,13 @@ class GateMovementService {
           break;
         }
         case "expReceipt": {
-          const a = arrival(evt(kind, STAMP_LABEL.expReceipt, true));
+          // Counted, its condition and its place, kept on the stamp's own line (W5): the stock line opens with them.
+          const own: GateEvent & { receipt?: ReceiptFacts } = evt(kind, STAMP_LABEL.expReceipt, true);
+          if (receiptFacts) {
+            own.receipt = receiptFacts;
+            own.detail = [countedText(receiptFacts.pieces, m.colli, receiptFacts.condition, receiptFacts.location), own.detail].filter(Boolean).join(" · ");
+          }
+          const a = arrival(own);
           row = await gateMovementRepository.conditionalUpdate(
             id,
             companyId,

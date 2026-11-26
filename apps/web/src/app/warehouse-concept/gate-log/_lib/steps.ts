@@ -1,6 +1,7 @@
 import type { interfaces } from "@/lib/api/client";
 import { TERMS } from "../../_lib/glossary";
 import { inOnPickupRun } from "./transportLegs";
+import { tallyReceives } from "../../_lib/containerPlan";
 
 // The gate stamps as steps in process order, per direction:
 //   inbound (příjem):  Gate-in → Draft receipt → Receipt → Gate-out
@@ -61,7 +62,7 @@ export function containerHoldsRelease(m: Pick<interfaces.GateMovementItem, "visi
   if (m.leftAt) return { reason: `Left the warehouse in container ${c?.number ?? ""}`.trim(), needs: "container" };
   if (!c) return null;
   if (c.kind === "export" && c.stuffedAt) return { reason: `Stuffed in container ${c.number} — it leaves with the container's gate-out, not through ${TERMS.whRelease}`, needs: "container" };
-  if (m.visit === "výdej" && c.kind === "import" && c.tallyRequired && c.tallyOutcome !== "received") {
+  if (m.visit === "výdej" && c.kind === "import" && c.tallyRequired && !tallyReceives(c.tallyOutcome, c.tallyPieces)) {
     return { reason: `Not received yet — tick this house off at the stripping tally of container ${c.number} first`, needs: "tally" };
   }
   return null;

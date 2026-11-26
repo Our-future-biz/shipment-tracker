@@ -9,13 +9,18 @@ import { warehouseRecordsService as records } from "../services/warehouseRecords
 import { warehouseImportService } from "../services/warehouseImport.service";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
+import { warehouseStockLineTable as warehouseStockTable } from "../schemas/warehouseStock.schema";
 import { warehouseContainerPositionTable, warehouseContainerTable } from "../schemas/warehouseRecords.schema";
 
-const { shipmentUpdate } = vi.hoisted(() => ({ shipmentUpdate: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({})) }));
+const { shipmentUpdate, exceptionNotice } = vi.hoisted(() => ({
+  shipmentUpdate: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({})),
+  // The shipment's people told of an exception (Owl Council 2, W3 / S4): Shipments' internal call.
+  exceptionNotice: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({ posted: true })),
+}));
 vi.mock("~encore/clients", async () => {
   const { getShipment } = await import("./shipmentFakes");
   return {
-    shipments: { shipmentUpdate, shipmentGet: vi.fn(getShipment) },
+    shipments: { shipmentUpdate, shipmentGet: vi.fn(getShipment), _internalWarehouseExceptionNotice: exceptionNotice },
     invoicing: (await import("./shipmentFakes")).invoicingFake,
     auth: (await import("./authFake")).authFake([]),
   };
@@ -39,18 +44,24 @@ async function importContainer(n = 2) {
 beforeEach(() => {
   shipmentUpdate.mockReset();
   shipmentUpdate.mockImplementation(async () => ({}));
+  exceptionNotice.mockClear();
 });
 afterEach(() => vi.useRealTimers());
 
 describe("import stripping tally", () => {
-  it("refuses a tick before the container gate-in and an LCL tick before the re-weigh", async () => {
+  // Owl Council 2, W6: an import house is no longer held for the scale (thirty houses meant thirty trips to it).
+  it("refuses a tick before the container gate-in, and ticks an LCL house without a re-weigh", async () => {
     const { c, box, houses } = await importContainer(1);
     const h = houses[0]!;
     await expect(containerService.tally(box.id, c, user, "user", h.id, { outcome: "received" })).rejects.toThrow(/gate-in first/);
     await expect(reweighService.record(h.id, c, user, { weighedKg: 990 })).rejects.toThrow(/not arrived yet/);
-    await containerService.stamp(box.id, c, user, "user", "gateIn");
-    await expect(containerService.tally(box.id, c, user, "user", h.id, { outcome: "received" })).rejects.toThrow(/re-weighed before the tick-off/);
     expect(await outboxOf(h.id)).toEqual([]);
+    await containerService.stamp(box.id, c, user, "user", "gateIn");
+    const before = await gateMovementService.get(h.id, c);
+    expect(before).toMatchObject({ needsReweigh: false, mayReweigh: true });
+    expect((await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received", pieces: 10 })).outcome).toBe("done");
+    // It can still be weighed when the paperwork looks wrong.
+    expect((await reweighService.record(h.id, c, user, { weighedKg: 990 })).movement.reweigh).toMatchObject({ weighedKg: 990 });
   });
 
   it("ticks a house received: received date (Prague day), storage start, write-back with the WCZ ref", async () => {
@@ -93,11 +104,40 @@ describe("import stripping tally", () => {
       containerService.tally(box.id, c, user, "user", h.id, { outcome: "received" }, req),
     ]);
     expect([a.outcome, b.outcome].sort()).toEqual(["already_done", "done"]);
-    const other = await containerService.tally(box.id, c, user, "user", h.id, { outcome: "short", reason: "x" }, { clientRequestId: randomUUID() });
-    expect(other.outcome).toBe("done_by_someone_else");
+    // A second clerk who says the same is answered, and nothing more is written.
+    const same = await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received" }, { clientRequestId: randomUUID() });
+    expect(same).toMatchObject({ outcome: "done_by_someone_else", notice: expect.stringMatching(/^The house was already tallied \(Received\)/) });
     await expect(containerService.tally(box.id, c, user, "user", h.id, { outcome: "received" })).rejects.toThrow(/already tallied/);
     expect(await outboxOf(h.id)).toHaveLength(1);
-    expect((await gateMovementService.get(h.id, c)).events.filter((e) => e.kind === "tallyReceived")).toHaveLength(1);
+    const m = await gateMovementService.get(h.id, c);
+    expect(m.events.filter((e) => e.kind === "tallyReceived")).toHaveLength(1);
+    expect(m.openExceptions).toBe(0);
+  });
+
+  // Owl Council 2, T7: one phone said Received, the other Short, and the record kept one - the shortage dispute.
+  it("keeps a second count that differs beside the first, with an exception that holds the cargo", async () => {
+    const { c, box, houses } = await importContainer(1);
+    const h = houses[0]!;
+    await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received", pieces: 10 }, { clientRequestId: randomUUID() });
+    const req = { clientRequestId: randomUUID() };
+    await expect(containerService.tally(box.id, c, user, "user", h.id, { outcome: "short", reason: "I count fewer" }, req)).rejects.toThrow(/enter the colli counted/);
+    const second = await containerService.tally(box.id, c, user, "user", h.id, { outcome: "short", pieces: 8, reason: "two cartons missing" }, req);
+    expect(second.outcome).toBe("done_by_someone_else");
+    expect(second.notice).toMatch(/Your count differs \(Short, 8 colli.*both are kept, and a Short exception of 2 colli holds the cargo/);
+    let m = await gateMovementService.get(h.id, c);
+    // The first tally stands: received, with its count.
+    expect(m.container).toMatchObject({ tallyOutcome: "received", tallyPieces: 10 });
+    expect(m.receivedAt).not.toBeNull();
+    expect(m.exceptions).toEqual([expect.objectContaining({ type: "Short", pieces: 2, source: "tally", status: "open", note: expect.stringMatching(/^Two counts of this house differ — Received, 10 colli.*; Short, 8 colli/) })]);
+    expect(m.events.filter((e) => e.kind === "tallySecondCount")).toEqual([expect.objectContaining({ detail: expect.stringMatching(/^first count: Received, 10 colli.* · second count: Short, 8 colli.* · two cartons missing/) })]);
+    expect((await containerService.detail(box.id, c)).events.some((e) => e.kind === "tallySecondCount")).toBe(true);
+    // The same second count sent again (a retry from the phone) is kept once.
+    const again = await containerService.tally(box.id, c, user, "user", h.id, { outcome: "short", pieces: 8, reason: "two cartons missing" }, req);
+    expect(again.notice).toMatch(/Your count was kept beside it/);
+    m = await gateMovementService.get(h.id, c);
+    expect(m.exceptions).toHaveLength(1);
+    expect(m.events.filter((e) => e.kind === "tallySecondCount")).toHaveLength(1);
   });
 
   it("needs a reason for short / not arrived, suggests the exception and completes the stripping", async () => {
@@ -113,8 +153,30 @@ describe("import stripping tally", () => {
     expect(held.exceptions).toEqual([expect.objectContaining({ type: "Short", pieces: 3, note: "3 cartons missing", source: "tally", container: "MSKU 611 902-7", status: "open" })]);
     expect(short.container.status).toBe("Stripping");
     await expect(containerService.stamp(box.id, c, user, "user", "gateOut")).rejects.toThrow(/1 house not accounted for/);
-    // A short house is not received.
-    expect((await gateMovementService.get(a.id, c)).receivedAt).toBeNull();
+    // Owl Council 2, W2: a short house is received with the colli that came - its free time starts, the stock
+    // line holds the 7, its shipment gets the received date - and the Short exception holds its release.
+    expect(short.notice).toMatch(/Received with 7 colli/);
+    expect(held).toMatchObject({ status: "In Warehouse", openExceptions: 1 });
+    expect(held.receivedAt).not.toBeNull();
+    expect(held.storage).toMatchObject({ started: true, startSource: "tally" });
+    expect(held.container).toMatchObject({ tallyOutcome: "short", tallyPieces: 7 });
+    expect(held.events.find((e) => e.kind === "tallyReceived")).toMatchObject({ label: "Received short — 7 of 10 colli at the stripping tally of container MSKU 611 902-7" });
+    // The shipment's people are told of the exception through the outbox, as the one who tallied (W3 / S4).
+    const rows = await outboxOf(a.id);
+    expect(rows.map((r) => [r.kind, r.status]).sort()).toEqual([["exception", "sent"], ["received", "sent"]]);
+    expect(exceptionNotice).toHaveBeenCalledWith(
+      { shipmentId: a.shipmentId, type: "Short", pieces: 3, note: "3 cartons missing", container: "MSKU 611 902-7", ref: a.ref, held: true, idempotencyKey: rows.find((r) => r.kind === "exception")!.id },
+      { authData: { userID: user, companyID: c, role: "user" } },
+    );
+    expect(held.events.some((e) => e.kind === "exceptionToldQueued")).toBe(true);
+    const [line] = await db.select().from(warehouseStockTable).where(eq(warehouseStockTable.movementId, a.id));
+    expect(line).toMatchObject({ pieces: 7 });
+    await gateMovementRepository.update(a.id, c, { departureMrn: "26CZ51000012345678", releaseGates: held.releaseGates.map((g) => (g.g === "No open exceptions" ? g : { ...g, s: "OK" as const })) });
+    await expect(gateMovementService.stamp(a.id, c, user, "impRelease")).rejects.toThrow(/On hold/);
+    // Short is part of the house: no count, none, or all of it is not Short.
+    await expect(containerService.tally(box.id, c, user, "user", b.id, { outcome: "short", reason: "x" })).rejects.toThrow(/enter the colli counted/);
+    await expect(containerService.tally(box.id, c, user, "user", b.id, { outcome: "short", pieces: 0, reason: "x" })).rejects.toThrow(/Not arrived/);
+    await expect(containerService.tally(box.id, c, user, "user", b.id, { outcome: "short", pieces: 10, reason: "x" })).rejects.toThrow(/tick the house Received/);
     const notArrived = await containerService.tally(box.id, c, user, "user", b.id, { outcome: "not_arrived", reason: "not on the manifest" });
     expect(notArrived.container.status).toBe("Stripped");
     expect(notArrived.container.strippingCompletedAt).not.toBeNull();
@@ -152,6 +214,24 @@ describe("import stripping tally", () => {
     expect(m.events.map((e) => e.kind)).toEqual(expect.arrayContaining(["tallyVoided", "shipmentUpdateCancelled"]));
     expect((await outboxOf(h.id)).map((o) => o.status)).toEqual(["cancelled"]);
     expect(res.container.positions[0]).toMatchObject({ tallyOutcome: "", tickedAt: null });
+  });
+
+  // Owl Council 2, W2: voiding a Short takes back both what it received and the exception it opened.
+  it("voids a short tally: not received any more, its Short exception resolved, the stock line gone", async () => {
+    const { c, box, houses } = await importContainer(1);
+    const h = houses[0]!;
+    await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await containerService.tally(box.id, c, user, "user", h.id, { outcome: "short", pieces: 6, reason: "4 missing" });
+    expect((await gateMovementService.get(h.id, c)).receivedAt).not.toBeNull();
+    await containerService.voidTally(box.id, c, user, "manager", h.id, "counted the wrong pallet");
+    const m = await gateMovementService.get(h.id, c);
+    expect(m).toMatchObject({ receivedAt: null, loadInDate: "", status: "Expected", openExceptions: 0 });
+    expect(m.exceptions[0]).toMatchObject({ status: "resolved", resolutionNote: "Tally voided: counted the wrong pallet" });
+    expect(m.container).toMatchObject({ tallyOutcome: "", tallyPieces: null });
+    const lines = await db.select().from(warehouseStockTable).where(eq(warehouseStockTable.movementId, h.id));
+    expect(lines.every((l) => !!l.closedAt || !!l.deletedAt)).toBe(true);
+    // Tallied again, in full.
+    expect((await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received", pieces: 10 })).outcome).toBe("done");
   });
 
   it("logs that the shipment may need correcting when a voided tick already reached it", async () => {
