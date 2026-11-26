@@ -32,9 +32,12 @@ describe("Warehouse Concept's guard", () => {
   const service = readFileSync(join(MODULE, "encore.service.ts"), "utf8");
   const controllers = readdirSync(join(MODULE, "controllers")).filter((f) => f.endsWith(".ts"));
 
-  it("stands before every exposed endpoint, asking the caller's role", () => {
+  // Since the switch-over (Owl Council 2, M6) the rule is the module's own: a superadmin, or a
+  // company's people once the company is switched (services/switchOver, tested there).
+  it("stands before every exposed endpoint, asking the caller's role and the company's switch", () => {
     expect(service).toMatch(/middleware\(\{ target: \{ expose: true \} \}/);
-    expect(service).toMatch(/conceptCallRefusal\(getAuthData\(\)\?\.role\)/);
+    expect(service).toMatch(/warehouseConceptCallRefusal\(auth\?\.role, switched\)/);
+    expect(service).toMatch(/warehouseSwitchService\.switched\(auth\.companyID\)/);
     expect(service).toMatch(/APIError\.permissionDenied\(refusal\)/);
   });
 

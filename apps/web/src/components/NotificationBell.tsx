@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { canSeeConcepts } from "@/lib/concepts";
+import { useWarehouseMode } from "@/hooks/useWarehouseMode";
 import { useToast } from "@/lib/toast";
 import { useNoticeboard } from "@/hooks/useNoticeboard";
 import { useFxAlerts, useInvalidateFx } from "@/hooks/useFx";
@@ -287,10 +288,12 @@ export function NotificationBell() {
   const { toApprove: payablesToApprove, booked: payablesBooked, hasLoaded: payablesLoaded, seen: payableSeen } = useSupplierInvoiceNotices();
   // Warehouse Concept: hand-overs that failed for good and wait for a manager to send them again (Owl Council 2, T10).
   // Asked only for who sees the concept modules; 0 for everyone else.
+  const { switched: warehouseSwitched } = useWarehouseMode();
   const { data: handovers } = useQuery({
     queryKey: ["warehouse-concept-handovers-for-me"],
     queryFn: () => api.warehouseConcept.warehouseHandoversForMe(),
-    enabled: canSeeConcepts(user),
+    // A superadmin, and the managers of a company switched to Warehouse Concept (the endpoint is managers-only).
+    enabled: canSeeConcepts(user) || (warehouseSwitched && (user?.role === "admin" || user?.role === "manager")),
     refetchInterval: 60_000,
   });
   const handoversFailed = (handovers?.shipmentUpdatesFailed ?? 0) + (handovers?.truckingFailed ?? 0);

@@ -17,7 +17,7 @@ vi.mock("../../../lib/operationsNotice", () => notice);
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 // The Warehouse Concept's plates of the jobs whose live pick-up is the Concept's (mock council C2).
-const concept = vi.hoisted(() => ({ _internalConceptPickupPlates: vi.fn() }));
+const concept = vi.hoisted(() => ({ _internalConceptPickupPlates: vi.fn(), _internalSwitchedJobs: vi.fn(), _internalWarehouseSwitchState: vi.fn() }));
 vi.mock("~encore/clients", () => ({ warehouseConcept: concept }));
 
 import { pickupLicensePlates, remeasuredFigures, taskChanges, toSection, warehouseService } from "../services/warehouse.service";
@@ -41,6 +41,38 @@ describe("warehouse sections", () => {
     shipments.assertShipmentExists.mockRejectedValueOnce(new Error("Shipment not found"));
     await expect(warehouseService.patchSection(SHIPMENT, "job", COMPANY, [{ key: "notes", value: "x", expected: "" }])).rejects.toThrow("Shipment not found");
     expect(sections.patchKeys).not.toHaveBeenCalled();
+  });
+});
+
+// Owl Council 2, M6 / T2: once the company works in Warehouse Concept, a job that is a position there
+// has its warehouse details there - this module's sections of it are read-only.
+describe("the switch-over's fence", () => {
+  it("refuses saving the sections of a job whose warehouse work is in Warehouse Concept", async () => {
+    concept._internalSwitchedJobs.mockResolvedValue({ shipmentIds: [SHIPMENT], today: "2026-12-01" });
+    const refused = { code: "failed_precondition", message: expect.stringContaining("warehouse work is in Warehouse Concept") };
+    await expect(warehouseService.upsertSection(SHIPMENT, "pickup", COMPANY, {})).rejects.toMatchObject(refused);
+    await expect(warehouseService.patchSection(SHIPMENT, "job", COMPANY, [{ key: "notes", value: "x", expected: "" }])).rejects.toMatchObject(refused);
+    await expect(warehouseService.informOperations(SHIPMENT, COMPANY, "")).rejects.toMatchObject(refused);
+    expect(concept._internalSwitchedJobs).toHaveBeenCalledWith({ shipmentIds: [SHIPMENT] });
+    expect(sections.upsert).not.toHaveBeenCalled();
+    expect(sections.patchKeys).not.toHaveBeenCalled();
+  });
+
+  it("saves as before for any other job, and when Warehouse Concept does not answer", async () => {
+    sections.findByShipmentAndSection.mockResolvedValue({ id: "s1" });
+    sections.upsert.mockResolvedValue({ id: "s1", shipmentId: SHIPMENT, section: "pickup", data: {}, version: 1, createdAt: new Date(), updatedAt: new Date() });
+    concept._internalSwitchedJobs.mockResolvedValue({ shipmentIds: [], today: "2026-12-01" });
+    await warehouseService.upsertSection(SHIPMENT, "pickup", COMPANY, {});
+    concept._internalSwitchedJobs.mockRejectedValue(new Error("down"));
+    await warehouseService.upsertSection(SHIPMENT, "pickup", COMPANY, {});
+    expect(sections.upsert).toHaveBeenCalledTimes(2);
+  });
+
+  it("answers the company's switch for the screens, and Live when it can't be read", async () => {
+    concept._internalWarehouseSwitchState.mockResolvedValue({ mode: "concept", cutoverDay: "2026-12-01", switched: true });
+    expect(await warehouseService.mode()).toEqual({ mode: "concept", cutoverDay: "2026-12-01", switched: true });
+    concept._internalWarehouseSwitchState.mockRejectedValue(new Error("down"));
+    expect(await warehouseService.mode()).toEqual({ mode: "live", cutoverDay: "", switched: false });
   });
 });
 

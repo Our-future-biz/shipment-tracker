@@ -9,6 +9,17 @@ export interface ConceptUser {
 /** Whether `user` sees the concept modules. */
 export const canSeeConcepts = (user: ConceptUser | null | undefined): boolean => user?.role === "superadmin";
 
+/** The roles of a company that work in Warehouse Concept once the company is switched to it (the server's SWITCHED_ROLES). */
+export const SWITCHED_ROLES: readonly string[] = ["admin", "manager", "user"];
+
+/**
+ * Whether `user` sees Warehouse Concept (Owl Council 2, M6): a superadmin always - the prototype,
+ * and preparing a company's carry-over - and a company's own people once the company is switched
+ * to it and its cut-over day has come. Trucking Concept stays with canSeeConcepts.
+ */
+export const canSeeWarehouseConcept = (user: ConceptUser | null | undefined, switched: boolean): boolean =>
+  canSeeConcepts(user) || (switched && !!user && SWITCHED_ROLES.includes(user.role));
+
 /** The one page of Warehouse Concept open to more than superadmins: the warehouse managers' page. */
 export const WAREHOUSE_MANAGERS_PATH = "/warehouse-concept/managers";
 

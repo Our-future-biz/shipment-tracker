@@ -30,6 +30,8 @@ import { useSalesPermissions } from "@/hooks/useSalesPermissions";
 import { useSidebarState } from "@/hooks/useSidebarState";
 import { confirmLeave } from "@/app/warehouse-concept/_lib/useUnsavedGuard";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { useNavUser } from "@/hooks/useNavUser";
+import { SWITCHED_ROLES } from "@/lib/concepts";
 import { SALES_NAV, type SalesNavItem } from "@/app/sales/_lib/tabs";
 import { TARIFF_NAV } from "@/app/tariffs/_lib/tariffPages";
 import { ContainerHookIcon } from "@/components/icons/ContainerHookIcon";
@@ -55,6 +57,10 @@ export interface NavItem {
   description?: string;
   // If set, the item only shows for these roles.
   roles?: string[];
+  // Roles that see it too once their company is switched to Warehouse Concept.
+  switchedRoles?: string[];
+  // Not shown once the company is switched (its page is then listed elsewhere).
+  notWhenSwitched?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -121,10 +127,13 @@ const NAV_ITEMS: NavItem[] = [
     label: "Warehouse Concept",
     icon: PackageIcon,
     roles: ["superadmin"],
-    children: [{ path: "/warehouse-concept/managers", label: "Managers" }],
+    // Once the company is switched to it (Owl Council 2, M6), its own people work in it too.
+    switchedRoles: [...SWITCHED_ROLES],
+    children: [{ path: "/warehouse-concept/managers", label: "Managers", roles: MANAGER_ROLES }],
   },
-  // The same page for admins and managers, who don't see the rest of the concept module.
-  { path: "/warehouse-concept/managers", label: "Warehouse Managers", icon: ClipboardTextIcon, roles: ["admin", "manager"] },
+  // The same page for admins and managers, who don't see the rest of the concept module - until
+  // their company is switched: then it is under Warehouse Concept, as a superadmin has it.
+  { path: "/warehouse-concept/managers", label: "Warehouse Managers", icon: ClipboardTextIcon, roles: ["admin", "manager"], notWhenSwitched: true },
   { path: "/trucking", label: "Trucking Concept", icon: TruckIcon, roles: ["superadmin"] },
   {
     path: "/calendar",
@@ -140,24 +149,30 @@ const NAV_ITEMS: NavItem[] = [
   { path: "/loading-planner", label: "Loading Planner", icon: ShippingContainerIcon },
 ];
 
+/** The menu's user: the role, and whether their company is switched to Warehouse Concept (false when not known). */
+export type NavUser = { role: string; warehouseSwitched?: boolean };
+
 /** Hide role-restricted items the user can't access. */
-export function navItemVisible(item: Pick<NavItem, "roles">, user: { role: string } | null): boolean {
-  return !item.roles || (user != null && item.roles.includes(user.role));
+export function navItemVisible(item: Pick<NavItem, "roles" | "switchedRoles" | "notWhenSwitched">, user: NavUser | null): boolean {
+  if (item.notWhenSwitched && user?.warehouseSwitched) return false;
+  if (!item.roles) return true;
+  if (user == null) return false;
+  return item.roles.includes(user.role) || (!!user.warehouseSwitched && !!item.switchedRoles?.includes(user.role));
 }
 
 // The items `user`'s role lets them see, each still with every page under it.
-const itemsFor = (user: { role: string } | null) => NAV_ITEMS.filter((item) => navItemVisible(item, user));
+const itemsFor = (user: NavUser | null) => NAV_ITEMS.filter((item) => navItemVisible(item, user));
 
 // A section as `user` sees it: without the pages their role does not list. Left with none, it is a
 // plain item - no arrow, nothing to unfold, no flyout (Shipments for anyone but a manager).
-function withVisiblePages(item: NavItem, user: { role: string } | null): NavItem {
+function withVisiblePages(item: NavItem, user: NavUser | null): NavItem {
   if (!item.children?.some((c) => c.roles)) return item;
   const children = item.children.filter((c) => navItemVisible(c, user));
   return { ...item, children: children.length > 0 ? children : undefined };
 }
 
 /** The menu items `user` sees, each with the pages under it that `user` sees. */
-export const visibleNavItems = (user: { role: string } | null) => itemsFor(user).map((item) => withVisiblePages(item, user));
+export const visibleNavItems = (user: NavUser | null) => itemsFor(user).map((item) => withVisiblePages(item, user));
 
 /** The section at `path` (a menu item with pages under it), for its own page. */
 export const navSection = (path: string): NavItem | undefined => NAV_ITEMS.find((i) => i.children && i.path === path);
@@ -310,7 +325,7 @@ export function navLooks({ open, selected }: NavGroups, holding: string | null) 
  * under Warehouse Concept); a page their menu does not list takes the name it has in anyone's
  * (Shipments' Managers is "Managers" for a plain user too, as Sales' is).
  */
-export function navLabelOf(pathname: string, user: { role: string } | null): string | null {
+export function navLabelOf(pathname: string, user: NavUser | null): string | null {
   const path = pathname.replace(/\/$/, "");
   const owns = (i: NavItem) => navItemOwns(i, path);
   const item = itemsFor(user).find(owns) ?? NAV_ITEMS.find(owns);
@@ -326,7 +341,8 @@ export function AppSidebar() {
   const { canManageSales } = useSalesPermissions();
 
   // Hide role-restricted items, and pages under an item, the current user can't access.
-  const navItems = visibleNavItems(user);
+  const navUser = useNavUser();
+  const navItems = visibleNavItems(navUser);
   const holding = navGroupHolding(navItems, pathname);
 
   // The unfolded group and the one you last clicked (nextNavGroups). Arriving on a page resets them

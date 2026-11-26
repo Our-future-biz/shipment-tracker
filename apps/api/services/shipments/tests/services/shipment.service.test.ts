@@ -11,6 +11,8 @@ vi.mock("~encore/clients", () => ({
   invoicing: { invoicingImportQuote: vi.fn(), openInvoiceCount: vi.fn(), _internalShipmentBillingStart: vi.fn(), _internalInvoicedShipments: vi.fn(), _internalChargeCount: vi.fn(), _internalPaidSupplierInvoices: vi.fn(), _internalReleaseCheck: vi.fn(), _internalLateChargeShipments: vi.fn() },
   quotes: { salesQuoteGet: vi.fn(), _internalSalesQuoteData: vi.fn() },
   warehouse: { _internalPickupPlates: vi.fn(), warehouseSectionGet: vi.fn() },
+  // The switch-over's fence: which jobs have their warehouse work in Warehouse Concept (none, unless a test says so).
+  warehouseConcept: { _internalSwitchedJobs: vi.fn(async () => ({ shipmentIds: [] as string[], today: "" })) },
   holidays: { _internalHolidaysCzNational: vi.fn() },
 }));
 // The signed-in user, when there is one: the role decides whether the Warehouse Concept's plate is asked for.
@@ -2531,6 +2533,31 @@ describe("who may change a shipment's details", () => {
         await expect(asRole({ warehouseReleasedDate: today }, role)).rejects.toMatchObject({ code: "failed_precondition", message: RELEASED_BEFORE_RECEIVED });
       }
       await expect(asRole({ warehouseReceivedDate: earlier, warehouseReleasedDate: today }, "user")).resolves.toBeTruthy();
+    });
+
+    // Owl Council 2, M6 / T2: once the company works in Warehouse Concept, a job that is a position there has its
+    // dates set at the gate - a person's edit in Shipments (the live Warehouse's pages write them too) is refused.
+    it("refuses a person's change of the dates of a job whose warehouse work is in Warehouse Concept, and asks only when they change", async () => {
+      const { warehouseConcept } = await import("~encore/clients");
+      const switched = vi.mocked(warehouseConcept._internalSwitchedJobs);
+      atWarehouse(earlier);
+      switched.mockClear();
+      // The same day sent back is no change: Warehouse Concept is not asked.
+      await expect(asRole({ warehouseReceivedDate: earlier }, "user")).resolves.toBeTruthy();
+      expect(switched).not.toHaveBeenCalled();
+      switched.mockResolvedValue({ shipmentIds: [SHIPMENT], today });
+      for (const role of ["user", "manager", "admin"]) {
+        await expect(asRole({ warehouseReleasedDate: today }, role), role).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("warehouse work is in Warehouse Concept") });
+      }
+      expect(switched).toHaveBeenCalledWith({ shipmentIds: [SHIPMENT] });
+      // A job that is no position there, and a Warehouse Concept that does not answer: saved as before.
+      switched.mockResolvedValue({ shipmentIds: [], today });
+      await expect(asRole({ warehouseReleasedDate: today }, "user")).resolves.toBeTruthy();
+      atWarehouse(earlier);
+      switched.mockRejectedValue(new Error("down"));
+      await expect(asRole({ warehouseReleasedDate: today }, "user")).resolves.toBeTruthy();
+      switched.mockReset();
+      switched.mockResolvedValue({ shipmentIds: [], today: "" });
     });
 
     it("refuses a date that is no day", async () => {

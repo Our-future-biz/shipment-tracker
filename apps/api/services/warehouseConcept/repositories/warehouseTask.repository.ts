@@ -117,6 +117,17 @@ class WarehouseTaskRepository {
     return row ?? null;
   }
 
+  /** The shipments among these that are live positions of the company (the switch-over's fence). Ids that are not uuids match nothing. */
+  async liveShipmentIdsAmong(companyId: string, shipmentIds: string[]): Promise<string[]> {
+    const ids = [...new Set(shipmentIds.filter(isUuid))];
+    if (!ids.length) return [];
+    const rows = await db
+      .selectDistinct({ shipmentId: warehouseTaskTable.shipmentId })
+      .from(warehouseTaskTable)
+      .where(and(eq(warehouseTaskTable.companyId, companyId), inArray(warehouseTaskTable.shipmentId, ids), isNull(warehouseTaskTable.deletedAt)));
+    return rows.flatMap((r) => (r.shipmentId ? [r.shipmentId] : []));
+  }
+
   // Live task holding a reference, if any.
   async findLiveByRef(companyId: string, taskId: string, tx: Tx | typeof db = db): Promise<WarehouseTaskRecord | null> {
     const [row] = await tx

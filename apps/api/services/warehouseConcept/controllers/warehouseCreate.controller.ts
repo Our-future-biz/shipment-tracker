@@ -6,6 +6,8 @@ import { isUuid } from "../../../lib/uuid";
 import { warehouseImportService } from "../services/warehouseImport.service";
 import { toTaskItem } from "../services/warehouse.service";
 import { userName } from "../services/users";
+import { importRefusal } from "../services/switchOver";
+import { warehouseTaskRepository } from "../repositories/warehouseTask.repository";
 import type { WarehouseConceptTaskItem } from "../interfaces/interfaces";
 
 interface WarehouseConceptCreateRequest {
@@ -27,6 +29,9 @@ export const warehouseCreate = api(
     const { companyID, userID } = getAuthData()!;
     // Throws not_found unless the shipment exists in the caller's company.
     const { shipment } = await shipments.shipmentGet({ shipmentId: req.shipmentId });
+    // Cargo the warehouse already released is not brought in (Owl Council 2, M6 / T5); one already a position keeps it.
+    const refusal = importRefusal(shipment);
+    if (refusal && !(await warehouseTaskRepository.findLiveForShipment(companyID, shipment.id))) throw APIError.failedPrecondition(refusal);
     const { task, created } = await warehouseImportService.importOne(companyID, await userName(userID), shipment);
     return { task: toTaskItem(task), created };
   },

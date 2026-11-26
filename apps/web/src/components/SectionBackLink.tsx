@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useAuth } from "@/lib/auth/AuthContext";
+import { useNavUser } from "@/hooks/useNavUser";
 import { BackLink } from "./BackLink";
 import { navGroupHolding, visibleNavItems } from "./AppSidebar";
 
@@ -12,7 +12,7 @@ import { navGroupHolding, visibleNavItems } from "./AppSidebar";
  */
 export function SectionBackLink({ className = "" }: { className?: string }) {
   const pathname = usePathname().replace(/\/$/, "");
-  const { user } = useAuth();
+  const user = useNavUser();
   const items = visibleNavItems(user);
   const holding = navGroupHolding(items, pathname);
   const section = holding ? items.find((i) => i.path === holding) : undefined;

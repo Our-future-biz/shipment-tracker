@@ -8,7 +8,7 @@ import { apiFileUrl } from "@/lib/api";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import { remeasureSettled, useShipmentAlerts, type RemeasureInformed } from "@/hooks/useShipmentAlerts";
-import { useCanSeeConcepts } from "@/lib/auth/AuthContext";
+import { useCanSeeWarehouseConcept } from "@/hooks/useWarehouseMode";
 import { remeasurementHref } from "@/app/warehouse-concept/_components/remeasurementLinks";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { formatDateTime } from "@/lib/date";
@@ -102,7 +102,8 @@ const OPEN_IN = "shrink-0 flex items-center gap-1.5 text-[13px] font-semibold te
 // neither shows nor accepts them, so its alert leads to Warehouse Concept's Remeasurement for those
 // who see the concept modules, and for everyone else only says where the lines are.
 function RemeasuredAlert({ informed, shipmentId, onOpen }: { informed: RemeasureInformed; shipmentId: string; onOpen: () => void }) {
-  const canSeeConcepts = useCanSeeConcepts();
+  // A superadmin, or anybody of a company switched to Warehouse Concept (Owl Council 2, M6).
+  const { allowed: canSeeConcepts } = useCanSeeWarehouseConcept();
   const fromConcept = informed.source === "warehouseConcept";
   const against = informed.comparedWith === "declared" ? "declared" : "Cargo Details";
   // Settled since (council finding K3): accepted, or the shipment matches it now - said, in grey, and no new alert.

@@ -9,11 +9,11 @@ import { warehouseConcept } from "~encore/clients";
 const as = (role: string) => ({ authData: { userID: randomUUID(), companyID: randomUUID(), role } });
 
 describe("a call to Warehouse Concept's exposed endpoints", () => {
-  it("is refused for a user, a manager and an admin: the prototype is not open to them", async () => {
+  it("is refused for a user, a manager and an admin of a company that is not switched to it", async () => {
     for (const role of ["user", "manager", "admin"]) {
       await expect(warehouseConcept.gateMovementList({}, as(role)), role).rejects.toMatchObject({
         code: "permission_denied",
-        message: expect.stringContaining("Warehouse Concept is a prototype and is not open to your account."),
+        message: expect.stringContaining("Warehouse Concept is not open to your account."),
       });
       // An endpoint that names managers itself is behind the same guard.
       await expect(warehouseConcept.warehouseManagersCockpit(as(role)), role).rejects.toMatchObject({ code: "permission_denied" });

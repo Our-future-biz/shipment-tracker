@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { useNavUser } from "@/hooks/useNavUser";
 import { useSalesPermissions } from "@/hooks/useSalesPermissions";
 import { visibleNavItems } from "@/components/AppSidebar";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -243,10 +244,11 @@ function useSourceGroup<T>(source: Source<T>, q: string, limit: number, allowed 
  */
 export function useGlobalSearch(q: string, limit: number): SearchGroup[] {
   const { user } = useAuth();
+  const navUser = useNavUser();
   const { canManageSales } = useSalesPermissions();
   const pageHits: SearchHit[] =
     q.length >= MIN_QUERY
-      ? matchPages(menuPages(visibleNavItems(user), canManageSales), q, limit).map((p) => ({
+      ? matchPages(menuPages(visibleNavItems(navUser), canManageSales), q, limit).map((p) => ({
           key: `page-${p.path}`,
           href: p.path,
           title: p.label,

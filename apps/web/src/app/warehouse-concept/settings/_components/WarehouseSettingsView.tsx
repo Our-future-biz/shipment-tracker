@@ -13,6 +13,7 @@ import { isEmailAddress, normaliseList, recipientsProblem, splitAddresses } from
 import { useWarehouseSettings, type SupplierKind, type SupplierRecipients, type WarehouseSettings } from "@/hooks/useWarehouseSettings";
 import { HINT, LABEL_TEXT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { BackLink } from "@/components/BackLink";
+import { SwitchOverCard } from "./SwitchOverCard";
 
 // Warehouse settings: who gets the supplier e-mails (VGM, Survey, Remeasurement) — an on/off switch
 // and To / Cc per type — and the docks with their opening hours (the Dock Schedule grid and dock
@@ -156,6 +157,8 @@ export function WarehouseSettingsView() {
             description="E-mail sending is switched off for now (no e-mail provider is connected yet). A send fails with a clear message and nothing is marked as sent. Recipients can be set already."
           />
         )}
+
+        <SwitchOverCard />
 
         <Card title="Supplier e-mail" extra="Send VGM / Send survey / Send remeasurement on the Remeasurement / Release tab">
           <p className={`${HINT} mt-0 mb-3`}>

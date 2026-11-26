@@ -26,6 +26,8 @@ import { EXCEPTION_GATE } from "./osd";
 import { isManager, userName } from "./users";
 import { syncStockForMovement } from "./warehouseStockSync";
 import { copiedCargo } from "./copiedCargo";
+import { carriedReceivedDay, importRefusal } from "./switchOver";
+import { pragueDayStart } from "./storage";
 import { isUniqueViolation } from "../../../lib/db/errors";
 
 // Bringing shipments into the warehouse. Each shipment becomes a position (WCZ reference) and
@@ -168,19 +170,34 @@ export function linkedRecord(companyId: string, task: Pick<WarehouseTaskRecord, 
     by,
     detail: `${g.handling} · ${g.operationType} · ${g.customsMode}`,
   };
+  // Cargo the live Warehouse already received comes in with that day (Owl Council 2, M6 / T5: it came
+  // in as Expected, and the Concept's own receipt then wrote a new received date over the shipment's).
+  // Outbound cargo: the day is its "Received in warehouse" - its free time runs from it, and a count
+  // on the phone keeps it. Inbound cargo: the day is its gate-in, so the receipt still to be counted
+  // here writes no received date back.
+  const carried = carriedReceivedDay(s);
+  const carriedOver: Partial<NewGateMovementRecord> = !carried
+    ? {}
+    : g.visit === "výdej"
+      ? { loadInDate: carried, status: "In Warehouse" }
+      : { gateIn: pragueDayStart(carried), status: "In Warehouse" };
+  const carriedEvent: GateEvent[] = carried
+    ? [{ kind: "carriedOver", label: `Carried over from the Warehouse: received ${carried}`, at: now.toISOString(), by, detail: "The shipment's Warehouse Received day is kept — count the cargo and note its location" }]
+    : [];
   return {
     companyId,
     gateRef: task.taskId,
     warehouseTaskId: task.id,
     ...g,
     ...copiedFields(s),
+    ...carriedOver,
     transportLegs: normalizeLegs([]),
     checklist: DEFAULT_CHECKLIST,
     // Import rows are outbound and linked to the task's shipment: they wait for the pick-up PIN.
     releaseGates: defaultReleaseGates(g.handling, g.operationType, g.customsStatus, g.handling === "Import"),
     // …and that PIN stays required even if the task link goes away (see pickupShipmentId).
     pickupShipmentId: g.handling === "Import" ? (s.id ?? null) : null,
-    events: [event],
+    events: [event, ...carriedEvent],
     updatedBy: by,
     shipmentCheckedAt: now,
   };
@@ -222,6 +239,8 @@ class WarehouseImportService {
         let movementId: string | null;
         if (created || !(await gateMovementRepository.taskHasMovement(task.id, companyId, tx))) {
           movementId = (await gateMovementRepository.create(linkedRecord(companyId, task, s, by, now), tx)).id;
+          // Carried over as received: its stock line opens with it (nothing to do otherwise).
+          if (carriedReceivedDay(s)) await syncStockForMovement(tx, companyId, movementId, { by, why: "carried over from the Warehouse" });
         } else {
           movementId = await gateMovementRepository.liveIdForTask(task.id, companyId, tx);
         }
@@ -251,6 +270,12 @@ class WarehouseImportService {
       const base = { shipmentId, jobNumber: "", taskId: null, ref: "", movementId: null, reason: "" };
       if ("error" in f) {
         results.push({ ...base, outcome: "failed", reason: reasonOf(f.error) });
+        continue;
+      }
+      // Cargo the warehouse already released is not brought in (M6 / T5); one already a position keeps it.
+      const refusal = importRefusal(f.shipment);
+      if (refusal && !(await warehouseTaskRepository.findLiveForShipment(companyId, shipmentId))) {
+        results.push({ ...base, jobNumber: f.shipment.jobNumber ?? "", outcome: "failed", reason: refusal });
         continue;
       }
       try {

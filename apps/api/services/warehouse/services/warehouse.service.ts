@@ -7,6 +7,9 @@ import { assertShipmentExists } from "../../../lib/shipmentRefs";
 import { cargoNum, dimensionVolumePerPiece } from "../../../lib/cargoVolume";
 import { tellOperations, type RemeasuredFigures } from "../../../lib/operationsNotice";
 import { isUuid } from "../../../lib/uuid";
+
+/** Why a switched job's sections are not saved here. The words of Warehouse Concept's SWITCHED_JOB (services/switchOver). */
+export const SWITCHED_JOB = "This job's warehouse work is in Warehouse Concept — its warehouse dates and details are set there";
 import { warehouseTaskRepository } from "../repositories/warehouseTask.repository";
 import { warehouseSectionRepository, type SectionKeyWrite } from "../repositories/warehouseSection.repository";
 import type { NewWarehouseTaskRecord, WarehouseTaskRecord } from "../schemas/warehouseTask.schema";
@@ -294,6 +297,8 @@ class WarehouseService {
    */
   async pickupPlates(shipmentIds: string[], companyId: string, seesConcepts = false): Promise<{ shipmentId: string; licensePlate: string }[]> {
     if (shipmentIds.length === 0) return [];
+    // Also for everybody of a company switched to Warehouse Concept (Owl Council 2, M6): it is their warehouse then.
+    seesConcepts = seesConcepts || (await this.mode()).switched;
     const [rows, concept] = await Promise.all([
       warehouseSectionRepository.findManyBySection(shipmentIds, "pickup", companyId),
       seesConcepts ? conceptPlates(shipmentIds, companyId) : new Map<string, string>(),
@@ -302,11 +307,37 @@ class WarehouseService {
     return [...basic, ...[...concept].map(([shipmentId, licensePlate]) => ({ shipmentId, licensePlate }))].filter((p) => p.licensePlate);
   }
 
+  /**
+   * The switch-over's fence (Owl Council 2, M6 / T2): once the company works in Warehouse Concept, a
+   * job that is a position there has its warehouse details there - this module's sections of it
+   * are read-only. When Warehouse Concept can't be asked the save goes as before.
+   */
+  private async assertNotSwitched(shipmentId: string): Promise<void> {
+    let switched = false;
+    try {
+      switched = (await warehouseConcept._internalSwitchedJobs({ shipmentIds: [shipmentId] })).shipmentIds.includes(shipmentId);
+    } catch (err) {
+      log.warn(err, "warehouse: whether the job's warehouse work is in Warehouse Concept could not be asked; saved as before", { shipmentId });
+    }
+    if (switched) throw APIError.failedPrecondition(SWITCHED_JOB);
+  }
+
+  /** The caller's company's switch between this Warehouse and Warehouse Concept, for the screens ("live" when it can't be asked). */
+  async mode(): Promise<{ mode: string; cutoverDay: string; switched: boolean }> {
+    try {
+      return await warehouseConcept._internalWarehouseSwitchState();
+    } catch (err) {
+      log.warn(err, "warehouse: the company's warehouse switch could not be read; answered as live");
+      return { mode: "live", cutoverDay: "", switched: false };
+    }
+  }
+
   // A whole-section save (Pick-up). Shipment Details is saved field by field (patchSection): a
   // whole save of it from a page opened before would take back what others saved since.
   async upsertSection(shipmentId: string, section: string, companyId: string, data: unknown): Promise<WarehouseSectionItem> {
     const known = toSection(section);
     if (KEYED_SECTIONS.includes(known)) throw APIError.failedPrecondition("Shipment Details are saved field by field — reload the page and save again");
+    await this.assertNotSwitched(shipmentId);
     const existing = await warehouseSectionRepository.findByShipmentAndSection(shipmentId, known, companyId);
     if (!existing) await assertShipmentExists(shipmentId);
     return toSectionItem(await warehouseSectionRepository.upsert(shipmentId, known, companyId, data));
@@ -317,6 +348,7 @@ class WarehouseService {
     const known = toSection(section);
     checkChanges(known, changes);
     if (!isUuid(shipmentId)) throw APIError.invalidArgument("Not a shipment id");
+    await this.assertNotSwitched(shipmentId);
     // The shipment's first section: it must be a live shipment of the caller's company.
     if (!(await warehouseSectionRepository.findByShipmentAndSection(shipmentId, known, companyId))) await assertShipmentExists(shipmentId);
     return toSectionItem(settled(await warehouseSectionRepository.patchKeys(shipmentId, known, companyId, changes)));
@@ -334,6 +366,7 @@ class WarehouseService {
   async informOperations(shipmentId: string, companyId: string, expected: string): Promise<{ section: WarehouseSectionItem; tagged: string[] }> {
     if (!isUuid(shipmentId)) throw APIError.invalidArgument("Not a shipment id");
     if (typeof expected !== "string") throw APIError.invalidArgument("expected must be text");
+    await this.assertNotSwitched(shipmentId);
     let tagged: string[] = [];
     const res = await warehouseSectionRepository.patchKeys(
       shipmentId,

@@ -126,7 +126,28 @@ describe("the menu", () => {
   it("puts Managers under Warehouse Concept, which opens its own page", () => {
     const concept = visibleNavItems({ role: "superadmin" }).find((i) => i.label === "Warehouse Concept");
     expect(concept?.path).toBe("/warehouse-concept");
-    expect(concept?.children).toEqual([{ path: "/warehouse-concept/managers", label: "Managers" }]);
+    expect(concept?.children).toEqual([{ path: "/warehouse-concept/managers", label: "Managers", roles: ["superadmin", "admin", "manager"] }]);
+  });
+
+  // Owl Council 2, M6: once a company is switched to Warehouse Concept, its own people work in it.
+  it("shows Warehouse Concept to a switched company's people, with Managers for its managers only", () => {
+    const menu = (role: string, warehouseSwitched: boolean) => visibleNavItems({ role, warehouseSwitched });
+    const conceptOf = (role: string, switched: boolean) => menu(role, switched).find((i) => i.label === "Warehouse Concept");
+    for (const role of ["admin", "manager", "user"]) {
+      expect(conceptOf(role, false), role).toBeUndefined();
+      expect(conceptOf(role, true)?.path, role).toBe("/warehouse-concept");
+    }
+    expect(conceptOf("manager", true)?.children?.map((c) => c.label)).toEqual(["Managers"]);
+    // A plain user has no Managers page: the section is a plain item for them.
+    expect(conceptOf("user", true)?.children).toBeUndefined();
+    // The admins' own "Warehouse Managers" item goes once the page is under Warehouse Concept.
+    expect(menu("admin", false).map((i) => i.label)).toContain("Warehouse Managers");
+    expect(menu("admin", true).map((i) => i.label)).not.toContain("Warehouse Managers");
+    expect(navGroupHolding(menu("admin", true), "/warehouse-concept/managers")).toBe("/warehouse-concept");
+    // Trucking Concept is not part of the switch.
+    expect(menu("admin", true).map((i) => i.label)).not.toContain("Trucking Concept");
+    // A superadmin's menu is the same either way.
+    expect(menu("superadmin", true).map((i) => i.label)).toEqual(menu("superadmin", false).map((i) => i.label));
   });
 
   it("gives every section a page of its own: Sales, Tariffs and Finance list their pages there", () => {
@@ -378,5 +399,10 @@ describe("the menu", () => {
     expect(navItemVisible({ roles: ["admin"] }, { role: "user" })).toBe(false);
     expect(navItemVisible({}, { role: "user" })).toBe(true);
     expect(navItemVisible({ roles: ["superadmin"] }, null)).toBe(false);
+    // The switch adds roles to an item that names them, and hides an item that says so.
+    expect(navItemVisible({ roles: ["superadmin"], switchedRoles: ["user"] }, { role: "user", warehouseSwitched: true })).toBe(true);
+    expect(navItemVisible({ roles: ["superadmin"], switchedRoles: ["user"] }, { role: "user" })).toBe(false);
+    expect(navItemVisible({ roles: ["superadmin"] }, { role: "user", warehouseSwitched: true })).toBe(false);
+    expect(navItemVisible({ roles: ["admin"], notWhenSwitched: true }, { role: "admin", warehouseSwitched: true })).toBe(false);
   });
 });

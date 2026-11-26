@@ -6,7 +6,8 @@ import { canManageSales, shipmentFromQuoteBlocked, shipmentFromQuoteRefusal, shi
 import { isSalesReference, plainSalesReference, sameSalesReference } from "../../../lib/salesReference";
 import log from "encore.dev/log";
 import { coLoadingSailingService } from "./coLoadingSailing.service";
-import { auth, customers, invoicing, quotes, warehouse } from "~encore/clients";
+import { auth, customers, invoicing, quotes, warehouse, warehouseConcept } from "~encore/clients";
+import { changesWarehouseDates, SWITCHED_JOB } from "../lib/warehouseFence";
 import { asCompany } from "../../../lib/internalCall";
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
 import type { Tx } from "../db/db";
@@ -1081,6 +1082,21 @@ class ShipmentService {
   }
 
   /** The customs status the shipment shows, which follows its paperwork. */
+  /**
+   * Whether the job's warehouse work is in Warehouse Concept today (the caller's company is switched
+   * and the job is a position there): asked only when a person changes its warehouse dates. When
+   * Warehouse Concept can't be asked the save goes as before - a fence that fails must not stop the
+   * live Warehouse's work.
+   */
+  private async isSwitchedJob(shipmentId: string): Promise<boolean> {
+    try {
+      return (await warehouseConcept._internalSwitchedJobs({ shipmentIds: [shipmentId] })).shipmentIds.includes(shipmentId);
+    } catch (err) {
+      log.warn(err, "whether the job's warehouse work is in Warehouse Concept could not be asked: its warehouse dates are saved as before", { shipmentId });
+      return false;
+    }
+  }
+
   async customsStatusOf(shipment: { id: string; customsStatus: string }, companyId: string): Promise<string> {
     return (await this.customsStatusesOf([shipment], companyId)).get(shipment.id)!;
   }
@@ -1577,6 +1593,10 @@ class ShipmentService {
     assertBlDates(shipmentData, existing);
     await this.assertLoadTypeFitsMasterJob(existing, shipmentData);
     if (role !== undefined) assertWarehouseDates(existing, shipmentData, role);
+    // The switch-over's fence: a job whose warehouse work is in Warehouse Concept has its dates set at the gate there.
+    if (role !== undefined && changesWarehouseDates(existing, shipmentData as Record<string, unknown>) && (await this.isSwitchedJob(id))) {
+      throw APIError.failedPrecondition(SWITCHED_JOB);
+    }
     if (shipmentData.shippingLine !== undefined) shipmentData.carrierCode = carrierCodeOf(shipmentData.shippingLine);
     clearStaleTimes(shipmentData, existing);
     const users = usersOnce();
