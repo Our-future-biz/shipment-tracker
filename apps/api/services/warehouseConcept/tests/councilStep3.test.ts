@@ -32,7 +32,7 @@ beforeEach(async () => {
 // A stand-alone export position (cargo arriving, příjem) whose release gates are all OK.
 async function armedPosition(c = randomUUID()) {
   const { movement } = await warehouseImportService.createPosition(c, user, { handling: "Export", customsStatus: "Customs Cleared/Released", colli: 10, weightKg: 1000, measureCbm: 4 });
-  await gateMovementRepository.update(movement.id, c, { releaseGates: movement.releaseGates.map((g) => ({ ...g, s: "OK" as const })) });
+  await gateMovementRepository.update(movement.id, c, { releaseGates: movement.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
   await gateMovementService.stamp(movement.id, c, user, "gateIn");
   return { c, id: movement.id };
 }
@@ -104,7 +104,7 @@ describe("a container with T1 / RDT houses leaves only with their MRN (decision 
     // A supervisor override does not skip it: it is a customs control (Q18 (b)).
     await gateMovementService.override(id, c, user, "supervisor lets it go");
     await expect(containerService.stamp(box.id, c, user, "user", "gateOut")).rejects.toThrow(/with no MRN/);
-    await gateMovementRepository.update(id, c, { mrn: "26CZ5100001234A7" });
+    await gateMovementRepository.update(id, c, { mrn: "26CZ510000001234A7" });
     const out = await containerService.stamp(box.id, c, user, "user", "gateOut");
     expect(out.container.status).toBe("Gone out");
   });
@@ -117,7 +117,7 @@ describe("Storage settled goes back to Pending when storage becomes chargeable (
     await gateMovementRepository.update(movement.id, c, {
       loadInDate: addDays(pragueDate(new Date()), -20),
       status: "In Warehouse",
-      releaseGates: movement.releaseGates.map((g) => ({ ...g, s: "OK" as const })),
+      releaseGates: movement.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678",
     });
     return movement.id;
   }

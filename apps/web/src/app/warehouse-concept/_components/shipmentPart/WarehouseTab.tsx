@@ -128,7 +128,7 @@ export function WarehouseTab({ shipment, readOnly = false, pickupReadOnly = !rea
 
       {subTab === "pickup" && (
         <Card title="Pick-up">
-          <PickupSection ownerId={shipment.id} messageApi={messageApi} readOnly={pickupReadOnly} />
+          <PickupSection ownerId={shipment.id} messageApi={messageApi} readOnly={pickupReadOnly} reference={shipment.jobNumber ?? ""} />
         </Card>
       )}
     </div>

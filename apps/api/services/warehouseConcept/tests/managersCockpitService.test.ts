@@ -29,7 +29,7 @@ describe("Managers cockpit (database)", () => {
     await gateMovementService.refuse(refused.id, c, user, "no delivery order");
 
     const { movement: released } = await position(c, "Export");
-    await gateMovementRepository.update(released.id, c, { releaseGates: released.releaseGates.map((g) => ({ ...g, s: "OK" as const })) });
+    await gateMovementRepository.update(released.id, c, { releaseGates: released.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
     for (const kind of ["gateIn", "expDraft", "expReceipt", "impRelease"] as const) await gateMovementService.stamp(released.id, c, user, kind);
 
     const { movement: archived } = await position(c, "Export");

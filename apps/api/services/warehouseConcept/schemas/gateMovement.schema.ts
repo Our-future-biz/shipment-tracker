@@ -133,6 +133,10 @@ export const gateMovementTable = pgTable(
     measureCbm: numeric("measure_cbm", { precision: 12, scale: 3, mode: "number" }).notNull().default(0),
     customsDocs: text("customs_docs").notNull().default(""),
     mrn: text("mrn").notNull().default(""),
+    // The MRN of the document outbound goods leave under - the onward transit, or the declaration
+    // that released them - and who recorded it (Owl Council 2, C1 / C3). `mrn` is the arrival's.
+    departureMrn: text("departure_mrn").notNull().default(""),
+    departureMrnBy: text("departure_mrn_by").notNull().default(""),
     customsStatus: text("customs_status").$type<GateCustomsStatus>().notNull().default("Waiting For Commercial Paperwork"),
     freightMode: text("freight_mode").notNull().default(""),
     loadType: text("load_type").notNull().default(""),

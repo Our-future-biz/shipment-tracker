@@ -12,7 +12,8 @@ import {
 import { customsClock, type CustomsRegime } from "./warehouseStockCustoms";
 import { previewStockSync, syncStockForMovements } from "./warehouseStockSync";
 import { isBareDischargeHow } from "./warehouseStockPlan";
-import { userName } from "./users";
+import { isManager, userName } from "./users";
+import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import type {
   warehouseBondedEntryTable,
   warehouseStockLineTable,
@@ -470,9 +471,21 @@ class WarehouseStockService {
 
   // An automatic entry follows the gate record; only a missing MRN or discharge reference is
   // filled in here.
-  async updateBonded(id: string, companyId: string, input: WarehouseBondedEntryInput) {
+  // A hand-made customs entry is changed or deleted by a manager only, and the position it belongs
+  // to keeps a History line of it (Owl Council 2, C6: anyone could edit or delete one, with no trace).
+  private async manualEntryChange(cur: { source: string; movementId: string | null; mrn: string; job: string }, companyId: string, userId: string, role: string, what: "changed" | "deleted") {
+    if (cur.source === "auto") return;
+    if (!isManager(role)) throw APIError.permissionDenied(`A hand-made customs entry is ${what === "deleted" ? "deleted" : "changed"} by a manager only`);
+    if (!cur.movementId) return;
+    await gateMovementRepository.appendEvents(cur.movementId, companyId, [
+      { kind: "customsEntryChanged", label: `Hand-made customs entry ${what}`, at: new Date().toISOString(), by: await userName(userId), detail: cur.mrn ? `MRN ${cur.mrn}` : cur.job },
+    ]);
+  }
+
+  async updateBonded(id: string, companyId: string, input: WarehouseBondedEntryInput, userId = "", role = "user") {
     const cur = await bondedEntryRepository.getByIdForCompany(id, companyId);
     if (!cur) throw notFound("Bonded entry");
+    await this.manualEntryChange(cur, companyId, userId, role, "changed");
     let patch: Partial<typeof warehouseBondedEntryTable.$inferInsert>;
     if (cur.source === "auto") {
       const labels: Record<string, string> = { job: "House job", consignee: "Consignee", procedure: "Procedure", entryDate: "Entry date", pieces: "Colli", weightKg: "Gross weight", customsValue: "Customs value", discharge: "Discharge", balance: "Balance" };
@@ -509,10 +522,11 @@ class WarehouseStockService {
     return this.bondedById(id, companyId);
   }
 
-  async deleteBonded(id: string, companyId: string) {
+  async deleteBonded(id: string, companyId: string, userId = "", role = "user") {
     const cur = await bondedEntryRepository.getByIdForCompany(id, companyId);
     if (!cur) throw notFound("Bonded entry");
     if (cur.source === "auto") throw APIError.failedPrecondition("This customs entry follows the gate record — it is discharged when the position leaves");
+    await this.manualEntryChange(cur, companyId, userId, role, "deleted");
     if (!(await bondedEntryRepository.softDeleteForCompany(id, companyId))) throw notFound("Bonded entry");
   }
 }

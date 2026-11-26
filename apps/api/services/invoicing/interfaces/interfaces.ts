@@ -1736,6 +1736,12 @@ export interface ReleaseCheckInternalResponse extends ReleaseCheckResponse {
    * invoices say. Absent when it was checked.
    */
   prepaymentUninvoicedUnchecked?: boolean;
+  /**
+   * True when nothing is priced on the job: no selling line with a value and no invoice (Owl Council 2, F8). A fact
+   * only - the stops above are as they were; Warehouse Concept's gate holds the release of such a job of a
+   * prepayment customer. Absent when something is priced.
+   */
+  nothingPriced?: boolean;
 }
 
 /** What a customer owes per Invoicing's own figures (the credit warning, mock test council m5). */

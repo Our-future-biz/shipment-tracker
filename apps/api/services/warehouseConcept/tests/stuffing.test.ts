@@ -211,7 +211,7 @@ describe("export stuffing plan", () => {
     await containerService.stamp(box.id, c, user, "user", "gateIn");
     for (const h of houses) {
       const row = await gateMovementService.get(h.id, c);
-      await gateMovementRepository.update(h.id, c, { releaseGates: row.releaseGates.map((g) => ({ ...g, s: "OK" as const })) });
+      await gateMovementRepository.update(h.id, c, { releaseGates: row.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
     }
     for (const h of houses.slice(0, 2)) {
       await Promise.allSettled([containerService.setStuffed(box.id, c, user, h.id, true), gateMovementService.stamp(h.id, c, user, "impRelease")]);

@@ -85,10 +85,10 @@ describe("stock line from the gate", () => {
   });
 
   it("a T1 position opens a bonded entry at the receipt; customs cleared discharges it", async () => {
-    const { c, id } = await inbound({ customsMode: "T1", mrn: "26CZ5100001234A7" });
+    const { c, id } = await inbound({ customsMode: "T1", mrn: "26CZ510000001234A7" });
     await gateMovementService.stamp(id, c, user, "expReceipt");
     const [entry] = await entriesOf(c, id);
-    expect(entry).toMatchObject({ source: "auto", regime: "Transit T1", mrn: "26CZ5100001234A7", balance: 8, dischargedAt: null });
+    expect(entry).toMatchObject({ source: "auto", regime: "Transit T1", mrn: "26CZ510000001234A7", balance: 8, dischargedAt: null });
     expect(entry!.deadline).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     const [b] = await stock.listBonded(c);
     expect(b).toMatchObject({ status: "In stock", customsClock: { regime: "Transit T1", state: "ok", daysUnderControl: 1 } });
@@ -189,7 +189,7 @@ describe("export container: stuffing, gate-out and its void", () => {
     const c = randomUUID();
     const [r] = await warehouseImportService.importShipments(c, user, [randomUUID()]);
     const id = r!.movementId!;
-    await gateMovementRepository.update(id, c, { visit: "příjem", handling: "Export", colli: 4, weightKg: 2000, measureCbm: 6, customsMode: "T1", mrn: "26CZ5100009999A1" });
+    await gateMovementRepository.update(id, c, { visit: "příjem", handling: "Export", colli: 4, weightKg: 2000, measureCbm: 6, customsMode: "T1", mrn: "26CZ510000009999A1" });
     await gateMovementService.stamp(id, c, user, "expDraft");
     await reweighService.record(id, c, user, { weighedKg: 2000 });
     await gateMovementService.stamp(id, c, user, "expReceipt");
@@ -218,7 +218,7 @@ describe("export container: stuffing, gate-out and its void", () => {
     expect(moreEntries).toEqual([]);
     expect(discharged).toMatchObject({ id: entry!.id, balance: 0 });
     expect(discharged!.dischargedAt).not.toBeNull();
-    expect(discharged!.dischargeRef).toContain("26CZ5100009999A1");
+    expect(discharged!.dischargeRef).toContain("26CZ510000009999A1");
     expect(discharged!.discharge).toContain("TGHU 777 000-1");
 
     await containerService.voidStamp(box.id, c, user, "manager", "gateOut", "wrong truck");
@@ -239,7 +239,7 @@ describe("customs status from the shipment", () => {
     shipmentData.set(s, { customsProcedure: "T1", customsStatus: "Paperwork Verified" });
     const [r] = await warehouseImportService.importShipments(c, user, [s]);
     const id = r!.movementId!;
-    await gateMovementService.update(id, c, user, { colli: 5, mrn: "26CZ5100001111A1", loadInDate: "2026-10-10" });
+    await gateMovementService.update(id, c, user, { colli: 5, mrn: "26CZ510000001111A1", loadInDate: "2026-10-10" });
     const [entry] = await entriesOf(c, id);
     expect(entry).toMatchObject({ source: "auto", regime: "Transit T1", balance: 5, dischargedAt: null });
     return { c, s, id, entry: entry! };

@@ -110,13 +110,14 @@ export const houseReleaseOkSql = sql`(${t.leftAt} IS NULL AND NOT EXISTS (
       OR (c.direction <> 'Loading' AND ${t.visit} = 'výdej' AND p.added_by <> ${LEGACY_LINK} AND p.tally_outcome <> 'received'))))`;
 
 /**
- * receiptMissing in SQL, on the movement being released: loose import cargo (no container house,
- * no container number, not an FCL / container-yard operation — isLooseImport) is received (its
- * receipt or the typed "Received in warehouse" date) before its WH release (Q19).
+ * receiptMissing and tallyMissing in SQL, on the movement being released: import cargo that is no
+ * container house and not an FCL / container-yard operation is received - its receipt, or the typed
+ * "Received in warehouse" date - before its WH release (Q19). A container number alone is no
+ * receipt (Owl Council 2, W1): a consol box's house that was never built as one waits too.
  */
 export const looseReceivedOkSql = sql`(${t.visit} <> 'výdej' OR ${t.receivedAt} IS NOT NULL OR ${t.leftAt} IS NOT NULL
   OR ${t.loadInDate} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-  OR btrim(${t.containerNumber}) <> '' OR ${t.operationType} ~ '^(FCL|Container yard)'
+  OR ${t.operationType} ~ '^(FCL|Container yard)'
   OR EXISTS (SELECT 1 FROM ${cp} p JOIN ${ct} c ON c.id = p.container_id AND c.deleted_at IS NULL
     WHERE p.movement_id = ${t.id} AND p.deleted_at IS NULL))`;
 

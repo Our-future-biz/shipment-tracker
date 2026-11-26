@@ -30,7 +30,7 @@ describe("Reports KPIs (database)", () => {
       weightKg: 1000,
       measureCbm: 4,
     });
-    await gateMovementRepository.update(movement.id, c, { releaseGates: movement.releaseGates.map((g) => ({ ...g, s: "OK" as const })) });
+    await gateMovementRepository.update(movement.id, c, { releaseGates: movement.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
     for (const kind of ["gateIn", "expDraft", "expReceipt", "impRelease"] as const) await gateMovementService.stamp(movement.id, c, user, kind);
 
     const today = pragueDate(new Date());

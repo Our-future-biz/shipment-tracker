@@ -104,9 +104,12 @@ describe("movements and bonded register", () => {
     await expect(svc.recordMovement(c, user, { type: "Teleport" })).rejects.toThrow(/Movement type/);
     expect(await svc.listMovements(c)).toHaveLength(3);
 
-    const entry = await svc.createBonded(c, { mrn: "26cz5100001234a7", job: "WCZ2026081301", entryDate: "2026-08-13", pieces: 3 });
-    expect(entry).toMatchObject({ mrn: "26CZ5100001234A7", balance: 3, status: "In stock" });
-    expect(await svc.updateBonded(entry.id, c, { balance: 0, discharge: "2026-08-20 · 40 00 release" })).toMatchObject({ status: "Discharged" });
+    const entry = await svc.createBonded(c, { mrn: "26cz510000001234a7", job: "WCZ2026081301", entryDate: "2026-08-13", pieces: 3 });
+    expect(entry).toMatchObject({ mrn: "26CZ510000001234A7", balance: 3, status: "In stock" });
+    // Owl Council 2, C6: a hand-made customs entry is changed and deleted by a manager only.
+    await expect(svc.updateBonded(entry.id, c, { balance: 0 }, user, "user")).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(svc.deleteBonded(entry.id, c, user, "user")).rejects.toMatchObject({ code: "permission_denied" });
+    expect(await svc.updateBonded(entry.id, c, { balance: 0, discharge: "2026-08-20 · 40 00 release" }, user, "manager")).toMatchObject({ status: "Discharged" });
     await expect(svc.createBonded(c, { mrn: " " })).rejects.toThrow(/required/);
   });
 });

@@ -8,6 +8,8 @@ import {
   receiptBlocked,
   receiptDateMoveRefusal,
   receiptMissing,
+  tallyFirst,
+  tallyMissing,
   receiptOf,
   receiptPiecesRefusal,
   receiptSuggestions,
@@ -116,6 +118,28 @@ describe("the WH release of loose import cargo waits for its receipt", () => {
     }
     expect(isLooseImport({ ...lcl, containerNumber: "  " }, false)).toBe(true);
     expect(isLooseImport({ ...lcl, operationType: "Cargo storage" }, false)).toBe(true);
+  });
+});
+
+// Owl Council 2, W1: every sea LCL import carries its box's container number, and that number alone
+// passed the release's "received" check.
+describe("an import house of a consol box that nobody received", () => {
+  const house = { visit: "výdej", receivedAt: null, loadInDate: "", impRelease: null, leftAt: null, operationType: "LCL consolidation", containerNumber: "MSKU6119027" };
+  it("waits at the WH release: a container number is no receipt", () => {
+    expect(receiptMissing(house, false)).toBe(false);
+    expect(tallyMissing(house, false)).toBe(true);
+    expect(tallyMissing({ ...house, operationType: "Cargo storage" }, false)).toBe(true);
+    expect(tallyFirst(" MSKU6119027 ")).toContain("container MSKU6119027:");
+  });
+  it("passes once it is received: a tally tick, a receipt, or the typed date", () => {
+    expect(tallyMissing({ ...house, receivedAt: new Date() }, false)).toBe(false);
+    expect(tallyMissing({ ...house, loadInDate: "2026-11-20" }, false)).toBe(false);
+  });
+  it("leaves alone a house built on its container (the tally holds it), a full container, the yard, cargo with no number, inbound and released cargo", () => {
+    expect(tallyMissing(house, true)).toBe(false);
+    for (const over of [{ operationType: "FCL stripping" }, { operationType: "Container yard storage" }, { operationType: "FCL transload (cross-stuff)" }, { containerNumber: "" }, { containerNumber: "  " }, { visit: "příjem" }, { impRelease: new Date() }, { leftAt: new Date() }]) {
+      expect(tallyMissing({ ...house, ...over }, false), JSON.stringify(over)).toBe(false);
+    }
   });
 });
 

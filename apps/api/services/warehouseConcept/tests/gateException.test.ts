@@ -35,7 +35,7 @@ async function armedPosition() {
     weightKg: 1000,
     measureCbm: 4,
   });
-  await gateMovementRepository.update(movement.id, c, { releaseGates: movement.releaseGates.map((g) => ({ ...g, s: "OK" as const })) });
+  await gateMovementRepository.update(movement.id, c, { releaseGates: movement.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
   const m = await gateMovementService.stamp(movement.id, c, user, "gateIn");
   expect(m.armed).toBe(true);
   return { c, id: movement.id, taskId: task.id };
@@ -70,11 +70,14 @@ describe("damage / short / over exceptions", () => {
     await expect(gateMovementService.setReleaseGate(id, c, user, EXCEPTION_GATE, true)).rejects.toThrow(/resolve the exception/);
 
     await expect(gateExceptionService.resolve(id, m.exceptions[0]!.id, c, user, " ")).rejects.toThrow(/note is required/);
-    m = await gateExceptionService.resolve(id, m.exceptions[0]!.id, c, user, "repacked, customer agreed");
+    // Owl Council 2, W4: a hold is resolved by the record's Shipment Owner or a manager, not by whoever stands at the gate.
+    await expect(gateExceptionService.resolve(id, m.exceptions[0]!.id, c, user, "looks fine")).rejects.toMatchObject({ code: "permission_denied", message: expect.stringMatching(/Shipment Owner or a manager/) });
+    expect((await gateMovementService.get(id, c)).openExceptions).toBe(1);
+    m = await gateExceptionService.resolve(id, m.exceptions[0]!.id, c, user, "repacked, customer agreed", "manager");
     expect(line(m)).toMatchObject({ s: "OK", note: expect.stringMatching(/^resolved /) });
     expect(m).toMatchObject({ openExceptions: 0 });
     expect(m.exceptions[0]).toMatchObject({ status: "resolved", resolutionNote: "repacked, customer agreed" });
-    await expect(gateExceptionService.resolve(id, m.exceptions[0]!.id, c, user, "again")).rejects.toThrow(/already resolved/);
+    await expect(gateExceptionService.resolve(id, m.exceptions[0]!.id, c, user, "again", "manager")).rejects.toThrow(/already resolved/);
     expect((await gateMovementService.stamp(id, c, user, "impRelease")).impRelease).not.toBeNull();
   });
 
@@ -95,7 +98,7 @@ describe("damage / short / over exceptions", () => {
     ]);
     let m = await gateMovementService.get(id, c);
     expect(line(m)!.note).toMatch(/^2 open: /);
-    await Promise.all(m.exceptions.map((e) => gateExceptionService.resolve(id, e.id, c, user, "counted again")));
+    await Promise.all(m.exceptions.map((e) => gateExceptionService.resolve(id, e.id, c, user, "counted again", "manager")));
     m = await gateMovementService.get(id, c);
     expect(line(m)!.s).toBe("OK");
     expect(m.armed).toBe(true);

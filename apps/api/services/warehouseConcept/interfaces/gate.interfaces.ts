@@ -388,6 +388,9 @@ export interface GateMovementItem {
   measureCbm: number;
   customsDocs: string;
   mrn: string;
+  /** The MRN of the document outbound goods leave under (the onward transit, or the release declaration), and who recorded it. */
+  departureMrn: string;
+  departureMrnBy: string;
   customsStatus: string;
   freightMode: string;
   loadType: string;
@@ -558,6 +561,7 @@ export interface GateMovementInput {
   measureCbm?: number & Min<0>;
   customsDocs?: string;
   mrn?: string;
+  departureMrn?: string;
   customsStatus?: GateCustomsStatus;
   freightMode?: string;
   loadType?: string;

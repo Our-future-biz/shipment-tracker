@@ -7267,11 +7267,21 @@ export namespace warehouseConcept {
             return await resp.json() as controllers.GateFileContentResponse
         }
 
-        public async gateFileDelete(id: string, fileId: string): Promise<{
+        public async gateFileDelete(id: string, fileId: string, params: {
+    /**
+     * A manager's reason, needed once the cargo has left (Owl Council 2, C6).
+     */
+    reason?: string
+} = {}): Promise<{
     ok: boolean
 }> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                reason: params.reason,
+            })
+
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse-concept/gate/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}`)
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse-concept/gate/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}`, undefined, {query})
             return await resp.json() as {
     ok: boolean
 }
@@ -7609,6 +7619,19 @@ export namespace warehouseConcept {
         /**
          * Manager: voids a wrong stamp with a reason (logged). The shipment is not changed back.
          */
+        /**
+         * Manager: sets the time the truck really left on a WH release stamped later (Owl Council 2, W11) -
+         * earlier than the stamp, at most 24 hours, with a reason; logged with what it was.
+         */
+        public async gateMovementReleaseTime(id: string, params: {
+    releasedAt: string
+    reason: string
+}): Promise<controllers.GateMovementResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/release-time`, JSON.stringify(params))
+            return await resp.json() as controllers.GateMovementResponse
+        }
+
         public async gateMovementVoidStamp(id: string, params: {
     kind: services.StampKind
     reason: string
@@ -10462,6 +10485,7 @@ export namespace controllers {
         measureCbm?: number
         customsDocs?: string
         mrn?: string
+        departureMrn?: string
         customsStatus?: interfaces.GateCustomsStatus
         freightMode?: string
         loadType?: string
@@ -10540,6 +10564,11 @@ export namespace controllers {
         receivedDateReason?: string
 
         /**
+         * Required (managers only) to change the customs procedure or a recorded MRN of a position linked to a shipment (Owl Council 2, C1).
+         */
+        customsChangeReason?: string
+
+        /**
          * One transport leg's changed fields only, merged into the legs as stored (the gate job's field
          * saves send this instead of the whole `transportLegs`, so a quick second save never undoes the first).
          */
@@ -10570,6 +10599,7 @@ export namespace controllers {
         measureCbm?: number
         customsDocs?: string
         mrn?: string
+        departureMrn?: string
         customsStatus?: interfaces.GateCustomsStatus
         freightMode?: string
         loadType?: string
@@ -10707,6 +10737,11 @@ export namespace controllers {
          * Floor mode: id of this request (UUID); the same id sent again changes nothing.
          */
         clientRequestId?: string
+
+        /**
+         * A manager's reason to save over a pass of cargo that has left (Owl Council 2, C6).
+         */
+        evidenceReason?: string
     }
 
     export interface GateSurveySaveResponse {
@@ -19650,6 +19685,11 @@ export namespace interfaces {
         measureCbm: number
         customsDocs: string
         mrn: string
+        /**
+         * The MRN of the document outbound goods leave under (the onward transit, or the release declaration), and who recorded it.
+         */
+        departureMrn: string
+        departureMrnBy: string
         customsStatus: string
         freightMode: string
         loadType: string

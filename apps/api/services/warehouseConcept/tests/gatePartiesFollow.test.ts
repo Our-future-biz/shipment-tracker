@@ -53,7 +53,7 @@ async function linked(c = randomUUID()) {
   shipmentData.set(s, BASE);
   const [r] = await warehouseImportService.importShipments(c, user, [s]);
   const id = r!.movementId!;
-  await gateMovementService.update(id, c, user, { colli: 5, mrn: "26CZ5100001111A1", loadInDate: "2026-10-10" });
+  await gateMovementService.update(id, c, user, { colli: 5, mrn: "26CZ510000001111A1", loadInDate: "2026-10-10" });
   await records.createDockSlot(c, { movementId: id, date: DAY, time: "08:00", dock: `Dock ${++doors}` });
   await records.createDockSlot(c, { movementId: id, date: DAY, time: "10:00", dock: `Dock ${++doors}`, party: "Haulier Novák" });
   expect(await partiesOfSlots(c, id)).toEqual(["Ravak", "Haulier Novák"]);

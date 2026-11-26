@@ -67,7 +67,7 @@ describe("receipt of loose import cargo (Q19)", () => {
   it("holds the WH release until the receipt; the receipt then starts the clock, counts the stock and keeps its date", async () => {
     const { c, id } = await loosePosition();
     const m = await gateMovementService.get(id, c);
-    await gateMovementRepository.update(id, c, { releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })) });
+    await gateMovementRepository.update(id, c, { releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
     // The truck that collects the cargo waits for the receipt on the server too, as the web's steps show it.
     await expect(gateMovementService.stamp(id, c, user, "gateIn")).rejects.toThrow(/Not received yet — record the receipt first/);
     await expect(gateMovementService.stamp(id, c, user, "impRelease")).rejects.toThrow(/Not received yet — record the receipt first/);
@@ -90,21 +90,40 @@ describe("receipt of loose import cargo (Q19)", () => {
     const res = await gateMovementService.stamp(id, c, user, "gateIn");
     expect(res.events.at(-1)).toMatchObject({ kind: "gateIn", label: "Gate-in" });
     // The WH release still waits for the receipt.
-    await gateMovementRepository.update(id, c, { releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })) });
+    await gateMovementRepository.update(id, c, { releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
     await expect(gateMovementService.stamp(id, c, user, "impRelease")).rejects.toThrow(/Not received yet — record the receipt first/);
   });
 
   // Review of step 7: Import FCL cargo comes in its container even with no container house here.
-  it("cargo that comes in a container (FCL stripping, a container number) has no loose-cargo receipt and no wait for one", async () => {
-    for (const over of [{ operationType: "FCL stripping" as const }, { containerNumber: "MSKU6119027" }]) {
-      const { c, id } = await loosePosition();
-      await gateMovementRepository.update(id, c, over);
-      await expect(positionReceiptService.record(id, c, user, "user", { pieces: 10 })).rejects.toThrow(/comes in a container|has container number MSKU6119027/);
-      const m = await gateMovementService.get(id, c);
-      await gateMovementRepository.update(id, c, { releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })) });
-      expect((await gateMovementService.stamp(id, c, user, "gateIn")).gateIn).not.toBeNull();
-      expect((await gateMovementService.stamp(id, c, user, "impRelease")).impRelease).not.toBeNull();
-    }
+  it("a full container (FCL stripping) has no loose-cargo receipt and no wait for one", async () => {
+    const { c, id } = await loosePosition();
+    await gateMovementRepository.update(id, c, { operationType: "FCL stripping" as const });
+    await expect(positionReceiptService.record(id, c, user, "user", { pieces: 10 })).rejects.toThrow(/comes in a container/);
+    const m = await gateMovementService.get(id, c);
+    await gateMovementRepository.update(id, c, { releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
+    expect((await gateMovementService.stamp(id, c, user, "gateIn")).gateIn).not.toBeNull();
+    expect((await gateMovementService.stamp(id, c, user, "impRelease")).impRelease).not.toBeNull();
+  });
+
+  // Owl Council 2, W1: every sea LCL import carries its box's container number, and the number alone passed the
+  // release's "received" check - a house nobody built on its container left with no count and no storage clock.
+  it("a consol house with a container number but no receipt: the truck comes in, the WH release waits until it is received", async () => {
+    const { c, id } = await loosePosition();
+    await gateMovementRepository.update(id, c, { containerNumber: "MSKU6119027" });
+    await expect(positionReceiptService.record(id, c, user, "user", { pieces: 10 })).rejects.toThrow(/has container number MSKU6119027/);
+    const m = await gateMovementService.get(id, c);
+    await gateMovementRepository.update(id, c, { releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
+    expect((await gateMovementService.stamp(id, c, user, "gateIn")).gateIn).not.toBeNull();
+    await expect(gateMovementService.stamp(id, c, user, "impRelease")).rejects.toThrow(/Not received yet — it came in container MSKU6119027/);
+    // The release's own UPDATE holds it too, when the check before it is passed by a record read a moment earlier.
+    const load = gateMovementRepository.findById.bind(gateMovementRepository);
+    const spy = vi.spyOn(gateMovementRepository, "findById").mockImplementationOnce(async (...args) => ({ ...(await load(...args))!, loadInDate: "2026-11-20" }));
+    await expect(gateMovementService.stamp(id, c, user, "impRelease")).rejects.toThrow();
+    spy.mockRestore();
+    expect((await gateMovementService.get(id, c)).impRelease).toBeNull();
+    // Received by the typed date (the desk's way), it goes.
+    await gateMovementService.update(id, c, user, { loadInDate: pragueDate(new Date()) });
+    expect((await gateMovementService.stamp(id, c, user, "impRelease")).impRelease).not.toBeNull();
   });
 
   // Review of step 7: a receipt never moves a typed received day later (storage given away, a manager's call).

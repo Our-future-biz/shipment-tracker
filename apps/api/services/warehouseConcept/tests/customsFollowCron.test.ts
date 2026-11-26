@@ -43,7 +43,8 @@ describe("customs follow cron", () => {
     const { c, s, id } = await linked();
     expect(await gateMovementRepository.companiesFollowingShipments()).toContain(c);
 
-    shipmentData.set(s, { customsStatus: "Customs Cleared/Released" });
+    // Cleared with the declaration's MRN on the shipment (Owl Council 2, C3): the record takes it as its release MRN.
+    shipmentData.set(s, { customsStatus: "Customs Cleared/Released", mrn: "26CZ51000012345678" });
     const spy = vi.spyOn(gateMovementRepository, "companiesFollowingShipments").mockResolvedValueOnce([c]);
     expect(await followAllCompanies()).toBe(1);
     spy.mockRestore();
@@ -51,7 +52,8 @@ describe("customs follow cron", () => {
     expect(shipmentGet).toHaveBeenCalledWith({ shipmentId: s }, { authData: { userID: "svc-warehouse", companyID: c, role: "user" } });
     const m = await gateMovementService.get(id, c);
     expect(m.customsStatus).toBe("Customs Cleared/Released");
-    expect(m.releaseGates.find((g) => g.g === "Customs")).toMatchObject({ s: "OK" });
+    expect(m.departureMrn).toBe("26CZ51000012345678");
+    expect(m.releaseGates.find((g) => g.g === "Customs")).toMatchObject({ s: "OK", note: expect.stringMatching(/^released · MRN 26CZ51000012345678 · recorded by /) });
   });
 
   it("does not read a shipment deleted in Shipments again", async () => {

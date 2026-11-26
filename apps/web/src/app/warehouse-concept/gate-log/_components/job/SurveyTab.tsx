@@ -31,6 +31,10 @@ import { fmtSize, Section } from "./fields";
 // among them (mock council S11-4).
 import { EQUIPMENT_TYPES } from "@/app/warehouse-concept/_lib/containerPlan";
 import { ExceptionsPanel } from "./ExceptionsPanel";
+import { ReasonModal } from "./ReleaseGatesPanel";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { isManager } from "../../_lib/gate";
+import { EVIDENCE_REASON_MIN, evidenceLocked } from "../../_lib/steps";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const ACCEPT = "image/*,application/pdf,.tif,.tiff,.doc,.docx,.xls,.xlsx,.txt,.csv";
@@ -46,8 +50,11 @@ const readBase64 = fileToBase64;
 
 interface SurveyTabProps {
   m: GateMovement;
-  saveSurvey: (survey: SurveyInput) => Promise<unknown>;
+  /** `evidenceReason`: a manager's reason to save over a pass of cargo that has left. */
+  saveSurvey: (survey: SurveyInput, evidenceReason?: string) => Promise<unknown>;
 }
+
+const EVIDENCE_MANAGER_ONLY = "This is evidence of cargo that has left — only a manager changes it now, with a reason";
 
 export function SurveyTab({ m, saveSurvey }: SurveyTabProps) {
   const toast = useToast();
@@ -77,10 +84,23 @@ export function SurveyTab({ m, saveSurvey }: SurveyTabProps) {
   }
   const lineKeys = useListKeys(draft.lines.length);
 
+  // Evidence of cargo that has left (Owl Council 2, C6): a pass already surveyed and the photos are
+  // changed by a manager only, with a reason - asked once for the survey, then sent with its saves.
+  const { user } = useAuth();
+  const manager = isManager(user);
+  const left = evidenceLocked(m);
+  const [evidenceReason, setEvidenceReason] = useState<string | null>(null);
+  const [reasonFor, setReasonFor] = useState<{ kind: "survey" } | { kind: "file"; file: GateFile } | null>(null);
+  const surveyLocked = left && !!stored && evidenceReason === null;
+
   const pieces = m.colli;
   const persist = (next: SurveyInput) => {
+    if (surveyLocked) {
+      toast.warning(manager ? "This survey is evidence of cargo that has left — use Correct with a reason first" : EVIDENCE_MANAGER_ONLY);
+      return;
+    }
     setDraft(next);
-    saveSurvey(next).catch((e) => toast.error(errorMessage(e, "Failed to save the survey")));
+    saveSurvey(next, left && stored ? (evidenceReason ?? undefined) : undefined).catch((e) => toast.error(errorMessage(e, "Failed to save the survey")));
   };
   const setLine = (i: number, patch: Partial<SurveyLine>, immediate = true) => {
     const next = { ...draft, lines: draft.lines.map((l, idx) => (idx === i ? { ...l, ...patch } : l)) };
@@ -137,6 +157,27 @@ export function SurveyTab({ m, saveSurvey }: SurveyTabProps) {
   return (
     <div className="space-y-5">
       {modalHolder}
+      <ReasonModal
+        open={!!reasonFor}
+        title={reasonFor?.kind === "file" ? `Remove ${reasonFor.file.fileName}?` : "Correct the survey"}
+        hint={
+          reasonFor?.kind === "file"
+            ? "The cargo has left: this file is evidence. It is taken off the record; who removed it and why is kept in History."
+            : "The cargo has left: this survey is evidence. Your changes are saved over it; what it said before, who changed it and why is kept in History."
+        }
+        okText={reasonFor?.kind === "file" ? "Remove" : "Correct"}
+        danger={reasonFor?.kind === "file"}
+        minLength={EVIDENCE_REASON_MIN}
+        onClose={() => setReasonFor(null)}
+        onSubmit={async (reason) => {
+          if (reasonFor?.kind !== "file") return setEvidenceReason(reason);
+          // The refusal is shown and rethrown: the dialog stays open with the reason typed.
+          await remove.mutateAsync({ fileId: reasonFor.file.id, reason }).catch((e) => {
+            toast.error(errorMessage(e, "Failed to remove the file"));
+            throw e;
+          });
+        }}
+      />
       <Section
         title="Cargo survey"
         icon={<FileSearchOutlined />}
@@ -174,8 +215,23 @@ export function SurveyTab({ m, saveSurvey }: SurveyTabProps) {
           />
         </div>
 
+        {left && stored && (
+          <div className="flex items-center gap-3 flex-wrap px-4 py-2 border-b border-slate-100 bg-amber-50 text-[13px] text-amber-900" role="note">
+            <span>
+              {evidenceReason === null
+                ? "This survey is evidence of cargo that has left: it is no longer changed, except by a manager with a reason."
+                : `Being corrected by a manager — reason: ${evidenceReason}. Every change is kept in History.`}
+            </span>
+            {manager && evidenceReason === null && (
+              <Button size="small" onClick={() => setReasonFor({ kind: "survey" })}>
+                Correct with a reason…
+              </Button>
+            )}
+          </div>
+        )}
+
         {/* survey result */}
-        <div className="px-4 py-3 border-b border-slate-100">
+        <div className={`px-4 py-3 border-b border-slate-100 ${surveyLocked ? "pointer-events-none opacity-60" : ""}`}>
           <div className={`${LABEL_TEXT} mb-2`}>Survey result</div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
@@ -194,7 +250,7 @@ export function SurveyTab({ m, saveSurvey }: SurveyTabProps) {
         </div>
 
         {/* survey lines */}
-        <div className="px-4 py-3 border-b border-slate-100">
+        <div className={`px-4 py-3 border-b border-slate-100 ${surveyLocked ? "pointer-events-none opacity-60" : ""}`}>
           <div className={`${LABEL_TEXT} mb-2`}>Survey lines</div>
           <div className="overflow-x-auto border border-slate-200 rounded-lg">
             <table className="w-full min-w-[820px] border-collapse">
@@ -337,15 +393,21 @@ export function SurveyTab({ m, saveSurvey }: SurveyTabProps) {
               }
             }
           }}
-          onDelete={(file) =>
+          onDelete={(file) => {
+            // Once the cargo has left a file is evidence: a manager removes it, with a reason.
+            if (left) {
+              if (manager) setReasonFor({ kind: "file", file });
+              else toast.warning(EVIDENCE_MANAGER_ONLY);
+              return;
+            }
             modal.confirm({
               title: `Remove ${file.fileName}?`,
-              content: "The file is taken off this movement.",
+              content: "The file is taken off this movement. Who removed it is kept in History.",
               okText: "Remove",
               okButtonProps: { danger: true },
-              onOk: () => remove.mutateAsync(file.id).catch((e) => toast.error(errorMessage(e, "Failed to remove the file"))),
-            })
-          }
+              onOk: () => remove.mutateAsync({ fileId: file.id }).catch((e) => toast.error(errorMessage(e, "Failed to remove the file"))),
+            });
+          }}
         />
       </div>
 

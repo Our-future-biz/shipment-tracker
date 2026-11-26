@@ -67,6 +67,7 @@ export function InlineText({
   placeholder = "—",
   mono,
   phone,
+  check,
   className = "",
 }: {
   value: string;
@@ -75,10 +76,12 @@ export function InlineText({
   mono?: boolean;
   /** A phone number: a +420 one takes at most 9 digits and is saved only with exactly 9. */
   phone?: boolean;
+  /** Why the text typed is not saved ("" when it is): shown on the field, and the save waits. */
+  check?: (draft: string) => string;
   className?: string;
 }) {
   const [draft, setDraft] = useDraft(value);
-  const problem = phone ? czechPhoneProblem(draft) : "";
+  const problem = phone ? czechPhoneProblem(draft) : check ? check(draft) : "";
   return (
     <Input
       size="small"

@@ -12,12 +12,13 @@ export const CUSTOMS_EDITED = "customsEdited";
 export const LEG_EDITED = "transportLegEdited";
 export const CHECK_EDITED = "checklistEdited";
 
-type CustomsFields = { customsMode: string; mrn: string; customsStatus: string };
+type CustomsFields = { customsMode: string; mrn: string; departureMrn: string; customsStatus: string };
 
 // As the gate job's Overview names them.
 const CUSTOMS_LABELS: { key: keyof CustomsFields; label: string }[] = [
   { key: "customsMode", label: "Customs procedure" },
   { key: "mrn", label: "MRN" },
+  { key: "departureMrn", label: "Release / departure MRN" },
   { key: "customsStatus", label: "Customs status" },
 ];
 const LEG_LABELS: { key: "company" | "plate" | "driver" | "phone" | "gateTime"; label: string }[] = [
@@ -56,13 +57,17 @@ function sameGateTime(a: string, b: string): boolean {
   return ia && ib ? ia.getTime() === ib.getTime() : shown(a) === shown(b);
 }
 
-/** One line per customs field the save changes (`patch`: the fields as they will be stored; left out: not changed). */
-export function customsEditEvents(before: CustomsFields, patch: Partial<CustomsFields>, at: string, by: string): GateEvent[] {
+/**
+ * One line per customs field the save changes (`patch`: the fields as they will be stored; left out: not changed).
+ * `reason`: a manager's reason for the change (a record linked to a shipment), kept with each line.
+ */
+export function customsEditEvents(before: CustomsFields, patch: Partial<CustomsFields>, at: string, by: string, reason = ""): GateEvent[] {
   const out: GateEvent[] = [];
+  const why = reason.trim() ? ` · reason: ${reason.trim()}` : "";
   for (const { key, label } of CUSTOMS_LABELS) {
     const next = patch[key];
     if (next === undefined || shown(next) === shown(before[key])) continue;
-    out.push({ kind: CUSTOMS_EDITED, label: `${label}: ${now(shown(next))}`, at, by, detail: was(shown(before[key])) });
+    out.push({ kind: CUSTOMS_EDITED, label: `${label}: ${now(shown(next))}`, at, by, detail: `${was(shown(before[key]))}${why}` });
   }
   return out;
 }

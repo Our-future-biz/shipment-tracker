@@ -20,7 +20,7 @@ const user = randomUUID();
 // Every release-gate line OK, so only the rule under test can block the release.
 async function allGatesOk(id: string, c: string) {
   const m = (await gateMovementRepository.findById(id, c))!;
-  await gateMovementRepository.update(id, c, { releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })) });
+  await gateMovementRepository.update(id, c, { releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
 }
 
 describe("gate state rules", () => {

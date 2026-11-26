@@ -76,6 +76,8 @@ interface GateMovementUpdateRequest extends GateMovementInput {
   linkChangeReason?: string & MaxLen<500>;
   /** Required (managers only) to move earlier the "Received in warehouse" day a receipt set (R28). */
   receivedDateReason?: string & MaxLen<500>;
+  /** Required (managers only) to change the customs procedure or a recorded MRN of a position linked to a shipment (Owl Council 2, C1). */
+  customsChangeReason?: string & MaxLen<500>;
   /**
    * One transport leg's changed fields only, merged into the legs as stored (the gate job's field
    * saves send this instead of the whole `transportLegs`, so a quick second save never undoes the first).
@@ -87,12 +89,12 @@ interface GateMovementUpdateRequest extends GateMovementInput {
 
 export const gateMovementUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/warehouse-concept/gate/:id" },
-  async ({ id, linkChangeReason, receivedDateReason, legChange, checkChange, ...data }: GateMovementUpdateRequest): Promise<GateMovementResponse> => {
+  async ({ id, linkChangeReason, receivedDateReason, customsChangeReason, legChange, checkChange, ...data }: GateMovementUpdateRequest): Promise<GateMovementResponse> => {
     const { companyID, userID, role } = getAuthData()!;
     let movement: GateMovementItem | null = null;
     if (legChange) movement = await gateMovementService.updateLeg(id, companyID, userID, legChange, role);
     if (checkChange) movement = await gateMovementService.setCheck(id, companyID, userID, checkChange);
-    if (!movement || Object.keys(data).length) movement = await gateMovementService.update(id, companyID, userID, data, role, linkChangeReason, receivedDateReason);
+    if (!movement || Object.keys(data).length) movement = await gateMovementService.update(id, companyID, userID, data, role, linkChangeReason, receivedDateReason, customsChangeReason);
     return { movement };
   },
 );
@@ -160,6 +162,16 @@ export const gateMovementRestore = api(
   async ({ id, reason }: { id: string; reason: string }): Promise<GateMovementResponse> => {
     const { companyID, userID, role } = requireRole("superadmin", "admin", "manager");
     return { movement: await gateAdminService.restore(id, companyID, userID, role, reason) };
+  },
+);
+
+// Manager: sets the time the truck really left on a WH release stamped later (Owl Council 2, W11) -
+// earlier than the stamp, at most 24 hours, with a reason; logged with what it was.
+export const gateMovementReleaseTime = api(
+  { expose: true, auth: true, method: "POST", path: "/warehouse-concept/gate/:id/release-time" },
+  async ({ id, releasedAt, reason }: { id: string; releasedAt: string; reason: string & MaxLen<500> }): Promise<GateMovementResponse> => {
+    const { companyID, userID, role } = requireRole("superadmin", "admin", "manager");
+    return { movement: await gateAdminService.setReleaseTime(id, companyID, userID, role, releasedAt, reason) };
   },
 );
 
@@ -297,6 +309,8 @@ interface GateSurveySaveRequest {
   recordedAt?: string;
   /** Floor mode: id of this request (UUID); the same id sent again changes nothing. */
   clientRequestId?: string;
+  /** A manager's reason to save over a pass of cargo that has left (Owl Council 2, C6). */
+  evidenceReason?: string & MaxLen<500>;
 }
 
 interface GateSurveySaveResponse {
@@ -308,9 +322,9 @@ interface GateSurveySaveResponse {
 
 export const gateMovementSaveSurvey = api(
   { expose: true, auth: true, method: "PUT", path: "/warehouse-concept/gate/:id/survey" },
-  async ({ id, survey, recordedAt, clientRequestId }: GateSurveySaveRequest): Promise<GateSurveySaveResponse> => {
-    const { companyID, userID } = getAuthData()!;
-    return gateMovementService.saveSurveyWithOutcome(id, companyID, userID, survey, { recordedAt, clientRequestId });
+  async ({ id, survey, recordedAt, clientRequestId, evidenceReason }: GateSurveySaveRequest): Promise<GateSurveySaveResponse> => {
+    const { companyID, userID, role } = getAuthData()!;
+    return gateMovementService.saveSurveyWithOutcome(id, companyID, userID, survey, { recordedAt, clientRequestId, role, evidenceReason });
   },
 );
 
@@ -356,8 +370,9 @@ export const gateFileContent = api(
 
 export const gateFileDelete = api(
   { expose: true, auth: true, method: "DELETE", path: "/warehouse-concept/gate/:id/files/:fileId" },
-  async ({ id, fileId }: { id: string; fileId: string }): Promise<{ ok: boolean }> => {
-    await gateFileService.remove(id, fileId, getAuthData()!.companyID);
+  async ({ id, fileId, reason }: { id: string; fileId: string; /** A manager's reason, needed once the cargo has left (Owl Council 2, C6). */ reason?: Query<string> }): Promise<{ ok: boolean }> => {
+    const { companyID, userID, role } = getAuthData()!;
+    await gateFileService.remove(id, fileId, companyID, userID, role, (reason ?? "").slice(0, 500));
     return { ok: true };
   },
 );
@@ -390,12 +405,12 @@ export const gateExceptionCreate = api(
   },
 );
 
-// Resolves an open exception with a note (any user, logged). The last one resolved clears the hold.
+// Resolves an open exception with a note (the record's Shipment Owner or a manager, logged). The last one resolved clears the hold.
 export const gateExceptionResolve = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/gate/:id/exceptions/:exceptionId/resolve" },
   async ({ id, exceptionId, note }: { id: string; exceptionId: string; note: string }): Promise<GateMovementResponse> => {
-    const { companyID, userID } = getAuthData()!;
-    return { movement: await gateExceptionService.resolve(id, exceptionId, companyID, userID, note) };
+    const { companyID, userID, role } = getAuthData()!;
+    return { movement: await gateExceptionService.resolve(id, exceptionId, companyID, userID, note, role) };
   },
 );
 

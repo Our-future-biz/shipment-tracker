@@ -138,6 +138,34 @@ export function receiptMissing(
   return isLooseImport(m, inContainer) && !m.impRelease && !m.leftAt && !m.receivedAt && !/^\d{4}-\d{2}-\d{2}$/.test(m.loadInDate ?? "");
 }
 
+/**
+ * An import position of a consolidation box that nobody has received (Owl Council 2, W1): it
+ * carries its box's container number, is not built as a house of a container here, and has neither
+ * a tally tick nor a typed "Received in warehouse" date. Every sea LCL import carries that number,
+ * and the number alone used to pass the release's "received" check - a house could leave with no
+ * count, no stock line and a storage clock that never started. The web's tallyMissing (steps.ts)
+ * and looseReceivedOkSql (houses.ts) are the same rule.
+ */
+export function tallyMissing(
+  m: { visit: string; receivedAt: Date | null; loadInDate: string; impRelease: Date | null; leftAt?: Date | null; containerNumber?: string | null; operationType?: string | null },
+  inContainer: boolean,
+): boolean {
+  return (
+    m.visit === "výdej" &&
+    !inContainer &&
+    !!(m.containerNumber ?? "").trim() &&
+    !CONTAINER_OPERATION.test(m.operationType ?? "") &&
+    !m.impRelease &&
+    !m.leftAt &&
+    !m.receivedAt &&
+    !/^\d{4}-\d{2}-\d{2}$/.test(m.loadInDate ?? "")
+  );
+}
+
+/** What such a position is told at the WH release. Must match tallyFirst on the web (gate-log/_lib/steps.ts). */
+export const tallyFirst = (containerNumber: string | null | undefined) =>
+  `Not received yet — it came in container ${(containerNumber ?? "").trim()}: add it to that container and tick it off at the stripping tally, or record the Received in warehouse date`;
+
 export interface ReceiptMovement {
   visit: string;
   receivedAt: Date | null;

@@ -12,8 +12,8 @@ interface PickupPinGenerateResponse {
 }
 
 // Managers make the pick-up PIN of a shipment (Shipments → Warehouse → Pick-up): six digits
-// made on the server, shown once in this answer. A new one only once the current one is locked
-// at the gate; logged.
+// made on the server, shown once in this answer. A new one at any time (Owl Council 2, S8): the
+// old one stops working at once; logged with who made it.
 export const pickupPinGenerate = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/pickup-pin/:shipmentId" },
   async ({ shipmentId }: { shipmentId: string }): Promise<PickupPinGenerateResponse> => {

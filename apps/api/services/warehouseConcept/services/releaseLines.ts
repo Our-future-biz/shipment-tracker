@@ -1,0 +1,70 @@
+import { sql } from "drizzle-orm";
+import { gateMovementTable, type GateReleaseLine } from "../schemas/gateMovement.schema";
+
+// Who clears a release line (Owl Council 2, W4): the gate could clear its own B/L line and its own
+// holds - any user ticked "B/L / release order" and resolved a damage hold with a note.
+//   - The B/L line of an import record linked to a shipment follows the shipment, as Customs does:
+//     Shipments already holds the day the originals came, the telex release came and the delivery
+//     order was issued. Any of the three passes the line; none holds it. It is not ticked here.
+//   - An exception hold is resolved by the record's Shipment Owner (the job's operations person)
+//     or a manager, not by whoever stands at the gate.
+// Pure but for the SQL fragment.
+
+export const BL_GATE = "B/L / release order";
+
+/** Why the B/L line of a linked import record is not ticked by hand. Must match BL_FROM_SHIPMENT on the web (gate-log/_lib/steps.ts). */
+export const BL_FROM_SHIPMENT =
+  "The B/L line of a record linked to a shipment follows the shipment — record the originals, the telex release or the delivery order in Shipments (Refresh from shipment reads it now)";
+
+/** The record's B/L line follows its shipment: an import record linked to one. */
+export const blFollowsShipment = (m: { shipmentId?: string | null; handling?: string | null }): boolean => !!m.shipmentId && m.handling === "Import";
+
+export interface BlFacts {
+  originalsReceivedDate?: string | null;
+  telexReleaseReceivedDate?: string | null;
+  deliveryOrderDate?: string | null;
+}
+
+const dmy = (day: string) => (/^\d{4}-\d{2}-\d{2}/.test(day) ? `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}` : day);
+const BL_AWAITED = "original, telex release or delivery order awaited — recorded in Shipments";
+
+/** The B/L line as the shipment's facts make it. */
+export function blLineFromShipment(f: BlFacts): GateReleaseLine {
+  const parts = [
+    f.deliveryOrderDate ? `delivery order ${dmy(f.deliveryOrderDate)}` : "",
+    f.telexReleaseReceivedDate ? `telex release ${dmy(f.telexReleaseReceivedDate)}` : "",
+    f.originalsReceivedDate ? `originals received ${dmy(f.originalsReceivedDate)}` : "",
+  ].filter(Boolean);
+  return parts.length ? { g: BL_GATE, s: "OK", note: `${parts.join(" · ")} (Shipments)` } : { g: BL_GATE, s: "Pending", note: BL_AWAITED };
+}
+
+/**
+ * The stored line is to be written from the shipment: its state differs, or it is OK on other facts
+ * than the shipment now gives. A line already waiting is left as it is (no History line for nothing).
+ */
+export const blLineDiffers = (stored: { s: string; note?: string } | undefined, line: GateReleaseLine): boolean =>
+  !!stored && (stored.s !== line.s || (line.s === "OK" && (stored.note ?? "") !== line.note));
+
+const t = gateMovementTable;
+
+/** Release gates with the B/L line set to `line` (order kept); gates without one stay as they are. */
+export const setBlLineSql = (line: GateReleaseLine) => {
+  const lineJson = sql`${JSON.stringify(line)}::jsonb`;
+  return sql`CASE WHEN ${t.releaseGates} @> ${JSON.stringify([{ g: BL_GATE }])}::jsonb
+    THEN (SELECT jsonb_agg(CASE WHEN e.x->>'g' = ${BL_GATE} THEN ${lineJson} ELSE e.x END ORDER BY e.ord)
+          FROM jsonb_array_elements(${t.releaseGates}) WITH ORDINALITY AS e(x, ord))
+    ELSE ${t.releaseGates} END`;
+};
+
+/**
+ * Why this person cannot resolve an exception hold of the record, or null: a manager can, and the
+ * record's Shipment Owner (stored by e-mail).
+ */
+export function holdResolveRefusal(c: { isManager: boolean; userEmail: string; shipmentOwner: string | null | undefined }): string | null {
+  if (c.isManager) return null;
+  const owner = (c.shipmentOwner ?? "").trim();
+  if (owner && owner.toLowerCase() === c.userEmail.trim().toLowerCase()) return null;
+  return owner
+    ? `An exception hold is resolved by the record's Shipment Owner (${owner}) or a manager`
+    : "An exception hold is resolved by the record's Shipment Owner or a manager — this record has no Shipment Owner yet";
+}

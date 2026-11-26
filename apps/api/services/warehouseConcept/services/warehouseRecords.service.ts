@@ -15,7 +15,10 @@ import { addDays, movementStorage, pragueDate } from "./storage";
 import { directionFits, EQUIPMENT_CAPACITY_CBM } from "./containerRules";
 import { containerService, houseRaceError } from "./container.service";
 import { deliverDue } from "./shipmentOutbox.service";
-import { userName } from "./users";
+import { isManager, userName } from "./users";
+import { sql } from "drizzle-orm";
+import { warehouseContainerTable } from "../schemas/warehouseRecords.schema";
+import type { GateEvent } from "../schemas/gateMovement.schema";
 import {
   DOCK_SLOT_DEFAULT_MIN,
   DOCK_SLOT_MAX_MIN,
@@ -29,7 +32,6 @@ import {
 } from "./dockSlots";
 import type {
   warehouseClaimTable,
-  warehouseContainerTable,
   warehouseDockSlotTable,
   warehouseEquipmentTable,
   warehouseSavedReportTable,
@@ -184,8 +186,8 @@ class WarehouseRecordsService {
     // checked again in the transaction (addPositionsInTx).
     const movement = relinkTo ? await gateMovementRepository.findById(relinkTo, companyId) : null;
     if (relinkTo && !movement) throw APIError.invalidArgument("Position not found");
-    // No lock is held while auth answers.
-    const by = relinkTo !== undefined ? await userName(userId) : "";
+    // No lock is held while auth answers. (A number or seal corrected after the gate-out is logged with the name too.)
+    const by = relinkTo !== undefined || fields.number !== undefined || fields.seal !== undefined ? await userName(userId) : "";
     let owed: string[];
     try {
       owed = await db.transaction(async (tx) => {
@@ -201,6 +203,17 @@ class WarehouseRecordsService {
         // Once the container is gated in, only its gate-out stamp takes it out (it checks the houses).
         if (fields.gatedOut !== undefined && stored.gateInAt && !stored.gateOutAt && fields.gatedOut !== stored.gatedOut) {
           throw APIError.failedPrecondition("The container is gated in — stamp its Container gate-out on the container page (Gated out follows that stamp)");
+        }
+        // A container that has gated out: its number and seal are evidence (Owl Council 2, C6) - a
+        // manager corrects them, and the container's history keeps what they were.
+        const evidence: GateEvent[] = [];
+        if (stored.gateOutAt) {
+          for (const [key, label] of [["number", "Container number"], ["seal", "Seal"]] as const) {
+            const next = fields[key];
+            if (next === undefined || next === stored[key]) continue;
+            if (!isManager(role)) throw APIError.permissionDenied(`The container has gated out — its ${label.toLowerCase()} is evidence, only a manager corrects it`);
+            evidence.push({ kind: "containerEvidenceChanged", label: `${label} corrected after the gate-out: ${next || "cleared"}`, at: new Date().toISOString(), by, detail: `was ${stored[key] || "—"}` });
+          }
         }
         const relink = relinkTo !== undefined && relinkTo !== stored.movementId;
         if (relink && movement) await this.checkRegisterLink(tx, companyId, fields.direction ?? stored.direction, movement, id);
@@ -220,7 +233,7 @@ class WarehouseRecordsService {
           if (old && (old.stuffedAt || old.tallyOutcome)) throw APIError.failedPrecondition("The position is stuffed or tallied in this container — it stays");
           if (old) await containerService.removePositionInTx(tx, stored, companyId, by, old.movementId);
         }
-        const row = await containerRepository.updateTx(tx, id, companyId, fields);
+        const row = await containerRepository.updateTx(tx, id, companyId, evidence.length ? { ...fields, events: sql`${warehouseContainerTable.events} || ${JSON.stringify(evidence)}::jsonb` } : fields);
         if (!row) throw notFound("Container");
         if (relink && movement) await containerService.addPositionsInTx(tx, row, companyId, by, [movement.id], { fromRegister: true });
         return fields.plate !== undefined ? containerService.plateChangedInTx(tx, stored, fields.plate, companyId, userId, role) : [];

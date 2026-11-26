@@ -8,7 +8,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
 import { Badge, isManager, type Tone } from "../../_lib/gate";
-import { PICKUP_PIN_GATE, reasonReady, waitingGates } from "../../_lib/steps";
+import { BL_GATE, blFollowsShipment, PICKUP_PIN_GATE, reasonReady, waitingGates } from "../../_lib/steps";
 import { btnDanger, btnDefault, Section } from "./fields";
 import { EXCEPTION_GATE } from "./ExceptionsPanel";
 import { customsDue, movementCustomsClock } from "@/app/warehouse-concept/_lib/customsClock";
@@ -74,6 +74,8 @@ export function ReleaseGatesPanel({
   const overrideParts = m.overridden ? overrideLogParts(m.overrideLog) : null;
   const isPickupPin = (g: string) => g === PICKUP_PIN_GATE;
   const isException = (g: string) => g === EXCEPTION_GATE;
+  // The B/L line of a linked import record follows the shipment (Owl Council 2, W4): not ticked here.
+  const isShipmentBl = (g: string) => g === BL_GATE && blFollowsShipment(m);
   // Goods under customs control: days in temporary storage and the 90-day deadline, on the
   // Customs line (display only — the stored gate keeps its own note).
   const customs = movementCustomsClock(m);
@@ -101,7 +103,7 @@ export function ReleaseGatesPanel({
           <li key={x.g} className="flex items-start gap-2.5 py-1.5 text-[13px] border-b border-slate-100 last:border-b-0">
             {/* Ticked by hand once met; Customs follows the customs status, the Pick-up PIN line the
                 PIN check, and nothing moves after release. */}
-            {!isCustoms(x.g) && !isPickupPin(x.g) && !isException(x.g) && !m.impRelease ? (
+            {!isCustoms(x.g) && !isPickupPin(x.g) && !isException(x.g) && !isShipmentBl(x.g) && !m.impRelease ? (
               <Checkbox
                 className="pt-[1px]"
                 checked={x.s === "OK"}
@@ -120,6 +122,7 @@ export function ReleaseGatesPanel({
                 {x.note && x.note !== "—" ? x.note : x.s}
                 {isEmptyReturn(x.g) ? " · does not hold release" : ""}
                 {isCustoms(x.g) ? " · follows the customs status" : ""}
+                {isShipmentBl(x.g) ? " · follows the shipment" : ""}
                 {isPickupPin(x.g) ? " · set by the PIN check at the gate" : ""}
                 {isException(x.g) ? (x.s === "OK" ? " · follows the exceptions" : " · resolve the exception to clear") : ""}
               </div>

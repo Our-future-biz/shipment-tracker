@@ -59,7 +59,7 @@ describe("corrections and discharges (step 3)", () => {
   it("a discharge reference that names only how the goods left may still get the document", () => {
     expect(isBareDischargeHow("WH release")).toBe(true);
     expect(isBareDischargeHow("Left in container TGHU 777 000-1")).toBe(true);
-    expect(isBareDischargeHow("26CZ5100001234A7 · WH release")).toBe(false);
+    expect(isBareDischargeHow("26CZ510000001234A7 · WH release")).toBe(false);
     expect(leftPhysically("2026-10-20 · WH release")).toBe(true);
     expect(leftPhysically("2026-10-20 · customs cleared/released")).toBe(false);
   });

@@ -19,6 +19,8 @@ import { gateInLabel, publishedSteps, voidedSteps } from "./gateEvents";
 import type { GateMovementRecord, GateTransportLeg } from "../schemas/gateMovement.schema";
 import { CORRECTION_DISMISSED_EVENT, FLOOR_WRITE_LOST_EVENT, correctionNeeded } from "./correction";
 import { mayNeedCorrectingDetail } from "./voidNotice";
+import { RELEASE_TIME_EVENT, releaseTimeRefusal } from "./releaseTime";
+import { pragueDate } from "./storage";
 
 // Manager actions on gate records — voiding a wrong stamp, archiving a stamped record and
 // restoring an archived one — and removing a position with its gate records. Every one needs a
@@ -447,6 +449,52 @@ class GateAdminService {
     await gateMovementRepository.appendEvents(id, companyId, [
       { kind: CORRECTION_DISMISSED_EVENT, label: "Shipment corrected in Shipments — dismissed", at: new Date().toISOString(), by },
     ]);
+    return gateMovementService.get(id, companyId);
+  }
+
+  // The real time of a WH release (Owl Council 2, W11; services/releaseTime): a manager sets when the
+  // truck really left - earlier than the stamp, at most 24 hours, with a reason, logged with what it
+  // was. The gate-out stamped with the release follows it, the storage clock stops on the new day
+  // (it reads the release), and a linked shipment gets the new released day when the day changed.
+  async setReleaseTime(id: string, companyId: string, userId: string, role: string, releasedAt: string, reason: string) {
+    const m = await gateMovementRepository.findById(id, companyId);
+    if (!m) throw APIError.notFound("Gate movement not found");
+    const wanted = new Date(releasedAt ?? "");
+    const stamped = [...m.events].reverse().find((e) => e.kind === "impRelease");
+    const refusal = releaseTimeRefusal({
+      isManager: isManager(role),
+      released: m.impRelease,
+      stampedAt: stamped ? new Date(stamped.at) : null,
+      wanted: Number.isNaN(wanted.getTime()) ? null : wanted,
+      notBefore: [m.gateIn && !sameTime(m.gateIn, m.impRelease) ? m.gateIn : null, m.receivedAt],
+      reason: reason ?? "",
+    });
+    if (refusal) throw "denied" in refusal ? APIError.permissionDenied(refusal.denied) : APIError.failedPrecondition(refusal.refused);
+    const why = needReason(reason, "set the real release time");
+    const was = m.impRelease!;
+    const by = await userName(userId);
+    const withGateOut = sameTime(m.gateOut, was);
+    const dayChanged = pragueDate(wanted) !== pragueDate(was);
+    // The shipment got the stamp's day (unless Shipments released the job first: then no day of the gate's was sent).
+    const tellShipment = dayChanged && !!m.shipmentId && (await shipmentOutboxRepository.sentReleasedDays(companyId, m.id, m.shipmentId)).includes(pragueDate(was));
+    await db.transaction(async (tx) => {
+      const row = await gateMovementRepository.conditionalUpdate(
+        id,
+        companyId,
+        { impRelease: wanted, ...(withGateOut ? { gateOut: wanted } : {}), updatedBy: by },
+        [{ kind: RELEASE_TIME_EVENT, label: `WH release time set to ${stampText(wanted)} by a manager`, at: new Date().toISOString(), by, detail: `was ${stampText(was)} · reason: ${why}` }],
+        sql`${sameStamp(t.impRelease, was)} AND ${sameStamp(t.gateOut, m.gateOut)}`,
+        tx,
+      );
+      if (!row) throw APIError.aborted("The record changed meanwhile — reload and try again");
+      if (tellShipment) {
+        await shipmentOutboxRepository.enqueue(tx, [
+          { companyId, movementId: m.id, shipmentId: m.shipmentId!, kind: "released", stamp: "impRelease", payload: { warehouseReleasedDate: pragueDate(wanted) }, actingUserId: userId, actingRole: role },
+        ]);
+      }
+      await syncStockForMovement(tx, companyId, id, { by, why: "WH release time set by a manager" });
+    });
+    if (tellShipment) await deliverDue(id);
     return gateMovementService.get(id, companyId);
   }
 

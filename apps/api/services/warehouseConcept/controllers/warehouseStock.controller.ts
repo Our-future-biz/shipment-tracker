@@ -141,14 +141,16 @@ export const warehouseBondedCreate = api(
 export const warehouseBondedUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/warehouse-concept/bonded/:id" },
   async ({ id, ...data }: BondedUpdateRequest): Promise<{ entry: WarehouseBondedEntryItem }> => {
-    return { entry: await svc.updateBonded(id, company(), data) };
+    const { companyID, userID, role } = getAuthData()!;
+    return { entry: await svc.updateBonded(id, companyID, data, userID, role) };
   },
 );
 
 export const warehouseBondedDelete = api(
   { expose: true, auth: true, method: "DELETE", path: "/warehouse-concept/bonded/:id" },
   async ({ id }: { id: string }): Promise<{ ok: boolean }> => {
-    await svc.deleteBonded(id, company());
+    const { companyID, userID, role } = getAuthData()!;
+    await svc.deleteBonded(id, companyID, userID, role);
     return { ok: true };
   },
 );

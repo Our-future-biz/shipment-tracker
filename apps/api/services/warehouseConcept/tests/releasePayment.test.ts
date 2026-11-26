@@ -375,6 +375,52 @@ describe("the stop when Invoicing can't be asked (P17)", () => {
   });
 });
 
+// Owl Council 2, F8: a prepayment job with nothing priced had nothing "not invoiced" or "not paid", so no stop saw it.
+describe("a prepayment customer's job with nothing priced", () => {
+  const nothing = { prepaymentUnpaid: false, unpaid: [], prepaymentInvoices: [], prepaymentUninvoiced: [], nothingPriced: true };
+
+  it("is stopped at the gate as an unpaid one, in the stop's own words, with the storage run up", async () => {
+    releaseChecks.set("job-f8", nothing);
+    customerTermsOf.set("job-f8", "Prepayment");
+    try {
+      const refused = await gateReleaseVerdict("job-f8", "user", undefined, "day 9 · 7 free · 2 chargeable · est. CZK 240");
+      expect(refused.verdict).toEqual({
+        refusal:
+          "The WH release can't be stamped: the job is on prepayment and not priced yet - nothing is invoiced or paid (storage: day 9 · 7 free · 2 chargeable · est. CZK 240). A manager can release it with a reason",
+      });
+      await expect(gateReleaseVerdict("job-f8", "manager", "ok")).resolves.toMatchObject({ verdict: { refusal: expect.stringMatching(/give a reason \(at least 3 characters\)$/) } });
+      const let_out = await gateReleaseVerdict("job-f8", "manager", "Agreed with the customer by phone");
+      expect(let_out.verdict).toEqual({ override: { reason: "Agreed with the customer by phone", invoices: [], checked: true, nothingPriced: true } });
+      expect(gateOverrideEvent((let_out.verdict as { override: GateReleaseOverride }).override, "2026-11-26T08:00:00.000Z", "Max").label).toBe(
+        "WH release on prepayment (nothing priced) - reason: Agreed with the customer by phone",
+      );
+    } finally {
+      releaseChecks.delete("job-f8");
+      customerTermsOf.delete("job-f8");
+    }
+  });
+
+  it("goes out as before when its customer is not on prepayment, or the terms cannot be read", async () => {
+    releaseChecks.set("job-f8-terms", nothing);
+    customerTermsOf.set("job-f8-terms", "30 days");
+    releaseChecks.set("job-f8-unknown", nothing);
+    try {
+      await expect(gateReleaseVerdict("job-f8-terms", "user", undefined)).resolves.toEqual({ check: nothing, verdict: { override: null } });
+      await expect(gateReleaseVerdict("job-f8-unknown", "user", undefined)).resolves.toMatchObject({ verdict: { override: null } });
+    } finally {
+      releaseChecks.delete("job-f8-terms");
+      customerTermsOf.delete("job-f8-terms");
+      releaseChecks.delete("job-f8-unknown");
+    }
+  });
+
+  it("is not what a priced job is: its stop is worded by its invoices as before", () => {
+    expect(gateReleaseStop({ prepaymentUnpaid: true, unpaid: [{ number: "FV2026001", leftToPay: 1200, currency: "EUR" }], nothingPriced: true }, "user", undefined)).toMatchObject({
+      refusal: expect.stringMatching(/on prepayment and not paid - FV2026001/),
+    });
+  });
+});
+
 describe("the work not invoiced yet that Invoicing could not check (P10)", () => {
   it("lets a release through as unchecked, as Shipments' own release says it: the Customer Database could not be read", async () => {
     releaseChecks.set("job-p10", { prepaymentUnpaid: false, unpaid: [], prepaymentUninvoicedUnchecked: true });

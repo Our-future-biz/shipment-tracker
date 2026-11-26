@@ -247,25 +247,23 @@ class WarehouseSectionRepository extends TenantRepository<typeof warehouseSectio
     return row!;
   }
 
-  // Sets a new pick-up PIN — only when there is none yet, or the current one is locked (`max`
-  // wrong tries). Tries start again at 0 and the change is added to the PIN history. `after`
-  // runs in the same transaction (the gate rows go back to Pending there).
-  // Null when a PIN exists and is not locked.
+  // Sets a new pick-up PIN, the first or one in place of the current (Owl Council 2, S8: a lost PIN
+  // is re-made at any time, not only once three wrong tries locked it; the callers are managers).
+  // The old one stops working at once, tries start again at 0 and the change is added to the PIN
+  // history. `after` runs in the same transaction (the gate rows go back to Pending there).
   async setPickupPin(
     shipmentId: string,
     companyId: string,
     p: { pinHash: string; pinId: string; at: string; by: string },
-    max: number,
     after: (tx: Tx, kind: PickupHistoryEntry["kind"]) => Promise<void>,
   ) {
     return this.withPickupLock(shipmentId, companyId, async (tx) => {
       const [cur] = await tx
-        .select({ id: s.id, hasPin: sql<boolean>`${pinSetSql(dataObj)}`, tries: sql<number>`${triesSql}` })
+        .select({ id: s.id, hasPin: sql<boolean>`${pinSetSql(dataObj)}` })
         .from(s)
         .where(pickupRow(shipmentId, companyId))
         .for("update");
       const hasPin = !!cur && cur.hasPin;
-      if (hasPin && cur.tries < max) return null;
       const kind: PickupHistoryEntry["kind"] = hasPin ? "renewed" : "created";
       const entry: PickupHistoryEntry = { kind, at: p.at, by: p.by };
       // Only the hash is stored; a plain PIN from before hashing is dropped.

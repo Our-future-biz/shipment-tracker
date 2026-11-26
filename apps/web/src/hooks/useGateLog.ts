@@ -127,7 +127,9 @@ export const useGateMovement = (id: string | undefined) => {
     },
   });
   const saveSurvey = useMutation({
-    mutationFn: (survey: interfaces.GateSurveyInput) => api.warehouseConcept.gateMovementSaveSurvey(id!, { survey }),
+    // `evidenceReason`: a manager's reason to save over a pass of cargo that has left (Owl Council 2, C6).
+    mutationFn: ({ survey, evidenceReason }: { survey: interfaces.GateSurveyInput; evidenceReason?: string }) =>
+      api.warehouseConcept.gateMovementSaveSurvey(id!, { survey, ...(evidenceReason ? { evidenceReason } : {}) }),
     onSuccess: onRow,
   });
   const remove = useMutation({
@@ -253,7 +255,8 @@ export const useGateFiles = (movementId: string) => {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
   });
   const remove = useMutation({
-    mutationFn: (fileId: string) => api.warehouseConcept.gateFileDelete(movementId, fileId),
+    // `reason`: a manager's, needed once the cargo has left (Owl Council 2, C6).
+    mutationFn: ({ fileId, reason }: { fileId: string; reason?: string }) => api.warehouseConcept.gateFileDelete(movementId, fileId, reason ? { reason } : {}),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
   });
 

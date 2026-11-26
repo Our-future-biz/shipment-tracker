@@ -126,7 +126,7 @@ describe("import stripping tally", () => {
     const { c, box, houses } = await importContainer(1);
     const h = houses[0]!;
     const row = await gateMovementService.get(h.id, c);
-    await gateMovementRepository.update(h.id, c, { releaseGates: row.releaseGates.map((g) => ({ ...g, s: "OK" as const })) });
+    await gateMovementRepository.update(h.id, c, { releaseGates: row.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
     await expect(gateMovementService.stamp(h.id, c, user, "impRelease")).rejects.toThrow(/tick this house off/);
     await containerService.stamp(box.id, c, user, "user", "gateIn");
     await reweighService.record(h.id, c, user, { weighedKg: 1000 });

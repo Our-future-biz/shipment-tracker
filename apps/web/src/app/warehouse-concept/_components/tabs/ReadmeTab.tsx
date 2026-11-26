@@ -269,9 +269,25 @@ export function ReadmeTab() {
         <ul>
           <li>Anyone can tick a line OK once it is met, or untick it back to Pending. Every change is logged on the movement with who and when.</li>
           <li>
-            <b>Customs</b> is not ticked by hand: it follows the customs status and is OK only at &ldquo;Customs Cleared/Released&rdquo;. Outbound cargo under
-            transit (customs mode T1 or T2L) with an MRN recorded passes it too: it leaves under its transit document, the same rule as the export container
-            gate-out.
+            <b>Customs</b> is not ticked by hand: it follows the customs status and is OK only at &ldquo;Customs Cleared/Released&rdquo; — and, for outbound
+            cargo, only once the <b>Release / departure MRN</b> is recorded: the MRN of the declaration that released the goods (it is taken from the shipment
+            when the shipment carries it). Outbound cargo under transit (customs mode T1) with that MRN recorded passes the line without being cleared: it
+            leaves under its onward transit document. The <b>Arrival MRN</b> — the document the goods came in under — passes nothing, and a T2L is not a
+            transit document. Every MRN has 18 characters. On a position linked to a shipment a manager changes the customs procedure or a recorded MRN,
+            with a reason.
+          </li>
+          <li>
+            <b>B/L / release order</b> of an import position linked to a shipment is not ticked by hand either: it follows the shipment, and is OK once the
+            originals, the telex release or the delivery order is recorded in Shipments.
+          </li>
+          <li>
+            An open damage / short / over exception is resolved by the record&apos;s Shipment Owner or a manager. An import position that carries a container
+            number is released only once it is received: ticked off at that container&apos;s stripping tally, or with its Received in warehouse date.
+          </li>
+          <li>
+            A prepayment customer&apos;s job with nothing priced on it is stopped at the WH release like an unpaid one. A manager can set the real time of a
+            release stamped late (at most 24 hours before the stamp). Once the cargo has left, its photos and surveys are changed by a manager only, with a
+            reason.
           </li>
           <li>The empty return line never holds the release.</li>
           <li>
@@ -309,7 +325,8 @@ export function ReadmeTab() {
         </p>
         <p>
           <b>Pick-up</b> works the other way round: operations enter the pick-up (haulier, plate, driver) on the job&apos;s Warehouse tab → Pick-up in
-          Shipments and press <b>Generate PIN</b> there — six digits made by the server, shown once. For a job that is a position here, that Pick-up is this
+          Shipments and a manager presses <b>Generate PIN</b> there — six digits made by the server, shown once, with a pick-up advice text to copy for the
+          haulier. A lost PIN is re-made by a manager at any time (<b>New PIN</b>); the old one stops working at once. For a job that is a position here, that Pick-up is this
           module&apos;s; the normal Warehouse&apos;s pick-up of the job is shown under it, view only, and the gate never reads it. A job that is not a position
           (and anyone who doesn&apos;t see this module) keeps the normal Warehouse&apos;s pick-up. The warehouse sees the pick-up here, read-only.
         </p>

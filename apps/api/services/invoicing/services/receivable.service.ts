@@ -30,6 +30,7 @@ import {
   paidNotice,
   parseNoticeKey,
   isPrepayment,
+  nothingPricedOf,
   paymentProblem,
   prepaymentInvoicesOf,
   prepaymentUninvoicedOf,
@@ -1419,7 +1420,7 @@ class ReceivableService {
       this.releaseRows(actor, shipmentId),
       this.prepaymentUninvoiced(actor, shipmentId).catch((err: unknown) => {
         log.warn(err, "the work not invoiced yet could not be read for a release check", { shipmentId });
-        return { amounts: [], unchecked: true };
+        return { amounts: [], unchecked: true, nothingPriced: false };
       }),
     ]);
     const today = businessDay(new Date());
@@ -1451,6 +1452,8 @@ class ReceivableService {
       prepaymentInvoices: prepaymentInvoicesOf(rows),
       prepaymentUninvoiced: uninvoiced.amounts,
       ...(uninvoiced.unchecked ? { prepaymentUninvoicedUnchecked: true } : {}),
+      // Owl Council 2, F8: a fact only - no selling line with a value and no invoice. Who asks decides what it means.
+      ...(uninvoiced.nothingPriced && rows.length === 0 ? { nothingPriced: true } : {}),
     };
   }
 
@@ -1462,23 +1465,23 @@ class ReceivableService {
    * Shipments or Customers outage would refuse every user's release of every job not invoiced yet, prepayment or not.
    * Before L3 only a prepayment invoice could stop a release, and it still does (releaseRows, strict).
    */
-  private async prepaymentUninvoiced(actor: Actor, shipmentId: string): Promise<{ amounts: { currency: string; amount: number }[]; unchecked: boolean }> {
+  private async prepaymentUninvoiced(actor: Actor, shipmentId: string): Promise<{ amounts: { currency: string; amount: number }[]; unchecked: boolean; nothingPriced: boolean }> {
     const [lines, openInvoices] = await Promise.all([
       sellingCostRepository.listLiveByShipments([shipmentId], actor.companyID),
       invoiceRepository.listOpenInvoicesWithSources([shipmentId], actor.companyID),
     ]);
     const { amounts } = unbilledOf(lines, openInvoices);
-    if (!amounts.some((a) => a.amount > 0)) return { amounts: [], unchecked: false };
+    if (!amounts.some((a) => a.amount > 0)) return { amounts: [], unchecked: false, nothingPriced: nothingPricedOf(lines) };
     let terms = "";
     try {
       const { shipments: [job] = [] } = await shipments._internalShipmentBasics({ ids: [shipmentId] });
-      if (!job?.customerId) return { amounts: [], unchecked: false };
+      if (!job?.customerId) return { amounts: [], unchecked: false, nothingPriced: false };
       terms = (await customerFactsOf([job.customerId])).get(job.customerId)?.paymentTerms ?? "";
     } catch (err) {
       log.warn(err, "the job's customer terms could not be read: the prepayment stop before any invoice was left out of this release check", { shipmentId });
-      return { amounts: [], unchecked: true };
+      return { amounts: [], unchecked: true, nothingPriced: false };
     }
-    return { amounts: prepaymentUninvoicedOf(terms, amounts), unchecked: false };
+    return { amounts: prepaymentUninvoicedOf(terms, amounts), unchecked: false, nothingPriced: false };
   }
 
   // ── The credit warning (mock test council m5) ──

@@ -10,12 +10,19 @@ const leg = (l: GateTransportLeg["leg"], over: Partial<GateTransportLeg> = {}): 
 const DEFAULTS: GateChecklist = { ht: "a", photos: "a", measure: "a", vgm: "a", seal: "a", dg: "a" };
 
 describe("customsEditEvents", () => {
-  const before = { customsMode: "SCP", mrn: "", customsStatus: "Paperwork Verified" };
+  const before = { customsMode: "SCP", mrn: "", departureMrn: "", customsStatus: "Paperwork Verified" };
 
   it("logs each customs field that changes, with what it was", () => {
     expect(customsEditEvents(before, { customsMode: "T1", mrn: "26CZ5100008888A1", customsStatus: "Paperwork Verified" }, AT, "Eva")).toEqual([
       { kind: CUSTOMS_EDITED, label: "Customs procedure: T1", at: AT, by: "Eva", detail: "was SCP" },
       { kind: CUSTOMS_EDITED, label: "MRN: 26CZ5100008888A1", at: AT, by: "Eva", detail: "was —" },
+    ]);
+  });
+
+  it("logs the release / departure MRN, and a manager's reason with each line", () => {
+    expect(customsEditEvents(before, { customsMode: "T1", departureMrn: "26CZ51000012345678" }, AT, "Eva", " Onward T1 opened ")).toEqual([
+      { kind: CUSTOMS_EDITED, label: "Customs procedure: T1", at: AT, by: "Eva", detail: "was SCP · reason: Onward T1 opened" },
+      { kind: CUSTOMS_EDITED, label: "Release / departure MRN: 26CZ51000012345678", at: AT, by: "Eva", detail: "was — · reason: Onward T1 opened" },
     ]);
   });
 

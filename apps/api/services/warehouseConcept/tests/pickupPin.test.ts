@@ -61,7 +61,8 @@ const raw = (id: string, c: string) => gateMovementRepository.findById(id, c);
 // Every line OK except the Pick-up PIN line, which keeps what it has.
 async function otherLinesOk(id: string, c: string) {
   const m = (await raw(id, c))!;
-  await gateMovementRepository.update(id, c, { releaseGates: m.releaseGates.map((g) => (g.g === PICKUP_PIN_GATE ? g : { ...g, s: "OK" as const })) });
+  // (Cleared outbound cargo needs its release MRN too: Owl Council 2, C3.)
+  await gateMovementRepository.update(id, c, { departureMrn: "26CZ51000012345678", releaseGates: m.releaseGates.map((g) => (g.g === PICKUP_PIN_GATE ? g : { ...g, s: "OK" as const })) });
 }
 
 describe("pinMatches", () => {
@@ -110,8 +111,14 @@ describe("pick-up PIN made by the server", () => {
     expect(p).toMatchObject({ pinTries: 0, pinCreatedBy: "Eva Clerk", rows: ROWS });
     expect((row.data as { pinHistory: unknown[] }).pinHistory).toEqual([{ kind: "created", at: p.pinCreatedAt, by: "Eva Clerk" }]);
 
-    await expect(gen(shipmentId, c, user)).rejects.toThrow(/already has a pick-up PIN/);
-    expect(await pinOf(shipmentId, c)).toBe(p.pin);
+    // Owl Council 2, S8: a manager re-makes it at any time; the old one is gone, the history keeps both.
+    const again = await gen(shipmentId, c, user);
+    const q = readPickup(again.data);
+    expect(q.pin).toMatch(/^\d{6}$/);
+    expect(q.pinId).not.toBe(p.pinId);
+    expect(q).toMatchObject({ pinTries: 0, rows: ROWS });
+    expect((again.data as { pinHistory: { kind: string }[] }).pinHistory.map((h) => h.kind)).toEqual(["created", "renewed"]);
+    expect(await pinOf(shipmentId, c)).toBe(q.pin);
   });
 
   it("never lets the client set or change the PIN or its tries", async () => {
@@ -377,7 +384,6 @@ describe("new PIN from operations", () => {
     await gateMovementService.stamp(row.id, c, user, "impRelease");
     // The second row is verified too, then the PIN gets locked.
     expect((await gateMovementService.verifyPin(second.id, c, user, first.pin)).result).toBe("match");
-    await expect(gen(shipmentId, c, user)).rejects.toThrow(/already has a pick-up PIN/);
     for (let i = 0; i < 3; i++) await gateMovementService.verifyPin(second.id, c, user, wrong);
     expect((await gateMovementService.get(second.id, c)).pinLocked).toBe(true);
 

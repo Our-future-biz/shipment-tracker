@@ -22,7 +22,7 @@ import {
   settledOtherOf,
   statusOf,
   takeBackProblem,
-  unbilledOf,
+  nothingPricedOf, unbilledOf,
   writeOffProblem,
   type AsAtInput,
   type ReceivableInput,
@@ -410,5 +410,16 @@ describe("reminder settings (step 7)", () => {
     expect(settingsProblem({ reminder1Days: 21, reminder2Days: 21, replyTo: "" })).toMatch(/Reminder 2/);
     expect(settingsProblem({ reminder1Days: 7, reminder2Days: 366, replyTo: "" })).toMatch(/Reminder 2/);
     expect(settingsProblem({ reminder1Days: 7, reminder2Days: 21, replyTo: "ucetni" })).toMatch(/reply-to/);
+  });
+});
+
+// Owl Council 2, F8: a fact for Warehouse Concept's gate - a prepayment job with nothing priced had no stop.
+describe("nothing priced on a job", () => {
+  it("is no selling line with a value: none at all, or only empty and zero ones", () => {
+    expect(nothingPricedOf([])).toBe(true);
+    expect(nothingPricedOf([{ qty: 1, amount: null }, { qty: "2", amount: "0" }, { qty: 0, amount: 0 }])).toBe(true);
+    expect(nothingPricedOf([{ qty: 1, amount: null }, { qty: null, amount: "120.50" }])).toBe(false);
+    // A credit line is priced too.
+    expect(nothingPricedOf([{ qty: 1, amount: -50 }])).toBe(false);
   });
 });

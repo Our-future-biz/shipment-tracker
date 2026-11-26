@@ -51,15 +51,30 @@ import { dockSlotsOf } from "./dockSlots";
 import { deliverGateEvents, enqueueGateEvents } from "./gateEvents.service";
 import { arrivesOnPickupRun, gateInIsArrival, gateInLabel, stampDeparts } from "./gateEvents";
 import { protectTripLegs, tripFiguresOf } from "./tripSource";
-import { customsHolds, HELD_BY_CUSTOMS, MRN_BLANKS, releaseGatesFor, TRANSIT_MODES, type OverrideEvent, type TransitInputs } from "./overrideCustoms";
+import {
+  cleanMrn,
+  customsChangeRefusal,
+  customsHolds,
+  HELD_BY_CUSTOMS,
+  MRN_BLANKS,
+  MRN_FORMAT_SQL,
+  mrnFormatRefusal,
+  NO_MRN_MODES,
+  releaseGatesFor,
+  TRANSIT_MODES,
+  type OverrideEvent,
+  type TransitInputs,
+} from "./overrideCustoms";
 import { checkChangeProblem, legChangeProblem, mergeLegChange, TRIP_LEG_READ_ONLY, type GateCheckChange, type GateLegChange } from "./gateLegChange";
 import { reweighRepository } from "../repositories/reweigh.repository";
 import type { WarehouseReweighRecord } from "../schemas/warehouseReweigh.schema";
 import { needsReweigh, REWEIGH_FIRST, reweighOkSql } from "./reweigh";
 import { positionLifecycle } from "./lifecycle";
-import { RECEIPT_FIRST, RECEIPT_STAMP, receiptDateMoveRefusal, receiptMissing } from "./positionReceipt";
+import { RECEIPT_FIRST, RECEIPT_STAMP, receiptDateMoveRefusal, receiptMissing, tallyFirst, tallyMissing } from "./positionReceipt";
 import { correctionNeeded } from "./correction";
 import { checkEditEvents, customsEditEvents, legEditEvents } from "./gateEditEvents";
+import { BL_FROM_SHIPMENT, BL_GATE, blFollowsShipment } from "./releaseLines";
+import { evidenceLocked, evidenceLockRefusal, SURVEY_REPLACED_EVENT } from "./evidenceLock";
 import { syncStockForMovement, syncStockForMovements } from "./warehouseStockSync";
 import { houseBlocksRelease, houseContexts, houseReleaseOkSql, isExportContainer, lockHouse, looseReceivedOkSql, positionContainer, releaseHousesForArchive, tallyRequired, type HouseCtx } from "./houses";
 import {
@@ -194,8 +209,9 @@ function baseReleaseGates(handling: string, operationType: string, customsStatus
 // arms. An open damage / short / over exception holds the cargo until resolved, unless a
 // supervisor overrides (the override wins, as for every other release line) - except Customs:
 // an override never clears the Customs line (owner's answer Q18 (b), 20 Nov 2026; overrideCustoms).
-// Outbound transit cargo (T1 / T2L) with an MRN recorded passes the Customs line, override or not
-// (D16's rule, mock council C1 / R27: releaseGatesFor).
+// Outbound transit cargo (T1) with its departure MRN recorded passes the Customs line, override or
+// not (mock council C1 / R27); cleared outbound cargo with no release MRN does not (Owl Council 2,
+// C1 / C3: releaseGatesFor).
 // The old hand-set release status is no longer read (migration 0013 cleared it).
 export function isArmed(m: Pick<GateMovementRow, "status" | "overridden" | "releaseGates"> & { pickupShipmentId?: string | null } & TransitInputs): boolean {
   if (m.status === "Refused") return false;
@@ -211,7 +227,7 @@ export function isArmed(m: Pick<GateMovementRow, "status" | "overridden" | "rele
 // still under customs (not cleared) with no MRN recorded. Incoming cargo and cleared cargo
 // never need an MRN here, and cargo already released or gone out no longer needs attention.
 export function needsAttention(
-  m: Pick<GateMovementRow, "visit" | "mrn" | "customsStatus" | "status" | "overridden" | "releaseGates" | "impRelease" | "gateOut"> & { handling?: string },
+  m: Pick<GateMovementRow, "visit" | "mrn" | "customsStatus" | "status" | "overridden" | "releaseGates" | "impRelease" | "gateOut"> & { handling?: string } & TransitInputs,
 ): boolean {
   if (m.visit !== "výdej" || m.impRelease || m.gateOut) return false;
   // Domestic cargo has no customs: only a blocked release counts.
@@ -387,14 +403,17 @@ const sameTime = (a: Date | null, b: Date) => !!a && a.getTime() === b.getTime()
 // Safety net: a linked outbound row is released only with its Pick-up PIN line OK, even if the
 // line went missing from the gates (a supervisor override still clears it). An open damage /
 // short / over exception holds the cargo unless a supervisor overrides. A Customs line not OK holds
-// it even then (Q18 (b)) - unless it is outbound transit cargo (T1 / T2L) with an MRN recorded, which
-// leaves under its transit document (transitPassesCustoms; D16's rule, mock council C1 / R27). The
-// MRN is trimmed of the same blanks as mrnRecorded (MRN_BLANKS), so a whitespace-only MRN is none here too.
-const transitPassesSql = sql`(${t.visit} = 'výdej' AND ${t.customsMode} IN (${sql.join(
-  TRANSIT_MODES.map((x) => sql`${x}`),
-  sql`, `,
-)}) AND btrim(${t.mrn}, ${MRN_BLANKS}) NOT IN ('', '—'))`;
-const armedSql = sql`${t.status} <> 'Refused' AND (${transitPassesSql} OR NOT EXISTS (
+// it even then (Q18 (b)) - unless it is outbound transit cargo (T1) with its departure MRN recorded,
+// which leaves under its transit document (transitPassesCustoms; mock council C1 / R27). A Customs
+// line that is OK holds outbound cargo all the same while no release MRN is recorded
+// (clearedNeedsMrn; Owl Council 2, C3). MRNs are stored clean (cleanMrn), so the format is all SQL reads.
+const departureMrnOkSql = sql`${t.departureMrn} ~ ${MRN_FORMAT_SQL}`;
+const inList = (values: readonly string[]) => sql.join(values.map((x) => sql`${x}`), sql`, `);
+const transitPassesSql = sql`(${t.visit} = 'výdej' AND ${t.customsMode} IN (${inList(TRANSIT_MODES)}) AND ${departureMrnOkSql})`;
+const clearedNeedsMrnSql = sql`(${t.visit} = 'výdej' AND ${t.customsMode} NOT IN (${inList(NO_MRN_MODES)}) AND NOT ${departureMrnOkSql} AND EXISTS (
+  SELECT 1 FROM jsonb_array_elements(${t.releaseGates}) x
+  WHERE COALESCE(x->>'g', '') = 'Customs' AND COALESCE(x->>'s', '') = 'OK'))`;
+const armedSql = sql`${t.status} <> 'Refused' AND NOT ${clearedNeedsMrnSql} AND (${transitPassesSql} OR NOT EXISTS (
   SELECT 1 FROM jsonb_array_elements(${t.releaseGates}) x
   WHERE COALESCE(x->>'g', '') = 'Customs' AND COALESCE(x->>'s', '') <> 'OK'))
   AND (${t.overridden} OR NOT EXISTS (
@@ -405,6 +424,35 @@ const armedSql = sql`${t.status} <> 'Refused' AND (${transitPassesSql} OR NOT EX
   AND (${t.overridden} OR ${t.pickupShipmentId} IS NULL OR ${pickupLineOkSql})
   AND (${t.overridden} OR ${noOpenExceptionSql})`;
 const PICKUP_PIN_FROM_SHIPMENTS = "This movement uses the pick-up PIN from Shipments";
+
+const MRN_FIELDS = [
+  { key: "mrn", label: "MRN" },
+  { key: "departureMrn", label: "Release / departure MRN" },
+] as const;
+
+/**
+ * The MRNs a save sends, checked and made clean in place (Owl Council 2, C1): each has an MRN's
+ * format or is empty. One sent back as it is stored is taken out of the save - so an older record's
+ * number, typed before the check, is not refused when a client sends the record back whole.
+ */
+function checkedMrns(patch: { mrn?: string; departureMrn?: string }, stored: { mrn: string; departureMrn: string } | null): void {
+  for (const { key, label } of MRN_FIELDS) {
+    const sent = patch[key];
+    if (sent === undefined) continue;
+    if (stored && (sent === stored[key] || cleanMrn(sent) === cleanMrn(stored[key]))) {
+      delete patch[key];
+      continue;
+    }
+    const refusal = mrnFormatRefusal(label, sent);
+    if (refusal) throw APIError.invalidArgument(refusal);
+    patch[key] = cleanMrn(sent);
+  }
+}
+
+function refuseCustomsChange(refusal: ReturnType<typeof customsChangeRefusal>): void {
+  if (!refusal) return;
+  throw "denied" in refusal ? APIError.permissionDenied(refusal.denied) : APIError.invalidArgument(refusal.refused);
+}
 const NOT_RECEIVED_YET = "The cargo has not arrived yet — stamp the gate-in or the WH receipt before the WH release";
 const isManagerRole = (role: string) => role === "manager" || role === "admin" || role === "superadmin";
 // Free days above the default are storage given away: only a manager gives them (Council Outlay 5,
@@ -456,6 +504,8 @@ function stampBlocked(m: GateMovementRow, kind: StampKind, ctx: StampContext = {
       }
       // Loose import cargo (no container) came by truck: its receipt receives it, not a tally (Q19).
       if (receiptMissing(m, !!ctx.house)) return RECEIPT_FIRST;
+      // A consol box's house nobody built as one: its container number is no receipt (Owl Council 2, W1).
+      if (tallyMissing(m, !!ctx.house)) return tallyFirst(m.containerNumber);
       if (!m.overridden && exceptionHold(m.releaseGates)) return "On hold — an open damage / short / over exception must be resolved before the WH release";
       if (m.overridden && customsHolds(releaseGatesFor(m, m.releaseGates))) return HELD_BY_CUSTOMS;
       return isArmed(m) ? null : "Release box NOT armed — gate must refuse. Use supervisor override only with reason.";
@@ -486,6 +536,9 @@ export interface StampOptions {
   clientRequestId?: string;
   /** A manager's reason to WH-release a job on prepayment that is not paid (services/releasePayment). */
   paymentOverrideReason?: string;
+  /** A survey save: the saving person's role, and a manager's reason to save over a pass of cargo that has left (services/evidenceLock). */
+  role?: string;
+  evidenceReason?: string;
 }
 
 /** What the prepayment stop decided of a WH release (services/releasePayment): both null for any other stamp. */
@@ -744,6 +797,7 @@ class GateMovementService {
     const customsMode = data.customsMode ?? "SCP";
     const customsStatus = data.customsStatus ?? CUSTOMS_STATUSES[0]!;
     const now = new Date();
+    checkedMrns(data, null);
 
     let gateRef = data.gateRef?.trim() ?? "";
     if (!gateRef && data.warehouseTaskId) {
@@ -770,6 +824,7 @@ class GateMovementService {
       customsStatus,
       transportLegs: data.transportLegs ?? normalizeLegs([]),
       updatedBy: by,
+      ...(data.departureMrn ? { departureMrnBy: by } : {}),
       checklist: { ...DEFAULT_CHECKLIST, ...(data.checklist ?? {}) },
       releaseGates: defaultReleaseGates(handling, operationType, customsStatus, pickupPin),
       pickupShipmentId: pickupPin ? task!.shipmentId : null,
@@ -802,9 +857,11 @@ class GateMovementService {
   // shipment (before its release) must give one; it is logged.
   // `receivedDateReason`: a manager moving the "Received in warehouse" day a receipt set earlier
   // gives one (R28); it is logged.
-  async update(id: string, companyId: string, userId: string, input: GateMovementInput, role = "user", linkChangeReason = "", receivedDateReason = "") {
+  async update(id: string, companyId: string, userId: string, input: GateMovementInput, role = "user", linkChangeReason = "", receivedDateReason = "", customsChangeReason = "") {
     const m = await this.load(id, companyId);
     const patch = await this.fields(input, companyId, m);
+    // MRNs are stored clean, in an MRN's format (Owl Council 2, C1); one sent back as stored is not a change.
+    checkedMrns(patch, m);
     // A leg filled by a Trucking trip is read-only here: it stays as the trip set it.
     if (patch.transportLegs) patch.transportLegs = protectTripLegs(m.transportLegs, patch.transportLegs);
 
@@ -857,6 +914,11 @@ class GateMovementService {
     // its own (no shipment, as it will be after this save); a Domestic record has no Customs line.
     if (customsChanged && shipmentAfter && !isDomestic(patch.handling ?? m.handling)) throw APIError.failedPrecondition(CUSTOMS_FROM_SHIPMENT);
     patch.updatedBy = await this.userName(userId);
+    // On a record linked to a shipment the customs procedure, and an MRN already recorded, are a
+    // manager's to change, with a reason (Owl Council 2, C1): they decide whether the Customs line passes.
+    const customsContext = { linked: !!m.shipmentId && !isDomestic(m.handling), isManager: isManagerRole(role), reason: customsChangeReason };
+    refuseCustomsChange(customsChangeRefusal(m, patch, customsContext));
+    if (patch.departureMrn !== undefined) patch.departureMrnBy = patch.departureMrn ? patch.updatedBy : "";
     // Unlinking the position, linking it elsewhere or flipping its direction would take a
     // shipment's cargo out of the pick-up PIN check (and out of the shipment's updates). Before the
     // release that is a manager's call, with a reason, logged.
@@ -949,8 +1011,10 @@ class GateMovementService {
       // (security review of system-22).
       const shipmentLocked = patch.warehouseTaskId === undefined ? before.shipmentId : shipmentAfter;
       if (customsLineChanged && shipmentLocked && !isDomestic(patch.handling ?? before.handling)) throw APIError.failedPrecondition(CUSTOMS_FROM_SHIPMENT);
+      // Judged again on the row as stored: an MRN a colleague recorded since the load is not typed over by a plain user.
+      refuseCustomsChange(customsChangeRefusal(before, patch, { ...customsContext, linked: !!before.shipmentId && !isDomestic(before.handling) }));
       const editEvents: GateEvent[] = [
-        ...customsEditEvents(before, patch, clockAt, editBy),
+        ...customsEditEvents(before, patch, clockAt, editBy, customsContext.linked ? customsChangeReason : ""),
         ...(patch.transportLegs ? legEditEvents(normalizeLegs(before.transportLegs), patch.transportLegs, clockAt, editBy) : []),
         ...(patch.checklist ? checkEditEvents(before.checklist ?? {}, DEFAULT_CHECKLIST, patch.checklist, clockAt, editBy) : []),
       ];
@@ -1177,6 +1241,10 @@ class GateMovementService {
       };
     };
     if (requestId && storedOf(m)?.requestId === requestId) return answer(storedOf(m));
+    // A pass already surveyed, of cargo that has left: saving over it is a manager's act with a reason (Owl Council 2, C6).
+    const earlier = storedOf(m);
+    const lockRefusal = evidenceLockRefusal(`The survey (${passName})`, { locked: !!earlier && evidenceLocked(m), isManager: isManagerRole(opts.role ?? "user"), reason: opts.evidenceReason });
+    if (lockRefusal) throw "denied" in lockRefusal ? APIError.permissionDenied(lockRefusal.denied) : APIError.failedPrecondition(lockRefusal.refused);
 
     const now = new Date();
     const at = opts.recordedAt ? acceptRecordedAt(opts.recordedAt, now, { requestId }) : now;
@@ -1209,9 +1277,28 @@ class GateMovementService {
       WHERE ${samePass(sql`s`)}
         AND ((s->>'surveyedAt' ~ '^[0-9]{4}-' AND (s->>'surveyedAt')::timestamptz > ${at.toISOString()}::timestamptz)
           ${requestId ? sql`OR s->>'requestId' = ${requestId}` : sql``}))`;
-    const events: GateEvent[] | undefined = opts.recordedAt
+    // A save over an earlier pass leaves what that pass said in History (C6: it was replaced with no trace).
+    const replaced: GateEvent[] = earlier
+      ? [
+          {
+            kind: SURVEY_REPLACED_EVENT,
+            label: `Survey saved over the earlier one (${passName})`,
+            at: now.toISOString(),
+            by,
+            detail: [
+              `was ${earlier.damaged} damaged, ${earlier.lost} lost${earlier.surveyedBy ? ` by ${earlier.surveyedBy}` : ""}${earlier.surveyedAt ? ` at ${stampText(new Date(earlier.surveyedAt))}` : ""}`,
+              `now ${record.damaged} damaged, ${record.lost} lost`,
+              (opts.evidenceReason ?? "").trim() && evidenceLocked(m) ? `reason: ${(opts.evidenceReason ?? "").trim()}` : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          },
+        ]
+      : [];
+    const saved: GateEvent[] = opts.recordedAt
       ? [{ kind: "surveySaved", label: `Survey saved (${passName})`, at: at.toISOString(), by, detail: offlineDetail(at, now), ...(requestId ? { requestId } : {}) }]
-      : undefined;
+      : [];
+    const events: GateEvent[] | undefined = saved.length || replaced.length ? [...saved, ...replaced] : undefined;
     const row = await gateMovementRepository.conditionalUpdate(id, companyId, { surveys: sql`${kept} || ${json([record])}`, updatedBy: by }, events, notNewer);
     if (!row) {
       const cur = await gateMovementRepository.findById(id, companyId);
@@ -1315,7 +1402,7 @@ class GateMovementService {
       const gateDays = await shipmentOutboxRepository.sentReleasedDays(companyId, m.id, m.shipmentId);
       released = (await releasedInShipments(m.shipmentId, gateDays)) ?? null;
       if (!released) {
-        const verdictOf = await gateReleaseVerdict(m.shipmentId, role, opts.paymentOverrideReason);
+        const verdictOf = await gateReleaseVerdict(m.shipmentId, role, opts.paymentOverrideReason, storageNote(movementStorage(m)));
         const { check, verdict } = verdictOf;
         if ("refusal" in verdict) {
           const answer = await gateReleasePass(m.shipmentId, check, gateDays);
@@ -1647,7 +1734,8 @@ class GateMovementService {
 
   // Ticks one release-gate line OK, or sets it back to Pending. Any user may, and each change
   // is logged with who and when. Customs follows the customs status and is never ticked by
-  // hand; nothing changes once the WH release is stamped. The write only lands on the gates
+  // hand, and neither is the B/L line of an import record linked to a shipment (it follows the
+  // shipment's originals / telex release / delivery order); nothing changes once the WH release is stamped. The write only lands on the gates
   // as they were read, so two people ticking at once cannot lose each other's change.
   async setReleaseGate(id: string, companyId: string, userId: string, gate: string, ok: boolean) {
     if (/^customs$/i.test(gate)) throw APIError.invalidArgument("The Customs line follows the customs status");
@@ -1659,6 +1747,8 @@ class GateMovementService {
     }
     const m = await this.load(id, companyId);
     if (m.impRelease) throw APIError.failedPrecondition("Movement is already released");
+    // The B/L line of a linked import record follows its shipment, as Customs does (Owl Council 2, W4).
+    if (gate === BL_GATE && blFollowsShipment(m)) throw APIError.failedPrecondition(BL_FROM_SHIPMENT);
     const line = m.releaseGates.find((x) => x.g === gate);
     if (!line) throw APIError.notFound(`No release gate "${gate}" on this movement`);
     const s: GateReleaseLine["s"] = ok ? "OK" : "Pending";
@@ -1804,10 +1894,11 @@ class GateMovementService {
     ]);
   }
 
-  // Operations make the pick-up PIN in Shipments: six digits from a secure random source. A new
-  // one replaces the old only after the old one is locked at the gate (3 wrong tries); then the
-  // tries start again and the Pick-up PIN line of the shipment's open gate rows goes back to
-  // Pending, logged. The PIN itself is never logged.
+  // Managers make the pick-up PIN in Shipments: six digits from a secure random source. A new one
+  // replaces the old at any time (Owl Council 2, S8: a lost PIN could be re-made only after three
+  // wrong tries locked it, so the floor typed three wrong PINs on purpose); the old one stops
+  // working at once, the tries start again and the Pick-up PIN line of the shipment's open gate
+  // rows goes back to Pending, logged. The PIN itself is never logged.
   // The PIN is returned here, once; only its hash is stored.
   async generatePickupPin(shipmentId: string, companyId: string, userId: string) {
     if (!shipmentId.trim()) throw APIError.invalidArgument("A shipment is required");
@@ -1823,7 +1914,6 @@ class GateMovementService {
       shipmentId,
       companyId,
       { pinHash: hashPickupPin(pickupPinKey(), pinId, pin), pinId, at, by },
-      MAX_PIN_TRIES,
       (tx, kind) =>
         gateMovementRepository.resetPickupLineForShipment(
           tx,
@@ -1831,13 +1921,10 @@ class GateMovementService {
           companyId,
           kind === "renewed" ? "new PIN generated — check again" : "waiting for the driver's PIN",
           kind === "renewed"
-            ? { kind: "pickupPinRenewed", label: "New pick-up PIN generated in Shipments", at, by }
+            ? { kind: "pickupPinRenewed", label: "New pick-up PIN generated in Shipments — the old one no longer works", at, by }
             : { kind: "pickupPinCreated", label: "Pick-up PIN generated in Shipments", at, by },
         ),
     );
-    if (!res) {
-      throw APIError.failedPrecondition("This shipment already has a pick-up PIN. A new one can be made only after it is locked at the gate (3 wrong tries).");
-    }
     log.info("warehouse: pick-up PIN generated", { shipmentId, kind: res.kind, by });
     return { row: res.row, pin };
   }

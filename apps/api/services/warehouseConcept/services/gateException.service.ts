@@ -8,7 +8,9 @@ import type { Tx } from "../repositories/warehouseSection.repository";
 import type { GateExceptionInput } from "../interfaces/gate.interfaces";
 import { gateMovementService } from "./gateMovement.service";
 import { EXCEPTION_GATE, EXCEPTION_TYPES, openExceptionsNote, setExceptionLineSql } from "./osd";
-import { userName } from "./users";
+import { isManager, userName } from "./users";
+import { holdResolveRefusal } from "./releaseLines";
+import { userRefs } from "../../../lib/userNames";
 import { acceptRecordedAt, checkRequestId, offlineDetail, pragueHhmm, type ExceptionOutcome } from "./offline";
 import type { GateMovementItem } from "../interfaces/gate.interfaces";
 import { isUniqueViolation } from "../../../lib/db/errors";
@@ -32,7 +34,7 @@ const hhmm = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/P
 // Locks the live movement until the transaction ends; null when there is none.
 async function lockMovement(tx: Tx, id: string, companyId: string) {
   const [row] = await tx
-    .select({ id: t.id, impRelease: t.impRelease, leftAt: t.leftAt, overridden: t.overridden, warehouseTaskId: t.warehouseTaskId })
+    .select({ id: t.id, impRelease: t.impRelease, leftAt: t.leftAt, overridden: t.overridden, warehouseTaskId: t.warehouseTaskId, shipmentOwner: t.shipmentOwner })
     .from(t)
     .where(and(eq(t.id, id), eq(t.companyId, companyId), isNull(t.deletedAt)))
     .for("update");
@@ -216,15 +218,19 @@ class GateExceptionService {
     return { movement: await gateMovementService.get(id, companyId), outcome: "recorded", notice };
   }
 
-  async resolve(id: string, exceptionId: string, companyId: string, userId: string, note: string) {
+  // Who resolves a hold (Owl Council 2, W4): a manager, or the record's Shipment Owner - not whoever stands at the gate.
+  async resolve(id: string, exceptionId: string, companyId: string, userId: string, note: string, role = "user") {
     const text = (note ?? "").trim();
     if (!text) throw APIError.invalidArgument("A note is required to resolve an exception");
     if (text.length > MAX_NOTE) throw APIError.invalidArgument(`The note is too long (at most ${MAX_NOTE} characters)`);
     if (!UUID.test(exceptionId)) throw APIError.notFound("Exception not found");
-    const by = await userName(userId);
+    const who = (await userRefs([userId])).get(userId);
+    const by = who?.name ?? "";
     await db.transaction(async (tx) => {
       const m = await lockMovement(tx, id, companyId);
       if (!m) throw APIError.notFound("Gate movement not found");
+      const refusal = holdResolveRefusal({ isManager: isManager(role), userEmail: who?.email ?? "", shipmentOwner: m.shipmentOwner });
+      if (refusal) throw APIError.permissionDenied(refusal);
       const row = await gateExceptionRepository.resolve(tx, exceptionId, id, companyId, by, text);
       if (!row) {
         const cur = await gateExceptionRepository.findById(exceptionId, id, companyId);

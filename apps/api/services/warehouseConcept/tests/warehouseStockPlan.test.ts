@@ -231,7 +231,7 @@ describe("stock line from the gate", () => {
 });
 
 describe("bonded register from the gate", () => {
-  const t1 = movement({ visit: "výdej", handling: "Import", customsMode: "T1", mrn: "26cz5100001234a7", customsDocs: "T1 26CZ…", receivedAt: T0, loadInDate: "2026-10-01" });
+  const t1 = movement({ visit: "výdej", handling: "Import", customsMode: "T1", mrn: "26cz510000001234a7", customsDocs: "T1 26CZ…", receivedAt: T0, loadInDate: "2026-10-01" });
 
   it("T1 cargo opens an entry at the receipt with the 90-day deadline; WH release discharges it", () => {
     const open = planStockSync(state(t1), by);
@@ -239,7 +239,7 @@ describe("bonded register from the gate", () => {
     expect(open.entry?.insert).toMatchObject({
       source: "auto",
       regime: "Transit T1",
-      mrn: "26CZ5100001234A7",
+      mrn: "26CZ510000001234A7",
       entryDate: "2026-10-01",
       enteredAt: T0,
       deadline: "2026-12-30",
@@ -251,14 +251,14 @@ describe("bonded register from the gate", () => {
     const done = planStockSync(state({ ...t1, impRelease: T1 }, { entry, line: lineFrom(open) }), by);
     expect(done.entryChange).toBe("open->discharged");
     // The reference is the customs document; how the goods left is in the discharge text.
-    expect(done.entry?.update).toMatchObject({ balance: 0, dischargedAt: T1, dischargeRef: "26CZ5100001234A7 · T1 26CZ…" });
-    expect(done.entry?.update?.discharge).toContain("26CZ5100001234A7 · T1 26CZ… · WH release");
+    expect(done.entry?.update).toMatchObject({ balance: 0, dischargedAt: T1, dischargeRef: "26CZ510000001234A7 · T1 26CZ…" });
+    expect(done.entry?.update?.discharge).toContain("26CZ510000001234A7 · T1 26CZ… · WH release");
   });
 
   it("customs cleared in the warehouse discharges; SCP opens nothing; a voided receipt voids", () => {
     const entry = entryFrom(planStockSync(state(t1), by));
     const cleared = planStockSync(state({ ...t1, customsStatus: "Customs Cleared/Released" }, { entry }), by);
-    expect(cleared.entry?.update).toMatchObject({ balance: 0, dischargeRef: "26CZ5100001234A7 · T1 26CZ…" });
+    expect(cleared.entry?.update).toMatchObject({ balance: 0, dischargeRef: "26CZ510000001234A7 · T1 26CZ…" });
     expect(cleared.entry?.update?.discharge).toContain("customs cleared/released");
     expect(cleared.line?.insert).toMatchObject({ customs: "Free circulation", customsRegime: "" });
     expect(planStockSync(state({ ...t1, customsMode: "SCP" }), by).entry).toBeNull();
@@ -280,7 +280,7 @@ describe("bonded register from the gate", () => {
     expect(again.entryChange).toBeNull();
     const done = planStockSync(state({ ...zero, impRelease: T1 }, { entry, line: lineFrom(open) }), by);
     expect(done.entryChange).toBe("open->discharged");
-    expect(done.entry?.update).toMatchObject({ dischargedAt: T1, dischargeRef: "26CZ5100001234A7 · T1 26CZ…" });
+    expect(done.entry?.update).toMatchObject({ dischargedAt: T1, dischargeRef: "26CZ510000001234A7 · T1 26CZ…" });
     expect(done.entry?.update?.discharge).toContain("WH release");
   });
 
@@ -289,6 +289,6 @@ describe("bonded register from the gate", () => {
     const open = planStockSync(state(m), by);
     expect(open.entry?.insert).toMatchObject({ regime: "Customs warehouse", deadline: "", mrn: "", procedure: "71 00 — customs warehousing" });
     const entry = entryFrom(open);
-    expect(planStockSync(state({ ...m, mrn: "26CZ1" }, { entry }), by).entry?.update).toMatchObject({ mrn: "26CZ1" });
+    expect(planStockSync(state({ ...m, mrn: "26CZ00000000000001" }, { entry }), by).entry?.update).toMatchObject({ mrn: "26CZ00000000000001" });
   });
 });

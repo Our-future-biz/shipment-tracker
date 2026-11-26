@@ -847,6 +847,13 @@ export function unbilledOf(
   return { amounts: sumByCurrency(lines).filter((a) => a.amount !== 0), jobs: jobs.size };
 }
 
+/**
+ * Nothing is priced on a job: none of its selling lines has a value (Owl Council 2, F8). With no invoice either,
+ * a prepayment job has nothing to be "not invoiced" or "not paid" - the prepayment stop never saw it.
+ */
+export const nothingPricedOf = (rows: readonly { qty: string | number | null; amount: string | number | null }[]): boolean =>
+  !rows.some((r) => money(Number(r.amount ?? 0) * qtyOrOne(r.qty)) !== 0);
+
 // ── Reminder settings (step 7) ──
 
 export const REMINDER_DAYS_MAX = 365;

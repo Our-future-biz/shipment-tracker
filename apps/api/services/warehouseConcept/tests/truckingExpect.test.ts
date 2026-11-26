@@ -306,7 +306,7 @@ describe("warehouse-gate-stamped is published after commit", () => {
     const r = await svc.expectArrival(c, user, arrival(randomUUID()));
     const m = await gateMovementService.get(r.gateMovementId, c);
     // Received by the typed date: loose import cargo is received before its WH release (Q19).
-    await gateMovementRepository.update(r.gateMovementId, c, { loadInDate: pragueDate(new Date()), releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })) });
+    await gateMovementRepository.update(r.gateMovementId, c, { loadInDate: pragueDate(new Date()), releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
     await gateMovementService.stamp(r.gateMovementId, c, user, "impRelease");
     expect(publish).toHaveBeenCalledTimes(1);
     expect(publish.mock.calls[0]![0]).toMatchObject({ kind: "gateOut", stampKind: "impRelease" });

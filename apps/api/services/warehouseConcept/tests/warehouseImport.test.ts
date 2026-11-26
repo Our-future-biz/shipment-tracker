@@ -119,11 +119,14 @@ describe("refresh from shipment", () => {
     const s = randomUUID();
     const [r] = await warehouseImportService.importShipments(c, user, [s]);
     const id = r!.movementId!;
-    await gateMovementService.setReleaseGate(id, c, user, "B/L / release order", true);
+    // (The B/L line of a linked import record follows the shipment, Owl Council 2, W4: Charges is ticked by hand.)
+    await gateMovementService.setReleaseGate(id, c, user, "Charges", false);
 
-    shipmentData.set(s, { customer: "New Customer", loadType: "Full Load", freightMode: "Sea Freight", customsProcedure: "T1", customsStatus: "Customs Cleared/Released" });
+    shipmentData.set(s, { customer: "New Customer", loadType: "Full Load", freightMode: "Sea Freight", customsProcedure: "T1", customsStatus: "Customs Cleared/Released", mrn: "26CZ51000012345678" });
     const { movement, changed } = await warehouseImportService.refreshFromShipment(id, c, user);
-    expect(changed).toEqual(expect.arrayContaining(["customer", "load type", "freight mode", "customs status", "customs mode"]));
+    // (Cleared with the declaration's MRN on the shipment: the record takes it as its release MRN, Owl Council 2, C3.)
+    expect(changed).toEqual(expect.arrayContaining(["customer", "load type", "freight mode", "customs status", "customs mode", "release MRN"]));
+    expect(movement.departureMrn).toBe("26CZ51000012345678");
     expect(movement).toMatchObject({ customer: "New Customer", operationType: "FCL stripping", customsMode: "T1", customsStatus: "Customs Cleared/Released" });
     expect(movement.releaseGates.find((g) => g.g === "Customs")).toMatchObject({ s: "OK" });
     // The Pick-up PIN line is kept, the FCL lines are new.

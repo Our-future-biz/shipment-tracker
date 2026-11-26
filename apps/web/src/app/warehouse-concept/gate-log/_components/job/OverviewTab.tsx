@@ -13,7 +13,11 @@ import {
   InboxOutlined,
   SafetyCertificateOutlined,
 } from "@ant-design/icons";
-import type { GateMovement } from "@/hooks/useGateLog";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { gateKeys, invalidateAfterGateEvent, type GateMovement } from "@/hooks/useGateLog";
+import { api } from "@/lib/api";
+import { useToast } from "@/lib/toast";
+import { RELEASE_TIME_REASON_MIN, releaseStampedAt, releaseTimeProblem } from "../../_lib/releaseTime";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
@@ -30,6 +34,7 @@ import {
   LOAD_TYPES,
   PACKINGS,
   STATUS_TONE,
+  errorMessage,
   isManager,
 } from "../../_lib/gate";
 import { ReasonModal, ReleaseGatesPanel, releaseState } from "./ReleaseGatesPanel";
@@ -41,6 +46,7 @@ import { CONTAINER_STATUS_TONE, KIND_LABEL, TALLY_LABEL, TALLY_TONE, containerKi
 import { positionRemeasurementHref } from "@/app/warehouse-concept/_components/remeasurementLinks";
 import { ReweighSection, kgText } from "./ReweighSection";
 import { CUSTOMS_FROM_SHIPMENT, customsFromShipment, isLooseImport, MIN_REASON, reweighMissing, type PinCheckResult } from "../../_lib/steps";
+import { CUSTOMS_MANAGER_ONLY, CUSTOMS_REASON_MIN, MRN_PLACEHOLDER, cleanMrn, customsChangeNeedsManager, hasDepartureMrn, mrnProblem, type CustomsPatch } from "../../_lib/customsMrn";
 import { shipmentOwnerHint, shipmentOwnerOf } from "../../_lib/owner";
 import { legStamp, nextCheck, settledChecks, type GateFieldChange, type GateLegChange } from "../../_lib/transportLegs";
 import {
@@ -326,22 +332,7 @@ export function OverviewTab({
                     onSave={(v) => save({ customerContact: v })}
                   />
                 </FieldRow>
-                <FieldRow label="Customs procedure">
-                  <InlineSelect
-                    value={m.customsMode}
-                    options={CUSTOMS_MODES}
-                    clearable={false}
-                    onSave={(v) => v && save({ customsMode: v })}
-                  />
-                </FieldRow>
-                <FieldRow label="MRN Number">
-                  <InlineText
-                    value={m.mrn}
-                    mono
-                    placeholder="e.g. 26CZ5100001A2B3C"
-                    onSave={(v) => save({ mrn: v })}
-                  />
-                </FieldRow>
+                <CustomsDocuments m={m} save={save} />
                 <FieldRow label="Ask for MRN number">
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
@@ -774,6 +765,14 @@ function StorageSection({ m, save }: { m: GateMovement; save: Save }) {
           </span>
         </FieldRow>
       )}
+      {m.impRelease && (
+        <FieldRow label={TERMS.whRelease}>
+          <span className="text-slate-700">
+            {dayjs(m.impRelease).format("DD.MM.YYYY HH:mm")}
+            {manager && <SetRealReleaseTime m={m} />}
+          </span>
+        </FieldRow>
+      )}
       <FieldRow label="Free days">
         <FreeDaysInput value={m.freeDays} onSave={(v) => save({ freeDays: v })} />
       </FieldRow>
@@ -786,6 +785,135 @@ function StorageSection({ m, save }: { m: GateMovement; save: Save }) {
         The receipt day is day 1; calendar days in Prague time. After the free days CZK 22 per W/M a day, at least CZK 120.
       </p>
     </Section>
+  );
+}
+
+// The customs procedure and the MRNs (Owl Council 2, C1 / C3). Outbound cargo has two MRNs: the one
+// it arrived under, and the one of the document it leaves under - the declaration that released it,
+// or the onward T1 - which is what the Customs line reads. Each is checked for an MRN's format. On a
+// record linked to a shipment the procedure, and an MRN already recorded, are a manager's to change,
+// with a reason; anyone records an MRN the first time.
+function CustomsDocuments({ m, save }: { m: GateMovement; save: Save }) {
+  const { user } = useAuth();
+  const manager = isManager(user);
+  const [pending, setPending] = useState<{ patch: CustomsPatch; what: string } | null>(null);
+  // A change the reason dialog was closed on: the fields go back to what is stored.
+  const [shown, setShown] = useState(0);
+  const change = (patch: CustomsPatch) => {
+    const what = customsChangeNeedsManager(m, patch);
+    if (!what.length) return save(patch as Parameters<Save>[0]);
+    setPending({ patch, what: what.join(" and ") });
+  };
+  const managersOnly = (patch: CustomsPatch) => !manager && customsChangeNeedsManager(m, patch).length > 0;
+  const readOnly = (value: string) => (
+    <Tooltip title={CUSTOMS_MANAGER_ONLY}>
+      <span className="font-medium text-slate-900 tabular-nums">{value || "—"}</span>
+    </Tooltip>
+  );
+  const two = hasDepartureMrn(m);
+  return (
+    <>
+      <FieldRow label="Customs procedure">
+        {managersOnly({ customsMode: "" }) ? (
+          readOnly(m.customsMode)
+        ) : (
+          <InlineSelect key={`mode-${shown}`} value={m.customsMode} options={CUSTOMS_MODES} clearable={false} onSave={(v) => v && v !== m.customsMode && change({ customsMode: v })} />
+        )}
+      </FieldRow>
+      <FieldRow label={two ? "Arrival MRN" : "MRN Number"}>
+        {managersOnly({ mrn: "" }) ? (
+          readOnly(m.mrn)
+        ) : (
+          <InlineText key={`mrn-${shown}`} value={m.mrn} mono placeholder={MRN_PLACEHOLDER} check={mrnProblem} onSave={(v) => change({ mrn: cleanMrn(v) })} />
+        )}
+      </FieldRow>
+      {two && (
+        <FieldRow label="Release / departure MRN">
+          <div className="flex flex-col gap-0.5 min-w-0">
+            {managersOnly({ departureMrn: "" }) ? (
+              readOnly(m.departureMrn)
+            ) : (
+              <InlineText
+                key={`dep-${shown}`}
+                value={m.departureMrn ?? ""}
+                mono
+                placeholder={MRN_PLACEHOLDER}
+                check={mrnProblem}
+                onSave={(v) => change({ departureMrn: cleanMrn(v) })}
+              />
+            )}
+            <span className={HINT}>
+              {m.departureMrn
+                ? `The document the goods leave under${m.departureMrnBy ? ` · recorded by ${m.departureMrnBy}` : ""}`
+                : "The document the goods leave under: the declaration that released them, or the onward T1. The Customs line reads this one."}
+            </span>
+          </div>
+        </FieldRow>
+      )}
+      <ReasonModal
+        open={!!pending}
+        title={`Change the ${pending?.what ?? "customs details"}`}
+        hint="This position is linked to a shipment: its customs procedure and a recorded MRN decide whether the Customs line passes. The change and your reason are kept in the record's History."
+        okText="Change"
+        minLength={CUSTOMS_REASON_MIN}
+        onClose={() => {
+          setPending(null);
+          setShown((n) => n + 1);
+        }}
+        // A refusal is rethrown, so the dialog stays open with the reason typed (ReasonModal).
+        onSubmit={(reason) => Promise.resolve(save({ ...(pending?.patch ?? {}), customsChangeReason: reason } as Parameters<Save>[0], { rethrow: true }))}
+      />
+    </>
+  );
+}
+
+// A manager sets the time the truck really left on a WH release stamped later (Owl Council 2, W11):
+// earlier than the stamp, at most 24 hours, with a reason. The storage clock stops on that day and a
+// linked shipment gets the new released day.
+function SetRealReleaseTime({ m }: { m: GateMovement }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const stampedAt = releaseStampedAt(m);
+  const [time, setTime] = useState(() => dayjs(m.impRelease ?? undefined).subtract(1, "hour"));
+  const problem = releaseTimeProblem({ stampedAt, released: m.impRelease ?? null, wanted: time.toISOString() });
+  const set = useMutation({
+    mutationFn: (reason: string) => api.warehouseConcept.gateMovementReleaseTime(m.id, { releasedAt: time.toISOString(), reason }),
+    onSuccess: (res) => {
+      queryClient.setQueryData(gateKeys.one(res.movement.id), { movement: res.movement });
+      void invalidateAfterGateEvent(queryClient);
+    },
+  });
+  return (
+    <>
+      <button type="button" className={`${LINK} ml-2 bg-transparent border-none p-0 cursor-pointer text-[13px]`} onClick={() => setOpen(true)}>
+        Set the real time…
+      </button>
+      <ReasonModal
+        open={open}
+        title="Set the real release time"
+        hint={`The truck left before the release was stamped${stampedAt ? ` (${dayjs(stampedAt).format("DD.MM.YYYY HH:mm")})` : ""}. Set when it really left: at most 24 hours before the stamp. The storage clock stops on that day and a linked shipment gets the new released day. The old time and your reason are kept in History.`}
+        okText="Set the time"
+        minLength={RELEASE_TIME_REASON_MIN}
+        onClose={() => setOpen(false)}
+        // A refusal is rethrown, so the dialog stays open with the reason typed (ReasonModal).
+        onSubmit={async (reason) => {
+          if (problem) throw new Error(problem);
+          await set.mutateAsync(reason).then(
+            () => toast.success("Release time set — logged on the movement"),
+            (e) => {
+              toast.error(errorMessage(e, "Failed to set the release time"));
+              throw e;
+            },
+          );
+        }}
+      >
+        <div className="mb-3 flex flex-col gap-1">
+          <DatePicker showTime={{ format: "HH:mm" }} format="DD.MM.YYYY HH:mm" allowClear={false} value={time} onChange={(d) => d && setTime(d)} aria-label="The time the truck really left" />
+          {problem && <span className="text-[12px] text-red-600">{problem}</span>}
+        </div>
+      </ReasonModal>
+    </>
   );
 }
 

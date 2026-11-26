@@ -139,7 +139,7 @@ describe("voiding a stamp", () => {
     // An override never clears Customs (Q18 (b)): the Customs line is ticked as well.
     const gates = (await gateMovementRepository.findById(id, c))!.releaseGates;
     // Loose import cargo is received before its WH release (Q19): the typed date, today.
-    await gateMovementRepository.update(id, c, { overridden: true, loadInDate: pragueDate(new Date()), releaseGates: gates.map((g) => (g.g === "Customs" ? { ...g, s: "OK" as const } : g)) });
+    await gateMovementRepository.update(id, c, { overridden: true, departureMrn: "26CZ51000012345678", loadInDate: pragueDate(new Date()), releaseGates: gates.map((g) => (g.g === "Customs" ? { ...g, s: "OK" as const } : g)) });
     await gateMovementService.stamp(id, c, user, "gateIn");
     await gateMovementService.stamp(id, c, user, "impRelease");
     expect(shipmentUpdate).toHaveBeenCalledTimes(1);
@@ -209,5 +209,98 @@ describe("an id that is not a record's id", () => {
     const m = await gateMovementService.create(c, user, { gateRef: "D" });
     await expect(gateFileService.content(m.id, "not-an-id", c)).rejects.toMatchObject(notFound);
     await expect(gateFileService.remove(m.id, "not-an-id", c)).rejects.toMatchObject(notFound);
+  });
+});
+
+// Owl Council 2, step 6: the real time of a WH release (W11) and evidence after the cargo left (C6).
+describe("the real time of a WH release", () => {
+  // A linked import record, released just now.
+  async function released() {
+    const { c, id } = await linked();
+    const gates = (await gateMovementRepository.findById(id, c))!.releaseGates;
+    await gateMovementRepository.update(id, c, { overridden: true, departureMrn: "26CZ51000012345678", loadInDate: "2026-11-01", releaseGates: gates.map((g) => (g.g === "Customs" ? { ...g, s: "OK" as const } : g)) });
+    const m = await gateMovementService.stamp(id, c, user, "impRelease");
+    return { c, id, stamped: new Date(m.impRelease!) };
+  }
+  const before = (d: Date, minutes: number) => new Date(d.getTime() - minutes * 60_000).toISOString();
+
+  it("is set by a manager, at most 24 hours before the stamp, with a reason: the gate-out follows and History keeps what it was", async () => {
+    const { c, id, stamped } = await released();
+    await expect(gateAdminService.setReleaseTime(id, c, user, "user", before(stamped, 120), "Truck left yesterday")).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(gateAdminService.setReleaseTime(id, c, user, "manager", before(stamped, 24 * 60 + 1), "Truck left yesterday")).rejects.toThrow(/at most 24 hours/);
+    await expect(gateAdminService.setReleaseTime(id, c, user, "manager", before(stamped, -5), "Truck left yesterday")).rejects.toThrow(/earlier than the stamp/);
+    await expect(gateAdminService.setReleaseTime(id, c, user, "manager", before(stamped, 120), " no ")).rejects.toThrow(/at least 5 characters/);
+    await expect(gateAdminService.setReleaseTime(id, c, user, "manager", "yesterday", "Truck left yesterday")).rejects.toThrow(/Give the time/);
+
+    const wanted = before(stamped, 120);
+    const m = await gateAdminService.setReleaseTime(id, c, user, "manager", wanted, "Truck left two hours before the stamp");
+    expect(m.impRelease).toBe(wanted);
+    expect(m.gateOut).toBe(wanted);
+    expect(m.status).toBe("Released");
+    expect(m.events.at(-1)).toMatchObject({ kind: "releaseTimeSet", label: expect.stringMatching(/^WH release time set to /), detail: expect.stringMatching(/^was .* · reason: Truck left two hours before the stamp$/) });
+    // The 24 hours count from the stamp itself: a second correction cannot walk it back a further day.
+    await expect(gateAdminService.setReleaseTime(id, c, user, "manager", before(stamped, 25 * 60), "Once more, a day earlier")).rejects.toThrow(/at most 24 hours/);
+  });
+
+  it("tells the shipment the new released day when the day changed, and nothing when it did not", async () => {
+    const { c, id, stamped } = await released();
+    const rows = () => db.select().from(shipmentOutboxTable).where(eq(shipmentOutboxTable.movementId, id));
+    const days = async () => (await rows()).filter((r) => r.kind === "released").map((r) => r.payload.warehouseReleasedDate);
+    expect(await days()).toEqual([pragueDate(stamped)]);
+    // Almost 24 hours earlier is the day before, whatever the hour of the stamp.
+    const dayBefore = new Date(stamped.getTime() - (24 * 60 - 1) * 60_000);
+    await gateAdminService.setReleaseTime(id, c, user, "manager", dayBefore.toISOString(), "Truck left the evening before");
+    expect(await days()).toEqual([pragueDate(stamped), pragueDate(dayBefore)]);
+    expect(pragueDate(dayBefore)).not.toBe(pragueDate(stamped));
+    // The storage clock stops on the real day.
+    expect((await gateMovementService.get(id, c)).storage.stopDate).toBe(pragueDate(dayBefore));
+  });
+
+  it("refuses a record that is not released", async () => {
+    const { c, id } = await linked();
+    await expect(gateAdminService.setReleaseTime(id, c, user, "manager", new Date().toISOString(), "Truck left yesterday")).rejects.toThrow(/not released yet/);
+  });
+});
+
+describe("evidence of cargo that has left", () => {
+  const upload = (id: string, c: string) => gateFileService.upload(id, c, user, { fileName: "corner-damage.jpg", fileType: "image/jpeg", contentBase64: Buffer.from("jpeg").toString("base64"), tag: "PC 3" });
+  const survey = { phase: "Receipt — survey on gate in", container: "", damaged: 1, lost: 0, lines: [], driverNote: "", warehouseNote: "" };
+
+  it("keeps who removed a file; once the cargo left only a manager removes one, with a reason", async () => {
+    const c = randomUUID();
+    const m = await gateMovementService.create(c, user, { gateRef: "E1", colli: 4 });
+    const first = await upload(m.id, c);
+    await gateFileService.remove(m.id, first.id, c, user, "user");
+    expect((await gateMovementService.get(m.id, c)).events.at(-1)).toMatchObject({ kind: "fileRemoved", label: "File removed: corner-damage.jpg", detail: expect.stringMatching(/^PC 3/) });
+
+    const second = await upload(m.id, c);
+    await gateMovementRepository.update(m.id, c, { impRelease: new Date(), status: "Released" });
+    await expect(gateFileService.remove(m.id, second.id, c, user, "user", "wrong photo")).rejects.toMatchObject({ code: "permission_denied", message: expect.stringMatching(/evidence of cargo that has left/) });
+    await expect(gateFileService.remove(m.id, second.id, c, user, "manager", " ")).rejects.toMatchObject({ code: "failed_precondition" });
+    expect(await gateFileService.list(m.id, c)).toHaveLength(1);
+    await gateFileService.remove(m.id, second.id, c, user, "manager", "Photo of another job");
+    expect(await gateFileService.list(m.id, c)).toEqual([]);
+    expect((await gateMovementService.get(m.id, c)).events.at(-1)).toMatchObject({ kind: "fileRemoved", detail: expect.stringMatching(/reason: Photo of another job$/) });
+  });
+
+  it("logs a survey saved over an earlier pass, and locks the pass once the cargo left", async () => {
+    const c = randomUUID();
+    const m = await gateMovementService.create(c, user, { gateRef: "E2", colli: 4 });
+    await gateMovementService.saveSurvey(m.id, c, user, survey);
+    // A first save leaves no "saved over" line; a second one says what the pass said before.
+    expect((await gateMovementService.get(m.id, c)).events.some((e) => e.kind === "surveyReplaced")).toBe(false);
+    const again = await gateMovementService.saveSurvey(m.id, c, user, { ...survey, damaged: 2 });
+    expect(again.events.at(-1)).toMatchObject({ kind: "surveyReplaced", label: "Survey saved over the earlier one (receipt)", detail: expect.stringMatching(/^was 1 damaged, 0 lost.* · now 2 damaged, 0 lost$/) });
+
+    await gateMovementRepository.update(m.id, c, { impRelease: new Date(), status: "Released" });
+    await expect(gateMovementService.saveSurvey(m.id, c, user, { ...survey, damaged: 0 })).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(gateMovementService.saveSurvey(m.id, c, user, { ...survey, damaged: 0 }, { role: "manager" })).rejects.toMatchObject({ code: "failed_precondition" });
+    expect((await gateMovementService.get(m.id, c)).surveys[0]).toMatchObject({ damaged: 2 });
+    const corrected = await gateMovementService.saveSurvey(m.id, c, user, { ...survey, damaged: 0 }, { role: "manager", evidenceReason: "Counted again with the customer" });
+    expect(corrected.surveys[0]).toMatchObject({ damaged: 0 });
+    expect(corrected.events.at(-1)).toMatchObject({ kind: "surveyReplaced", detail: expect.stringMatching(/reason: Counted again with the customer$/) });
+    // A pass not surveyed before the cargo left is still taken (a late release survey), by anyone.
+    const late = await gateMovementService.saveSurvey(m.id, c, user, { ...survey, phase: "Release — survey on gate out" });
+    expect(late.surveys).toHaveLength(2);
   });
 });

@@ -62,6 +62,9 @@ const BY_KIND: Record<string, HistoryCategory> = {
   shipmentUpdateCancelled: "shipment",
   shipmentMayNeedCorrecting: "shipment",
   customsFromShipment: "shipment",
+  // Owl Council 2, step 6: the B/L line follows the shipment; evidence changed after the cargo left; the real release time.
+  blFromShipment: "shipment",
+  releaseTimeSet: "release",
   refreshedFromShipment: "shipment",
 };
 

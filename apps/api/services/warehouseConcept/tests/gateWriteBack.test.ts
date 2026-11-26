@@ -47,7 +47,7 @@ async function inboundRow() {
 // receives the cargo by the typed date (loose import cargo is received before its release, Q19).
 async function armedRow(plate = "3AB 1234") {
   const r = await linkedRow();
-  await gateMovementRepository.update(r.row.id, r.c, { plate, loadInDate: pragueDate(new Date()), releaseGates: r.row.releaseGates.map((g) => ({ ...g, s: "OK" as const })) });
+  await gateMovementRepository.update(r.row.id, r.c, { plate, loadInDate: pragueDate(new Date()), releaseGates: r.row.releaseGates.map((g) => ({ ...g, s: "OK" as const })), departureMrn: "26CZ51000012345678" });
   return r;
 }
 
@@ -223,7 +223,7 @@ describe("shipment update outbox", () => {
     shipmentUpdate.mockRejectedValue(new Error("down"));
     await gateMovementService.stamp(row.id, c, user, "gateIn");
     // An override never clears Customs (Q18 (b)): the Customs line is ticked as well.
-    await gateMovementRepository.update(row.id, c, { visit: "výdej", overridden: true, loadInDate: pragueDate(new Date()), releaseGates: row.releaseGates.map((g) => (g.g === "Customs" ? { ...g, s: "OK" as const } : g)) });
+    await gateMovementRepository.update(row.id, c, { visit: "výdej", overridden: true, departureMrn: "26CZ51000012345678", loadInDate: pragueDate(new Date()), releaseGates: row.releaseGates.map((g) => (g.g === "Customs" ? { ...g, s: "OK" as const } : g)) });
     // The release is stamped while the received date is still waiting: it waits behind it.
     await gateMovementService.stamp(row.id, c, user, "impRelease");
     expect(shipmentUpdate).toHaveBeenCalledTimes(1);

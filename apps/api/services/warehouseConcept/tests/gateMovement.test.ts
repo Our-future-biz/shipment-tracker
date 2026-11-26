@@ -49,7 +49,7 @@ const received = () => pragueDate(new Date());
 async function linkedOutbound(c: string, shipmentId: string) {
   const [r] = await warehouseImportService.importShipments(c, user, [shipmentId]);
   const m = await gateMovementService.get(r!.movementId!, c);
-  await gateMovementRepository.update(m.id, c, { releaseGates: allOk(m.releaseGates), loadInDate: received() });
+  await gateMovementRepository.update(m.id, c, { releaseGates: allOk(m.releaseGates), departureMrn: "26CZ51000012345678", loadInDate: received() });
   return m;
 }
 
@@ -86,10 +86,12 @@ describe("release gates", () => {
     expect(needsAttention({ ...base, visit: "výdej" })).toBe(true);
     expect(needsAttention({ ...base, visit: "výdej", overridden: true })).toBe(true);
     // Q18 (b): an override never clears Customs — a pending Customs line still holds the release.
-    expect(needsAttention({ ...base, visit: "výdej", overridden: true, mrn: "26CZ1" })).toBe(true);
+    expect(needsAttention({ ...base, visit: "výdej", overridden: true, mrn: "26CZ00000000000001" })).toBe(true);
     const customsOk = gates.map((g) => (g.g === "Customs" ? { ...g, s: "OK" as const } : g));
-    expect(needsAttention({ ...base, visit: "výdej", overridden: true, mrn: "26CZ1", releaseGates: customsOk })).toBe(false);
-    expect(needsAttention({ ...base, visit: "výdej", overridden: true, customsStatus: "Customs Cleared/Released", releaseGates: customsOk })).toBe(false);
+    // Owl Council 2, C3: a cleared Customs line of outbound cargo counts only with the release MRN recorded.
+    expect(needsAttention({ ...base, visit: "výdej", overridden: true, mrn: "26CZ00000000000001", releaseGates: customsOk })).toBe(true);
+    expect(needsAttention({ ...base, visit: "výdej", overridden: true, mrn: "26CZ00000000000001", departureMrn: "26CZ51000012345678", releaseGates: customsOk })).toBe(false);
+    expect(needsAttention({ ...base, visit: "výdej", overridden: true, customsStatus: "Customs Cleared/Released", departureMrn: "26CZ51000012345678", releaseGates: customsOk })).toBe(false);
     // Released or gone out: nothing left to attend to.
     expect(needsAttention({ ...base, visit: "výdej", gateOut: new Date() })).toBe(false);
     expect(needsAttention({ ...base, visit: "výdej", impRelease: new Date() })).toBe(false);
@@ -99,12 +101,12 @@ describe("release gates", () => {
 describe("gate movement flow", () => {
   it("blocks WH release until armed, then stamps release and gate-out", async () => {
     const c = company();
-    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091601-1", visit: "výdej", handling: "Import", customsMode: "T1", mrn: "26CZ1", loadInDate: received() });
+    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091601-1", visit: "výdej", handling: "Import", customsMode: "T1", mrn: "26CZ00000000000001", loadInDate: received() });
     expect(m.armed).toBe(false);
     expect(m.needsAttention).toBe(true);
     await expect(gateMovementService.stamp(m.id, c, user, "impRelease")).rejects.toThrow(/NOT armed/);
 
-    await gateMovementRepository.update(m.id, c, { releaseGates: allOk(m.releaseGates) });
+    await gateMovementRepository.update(m.id, c, { releaseGates: allOk(m.releaseGates), departureMrn: "26CZ51000012345678" });
     const released = await gateMovementService.stamp(m.id, c, user, "impRelease");
     expect(released).toMatchObject({ status: "Released", armed: true, needsAttention: false });
     expect(released.impRelease).not.toBeNull();
@@ -577,22 +579,30 @@ describe("gate movement flow", () => {
 
   it("clears the customs line of the release gate only when customs is released", async () => {
     const c = company();
-    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091606", visit: "výdej", handling: "Export", mrn: "26CZ2" });
+    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091606", visit: "výdej", handling: "Export", mrn: "26CZ00000000000002" });
     expect(m.customsStatus).toBe("Waiting For Commercial Paperwork");
     expect(m.releaseGates.find((g) => g.g === "Customs")!.s).toBe("Pending");
     expect(m.armed).toBe(false);
+    // Owl Council 2, C3: cleared, the line still waits for the MRN the goods were released under.
     const cleared = await gateMovementService.update(m.id, c, user, { customsStatus: "Customs Cleared/Released" });
-    expect(cleared.releaseGates.find((g) => g.g === "Customs")).toEqual({ g: "Customs", s: "OK", note: "released" });
-    expect(cleared.armed).toBe(true);
+    expect(cleared.releaseGates.find((g) => g.g === "Customs")).toEqual({ g: "Customs", s: "Pending", note: expect.stringMatching(/^Cleared, but no release MRN recorded/) });
+    expect(cleared.armed).toBe(false);
+    expect((await gateMovementRepository.findById(m.id, c))!.releaseGates.find((g) => g.g === "Customs")).toEqual({ g: "Customs", s: "OK", note: "released" });
+    // Text that is no MRN is refused; a real one passes the line and names who recorded it.
+    await expect(gateMovementService.update(m.id, c, user, { departureMrn: "released by phone" })).rejects.toThrow(/Release \/ departure MRN: an MRN has 18 characters/);
+    const withMrn = await gateMovementService.update(m.id, c, user, { departureMrn: " 26cz51000012345678 " });
+    expect(withMrn.departureMrn).toBe("26CZ51000012345678");
+    expect(withMrn.releaseGates.find((g) => g.g === "Customs")).toEqual({ g: "Customs", s: "OK", note: expect.stringMatching(/^released · MRN 26CZ51000012345678/) });
+    expect(withMrn.armed).toBe(true);
     const back = await gateMovementService.update(m.id, c, user, { customsStatus: "Under Customs Clearance" });
     expect(back.armed).toBe(false);
   });
 
   it("lets outgoing cargo leave only through WH release", async () => {
     const c = company();
-    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091620", visit: "výdej", mrn: "26CZ3" });
+    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091620", visit: "výdej", mrn: "26CZ00000000000003" });
     await expect(gateMovementService.stamp(m.id, c, user, "gateOut")).rejects.toThrow(/WH release first/);
-    await gateMovementRepository.update(m.id, c, { releaseGates: allOk(m.releaseGates) });
+    await gateMovementRepository.update(m.id, c, { releaseGates: allOk(m.releaseGates), departureMrn: "26CZ51000012345678" });
     // Armed but not released yet: still only through the release.
     await expect(gateMovementService.stamp(m.id, c, user, "gateOut")).rejects.toThrow(/WH release first/);
     expect((await gateMovementService.get(m.id, c)).gateOut).toBeNull();
@@ -603,9 +613,9 @@ describe("gate movement flow", () => {
 
   it("checks the release gates at the moment of the release, not at load", async () => {
     const c = company();
-    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091622", visit: "výdej", mrn: "26CZ4", loadInDate: received() });
+    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091622", visit: "výdej", mrn: "26CZ00000000000004", loadInDate: received() });
     // The row looks armed when loaded, but its gates change before the UPDATE runs.
-    await gateMovementRepository.update(m.id, c, { releaseGates: allOk(m.releaseGates) });
+    await gateMovementRepository.update(m.id, c, { releaseGates: allOk(m.releaseGates), departureMrn: "26CZ51000012345678" });
     const load = gateMovementRepository.findById.bind(gateMovementRepository);
     const spy = vi.spyOn(gateMovementRepository, "findById").mockImplementationOnce(async (...args) => {
       const row = await load(...args);
@@ -646,7 +656,7 @@ describe("gate movement flow", () => {
     const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091613", visit: "výdej" });
     const saved = await gateMovementService.update(m.id, c, user, {
       status: "Released",
-      releaseGates: allOk(m.releaseGates),
+      releaseGates: allOk(m.releaseGates), departureMrn: "26CZ51000012345678",
       releaseStatus: "Released",
       overridden: true,
       note: "kept",
@@ -671,39 +681,49 @@ describe("gate movement flow", () => {
     expect(overridden.events.at(-1)).toMatchObject({ kind: "override", customsKept: true });
     await gateMovementService.stamp(m.id, c, user, "gateIn");
     await expect(gateMovementService.stamp(m.id, c, user, "impRelease")).rejects.toThrow(/Held by Customs/);
-    const cleared = await gateMovementService.update(m.id, c, user, { customsStatus: "Customs Cleared/Released" });
+    const cleared = await gateMovementService.update(m.id, c, user, { customsStatus: "Customs Cleared/Released", departureMrn: "26CZ51000012345678" });
     expect(cleared).toMatchObject({ overridden: true, armed: true });
     expect((await gateMovementService.stamp(m.id, c, user, "impRelease")).impRelease).not.toBeNull();
   });
 
-  it("passes the Customs line of outbound transit cargo (T1 / T2L) with an MRN, not without one (mock council C1 / R27)", async () => {
+  it("passes the Customs line of outbound T1 cargo with its departure MRN, not without one, and never a T2L (mock council C1 / R27; Owl Council 2, C1)", async () => {
     const c = company();
     const notCustoms = (gates: ReturnType<typeof defaultReleaseGates>) => gates.map((g) => (g.g === "Customs" ? g : { ...g, s: "OK" as const }));
-    // T1, customs not cleared here, MRN recorded: the Customs line reads OK and the release goes.
-    const t1 = await gateMovementService.create(c, user, { gateRef: "WCZ2026112011", visit: "výdej", handling: "Import", customsMode: "T1", mrn: "26CZ5100001234A7", loadInDate: received() });
+    // T1, customs not cleared here, the departure MRN recorded: the Customs line reads OK and the release goes.
+    const t1 = await gateMovementService.create(c, user, { gateRef: "WCZ2026112011", visit: "výdej", handling: "Import", customsMode: "T1", mrn: "26CZ510000001234A7", departureMrn: "26CZ510000004321B8", loadInDate: received() });
     await gateMovementRepository.update(t1.id, c, { releaseGates: notCustoms(defaultReleaseGates("Import", "LCL consolidation", "Paperwork Verified")) });
     const armed = await gateMovementService.get(t1.id, c);
     expect(armed.armed).toBe(true);
-    expect(armed.releaseGates.find((g) => g.g === "Customs")).toMatchObject({ s: "OK", note: expect.stringMatching(/T1 transit — MRN recorded/) });
+    expect(armed.releaseGates.find((g) => g.g === "Customs")).toMatchObject({ s: "OK", note: expect.stringMatching(/^T1 transit — leaves under departure MRN 26CZ510000004321B8/) });
     // The stored line still follows the customs status.
     expect((await gateMovementRepository.findById(t1.id, c))!.releaseGates.find((g) => g.g === "Customs")!.s).toBe("Pending");
+    // Asking for the release does not log Customs as pending, as the release does not wait for it (review of C1).
+    const asked = await gateMovementService.requestRelease(t1.id, c, user);
+    expect(asked.events.find((e) => e.kind === "releaseRequested")!.detail ?? "").not.toMatch(/Customs/);
     await gateMovementService.stamp(t1.id, c, user, "gateIn");
     expect((await gateMovementService.stamp(t1.id, c, user, "impRelease")).impRelease).not.toBeNull();
 
-    // T2L with an MRN, overridden: no longer held by Customs.
-    const t2 = await gateMovementService.create(c, user, { gateRef: "WCZ2026112012", visit: "výdej", handling: "Import", customsMode: "T2L", mrn: "26CZ5100009999A1", loadInDate: received() });
-    expect((await gateMovementRepository.findById(t2.id, c))!.releaseGates.find((g) => g.g === "Customs")!.s).not.toBe("OK");
-    // Asking for the release does not log Customs as pending, as the release does not wait for it (review of C1).
-    const asked = await gateMovementService.requestRelease(t2.id, c, user);
-    const askedFor = asked.events.find((e) => e.kind === "releaseRequested")!.detail ?? "";
-    expect(askedFor).not.toMatch(/Customs/);
-    const t2Overridden = await gateMovementService.override(t2.id, c, user, "papers checked");
-    expect(t2Overridden.armed).toBe(true);
-    // The override's snapshot shows the gates as the release read them, and what is stored under the transit rule.
-    expect(t2Overridden.overrideLog).toMatch(/Customs: OK \(T2L transit — MRN recorded, leaves under its transit document; stored \w+/);
-    expect(t2Overridden.events.find((e) => e.kind === "override")).toMatchObject({ gates: expect.arrayContaining([{ g: "Customs", s: "OK" }]) });
+    // T1 with a departure MRN, overridden: not held by Customs, and the override's snapshot shows the gates as the
+    // release read them, and what is stored under the transit rule.
+    const t1b = await gateMovementService.create(c, user, { gateRef: "WCZ2026112012", visit: "výdej", handling: "Import", customsMode: "T1", departureMrn: "26CZ510000009999A1", loadInDate: received() });
+    const t1bOverridden = await gateMovementService.override(t1b.id, c, user, "papers checked");
+    expect(t1bOverridden.armed).toBe(true);
+    expect(t1bOverridden.overrideLog).toMatch(/Customs: OK \(T1 transit — leaves under departure MRN 26CZ510000009999A1[^;]*; stored \w+/);
+    expect(t1bOverridden.events.find((e) => e.kind === "override")).toMatchObject({ gates: expect.arrayContaining([{ g: "Customs", s: "OK" }]) });
+
+    // The arriving T1's number is the arrival MRN: alone it passes nothing (the hole of C1).
+    const arrival = await gateMovementService.create(c, user, { gateRef: "WCZ2026112017", visit: "výdej", handling: "Import", customsMode: "T1", mrn: "26CZ510000001234A7", loadInDate: received() });
+    await gateMovementRepository.update(arrival.id, c, { releaseGates: notCustoms(arrival.releaseGates) });
+    expect((await gateMovementService.get(arrival.id, c)).armed).toBe(false);
+    await gateMovementService.override(arrival.id, c, user, "papers checked");
+    await gateMovementService.stamp(arrival.id, c, user, "gateIn");
+    await expect(gateMovementService.stamp(arrival.id, c, user, "impRelease")).rejects.toThrow(/Held by Customs/);
+
+    // A T2L proves Union status; it is no transit document: with an MRN it still waits for customs.
+    const t2 = await gateMovementService.create(c, user, { gateRef: "WCZ2026112018", visit: "výdej", handling: "Import", customsMode: "T2L", departureMrn: "26CZ510000009999A1", loadInDate: received() });
+    expect((await gateMovementService.override(t2.id, c, user, "papers checked")).armed).toBe(false);
     await gateMovementService.stamp(t2.id, c, user, "gateIn");
-    expect((await gateMovementService.stamp(t2.id, c, user, "impRelease")).impRelease).not.toBeNull();
+    await expect(gateMovementService.stamp(t2.id, c, user, "impRelease")).rejects.toThrow(/Held by Customs/);
 
     // No MRN: Customs holds, override or not.
     const none = await gateMovementService.create(c, user, { gateRef: "WCZ2026112013", visit: "výdej", handling: "Import", customsMode: "T1", loadInDate: received() });
@@ -714,19 +734,19 @@ describe("gate movement flow", () => {
     await expect(gateMovementService.stamp(none.id, c, user, "impRelease")).rejects.toThrow(/Held by Customs/);
 
     // Another customs mode with an MRN (SCP) still waits for the clearance.
-    const scp = await gateMovementService.create(c, user, { gateRef: "WCZ2026112014", visit: "výdej", handling: "Import", customsMode: "SCP", mrn: "26CZ5100005555A1", loadInDate: received() });
+    const scp = await gateMovementService.create(c, user, { gateRef: "WCZ2026112014", visit: "výdej", handling: "Import", customsMode: "SCP", departureMrn: "26CZ510000005555A1", loadInDate: received() });
     await gateMovementRepository.update(scp.id, c, { releaseGates: notCustoms(scp.releaseGates) });
     expect((await gateMovementService.get(scp.id, c)).armed).toBe(false);
 
     // The release reads the MRN at the moment of the UPDATE: an MRN cleared meanwhile holds it again.
-    const late = await gateMovementService.create(c, user, { gateRef: "WCZ2026112015", visit: "výdej", handling: "Import", customsMode: "T1", mrn: "26CZ5100007777A1", loadInDate: received() });
+    const late = await gateMovementService.create(c, user, { gateRef: "WCZ2026112015", visit: "výdej", handling: "Import", customsMode: "T1", departureMrn: "26CZ510000007777A1", loadInDate: received() });
     // (Built from the default gates: the item's own show the transit Customs line OK.)
     await gateMovementRepository.update(late.id, c, { releaseGates: notCustoms(defaultReleaseGates("Import", "LCL consolidation", "Paperwork Verified")) });
     await gateMovementService.stamp(late.id, c, user, "gateIn");
     const load = gateMovementRepository.findById.bind(gateMovementRepository);
     const spy = vi.spyOn(gateMovementRepository, "findById").mockImplementationOnce(async (...args) => {
       const row = await load(...args);
-      await gateMovementRepository.update(late.id, c, { mrn: "" });
+      await gateMovementRepository.update(late.id, c, { departureMrn: "" });
       return row;
     });
     await expect(gateMovementService.stamp(late.id, c, user, "impRelease")).rejects.toThrow();
@@ -735,12 +755,12 @@ describe("gate movement flow", () => {
 
     // An MRN of blanks only (a tab, a no-break space) is no MRN, on the screen and in the release's
     // SQL alike (review of C1): set meanwhile, it holds the release at the UPDATE.
-    const blank = await gateMovementService.create(c, user, { gateRef: "WCZ2026112016", visit: "výdej", handling: "Import", customsMode: "T1", mrn: "26CZ5100008888A1", loadInDate: received() });
+    const blank = await gateMovementService.create(c, user, { gateRef: "WCZ2026112016", visit: "výdej", handling: "Import", customsMode: "T1", departureMrn: "26CZ510000008888A1", loadInDate: received() });
     await gateMovementRepository.update(blank.id, c, { releaseGates: notCustoms(defaultReleaseGates("Import", "LCL consolidation", "Paperwork Verified")) });
     await gateMovementService.stamp(blank.id, c, user, "gateIn");
     const spy2 = vi.spyOn(gateMovementRepository, "findById").mockImplementationOnce(async (...args) => {
       const row = await load(...args);
-      await gateMovementRepository.update(blank.id, c, { mrn: " \t\u00a0 " });
+      await gateMovementRepository.update(blank.id, c, { departureMrn: " \t\u00a0 " });
       return row;
     });
     await expect(gateMovementService.stamp(blank.id, c, user, "impRelease")).rejects.toThrow();
@@ -779,12 +799,12 @@ describe("gate movement flow", () => {
     const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026112101", visit: "výdej", customsMode: "SCP" });
     const logged = async (kind: string) => (await gateMovementService.get(m.id, c)).events.filter((e) => e.kind === kind).map((e) => [e.label, e.detail]);
 
-    await gateMovementService.update(m.id, c, user, { customsMode: "T1", mrn: "26CZ5100008888A1" });
+    await gateMovementService.update(m.id, c, user, { customsMode: "T1", mrn: "26CZ510000008888A1" });
     // Sent again unchanged: nothing more is logged.
-    await gateMovementService.update(m.id, c, user, { customsMode: "T1", mrn: "26CZ5100008888A1" });
+    await gateMovementService.update(m.id, c, user, { customsMode: "T1", mrn: "26CZ510000008888A1" });
     expect(await logged("customsEdited")).toEqual([
       ["Customs procedure: T1", "was SCP"],
-      ["MRN: 26CZ5100008888A1", "was —"],
+      ["MRN: 26CZ510000008888A1", "was —"],
     ]);
 
     await gateMovementService.updateLeg(m.id, c, user, { leg: "OUT", company: "Haulier s.r.o." });
@@ -806,17 +826,17 @@ describe("gate movement flow", () => {
     // Another save of the MRN lands between this save's load and its transaction.
     const transaction = db.transaction.bind(db);
     const spy = vi.spyOn(db, "transaction").mockImplementationOnce(async (run) => {
-      await gateMovementRepository.update(m.id, c, { mrn: "26CZ5100001111B2" });
+      await gateMovementRepository.update(m.id, c, { mrn: "26CZ510000001111B2" });
       return transaction(run as never);
     });
-    await gateMovementService.update(m.id, c, user, { mrn: "26CZ5100002222C3" }).finally(() => spy.mockRestore());
+    await gateMovementService.update(m.id, c, user, { mrn: "26CZ510000002222C3" }).finally(() => spy.mockRestore());
     const events = (await gateMovementService.get(m.id, c)).events.filter((e) => e.kind === "customsEdited").map((e) => [e.label, e.detail]);
-    expect(events).toEqual([["MRN: 26CZ5100002222C3", "was 26CZ5100001111B2"]]);
+    expect(events).toEqual([["MRN: 26CZ510000002222C3", "was 26CZ510000001111B2"]]);
   });
 
   it("rewrites the Customs line against the customs status under the lock, as History judges the edit (review of system-22)", async () => {
     const c = company();
-    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026112103", visit: "výdej", handling: "Export", mrn: "26CZ4" });
+    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026112103", visit: "výdej", handling: "Export", mrn: "26CZ00000000000004" });
     expect(m.customsStatus).toBe("Waiting For Commercial Paperwork");
     // Customs released by another save between this save's load and its transaction.
     const transaction = db.transaction.bind(db);
@@ -878,8 +898,8 @@ describe("direction", () => {
 describe("release gate lines", () => {
   it("arms an import release once every line is ticked, and logs each tick", async () => {
     const c = company();
-    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091630", visit: "výdej", handling: "Import", mrn: "26CZ9" });
-    await gateMovementService.update(m.id, c, user, { customsStatus: "Customs Cleared/Released" });
+    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091630", visit: "výdej", handling: "Import", mrn: "26CZ00000000000009" });
+    await gateMovementService.update(m.id, c, user, { customsStatus: "Customs Cleared/Released", departureMrn: "26CZ51000012345678" });
     expect((await gateMovementService.get(m.id, c)).armed).toBe(false);
     const ticked = await gateMovementService.setReleaseGate(m.id, c, user, "B/L / release order", true);
     expect(ticked.releaseGates.find((g) => g.g === "B/L / release order")!.s).toBe("OK");
@@ -891,17 +911,17 @@ describe("release gate lines", () => {
 
   it("never ticks Customs by hand, nor lines after release", async () => {
     const c = company();
-    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091631", visit: "výdej", handling: "Import", mrn: "26CZ10", loadInDate: received() });
+    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091631", visit: "výdej", handling: "Import", mrn: "26CZ00000000000010", loadInDate: received() });
     await expect(gateMovementService.setReleaseGate(m.id, c, user, "Customs", true)).rejects.toThrow(/customs status/);
     await expect(gateMovementService.setReleaseGate(m.id, c, user, "No such gate", true)).rejects.toThrow(/No release gate/);
-    await gateMovementRepository.update(m.id, c, { releaseGates: allOk(m.releaseGates) });
+    await gateMovementRepository.update(m.id, c, { releaseGates: allOk(m.releaseGates), departureMrn: "26CZ51000012345678" });
     await gateMovementService.stamp(m.id, c, user, "impRelease");
     await expect(gateMovementService.setReleaseGate(m.id, c, user, "Charges", false)).rejects.toThrow(/already released/);
   });
 
   it("keeps both changes when two lines are ticked at the same time", async () => {
     const c = company();
-    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091632", visit: "výdej", handling: "Import", operationType: "FCL stripping", mrn: "26CZ11" });
+    const m = await gateMovementService.create(c, user, { gateRef: "WCZ2026091632", visit: "výdej", handling: "Import", operationType: "FCL stripping", mrn: "26CZ00000000000011" });
     const pending = m.releaseGates.filter((g) => g.s === "Pending" && g.g !== "Customs").map((g) => g.g);
     const results = await Promise.allSettled(pending.map((g) => gateMovementService.setReleaseGate(m.id, c, user, g, true)));
     // A tick that lost the race is refused, never silently dropped: retry those and all land.

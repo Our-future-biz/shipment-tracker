@@ -7,7 +7,8 @@ import type { GateFileRecord } from "../schemas/gateFile.schema";
 import type { GateFileItem } from "../interfaces/gate.interfaces";
 import { checkRequestId } from "./offline";
 import { isUniqueViolation } from "../../../lib/db/errors";
-import { userName } from "./users";
+import { isManager, userName } from "./users";
+import { evidenceLocked, evidenceLockRefusal, FILE_REMOVED_EVENT } from "./evidenceLock";
 import { servedFileType, storedFileType } from "../../../lib/fileType";
 
 // A single upload may be up to 25 MB; the page shows usage against ~20 MB per shipment.
@@ -90,10 +91,26 @@ class GateFileService {
     return { fileName: f.fileName, fileType: servedFileType(f.fileType), contentBase64: buffer.toString("base64") };
   }
 
-  // Metadata is archived; the stored bytes are kept (survey evidence).
-  async remove(movementId: string, fileId: string, companyId: string) {
+  // Metadata is archived; the stored bytes are kept (survey evidence). Who removed which file is kept
+  // in the record's History, and once the cargo has left only a manager removes one, with a reason
+  // (Owl Council 2, C6: a photo could be removed afterwards with no name kept).
+  async remove(movementId: string, fileId: string, companyId: string, userId = "", role = "user", reason = "") {
+    const m = await this.movement(movementId, companyId);
+    const refusal = evidenceLockRefusal("This file", { locked: evidenceLocked(m), isManager: isManager(role), reason });
+    if (refusal) throw "denied" in refusal ? APIError.permissionDenied(refusal.denied) : APIError.failedPrecondition(refusal.refused);
+    const by = await userName(userId);
     const row = await gateFileRepository.softDelete(fileId, movementId, companyId);
     if (!row) throw APIError.notFound("File not found");
+    const why = reason.trim();
+    await gateMovementRepository.appendEvents(movementId, companyId, [
+      {
+        kind: FILE_REMOVED_EVENT,
+        label: `File removed: ${row.fileName}`,
+        at: new Date().toISOString(),
+        by,
+        detail: [row.tag, row.uploadedBy ? `uploaded by ${row.uploadedBy}` : "", why ? `reason: ${why}` : ""].filter(Boolean).join(" · "),
+      },
+    ]);
   }
 }
 

@@ -88,6 +88,21 @@ export const receiptMissing = (
 ) => isLooseImport(m) && !m.impRelease && !m.receivedAt && !/^\d{4}-\d{2}-\d{2}$/.test(m.loadInDate ?? "");
 
 /**
+ * An import position of a consolidation box that nobody has received (Owl Council 2, W1): it carries
+ * its box's container number, is no house of a container here, and has neither a tally tick nor a
+ * typed "Received in warehouse" date. The number alone is no receipt: the WH release waits. The
+ * same rule as the server's tallyMissing (positionReceipt.ts).
+ */
+export const tallyMissing = (
+  m: Pick<interfaces.GateMovementItem, "visit" | "impRelease"> & Partial<Pick<interfaces.GateMovementItem, "container" | "receivedAt" | "loadInDate" | "containerNumber" | "operationType">>,
+) =>
+  m.visit === "výdej" && !m.container && !!(m.containerNumber ?? "").trim() && !/^(FCL|Container yard)/.test(m.operationType ?? "") && !m.impRelease && !m.receivedAt && !/^\d{4}-\d{2}-\d{2}$/.test(m.loadInDate ?? "");
+
+/** What such a position is told at the WH release: the server's tallyFirst (positionReceipt.ts). */
+export const tallyFirst = (containerNumber: string | null | undefined) =>
+  `Not received yet — it came in container ${(containerNumber ?? "").trim()}: add it to that container and tick it off at the stripping tally, or record the Received in warehouse date`;
+
+/**
  * The phone's receipt entry for loose cargo whose "Received in warehouse" date is typed already:
  * the count keeps a typed day that is today or earlier (the storage clock and the shipment keep
  * it — moving it later is storage given away, a manager's call); only a day still to come becomes
@@ -152,6 +167,21 @@ export const CUSTOMS_FROM_SHIPMENT = "The customs status of a record linked to a
  * rule as the server's update (gateMovement.service).
  */
 export const customsFromShipment = (m: { shipmentId?: string | null; handling?: string }) => !!m.shipmentId && !isDomestic(m);
+
+/** The B/L line of the release gates, as the server names it (services/releaseLines.ts). */
+export const BL_GATE = "B/L / release order";
+
+/**
+ * The B/L line follows the shipment, so it is not ticked here (Owl Council 2, W4): an import record
+ * linked to a shipment - Shipments holds the days the originals came, the telex release came and
+ * the delivery order was issued. The same rule as the server's blFollowsShipment.
+ */
+export const blFollowsShipment = (m: { shipmentId?: string | null; handling?: string }) => !!m.shipmentId && m.handling === "Import";
+
+/** The record's photos and survey passes are evidence of cargo that has left (Owl Council 2, C6): the server's evidenceLocked. */
+export const evidenceLocked = (m: { impRelease?: string | null; leftAt?: string | null }) => !!m.impRelease || !!m.leftAt;
+/** The fewest characters of a manager's reason to change such evidence (the server's EVIDENCE_REASON_MIN). */
+export const EVIDENCE_REASON_MIN = 5;
 
 /** The cargo leaves through the WH release, which stamps the gate-out too: outbound and Domestic cargo. */
 export const leavesByRelease = (m: Pick<interfaces.GateMovementItem, "visit"> & { handling?: string }) => isOutbound(m) || isDomestic(m);
@@ -233,6 +263,10 @@ export function gateSteps(m: StepMovement): GateStep[] {
       return reweighMissing(m)
         ? { kind, label, state: "blocked", at: null, by: "", reason: REWEIGH_FIRST, needs: "reweigh" }
         : { kind, label, state: "blocked", at: null, by: "", reason: RECEIPT_FIRST, needs: "receipt" };
+    }
+    // A consol box's house nobody built as one: its container number is no receipt (Owl Council 2, W1).
+    if (dir === "out" && kind === "impRelease" && tallyMissing(m)) {
+      return { kind, label, state: "blocked", at: null, by: "", reason: tallyFirst(m.containerNumber) };
     }
     if (kind === "expReceipt" && reweighMissing(m)) {
       return { kind, label, state: "blocked", at: null, by: "", reason: REWEIGH_FIRST, needs: "reweigh" };

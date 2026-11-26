@@ -17,6 +17,8 @@ import {
   pinCheckMessage,
   reasonReady,
   receiptMissing,
+  tallyFirst,
+  tallyMissing,
   releaseTruckWarning,
   stampConfirmText,
   stampPrecheck,
@@ -314,6 +316,22 @@ describe("gateSteps by handling", () => {
       expect(brief({ ...loose, ...over })[0]).toBe(`${TERMS.gateInTruck}:next`);
     }
     expect(isLooseImport({ ...loose, containerNumber: "  " })).toBe(true);
+  });
+
+  // Owl Council 2, W1: a consol box's house carries the box's number, and the number alone is no receipt.
+  it("Import with a container number but no receipt: the truck may come in, the WH release waits", () => {
+    const house = base({ handling: "Import", visit: "výdej", container: null, loadInDate: "", operationType: "LCL consolidation", containerNumber: "MSKU6119027" });
+    expect(tallyMissing(house)).toBe(true);
+    expect(brief(house)[0]).toBe(`${TERMS.gateInTruck}:next`);
+    const gated = gateSteps({ ...house, gateIn: T, armed: true });
+    expect(gated[1]).toMatchObject({ kind: "impRelease", state: "blocked", reason: tallyFirst("MSKU6119027") });
+    // Received by a tally tick or the typed date: the release is next.
+    expect(gateSteps({ ...house, gateIn: T, armed: true, receivedAt: T })[1]).toMatchObject({ kind: "impRelease", state: "next" });
+    expect(gateSteps({ ...house, gateIn: T, armed: true, loadInDate: "2026-10-14" })[1]).toMatchObject({ kind: "impRelease", state: "next" });
+    // A full container and the yard are not counted piece by piece.
+    for (const over of [{ operationType: "FCL stripping" }, { operationType: "Container yard storage" }, { containerNumber: "" }, { impRelease: T }, { visit: "příjem" }]) {
+      expect(tallyMissing({ ...house, ...over }), JSON.stringify(over)).toBe(false);
+    }
   });
 
   // A Trucking pick-up run bringing the cargo in on the IN leg: its gate-in is the cargo arriving.

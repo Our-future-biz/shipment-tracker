@@ -13,6 +13,10 @@ import { useListKeys } from "@/hooks/useListKeys";
 import { Badge } from "@/components/Badge";
 import { EMPTY, KPI_VALUE, LABEL_TEXT, REF, TH } from "@/styles/ui";
 import { SaveStatus } from "./JobExtras";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { isManager } from "@/app/warehouse-concept/gate-log/_lib/gate";
+import { useWarehouseSettings } from "@/hooks/useWarehouseSettings";
+import { pickupAdvice } from "@/app/warehouse-concept/_lib/pickupAdvice";
 
 // The PIN and its fields are written by the server only; this page sends the rows. The server
 // keeps the PIN hidden: it is shown once, in the answer to "Generate PIN", and afterwards only
@@ -43,9 +47,14 @@ function storedRows(sectionData: unknown): { tripRows: PickupRowData[]; ownRows:
   }
 }
 
-export function PickupSection({ ownerId, messageApi, readOnly = false }: { ownerId: string; messageApi: Messages; readOnly?: boolean }) {
+export function PickupSection({ ownerId, messageApi, readOnly = false, reference = "" }: { ownerId: string; messageApi: Messages; readOnly?: boolean; /** The job's number, named in the pick-up advice. */ reference?: string }) {
   const { data: sectionData, save, isSaving } = useWarehouseSection(ownerId, "pickup");
   const generate = useGeneratePickupPin(ownerId);
+  // Managers make the PIN, and re-make it at any time (Owl Council 2, S8): a lost PIN used to wait
+  // for three wrong tries at the gate.
+  const { user } = useAuth();
+  const manager = isManager(user);
+  const { settings } = useWarehouseSettings();
   const section = (sectionData && typeof sectionData === "object" ? sectionData : {}) as PickupSectionData;
   // Shown only right after generating it here (the server hides it otherwise).
   const [shownPin, setShownPin] = useState<string | null>(null);
@@ -65,7 +74,17 @@ export function PickupSection({ ownerId, messageApi, readOnly = false }: { owner
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const editRows = (change: (prev: Record<string, string>[]) => Record<string, string>[]) => setDraft((d) => change(d ?? stored.ownRows));
 
-  // The server makes the PIN (six digits). A new one only once the old one is locked at the gate.
+  const copyAdvice = async () => {
+    if (!pin) return;
+    try {
+      await navigator.clipboard.writeText(pickupAdvice({ pin, reference, hours: settings?.docks ?? null, rows: [...tripRows, ...rows].map((r) => ({ haulier: String(r.haulier ?? ""), licensePlate: String(r.licensePlate ?? ""), driver: String(r.driver ?? "") })) }));
+      messageApi.success("Pick-up advice copied — paste it into your message to the haulier");
+    } catch {
+      messageApi.error("Could not copy — select the PIN and copy it by hand");
+    }
+  };
+
+  // The server makes the PIN (six digits). A manager makes a new one at any time; the old one stops working.
   const generatePin = async () => {
     try {
       const res = await generate.mutateAsync();
@@ -107,20 +126,30 @@ export function PickupSection({ ownerId, messageApi, readOnly = false }: { owner
             </Button>
           )}
           {locked && <Badge tone="r">Locked — 3 wrong tries at the gate</Badge>}
-          {locked && !readOnly && (
+          {pinSet && !readOnly && manager && (
             <Popconfirm
               title="Generate a new PIN?"
-              description="The old PIN stops working. Give the new PIN to the haulier."
+              description="The old PIN stops working at once. Give the new PIN to the haulier. Who made it is logged."
               okText="New PIN"
               onConfirm={generatePin}
             >
-              <Button size="small" danger loading={generate.isPending}>
+              <Button size="small" danger={locked} loading={generate.isPending}>
                 New PIN
               </Button>
             </Popconfirm>
           )}
+          {pin && (
+            <Button size="small" onClick={copyAdvice}>
+              Copy pick-up advice
+            </Button>
+          )}
           {pinSet && !locked && <Badge tone="g">{pin ? "Set" : "Set — hidden"}</Badge>}
         </Space>
+        {pinSet && !pin && !readOnly && (
+          <div className="text-[11px] text-slate-500 mt-1">
+            {manager ? "The PIN is shown once. If it is lost, make a new one — the old one stops working." : "The PIN is shown once. If it is lost, a manager makes a new one."}
+          </div>
+        )}
         {pinSet && section.pinCreatedAt && (
           <div className="text-[11px] text-slate-500 mt-1">
             generated {formatDateTime(section.pinCreatedAt)}

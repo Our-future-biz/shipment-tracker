@@ -28,7 +28,7 @@ const item = {
   visit: "výdej",
   handling: "Import",
   customsStatus: "Customs Cleared/Released",
-  mrn: "26CZ1",
+  mrn: "26CZ00000000000001",
   status: "In Warehouse",
   pinLocked: true,
   releaseGates: [],

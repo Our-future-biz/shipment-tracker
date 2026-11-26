@@ -17,7 +17,9 @@ import type {
   GateVisit,
   WarehouseImportResult,
 } from "../interfaces/gate.interfaces";
-import { CUSTOMS_MODES, CUSTOMS_STATUSES, customsLine, isCustomsStatus } from "./customs";
+import { CUSTOMS_CLEARED, CUSTOMS_MODES, CUSTOMS_STATUSES, customsLine, isCustomsStatus } from "./customs";
+import { cleanMrn, validMrn } from "./overrideCustoms";
+import { BL_GATE, blFollowsShipment, blLineDiffers, blLineFromShipment } from "./releaseLines";
 import { DEFAULT_CHECKLIST, defaultReleaseGates, gateMovementService, isDomestic, normalizeLegs, visitOfHandling } from "./gateMovement.service";
 import { PICKUP_PIN_GATE } from "./pickupPin";
 import { EXCEPTION_GATE } from "./osd";
@@ -355,6 +357,23 @@ class WarehouseImportService {
     }
     if (customsStatus !== m.customsStatus && !isDomestic(m.handling)) {
       gates = gates.some((g) => g.g === "Customs") ? gates.map((g) => (g.g === "Customs" ? customsLine(customsStatus) : g)) : [...gates, customsLine(customsStatus)];
+    }
+    // The B/L line of an import record follows the shipment's originals / telex release / delivery order days, and
+    // cleared outbound cargo takes the declaration's MRN from the shipment while none is recorded here
+    // (Owl Council 2, W4 / C3: as the customs follow does, shipmentFollow.service).
+    if (!m.impRelease && blFollowsShipment(m)) {
+      const line = blLineFromShipment(shipment);
+      if (blLineDiffers(gates.find((g) => g.g === BL_GATE), line)) {
+        gates = gates.map((g) => (g.g === BL_GATE ? line : g));
+        names.push(`B/L line ${line.s === "OK" ? "OK" : "back to Pending"}`);
+        details.push(`B/L line: ${line.note}`);
+      }
+    }
+    if (!m.impRelease && m.visit === "výdej" && !cleanMrn(m.departureMrn) && customsStatus === CUSTOMS_CLEARED && validMrn(shipment.mrn)) {
+      changes.departureMrn = cleanMrn(shipment.mrn);
+      changes.departureMrnBy = "Shipments";
+      names.push("release MRN");
+      details.push(`release MRN: — → ${changes.departureMrn}`);
     }
     if (gates !== m.releaseGates) changes.releaseGates = gates;
 

@@ -3,7 +3,9 @@ import log from "encore.dev/log";
 import { shipments } from "~encore/clients";
 import { gateMovementRepository, type GateMovementRow } from "../repositories/gateMovement.repository";
 import { gateMovementTable, type GateMovementRecord } from "../schemas/gateMovement.schema";
-import { customsLine, isCustomsStatus, setCustomsLineSql } from "./customs";
+import { CUSTOMS_CLEARED, customsLine, isCustomsStatus, setCustomsLineSql } from "./customs";
+import { cleanMrn, validMrn } from "./overrideCustoms";
+import { BL_GATE, blFollowsShipment, blLineDiffers, blLineFromShipment, setBlLineSql, type BlFacts } from "./releaseLines";
 import { partiesChange } from "./gateParties";
 import { gatePartiesService } from "./gateParties.service";
 import type { ServiceActor } from "../../../lib/outbox/serviceIdentity";
@@ -34,7 +36,7 @@ const t = gateMovementTable;
 const SHIPMENT_GONE = "shipmentDeleted";
 
 type Fetched =
-  | { ok: true; customsStatus: string; closingDate: string; etaWarehouse: string; customer: string; customerPic: string; jobNumber: string }
+  | { ok: true; customsStatus: string; mrn: string; bl: BlFacts; closingDate: string; etaWarehouse: string; customer: string; customerPic: string; jobNumber: string }
   | { ok: false; error: string };
 
 // Reads each shipment once, at most PARALLEL at a time, within the time budget. Shipments not
@@ -49,6 +51,8 @@ async function fetchStatuses(shipmentIds: string[], budgetMs: number, authData?:
         out.set(id, {
           ok: true,
           customsStatus: shipment.customsStatus,
+          mrn: shipment.mrn ?? "",
+          bl: { originalsReceivedDate: shipment.originalsReceivedDate, telexReleaseReceivedDate: shipment.telexReleaseReceivedDate, deliveryOrderDate: shipment.deliveryOrderDate },
           closingDate: shipment.closingDate ?? "",
           etaWarehouse: shipment.etaWarehouse ?? "",
           customer: shipment.customer ?? "",
@@ -70,6 +74,17 @@ async function fetchStatuses(shipmentIds: string[], budgetMs: number, authData?:
   clearTimeout(timer);
   queue.length = 0; // nothing new starts after the budget
   return new Map(out);
+}
+
+// Who set the shipment to cleared, as the Customs line names them; "Shipments" when its history does not say.
+async function clearedBy(shipmentId: string, authData?: ServiceActor): Promise<string> {
+  try {
+    const { name } = await shipments._internalCustomsClearedBy({ shipmentId }, authData ? { authData } : undefined);
+    return name ? `${name} (Shipments)` : "Shipments";
+  } catch (err) {
+    log.warn(err, "warehouse: who cleared the shipment could not be read", { shipmentId });
+    return "Shipments";
+  }
 }
 
 /**
@@ -160,6 +175,42 @@ export async function followCustoms(
       if (row) {
         changed.set(m.id, row);
         m.etaWarehouse = row.etaWarehouse;
+      }
+    }
+    // The B/L line of an import record follows the shipment's originals / telex release / delivery
+    // order days (Owl Council 2, W4): any of them passes it, none holds it - also one ticked by hand before.
+    if (f.ok && blFollowsShipment(m)) {
+      const line = blLineFromShipment(f.bl);
+      if (blLineDiffers(m.releaseGates.find((x) => x.g === BL_GATE), line)) {
+        const row = await gateMovementRepository.conditionalUpdate(
+          m.id,
+          companyId,
+          { releaseGates: setBlLineSql(line), shipmentCheckedAt: at },
+          [{ kind: "blFromShipment", label: `${BL_GATE} from shipment: ${line.s === "OK" ? "OK" : "back to Pending"}`, at: at.toISOString(), by: "Shipments", detail: line.note }],
+          sql`${t.impRelease} IS NULL`,
+        );
+        if (row) {
+          changed.set(m.id, row);
+          m.releaseGates = row.releaseGates;
+        }
+      }
+    }
+    // Cleared in Shipments, with the declaration's MRN on the shipment: outbound cargo's release MRN
+    // is taken from it while none is recorded here, with the name behind "cleared" (Owl Council 2,
+    // C3: the Customs line of cleared cargo waits for that MRN). One already recorded here is kept.
+    if (f.ok && m.visit === "výdej" && !cleanMrn(m.departureMrn) && f.customsStatus === CUSTOMS_CLEARED && validMrn(f.mrn)) {
+      const mrn = cleanMrn(f.mrn);
+      const by = await clearedBy(m.shipmentId!, opts.authData);
+      const row = await gateMovementRepository.conditionalUpdate(
+        m.id,
+        companyId,
+        { departureMrn: mrn, departureMrnBy: by, shipmentCheckedAt: at },
+        [{ kind: "customsFromShipment", label: `Release MRN from shipment: ${mrn}`, at: at.toISOString(), by: "Shipments", detail: `cleared by ${by}` }],
+        sql`${t.departureMrn} = '' AND ${t.impRelease} IS NULL`,
+      );
+      if (row) {
+        changed.set(m.id, row);
+        m.departureMrn = row.departureMrn;
       }
     }
     // The shipment's closing date (cargo cut-off) comes with it: the stuffing plan is measured on it.

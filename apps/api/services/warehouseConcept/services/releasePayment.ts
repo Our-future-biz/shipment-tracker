@@ -50,6 +50,8 @@ export interface GatePaymentCheck {
    * Shipments' own release does (shipments lib/releaseUnchecked).
    */
   prepaymentUninvoicedUnchecked?: boolean;
+  /** Nothing is priced on the job: no selling line with a value and no invoice (Owl Council 2, F8). */
+  nothingPriced?: boolean;
 }
 
 /**
@@ -73,6 +75,8 @@ export interface GateReleaseOverride {
   checked: boolean;
   /** Set when an approved request lets it through, not a manager's own reason: the use, to give back if the release is not made. */
   pass?: { requestId: string; usedAt: string };
+  /** The job was on prepayment with nothing priced (Owl Council 2, F8): no invoice to name. */
+  nothingPriced?: boolean;
 }
 
 export type GateStopVerdict = { refusal: string } | { override: GateReleaseOverride | null };
@@ -112,18 +116,23 @@ const UNCHECKED_WORDS: Record<UncheckedWhy, string> = {
  * stamping person's; `reason` what a manager sent. A job not on unpaid prepayment is never stopped, and a reason
  * sent with it is not recorded. `unchecked` words the refusal of a job Invoicing could not check.
  */
-export function gateReleaseStop(check: GatePaymentCheck | null, role: string, reason: string | undefined, unchecked: UncheckedWhy = "notAsked"): GateStopVerdict {
+export function gateReleaseStop(check: GatePaymentCheck | null, role: string, reason: string | undefined, unchecked: UncheckedWhy = "notAsked", storage = ""): GateStopVerdict {
   if (check && !check.prepaymentUnpaid) return { override: null };
   const given = (reason ?? "").trim();
   const invoices = stopInvoices(check);
-  const why = check
-    ? `${WHAT}: the job is on prepayment and ${onlyUninvoiced(invoices) ? "not invoiced and paid yet" : "not paid"} - ${invoices.length ? invoiceWords(invoices) : "an invoice is left to pay"}.`
-    : UNCHECKED_WORDS[unchecked];
+  // Nothing priced (F8): there is no invoice or amount to name, so the stop says that, and the storage run up so far.
+  // It begins as the other stops do ("…on prepayment and not …"): the screens offer a manager the reason field by those words.
+  const nothingPriced = !!check?.nothingPriced && invoices.length === 0;
+  const why = !check
+    ? UNCHECKED_WORDS[unchecked]
+    : nothingPriced
+      ? `${WHAT}: the job is on prepayment and not priced yet - nothing is invoiced or paid${storage ? ` (storage: ${storage})` : ""}.`
+      : `${WHAT}: the job is on prepayment and ${onlyUninvoiced(invoices) ? "not invoiced and paid yet" : "not paid"} - ${invoices.length ? invoiceWords(invoices) : "an invoice is left to pay"}.`;
   if (!isManager(role)) return { refusal: `${why} A manager can release it with a reason` };
   if (given.length < MIN_OVERRIDE_REASON) {
     return { refusal: `${why} As a manager you can release it all the same: give a reason (at least ${MIN_OVERRIDE_REASON} characters)` };
   }
-  return { override: { reason: given, invoices, checked: !!check } };
+  return { override: { reason: given, invoices, checked: !!check, ...(nothingPriced ? { nothingPriced: true } : {}) } };
 }
 
 /** The override an approved request stands for: as a manager's own, with the invoices as they are now. */
@@ -136,7 +145,9 @@ export function gateOverrideEvent(override: GateReleaseOverride, at: string, by:
   const state = override.checked
     ? override.invoices.length
       ? `${onlyUninvoiced(override.invoices) ? "not invoiced" : "unpaid"}: ${invoiceWords(override.invoices)}`
-      : "unpaid"
+      : override.nothingPriced
+        ? "nothing priced"
+        : "unpaid"
     : "payment not checked";
   return { kind: PAYMENT_OVERRIDE_EVENT, label: `WH release on prepayment (${state}) - reason: ${override.reason}`, at, by };
 }
@@ -186,8 +197,15 @@ export async function gateReleaseVerdict(
   shipmentId: string,
   role: string,
   reason: string | undefined,
+  storage = "",
 ): Promise<{ check: GatePaymentCheck | null; verdict: GateStopVerdict; unchecked?: UncheckedCause }> {
   const check = await gatePaymentCheck(shipmentId);
+  // Owl Council 2, F8: a prepayment customer's job with nothing priced has nothing "not invoiced" or "not paid",
+  // so no stop saw it and the cargo left unpaid. The gate holds it as an unpaid prepayment job (the terms are the
+  // Customer Database's; when they can't be read, or the job has no customer, the release goes as before).
+  if (check && !check.prepaymentUnpaid && check.nothingPriced && (await customerOnPrepayment(shipmentId)) === true) {
+    return { check, verdict: gateReleaseStop({ ...check, prepaymentUnpaid: true }, role, reason, "notAsked", storage) };
+  }
   if (check) return { check, verdict: gateReleaseStop(check, role, reason), ...(check.prepaymentUninvoicedUnchecked ? { unchecked: "customerDatabase" as const } : {}) };
   const terms = await customerOnPrepayment(shipmentId);
   if (terms === false) return { check, verdict: { override: null }, unchecked: "invoicing" };
