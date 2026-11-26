@@ -70,7 +70,7 @@ describe("the trial notice on the Co-Loading page (Owl Council 2, M1)", () => {
     const lines = trialNotice(false);
     expect(lines).toHaveLength(3);
     expect(lines[0]).toMatch(/set by hand.*sends nothing to customers/);
-    expect(lines[1]).toMatch(/every shipment linked/);
+    expect(lines[1]).toMatch(/lists the shipments marked Loaded.*Short-shipped before the sailing is set to Departed/);
     expect(lines[2]).toMatch(/does not change its vessel, its dates or its Master Job/);
     expect(lines.join(" ")).not.toMatch(/Earnings/);
   });

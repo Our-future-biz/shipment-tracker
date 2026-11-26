@@ -201,8 +201,12 @@ export interface CreatedShipment {
 // statement and the values that went into it.
 const reasonOf = (err: unknown): string => (err instanceof APIError ? err.message : "an unexpected error occurred");
 
-/** The fields of an update that change what a shipment counts in its Co-Loading box: its cargo figures, and its status (a cancelled one is not counted). */
-const BOX_FIGURE_FIELDS = ["pcs", "totalWeightTons", "totalVolumeCbm", "cargoDimensions", "status"] as const;
+/**
+ * The fields of an update that change what a shipment is in its Co-Loading box: its cargo figures,
+ * its status (a cancelled one is not counted), and whether it is dangerous goods (its own tick, or
+ * a cargo line's UN number or class - Owl Council 2, C10).
+ */
+const BOX_FIGURE_FIELDS = ["pcs", "totalWeightTons", "totalVolumeCbm", "cargoDimensions", "status", "dangerous"] as const;
 
 /**
  * What an update may write: any of the shipment's own fields, plus its detail rows. Whether the
@@ -1835,7 +1839,8 @@ class ShipmentService {
       await this.tellQuote(companyId, previousSalesNumber);
     }
 
-    // Its cargo, or whether it counts, was changed: a Co-Loading box that this takes over its limit is told about (Council Outlay 14, C4). Never throws.
+    // Its cargo, or whether it counts, was changed: a Co-Loading box that this takes over its limit is told about (Council Outlay 14, C4),
+    // and so is a shipment that turned dangerous goods after it was linked (Owl Council 2, C10). Never throws.
     if (BOX_FIGURE_FIELDS.some((field) => field in data)) await coLoadingSailingService.cargoChanged(id, companyId, userId);
 
     return (await this.getById(id, companyId))!;

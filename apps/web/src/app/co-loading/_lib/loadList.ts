@@ -41,6 +41,8 @@ export interface LoadList {
   totals: { shipments: number; colli: number; weightKg: number; volumeCbm: number };
   /** Cancelled shipments still linked: left off the list, and said so. */
   cancelled: number;
+  /** The shipments marked Short-shipped (Owl Council 2, L1), by job number: left behind, so left off the list, and named under it. */
+  shortShipped: string[];
   madeOn: string;
 }
 
@@ -60,7 +62,9 @@ export function loadListMarks(row: Pick<BoxRow, "dangerous" | "adr" | "notStacka
 
 /**
  * The load list of a sailing: its counted shipments by job number, with the box's own figures (the
- * ones Box utilization shows), so the list and the meters agree. A cancelled shipment is left off.
+ * ones Box utilization shows). A cancelled shipment is left off, and so is one marked Short-shipped:
+ * it was left behind, and a list naming it would say it is in the box. (The meters still count a
+ * short-shipped one until it is moved or taken off, so after a departure the two can differ.)
  * `formatDate` writes a day (YYYY-MM-DD) the app's way; `madeOn` is the day it is made.
  */
 export function loadListOf(
@@ -73,7 +77,8 @@ export function loadListOf(
 ): LoadList {
   const byId = new Map(shipments.map((s) => [s.id, s]));
   const counted = boxRows.filter((r) => r.counted).sort((a, b) => a.jobNumber.localeCompare(b.jobNumber));
-  const rows: LoadListRow[] = counted.map((r, i) => {
+  const leftBehind = counted.filter((r) => r.loadState === "short_shipped");
+  const rows: LoadListRow[] = counted.filter((r) => r.loadState !== "short_shipped").map((r, i) => {
     const s = byId.get(r.shipmentId);
     return {
       no: i + 1,
@@ -107,6 +112,7 @@ export function loadListOf(
     rows,
     totals: { shipments: rows.length, colli: sum((r) => r.colli, 0), weightKg: sum((r) => r.weightKg, 1), volumeCbm: sum((r) => r.volumeCbm, 3) },
     cancelled: boxRows.length - counted.length,
+    shortShipped: leftBehind.map((r) => r.jobNumber),
     madeOn: formatDate(madeOn),
   };
 }
@@ -125,6 +131,7 @@ export function loadListCells(list: LoadList): string[][] {
     ...list.rows.map((r) => [String(r.no), r.jobNumber, r.houseBol, r.shipper, r.consignee, n(r.colli), r.packages, n(r.weightKg), n(r.volumeCbm), r.cargo, r.marks.join("; "), r.delivery]),
     ["", `Total: ${list.totals.shipments} ${list.totals.shipments === 1 ? "shipment" : "shipments"}`, "", "", "", String(list.totals.colli), "", String(list.totals.weightKg), String(list.totals.volumeCbm), "", "", ""],
     ...(list.cancelled > 0 ? [["", `${list.cancelled} cancelled, not on the list`]] : []),
+    ...(list.shortShipped.length > 0 ? [["", `Short-shipped, not on the list: ${list.shortShipped.join(", ")}`]] : []),
   ];
 }
 

@@ -236,8 +236,11 @@ export function useSailingBoxCostChanges(id: string, enabled: boolean) {
   return { changes: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError };
 }
 
-/** What "Edit sailing" sends: the sailing's facts with its number of containers and its dates. */
-export type SailingEditInput = { containerCount: number; cutoffDate: string | null; departureDate: string | null; vessel?: string; voyage?: string; pol?: string; pod?: string; hub?: string; containerType?: string };
+/** The sailing as "Edit sailing" showed it when it opened: sent with the save, so one over a colleague's change since then is refused (Owl Council 2, T6). */
+export type SailingShown = { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; departureDate: string | null };
+
+/** What "Edit sailing" sends: the sailing's facts with its number of containers and its dates, and the sailing as the form showed it. */
+export type SailingEditInput = { containerCount: number; cutoffDate: string | null; departureDate: string | null; vessel?: string; voyage?: string; pol?: string; pod?: string; hub?: string; containerType?: string; expected?: SailingShown };
 
 /** "Edit sailing": all of the sailing. Every view of it is read again, and the shipments lists, which name it. */
 export function useSailingDetails(id: string) {
@@ -252,7 +255,8 @@ export function useSailingDetails(id: string) {
 export function useSailingStage(id: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (stage: string) => api.shipments.coLoadingSailingStage(id, { stage }),
+    // `markLoaded`: on leaving, the shipments not yet marked Loaded or Short-shipped are marked Loaded in the same turn (Owl Council 2, L1).
+    mutationFn: (input: { stage: string; markLoaded?: boolean }) => api.shipments.coLoadingSailingStage(id, input),
     onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
   });
 }
@@ -294,7 +298,7 @@ export function useShipmentSailing(shipmentId: string, kind = "") {
   });
   const settle = () => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments"] })]);
   const link = useMutation({ mutationFn: (input: { sailingId: string; reason?: string }) => api.shipments.coLoadingSailingLinkShipments(input.sailingId, { shipmentIds: [shipmentId], reason: input.reason }), onSuccess: settle });
-  const unlink = useMutation({ mutationFn: (sailingId: string) => api.shipments.coLoadingSailingUnlinkShipment(sailingId, shipmentId), onSuccess: settle });
+  const unlink = useMutation({ mutationFn: (input: { sailingId: string; reason?: string }) => api.shipments.coLoadingSailingUnlinkShipment(input.sailingId, shipmentId, { reason: input.reason }), onSuccess: settle });
   const move = useMutation({
     mutationFn: (input: { fromSailingId: string; toSailingId: string; reason: string }) =>
       api.shipments.coLoadingSailingMoveShipment(input.fromSailingId, shipmentId, { toSailingId: input.toSailingId, reason: input.reason }),
@@ -335,9 +339,15 @@ export function useSailingShipmentLinks(sailingId: string) {
     mutationFn: (input: { shipmentIds: string[]; reason?: string }) => api.shipments.coLoadingSailingLinkShipments(sailingId, input),
     onSuccess: settle,
   });
+  // `reason`: asked once the sailing is no longer Open (Owl Council 2, C11).
   const unlink = useMutation({
-    mutationFn: (shipmentId: string) => api.shipments.coLoadingSailingUnlinkShipment(sailingId, shipmentId),
+    mutationFn: (input: { shipmentId: string; reason?: string }) => api.shipments.coLoadingSailingUnlinkShipment(sailingId, input.shipmentId, { reason: input.reason }),
     onSuccess: settle,
+  });
+  // Where shipments stand in the box, marked by hand (Owl Council 2, L1): the box's rows, the customers to tell and the history show it.
+  const mark = useMutation({
+    mutationFn: (input: { shipmentIds: string[]; state: string }) => api.shipments.coLoadingSailingLoadStates(sailingId, input),
+    onSuccess: () => qc.invalidateQueries({ queryKey: sailingKey(sailingId) }),
   });
   // The shipment leaves this sailing for another: both boxes change, so all of Co-Loading is read again.
   const move = useMutation({
@@ -352,10 +362,10 @@ export function useSailingShipmentLinks(sailingId: string) {
     onSuccess: settleAll,
   });
   const unlinkMany = useMutation({
-    mutationFn: (shipmentIds: string[]) => api.shipments.coLoadingSailingUnlinkShipments(sailingId, { shipmentIds }),
+    mutationFn: (input: { shipmentIds: string[]; reason?: string }) => api.shipments.coLoadingSailingUnlinkShipments(sailingId, input),
     onSuccess: settleAll,
   });
-  return { link, unlink, move, moveMany, unlinkMany };
+  return { link, unlink, move, moveMany, unlinkMany, mark };
 }
 
 /** Linking shipments to whichever sailing is picked: for a list that is not one sailing's own (a service's waiting shipments). */

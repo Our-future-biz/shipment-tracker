@@ -78,6 +78,18 @@ describe("a sailing's load list (Council Outlay 14, A8)", () => {
     expect(cells[13]).toEqual(["2", "CZLCL00000009", "", "Shanghai Tools Co.", "Alfa s.r.o.", "3", "Pallets", "400.5", "1.25", "Hand tools", "DG UN 1263 · class 3; Not stackable", ""]);
     expect(cells[14]!.slice(0, 9)).toEqual(["", "Total: 2 shipments", "", "", "", "15", "", "2350.5", "10.33"]);
     expect(cells[15]).toEqual(["", "1 cancelled, not on the list"]);
+    expect(cells).toHaveLength(16);
+  });
+
+  it("leaves a shipment marked Short-shipped off the list and its totals, and names it under them (Owl Council 2, L1)", () => {
+    const rows = [row({ shipmentId: "a", jobNumber: "CZLCL00000002", colli: 12, weightKg: 1950, volumeCbm: 9.08, loadState: "loaded" }), row({ shipmentId: "b", jobNumber: "CZLCL00000009", colli: 3, weightKg: 400.5, volumeCbm: 1.25, loadState: "short_shipped" }), row({ shipmentId: "c", jobNumber: "CZLCL00000011", colli: 1, weightKg: 10, volumeCbm: 0.1 })];
+    const left = loadListOf({ vessel: "MSC Anna", voyage: "445W", pol: "", pod: "", hub: "", containerType: "40' HC", containerCount: 1, cutoffDate: null, departureDate: null }, "Import from Shanghai", [], rows, "2026-11-26");
+    expect(left.rows.map((r) => [r.no, r.jobNumber])).toEqual([[1, "CZLCL00000002"], [2, "CZLCL00000011"]]);
+    expect(left.totals).toEqual({ shipments: 2, colli: 13, weightKg: 1960, volumeCbm: 9.18 });
+    expect(left.shortShipped).toEqual(["CZLCL00000009"]);
+    expect(loadListCells(left).at(-1)).toEqual(["", "Short-shipped, not on the list: CZLCL00000009"]);
+    // None left behind: nothing is said of it.
+    expect(list.shortShipped).toEqual([]);
   });
 
   it("names its file plainly", () => {

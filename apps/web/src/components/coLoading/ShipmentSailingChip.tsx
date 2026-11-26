@@ -6,6 +6,7 @@ import { Button, Dropdown, Input, Tooltip } from "antd";
 import { DisconnectOutlined, DownOutlined, PlusOutlined, SwapOutlined } from "@ant-design/icons";
 import { AppModal } from "@/components/AppModal";
 import { BoxFillChip } from "@/app/co-loading/_components/BoxFillChip";
+import { RemoveFromSailingModal } from "@/app/co-loading/_components/RemoveFromSailingModal";
 import { containersWords, fillWords } from "@/app/co-loading/_lib/boxUtilization";
 import { CUTOFF_TONE, cutoffState, cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, sailingHref, sailingTitle, stageOf } from "@/app/co-loading/_lib/sailings";
 import { shipmentSailingKind, useShipmentSailing, type ShipmentSailingItem } from "@/hooks/useCoLoadingServices";
@@ -66,7 +67,7 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
   const { place, isError, error: readError, link, unlink, move } = useShipmentSailing(shipment.id, shipmentSailingKind(shipment));
   const message = useMessages();
   const today = businessToday();
-  // "put": on no sailing, picking one. "move": on one, picking another of its service with the reason. "remove": asked before it is taken off.
+  // "put": on no sailing, picking one. "move": on one, picking another of its service with the reason. "remove": asked before it is taken off (RemoveFromSailingModal).
   const [dialog, setDialog] = useState<"put" | "move" | "remove" | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [reason, setReason] = useState("");
@@ -101,21 +102,16 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
 
   const confirm = async () => {
     try {
-      if (dialog === "remove" && on) {
-        await unlink.mutateAsync(on.id);
-        message.success(`${shipment.jobNumber} taken off ${sailingTitle(on)}`);
+      const to = choices.find((c) => c.id === picked);
+      if (!to) return setError("Pick the sailing.");
+      if (dialog === "move" && on) {
+        if (!reason.trim()) return setError("Say why the shipment is moved.");
+        await move.mutateAsync({ fromSailingId: on.id, toSailingId: to.id, reason: reason.trim() });
+        message.success(`${shipment.jobNumber} moved to ${sailingTitle(to)}`);
       } else {
-        const to = choices.find((c) => c.id === picked);
-        if (!to) return setError("Pick the sailing.");
-        if (dialog === "move" && on) {
-          if (!reason.trim()) return setError("Say why the shipment is moved.");
-          await move.mutateAsync({ fromSailingId: on.id, toSailingId: to.id, reason: reason.trim() });
-          message.success(`${shipment.jobNumber} moved to ${sailingTitle(to)}`);
-        } else {
-          if (linkNeedsReason(to) && !reason.trim()) return setError(`This sailing is ${SAILING_STAGE_LABEL[stageOf(to)].toLowerCase()}: say why the shipment still goes on it.`);
-          await link.mutateAsync({ sailingId: to.id, reason: linkNeedsReason(to) ? reason.trim() : undefined });
-          message.success(`${shipment.jobNumber} put on ${sailingTitle(to)}`);
-        }
+        if (linkNeedsReason(to) && !reason.trim()) return setError(`This sailing is ${SAILING_STAGE_LABEL[stageOf(to)].toLowerCase()}: say why the shipment still goes on it.`);
+        await link.mutateAsync({ sailingId: to.id, reason: linkNeedsReason(to) ? reason.trim() : undefined });
+        message.success(`${shipment.jobNumber} put on ${sailingTitle(to)}`);
       }
       setDialog(null);
     } catch (err) {
@@ -239,30 +235,19 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
         </div>
       </AppModal>
 
-      <AppModal
+      {/* Off an Open sailing with one click; off one closed for cargo or gone only with the reason (Owl Council 2, C11). */}
+      <RemoveFromSailingModal
         open={dialog === "remove"}
         onClose={close}
-        title={`Remove ${shipment.jobNumber} from ${on ? sailingTitle(on) : "the sailing"}?`}
-        subtitle="The sailing's history keeps who took it off. It can be put on a sailing again."
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button onClick={close} disabled={busy}>
-              Keep it
-            </Button>
-            <Button danger type="primary" loading={busy} onClick={confirm}>
-              Remove
-            </Button>
-          </div>
-        }
-      >
-        {error ? (
-          <p className="m-0 text-[13px] text-red-600" role="alert">
-            {error}
-          </p>
-        ) : (
-          <p className="m-0 text-[13px] text-slate-700">Its cargo leaves the box&apos;s figures at once.</p>
-        )}
-      </AppModal>
+        sailing={on}
+        what={shipment.jobNumber}
+        removing={unlink.isPending}
+        onRemove={async (why) => {
+          if (!on) return;
+          await unlink.mutateAsync({ sailingId: on.id, reason: why });
+          message.success(`${shipment.jobNumber} taken off ${sailingTitle(on)}`);
+        }}
+      />
     </>
   );
 }

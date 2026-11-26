@@ -2585,7 +2585,7 @@ export interface SailingRemovedShipment {
   removedByName: string;
   /** "removed" by hand, "moved" to another sailing, "shipment_deleted" when the shipment itself was deleted, "" when not recorded. */
   reason: string;
-  /** The reason typed when it was moved; "" otherwise. */
+  /** The reason typed when it was moved, or when it was taken off a sailing no longer Open; "" otherwise. */
   note: string;
   /** The sailing it was moved to, as it is named now ("WEEK 52"); "" when it was not moved. */
   movedTo: string;
@@ -2656,6 +2656,15 @@ export interface BoxUtilizationRow {
   lateReason?: string;
   /** What its cargo has changed by since it was linked, in kg and cbm (Council Outlay 14, C4); null or left out for no change, and for a link from before this was remembered. */
   sinceLinked?: { weightKg: number; volumeCbm: number } | null;
+  /**
+   * Where it stands in the box, marked by hand (Owl Council 2, L1): "booked", "in_hub", "loaded" or
+   * "short_shipped". A sailing is set to Departed only once every counted shipment is loaded or
+   * short_shipped; its "sailed" list and its load list go by this mark. It changes neither the
+   * box's fill nor Earnings: a short-shipped one counts here until it is moved or taken off.
+   */
+  loadState?: "booked" | "in_hub" | "loaded" | "short_shipped";
+  /** Dangerous goods now, and not on the day it was linked (Owl Council 2, C10); false or left out otherwise, and for a link from before this was remembered. */
+  dangerousSinceLinked?: boolean;
 }
 
 /** How full a Co-Loading Concept sailing's box is (lib/boxUtilization). */

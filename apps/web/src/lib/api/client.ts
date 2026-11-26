@@ -3434,6 +3434,7 @@ export namespace shipments {
             this.coLoadingSailingBoxCostsSave = this.coLoadingSailingBoxCostsSave.bind(this)
             this.coLoadingSailingDetails = this.coLoadingSailingDetails.bind(this)
             this.coLoadingSailingStage = this.coLoadingSailingStage.bind(this)
+            this.coLoadingSailingLoadStates = this.coLoadingSailingLoadStates.bind(this)
             this.coLoadingSailingRemove = this.coLoadingSailingRemove.bind(this)
             this.coLoadingSailingPlanCargo = this.coLoadingSailingPlanCargo.bind(this)
             this.coLoadingSailingShipmentFacts = this.coLoadingSailingShipmentFacts.bind(this)
@@ -3770,8 +3771,13 @@ export namespace shipments {
         /**
          * Takes a shipment off the sailing. Refused while the service is closed.
          */
-        public async coLoadingSailingUnlinkShipment(id: string, shipmentId: string): Promise<void> {
-            await this.baseClient.callTypedAPI("DELETE", `/co-loading/sailings/${encodeURIComponent(id)}/shipments/${encodeURIComponent(shipmentId)}`)
+        public async coLoadingSailingUnlinkShipment(id: string, shipmentId: string, params: { reason?: string } = {}): Promise<void> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                reason: params.reason,
+            })
+
+            await this.baseClient.callTypedAPI("DELETE", `/co-loading/sailings/${encodeURIComponent(id)}/shipments/${encodeURIComponent(shipmentId)}`, undefined, {query})
         }
 
         /**
@@ -3793,19 +3799,30 @@ export namespace shipments {
         /**
          * "Edit sailing": its vessel, voyage, ports, HUB and container type, its number of containers, its cut-off and its departure date. Refused while the service is closed.
          */
-        public async coLoadingSailingDetails(id: string, params: { containerCount: number; cutoffDate: string | null; departureDate?: string | null; vessel?: string; voyage?: string; pol?: string; pod?: string; hub?: string; containerType?: string }): Promise<{ sailing: interfaces.CoLoadingSailingItem }> {
+        public async coLoadingSailingDetails(id: string, params: { containerCount: number; cutoffDate: string | null; departureDate?: string | null; vessel?: string; voyage?: string; pol?: string; pod?: string; hub?: string; containerType?: string; expected?: { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; departureDate: string | null } }): Promise<{ sailing: interfaces.CoLoadingSailingItem }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as { sailing: interfaces.CoLoadingSailingItem }
         }
 
         /**
-         * Sets the sailing's stage by hand: open, closed (for cargo), departed, arrived or devanned.
+         * Sets the sailing's stage by hand: open, closed (for cargo), departed, arrived or devanned. It leaves only once
+         * every counted shipment is marked Loaded or Short-shipped (markLoaded marks the rest); once it has left, only
+         * managers and admins set it back.
          */
-        public async coLoadingSailingStage(id: string, params: { stage: string }): Promise<interfaces.CoLoadingSailingItem> {
+        public async coLoadingSailingStage(id: string, params: { stage: string; markLoaded?: boolean }): Promise<interfaces.CoLoadingSailingItem> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}/stage`, JSON.stringify(params))
             return await resp.json() as interfaces.CoLoadingSailingItem
+        }
+
+        /**
+         * Marks where these shipments stand in the sailing's box, all or none: "booked", "in_hub", "loaded" or "short_shipped".
+         */
+        public async coLoadingSailingLoadStates(id: string, params: { shipmentIds: string[]; state: string }): Promise<{ marked: number }> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}/load-states`, JSON.stringify(params))
+            return await resp.json() as { marked: number }
         }
 
         /**
@@ -3820,7 +3837,7 @@ export namespace shipments {
         /**
          * Takes several shipments off the sailing, all or none. Refused while the service is closed.
          */
-        public async coLoadingSailingUnlinkShipments(id: string, params: { shipmentIds: string[] }): Promise<{ removed: number }> {
+        public async coLoadingSailingUnlinkShipments(id: string, params: { shipmentIds: string[]; reason?: string }): Promise<{ removed: number }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/remove-shipments`, JSON.stringify(params))
             return await resp.json() as { removed: number }
@@ -16269,7 +16286,7 @@ export namespace interfaces {
          */
         reason: string
         /**
-         * The reason typed when it was moved; "" otherwise.
+         * The reason typed when it was moved, or when it was taken off a sailing no longer Open; "" otherwise.
          */
         note: string
         /**
@@ -16625,6 +16642,18 @@ export namespace interfaces {
          * What its cargo has changed by since it was linked, in kg and cbm; null or left out for no change, and for a link from before this was remembered.
          */
         sinceLinked?: { weightKg: number; volumeCbm: number } | null
+
+        /**
+         * Where it stands in the box, marked by hand: "booked", "in_hub", "loaded" or "short_shipped". A sailing is set
+         * to Departed only once every counted shipment is loaded or short_shipped; its "sailed" list and its load list go
+         * by this mark. It changes neither the box's fill nor Earnings.
+         */
+        loadState?: "booked" | "in_hub" | "loaded" | "short_shipped"
+
+        /**
+         * Dangerous goods now, and not on the day it was linked; false or left out otherwise.
+         */
+        dangerousSinceLinked?: boolean
     }
 
     /**

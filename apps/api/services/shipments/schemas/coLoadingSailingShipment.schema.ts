@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, numeric, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 
 // A shipment linked to a Co-Loading Concept sailing (its box), on the sailing's Linked shipments tab.
@@ -30,7 +30,20 @@ export const coLoadingSailingShipmentTable = pgTable(
     // A link taken off by "Move to another sailing" (removed_reason "moved"): where the shipment
     // went, and the reason typed for leaving it behind here (D17).
     movedToSailingId: uuid("moved_to_sailing_id"),
+    // Also the reason typed when it was taken off by hand once the sailing was no longer Open (Owl Council 2, C11).
     removedNote: text("removed_note").notNull().default(""),
+    // Where the shipment stands in the box, marked by hand (Owl Council 2, L1): booked, in_hub, loaded
+    // or short_shipped. A sailing is set to Departed only once every counted shipment is loaded or
+    // short_shipped, and its "sailed" list is the loaded ones. Who marked it last and when; "" and null
+    // while nobody has.
+    loadState: text("load_state").notNull().default("booked"),
+    loadStateByName: text("load_state_by_name").notNull().default(""),
+    loadStateAt: timestamp("load_state_at", { withTimezone: true }),
+    // Whether the shipment was dangerous goods on the day it was linked (Owl Council 2, C10): one
+    // that turns dangerous afterwards is told about, once (dangerous_told_at). Null on a link from
+    // before this was remembered: nothing is told for those.
+    dangerousAtLink: boolean("dangerous_at_link"),
+    dangerousToldAt: timestamp("dangerous_told_at", { withTimezone: true }),
   },
   (table) => [
     ...defaultTableIndexes("co_loading_sailing_shipment", table),
@@ -38,6 +51,7 @@ export const coLoadingSailingShipmentTable = pgTable(
     index("co_loading_sailing_shipment_sailing_idx").on(table.companyId, table.sailingId),
     // One live link per shipment: a shipment sits in one box at a time.
     uniqueIndex("co_loading_sailing_shipment_one_sailing").on(table.companyId, table.shipmentId).where(sql`deleted_at IS NULL`),
+    check("co_loading_sailing_shipment_load_state_check", sql`${table.loadState} IN ('booked', 'in_hub', 'loaded', 'short_shipped')`),
   ],
 );
 

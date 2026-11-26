@@ -25,7 +25,18 @@ const repo = vi.hoisted(() => ({
   claimOverNotice: vi.fn(),
   dropDeletedShipment: vi.fn(),
   peopleOf: vi.fn(),
+  setLoadStates: vi.fn(),
+  claimDangerousNotice: vi.fn(),
+  unclaimDangerousNotice: vi.fn(),
 }));
+const meanwhile = vi.hoisted(() => {
+  class SailingChangedMeanwhile extends Error {
+    constructor(readonly by: string) {
+      super("the sailing was changed meanwhile");
+    }
+  }
+  return { SailingChangedMeanwhile };
+});
 const boxCosts = vi.hoisted(() => {
   class BoxCostsChangedMeanwhile extends Error {
     constructor(readonly by: string) {
@@ -43,7 +54,7 @@ vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => ({ fx, invoicing }));
 vi.mock("../../lib/userName", () => names);
-vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
+vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo, SailingChangedMeanwhile: meanwhile.SailingChangedMeanwhile }));
 // A cargo change that takes a box over is told in the shipment's chat: the users and the chat are stand-ins.
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: chat.users }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: chat.post } }));
@@ -412,6 +423,28 @@ describe("\"Edit sailing\" once a container has box costs", () => {
   });
 });
 
+describe("\"Edit sailing\" saved over a colleague's change (Owl Council 2, T6)", () => {
+  const shown = { vessel: "WEEK 51", voyage: "", pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC", containerCount: 1, cutoffDate: null, departureDate: null };
+
+  it("hands the sailing as the form showed it to the write under the lock, and none where the form sent none", async () => {
+    repo.setDetailsRecorded.mockResolvedValue(sailing({ cutoffDate: "2026-12-01" }));
+    await service.setDetails(SAILING, { containerCount: 1, cutoffDate: "2026-12-01" }, USER, shown);
+    expect(repo.setDetailsRecorded).toHaveBeenLastCalledWith(SAILING, COMPANY, { containerCount: 1, cutoffDate: "2026-12-01" }, { id: "u-user", name: "Jana Nová" }, expect.any(Function), shown);
+    await service.setDetails(SAILING, { containerCount: 1, cutoffDate: "2026-12-01" }, USER);
+    expect(repo.setDetailsRecorded).toHaveBeenLastCalledWith(SAILING, COMPANY, expect.anything(), expect.anything(), expect.any(Function), null);
+  });
+
+  it("is refused naming who changed the sailing meanwhile: nothing was saved", async () => {
+    repo.setDetailsRecorded.mockRejectedValue(new meanwhile.SailingChangedMeanwhile("Eva Malá"));
+    await expect(service.setDetails(SAILING, { containerCount: 1, cutoffDate: null }, USER, shown)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "This sailing was changed meanwhile by Eva Malá. Nothing was saved: close the dialog and open it again to see it.",
+    });
+    repo.setDetailsRecorded.mockRejectedValue(new meanwhile.SailingChangedMeanwhile(""));
+    await expect(service.setDetails(SAILING, { containerCount: 1, cutoffDate: null }, USER, shown)).rejects.toMatchObject({ message: "This sailing was changed meanwhile. Nothing was saved: close the dialog and open it again to see it." });
+  });
+});
+
 describe("only what the box is for goes on a sailing", () => {
   it("refuses linking an air shipment or a full load to an LCL box: nothing is linked", async () => {
     const air = { id: "00000000-0000-4000-8000-00000000aaaa", jobNumber: "CZAIR00000001", serviceName: "ISHA", freightMode: "Air Freight", loadType: "" };
@@ -482,8 +515,99 @@ describe("linking shipments to a sailing", () => {
       return sailing({ stage });
     });
     expect((await service.setStage(SAILING, "departed", USER)).stage).toBe("departed");
-    expect(repo.setStageRecorded).toHaveBeenCalledWith(SAILING, COMPANY, "departed", { id: "u-user", name: "Jana Nová" }, expect.any(Function));
+    expect(repo.setStageRecorded).toHaveBeenCalledWith(SAILING, COMPANY, "departed", { id: "u-user", name: "Jana Nová" }, expect.any(Function), { cancelledStatus: "Cancelled Shipment", markLoaded: expect.any(Function) });
     await expect(service.setStage(SAILING, "sunk", USER)).rejects.toThrow(/Pick the stage/);
+  });
+
+  describe("what really sailed (Owl Council 2, L1, C11)", () => {
+    // The repository's turn under the sailing's lock: the stage it has then, and its counted shipments not marked yet.
+    const under = (now: string, unmarked: number) => {
+      const seen: { marks: boolean | null } = { marks: null };
+      repo.setStageRecorded.mockImplementation(async (_id: string, _company: string, stage: string, _by: unknown, judge: (now: string, unmarked: number) => unknown, marks: { markLoaded: (now: string) => boolean }) => {
+        judge(now, unmarked);
+        seen.marks = marks.markLoaded(now);
+        return sailing({ stage });
+      });
+      return seen;
+    };
+
+    it("does not let a sailing leave while a counted shipment is neither Loaded nor Short-shipped", async () => {
+      under("closed", 3);
+      await expect(service.setStage(SAILING, "departed", USER)).rejects.toMatchObject({
+        code: "failed_precondition",
+        message: "3 shipments are not marked Loaded or Short-shipped yet. Mark what was left behind as Short-shipped, then set the stage and confirm that the rest was loaded.",
+      });
+      // Straight to a later stage is leaving too.
+      under("open", 1);
+      await expect(service.setStage(SAILING, "arrived", USER)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("1 shipment is not marked") });
+    });
+
+    it("lets it leave once all are marked, or when the one who sets the stage says the rest was loaded", async () => {
+      const all = under("closed", 0);
+      expect((await service.setStage(SAILING, "departed", USER)).stage).toBe("departed");
+      expect(all.marks).toBe(false);
+      const rest = under("closed", 3);
+      expect((await service.setStage(SAILING, "departed", USER, true)).stage).toBe("departed");
+      expect(rest.marks).toBe(true);
+    });
+
+    it("marks nothing when the stage does not leave: closing for cargo, or a stage after it has left", async () => {
+      const closing = under("open", 4);
+      await service.setStage(SAILING, "closed", USER, true);
+      expect(closing.marks).toBe(false);
+      const later = under("departed", 2);
+      await service.setStage(SAILING, "arrived", USER, true);
+      expect(later.marks).toBe(false);
+    });
+
+    it("lets only a manager or an admin set a sailing that has left back to an earlier stage", async () => {
+      under("departed", 0);
+      await expect(service.setStage(SAILING, "closed", USER)).rejects.toMatchObject({ code: "permission_denied", message: "This sailing is set to Departed: only managers and admins set it back." });
+      under("arrived", 0);
+      await expect(service.setStage(SAILING, "departed", USER)).rejects.toMatchObject({ code: "permission_denied" });
+      under("departed", 0);
+      expect((await service.setStage(SAILING, "closed", MANAGER)).stage).toBe("closed");
+      // Before it has left, anyone sets it back.
+      under("closed", 2);
+      expect((await service.setStage(SAILING, "open", USER)).stage).toBe("open");
+    });
+
+    it("marks shipments Booked, In hub, Loaded or Short-shipped, all or none, as the one who does it", async () => {
+      repo.setLoadStates.mockResolvedValue(true);
+      expect(await service.setLoadStates(SAILING, [ids[0]!, ids[1]!, ids[0]!], "short_shipped", USER)).toEqual({ marked: 2 });
+      expect(repo.setLoadStates).toHaveBeenCalledWith(SAILING, [ids[0], ids[1]], COMPANY, "short_shipped", { id: "u-user", name: "Jana Nová" });
+      await expect(service.setLoadStates(SAILING, [ids[0]!], "sunk", USER)).rejects.toMatchObject({ code: "invalid_argument", message: "Pick the mark: Booked, In hub, Loaded, Short-shipped." });
+      await expect(service.setLoadStates(SAILING, [], "loaded", USER)).rejects.toMatchObject({ code: "invalid_argument", message: "Pick the shipments to mark." });
+      repo.setLoadStates.mockResolvedValue(false);
+      await expect(service.setLoadStates(SAILING, [ids[0]!], "loaded", USER)).rejects.toMatchObject({ code: "not_found", message: "A shipment is no longer on this sailing: nothing was marked. Read the list again." });
+      services.requireOpen.mockRejectedValue(Object.assign(new Error("closed"), { code: "failed_precondition" }));
+      await expect(service.setLoadStates(SAILING, [ids[0]!], "loaded", USER)).rejects.toMatchObject({ code: "failed_precondition" });
+    });
+
+    it("takes a shipment off an Open sailing with no reason, and off a closed or departed one only with a reason, kept on its link", async () => {
+      const kept: string[] = [];
+      let now = sailing();
+      repo.unlink.mockImplementation(async (_s: string, _id: string, _c: string, _by: unknown, judge: (now: object) => string) => {
+        kept.push(judge(now));
+        return true;
+      });
+      repo.unlinkMany.mockImplementation(async (_s: string, _ids: string[], _c: string, _by: unknown, judge: (now: object) => string) => {
+        kept.push(judge(now));
+        return true;
+      });
+      // Open: a reason typed is not kept either - the history of an open box stays short.
+      await service.unlinkShipment(SAILING, ids[0]!, USER, "No longer needed");
+      expect(kept).toEqual([""]);
+      now = sailing({ stage: "closed" });
+      await expect(service.unlinkShipment(SAILING, ids[0]!, USER)).rejects.toMatchObject({ code: "invalid_argument", message: "This sailing is closed for cargo: say why the shipment is taken off it." });
+      await expect(service.unlinkShipments(SAILING, ids, USER, "   ")).rejects.toMatchObject({ code: "invalid_argument" });
+      await service.unlinkShipment(SAILING, ids[0]!, USER, "  Shipper cancelled ");
+      now = sailing({ stage: "departed" });
+      await expect(service.unlinkShipments(SAILING, ids, USER)).rejects.toMatchObject({ code: "invalid_argument", message: "This sailing is departed: say why the shipment is taken off it." });
+      await service.unlinkShipments(SAILING, ids, USER, "Short-shipped");
+      await expect(service.unlinkShipments(SAILING, ids, USER, "x".repeat(301))).rejects.toMatchObject({ code: "invalid_argument", message: "Keep the reason to 300 characters." });
+      expect(kept).toEqual(["", "Shipper cancelled", "Short-shipped"]);
+    });
   });
 
   it("refuses a shipment of another Service Name, or one on another sailing: nothing is linked", async () => {
@@ -531,7 +655,7 @@ describe("linking shipments to a sailing", () => {
   it("takes one off as the one who does it, and does not find one that is not on the sailing", async () => {
     repo.unlink.mockResolvedValue(true);
     await service.unlinkShipment(SAILING, ids[0]!, USER);
-    expect(repo.unlink).toHaveBeenCalledWith(SAILING, ids[0], COMPANY, { id: "u-user", name: "Jana Nová" });
+    expect(repo.unlink).toHaveBeenCalledWith(SAILING, ids[0], COMPANY, { id: "u-user", name: "Jana Nová" }, expect.any(Function));
     repo.unlink.mockResolvedValue(false);
     await expect(service.unlinkShipment(SAILING, ids[0]!, USER)).rejects.toMatchObject({ code: "not_found" });
   });
@@ -773,7 +897,7 @@ describe("moving or removing several shipments at once (Council Outlay 14, A9)",
 
   it("removes them all, or none when one is no longer there; nothing on a closed service", async () => {
     await expect(service.unlinkShipments(SAILING, [A, B], USER)).resolves.toEqual({ removed: 2 });
-    expect(repo.unlinkMany).toHaveBeenCalledWith(SAILING, [A, B], COMPANY, { id: "u-user", name: "Jana Nová" });
+    expect(repo.unlinkMany).toHaveBeenCalledWith(SAILING, [A, B], COMPANY, { id: "u-user", name: "Jana Nová" }, expect.any(Function));
     repo.unlinkMany.mockResolvedValue(false);
     await expect(service.unlinkShipments(SAILING, [A], USER)).rejects.toMatchObject({ code: "not_found" });
     services.requireOpen.mockRejectedValue(Object.assign(new Error("closed"), { code: "failed_precondition" }));
@@ -852,6 +976,52 @@ describe("cargo changed since linked (Council Outlay 14, C4)", () => {
   });
 
   const OTHER_USER = "0d5f0a43-52a1-4d0e-9a39-0c6f3b1f6a02";
+
+  describe("dangerous goods declared after linking (Owl Council 2, C10)", () => {
+    const dg = (more = {}) => shipment({ id: A, jobNumber: "CZLCL00000042", dangerous: "Yes", dangerousAtLink: false, cargoDimensions: [{ pieces: "2", lengthCm: "100", widthCm: "100", heightCm: "100", weightPerPcKg: "100", volumePerPcM3: null, stackable: "", adrUn: "1263", adrClass: "3" }], ...more });
+
+    it("remembers on the link whether the shipment was dangerous goods on the day it was linked", async () => {
+      repo.shipmentsToLink.mockImplementation(async (asked: string[]) => asked.map((id) => ({ id, jobNumber: "CZLCL1", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "Consolidation" })));
+      repo.sailingsOf.mockResolvedValue([]);
+      repo.link.mockResolvedValue("linked");
+      repo.boxShipments.mockResolvedValue([shipment({ id: A })]);
+      await service.linkShipments(SAILING, [A], USER);
+      expect(repo.rememberLinked).toHaveBeenLastCalledWith(SAILING, COMPANY, [expect.objectContaining({ shipmentId: A, dangerous: false })]);
+    });
+
+    it("tells the Person in Charge and the sailing's maker once, naming the goods, when it turns dangerous afterwards", async () => {
+      repo.boxShipments.mockResolvedValue([dg()]);
+      repo.claimDangerousNotice.mockResolvedValue(true);
+      await service.cargoChanged(A, COMPANY, OTHER_USER);
+      expect(repo.claimDangerousNotice).toHaveBeenCalledWith(SAILING, A, COMPANY);
+      expect(chat.post).toHaveBeenCalledTimes(1);
+      const [, posted] = chat.post.mock.calls[0] as unknown as [string, { message: string; mentionedUserIds: string[]; authorId: string }];
+      expect(posted.message).toContain("CZLCL1 is now dangerous goods (UN 1263 · class 3). It was not when it was linked to Co-Loading sailing WEEK 51.");
+      expect(posted.mentionedUserIds).toContain("u-maker");
+      expect(posted.authorId).toBe(OTHER_USER);
+      // Told already: the claim is not given, and nothing more is written.
+      repo.claimDangerousNotice.mockResolvedValue(false);
+      await service.cargoChanged(A, COMPANY, OTHER_USER);
+      expect(chat.post).toHaveBeenCalledTimes(1);
+    });
+
+    it("tells nothing for one dangerous when it was linked, one whose link remembers nothing, or a cancelled one", async () => {
+      for (const quiet of [dg({ dangerousAtLink: true }), dg({ dangerousAtLink: null }), dg({ status: "Cancelled Shipment" }), shipment({ id: A, dangerousAtLink: false })]) {
+        repo.boxShipments.mockResolvedValue([quiet]);
+        await service.cargoChanged(A, COMPANY, OTHER_USER);
+      }
+      expect(repo.claimDangerousNotice).not.toHaveBeenCalled();
+      expect(chat.post).not.toHaveBeenCalled();
+    });
+
+    it("gives the claim back when the line cannot be written, and never fails the shipment's save", async () => {
+      repo.boxShipments.mockResolvedValue([dg()]);
+      repo.claimDangerousNotice.mockResolvedValue(true);
+      chat.post.mockRejectedValueOnce(new Error("chat down"));
+      await expect(service.cargoChanged(A, COMPANY, OTHER_USER)).resolves.toBeUndefined();
+      expect(repo.unclaimDangerousNotice).toHaveBeenCalledWith(SAILING, A, COMPANY);
+    });
+  });
 
   it("tells the Person in Charge and the sailing's maker when a change takes the box over, once", async () => {
     repo.boxShipments.mockResolvedValue([big()]);

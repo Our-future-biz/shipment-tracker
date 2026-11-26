@@ -3,6 +3,7 @@
 
 import type { interfaces } from "@/lib/api/client";
 import { fmtMoney } from "@/lib/money";
+import { LOAD_STATE_LABEL, loadStateOf } from "./loadState";
 
 export type SailingEarnings = interfaces.SailingEarnings;
 export type EarningsRow = interfaces.EarningsRow;
@@ -190,6 +191,8 @@ export function changeWords(c: BoxCostChange, severalContainers: boolean, format
   if (c.kind === "note") return c.newNote ? "Hand-over note changed" : "Hand-over note cleared";
   if (c.kind === "master_job") return `Master Job: ${c.oldNote || "none"} → ${c.newNote || "none"}`;
   if (c.kind === "check") return c.newNote ? `Ticked: ${c.newNote}` : `Unticked: ${c.oldNote}`;
+  // Shipments marked in the box (Owl Council 2, L1): how many in the amount, the mark in the note.
+  if ((c.kind as string) === "load_state") return `${c.newAmount === 1 ? "1 shipment" : `${c.newAmount ?? 0} shipments`} marked ${LOAD_STATE_LABEL[loadStateOf({ loadState: c.newNote })]}`;
   // The sailing's own facts (Edit sailing): old and new words.
   const fact = SAILING_FACT_LABEL[c.kind];
   if (fact) return `${fact}: ${c.oldNote || "none"} → ${c.newNote || "none"}`;

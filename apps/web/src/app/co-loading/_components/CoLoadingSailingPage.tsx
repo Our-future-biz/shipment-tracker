@@ -105,7 +105,7 @@ export function CoLoadingSailingPage() {
           </BackLink>
           <span className="flex flex-wrap items-center gap-2">
             {/* Where the sailing stands, set by hand; read-only while the service is closed. */}
-            {sailing && service && <SailingStageControl sailing={sailing} readOnly={!!service.closedAt} />}
+            {sailing && service && <SailingStageControl sailing={sailing} readOnly={!!service.closedAt} isManager={isManager} />}
             {/* All of the sailing: vessel, ports, containers and dates; not while the service is closed. */}
             {sailing && service && !service.closedAt && (
               <button type="button" className={BTN} onClick={() => setEditing(true)}>

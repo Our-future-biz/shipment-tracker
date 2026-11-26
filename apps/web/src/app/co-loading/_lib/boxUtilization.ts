@@ -250,7 +250,8 @@ export function oddWarning(kinds: string[]): string | null {
 /** Why a shipment was taken off a sailing, in words. */
 export function removedReasonWords(r: { reason: string; note?: string; movedTo?: string }): string {
   if (r.reason === "moved") return `Moved to ${r.movedTo || "another sailing"}${r.note ? `: ${r.note}` : ""}`;
-  return r.reason === "shipment_deleted" ? "The shipment was deleted" : r.reason === "removed" ? "Removed by hand" : "Not recorded";
+  // Taken off a sailing no longer Open: the reason typed then (Owl Council 2, C11).
+  return r.reason === "shipment_deleted" ? "The shipment was deleted" : r.reason === "removed" ? `Removed by hand${r.note ? `: ${r.note}` : ""}` : "Not recorded";
 }
 
 /** A sailing's containers in words: "40' HC", or "2 × 40' HC" when it has several. */

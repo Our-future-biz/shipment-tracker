@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Button, Input, InputNumber, Popconfirm, Select } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { GeoSelect } from "@/components/GeoSelect";
-import { useSailingDetails, useSailingRemove, type CoLoadingSailing } from "@/hooks/useCoLoadingServices";
+import { useSailingDetails, useSailingRemove, type CoLoadingSailing, type SailingShown } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { containerTypeOptions } from "@/lib/cargo";
 import { useMessages } from "@/lib/toast";
@@ -25,6 +25,19 @@ interface Form {
   cutoffDate: string;
   departureDate: string;
 }
+
+/** The sailing as a form opens on it, as the server compares it with the sailing it holds. */
+const shownOf = (s: CoLoadingSailing): SailingShown => ({
+  vessel: s.vessel,
+  voyage: s.voyage,
+  pol: s.pol,
+  pod: s.pod,
+  hub: s.hub,
+  containerType: s.containerType,
+  containerCount: s.containerCount,
+  cutoffDate: s.cutoffDate ?? null,
+  departureDate: s.departureDate ?? null,
+});
 
 const formOf = (s: CoLoadingSailing): Form => ({
   vessel: s.vessel,
@@ -52,6 +65,8 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved 
   const remove = useSailingRemove(sailing.id);
   const message = useMessages();
   const [form, setForm] = useState<Form>(formOf(sailing));
+  // The sailing as the form showed it when it opened - not as it is read again behind the open dialog.
+  const [shown, setShown] = useState<SailingShown>(shownOf(sailing));
   const [error, setError] = useState<string | null>(null);
   const set = <K extends keyof Form>(key: K, value: Form[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
@@ -60,6 +75,7 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved 
   useEffect(() => {
     if (!open) return;
     setForm(formOf(sailing));
+    setShown(shownOf(sailing));
     setError(null);
     // Only opening sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -81,7 +97,8 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved 
     const missing = sailingFormError(form);
     if (missing) return setError(missing);
     try {
-      await save.mutateAsync(sailingEditOf(sailing, { ...form, containerCount: count, cutoffDate: form.cutoffDate || null, departureDate: form.departureDate || null }));
+      // With the sailing as this form opened on it: a save over a colleague's change since then is refused, in the server's words (Owl Council 2, T6).
+      await save.mutateAsync({ ...sailingEditOf(sailing, { ...form, containerCount: count, cutoffDate: form.cutoffDate || null, departureDate: form.departureDate || null }), expected: shown });
       message.success(`Sailing ${sailingTitle({ vessel: week ?? form.vessel.trim(), voyage: form.voyage.trim() })} saved`);
       onClose();
     } catch (err) {

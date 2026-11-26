@@ -4,7 +4,7 @@ import { and, asc, eq } from "drizzle-orm";
 
 import { db } from "../../db/db";
 import { constraintOf, isUniqueViolation } from "../../../../lib/db/errors";
-import { coLoadingSailingRepository as repo } from "../../repositories/coLoadingSailing.repository";
+import { coLoadingSailingRepository as repo, SailingChangedMeanwhile } from "../../repositories/coLoadingSailing.repository";
 import { coLoadingBoxCostChangeTable as changes, coLoadingBoxCostTable as costs } from "../../schemas/coLoadingBoxCost.schema";
 import { coLoadingSailingTable as sailings, type CoLoadingSailingRecord } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../../schemas/coLoadingSailingShipment.schema";
@@ -480,5 +480,140 @@ describe("moving or removing several shipments in one turn (Council Outlay 14, A
     expect((await live(companyId)).length).toBe(2);
     expect(await repo.unlinkMany(y.id, [s1, s2], companyId, JANA)).toBe(true);
     expect(await live(companyId)).toEqual([]);
+  });
+});
+
+describe("what really sailed: the marks, the reason of a removal and Edit sailing over a colleague's change (Owl Council 2, step 3; migration 0111)", () => {
+  const CANCELLED = "Cancelled Shipment";
+  const stageNote = { kind: "stage", oldAmount: null, newAmount: null, oldNote: "Closed for cargo", newNote: "Departed" };
+  const stateOf = async (companyId: string) => new Map((await linksOf(companyId)).filter((l) => l.deletedAt === null).map((l) => [l.shipmentId, [l.loadState, l.loadStateByName]]));
+
+  it("starts a link as Booked, and marks several all or none with who marked them, recorded in the sailing's changes", async () => {
+    const companyId = randomUUID();
+    const [x, y] = [await newSailing(companyId), await newSailing(companyId)];
+    const [s1, s2, s3] = [randomUUID(), randomUUID(), randomUUID()];
+    await repo.link(x.id, [s1, s2], companyId, JANA, open);
+    await repo.link(y.id, [s3], companyId, JANA, open);
+    expect([...(await stateOf(companyId)).values()]).toEqual([["booked", ""], ["booked", ""], ["booked", ""]]);
+    // s3 is on another sailing: neither is marked.
+    expect(await repo.setLoadStates(x.id, [s1, s3], companyId, "loaded", EVA)).toBe(false);
+    expect((await stateOf(companyId)).get(s1)).toEqual(["booked", ""]);
+    expect(await repo.setLoadStates(x.id, [s1, s2], companyId, "short_shipped", EVA)).toBe(true);
+    expect((await stateOf(companyId)).get(s2)).toEqual(["short_shipped", "Eva Malá"]);
+    expect((await stateOf(companyId)).get(s3)).toEqual(["booked", ""]);
+    expect((await recordOf(x.id, companyId)).map((c) => [c.kind, c.newNote, Number(c.newAmount), c.changedByName])).toEqual([["load_state", "short_shipped", 2, "Eva Malá"]]);
+    // Another company's sailing, and a mark that is none (the table refuses it).
+    expect(await repo.setLoadStates(x.id, [s1], randomUUID(), "loaded", EVA)).toBe(false);
+    await expect(repo.setLoadStates(x.id, [s1], companyId, "sunk", EVA)).rejects.toThrow();
+  });
+
+  it("shows the judge of a stage how many counted shipments are not marked, and marks them Loaded with the stage when asked", async () => {
+    const companyId = randomUUID();
+    const x = await newSailing(companyId, { stage: "closed" });
+    const [a, b, c, gone] = [await newShipment(companyId), await newShipment(companyId), await newShipment(companyId, { status: CANCELLED }), await newShipment(companyId)];
+    await repo.link(x.id, [a.id, b.id, c.id, gone.id], companyId, JANA, open);
+    await repo.setLoadStates(x.id, [a.id], companyId, "short_shipped", JANA);
+    await repo.unlinkMany(x.id, [gone.id], companyId, JANA);
+    let seen = -1;
+    // The judge refuses: nothing is marked, the stage stays.
+    await expect(
+      repo.setStageRecorded(x.id, companyId, "departed", EVA, (_now, unmarked) => {
+        seen = unmarked;
+        throw new Error("refused");
+      }, { cancelledStatus: CANCELLED, markLoaded: () => true }),
+    ).rejects.toThrow("refused");
+    // b only: a is marked, c is cancelled, the fourth was taken off.
+    expect(seen).toBe(1);
+    expect((await sailingRow(x.id)).stage).toBe("closed");
+    expect((await stateOf(companyId)).get(b.id)).toEqual(["booked", ""]);
+    const row = await repo.setStageRecorded(x.id, companyId, "departed", EVA, () => stageNote, { cancelledStatus: CANCELLED, markLoaded: () => true });
+    expect(row).toMatchObject({ stage: "departed" });
+    const marks = await stateOf(companyId);
+    expect(marks.get(b.id)).toEqual(["loaded", "Eva Malá"]);
+    // What a person marked stays, and a cancelled one keeps its mark.
+    expect(marks.get(a.id)).toEqual(["short_shipped", "Jana Nová"]);
+    expect(marks.get(c.id)).toEqual(["booked", ""]);
+    expect((await recordOf(x.id, companyId)).map((r) => [r.kind, r.newNote, r.changedByName])).toEqual([["load_state", "short_shipped", "Jana Nová"], ["load_state", "loaded", "Eva Malá"], ["stage", "Departed", "Eva Malá"]]);
+  });
+
+  it("marks nothing with a stage that does not ask for it", async () => {
+    const companyId = randomUUID();
+    const x = await newSailing(companyId);
+    const a = await newShipment(companyId);
+    await repo.link(x.id, [a.id], companyId, JANA, open);
+    await repo.setStageRecorded(x.id, companyId, "departed", EVA, () => stageNote, { cancelledStatus: CANCELLED, markLoaded: () => false });
+    expect((await stateOf(companyId)).get(a.id)).toEqual(["booked", ""]);
+  });
+
+  it("takes shipments off with the reason its judge gives, judged on the sailing under its lock, and nothing when it refuses", async () => {
+    const companyId = randomUUID();
+    const x = await newSailing(companyId, { stage: "departed" });
+    const [s1, s2] = [(await newShipment(companyId)).id, (await newShipment(companyId)).id];
+    await repo.link(x.id, [s1, s2], companyId, JANA, () => "late");
+    let seen: string | null = null;
+    await expect(
+      repo.unlinkMany(x.id, [s1, s2], companyId, EVA, (now) => {
+        seen = now.stage;
+        throw new Error("say why");
+      }),
+    ).rejects.toThrow("say why");
+    expect(seen).toBe("departed");
+    expect((await live(companyId)).length).toBe(2);
+    expect(await repo.unlink(x.id, s1, companyId, EVA, () => "Short-shipped")).toBe(true);
+    expect((await linksOf(companyId)).find((l) => l.shipmentId === s1)).toMatchObject({ removedReason: "removed", removedNote: "Short-shipped", removedByName: "Eva Malá" });
+    expect((await repo.removedFrom(x.id, companyId)).map((r) => [r.shipmentId, r.reason, r.note])).toEqual([[s1, "removed", "Short-shipped"]]);
+    // A sailing that is gone: nothing is taken off through a judge.
+    expect(await repo.unlinkMany(randomUUID(), [s2], companyId, EVA, () => "")).toBe(false);
+  });
+
+  it("refuses Edit sailing saved from a form that shows the sailing as it no longer is, naming who changed it last", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId, { cutoffDate: "2026-12-01" });
+    const shown = { vessel: s.vessel, voyage: s.voyage, pol: s.pol, pod: s.pod, hub: s.hub, containerType: s.containerType, containerCount: 1, cutoffDate: "2026-12-01", departureDate: null };
+    const save = (cutoffDate: string, by: typeof EVA, expected: typeof shown | null) =>
+      repo.setDetailsRecorded(s.id, companyId, { containerCount: 1, cutoffDate }, by, (now) => ({ changes: [{ kind: "cutoff", oldAmount: null, newAmount: null, oldNote: now.cutoffDate ?? "", newNote: cutoffDate }], facts: { vessel: now.vessel, voyage: now.voyage, pol: now.pol, pod: now.pod, hub: now.hub, containerType: now.containerType } }), expected);
+    // Eva moves the cut-off from the form as it is.
+    expect(await save("2026-12-05", EVA, shown)).toMatchObject({ cutoffDate: "2026-12-05" });
+    // Jana's form still shows 1 December: her save is refused, the cut-off stays Eva's.
+    const refused = await save("2026-12-02", JANA, shown).catch((err: unknown) => err);
+    expect(refused).toBeInstanceOf(SailingChangedMeanwhile);
+    expect((refused as SailingChangedMeanwhile).by).toBe("Eva Malá");
+    expect((await sailingRow(s.id)).cutoffDate).toBe("2026-12-05");
+    // From the form read again it goes through; a save that sends no "as shown" is not checked.
+    expect(await save("2026-12-02", JANA, { ...shown, cutoffDate: "2026-12-05" })).toMatchObject({ cutoffDate: "2026-12-02" });
+    expect(await save("2026-12-03", JANA, null)).toMatchObject({ cutoffDate: "2026-12-03" });
+  });
+
+  it("remembers whether a shipment was dangerous goods when linked, and gives the telling of one that turned dangerous once", async () => {
+    const companyId = randomUUID();
+    const x = await newSailing(companyId);
+    const [plain, dg, old] = [randomUUID(), randomUUID(), randomUUID()];
+    await repo.link(x.id, [plain, dg, old], companyId, JANA, open);
+    await repo.rememberLinked(x.id, companyId, [
+      { shipmentId: plain, weightKg: 100, volumeCbm: 1, dangerous: false },
+      { shipmentId: dg, weightKg: 100, volumeCbm: 1, dangerous: true },
+      // A link from before this was remembered: only its figures.
+      { shipmentId: old, weightKg: 100, volumeCbm: 1 },
+    ]);
+    const atLink = new Map((await linksOf(companyId)).map((l) => [l.shipmentId, l.dangerousAtLink]));
+    expect([atLink.get(plain), atLink.get(dg), atLink.get(old)]).toEqual([false, true, null]);
+    expect(await repo.claimDangerousNotice(x.id, dg, companyId)).toBe(false);
+    expect(await repo.claimDangerousNotice(x.id, old, companyId)).toBe(false);
+    expect(await repo.claimDangerousNotice(x.id, plain, randomUUID())).toBe(false);
+    expect(await repo.claimDangerousNotice(x.id, plain, companyId)).toBe(true);
+    expect(await repo.claimDangerousNotice(x.id, plain, companyId)).toBe(false);
+    // The line could not be written: the claim is given back for the next change.
+    await repo.unclaimDangerousNotice(x.id, plain, companyId);
+    expect(await repo.claimDangerousNotice(x.id, plain, companyId)).toBe(true);
+  });
+
+  it("reads the mark and the day-of-linking dangerous goods with the box's shipments, and the mark with the customers to tell", async () => {
+    const companyId = randomUUID();
+    const x = await newSailing(companyId);
+    const a = await newShipment(companyId);
+    await repo.link(x.id, [a.id], companyId, JANA, open);
+    await repo.rememberLinked(x.id, companyId, [{ shipmentId: a.id, weightKg: 100, volumeCbm: 1, dangerous: false }]);
+    await repo.setLoadStates(x.id, [a.id], companyId, "loaded", EVA);
+    expect(await repo.boxShipments(x.id, companyId)).toEqual([expect.objectContaining({ id: a.id, loadState: "loaded", dangerousAtLink: false })]);
   });
 });

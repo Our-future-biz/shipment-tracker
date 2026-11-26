@@ -137,7 +137,7 @@ export function CustomersToldCard({ sailingId }: { sailingId: string }) {
     <SectionCard title="Customers to tell" bodyClassName="p-0" extra={open > 0 ? <CountChip count={open} /> : undefined}>
       <h3 className="m-0 border-b border-slate-100 bg-slate-50 px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Sailed</h3>
       {notices.hasSailed ? (
-        <NoticeList kind="sailed" rows={notices.sailed} sailingId={sailingId} intro="The sailing has left: record which customers were told their cargo sailed." empty="No shipment is on this sailing." />
+        <NoticeList kind="sailed" rows={notices.sailed} sailingId={sailingId} intro="The sailing has left: record which customers were told their cargo sailed. Listed are the shipments marked Loaded on Linked shipments." empty="No shipment on this sailing is marked Loaded." />
       ) : (
         <p className={`${EMPTY_STATE} m-0`}>Once the sailing&apos;s stage is set to Departed, its customers are listed here to be told.</p>
       )}

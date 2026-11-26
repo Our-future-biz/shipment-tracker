@@ -104,20 +104,45 @@ export const coLoadingSailingLinkShipments = api(
   },
 );
 
+interface CoLoadingSailingStageRequest {
+  id: string;
+  stage: string & MaxLen<20>;
+  /** On setting it to Departed or a later stage: mark the shipments not yet marked Loaded or Short-shipped as Loaded, in the same turn */
+  markLoaded?: boolean;
+}
+
 // Sets the sailing's stage by hand (Council Outlay 14, C3): open, closed (for cargo), departed, arrived or devanned.
-// Anyone; refused while the service is closed. The change is kept in the sailing's record of changes.
+// Refused while the service is closed. The change is kept in the sailing's record of changes. It leaves only once every
+// counted shipment is marked Loaded or Short-shipped (markLoaded marks the rest); once it has left, only managers and
+// admins set it back (Owl Council 2, L1, C11).
 export const coLoadingSailingStage = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id/stage" },
-  async ({ id, stage }: { id: string; stage: string & MaxLen<20> }): Promise<CoLoadingSailingItem> => {
-    return service.setStage(id, stage, getAuthData()!);
+  async ({ id, stage, markLoaded }: CoLoadingSailingStageRequest): Promise<CoLoadingSailingItem> => {
+    return service.setStage(id, stage, getAuthData()!, markLoaded === true);
   },
 );
 
-// Takes a shipment off the sailing. Refused while the service is closed.
+interface CoLoadingSailingLoadStatesRequest {
+  id: string;
+  /** At most 200, each on this sailing: more is refused, never cut short */
+  shipmentIds: string[] & MaxLen<200>;
+  /** "booked", "in_hub", "loaded" or "short_shipped" */
+  state: string & MaxLen<20>;
+}
+
+// Marks where these shipments stand in the sailing's box, all or none (Owl Council 2, L1). Anyone; refused while the service is closed.
+export const coLoadingSailingLoadStates = api(
+  { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id/load-states" },
+  async ({ id, shipmentIds, state }: CoLoadingSailingLoadStatesRequest): Promise<{ marked: number }> => {
+    return service.setLoadStates(id, shipmentIds, state, getAuthData()!);
+  },
+);
+
+// Takes a shipment off the sailing. Refused while the service is closed; once the sailing is no longer Open, the reason is asked (Owl Council 2, C11).
 export const coLoadingSailingUnlinkShipment = api(
   { expose: true, auth: true, method: "DELETE", path: "/co-loading/sailings/:id/shipments/:shipmentId" },
-  async ({ id, shipmentId }: { id: string; shipmentId: string }): Promise<void> => {
-    await service.unlinkShipment(id, shipmentId, getAuthData()!);
+  async ({ id, shipmentId, reason }: { id: string; shipmentId: string; reason?: string & MaxLen<300> }): Promise<void> => {
+    await service.unlinkShipment(id, shipmentId, getAuthData()!, reason);
   },
 );
 
@@ -141,15 +166,27 @@ interface CoLoadingSailingDetailsRequest {
   hub?: string & MaxLen<200>;
   /** "40' HC"; left out, it stays as it is */
   containerType?: string & MaxLen<20>;
+  /** The sailing as the form showed it when it opened: a save over a colleague's change since then is refused, nothing written */
+  expected?: {
+    vessel: string & MaxLen<200>;
+    voyage: string & MaxLen<200>;
+    pol: string & MaxLen<200>;
+    pod: string & MaxLen<200>;
+    hub: string & MaxLen<200>;
+    containerType: string & MaxLen<20>;
+    containerCount: number;
+    cutoffDate: string | null;
+    departureDate: string | null;
+  };
 }
 
 // "Edit sailing": its vessel, voyage, ports, HUB and container type, its number of containers, its cut-off and its
 // departure date (Council Outlay 14, A2). Refused while the service is closed.
 export const coLoadingSailingDetails = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id" },
-  async ({ id, containerCount, cutoffDate, departureDate, vessel, voyage, pol, pod, hub, containerType }: CoLoadingSailingDetailsRequest): Promise<{ sailing: CoLoadingSailingItem }> => {
+  async ({ id, containerCount, cutoffDate, departureDate, vessel, voyage, pol, pod, hub, containerType, expected }: CoLoadingSailingDetailsRequest): Promise<{ sailing: CoLoadingSailingItem }> => {
     const facts = Object.fromEntries(Object.entries({ vessel, voyage, pol, pod, hub, containerType }).filter(([, v]) => v !== undefined));
-    return { sailing: await service.setDetails(id, { containerCount, cutoffDate, ...(departureDate !== undefined ? { departureDate } : {}), ...facts }, getAuthData()!) };
+    return { sailing: await service.setDetails(id, { containerCount, cutoffDate, ...(departureDate !== undefined ? { departureDate } : {}), ...facts }, getAuthData()!, expected ?? null) };
   },
 );
 
@@ -204,11 +241,12 @@ export const coLoadingSailingMoveShipments = api(
   },
 );
 
-// Takes several shipments off the sailing, all or none (Council Outlay 14, A9). Refused while the service is closed.
+// Takes several shipments off the sailing, all or none (Council Outlay 14, A9). Refused while the service is closed; once
+// the sailing is no longer Open, the reason is asked (Owl Council 2, C11).
 export const coLoadingSailingUnlinkShipments = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/remove-shipments" },
-  async ({ id, shipmentIds }: { id: string; shipmentIds: string[] & MaxLen<200> }): Promise<{ removed: number }> => {
-    return service.unlinkShipments(id, shipmentIds, getAuthData()!);
+  async ({ id, shipmentIds, reason }: { id: string; shipmentIds: string[] & MaxLen<200>; reason?: string & MaxLen<300> }): Promise<{ removed: number }> => {
+    return service.unlinkShipments(id, shipmentIds, getAuthData()!, reason);
   },
 );
 

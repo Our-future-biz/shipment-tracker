@@ -19,8 +19,8 @@ import { useDebounced } from "@/hooks/useDebounced";
 import { useShipments, type ShipmentItem } from "@/hooks/useShipments";
 import { useCoLoadingSailings, useSailingCandidates, useSailingRemoved, useSailingShipmentFacts, useSailingShipmentLinks, useSailingUtilization, type CoLoadingSailing } from "@/hooks/useCoLoadingServices";
 import { linkedCount } from "@/app/shipments/_components/MasterJobDialog";
-import { ConfirmModal } from "@/components/ConfirmModal";
 import { EMPTY_CELL } from "@/components/EmptyCell";
+import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { businessToday, formatDate, formatDateTime } from "@/lib/date";
 import { placeCodeOf } from "@/lib/places";
@@ -30,10 +30,12 @@ import { sinceLinkedWords, boxCargoOf, cutoffWarning, oddInBox, oddWarning, over
 import { downloadCsv } from "@/lib/csv";
 import { loadListCells, loadListFileName, loadListOf } from "../_lib/loadList";
 import { downloadLoadListPdf } from "../_lib/loadListPdf";
+import { LOAD_STATE_HINT, LOAD_STATE_LABEL, LOAD_STATE_TONE, LOAD_STATES, loadStateOf, marksLine, type LoadState } from "../_lib/loadState";
 import { linkNeedsReason, nextSailingAfter, SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf, statusBeforeDeparture } from "../_lib/sailings";
 import { copyResultWords, differsWords } from "../_lib/shipmentFacts";
 import { CopyToShipmentsModal } from "./CopyToShipmentsModal";
 import { MoveShipmentModal } from "./MoveShipmentModal";
+import { RemoveFromSailingModal } from "./RemoveFromSailingModal";
 
 // The picker's head stays put while its rows scroll, as the master job's picker does.
 const PICK_TH = `${TH} sticky top-0 z-10 bg-white`;
@@ -64,7 +66,7 @@ export function SailingShipmentsTab({
   closed: boolean;
 }) {
   const { shipments: linked, isLoading, isError } = useShipments({ sailing: sailing.id });
-  const { link, unlink, move, moveMany, unlinkMany } = useSailingShipmentLinks(sailing.id);
+  const { link, unlink, move, moveMany, unlinkMany, mark } = useSailingShipmentLinks(sailing.id);
   // Several at once (Council Outlay 14, A9): ticked rows are moved or removed together, with one reason.
   const [ticked, setTicked] = useState<string[]>([]);
   const [bulk, setBulk] = useState<"move" | "roll" | "remove" | null>(null);
@@ -85,6 +87,26 @@ export function SailingShipmentsTab({
   const shipments = sortBy ? [...linked].sort((a, b) => figuresOf(b)[sortBy] - figuresOf(a)[sortBy]) : linked;
   // On a sailing set to Departed or later: the shipments whose status still says they have not sailed.
   const behind = stageHasLeft(sailing) ? linked.filter((s) => statusBeforeDeparture(s.status)) : [];
+  // Where each stands in the box, marked by hand (Owl Council 2, L1): what "sailed" and the load list go by.
+  const marks = marksLine(box?.rows ?? []);
+  // Left behind and still on a sailing that has left: to move on to a sailing still to come.
+  const leftBehind = stageHasLeft(sailing) ? linked.filter((s) => partOf.get(s.id)?.counted && loadStateOf(partOf.get(s.id)) === "short_shipped") : [];
+  const setMark = async (shipmentIds: string[], state: LoadState, what: string) => {
+    try {
+      await mark.mutateAsync({ shipmentIds, state });
+      message.success(`${what} marked ${LOAD_STATE_LABEL[state]}`);
+    } catch (err) {
+      message.error(apiErrorMessage(err));
+    }
+  };
+  const markItems = LOAD_STATES.map((state) => ({
+    key: state,
+    label: (
+      <span>
+        {LOAD_STATE_LABEL[state]} <span className="text-[12px] text-slate-500">· {LOAD_STATE_HINT[state]}</span>
+      </span>
+    ),
+  }));
   // A shipment taken off meanwhile leaves the list: its tick goes with it.
   useEffect(() => {
     setTicked((prev) => (prev.every((id) => linked.some((s) => s.id === id)) ? prev : prev.filter((id) => linked.some((s) => s.id === id))));
@@ -192,6 +214,21 @@ export function SailingShipmentsTab({
           . Open each to set its status.
         </div>
       )}
+      {/* Cargo left behind is still on a sailing that has left: its customers are not on "sailed", and it waits to be moved on. */}
+      {leftBehind.length > 0 && (
+        <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-[13px] text-red-700" role="status">
+          {leftBehind.length === 1 ? "1 shipment was" : `${leftBehind.length} shipments were`} left behind (Short-shipped) and {leftBehind.length === 1 ? "is" : "are"} still on this sailing:{" "}
+          {leftBehind.map((s, i) => (
+            <span key={s.id}>
+              {i > 0 && ", "}
+              <Link href={`/shipments/${s.id}`} className={`${LINK} font-semibold`}>
+                {s.jobNumber}
+              </Link>
+            </span>
+          ))}
+          . Move {leftBehind.length === 1 ? "it" : "them"} to a sailing still to come; until then {leftBehind.length === 1 ? "it counts" : "they count"} in this box and its Earnings.
+        </div>
+      )}
       {/* The comparison with the sailing was not read: no "differs" mark below means nothing then. */}
       {factsUnread && linked.length > 0 && (
         <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-[13px] text-amber-800" role="alert">
@@ -210,6 +247,11 @@ export function SailingShipmentsTab({
           <Button size="small" disabled={closed} onClick={() => setBulk("move")}>
             Move to another sailing
           </Button>
+          <Dropdown trigger={["click"]} disabled={closed} menu={{ items: markItems, onClick: ({ key }) => void setMark(ticked, key as LoadState, ticked.length === 1 ? "1 shipment" : `${ticked.length} shipments`) }}>
+            <Button size="small" loading={mark.isPending}>
+              Mark as <DownOutlined className="text-[10px]" />
+            </Button>
+          </Dropdown>
           <Button size="small" danger disabled={closed} onClick={() => setBulk("remove")}>
             Remove from sailing
           </Button>
@@ -219,7 +261,7 @@ export function SailingShipmentsTab({
         </div>
       )}
       <div className="px-4 py-3 overflow-x-auto">
-        <table className="w-full min-w-[980px] table-fixed border-collapse">
+        <table className="w-full min-w-[1110px] table-fixed border-collapse">
           <thead>
             <tr>
               <th className={`${TH} w-10`}>
@@ -236,6 +278,11 @@ export function SailingShipmentsTab({
               <th className={TH}>Shipper</th>
               <th className={TH}>Consignee</th>
               <th className={`${TH} w-[150px]`}>Status</th>
+              <th className={`${TH} w-[130px]`}>
+                <Tooltip title={'Where it stands in the box, marked by hand. A sailing is set to Departed once every shipment is Loaded or Short-shipped, and "sailed" lists the Loaded ones.'}>
+                  <span>In the box</span>
+                </Tooltip>
+              </th>
               <th className={`${TH} w-[70px] text-right`}>Colli</th>
               <th className={`${TH} w-[110px] text-right`}>{sortHead("weightKg", "Weight (kg)")}</th>
               <th className={`${TH} w-[110px] text-right`}>{sortHead("volumeCbm", "Volume (cbm)")}</th>
@@ -279,6 +326,14 @@ export function SailingShipmentsTab({
                       {sinceLinkedWords(part?.sinceLinked)}
                     </span>
                   )}
+                  {/* Dangerous goods now, and not on the day it was linked (Owl Council 2, C10): the box was planned without it. */}
+                  {part?.dangerousSinceLinked && (
+                    <Tooltip title="Dangerous goods now, but not on the day it was linked. Check that the box and the service take it.">
+                      <span className="ml-1.5 rounded bg-red-100 px-1 py-0.5 text-[10px] font-semibold text-red-700" role="note" aria-label="Dangerous goods declared after it was linked">
+                        DG since linked
+                      </span>
+                    </Tooltip>
+                  )}
                   {/* Linked after the sailing was closed for cargo: the reason given then (Council Outlay 14, C3). */}
                   {part?.lateReason && (
                     <Tooltip title={`Linked after the sailing was closed for cargo: ${part.lateReason}`}>
@@ -292,6 +347,21 @@ export function SailingShipmentsTab({
                 <td className={`${TD} truncate`}>{cell(s.shipper)}</td>
                 <td className={`${TD} truncate`}>{cell(s.consignee)}</td>
                 <td className={`${TD} truncate ${behind.some((b) => b.id === s.id) ? "font-medium text-amber-700" : ""}`}>{cell(s.status)}</td>
+                <td className={TD}>
+                  {/* A cancelled shipment is in no box: it carries no mark. */}
+                  {part && !part.counted ? (
+                    EMPTY_CELL
+                  ) : (
+                    <Dropdown trigger={["click"]} disabled={closed} menu={{ items: markItems, selectedKeys: [loadStateOf(part)], onClick: ({ key }) => void setMark([s.id], key as LoadState, s.jobNumber) }}>
+                      <button type="button" className="cursor-pointer border-0 bg-transparent p-0 disabled:cursor-default" disabled={closed} aria-label={`${s.jobNumber} is ${LOAD_STATE_LABEL[loadStateOf(part)]} in the box. Change the mark`}>
+                        <Pill tone={LOAD_STATE_TONE[loadStateOf(part)]}>
+                          {LOAD_STATE_LABEL[loadStateOf(part)]}
+                          {!closed && <DownOutlined className="text-[9px]" />}
+                        </Pill>
+                      </button>
+                    </Dropdown>
+                  )}
+                </td>
                 {/* A figure that is missing is a dash, never a 0. */}
                 <td className={`${TD} text-right tabular-nums`}>{colli > 0 ? colli.toLocaleString("en-US") : EMPTY_CELL}</td>
                 <td className={`${TD} text-right tabular-nums`}>{weightKg > 0 ? tableKg(weightKg) : EMPTY_CELL}</td>
@@ -343,6 +413,7 @@ export function SailingShipmentsTab({
                 <td className={TD_TOTAL} colSpan={6}>
                   Total{box.notCounted > 0 ? ` (${box.notCounted} cancelled, not counted)` : ""}
                 </td>
+                <td className={`${TD_TOTAL} font-normal text-slate-500`}>{marks}</td>
                 <td className={`${TD_TOTAL} text-right tabular-nums`}>{box.totals.colli.toLocaleString("en-US")}</td>
                 <td className={`${TD_TOTAL} text-right tabular-nums`}>{tableKg(box.totals.weightKg)}</td>
                 <td className={`${TD_TOTAL} text-right tabular-nums`}>{tableCbm(box.totals.volumeCbm)}</td>
@@ -393,24 +464,17 @@ export function SailingShipmentsTab({
         </details>
       )}
 
-      <ConfirmModal
+      {/* Off an Open sailing with one click; off one closed for cargo or gone only with the reason (Owl Council 2, C11). */}
+      <RemoveFromSailingModal
         open={!!toRemove}
-        title={toRemove ? `Remove ${toRemove.jobNumber} from ${name}?` : ""}
-        description="It can be linked again, to this sailing or another."
-        confirmLabel="Remove"
-        danger
-        loading={unlink.isPending}
         onClose={() => setToRemove(null)}
-        onConfirm={async () => {
+        sailing={sailing}
+        what={toRemove?.jobNumber ?? ""}
+        removing={unlink.isPending}
+        onRemove={async (reason) => {
           if (!toRemove) return;
-          try {
-            await unlink.mutateAsync(toRemove.id);
-            message.success(`${toRemove.jobNumber} removed from ${name}`);
-          } catch (err) {
-            message.error(apiErrorMessage(err));
-          } finally {
-            setToRemove(null);
-          }
+          await unlink.mutateAsync({ shipmentId: toRemove.id, reason });
+          message.success(`${toRemove.jobNumber} removed from ${name}`);
         }}
       />
       <MoveShipmentModal
@@ -441,24 +505,17 @@ export function SailingShipmentsTab({
           setTicked([]);
         }}
       />
-      <ConfirmModal
+      <RemoveFromSailingModal
         open={bulk === "remove"}
-        title={`Remove ${ticked.length === 1 ? "1 shipment" : `${ticked.length} shipments`} from ${name}?`}
-        description="They can be linked again, to this sailing or another."
-        confirmLabel="Remove"
-        danger
-        loading={unlinkMany.isPending}
         onClose={() => setBulk(null)}
-        onConfirm={async () => {
-          try {
-            const { removed: gone } = await unlinkMany.mutateAsync(ticked);
-            message.success(`${linkedCount(gone)} removed from ${name}`);
-            setTicked([]);
-          } catch (err) {
-            message.error(apiErrorMessage(err));
-          } finally {
-            setBulk(null);
-          }
+        sailing={sailing}
+        what={ticked.length === 1 ? "1 shipment" : `${ticked.length} shipments`}
+        several={ticked.length > 1}
+        removing={unlinkMany.isPending}
+        onRemove={async (reason) => {
+          const { removed: gone } = await unlinkMany.mutateAsync({ shipmentIds: ticked, reason });
+          message.success(`${linkedCount(gone)} removed from ${name}`);
+          setTicked([]);
         }}
       />
       <CopyToShipmentsModal

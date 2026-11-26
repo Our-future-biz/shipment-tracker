@@ -13,7 +13,8 @@ import { BoxCostsChangedMeanwhile, coLoadingBoxCostRepository as boxCostRepo } f
 import { sailingEarnings, sailingProfit, type ShipmentMoney } from "../lib/coLoadingEarnings";
 import { boxFillOf, boxUtilization } from "../lib/boxUtilization";
 import { planCargoOf, sailingReference } from "../lib/coLoadingPlanCargo";
-import { boxOverNotice } from "../lib/coLoadingBoxOverNotice";
+import { boxOverNotice, dangerousSinceLinkedNotice } from "../lib/coLoadingBoxOverNotice";
+import { isLoadState, LOAD_STATE_LABEL, marksLoadedOnLeaving, removalReasonRefusal, stageMoveRefusal } from "../lib/coLoadingLoadState";
 import { moneyOfRow, serviceTrend, trendSailings, withFloor } from "../lib/coLoadingServiceMoney";
 import { boxIsOver, overStep } from "../lib/coLoadingCargoChange";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
@@ -21,7 +22,7 @@ import { checkSailingInput, isSailingStage, LINK_AT_ONCE_MAX, linkReasonRefusal,
 import { userNameOf } from "../lib/userName";
 import { companyUsers } from "../../../lib/companyUsers";
 import { shipmentCommentRepository } from "../repositories/shipmentComment.repository";
-import { coLoadingSailingRepository as repo, type LinkedCargo, type MoveJudge } from "../repositories/coLoadingSailing.repository";
+import { coLoadingSailingRepository as repo, SailingChangedMeanwhile, type LinkedCargo, type MoveJudge, type RemovalJudge, type SailingShown } from "../repositories/coLoadingSailing.repository";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingServiceService } from "./coLoadingService.service";
 
@@ -297,20 +298,30 @@ class CoLoadingSailingService {
    * goes into the record of changes, written with it. The change is judged on the sailing as
    * it is under its lock (repository setDetailsRecorded), so no box cost is set in between. A
    * service's default costs, untouched since the sailing was made, lock nothing (B4). The box's
-   * "told that it is over" mark follows the new box, quietly (boxTouched).
+   * "told that it is over" mark follows the new box, quietly (boxTouched). `expected` is the sailing
+   * as the form showed it: a save over a colleague's change since then is refused, nothing written
+   * (Owl Council 2, T6).
    */
-  async setDetails(id: string, details: SailingDetails, actor: { userID: string; companyID: string; role: string }): Promise<CoLoadingSailingItem> {
+  async setDetails(id: string, details: SailingDetails, actor: { userID: string; companyID: string; role: string }, expected: SailingShown | null = null): Promise<CoLoadingSailingItem> {
     const sailing = await this.get(id, actor.companyID);
     await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     // The name first: the record keeps it, and a lookup that fails must leave nothing written.
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
     const context = { today: today(), mayMoveCosts: canManageServices(actor.role) };
-    const row = await repo.setDetailsRecorded(sailing.id, actor.companyID, details, by, (now, costedContainers) => {
+    const judge = (now: CoLoadingSailingRecord, costedContainers: number[]) => {
       const edit = sailingEdit(now, details, { ...context, costedContainers });
       if ("invalid" in edit) throw APIError.invalidArgument(edit.invalid);
       if ("denied" in edit) throw APIError.permissionDenied(edit.denied);
       return edit;
-    });
+    };
+    let row: CoLoadingSailingRecord | null;
+    try {
+      row = await repo.setDetailsRecorded(sailing.id, actor.companyID, details, by, judge, expected);
+    } catch (err) {
+      if (err instanceof SailingChangedMeanwhile)
+        throw APIError.failedPrecondition(`This sailing was changed meanwhile${err.by ? ` by ${err.by}` : ""}. Nothing was saved: close the dialog and open it again to see it.`);
+      throw err;
+    }
     if (!row) throw APIError.notFound("Sailing not found");
     await this.boxTouched(row.id, actor.companyID);
     return toItem(row);
@@ -318,20 +329,51 @@ class CoLoadingSailingService {
 
   /**
    * Sets the sailing's stage by hand (Council Outlay 14, C3): Open, Closed for cargo, Departed,
-   * Arrived, Devanned, in any order - a stage set by mistake is set back. Anyone; not while the
-   * service is closed. The change goes into the sailing's record of changes.
+   * Arrived, Devanned. Not while the service is closed. The change goes into the sailing's record of
+   * changes. Two rules of Owl Council 2, both judged under the sailing's lock:
+   * - It leaves (Departed or later) only once every counted shipment is marked Loaded or
+   *   Short-shipped; with `markLoaded` the ones not marked yet are marked Loaded in the same turn -
+   *   the word of whoever sets the stage (L1).
+   * - Once it has left, only a manager or an admin sets it back to an earlier stage (C11).
    */
-  async setStage(id: string, stage: string, actor: { userID: string; companyID: string }): Promise<CoLoadingSailingItem> {
+  async setStage(id: string, stage: string, actor: { userID: string; companyID: string; role?: string }, markLoaded = false): Promise<CoLoadingSailingItem> {
     const sailing = await this.get(id, actor.companyID);
     await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
-    const row = await repo.setStageRecorded(sailing.id, actor.companyID, stage, by, (now) => {
-      const judged = stageChange(now, stage);
-      if ("error" in judged) throw APIError.invalidArgument(judged.error);
-      return judged.change;
-    });
+    const isManager = canManageServices(actor.role ?? "");
+    const row = await repo.setStageRecorded(
+      sailing.id,
+      actor.companyID,
+      stage,
+      by,
+      (now, unmarked) => {
+        const judged = stageChange(now, stage);
+        if ("error" in judged) throw APIError.invalidArgument(judged.error);
+        if (!judged.change || !isSailingStage(stage)) return judged.change;
+        const refusal = stageMoveRefusal(now, stage, { unmarked, markLoaded, isManager });
+        if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
+        if (refusal) throw APIError.failedPrecondition(refusal.refused);
+        return judged.change;
+      },
+      { cancelledStatus: CANCELLED_STATUS, markLoaded: (now) => isSailingStage(stage) && marksLoadedOnLeaving(now, stage, markLoaded) },
+    );
     if (!row) throw APIError.notFound("Sailing not found");
     return toItem(row);
+  }
+
+  /**
+   * Marks where these shipments stand in the sailing's box (Owl Council 2, L1): Booked, In hub,
+   * Loaded or Short-shipped, all or none, by anyone - not while the service is closed. The mark is
+   * what "sailed" and the load list go by; it changes neither the box's fill nor Earnings.
+   */
+  async setLoadStates(id: string, shipmentIds: string[], state: string, actor: { userID: string; companyID: string }): Promise<{ marked: number }> {
+    const ids = this.several(shipmentIds, "mark");
+    if (!isLoadState(state)) throw APIError.invalidArgument(`Pick the mark: ${Object.values(LOAD_STATE_LABEL).join(", ")}.`);
+    const sailing = await this.get(id, actor.companyID);
+    await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
+    const by = { id: actor.userID, name: await userNameOf(actor.userID) };
+    if (!(await repo.setLoadStates(sailing.id, ids, actor.companyID, state, by))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was marked. Read the list again.");
+    return { marked: ids.length };
   }
 
   /**
@@ -609,6 +651,8 @@ class CoLoadingSailingService {
       if (!sailing) return;
       const service = await coLoadingServiceService.get(sailing.serviceId, companyId);
       const box = fillOf(sailing, service, await coLoadingServiceService.planningVolumePct(companyId), await repo.boxShipments(sailing.id, companyId));
+      // Its own try: a failure here must not keep an over box from being told about, nor the other way round.
+      await this.tellDangerous(sailing, box, shipmentId, companyId, authorId);
       const step = overStep(boxIsOver(box), sailing.overNotified);
       if (step === "clear") await repo.setOverNotified(sailing.id, companyId, false);
       if (step !== "tell") return;
@@ -627,6 +671,32 @@ class CoLoadingSailingService {
       }
     } catch (err) {
       log.warn(err, "Co-Loading: a cargo change could not be checked against its box", { shipmentId });
+    }
+  }
+
+  /**
+   * A shipment that is dangerous goods now and was not on the day it was linked (Owl Council 2, C10):
+   * a line goes into its chat tagging its Person in Charge and Holiday Cover and whoever made the
+   * sailing - once: the telling is claimed on its link first, and given back when the line cannot be
+   * written. A link from before this was remembered tells nothing. Best effort, never throws.
+   */
+  private async tellDangerous(sailing: CoLoadingSailingRecord, box: BoxUtilization, shipmentId: string, companyId: string, authorId: string): Promise<void> {
+    try {
+      const row = box.rows.find((r) => r.shipmentId === shipmentId);
+      if (!row?.counted || !row.dangerousSinceLinked) return;
+      const shipment = await repo.peopleOf(shipmentId, companyId);
+      if (!shipment) return;
+      if (!(await repo.claimDangerousNotice(sailing.id, shipmentId, companyId))) return;
+      try {
+        const author = isUuid(authorId) ? authorId : (await serviceActor(companyId)).userID;
+        const notice = dangerousSinceLinkedNotice(shipment, { name: [sailing.vessel, sailing.voyage].filter(Boolean).join(" "), createdById: sailing.createdById }, await companyUsers(), row.adr, author);
+        await shipmentCommentRepository.createForCompany(companyId, { shipmentId, authorId: author, message: notice.message, mentionedUserIds: notice.tagged.map((u) => u.id) });
+      } catch (err) {
+        await repo.unclaimDangerousNotice(sailing.id, shipmentId, companyId);
+        throw err;
+      }
+    } catch (err) {
+      log.warn(err, "Co-Loading: a shipment turned dangerous goods after linking could not be told about", { shipmentId });
     }
   }
 
@@ -666,13 +736,26 @@ class CoLoadingSailingService {
     return { moved: ids.length };
   }
 
-  /** Takes several shipments off the sailing, all or none. Not while the service is closed. */
-  async unlinkShipments(sailingId: string, shipmentIds: string[], actor: { userID: string; companyID: string }): Promise<{ removed: number }> {
+  /**
+   * A removal judged on the sailing as it is under its lock (repository unlinkMany): once it is no
+   * longer Open - closed for cargo, or left - a shipment is taken off only with a reason, which its
+   * link keeps (Owl Council 2, C11). An Open sailing asks none and keeps none.
+   */
+  private removalJudged(reason: string | undefined): RemovalJudge {
+    return (now) => {
+      const refusal = removalReasonRefusal(now.stage, reason);
+      if (refusal) throw APIError.invalidArgument(refusal);
+      return now.stage === "open" ? "" : (reason ?? "").trim();
+    };
+  }
+
+  /** Takes several shipments off the sailing, all or none, with the reason once it is no longer Open. Not while the service is closed. */
+  async unlinkShipments(sailingId: string, shipmentIds: string[], actor: { userID: string; companyID: string }, reason?: string): Promise<{ removed: number }> {
     const ids = this.several(shipmentIds, "remove");
     const sailing = await this.get(sailingId, actor.companyID);
     await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
-    if (!(await repo.unlinkMany(sailing.id, ids, actor.companyID, by))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was removed. Read the list again.");
+    if (!(await repo.unlinkMany(sailing.id, ids, actor.companyID, by, this.removalJudged(reason)))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was removed. Read the list again.");
     await this.boxTouched(sailing.id, actor.companyID);
     return { removed: ids.length };
   }
@@ -710,12 +793,12 @@ class CoLoadingSailingService {
     return { linked: ids.length };
   }
 
-  /** Takes a shipment off the sailing. Not while the service is closed. */
-  async unlinkShipment(sailingId: string, shipmentId: string, actor: { userID: string; companyID: string }): Promise<void> {
+  /** Takes a shipment off the sailing, with the reason once the sailing is no longer Open. Not while the service is closed. */
+  async unlinkShipment(sailingId: string, shipmentId: string, actor: { userID: string; companyID: string }, reason?: string): Promise<void> {
     const sailing = await this.get(sailingId, actor.companyID);
     await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
-    if (!isUuid(shipmentId) || !(await repo.unlink(sailingId, shipmentId, actor.companyID, by))) throw APIError.notFound("The shipment is not on this sailing.");
+    if (!isUuid(shipmentId) || !(await repo.unlink(sailingId, shipmentId, actor.companyID, by, this.removalJudged(reason)))) throw APIError.notFound("The shipment is not on this sailing.");
     await this.boxTouched(sailingId, actor.companyID);
   }
 

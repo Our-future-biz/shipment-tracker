@@ -2,6 +2,8 @@
 // steps a box goes through, ticked with who and when; a free note for whoever takes the box over;
 // and one list of everything that happened to the sailing. Pure.
 
+import { loadStateChangeWords } from "./coLoadingLoadState";
+
 /** The steps a company's checklist starts with, until a manager sets its own (D12). */
 export const DEFAULT_CHECKLIST = ["Booking confirmed", "Load list sent", "Pre-alert", "B/L received", "Arrival notice", "Devanning booked"] as const;
 export const CHECK_STEP_MAX = 60;
@@ -84,6 +86,7 @@ export function changeEntry(c: { containerNo: number; kind: string; oldAmount: s
   if (c.kind === "note") return { ...base, kind: "note", text: c.newNote ? (c.oldNote ? "Hand-over note changed" : "Hand-over note written") : "Hand-over note cleared" };
   if (c.kind === "check") return { ...base, kind: "check", text: c.newNote ? `Ticked: ${c.newNote}` : `Unticked: ${c.oldNote}` };
   if (c.kind === "master_job") return { ...base, kind: "changed", text: `Master Job: ${words(c.oldNote)} → ${words(c.newNote)}` };
+  if (c.kind === "load_state") return { ...base, kind: "changed", text: loadStateChangeWords(c.newNote, Number(c.newAmount ?? 0)) };
   if (c.kind === "containers") return { ...base, kind: "changed", text: `Number of containers: ${Number(c.oldAmount ?? 0)} → ${Number(c.newAmount ?? 0)}` };
   if (c.kind === "departure") return { ...base, kind: "changed", text: `Departure date: ${c.oldNote ? day(c.oldNote) : "none"} → ${c.newNote ? day(c.newNote) : "none"}` };
   if (c.kind === "cutoff") return { ...base, kind: "changed", text: `Cut-off: ${c.oldNote ? day(c.oldNote) : "none"} → ${c.newNote ? day(c.newNote) : "none"}` };
@@ -116,7 +119,7 @@ export function linkEntries(l: HistoryLink): SailingHistoryEntry[] {
   const base = { at: l.removedAt.toISOString(), by: l.removedByName };
   if (l.removedReason === "moved") entries.push({ ...base, kind: "moved", text: `${job} moved to ${l.movedTo || "another sailing"}${l.removedNote ? `: ${l.removedNote}` : ""}` });
   else if (l.removedReason === "shipment_deleted") entries.push({ ...base, kind: "removed", text: `${job} left the sailing: the shipment was deleted` });
-  else entries.push({ ...base, kind: "removed", text: `${job} removed from the sailing` });
+  else entries.push({ ...base, kind: "removed", text: `${job} removed from the sailing${l.removedNote ? `: ${l.removedNote}` : ""}` });
   return entries;
 }
 

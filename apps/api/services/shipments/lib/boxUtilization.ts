@@ -8,6 +8,7 @@
 // says so. Over the limit is a state to show, never an error.
 
 import { sinceLinked } from "./coLoadingCargoChange";
+import { loadStateOf } from "./coLoadingLoadState";
 import type { ContainerCapacity } from "../../../lib/containerCapacity";
 import type { BoxFill, BoxMeter, BoxMeterState, BoxUtilization, BoxUtilizationRow } from "../interfaces/interfaces";
 import { NOT_STACKABLE } from "./cargoProjection";
@@ -34,6 +35,10 @@ export interface BoxShipment {
   /** What it counted in the box on the day it was linked, as stored (kg, cbm); null or left out when not remembered. */
   linkedWeightKg?: string | null;
   linkedVolumeCbm?: string | null;
+  /** Where it stands in the box, as marked by hand (lib/coLoadingLoadState); left out reads as "booked". */
+  loadState?: string | null;
+  /** Whether it was dangerous goods on the day it was linked; null or left out when not remembered. */
+  dangerousAtLink?: boolean | null;
   pcs: string | null;
   totalWeightTons: string | null;
   totalVolumeCbm: string | null;
@@ -106,6 +111,8 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
     const weightKg = round(figures.weightKg, 1);
     const volumeCbm = round(figures.volumeCbm, 3);
     const tooBig = capacity !== null && (weightKg > capacity.maxKg || (capacity.insideCbm !== null && volumeCbm > capacity.insideCbm));
+    // A line that names a UN number or a class makes it dangerous cargo too, whatever the shipment's own tick says.
+    const dangerous = yes(s.dangerous) || adrOf(s.cargoDimensions).length > 0;
     return {
       shipmentId: s.id,
       jobNumber: s.jobNumber,
@@ -121,14 +128,16 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
       weightSharePct: weightLimit ? round((weightKg / weightLimit) * 100, 1) : null,
       volumeSharePct: volumeLimit ? round((volumeCbm / volumeLimit) * 100, 1) : null,
       notStackable: s.cargoDimensions.some((d) => d.stackable === NOT_STACKABLE),
-      // A line that names a UN number or a class makes it dangerous cargo too, whatever the shipment's own tick says.
-      dangerous: yes(s.dangerous) || adrOf(s.cargoDimensions).length > 0,
+      dangerous,
+      // Dangerous now, and it was not on the day it was linked (Owl Council 2, C10): whoever closes the box must know.
+      dangerousSinceLinked: dangerous && s.dangerousAtLink === false,
       adr: adrOf(s.cargoDimensions),
       outOfGauge: yes(s.outOfGauge),
       temperatureControlled: yes(s.temperatureControlled),
       odd: s.odd,
       implausible: tooBig || oddDensity(weightKg, volumeCbm),
       lateReason: (s.linkedNote ?? "").trim(),
+      loadState: loadStateOf(s.loadState),
       sinceLinked: sinceLinked({ weightKg, volumeCbm }, { weightKg: s.linkedWeightKg == null ? null : Number(s.linkedWeightKg), volumeCbm: s.linkedVolumeCbm == null ? null : Number(s.linkedVolumeCbm) }),
     };
   });

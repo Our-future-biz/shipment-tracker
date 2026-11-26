@@ -99,6 +99,13 @@ describe("a sailing's money, asked for over the API", () => {
     who.role = "user";
     service.setDetails.mockResolvedValue({});
     await call("coLoadingSailingDetails", { containerCount: 1, cutoffDate: null });
-    expect(service.setDetails).toHaveBeenCalledWith("s1", { containerCount: 1, cutoffDate: null }, expect.objectContaining({ role: "user", companyID: COMPANY }));
+    expect(service.setDetails).toHaveBeenCalledWith("s1", { containerCount: 1, cutoffDate: null }, expect.objectContaining({ role: "user", companyID: COMPANY }), null);
+  });
+
+  it("hands on the sailing as the form showed it, so a save over a colleague's change is refused (Owl Council 2, T6)", async () => {
+    service.setDetails.mockResolvedValue({});
+    const expected = { vessel: "WEEK 51", voyage: "", pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC", containerCount: 1, cutoffDate: null, departureDate: null };
+    await call("coLoadingSailingDetails", { containerCount: 1, cutoffDate: "2026-12-01", expected });
+    expect(service.setDetails).toHaveBeenLastCalledWith("s1", { containerCount: 1, cutoffDate: "2026-12-01" }, expect.anything(), expected);
   });
 });

@@ -106,7 +106,7 @@ export function isServiceShipment(shipmentServiceName: string | null | undefined
 export function trialNotice(isManager: boolean): string[] {
   return [
     "A sailing's stage and its \"customers told\" marks are set by hand. The app sends nothing to customers.",
-    "\"Sailed\" lists every shipment linked to the sailing, also one that was left behind: take it off or move it first.",
+    "\"Sailed\" lists the shipments marked Loaded on a sailing. Mark what was left behind as Short-shipped before the sailing is set to Departed.",
     "Moving a shipment to another sailing does not change its vessel, its dates or its Master Job: use \"Copy to shipments\" on the new sailing, and check its Master Job.",
     ...(isManager ? ["Earnings are estimates from the box costs typed here, not booked figures."] : []),
   ];

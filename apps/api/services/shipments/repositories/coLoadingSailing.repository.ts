@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, type Tx } from "../db/db";
 import {
@@ -47,6 +47,31 @@ export type MoveOutcome = "moved" | "not_on_it" | "gone";
 
 /** A move judged under both sailings' lock: the note the new links keep, or a throw to refuse. */
 export type MoveJudge = (from: CoLoadingSailingRecord, to: CoLoadingSailingRecord | null) => string;
+
+/** A removal judged under the sailing's lock: the reason the links taken off keep ("" for none), or a throw to refuse. */
+export type RemovalJudge = (now: CoLoadingSailingRecord) => string;
+
+/** "Edit sailing" was saved from a form that showed the sailing as it no longer is: nothing is written. `by`: who changed it last, "" when not known. */
+export class SailingChangedMeanwhile extends Error {
+  constructor(readonly by: string) {
+    super("The sailing was changed meanwhile");
+  }
+}
+
+/** What "Edit sailing" changes of a sailing, as a form shows it: compared with the stored sailing before a save over it. */
+export type SailingShown = SailingFacts & { containerCount: number; cutoffDate: string | null; departureDate: string | null };
+
+const SHOWN_FIELDS = ["vessel", "voyage", "pol", "pod", "hub", "containerType", "containerCount", "cutoffDate", "departureDate"] as const;
+
+/** The live links of a sailing whose shipments count and are not yet marked Loaded or Short-shipped (lib/coLoadingLoadState notMarked). */
+const unmarkedOf = (sailingId: string, companyId: string, cancelledStatus: string): SQL =>
+  and(
+    eq(links.companyId, companyId),
+    eq(links.sailingId, sailingId),
+    isNull(links.deletedAt),
+    inArray(links.loadState, ["booked", "in_hub"]),
+    sql`EXISTS (SELECT 1 FROM ${shipmentTable} WHERE ${shipmentTable.id} = ${links.shipmentId} AND ${shipmentTable.companyId} = ${links.companyId} AND ${shipmentTable.deletedAt} IS NULL AND ${shipmentTable.status} <> ${cancelledStatus})`,
+  )!;
 
 /**
  * The live sailings of these ids, held with a lock that a removal of one (removeJudged), an Edit
@@ -131,16 +156,33 @@ class CoLoadingSailingRepository {
 
   /**
    * Sets the sailing's stage and records the change, together (Council Outlay 14, C3). The row is
-   * locked first; `judge` sees the stage it has then and returns the change to record - null for
-   * none - or throws to refuse. The sailing as it is now; null when it is not found.
+   * locked first; `judge` sees the stage it has then and how many of its counted shipments are not
+   * yet marked Loaded or Short-shipped (Owl Council 2, L1), and returns the change to record - null
+   * for none - or throws to refuse. With `markLoaded`, those unmarked shipments are marked Loaded
+   * in the same turn, by the one who sets the stage. A cancelled shipment (`cancelledStatus`) is
+   * not counted and keeps its mark. The sailing as it is now; null when it is not found.
    */
-  async setStageRecorded(id: string, companyId: string, stage: string, by: { id: string; name: string }, judge: (now: string) => SailingChange | null): Promise<CoLoadingSailingRecord | null> {
+  async setStageRecorded(
+    id: string,
+    companyId: string,
+    stage: string,
+    by: { id: string; name: string },
+    judge: (now: string, unmarked: number) => SailingChange | null,
+    marks: { cancelledStatus: string; markLoaded: (now: string) => boolean } = { cancelledStatus: "", markLoaded: () => false },
+  ): Promise<CoLoadingSailingRecord | null> {
     return db.transaction(async (tx) => {
       const live = and(eq(sailings.id, id), eq(sailings.companyId, companyId), isNull(sailings.deletedAt));
       const [now] = await tx.select().from(sailings).where(live).for("update");
       if (!now) return null;
-      const change = judge(now.stage);
+      const unmarked = unmarkedOf(id, companyId, marks.cancelledStatus);
+      const [open] = await tx.select({ n: count() }).from(links).where(unmarked);
+      const change = judge(now.stage, open?.n ?? 0);
       if (!change) return now;
+      if (marks.markLoaded(now.stage)) {
+        const at = new Date();
+        const marked = await tx.update(links).set({ loadState: "loaded", loadStateByName: by.name, loadStateAt: at, updatedAt: at }).where(unmarked).returning({ id: links.id });
+        if (marked.length > 0) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(marked.length), oldNote: "", newNote: "loaded", changedById: by.id, changedByName: by.name });
+      }
       const [row] = await tx.update(sailings).set({ stage, updatedAt: new Date() }).where(live).returning();
       await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: change.kind, oldAmount: null, newAmount: null, oldNote: change.oldNote, newNote: change.newNote, changedById: by.id, changedByName: by.name });
       return row ?? null;
@@ -148,16 +190,63 @@ class CoLoadingSailingRepository {
   }
 
   /**
-   * Remembers what each shipment counts in the box now as its figures of the day of linking
-   * (Council Outlay 14, C4): only on its live link here, and only where none is remembered yet.
+   * Marks where these shipments stand in the sailing's box (Owl Council 2, L1), all or none, with
+   * who marked them, and records it in the sailing's changes. Under the sailing's lock (heldLive),
+   * as a link is. False, with nothing written, when one of them is not on the sailing or the
+   * sailing is gone.
    */
-  async rememberLinked(sailingId: string, companyId: string, figures: readonly { shipmentId: string; weightKg: number; volumeCbm: number }[]): Promise<void> {
+  async setLoadStates(sailingId: string, shipmentIds: string[], companyId: string, state: string, by: { id: string; name: string }): Promise<boolean> {
+    try {
+      return await db.transaction(async (tx) => {
+        const [now] = await heldLive(tx, [sailingId], companyId);
+        if (!now) return false;
+        const at = new Date();
+        const marked = await tx
+          .update(links)
+          .set({ loadState: state, loadStateByName: by.name, loadStateAt: at, updatedAt: at })
+          .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), inArray(links.shipmentId, shipmentIds), isNull(links.deletedAt)))
+          .returning({ id: links.id });
+        if (marked.length !== shipmentIds.length) throw new LinkedMeanwhile();
+        await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(marked.length), oldNote: "", newNote: state, changedById: by.id, changedByName: by.name });
+        return true;
+      });
+    } catch (err) {
+      if (err instanceof LinkedMeanwhile) return false;
+      throw err;
+    }
+  }
+
+  /**
+   * Remembers what each shipment counts in the box now as its figures of the day of linking
+   * (Council Outlay 14, C4), and whether it is dangerous goods then (Owl Council 2, C10): only on
+   * its live link here, and only where none is remembered yet.
+   */
+  async rememberLinked(sailingId: string, companyId: string, figures: readonly { shipmentId: string; weightKg: number; volumeCbm: number; dangerous?: boolean }[]): Promise<void> {
     for (const f of figures) {
       await db
         .update(links)
-        .set({ linkedWeightKg: String(f.weightKg), linkedVolumeCbm: String(f.volumeCbm) })
+        .set({ linkedWeightKg: String(f.weightKg), linkedVolumeCbm: String(f.volumeCbm), ...(f.dangerous === undefined ? {} : { dangerousAtLink: f.dangerous }) })
         .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), eq(links.shipmentId, f.shipmentId), isNull(links.deletedAt), isNull(links.linkedWeightKg)));
     }
+  }
+
+  /**
+   * Claims the telling that a shipment turned dangerous goods after it was linked (Owl Council 2,
+   * C10): only on its live link here that remembers it was not dangerous then, and only once. False
+   * when it was told already, was dangerous when linked, or the link remembers nothing.
+   */
+  async claimDangerousNotice(sailingId: string, shipmentId: string, companyId: string): Promise<boolean> {
+    const rows = await db
+      .update(links)
+      .set({ dangerousToldAt: new Date() })
+      .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), eq(links.shipmentId, shipmentId), isNull(links.deletedAt), eq(links.dangerousAtLink, false), isNull(links.dangerousToldAt)))
+      .returning({ id: links.id });
+    return rows.length > 0;
+  }
+
+  /** Gives that claim back: the line could not be written, so the next change tells. */
+  async unclaimDangerousNotice(sailingId: string, shipmentId: string, companyId: string): Promise<void> {
+    await db.update(links).set({ dangerousToldAt: null }).where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), eq(links.shipmentId, shipmentId), isNull(links.deletedAt)));
   }
 
   /** A shipment's job number and the people on it, for a notice in its chat; null when it is not found. */
@@ -231,14 +320,9 @@ class CoLoadingSailingRepository {
     return rows.length > 0;
   }
 
-  /** Takes the shipment off the sailing, recording who did; false when it was not on it. */
-  async unlink(sailingId: string, shipmentId: string, companyId: string, by: { id: string; name: string }): Promise<boolean> {
-    const rows = await db
-      .update(links)
-      .set({ deletedAt: new Date(), updatedAt: new Date(), removedById: by.id, removedByName: by.name, removedReason: "removed" })
-      .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), eq(links.shipmentId, shipmentId), isNull(links.deletedAt)))
-      .returning({ id: links.id });
-    return rows.length > 0;
+  /** Takes the shipment off the sailing, recording who did and why; false when it was not on it: unlinkMany of one. */
+  async unlink(sailingId: string, shipmentId: string, companyId: string, by: { id: string; name: string }, judge?: RemovalJudge): Promise<boolean> {
+    return this.unlinkMany(sailingId, [shipmentId], companyId, by, judge);
   }
 
   /**
@@ -261,8 +345,9 @@ class CoLoadingSailingRepository {
    * row is locked first, the lock a save of its box costs takes (coLoadingBoxCost.repository save),
    * so no cost is set between the judging and the writing. `judge` sees the sailing as it is then,
    * with the containers that have a cost a person set (coLoadingBoxCost.repository costedContainers),
-   * and returns the changes to record or throws to refuse: nothing is written then. The sailing as
-   * it is now; null when it is not found.
+   * and returns the changes to record or throws to refuse: nothing is written then. `expected` is the
+   * sailing as the form showed it: when it differs from the sailing as it is, SailingChangedMeanwhile
+   * is thrown and nothing is written. The sailing as it is now; null when it is not found.
    */
   async setDetailsRecorded(
     id: string,
@@ -270,11 +355,23 @@ class CoLoadingSailingRepository {
     details: SailingDetails,
     by: { id: string; name: string },
     judge: (now: CoLoadingSailingRecord, costedContainers: number[]) => { changes: SailingChange[]; facts: SailingFacts },
+    expected: SailingShown | null = null,
   ): Promise<CoLoadingSailingRecord | null> {
     return db.transaction(async (tx) => {
       const live = and(eq(sailings.id, id), eq(sailings.companyId, companyId), isNull(sailings.deletedAt));
       const [now] = await tx.select().from(sailings).where(live).for("update");
       if (!now) return null;
+      // Saved from a form that showed the sailing as it no longer is (Owl Council 2, T6): a colleague's
+      // change - a new cut-off - is not written over unseen. Who made the last kept change is named.
+      if (expected && SHOWN_FIELDS.some((f) => now[f] !== expected[f])) {
+        const [last] = await tx
+          .select({ by: costChanges.changedByName })
+          .from(costChanges)
+          .where(and(eq(costChanges.companyId, companyId), eq(costChanges.sailingId, id), eq(costChanges.containerNo, 0)))
+          .orderBy(desc(costChanges.changedAt))
+          .limit(1);
+        throw new SailingChangedMeanwhile(last?.by ?? "");
+      }
       const { changes, facts } = judge(now, await coLoadingBoxCostRepository.costedContainers(id, companyId, tx));
       const [row] = await tx
         .update(sailings)
@@ -429,18 +526,29 @@ class CoLoadingSailingRepository {
     }
   }
 
-  /** Takes several shipments off the sailing in one turn, all or none, recording who did; false when one of them was not on it. */
-  async unlinkMany(sailingId: string, shipmentIds: string[], companyId: string, by: { id: string; name: string }): Promise<boolean> {
+  /**
+   * Takes several shipments off the sailing in one turn, all or none, recording who did and why;
+   * false when one of them was not on it, or the sailing is gone. With `judge`, the sailing is held
+   * first (heldLive): it sees the sailing as it is then and returns the reason the links keep - asked
+   * once the sailing is no longer Open (Owl Council 2, C11) - or throws to refuse: nothing is taken off then.
+   */
+  async unlinkMany(sailingId: string, shipmentIds: string[], companyId: string, by: { id: string; name: string }, judge?: RemovalJudge): Promise<boolean> {
     try {
-      await db.transaction(async (tx) => {
+      return await db.transaction(async (tx) => {
+        let note = "";
+        if (judge) {
+          const [now] = await heldLive(tx, [sailingId], companyId);
+          if (!now) return false;
+          note = judge(now);
+        }
         const off = await tx
           .update(links)
-          .set({ deletedAt: new Date(), updatedAt: new Date(), removedById: by.id, removedByName: by.name, removedReason: "removed" })
+          .set({ deletedAt: new Date(), updatedAt: new Date(), removedById: by.id, removedByName: by.name, removedReason: "removed", removedNote: note })
           .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), inArray(links.shipmentId, shipmentIds), isNull(links.deletedAt)))
           .returning({ id: links.id });
         if (off.length !== shipmentIds.length) throw new LinkedMeanwhile();
+        return true;
       });
-      return true;
     } catch (err) {
       if (err instanceof LinkedMeanwhile) return false;
       throw err;
@@ -506,6 +614,8 @@ class CoLoadingSailingRepository {
         linkedNote: links.linkedNote,
         linkedWeightKg: links.linkedWeightKg,
         linkedVolumeCbm: links.linkedVolumeCbm,
+        loadState: links.loadState,
+        dangerousAtLink: links.dangerousAtLink,
         pcs: shipmentTable.pcs,
         totalWeightTons: shipmentTable.totalWeightTons,
         totalVolumeCbm: shipmentTable.totalVolumeCbm,

@@ -143,6 +143,13 @@ export function buildLoadListPdf(list: LoadList, fonts?: PdfFonts): jsPDF {
     doc.text(clean(`${list.cancelled} cancelled ${list.cancelled === 1 ? "shipment is" : "shipments are"} linked to the sailing and left off this list.`), MARGIN, y + 5);
     y += 6;
   }
+  // Left behind: named, so nobody looks for them in the box.
+  if (list.shortShipped.length > 0) {
+    font("normal", 7.5, MUTED);
+    const lines = doc.splitTextToSize(clean(`Short-shipped, not on this list: ${list.shortShipped.join(", ")}.`), PAGE_W - 2 * MARGIN) as string[];
+    doc.text(lines, MARGIN, y + 5);
+    y += 2 + 4 * lines.length;
+  }
 
   // ── Room to sign, kept together ──
   if (y + 22 > PAGE_H - 12) {

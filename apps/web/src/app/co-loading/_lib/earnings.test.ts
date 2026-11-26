@@ -206,6 +206,10 @@ describe("box costs in words", () => {
     expect(changeWords(change({ oldAmount: null, oldCurrency: "" }), false)).toBe("Ocean Freight: Not set → 2,250.00 USD");
     expect(changeWords(change({ newAmount: 2100, newNote: "MSC" }), false)).toBe('Ocean Freight: note "MSC"');
     expect(changeWords(change({ newAmount: 2100, newCurrency: "EUR" }), false)).toBe("Ocean Freight: 2,100.00 USD → 2,100.00 EUR");
+    // Shipments marked in the box are the sailing's own change, kept in the same record (Owl Council 2, L1).
+    const marked = (newNote: string, newAmount: number) => change({ containerNo: 0, kind: "load_state" as BoxCostChange["kind"], oldAmount: null, oldCurrency: "", newAmount, newCurrency: "", newNote });
+    expect(changeWords(marked("loaded", 12), false)).toBe("12 shipments marked Loaded");
+    expect(changeWords(marked("short_shipped", 1), true)).toBe("1 shipment marked Short-shipped");
   });
 });
 

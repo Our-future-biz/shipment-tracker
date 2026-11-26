@@ -18,6 +18,8 @@ export interface NoticeLink {
   removedAt: Date | null;
   removedReason: string;
   removedNote: string;
+  /** Where it stands in the box, as marked (lib/coLoadingLoadState); left out reads as loaded, as before the marks. */
+  loadState?: string;
   /** Where a moved shipment went: "WEEK 52"; "" when not known. */
   movedTo: string;
 }
@@ -48,12 +50,14 @@ const toldSince = (notices: readonly ToldNotice[], shipmentId: string, since: Da
 };
 
 /**
- * The shipments on the sailing whose customers are told it has sailed: every one on it now but the
- * cancelled, with who told its customer since it was linked. By job number.
+ * The shipments on the sailing whose customers are told it has sailed: the ones marked Loaded (Owl
+ * Council 2, L1) - not a cancelled one, and not one marked Short-shipped or not marked at all: its
+ * cargo did not sail, or nobody has said that it did. With who told its customer since it was
+ * linked. By job number.
  */
 export function sailedRows(links: readonly NoticeLink[], notices: readonly ToldNotice[], cancelledStatus: string): NoticeRow[] {
   return links
-    .filter((l) => l.removedAt === null && l.status !== cancelledStatus)
+    .filter((l) => l.removedAt === null && l.status !== cancelledStatus && (l.loadState ?? "loaded") === "loaded")
     .map((l) => ({ shipmentId: l.shipmentId, jobNumber: l.jobNumber, customer: l.customer, told: toldSince(notices, l.shipmentId, l.linkedAt) }))
     .sort((a, b) => a.jobNumber.localeCompare(b.jobNumber));
 }

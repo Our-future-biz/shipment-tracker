@@ -96,6 +96,7 @@ export const coLoadingLogRepository = {
         removedAt: links.deletedAt,
         removedReason: links.removedReason,
         removedNote: links.removedNote,
+        loadState: links.loadState,
         movedToVessel: movedTo.vessel,
         movedToVoyage: movedTo.voyage,
       })
