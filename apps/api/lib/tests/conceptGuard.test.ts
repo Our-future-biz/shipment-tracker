@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("./encoreApi.stub"));
@@ -56,5 +56,73 @@ describe("Warehouse Concept's guard", () => {
       if (file.startsWith("_")) expect(source, file).not.toMatch(/expose: true/);
       else expect(source, file).not.toMatch(/expose: false/);
     }
+  });
+});
+
+// Trucking Concept on the server (Owl Council 3, T1 / M1): the same gap - the menu hid it, while any
+// signed-in user could create a consignment (a real Road job), send a haulier a live order link, or
+// enter a haulier invoice that approves itself. Its guard leaves the haulier's own pages open (they
+// have no login of ours) and the endpoints other services call.
+
+const TRUCKING = join(__dirname, "../../services/trucking");
+const SERVICES = join(__dirname, "../../services");
+
+/** The .ts files under `dir` (tests and generated code left out), as paths relative to it. */
+function sources(dir: string, under = dir): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return name === "tests" || name === "node_modules" ? [] : sources(path, under);
+    return name.endsWith(".ts") && !name.endsWith(".test.ts") && !name.endsWith(".d.ts") ? [relative(under, path)] : [];
+  });
+}
+
+describe("Trucking Concept's guard", () => {
+  const service = readFileSync(join(TRUCKING, "encore.service.ts"), "utf8");
+  const controllers = readdirSync(join(TRUCKING, "controllers")).filter((f) => f.endsWith(".ts"));
+
+  it("is refused to everybody who does not see the concept modules, in its own words", () => {
+    expect(conceptCallRefusal("superadmin", "Trucking Concept")).toBeNull();
+    for (const role of [...ROLES.filter((r) => r !== "superadmin"), undefined, null]) {
+      expect(conceptCallRefusal(role, "Trucking Concept")).toBe("Trucking Concept is a prototype and is not open to your account.");
+    }
+  });
+
+  it("stands before every exposed endpoint that asks for a login, after the warehouse account's own guard", () => {
+    expect(service).toMatch(/middleware\(\{ target: \{ expose: true, auth: true \} \}/);
+    expect(service).toMatch(/conceptCallRefusal\(getAuthData\(\)\?\.role, "Trucking Concept"\)/);
+    expect(service).toMatch(/APIError\.permissionDenied\(refusal\)/);
+    expect(service).toMatch(/middlewares: \[warehouseRoleGuard, truckingConceptGuard\]/);
+  });
+
+  it("leaves outside it only the haulier's own pages, which check their own link or portal session", () => {
+    const noLogin = controllers.filter((file) => /auth: false/.test(readFileSync(join(TRUCKING, "controllers", file), "utf8").replace(/^\s*\/\/.*$/gm, "")));
+    expect(noLogin.sort()).toEqual(["portal.controller.ts", "publicTransportOrder.controller.ts"]);
+    for (const file of controllers) expect(readFileSync(join(TRUCKING, "controllers", file), "utf8"), file).not.toMatch(/api\.raw\(/);
+  });
+
+  it("leaves the endpoints other services call (expose: false) outside it, by their file name", () => {
+    expect(controllers.length).toBeGreaterThan(30);
+    for (const file of controllers) {
+      const source = readFileSync(join(TRUCKING, "controllers", file), "utf8");
+      if (file.startsWith("_")) expect(source, file).not.toMatch(/expose: true/);
+      else expect(source, file).not.toMatch(/expose: false/);
+    }
+  });
+
+  // A call from another service runs Trucking's guard as its user: an exposed endpoint would refuse
+  // Sales' users the moment the guard came - the road quote and the overnight check (T1, trap 2).
+  it("is called by the other services through its internal endpoints only", () => {
+    const calls: string[] = [];
+    for (const dir of readdirSync(SERVICES).filter((d) => d !== "trucking" && statSync(join(SERVICES, d)).isDirectory())) {
+      for (const file of sources(join(SERVICES, dir))) {
+        const text = readFileSync(join(SERVICES, dir, file), "utf8");
+        if (!/import \{[^}]*\btrucking\b[^}]*\} from "~encore\/clients"/.test(text)) continue;
+        for (const m of text.matchAll(/\btrucking\.([A-Za-z_]+)\(/g)) calls.push(`${dir}/${file}: ${m[1]}`);
+      }
+    }
+    expect(calls.length).toBeGreaterThan(5);
+    expect(calls.filter((c) => !c.split(": ")[1]!.startsWith("_internal"))).toEqual([]);
+    expect(calls).toContain("quotes/services/salesQuote.service.ts: _internalTruckingRate");
+    expect(calls).toContain("quotes/services/tariffOvernight.service.ts: _internalTruckingRate");
   });
 });

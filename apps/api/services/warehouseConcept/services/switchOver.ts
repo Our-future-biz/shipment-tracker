@@ -70,4 +70,11 @@ export const carriedReceivedDay = (s: CarriedShipment): string => {
 /** Why a person cannot change a switched job's warehouse dates in Shipments or its live Warehouse sections. */
 export const SWITCHED_JOB = "This job's warehouse work is in Warehouse Concept — its warehouse dates and details are set there";
 
+/**
+ * Why a Trucking trip is not announced here: the company's warehouse is the live one. The trip made a
+ * position its people could not see, and waited for a gate-in nobody gave (Owl Council 3, R1 · M3 · T2).
+ * Trucking asks the switch before it books or plans LTL; this is the warehouse's own door.
+ */
+export const TRIP_NOT_SWITCHED = "This company's warehouse does not work in Warehouse Concept — a Trucking trip is not announced here";
+
 const dmy = (day: string) => (DAY.test(day.slice(0, 10)) ? `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}` : day);

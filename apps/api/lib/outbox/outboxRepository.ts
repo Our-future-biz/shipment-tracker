@@ -40,6 +40,14 @@ export interface OutboxRepositoryOptions {
    * sent, and "Send again" cancels it instead of sending the older value over the newer one.
    */
   wholeValueKinds?: readonly string[];
+  /**
+   * Kinds whose payload is the whole value of one source under the order key - the lines of one
+   * consignment or trip in a job's Costs Breakdown (the target replaces them by sourceRef), one
+   * trip's announcement to the warehouse (by tripRef). A failed row is obsolete once a newer row of
+   * the same group, order key and source (the table's jsonb `payload` at `key`) was sent, and "Send
+   * again" cancels it: sent later, an old price would replace the new one (Owl Council 3, T3).
+   */
+  wholeValueBySource?: readonly { kinds: readonly string[]; key: string }[];
 }
 
 /** last_error of a failed row "Send again" cancelled because a newer value of it went out. */
@@ -151,21 +159,39 @@ export abstract class OutboxRepository<TTable extends OutboxTable> extends Tenan
   }
 
   // A failed row of a whole-value kind with a newer row of the same kind and order key already sent:
-  // what it would set is out of date, so it is cancelled rather than sent over the newer value.
+  // what it would set is out of date, so it is cancelled rather than sent over the newer value. The
+  // same for a whole value of one source: a newer row of its group with the same source.
   private async cancelSuperseded(companyId: string, ids: string[]) {
-    const kinds = this.outbox.wholeValueKinds;
-    if (!kinds?.length) return;
     const o = this.table;
     const key = sql.identifier(this.outbox.orderKey);
-    await this.db.execute(sql`
-      UPDATE ${o} x SET status = 'cancelled', locked_until = NULL, last_error = ${SUPERSEDED_NOTE}, updated_at = now()
-      WHERE x.company_id = ${companyId} AND x.id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})
-        AND x.status = 'failed' AND x.deleted_at IS NULL
-        AND x.kind IN (${sql.join(kinds.map((k) => sql`${k}`), sql`, `)})
-        AND EXISTS (
-          SELECT 1 FROM ${o} y
-          WHERE y.${key} = x.${key} AND y.kind = x.kind AND y.status = 'sent' AND y.deleted_at IS NULL
-            AND (y.created_at, y.id) > (x.created_at, x.id))`);
+    const idList = sql.join(ids.map((i) => sql`${i}`), sql`, `);
+    const kinds = this.outbox.wholeValueKinds;
+    if (kinds?.length) {
+      await this.db.execute(sql`
+        UPDATE ${o} x SET status = 'cancelled', locked_until = NULL, last_error = ${SUPERSEDED_NOTE}, updated_at = now()
+        WHERE x.company_id = ${companyId} AND x.id IN (${idList})
+          AND x.status = 'failed' AND x.deleted_at IS NULL
+          AND x.kind IN (${sql.join(kinds.map((k) => sql`${k}`), sql`, `)})
+          AND EXISTS (
+            SELECT 1 FROM ${o} y
+            WHERE y.${key} = x.${key} AND y.kind = x.kind AND y.status = 'sent' AND y.deleted_at IS NULL
+              AND (y.created_at, y.id) > (x.created_at, x.id))`);
+    }
+    for (const group of this.outbox.wholeValueBySource ?? []) {
+      if (!group.kinds.length) continue;
+      const groupKinds = sql.join(group.kinds.map((k) => sql`${k}`), sql`, `);
+      await this.db.execute(sql`
+        UPDATE ${o} x SET status = 'cancelled', locked_until = NULL, last_error = ${SUPERSEDED_NOTE}, updated_at = now()
+        WHERE x.company_id = ${companyId} AND x.id IN (${idList})
+          AND x.status = 'failed' AND x.deleted_at IS NULL
+          AND x.kind IN (${groupKinds})
+          AND EXISTS (
+            SELECT 1 FROM ${o} y
+            WHERE y.${key} = x.${key} AND y.kind IN (${groupKinds})
+              AND y.payload ->> ${group.key}::text = x.payload ->> ${group.key}::text
+              AND y.status = 'sent' AND y.deleted_at IS NULL
+              AND (y.created_at, y.id) > (x.created_at, x.id))`);
+    }
   }
 
   // Rows not delivered in time: failed for good, or still pending after `minutes`. Counts and the

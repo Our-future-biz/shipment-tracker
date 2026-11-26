@@ -9,6 +9,8 @@ vi.mock("~encore/clients", () => ({
   shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn(), _internalShipmentRoadRetire: vi.fn() },
   quotes: { salesQuoteGet: vi.fn() },
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
+  // The company works in Warehouse Concept (LTL is refused otherwise: Owl Council 3, D6); a test says when it does not.
+  warehouseConcept: { _internalWarehouseSwitchState: vi.fn(async () => ({ mode: "concept", cutoverDay: "", switched: true })) },
 }));
 vi.mock("../db/db", async () => (await import("./truckingFakes")).dbModule);
 vi.mock("../../../lib/outbox/serviceIdentity", async () => (await import("./truckingFakes")).serviceIdentityModule);

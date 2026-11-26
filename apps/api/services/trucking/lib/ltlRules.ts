@@ -34,6 +34,17 @@ const bad = (message: string) => APIError.invalidArgument(message);
 export const EMPTY_HUB: HubAddress = { name: "", street: "", postcode: "", city: "", country: "CZ" };
 export const HUB_MISSING = "Set the warehouse address in Trucking settings";
 
+// LTL goes through our warehouse, and only Warehouse Concept tells Trucking of a gate-in. For a
+// company whose warehouse is still the live one, an LTL trip was announced into the Concept, where
+// its people cannot see it, and then waited for a gate-in nobody could give (Owl Council 3, R1 · M3 ·
+// T2). LTL is booked and planned only once the company is switched to Warehouse Concept (D6).
+export const LTL_NOT_SWITCHED = "LTL goes through our warehouse, and your company's warehouse does not work in Warehouse Concept yet — book it as FTL";
+export const LTL_SWITCH_UNKNOWN = "Whether your company's warehouse works in Warehouse Concept could not be checked — try again";
+
+/** Why LTL may not be booked or planned now: the company's warehouse switch (null when it could not be read), or null. */
+export const ltlWarehouseRefusal = (switched: boolean | null): string | null =>
+  switched === true ? null : switched === false ? LTL_NOT_SWITCHED : LTL_SWITCH_UNKNOWN;
+
 /** A name, a postcode and a city (the street optional); the web's hubIsSet (trucking/_lib/settings.ts) is the same rule. */
 export const hubIsSet = (h: HubAddress): boolean => !!(h.name && h.postcode && h.city);
 

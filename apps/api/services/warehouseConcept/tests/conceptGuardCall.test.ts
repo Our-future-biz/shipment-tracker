@@ -50,3 +50,17 @@ describe("a warehouse account outside Warehouse Concept", () => {
   });
 });
 
+
+// Trucking's LTL trips announced to our warehouse (Owl Council 3, R1 · M3 · T2; decision D6): only to a
+// company whose warehouse works in Warehouse Concept. Asked through Encore, as Trucking's outbox calls.
+describe("a Trucking trip announced to a company's warehouse", () => {
+  const trip = { shipmentId: randomUUID(), tripRef: "LCZ26-0001", tripKind: "PICKUP_RUN", haulierName: "Rapid", plate: "1AB 2345", driver: "", driverPhone: "", expectedAt: "2026-10-15T08:00:00.000Z" };
+
+  it("is refused while the company's warehouse is the live one, and its withdrawal still goes through", async () => {
+    const who = as("user");
+    const refused = { code: "failed_precondition", message: "This company's warehouse does not work in Warehouse Concept — a Trucking trip is not announced here" };
+    await expect(warehouseConcept._internalWarehouseExpectArrival({ ...trip, pieces: 1, weightKg: 100, cbm: 1 }, who)).rejects.toMatchObject(refused);
+    await expect(warehouseConcept._internalWarehouseExpectDeparture({ ...trip, tripKind: "LINEHAUL" }, who)).rejects.toMatchObject(refused);
+    expect(await warehouseConcept._internalWarehouseCancelExpected({ shipmentId: trip.shipmentId, tripRef: trip.tripRef }, who)).toEqual({ ok: true });
+  });
+});

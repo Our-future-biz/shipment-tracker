@@ -15,7 +15,19 @@ class TruckingOutboxRepository extends OutboxRepository<typeof truckingOutboxTab
     // Updates of one job go out in the order they were made; a row cancelled while on its way
     // (the job was deleted) is recorded as sent with this note.
     // Dates and the plate are whole values of the job: a newer one sent makes an older failed one obsolete.
-    super(db, truckingOutboxTable, "trucking_outbox", { orderKey: "shipment_id", sentAfterCancelNote: "sent just before the job was deleted", wholeValueKinds: ["planned", "plate", "delivered"] });
+    // So are, per source, a job's Trucking lines of one consignment or trip and their real cost (Invoicing
+    // replaces them by sourceRef), and a trip's announcement to our warehouse, made, changed or withdrawn
+    // (by tripRef): "Send again" never sends an old price or an old announcement over a newer one (Owl Council 3, T3).
+    super(db, truckingOutboxTable, "trucking_outbox", {
+      orderKey: "shipment_id",
+      sentAfterCancelNote: "sent just before the job was deleted",
+      wholeValueKinds: ["planned", "plate", "delivered"],
+      wholeValueBySource: [
+        { kinds: ["costs"], key: "sourceRef" },
+        { kinds: ["real_costs"], key: "sourceRef" },
+        { kinds: ["expect_arrival", "expect_departure", "cancel_expected"], key: "tripRef" },
+      ],
+    });
   }
 
   /** Written in the transaction of the change that owes it. */

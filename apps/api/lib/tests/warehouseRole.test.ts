@@ -58,7 +58,8 @@ describe("the warehouse role", () => {
     for (const name of services) {
       const source = readFileSync(join(SERVICES, name, "encore.service.ts"), "utf8");
       if (name === "warehouseConcept") expect(source, name).toMatch(/warehouseConceptCallRefusal/);
-      else expect(source, name).toMatch(/middlewares: \[warehouseRoleGuard\]/);
+      // First, so a warehouse account hears its own reason (Trucking's concept guard comes after it: Owl Council 3, T1).
+      else expect(source, name).toMatch(/middlewares: \[warehouseRoleGuard[,\]]/);
     }
   });
 });

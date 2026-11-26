@@ -12,7 +12,7 @@ vi.mock("~encore/clients", () => ({
   fx: { fxRatesOn: vi.fn() },
   loadingPlanner: { _internalPlansMoveQuote: vi.fn() },
   shipments: { _internalShipmentsNamingQuote: vi.fn(), _internalShipmentsMoveQuote: vi.fn(), _internalQuoteReferencesByJob: vi.fn(), _internalCoLoadingNextSailings: vi.fn() },
-  trucking: { truckingRate: vi.fn(), _internalTruckingMarginFloor: vi.fn(), _internalTruckingNamingQuote: vi.fn() },
+  trucking: { _internalTruckingRate: vi.fn(), _internalTruckingMarginFloor: vi.fn(), _internalTruckingNamingQuote: vi.fn() },
 }));
 vi.mock("../../topics", () => ({ quoteRenamed: { publish: vi.fn() } }));
 vi.mock("../../services/quoteEvents.service", () => ({ deliverQuoteEvents: vi.fn(async () => ({ sent: 1, retry: 0, failed: 0 })) }));
@@ -72,7 +72,7 @@ const usersList = vi.mocked(auth.usersList);
 const fxRatesOn = vi.mocked(fx.fxRatesOn);
 const namingShipments = vi.mocked(shipments._internalShipmentsNamingQuote);
 const nextSailings = vi.mocked(shipments._internalCoLoadingNextSailings);
-const truckingRate = vi.mocked(trucking.truckingRate);
+const truckingRate = vi.mocked(trucking._internalTruckingRate);
 const marginFloor = vi.mocked(trucking._internalTruckingMarginFloor);
 const namingConsignments = vi.mocked(trucking._internalTruckingNamingQuote);
 const customerActivate = vi.mocked(customers.customerActivate);

@@ -14,6 +14,7 @@ import { pragueDate } from "../services/storage";
 import { warehouseDockSlotTable } from "../schemas/warehouseRecords.schema";
 import { gateEventOutboxTable } from "../schemas/gateEventOutbox.schema";
 import { readPickup } from "../services/pickupPin";
+import { shipmentData } from "./shipmentFakes";
 
 // Trucking's trips through our warehouse: the internal expect-arrival / expect-departure /
 // cancel-expected calls, and the warehouse-gate-stamped events the gate publishes after commit.
@@ -321,5 +322,29 @@ describe("warehouse-gate-stamped is published after commit", () => {
     publish.mockClear();
     await gateMovementService.stamp(gateMovementId, c, user, "expDraft");
     expect(publish).not.toHaveBeenCalled();
+  });
+});
+
+// Owl Council 2 kept cargo the live Warehouse already released out of the Concept's import (M6 / T5);
+// Trucking's trip went round it, through its own door (Owl Council 3, R D2).
+describe("a trip of a job the warehouse already released", () => {
+  it("brings no position in for it", async () => {
+    const c = randomUUID();
+    const shipmentId = randomUUID();
+    shipmentData.set(shipmentId, { warehouseReleasedDate: "2026-10-01" });
+    await expect(svc.expectArrival(c, user, arrival(shipmentId))).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Already released from the warehouse on 01.10.2026 — there is no cargo left to bring in",
+    });
+    expect(await warehouseTaskRepository.findLiveForShipment(c, shipmentId)).toBeFalsy();
+  });
+
+  it("still reaches a position it already has, as the import keeps one", async () => {
+    const c = randomUUID();
+    const shipmentId = randomUUID();
+    const first = await svc.expectArrival(c, user, arrival(shipmentId));
+    shipmentData.set(shipmentId, { warehouseReleasedDate: "2026-10-01" });
+    const again = await svc.expectArrival(c, user, arrival(shipmentId, { plate: "2CD 3456" }));
+    expect(again.positionId).toBe(first.positionId);
   });
 });

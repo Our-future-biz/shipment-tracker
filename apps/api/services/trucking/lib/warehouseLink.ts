@@ -1,6 +1,8 @@
 import { APIError } from "encore.dev/api";
+import log from "encore.dev/log";
 import { warehouseConcept } from "~encore/clients";
 import type { Actor } from "../../../lib/rbac";
+import { ltlWarehouseRefusal } from "./ltlRules";
 
 // Trucking's calls to the Warehouse service (our warehouse = the hub of every line haul) and the
 // gate event Warehouse publishes. Warehouse owns gate stamps, dock slots and positions; Trucking
@@ -93,4 +95,20 @@ export async function expectDeparture(input: ExpectDepartureInput, as?: Warehous
 
 export async function cancelExpected(input: CancelExpectedInput, as?: WarehouseCaller): Promise<WarehouseOk | null> {
   return warehouseConcept._internalWarehouseCancelExpected(input, authOf(as));
+}
+
+/** Whether the caller's company's warehouse works in Warehouse Concept today (its switch); null when it could not be read. */
+export async function warehouseSwitched(): Promise<boolean | null> {
+  try {
+    return (await warehouseConcept._internalWarehouseSwitchState()).switched;
+  } catch (err) {
+    log.warn(err, "trucking: whether the company's warehouse works in Warehouse Concept could not be read");
+    return null;
+  }
+}
+
+/** Refuses LTL work (a booking, a trip, a partner's delivery) unless the caller's company is switched to Warehouse Concept (Owl Council 3, D6). */
+export async function assertLtlWarehouse(): Promise<void> {
+  const refusal = ltlWarehouseRefusal(await warehouseSwitched());
+  if (refusal) throw APIError.failedPrecondition(refusal);
 }

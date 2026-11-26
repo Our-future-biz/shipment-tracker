@@ -17,7 +17,7 @@ vi.mock("encore.dev/api", () => ({
 vi.mock("encore.dev/log", () => ({ default: { error: vi.fn(), info: vi.fn(), warn: vi.fn() } }));
 vi.mock("~encore/clients", () => ({
   tariffs: { _quoteTariffRefs: vi.fn(), _quoteTariffOffers: vi.fn() },
-  trucking: { truckingRate: vi.fn(), _internalTruckingVersionsValid: vi.fn() },
+  trucking: { _internalTruckingRate: vi.fn(), _internalTruckingVersionsValid: vi.fn() },
 }));
 vi.mock("../../repositories/salesQuote.repository", () => ({
   salesQuoteRepository: { unsentWithTariffLines: vi.fn(), loadSales: vi.fn(), saveDocument: vi.fn() },
@@ -146,7 +146,7 @@ describe("the revision of a Won quote", () => {
     repository.loadSales.mockResolvedValue(record({ status: "won", data }));
     await expect(checkQuote(found, TODAY)).resolves.toBe(false);
     expect(tariffApi._quoteTariffRefs).not.toHaveBeenCalled();
-    expect(truckingApi.truckingRate).not.toHaveBeenCalled();
+    expect(truckingApi._internalTruckingRate).not.toHaveBeenCalled();
     expect(repository.saveDocument).not.toHaveBeenCalled();
   });
 });
@@ -183,7 +183,7 @@ describe("a road quote", () => {
     sellingLines: [{ type: "Road freight", chargeCode: "road_freight", description: "Freight", currency: "CZK", amount: 4250, tariffRef: "trucking:sv1:EXPRESS" }],
   };
   const rateToday = (buyTotal: number) =>
-    truckingApi.truckingRate.mockResolvedValue({
+    truckingApi._internalTruckingRate.mockResolvedValue({
       ratedAt: "2026-11-09T02:00:00Z",
       results: [{ serviceLevel: "EXPRESS", label: "Express", promisedDate: null, promisedTime: null, promiseNote: "", sell: side("sv1", 4250, null), buy: [side("bv1", buyTotal, { id: HAULIER, name: "Haulier" })], excluded: [] }],
     } as never);
@@ -197,7 +197,7 @@ describe("a road quote", () => {
     truckingApi._internalTruckingVersionsValid.mockResolvedValue({ valid: ["sv1", "bv1"] });
     await expect(checkQuote(found, TODAY)).resolves.toBe(false);
     expect(truckingApi._internalTruckingVersionsValid).toHaveBeenCalledWith({ ids: ["sv1", "bv1"], date: TODAY }, { authData });
-    expect(truckingApi.truckingRate).toHaveBeenCalledWith(expect.objectContaining({ serviceLevels: ["EXPRESS"], pickupDate: TODAY }), { authData });
+    expect(truckingApi._internalTruckingRate).toHaveBeenCalledWith(expect.objectContaining({ serviceLevels: ["EXPRESS"], pickupDate: TODAY }), { authData });
     // Nothing moved: nothing is written.
     expect(repository.saveDocument).not.toHaveBeenCalled();
   });

@@ -140,14 +140,16 @@ export function buildSupplierAttention(input: SupplierAttentionInput): Attention
   }
 
   // The VAT register checks before we pay it (step 6b): for a haulier Trucking already says whether it is an
-  // unreliable payer and when its check is due, so only what Trucking does not say is added for one.
-  const haulier = customer.roles.includes("haulier");
-  if (!haulier && terms.vatUnreliable) {
+  // unreliable payer and when its check is due, so only what Trucking does not say is added for one. Only
+  // when Trucking's check was read: for who does not see Trucking Concept (Owl Council 3, T1), or when it
+  // could not be read, these rows are said here as for any supplier.
+  const truckingSays = customer.roles.includes("haulier") && haulierIssues !== null;
+  if (!truckingSays && terms.vatUnreliable) {
     critical.push({ key: "vat-unreliable", severity: "critical", title: "Unreliable VAT payer", detail: "Paying it can make us liable for its VAT. Check the VAT register before paying.", tab: "finance" });
   }
-  if (!haulier && !terms.vatCheckedAt) {
+  if (!truckingSays && !terms.vatCheckedAt) {
     warnings.push({ key: "vat-not-checked", severity: "warning", title: "VAT register not checked", detail: "Check it in the VAT register and note it under Finance → Terms and checks.", tab: "finance" });
-  } else if (!haulier && addMonths(terms.vatCheckedAt, SUPPLIER_RULES.vatCheckStaleMonths) < today) {
+  } else if (!truckingSays && addMonths(terms.vatCheckedAt, SUPPLIER_RULES.vatCheckStaleMonths) < today) {
     warnings.push({ key: "vat-check-old", severity: "warning", title: "VAT check is over 6 months old", detail: `Last checked on ${formatDate(terms.vatCheckedAt)}.`, tab: "finance" });
   }
   if (noPublishedAccount) {

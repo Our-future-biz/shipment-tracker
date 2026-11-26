@@ -63,7 +63,8 @@ async function roadAction(quote: SalesQuoteRecord, data: Record<string, unknown>
   const day = roadRatingDay(road.pickupDate, today);
   const rate = async (): Promise<RoadRated | null> => {
     try {
-      const rated = await trucking.truckingRate(rateRequestOf({ ...road, pickupDate: day }, level, quote.customerId, today), { authData });
+      // Trucking's internal rating: the check calls as role "user", which its public one refuses (Owl Council 3, T1).
+      const rated = await trucking._internalTruckingRate(rateRequestOf({ ...road, pickupDate: day }, level, quote.customerId, today), { authData });
       const result = rated.results.find((r) => r.serviceLevel === level);
       const choice = result ? choosePricing(result, pricing.buy?.haulierCustomerId ?? null) : null;
       if (!result || !choice?.ok) return null;

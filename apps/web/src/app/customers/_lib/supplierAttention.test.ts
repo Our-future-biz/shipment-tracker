@@ -105,6 +105,13 @@ describe("a supplier's Needs attention", () => {
       expect(keys({ customer: haulier })).toEqual([]);
     });
 
+    it("say them for a haulier whose Trucking check is not read: for who does not see Trucking Concept, or when it failed (Owl Council 3, T1)", () => {
+      const haulier = company({ supplierTerms: { ...company().supplierTerms, vatUnreliable: true, vatCheckedAt: "" } });
+      expect(keys({ customer: haulier, haulierIssues: null })).toEqual(["vat-unreliable", "vat-not-checked"]);
+      const stale = company({ supplierTerms: { ...company().supplierTerms, vatCheckedAt: "2026-05-03" } });
+      expect(keys({ customer: stale, haulierIssues: null })).toEqual(["vat-check-old"]);
+    });
+
     it("name a checked supplier with no published account, and an account added in the last 30 days, a haulier too", () => {
       expect(keys({ customer: terms({ bankAccounts: [] }) })).toEqual(["no-published-account"]);
       expect(keys({ customer: terms({ bankAccountPublished: false }) })).toEqual(["no-published-account"]);

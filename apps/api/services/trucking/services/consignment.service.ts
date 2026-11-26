@@ -64,6 +64,7 @@ import { departmentPlan, isInternalDepartment, ROAD_DEPARTMENT, type DepartmentP
 import { avizacePending, exceptionItem, podMissing } from "../lib/avizaceRules";
 import { cleanLtlChoice, hubPlace, LEG_SEQ, legEnds, legKindsFor, ltlPromise, ltlStampRefusal, ltlStatus, type LtlChoice } from "../lib/ltlRules";
 import { ltlFactsOf, ltlLegsOf } from "../lib/ltlView";
+import { assertLtlWarehouse } from "../lib/warehouseLink";
 import { isPriced, promise, roundToStep, showPostcode } from "../lib/rateEngine";
 import { formatDay } from "../lib/format";
 import { LINK_DAYS_AFTER_PICKUP, linkExpiry } from "../lib/haulierToken";
@@ -658,6 +659,8 @@ class ConsignmentService {
     // Refused before anything is priced or a job is made (a level taken from the quote is checked with its price).
     fixedDeliveryOf(f.serviceLevel, f.fixedDeliveryDate, f.pickupDate);
     const ltl = f.scope === "LTL" ? cleanLtlChoice(f) : null;
+    // LTL only for a company whose warehouse works in Warehouse Concept (Owl Council 3, D6): refused before a job is made.
+    if (ltl) await assertLtlWarehouse();
     const customerName = await this.customerName(input.customerId);
     const existingJob = input.shipmentId ? await this.job(input.shipmentId, input.customerId) : null;
     const priced = await this.price(companyId, input.customerId, f);

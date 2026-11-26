@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run --passWithNoTests",
+    "test:db": "WAREHOUSE_DB_TESTS=1 SHIPMENTS_DB_TESTS=1 TRUCKING_DB_TESTS=1 INVOICING_DB_TESTS=1 encore test services/warehouseConcept/tests services/warehouseConcept/services services/shipments/tests/db services/trucking/tests/db services/invoicing/tests/db",
     "db:generate:shipments": "drizzle-kit generate --config=services/shipments/db/drizzle.config.ts",
     "db:generate:auth": "drizzle-kit generate --config=services/auth/db/drizzle.config.ts",
     "db:generate:quotes": "drizzle-kit generate --config=services/quotes/db/drizzle.config.ts",

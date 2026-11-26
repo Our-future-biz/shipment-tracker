@@ -34,6 +34,7 @@ import {
 } from "./tripSource";
 import { cargoLeg } from "./direction";
 import { houseContexts } from "./houses";
+import { importRefusal } from "./switchOver";
 import { isDeadlock, isExclusionViolation } from "../../../lib/db/errors";
 import { isUuid } from "../../../lib/uuid";
 
@@ -127,6 +128,10 @@ class TruckingExpectService {
       if (movementId) return { task: live, movementId };
     }
     const { shipment } = await shipments.shipmentGet({ shipmentId });
+    // Cargo the warehouse already released is not brought in (Owl Council 2, M6 / T5), by a trip either:
+    // the import and the single add refuse it, and this door went round them (Owl Council 3, R D2).
+    const refusal = live ? null : importRefusal(shipment);
+    if (refusal) throw APIError.failedPrecondition(refusal);
     const r = await warehouseImportService.importOne(companyId, by, shipment);
     if (!r.movementId) {
       throw APIError.failedPrecondition(`Position ${r.task.taskId} has no live gate record — restore it in the Gate Log first`);

@@ -13,6 +13,8 @@ vi.mock("~encore/clients", () => ({
   shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn() },
   quotes: {},
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
+  // The company works in Warehouse Concept (LTL is refused otherwise: Owl Council 3, D6); a test says when it does not.
+  warehouseConcept: { _internalWarehouseSwitchState: vi.fn(async () => ({ mode: "concept", cutoverDay: "", switched: true })) },
 }));
 vi.mock("../db/db", async () => (await import("./truckingFakes")).dbModule);
 vi.mock("../../../lib/outbox/serviceIdentity", async () => (await import("./truckingFakes")).serviceIdentityModule);
@@ -41,7 +43,8 @@ vi.mock("../lib/ltlTransportOrderPdf", () => ({ buildLtlTransportOrderPdf: vi.fn
 vi.mock("../lib/manifestPdf", () => ({ buildManifestPdf: vi.fn(async () => new Uint8Array([37, 80, 68, 70])) }));
 vi.mock("../lib/labelsPdf", () => ({ buildLabelsPdf: vi.fn(async () => new Uint8Array([37, 80, 68, 70])) }));
 
-import { customers, holidays, shipments } from "~encore/clients";
+import { customers, holidays, shipments, warehouseConcept } from "~encore/clients";
+import { LTL_NOT_SWITCHED, LTL_SWITCH_UNKNOWN } from "../lib/ltlRules";
 import { ltlService } from "../services/ltl.service";
 import { ltlDocumentService } from "../services/ltlDocument.service";
 import { consignmentService, newLegs } from "../services/consignment.service";
@@ -166,6 +169,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-15T08:00:00Z"));
   vi.mocked(settingsService.get).mockResolvedValue(withHub());
+  vi.mocked(warehouseConcept._internalWarehouseSwitchState).mockResolvedValue({ mode: "concept", cutoverDay: "", switched: true });
   vi.mocked(rateService.rate).mockImplementation(rate);
   vi.mocked(haulierService.get).mockImplementation(async (_c, id) => (id === HAULIER ? haulier(HAULIER, "Bravo") : haulier(HAULIER2, "Gama")));
   vi.mocked(haulierRepository.findMany).mockResolvedValue([]);
@@ -742,5 +746,54 @@ describe("manifest and labels", () => {
     expect(labels.map((l) => `${l.pieceNo}/${l.pieceCount}`)).toEqual(["1/2", "2/2"]);
     expect(labels[0]).toMatchObject({ serviceLabel: "+1 working day", toPostcode: "602 00" });
     await expect(ltlDocumentService.labels(user, [], false)).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+});
+
+// LTL goes through our warehouse, and only Warehouse Concept tells Trucking of a gate-in. For a company
+// whose warehouse is still the live one, a trip was announced into the Concept, where its people cannot
+// see it, and then waited for a gate-in nobody could give (Owl Council 3, R1 · M3 · T2; decision D6).
+describe("LTL for a company whose warehouse is still the live one", () => {
+  const liveWarehouse = () => vi.mocked(warehouseConcept._internalWarehouseSwitchState).mockResolvedValue({ mode: "live", cutoverDay: "", switched: false });
+  const booking = (scope: "LTL" | "FTL") => ({
+    shipmentId: SHIPMENT,
+    customerId: CUSTOMER,
+    quoteNumber: null,
+    serviceLevel: "D1" as const,
+    pickupDate: "2026-10-15",
+    pickupTime: null,
+    pickup: stop({ name: "Alfa" }),
+    delivery: stop({ name: "Beta", postcode: "602 00", city: "Brno" }),
+    load: load({ weightKg: 500 }),
+    price: { source: "TARIFF" as const },
+    scope,
+  });
+
+  it("is refused at booking, before anything is priced or a job is made", async () => {
+    liveWarehouse();
+    await expect(consignmentService.create(user, booking("LTL"))).rejects.toMatchObject({ code: "failed_precondition", message: LTL_NOT_SWITCHED });
+    expect(rateService.rate).not.toHaveBeenCalled();
+    expect(shipments._internalShipmentCreateRoad).not.toHaveBeenCalled();
+    expect(store.consignments).toHaveLength(0);
+  });
+
+  it("is refused for a new run, for the order of a run planned before, and for a partner's delivery", async () => {
+    const a = await ltl();
+    const planned = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
+    const p = await ltl({ lastMileOf: "PARTNER" });
+    liveWarehouse();
+    const refused = { code: "failed_precondition", message: LTL_NOT_SWITCHED };
+    await expect(pickupRun([], manual(600))).rejects.toMatchObject(refused);
+    await expect(transportOrderService.send(user, planned.id, { pickupPin: null, language: "en", to: [], note: "" })).rejects.toMatchObject(refused);
+    await expect(ltlService.legPartner(user, legOf(p.id, "DELIVERY").id, { haulierCustomerId: HAULIER2, depotSiteId: null, price: manual(500) })).rejects.toMatchObject(refused);
+    // Nothing was announced to the warehouse.
+    expect(outboxOf("expect_arrival")).toEqual([]);
+  });
+
+  it("is refused too when the switch cannot be read, and FTL never asks it", async () => {
+    vi.mocked(warehouseConcept._internalWarehouseSwitchState).mockRejectedValue(new Error("down"));
+    await expect(consignmentService.create(user, booking("LTL"))).rejects.toMatchObject({ code: "failed_precondition", message: LTL_SWITCH_UNKNOWN });
+    vi.mocked(warehouseConcept._internalWarehouseSwitchState).mockClear();
+    await consignmentService.create(user, booking("FTL"));
+    expect(warehouseConcept._internalWarehouseSwitchState).not.toHaveBeenCalled();
   });
 });

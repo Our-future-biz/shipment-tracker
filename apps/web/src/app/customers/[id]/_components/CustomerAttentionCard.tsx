@@ -10,6 +10,7 @@ import { useCustomer } from "@/hooks/useCustomers";
 import { useSupplierUsage } from "@/hooks/useSupplierUsage";
 import { hasSupplierRole } from "../../_lib/customerListViews";
 import { useHaulier } from "@/hooks/useTrucking";
+import { useCanSeeConcepts } from "@/lib/auth/AuthContext";
 import { useLatestRates } from "@/lib/fx";
 import { businessToday } from "@/lib/date";
 import { buildCustomerAttention } from "../../_lib/customerAttention";
@@ -82,7 +83,10 @@ export function CustomerAttentionCard({ customerId, onSelectTab }: CustomerAtten
   const { documents, isLoading: documentsLoading, isError: documentsError } = useCustomerDocuments(customerId);
   const { notes, isLoading: notesLoading, isError: notesError } = useCustomerNotes(customerId);
   // A supplier's own findings: Trucking's check of a haulier, and the tariffs Tariffs holds from it.
-  const isHaulier = !!customer?.roles.includes("haulier");
+  // Trucking's check is read from Trucking Concept, whose server answers only who sees the concepts
+  // (Owl Council 3, T1): for anybody else it is not asked, and the VAT rows are the Customer Database's own.
+  const canSeeConcepts = useCanSeeConcepts();
+  const isHaulier = !!customer?.roles.includes("haulier") && canSeeConcepts;
   const { haulier, isLoading: haulierLoading } = useHaulier(customerId, { enabled: isHaulier });
   const tariffs = useSupplierTariffs(customer);
   // Remembered per customer, so an unfolded list does not carry over to the next customer opened.
