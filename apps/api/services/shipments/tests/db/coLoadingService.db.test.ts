@@ -42,3 +42,15 @@ describe("a service's money settings", () => {
     expect(await repo.setMoney(s.id, companyId, { defaultBoxCosts: null, minEarningPerWm: 10 })).toBeNull();
   });
 });
+
+// Owl Council 2, S7 (migration 0114): a service's days at sea and days to the hub.
+describe("a service's transit days", () => {
+  it("are kept, cleared with null, and written on no service of another company", async () => {
+    const companyId = randomUUID();
+    const s = await newService(companyId);
+    expect(await repo.setTransit(s.id, companyId, 18, 3)).toMatchObject({ transitDays: 18, hubDays: 3 });
+    expect(await repo.get(s.id, companyId)).toMatchObject({ transitDays: 18, hubDays: 3 });
+    expect(await repo.setTransit(s.id, randomUUID(), 1, 1)).toBeNull();
+    expect(await repo.setTransit(s.id, companyId, null, null)).toMatchObject({ transitDays: null, hubDays: null });
+  });
+});

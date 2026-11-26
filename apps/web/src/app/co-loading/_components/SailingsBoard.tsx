@@ -8,7 +8,7 @@ import { BTN, CARD, EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { byCutoff, freeWords, sailingAttention, serviceAttention, waterAttention } from "../_lib/attention";
 import { containersWords } from "../_lib/boxUtilization";
 import { profitGlance } from "../_lib/earnings";
-import { CUTOFF_TONE, cutoffState, cutoffWords, sailingHref, sailingTitle } from "../_lib/sailings";
+import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, sailingHref, sailingTitle } from "../_lib/sailings";
 import { AttentionChips } from "./AttentionChips";
 import { SailingStagePill } from "./SailingStageControl";
 import { BoxFillChip } from "./BoxFillChip";
@@ -96,7 +96,10 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
                         {formatDate(s.cutoffDate) || "—"}
                         {near && <span className={`block text-[11px] font-medium ${CUTOFF_TONE[cutoffState(s.cutoffDate, today)]}`}>{near}</span>}
                       </td>
-                      <td className={`${TD} whitespace-nowrap tabular-nums`}>{formatDate(s.departureDate) || "—"}</td>
+                      <td className={`${TD} whitespace-nowrap tabular-nums`}>
+                        {formatDate(s.departureDate) || "—"}
+                        {arrivalWords(s, formatDate) && <span className="block text-[11px] text-slate-500">{arrivalWords(s, formatDate)}</span>}
+                      </td>
                       <td className={TD}>{s.fill ? <BoxFillChip fill={s.fill} /> : "—"}</td>
                       <td className={`${TD} whitespace-nowrap tabular-nums ${(s.free.cbm ?? 0) < 0 || (s.free.kg ?? 0) < 0 ? "font-semibold text-red-600" : ""}`}>{freeWords(s.free)}</td>
                       <td className={`${TD} text-right tabular-nums`}>{s.fill ? s.fill.shipments : "—"}</td>
@@ -155,7 +158,10 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
                       <SailingStagePill sailing={s} />
                       <span className="block text-[11px] text-slate-500">{containersWords(s)}</span>
                     </td>
-                    <td className={`${TD} whitespace-nowrap tabular-nums`}>{formatDate(s.departureDate) || "—"}</td>
+                    <td className={`${TD} whitespace-nowrap tabular-nums`}>
+                      {formatDate(s.departureDate) || "—"}
+                      {arrivalWords(s, formatDate) && <span className="block text-[11px] text-slate-500">{arrivalWords(s, formatDate)}</span>}
+                    </td>
                     <td className={`${TD} text-right tabular-nums`}>{s.fill ? s.fill.shipments : "—"}</td>
                     <td className={TD}>
                       <AttentionChips flags={waterAttention(s)} quiet="In order" />

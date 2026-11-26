@@ -26,11 +26,16 @@ import { shipmentCommentRepository } from "../repositories/shipmentComment.repos
 import { coLoadingSailingRepository as repo, SailingChangedMeanwhile, type LinkedCargo, type MoveJudge, type RemovalJudge, type SailingShown } from "../repositories/coLoadingSailing.repository";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingServiceService } from "./coLoadingService.service";
+import { arrivalOf } from "../lib/coLoadingSettings";
+import { serviceFillers, type ServiceFillers } from "../lib/coLoadingFillers";
 import { coLoadingLogRepository } from "../repositories/coLoadingLog.repository";
 import { shipmentCustomerNoticeRepository } from "../repositories/shipmentCustomerNotice.repository";
 import { notToldCount } from "../lib/coLoadingNotices";
 
-const toItem = (r: CoLoadingSailingRecord): CoLoadingSailingItem => ({
+/** The service's transit days, as a sailing's arrival is worked out from them (Owl Council 2, S7). */
+type Transit = { transitDays: number | null; hubDays: number | null } | null | undefined;
+
+const toItem = (r: CoLoadingSailingRecord, transit?: Transit): CoLoadingSailingItem => ({
   id: r.id,
   serviceId: r.serviceId,
   vessel: r.vessel,
@@ -45,6 +50,8 @@ const toItem = (r: CoLoadingSailingRecord): CoLoadingSailingItem => ({
   stage: isSailingStage(r.stage) ? r.stage : "open",
   createdByName: r.createdByName,
   createdAt: r.createdAt.toISOString(),
+  // An ETA at the port and "available at hub", from the departure and the service's transit days.
+  ...arrivalOf(r.departureDate, transit),
 });
 
 /** How many shipments' money Invoicing answers in one call. */
@@ -148,14 +155,14 @@ class CoLoadingSailingService {
     const rows = await repo.listByService(serviceId, companyId);
     // Each sailing with how full its box is, so every open box is seen on the one list.
     const [cargo, planningPct] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId)]);
-    return rows.map((r) => ({ ...toItem(r), fill: boxFillOf(fillOf(r, service, planningPct, cargo.get(r.id) ?? [])) }));
+    return rows.map((r) => ({ ...toItem(r, service), fill: boxFillOf(fillOf(r, service, planningPct, cargo.get(r.id) ?? [])) }));
   }
 
   /** One sailing, for its own page (Box utilization, Linked shipments, Earnings). */
   async get(id: string, companyId: string): Promise<CoLoadingSailingItem> {
     const row = isUuid(id) ? await repo.get(id, companyId) : null;
     if (!row) throw APIError.notFound("Sailing not found");
-    return toItem(row);
+    return toItem(row, await this.transitOf(row.serviceId, companyId));
   }
 
   /**
@@ -209,6 +216,20 @@ class CoLoadingSailingService {
    * sailings works out its profits - for those sailings only, chosen first (lib/coLoadingServiceMoney
    * trendSailings). For managers: the controller lets only them ask.
    */
+  /**
+   * Who fills the service's box, and who is missing (Owl Council 2, S12): its customers by W/M over
+   * its last eight sailings that left, and those not seen for four weeks. No money: for everyone.
+   */
+  async fillers(serviceId: string, companyId: string): Promise<ServiceFillers> {
+    const service = await coLoadingServiceService.get(serviceId, companyId);
+    const rows = (await repo.listByService(serviceId, companyId)).filter((r) => r.departureDate && r.departureDate <= today());
+    const [cargo, planningPct] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId)]);
+    return serviceFillers(
+      rows.map((r) => ({ departureDate: r.departureDate!, rows: fillOf(r, service, planningPct, cargo.get(r.id) ?? []).rows })),
+      today(),
+    );
+  }
+
   async trend(serviceId: string, companyId: string): Promise<ServiceTrend> {
     const service = await coLoadingServiceService.get(serviceId, companyId);
     const day = today();
@@ -263,6 +284,15 @@ class CoLoadingSailingService {
   }
 
   /** One sailing for its page: with the containers that have box costs a person set, which decide who may edit it (K13). No money. */
+  /** The service's transit days; none when it cannot be read (the sailing shows no arrival then). */
+  private async transitOf(serviceId: string, companyId: string): Promise<Transit> {
+    try {
+      return await coLoadingServiceService.get(serviceId, companyId);
+    } catch {
+      return null;
+    }
+  }
+
   async page(id: string, companyId: string): Promise<CoLoadingSailingItem> {
     const sailing = await this.get(id, companyId);
     return { ...sailing, costedContainers: await boxCostRepo.costedContainers(sailing.id, companyId) };
@@ -331,7 +361,7 @@ class CoLoadingSailingService {
     }
     if (!row) throw APIError.notFound("Sailing not found");
     await this.boxTouched(row.id, actor.companyID);
-    return toItem(row);
+    return toItem(row, await this.transitOf(row.serviceId, actor.companyID));
   }
 
   /**
@@ -365,7 +395,7 @@ class CoLoadingSailingService {
       { cancelledStatus: CANCELLED_STATUS, markLoaded: (now) => isSailingStage(stage) && marksLoadedOnLeaving(now, stage, markLoaded) },
     );
     if (!row) throw APIError.notFound("Sailing not found");
-    return toItem(row);
+    return toItem(row, await this.transitOf(row.serviceId, actor.companyID));
   }
 
   /**
@@ -426,7 +456,7 @@ class CoLoadingSailingService {
       const box = fillOf(c, service, planningPct, cargo.get(c.id) ?? []);
       return [
         {
-          ...toItem(c),
+          ...toItem(c, service),
           serviceLabel: service.name,
           fill: boxFillOf(box),
           free: { cbm: box.volume?.free ?? null, kg: box.weight?.free ?? null },
@@ -558,8 +588,8 @@ class CoLoadingSailingService {
     // A closed service's sailing still shows on its shipment: it stays in the app.
     const onService = on ? (services.find((s) => s.id === on.serviceId) ?? (await coLoadingServiceService.get(on.serviceId, companyId))) : null;
     const cargo = await repo.boxShipmentsOf([...new Set([...(on ? [on.id] : []), ...coming.map((c) => c.id)])], companyId);
-    const withFill = (r: CoLoadingSailingRecord, service: { name: string; mode: string; inlandWeightKg: number | null }) => ({
-      ...toItem(r),
+    const withFill = (r: CoLoadingSailingRecord, service: { name: string; mode: string; inlandWeightKg: number | null; transitDays: number | null; hubDays: number | null }) => ({
+      ...toItem(r, service),
       serviceLabel: service.name,
       fill: boxFillOf(fillOf(r, service, planningPct, cargo.get(r.id) ?? [])),
     });
@@ -877,7 +907,7 @@ class CoLoadingSailingService {
         log.warn(err, "Co-Loading: a new sailing did not get its service's default box costs", { sailingId: row.id });
       }
     }
-    return toItem(row);
+    return toItem(row, await this.transitOf(row.serviceId, actor.companyID));
   }
 
   /**
@@ -898,7 +928,7 @@ class CoLoadingSailingService {
       sailings: next.map((c) => {
         const box = fillOf(c, service, planningPct, cargo.get(c.id) ?? []);
         return {
-          ...toItem(c),
+          ...toItem(c, service),
           serviceLabel: service.name,
           fill: boxFillOf(box),
           free: { cbm: box.volume?.free ?? null, kg: box.weight?.free ?? null },

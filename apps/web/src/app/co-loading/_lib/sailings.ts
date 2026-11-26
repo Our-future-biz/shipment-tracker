@@ -211,3 +211,19 @@ export const sailingTabsFor = (manager: boolean) => SAILING_TABS.filter((t) => m
 /** The tab an address asks for (?tab=), the first one for anything else - or for a tab the person may not see. */
 export const sailingTabOf = (asked: string | null, manager = true): SailingTab =>
   sailingTabsFor(manager).find((t) => t.key === asked)?.key ?? "box";
+
+// ---- arrival (Owl Council 2, S7) ----------------------------------------------------------------
+// A sailing's estimated arrival at the port of discharge and the day its cargo is available at the
+// hub, from its departure and its service's transit days. An estimate, not the carrier's ETA.
+
+/** "ETA 12.12.2026 · at hub 15.12.2026"; "" when no arrival is known. `fmt` writes a date. */
+export function arrivalWords(s: { etaPort?: string | null; availableAtHub?: string | null }, fmt: (d: string) => string): string {
+  if (!s.etaPort) return "";
+  return `ETA ${fmt(s.etaPort)}${s.availableAtHub ? ` · at hub ${fmt(s.availableAtHub)}` : ""}`;
+}
+
+/** "18 days at sea · 3 to the hub"; "" when not set. */
+export function transitWords(t: { transitDays: number | null; hubDays: number | null }): string {
+  if (t.transitDays === null) return "";
+  return `${t.transitDays} day${t.transitDays === 1 ? "" : "s"} at sea${t.hubDays !== null ? ` · ${t.hubDays} to the hub` : ""}`;
+}

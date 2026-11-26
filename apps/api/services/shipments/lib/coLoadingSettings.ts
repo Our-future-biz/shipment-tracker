@@ -23,3 +23,35 @@ export const inlandWeightProblem = (kg: number | null): string | null =>
   kg === null || (Number.isInteger(kg) && kg >= INLAND_WEIGHT_MIN_KG && kg <= INLAND_WEIGHT_MAX_KG)
     ? null
     : `The inland weight must be a whole number of kg from ${INLAND_WEIGHT_MIN_KG.toLocaleString("en-US")} to ${INLAND_WEIGHT_MAX_KG.toLocaleString("en-US")}, or left empty for none.`;
+
+// ---- transit days (Owl Council 2, S7) --------------------------------------------------------------
+// A sailing had no arrival: sales could promise a cut-off and a departure, never an arrival. The
+// service's transit days give each sailing an ETA at the port of discharge and an "available at hub"
+// date. Estimates from the service, not the carrier's ETA.
+
+export const MAX_TRANSIT_DAYS = 120;
+export const MAX_HUB_DAYS = 60;
+
+/** Why these days are not taken, or null. Null for either means "not known". */
+export function transitProblem(transitDays: number | null, hubDays: number | null): string | null {
+  const bad = (n: number | null, max: number) => n !== null && (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > max);
+  if (bad(transitDays, MAX_TRANSIT_DAYS)) return `Days at sea must be a whole number from 0 to ${MAX_TRANSIT_DAYS}`;
+  if (bad(hubDays, MAX_HUB_DAYS)) return `Days to the hub must be a whole number from 0 to ${MAX_HUB_DAYS}`;
+  if (transitDays === null && hubDays !== null) return "Give the days at sea first: the days to the hub count from the arrival";
+  return null;
+}
+
+const addDaysTo = (ymd: string, n: number): string => {
+  const d = new Date(`${ymd}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
+/** A sailing's estimated arrival at the port of discharge and the day its cargo is available at the hub; null where not known. */
+export function arrivalOf(departureDate: string | null | undefined, transit: { transitDays: number | null; hubDays: number | null } | null | undefined): { etaPort: string | null; availableAtHub: string | null } {
+  // A service read before its transit days were kept has none (left out, not 0).
+  const days = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0;
+  if (!departureDate || !/^\d{4}-\d{2}-\d{2}$/.test(departureDate) || !transit || !days(transit.transitDays)) return { etaPort: null, availableAtHub: null };
+  const etaPort = addDaysTo(departureDate, transit.transitDays);
+  return { etaPort, availableAtHub: days(transit.hubDays) ? addDaysTo(etaPort, transit.hubDays) : null };
+}

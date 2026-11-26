@@ -3,7 +3,7 @@ import { isUuid } from "../../../lib/uuid";
 import type { CoLoadingServiceItem, CoLoadingSettings, ServiceMoney } from "../interfaces/interfaces";
 import { cleanServiceMoney, moneyOfRow, type ServiceMoneyInput } from "../lib/coLoadingServiceMoney";
 import { checklistFor, cleanChecklist, isChecklistDirection } from "../lib/coLoadingLog";
-import { DEFAULT_PLANNING_VOLUME_PCT, inlandWeightProblem, planningPctProblem } from "../lib/coLoadingSettings";
+import { DEFAULT_PLANNING_VOLUME_PCT, inlandWeightProblem, planningPctProblem, transitProblem } from "../lib/coLoadingSettings";
 import { coLoadingSettingRepository } from "../repositories/coLoadingSetting.repository";
 import { canManageServices, checkServiceInput, closedServiceError, sameLaneError, sameLaneService, servicesSeenBy, type CoLoadingServiceInput, type ServiceLane } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
@@ -25,6 +25,8 @@ const toItem = (r: CoLoadingServiceRecord): CoLoadingServiceItem => ({
   closedAt: r.closedAt?.toISOString() ?? null,
   closedByName: r.closedByName,
   inlandWeightKg: r.inlandWeightKg,
+  transitDays: r.transitDays,
+  hubDays: r.hubDays,
 });
 
 // Co-Loading Concept's services: listed as the module's tiles, made with New Service, closed and
@@ -115,6 +117,16 @@ class CoLoadingServiceService {
     if (problem) throw APIError.invalidArgument(problem);
     await this.requireOpen(id, companyId);
     const row = await repo.setInlandWeight(id, companyId, inlandWeightKg);
+    if (!row) throw APIError.notFound("Service not found");
+    return toItem(row);
+  }
+
+  /** Sets the days at sea and the days to the hub (S7); null takes one off. Not while the service is closed. */
+  async setTransit(id: string, transitDays: number | null, hubDays: number | null, companyId: string): Promise<CoLoadingServiceItem> {
+    const problem = transitProblem(transitDays, hubDays);
+    if (problem) throw APIError.invalidArgument(problem);
+    await this.requireOpen(id, companyId);
+    const row = await repo.setTransit(id, companyId, transitDays, hubDays);
     if (!row) throw APIError.notFound("Service not found");
     return toItem(row);
   }

@@ -75,6 +75,16 @@ class CoLoadingServiceRepository {
     return row ?? null;
   }
 
+  /** Sets the service's days at sea and days to the hub (Owl Council 2, S7). */
+  async setTransit(id: string, companyId: string, transitDays: number | null, hubDays: number | null): Promise<CoLoadingServiceRecord | null> {
+    const [row] = await db
+      .update(services)
+      .set({ transitDays, hubDays, updatedAt: new Date() })
+      .where(and(eq(services.id, id), eq(services.companyId, companyId), isNull(services.deletedAt)))
+      .returning();
+    return row ?? null;
+  }
+
   /** The new service; null when the company has a live one of that name already (any case). */
   async create(values: NewCoLoadingServiceRecord): Promise<CoLoadingServiceRecord | null> {
     const [row] = await db

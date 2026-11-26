@@ -2299,6 +2299,10 @@ export interface CoLoadingServiceItem {
   closedByName: string;
   /** A lower cargo weight for the inland leg between the port and the hub, in kg; null for none. */
   inlandWeightKg: number | null;
+  /** Days from departure to the port of discharge (Owl Council 2, S7); null while not known. */
+  transitDays: number | null;
+  /** Days from the arrival at the port until the cargo is available at the hub; null while not known. */
+  hubDays: number | null;
 }
 
 /** A service's money settings, for managers (Council Outlay 14, B4). */
@@ -2394,8 +2398,8 @@ export interface SailingMasterJob {
     vgmClosingTime: string;
     vessel: string;
     voyage: string;
-    /** Its containers as the Master Job shows them: number, seal and type. */
-    containers: { containerNumber: string; sealNumber: string; type: string }[];
+    /** Its containers as the Master Job shows them: number, seal, type and the shipments on each. */
+    containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[] }[];
     /** How many shipments are in it, the sailing's own or not. */
     shipmentCount: number;
   } | null;
@@ -2456,6 +2460,12 @@ export interface CoLoadingSailingItem {
   cutoffDate: string | null;
   /** The day the sailing leaves, YYYY-MM-DD; null while not known. Its ČNB rates value the box costs. */
   departureDate: string | null;
+  /**
+   * Its estimated arrival at the port of discharge and the day its cargo is available at the hub,
+   * from the departure and its service's transit days (Owl Council 2, S7); null where not known.
+   */
+  etaPort?: string | null;
+  availableAtHub?: string | null;
   /** Where it stands, set by hand: "open", "closed" (for cargo), "departed", "arrived" or "devanned". From "closed" on, linking asks for a reason. */
   stage: "open" | "closed" | "departed" | "arrived" | "devanned";
   /**

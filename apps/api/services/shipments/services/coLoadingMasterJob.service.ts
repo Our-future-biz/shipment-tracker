@@ -59,7 +59,8 @@ class CoLoadingMasterJobService {
         vgmClosingTime: detail.masterJob.vgmClosingTime ?? "",
         vessel: detail.masterJob.vessel,
         voyage: detail.masterJob.voyage,
-        containers: detail.containers.map((c) => ({ containerNumber: c.containerNumber, sealNumber: c.sealNumber, type: c.type })),
+        // With the houses on each: the manifest is one list per container (Owl Council 2, L12 / C8).
+        containers: detail.containers.map((c) => ({ containerNumber: c.containerNumber, sealNumber: c.sealNumber, type: c.type, shipmentIds: [...c.shipmentIds] })),
         shipmentCount: detail.shipments.length,
       },
       shipments: masterJobRows(shipments, detail ? detail.masterJob.id : null),

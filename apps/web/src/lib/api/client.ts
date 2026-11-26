@@ -3456,6 +3456,7 @@ export namespace shipments {
             this.coLoadingServiceGet = this.coLoadingServiceGet.bind(this)
             this.coLoadingServiceList = this.coLoadingServiceList.bind(this)
             this.coLoadingServiceInlandWeight = this.coLoadingServiceInlandWeight.bind(this)
+            this.coLoadingServiceTransit = this.coLoadingServiceTransit.bind(this)
             this.coLoadingServiceReopen = this.coLoadingServiceReopen.bind(this)
             this.coLoadingSettingsGet = this.coLoadingSettingsGet.bind(this)
             this.coLoadingSettingsSet = this.coLoadingSettingsSet.bind(this)
@@ -3465,6 +3466,7 @@ export namespace shipments {
             this.coLoadingServiceMoney = this.coLoadingServiceMoney.bind(this)
             this.coLoadingServiceMoneySet = this.coLoadingServiceMoneySet.bind(this)
             this.coLoadingServiceTrend = this.coLoadingServiceTrend.bind(this)
+            this.coLoadingServiceFillers = this.coLoadingServiceFillers.bind(this)
             this.coLoadingSailingLog = this.coLoadingSailingLog.bind(this)
             this.coLoadingSailingNotices = this.coLoadingSailingNotices.bind(this)
             this.coLoadingSailingMasterJob = this.coLoadingSailingMasterJob.bind(this)
@@ -4019,6 +4021,14 @@ export namespace shipments {
         /**
          * A manager sets a lower cargo weight for the service's inland leg, or takes it off (null).
          */
+        /**
+         * A manager sets the service's days at sea and days to the hub (Owl Council 2, S7).
+         */
+        public async coLoadingServiceTransit(id: string, params: { transitDays: number | null; hubDays: number | null }): Promise<{ service: interfaces.CoLoadingServiceItem }> {
+            const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}/transit`, JSON.stringify(params))
+            return await resp.json() as { service: interfaces.CoLoadingServiceItem }
+        }
+
         public async coLoadingServiceInlandWeight(id: string, params: { inlandWeightKg: number | null }): Promise<{ service: interfaces.CoLoadingServiceItem }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}/inland-weight`, JSON.stringify(params))
@@ -4050,6 +4060,15 @@ export namespace shipments {
         /**
          * The service's trend: its last sailings that have left. Managers only.
          */
+        /**
+         * Who fills the service's box, and who is missing (Owl Council 2, S12): its customers by W/M over its
+         * last eight sailings that left, and those not seen for four weeks. No money.
+         */
+        public async coLoadingServiceFillers(id: string): Promise<interfaces.ServiceFillers> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/services/${encodeURIComponent(id)}/fillers`)
+            return await resp.json() as interfaces.ServiceFillers
+        }
+
         public async coLoadingServiceTrend(id: string): Promise<interfaces.ServiceTrend> {
             const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/services/${encodeURIComponent(id)}/trend`)
             return await resp.json() as interfaces.ServiceTrend
@@ -17391,6 +17410,13 @@ export namespace interfaces {
         departureDate: string | null
 
         /**
+         * Its estimated arrival at the port of discharge and the day its cargo is available at the hub,
+         * from the departure and its service's transit days (Owl Council 2, S7); null where not known.
+         */
+        etaPort?: string | null
+        availableAtHub?: string | null
+
+        /**
          * Where it stands, set by hand: "open", "closed" (for cargo), "departed", "arrived" or "devanned". From "closed" on, linking asks for a reason.
          */
         stage: "open" | "closed" | "departed" | "arrived" | "devanned"
@@ -17460,6 +17486,16 @@ export namespace interfaces {
          * A lower cargo weight for the inland leg between the port and the hub, in kg; null for none.
          */
         inlandWeightKg: number | null
+
+        /**
+         * Days from departure to the port of discharge (Owl Council 2, S7); null while not known.
+         */
+        transitDays: number | null
+
+        /**
+         * Days from the arrival at the port until the cargo is available at the hub; null while not known.
+         */
+        hubDays: number | null
     }
 
     /**
@@ -17581,7 +17617,7 @@ export namespace interfaces {
             vgmClosingTime: string
             vessel: string
             voyage: string
-            containers: { containerNumber: string; sealNumber: string; type: string }[]
+            containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[] }[]
             shipmentCount: number
         } | null
         /**
@@ -31048,6 +31084,25 @@ export namespace interfaces {
     /**
      * A Master Job as the "From a master job" form shows it: its facts and container lines, and whether each is in the warehouse already.
      */
+    /**
+     * Who fills a service's box (Owl Council 2, S12).
+     */
+    export interface ServiceFillers {
+        sailings: number
+        from: string
+        to: string
+        totalWm: number
+        customers: {
+            customer: string
+            wm: number
+            sharePct: number
+            shipments: number
+            sailings: number
+            lastDeparture: string
+            notSeen: boolean
+        }[]
+    }
+
     export interface MasterJobBoxItem {
         id: string
         mczNumber: string

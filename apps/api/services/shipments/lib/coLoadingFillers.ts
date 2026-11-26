@@ -1,0 +1,86 @@
+// Who fills the box, and who is missing (Owl Council 2, S12): a service's customers by W/M over its
+// last eight sailings that left, and those not seen for four weeks - a call list. No money. Pure.
+
+export const FILLER_SAILINGS = 8;
+export const NOT_SEEN_DAYS = 28;
+
+export interface FillerSailing {
+  /** YYYY-MM-DD; the sailings counted are those that left. */
+  departureDate: string;
+  rows: readonly { customer: string; counted: boolean; freightTons: number }[];
+}
+
+export interface ServiceFiller {
+  customer: string;
+  /** W/M carried over the sailings counted. */
+  wm: number;
+  /** Its share of all the W/M carried, in %, one decimal. */
+  sharePct: number;
+  shipments: number;
+  /** On how many of the sailings counted. */
+  sailings: number;
+  /** Its last sailing's departure, YYYY-MM-DD. */
+  lastDeparture: string;
+  /** Its last sailing left more than four weeks ago: one to call. */
+  notSeen: boolean;
+}
+
+export interface ServiceFillers {
+  /** How many sailings were counted (at most eight), and their first and last departure; "" with none. */
+  sailings: number;
+  from: string;
+  to: string;
+  totalWm: number;
+  /** Most W/M first. */
+  customers: ServiceFiller[];
+}
+
+const round = (n: number, d: number) => Math.round(n * 10 ** d) / 10 ** d;
+const minus = (ymd: string, days: number) => {
+  const d = new Date(`${ymd}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - days);
+  return d.toISOString().slice(0, 10);
+};
+
+/** The last eight sailings that left (by departure, up to `today`), and who filled them. */
+export function serviceFillers(sailings: readonly FillerSailing[], today: string): ServiceFillers {
+  const left = sailings
+    .filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s.departureDate) && s.departureDate <= today)
+    .sort((a, b) => b.departureDate.localeCompare(a.departureDate))
+    .slice(0, FILLER_SAILINGS);
+  const by = new Map<string, { customer: string; wm: number; shipments: number; sailings: Set<string>; last: string }>();
+  let total = 0;
+  for (const s of left) {
+    for (const r of s.rows) {
+      if (!r.counted) continue;
+      const name = r.customer.replace(/\s+/g, " ").trim() || "(no customer)";
+      const key = name.toLowerCase();
+      const e = by.get(key) ?? { customer: name, wm: 0, shipments: 0, sailings: new Set<string>(), last: "" };
+      e.wm += r.freightTons || 0;
+      e.shipments += 1;
+      e.sailings.add(s.departureDate + "#" + left.indexOf(s));
+      if (s.departureDate > e.last) e.last = s.departureDate;
+      by.set(key, e);
+      total += r.freightTons || 0;
+    }
+  }
+  const cutoff = minus(today, NOT_SEEN_DAYS);
+  const customers = [...by.values()]
+    .map((e) => ({
+      customer: e.customer,
+      wm: round(e.wm, 2),
+      sharePct: total > 0 ? round((e.wm / total) * 100, 1) : 0,
+      shipments: e.shipments,
+      sailings: e.sailings.size,
+      lastDeparture: e.last,
+      notSeen: e.last < cutoff,
+    }))
+    .sort((a, b) => b.wm - a.wm || a.customer.localeCompare(b.customer));
+  return {
+    sailings: left.length,
+    from: left.at(-1)?.departureDate ?? "",
+    to: left[0]?.departureDate ?? "",
+    totalWm: round(total, 2),
+    customers,
+  };
+}

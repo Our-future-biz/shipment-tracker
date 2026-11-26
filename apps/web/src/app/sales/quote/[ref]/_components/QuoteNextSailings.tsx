@@ -6,7 +6,7 @@ import { BoxFillChip } from "@/app/co-loading/_components/BoxFillChip";
 import { SailingStagePill } from "@/app/co-loading/_components/SailingStageControl";
 import { freeWords } from "@/app/co-loading/_lib/attention";
 import { containersWords } from "@/app/co-loading/_lib/boxUtilization";
-import { CUTOFF_TONE, cutoffState, cutoffWords, sailingHref, sailingTitle } from "@/app/co-loading/_lib/sailings";
+import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, sailingHref, sailingTitle } from "@/app/co-loading/_lib/sailings";
 import { useCoLoadingServices } from "@/hooks/useCoLoadingServices";
 import type { interfaces } from "@/lib/api/client";
 import { businessToday, formatDate } from "@/lib/date";
@@ -105,7 +105,10 @@ export function QuoteNextSailings({ serviceId, direction, nextSailings, onPick, 
                       {formatDate(s.cutoffDate) || "—"}
                       {near && <span className={`block text-[11px] font-medium ${CUTOFF_TONE[cutoffState(s.cutoffDate, today)]}`}>{near}</span>}
                     </td>
-                    <td className={`${TD} tabular-nums`}>{formatDate(s.departureDate) || "—"}</td>
+                    <td className={`${TD} tabular-nums`}>
+                      {formatDate(s.departureDate) || "—"}
+                      {arrivalWords(s, formatDate) && <span className="block text-[11px] text-slate-500">{arrivalWords(s, formatDate)}</span>}
+                    </td>
                     <td className={TD}>{s.fill ? <BoxFillChip fill={s.fill} /> : "—"}</td>
                     <td className={`${TD} tabular-nums ${over ? "font-semibold text-red-600" : ""}`}>{freeWords(s.free)}</td>
                   </tr>

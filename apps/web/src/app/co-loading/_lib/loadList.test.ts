@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoxRow } from "./boxUtilization";
-import { loadListCells, loadListFileName, loadListMarks, loadListOf } from "./loadList";
+import { freightTermsOf, loadListCells, loadListFileName, loadListMarks, loadListOf, manifestCells, manifestsOf } from "./loadList";
 import { buildLoadListPdf } from "./loadListPdf";
 
 const sailing = { vessel: "MSC Anna", voyage: "445W", pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC", containerCount: 2, cutoffDate: "2026-12-03", departureDate: null };
@@ -74,8 +74,8 @@ describe("a sailing's load list (Council Outlay 14, A8)", () => {
     const cells = loadListCells(list);
     expect(cells[0]).toEqual(["Load list MSC Anna 445W"]);
     expect(cells[9]).toEqual(["Made on", "24.11.2026"]);
-    expect(cells[11]).toEqual(["No.", "Shipment", "House B/L", "Shipper", "Consignee", "Colli", "Packages", "Weight (kg)", "Volume (cbm)", "Cargo", "Marks", "Delivery"]);
-    expect(cells[13]).toEqual(["2", "CZLCL00000009", "", "Shanghai Tools Co.", "Alfa s.r.o.", "3", "Pallets", "400.5", "1.25", "Hand tools", "DG UN 1263 · class 3; Not stackable", ""]);
+    expect(cells[11]).toEqual(["No.", "Shipment", "House B/L", "Shipper", "Consignee", "Colli", "Packages", "Weight (kg)", "Volume (cbm)", "Cargo", "HS code", "Freight", "Marks", "Delivery"]);
+    expect(cells[13]).toEqual(["2", "CZLCL00000009", "", "Shanghai Tools Co.", "Alfa s.r.o.", "3", "Pallets", "400.5", "1.25", "Hand tools", "", "", "DG UN 1263 · class 3; Not stackable", ""]);
     expect(cells[14]!.slice(0, 9)).toEqual(["", "Total: 2 shipments", "", "", "", "15", "", "2350.5", "10.33"]);
     expect(cells[15]).toEqual(["", "1 cancelled, not on the list"]);
     expect(cells).toHaveLength(16);
@@ -107,5 +107,44 @@ describe("the load list as a PDF", () => {
     const doc = buildLoadListPdf(long);
     expect(doc.getNumberOfPages()).toBeGreaterThan(2);
     expect(doc.output("arraybuffer").byteLength).toBeGreaterThan(5000);
+  });
+});
+
+// Owl Council 2, L12 / C8: the load list was not yet a manifest.
+describe("the manifest", () => {
+  const sailingOf = { vessel: "MSC Anna", voyage: "445W", pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC", containerCount: 2, cutoffDate: null, departureDate: null };
+  const ship = (id: string, more = {}) => ({ id, jobNumber: id, houseBolNumber: `HBL-${id}`, shipper: "Shanghai Tools", consignee: "Alfa s.r.o.", typeOfPackages: "Pallets", cargoDescription: "Hand tools", hsCode: "8205", incotermOrigin: "FOB", deliveryAddress: "", ...more });
+  const rows = [row({ shipmentId: "a", jobNumber: "a", colli: 2, weightKg: 300 }), row({ shipmentId: "b", jobNumber: "b", colli: 1, weightKg: 100 }), row({ shipmentId: "c", jobNumber: "c", colli: 1, weightKg: 50 })];
+  const mj = { mczNumber: "MCZCONSOL00000030", masterBolNumber: "MEDU1234567", bookingNumber: "BKG-77", containers: [{ containerNumber: "MSCU6119027", sealNumber: "CZ0084412", type: "40' HC", shipmentIds: ["a"] }, { containerNumber: "TGHU1111110", sealNumber: "", type: "40' HC", shipmentIds: ["b"] }] };
+
+  it("reads prepaid or collect from the Incoterm", () => {
+    expect(freightTermsOf("FOB")).toBe("Collect (FOB)");
+    expect(freightTermsOf("cif")).toBe("Prepaid (CIF)");
+    expect(freightTermsOf("DAP Prague")).toBe("Prepaid (DAP)");
+    expect(freightTermsOf("")).toBe("");
+  });
+
+  it("is one list per container of the master job, its number, seal, Master B/L and booking among the facts, and a last list for the rest", () => {
+    const lists = manifestsOf(sailingOf, "Import from Shanghai", [ship("a"), ship("b"), ship("c")], rows, mj, "2026-11-26");
+    expect(lists.map((l) => [l.title, l.rows.map((r) => r.jobNumber)])).toEqual([
+      ["Manifest MSC Anna 445W — MSCU6119027", ["a"]],
+      ["Manifest MSC Anna 445W — TGHU1111110", ["b"]],
+      ["Manifest MSC Anna 445W — not on a container yet", ["c"]],
+    ]);
+    expect(lists[0]!.facts.slice(-4)).toEqual([["Container", "MSCU6119027 · 40' HC"], ["Seal", "CZ0084412"], ["Master B/L", "MEDU1234567"], ["Booking", "BKG-77"]]);
+    expect(lists[0]!.rows[0]).toMatchObject({ houseBol: "HBL-a", hsCode: "8205", freight: "Collect (FOB)", missing: [] });
+    expect(manifestCells(lists).filter((r) => r[0]?.startsWith("Manifest"))).toHaveLength(3);
+    expect(buildLoadListPdf(lists).getNumberOfPages()).toBe(3);
+  });
+
+  it("is one list, saying so, without a master job", () => {
+    const [only] = manifestsOf(sailingOf, "Import from Shanghai", [ship("a")], rows.slice(0, 1), null, "2026-11-26");
+    expect(only!.title).toBe("Manifest MSC Anna 445W");
+    expect(only!.facts).toContainEqual(["Master job", "none linked"]);
+  });
+
+  it("names what a house's line still lacks", () => {
+    const [list] = manifestsOf(sailingOf, "S", [ship("a", { hsCode: "", incotermOrigin: "", houseBolNumber: null })], rows.slice(0, 1), null, "2026-11-26");
+    expect(list!.rows[0]!.missing).toEqual(["House B/L", "HS code", "Prepaid / collect (Incoterm)"]);
   });
 });

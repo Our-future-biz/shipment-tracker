@@ -18,7 +18,7 @@ const HEAD = "#eef2ff";
 const UNICODE_FACE = "DejaVuSans";
 
 /** Column widths in mm, in the order of LOAD_LIST_COLUMNS; they add up to the page's width. */
-const WIDTHS = [8, 28, 24, 36, 36, 11, 18, 19, 21, 30, 22, 24] as const;
+const WIDTHS = [8, 24, 22, 30, 30, 10, 16, 17, 18, 26, 16, 14, 20, 26] as const;
 const RIGHT = new Set([0, 5, 7, 8]);
 
 export interface PdfFonts {
@@ -65,12 +65,15 @@ const cellsOf = (r: LoadListRow): string[] => [
   r.weightKg > 0 ? r.weightKg.toLocaleString("en-US", { maximumFractionDigits: 1 }) : "",
   r.volumeCbm > 0 ? r.volumeCbm.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "",
   r.cargo,
+  r.hsCode,
+  r.freight,
   r.marks.join(", "),
   r.delivery,
 ];
 
-/** The load list as a PDF document. */
-export function buildLoadListPdf(list: LoadList, fonts?: PdfFonts): jsPDF {
+/** The load list as a PDF document - or several (a manifest per container), each starting on a page of its own. */
+export function buildLoadListPdf(lists: LoadList | readonly LoadList[], fonts?: PdfFonts): jsPDF {
+  const all = Array.isArray(lists) ? (lists as readonly LoadList[]) : [lists as LoadList];
   const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "landscape", compress: true });
   let face = "helvetica";
   if (fonts) {
@@ -86,7 +89,9 @@ export function buildLoadListPdf(list: LoadList, fonts?: PdfFonts): jsPDF {
     doc.setFontSize(size);
     doc.setTextColor(colour);
   };
-  doc.setProperties({ title: toHelvetica(list.title) });
+  doc.setProperties({ title: toHelvetica(all[0]?.title ?? "Load list") });
+  all.forEach((list, n) => {
+  if (n > 0) doc.addPage();
 
   // ── Title and the sailing's facts, four to a line ──
   font("bold", 16);
@@ -131,11 +136,11 @@ export function buildLoadListPdf(list: LoadList, fonts?: PdfFonts): jsPDF {
     doc.line(MARGIN, y, MARGIN + WIDTH, y);
   };
   head();
-  if (list.rows.length === 0) drawRow(["", "No shipments in the box yet.", "", "", "", "", "", "", "", "", "", ""]);
+  if (list.rows.length === 0) drawRow(["", "No shipments in the box yet.", "", "", "", "", "", "", "", "", "", "", "", ""]);
   list.rows.forEach((r) => drawRow(cellsOf(r)));
   const t = list.totals;
   drawRow(
-    ["", `Total: ${t.shipments} ${t.shipments === 1 ? "shipment" : "shipments"}`, "", "", "", t.colli.toLocaleString("en-US"), "", t.weightKg.toLocaleString("en-US", { maximumFractionDigits: 1 }), t.volumeCbm.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), "", "", ""],
+    ["", `Total: ${t.shipments} ${t.shipments === 1 ? "shipment" : "shipments"}`, "", "", "", t.colli.toLocaleString("en-US"), "", t.weightKg.toLocaleString("en-US", { maximumFractionDigits: 1 }), t.volumeCbm.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), "", "", "", "", ""],
     true,
   );
   if (list.cancelled > 0) {
@@ -165,6 +170,7 @@ export function buildLoadListPdf(list: LoadList, fonts?: PdfFonts): jsPDF {
     doc.line(x, y, x + WIDTH / 3 - 12, y);
     doc.text(label, x, y + 4);
   });
+  });
 
   const pages = doc.getNumberOfPages();
   for (let page = 1; page <= pages; page++) {
@@ -177,10 +183,11 @@ export function buildLoadListPdf(list: LoadList, fonts?: PdfFonts): jsPDF {
 }
 
 /** Makes the load list's PDF in the browser and hands it to the user as a download. Without the font files it is still made, in Helvetica. */
-export async function downloadLoadListPdf(list: LoadList): Promise<void> {
+export async function downloadLoadListPdf(list: LoadList | readonly LoadList[], fileName?: string): Promise<void> {
   const fonts = await Promise.all([fontFile("/fonts/DejaVuSans.ttf"), fontFile("/fonts/DejaVuSans-Bold.ttf")]).then(
     ([regular, bold]) => ({ regular, bold }),
     () => undefined,
   );
-  buildLoadListPdf(list, fonts).save(`${loadListFileName(list.title)}.pdf`);
+  const first = Array.isArray(list) ? (list as readonly LoadList[])[0] : (list as LoadList);
+  buildLoadListPdf(list, fonts).save(fileName ?? `${loadListFileName(first?.title ?? "Load list")}.pdf`);
 }

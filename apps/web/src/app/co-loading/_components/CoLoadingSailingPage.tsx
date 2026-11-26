@@ -10,7 +10,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { businessToday, formatDate } from "@/lib/date";
 import { BTN, CARD, EMPTY, LABEL_TEXT, PAGE_TITLE, REF } from "@/styles/ui";
 import { containersWords, fillOfBox } from "../_lib/boxUtilization";
-import { SAILING_TABS, sailingTabOf, sailingTabsFor, sailingTitle } from "../_lib/sailings";
+import { arrivalWords, SAILING_TABS, sailingTabOf, sailingTabsFor, sailingTitle } from "../_lib/sailings";
 import { canManageServices } from "../_lib/services";
 import { profitGlance, sailingProfitOf } from "../_lib/earnings";
 import { sailingAttention } from "../_lib/attention";
@@ -143,7 +143,13 @@ export function CoLoadingSailingPage() {
                 <Fact label="HUB">{text(sailing.hub)}</Fact>
                 <Fact label="Box utilization">{box ? <BoxFillChip fill={fillOfBox(box)} /> : text(null)}</Fact>
                 {/* One fact for the two dates, so a manager's Profit closes the second row instead of standing alone on a third. */}
-                <Fact label="Cut-off · Departure">{text(`${formatDate(sailing.cutoffDate) || "—"} · ${formatDate(sailing.departureDate) || "—"}`)}</Fact>
+                <Fact label="Cut-off · Departure">
+                  {/* The arrival from the service's transit days (Owl Council 2, S7), under the dates: an estimate, not the carrier's ETA. */}
+                  <span className="flex min-w-0 flex-col">
+                    {text(`${formatDate(sailing.cutoffDate) || "—"} · ${formatDate(sailing.departureDate) || "—"}`)}
+                    {arrivalWords(sailing, formatDate) && <span className="truncate text-[12px] font-normal text-slate-500" title={arrivalWords(sailing, formatDate)}>{arrivalWords(sailing, formatDate)}</span>}
+                  </span>
+                </Fact>
                 {isManager && (
                   <Fact label="Profit">
                     {profit ? (

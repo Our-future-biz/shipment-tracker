@@ -13,7 +13,7 @@ import { BTN_PRIMARY, CARD, EMPTY_STATE, HEADING, LINK, REF, TD, TH } from "@/st
 import { containersWords } from "../_lib/boxUtilization";
 import { profitGlance } from "../_lib/earnings";
 import { SailingStagePill } from "./SailingStageControl";
-import { CUTOFF_TONE, cutoffState, cutoffWords, nextSailingStart, sailingHref, sailingsInOrder } from "../_lib/sailings";
+import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, nextSailingStart, sailingHref, sailingsInOrder } from "../_lib/sailings";
 import { canManageServices } from "../_lib/services";
 import { BoxFillChip } from "./BoxFillChip";
 import { CreateSailingModal } from "./CreateSailingModal";
@@ -146,6 +146,8 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
                   <td className={`${TD} whitespace-nowrap tabular-nums`}>
                     {formatDate(s.departureDate) || "—"}
                     {left && <span className="ml-1.5 text-[11px] font-medium">left</span>}
+                    {/* The arrival from the service's transit days (Owl Council 2, S7). */}
+                    {arrivalWords(s, formatDate) && <span className="block text-[11px] text-slate-500">{arrivalWords(s, formatDate)}</span>}
                   </td>
                   {isManager && <td className={`${TD} whitespace-nowrap text-right tabular-nums`}>{profitsLoading ? "…" : <ProfitCell profit={profits.get(s.id)} />}</td>}
                   <td className={`${TD} whitespace-nowrap text-slate-500`}>

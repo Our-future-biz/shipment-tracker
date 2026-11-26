@@ -17,7 +17,7 @@ import {
 import { apiErrorMessage } from "@/lib/api";
 import { useDebounced } from "@/hooks/useDebounced";
 import { useShipments, type ShipmentItem } from "@/hooks/useShipments";
-import { useCoLoadingSailings, useSailingCandidates, useSailingRemoved, useSailingShipmentFacts, useSailingShipmentLinks, useSailingUtilization, type CoLoadingSailing } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingSailings, useSailingCandidates, useSailingMasterJob, useSailingRemoved, useSailingShipmentFacts, useSailingShipmentLinks, useSailingUtilization, type CoLoadingSailing } from "@/hooks/useCoLoadingServices";
 import { linkedCount } from "@/app/shipments/_components/MasterJobDialog";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
@@ -30,7 +30,7 @@ import { useMessages } from "@/lib/toast";
 import { ADD_BTN, EMPTY_STATE, HINT, LINK, MODAL_TITLE, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 import { sinceLinkedWords, boxCargoOf, cutoffWarning, oddInBox, oddWarning, overfillWarning, removedReasonWords, tableCbm, tableKg, type BoxUtilization } from "../_lib/boxUtilization";
 import { downloadCsv } from "@/lib/csv";
-import { loadListCells, loadListFileName, loadListOf } from "../_lib/loadList";
+import { loadListCells, loadListFileName, loadListOf, manifestCells, manifestsOf } from "../_lib/loadList";
 import { downloadLoadListPdf } from "../_lib/loadListPdf";
 import { LOAD_STATE_HINT, LOAD_STATE_LABEL, LOAD_STATE_TONE, LOAD_STATES, loadStateOf, marksLine, moveWords, type LoadState } from "../_lib/loadState";
 import { linkNeedsReason, nextSailingAfter, SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf, statusBeforeDeparture } from "../_lib/sailings";
@@ -173,15 +173,22 @@ export function SailingShipmentsTab({
   const factsUnread = factsFailed ? `What the shipments hold could not be read - ${apiErrorMessage(factsError)}.` : null;
   const [copying, setCopying] = useState(false);
   const [listBusy, setListBusy] = useState(false);
+  // The sailing's Master Job: the manifest is one list per container of it (Owl Council 2, L12 / C8).
+  const { data: masterJobData } = useSailingMasterJob(sailing.id);
+  // A house's manifest line: ready, or what it still lacks - read from the same model the lists are made from.
+  const manifestOf = new Map(box ? loadListOf(sailing, serviceLabel, linked, box.rows, businessToday(), formatDate).rows.map((r) => [r.jobNumber, r.missing]) : []);
   // The load list (A8) is made from what is on screen: the shipments' own fields and the box's figures.
-  const makeList = async (kind: "pdf" | "csv") => {
+  const makeList = async (kind: "pdf" | "csv" | "manifestPdf" | "manifestCsv") => {
     if (!box) return;
     const list = loadListOf(sailing, serviceLabel, linked, box.rows, businessToday(), formatDate);
+    const manifests = kind.startsWith("manifest") ? manifestsOf(sailing, serviceLabel, linked, box.rows, masterJobData?.masterJob ?? null, businessToday(), formatDate) : [];
     setListBusy(true);
     try {
       if (kind === "pdf") await downloadLoadListPdf(list);
-      else downloadCsv(`${loadListFileName(list.title)}.csv`, loadListCells(list));
-      message.success(`${list.title} downloaded`);
+      else if (kind === "csv") downloadCsv(`${loadListFileName(list.title)}.csv`, loadListCells(list));
+      else if (kind === "manifestPdf") await downloadLoadListPdf(manifests, `${loadListFileName(`Manifest ${name}`)}.pdf`);
+      else downloadCsv(`${loadListFileName(`Manifest ${name}`)}.csv`, manifestCells(manifests));
+      message.success(kind.startsWith("manifest") ? `Manifest ${name} downloaded (${manifests.length} ${manifests.length === 1 ? "list" : "lists"})` : `${list.title} downloaded`);
     } catch {
       // Made in the browser, not by the server: there are no server's words to show.
       message.error(`The load list's ${kind === "pdf" ? "PDF" : "CSV file"} could not be made. Try again.`);
@@ -212,8 +219,12 @@ export function SailingShipmentsTab({
               items: [
                 { key: "pdf", label: "PDF" },
                 { key: "csv", label: "Excel (CSV file)" },
+                { type: "divider" },
+                // One list per container of the Master Job, with its number, seal, Master B/L, House B/Ls, HS codes and prepaid / collect. Nothing is filed from the app.
+                { key: "manifestPdf", label: "Manifest PDF (a list per container)" },
+                { key: "manifestCsv", label: "Manifest, Excel (CSV file)" },
               ],
-              onClick: ({ key }) => void makeList(key === "pdf" ? "pdf" : "csv"),
+              onClick: ({ key }) => void makeList(key as "pdf" | "csv" | "manifestPdf" | "manifestCsv"),
             }}
           >
             <Button size="small" icon={<FileTextOutlined />} loading={listBusy}>
@@ -360,6 +371,17 @@ export function SailingShipmentsTab({
                   <Link href={`/shipments/${s.id}`} className={`${REF} ${LINK} font-semibold`}>
                     {s.jobNumber}
                   </Link>
+                  {/* Manifest ready, or what it still lacks (Owl Council 2, L12) - for the counted shipments in the box. */}
+                  {manifestOf.has(s.jobNumber) && (
+                    <Tooltip title={manifestOf.get(s.jobNumber)!.length ? `Manifest: missing ${manifestOf.get(s.jobNumber)!.join(", ")}` : "Manifest ready: House B/L, parties, cargo, HS code, prepaid / collect and figures are there"}>
+                      <span
+                        className={`ml-1.5 rounded px-1 py-0.5 text-[10px] font-semibold ${manifestOf.get(s.jobNumber)!.length ? "bg-slate-100 text-slate-600" : "bg-emerald-100 text-emerald-700"}`}
+                        role="note"
+                      >
+                        {manifestOf.get(s.jobNumber)!.length ? `manifest: ${manifestOf.get(s.jobNumber)!.length} missing` : "manifest ready"}
+                      </span>
+                    </Tooltip>
+                  )}
                   {differs && (
                     <Tooltip title={differs}>
                       <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-700" role="note" aria-label={`Differs from the sailing: ${differs}`}>

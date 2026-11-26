@@ -125,6 +125,15 @@ export function useCoLoadingInlandWeight(serviceId: string) {
   });
 }
 
+/** A manager sets a service's days at sea and days to the hub (Owl Council 2, S7): its sailings show their arrival. */
+export function useCoLoadingTransit(serviceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { transitDays: number | null; hubDays: number | null }) => api.shipments.coLoadingServiceTransit(serviceId, v),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments"] })]),
+  });
+}
+
 /** One service, for its own page. */
 export function useCoLoadingService(id: string) {
   const isId = isUuid(id);
@@ -524,6 +533,12 @@ export function useServiceMoney(serviceId: string, enabled: boolean) {
 }
 
 /** A service's trend (Council Outlay 14, B5), for managers: live figures, read again when the page is looked at. */
+/** Who fills the service's box, and who is missing (Owl Council 2, S12). No money: for everyone. */
+export function useServiceFillers(serviceId: string) {
+  const query = useQuery({ queryKey: [...LIST_KEY, "service-fillers", serviceId], queryFn: () => api.shipments.coLoadingServiceFillers(serviceId), enabled: isUuid(serviceId), staleTime: 60_000 });
+  return { fillers: query.data ?? null, isLoading: query.isLoading, isError: query.isError };
+}
+
 export function useServiceTrend(serviceId: string, enabled: boolean) {
   const query = useQuery({ queryKey: [...LIST_KEY, "service-trend", serviceId], queryFn: () => api.shipments.coLoadingServiceTrend(serviceId), enabled: enabled && isUuid(serviceId), staleTime: 0, refetchOnWindowFocus: true });
   return { trend: query.data ?? null, isLoading: query.isLoading, isError: query.isError };

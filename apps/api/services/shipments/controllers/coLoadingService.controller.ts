@@ -3,6 +3,7 @@ import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { requireRole } from "../../../lib/rbac";
 import type { CoLoadingServiceItem, CoLoadingSettings, ServiceMoney, ServiceTrend } from "../interfaces/interfaces";
+import type { ServiceFillers } from "../lib/coLoadingFillers";
 import { coLoadingSailingService } from "../services/coLoadingSailing.service";
 import { coLoadingServiceService as service } from "../services/coLoadingService.service";
 
@@ -112,6 +113,24 @@ export const coLoadingServiceTrend = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/services/:id/trend" },
   async ({ id }: { id: string }): Promise<ServiceTrend> => {
     return coLoadingSailingService.trend(id, managers().companyID);
+  },
+);
+
+// Who fills the service's box, and who is missing (Owl Council 2, S12): its customers by W/M over its
+// last eight sailings that left, and those not seen for four weeks, as a call list. No money.
+export const coLoadingServiceFillers = api(
+  { expose: true, auth: true, method: "GET", path: "/co-loading/services/:id/fillers" },
+  async ({ id }: { id: string }): Promise<ServiceFillers> => {
+    return coLoadingSailingService.fillers(id, getAuthData()!.companyID);
+  },
+);
+
+// A manager sets the service's days at sea and days to the hub (Owl Council 2, S7): every sailing then
+// shows its ETA at the port and the day its cargo is available at the hub. Null takes one off.
+export const coLoadingServiceTransit = api(
+  { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id/transit" },
+  async ({ id, transitDays, hubDays }: { id: string; transitDays: number | null; hubDays: number | null }): Promise<{ service: CoLoadingServiceItem }> => {
+    return { service: await service.setTransit(id, transitDays, hubDays, managers().companyID) };
   },
 );
 
