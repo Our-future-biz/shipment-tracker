@@ -89,6 +89,8 @@ export function codeOf(category: string): string {
 export type CostBasket = "inland" | "other" | "box" | "master_job";
 
 export interface MoneyBuyRow {
+  /** The row's id: a selling row copied from it names it (sourceBuyId). Left out where it is not known. */
+  id?: string;
   category: string;
   estQty: string | null;
   estAmount: string | null;
@@ -106,6 +108,10 @@ export interface MoneySellRow {
   amount: string | null;
   currency: string;
   invoice: boolean;
+  /** The master job cost line it re-invoices: written with a share that is sold on at cost (demurrage). */
+  sourceMasterJobRef?: string | null;
+  /** The buying row it was copied from ("Copy from buying"). */
+  sourceBuyId?: string | null;
 }
 
 /**
@@ -158,8 +164,16 @@ export function coLoadingMoney(buying: readonly MoneyBuyRow[], selling: readonly
     if (value !== null) baskets[basket] += value;
   }
 
+  // A master job's cost sold on to the shipment (Owl Council 2, F2): its buying share is the box's cost,
+  // counted there and left out here - so its selling is left out too. Counted alone, 800 EUR of
+  // demurrage passed on at cost read as 800 EUR of profit. Such a selling row is the one written with
+  // a sold-at-cost share (it names the master job's line), or one copied from a master job's share.
+  const masterJobBuyIds = new Set(buying.filter((r) => r.sourceMasterJobRef && r.id).map((r) => r.id!));
+  const passedOn = (r: MoneySellRow) => !!r.sourceMasterJobRef || (!!r.sourceBuyId && masterJobBuyIds.has(r.sourceBuyId));
+
   let sellingCzk = 0;
   let invoicedCzk = 0;
+  let passedOnCzk = 0;
   let sellingLines = 0;
   let untickedLines = 0;
   for (const r of selling) {
@@ -167,6 +181,10 @@ export function coLoadingMoney(buying: readonly MoneyBuyRow[], selling: readonly
     if (!amount) continue;
     if (!r.invoice) {
       untickedLines++;
+      continue;
+    }
+    if (passedOn(r)) {
+      passedOnCzk += czk(amount, r.currency || "CZK") ?? 0;
       continue;
     }
     sellingLines++;
@@ -183,6 +201,7 @@ export function coLoadingMoney(buying: readonly MoneyBuyRow[], selling: readonly
     otherCzk: round2(baskets.other),
     ownBoxCzk: round2(baskets.box),
     masterJobCzk: round2(baskets.master_job),
+    passedOnCzk: round2(passedOnCzk),
     sellingLines,
     untickedLines,
     unrecognisedLines,

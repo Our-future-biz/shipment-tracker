@@ -31,6 +31,10 @@ export const coLoadingServiceTable = pgTable(
     // before the box, in EUR: rows below it are marked on Earnings; null for none.
     defaultBoxCosts: jsonb("default_box_costs").$type<{ kind: string; amount: number | null; currency: string; note: string }[]>(),
     minEarningPerWm: numeric("min_earning_per_wm", { precision: 14, scale: 2 }),
+    // Who last saved these money settings, as named then, and when (Owl Council 2, F11): a minimum
+    // lowered at month-end is somebody's. "" and null while nobody has, or from before this was kept.
+    moneyUpdatedByName: text("money_updated_by_name").notNull().default(""),
+    moneyUpdatedAt: timestamp("money_updated_at", { withTimezone: true }),
     // Who made it, as named then; none for the service the module starts with.
     createdById: uuid("created_by_id"),
     createdByName: text("created_by_name").notNull().default(""),

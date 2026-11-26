@@ -19,6 +19,8 @@ export interface ShipmentMoney {
   otherCzk: number;
   ownBoxCzk: number;
   masterJobCzk: number;
+  /** Selling that passes a master job's cost on: left out of `sellingCzk` (Owl Council 2, F2). Left out by an older answer. */
+  passedOnCzk?: number;
   sellingLines: number;
   untickedLines: number;
   unrecognisedLines: number;
@@ -90,6 +92,7 @@ export function sailingEarnings(
       beforeBox: of((m?.sellingCzk ?? 0) - (m?.inlandCzk ?? 0) - (m?.otherCzk ?? 0)),
       ownBox: of(m?.ownBoxCzk ?? 0),
       masterJob: of(m?.masterJobCzk ?? 0),
+      passedOn: of(m?.passedOnCzk ?? 0),
       boxShare: null,
       profit: null,
       noShare: box.set && s.counted && !(s.freightTons > 0),
@@ -174,6 +177,7 @@ export function sailingEarnings(
       beforeBox,
       ownBox: sum((r) => r.ownBox),
       masterJob: sum((r) => r.masterJob),
+      passedOn: sum((r) => r.passedOn ?? { czk: 0, eur: 0 }),
       boxCosts: box.set ? box.total : null,
       profit,
       marginPct: profit ? marginOf(profit, selling) : null,

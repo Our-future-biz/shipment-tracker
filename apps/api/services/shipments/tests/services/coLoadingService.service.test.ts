@@ -195,7 +195,7 @@ describe("a service's money settings (Council Outlay 14, B4)", () => {
 
   it("reads them from the service of the caller's company, and none where it has none", async () => {
     repo.get.mockResolvedValue(row({ defaultBoxCosts: null, minEarningPerWm: "85.50" }));
-    expect(await service.money(SERVICE, COMPANY)).toEqual({ defaultBoxCosts: null, minEarningPerWm: 85.5 });
+    expect(await service.money(SERVICE, COMPANY)).toEqual({ defaultBoxCosts: null, minEarningPerWm: 85.5, updatedByName: "", updatedAt: null });
     expect(repo.get).toHaveBeenCalledWith(SERVICE, COMPANY);
   });
 
@@ -209,7 +209,10 @@ describe("a service's money settings (Council Outlay 14, B4)", () => {
         { kind: "destination", amount: null, currency: "EUR", note: "" },
       ],
       minEarningPerWm: 80,
-    });
+    }, "");
+    // With who saves them, kept by name (Owl Council 2, F11).
+    await service.saveMoney(SERVICE, { defaultBoxCosts: null, minEarningPerWm: 60 }, COMPANY, "u-manager");
+    expect(repo.setMoney).toHaveBeenLastCalledWith(SERVICE, COMPANY, { defaultBoxCosts: null, minEarningPerWm: 60 }, "Jana Nová");
     expect(saved.minEarningPerWm).toBe(80);
   });
 

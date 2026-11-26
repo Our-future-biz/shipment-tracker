@@ -182,8 +182,11 @@ class CoLoadingSailingService {
     // The rates are asked for only once a cost is set.
     const day = stored.some((s) => s.amount !== null) ? await ratesOn(sailing.departureDate) : null;
     const earnings = sailingEarnings(box.rows, await moneyOf(linked), mastersOf(linked), boxCostsOf(sailing.containerCount, stored, day, sailing.departureDate), box.fullPct);
+    // The containers whose costs are the service's defaults still (Owl Council 2, F9): they have an amount, and no person has set one.
+    const confirmed = new Set(await boxCostRepo.costedContainers(sailing.id, companyId));
+    const unconfirmedContainers = [...new Set(stored.filter((s) => s.amount !== null && s.containerNo <= sailing.containerCount && !confirmed.has(s.containerNo)).map((s) => s.containerNo))].sort((a, b) => a - b);
     // The service's minimum earning per W/M marks the rows below it (Council Outlay 14, B4).
-    return withFloor(earnings, (await coLoadingServiceService.money(sailing.serviceId, companyId)).minEarningPerWm);
+    return { ...withFloor(earnings, (await coLoadingServiceService.money(sailing.serviceId, companyId)).minEarningPerWm), unconfirmedContainers };
   }
 
   /**

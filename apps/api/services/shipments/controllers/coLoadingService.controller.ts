@@ -102,7 +102,8 @@ interface ServiceMoneyRequest {
 export const coLoadingServiceMoneySet = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id/money" },
   async ({ id, defaultBoxCosts, minEarningPerWm }: ServiceMoneyRequest): Promise<ServiceMoney> => {
-    return service.saveMoney(id, { defaultBoxCosts, minEarningPerWm }, managers().companyID);
+    const actor = managers();
+    return service.saveMoney(id, { defaultBoxCosts, minEarningPerWm }, actor.companyID, actor.userID);
   },
 );
 

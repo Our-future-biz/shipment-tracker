@@ -55,7 +55,7 @@ describe("a service's money and trend, asked for over the API", () => {
     await call("coLoadingServiceTrend");
     await call("coLoadingServiceInlandWeight", { inlandWeightKg: null });
     expect(services.money).toHaveBeenCalledWith("s1", COMPANY);
-    expect(services.saveMoney).toHaveBeenCalledWith("s1", money, COMPANY);
+    expect(services.saveMoney).toHaveBeenCalledWith("s1", money, COMPANY, expect.any(String));
     expect(sailings.trend).toHaveBeenCalledWith("s1", COMPANY);
     expect(sailings.setInlandWeight).toHaveBeenCalledWith("s1", null, COMPANY);
   });

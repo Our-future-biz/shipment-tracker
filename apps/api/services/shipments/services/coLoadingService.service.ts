@@ -99,11 +99,12 @@ class CoLoadingServiceService {
   }
 
   /** A manager sets the box costs a new sailing starts with and the minimum earning per W/M. Sailings that exist keep their own box costs. */
-  async saveMoney(id: string, input: ServiceMoneyInput, companyId: string): Promise<ServiceMoney> {
+  async saveMoney(id: string, input: ServiceMoneyInput, companyId: string, userId?: string): Promise<ServiceMoney> {
     const cleaned = cleanServiceMoney(input);
     if ("error" in cleaned) throw APIError.invalidArgument(cleaned.error);
     await this.row(id, companyId);
-    const row = await repo.setMoney(id, companyId, cleaned.money);
+    // Who saved them is kept (Owl Council 2, F11): a minimum lowered and put back is somebody's.
+    const row = await repo.setMoney(id, companyId, cleaned.money, userId ? await userNameOf(userId) : "");
     if (!row) throw APIError.notFound("Service not found");
     return moneyOfRow(row);
   }

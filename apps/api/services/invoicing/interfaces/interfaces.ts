@@ -2052,6 +2052,8 @@ export interface CoLoadingMoneyItem {
   ownBoxCzk: number;
   /** Its shares of a master job's costs: NOT counted in Earnings either. */
   masterJobCzk: number;
+  /** Its selling rows that pass a master job's cost on (sold at cost, or copied from a share): NOT counted in selling, as their cost is not counted either. */
+  passedOnCzk: number;
   /** How many selling rows with a value are ticked "Invoice", and how many are not ticked. */
   sellingLines: number;
   untickedLines: number;

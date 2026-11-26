@@ -55,10 +55,11 @@ class CoLoadingServiceRepository {
   }
 
   /** Sets the service's default box costs and its minimum earning per W/M (EUR); null clears each. The service as it is now, null when not found. */
-  async setMoney(id: string, companyId: string, money: { defaultBoxCosts: { kind: string; amount: number | null; currency: string; note: string }[] | null; minEarningPerWm: number | null }): Promise<CoLoadingServiceRecord | null> {
+  async setMoney(id: string, companyId: string, money: { defaultBoxCosts: { kind: string; amount: number | null; currency: string; note: string }[] | null; minEarningPerWm: number | null }, byName = ""): Promise<CoLoadingServiceRecord | null> {
+    const at = new Date();
     const [row] = await db
       .update(services)
-      .set({ defaultBoxCosts: money.defaultBoxCosts, minEarningPerWm: money.minEarningPerWm === null ? null : String(money.minEarningPerWm), updatedAt: new Date() })
+      .set({ defaultBoxCosts: money.defaultBoxCosts, minEarningPerWm: money.minEarningPerWm === null ? null : String(money.minEarningPerWm), moneyUpdatedByName: byName, moneyUpdatedAt: at, updatedAt: at })
       .where(and(eq(services.id, id), eq(services.companyId, companyId), isNull(services.deletedAt)))
       .returning();
     return row ?? null;

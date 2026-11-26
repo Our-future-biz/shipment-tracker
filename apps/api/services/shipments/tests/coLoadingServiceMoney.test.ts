@@ -30,8 +30,10 @@ describe("a service's money settings (Council Outlay 14, B4)", () => {
   });
 
   it("reads a stored service's settings, and none from a service that has none", () => {
-    expect(moneyOfRow({ defaultBoxCosts: null, minEarningPerWm: "85.50" })).toEqual({ defaultBoxCosts: null, minEarningPerWm: 85.5 });
-    expect(moneyOfRow({})).toEqual({ defaultBoxCosts: null, minEarningPerWm: null });
+    expect(moneyOfRow({ defaultBoxCosts: null, minEarningPerWm: "85.50" })).toEqual({ defaultBoxCosts: null, minEarningPerWm: 85.5, updatedByName: "", updatedAt: null });
+    expect(moneyOfRow({})).toEqual({ defaultBoxCosts: null, minEarningPerWm: null, updatedByName: "", updatedAt: null });
+    // Who saved them last, and when (Owl Council 2, F11).
+    expect(moneyOfRow({ minEarningPerWm: "60.00", moneyUpdatedByName: "Jana Nová", moneyUpdatedAt: new Date("2026-11-26T10:00:00Z") })).toMatchObject({ updatedByName: "Jana Nová", updatedAt: "2026-11-26T10:00:00.000Z" });
   });
 
   it("marks the rows that earn less per W/M than the minimum, and none where that cannot be said", () => {

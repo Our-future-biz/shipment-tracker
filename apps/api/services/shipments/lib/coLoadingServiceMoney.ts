@@ -25,9 +25,16 @@ export interface ServiceMoneyClean {
 }
 
 /** A stored service's money settings as they are read. */
-export const moneyOfRow = (r: { defaultBoxCosts?: { kind: string; amount: number | null; currency: string; note: string }[] | null; minEarningPerWm?: string | null }): ServiceMoney => ({
+export const moneyOfRow = (r: {
+  defaultBoxCosts?: { kind: string; amount: number | null; currency: string; note: string }[] | null;
+  minEarningPerWm?: string | null;
+  moneyUpdatedByName?: string | null;
+  moneyUpdatedAt?: Date | null;
+}): ServiceMoney => ({
   defaultBoxCosts: r.defaultBoxCosts && r.defaultBoxCosts.length > 0 ? (r.defaultBoxCosts as ServiceMoney["defaultBoxCosts"]) : null,
   minEarningPerWm: r.minEarningPerWm == null ? null : Number(r.minEarningPerWm),
+  updatedByName: r.moneyUpdatedByName ?? "",
+  updatedAt: r.moneyUpdatedAt ? r.moneyUpdatedAt.toISOString() : null,
 });
 
 /** The settings as they are stored, or what is wrong with them in words. Defaults with no amount at all are stored as none. */

@@ -2300,6 +2300,9 @@ export interface ServiceMoney {
   defaultBoxCosts: { kind: BoxCostKind; amount: number | null; currency: string; note: string }[] | null;
   /** The least a shipment should earn per W/M before the box, in EUR; null for none. Rows below it are marked on Earnings. */
   minEarningPerWm: number | null;
+  /** Who last saved these settings, as named then, and when (ISO) (Owl Council 2, F11); "" and null while nobody has, or from before this was kept. */
+  updatedByName?: string;
+  updatedAt?: string | null;
 }
 
 /** One sailing of a service's trend. */
@@ -2762,6 +2765,8 @@ export interface EarningsRow {
   /** Its own freight and local-charge buying lines, and a master job's shares: NOT counted, the box covers them. */
   ownBox: EarningsAmount;
   masterJob: EarningsAmount;
+  /** Its selling that passes a master job's cost on: NOT counted in `selling` (Owl Council 2, F2). */
+  passedOn?: EarningsAmount;
   /** Its share of the box costs by W/M, and what it earns after it; null while no box cost is set or it has no share. */
   boxShare: EarningsAmount | null;
   profit: EarningsAmount | null;
@@ -2798,8 +2803,15 @@ export interface SailingEarnings {
     inland: EarningsAmount;
     other: EarningsAmount;
     beforeBox: EarningsAmount;
+    /**
+     * Its shipments' own freight and local charges, and their shares of a master job's costs: what is
+     * on the shipments' own Costs for this box. Not counted in the profit - the box costs stand for
+     * them - and shown beside the box costs, so the estimate meets what is booked (Owl Council 2, F1).
+     */
     ownBox: EarningsAmount;
     masterJob: EarningsAmount;
+    /** Selling that passes a master job's cost on at cost (demurrage): left out of `selling`, as its cost is left out too (Owl Council 2, F2). */
+    passedOn: EarningsAmount;
     /** The box costs, and the profit after them; null while no box cost is set. */
     boxCosts: EarningsAmount | null;
     profit: EarningsAmount | null;
@@ -2807,6 +2819,11 @@ export interface SailingEarnings {
     marginPct: number | null;
   };
   boxCosts: SailingBoxCosts;
+  /**
+   * The containers whose costs are still the service's defaults, written when the sailing was made:
+   * nobody has confirmed them for this sailing (Owl Council 2, F9). Left out where it is not read.
+   */
+  unconfirmedContainers?: number[];
   /** The box costs are set but no shipment has a W/M to share them by: the total carries them, no row does. */
   boxUnshared: boolean;
   /**

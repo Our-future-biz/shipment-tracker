@@ -9,6 +9,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { BOX_COST_CURRENCIES, BOX_COST_LABEL, type BoxCostKind } from "../_lib/earnings";
+import { formatDateTime } from "@/lib/date";
 
 const KINDS: BoxCostKind[] = ["origin", "ocean", "destination"];
 interface Line {
@@ -99,6 +100,12 @@ export function ServiceMoneyModal({ open, onClose, service }: { open: boolean; o
             tab. It is a mark only: nothing is refused.
           </span>
         </label>
+        {/* Who saved these settings last (Owl Council 2, F11): a minimum lowered and put back is somebody's. */}
+        {money?.updatedAt && (
+          <p className={`${HINT} m-0`}>
+            Last saved{money.updatedByName ? ` by ${money.updatedByName}` : ""} on {formatDateTime(money.updatedAt)}.
+          </p>
+        )}
         {error && (
           <p className="m-0 text-[13px] text-red-600" role="alert">
             {error}

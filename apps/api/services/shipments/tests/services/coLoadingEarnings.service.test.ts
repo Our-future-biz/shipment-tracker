@@ -170,6 +170,26 @@ describe("a sailing's earnings, read", () => {
     expect(e.totals.selling).toEqual({ czk: 50000, eur: 2000 });
   });
 
+  it("leave selling that passes a master job's cost on out of the revenue, and name it (Owl Council 2, F2)", async () => {
+    const a = shipment();
+    repo.boxShipments.mockResolvedValue([a]);
+    invoicing._internalCoLoadingMoney.mockResolvedValue({ items: [{ ...money(a.id, 50000), masterJobCzk: 20000, passedOnCzk: 20000 }] });
+    const e = await service.earnings(SAILING, COMPANY);
+    expect(e.totals.selling).toEqual({ czk: 50000, eur: 2000 });
+    expect(e.totals.passedOn).toEqual({ czk: 20000, eur: 800 });
+    expect(e.totals.masterJob).toEqual({ czk: 20000, eur: 800 });
+  });
+
+  it("name the containers whose costs are still the service's defaults: nobody confirmed them (Owl Council 2, F9)", async () => {
+    repo.get.mockResolvedValue(sailing({ containerCount: 2 }));
+    boxCosts.repo.list.mockResolvedValue([{ containerNo: 1, kind: "ocean", amount: "1000.00", currency: "CZK", note: "Service default" }, { containerNo: 2, kind: "ocean", amount: "1000.00", currency: "CZK", note: "" }, { containerNo: 3, kind: "ocean", amount: "5.00", currency: "CZK", note: "" }]);
+    // A person set container 2's; container 3 is one the sailing no longer has.
+    boxCosts.repo.costedContainers.mockResolvedValue([2]);
+    expect((await service.earnings(SAILING, COMPANY)).unconfirmedContainers).toEqual([1]);
+    boxCosts.repo.costedContainers.mockResolvedValue([1, 2]);
+    expect((await service.earnings(SAILING, COMPANY)).unconfirmedContainers).toEqual([]);
+  });
+
   it("ask nobody for money when no shipment is linked", async () => {
     const e = await service.earnings(SAILING, COMPANY);
     expect(invoicing._internalCoLoadingMoney).not.toHaveBeenCalled();

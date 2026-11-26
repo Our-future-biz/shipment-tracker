@@ -52,6 +52,16 @@ export function earningsChecks(e: SailingEarnings): EarningsCheck[] {
   if (notes.unticked > 0) out.push(note(`${shipments(notes.unticked)} ${has(notes.unticked)} selling lines not ticked "Invoice": those lines are not counted.`));
   if (notes.ownBox > 0)
     out.push(note(`${shipments(notes.ownBox)} ${has(notes.ownBox)} freight, fuel or terminal handling as buying costs of ${notes.ownBox === 1 ? "its" : "their"} own. They are not counted here: the box costs cover them.`));
+  // A master job's cost sold on at cost is left out on both sides (Owl Council 2, F2): counted alone, its selling read as profit.
+  if (e.totals.passedOn.czk !== 0)
+    out.push(note(`Selling of ${amountWords(e.totals.passedOn).main} passes a Master Job's costs on to the shipments. It is left out of the revenue here, as those costs are left out too.`));
+  // The box costs are estimates typed here; what is on the shipments' own Costs for this box says how far they hold (F1).
+  const meets = estimateMeetsBooked(e);
+  if (meets) out.push(meets.far ? wrong(meets.text) : note(meets.text));
+  // Costs nobody typed for this sailing: the service's defaults, written when the sailing was made (F9).
+  const unconfirmed = e.unconfirmedContainers ?? [];
+  if (unconfirmed.length > 0)
+    out.push(note(`The box costs${e.boxCosts.containers.length > 1 ? ` of container ${unconfirmed.join(", ")}` : ""} are the service's defaults: nobody has confirmed them for this sailing. Save them once they are checked.`));
   if (notes.odd > 0) out.push(wrong(`${shipments(notes.odd)} ${notes.odd === 1 ? "is" : "are"} not what this box is for. Take ${notes.odd === 1 ? "it" : "them"} off the sailing: ${notes.odd === 1 ? "it takes" : "they take"} a share of the box costs meanwhile.`));
   if (notes.cargoImplausible > 0) out.push(wrong(`${shipments(notes.cargoImplausible)} ${has(notes.cargoImplausible)} cargo figures that cannot be right, so the shares of the box costs are not to be trusted until they are corrected.`));
   if (notes.cargoGap > 0) out.push(wrong(`${shipments(notes.cargoGap)} ${has(notes.cargoGap)} a weight or a volume missing: ${notes.cargoGap === 1 ? "its share" : "their shares"} of the box costs may be too low, and the others' too high.`));
@@ -312,4 +322,35 @@ export function departureMovedSinceCosts(changes: readonly BoxCostChange[]): { b
   if (lastCost === null) return null;
   const moved = changes.filter((c) => c.containerNo === 0 && c.kind === "departure" && c.changedAt > lastCost).sort((a, b) => b.changedAt.localeCompare(a.changedAt))[0];
   return moved ? { by: moved.changedByName, at: moved.changedAt, from: moved.oldNote, to: moved.newNote } : null;
+}
+
+/** The share of the estimate by which what is booked may differ before it is said to be far off. */
+export const BOOKED_FAR_SHARE = 0.1;
+
+/**
+ * The estimate beside what is booked (Owl Council 2, F1). The box costs on Earnings are estimates
+ * typed on the sailing; the carrier's or co-loader's invoice is booked elsewhere - on a Master Job,
+ * shared to its houses, or as freight and local charges on the shipments' own Costs - and is left
+ * out of the profit so nothing counts twice. Here the two are set side by side, from what is read
+ * anyway: nothing new to type. `far`: what is booked is more than the estimate by over a tenth of
+ * it, in the figures shown as the main ones - the profit is then too high. Less than the estimate
+ * is said and never "far": an invoice may still be to come. Null while no box cost is set.
+ */
+export function estimateMeetsBooked(e: Pick<SailingEarnings, "totals">): { text: string; far: boolean } | null {
+  const estimated = e.totals.boxCosts;
+  if (!estimated) return null;
+  const booked: EarningsAmount = {
+    czk: e.totals.ownBox.czk + e.totals.masterJob.czk,
+    eur: e.totals.ownBox.eur === null || e.totals.masterJob.eur === null ? null : e.totals.ownBox.eur + e.totals.masterJob.eur,
+  };
+  if (booked.czk === 0) return { text: `The box costs (${amountWords(estimated).main}) are estimates typed here. Nothing is on the shipments' own Costs or a Master Job for this box yet, so no invoice has been set against them.`, far: false };
+  // In one currency: EUR where both have it, else CZK.
+  const [est, got, currency] = estimated.eur !== null && booked.eur !== null ? [estimated.eur, booked.eur, "EUR"] : [estimated.czk, booked.czk, "CZK"];
+  const diff = Math.round((got - est) * 100) / 100;
+  const far = est > 0 && diff > est * BOOKED_FAR_SHARE;
+  const words = diff === 0 ? "the same" : diff > 0 ? `${fmtMoney(diff, currency, true)} more than estimated` : `${fmtMoney(-diff, currency, true)} less than estimated so far`;
+  return {
+    text: `Box costs estimated here: ${fmtMoney(est, currency, true)}. On the shipments' own Costs for this box (own freight and Master Job shares): ${fmtMoney(got, currency, true)} - ${words}.${far ? " Check the estimate: the profit above is too high by that much." : ""}`,
+    far,
+  };
 }

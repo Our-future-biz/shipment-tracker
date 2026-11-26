@@ -16517,6 +16517,11 @@ export namespace interfaces {
          */
         ownBox: EarningsAmount
         masterJob: EarningsAmount
+
+        /**
+         * Its selling that passes a master job's cost on: NOT counted in `selling`.
+         */
+        passedOn?: EarningsAmount
         /**
          * Its share of the box costs by W/M, and what it earns after it; null while no box cost is set or it has no share.
          */
@@ -16573,6 +16578,11 @@ export namespace interfaces {
             beforeBox: EarningsAmount
             ownBox: EarningsAmount
             masterJob: EarningsAmount
+
+            /**
+             * Selling that passes a master job's cost on at cost: left out of `selling`, as its cost is left out too.
+             */
+            passedOn: EarningsAmount
             /**
              * The box costs, and the profit after them; null while no box cost is set.
              */
@@ -16584,6 +16594,11 @@ export namespace interfaces {
             marginPct: number | null
         }
         boxCosts: SailingBoxCosts
+
+        /**
+         * The containers whose costs are still the service's defaults: nobody has confirmed them for this sailing.
+         */
+        unconfirmedContainers?: number[]
         /**
          * The box costs are set but no shipment has a W/M to share them by.
          */
@@ -17052,6 +17067,12 @@ export namespace interfaces {
          * The least a shipment should earn per W/M before the box, in EUR; null for none.
          */
         minEarningPerWm: number | null
+
+        /**
+         * Who last saved these settings, as named then, and when (ISO); "" and null while nobody has.
+         */
+        updatedByName?: string
+        updatedAt?: string | null
     }
 
     export interface TrendSailing {

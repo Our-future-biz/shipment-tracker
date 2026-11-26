@@ -127,6 +127,29 @@ describe("coLoadingMoney", () => {
   });
 });
 
+describe("a master job's cost passed on to the shipment (Owl Council 2, F2)", () => {
+  it("is left out on both sides: its buying share is the box's, so its selling is not the shipment's earning", () => {
+    const share = buy("container_demurrage", "800", { id: "b1", sourceMasterJobRef: "mj-line-1" });
+    // Written with the share, sold on at cost.
+    const soldAtCost = sell("800", { sourceMasterJobRef: "mj-line-1" });
+    const own = sell("1000");
+    const m = coLoadingMoney([share], [own, soldAtCost], RATES, new Set([soldAtCost.id, own.id]));
+    expect(m).toMatchObject({ sellingCzk: 25000, invoicedCzk: 25000, masterJobCzk: 20000, passedOnCzk: 20000, sellingLines: 1 });
+  });
+
+  it("is left out too when its selling row was copied from a master job's share, and not when copied from the shipment's own cost", () => {
+    const share = buy("ocean_freight", "500", { id: "b1", sourceMasterJobRef: "mj-line-2" });
+    const ownCost = buy("customs_clearance", "60", { id: "b2" });
+    const m = coLoadingMoney([share, ownCost], [sell("500", { sourceBuyId: "b1" }), sell("90", { sourceBuyId: "b2" })], RATES, new Set());
+    expect(m).toMatchObject({ sellingCzk: 2250, passedOnCzk: 12500, otherCzk: 1500, sellingLines: 1 });
+  });
+
+  it("counts an unticked one as unticked, and nothing as passed on where no master job is in it", () => {
+    expect(coLoadingMoney([], [sell("800", { sourceMasterJobRef: "mj-line-1", invoice: false })], RATES, new Set())).toMatchObject({ passedOnCzk: 0, untickedLines: 1, sellingCzk: 0 });
+    expect(coLoadingMoney([buy("customs_clearance", "60", { id: "b2" })], [sell("1000")], RATES, new Set()).passedOnCzk).toBe(0);
+  });
+});
+
 describe("road freight typed by hand", () => {
   it("is counted as inland delivery and remarked on, a line Trucking wrote is not remarked on", () => {
     const m = coLoadingMoney([buy("road_freight", "100"), buy("road_toll", "10"), buy("road_freight", "200", { sourceTruckingRef: "trucking:trip:1" }), buy("road_fuel", "")], [], RATES, NONE);
