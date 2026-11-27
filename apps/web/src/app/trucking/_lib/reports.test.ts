@@ -56,6 +56,7 @@ const haulier = (name: string, status: interfaces.HaulierStatus, trips: number):
   avgDaysToPod: null,
   claims: 0,
   claimedCzk: 0,
+  takenOff: 0,
   costCzk: 0,
   costPerKg: null,
   invoicesBlocked: 0,

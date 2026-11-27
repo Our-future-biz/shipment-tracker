@@ -75,6 +75,8 @@ export interface HaulierScore {
   /** Claims (CLAIM_HAULIER exceptions) raised in the period */
   claims: number;
   claimedCzk: number;
+  /** Trips cancelled or swapped in the period because the haulier let us down (cause HAULIER, Owl Council 3, M2 · R6) */
+  takenOff: number;
   /** The haulier's part of the period's delivered consignments (real when invoiced and approved, else estimate) */
   costCzk: number;
   costPerKg: number | null;

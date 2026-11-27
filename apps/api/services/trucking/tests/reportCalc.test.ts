@@ -324,6 +324,7 @@ describe("haulier scorecard", () => {
     ],
     invoicesBlocked: [{ haulierId: "h3", n: 2 }],
     invoiceDifferences: [{ haulierId: "h1", currency: "CZK", day: "2026-10-07", n: 2, amount: 120 }],
+    takenOff: [{ haulierId: "h1", n: 1 }],
     holidays: [],
     eur: new Map([["2026-10-06", 25]]),
     names: new Map([["h1", "Alfa s.r.o."]]),
@@ -347,6 +348,7 @@ describe("haulier scorecard", () => {
       avgDaysToPod: 2,
       claims: 2,
       claimedCzk: 1250,
+      takenOff: 1,
       costCzk: 9000,
       costPerKg: 3,
       invoicesBlocked: 0,
@@ -356,6 +358,11 @@ describe("haulier scorecard", () => {
     expect(h2).toMatchObject({ haulierCustomerId: "h2", name: "Unknown haulier", trips: 0, partnerLegs: 1, onTimePercent: null, avgDaysToPod: null, costPerKg: null, status: "warning" });
     // Only a blocked invoice: no profile status known → blocked (as a haulier without a profile)
     expect(h3).toMatchObject({ haulierCustomerId: "h3", trips: 0, partnerLegs: 0, consignments: 0, invoicesBlocked: 2, status: "blocked" });
+  });
+
+  it("counts the trips a haulier let us down on, even one that carried nothing else in the period (M2 · R6)", () => {
+    const h4 = haulierScores(input({ takenOff: [{ haulierId: "h4", n: 3 }] })).find((h) => h.haulierCustomerId === "h4");
+    expect(h4).toMatchObject({ takenOff: 3, consignments: 0, trips: 0 });
   });
 
   it("leaves an EUR claim without a ČNB rate out of the CZK sum", () => {

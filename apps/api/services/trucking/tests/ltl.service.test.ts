@@ -487,7 +487,8 @@ describe("transport order, our warehouse and the trip's stamps", () => {
     const a = await ltl();
     const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
     await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
-    const cancelled = await tripService.cancel(manager, trip.id, "haulier has no truck");
+    const cancelled = await tripService.cancel(user, trip.id, "haulier has no truck", "HAULIER");
+    expect(cancelled.cancellation).toMatchObject({ reason: "haulier has no truck", cause: "HAULIER" });
     expect(cancelled.status).toBe("CANCELLED");
     expect(legOf(a.id, "PICKUP")).toMatchObject({ tripId: null, status: "OPEN" });
     expect(cOf(a.id).status).toBe("BOOKED");
@@ -505,7 +506,7 @@ describe("transport order, our warehouse and the trip's stamps", () => {
     expect(gone.status).toBe("IN_TRANSIT");
     await expect(ltlService.tripStamp(user, trip.id, "departed", null)).rejects.toMatchObject({ code: "already_exists" });
     await expect(ltlService.assignLegs(user, trip.id, { add: [], remove: [legOf(a.id, "PICKUP").id], stopOrder: null, version: gone.version })).rejects.toThrow(/truck has left/);
-    await expect(tripService.cancel(manager, trip.id, "too late now")).rejects.toThrow(/truck has left/);
+    await expect(tripService.cancel(manager, trip.id, "too late now", "OURS")).rejects.toThrow(/truck has left/);
     const back = await ltlService.tripStamp(user, trip.id, "arrived", null);
     expect(back.status).toBe("DONE");
     expect(cOf(a.id)).toMatchObject({ status: "PICKED_UP", pickedUpBy: "Jana Nováková" });

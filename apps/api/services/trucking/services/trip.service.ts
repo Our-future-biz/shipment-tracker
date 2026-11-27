@@ -7,17 +7,16 @@ import { haulierRepository } from "../repositories/haulier.repository";
 import { truckingOutboxRepository, type TruckingOutboxInput } from "../repositories/truckingOutbox.repository";
 import { appendEvent, listEvents } from "../repositories/event.repository";
 import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
-import type { ConsignmentDetail, PricedSide, PriceSnapshot, TripDetail, TripListItem, TripPriceInput, TripQueueCounts, TripStatus } from "../interfaces/interfaces";
+import type { ConsignmentDetail, PricedSide, PriceSnapshot, TripDetail, TripListItem, TripPriceInput, TripCancelCause, TripQueueCounts, TripStatus } from "../interfaces/interfaces";
 import type { Actor } from "../../../lib/rbac";
 import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
-import { cleanPrice, cleanReason, consignmentStatus, marginOf, normalisePlate, truckingRefYear } from "../lib/consignmentRules";
+import { cleanCancelCause, cleanPrice, cleanReason, consignmentStatus, marginOf, normalisePlate, TRIP_CANCEL_CAUSE_LABEL, truckingRefYear } from "../lib/consignmentRules";
 import { eventItem, factsOf, tripDetail, tripListItem, type HaulierAssessment, type TripLoadView } from "../lib/consignmentView";
 import { capacityOf, tripFill } from "../lib/ltlRules";
 import { avizaceWarnings } from "../lib/avizaceRules";
 import { tripQueues } from "../lib/tripQueues";
 import { buyCosts, noCosts, plannedUpdate, tripSourceRef } from "../lib/truckingLinks";
-import { requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { assess, haulierService, toProfile } from "./haulier.service";
 import { consignmentService, manualSnapshot, owed, rateRequestOf, snapshotOf } from "./consignment.service";
@@ -313,21 +312,33 @@ class TripService {
     return this.get(actor, id);
   }
 
-  /** Manager. Refused after the pick-up. The consignment goes back to BOOKED; the haulier's link is revoked and the buy lines removed. */
-  async cancel(actor: Actor, id: string, reason: unknown): Promise<TripDetail> {
-    requireManager(actor.role, "cancel a trip");
-    const why = cleanReason(reason, "a reason for the cancellation");
+  /**
+   * Any user - a dispatcher cancels or swaps the haulier (Owl Council 3, M2 · R6, D7) - with the
+   * reason and its cause; HAULIER counts on the haulier's scorecard. Refused after the pick-up. The
+   * consignment goes back to BOOKED (a swap then plans it with the next haulier); the haulier's link
+   * is revoked and the buy lines removed.
+   */
+  async cancel(actor: Actor, id: string, reason: unknown, cause: unknown, swap = false): Promise<TripDetail> {
+    const why = cleanReason(reason, swap ? "a reason for the swap" : "a reason for the cancellation");
+    const because = cleanCancelCause(cause);
     const companyId = actor.companyID;
     const trip = await this.load(companyId, id);
     if (trip.cancelledAt) throw APIError.failedPrecondition("The trip is already cancelled");
-    if (trip.kind !== "FTL") return this.cancelLtl(actor, trip, why);
+    if (swap && trip.kind !== "FTL") throw APIError.failedPrecondition("An LTL trip's haulier is changed by cancelling the trip: its legs go back to the planning board");
+    if (trip.kind !== "FTL") return this.cancelLtl(actor, trip, why, because);
     const c = await consignmentRepository.findByTrip(companyId, id);
     if (c?.pickedUpAt) throw APIError.failedPrecondition("The goods are picked up: the trip can no longer be cancelled");
     const by = await userName(actor.userID);
     const { marginFloor } = await settingsService.get(companyId);
     await inTx(async (tx) => {
       const now = new Date();
-      const row = await tripRepository.update(tx, companyId, id, { cancelledAt: now, cancelledBy: by, cancelReason: why, status: "CANCELLED" }, { live: true, version: trip.version });
+      const row = await tripRepository.update(
+        tx,
+        companyId,
+        id,
+        { cancelledAt: now, cancelledBy: by, cancelReason: why, cancelCause: because, status: "CANCELLED" },
+        { live: true, version: trip.version },
+      );
       if (!row) throw APIError.aborted(TRIP_CONFLICT);
       await tripRepository.revokeLinks(tx, companyId, id);
       await consignmentRepository.retireLegs(tx, companyId, id);
@@ -348,7 +359,14 @@ class TripService {
         customerId: trip.haulierCustomerId,
         byUserId: actor.userID || null,
         byName: by,
-        payload: { changes: { status: { before: trip.status, after: "CANCELLED" } }, reason: why, summary: `Trip ${trip.ref} with ${trip.haulierName} cancelled: ${why}` },
+        payload: {
+          changes: { status: { before: trip.status, after: "CANCELLED" } },
+          reason: why,
+          summary: swap
+            ? `${trip.haulierName} taken off trip ${trip.ref} to swap the haulier (${TRIP_CANCEL_CAUSE_LABEL[because]}): ${why}`
+            : `Trip ${trip.ref} with ${trip.haulierName} cancelled (${TRIP_CANCEL_CAUSE_LABEL[because]}): ${why}`,
+          facts: { cause: because, swap },
+        },
       });
       if (c) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "costs", noCosts(tripSourceRef(id)))]);
     });
@@ -361,7 +379,7 @@ class TripService {
    * (open), its job cost lines are removed, our warehouse is told the trip is off, and the
    * haulier's link is revoked.
    */
-  private async cancelLtl(actor: Actor, trip: TruckingTripRecord, why: string): Promise<TripDetail> {
+  private async cancelLtl(actor: Actor, trip: TruckingTripRecord, why: string, because: TripCancelCause): Promise<TripDetail> {
     const companyId = actor.companyID;
     if (trip.departedAt) throw APIError.failedPrecondition("The truck has left: the trip can no longer be cancelled");
     const by = await userName(actor.userID);
@@ -370,7 +388,13 @@ class TripService {
       if (!locked || locked.cancelledAt || locked.version !== trip.version || locked.departedAt) throw APIError.aborted(TRIP_CONFLICT);
       const legs = await legRepository.forTrips(companyId, [trip.id], tx);
       for (const l of legs) await legRepository.update(tx, companyId, l.id, { tripId: null, status: "OPEN", costShareCzk: null }, { tripId: trip.id });
-      const row = await tripRepository.update(tx, companyId, trip.id, { cancelledAt: new Date(), cancelledBy: by, cancelReason: why, status: "CANCELLED" }, { live: true });
+      const row = await tripRepository.update(
+        tx,
+        companyId,
+        trip.id,
+        { cancelledAt: new Date(), cancelledBy: by, cancelReason: why, cancelCause: because, status: "CANCELLED" },
+        { live: true },
+      );
       if (!row) throw APIError.aborted(TRIP_CONFLICT);
       await tripRepository.revokeLinks(tx, companyId, trip.id);
       await ltlTrips.settle(tx, actor, row);
@@ -384,7 +408,8 @@ class TripService {
         payload: {
           changes: { status: { before: trip.status, after: "CANCELLED" } },
           reason: why,
-          summary: `Trip ${trip.ref} with ${trip.haulierName} cancelled: ${why}; ${legs.length} leg${legs.length === 1 ? "" : "s"} back to planning`,
+          summary: `Trip ${trip.ref} with ${trip.haulierName} cancelled (${TRIP_CANCEL_CAUSE_LABEL[because]}): ${why}; ${legs.length} leg${legs.length === 1 ? "" : "s"} back to planning`,
+          facts: { cause: because, swap: false },
         },
       });
     });

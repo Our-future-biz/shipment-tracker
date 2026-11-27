@@ -17,16 +17,20 @@ import {
   buySource,
   marginText,
   nextStep,
+  OWN_MARGIN_TEXT,
   reasonsBesideNotices,
   stampKindsFor,
   routeText,
   stampTimeProblem,
+  tripCancelState,
+  defaultCancelCause,
 } from "./consignments";
 import { formatPsc } from "./hauliers";
 
 const NO_STAMPS = { confirmed: null, pickedUp: null, delivered: null, podReceived: null };
-const MANAGER = { canCancel: true, canApproveMargin: true, canVoidStamp: true };
-const USER = { canCancel: false, canApproveMargin: false, canVoidStamp: false };
+const MANAGER = { canCancel: true, canApproveMargin: true, ownMargin: false, canVoidStamp: true, canVoidConfirmation: true };
+// Any user cancels and voids the haulier's confirmation before the pick-up (Owl Council 3, D7).
+const USER = { canCancel: true, canApproveMargin: false, ownMargin: false, canVoidStamp: false, canVoidConfirmation: true };
 
 type ActionInput = Parameters<typeof consignmentActions>[0];
 const consignment = (status: ConsignmentStatus, extra: Partial<ActionInput> = {}): ActionInput => ({
@@ -107,9 +111,10 @@ describe("consignmentActions", () => {
     expect(consignmentActions(consignment("DELIVERED", { permissions: MANAGER }), trip(), false).podReceived.allowed).toBe(true);
   });
 
-  it("lets only a manager cancel, and not after the pick-up", () => {
-    expect(consignmentActions(consignment("PLANNED"), trip(), false).cancel.reason).toBe("Only a manager can cancel a consignment");
+  it("lets any user cancel, and nobody after the pick-up (Owl Council 3, D7)", () => {
+    expect(consignmentActions(consignment("PLANNED"), trip(), false).cancel.allowed).toBe(true);
     expect(consignmentActions(consignment("PLANNED", { permissions: MANAGER }), trip(), false).cancel.allowed).toBe(true);
+    expect(consignmentActions(consignment("PLANNED"), trip(), false)).toMatchObject({ voidStamp: false, voidConfirmation: true });
     expect(consignmentActions(consignment("PICKED_UP", { permissions: MANAGER }), trip(), false).cancel.reason).toMatch(/no longer be cancelled/);
   });
 
@@ -119,10 +124,30 @@ describe("consignmentActions", () => {
     expect(consignmentActions(consignment("BOOKED", { permissions: MANAGER }), null, false).approveMargin.reason).toMatch(/above the floor/);
   });
 
+  it("never offers a manager the approval of their own margin (M2 · R6)", () => {
+    const own = { ...MANAGER, canApproveMargin: false, ownMargin: true };
+    expect(consignmentActions(consignment("BOOKED", { belowFloor: true, permissions: own }), null, false).approveMargin.reason).toBe(OWN_MARGIN_TEXT);
+  });
+
   it("limits editing after the pick-up and stops it on a cancelled consignment", () => {
     expect(consignmentActions(consignment("PICKED_UP"), trip(), false).editLimited).toBe(true);
     expect(consignmentActions(consignment("CANCELLED"), null, false).edit.allowed).toBe(false);
     expect(consignmentActions(consignment("CANCELLED", { permissions: MANAGER }), null, false).voidStamp).toBe(false);
+  });
+});
+
+describe("cancelling a trip or swapping its haulier (Owl Council 3, D7)", () => {
+  it("is open to any user until the pick-up (an LTL trip: until the truck leaves)", () => {
+    expect(tripCancelState({ status: "ORDERED", kind: "FTL" }).allowed).toBe(true);
+    expect(tripCancelState({ status: "CONFIRMED", kind: "FTL" }).allowed).toBe(true);
+    expect(tripCancelState({ status: "IN_TRANSIT", kind: "FTL" }).reason).toMatch(/Picked up/);
+    expect(tripCancelState({ status: "IN_TRANSIT", kind: "PICKUP_RUN" }).reason).toMatch(/truck has left/);
+    expect(tripCancelState({ status: "CANCELLED", kind: "FTL" }).reason).toBe("Already cancelled");
+  });
+
+  it("starts with the haulier's cause when it turned the transport order down", () => {
+    expect(defaultCancelCause({ transportOrder: { rejectedAt: "2026-11-27T08:00:00Z" } as never })).toBe("HAULIER");
+    expect(defaultCancelCause({ transportOrder: null })).toBeNull();
   });
 });
 

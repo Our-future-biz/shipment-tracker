@@ -3,21 +3,23 @@
 import { apiErrorMessage } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 import { useTrip, type TripDetail } from "@/hooks/useTruckingConsignments";
-import { TERMS } from "../../_lib/glossary";
 import { TruckingTextModal } from "../../_components/TruckingTextModal";
 import { TransportOrderModal } from "./TransportOrderModal";
+import { TripCancelModal } from "./TripCancelModal";
 
-export type TripDialog = "print" | "send" | "confirm" | "cancel" | null;
+export type TripDialog = "print" | "send" | "confirm" | "cancel" | "swap" | null;
 
 interface TripDialogsProps {
   trip: TripDetail;
   dialog: TripDialog;
   onClose: () => void;
+  /** After the haulier was taken off: plan the consignment with the next one */
+  onSwapped?: () => void;
 }
 
 // The dialogs of a trip — print or send its transport order, record the haulier's confirmation,
-// cancel it — shared by the consignment page and the trip page.
-export const TripDialogs = ({ trip, dialog, onClose }: TripDialogsProps) => {
+// cancel it or swap its haulier — shared by the consignment page and the trip page.
+export const TripDialogs = ({ trip, dialog, onClose, onSwapped }: TripDialogsProps) => {
   const toast = useToast();
   const { print, send, confirm, cancel } = useTrip(trip.id);
   const reportAndRethrow = (what: string) => (e: unknown) => {
@@ -42,19 +44,20 @@ export const TripDialogs = ({ trip, dialog, onClose }: TripDialogsProps) => {
       />
     );
   }
-  if (dialog === "cancel") {
+  if (dialog === "cancel" || dialog === "swap") {
+    const swap = dialog === "swap";
     return (
-      <TruckingTextModal
-        title={`Cancel trip ${trip.ref}`}
-        hint={`The trip is cancelled and ${trip.kind === "FTL" ? "its consignment goes back to Booked" : "its legs are open again"}, to be planned again. Tell ${trip.haulierName} yourself if the ${TERMS.transportOrder.toLowerCase()} went out. The reason is logged.`}
-        placeholder="Reason (required)"
-        okText="Cancel trip"
-        danger
+      <TripCancelModal
+        trip={trip}
+        swap={swap}
         onClose={onClose}
-        onSubmit={(reason) =>
-          cancel(reason)
-            .then(() => toast.success(`${trip.ref} cancelled`))
-            .catch(reportAndRethrow("Could not cancel the trip"))
+        onSubmit={(req) =>
+          cancel(req)
+            .then(() => {
+              toast.success(swap ? `${trip.haulierName} taken off ${trip.ref} — plan the consignment with the next haulier` : `${trip.ref} cancelled`);
+              if (swap) onSwapped?.();
+            })
+            .catch(reportAndRethrow(swap ? "Could not take the haulier off" : "Could not cancel the trip"))
         }
       />
     );

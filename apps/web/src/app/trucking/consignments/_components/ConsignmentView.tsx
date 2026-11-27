@@ -362,7 +362,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
         {tab === "trip" &&
           !ltl &&
           (trip ? (
-            <TripPanel trip={trip} actions={actions} manager={isTruckingManager(user)} linkToTrip onDialog={setTripDialog} />
+            <TripPanel trip={trip} actions={actions} linkToTrip onDialog={setTripDialog} />
           ) : (
             <div className={`${CARD} flex flex-col items-center gap-3 px-8 py-10 text-center`}>
               <p className="m-0 text-[13px] text-slate-500">
@@ -494,7 +494,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           }
         />
       )}
-      {trip && <TripDialogs trip={trip} dialog={tripDialog} onClose={() => setTripDialog(null)} />}
+      {trip && <TripDialogs trip={trip} dialog={tripDialog} onClose={() => setTripDialog(null)} onSwapped={() => setDialog({ kind: "plan" })} />}
       <AvizaceTemplateDrawer
         consignmentId={c.id}
         open={avizaceTextOpen}

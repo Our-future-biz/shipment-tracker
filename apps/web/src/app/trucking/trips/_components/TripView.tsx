@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Spin } from "antd";
 import { SectionCard } from "@/components/SectionCard";
 import { LINK, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles/ui";
@@ -32,6 +33,7 @@ interface TripViewProps {
 // delivery run) carries legs in stop order, with its fill, warnings and manifest.
 export const TripView = ({ tripId }: TripViewProps) => {
   const { user } = useAuth();
+  const router = useRouter();
   const { trip, isLoading, error } = useTrip(tripId);
   const ftl = trip?.kind === "FTL";
   // An LTL trip has many consignments; none of them speaks for it.
@@ -108,13 +110,13 @@ export const TripView = ({ tripId }: TripViewProps) => {
             )}
           </SectionCard>
         )}
-        <TripPanel trip={trip} actions={actions} manager={isTruckingManager(user)} onDialog={setDialog} />
+        <TripPanel trip={trip} actions={actions} onDialog={setDialog} />
         <SectionCard title="History">
           <TruckingSendAgain tripId={trip.id} manager={isTruckingManager(user)} />
           <TruckingHistory events={trip.events} />
         </SectionCard>
       </div>
-      <TripDialogs trip={trip} dialog={dialog} onClose={() => setDialog(null)} />
+      <TripDialogs trip={trip} dialog={dialog} onClose={() => setDialog(null)} onSwapped={consignmentId ? () => router.push(consignmentHref(consignmentId)) : undefined} />
     </div>
   );
 };

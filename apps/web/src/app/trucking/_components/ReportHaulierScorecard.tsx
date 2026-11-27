@@ -40,6 +40,15 @@ const COLUMNS: AppGridColumn<HaulierScore>[] = [
   },
   { key: "daysToPod", title: "Days to POD", align: "right", text: (h) => daysText(h.avgDaysToPod), sorter: (a, b) => byNullable(a.avgDaysToPod, b.avgDaysToPod) },
   { key: "claims", title: "Claims", align: "right", text: (h) => claimsText(h.claims, h.claimedCzk), sorter: (a, b) => a.claimedCzk - b.claimedCzk },
+  {
+    // Trips cancelled or swapped because the haulier let us down (Owl Council 3, M2 · R6)
+    key: "takenOff",
+    title: "Let us down",
+    align: "right",
+    text: (h) => String(h.takenOff),
+    sorter: (a, b) => a.takenOff - b.takenOff,
+    render: (_, h) => (h.takenOff > 0 ? <span className="font-semibold text-amber-700">{h.takenOff} taken off</span> : <span className="text-slate-500">0</span>),
+  },
   { key: "cost", title: "Cost", align: "right", text: (h) => formatMoney(h.costCzk, "CZK"), sorter: (a, b) => a.costCzk - b.costCzk },
   { key: "costPerKg", title: "Cost per kg", align: "right", text: (h) => perKgText(h.costPerKg), sorter: (a, b) => byNullable(a.costPerKg, b.costPerKg) },
   {

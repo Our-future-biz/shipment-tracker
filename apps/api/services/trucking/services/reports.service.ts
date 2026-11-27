@@ -35,7 +35,7 @@ class ReportsService {
     const settings = await settingsService.get(companyId);
     const scope: ReportScope = { companyId, period, factors: settings.factors, floor: settings.marginFloor };
     const r = reportsRepository;
-    const [delivered, margins, podPairs, perf, costs, failedReasons, podOpen, fillRows, exceptions, claims, invoicesBlocked, invoiceDifferences, internal, charged, gaps, zoneOf] =
+    const [delivered, margins, podPairs, perf, costs, failedReasons, podOpen, fillRows, exceptions, claims, invoicesBlocked, invoiceDifferences, internal, charged, gaps, zoneOf, takenOff] =
       await Promise.all([
         r.deliveredGroups(scope),
         r.marginGroups(scope),
@@ -53,9 +53,10 @@ class ReportsService {
         r.chargedExceptions(companyId, period),
         this.gaps(companyId, period),
         this.zones(companyId, today),
+        r.takenOff(companyId, period),
       ]);
 
-    const haulierIds = [...new Set([...perf, ...costs, ...podOpen, ...claims, ...invoicesBlocked, ...invoiceDifferences].map((x) => x.haulierId).filter((x): x is string => !!x))];
+    const haulierIds = [...new Set([...perf, ...costs, ...podOpen, ...claims, ...invoicesBlocked, ...invoiceDifferences, ...takenOff].map((x) => x.haulierId).filter((x): x is string => !!x))];
     const firstDay = [period.from, ...podPairs.map((p) => p.deliveredDay), ...podOpen.map((p) => p.deliveredDay)].sort()[0]!;
     const [holidays, hauliers, eur] = await Promise.all([czHolidays(companyId, firstDay, today), this.hauliers(companyId, haulierIds, today), this.eurRates([...claims, ...invoiceDifferences, ...charged])]);
 
@@ -66,7 +67,7 @@ class ReportsService {
       to: period.to,
       kpis: buildKpis({ delivered, podPairs, podOpen, fillTrips, exceptions, failedReasons, holidays, levelLabels, haulierNames: hauliers.names }, today),
       ...marginTables(margins, levelLabels, zoneOf),
-      hauliers: haulierScores({ perf, costs, podPairs, claims, invoicesBlocked, invoiceDifferences, holidays, eur, names: hauliers.names, statuses: hauliers.statuses }),
+      hauliers: haulierScores({ perf, costs, podPairs, claims, invoicesBlocked, invoiceDifferences, takenOff, holidays, eur, names: hauliers.names, statuses: hauliers.statuses }),
       coverageGaps: gaps,
       department: departmentResult(delivered, internal, charged, eur, claims),
     };

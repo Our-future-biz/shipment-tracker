@@ -51,6 +51,8 @@ import {
   consignmentStatus,
   HUB_NOTED_DAMAGE,
   marginOf,
+  OWN_MARGIN,
+  ownMargin,
   POD_ALREADY_CHECKED,
   podCheckRefusal,
   podRemarksException,
@@ -60,6 +62,7 @@ import {
   stampTime,
   tripStatus,
   truckingRefYear,
+  voidNeedsManager,
   voidRefusal,
   type ConsignmentFacts,
   type PodCheckValues,
@@ -395,7 +398,7 @@ class ConsignmentService {
       shownTrip,
       settings.marginFloor,
       events.map(eventItem),
-      isManager(actor.role),
+      { manager: isManager(actor.role), userId: actor.userID || null },
       today(),
       new Date(),
       legs,
@@ -1069,9 +1072,11 @@ class ConsignmentService {
 
   // ---- cancel / approve --------------------------------------------------------------------------
 
-  /** Manager. Refused after the pick-up. Its trip is cancelled with it and its Trucking cost lines removed. */
+  /**
+   * Any user, with the reason (Owl Council 3, D7: dispatchers cancel). Refused after the pick-up.
+   * Its trip is cancelled with it and its Trucking cost lines removed.
+   */
   async cancel(actor: Actor, id: string, reason: unknown): Promise<ConsignmentDetail> {
-    requireManager(actor.role, "cancel a consignment");
     const why = cleanReason(reason, "a reason for the cancellation");
     const { c, trip } = await this.load(actor.companyID, id);
     if (c.cancelledAt) throw APIError.failedPrecondition("The consignment is already cancelled");
@@ -1140,12 +1145,16 @@ class ConsignmentService {
     return true;
   }
 
-  /** Manager, only while the margin is below the floor and not yet approved. */
+  /**
+   * Manager, only while the margin is below the floor and not yet approved - and never their own:
+   * not by who booked the consignment or planned its trip (Owl Council 3, M2 · R6).
+   */
   async approveMargin(actor: Actor, id: string, reason: unknown): Promise<ConsignmentDetail> {
     requireManager(actor.role, "approve a margin below the floor");
     const why = cleanReason(reason, "a reason for the approval");
     const { c, trip } = await this.load(actor.companyID, id);
     if (c.cancelledAt) throw APIError.failedPrecondition("The consignment is cancelled");
+    if (ownMargin(actor.userID, c, trip)) throw APIError.permissionDenied(OWN_MARGIN);
     const { marginFloor } = await settingsService.get(actor.companyID);
     // LTL: judged with its legs' shares of their trips and its partner's price; real where invoiced and approved.
     const [legs, real] = await Promise.all([
@@ -1452,10 +1461,13 @@ class ConsignmentService {
     return pending.length;
   }
 
-  /** Manager: clears a stamp with the reason (the event of the stamp stays). A later stamp must be voided first. */
+  /**
+   * Clears a stamp with the reason (the event of the stamp stays). A later stamp must be voided
+   * first. Any user voids the haulier's confirmation; the later stamps stay with a manager (D7).
+   */
   async voidStamp(actor: Actor, id: string, kind: StampKind, reason: unknown): Promise<ConsignmentDetail> {
-    requireManager(actor.role, "void a stamp");
     if (!STAMP_KINDS.includes(kind)) throw bad("Unknown stamp");
+    if (voidNeedsManager(kind)) requireManager(actor.role, "void a stamp");
     const why = cleanReason(reason, "a reason for voiding the stamp");
     const { c, trip } = await this.load(actor.companyID, id);
     const facts = factsOf(c, trip);

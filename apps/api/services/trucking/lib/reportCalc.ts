@@ -560,6 +560,8 @@ export interface HaulierInput {
   claims: HaulierAmount[];
   invoicesBlocked: { haulierId: string; n: number }[];
   invoiceDifferences: HaulierAmount[];
+  /** Trips cancelled or swapped in the period because the haulier let us down */
+  takenOff?: { haulierId: string; n: number }[];
   holidays: readonly string[];
   /** EUR → CZK rate per day (claims, invoice differences); null = no ČNB rate */
   eur: Map<string, number | null>;
@@ -574,6 +576,7 @@ export function haulierScores(input: HaulierInput): HaulierScore[] {
     ...input.claims.map((x) => x.haulierId),
     ...input.invoicesBlocked.map((x) => x.haulierId),
     ...input.invoiceDifferences.map((x) => x.haulierId),
+    ...(input.takenOff ?? []).map((x) => x.haulierId),
   ]);
   const czk = (rows: HaulierAmount[]) => sum(rows, (r) => czkOf(r.amount, r.currency, r.day, input.eur) ?? 0);
   return [...ids]
@@ -597,6 +600,7 @@ export function haulierScores(input: HaulierInput): HaulierScore[] {
         avgDaysToPod: podN ? round(sum(pods, (p) => p.value * p.n) / podN) : null,
         claims: sum(claims, (c) => c.n),
         claimedCzk: money(czk(claims)),
+        takenOff: input.takenOff?.find((x) => x.haulierId === id)?.n ?? 0,
         costCzk: money(cost?.costCzk ?? 0),
         costPerKg: cost && cost.costKg > 0 ? round(cost.costCzk / cost.costKg, 2) : null,
         invoicesBlocked: input.invoicesBlocked.find((x) => x.haulierId === id)?.n ?? 0,

@@ -15,7 +15,7 @@ import type {
 } from "../interfaces/interfaces";
 import type { DeliveryException, WarehouseExceptionItem } from "../interfaces/avizace.interfaces";
 import type { TruckingConsignmentRecord, TruckingHaulierLinkRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
-import { approvalCovers, attentionReasons, marginOf, type ConsignmentFacts } from "./consignmentRules";
+import { approvalCovers, attentionReasons, marginOf, ownMargin, type ConsignmentFacts } from "./consignmentRules";
 import { legItem, ltlLegsOf } from "./ltlView";
 import { haulierCostOf, type CostPart, type LegRealCost } from "./haulierCost";
 import { avizaceNeeded } from "./avizaceRules";
@@ -160,7 +160,7 @@ export function detail(
   trip: TruckingTripRecord | null,
   floor: MarginFloor,
   events: TruckingEventItem[],
-  manager: boolean,
+  viewer: { manager: boolean; userId: string | null },
   today: string,
   now: Date,
   legs: TruckingLegRecord[] = [],
@@ -170,6 +170,7 @@ export function detail(
   real: LegRealCost[] = [],
 ): ConsignmentDetail {
   const item = listItem(c, trip, floor, today, now, legs, exceptions.filter((e) => !e.closedAt).length, real);
+  const own = ownMargin(viewer.userId, c, trip);
   const stamps: Record<StampKind, { at: string; by: string } | null> = {
     confirmed: stamp(c.confirmedAt, c.confirmedBy),
     pickedUp: stamp(c.pickedUpAt, c.pickedUpBy),
@@ -202,9 +203,11 @@ export function detail(
     version: c.version,
     events,
     permissions: {
-      canCancel: manager && !c.cancelledAt && !c.pickedUpAt && !c.gateInAt,
-      canApproveMargin: manager && !c.cancelledAt && item.belowFloor && !item.marginApproved,
-      canVoidStamp: manager && !c.cancelledAt,
+      canCancel: !c.cancelledAt && !c.pickedUpAt && !c.gateInAt,
+      canApproveMargin: viewer.manager && !own && !c.cancelledAt && item.belowFloor && !item.marginApproved,
+      ownMargin: own,
+      canVoidStamp: viewer.manager && !c.cancelledAt,
+      canVoidConfirmation: !c.cancelledAt && !c.pickedUpAt,
     },
     avizace: c.avizace,
     exceptions,
@@ -296,5 +299,6 @@ export function tripDetail(
     fill: load.fill,
     warnings: load.warnings,
     stamps: { departed: stampOf(t.departedAt, t.departedBy), arrived: stampOf(t.arrivedAt, t.arrivedBy) },
+    cancellation: t.cancelledAt ? { at: t.cancelledAt.toISOString(), by: t.cancelledBy ?? "", reason: t.cancelReason ?? "", cause: t.cancelCause ?? null } : null,
   };
 }

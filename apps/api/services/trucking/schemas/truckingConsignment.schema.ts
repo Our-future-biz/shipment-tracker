@@ -17,6 +17,7 @@ import type {
   Stop,
   TripKind,
   TripStatus,
+  TripCancelCause,
   TruckingDocumentKind,
 } from "../interfaces/interfaces";
 import type { AvizaceRecord } from "../interfaces/avizace.interfaces";
@@ -232,6 +233,8 @@ export const truckingTripTable = pgTable(
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
     cancelledBy: text("cancelled_by"),
     cancelReason: text("cancel_reason"),
+    /** Why it was cancelled or its haulier swapped (Owl Council 3, M2 · R6): HAULIER counts on the haulier's scorecard */
+    cancelCause: text("cancel_cause").$type<TripCancelCause>(),
     createdByUserId: uuid("created_by_user_id"),
     version: integer("version").notNull().default(1),
   },
@@ -244,6 +247,7 @@ export const truckingTripTable = pgTable(
     index("trucking_trip_haulier_idx").on(table.companyId, table.haulierCustomerId),
     check("trucking_trip_kind_check", sql`${table.kind} IN ('FTL', 'PICKUP_RUN', 'LINEHAUL', 'DELIVERY_RUN')`),
     check("trucking_trip_status_check", sql`${table.status} IN ('DRAFT', 'ORDERED', 'CONFIRMED', 'IN_TRANSIT', 'DONE', 'CANCELLED')`),
+    check("trucking_trip_cancel_cause_check", sql`${table.cancelCause} IS NULL OR ${table.cancelCause} IN ('HAULIER', 'CUSTOMER', 'OURS', 'OTHER')`),
     check("trucking_trip_confirmed_via_check", sql`${table.confirmedVia} IS NULL OR ${table.confirmedVia} IN ('LINK', 'USER')`),
     check("trucking_trip_ref_check", sql`${table.ref} ~ '^LCZ[0-9]{10}$'`),
   ],

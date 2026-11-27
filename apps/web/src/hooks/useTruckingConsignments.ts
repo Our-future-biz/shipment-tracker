@@ -29,6 +29,7 @@ export type PodCheck = NonNullable<ConsignmentDetail["podCheck"]>;
 export type PriceSnapshot = NonNullable<ConsignmentDetail["sell"]>;
 export type TruckingEvent = ConsignmentDetail["events"][number];
 export type TripDetail = Awaited<ReturnType<typeof api.trucking.truckingTripGet>>["trip"];
+export type TripCancelCause = NonNullable<NonNullable<TripDetail["cancellation"]>["cause"]>;
 export type TripListItem = Awaited<ReturnType<typeof api.trucking.truckingTripList>>["trips"][number];
 export type TripStatus = TripDetail["status"];
 export type TripCreateFtl = Parameters<typeof api.trucking.truckingTripCreateFtl>[0];
@@ -238,7 +239,11 @@ export function useTrip(id: string | null) {
     mutationFn: ({ kind, at }: { kind: TripStampKind; at: string | null }) => api.trucking.truckingTripStamp(id as string, kind, { at }),
     onSuccess: onChanged,
   });
-  const cancel = useMutation({ mutationFn: (reason: string) => api.trucking.truckingTripCancel(id as string, { reason }), onSuccess: onChanged });
+  // Any user, with the reason and its cause (Owl Council 3, D7); swap = the haulier is taken off to plan another one.
+  const cancel = useMutation({
+    mutationFn: (req: { reason: string; cause: TripCancelCause; swap?: boolean }) => api.trucking.truckingTripCancel(id as string, req),
+    onSuccess: onChanged,
+  });
   const send = useMutation({ mutationFn: (req: TransportOrderSendRequest) => api.trucking.truckingTransportOrderSend(id as string, req), onSuccess: onChanged });
   const confirm = useMutation({ mutationFn: (note: string) => api.trucking.truckingTransportOrderConfirm(id as string, { note }), onSuccess: onChanged });
   // Printing changes nothing but the history (an event "transport order printed").

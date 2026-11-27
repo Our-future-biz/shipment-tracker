@@ -23,6 +23,7 @@ const repo = vi.hoisted(() => ({
   exceptionGroups: vi.fn(),
   claims: vi.fn(),
   invoicesBlocked: vi.fn(),
+  takenOff: vi.fn(),
   invoiceDifferences: vi.fn(),
   internalGroups: vi.fn(),
   chargedExceptions: vi.fn(),
@@ -147,6 +148,7 @@ beforeEach(() => {
   repo.exceptionGroups.mockResolvedValue([{ kind: "FAILED_DELIVERY", decision: "PENDING", n: 1 }]);
   repo.claims.mockResolvedValue([{ haulierId: H1, currency: "EUR", day: "2026-10-20", n: 1, amount: 20 }]);
   repo.invoicesBlocked.mockResolvedValue([]);
+  repo.takenOff.mockResolvedValue([]);
   repo.invoiceDifferences.mockResolvedValue([]);
   repo.internalGroups.mockResolvedValue([{ department: "Air", amountCzk: 3000, consignments: 2 }]);
   repo.chargedExceptions.mockResolvedValue([{ haulierId: "", currency: "EUR", day: "2026-10-20", n: 1, amount: 40 }]);

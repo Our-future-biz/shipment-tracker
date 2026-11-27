@@ -296,6 +296,14 @@ class ReportsRepository {
     return out.map((r) => ({ haulierId: "", currency: String(r.currency), day: String(r.day), n: n(r.n), amount: n(r.amount) }));
   }
 
+  /** Trips cancelled or swapped in the period because the haulier let us down (cause HAULIER), per haulier. */
+  async takenOff(companyId: string, period: ReportPeriod): Promise<{ haulierId: string; n: number }[]> {
+    const out = await rows(sql`
+      SELECT haulier_customer_id::text AS haulier_id, count(*) AS n FROM trucking_trip
+      WHERE company_id = ${companyId} AND deleted_at IS NULL AND cancel_cause = 'HAULIER' AND ${inPeriod(sql`cancelled_at`, period)} GROUP BY 1`);
+    return out.map((r) => ({ haulierId: String(r.haulier_id), n: n(r.n) }));
+  }
+
   /** Invoices blocked now, per haulier. */
   async invoicesBlocked(companyId: string): Promise<{ haulierId: string; n: number }[]> {
     const out = await rows(sql`

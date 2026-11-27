@@ -10,7 +10,7 @@ import { EMPTY, LABEL_TEXT, LINK, REF, TD } from "@/styles/ui";
 import type { TripDetail } from "@/hooks/useTruckingConsignments";
 import { formatDate, businessDateTime } from "@/lib/date";
 import { btnDefault, btnPrimary } from "@/components/buttons";
-import { TRIP_STATUS_CHIP, tripHref, type ActionState, type ConsignmentActions } from "../../_lib/consignments";
+import { TRIP_CANCEL_CAUSE_LABEL, TRIP_STATUS_CHIP, tripCancelState, tripHref, type ActionState, type ConsignmentActions } from "../../_lib/consignments";
 import { TERMS } from "../../_lib/glossary";
 import { formatMoney, versionLabel } from "../../_lib/tariffs";
 import { HaulierIssueList } from "../../_components/HaulierIssueList";
@@ -51,7 +51,6 @@ interface TripPanelProps {
   trip: TripDetail;
   /** What the trip's transport order allows now (an FTL trip: its consignment's actions); null while it loads (buttons then wait). */
   actions: Pick<ConsignmentActions, "printOrder" | "sendOrder" | "recordConfirmation"> | null;
-  manager: boolean;
   /** Shown on the consignment page: the trip's ref links to its own page. */
   linkToTrip?: boolean;
   onDialog: (dialog: TripDialog) => void;
@@ -60,7 +59,7 @@ interface TripPanelProps {
 // A trip as Trip & haulier shows it: the haulier and its status, the truck and driver, the transport
 // order (sent, recorded only, confirmed, the haulier's link), the buy price and the hauliers the
 // engine offered when it was planned.
-export const TripPanel = ({ trip, actions, manager, linkToTrip = false, onDialog }: TripPanelProps) => {
+export const TripPanel = ({ trip, actions, linkToTrip = false, onDialog }: TripPanelProps) => {
   const order = trip.transportOrder;
   const closed = trip.status === "CANCELLED" || trip.status === "DONE";
   const waiting: ActionState = { allowed: false, reason: "Loading…" };
@@ -68,6 +67,8 @@ export const TripPanel = ({ trip, actions, manager, linkToTrip = false, onDialog
   const send = actions?.sendOrder ?? waiting;
   const confirm = actions?.recordConfirmation ?? waiting;
   const sent = !!order?.sentAt;
+  // Any dispatcher swaps the haulier or cancels before the pick-up, with the reason and why (Owl Council 3, D7).
+  const cancelState = tripCancelState(trip);
 
   let orderState = "Not recorded as sent yet";
   if (order?.rejectedAt) orderState = `Rejected by the haulier ${businessDateTime(order.rejectedAt)}${order.rejectReason ? `: “${order.rejectReason}”` : ""}`;
@@ -100,12 +101,27 @@ export const TripPanel = ({ trip, actions, manager, linkToTrip = false, onDialog
             <span className="text-xs text-slate-500">
               {trip.kind === "FTL" ? "Planned pick-up" : "Date"} {formatDate(trip.plannedPickupDate)}
             </span>
-            {manager && !closed && (
-              <button type="button" className={`${btnDefault} ml-auto`} onClick={() => onDialog("cancel")}>
-                Cancel trip…
-              </button>
+            {cancelState.allowed && (
+              <span className="ml-auto flex gap-2">
+                {trip.kind === "FTL" && (
+                  <button type="button" className={btnDefault} onClick={() => onDialog("swap")}>
+                    Swap haulier…
+                  </button>
+                )}
+                <button type="button" className={btnDefault} onClick={() => onDialog("cancel")}>
+                  Cancel trip…
+                </button>
+              </span>
             )}
           </div>
+          {trip.cancellation && (
+            <p className="m-0 text-[13px] text-red-700">
+              Cancelled {businessDateTime(trip.cancellation.at)}
+              {trip.cancellation.by ? ` by ${trip.cancellation.by}` : ""}
+              {trip.cancellation.cause ? ` · ${TRIP_CANCEL_CAUSE_LABEL[trip.cancellation.cause]}` : ""}
+              {trip.cancellation.reason ? `: “${trip.cancellation.reason}”` : ""}
+            </p>
+          )}
           {trip.haulierIssues.length > 0 && <HaulierIssueList issues={trip.haulierIssues} />}
           <TripVehicleForm trip={trip} readOnly={closed} />
         </div>

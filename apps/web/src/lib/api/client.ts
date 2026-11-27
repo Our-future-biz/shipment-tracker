@@ -15492,6 +15492,14 @@ export namespace controllers {
 
     export interface TruckingTripCancelRequest {
         reason: string
+        /**
+         * HAULIER | CUSTOMER | OURS | OTHER: HAULIER counts on the haulier's scorecard
+         */
+        cause: string
+        /**
+         * The haulier is taken off to put another one on (FTL): the consignment is planned again
+         */
+        swap?: boolean
     }
 
     export interface TruckingTripCreateFtlRequest {
@@ -18672,9 +18680,26 @@ export namespace interfaces {
         events: TruckingEventItem[]
 
         permissions: {
+            /**
+             * Any user, before the pick-up (Owl Council 3, D7)
+             */
             canCancel: boolean
+            /**
+             * A manager who neither booked the consignment nor planned its trip: nobody approves their own margin
+             */
             canApproveMargin: boolean
+            /**
+             * The viewer booked the consignment or planned its trip: another manager approves its margin
+             */
+            ownMargin: boolean
+            /**
+             * A manager: voids any stamp
+             */
             canVoidStamp: boolean
+            /**
+             * Any user: voids the haulier's confirmation before the pick-up
+             */
+            canVoidConfirmation: boolean
         }
         /**
          * Phase 6: the avizace recorded last (null = none)
@@ -21616,6 +21641,11 @@ export namespace interfaces {
         claims: number
 
         claimedCzk: number
+
+        /**
+         * Trips cancelled or swapped in the period because the haulier let us down (cause HAULIER, Owl Council 3, M2 · R6)
+         */
+        takenOff: number
         /**
          * The haulier's part of the period's delivered consignments (real when invoiced and approved, else estimate)
          */
@@ -30973,6 +31003,16 @@ export namespace interfaces {
                 by: string
             } | null
         }
+
+        /**
+         * Set once the trip is cancelled: who, when, why and the cause (null when not asked)
+         */
+        cancellation: {
+            at: string
+            by: string
+            reason: string
+            cause: TripCancelCause | null
+        } | null
     }
 
     /**
@@ -31078,6 +31118,13 @@ export namespace interfaces {
     }
 
     export type TripStatus = "DRAFT" | "ORDERED" | "CONFIRMED" | "IN_TRANSIT" | "DONE" | "CANCELLED"
+
+    /**
+     * Why a trip was cancelled or its haulier swapped before the pick-up (Owl Council 3, M2 · R6, D7):
+     * HAULIER = the haulier let us down and counts on its scorecard; CUSTOMER = the customer changed or
+     * called it off; OURS = our change; OTHER = none of these.
+     */
+    export type TripCancelCause = "HAULIER" | "CUSTOMER" | "OURS" | "OTHER"
 
     export interface TruckingDocumentItem {
         id: string

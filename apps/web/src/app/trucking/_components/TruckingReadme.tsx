@@ -89,8 +89,9 @@ export const TruckingReadme = () => (
         </li>
       </ol>
       <p>
-        A manager can <b>cancel</b> a consignment (with a reason) until it is picked up — its Trucking cost lines leave the job — or cancel a trip, which
-        sends its consignment back to Booked. The Consignments tab tiles count open FTL consignments without a haulier and today&apos;s pick-ups and
+        Any user can <b>cancel</b> a consignment (with a reason) until it is picked up — its Trucking cost lines leave the job — or cancel a trip or{" "}
+        <b>swap its haulier</b>, which sends its consignment back to Booked, saying why: &ldquo;The haulier let us down&rdquo; counts on the haulier&apos;s
+        scorecard. Managers keep the money decisions, and nobody approves the margin of a consignment they booked or a trip they planned. The Consignments tab tiles count open FTL consignments without a haulier and today&apos;s pick-ups and
         deliveries, and each opens exactly the consignments it counts; its chips show what needs attention, POD missing and ready to bill. The Trips tab
         lists every trip with its haulier, vehicle and order, with tiles for <b>Planned</b> (the transport order not recorded as sent yet), <b>Ordered, not confirmed</b> and <b>In transit today</b>. The
         tab bar counts the work waiting: consignments that need attention and trips not confirmed yet. A margin below the floor says{" "}

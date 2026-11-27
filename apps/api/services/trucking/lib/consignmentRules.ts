@@ -15,6 +15,7 @@ import type {
   PriceSnapshot,
   StampKind,
   StopInput,
+  TripCancelCause,
   TripPriceInput,
   TripStatus,
 } from "../interfaces/interfaces";
@@ -66,11 +67,46 @@ const number = (v: unknown, what: string): number => {
   return v;
 };
 
-/** A reason given by a manager (cancel, approval, void): 3 to 500 characters. */
+/** A reason given with a cancel, approval or void: 3 to 500 characters. */
 export function cleanReason(v: unknown, what = "a reason"): string {
   const s = typeof v === "string" ? v.trim() : "";
   if (s.length < 3 || s.length > MAX_REASON) throw bad(`Give ${what} (3 to ${MAX_REASON} characters)`);
   return s;
+}
+
+// ---- dispatchers and managers (Owl Council 3, M2 · R6, D7) ---------------------------------------
+
+export const TRIP_CANCEL_CAUSES: readonly TripCancelCause[] = ["HAULIER", "CUSTOMER", "OURS", "OTHER"];
+
+export const TRIP_CANCEL_CAUSE_LABEL: Record<TripCancelCause, string> = {
+  HAULIER: "the haulier let us down",
+  CUSTOMER: "the customer changed or called it off",
+  OURS: "our change",
+  OTHER: "another reason",
+};
+
+/** Why a trip is cancelled or its haulier swapped: one of TRIP_CANCEL_CAUSES, always asked. */
+export function cleanCancelCause(v: unknown): TripCancelCause {
+  if (typeof v === "string" && (TRIP_CANCEL_CAUSES as readonly string[]).includes(v)) return v as TripCancelCause;
+  throw bad("Say why: the haulier let us down, the customer changed it, our change, or another reason");
+}
+
+/**
+ * Any user voids the haulier's confirmation (before the pick-up: a later stamp must be voided
+ * first); the stamps after it - picked up, delivered, POD - change the job's costs and Billing and
+ * stay with a manager.
+ */
+export function voidNeedsManager(kind: StampKind): boolean {
+  return kind !== "confirmed";
+}
+
+export const OWN_MARGIN =
+  "You booked this consignment or planned its trip: another manager approves its margin below the floor (nobody approves their own margin)";
+
+/** True when the user booked the consignment or planned its trip: their own margin, approved by another manager. */
+export function ownMargin(userId: string | null | undefined, c: { createdByUserId: string | null }, trip: { createdByUserId: string | null } | null): boolean {
+  if (!userId) return false;
+  return c.createdByUserId === userId || trip?.createdByUserId === userId;
 }
 
 const isoOrNull = (v: unknown, what: string): string | null => {

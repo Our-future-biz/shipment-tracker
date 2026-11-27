@@ -43,7 +43,8 @@ import { consignmentRepository } from "../repositories/consignment.repository";
 import { recordSellingDifferences } from "../services/sellingDifference.service";
 import type { ConsignmentListItem, PricedSide, RateLevelResult, RateResponse } from "../interfaces/interfaces";
 import type { TruckingConsignmentRecord } from "../schemas/truckingConsignment.schema";
-import { COMPANY, CUSTOMER, HAULIER, SERVICE_USER, SHIPMENT, eventsOf, load, manager, outboxOf, resetStore, stop, store, tripRepository, user, TX } from "./truckingFakes";
+import { COMPANY, CUSTOMER, HAULIER, SERVICE_USER, SHIPMENT, USER, eventsOf, load, manager, outboxOf, resetStore, stop, store, tripRepository, user, TX } from "./truckingFakes";
+import { OWN_MARGIN } from "../lib/consignmentRules";
 
 const side = (total: number, over: Partial<PricedSide> = {}): PricedSide => ({
   tariffId: "t-sell",
@@ -492,7 +493,8 @@ describe("stamps", () => {
   it("a voided stamp takes back the fact of that very stamp; set again, it is a fact of its own", async () => {
     const { c } = await seed({}, { trip: true, sent: true });
     await consignmentService.stamp(user, c.id, "confirmed", null);
-    await consignmentService.voidStamp(manager, c.id, "confirmed", "Wrong trip");
+    // Any user voids the haulier's confirmation (D7); the later stamps stay a manager's.
+    await consignmentService.voidStamp(user, c.id, "confirmed", "Wrong trip");
     vi.setSystemTime(new Date("2026-10-15T11:30:00Z"));
     await consignmentService.stamp(user, c.id, "confirmed", null);
     expect(outboxOf("stamp").map((r) => r.payload)).toEqual([
@@ -545,12 +547,30 @@ describe("stamps", () => {
 });
 
 describe("cancel and margin approval", () => {
-  it("is a manager's, with a reason, and refused after the pick-up", async () => {
+  it("is any user's (a dispatcher cancels - Owl Council 3, D7), with a reason, and refused after the pick-up", async () => {
     const { c } = await seed({}, { trip: true, sent: true });
-    await expect(consignmentService.cancel(user, c.id, "Customer called")).rejects.toMatchObject({ code: "permission_denied" });
-    await expect(consignmentService.cancel(manager, c.id, "")).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(consignmentService.cancel(user, c.id, "")).rejects.toMatchObject({ code: "invalid_argument" });
+    expect((await consignmentService.get(user, c.id)).permissions).toMatchObject({ canCancel: true, canVoidConfirmation: true, canVoidStamp: false });
+    const d = await consignmentService.cancel(user, c.id, "Customer called");
+    expect(d.status).toBe("CANCELLED");
     const picked = await seed({ pickedUpAt: new Date(), status: "PICKED_UP" });
+    expect((await consignmentService.get(user, picked.c.id)).permissions).toMatchObject({ canCancel: false, canVoidConfirmation: false });
     await expect(consignmentService.cancel(manager, picked.c.id, "Customer called")).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
+  it("nobody approves their own margin: not who booked the consignment, not who planned its trip (M2 · R6)", async () => {
+    const OTHER = "00000000-0000-0000-0000-0000000000a7";
+    const booker = await seed({ sellCzk: 10000, estBuyCzk: 9900, createdByUserId: USER });
+    expect((await consignmentService.get(manager, booker.c.id)).permissions).toMatchObject({ canApproveMargin: false, ownMargin: true });
+    await expect(consignmentService.approveMargin(manager, booker.c.id, "My customer")).rejects.toMatchObject({ code: "permission_denied", message: OWN_MARGIN });
+    const planner = await seed({ sellCzk: 9100, estBuyCzk: 9000, createdByUserId: OTHER }, { trip: true, sent: true });
+    store.trips.find((t) => t.id === planner.trip!.id)!.createdByUserId = USER;
+    await expect(consignmentService.approveMargin(manager, planner.c.id, "I chose this haulier")).rejects.toMatchObject({ message: OWN_MARGIN });
+    // Another manager approves it.
+    const other = { ...manager, userID: OTHER.replace("a7", "a8") };
+    expect((await consignmentService.get(other, planner.c.id)).permissions).toMatchObject({ ownMargin: false });
+    const d = await consignmentService.approveMargin(other, planner.c.id, "I chose this haulier");
+    expect(d.marginApproved).toBe(true);
   });
 
   it("cancels the trip too, revokes the link and removes both sides' Trucking cost lines", async () => {

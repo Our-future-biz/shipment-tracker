@@ -239,13 +239,17 @@ describe("trip update and cancel", () => {
     });
   });
 
-  it("cancel (manager): the consignment goes back to BOOKED, the link is revoked, the buy lines removed", async () => {
+  it("cancel (any user, with the cause - Owl Council 3, D7): the consignment goes back to BOOKED, the link is revoked, the buy lines removed", async () => {
     const c = await booked();
     const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
     store.links.push({ tripId: trip.id, revokedAt: null } as never);
-    await expect(tripService.cancel(user, trip.id, "Truck broke down")).rejects.toMatchObject({ code: "permission_denied" });
-    const t = await tripService.cancel(manager, trip.id, "Truck broke down");
+    // The cause is always asked: HAULIER counts on the haulier's scorecard.
+    await expect(tripService.cancel(user, trip.id, "Truck broke down", undefined)).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(tripService.cancel(user, trip.id, "Truck broke down", "LATE")).rejects.toMatchObject({ code: "invalid_argument" });
+    const t = await tripService.cancel(user, trip.id, "Truck broke down", "HAULIER");
     expect(t.status).toBe("CANCELLED");
+    expect(t.cancellation).toMatchObject({ reason: "Truck broke down", cause: "HAULIER" });
+    expect(store.trips[0]).toMatchObject({ cancelCause: "HAULIER" });
     expect(store.consignments[0]).toMatchObject({ status: "BOOKED", tripId: null });
     expect(store.links[0]!.revokedAt).not.toBeNull();
     expect(store.legs[0]!.deletedAt).not.toBeNull();
@@ -256,6 +260,19 @@ describe("trip update and cancel", () => {
     const c = await booked();
     const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
     store.consignments[0]!.pickedUpAt = new Date();
-    await expect(tripService.cancel(manager, trip.id, "Too late")).rejects.toMatchObject({ code: "failed_precondition" });
+    await expect(tripService.cancel(manager, trip.id, "Too late", "CUSTOMER")).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
+  it("swaps the haulier: the trip is cancelled with the cause, the consignment is planned again with another haulier", async () => {
+    const c = await booked();
+    const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    const t = await tripService.cancel(user, trip.id, "No truck on Monday", "HAULIER", true);
+    expect(t.cancellation).toMatchObject({ cause: "HAULIER" });
+    const swapped = eventsOf("trip_cancelled")[0] as { payload: { summary: string; facts: Record<string, unknown> } } | undefined;
+    expect(swapped?.payload.summary).toMatch(/taken off trip .* to swap the haulier \(the haulier let us down\): No truck on Monday/);
+    expect(swapped?.payload.facts).toEqual({ cause: "HAULIER", swap: true });
+    expect(store.consignments[0]).toMatchObject({ status: "BOOKED", tripId: null });
+    const again = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    expect(again.trip.status).not.toBe("CANCELLED");
   });
 });

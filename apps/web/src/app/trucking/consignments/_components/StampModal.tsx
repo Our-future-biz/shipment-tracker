@@ -65,7 +65,7 @@ export const StampModal = ({ kind, note, hubDamage = false, onClose, onSubmit }:
       onCancel={onClose}
       destroyOnHidden
     >
-      <p className="mt-0 text-[13px] text-slate-600">{MEANING[kind]} Stamps are final; a manager can void one with a reason, and the history keeps both.</p>
+      <p className="mt-0 text-[13px] text-slate-600">{MEANING[kind]} Stamps are final; a manager can void one with a reason (any user the haulier&apos;s confirmation, before the pick-up), and the history keeps both.</p>
       {note && <Alert className="mb-3" type="info" showIcon message={note} />}
       {pod && (
         <div className="mb-4">

@@ -23,7 +23,7 @@ const stateOf = (actions: ConsignmentActions, kind: StampKind): ActionState => {
 };
 
 // The stamps of a consignment in order, as on the Warehouse gate: a green pill with the time and who
-// once stamped (a manager can void it from its menu), else a button — primary for the next step,
+// once stamped (a manager can void it from its menu; any user the haulier's confirmation), else a button — primary for the next step,
 // disabled with the reason for the others.
 export const ConsignmentStepBar = ({ c, actions, onStep, onVoid }: ConsignmentStepBarProps) => {
   const next = nextStep(c);
@@ -34,15 +34,17 @@ export const ConsignmentStepBar = ({ c, actions, onStep, onVoid }: ConsignmentSt
         const label = STAMP_LABELS[kind];
         let item;
         if (stamp) {
+          // Any user voids the haulier's confirmation before the pick-up; the later stamps stay a manager's (D7).
+          const voidable = kind === "confirmed" ? actions.voidStamp || actions.voidConfirmation : actions.voidStamp;
           const tag = (
-            <Pill tone="green" className={actions.voidStamp ? "cursor-pointer" : ""}>
+            <Pill tone="green" className={voidable ? "cursor-pointer" : ""}>
               <CheckCircleOutlined />
               <span className="font-semibold">{label}</span> <span className="tabular-nums">{businessDateTime(stamp.at)}</span>
               {stamp.by ? ` · ${stamp.by}` : ""}
-              {actions.voidStamp && <DownOutlined className="ml-1 text-[10px]" />}
+              {voidable && <DownOutlined className="ml-1 text-[10px]" />}
             </Pill>
           );
-          item = actions.voidStamp ? (
+          item = voidable ? (
             <Dropdown trigger={["click"]} menu={{ items: [{ key: "void", danger: true, label: "Void this stamp…", onClick: () => onVoid(kind) }] }}>
               <span className="inline-flex">{tag}</span>
             </Dropdown>

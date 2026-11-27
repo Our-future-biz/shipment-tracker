@@ -86,12 +86,17 @@ export const truckingTripUpdate = api(
 interface TruckingTripCancelRequest {
   id: string;
   reason: string;
+  /** HAULIER | CUSTOMER | OURS | OTHER: HAULIER counts on the haulier's scorecard */
+  cause: string;
+  /** The haulier is taken off to put another one on (FTL): the consignment is planned again */
+  swap?: boolean;
 }
 
-// Cancels a trip (manager), refused after the pick-up: the consignment goes back to BOOKED.
+// Cancels a trip or takes its haulier off to swap it (any user, Owl Council 3, D7), refused after
+// the pick-up: the consignment goes back to BOOKED.
 export const truckingTripCancel = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/trips/:id/cancel" },
-  async ({ id, reason }: TruckingTripCancelRequest): Promise<TruckingTripResponse> => {
-    return { trip: await tripService.cancel(requireRole(), id, reason) };
+  async ({ id, reason, cause, swap }: TruckingTripCancelRequest): Promise<TruckingTripResponse> => {
+    return { trip: await tripService.cancel(requireRole(), id, reason, cause, swap === true) };
   },
 );

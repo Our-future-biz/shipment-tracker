@@ -4,6 +4,7 @@ import type {
   ConsignmentStatus,
   ConsignmentView,
   StampKind,
+  TripCancelCause,
   TripDetail,
   TripStatus,
 } from "@/hooks/useTruckingConsignments";
@@ -42,7 +43,7 @@ export const CONSIGNMENT_STATUS_CHIP: Record<ConsignmentStatus, StatusChip> = {
   DELIVERED: { label: "Delivered", tone: "b", hint: "Delivered; waiting for the proof of delivery (POD)" },
   POD_RECEIVED: { label: "POD received", tone: "g", hint: "The signed proof of delivery is in" },
   READY_TO_BILL: { label: "Ready to bill", tone: "g", hint: "Every consignment of the job has its POD; the job is in Billing" },
-  CANCELLED: { label: "Cancelled", tone: "r", hint: "Cancelled by a manager, with a reason" },
+  CANCELLED: { label: "Cancelled", tone: "r", hint: "Cancelled before the pick-up, with a reason" },
 };
 
 export const TRIP_STATUS_CHIP: Record<TripStatus, StatusChip> = {
@@ -52,8 +53,32 @@ export const TRIP_STATUS_CHIP: Record<TripStatus, StatusChip> = {
   CONFIRMED: { label: "Confirmed", tone: "i", hint: "The haulier confirmed the transport order" },
   IN_TRANSIT: { label: "In transit", tone: "b", hint: "Picked up, not yet delivered" },
   DONE: { label: "Done", tone: "g", hint: "Delivered" },
-  CANCELLED: { label: "Cancelled", tone: "r", hint: "Cancelled by a manager; its consignment went back to Booked" },
+  CANCELLED: { label: "Cancelled", tone: "r", hint: "Cancelled or its haulier swapped before the pick-up; its consignment went back to Booked" },
 };
+
+// ---- dispatchers and managers (Owl Council 3, M2 · R6, D7) ---------------------------------------
+
+/** Why a trip is cancelled or its haulier swapped: asked every time; "The haulier let us down" counts on its scorecard. */
+export const TRIP_CANCEL_CAUSES: { value: TripCancelCause; label: string; hint: string }[] = [
+  { value: "HAULIER", label: "The haulier let us down", hint: "No truck, turned it down, late or not answering — counts on its scorecard" },
+  { value: "CUSTOMER", label: "The customer changed it", hint: "Called off, moved or changed by the customer" },
+  { value: "OURS", label: "Our change", hint: "A better haulier or price, or our mistake" },
+  { value: "OTHER", label: "Another reason", hint: "Say what in the reason" },
+];
+
+export const TRIP_CANCEL_CAUSE_LABEL: Record<TripCancelCause, string> = Object.fromEntries(TRIP_CANCEL_CAUSES.map((c) => [c.value, c.label])) as Record<TripCancelCause, string>;
+
+/** A trip is cancelled, or its haulier swapped, by any user until the pick-up (an LTL trip: until the truck leaves). */
+export function tripCancelState(trip: Pick<TripDetail, "status" | "kind">): ActionState {
+  if (trip.status === "CANCELLED") return no("Already cancelled");
+  if (trip.status === "IN_TRANSIT" || trip.status === "DONE") return no(trip.kind === "FTL" ? "Picked up — the trip can no longer be cancelled" : "The truck has left — the trip can no longer be cancelled");
+  return yes;
+}
+
+/** The cause the dialog starts with: the haulier's, when it turned the transport order down. */
+export const defaultCancelCause = (trip: Pick<TripDetail, "transportOrder">): TripCancelCause | null => (trip.transportOrder?.rejectedAt ? "HAULIER" : null);
+
+export const OWN_MARGIN_TEXT = "You booked it or planned its trip: another manager approves it (nobody approves their own margin)";
 
 /** The main road of a consignment, in order; Cancelled is a side state shown apart. */
 export const CONSIGNMENT_FLOW: Exclude<ConsignmentStatus, "CANCELLED">[] = [
@@ -257,7 +282,10 @@ export interface ConsignmentActions {
   podReceived: ActionState;
   cancel: ActionState;
   approveMargin: ActionState;
+  /** A manager: voids any stamp */
   voidStamp: boolean;
+  /** Any user: voids the haulier's confirmation before the pick-up */
+  voidConfirmation: boolean;
 }
 
 type ActionTrip = Pick<TripDetail, "status" | "haulierStatus" | "haulierIssues" | "transportOrder"> | null;
@@ -302,13 +330,14 @@ export function consignmentActions(
   else if (rank >= statusRank("POD_RECEIVED")) podReceived = no("Already stamped");
 
   let cancel = yes;
-  if (!c.permissions.canCancel) cancel = no("Only a manager can cancel a consignment");
-  else if (cancelled) cancel = no("Already cancelled");
+  if (cancelled) cancel = no("Already cancelled");
   else if (pickedUp) cancel = no("Picked up — it can no longer be cancelled");
+  else if (!c.permissions.canCancel) cancel = no("At our warehouse — it can no longer be cancelled");
 
   let approveMargin = yes;
   if (!c.belowFloor) approveMargin = no("The margin is above the floor; nothing to approve");
   else if (c.marginApproved) approveMargin = no("Already approved");
+  else if (c.permissions.ownMargin) approveMargin = no(OWN_MARGIN_TEXT);
   else if (!c.permissions.canApproveMargin) approveMargin = no("Only a manager can approve a margin below the floor");
 
   return {
@@ -324,6 +353,7 @@ export function consignmentActions(
     cancel,
     approveMargin,
     voidStamp: c.permissions.canVoidStamp && !cancelled,
+    voidConfirmation: c.permissions.canVoidConfirmation && !cancelled,
   };
 }
 
@@ -351,13 +381,14 @@ function ltlActions(c: Pick<ConsignmentDetail, "status" | "belowFloor" | "margin
   else if (rank >= statusRank("POD_RECEIVED")) podReceived = no("Already stamped");
 
   let cancel = yes;
-  if (!c.permissions.canCancel) cancel = no("Only a manager can cancel a consignment");
-  else if (cancelled) cancel = no("Already cancelled");
+  if (cancelled) cancel = no("Already cancelled");
   else if (pickedUp) cancel = no("Picked up — it can no longer be cancelled");
+  else if (!c.permissions.canCancel) cancel = no("At our warehouse — it can no longer be cancelled");
 
   let approveMargin = yes;
   if (!c.belowFloor) approveMargin = no("The margin is above the floor; nothing to approve");
   else if (c.marginApproved) approveMargin = no("Already approved");
+  else if (c.permissions.ownMargin) approveMargin = no(OWN_MARGIN_TEXT);
   else if (!c.permissions.canApproveMargin) approveMargin = no("Only a manager can approve a margin below the floor");
 
   return {
@@ -373,6 +404,7 @@ function ltlActions(c: Pick<ConsignmentDetail, "status" | "belowFloor" | "margin
     cancel,
     approveMargin,
     voidStamp: c.permissions.canVoidStamp && !cancelled,
+    voidConfirmation: c.permissions.canVoidConfirmation && !cancelled,
   };
 }
 

@@ -155,6 +155,13 @@
       "when": 1795756916624,
       "tag": "0021_haulier_approval",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795758185814,
+      "tag": "0022_trip_cancel_cause",
+      "breakpoints": true
     }
   ]
 }

@@ -684,6 +684,15 @@ export type ConsignmentStatus =
   | "READY_TO_BILL"
   | "CANCELLED";
 export type TripStatus = "DRAFT" | "ORDERED" | "CONFIRMED" | "IN_TRANSIT" | "DONE" | "CANCELLED";
+
+/**
+ * Why a trip was cancelled or its haulier swapped before the pick-up (Owl Council 3, M2 · R6, D7):
+ * HAULIER = the haulier let us down (no truck, turned it down, late) and counts on its scorecard;
+ * CUSTOMER = the customer changed or called it off; OURS = our change (a better haulier or price, a
+ * mistake); OTHER = none of these. Null on trips cancelled before the cause was asked and on trips
+ * cancelled with their consignment.
+ */
+export type TripCancelCause = "HAULIER" | "CUSTOMER" | "OURS" | "OTHER";
 export type StampKind = "confirmed" | "pickedUp" | "delivered" | "podReceived";
 
 export interface StopInput {
@@ -857,7 +866,18 @@ export interface ConsignmentDetail extends ConsignmentListItem {
   version: number;
   /** Newest first */
   events: TruckingEventItem[];
-  permissions: { canCancel: boolean; canApproveMargin: boolean; canVoidStamp: boolean };
+  permissions: {
+    /** Any user, before the pick-up (Owl Council 3, D7) */
+    canCancel: boolean;
+    /** A manager who neither booked the consignment nor planned its trip: nobody approves their own margin */
+    canApproveMargin: boolean;
+    /** The viewer booked the consignment or planned its trip: another manager approves its margin */
+    ownMargin: boolean;
+    /** A manager: voids any stamp */
+    canVoidStamp: boolean;
+    /** Any user: voids the haulier's confirmation before the pick-up */
+    canVoidConfirmation: boolean;
+  };
   /** Phase 6: the avizace recorded last (null = none) */
   avizace: AvizaceRecord | null;
   /** Newest first */
@@ -913,6 +933,8 @@ export interface TripDetail {
   fill: TripFill;
   warnings: string[];
   stamps: { departed: { at: string; by: string } | null; arrived: { at: string; by: string } | null };
+  /** Set once the trip is cancelled: who, when, why and the cause (null when not asked) */
+  cancellation: { at: string; by: string; reason: string; cause: TripCancelCause | null } | null;
 }
 
 export interface TripListItem {
