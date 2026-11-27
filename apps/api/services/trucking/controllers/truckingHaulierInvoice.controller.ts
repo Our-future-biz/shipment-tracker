@@ -1,6 +1,8 @@
 import { api } from "encore.dev/api";
 import { requireRole } from "../../../lib/rbac";
 import { haulierInvoiceService } from "../services/haulierInvoice.service";
+import { exportToPohoda, pohodaExportFile, pohodaExports } from "../services/pohodaExport.service";
+import type { HaulierPohodaExport, HaulierPohodaExportItem } from "../interfaces/haulierInvoice.interfaces";
 import type { FileDownload } from "../interfaces/interfaces";
 import type {
   HaulierInvoice,
@@ -211,5 +213,39 @@ export const truckingHaulierInvoiceFile = api(
   { expose: true, auth: true, method: "GET", path: "/trucking/haulier-invoices/:id/file" },
   async ({ id }: HaulierInvoiceIdRequest): Promise<HaulierInvoiceFileResponse> => {
     return { file: await haulierInvoiceService.file(requireRole(), id) };
+  },
+);
+
+interface TruckingPohodaExportRequest {
+  /** The first DUZP day (YYYY-MM-DD) */
+  from: string;
+  /** The last DUZP day (YYYY-MM-DD) */
+  to: string;
+  /** Put in again what an earlier export carried */
+  includeExported?: boolean;
+}
+
+// A manager exports the approved haulier invoices and credit notes of the DUZP days to Pohoda as received documents
+// (Owl Council 3, D13); the export and its file are recorded.
+export const truckingPohodaExport = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/pohoda-exports" },
+  async (req: TruckingPohodaExportRequest): Promise<{ export: HaulierPohodaExport }> => {
+    return { export: await exportToPohoda(requireRole(), req) };
+  },
+);
+
+// The exports made, newest first (a manager).
+export const truckingPohodaExportList = api(
+  { expose: true, auth: true, method: "GET", path: "/trucking/pohoda-exports" },
+  async (): Promise<{ exports: HaulierPohodaExportItem[] }> => {
+    return { exports: await pohodaExports(requireRole()) };
+  },
+);
+
+// An export's file again, the same bytes (a manager).
+export const truckingPohodaExportFile = api(
+  { expose: true, auth: true, method: "GET", path: "/trucking/pohoda-exports/:id" },
+  async ({ id }: { id: string }): Promise<{ file: FileDownload }> => {
+    return { file: await pohodaExportFile(requireRole(), id) };
   },
 );

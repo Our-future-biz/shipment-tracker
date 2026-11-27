@@ -1,5 +1,9 @@
 "use client";
 
+import { btnDefault } from "@/components/buttons";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { isTruckingManager } from "../_lib/roles";
+import { PohodaExportModal } from "../haulier-invoices/_components/PohodaExportModal";
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -81,6 +85,8 @@ export const TruckingHaulierInvoicesTab = () => {
   const { invoices, counts, cap, isLoading, isError } = useHaulierInvoices({ status: status ?? undefined });
   const { create } = useCreateHaulierInvoice();
   const [entryOpen, setEntryOpen] = useState(false);
+  const [pohodaOpen, setPohodaOpen] = useState(false);
+  const { user } = useAuth();
 
   const handleStatus = (next: HaulierInvoiceStatus | null) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -133,18 +139,29 @@ export const TruckingHaulierInvoicesTab = () => {
         resetKey={status ?? ""}
         emptyText={isLoading ? LOADING_TEXT : isError ? "The haulier invoices could not be loaded." : status ? "No invoices with this status." : "No haulier invoices yet. Enter one when it arrives."}
         actions={
-          <Tooltip title="Enter an invoice a haulier sent: tick its trips and partner deliveries, type the amounts — any difference waits for a manager">
-            <button
-              type="button"
-              onClick={() => setEntryOpen(true)}
-              className={BTN_PRIMARY}
-            >
-              <PlusOutlined />
-              Enter invoice
-            </button>
-          </Tooltip>
+          <span className="flex items-center gap-2">
+            {/* The approved ones to the accounts (Owl Council 3, D13): a manager. */}
+            {isTruckingManager(user) && (
+              <Tooltip title="The approved haulier invoices and credit notes of the DUZP days as an XML file to import in Pohoda">
+                <button type="button" onClick={() => setPohodaOpen(true)} className={btnDefault}>
+                  Export to Pohoda…
+                </button>
+              </Tooltip>
+            )}
+            <Tooltip title="Enter an invoice a haulier sent: tick its trips and partner deliveries, type the amounts — any difference waits for a manager">
+              <button
+                type="button"
+                onClick={() => setEntryOpen(true)}
+                className={BTN_PRIMARY}
+              >
+                <PlusOutlined />
+                Enter invoice
+              </button>
+            </Tooltip>
+          </span>
         }
       />
+      {pohodaOpen && <PohodaExportModal onClose={() => setPohodaOpen(false)} />}
       {entryOpen && (
         <HaulierInvoiceEntryModal
           onClose={() => setEntryOpen(false)}

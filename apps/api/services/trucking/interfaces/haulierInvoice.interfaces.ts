@@ -85,6 +85,8 @@ export interface HaulierInvoice {
   approval: { byName: string; at: string; reason: string } | null;
   /** What the approving manager did with the part above the expected cost (Owl Council 3, F8); null = nothing was above */
   differenceDecision: DifferenceDecision | null;
+  /** When it was last exported to Pohoda (Owl Council 3, D13); null = never */
+  pohodaExportedAt: string | null;
   /** Who rejected it (REJECTED), when and why; null otherwise */
   rejection: { byName: string; at: string; reason: string } | null;
   /** When it was paid (YYYY-MM-DD), who noted it and when; null while unpaid. Only an approved invoice is paid. */
@@ -238,4 +240,39 @@ export interface HaulierInvoiceFact {
   refs: string[];
   /** ISO time */
   createdAt: string;
+}
+
+/** A document the export to Pohoda left out, and why (Owl Council 3, D13). */
+export interface PohodaExportSkipped {
+  invoiceNumber: string;
+  haulierName: string;
+  kind: "INVOICE" | "CREDIT_NOTE";
+  reason: string;
+}
+
+/** An export of approved haulier invoices to Pohoda, with its file (Owl Council 3, D13). */
+export interface HaulierPohodaExport {
+  exportId: string;
+  fileName: string;
+  /** The file, Windows-1250 bytes as base64 */
+  contentBase64: string;
+  contentType: string;
+  from: string;
+  to: string;
+  documents: number;
+  invoices: number;
+  creditNotes: number;
+  skipped: PohodaExportSkipped[];
+  warnings: string[];
+}
+
+/** An export as the list shows it. */
+export interface HaulierPohodaExportItem {
+  id: string;
+  at: string;
+  by: string;
+  from: string;
+  to: string;
+  documents: number;
+  fileName: string;
 }

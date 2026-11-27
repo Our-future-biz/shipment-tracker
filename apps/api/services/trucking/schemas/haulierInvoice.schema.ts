@@ -63,6 +63,9 @@ export const truckingHaulierInvoiceTable = pgTable(
     approvedByUserId: uuid("approved_by_user_id"),
     approvedBy: text("approved_by"),
     approvalReason: text("approval_reason"),
+    /** The last export to Pohoda that carried it (Owl Council 3, D13); null = never exported */
+    pohodaExportId: uuid("pohoda_export_id"),
+    pohodaExportedAt: timestamp("pohoda_exported_at", { withTimezone: true }),
     /** What a manager did with a difference above the expected cost when approving (Owl Council 3, F8); null = none */
     differenceDecision: jsonb("difference_decision").$type<DifferenceDecision>(),
     rejectedAt: timestamp("rejected_at", { withTimezone: true }),
@@ -168,3 +171,27 @@ export type TruckingHaulierInvoiceRecord = typeof truckingHaulierInvoiceTable.$i
 export type NewTruckingHaulierInvoiceRecord = typeof truckingHaulierInvoiceTable.$inferInsert;
 export type TruckingHaulierInvoiceLineRecord = typeof truckingHaulierInvoiceLineTable.$inferSelect;
 export type NewTruckingHaulierInvoiceLineRecord = typeof truckingHaulierInvoiceLineTable.$inferInsert;
+
+// Approved haulier invoices and credit notes handed to Pohoda as received documents (Owl Council 3, D13): each export
+// as its file (kept whole, so "Download again" gives the same bytes) and the DUZP days it covered.
+export const truckingPohodaExportTable = pgTable(
+  "trucking_pohoda_export",
+  {
+    ...defaultTableColumns,
+    ...tenantColumns,
+    fromDate: date("from_date", { mode: "string" }).notNull(),
+    toDate: date("to_date", { mode: "string" }).notNull(),
+    documents: integer("documents").notNull().default(0),
+    /** The invoices it carried */
+    invoiceIds: jsonb("invoice_ids").$type<string[]>().notNull().default([]),
+    fileName: text("file_name").notNull(),
+    fileSha256: text("file_sha256").notNull(),
+    /** The file, base64 of its Windows-1250 bytes */
+    fileBase64: text("file_base64").notNull(),
+    createdByUserId: uuid("created_by_user_id"),
+    createdBy: text("created_by").notNull().default(""),
+  },
+  (table) => [...defaultTableIndexes("trucking_pohoda_export", table), tenantIndex("trucking_pohoda_export", table)],
+);
+
+export type TruckingPohodaExportRecord = typeof truckingPohodaExportTable.$inferSelect;

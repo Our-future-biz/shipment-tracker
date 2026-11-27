@@ -304,7 +304,7 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
             className="mt-3"
             type="success"
             showIcon
-            message={`Approved by ${inv.approval.byName} on ${businessDateTime(inv.approval.at)}${inv.approval.reason ? `: “${inv.approval.reason}”` : ""}${inv.differenceDecision ? ` — ${differenceDecisionText(inv.differenceDecision, formatMoney)}` : ""}`}
+            message={`Approved by ${inv.approval.byName} on ${businessDateTime(inv.approval.at)}${inv.approval.reason ? `: “${inv.approval.reason}”` : ""}${inv.differenceDecision ? ` — ${differenceDecisionText(inv.differenceDecision, formatMoney)}` : ""}${inv.pohodaExportedAt ? ` · exported to Pohoda ${businessDateTime(inv.pohodaExportedAt)}` : ""}`}
           />
         )}
         {inv.status === "APPROVED" && !inv.payment && inv.payReasons.length > 0 && (

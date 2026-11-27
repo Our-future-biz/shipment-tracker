@@ -6041,6 +6041,9 @@ export namespace trucking {
             this.truckingTripCancel = this.truckingTripCancel.bind(this)
             this.truckingTripCoverRelease = this.truckingTripCoverRelease.bind(this)
             this.truckingTripCharges = this.truckingTripCharges.bind(this)
+            this.truckingPohodaExport = this.truckingPohodaExport.bind(this)
+            this.truckingPohodaExportList = this.truckingPohodaExportList.bind(this)
+            this.truckingPohodaExportFile = this.truckingPohodaExportFile.bind(this)
             this.truckingConsignmentReturn = this.truckingConsignmentReturn.bind(this)
             this.truckingConsignmentStopTimes = this.truckingConsignmentStopTimes.bind(this)
             this.truckingTransportOrderCopy = this.truckingTransportOrderCopy.bind(this)
@@ -7135,6 +7138,26 @@ export namespace trucking {
         /**
          * A manager records what a cancelled full-truck trip or a return after loading costs (Owl Council 3, R7 · H6).
          */
+        /**
+         * A manager exports the approved haulier invoices and credit notes of the DUZP days to Pohoda (Owl Council 3, D13).
+         */
+        public async truckingPohodaExport(params: { from: string; to: string; includeExported?: boolean }): Promise<{ export: HaulierPohodaExport }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/pohoda-exports`, JSON.stringify(params))
+            return await resp.json() as { export: HaulierPohodaExport }
+        }
+
+        /** The exports to Pohoda made, newest first (a manager). */
+        public async truckingPohodaExportList(): Promise<{ exports: HaulierPohodaExportItem[] }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/pohoda-exports`)
+            return await resp.json() as { exports: HaulierPohodaExportItem[] }
+        }
+
+        /** An export's file again, the same bytes (a manager). */
+        public async truckingPohodaExportFile(id: string): Promise<{ file: interfaces.FileDownload }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/pohoda-exports/${encodeURIComponent(id)}`)
+            return await resp.json() as { file: interfaces.FileDownload }
+        }
+
         public async truckingTripCharges(id: string, params: controllers.TruckingTripChargesRequest): Promise<controllers.TruckingTripResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/trips/${encodeURIComponent(id)}/charges`, JSON.stringify(params))
@@ -21630,6 +21653,11 @@ export namespace interfaces {
         differenceDecision: DifferenceDecision | null
 
         /**
+         * When it was last exported to Pohoda (Owl Council 3, D13); null = never
+         */
+        pohodaExportedAt: string | null
+
+        /**
          * Who rejected it (REJECTED), when and why; null otherwise
          */
         rejection: {
@@ -34681,4 +34709,30 @@ export interface TruckingMonthEnd {
     }
     podsOut: { id: string; ref: string; jobNumber: string; customerName: string; deliveredOn: string; internal: boolean }[]
     trend: { week: string; delivered: number; onTimePercent: number | null; sellCzk: number; costCzk: number; marginCzk: number; marginPercent: number | null }[]
+}
+
+/** An export of approved haulier invoices to Pohoda, with its file (Owl Council 3, D13). */
+export interface HaulierPohodaExport {
+    exportId: string
+    fileName: string
+    contentBase64: string
+    contentType: string
+    from: string
+    to: string
+    documents: number
+    invoices: number
+    creditNotes: number
+    skipped: { invoiceNumber: string; haulierName: string; kind: "INVOICE" | "CREDIT_NOTE"; reason: string }[]
+    warnings: string[]
+}
+
+/** An export to Pohoda as the list shows it. */
+export interface HaulierPohodaExportItem {
+    id: string
+    at: string
+    by: string
+    from: string
+    to: string
+    documents: number
+    fileName: string
 }

@@ -8,6 +8,8 @@ import {
   type NewTruckingHaulierInvoiceRecord,
   type TruckingHaulierInvoiceLineRecord,
   type TruckingHaulierInvoiceRecord,
+  truckingPohodaExportTable,
+  type TruckingPohodaExportRecord,
 } from "../schemas/haulierInvoice.schema";
 import {
   truckingConsignmentTable,
@@ -224,6 +226,57 @@ class HaulierInvoiceRepository {
       .where(and(liveLine(companyId), eq(li.invoiceId, id)))
       .orderBy(asc(li.createdAt), asc(li.id));
     return { invoice, lines };
+  }
+
+  // ---- the export to Pohoda (Owl Council 3, D13) ---------------------------------------------------
+
+  /** Approved invoices and credit notes whose DUZP (the issue day without one) is from `from` to `to`, with their lines; at most `limit`. */
+  async approvedForExport(companyId: string, from: string, to: string, limit: number): Promise<StoredInvoice[]> {
+    const day = sql`coalesce(${i.duzp}, ${i.issueDate})`;
+    const invoices = await db
+      .select()
+      .from(i)
+      .where(and(eq(i.companyId, companyId), isNull(i.deletedAt), eq(i.status, "APPROVED"), sql`${day} >= ${from}`, sql`${day} <= ${to}`))
+      .orderBy(asc(day), asc(i.invoiceNumber))
+      .limit(limit);
+    return this.withLines(companyId, invoices);
+  }
+
+  /** The export and the invoices it carried, marked (no version bump: an export is no edit of the invoice). */
+  async recordPohodaExport(tx: Tx, row: typeof truckingPohodaExportTable.$inferInsert, invoiceIds: string[], at: Date): Promise<void> {
+    await tx.insert(truckingPohodaExportTable).values(row);
+    if (invoiceIds.length) await tx.update(i).set({ pohodaExportId: row.id!, pohodaExportedAt: at }).where(and(eq(i.companyId, row.companyId), inArray(i.id, invoiceIds)));
+  }
+
+  /** The company's exports, newest first. */
+  async pohodaExports(companyId: string, limit: number): Promise<Omit<TruckingPohodaExportRecord, "fileBase64">[]> {
+    const e = truckingPohodaExportTable;
+    return db
+      .select({
+        id: e.id,
+        createdAt: e.createdAt,
+        updatedAt: e.updatedAt,
+        deletedAt: e.deletedAt,
+        companyId: e.companyId,
+        fromDate: e.fromDate,
+        toDate: e.toDate,
+        documents: e.documents,
+        invoiceIds: e.invoiceIds,
+        fileName: e.fileName,
+        fileSha256: e.fileSha256,
+        createdByUserId: e.createdByUserId,
+        createdBy: e.createdBy,
+      })
+      .from(e)
+      .where(and(eq(e.companyId, companyId), isNull(e.deletedAt)))
+      .orderBy(desc(e.createdAt))
+      .limit(limit);
+  }
+
+  async pohodaExport(companyId: string, id: string): Promise<TruckingPohodaExportRecord | null> {
+    const e = truckingPohodaExportTable;
+    const [row] = await db.select().from(e).where(and(eq(e.companyId, companyId), eq(e.id, id), isNull(e.deletedAt)));
+    return row ?? null;
   }
 
   /** Invoices, newest first (at most 1000), each with its lines. */
