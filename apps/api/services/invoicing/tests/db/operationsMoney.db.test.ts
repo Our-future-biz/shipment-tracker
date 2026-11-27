@@ -146,15 +146,17 @@ describe("the estimates of a set of jobs still waiting for an invoice (expectedL
     await costLine(a, job, { estAmount: "80.00", realAmount: "85.00" }); // the real cost is in
     await costLine(a, job, { estAmount: "80.00", invoiceNumber: "FV-7" }); // an invoice number is typed
     await costLine(a, job, { estAmount: "80.00", sourceMasterJobRef: `master:${randomUUID()}:${randomUUID()}` }); // a master job's share
-    await costLine(a, job, { estAmount: "80.00", sourceTruckingRef: `trucking:trip:${randomUUID()}` }); // Trucking's row
+    // Trucking's haulier row waits for its haulier invoice like any other (Owl Council 3, F1 · M6); once the real cost is in, it does not.
+    const trucking = await costLine(a, job, { estAmount: "80.00", sourceTruckingRef: `trucking:trip:${randomUUID()}` });
+    await costLine(a, job, { estAmount: "80.00", realAmount: "80.00", invoiceNumber: "FV-9", sourceTruckingRef: `trucking:trip:${randomUUID()}` });
     await costLine(a, job, { estAmount: "80.00", deletedAt: new Date() });
     const elsewhere = await costLine(a, other, { estAmount: "40.00" });
 
-    expect((await repo.expectedLinesOfShipments(a, [job])).map((l) => l.id)).toEqual([waiting.id]);
+    expect((await repo.expectedLinesOfShipments(a, [job])).map((l) => l.id).sort()).toEqual([waiting.id, trucking.id].sort());
     // The same lines as the Expected tab reads for the whole company.
     const all = (await repo.expectedLines(a, 1000)).map((l) => l.id).sort();
     expect((await repo.expectedLinesOfShipments(a, [job, other])).map((l) => l.id).sort()).toEqual(all);
-    expect(all).toEqual([waiting.id, elsewhere.id].sort());
+    expect(all).toEqual([waiting.id, trucking.id, elsewhere.id].sort());
     // Another company sees none of them.
     expect(await repo.expectedLinesOfShipments(randomUUID(), [job, other])).toEqual([]);
   });

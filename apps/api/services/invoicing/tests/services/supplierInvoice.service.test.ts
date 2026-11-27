@@ -893,6 +893,20 @@ describe("payables (the page)", () => {
     expect(page.invoices).toHaveLength(2000);
   });
 
+  it("expects Trucking's haulier rows not invoiced yet, marked, for whoever sees the Trucking Concept (Owl Council 3, F1 · M6)", async () => {
+    repo.expectedLines.mockResolvedValue([
+      costLine({ id: "e1", supplierInvoiceId: null, realAmount: null, invoiceNumber: "", estAmount: "150.00", estQty: "2", estCurrency: "CZK", createdAt: new Date("2026-11-05T09:00:00Z") }),
+      costLine({ id: "t1", supplierInvoiceId: null, realAmount: null, invoiceNumber: "", estAmount: "9000.00", estQty: "1", estCurrency: "CZK", sourceTruckingRef: "trucking:trip:x", vendor: "Bravo" }),
+    ]);
+    const root = await service.payables(superadmin);
+    expect(root.expected.map((e) => [e.lineId, e.fromTrucking])).toEqual([
+      ["e1", false],
+      ["t1", true],
+    ]);
+    expect(root.totals.expected).toEqual([{ currency: "CZK", amount: 9300 }]);
+    expect((await service.payables(manager)).expected.map((e) => e.lineId)).toEqual(["e1"]);
+  });
+
   it("lists Trucking's haulier invoices for superadmins only (D17)", async () => {
     clients.haulierInvoices.mockResolvedValue({
       truncated: false,

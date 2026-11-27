@@ -388,7 +388,8 @@ class SupplierInvoiceService {
     const [costLines, masterLines] = await Promise.all([repo.costLinesOf(actor.companyID, ids), repo.masterLinesOf(actor.companyID, ids)]);
     const ctx = await this.context(actor.companyID, costLines, masterLines, shown, expectedLines.map((l) => l.shipmentId));
     const invoices = this.build(shown, costLines, masterLines, ctx, today, email);
-    const expected = this.expected(expectedLines, ctx.jobs, email);
+    // Trucking's haulier rows only for whoever sees the Trucking Concept, as its haulier invoices below (D17).
+    const expected = this.expected(seesTruckingConcept(actor.role) ? expectedLines : expectedLines.filter((l) => !l.sourceTruckingRef), ctx.jobs, email);
     const haulier = await this.haulier(actor, today);
 
     const open = invoices.filter(isOpen);
@@ -443,6 +444,8 @@ class SupplierInvoiceService {
           createdOn: businessDay(l.createdAt),
           mine: sameEmail(job.personInCharge, email) || sameEmail(job.holidayCover, email),
           jobBilled: job.invoicingStatus === INVOICED,
+          // A haulier cost from Trucking: its invoice is entered there (Owl Council 3, F1 · M6).
+          fromTrucking: !!l.sourceTruckingRef,
         },
       ];
     });

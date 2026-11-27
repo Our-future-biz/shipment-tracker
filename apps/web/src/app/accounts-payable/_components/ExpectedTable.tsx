@@ -47,7 +47,15 @@ const columns: ColumnsType<PayableExpected> = [
     render: (_, e) => (
       <span className="whitespace-nowrap">
         {text(e.vendor)}
-        {e.vendor && !e.supplierCustomerId && (
+        {/* A haulier cost from Trucking (Owl Council 3, F1 · M6): its invoice is entered there. */}
+        {e.fromTrucking && (
+          <Tooltip title="A haulier cost from Trucking: the haulier's invoice is entered in Trucking → Haulier invoices">
+            <Pill tone="slate" className="ml-1.5">
+              Trucking
+            </Pill>
+          </Tooltip>
+        )}
+        {e.vendor && !e.supplierCustomerId && !e.fromTrucking && (
           <Tooltip title="Only typed on the line, not a company of the Customer Database">
             <Pill tone="slate" className="ml-1.5">
               Not linked

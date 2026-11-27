@@ -2,7 +2,7 @@ import { api, type Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { reportsService } from "../services/reports.service";
 import type { FileDownload } from "../interfaces/interfaces";
-import type { TruckingReport } from "../interfaces/reports.interfaces";
+import type { TruckingMonthEnd, TruckingReport } from "../interfaces/reports.interfaces";
 
 interface TruckingReportRequest {
   /** YYYY-MM-DD (Prague), first day included; default 6 days before `to`. */
@@ -27,5 +27,19 @@ export const truckingReportExport = api(
   { expose: true, auth: true, method: "GET", path: "/trucking/reports/export" },
   async ({ from, to }: TruckingReportRequest): Promise<{ file: FileDownload }> => {
     return { file: await reportsService.exportReport(getAuthData()!.companyID, { from, to }) };
+  },
+);
+
+interface TruckingMonthEndRequest {
+  /** YYYY-MM; default this month (Prague) */
+  month?: Query<string>;
+}
+
+// Month-end (Owl Council 3, F1 · M6): the haulier costs to accrue (done by the month's last day, no haulier
+// invoice in), the PODs still out and the 13-week trend. Any logged-in user of the company.
+export const truckingMonthEnd = api(
+  { expose: true, auth: true, method: "GET", path: "/trucking/reports/month-end" },
+  async ({ month }: TruckingMonthEndRequest): Promise<{ monthEnd: TruckingMonthEnd }> => {
+    return { monthEnd: await reportsService.monthEnd(getAuthData()!.companyID, month) };
   },
 );

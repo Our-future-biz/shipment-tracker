@@ -144,3 +144,59 @@ export interface TruckingReport {
   coverageGaps: CoverageGap[];
   department: DepartmentResult;
 }
+
+/** A haulier cost to accrue at month-end: done, no haulier invoice in (Owl Council 3, F1 · M6). */
+export interface MonthEndAccrual {
+  kind: "TRIP" | "PARTNER_LEG";
+  id: string;
+  ref: string;
+  haulierId: string | null;
+  haulierName: string;
+  /** Prague day delivered, or cancelled */
+  doneOn: string;
+  consignmentRef: string;
+  jobNumber: string;
+  shipmentId: string;
+  /** Billed internally: the cost stays in Trucking's ledger */
+  internal: boolean;
+  /** A cancelled trip with a cancellation charge */
+  cancelled: boolean;
+  amount: number;
+  currency: "CZK" | "EUR";
+  amountCzk: number;
+}
+
+/** A consignment delivered and its POD not in: its job cannot be billed. */
+export interface MonthEndPodOut {
+  id: string;
+  ref: string;
+  jobNumber: string;
+  customerName: string;
+  deliveredOn: string;
+  internal: boolean;
+}
+
+/** One week of the trend (Monday, Prague). */
+export interface TrendWeek {
+  week: string;
+  delivered: number;
+  /** On time of those with a promised day (customer-caused failures left out); null when none */
+  onTimePercent: number | null;
+  sellCzk: number;
+  costCzk: number;
+  marginCzk: number;
+  /** null when nothing had both a sell and a cost */
+  marginPercent: number | null;
+}
+
+/** Trucking's month-end (Owl Council 3, F1 · M6). */
+export interface TruckingMonthEnd {
+  month: string;
+  /** The month's last day */
+  monthEnd: string;
+  accruals: MonthEndAccrual[];
+  accrualTotals: { byCurrency: { currency: "CZK" | "EUR"; amount: number }[]; czk: number };
+  podsOut: MonthEndPodOut[];
+  /** The last 13 weeks to today, oldest first */
+  trend: TrendWeek[];
+}

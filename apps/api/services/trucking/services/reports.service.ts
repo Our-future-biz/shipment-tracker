@@ -8,7 +8,8 @@ import { rateGapRepository } from "../repositories/rateGap.repository";
 import { tariffRepository } from "../repositories/tariff.repository";
 import { haulierRepository } from "../repositories/haulier.repository";
 import type { FileDownload, HaulierStatus, TruckingSettings } from "../interfaces/interfaces";
-import type { CoverageGap, TruckingReport } from "../interfaces/reports.interfaces";
+import type { CoverageGap, TruckingMonthEnd, TruckingReport } from "../interfaces/reports.interfaces";
+import { accrualRows, accrualTotals, monthBounds, monthOf, trendWeeks } from "../lib/monthEnd";
 import { buildKpis, departmentResult, haulierScores, marginTables, resolvePeriod, type FillTrip, type HaulierAmount, type ReportPeriod } from "../lib/reportCalc";
 import { buildReportWorkbook } from "../lib/reportWorkbook";
 import { coverageGapItem } from "../lib/rateGaps";
@@ -73,6 +74,53 @@ class ReportsService {
       hauliers: haulierScores({ perf, costs, podPairs, claims, invoicesBlocked, invoiceDifferences, takenOff, pickups, answers, noShows, holidays, eur, names: hauliers.names, statuses: hauliers.statuses }),
       coverageGaps: gaps,
       department: departmentResult(delivered, internal, charged, eur, claims),
+    };
+  }
+
+  /**
+   * Trucking's month-end (Owl Council 3, F1 · M6): the haulier costs to accrue for `month` (done by its
+   * last day, no haulier invoice in), the PODs still out, and the 13-week trend to today.
+   */
+  async monthEnd(companyId: string, month: unknown, now = new Date()): Promise<TruckingMonthEnd> {
+    const today = businessDay(now);
+    const m = typeof month === "string" && month.trim() ? month.trim() : monthOf(today);
+    const bounds = monthBounds(m);
+    if (!bounds) throw APIError.invalidArgument("The month must be YYYY-MM");
+    const settings = await settingsService.get(companyId);
+    const weeks = trendWeeks(today);
+    const scope: ReportScope = { companyId, period: { from: weeks[0]!, to: today }, factors: settings.factors, floor: settings.marginFloor };
+    const [sources, podsOut, weekly] = await Promise.all([
+      reportsRepository.accrualSources(companyId, bounds.to),
+      reportsRepository.podsOut(companyId, bounds.to),
+      reportsRepository.weeklyTrend(scope),
+    ]);
+    const accruals = accrualRows(sources);
+    // A partner's name is not on its delivery: the Customer Database gives it.
+    const unnamed = [...new Set(accruals.filter((a) => !a.haulierName && a.haulierId).map((a) => a.haulierId!))];
+    const names = unnamed.length ? (await this.hauliers(companyId, unnamed, today)).names : new Map<string, string>();
+    const named = accruals.map((a) => (a.haulierName || !a.haulierId ? a : { ...a, haulierName: names.get(a.haulierId) ?? "" }));
+    const byWeek = new Map(weekly.map((w) => [w.week, w]));
+    const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : null);
+    return {
+      month: m,
+      monthEnd: bounds.to,
+      accruals: named,
+      accrualTotals: accrualTotals(named),
+      podsOut,
+      trend: weeks.map((week) => {
+        const w = byWeek.get(week);
+        const sell = w?.sellCzk ?? 0;
+        const cost = w?.costCzk ?? 0;
+        return {
+          week,
+          delivered: w?.delivered ?? 0,
+          onTimePercent: w ? pct(w.onTime, w.promised) : null,
+          sellCzk: Math.round(sell * 100) / 100,
+          costCzk: Math.round(cost * 100) / 100,
+          marginCzk: Math.round((sell - cost) * 100) / 100,
+          marginPercent: w && w.margined ? pct(sell - cost, sell) : null,
+        };
+      }),
     };
   }
 

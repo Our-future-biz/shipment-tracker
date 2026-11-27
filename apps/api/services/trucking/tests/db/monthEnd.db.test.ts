@@ -1,0 +1,108 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { db } from "../../db/db";
+import { reportsRepository } from "../../repositories/reports.repository";
+import { truckingConsignmentTable, truckingTripTable, type NewTruckingConsignmentRecord, type NewTruckingTripRecord } from "../../schemas/truckingConsignment.schema";
+import { truckingHaulierInvoiceLineTable, truckingHaulierInvoiceTable } from "../../schemas/haulierInvoice.schema";
+import { DEFAULT_SETTINGS } from "../../lib/settingsRules";
+import type { PriceSnapshot } from "../../interfaces/interfaces";
+
+// Trucking's month-end queries against the trucking database (Owl Council 3, F1 · M6): what is accrued,
+// the PODs out and the weekly trend. Runs only under `encore test` (TRUCKING_DB_TESTS=1 encore test services/trucking/tests/db).
+
+let seq = 0;
+const buy = (total: number): PriceSnapshot => ({
+  source: "MANUAL",
+  tariffId: null,
+  tariffVersionId: null,
+  versionNo: null,
+  tariffName: "",
+  serviceLevel: null,
+  currency: "CZK",
+  total,
+  totalCzk: total,
+  lines: [],
+  ratedAt: "",
+  overrideReason: null,
+});
+const stopOf = (kind: "PICKUP" | "DELIVERY") =>
+  ({ id: kind, kind, siteId: null, name: "Alfa", street: "", postcode: "11000", city: "Praha", country: "CZ", contactName: "", contactPhone: "" }) as unknown as NewTruckingConsignmentRecord["pickup"];
+
+async function trip(companyId: string, over: Partial<NewTruckingTripRecord> = {}) {
+  const [row] = await db
+    .insert(truckingTripTable)
+    .values({ companyId, ref: `LCZ2098${String(++seq).padStart(6, "0")}`, haulierCustomerId: randomUUID(), haulierName: "Bravo", plannedPickupDate: "2026-11-02", buy: buy(9_000), ...over })
+    .returning();
+  return row!;
+}
+
+async function consignment(companyId: string, over: Partial<NewTruckingConsignmentRecord> = {}) {
+  const [row] = await db
+    .insert(truckingConsignmentTable)
+    .values({
+      companyId,
+      ref: `TCZ2098${String(++seq).padStart(6, "0")}`,
+      shipmentId: randomUUID(),
+      jobNumber: "CZROAD1",
+      customerId: randomUUID(),
+      customerName: "Alfa",
+      pickupDate: "2026-11-02",
+      pickup: stopOf("PICKUP"),
+      delivery: stopOf("DELIVERY"),
+      load: { pieces: 1 } as NewTruckingConsignmentRecord["load"],
+      ...over,
+    })
+    .returning();
+  return row!;
+}
+
+async function onInvoice(companyId: string, haulierId: string, tripId: string, status: "MATCHED" | "REJECTED") {
+  const [inv] = await db
+    .insert(truckingHaulierInvoiceTable)
+    .values({ companyId, haulierCustomerId: haulierId, invoiceNumber: `FV${++seq}`, invoiceNumberKey: `FV${seq}`, issueDate: "2026-11-25", currency: "CZK", totalNet: 9_000, vatAmount: 1_890, totalGross: 10_890, bankAccount: "", status, ...(status === "REJECTED" ? { rejectedAt: new Date(), rejectedBy: "Jana", rejectReason: "Wrong price" } : {}) })
+    .returning();
+  await db.insert(truckingHaulierInvoiceLineTable).values({ companyId, invoiceId: inv!.id, targetKind: "TRIP", targetId: tripId, expected: 9_000, invoiced: 9_000, currency: "CZK" });
+}
+
+const delivered = (at: string): Partial<NewTruckingConsignmentRecord> => ({ status: "DELIVERED", pickedUpAt: new Date(new Date(at).getTime() - 3_600_000), deliveredAt: new Date(at) });
+
+describe("month-end", () => {
+  it("accrues trips delivered by the month's end with no live haulier invoice, and cancelled ones with a charge", async () => {
+    const company = randomUUID();
+    const done = await trip(company);
+    const c1 = await consignment(company, { ...delivered("2026-11-20T10:00:00Z"), tripId: done.id });
+    const invoiced = await trip(company);
+    await consignment(company, { ...delivered("2026-11-21T10:00:00Z"), tripId: invoiced.id });
+    await onInvoice(company, invoiced.haulierCustomerId, invoiced.id, "MATCHED");
+    const rejected = await trip(company);
+    await consignment(company, { ...delivered("2026-11-22T10:00:00Z"), tripId: rejected.id });
+    await onInvoice(company, rejected.haulierCustomerId, rejected.id, "REJECTED");
+    const december = await trip(company);
+    await consignment(company, { ...delivered("2026-12-01T10:00:00Z"), tripId: december.id });
+    const notYet = await trip(company);
+    await consignment(company, { tripId: notYet.id });
+    const booking = await consignment(company, { status: "BOOKED" });
+    const cancelled = await trip(company, {
+      cancelledAt: new Date("2026-11-10T09:00:00Z"),
+      status: "CANCELLED",
+      charges: { kind: "CANCELLED", haulier: { amount: 1_500, currency: "CZK", amountCzk: 1_500 }, customer: null, reason: "late", by: "J", at: "", consignmentId: booking.id, consignmentRef: booking.ref },
+    });
+    await trip(company, { cancelledAt: new Date("2026-11-10T09:00:00Z"), status: "CANCELLED" });
+
+    const sources = await reportsRepository.accrualSources(company, "2026-11-30");
+    expect(sources.map((s) => s.ref).sort()).toEqual([cancelled.ref, done.ref, rejected.ref].sort());
+    expect(sources.find((s) => s.id === done.id)).toMatchObject({ consignmentRef: c1.ref, jobNumber: "CZROAD1", internal: false });
+    expect(sources.find((s) => s.id === cancelled.id)).toMatchObject({ consignmentRef: booking.ref, charges: { haulier: { amount: 1_500 } } });
+  });
+
+  it("lists PODs still out, and the trend counts delivered and margin per week", async () => {
+    const company = randomUUID();
+    await consignment(company, { ...delivered("2026-11-24T10:00:00Z"), sellCzk: 12_000, estBuyCzk: 9_000 });
+    await consignment(company, { ...delivered("2026-11-25T10:00:00Z"), sellCzk: 10_000, estBuyCzk: 8_000, podReceivedAt: new Date("2026-11-26T10:00:00Z") });
+    const out = await reportsRepository.podsOut(company, "2026-11-30");
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ deliveredOn: "2026-11-24", internal: false });
+    const weeks = await reportsRepository.weeklyTrend({ companyId: company, period: { from: "2026-11-02", to: "2026-11-29" }, factors: DEFAULT_SETTINGS.factors, floor: DEFAULT_SETTINGS.marginFloor });
+    expect(weeks).toEqual([expect.objectContaining({ week: "2026-11-23", delivered: 2, sellCzk: 22_000, costCzk: 17_000, margined: 2 })]);
+  });
+});

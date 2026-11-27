@@ -114,6 +114,7 @@ const expected = (over: Partial<PayableExpected> = {}): PayableExpected => ({
   createdOn: "2026-11-01",
   mine: true,
   jobBilled: false,
+  fromTrucking: false,
   ...over,
 });
 

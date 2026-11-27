@@ -16,6 +16,7 @@ import { fileDataUrl } from "../_lib/tariffUpload";
 import { ReportCard } from "./ReportCard";
 import { ReportCoverageGaps } from "./ReportCoverageGaps";
 import { ReportDepartmentCard } from "./ReportDepartmentCard";
+import { ReportMonthEndSection } from "./ReportMonthEndSection";
 import { ReportHaulierScorecard } from "./ReportHaulierScorecard";
 import { ReportMarginSection } from "./ReportMarginSection";
 
@@ -77,6 +78,8 @@ export const TruckingReportsTab = () => {
           </ReportCard>
         </>
       )}
+      {/* Month-end, its own month whatever the period above (Owl Council 3, F1 · M6). */}
+      <ReportMonthEndSection />
     </div>
   );
 };

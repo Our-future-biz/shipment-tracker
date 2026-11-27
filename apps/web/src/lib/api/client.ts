@@ -6017,6 +6017,7 @@ export namespace trucking {
             this.truckingRate = this.truckingRate.bind(this)
             this.truckingReport = this.truckingReport.bind(this)
             this.truckingReportExport = this.truckingReportExport.bind(this)
+            this.truckingMonthEnd = this.truckingMonthEnd.bind(this)
             this.truckingSettingsGet = this.truckingSettingsGet.bind(this)
             this.truckingSettingsUpdate = this.truckingSettingsUpdate.bind(this)
             this.truckingRetentionRun = this.truckingRetentionRun.bind(this)
@@ -6889,6 +6890,20 @@ export namespace trucking {
          * The same report as an Excel workbook (sheets KPIs, Margin by customer / lane / service level,
          * Hauliers, Coverage gaps, Department).
          */
+        /**
+         * Month-end (Owl Council 3, F1 · M6): the haulier costs to accrue, the PODs still out and the 13-week trend.
+         */
+        public async truckingMonthEnd(params: { month?: string }): Promise<{ monthEnd: TruckingMonthEnd }> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                month: params.month,
+            })
+
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/reports/month-end`, undefined, {query})
+            return await resp.json() as { monthEnd: TruckingMonthEnd }
+        }
+
         public async truckingReportExport(params: controllers.TruckingReportRequest): Promise<{
     file: interfaces.FileDownload
 }> {
@@ -24699,6 +24714,11 @@ export namespace interfaces {
 
         mine: boolean
         jobBilled: boolean
+
+        /**
+         * A haulier cost from Trucking: its invoice is entered in Trucking, not here (Owl Council 3, F1 · M6)
+         */
+        fromTrucking: boolean
     }
 
     /**
@@ -34633,4 +34653,32 @@ export enum ErrCode {
      * but also expect authentication middleware to generate it.
      */
     Unauthenticated = "unauthenticated",
+}
+
+/** Trucking's month-end (Owl Council 3, F1 · M6). */
+export interface TruckingMonthEnd {
+    month: string
+    monthEnd: string
+    accruals: {
+        kind: "TRIP" | "PARTNER_LEG"
+        id: string
+        ref: string
+        haulierId: string | null
+        haulierName: string
+        doneOn: string
+        consignmentRef: string
+        jobNumber: string
+        shipmentId: string
+        internal: boolean
+        cancelled: boolean
+        amount: number
+        currency: "CZK" | "EUR"
+        amountCzk: number
+    }[]
+    accrualTotals: {
+        byCurrency: { currency: "CZK" | "EUR"; amount: number }[]
+        czk: number
+    }
+    podsOut: { id: string; ref: string; jobNumber: string; customerName: string; deliveredOn: string; internal: boolean }[]
+    trend: { week: string; delivered: number; onTimePercent: number | null; sellCzk: number; costCzk: number; marginCzk: number; marginPercent: number | null }[]
 }

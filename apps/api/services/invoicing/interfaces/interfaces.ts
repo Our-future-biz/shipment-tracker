@@ -1279,6 +1279,8 @@ export interface PayableExpectedItem {
   createdOn: string;
   mine: boolean;
   jobBilled: boolean;
+  /** A haulier cost from Trucking: its invoice is entered in Trucking, not here (Owl Council 3, F1 · M6) */
+  fromTrucking: boolean;
 }
 
 /** A haulier invoice from Trucking, as Accounts Payable shows it (read-only; acted on in Trucking). */

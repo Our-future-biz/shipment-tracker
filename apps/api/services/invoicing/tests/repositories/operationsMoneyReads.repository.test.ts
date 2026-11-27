@@ -59,9 +59,10 @@ describe("the estimates of a set of jobs still waiting for an invoice", () => {
     fake.sent.length = 0;
     await repo.expectedLines(COMPANY, 1000);
     const expected = sent();
-    // The same lines as the Expected tab reads: entered on the job, estimated, no real cost, no invoice number, a value.
+    // The same lines as the Expected tab reads: entered on the job or Trucking's haulier rows (Owl Council 3, F1 · M6) - not
+    // a master job's share - estimated, no real cost, no invoice number, a value.
     const rule =
-      '"invoice_cost"."company_id" = $1 and "invoice_cost"."deleted_at" is null and "invoice_cost"."source_trucking_ref" is null and "invoice_cost"."source_master_job_ref" is null' +
+      '"invoice_cost"."company_id" = $1 and "invoice_cost"."deleted_at" is null and "invoice_cost"."source_master_job_ref" is null' +
       ' and "invoice_cost"."est_amount" is not null and "invoice_cost"."real_amount" is null and btrim("invoice_cost"."invoice_number") = \'\'' +
       ' and round("invoice_cost"."est_amount" * coalesce("invoice_cost"."est_qty", 1), 2) <> 0';
     expect(expected.sql).toContain(`where (${rule}) order by`);

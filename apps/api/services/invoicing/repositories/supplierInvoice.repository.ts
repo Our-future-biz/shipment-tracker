@@ -39,6 +39,11 @@ export interface EventInput {
 
 // Lines entered on a job (Trucking's rows and a master job's shares have their invoices elsewhere).
 const ENTERED_HERE = [isNull(c.sourceTruckingRef), isNull(c.sourceMasterJobRef)];
+// What still waits for a supplier's invoice (the Expected tab, what to accrue at month-end): the lines
+// entered on a job and Trucking's haulier rows - its haulier invoice is entered in Trucking, but until
+// then the cost is as much to accrue as any other (Owl Council 3, F1 · M6). A master job's share is
+// accrued on the master job.
+const AWAITING_INVOICE = [isNull(c.sourceMasterJobRef)];
 const LIVE = (companyId: string) => and(eq(t.companyId, companyId), isNull(t.deletedAt));
 
 /** A payment noted on Accounts Payable, as its job lines take it. */
@@ -366,7 +371,7 @@ class SupplierInvoiceRepository {
         and(
           eq(c.companyId, companyId),
           isNull(c.deletedAt),
-          ...ENTERED_HERE,
+          ...AWAITING_INVOICE,
           isNotNull(c.estAmount),
           isNull(c.realAmount),
           sql`btrim(${c.invoiceNumber}) = ''`,
@@ -403,7 +408,7 @@ class SupplierInvoiceRepository {
         and(
           eq(c.companyId, companyId),
           isNull(c.deletedAt),
-          ...ENTERED_HERE,
+          ...AWAITING_INVOICE,
           isNotNull(c.estAmount),
           isNull(c.realAmount),
           sql`btrim(${c.invoiceNumber}) = ''`,

@@ -30,3 +30,15 @@ export function useTruckingReport(range: KpiRange) {
 /** The report of a period as an Excel workbook, made on click. */
 export const fetchTruckingReportExport = async (range: KpiRange): Promise<TruckingFile> =>
   (await api.trucking.truckingReportExport({ from: range.from, to: range.to })).file;
+
+export type TruckingMonthEnd = Awaited<ReturnType<typeof api.trucking.truckingMonthEnd>>["monthEnd"];
+
+/** Trucking's month-end of a month ("2026-11"): the haulier costs to accrue, the PODs out and the 13-week trend (Owl Council 3, F1 · M6). */
+export function useTruckingMonthEnd(month: string) {
+  const query = useQuery({
+    queryKey: [...truckingKeys.reports(), "month-end", month] as const,
+    queryFn: async () => (await api.trucking.truckingMonthEnd({ month })).monthEnd,
+    placeholderData: keepPreviousData,
+  });
+  return { monthEnd: query.data, isLoading: query.isLoading, isFetching: query.isFetching, error: query.error };
+}

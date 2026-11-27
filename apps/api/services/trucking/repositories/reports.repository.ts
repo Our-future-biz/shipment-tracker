@@ -1,4 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
+import type { AccrualSource } from "../lib/monthEnd";
+import type { TripCharges, TripExtra } from "../lib/tripCharges";
+import type { PriceSnapshot } from "../interfaces/interfaces";
 import { db } from "../db/db";
 import { legCostParts } from "./legCost.sql";
 import type { ChargeableFactors, MarginFloor } from "../interfaces/interfaces";
@@ -405,6 +408,101 @@ class ReportsRepository {
    * Consignments still open (not ready to bill, not cancelled) priced with one of these tariff
    * versions: their sell, their trips' or partner deliveries' buy, or an internal charge.
    */
+  // ---- month-end (Owl Council 3, F1 · M6) --------------------------------------------------------
+
+  /**
+   * What the hauliers will invoice and has no live haulier invoice line yet, done by the end of `monthEnd`
+   * (a Prague day): full trucks delivered, full trucks cancelled with a cancellation charge, partner
+   * deliveries delivered. One row each; the price is worked out by the caller (lib/monthEnd).
+   */
+  async accrualSources(companyId: string, monthEnd: string): Promise<AccrualSource[]> {
+    const noInvoice = (kind: string, id: SQL) => sql`NOT EXISTS (
+      SELECT 1 FROM trucking_haulier_invoice_line li JOIN trucking_haulier_invoice i ON i.id = li.invoice_id
+      WHERE li.target_kind = ${kind} AND li.target_id = ${id} AND li.live AND NOT li.credit AND i.deleted_at IS NULL AND i.status <> 'REJECTED')`;
+    const trips = await rows(sql`
+      SELECT t.id, t.ref, t.haulier_customer_id, t.haulier_name, t.buy, t.cancelled_at, t.charges, t.extras,
+        coalesce(c.delivered_at, t.cancelled_at) AS done_at, c.ref AS consignment_ref, c.job_number, c.shipment_id, c.internal
+      FROM trucking_trip t
+      JOIN trucking_consignment c ON c.deleted_at IS NULL AND (
+        (t.cancelled_at IS NULL AND c.trip_id = t.id) OR (t.cancelled_at IS NOT NULL AND c.id::text = t.charges->>'consignmentId'))
+      WHERE t.company_id = ${companyId} AND t.deleted_at IS NULL AND t.kind = 'FTL'
+        AND ((t.cancelled_at IS NULL AND c.cancelled_at IS NULL AND c.delivered_at < ${dayEnd(monthEnd)} AND t.buy IS NOT NULL)
+          OR (t.cancelled_at IS NOT NULL AND t.cancelled_at < ${dayEnd(monthEnd)} AND t.charges->>'kind' = 'CANCELLED' AND jsonb_typeof(t.charges->'haulier') = 'object'))
+        AND ${noInvoice("TRIP", sql`t.id`)}`);
+    const legs = await rows(sql`
+      SELECT l.id, c.ref || ' partner delivery' AS ref, l.haulier_customer_id, l.buy, c.delivered_at AS done_at,
+        c.ref AS consignment_ref, c.job_number, c.shipment_id, c.internal
+      FROM trucking_leg l JOIN trucking_consignment c ON c.id = l.consignment_id
+      WHERE l.company_id = ${companyId} AND l.deleted_at IS NULL AND l.kind = 'DELIVERY' AND l.trip_id IS NULL AND l.buy IS NOT NULL
+        AND l.haulier_customer_id IS NOT NULL AND c.deleted_at IS NULL AND c.cancelled_at IS NULL AND c.delivered_at < ${dayEnd(monthEnd)}
+        AND ${noInvoice("PARTNER_LEG", sql`l.id`)}`);
+    const date = (v: unknown) => (v instanceof Date ? v : new Date(String(v)));
+    return [
+      ...trips.map(
+        (r): AccrualSource => ({
+          kind: "TRIP",
+          id: String(r.id),
+          ref: String(r.ref),
+          haulierId: s(r.haulier_customer_id),
+          haulierName: String(r.haulier_name ?? ""),
+          buy: (r.buy as PriceSnapshot | null) ?? null,
+          cancelledAt: r.cancelled_at ? date(r.cancelled_at) : null,
+          charges: (r.charges as TripCharges | null) ?? null,
+          extras: (r.extras as TripExtra[] | null) ?? [],
+          doneAt: date(r.done_at),
+          consignmentRef: String(r.consignment_ref),
+          jobNumber: String(r.job_number ?? ""),
+          shipmentId: String(r.shipment_id),
+          internal: r.internal === true,
+        }),
+      ),
+      ...legs.map(
+        (r): AccrualSource => ({
+          kind: "PARTNER_LEG",
+          id: String(r.id),
+          ref: String(r.ref),
+          haulierId: s(r.haulier_customer_id),
+          haulierName: "",
+          buy: (r.buy as PriceSnapshot | null) ?? null,
+          cancelledAt: null,
+          charges: null,
+          extras: [],
+          doneAt: date(r.done_at),
+          consignmentRef: String(r.consignment_ref),
+          jobNumber: String(r.job_number ?? ""),
+          shipmentId: String(r.shipment_id),
+          internal: r.internal === true,
+        }),
+      ),
+    ];
+  }
+
+  /** Consignments delivered by the end of `monthEnd` whose POD is not in: the job cannot be billed (internal ones keep the month open). */
+  async podsOut(companyId: string, monthEnd: string): Promise<{ id: string; ref: string; jobNumber: string; customerName: string; deliveredOn: string; internal: boolean }[]> {
+    const out = await rows(sql`
+      SELECT c.id, c.ref, c.job_number, c.customer_name, ${pragueDay(sql`c.delivered_at`)} AS delivered_on, c.internal
+      FROM trucking_consignment c
+      WHERE c.company_id = ${companyId} AND c.deleted_at IS NULL AND c.cancelled_at IS NULL
+        AND c.delivered_at < ${dayEnd(monthEnd)} AND c.pod_received_at IS NULL
+      ORDER BY c.delivered_at, c.ref
+      LIMIT 500`);
+    return out.map((r) => ({ id: String(r.id), ref: String(r.ref), jobNumber: String(r.job_number ?? ""), customerName: String(r.customer_name ?? ""), deliveredOn: String(r.delivered_on), internal: r.internal === true }));
+  }
+
+  /** Per week (Monday, Prague) of the period: delivered, on time of those promised, sell, cost and margin in CZK. */
+  async weeklyTrend(q: ReportScope): Promise<{ week: string; delivered: number; promised: number; onTime: number; sellCzk: number; costCzk: number; margined: number }[]> {
+    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor)}
+      SELECT (date_trunc('week', delivered_at AT TIME ZONE ${TZ}))::date::text AS week,
+        count(*) AS delivered,
+        count(*) FILTER (WHERE NOT customer_failed AND promised IS NOT NULL) AS promised,
+        count(*) FILTER (WHERE NOT customer_failed AND promised IS NOT NULL AND ${ON_TIME}) AS on_time,
+        coalesce(sum(sell_czk) FILTER (WHERE sell_czk IS NOT NULL AND cost_czk IS NOT NULL), 0) AS sell_czk,
+        coalesce(sum(cost_czk) FILTER (WHERE sell_czk IS NOT NULL AND cost_czk IS NOT NULL), 0) AS cost_czk,
+        count(*) FILTER (WHERE sell_czk IS NOT NULL AND cost_czk IS NOT NULL) AS margined
+      FROM d GROUP BY 1 ORDER BY 1`);
+    return out.map((r) => ({ week: String(r.week), delivered: n(r.delivered), promised: n(r.promised), onTime: n(r.on_time), sellCzk: n(r.sell_czk), costCzk: n(r.cost_czk), margined: n(r.margined) }));
+  }
+
   async openConsignmentsPricedWith(companyId: string, versionIds: string[]): Promise<number> {
     if (!versionIds.length) return 0;
     const ids = sql`ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(versionIds)}::jsonb))`;
