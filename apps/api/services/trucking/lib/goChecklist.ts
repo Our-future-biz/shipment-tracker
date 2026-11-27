@@ -1,0 +1,179 @@
+// Ready for the go (Owl Council 3, step 8 · step 1 · the "Ready or not" card): what must be true before a company's
+// Trucking pilot starts, read from what is set up, so nobody goes live on a list kept in their head. Each item says
+// what is done, what is not, and where to do it. "todo" holds the go; "warn" is to look at. Pure.
+
+import type { HaulierStatus } from "../interfaces/interfaces";
+
+export type GoState = "ok" | "warn" | "todo";
+
+export interface GoItem {
+  key: string;
+  title: string;
+  state: GoState;
+  detail: string;
+  /** What is not ready, one line each (at most MAX_LINES) */
+  lines: string[];
+  /** Where to do it in the app; null when it is outside the app */
+  href: string | null;
+}
+
+export interface GoChecklist {
+  /** The day it is read for: the cut-over day, else today (YYYY-MM-DD) */
+  day: string;
+  /** Nothing left "todo" */
+  ready: boolean;
+  items: GoItem[];
+}
+
+export interface GoFacts {
+  today: string;
+  switch: { mode: string; cutoverDay: string; pilot: { name: string; role: string; gone: boolean }[] };
+  hauliers: { name: string; status: HaulierStatus; firstIssue: string; inUse: boolean }[];
+  /** The customers' own FTL sell lists, and whether each has a version binding on the day */
+  contractLists: { name: string; binding: boolean }[];
+  /** A Standard FTL sell list binding on the day */
+  standardSell: boolean;
+  /** Haulier FTL buy lists binding on the day */
+  buyLists: number;
+  activeServiceLevels: number;
+  settings: { savedAt: string | null; savedBy: string | null };
+  carrierConditions: boolean;
+  adrAdviser: boolean;
+  emailConfigured: boolean;
+  /** Some binding list prices fuel by the index; whether the day's month has one */
+  fuelByIndex: boolean;
+  fuelIndexSet: boolean;
+  /** Binding sell lists that charge an Insurance surcharge */
+  insuranceLists: string[];
+}
+
+export const MAX_LINES = 10;
+/** D1: 4-6 hauliers, 2-3 customers, one desk of 2-3 dispatchers and 2 managers */
+export const PILOT_HAULIERS = 4;
+export const PILOT_CUSTOMERS = 2;
+export const PILOT_MANAGERS = 2;
+export const PILOT_DISPATCHERS = 2;
+
+const czDay = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
+const cut = (lines: string[]) => (lines.length > MAX_LINES ? [...lines.slice(0, MAX_LINES), `… and ${lines.length - MAX_LINES} more`] : lines);
+const item = (key: string, title: string, state: GoState, detail: string, href: string | null, lines: string[] = []): GoItem => ({ key, title, state, detail, lines: cut(lines), href });
+
+const SETTINGS = "/trucking/settings";
+
+export function goChecklist(f: GoFacts): GoChecklist {
+  const s = f.switch;
+  const day = s.mode === "on" && s.cutoverDay ? s.cutoverDay : f.today;
+  const on = (when: string) => (s.mode === "on" && s.cutoverDay ? `on ${czDay(s.cutoverDay)}` : when);
+  const items: GoItem[] = [];
+
+  items.push(
+    s.mode === "on"
+      ? item("switch", "Trucking switched on", "ok", `From ${czDay(day)}.`, SETTINGS)
+      : item("switch", "Trucking switched on", "todo", "Switch Trucking On for this company with its cut-over day (D1: Monday 11.01.2027).", SETTINGS),
+  );
+
+  const named = s.pilot.filter((p) => !p.gone);
+  const managers = named.filter((p) => p.role === "manager" || p.role === "admin").length;
+  const others = named.length - managers;
+  const gone = s.pilot.filter((p) => p.gone).map((p) => `${p.name}: no longer a user who can work in Trucking`);
+  items.push(
+    s.mode !== "on"
+      ? item("pilot", "Pilot desk named", "todo", "Name the pilot desk with the switch: 2–3 dispatchers and 2 managers (D1, D8).", SETTINGS)
+      : !s.pilot.length
+        ? item("pilot", "Pilot desk named", "warn", "Nobody is named: all the company's admins, managers and users get in. The pilot is one desk (D1).", SETTINGS)
+        : managers >= PILOT_MANAGERS && others >= PILOT_DISPATCHERS && !gone.length
+          ? item("pilot", "Pilot desk named", "ok", `${others} dispatchers and ${managers} managers named.`, SETTINGS)
+          : item("pilot", "Pilot desk named", "warn", `${others} dispatchers and ${managers} managers named; the pilot is 2–3 dispatchers and 2 managers (D1, D8).`, SETTINGS, gone),
+  );
+
+  const live = f.hauliers.filter((h) => h.inUse);
+  const ready = live.filter((h) => h.status === "ok");
+  const notReady = live.filter((h) => h.status !== "ok").map((h) => `${h.name}: ${h.firstIssue || "not ready"}`);
+  items.push(
+    item(
+      "hauliers",
+      "Pilot hauliers ready",
+      ready.length >= PILOT_HAULIERS ? "ok" : ready.length ? "warn" : "todo",
+      `${ready.length} ready: approved by a manager with their certificates, VAT register checked, bank account published, not blocked. The pilot runs with 4–6 (D1).`,
+      "/trucking/hauliers",
+      notReady,
+    ),
+  );
+
+  const agreed = f.contractLists.filter((c) => c.binding);
+  const notAgreed = f.contractLists.filter((c) => !c.binding).map((c) => `${c.name}: no version valid ${on("today")}`);
+  items.push(
+    item(
+      "customers",
+      "Pilot customers' prices agreed",
+      agreed.length >= PILOT_CUSTOMERS ? "ok" : agreed.length ? "warn" : "todo",
+      `${agreed.length} customer FTL price lists valid ${on("today")}. The pilot runs with 2–3 customers (D1).`,
+      "/trucking/tariffs",
+      notAgreed,
+    ),
+  );
+
+  items.push(
+    f.standardSell
+      ? item("standard", "Standard FTL sell prices", "ok", `A Standard FTL sell list is valid ${on("today")}.`, "/trucking/tariffs")
+      : item("standard", "Standard FTL sell prices", "warn", `No Standard FTL sell list valid ${on("today")}: a customer without its own list is priced by hand (Agreed price).`, "/trucking/tariffs"),
+  );
+
+  items.push(
+    f.buyLists
+      ? item("buy", "Haulier FTL buy prices", "ok", `${f.buyLists} haulier FTL buy lists valid ${on("today")}.`, "/trucking/tariffs")
+      : item("buy", "Haulier FTL buy prices", "warn", `No haulier FTL buy list valid ${on("today")}: every trip is priced by hand.`, "/trucking/tariffs"),
+  );
+
+  items.push(
+    f.activeServiceLevels
+      ? item("levels", "Service levels offered", "ok", `${f.activeServiceLevels} offered.`, SETTINGS)
+      : item("levels", "Service levels offered", "todo", "No service level is offered: nothing can be booked.", SETTINGS),
+  );
+
+  items.push(
+    f.settings.savedAt
+      ? item("settings", "Settings confirmed", "ok", `Saved${f.settings.savedBy ? ` by ${f.settings.savedBy}` : ""} on ${czDay(f.settings.savedAt.slice(0, 10))}.`, SETTINGS)
+      : item(
+          "settings",
+          "Settings confirmed",
+          "todo",
+          "Nothing saved yet: the head of road confirms the defaults (margin floor 8 % / 300 CZK; 1,750 kg per LDM, 250 kg per m³, 400 kg per pallet place) and saves them.",
+          SETTINGS,
+        ),
+  );
+
+  items.push(
+    f.carrierConditions
+      ? item("conditions", "Our carrier conditions", "ok", "Set: the haulier accepts them at Confirm.", SETTINGS)
+      : item("conditions", "Our carrier conditions", "todo", "Not set: the lawyer's one-page carrier conditions go in Settings, accepted by the haulier at Confirm (D27).", SETTINGS),
+  );
+
+  items.push(
+    f.adrAdviser
+      ? item("adr", "ADR safety adviser", "ok", "Named: ADR orders can go out with the ADR document.", SETTINGS)
+      : item("adr", "ADR safety adviser", "warn", "Not named: no ADR order can be sent. Fine for a pilot without dangerous goods (D28).", SETTINGS),
+  );
+
+  items.push(
+    f.emailConfigured
+      ? item("email", "Orders by e-mail", "ok", "The app e-mails the transport orders.", null)
+      : item("email", "Orders by e-mail", "warn", "The app cannot e-mail: an order sent is only recorded, and the dispatcher sends the link to the haulier.", null),
+  );
+
+  if (f.fuelByIndex) {
+    items.push(
+      f.fuelIndexSet
+        ? item("fuel", "Fuel index", "ok", `Set for ${day.slice(5, 7)}/${day.slice(0, 4)}.`, SETTINGS)
+        : item("fuel", "Fuel index", "todo", `A price list charges fuel by the index, and none is set for ${day.slice(5, 7)}/${day.slice(0, 4)}.`, SETTINGS),
+    );
+  }
+
+  items.push(
+    f.insuranceLists.length
+      ? item("insurance", "No Insurance line", "warn", "These sell lists charge Insurance: off until we hold a cargo policy with declarations (D25).", "/trucking/tariffs", f.insuranceLists)
+      : item("insurance", "No Insurance line", "ok", "No sell list charges Insurance (D25).", null),
+  );
+
+  return { day, ready: !items.some((i) => i.state === "todo"), items };
+}

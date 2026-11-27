@@ -14,6 +14,7 @@ import { Badge } from "@/components/Badge";
 import { SectionCard } from "@/components/SectionCard";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { PILOT_ROLES, switchEventText, switchMeaning } from "../../_lib/switchText";
+import { GO_CHECKLIST_KEY } from "./GoChecklistCard";
 
 const SWITCH_KEY = ["trucking-switch"] as const;
 const day = (d: string) => (d ? dayjs(d).format("DD.MM.YYYY") : "");
@@ -53,6 +54,7 @@ export function TruckingSwitchCard() {
     onSuccess: (res) => {
       queryClient.setQueryData(SWITCH_KEY, res);
       void queryClient.invalidateQueries({ queryKey: TRUCKING_ACCESS_KEY });
+      void queryClient.invalidateQueries({ queryKey: GO_CHECKLIST_KEY });
       setNote("");
       toast.success("Switch saved — logged");
     },

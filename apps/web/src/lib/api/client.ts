@@ -6049,6 +6049,7 @@ export namespace trucking {
             this.truckingConsignmentStopTimes = this.truckingConsignmentStopTimes.bind(this)
             this.truckingTransportOrderCopy = this.truckingTransportOrderCopy.bind(this)
             this.truckingAccess = this.truckingAccess.bind(this)
+            this.truckingGoChecklist = this.truckingGoChecklist.bind(this)
             this.truckingSwitchGet = this.truckingSwitchGet.bind(this)
             this.truckingSwitchSet = this.truckingSwitchSet.bind(this)
             this.truckingBell = this.truckingBell.bind(this)
@@ -7203,6 +7204,16 @@ export namespace trucking {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/trucking/access`)
             return await resp.json() as interfaces.TruckingAccess
+        }
+
+        public async truckingGoChecklist(): Promise<{
+    checklist: interfaces.GoChecklist
+}> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/go-checklist`)
+            return await resp.json() as {
+    checklist: interfaces.GoChecklist
+}
         }
 
         public async truckingSwitchGet(): Promise<{
@@ -31857,6 +31868,36 @@ export namespace interfaces {
      * for the managers: the haulier rejected it on its link, or has not confirmed it by 14:00 the day
      * before the pick-up (at once on the day).
      */
+    export interface GoItem {
+        key: string
+        title: string
+        state: "ok" | "warn" | "todo"
+        detail: string
+        /**
+         * What is not ready, one line each (at most MAX_LINES)
+         */
+        lines: string[]
+
+        /**
+         * Where to do it in the app; null when it is outside the app
+         */
+        href: string | null
+    }
+
+    export interface GoChecklist {
+        /**
+         * The day it is read for: the cut-over day, else today (YYYY-MM-DD)
+         */
+        day: string
+
+        /**
+         * Nothing left "todo"
+         */
+        ready: boolean
+
+        items: GoItem[]
+    }
+
     /**
      * What the signed-in person may do with Trucking, for the menu and the pages.
      */
