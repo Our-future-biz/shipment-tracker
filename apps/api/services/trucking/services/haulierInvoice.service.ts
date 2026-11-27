@@ -43,6 +43,10 @@ import {
   invoiceBlockReasons,
   matchInvoice,
   OPEN_STATUSES,
+  approvalPapersRefusal,
+  dueDateNote,
+  ourDueDate,
+  paperHolds,
   podHolds,
   vatRegimeHolds,
   type CleanInvoice,
@@ -50,6 +54,7 @@ import {
   type PodProof,
 } from "../lib/haulierInvoiceRules";
 import { realCosts, type RealTarget, type TargetJob } from "../lib/haulierInvoiceReal";
+import { eurRate } from "./rate.service";
 import { partnerLegRef } from "../lib/truckingLinks";
 import { haulierClaims } from "../lib/haulierClaims";
 import { isInternalDepartment } from "../lib/internalRules";
@@ -93,6 +98,27 @@ interface ResolvedLine {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/** A haulier with a VAT id is a VAT payer; one whose VAT details could not be read is taken as one (its DUZP is asked). */
+const vatPayer = (party: HaulierVatParty | null): boolean => (party ? !!party.dic.trim() : true);
+
+/** The invoice's gross total in CZK: an EUR one at the ČNB rate of its DUZP (or issue day); null when the rate could not be read. */
+async function grossCzk(clean: CleanInvoice): Promise<number | null> {
+  if (clean.currency === "CZK") return clean.totalGross;
+  const rate = await eurRate(clean.duzp ?? clean.issueDate).catch(() => null);
+  return rate ? round2(clean.totalGross * rate.rate) : null;
+}
+
+/**
+ * The invoice's due dates as saved (Owl Council 3, D12): ours - the day we received it plus the
+ * haulier's agreed payment days - and the one printed on it. Without known payment days ours is the
+ * printed one.
+ */
+const dueDates = (clean: CleanInvoice, profile: HaulierProfile | null) => ({
+  dueDate: ourDueDate(clean.receivedOn, profile?.paymentDays) ?? clean.dueDate,
+  statedDueDate: clean.dueDate,
+  receivedOn: clean.receivedOn,
+});
+
 const INVOICE_STATUSES: HaulierInvoiceStatus[] = ["DRAFT", "MATCHED", "NEEDS_APPROVAL", "APPROVED", "BLOCKED", "REJECTED"];
 
 /** At most this many of a haulier's unpaid invoices are handed to What we owe at once. */
@@ -128,6 +154,9 @@ function toInvoice({ invoice: r, lines }: StoredInvoice, profile: HaulierProfile
     invoiceNumber: r.invoiceNumber,
     issueDate: r.issueDate,
     dueDate: r.dueDate,
+    receivedOn: r.receivedOn ?? null,
+    statedDueDate: r.statedDueDate ?? null,
+    dueDateNote: dueDateNote(r.statedDueDate ?? null, r.dueDate, r.receivedOn ?? null),
     duzp: r.duzp,
     currency: r.currency,
     totalNet: r.totalNet,
@@ -532,7 +561,7 @@ class HaulierInvoiceService {
     const blockReasons = invoiceBlockReasons(profile, clean.bankAccount);
     const holdReasons = [
       ...autoApprovalHolds(profile, enteredBy, new Date(), resolved.filter((r) => r.repriced).map((r) => r.ref)),
-      ...vatRegimeHolds(party, clean.vatAmount),
+      ...vatRegimeHolds(party, clean.vatAmount, clean.totalNet, clean.currency),
       ...proofHolds,
     ];
     const match = matchInvoice(
@@ -557,7 +586,11 @@ class HaulierInvoiceService {
     const clean = cleanInvoiceInput(input);
     const profile = await this.profile(companyId, haulierId);
     const resolved = await this.resolve(companyId, haulierId, clean.currency, clean.lines);
-    const { blockReasons, holdReasons, match, published } = this.assess(profile, clean, resolved, [actor.userID || null], party, await this.proofHolds(companyId, resolved));
+    const papers = paperHolds({ hasCopy: !!(input.fileName && input.fileBase64), duzp: clean.duzp, vatPayer: vatPayer(party), grossCzk: await grossCzk(clean) });
+    const { blockReasons, holdReasons, match, published } = this.assess(profile, clean, resolved, [actor.userID || null], party, [
+      ...(await this.proofHolds(companyId, resolved)),
+      ...papers,
+    ]);
     const by = await userName(actor.userID);
     const approved = match.status === "APPROVED";
     const plans = approved
@@ -576,6 +609,7 @@ class HaulierInvoiceService {
             haulierCustomerId: haulierId,
             haulierName,
             ...header,
+            ...dueDates(clean, profile),
             bankAccountPublished: published,
             status: match.status,
             blockReasons,
@@ -613,13 +647,19 @@ class HaulierInvoiceService {
     const profile = await this.profile(companyId, haulierId);
     const resolved = await this.resolve(companyId, haulierId, clean.currency, clean.lines);
     const party = await this.vatParty(haulierId);
+    const papers = paperHolds({
+      hasCopy: !!(input.fileName && input.fileBase64) || !!cur.invoice.fileStorageKey,
+      duzp: clean.duzp,
+      vatPayer: vatPayer(party),
+      grossCzk: await grossCzk(clean),
+    });
     const { blockReasons, holdReasons, match, published } = this.assess(
       profile,
       clean,
       resolved,
       [actor.userID || null, cur.invoice.createdByUserId, ...cur.invoice.enteredByUserIds],
       party,
-      await this.proofHolds(companyId, resolved),
+      [...(await this.proofHolds(companyId, resolved)), ...papers],
     );
     const by = await userName(actor.userID);
     const approved = match.status === "APPROVED";
@@ -634,6 +674,7 @@ class HaulierInvoiceService {
         const { lines: _lines, ...header } = clean;
         const row = await haulierInvoiceRepository.update(tx, companyId, cur.invoice.id, input.version, EDITABLE, {
           ...header,
+          ...dueDates(clean, profile),
           bankAccountPublished: published,
           status: match.status,
           blockReasons,
@@ -670,6 +711,9 @@ class HaulierInvoiceService {
     if (!APPROVABLE.includes(cur.invoice.status)) throw APIError.failedPrecondition(`An invoice that is ${cur.invoice.status.toLowerCase().replace("_", " ")} cannot be approved`);
     if (!cur.lines.length) throw APIError.failedPrecondition("The invoice has no lines");
     const haulierId = cur.invoice.haulierCustomerId;
+    // No payment without the invoice's copy and - from a VAT payer - its DUZP (Owl Council 3, F7).
+    const papers = approvalPapersRefusal({ hasCopy: !!cur.invoice.fileStorageKey, duzp: cur.invoice.duzp, vatPayer: vatPayer(await this.vatParty(haulierId)) });
+    if (papers) throw APIError.failedPrecondition(papers);
     const by = await userName(actor.userID);
     // The real cost is planned before the transaction: the plan asks Shipments for the jobs'
     // departments, and the haulier's lock is not held while another service answers. What it is

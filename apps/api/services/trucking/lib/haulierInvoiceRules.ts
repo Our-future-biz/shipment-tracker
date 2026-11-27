@@ -1,5 +1,5 @@
 import { APIError } from "encore.dev/api";
-import { isRealYmd } from "../../../lib/businessDate";
+import { addDays, businessDay, isRealYmd } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import { accountListed, normaliseBankAccount } from "./bankAccount";
 import { splitCents } from "./costSplit";
@@ -92,6 +92,47 @@ export function podHolds(consignments: PodProof[]): string[] {
 }
 
 export const FOUR_EYES = "Who entered or changed this invoice, or last changed the haulier's bank accounts, cannot approve its payment: another manager must";
+
+// ---- the invoice's own papers (Owl Council 3, step 3 part 2: D16, F7, D12) ---------------------
+
+/** The Czech VAT rate of road freight. */
+export const VAT_RATE_CZ = 0.21;
+/** Above this gross total in CZK a second person approves the payment, an exact match too (D16). */
+export const SECOND_PERSON_ABOVE_CZK = 50_000;
+export const COPY_NEEDED = "No copy of the invoice is attached: attach it - no payment is approved without it";
+export const DUZP_NEEDED = "No DUZP (date of taxable supply) is entered: enter it - no payment is approved without it";
+export const APPROVE_NEEDS_PAPERS = "Attach the copy of the invoice and enter its DUZP before approving the payment";
+const SECOND_PERSON = `Above ${SECOND_PERSON_ABOVE_CZK.toLocaleString("en-US")} CZK: a second person must approve the payment`;
+const NO_RATE = "The ČNB rate of the invoice's day could not be read: a second person must approve the payment";
+
+/**
+ * Why the invoice may not approve itself on its own papers: no copy attached; no DUZP on a VAT payer's
+ * invoice; above 50,000 CZK (gross, an EUR one at the ČNB rate; null = the rate could not be read).
+ */
+export function paperHolds(p: { hasCopy: boolean; duzp: string | null; vatPayer: boolean; grossCzk: number | null }): string[] {
+  const out: string[] = [];
+  if (!p.hasCopy) out.push(COPY_NEEDED);
+  if (p.vatPayer && !p.duzp) out.push(DUZP_NEEDED);
+  if (p.grossCzk === null) out.push(NO_RATE);
+  else if (cents(p.grossCzk) > cents(SECOND_PERSON_ABOVE_CZK)) out.push(SECOND_PERSON);
+  return out;
+}
+
+/** Why a manager may not approve the payment yet: the copy, and a VAT payer's DUZP (F7); null when it may. */
+export const approvalPapersRefusal = (p: { hasCopy: boolean; duzp: string | null; vatPayer: boolean }): string | null =>
+  !p.hasCopy || (p.vatPayer && !p.duzp) ? APPROVE_NEEDS_PAPERS : null;
+
+/** Our due date: the day we received the invoice plus the haulier's agreed payment days; null when the days are not known. */
+export function ourDueDate(receivedOn: string, paymentDays: number | null | undefined): string | null {
+  return typeof paymentDays === "number" && Number.isInteger(paymentDays) && paymentDays >= 0 ? addDays(receivedOn, paymentDays) : null;
+}
+
+/** The invoice asks for payment sooner than our due date (the agreed days from receipt): said, never a hold. */
+export function dueDateNote(statedDueDate: string | null, dueDate: string | null, receivedOn: string | null): string | null {
+  if (!statedDueDate || !dueDate || !receivedOn || statedDueDate >= dueDate) return null;
+  const days = Math.round((Date.parse(`${dueDate}T00:00:00Z`) - Date.parse(`${receivedOn}T00:00:00Z`)) / 86_400_000);
+  return `The invoice asks for payment by ${formatDay(statedDueDate)}, sooner than our due date ${formatDay(dueDate)} (${days} days from receipt)`;
+}
 export const FIGURES_CHANGED = "The expected amounts changed since the invoice was saved (a claim was decided or a price changed): open the invoice and save it again";
 
 /** The expected and claimed amounts a line was saved with, against those worked out now. */
@@ -119,7 +160,7 @@ export interface HaulierVatParty {
  * (it is never a reason to block). A Czech VAT payer charges VAT; a haulier without a VAT id
  * charges none; a VAT payer from another country invoices under reverse charge (no VAT).
  */
-export function vatRegimeHolds(party: HaulierVatParty | null, vatAmount: number): string[] {
+export function vatRegimeHolds(party: HaulierVatParty | null, vatAmount: number, totalNet?: number, currency: "CZK" | "EUR" = "CZK"): string[] {
   // Unknown (the haulier is no longer in the Customer Database): nobody has checked its VAT, so the
   // invoice can't approve itself.
   if (!party) return ["The haulier's VAT details could not be read: a manager must check the VAT before the payment"];
@@ -127,7 +168,17 @@ export function vatRegimeHolds(party: HaulierVatParty | null, vatAmount: number)
   const dic = party.dic.trim().toUpperCase();
   const country = (party.country.trim().toUpperCase() || dic.slice(0, 2) || "CZ").slice(0, 2);
   if (!dic) return vat !== 0 ? ["VAT is charged but the haulier has no VAT id: a manager must approve the payment"] : [];
-  if (country === "CZ") return vat === 0 ? ["No VAT on a Czech VAT payer's invoice: a manager must check the VAT before the payment"] : [];
+  if (country === "CZ") {
+    if (vat === 0) return ["No VAT on a Czech VAT payer's invoice: a manager must check the VAT before the payment"];
+    // A Czech VAT payer's road freight carries 21 % (Owl Council 3, F7): within 1 CZK (5 euro cents) of it.
+    if (totalNet !== undefined) {
+      const due = Math.round(cents(totalNet) * VAT_RATE_CZ);
+      if (Math.abs(vat - due) > (currency === "EUR" ? 5 : 100)) {
+        return [`The VAT ${fromCents(vat).toFixed(2)} is not ${VAT_RATE_CZ * 100} % of the net (${fromCents(due).toFixed(2)}): a manager must check the VAT before the payment`];
+      }
+    }
+    return [];
+  }
   return vat !== 0 ? [`VAT is charged by a haulier from ${country} (reverse charge expected): a manager must approve the payment`] : [];
 }
 
@@ -228,7 +279,10 @@ export interface CleanInvoice {
   invoiceNumber: string;
   invoiceNumberKey: string;
   issueDate: string;
+  /** As printed on the invoice */
   dueDate: string | null;
+  /** The day we received it: our due date counts from it */
+  receivedOn: string;
   duzp: string | null;
   currency: "CZK" | "EUR";
   totalNet: number;
@@ -239,7 +293,7 @@ export interface CleanInvoice {
 }
 
 /** An invoice as saved (header and lines); throws invalid_argument saying what is wrong. */
-export function cleanInvoiceInput(input: Omit<HaulierInvoiceInput, "haulierCustomerId" | "fileName" | "fileBase64">): CleanInvoice {
+export function cleanInvoiceInput(input: Omit<HaulierInvoiceInput, "haulierCustomerId" | "fileName" | "fileBase64">, today: string = businessDay(new Date())): CleanInvoice {
   const invoiceNumber = typeof input.invoiceNumber === "string" ? input.invoiceNumber.trim() : "";
   if (!invoiceNumber) throw bad("The invoice number is required");
   if (invoiceNumber.length > 50) throw bad("The invoice number can be at most 50 characters long");
@@ -247,6 +301,9 @@ export function cleanInvoiceInput(input: Omit<HaulierInvoiceInput, "haulierCusto
   const issueDate = day(input.issueDate, "The issue date", true)!;
   const dueDate = day(input.dueDate, "The due date", false);
   if (dueDate && dueDate < issueDate) throw bad("The due date cannot be before the issue date");
+  const receivedOn = day(input.receivedOn, "The day we received the invoice", false) ?? today;
+  if (receivedOn < issueDate) throw bad("The day we received the invoice cannot be before its issue date");
+  if (receivedOn > today) throw bad("The day we received the invoice cannot be after today");
   const duzp = day(input.duzp, "The DUZP (date of taxable supply)", false);
   const bankAccount = normaliseBankAccount(input.bankAccount);
   if (!bankAccount) throw bad("The bank account must be a valid Czech account (prefix-number/bank) or an IBAN");
@@ -273,6 +330,7 @@ export function cleanInvoiceInput(input: Omit<HaulierInvoiceInput, "haulierCusto
     invoiceNumberKey: invoiceNumberKey(invoiceNumber),
     issueDate,
     dueDate,
+    receivedOn,
     duzp,
     currency: input.currency,
     totalNet,

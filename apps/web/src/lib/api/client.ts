@@ -11358,7 +11358,15 @@ export namespace controllers {
          */
         issueDate: string
 
+        /**
+         * The due date printed on the invoice; ours counts the haulier's agreed days from receivedOn
+         */
         dueDate: string | null
+
+        /**
+         * The day we received the invoice (YYYY-MM-DD; today when not given)
+         */
+        receivedOn?: string | null
         /**
          * Date of taxable supply
          */
@@ -11458,7 +11466,15 @@ export namespace controllers {
          */
         issueDate: string
 
+        /**
+         * The due date printed on the invoice; ours counts the haulier's agreed days from receivedOn
+         */
         dueDate: string | null
+
+        /**
+         * The day we received the invoice (YYYY-MM-DD; today when not given)
+         */
+        receivedOn?: string | null
         /**
          * Date of taxable supply
          */
@@ -21017,7 +21033,26 @@ export namespace interfaces {
          */
         issueDate: string
 
+        /**
+         * Our due date: the day we received it plus the haulier's agreed payment days (Owl Council 3, D12)
+         */
         dueDate: string | null
+
+        /**
+         * The day we received the invoice (null on one entered before it was asked)
+         */
+        receivedOn: string | null
+
+        /**
+         * The due date printed on the invoice
+         */
+        statedDueDate: string | null
+
+        /**
+         * The invoice asks for payment sooner than our agreed days from receipt (said, never a hold); null otherwise
+         */
+        dueDateNote: string | null
+
         /**
          * Datum uskutečnění zdanitelného plnění
          */

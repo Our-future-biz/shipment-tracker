@@ -121,8 +121,10 @@ export function approveHint(invoice: Pick<HaulierInvoice, "difference" | "curren
 }
 
 /** Who may approve or reject an invoice now, and why not. */
-export function invoiceDecisionState(invoice: Pick<HaulierInvoice, "status">, manager: boolean): { approve: string | null; reject: string | null } {
+export function invoiceDecisionState(invoice: Pick<HaulierInvoice, "status"> & { fileName?: string | null }, manager: boolean): { approve: string | null; reject: string | null } {
   const notManager = "Only a manager approves or rejects a haulier invoice";
+  // No payment is approved without the invoice's copy (Owl Council 3, F7): attach it first.
+  if (invoice.fileName === null && invoice.status === "NEEDS_APPROVAL") return { approve: "Attach the copy of the invoice first: no payment is approved without it", reject: manager ? null : notManager };
   if (invoice.status === "BLOCKED") return { approve: "Blocked — fix the reasons below first; nobody can approve it until then", reject: manager ? null : notManager };
   if (invoice.status === "APPROVED" || invoice.status === "REJECTED") return { approve: "Already decided", reject: "Already decided" };
   if (invoice.status !== "NEEDS_APPROVAL") return { approve: "Nothing to approve — it matches exactly or is not matched yet", reject: manager ? null : notManager };
@@ -142,3 +144,66 @@ export const haulierInvoiceHref = (id: string) => `/trucking/haulier-invoices/${
 
 /** The haulier page at its VAT register card, where the block reasons are fixed. */
 export const haulierVatCardHref = (customerId: string) => `/trucking/hauliers/${customerId}#vat-register`;
+
+// ---- the invoice's own papers (Owl Council 3, step 3 part 2: D16, F7, D12) ---------------------
+
+/** Above this gross total in CZK a second person approves the payment, an exact match too (the server's SECOND_PERSON_ABOVE_CZK). */
+export const SECOND_PERSON_ABOVE_CZK = 50_000;
+
+/**
+ * What will keep the invoice from approving itself on its own papers, said before it is saved (the
+ * server decides): no copy, no DUZP on a VAT payer's invoice, above 50,000 CZK (an EUR one is counted
+ * by the server at the ČNB rate).
+ */
+export function paperWarnings(p: { hasFile: boolean; duzp: string | null; dic: string; currency: "CZK" | "EUR"; totalGross: number | null }): string[] {
+  const out: string[] = [];
+  if (!p.hasFile) out.push("No copy attached: the payment waits, and nobody can approve it until the copy is attached");
+  if (p.dic.trim() && !p.duzp) out.push("No DUZP: the payment of a VAT payer's invoice waits for it");
+  if (p.currency === "CZK" && p.totalGross != null && round2(p.totalGross) > SECOND_PERSON_ABOVE_CZK) {
+    out.push(`Above ${SECOND_PERSON_ABOVE_CZK.toLocaleString("en-US")} CZK: a second person approves the payment`);
+  }
+  return out;
+}
+
+/** The day we pay by: the day we received the invoice plus the haulier's agreed payment days; null when either is not known. */
+export function ourDueDay(receivedOn: string | null, paymentDays: number | null | undefined): string | null {
+  if (!receivedOn || typeof paymentDays !== "number" || !Number.isInteger(paymentDays) || paymentDays < 0) return null;
+  const d = new Date(`${receivedOn}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + paymentDays);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * An open invoice saved again as it is (Owl Council 3, step 3): with its copy attached now, or to be
+ * worked out again once a POD was checked - it then approves itself when nothing holds it. The due date
+ * sent is the one printed on the invoice; the day received is kept (on an older invoice: the day it
+ * was entered).
+ */
+export function resaveRequest(
+  inv: Pick<
+    HaulierInvoice,
+    | "haulierCustomerId" | "invoiceNumber" | "issueDate" | "statedDueDate" | "receivedOn" | "createdAt" | "duzp" | "currency" | "totalNet" | "vatAmount" | "totalGross" | "bankAccount" | "lines" | "version"
+  >,
+  file?: { fileName: string; fileBase64: string },
+) {
+  return {
+    haulierCustomerId: inv.haulierCustomerId,
+    invoiceNumber: inv.invoiceNumber,
+    issueDate: inv.issueDate,
+    dueDate: inv.statedDueDate,
+    receivedOn: inv.receivedOn ?? inv.createdAt.slice(0, 10),
+    duzp: inv.duzp,
+    currency: inv.currency,
+    totalNet: inv.totalNet,
+    vatAmount: inv.vatAmount,
+    totalGross: inv.totalGross,
+    bankAccount: inv.bankAccount,
+    lines: inv.lines.map((l) => ({ targetKind: l.target.kind, targetId: l.target.id, invoiced: l.invoiced, note: l.note })),
+    version: inv.version,
+    ...(file ?? {}),
+  };
+}
+
+/** Whether an open invoice can be saved again (copy attached or checked again), and why not. */
+export const resaveState = (inv: Pick<HaulierInvoice, "status">): string | null =>
+  inv.status === "DRAFT" || inv.status === "NEEDS_APPROVAL" || inv.status === "BLOCKED" ? null : "Only an open invoice is saved again";

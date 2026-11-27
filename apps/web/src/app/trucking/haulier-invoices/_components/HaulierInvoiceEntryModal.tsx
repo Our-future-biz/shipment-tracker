@@ -6,7 +6,7 @@ import { Alert, DatePicker, Input, Modal, Select } from "antd";
 import { Table } from "@/components/Table";
 import { DecimalInput } from "@/components/DecimalInput";
 import { apiErrorMessage } from "@/lib/api";
-import { formatDate } from "@/lib/date";
+import { businessToday, formatDate } from "@/lib/date";
 import { formatFileSize } from "@/lib/files";
 import { useHaulier, useHauliers } from "@/hooks/useTrucking";
 import { EMPTY, HINT, REF } from "@/styles/ui";
@@ -14,11 +14,10 @@ import { HaulierOptionLabel } from "../../_components/HaulierOptionLabel";
 import { useInvoiceCandidates, type HaulierInvoiceCreate, type InvoiceCandidate } from "@/hooks/useTruckingMoney";
 import { normaliseBankAccount } from "../../_lib/bankAccounts";
 import { CURRENCIES } from "../../_lib/hauliers";
-import { TARGET_KIND_LABELS, differenceText, entryProblems, entrySummary, lineDifference, linesTotal, vatBlockers, type EntryHeader, type EntryLine } from "../../_lib/haulierInvoices";
+import { TARGET_KIND_LABELS, differenceText, entryProblems, entrySummary, lineDifference, ourDueDay, paperWarnings, vatBlockers, type EntryHeader, type EntryLine } from "../../_lib/haulierInvoices";
 import { formatMoney } from "../../_lib/tariffs";
 import { readUpload, uploadProblem } from "../../_lib/uploads";
 import { TruckingField } from "../../_components/TruckingField";
-import { round2 } from "@/lib/money";
 
 const CURRENCY_OPTIONS = CURRENCIES.map((c) => ({ value: c, label: c }));
 const EMPTY_HEADER: EntryHeader = { invoiceNumber: "", issueDate: null, currency: "CZK", totalNet: null, vatAmount: null, totalGross: null, bankAccount: "" };
@@ -42,8 +41,10 @@ interface HaulierInvoiceEntryModalProps {
 }
 
 // Enter a haulier's invoice: the haulier, the trips and partner deliveries it bills (ticked from
-// what is not yet on an approved invoice), the amount of each with its difference shown live,
-// the header (number, dates, totals, bank account) and optionally its PDF.
+// what is not yet on an approved invoice), the amount of each typed from the paper with its
+// difference shown live, the header (number, dates, totals, bank account) and its copy. Nothing is
+// filled in for the user: "exact match" means the paper says what we expect (Owl Council 3, H2).
+// Our due date counts the haulier's agreed days from the day we received the invoice (D12).
 export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEntryModalProps) => {
   const { hauliers } = useHauliers();
   const [haulierId, setHaulierId] = useState<string | null>(null);
@@ -51,6 +52,7 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
   const { haulier } = useHaulier(haulierId ?? "", { enabled: !!haulierId });
   const [header, setHeader] = useState<EntryHeader>(EMPTY_HEADER);
   const [dueDate, setDueDate] = useState<string | null>(null);
+  const [receivedOn, setReceivedOn] = useState<string | null>(() => businessToday());
   const [duzp, setDuzp] = useState<string | null>(null);
   const [lines, setLines] = useState<EntryLine[]>([]);
   const [file, setFile] = useState<File | null>(null);
@@ -69,18 +71,18 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
     const chosen = new Set(keys.map(String));
     setLines((ls) => [
       ...ls.filter((l) => chosen.has(l.target.id)),
-      // A newly ticked line starts at its expected amount: the usual case is an exact match.
-      ...targets.filter((t) => chosen.has(t.id) && !ls.some((l) => l.target.id === t.id)).map((t) => ({ target: t, invoiced: t.expected, note: "" })),
+      // A newly ticked line starts empty: its amount is typed from the paper, never taken from what we expect.
+      ...targets.filter((t) => chosen.has(t.id) && !ls.some((l) => l.target.id === t.id)).map((t) => ({ target: t, invoiced: null, note: "" })),
     ]);
   };
 
-  // Net defaults to the sum of the lines and gross to net + VAT until typed.
-  const effectiveHeader: EntryHeader = {
-    ...header,
-    totalNet: header.totalNet ?? (lines.length ? linesTotal(lines) : null),
-    totalGross: header.totalGross ?? (header.vatAmount != null && lines.length ? round2((header.totalNet ?? linesTotal(lines)) + header.vatAmount) : null),
-  };
+  // Net, VAT and gross are typed from the paper too: none is worked out for the user.
+  const effectiveHeader = header;
   const summary = entrySummary(lines, effectiveHeader);
+  const typedAll = lines.length > 0 && lines.every((l) => l.invoiced != null) && header.totalNet != null;
+  const paymentDays = haulier?.profile.paymentDays ?? null;
+  const payBy = ourDueDay(receivedOn, paymentDays);
+  const warnings = paperWarnings({ hasFile: !!file, duzp, dic: haulier?.dic ?? "", currency: header.currency, totalGross: header.totalGross });
   const fileProblem = file ? uploadProblem(file, { imagesAndPdfOnly: true }) : null;
   const problems = [...entryProblems(haulierId, effectiveHeader, lines), ...(fileProblem ? [fileProblem] : [])];
   const blockers = haulier ? vatBlockers(haulier.profile, header.bankAccount) : [];
@@ -95,6 +97,7 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
         invoiceNumber: effectiveHeader.invoiceNumber.trim(),
         issueDate: effectiveHeader.issueDate,
         dueDate,
+        receivedOn,
         duzp,
         currency: effectiveHeader.currency,
         totalNet: effectiveHeader.totalNet ?? 0,
@@ -140,7 +143,8 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
       align: "right" as const,
       render: (_: unknown, t: InvoiceCandidate) => {
         const line = lineOf(t.id);
-        if (!line) return null;
+        // Nothing to compare until the amount is typed from the paper.
+        if (!line || line.invoiced == null) return null;
         const d = lineDifference(line.invoiced, t.expected);
         return <span className={diffClass(d)}>{differenceText(d, t.currency)}</span>;
       },
@@ -198,9 +202,13 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
             <span>
               Invoiced <b>{formatMoney(summary.invoiced, header.currency)}</b>
             </span>
-            <span className={diffClass(summary.difference)}>Difference {differenceText(summary.difference, header.currency)}</span>
+            {typedAll && <span className={diffClass(summary.difference)}>Difference {differenceText(summary.difference, header.currency)}</span>}
             <span className={`ml-auto ${HINT}`}>
-              {summary.exact ? "Exact match — approved by itself once saved (unless blocked)" : "Not an exact match — it will wait for a manager's approval with a reason"}
+              {!typedAll
+                ? "Type each amount and the net total from the invoice"
+                : summary.exact
+                  ? "Exact match — approved by itself once saved, unless something below holds it or the haulier is blocked"
+                  : "Not an exact match — it will wait for a manager's approval with a reason"}
             </span>
           </div>
         )}
@@ -212,8 +220,11 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
           <TruckingField label="Issue date">
             <DateInput label="Issue date" value={header.issueDate} onChange={(v) => setH("issueDate", v)} />
           </TruckingField>
-          <TruckingField label="Due date">
-            <DateInput label="Due date" value={dueDate} onChange={setDueDate} />
+          <TruckingField label="Received on" hint={payBy ? `We pay by ${formatDate(payBy)} (${paymentDays} days from receipt)` : "The day the invoice reached us"}>
+            <DateInput label="Received on" value={receivedOn} onChange={setReceivedOn} />
+          </TruckingField>
+          <TruckingField label="Due date on the invoice" hint={dueDate && payBy && dueDate < payBy ? "Sooner than our agreed days — we pay by our due date" : undefined}>
+            <DateInput label="Due date on the invoice" value={dueDate} onChange={setDueDate} />
           </TruckingField>
           <TruckingField label="DUZP" hint="Date of the taxable supply">
             <DateInput label="DUZP" value={duzp} onChange={setDuzp} />
@@ -236,12 +247,26 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
             </TruckingField>
           </div>
           <div className="col-span-2">
-            <TruckingField label="Invoice PDF (optional)" hint={file ? `${file.name} · ${formatFileSize(file.size)}` : "A PDF or a photo, up to 10 MB"}>
-              <input type="file" aria-label="Invoice PDF" accept=".pdf,application/pdf,image/*" className="text-[13px]" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            <TruckingField label="Invoice copy (needed for the payment)" hint={file ? `${file.name} · ${formatFileSize(file.size)}` : "A PDF or a photo, up to 10 MB: no payment is approved without it"}>
+              <input type="file" aria-label="Invoice copy" accept=".pdf,application/pdf,image/*" className="text-[13px]" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
             </TruckingField>
           </div>
         </div>
 
+        {warnings.length > 0 && lines.length > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            message="It will not approve itself"
+            description={
+              <ul className="m-0 pl-5">
+                {warnings.map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+            }
+          />
+        )}
         {blockers.length > 0 && (
           <Alert
             type="error"

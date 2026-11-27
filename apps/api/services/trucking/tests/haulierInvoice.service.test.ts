@@ -9,6 +9,8 @@ vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), erro
 vi.mock("~encore/clients", () => ({
   customers: { _internalHaulierList: vi.fn() },
   shipments: { _internalShipmentBasics: vi.fn() },
+  // The ČNB rate an EUR invoice's 50,000 CZK is counted at (none unless a test gives one).
+  fx: { fxResolve: vi.fn(async () => ({ rate: null, date: "", fixingDate: null })) },
 }));
 vi.mock("../db/db", () => ({ db: {}, inTx: async <T>(work: (tx: unknown) => Promise<T>) => work({ fake: "tx" }) }));
 vi.mock("../storage/documentBucket", () => ({ truckingDocumentBucket: { upload: vi.fn(async () => undefined), remove: vi.fn(async () => undefined), download: vi.fn(async () => Buffer.from("%PDF-1.4 x")) } }));
@@ -210,7 +212,8 @@ vi.mock("../repositories/haulierInvoice.repository", () => {
   };
 });
 
-import { customers, shipments } from "~encore/clients";
+import { customers, fx, shipments } from "~encore/clients";
+import { APPROVE_NEEDS_PAPERS, COPY_NEEDED, DUZP_NEEDED } from "../lib/haulierInvoiceRules";
 import { haulierInvoiceService, TARGETS_CHANGED } from "../services/haulierInvoice.service";
 import { haulierInvoiceRepository } from "../repositories/haulierInvoice.repository";
 import { setClaimsSource, noClaims } from "../lib/haulierClaims";
@@ -315,6 +318,9 @@ const invoice = (over: Partial<HaulierInvoiceInput> = {}): HaulierInvoiceInput =
   vatAmount: 2100,
   bankAccount: "CZ65 0800 0000 1920 0014 5399",
   lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 10000, note: "" }],
+  // The invoice's copy: no payment is approved without it (Owl Council 3, F7).
+  fileName: "invoice.pdf",
+  fileBase64: Buffer.from("%PDF-1.4 x").toString("base64"),
   ...over,
   totalGross: over.totalGross ?? Math.round(((over.totalNet ?? 10000) + (over.vatAmount ?? 2100)) * 100) / 100,
 });
@@ -385,7 +391,7 @@ describe("matching", () => {
 
   it("expects the cost less what is claimed against the haulier", async () => {
     setClaimsSource({ claimedFor: async () => new Map([[FTL, 1500]]) });
-    const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 8500, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 8500, note: "" }] }));
+    const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 8500, vatAmount: 1785, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 8500, note: "" }] }));
     expect(inv).toMatchObject({ status: "APPROVED", lines: [{ expected: 8500, claimed: 1500, difference: 0 }] });
   });
 
@@ -510,10 +516,11 @@ describe("approve and reject", () => {
     const paid = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2026/301" }));
     await haulierInvoiceService.markPaid(manager, paid.id, "2026-10-20");
     await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2026/302", totalNet: 10200, lines: [{ targetKind: "TRIP", targetId: LTL, invoiced: 1200, note: "" }] }));
-    const owed = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2026/303", dueDate: null, totalNet: 800, vatAmount: 168, lines: [{ targetKind: "PARTNER_LEG", targetId: LEG, invoiced: 800, note: "" }] }));
+    // Our due date: the day we received it plus the haulier's 30 days (Owl Council 3, D12).
+    const owed = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2026/303", dueDate: null, receivedOn: "2026-10-12", totalNet: 800, vatAmount: 168, lines: [{ targetKind: "PARTNER_LEG", targetId: LEG, invoiced: 800, note: "" }] }));
     expect(owed.status).toBe("APPROVED");
     expect(await haulierInvoiceService.unpaidOf(COMPANY, H)).toEqual({
-      invoices: [{ id: owed.id, invoiceNumber: "FV 2026/303", issueDate: "2026-10-10", dueDate: null, totalGross: 968, currency: "CZK", paymentTracked: true }],
+      invoices: [{ id: owed.id, invoiceNumber: "FV 2026/303", issueDate: "2026-10-10", dueDate: "2026-11-11", totalGross: 968, currency: "CZK", paymentTracked: true }],
       truncated: false,
     });
     trackingSince.value = new Date(Date.now() + 60_000);
@@ -568,7 +575,7 @@ describe("uniqueness", () => {
 
 describe("real cost and internal jobs", () => {
   it("an LTL trip shared by a Road job and an Operations job: only the Road job gets its part, like the estimate split", async () => {
-    const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 1000, lines: [{ targetKind: "TRIP", targetId: LTL, invoiced: 1000, note: "" }] }));
+    const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 1000, vatAmount: 210, lines: [{ targetKind: "TRIP", targetId: LTL, invoiced: 1000, note: "" }] }));
     expect(inv.status).toBe("APPROVED");
     expect(mem.outbox).toEqual([
       expect.objectContaining({ kind: "real_costs", shipmentId: S_ROAD2, payload: { sourceRef: `trucking:trip:${LTL}:job:${S_ROAD2}`, realLines: [{ amount: 600, currency: "CZK", invoiceNumber: "FV 2026/101" }] } }),
@@ -594,7 +601,7 @@ describe("real cost and internal jobs", () => {
   });
 
   it("a partner delivery of an internal consignment: no job line at all, the cost stays in Trucking's ledger", async () => {
-    const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 800, lines: [{ targetKind: "PARTNER_LEG", targetId: LEG, invoiced: 800, note: "" }] }));
+    const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 800, vatAmount: 168, lines: [{ targetKind: "PARTNER_LEG", targetId: LEG, invoiced: 800, note: "" }] }));
     expect(inv).toMatchObject({ status: "APPROVED", lines: [{ target: { ref: "TCZ2026000003 partner delivery" } }] });
     expect(mem.outbox).toEqual([]);
     expect(mem.lines[0]!.allocations).toEqual([{ shipmentId: S_OPS, sourceRef: `trucking:leg:${LEG}`, amount: 800, currency: "CZK", internal: true }]);
@@ -780,7 +787,8 @@ describe("no automatic approval after a bank-account change or a reprice (decisi
     const { truckingDocumentBucket } = await import("../storage/documentBucket");
     await haulierInvoiceService.create(user, invoice());
     await expect(haulierInvoiceService.create(user, invoice({ fileName: "inv.pdf", fileBase64: Buffer.from("%PDF-1.4 x").toString("base64") }))).rejects.toMatchObject({ code: "already_exists" });
-    const key = vi.mocked(truckingDocumentBucket.upload).mock.calls[0]![0];
+    // The refused save's own copy (every test invoice carries one).
+    const key = vi.mocked(truckingDocumentBucket.upload).mock.calls.at(-1)![0];
     expect(truckingDocumentBucket.remove).toHaveBeenCalledWith(key);
   });
 });
@@ -835,5 +843,71 @@ describe("the POD check before the haulier is paid", () => {
     const again = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2026/102" }));
     const approved = await haulierInvoiceService.approve(manager, again.id, "POD seen by phone with the consignee");
     expect(approved).toMatchObject({ status: "APPROVED", approval: { reason: "POD seen by phone with the consignee" } });
+  });
+});
+
+// Owl Council 3, step 3 part 2 (D16, F7, D12): the invoice's own papers - its copy, a VAT payer's DUZP,
+// a second person above 50,000 CZK, VAT of 21 % - and our due date counted from the day we received it.
+describe("the invoice's own papers", () => {
+  const bigTrip = (amount: number, currency: "CZK" | "EUR" = "CZK") => {
+    const id = randomUUID();
+    mem.trips.push({ id, ref: "LCZ2026000009", kind: "FTL", status: "DONE", haulierCustomerId: H, cancelledAt: null, plannedPickupDate: "2026-10-04", buy: snapshot([amount], currency) } as never);
+    mem.consignments.push({ id: randomUUID(), ref: "TCZ2026000009", shipmentId: S_ROAD, tripId: id, cancelledAt: null, deliveredAt: new Date(), pickupDate: "2026-10-04", podReceivedAt: new Date(), podCheckedAt: new Date() } as never);
+    return id;
+  };
+
+  it("without its copy an exact match does not approve itself, and no manager approves it until the copy is attached", async () => {
+    const held = await haulierInvoiceService.create(user, invoice({ fileName: undefined, fileBase64: undefined }));
+    expect(held).toMatchObject({ status: "NEEDS_APPROVAL", holdReasons: [COPY_NEEDED] });
+    await expect(haulierInvoiceService.approve(manager, held.id, "Approved on the phone")).rejects.toMatchObject({ code: "failed_precondition", message: APPROVE_NEEDS_PAPERS });
+    const saved = await haulierInvoiceService.update(user, held.id, { ...invoice(), version: held.version });
+    expect(saved.status).toBe("APPROVED");
+  });
+
+  it("a VAT payer's invoice waits for its DUZP; a haulier without a VAT id needs none", async () => {
+    const held = await haulierInvoiceService.create(user, invoice({ duzp: null }));
+    expect(held.holdReasons).toEqual([DUZP_NEEDED]);
+    await expect(haulierInvoiceService.approve(manager, held.id, "No DUZP on it")).rejects.toMatchObject({ message: APPROVE_NEEDS_PAPERS });
+    vi.mocked(customers._internalHaulierList).mockResolvedValue({ hauliers: [{ id: H, companyName: "Bravo Trans", ico: "1", dic: "", city: "Brno", country: "CZ" }] } as never);
+    const plain = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2026/777", duzp: null, totalNet: 800, vatAmount: 0, lines: [{ targetKind: "PARTNER_LEG", targetId: LEG, invoiced: 800, note: "" }] }));
+    expect(plain).toMatchObject({ status: "APPROVED", holdReasons: [] });
+  });
+
+  it("above 50,000 CZK a second person approves the payment, an exact match too", async () => {
+    const trip = bigTrip(60000);
+    const big = await haulierInvoiceService.create(user, invoice({ totalNet: 60000, vatAmount: 12600, lines: [{ targetKind: "TRIP", targetId: trip, invoiced: 60000, note: "" }] }));
+    expect(big).toMatchObject({ status: "NEEDS_APPROVAL", holdReasons: ["Above 50,000 CZK: a second person must approve the payment"] });
+    await expect(haulierInvoiceService.approve({ ...manager, userID: U }, big.id, "Checked against the CMR")).rejects.toMatchObject({ code: "permission_denied" });
+    expect((await haulierInvoiceService.approve(manager, big.id, "Checked against the CMR")).status).toBe("APPROVED");
+  });
+
+  it("counts an EUR invoice at the ČNB rate of its DUZP, and asks a second person when the rate cannot be read", async () => {
+    const trip = bigTrip(2100, "EUR");
+    const eur = { currency: "EUR" as const, totalNet: 2100, vatAmount: 441, lines: [{ targetKind: "TRIP" as const, targetId: trip, invoiced: 2100, note: "" }] };
+    vi.mocked(fx.fxResolve).mockResolvedValueOnce({ rate: 25, date: "2026-10-09", fixingDate: "2026-10-09" } as never);
+    expect((await haulierInvoiceService.create(user, invoice({ ...eur }))).holdReasons).toEqual(["Above 50,000 CZK: a second person must approve the payment"]);
+    vi.mocked(fx.fxResolve).mockResolvedValueOnce({ rate: 15, date: "2026-10-09", fixingDate: "2026-10-09" } as never);
+    mem.invoices = [];
+    mem.lines = [];
+    expect((await haulierInvoiceService.create(user, invoice({ ...eur, invoiceNumber: "FV 2026/102" }))).status).toBe("APPROVED");
+    mem.invoices = [];
+    mem.lines = [];
+    expect((await haulierInvoiceService.create(user, invoice({ ...eur, invoiceNumber: "FV 2026/103" }))).holdReasons).toEqual([
+      "The ČNB rate of the invoice's day could not be read: a second person must approve the payment",
+    ]);
+  });
+
+  it("counts our due date from the day we received the invoice; one asking sooner says so", async () => {
+    const inv = await haulierInvoiceService.create(user, invoice({ receivedOn: "2026-10-12", dueDate: "2026-10-20" }));
+    expect(inv).toMatchObject({ receivedOn: "2026-10-12", dueDate: "2026-11-11", statedDueDate: "2026-10-20", dueDateNote: expect.stringContaining("sooner than our due date") });
+    await expect(haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2", receivedOn: "2026-10-01" }))).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: "The day we received the invoice cannot be before its issue date",
+    });
+  });
+
+  it("holds a Czech VAT payer's invoice whose VAT is not 21 % of the net", async () => {
+    const inv = await haulierInvoiceService.create(user, invoice({ vatAmount: 2000 }));
+    expect(inv.holdReasons).toEqual(["The VAT 2000.00 is not 21 % of the net (2100.00): a manager must check the VAT before the payment"]);
   });
 });

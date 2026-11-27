@@ -19,7 +19,10 @@ interface HaulierInvoiceBody {
   invoiceNumber: string;
   /** YYYY-MM-DD */
   issueDate: string;
+  /** The due date printed on the invoice; ours counts the haulier's agreed days from receivedOn */
   dueDate: string | null;
+  /** The day we received the invoice (YYYY-MM-DD; today when not given) */
+  receivedOn?: string | null;
   /** Date of taxable supply */
   duzp: string | null;
   currency: "CZK" | "EUR";
@@ -28,7 +31,7 @@ interface HaulierInvoiceBody {
   totalGross: number;
   /** "prefix-number/bank" or IBAN, as on the invoice */
   bankAccount: string;
-  /** Optional copy of the invoice: PDF or photo, at most 10 MB */
+  /** The copy of the invoice: PDF or photo, at most 10 MB. No payment is approved without it */
   fileName?: string;
   fileBase64?: string;
   lines: HaulierInvoiceLineInput[];

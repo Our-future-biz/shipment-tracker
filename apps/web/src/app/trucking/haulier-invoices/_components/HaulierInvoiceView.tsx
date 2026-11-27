@@ -21,7 +21,8 @@ import { formatBankAccount } from "../../_lib/bankAccounts";
 import { tripHref } from "../../_lib/consignments";
 import { truckingFileSource } from "../../_lib/fileSource";
 import { TERMS } from "../../_lib/glossary";
-import { INVOICE_STATUS_CHIP, TARGET_KIND_LABELS, approveHint, differenceText, haulierVatCardHref, invoiceDecisionState, paymentState, vatBlockers } from "../../_lib/haulierInvoices";
+import { INVOICE_STATUS_CHIP, TARGET_KIND_LABELS, approveHint, differenceText, haulierVatCardHref, invoiceDecisionState, paymentState, resaveRequest, resaveState, vatBlockers } from "../../_lib/haulierInvoices";
+import { readUpload, uploadProblem } from "../../_lib/uploads";
 import { isTruckingManager } from "../../_lib/roles";
 import { formatMoney } from "../../_lib/tariffs";
 import { fileDataUrl } from "../../_lib/tariffUpload";
@@ -58,7 +59,7 @@ interface HaulierInvoiceViewProps {
 export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
   const toast = useToast();
   const { user } = useAuth();
-  const { invoice: inv, isLoading, error, approve, reject, markPaid, markUnpaid } = useHaulierInvoice(invoiceId);
+  const { invoice: inv, isLoading, error, approve, reject, markPaid, markUnpaid, update, isUpdating } = useHaulierInvoice(invoiceId);
   // Read for a blocked invoice (what to fix) and for an approved one (whether the haulier is now an unreliable VAT payer, K16).
   const { haulier } = useHaulier(inv?.haulierCustomerId ?? "", { enabled: inv?.status === "BLOCKED" || inv?.status === "APPROVED" });
   const [paying, setPaying] = useState(false);
@@ -85,6 +86,24 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
   }
 
   const decision = invoiceDecisionState(inv, isTruckingManager(user));
+  const resave = resaveState(inv);
+  // Saved again as it is (Owl Council 3, step 3): worked out again - it approves itself when nothing holds it.
+  const handleCheckAgain = () =>
+    void update(resaveRequest(inv))
+      .then((res) => toast.success(res.invoice.status === "APPROVED" ? `${inv.invoiceNumber} approved — nothing holds it now` : `${inv.invoiceNumber} checked again`))
+      .catch(report("Could not check the invoice again"));
+  // The copy attached to an invoice entered without it: no payment is approved without it.
+  const handleAttach = async (file: File | undefined) => {
+    if (!file) return;
+    const problem = uploadProblem(file, { imagesAndPdfOnly: true });
+    if (problem) return void toast.error(problem);
+    try {
+      const res = await update(resaveRequest(inv, await readUpload(file)));
+      toast.success(res.invoice.status === "APPROVED" ? `Copy attached — ${inv.invoiceNumber} approved` : "Copy attached");
+    } catch (e) {
+      report("Could not attach the copy")(e);
+    }
+  };
   const payment = paymentState(inv, isTruckingManager(user));
   const fixes = haulier && inv.status === "BLOCKED" ? vatBlockers(haulier.profile, inv.bankAccount) : [];
   const check = inv.bankAccountCheck;
@@ -144,6 +163,29 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
                   </button>
                 </Tooltip>
               </span>
+            )}
+            {!inv.fileName && !resave && (
+              <label className={`${btnDefault} cursor-pointer`}>
+                {isUpdating ? "Attaching…" : "Attach copy…"}
+                <input
+                  type="file"
+                  aria-label="Attach the copy of the invoice"
+                  accept=".pdf,application/pdf,image/*"
+                  className="sr-only"
+                  disabled={isUpdating}
+                  onChange={(e) => {
+                    void handleAttach(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            )}
+            {!resave && inv.status !== "DRAFT" && (
+              <Tooltip title="Work the invoice out again now — after a POD was checked or a hold cleared, it approves itself when nothing holds it">
+                <button type="button" className={btnDefault} disabled={isUpdating} onClick={handleCheckAgain}>
+                  Check again
+                </button>
+              </Tooltip>
             )}
             <GuardedButton reason={decision.reject} label="Reject…" onClick={() => setDialog("reject")} />
             <GuardedButton reason={decision.approve} label="Approve…" primary onClick={() => setDialog("approve")} />
@@ -243,8 +285,11 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
         <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
           <SectionCard title="Dates" dense bodyClassName="px-4 py-3 flex flex-col gap-0.5">
             <Line k="Issued" v={formatDate(inv.issueDate)} />
-            <Line k="Due" v={formatDate(inv.dueDate)} />
+            {inv.receivedOn && <Line k="Received" v={formatDate(inv.receivedOn)} />}
+            <Line k="Due (ours)" v={formatDate(inv.dueDate)} />
+            {inv.statedDueDate && inv.statedDueDate !== inv.dueDate && <Line k="Due on the invoice" v={formatDate(inv.statedDueDate)} />}
             <Line k="DUZP" v={formatDate(inv.duzp)} />
+            {inv.dueDateNote && <div className="mt-1 text-[12px] text-amber-700">{inv.dueDateNote}</div>}
           </SectionCard>
           <SectionCard title={`Totals · ${inv.currency}`} dense bodyClassName="px-4 py-3 flex flex-col gap-0.5">
             <Line k="Net" v={formatMoney(inv.totalNet, inv.currency)} />

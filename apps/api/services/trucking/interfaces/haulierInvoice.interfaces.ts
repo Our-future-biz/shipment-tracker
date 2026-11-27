@@ -25,7 +25,14 @@ export interface HaulierInvoice {
   invoiceNumber: string;
   /** YYYY-MM-DD */
   issueDate: string;
+  /** Our due date: the day we received it plus the haulier's agreed payment days (Owl Council 3, D12) */
   dueDate: string | null;
+  /** The day we received the invoice (null on one entered before it was asked) */
+  receivedOn: string | null;
+  /** The due date printed on the invoice */
+  statedDueDate: string | null;
+  /** The invoice asks for payment sooner than our agreed days from receipt (said, never a hold); null otherwise */
+  dueDateNote: string | null;
   /** Datum uskutečnění zdanitelného plnění */
   duzp: string | null;
   currency: "CZK" | "EUR";
@@ -99,14 +106,17 @@ export interface HaulierInvoiceInput {
   haulierCustomerId: string;
   invoiceNumber: string;
   issueDate: string;
+  /** The due date printed on the invoice; ours counts the agreed days from receivedOn */
   dueDate: string | null;
+  /** The day we received the invoice (YYYY-MM-DD; today when not given) */
+  receivedOn?: string | null;
   duzp: string | null;
   currency: "CZK" | "EUR";
   totalNet: number;
   vatAmount: number;
   totalGross: number;
   bankAccount: string;
-  /** Optional copy of the invoice (PDF or photo, 10 MB) */
+  /** The copy of the invoice (PDF or photo, 10 MB): no payment is approved without it */
   fileName?: string;
   fileBase64?: string;
   lines: HaulierInvoiceLineInput[];

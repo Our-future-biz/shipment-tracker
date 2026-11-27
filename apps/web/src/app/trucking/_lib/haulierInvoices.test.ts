@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approveHint, paymentState, differenceText, entryProblems, entrySummary, invoiceDecisionState, lineDifference, vatBlockers, type EntryHeader, type EntryLine } from "./haulierInvoices";
+import { approveHint, paymentState, differenceText, entryProblems, entrySummary, invoiceDecisionState, lineDifference, ourDueDay, paperWarnings, resaveRequest, resaveState, vatBlockers, type EntryHeader, type EntryLine } from "./haulierInvoices";
 
 const target = (id: string, expected: number, currency: "CZK" | "EUR" = "CZK") => ({ kind: "TRIP" as const, id, ref: `LCZ${id}`, date: "2026-10-01", expected, claimed: 0, currency, alreadyInvoiced: false });
 const header: EntryHeader = { invoiceNumber: "FV-1", issueDate: "2026-10-10", currency: "CZK", totalNet: 15000, vatAmount: 3150, totalGross: 18150, bankAccount: "19-2000145399/0800" };
@@ -89,5 +89,74 @@ describe("paymentState (Council Outlay 7, step 6b)", () => {
     expect(paymentState({ status: "APPROVED", payment: null }, false).pay).toMatch(/Only a manager/);
     expect(paymentState({ status: "APPROVED", payment: paid }, true)).toEqual({ pay: "Already paid", unpay: null });
     expect(paymentState({ status: "NEEDS_APPROVAL", payment: null }, true).pay).toMatch(/Only an approved invoice/);
+  });
+});
+
+// Owl Council 3, step 3 part 2 (D16, F7, D12): the invoice's own papers, our due date, and an open
+// invoice saved again as it is.
+describe("the invoice's own papers", () => {
+  it("says before saving what will keep the invoice from approving itself", () => {
+    expect(paperWarnings({ hasFile: true, duzp: "2026-10-09", dic: "CZ1", currency: "CZK", totalGross: 50_000 })).toEqual([]);
+    expect(paperWarnings({ hasFile: false, duzp: null, dic: "CZ1", currency: "CZK", totalGross: 60_500 })).toEqual([
+      "No copy attached: the payment waits, and nobody can approve it until the copy is attached",
+      "No DUZP: the payment of a VAT payer's invoice waits for it",
+      "Above 50,000 CZK: a second person approves the payment",
+    ]);
+    expect(paperWarnings({ hasFile: true, duzp: null, dic: "", currency: "EUR", totalGross: 99_000 })).toEqual([]);
+  });
+
+  it("counts the day we pay by from the day we received it", () => {
+    expect(ourDueDay("2026-10-12", 30)).toBe("2026-11-11");
+    expect(ourDueDay(null, 30)).toBeNull();
+    expect(ourDueDay("2026-10-12", null)).toBeNull();
+  });
+
+  it("lets no manager approve while the copy is missing", () => {
+    expect(invoiceDecisionState({ status: "NEEDS_APPROVAL", fileName: null }, true).approve).toBe("Attach the copy of the invoice first: no payment is approved without it");
+    expect(invoiceDecisionState({ status: "NEEDS_APPROVAL", fileName: "inv.pdf" }, true).approve).toBeNull();
+  });
+});
+
+describe("an open invoice saved again", () => {
+  const inv = {
+    haulierCustomerId: "h",
+    invoiceNumber: "FV 1",
+    issueDate: "2026-10-10",
+    statedDueDate: "2026-11-09",
+    receivedOn: null,
+    createdAt: "2026-10-12T09:00:00.000Z",
+    duzp: "2026-10-09",
+    currency: "CZK" as const,
+    totalNet: 100,
+    vatAmount: 21,
+    totalGross: 121,
+    bankAccount: "19-2000145399/0800",
+    lines: [{ id: "l1", target: { kind: "TRIP" as const, id: "t1", ref: "LCZ1" }, expected: 100, claimed: 0, invoiced: 100, difference: 0, currency: "CZK" as const, note: "x" }],
+    version: 4,
+  };
+
+  it("sends the printed due date, the day received (an older one's entry day) and the lines as they are, with a copy when attached", () => {
+    expect(resaveRequest(inv)).toEqual({
+      haulierCustomerId: "h",
+      invoiceNumber: "FV 1",
+      issueDate: "2026-10-10",
+      dueDate: "2026-11-09",
+      receivedOn: "2026-10-12",
+      duzp: "2026-10-09",
+      currency: "CZK",
+      totalNet: 100,
+      vatAmount: 21,
+      totalGross: 121,
+      bankAccount: "19-2000145399/0800",
+      lines: [{ targetKind: "TRIP", targetId: "t1", invoiced: 100, note: "x" }],
+      version: 4,
+    });
+    expect(resaveRequest({ ...inv, receivedOn: "2026-10-11" }, { fileName: "inv.pdf", fileBase64: "JVBERi0=" })).toMatchObject({ receivedOn: "2026-10-11", fileName: "inv.pdf", fileBase64: "JVBERi0=" });
+  });
+
+  it("is offered only while the invoice is open", () => {
+    expect(resaveState({ status: "NEEDS_APPROVAL" })).toBeNull();
+    expect(resaveState({ status: "BLOCKED" })).toBeNull();
+    expect(resaveState({ status: "APPROVED" })).toBe("Only an open invoice is saved again");
   });
 });

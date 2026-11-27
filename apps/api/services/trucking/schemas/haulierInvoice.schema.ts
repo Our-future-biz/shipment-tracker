@@ -19,7 +19,15 @@ export const truckingHaulierInvoiceTable = pgTable(
     invoiceNumber: text("invoice_number").notNull(),
     invoiceNumberKey: text("invoice_number_key").notNull(),
     issueDate: date("issue_date", { mode: "string" }).notNull(),
+    /**
+     * Our due date: the day we received the invoice plus the haulier's agreed payment days (Owl Council
+     * 3, D12); the invoice's own is statedDueDate. On invoices entered before migration 0018: as typed.
+     */
     dueDate: date("due_date", { mode: "string" }),
+    /** The day we received the invoice (null on invoices entered before it was asked) */
+    receivedOn: date("received_on", { mode: "string" }),
+    /** The due date printed on the haulier's invoice */
+    statedDueDate: date("stated_due_date", { mode: "string" }),
     duzp: date("duzp", { mode: "string" }),
     currency: text("currency").$type<"CZK" | "EUR">().notNull(),
     totalNet: numeric("total_net", { precision: 14, scale: 2, mode: "number" }).notNull(),

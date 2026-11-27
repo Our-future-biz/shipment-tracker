@@ -13,6 +13,7 @@ export type HaulierInvoice = Awaited<ReturnType<typeof api.trucking.truckingHaul
 export type HaulierInvoiceStatus = HaulierInvoice["status"];
 export type HaulierInvoiceLine = HaulierInvoice["lines"][number];
 export type HaulierInvoiceCreate = Parameters<typeof api.trucking.truckingHaulierInvoiceCreate>[0];
+export type HaulierInvoiceUpdate = Parameters<typeof api.trucking.truckingHaulierInvoiceUpdate>[1];
 export type HaulierInvoiceLineInput = HaulierInvoiceCreate["lines"][number];
 export type HaulierInvoiceListRequest = Parameters<typeof api.trucking.truckingHaulierInvoiceList>[0];
 export type InvoiceCandidate = Awaited<ReturnType<typeof api.trucking.truckingHaulierInvoiceCandidates>>["targets"][number];
@@ -96,6 +97,8 @@ export function useHaulierInvoice(id: string) {
   // Council Outlay 7, step 6b: an approved invoice noted as paid, and that taken back with a reason.
   const markPaid = useMutation({ mutationFn: (paidOn: string) => api.trucking.truckingHaulierInvoicePaid(id, { paidOn }), onSuccess: onChanged });
   const markUnpaid = useMutation({ mutationFn: (reason: string) => api.trucking.truckingHaulierInvoiceUnpaid(id, { reason }), onSuccess: onChanged });
+  // Saved again as it is - its copy attached, or worked out again once a POD was checked (Owl Council 3, step 3).
+  const update = useMutation({ mutationFn: (req: HaulierInvoiceUpdate) => api.trucking.truckingHaulierInvoiceUpdate(id, req), onSuccess: onChanged });
   return {
     invoice: query.data?.invoice ?? null,
     isLoading: query.isLoading,
@@ -105,6 +108,8 @@ export function useHaulierInvoice(id: string) {
     reject: reject.mutateAsync,
     markPaid: markPaid.mutateAsync,
     markUnpaid: markUnpaid.mutateAsync,
+    update: update.mutateAsync,
+    isUpdating: update.isPending,
   };
 }
 
