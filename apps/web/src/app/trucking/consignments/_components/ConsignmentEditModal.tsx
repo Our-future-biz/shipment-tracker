@@ -1,8 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Alert, Button, Checkbox, Modal } from "antd";
+import { Alert, Button, Checkbox, Input, Modal } from "antd";
 import { apiErrorMessage } from "@/lib/api";
+import { formatDate } from "@/lib/date";
 import type { ConsignmentDetail, ConsignmentUpdate } from "@/hooks/useTruckingConsignments";
 import { consignmentFormProblems, fixedDayMissing, formFromDetail, toUpdateRequest, type ConsignmentForm } from "../../_lib/consignmentForm";
 import { isVersionConflict } from "../../_lib/saveConflict";
@@ -24,16 +25,29 @@ export const ConsignmentEditModal = ({ c, limited, onClose, onSave }: Consignmen
   const [reprice, setReprice] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [promiseReason, setPromiseReason] = useState("");
   // An older Express fixed date one without its agreed day saves without it; Needs attention asks for it (mock council R24).
   const dayMissing = fixedDayMissing(c);
   // The job and quote are fixed; their checks do not apply here.
   const problems = useMemo(() => consignmentFormProblems({ ...form, source: "new" }, { limited, fixedDateMissingAllowed: dayMissing }), [form, limited, dayMissing]);
 
+  // The first promise is kept: a change that may move the promised day asks why, and the customer is to be told (Owl Council 3, D11).
+  const before = useMemo(() => formFromDetail(c), [c]);
+  const promiseMayMove =
+    !limited &&
+    !!c.firstPromise &&
+    (reprice ||
+      form.pickupDate !== before.pickupDate ||
+      form.pickupTime !== before.pickupTime ||
+      form.serviceLevel !== before.serviceLevel ||
+      form.fixedDeliveryDate !== before.fixedDeliveryDate);
+  const askReason = promiseMayMove || !!refusal?.includes("promised delivery day moves");
+
   const handleSave = async () => {
     setBusy(true);
     setRefusal(null);
     try {
-      await onSave(toUpdateRequest(form, c.version, reprice));
+      await onSave({ ...toUpdateRequest(form, c.version, reprice), ...(askReason && promiseReason.trim() ? { promiseReason: promiseReason.trim() } : {}) });
       onClose();
     } catch (e) {
       setRefusal(isVersionConflict(e) ? `${c.ref} was changed by someone else. Close this, reload and make the change again.` : `Not saved — ${apiErrorMessage(e)}.`);
@@ -62,6 +76,23 @@ export const ConsignmentEditModal = ({ c, limited, onClose, onSave }: Consignmen
           <Checkbox checked={reprice} onChange={(e) => setReprice(e.target.checked)}>
             Price again from the {form.priceSource === "QUOTE" ? "quote" : "tariff"} (the stored price is kept otherwise; the job&apos;s selling costs follow)
           </Checkbox>
+        )}
+        {askReason && (
+          <div className="flex flex-col gap-1">
+            <label htmlFor="promise-reason" className="text-[13px] font-semibold text-slate-700">
+              Why the promised day moves (if it does)
+            </label>
+            <Input
+              id="promise-reason"
+              maxLength={500}
+              placeholder="e.g. Goods not ready, the customer asked"
+              value={promiseReason}
+              onChange={(e) => setPromiseReason(e.target.value)}
+            />
+            <span className="text-[12px] text-slate-500">
+              The first promise ({c.firstPromise ? `${formatDate(c.firstPromise.date)}${c.firstPromise.time ? ` by ${c.firstPromise.time}` : ""}` : "—"}) is kept and on-time is measured against it; a move is shown with this reason and the customer is to be told.
+            </span>
+          </div>
         )}
         {problems.length > 0 && (
           <div className="text-[12px] text-amber-700">

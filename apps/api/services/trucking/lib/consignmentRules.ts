@@ -18,6 +18,7 @@ import type {
   PriceSnapshot,
   StampKind,
   StopInput,
+  PromiseChange,
   TripCancelCause,
   TripPriceInput,
   TripStatus,
@@ -399,11 +400,76 @@ export interface AttentionFacts extends ConsignmentFacts {
   scope?: ConsignmentScope;
   /** The Express hour it is promised by ("10:00") */
   promisedTime?: string | null;
+  /** Moves of the promise, the customer to be told of the last untold one (D11) */
+  promiseChanges?: PromiseChange[] | null;
   /** The order changed after it was sent and is not sent again yet: what changed (R5 · S2) */
   orderChanges?: string[] | null;
   /** "HH:MM" agreed at booking, and the loading window's end (ISO, Prague): when no pick-up is a no-show */
   pickupTime?: string | null;
   pickupWindowTo?: string | null;
+}
+
+// ---- the first promise (Owl Council 3, M4 · H10, D11) -------------------------------------------
+
+export const PROMISE_REASON_NEEDED = "The promised delivery day moves: say why (the first promise is kept, on-time is measured against it, and the customer is told)";
+
+/** A promise that holds - FTL always; LTL once the gate-in made it final (an Express fixed date's agreed day at once). */
+export const promiseIsFinal = (scope: ConsignmentScope, serviceLevel: string | null | undefined, promisedFinal: boolean, date: string | null) =>
+  !!date && (scope !== "LTL" || serviceLevel === "EXP_FIXED" || promisedFinal);
+
+export interface PromiseState {
+  scope: ConsignmentScope;
+  promisedDate: string | null;
+  promisedTime: string | null;
+  firstPromisedDate: string | null;
+  firstPromisedTime: string | null;
+  promiseChanges: PromiseChange[];
+}
+
+/** A stored consignment's promise as promiseMove reads it. */
+export const promiseStateOf = (c: {
+  scope: ConsignmentScope;
+  promisedDate: string | null;
+  promisedTime?: string | null;
+  firstPromisedDate?: string | null;
+  firstPromisedTime?: string | null;
+  promiseChanges?: PromiseChange[] | null;
+}): PromiseState => ({
+  scope: c.scope,
+  promisedDate: c.promisedDate,
+  promisedTime: c.promisedTime ?? null,
+  firstPromisedDate: c.firstPromisedDate ?? null,
+  firstPromisedTime: c.firstPromisedTime ?? null,
+  promiseChanges: c.promiseChanges ?? [],
+});
+
+/**
+ * What a new promise does to the kept ones: the first final promise (FTL always; LTL once the gate-in
+ * made it final) is kept as the first; a later move is recorded with its reason - required - and
+ * the customer is to be told. An estimate (LTL before the gate-in) keeps nothing. `{}` = nothing to write.
+ */
+export function promiseMove(
+  c: PromiseState,
+  next: { date: string | null; time: string | null; final: boolean },
+  reason: string | null | undefined,
+  by: string,
+  at: Date,
+): Partial<Pick<PromiseState, "firstPromisedDate" | "firstPromisedTime" | "promiseChanges">> {
+  if (!next.final || !next.date) return {};
+  if (!c.firstPromisedDate) return { firstPromisedDate: next.date, firstPromisedTime: next.time };
+  if (next.date === c.promisedDate && next.time === c.promisedTime) return {};
+  const why = typeof reason === "string" ? reason.trim() : "";
+  if (why.length < 3) throw bad(PROMISE_REASON_NEEDED);
+  const change: PromiseChange = { at: at.toISOString(), by, from: c.promisedDate, fromTime: c.promisedTime, to: next.date, toTime: next.time, reason: why.slice(0, MAX_REASON), toldAt: null, toldBy: null };
+  return { promiseChanges: [...c.promiseChanges, change] };
+}
+
+const promiseWords = (date: string | null, time: string | null) => (date ? `${weekdayDate(date)}${time ? ` by ${time}` : ""}` : "no day");
+
+/** The move the customer is not told of yet, as Needs attention says it; null when none. */
+export function promiseUntoldText(changes: readonly PromiseChange[] | null | undefined): string | null {
+  const last = [...(changes ?? [])].reverse().find((x) => !x.toldAt);
+  return last ? `Promised day moved from ${promiseWords(last.from, last.fromTime)} to ${promiseWords(last.to, last.toTime)} (${last.reason}): tell the customer` : null;
 }
 
 /** What the haulier's order says, as a change after sending names it (Owl Council 3, R5 · S2). */
@@ -461,6 +527,8 @@ export function attentionReasons(c: AttentionFacts, today: string, now: Date, ho
   if (c.status === "PLANNED" && pickup) reasons.push(`Pick-up ${when} and the transport order is not sent`);
   if (c.tripRejectedAt && !c.confirmedAt) reasons.push("The haulier rejected the transport order");
   if (c.orderChanges && BEFORE_PICKUP.includes(c.status)) reasons.push(sendAgainText(c.orderChanges));
+  const untold = promiseUntoldText(c.promiseChanges);
+  if (untold) reasons.push(untold);
   // Ordered and not confirmed: on the day at once, for the next working day from 14:00 (R3, M7).
   if (c.status === "ORDERED" && !c.tripRejectedAt && c.scope !== "LTL") {
     const chase = chaseNotConfirmed(c.pickupDate, day);

@@ -67,8 +67,18 @@ export interface HaulierScore {
   partnerLegs: number;
   /** Delivered consignments the haulier carried (any leg) */
   consignments: number;
-  /** Of the consignments the haulier delivered (the last leg) */
+  /** Of the consignments the haulier delivered (the last leg), on its own leg against its own order (Owl Council 3, M4 · H10) */
   onTimePercent: number | null;
+  /** Of the pick-ups it did in the period (an FTL trip, a pick-up run), by the day its order said */
+  pickupOnTimePercent: number | null;
+  /** Transport orders sent in the period that it answered (confirmed or rejected) */
+  ordersAnswered: number;
+  /** Of those answered, confirmed */
+  acceptedPercent: number | null;
+  /** Average hours from the send to its confirmation */
+  hoursToConfirm: number | null;
+  /** "Haulier did not come" exceptions raised in the period */
+  noShows: number;
   firstAttemptPercent: number | null;
   /** Working days from delivered to POD received */
   avgDaysToPod: number | null;

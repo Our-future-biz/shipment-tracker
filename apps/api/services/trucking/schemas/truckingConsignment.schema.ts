@@ -18,6 +18,7 @@ import type {
   TripKind,
   TripStatus,
   TripCancelCause,
+  PromiseChange,
   TruckingDocumentKind,
 } from "../interfaces/interfaces";
 import type { AvizaceRecord } from "../interfaces/avizace.interfaces";
@@ -83,6 +84,11 @@ export const truckingConsignmentTable = pgTable(
     gateOutAt: timestamp("gate_out_at", { withTimezone: true }),
     /** LTL: the promised date counts from the confirmed gate-in (else it is an estimate) */
     promisedFinal: boolean("promised_final").notNull().default(false),
+    /** The first final promise, kept when the promise moves: on-time is measured against it (Owl Council 3, M4 · H10, D11) */
+    firstPromisedDate: date("first_promised_date", { mode: "string" }),
+    firstPromisedTime: text("first_promised_time"),
+    /** Each move of the promise after the first, with its reason and whether the customer was told */
+    promiseChanges: jsonb("promise_changes").$type<PromiseChange[]>().notNull().default([]),
     serviceLevel: text("service_level").$type<ServiceLevelCode>(),
     status: text("status").$type<ConsignmentStatus>().notNull().default("BOOKED"),
     pickupDate: date("pickup_date", { mode: "string" }).notNull(),

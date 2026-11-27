@@ -30,7 +30,31 @@ const COLUMNS: AppGridColumn<HaulierScore>[] = [
   { key: "trips", title: "Trips", align: "right", text: (h) => String(h.trips), sorter: (a, b) => a.trips - b.trips },
   { key: "partnerLegs", title: "Partner deliveries", align: "right", text: (h) => String(h.partnerLegs), sorter: (a, b) => a.partnerLegs - b.partnerLegs },
   { key: "consignments", title: "Consignments", align: "right", text: (h) => String(h.consignments), sorter: (a, b) => a.consignments - b.consignments },
-  { key: "onTime", title: "On time", align: "right", text: (h) => formatPercent(h.onTimePercent), sorter: (a, b) => byNullable(a.onTimePercent, b.onTimePercent) },
+  // Each haulier on its own leg against its own order (Owl Council 3, M4 · H10).
+  { key: "onTime", title: "Delivered on time", align: "right", text: (h) => formatPercent(h.onTimePercent), sorter: (a, b) => byNullable(a.onTimePercent, b.onTimePercent) },
+  { key: "pickupOnTime", title: "Picked up on time", align: "right", text: (h) => formatPercent(h.pickupOnTimePercent), sorter: (a, b) => byNullable(a.pickupOnTimePercent, b.pickupOnTimePercent) },
+  {
+    key: "accepted",
+    title: "Accepted",
+    align: "right",
+    text: (h) => (h.acceptedPercent === null ? "—" : `${formatPercent(h.acceptedPercent)} of ${h.ordersAnswered}`),
+    sorter: (a, b) => byNullable(a.acceptedPercent, b.acceptedPercent),
+  },
+  {
+    key: "hoursToConfirm",
+    title: "Time to confirm",
+    align: "right",
+    text: (h) => (h.hoursToConfirm === null ? "—" : `${h.hoursToConfirm} h`),
+    sorter: (a, b) => byNullable(a.hoursToConfirm, b.hoursToConfirm),
+  },
+  {
+    key: "noShows",
+    title: "No-shows",
+    align: "right",
+    text: (h) => String(h.noShows),
+    sorter: (a, b) => a.noShows - b.noShows,
+    render: (_, h) => (h.noShows > 0 ? <span className="font-semibold text-red-600">{h.noShows}</span> : <span className="text-slate-500">0</span>),
+  },
   {
     key: "firstAttempt",
     title: "First attempt",

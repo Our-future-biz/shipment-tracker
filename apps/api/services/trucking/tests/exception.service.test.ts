@@ -153,6 +153,15 @@ describe("exceptions", () => {
     expect(eventsOf("exception_created").length + eventsOf("exception_decided").length + eventsOf("exception_closed").length).toBe(3);
   });
 
+  it("'Haulier did not come' names the trip and haulier, is the haulier's, and only before the pick-up (Owl Council 3, M4 · H10)", async () => {
+    const { c } = await seed({ status: "ORDERED", pickedUpAt: null });
+    const e = await exceptionService.create(user, c.id, exception({ kind: "NO_SHOW", cause: "CUSTOMER", pieces: null, description: "Nobody came by 12:00" }));
+    expect(e).toMatchObject({ kind: "NO_SHOW", cause: "HAULIER", tripId: store.trips[0]!.id, haulierCustomerId: HAULIER });
+    expect(eventsOf("exception_created").at(-1)!.payload).toMatchObject({ summary: expect.stringContaining("Haulier did not come (Bravo Trans, LCZ2026000001)") });
+    const picked = await seed();
+    await expect(exceptionService.create(user, picked.c.id, exception({ kind: "NO_SHOW", pieces: null }))).rejects.toMatchObject({ code: "failed_precondition", message: "The goods are picked up: the haulier came" });
+  });
+
   it("anyone may absorb nothing; absorbing an amount is a manager's", async () => {
     const { c } = await seed();
     const e = await exceptionService.create(user, c.id, exception({ amount: null }));

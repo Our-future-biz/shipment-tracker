@@ -27,7 +27,8 @@ export interface AvizaceTemplate {
   to: string;
 }
 
-export type ExceptionKind = "FAILED_DELIVERY" | "DAMAGE" | "SHORTAGE" | "OVERAGE" | "WAITING_TIME" | "REDELIVERY" | "OTHER";
+/** NO_SHOW: the haulier did not come for the pick-up (Owl Council 3, M4 · H10) - its cause the haulier, counted on its scorecard */
+export type ExceptionKind = "FAILED_DELIVERY" | "DAMAGE" | "SHORTAGE" | "OVERAGE" | "WAITING_TIME" | "REDELIVERY" | "NO_SHOW" | "OTHER";
 export type FailedReason = "CLOSED" | "ABSENT" | "REFUSED" | "WRONG_ADDRESS" | "REFUSED_DAMAGED" | "NO_AVIZACE" | "OTHER";
 export type ExceptionCause = "CUSTOMER" | "HAULIER" | "US" | "UNKNOWN";
 export type ExceptionDecision = "CHARGE_CUSTOMER" | "CLAIM_HAULIER" | "ABSORB" | "PENDING";
@@ -47,6 +48,9 @@ export interface DeliveryException {
   waitingMinutes: number | null;
   /** When raised from / linked to a Warehouse OSD exception */
   warehouseExceptionId: string | null;
+  /** A no-show: the trip and the haulier that did not come (kept when the haulier is swapped) */
+  tripId: string | null;
+  haulierCustomerId: string | null;
   createdAt: string;
   /** Display name */
   createdBy: string;

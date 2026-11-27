@@ -130,6 +130,8 @@ export function useConsignment(id: string) {
   const update = useMutation({ mutationFn: (req: ConsignmentUpdate) => api.trucking.truckingConsignmentUpdate(id, req), onSuccess: onChanged });
   const cancel = useMutation({ mutationFn: (reason: string) => api.trucking.truckingConsignmentCancel(id, { reason }), onSuccess: onChanged });
   const approveMargin = useMutation({ mutationFn: (reason: string) => api.trucking.truckingConsignmentApproveMargin(id, { reason }), onSuccess: onChanged });
+  // The customer was told the promised day moved (Owl Council 3, D11).
+  const promiseTold = useMutation({ mutationFn: () => api.trucking.truckingConsignmentPromiseTold(id), onSuccess: onChanged });
   // A manager clears a notice (price change after the invoice, credit from the haulier, …) saying how it was dealt with.
   const clearNotice = useMutation({ mutationFn: ({ key, reason }: { key: string; reason: string }) => api.trucking.truckingConsignmentClearNotice(id, { key, reason }), onSuccess: onChanged });
   // POD received comes with how the POD came back (Owl Council 3, R9 · C2).
@@ -166,6 +168,7 @@ export function useConsignment(id: string) {
     isUpdating: update.isPending,
     cancel: cancel.mutateAsync,
     approveMargin: approveMargin.mutateAsync,
+    promiseTold: promiseTold.mutateAsync,
     clearNotice: clearNotice.mutateAsync,
     stamp: stamp.mutateAsync,
     isStamping: stamp.isPending,

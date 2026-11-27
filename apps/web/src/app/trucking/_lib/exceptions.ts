@@ -11,6 +11,7 @@ export const EXCEPTION_KIND_LABELS: Record<ExceptionKind, string> = {
   OVERAGE: "Overage",
   WAITING_TIME: "Waiting time",
   REDELIVERY: "Redelivery",
+  NO_SHOW: "Haulier did not come",
   OTHER: "Other",
 };
 

@@ -44,7 +44,7 @@ import { recordSellingDifferences } from "../services/sellingDifference.service"
 import type { ConsignmentListItem, PricedSide, RateLevelResult, RateResponse } from "../interfaces/interfaces";
 import type { TruckingConsignmentRecord } from "../schemas/truckingConsignment.schema";
 import { COMPANY, CUSTOMER, HAULIER, SERVICE_USER, SHIPMENT, USER, eventsOf, load, manager, outboxOf, resetStore, stop, store, tripRepository, user, TX } from "./truckingFakes";
-import { OWN_MARGIN } from "../lib/consignmentRules";
+import { OWN_MARGIN, PROMISE_REASON_NEEDED } from "../lib/consignmentRules";
 
 const side = (total: number, over: Partial<PricedSide> = {}): PricedSide => ({
   tariffId: "t-sell",
@@ -354,7 +354,7 @@ describe("create and price sources", () => {
       const row = () => store.consignments.find((x) => x.id === other.id)!;
       await expect(consignmentService.update(user, other.id, { ...input({ ...manual, quoteNumber: "QCZROAD20261010001" }), version: row().version, reprice: false })).rejects.toMatchObject({ code: "already_exists" });
       const own = store.consignments.find((x) => x.id === agreed.id)!;
-      await expect(consignmentService.update(user, agreed.id, { ...input({ ...manual, quoteNumber: "QCZ20261010001", pickupDate: "2026-10-19" }), version: own.version, reprice: false })).resolves.toMatchObject({ pickupDate: "2026-10-19" });
+      await expect(consignmentService.update(user, agreed.id, { ...input({ ...manual, quoteNumber: "QCZ20261010001", pickupDate: "2026-10-19" }), version: own.version, reprice: false, promiseReason: "Customer asked" })).resolves.toMatchObject({ pickupDate: "2026-10-19" });
     });
 
     it("takes back the job it made when the consignment can't be saved (two bookings of one quote at once)", async () => {
@@ -668,10 +668,31 @@ describe("update", () => {
 
   it("keeps the Express hour with the level (R5 · S2)", async () => {
     const { c } = await seed();
-    await consignmentService.update(user, c.id, fields({ serviceLevel: "EXP_1000" }));
+    await consignmentService.update(user, c.id, fields({ serviceLevel: "EXP_1000", promiseReason: "Customer asked" }));
     expect(row(c.id).promisedTime).toBe("10:00");
-    await consignmentService.update(user, c.id, fields({ serviceLevel: "D2", version: 2 }));
+    await consignmentService.update(user, c.id, fields({ serviceLevel: "D2", version: 2, promiseReason: "Customer asked" }));
     expect(row(c.id).promisedTime).toBeNull();
+  });
+
+  it("keeps the first promise; a move needs its reason and asks to tell the customer until someone did (Owl Council 3, D11)", async () => {
+    const { c } = await seed({ promisedDate: "2026-10-19", firstPromisedDate: "2026-10-19" });
+    await expect(consignmentService.update(user, c.id, fields({ pickupDate: "2026-10-30" }))).rejects.toMatchObject({ code: "invalid_argument", message: PROMISE_REASON_NEEDED });
+    const d = await consignmentService.update(user, c.id, fields({ pickupDate: "2026-10-30", promiseReason: "Goods not ready" }));
+    expect(row(c.id)).toMatchObject({ firstPromisedDate: "2026-10-19" });
+    expect(d.firstPromise).toEqual({ date: "2026-10-19", time: null });
+    expect(d.promiseChanges).toEqual([expect.objectContaining({ from: "2026-10-19", to: row(c.id).promisedDate, reason: "Goods not ready", by: "Jana Nováková", toldAt: null })]);
+    expect(d.needsAttention).toContainEqual(expect.stringMatching(/^Promised day moved from Mon 19\.10\. to .* \(Goods not ready\): tell the customer$/));
+    const told = await consignmentService.promiseTold(user, c.id);
+    expect(told.promiseChanges[0]).toMatchObject({ toldBy: "Jana Nováková" });
+    expect(told.needsAttention.some((r) => r.includes("tell the customer"))).toBe(false);
+    await expect(consignmentService.promiseTold(user, c.id)).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
+  it("an edit that does not move the promise asks no reason, and the first promise is kept from the first final one", async () => {
+    const { c } = await seed({ promisedDate: "2026-10-19" });
+    await consignmentService.update(user, c.id, fields({ load: load({ weightKg: 900 }) }));
+    expect(row(c.id).firstPromisedDate).toBe("2026-10-19");
+    expect(row(c.id).promiseChanges ?? []).toEqual([]);
   });
 
   it("never reprices silently; reprice prices again and owes the new sell lines", async () => {
@@ -724,7 +745,7 @@ describe("update", () => {
       expect(row(c.id)).toMatchObject({ sellCzk: 13900, promisedDate: "2026-10-30" });
       expect(outboxOf("planned")).toHaveLength(0);
       // With the pick-up moved it is promised anew, and the job told.
-      await consignmentService.update(user, c.id, fields({ version: 2, price: agreed({ total: 13500 }), pickupDate: "2026-10-19" }));
+      await consignmentService.update(user, c.id, fields({ version: 2, price: agreed({ total: 13500 }), pickupDate: "2026-10-19", promiseReason: "Customer asked" }));
       expect(row(c.id).promisedDate).not.toBe("2026-10-30");
     });
 
@@ -764,7 +785,7 @@ describe("update", () => {
     const { c, trip } = await seed({}, { trip: true, sent: true });
     const sent = { id: "l1", companyId: COMPANY, tripId: trip!.id, tokenHash: "h", revokedAt: null, createdAt: new Date(), updatedAt: new Date(), deletedAt: null };
     store.links.push({ ...sent, expiresAt: new Date("2026-11-15T22:59:59Z") } as never);
-    await consignmentService.update(user, c.id, fields({ pickupDate: "2026-10-30" }));
+    await consignmentService.update(user, c.id, fields({ pickupDate: "2026-10-30", promiseReason: "Customer asked" }));
     expect(store.trips[0]!.plannedPickupDate).toBe("2026-10-30");
     expect(store.links[0]!).toMatchObject({ tokenHash: "h", revokedAt: null });
     expect(store.links[0]!.expiresAt.toISOString()).toBe("2026-11-29T22:59:59.000Z");
@@ -773,7 +794,7 @@ describe("update", () => {
       facts: { linkExpiresAt: "2026-11-29T22:59:59.000Z" },
     });
     // Moved back: the link is never shortened.
-    await consignmentService.update(user, c.id, fields({ version: 2, pickupDate: "2026-10-20" }));
+    await consignmentService.update(user, c.id, fields({ version: 2, pickupDate: "2026-10-20", promiseReason: "Customer asked" }));
     expect(store.trips[0]!.plannedPickupDate).toBe("2026-10-20");
     expect(store.links[0]!.expiresAt.toISOString()).toBe("2026-11-29T22:59:59.000Z");
     expect(eventsOf("consignment_updated").at(-1)!.payload).not.toHaveProperty("facts");
@@ -837,16 +858,16 @@ describe("Express fixed date: the day agreed at booking is the promised date", (
 
   it("is edited like the other fields: a new day is promised and told to the job, a missing one refused", async () => {
     const { c } = await seed({ serviceLevel: "EXP_FIXED", promisedDate: "2026-10-21" });
-    await consignmentService.update(user, c.id, fields({ fixedDeliveryDate: "2026-10-23" }));
+    await consignmentService.update(user, c.id, fields({ fixedDeliveryDate: "2026-10-23", promiseReason: "Customer asked" }));
     expect(row(c.id).promisedDate).toBe("2026-10-23");
     expect(outboxOf("planned").map((o) => o.payload)).toEqual([{ plannedDeliveryDate: "2026-10-23" }]);
     await expect(consignmentService.update(user, c.id, fields({ version: 2, fixedDeliveryDate: null }))).rejects.toMatchObject({ code: "invalid_argument" });
     // Another level counts its own date again, and the job, which held the fixed day, learns it with no trip yet.
-    await consignmentService.update(user, c.id, fields({ version: 2, serviceLevel: "D1", fixedDeliveryDate: null }));
+    await consignmentService.update(user, c.id, fields({ version: 2, serviceLevel: "D1", fixedDeliveryDate: null, promiseReason: "Customer asked" }));
     expect(row(c.id).promisedDate).toBe("2026-10-19");
     expect(outboxOf("planned").map((o) => o.payload)).toEqual([{ plannedDeliveryDate: "2026-10-23" }, { plannedDeliveryDate: "2026-10-19" }]);
     // From one counted level to another nothing is pushed before a trip, as before.
-    await consignmentService.update(user, c.id, fields({ version: 3, serviceLevel: "D2", fixedDeliveryDate: null }));
+    await consignmentService.update(user, c.id, fields({ version: 3, serviceLevel: "D2", fixedDeliveryDate: null, promiseReason: "Customer asked" }));
     expect(row(c.id).promisedDate).toBe("2026-10-20");
     expect(outboxOf("planned")).toHaveLength(2);
   });

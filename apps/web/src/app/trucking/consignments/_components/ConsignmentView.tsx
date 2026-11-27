@@ -101,7 +101,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const toast = useToast();
   const { user } = useAuth();
   const { settings } = useTruckingSettings();
-  const { consignment: c, isLoading, error, update, cancel, approveMargin, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
+  const { consignment: c, isLoading, error, update, cancel, approveMargin, promiseTold, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
   const { trip } = useTrip(c?.tripId ?? null);
   const { documents, isLoading: docsLoading, upload } = useConsignmentDocuments(consignmentId);
   const [tab, setTab] = useUrlParam<Tab>("tab", TABS, "overview");
@@ -330,6 +330,11 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           approveMargin={actions.approveMargin}
           onApproveMargin={() => setDialog({ kind: "approve" })}
           internalPrice={internalPrice}
+          onPromiseTold={() =>
+            void promiseTold()
+              .then(() => toast.success("Recorded: the customer was told"))
+              .catch((e: unknown) => toast.error(`Not recorded — ${apiErrorMessage(e)}`))
+          }
         />
         <ConsignmentAvizaceCard c={c} onTemplate={() => setAvizaceTextOpen(true)} onRecord={() => setDialog({ kind: "avizaceRecord" })} />
 

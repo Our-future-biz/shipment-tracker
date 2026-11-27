@@ -55,6 +55,9 @@ import {
   HUB_NOTED_DAMAGE,
   marginOf,
   orderChangesOf,
+  promiseIsFinal,
+  promiseMove,
+  promiseStateOf,
   OWN_MARGIN,
   ownMargin,
   POD_ALREADY_CHECKED,
@@ -176,6 +179,8 @@ export interface ConsignmentUpdateInput extends ConsignmentFields {
   version: number;
   /** Price again from the price source; otherwise the stored price stays (a changed agreed price is taken as given) */
   reprice: boolean;
+  /** Why the promised delivery day moves - required when it does (Owl Council 3, D11: the first promise is kept) */
+  promiseReason?: string;
 }
 
 export interface ConsignmentListQuery {
@@ -748,6 +753,10 @@ class ConsignmentService {
         load: f.load,
         promisedDate: priced.promisedDate,
         promisedTime: promisedHourOf(priced.serviceLevel),
+        // The first promise kept from the booking (D11); an LTL one's once the gate-in makes it final.
+        ...(promiseIsFinal(ltl ? "LTL" : "FTL", priced.serviceLevel, false, priced.promisedDate)
+          ? { firstPromisedDate: priced.promisedDate, firstPromisedTime: promisedHourOf(priced.serviceLevel) }
+          : {}),
         chargeableKg: priced.chargeableKg,
         sell: priced.sell,
         sellCzk: priced.sell.totalCzk,
@@ -856,6 +865,17 @@ class ConsignmentService {
       department,
       internal,
     };
+    // The first promise is kept; a move after it needs its reason and the customer is told (Owl Council 3, M4 · H10, D11).
+    Object.assign(
+      values,
+      promiseMove(
+        promiseStateOf(c),
+        { date: promisedDate, time: values.promisedTime ?? null, final: promiseIsFinal(c.scope, level, c.promisedFinal, promisedDate) },
+        input.promiseReason,
+        await userName(actor.userID),
+        new Date(),
+      ),
+    );
     const changes = changedFields(c, values);
     // An FTL order already sent that now says something else (date, place, load, level): the haulier's
     // confirmation no longer holds - it is cleared and the order is to be sent again (Owl Council 3, R5 · S2).
@@ -940,7 +960,29 @@ class ConsignmentService {
    * the job told the new promise). The caller decided the consignment still holds the old date.
    */
   async followJobPickupDate(actor: Actor, c: TruckingConsignmentRecord, pickupDate: string): Promise<void> {
-    await this.update(actor, c.id, { ...storedFields(c), pickupDate, version: c.version, reprice: false });
+    await this.update(actor, c.id, { ...storedFields(c), pickupDate, version: c.version, reprice: false, promiseReason: "The job's pick-up date moved in Shipments" });
+  }
+
+  /** Any user: the customer was told of the promise's moves (Owl Council 3, D11); Needs attention stops asking. */
+  async promiseTold(actor: Actor, id: string): Promise<ConsignmentDetail> {
+    const { c } = await this.load(actor.companyID, id);
+    const untold = (c.promiseChanges ?? []).filter((x) => !x.toldAt);
+    if (!untold.length) throw APIError.failedPrecondition("No move of the promise waits for the customer to be told");
+    const by = await userName(actor.userID);
+    const at = new Date().toISOString();
+    await inTx(async (tx) => {
+      const promiseChanges = (c.promiseChanges ?? []).map((x) => (x.toldAt ? x : { ...x, toldAt: at, toldBy: by }));
+      const row = await consignmentRepository.update(tx, actor.companyID, id, { promiseChanges }, { version: c.version, live: true });
+      if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
+      await appendEvent(tx, actor.companyID, {
+        kind: "consignment_updated",
+        consignmentId: id,
+        byUserId: actor.userID || null,
+        byName: by,
+        payload: { changes: {}, summary: `The customer was told the promised day moved to ${untold.at(-1)!.to ?? "—"}` },
+      });
+    });
+    return this.get(actor, id);
   }
 
   /**
@@ -1662,6 +1704,7 @@ const COMPARED: (keyof ConsignmentValues)[] = [
   "delivery",
   "load",
   "promisedDate",
+  "promisedTime",
   "sell",
   "selfDelivered",
   "lastMile",

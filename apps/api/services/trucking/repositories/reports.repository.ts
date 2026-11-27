@@ -55,8 +55,9 @@ function deliveredCtes(companyId: string, p: ReportPeriod, f: ChargeableFactors,
       SELECT c.id, c.company_id, c.scope, coalesce(c.service_level, '') AS service_level, c.internal, c.customer_id, c.customer_name,
         coalesce(c.pickup->>'postcode', '') AS from_pc, coalesce(c.delivery->>'postcode', '') AS to_pc,
         (c.delivered_at AT TIME ZONE ${TZ})::date AS delivered_day, c.delivered_at, c.pod_received_at,
-        CASE WHEN c.scope = 'LTL' AND NOT c.promised_final THEN NULL ELSE c.promised_date END AS promised,
-        c.promised_time,
+        -- Measured against the first promise (Owl Council 3, M4 · H10, D11): a moved pick-up makes no new one.
+        CASE WHEN c.scope = 'LTL' AND NOT c.promised_final THEN NULL ELSE coalesce(c.first_promised_date, c.promised_date) END AS promised,
+        CASE WHEN c.first_promised_date IS NOT NULL THEN c.first_promised_time ELSE c.promised_time END AS promised_time,
         c.sell_czk, c.est_buy_czk,
         coalesce(nullif(c.chargeable_kg, 0), greatest(
           coalesce((c.load->>'weightKg')::numeric, 0),
@@ -77,11 +78,11 @@ function deliveredCtes(companyId: string, p: ReportPeriod, f: ChargeableFactors,
       FROM p WHERE coalesce(real_czk, est_czk) IS NOT NULL GROUP BY consignment_id
     ),
     last_leg AS (
-      SELECT DISTINCT ON (consignment_id) consignment_id, haulier_id, haulier_name FROM p ORDER BY consignment_id, seq DESC
+      SELECT DISTINCT ON (consignment_id) consignment_id, haulier_id, haulier_name, trip_id FROM p ORDER BY consignment_id, seq DESC
     ),
     d0 AS (
       SELECT dc.*, coalesce(cost.cost_czk, dc.est_buy_czk) AS cost_czk, coalesce(cost.all_real, false) AS cost_real,
-        last_leg.haulier_id, last_leg.haulier_name
+        last_leg.haulier_id, last_leg.haulier_name, last_leg.trip_id AS last_trip_id
       FROM dc LEFT JOIN cost ON cost.consignment_id = dc.id LEFT JOIN last_leg ON last_leg.consignment_id = dc.id
     ),
     d AS (
@@ -185,14 +186,22 @@ class ReportsRepository {
     return out.map((r) => ({ deliveredDay: String(r.delivered_day), podDay: String(r.pod_day), haulierId: s(r.haulier_id), n: n(r.n) }));
   }
 
-  /** On time and first attempt of the period's delivered consignments, per delivering haulier. */
+  /**
+   * On time and first attempt of the period's delivered consignments, per delivering haulier - on its
+   * own leg against its own order (Owl Council 3, M4 · H10): a delivery run's haulier by the run's
+   * day (a late line haul is not its fault), an FTL or partner delivery by the promise.
+   */
   async haulierPerf(q: ReportScope): Promise<HaulierPerf[]> {
     const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor)}
+      , own AS (
+        SELECT d.*, t.kind AS last_trip_kind, t.planned_pickup_date AS last_trip_day
+        FROM d LEFT JOIN trucking_trip t ON t.id = d.last_trip_id
+      )
       SELECT haulier_id::text AS haulier_id, max(haulier_name) AS haulier_name, count(*) AS delivered,
-        count(*) FILTER (WHERE NOT customer_failed AND promised IS NOT NULL) AS measured,
-        count(*) FILTER (WHERE NOT customer_failed AND promised IS NOT NULL AND ${ON_TIME}) AS on_time,
+        count(*) FILTER (WHERE NOT customer_failed AND (last_trip_kind = 'DELIVERY_RUN' OR promised IS NOT NULL)) AS measured,
+        count(*) FILTER (WHERE NOT customer_failed AND CASE WHEN last_trip_kind = 'DELIVERY_RUN' THEN delivered_day <= last_trip_day ELSE promised IS NOT NULL AND ${ON_TIME} END) AS on_time,
         count(*) FILTER (WHERE failed) AS failed
-      FROM d WHERE haulier_id IS NOT NULL GROUP BY haulier_id`);
+      FROM own WHERE haulier_id IS NOT NULL GROUP BY haulier_id`);
     return out.map((r) => ({
       haulierId: String(r.haulier_id),
       haulierName: s(r.haulier_name),
@@ -303,6 +312,53 @@ class ReportsRepository {
         AND c.deleted_at IS NULL AND c.cancelled_at IS NULL AND NOT c.internal AND ${inPeriod(sql`c.delivered_at`, period)}
       GROUP BY 1, 2`);
     return out.map((r) => ({ haulierId: "", currency: String(r.currency), day: String(r.day), n: n(r.n), amount: n(r.amount) }));
+  }
+
+  /**
+   * Pick-ups of the period per haulier of the pick-up (an FTL trip, an LTL pick-up run), and how many
+   * were picked up by the day its own order said (Owl Council 3, M4 · H10).
+   */
+  async pickupPerf(companyId: string, period: ReportPeriod): Promise<{ haulierId: string; n: number; onTime: number }[]> {
+    const out = await rows(sql`
+      SELECT t.haulier_customer_id::text AS haulier_id, count(*) AS n,
+        count(*) FILTER (WHERE (c.picked_up_at AT TIME ZONE ${TZ})::date <= t.planned_pickup_date) AS on_time
+      FROM trucking_consignment c
+      JOIN trucking_leg l ON l.consignment_id = c.id AND l.deleted_at IS NULL AND l.kind IN ('DIRECT', 'PICKUP') AND l.trip_id IS NOT NULL
+      JOIN trucking_trip t ON t.id = l.trip_id AND t.deleted_at IS NULL AND t.cancelled_at IS NULL
+      WHERE c.company_id = ${companyId} AND c.deleted_at IS NULL AND c.cancelled_at IS NULL AND ${inPeriod(sql`c.picked_up_at`, period)}
+      GROUP BY 1`);
+    return out.map((r) => ({ haulierId: String(r.haulier_id), n: n(r.n), onTime: n(r.on_time) }));
+  }
+
+  /**
+   * Transport orders sent in the period per haulier: answered (confirmed or rejected), confirmed,
+   * and the average hours from the send to the confirmation (M4 · H10).
+   */
+  async orderAnswers(companyId: string, period: ReportPeriod): Promise<{ haulierId: string; sent: number; confirmed: number; rejected: number; hoursToConfirm: number | null }[]> {
+    const out = await rows(sql`
+      SELECT haulier_customer_id::text AS haulier_id, count(*) AS sent,
+        count(*) FILTER (WHERE confirmed_at IS NOT NULL) AS confirmed,
+        count(*) FILTER (WHERE confirmed_at IS NULL AND rejected_at IS NOT NULL) AS rejected,
+        avg(extract(epoch FROM confirmed_at - order_sent_at) / 3600) FILTER (WHERE confirmed_at IS NOT NULL AND confirmed_at >= order_sent_at) AS hours
+      FROM trucking_trip
+      WHERE company_id = ${companyId} AND deleted_at IS NULL AND order_sent_at IS NOT NULL AND ${inPeriod(sql`order_sent_at`, period)}
+      GROUP BY 1`);
+    return out.map((r) => ({
+      haulierId: String(r.haulier_id),
+      sent: n(r.sent),
+      confirmed: n(r.confirmed),
+      rejected: n(r.rejected),
+      hoursToConfirm: r.hours === null || r.hours === undefined ? null : Number(r.hours),
+    }));
+  }
+
+  /** "Haulier did not come" exceptions raised in the period, per haulier that did not come (M4 · H10). */
+  async noShows(companyId: string, period: ReportPeriod): Promise<{ haulierId: string; n: number }[]> {
+    const out = await rows(sql`
+      SELECT haulier_customer_id::text AS haulier_id, count(*) AS n FROM trucking_exception
+      WHERE company_id = ${companyId} AND deleted_at IS NULL AND kind = 'NO_SHOW' AND haulier_customer_id IS NOT NULL AND ${inPeriod(sql`created_at`, period)}
+      GROUP BY 1`);
+    return out.map((r) => ({ haulierId: String(r.haulier_id), n: n(r.n) }));
   }
 
   /** Trips cancelled or swapped in the period because the haulier let us down (cause HAULIER), per haulier. */

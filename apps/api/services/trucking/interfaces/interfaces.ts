@@ -683,6 +683,20 @@ export type ConsignmentStatus =
   | "POD_RECEIVED"
   | "READY_TO_BILL"
   | "CANCELLED";
+/** A move of a consignment's promise after the first (Owl Council 3, D11): shown with its reason, the customer told. */
+export interface PromiseChange {
+  at: string;
+  by: string;
+  from: string | null;
+  fromTime: string | null;
+  to: string | null;
+  toTime: string | null;
+  reason: string;
+  /** When someone recorded that the customer was told; null = not yet */
+  toldAt: string | null;
+  toldBy: string | null;
+}
+
 export type TripStatus = "DRAFT" | "ORDERED" | "CONFIRMED" | "IN_TRANSIT" | "DONE" | "CANCELLED";
 
 /**
@@ -855,6 +869,13 @@ export interface ConsignmentDetail extends ConsignmentListItem {
   gateInAt: string | null;
   /** false = the promised date is an estimate until the warehouse confirms the gate-in (LTL) */
   promisedFinal: boolean;
+  /**
+   * The first promise, kept when the promise moves: on-time is measured against it (Owl Council 3,
+   * M4 · H10, D11). null until there is a final promise (an LTL one: the gate-in).
+   */
+  firstPromise: { date: string; time: string | null } | null;
+  /** Each move of the promise after the first, with its reason and whether the customer was told */
+  promiseChanges: PromiseChange[];
   pickup: Stop;
   delivery: Stop;
   load: LoadInput;

@@ -5955,6 +5955,7 @@ export namespace trucking {
             this.truckingAvizaceTemplate = this.truckingAvizaceTemplate.bind(this)
             this.truckingCmrPdf = this.truckingCmrPdf.bind(this)
             this.truckingConsignmentApproveMargin = this.truckingConsignmentApproveMargin.bind(this)
+            this.truckingConsignmentPromiseTold = this.truckingConsignmentPromiseTold.bind(this)
             this.truckingConsignmentCancel = this.truckingConsignmentCancel.bind(this)
             this.truckingConsignmentClearNotice = this.truckingConsignmentClearNotice.bind(this)
             this.truckingConsignmentCreate = this.truckingConsignmentCreate.bind(this)
@@ -6288,6 +6289,15 @@ export namespace trucking {
         /**
          * Approves a margin below the floor (manager), so the transport order may go out.
          */
+        /**
+         * The customer was told the promised day moved (Owl Council 3, D11): Needs attention stops asking.
+         */
+        public async truckingConsignmentPromiseTold(id: string): Promise<controllers.TruckingConsignmentResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/promise-told`)
+            return await resp.json() as controllers.TruckingConsignmentResponse
+        }
+
         public async truckingConsignmentApproveMargin(id: string, params: controllers.TruckingConsignmentReasonRequest): Promise<controllers.TruckingConsignmentResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/margin-approval`, JSON.stringify(params))
@@ -14940,6 +14950,15 @@ export namespace controllers {
          * Price again from the price source; otherwise the stored price stays
          */
         reprice: boolean
+
+        /**
+         * Why the promised delivery day moves - required when it does (Owl Council 3, D11: the first promise is kept)
+         */
+        promiseReason?: string
+    }
+
+    export interface TruckingConsignmentIdRequest {
+        id: string
     }
 
     export interface TruckingConsignmentVoidStampRequest {
@@ -18706,6 +18725,20 @@ export namespace interfaces {
          */
         promisedFinal: boolean
 
+        /**
+         * The first promise, kept when the promise moves: on-time is measured against it (Owl Council 3,
+         * M4 · H10, D11). null until there is a final promise (an LTL one: the gate-in).
+         */
+        firstPromise: {
+            date: string
+            time: string | null
+        } | null
+
+        /**
+         * Each move of the promise after the first, with its reason and whether the customer was told
+         */
+        promiseChanges: PromiseChange[]
+
         pickup: Stop
         delivery: Stop
         load: LoadInput
@@ -19876,6 +19909,12 @@ export namespace interfaces {
          */
         warehouseExceptionId: string | null
 
+        /**
+         * A no-show: the trip and the haulier that did not come (kept when the haulier is swapped)
+         */
+        tripId: string | null
+
+        haulierCustomerId: string | null
         createdAt: string
         /**
          * Display name
@@ -19919,6 +19958,12 @@ export namespace interfaces {
          */
         warehouseExceptionId: string | null
 
+        /**
+         * A no-show: the trip and the haulier that did not come (kept when the haulier is swapped)
+         */
+        tripId: string | null
+
+        haulierCustomerId: string | null
         createdAt: string
         /**
          * Display name
@@ -20095,7 +20140,7 @@ export namespace interfaces {
 
     export type ExceptionDecision = "CHARGE_CUSTOMER" | "CLAIM_HAULIER" | "ABSORB" | "PENDING"
 
-    export type ExceptionKind = "FAILED_DELIVERY" | "DAMAGE" | "SHORTAGE" | "OVERAGE" | "WAITING_TIME" | "REDELIVERY" | "OTHER"
+    export type ExceptionKind = "FAILED_DELIVERY" | "DAMAGE" | "SHORTAGE" | "OVERAGE" | "WAITING_TIME" | "REDELIVERY" | "NO_SHOW" | "OTHER"
 
     export interface ExtractHblResult {
         shipments: { [key: string]: string }[]
@@ -21704,9 +21749,34 @@ export namespace interfaces {
         consignments: number
 
         /**
-         * Of the consignments the haulier delivered (the last leg)
+         * Of the consignments the haulier delivered (the last leg), on its own leg against its own order (Owl Council 3, M4 · H10)
          */
         onTimePercent: number | null
+
+        /**
+         * Of the pick-ups it did in the period (an FTL trip, a pick-up run), by the day its order said
+         */
+        pickupOnTimePercent: number | null
+
+        /**
+         * Transport orders sent in the period that it answered (confirmed or rejected)
+         */
+        ordersAnswered: number
+
+        /**
+         * Of those answered, confirmed
+         */
+        acceptedPercent: number | null
+
+        /**
+         * Average hours from the send to its confirmation
+         */
+        hoursToConfirm: number | null
+
+        /**
+         * "Haulier did not come" exceptions raised in the period
+         */
+        noShows: number
 
         firstAttemptPercent: number | null
         /**
@@ -31212,6 +31282,25 @@ export namespace interfaces {
      * called it off; OURS = our change; OTHER = none of these.
      */
     export type TripCancelCause = "HAULIER" | "CUSTOMER" | "OURS" | "OTHER"
+
+    /**
+     * A move of a consignment's promise after the first (Owl Council 3, D11): shown with its reason, the customer told.
+     */
+    export interface PromiseChange {
+        at: string
+        by: string
+        from: string | null
+        fromTime: string | null
+        to: string | null
+        toTime: string | null
+        reason: string
+        /**
+         * When someone recorded that the customer was told; null = not yet
+         */
+        toldAt: string | null
+
+        toldBy: string | null
+    }
 
     /**
      * A line of the Trucking bell (Owl Council 3, M7), for the user who sent the transport order and

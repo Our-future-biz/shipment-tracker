@@ -119,6 +119,8 @@ interface TruckingConsignmentUpdateRequest {
   version: number;
   /** Price again from the price source; otherwise the stored price stays */
   reprice: boolean;
+  /** Why the promised delivery day moves - required when it does (Owl Council 3, D11: the first promise is kept) */
+  promiseReason?: string;
 }
 
 // Edits a consignment with the version read (stale = 409). After the pick-up only notes and references.
@@ -140,6 +142,18 @@ export const truckingConsignmentCancel = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/consignments/:id/cancel" },
   async ({ id, reason }: TruckingConsignmentReasonRequest): Promise<TruckingConsignmentResponse> => {
     return { consignment: await consignmentService.cancel(requireRole(), id, reason) };
+  },
+);
+
+interface TruckingConsignmentIdRequest {
+  id: string;
+}
+
+// The customer was told the promised day moved (Owl Council 3, D11): Needs attention stops asking.
+export const truckingConsignmentPromiseTold = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/consignments/:id/promise-told" },
+  async ({ id }: TruckingConsignmentIdRequest): Promise<TruckingConsignmentResponse> => {
+    return { consignment: await consignmentService.promiseTold(requireRole(), id) };
   },
 );
 

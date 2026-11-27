@@ -562,6 +562,12 @@ export interface HaulierInput {
   invoiceDifferences: HaulierAmount[];
   /** Trips cancelled or swapped in the period because the haulier let us down */
   takenOff?: { haulierId: string; n: number }[];
+  /** Pick-ups of the period and how many by the order's day (M4 · H10) */
+  pickups?: { haulierId: string; n: number; onTime: number }[];
+  /** Orders sent in the period: answered, confirmed, hours to confirm (M4 · H10) */
+  answers?: { haulierId: string; sent: number; confirmed: number; rejected: number; hoursToConfirm: number | null }[];
+  /** "Haulier did not come" exceptions of the period (M4 · H10) */
+  noShows?: { haulierId: string; n: number }[];
   holidays: readonly string[];
   /** EUR → CZK rate per day (claims, invoice differences); null = no ČNB rate */
   eur: Map<string, number | null>;
@@ -577,6 +583,9 @@ export function haulierScores(input: HaulierInput): HaulierScore[] {
     ...input.invoicesBlocked.map((x) => x.haulierId),
     ...input.invoiceDifferences.map((x) => x.haulierId),
     ...(input.takenOff ?? []).map((x) => x.haulierId),
+    ...(input.pickups ?? []).map((x) => x.haulierId),
+    ...(input.answers ?? []).map((x) => x.haulierId),
+    ...(input.noShows ?? []).map((x) => x.haulierId),
   ]);
   const czk = (rows: HaulierAmount[]) => sum(rows, (r) => czkOf(r.amount, r.currency, r.day, input.eur) ?? 0);
   return [...ids]
@@ -589,6 +598,9 @@ export function haulierScores(input: HaulierInput): HaulierScore[] {
       );
       const podN = sum(pods, (p) => p.n);
       const claims = input.claims.filter((c) => c.haulierId === id);
+      const pickups = input.pickups?.find((x) => x.haulierId === id);
+      const answers = input.answers?.find((x) => x.haulierId === id);
+      const answered = answers ? answers.confirmed + answers.rejected : 0;
       return {
         haulierCustomerId: id,
         name: input.names.get(id) ?? perf?.haulierName ?? cost?.haulierName ?? "Unknown haulier",
@@ -596,6 +608,11 @@ export function haulierScores(input: HaulierInput): HaulierScore[] {
         partnerLegs: cost?.partnerLegs ?? 0,
         consignments: cost?.consignments ?? perf?.delivered ?? 0,
         onTimePercent: perf && perf.measured ? round(pct(perf.onTime, perf.measured)!) : null,
+        pickupOnTimePercent: pickups && pickups.n ? round(pct(pickups.onTime, pickups.n)!) : null,
+        ordersAnswered: answered,
+        acceptedPercent: answers && answered ? round(pct(answers.confirmed, answered)!) : null,
+        hoursToConfirm: answers?.hoursToConfirm === null || answers?.hoursToConfirm === undefined ? null : round(answers.hoursToConfirm),
+        noShows: input.noShows?.find((x) => x.haulierId === id)?.n ?? 0,
         firstAttemptPercent: perf && perf.delivered ? round(pct(perf.delivered - perf.failed, perf.delivered)!) : null,
         avgDaysToPod: podN ? round(sum(pods, (p) => p.value * p.n) / podN) : null,
         claims: sum(claims, (c) => c.n),

@@ -128,6 +128,7 @@ export function listItem(
         marginCzk: money.marginCzk,
         tripRejectedAt: liveTrip?.rejectedAt ?? null,
         orderChanges: liveTrip?.orderChangedAt ? (liveTrip.orderChanges ?? []) : null,
+        promiseChanges: c.promiseChanges ?? [],
         notices: (c.notices ?? []).map((n) => n.text),
         findings: [...(c.internal ? [] : (c.sell?.findings ?? [])), ...(liveTrip?.buy?.findings ?? [])],
         podCheckedAt: c.podCheckedAt ?? null,
@@ -196,6 +197,8 @@ export function detail(
     gateInAt: iso(c.gateInAt),
     // The day agreed for Express fixed date is no estimate, also for LTL before the gate-in (Q13).
     promisedFinal: ltl && c.serviceLevel !== "EXP_FIXED" ? c.promisedFinal : c.promisedDate !== null,
+    firstPromise: c.firstPromisedDate ? { date: c.firstPromisedDate, time: c.firstPromisedTime ?? null } : null,
+    promiseChanges: c.promiseChanges ?? [],
     pickup: c.pickup,
     delivery: c.delivery,
     load: c.load,

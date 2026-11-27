@@ -10,7 +10,7 @@ import { tariffRepository } from "../repositories/tariff.repository";
 import { haulierInvoiceRepository } from "../repositories/haulierInvoice.repository";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
 import { appendEvent } from "../repositories/event.repository";
-import type { TruckingConsignmentRecord } from "../schemas/truckingConsignment.schema";
+import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { ClaimTargetKind, TruckingExceptionRecord } from "../schemas/avizace.schema";
 import type { DeliveryException, DeliveryExceptionListItem, ExceptionKind } from "../interfaces/avizace.interfaces";
 import type { TariffScope } from "../interfaces/interfaces";
@@ -91,6 +91,8 @@ class ExceptionService {
     if (x.kind === "FAILED_DELIVERY" && c.deliveredAt) {
       throw APIError.failedPrecondition("The delivery is stamped: a manager voids the delivery stamp first (a failed delivery is not delivered)");
     }
+    // A no-show names the trip and haulier that did not come, before the pick-up (M4 · H10).
+    const noShow = x.kind === "NO_SHOW" ? await this.noShowTrip(companyId, c) : null;
     let { amount, currency } = x;
     if (x.kind === "WAITING_TIME" && amount === null) {
       const priced = await this.waitingFromTariff(companyId, c, x.waitingMinutes!);
@@ -110,6 +112,8 @@ class ExceptionService {
         description: x.description,
         pieces: x.pieces,
         waitingMinutes: x.waitingMinutes,
+        tripId: noShow?.id ?? null,
+        haulierCustomerId: noShow?.haulierCustomerId ?? null,
         createdByUserId: actor.userID || null,
         createdBy: by,
       });
@@ -120,13 +124,26 @@ class ExceptionService {
         byName: by,
         payload: {
           changes: {},
-          summary: `${exceptionLineText(created)} recorded${amount !== null ? `, ${amount} ${currency}` : ""}${x.description ? `: ${x.description.slice(0, 200)}` : ""}`,
+          summary: `${exceptionLineText(created)}${noShow ? ` (${noShow.haulierName}, ${noShow.ref})` : ""} recorded${amount !== null ? `, ${amount} ${currency}` : ""}${x.description ? `: ${x.description.slice(0, 200)}` : ""}`,
           facts: { exceptionId: created.id, kind: x.kind, failedReason: x.failedReason, cause: x.cause },
         },
       });
       return created;
     });
     return exceptionItem(row);
+  }
+
+  /**
+   * The trip a no-show is of: an FTL consignment's live trip, an LTL one's pick-up run; refused once
+   * the goods are picked up (the haulier came) or with no ordered trip to come.
+   */
+  private async noShowTrip(companyId: string, c: TruckingConsignmentRecord): Promise<TruckingTripRecord> {
+    if (c.pickedUpAt || c.gateInAt) throw APIError.failedPrecondition("The goods are picked up: the haulier came");
+    let tripId = c.tripId;
+    if (c.scope === "LTL") tripId = (await legRepository.forConsignments(companyId, [c.id])).find((l) => l.kind === "PICKUP" && l.tripId)?.tripId ?? null;
+    const trip = tripId ? (await tripRepository.findMany(companyId, [tripId]))[0] : null;
+    if (!trip || trip.cancelledAt || !trip.orderSentAt) throw APIError.failedPrecondition("No haulier was ordered to come: send the transport order first");
+    return trip;
   }
 
   // The waiting charge from the tariff's WAITING_TIME surcharge; null when it cannot be worked out.

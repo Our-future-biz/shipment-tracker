@@ -145,7 +145,7 @@ export function podMissing(c: Pick<TruckingConsignmentRecord, "deliveredAt" | "p
 
 // ---- delivery exceptions -------------------------------------------------------------------------
 
-export const EXCEPTION_KINDS: readonly ExceptionKind[] = ["FAILED_DELIVERY", "DAMAGE", "SHORTAGE", "OVERAGE", "WAITING_TIME", "REDELIVERY", "OTHER"];
+export const EXCEPTION_KINDS: readonly ExceptionKind[] = ["FAILED_DELIVERY", "DAMAGE", "SHORTAGE", "OVERAGE", "WAITING_TIME", "REDELIVERY", "NO_SHOW", "OTHER"];
 export const FAILED_REASONS: readonly FailedReason[] = ["CLOSED", "ABSENT", "REFUSED", "WRONG_ADDRESS", "REFUSED_DAMAGED", "NO_AVIZACE", "OTHER"];
 export const EXCEPTION_CAUSES: readonly ExceptionCause[] = ["CUSTOMER", "HAULIER", "US", "UNKNOWN"];
 export const DECISIONS: readonly ExceptionDecision[] = ["CHARGE_CUSTOMER", "CLAIM_HAULIER", "ABSORB"];
@@ -157,6 +157,7 @@ export const EXCEPTION_LABEL: Record<ExceptionKind, string> = {
   OVERAGE: "Overage",
   WAITING_TIME: "Waiting time",
   REDELIVERY: "Redelivery",
+  NO_SHOW: "Haulier did not come",
   OTHER: "Other",
 };
 
@@ -200,7 +201,8 @@ export function cleanException(input: ExceptionInput) {
     if (!FAILED_REASONS.includes(input.failedReason as FailedReason)) throw bad("A failed delivery needs the reason");
     failedReason = input.failedReason;
   }
-  const cause = input.cause ?? "UNKNOWN";
+  // A no-show is the haulier's by what it is (M4 · H10): it counts on its scorecard.
+  const cause = kind === "NO_SHOW" ? "HAULIER" : (input.cause ?? "UNKNOWN");
   if (!EXCEPTION_CAUSES.includes(cause)) throw bad("The cause must be CUSTOMER, HAULIER, US or UNKNOWN");
   const description = text(input.description, "The description", MAX_NOTE);
   if (!description && (kind === "OTHER" || failedReason === "OTHER")) throw bad("Describe what happened");
@@ -287,6 +289,8 @@ export const exceptionItem = (e: TruckingExceptionRecord): DeliveryException => 
   pieces: e.pieces,
   waitingMinutes: e.waitingMinutes,
   warehouseExceptionId: e.warehouseExceptionId,
+  tripId: e.tripId ?? null,
+  haulierCustomerId: e.haulierCustomerId ?? null,
   createdAt: e.createdAt.toISOString(),
   createdBy: e.createdBy,
   decidedAt: e.decidedAt ? e.decidedAt.toISOString() : null,

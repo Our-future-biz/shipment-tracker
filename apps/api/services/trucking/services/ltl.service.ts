@@ -29,7 +29,7 @@ import type {
 import type { Actor } from "../../../lib/rbac";
 import { addDays, businessDay, isRealYmd } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
-import { cleanPrice, cleanReason, stampTime, truckingRefYear } from "../lib/consignmentRules";
+import { cleanPrice, cleanReason, promiseIsFinal, promiseMove, promiseStateOf, stampTime, truckingRefYear } from "../lib/consignmentRules";
 import { assertBuyChangeAllowed } from "../lib/buyPriceLock";
 import { isManager } from "../lib/roles";
 import { haulierInvoiceRepository } from "../repositories/haulierInvoice.repository";
@@ -868,7 +868,20 @@ class LtlService {
           const level = settings.serviceLevels.find((l) => l.code === c.serviceLevel) ?? null;
           const estimateDay = pickup?.tripId ? (tripOf.get(pickup.tripId)?.plannedPickupDate ?? c.pickupDate) : c.pickupDate;
           const promised = ltlPromise(level, change.gateInAt ?? null, estimateDay, extra);
-          if (promised) Object.assign(values, { promisedDate: promised.promisedDate, promisedFinal: promised.final });
+          if (promised) {
+            Object.assign(values, { promisedDate: promised.promisedDate, promisedFinal: promised.final });
+            // The gate-in makes the promise final: kept as the first, or a move of it (D10, D11).
+            Object.assign(
+              values,
+              promiseMove(
+                promiseStateOf(c),
+                { date: promised.promisedDate, time: c.promisedTime ?? null, final: promiseIsFinal(c.scope, c.serviceLevel, promised.final, promised.promisedDate) },
+                "Counted again from the gate-in at our warehouse",
+                "Warehouse gate",
+                at,
+              ),
+            );
+          }
           else values.promisedFinal = !!change.gateInAt;
           pickupStatus = change.gateInAt ? "DONE" : pickup?.tripId ? "PLANNED" : "OPEN";
           if (pickup && pickup.status !== pickupStatus) await legRepository.update(tx, companyId, pickup.id, { status: pickupStatus });

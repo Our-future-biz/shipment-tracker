@@ -37,11 +37,15 @@ interface ConsignmentStatusCardsProps {
   onApproveMargin: () => void;
   /** An internal consignment's charge in its month of delivery; null until delivered and priced. */
   internalPrice: { amount: number; notPriced: boolean } | null;
+  /** Records that the customer was told the promised day moved (Owl Council 3, D11) */
+  onPromiseTold?: () => void;
 }
+
+const promiseWords = (date: string | null, time: string | null) => (date ? `${formatDate(date)}${time ? ` by ${time}` : ""}` : "—");
 
 // Three cards under the header: Route (stops, dates, promise), Load (what is carried) and Money
 // (sell — or, for an internal consignment, its internal price —, buy, margin against the floor and its approval).
-export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onApproveMargin, internalPrice }: ConsignmentStatusCardsProps) => {
+export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onApproveMargin, internalPrice, onPromiseTold }: ConsignmentStatusCardsProps) => {
   const l = c.load;
   const promised = promisedText(c);
   const ltl = c.scope === "LTL";
@@ -66,6 +70,28 @@ export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onA
               )
             }
           />
+          {/* The first promise is kept and on-time is measured against it; each move shows its reason (D11). */}
+          {c.promiseChanges.length > 0 && c.firstPromise && (
+            <>
+              <Line k="First promise" v={promiseWords(c.firstPromise.date, c.firstPromise.time)} tone="text-slate-600" />
+              {c.promiseChanges.map((m) => (
+                <div key={m.at} className="flex flex-wrap items-baseline gap-x-2 text-[11px] text-slate-500">
+                  <span>
+                    Moved {promiseWords(m.from, m.fromTime)} → {promiseWords(m.to, m.toTime)} · {m.reason} · {m.by}
+                  </span>
+                  {m.toldAt ? (
+                    <span className="ml-auto">customer told{m.toldBy ? ` (${m.toldBy})` : ""}</span>
+                  ) : onPromiseTold ? (
+                    <button type="button" className={`${btnInline} ml-auto`} onClick={onPromiseTold}>
+                      Customer told
+                    </button>
+                  ) : (
+                    <span className="ml-auto text-amber-700">customer not told yet</span>
+                  )}
+                </div>
+              ))}
+            </>
+          )}
           {ltl && c.gateInAt && <Line k="Gate-in" v={businessDateTime(c.gateInAt)} />}
           {windowText(c.delivery) && <Line k="Delivery window" v={windowText(c.delivery)} />}
           {ltl ? (

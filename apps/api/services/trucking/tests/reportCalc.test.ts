@@ -325,6 +325,9 @@ describe("haulier scorecard", () => {
     invoicesBlocked: [{ haulierId: "h3", n: 2 }],
     invoiceDifferences: [{ haulierId: "h1", currency: "CZK", day: "2026-10-07", n: 2, amount: 120 }],
     takenOff: [{ haulierId: "h1", n: 1 }],
+    pickups: [{ haulierId: "h1", n: 4, onTime: 3 }],
+    answers: [{ haulierId: "h1", sent: 6, confirmed: 4, rejected: 1, hoursToConfirm: 2.345 }],
+    noShows: [{ haulierId: "h1", n: 1 }],
     holidays: [],
     eur: new Map([["2026-10-06", 25]]),
     names: new Map([["h1", "Alfa s.r.o."]]),
@@ -344,6 +347,11 @@ describe("haulier scorecard", () => {
       partnerLegs: 0,
       consignments: 5,
       onTimePercent: 66.7,
+      pickupOnTimePercent: 75,
+      ordersAnswered: 5,
+      acceptedPercent: 80,
+      hoursToConfirm: 2.3,
+      noShows: 1,
       firstAttemptPercent: 75,
       avgDaysToPod: 2,
       claims: 2,
@@ -358,6 +366,13 @@ describe("haulier scorecard", () => {
     expect(h2).toMatchObject({ haulierCustomerId: "h2", name: "Unknown haulier", trips: 0, partnerLegs: 1, onTimePercent: null, avgDaysToPod: null, costPerKg: null, status: "warning" });
     // Only a blocked invoice: no profile status known → blocked (as a haulier without a profile)
     expect(h3).toMatchObject({ haulierCustomerId: "h3", trips: 0, partnerLegs: 0, consignments: 0, invoicesBlocked: 2, status: "blocked" });
+  });
+
+  it("scores a haulier that only picked up or only answered orders, with nothing to say where it did nothing (M4 · H10)", () => {
+    const only = haulierScores(input({ pickups: [{ haulierId: "h5", n: 2, onTime: 1 }], answers: [{ haulierId: "h6", sent: 3, confirmed: 0, rejected: 0, hoursToConfirm: null }] }));
+    expect(only.find((h) => h.haulierCustomerId === "h5")).toMatchObject({ pickupOnTimePercent: 50, onTimePercent: null, ordersAnswered: 0, acceptedPercent: null });
+    // Sent, none answered: nothing to say about accepting yet.
+    expect(only.find((h) => h.haulierCustomerId === "h6")).toMatchObject({ ordersAnswered: 0, acceptedPercent: null, hoursToConfirm: null, noShows: 0 });
   });
 
   it("counts the trips a haulier let us down on, even one that carried nothing else in the period (M2 · R6)", () => {

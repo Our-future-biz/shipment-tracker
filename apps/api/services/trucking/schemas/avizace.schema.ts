@@ -32,6 +32,9 @@ export const truckingExceptionTable = pgTable(
     waitingMinutes: integer("waiting_minutes"),
     /** A Warehouse OSD exception (warehouse_exception.id, another database) it was raised from */
     warehouseExceptionId: uuid("warehouse_exception_id"),
+    /** A no-show (M4 · H10): the trip and the haulier that did not come, kept when the haulier is swapped */
+    tripId: uuid("trip_id"),
+    haulierCustomerId: uuid("haulier_customer_id"),
     createdByUserId: uuid("created_by_user_id"),
     createdBy: text("created_by").notNull().default(""),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
@@ -59,7 +62,7 @@ export const truckingExceptionTable = pgTable(
     index("trucking_exception_claim_idx").on(table.companyId, table.claimTargetId).where(sql`claim_target_id IS NOT NULL`),
     foreignKey({ name: "trucking_exception_consignment_fk", columns: [table.consignmentId], foreignColumns: [truckingConsignmentTable.id] }).onDelete("restrict"),
     foreignKey({ name: "trucking_exception_leg_fk", columns: [table.legId], foreignColumns: [truckingLegTable.id] }).onDelete("restrict"),
-    check("trucking_exception_kind_check", sql`${table.kind} IN ('FAILED_DELIVERY', 'DAMAGE', 'SHORTAGE', 'OVERAGE', 'WAITING_TIME', 'REDELIVERY', 'OTHER')`),
+    check("trucking_exception_kind_check", sql`${table.kind} IN ('FAILED_DELIVERY', 'DAMAGE', 'SHORTAGE', 'OVERAGE', 'WAITING_TIME', 'REDELIVERY', 'NO_SHOW', 'OTHER')`),
     check(
       "trucking_exception_failed_reason_check",
       sql`${table.failedReason} IS NULL OR ${table.failedReason} IN ('CLOSED', 'ABSENT', 'REFUSED', 'WRONG_ADDRESS', 'REFUSED_DAMAGED', 'NO_AVIZACE', 'OTHER')`,

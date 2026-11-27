@@ -11,7 +11,20 @@ import type { ConsignmentDetail, PricedSide, PriceSnapshot, TripDetail, TripList
 import type { Actor } from "../../../lib/rbac";
 import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
-import { cleanCancelCause, cleanPrice, cleanReason, consignmentStatus, marginOf, normalisePlate, orderChangesOf, TRIP_CANCEL_CAUSE_LABEL, tripStatus, truckingRefYear } from "../lib/consignmentRules";
+import {
+  cleanCancelCause,
+  cleanPrice,
+  cleanReason,
+  consignmentStatus,
+  marginOf,
+  normalisePlate,
+  orderChangesOf,
+  promiseMove,
+  promiseStateOf,
+  TRIP_CANCEL_CAUSE_LABEL,
+  tripStatus,
+  truckingRefYear,
+} from "../lib/consignmentRules";
 import { eventItem, factsOf, tripDetail, tripListItem, type HaulierAssessment, type TripLoadView } from "../lib/consignmentView";
 import { capacityOf, tripFill } from "../lib/ltlRules";
 import { avizaceWarnings } from "../lib/avizaceRules";
@@ -182,6 +195,8 @@ class TripService {
     const promisedDate = await consignmentService.promiseFor(companyId, c.serviceLevel, c.pickupDate, c.pickupTime, c.promisedDate);
     const belowFloor = marginOf(c.sellCzk, buy.totalCzk, settings.marginFloor).belowFloor;
     const by = await userName(actor.userID);
+    // Counted again from the planned pick-up: a different day is a move of the first promise (D11).
+    const promise = promiseMove(promiseStateOf(c), { date: promisedDate, time: c.promisedTime ?? null, final: true }, "Counted again from the planned pick-up when the trip was planned", by, new Date());
     const changed = suggested !== null && haulierId !== suggested;
     const suggestedName = changed ? (candidates[0]?.ownerName ?? "") : "";
 
@@ -206,7 +221,7 @@ class TripService {
         tx,
         companyId,
         c.id,
-        { tripId: row.id, status: consignmentStatus({ ...factsOf(c, null), tripId: row.id }), promisedDate, belowFloor },
+        { tripId: row.id, status: consignmentStatus({ ...factsOf(c, null), tripId: row.id }), promisedDate, belowFloor, ...promise },
         { withoutTrip: true, version: c.version },
       );
       if (!planned) throw APIError.aborted("The consignment was planned or changed by someone else. Reload and try again.");

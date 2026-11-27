@@ -41,6 +41,8 @@ export const ExceptionCreateModal = ({ c, freeMinutes, onClose, onCreate }: Exce
 
   const counted = PIECE_KINDS.includes(kind);
   const waiting = kind === "WAITING_TIME";
+  // The haulier did not come for the pick-up (Owl Council 3, M4 · H10): the haulier's, named from the trip.
+  const noShow = kind === "NO_SHOW";
   const problems = exceptionDraftProblems({ kind, failedReason, description, pieces, waitingMinutes });
 
   const handleOk = async () => {
@@ -49,13 +51,13 @@ export const ExceptionCreateModal = ({ c, freeMinutes, onClose, onCreate }: Exce
       await onCreate({
         kind,
         failedReason: kind === "FAILED_DELIVERY" ? failedReason : null,
-        cause,
+        cause: noShow ? "HAULIER" : cause,
         description: description.trim(),
         pieces: counted ? pieces : null,
         waitingMinutes: waiting ? waitingMinutes : null,
         amount,
         currency,
-        legId,
+        legId: noShow ? null : legId,
       });
       onClose();
     } catch {
@@ -87,10 +89,16 @@ export const ExceptionCreateModal = ({ c, freeMinutes, onClose, onCreate }: Exce
               <InputNumber aria-label="Minutes waited" min={1} precision={0} step={15} value={waitingMinutes} onChange={(v) => setWaitingMinutes(v ?? null)} className="w-full" />
             </TruckingField>
           )}
-          <TruckingField label="Likely cause">
-            <Select aria-label="Cause" value={cause} options={CAUSE_OPTIONS} onChange={setCause} />
-          </TruckingField>
-          {c.legs.length > 0 && (
+          {noShow ? (
+            <TruckingField label="Cause">
+              <span className="text-[13px] font-medium text-slate-700">Haulier — counts on its scorecard</span>
+            </TruckingField>
+          ) : (
+            <TruckingField label="Likely cause">
+              <Select aria-label="Cause" value={cause} options={CAUSE_OPTIONS} onChange={setCause} />
+            </TruckingField>
+          )}
+          {c.legs.length > 0 && !noShow && (
             <TruckingField label="Leg">
               <Select
                 aria-label="Leg"
@@ -112,6 +120,11 @@ export const ExceptionCreateModal = ({ c, freeMinutes, onClose, onCreate }: Exce
         <TruckingField label="Description">
           <Input.TextArea aria-label="Description" autoSize={{ minRows: 3, maxRows: 6 }} maxLength={1000} value={description} onChange={(e) => setDescription(e.target.value)} />
         </TruckingField>
+        {noShow && (
+          <p className={`m-0 ${HINT}`}>
+            Names the trip and haulier ordered to come, before the pick-up. To get another truck, swap the haulier on Trip &amp; haulier — this record stays with the one that did not come.
+          </p>
+        )}
         {kind === "FAILED_DELIVERY" && (
           <p className={`m-0 ${HINT}`}>A failed delivery puts the consignment back to Out for delivery: it then needs a redelivery or a return.</p>
         )}
