@@ -39,6 +39,8 @@ import type {
 import type { WarehouseExceptionItem } from "../interfaces/avizace.interfaces";
 import type { QuoteRoadPricing } from "../../quotes/interfaces/interfaces";
 import { addDays, businessDay, isRealYmd } from "../../../lib/businessDate";
+import { isLate } from "../../../lib/roadWork";
+import { nextWorkingDay } from "../../../lib/workingDays";
 import { isUuid } from "../../../lib/uuid";
 import { namesReferenceNumber } from "../../../lib/jobNumber";
 import type { Actor } from "../../../lib/rbac";
@@ -382,13 +384,14 @@ class ConsignmentService {
     // The job's department may have changed in Shipments since: its consignments follow it before the POD (C7).
     const refreshed = await this.refreshDepartments(actor, await consignmentRepository.list(actor.companyID, { shipmentId: loaded.c.shipmentId }), { warn: true });
     const { c, trip } = refreshed ? await this.load(actor.companyID, id) : loaded;
-    const [settings, events, ltl, exceptions, warehouseExceptions, real] = await Promise.all([
+    const [settings, events, ltl, exceptions, warehouseExceptions, real, holidays] = await Promise.all([
       settingsService.get(actor.companyID),
       listEvents(actor.companyID, { consignmentId: c.id }),
       c.scope === "LTL" ? this.ltlContext(actor.companyID, [c.id]) : Promise.resolve(null),
       exceptionRepository.forConsignments(actor.companyID, [c.id]),
       c.scope === "LTL" ? warehouseExceptionsOf(c.shipmentId) : Promise.resolve([]),
       consignmentRepository.legRealCosts(actor.companyID, [c.id]),
+      this.holidaysAround(actor.companyID, today()),
     ]);
     const legs = ltl?.legs ?? [];
     const tripRefs = new Map([...(ltl?.tripOf.values() ?? [])].map((t) => [t.id, t.ref]));
@@ -406,7 +409,22 @@ class ConsignmentService {
       exceptions.map(exceptionItem),
       warehouseExceptions,
       real,
+      holidays,
     );
+  }
+
+  /**
+   * The company's own days off from a few weeks back ("POD missing" counts working days) to two
+   * weeks ahead (the next working day, Owl Council 3, R3); [] when they cannot be read - the
+   * weekends and statutory holidays still count (lib/workingDays).
+   */
+  private async holidaysAround(companyId: string, day: string): Promise<string[]> {
+    try {
+      return await czHolidays(companyId, addDays(day, -HOLIDAY_WINDOW_DAYS), addDays(day, 14));
+    } catch (err) {
+      log.warn("trucking: company holidays not read", { error: err instanceof Error ? err.message : String(err) });
+      return [];
+    }
   }
 
   /**
@@ -434,22 +452,21 @@ class ConsignmentService {
       this.ltlContext(actor.companyID, rows.filter((r) => r.scope === "LTL").map((r) => r.id)),
       exceptionRepository.openCounts(actor.companyID, rows.map((r) => r.id)),
       consignmentRepository.legRealCosts(actor.companyID, rows.map((r) => r.id)),
-      // Company holidays of the last weeks, for "POD missing" in working days.
-      rows.some((r) => r.deliveredAt && !r.podReceivedAt)
-        ? czHolidays(actor.companyID, addDays(day, -HOLIDAY_WINDOW_DAYS), day)
-        : Promise.resolve([] as string[]),
+      // Company holidays of the last weeks ("POD missing" in working days) and the next two (the next working day, R3).
+      this.holidaysAround(actor.companyID, day),
     ]);
     const tripOf = new Map([...trips.map((t) => [t.id, t] as const), ...ltl.tripOf]);
     const tripFor = (c: TruckingConsignmentRecord) => (c.scope === "LTL" ? currentTrip(c.id, ltl.legs, ltl.tripOf) : c.tripId ? (tripOf.get(c.tripId) ?? null) : null);
     const now = new Date();
     const search = (q.search ?? "").trim().toLowerCase();
     const flags: ViewFlags = {
+      nextWorkingDay: nextWorkingDay(day, extraHolidays),
       podMissing: new Set(rows.filter((c) => podMissing(c, day, extraHolidays)).map((c) => c.id)),
       avizacePending: new Set(rows.filter(avizacePending).map((c) => c.id)),
       selfDelivered: new Set(rows.filter((c) => c.scope === "LTL" && c.selfDelivered).map((c) => c.id)),
     };
     const listed = rows
-      .map((c) => listItem(c, tripFor(c), settings.marginFloor, day, now, ltl.legs, openExceptions.get(c.id) ?? 0, real))
+      .map((c) => listItem(c, tripFor(c), settings.marginFloor, day, now, ltl.legs, openExceptions.get(c.id) ?? 0, real, extraHolidays))
       .filter(
         (i) =>
           !search ||
@@ -1686,12 +1703,17 @@ const emptyCounts = (): ConsignmentCounts => ({
   avizacePending: 0,
   openExceptions: 0,
   pickupPassed: 0,
+  pickupNext: 0,
+  notConfirmed: 0,
+  late: 0,
 });
 
 const DELIVERED_OR_LATER: ConsignmentStatus[] = ["DELIVERED", "POD_RECEIVED", "READY_TO_BILL"];
 
 /** What the list works out per consignment for the views that need more than the list item (ids). */
 export interface ViewFlags {
+  /** The first working day after today (a Friday: Monday) - "Pick-ups next working day" (R3) */
+  nextWorkingDay?: string;
   /** Delivered more than 2 working days ago without POD */
   podMissing: ReadonlySet<string>;
   /** Needs an avizace, none recorded, not delivered */
@@ -1712,7 +1734,16 @@ export function inView(i: ConsignmentListItem, view: ConsignmentView, day: strin
     case "pickupToday":
       return i.pickupDate === day && ["BOOKED", "PLANNED", "ORDERED", "CONFIRMED"].includes(i.status);
     case "deliveryToday":
-      return i.promisedDate === day && !DELIVERED_OR_LATER.includes(i.status);
+      // A late delivery is not dropped at midnight (Owl Council 3, R3): due today or before, not delivered.
+      return !!i.promisedDate && i.promisedDate <= day && !DELIVERED_OR_LATER.includes(i.status);
+    case "pickupNext":
+      // Friday sees Monday's pick-ups (R3).
+      return !!flags.nextWorkingDay && i.pickupDate > day && i.pickupDate <= flags.nextWorkingDay && ["BOOKED", "PLANNED", "ORDERED", "CONFIRMED"].includes(i.status);
+    case "notConfirmed":
+      // As the Trips tab's "Ordered, not confirmed": the order sent, no confirmation (a rejected one too).
+      return i.scope === "FTL" && i.status === "ORDERED";
+    case "late":
+      return isLate(i.promisedDate, DELIVERED_OR_LATER.includes(i.status), day);
     case "podMissing":
       return flags.podMissing.has(i.id);
     case "readyToBill":
@@ -1743,6 +1774,9 @@ export function countsOf(items: ConsignmentListItem[], day: string, flags: ViewF
     avizacePending: n("avizacePending"),
     openExceptions: n("openExceptions"),
     pickupPassed: n("pickupPassed"),
+    pickupNext: n("pickupNext"),
+    notConfirmed: n("notConfirmed"),
+    late: n("late"),
   };
 }
 

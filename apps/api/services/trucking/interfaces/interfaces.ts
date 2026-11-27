@@ -999,7 +999,19 @@ export interface PublicTransportOrder {
  * pickupPassed = the pick-up day gone and the truck not ordered yet (BOOKED / PLANNED; mock council R23),
  * not groupage the customer brings to our warehouse (it gets no pick-up truck)
  */
-export type ConsignmentView = "attention" | "pickupToday" | "deliveryToday" | "podMissing" | "readyToBill" | "avizacePending" | "openExceptions" | "openFtl" | "pickupPassed";
+export type ConsignmentView =
+  | "attention"
+  | "pickupToday"
+  | "deliveryToday"
+  | "podMissing"
+  | "readyToBill"
+  | "avizacePending"
+  | "openExceptions"
+  | "openFtl"
+  | "pickupPassed"
+  | "pickupNext"
+  | "notConfirmed"
+  | "late";
 
 export interface ConsignmentCounts {
   attention: number;
@@ -1012,6 +1024,12 @@ export interface ConsignmentCounts {
   openExceptions: number;
   /** The "Pick-up date passed" tile (mock council R23) */
   pickupPassed: number;
+  /** Pick-ups on the days up to the next working day - a Friday sees Monday (Owl Council 3, R3) */
+  pickupNext: number;
+  /** FTL consignments whose transport order is sent and not confirmed (a rejected one too) */
+  notConfirmed: number;
+  /** Promised day passed, not delivered */
+  late: number;
 }
 
 export type ConsignmentPriceInput =
@@ -1301,3 +1319,26 @@ export interface TruckingOperationsFacts {
 }
 
 // ==== end of Shipments → Managers: Trucking's facts by job ====
+
+/**
+ * A line of the Trucking bell (Owl Council 3, M7), for the user who sent the transport order and
+ * for the managers: the haulier rejected it on its link, or has not confirmed it by 14:00 the day
+ * before the pick-up (at once on the day).
+ */
+export interface TruckingBellNotice {
+  /** "tripId:kind" */
+  id: string;
+  kind: "REJECTED" | "NOT_CONFIRMED";
+  tripId: string;
+  tripRef: string;
+  /** FTL: the trip's consignment, where the haulier is swapped; null on an LTL run */
+  consignmentId: string | null;
+  haulierName: string;
+  pickupDate: string;
+  text: string;
+  /** When it happened: the rejection, else when the order was sent */
+  at: string;
+  /** On the pick-up day (or after it), or rejected */
+  urgent: boolean;
+  read: boolean;
+}

@@ -88,8 +88,11 @@ export const ARRIVED_NOTHING_SINCE_WORKING_DAYS: PerMode<number> = { sea: 3, rai
 export const NO_TRACKING_AFTER_DAYS: PerMode<number> = { sea: 7, rail: 4, air: 1, road: 2 };
 /** A20: working days in our warehouse with no planned delivery and no release. */
 export const WAREHOUSE_IDLE_AFTER_WORKING_DAYS = 2;
-/** A21: the time of day (Prague) from which tomorrow's pick-up with no haulier confirmed is said: the morning is the dispatcher's. */
-export const HAULIER_TOMORROW_FROM = "14:00";
+/**
+ * A21: the time of day (Prague) from which tomorrow's pick-up with no haulier confirmed is said: the
+ * morning is the dispatcher's. One rule with Trucking's worklist and bell (lib/roadWork, Owl Council 3, R3).
+ */
+export { HAULIER_NOT_CONFIRMED_FROM as HAULIER_TOMORROW_FROM } from "../../../lib/roadWork";
 /** A22: working days after the delivery with no POD. */
 export const POD_MISSING_AFTER_WORKING_DAYS = 2;
 /** A24: Credit Check not Green with the ETD within this many working days - on an import the seller's side ships (a C or D term, or none), the ETA (P14). */

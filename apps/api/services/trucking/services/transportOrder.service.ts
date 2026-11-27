@@ -34,6 +34,8 @@ import { ltlTripStatus } from "../lib/ltlRules";
 import { assertLtlWarehouse } from "../lib/warehouseLink";
 import { inStopOrder } from "../lib/ltlView";
 import { userName } from "../lib/users";
+import { userRefs } from "../../../lib/userNames";
+import { truckingBellRepository } from "../repositories/truckingBell.repository";
 import { haulierService } from "./haulier.service";
 import { consignmentService, owed } from "./consignment.service";
 import { tripService } from "./trip.service";
@@ -101,6 +103,25 @@ export async function ourCompany(as?: CallAs): Promise<DocParty> {
       }),
   ]);
   return profile || quote ? ourCompanyParty(profile, quote) : EMPTY_PARTY;
+}
+
+/**
+ * Our company as the order prints it, with whoever sends it as its contact - name, mobile and
+ * e-mail (Owl Council 3, M7: the order named no dispatcher). Our company's own contact stays when
+ * the user cannot be read.
+ */
+export async function withDispatcher(our: DocParty, companyId: string, userId: string | null | undefined, as?: CallAs): Promise<DocParty> {
+  if (!userId) return our;
+  const [refs, mobiles] = await Promise.all([
+    userRefs([userId], as),
+    truckingBellRepository.mobiles(companyId, [userId]).catch((err: unknown) => {
+      log.warn(err, "trucking: dispatcher mobile not read");
+      return new Map<string, string>();
+    }),
+  ]);
+  const ref = refs.get(userId);
+  if (!ref) return our;
+  return { ...our, contact: [ref.name, mobiles.get(userId) ?? "", ref.email].filter(Boolean).join(" · ") };
 }
 
 /**
@@ -190,7 +211,7 @@ class TransportOrderService {
     const pin = cleanPin(input.pickupPin);
     if ((await tripService.load(actor.companyID, tripId)).kind !== "FTL") return this.pdfLtl(actor, tripId, lang, pin);
     const { trip, c, settings, haulier } = await this.ready(actor, tripId);
-    const bytes = await this.build(trip, c, lang, pin, null, haulier, settings.vehicleTypes, await ourCompany());
+    const bytes = await this.build(trip, c, lang, pin, null, haulier, settings.vehicleTypes, await withDispatcher(await ourCompany(), actor.companyID, actor.userID));
     const by = await userName(actor.userID);
     await inTx(async (tx) => {
       if (pin) await tripRepository.update(tx, actor.companyID, trip.id, { pinPrinted: true }, { live: true });
@@ -224,7 +245,7 @@ class TransportOrderService {
     const companyId = actor.companyID;
     if ((await tripService.load(companyId, tripId)).kind !== "FTL") return this.sendLtl(actor, tripId, lang, pin, to, note);
     const { trip, c, settings, haulier } = await this.ready(actor, tripId);
-    const our = await ourCompany();
+    const our = await withDispatcher(await ourCompany(), companyId, actor.userID);
     const { token, hash } = newToken();
     const expiresAt = linkExpiry(trip.plannedPickupDate);
     const link = haulierLinkUrl(appUrl(), token);
@@ -407,7 +428,11 @@ class TransportOrderService {
   async haulierCopy(trip: TruckingTripRecord, as: CallAs, who: string): Promise<FileDownload> {
     const companyId = trip.companyId;
     const lang: DocLanguageCode = "both";
-    const [settings, haulier, our] = await Promise.all([settingsService.get(companyId), haulierOf(companyId, trip.haulierCustomerId, as), ourCompany(as)]);
+    const [settings, haulier, our] = await Promise.all([
+      settingsService.get(companyId),
+      haulierOf(companyId, trip.haulierCustomerId, as),
+      ourCompany(as).then((x) => withDispatcher(x, companyId, trip.orderSentByUserId, as)),
+    ]);
     let bytes: Uint8Array;
     let consignmentId: string | null = null;
     if (trip.kind === "FTL") {
@@ -465,7 +490,7 @@ class TransportOrderService {
 
   private async pdfLtl(actor: Actor, tripId: string, lang: DocLanguageCode, pin: string | null): Promise<FileDownload> {
     const { trip, settings, haulier, docLegs } = await this.readyLtl(actor, tripId);
-    const bytes = await this.buildLtl(trip, docLegs, lang, pin, haulier, settings, await ourCompany());
+    const bytes = await this.buildLtl(trip, docLegs, lang, pin, haulier, settings, await withDispatcher(await ourCompany(), actor.companyID, actor.userID));
     const by = await userName(actor.userID);
     await inTx(async (tx) => {
       if (pin) await tripRepository.update(tx, actor.companyID, trip.id, { pinPrinted: true }, { live: true });
@@ -498,7 +523,7 @@ class TransportOrderService {
     // (Owl Council 3, D6), a trip planned before this rule included.
     await assertLtlWarehouse();
     const { trip, settings, haulier, docLegs } = await this.readyLtl(actor, tripId);
-    const our = await ourCompany();
+    const our = await withDispatcher(await ourCompany(), companyId, actor.userID);
     const file = pdfFile(`${trip.ref}.pdf`, await this.buildLtl(trip, docLegs, lang, pin, haulier, settings, our));
     // Recorded first (trip locked, version checked), mailed after: a send that loses a race mails nothing.
     const mailing = emailConfigured() && to.length > 0;

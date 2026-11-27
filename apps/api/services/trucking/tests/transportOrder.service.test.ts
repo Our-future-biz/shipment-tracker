@@ -11,7 +11,10 @@ vi.mock("~encore/clients", () => ({
   shipments: {},
   quotes: {},
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
+  // The sender's name and e-mail for the order (M7); unread by default, so our company's own contact prints.
+  auth: { userLookup: vi.fn(async () => Promise.reject(new Error("not read"))) },
 }));
+vi.mock("../repositories/truckingBell.repository", () => ({ truckingBellRepository: { mobiles: vi.fn(async () => new Map()) } }));
 vi.mock("../db/db", async () => (await import("./truckingFakes")).dbModule);
 vi.mock("../repositories/consignment.repository", async (orig) => ({
   ...(await orig<object>()),
@@ -34,7 +37,8 @@ vi.mock("../lib/transportOrderPdf", () => ({ buildTransportOrderPdf: vi.fn(async
 vi.mock("../lib/cmrPdf", () => ({ buildCmrPdf: vi.fn(async () => new Uint8Array([37, 80, 68, 70])) }));
 vi.mock("../../../lib/email", () => ({ emailConfigured: vi.fn(() => false), sendMail: vi.fn(async () => ({ sent: false, error: "E-mail sending is disabled", providerId: "" })) }));
 
-import { customers, invoicing, sales } from "~encore/clients";
+import { auth, customers, invoicing, sales } from "~encore/clients";
+import { truckingBellRepository } from "../repositories/truckingBell.repository";
 import { transportOrderService } from "../services/transportOrder.service";
 import { publicOrder } from "../services/publicOrder.service";
 import { haulierService } from "../services/haulier.service";
@@ -112,6 +116,14 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("transport order: the document", () => {
+  it("names who sends it - name, mobile and e-mail - as our contact on the order (Owl Council 3, M7)", async () => {
+    const { trip } = await planned();
+    vi.mocked(auth.userLookup).mockResolvedValueOnce({ users: [{ id: user.userID, name: "Jana Nováková", email: "jana@ssl.cz", role: "user" }] } as never);
+    vi.mocked(truckingBellRepository.mobiles).mockResolvedValueOnce(new Map([[user.userID, "+420 777 123 456"]]));
+    await transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" });
+    expect(lastDoc().ourCompany).toMatchObject({ name: "SSL Forwarding s.r.o.", contact: "Jana Nováková · +420 777 123 456 · jana@ssl.cz" });
+  });
+
   it("builds the order from the trip, the consignment and the parties, with the typed PIN", async () => {
     const { trip } = await planned();
     const file = await transportOrderService.pdf(user, trip.id, { pickupPin: PIN, language: "both" });

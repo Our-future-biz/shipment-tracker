@@ -163,7 +163,7 @@ describe("nextStep", () => {
 describe("texts", () => {
   it("summarises what needs attention", () => {
     expect(attentionSummary([])).toBeNull();
-    expect(attentionSummary(["Pick-up within 24 h and no trip", "No POD"])).toEqual({ first: "Pick-up within 24 h and no trip", more: 1 });
+    expect(attentionSummary(["Pick-up today and no trip", "No POD"])).toEqual({ first: "Pick-up today and no trip", more: 1 });
   });
 
   it("writes the margin and the route", () => {
@@ -240,9 +240,14 @@ describe("worklist tiles and chips", () => {
     expect(CONSIGNMENT_TILES.map((t) => [t.id, t.view])).toEqual([
       ["openFtlWithoutHaulier", "openFtl"],
       ["pickupPassed", "pickupPassed"],
+      ["notConfirmed", "notConfirmed"],
       ["pickupToday", "pickupToday"],
-      ["deliveryToday", "deliveryToday"],
+      ["pickupNext", "pickupNext"],
+      ["late", "late"],
     ]);
+    // By working day, as Shipments → Managers (Owl Council 3, R3); Delivery today stays a chip and keeps the late ones.
+    expect(consignmentViewOf("pickupNext")).toBe("pickupNext");
+    expect(consignmentViewOf("deliveryToday")).toBe("deliveryToday");
     expect(consignmentViewOf("openFtl")).toBe("openFtl");
     expect(consignmentViewOf("attention")).toBe("attention");
     expect(consignmentViewOf("BOOKED")).toBeNull();

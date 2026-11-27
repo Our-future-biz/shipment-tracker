@@ -75,6 +75,7 @@ export function listItem(
   legs: TruckingLegRecord[] = [],
   openExceptions = 0,
   real: LegRealCost[] = [],
+  holidays: readonly string[] = [],
 ): ConsignmentListItem {
   const money = moneyOf(c, trip, floor, legs, real);
   const liveTrip = trip && !trip.cancelledAt ? trip : null;
@@ -127,9 +128,13 @@ export function listItem(
         notices: (c.notices ?? []).map((n) => n.text),
         findings: [...(c.internal ? [] : (c.sell?.findings ?? [])), ...(liveTrip?.buy?.findings ?? [])],
         podCheckedAt: c.podCheckedAt ?? null,
+        scope: c.scope,
+        pickupTime: c.pickupTime,
+        pickupWindowTo: c.pickup.windowTo ?? null,
       },
       today,
       now,
+      holidays,
     ),
     createdAt: c.createdAt.toISOString(),
     avizaceNeeded: avizaceNeeded(c),
@@ -168,8 +173,9 @@ export function detail(
   exceptions: DeliveryException[] = [],
   warehouseExceptions: WarehouseExceptionItem[] = [],
   real: LegRealCost[] = [],
+  holidays: readonly string[] = [],
 ): ConsignmentDetail {
-  const item = listItem(c, trip, floor, today, now, legs, exceptions.filter((e) => !e.closedAt).length, real);
+  const item = listItem(c, trip, floor, today, now, legs, exceptions.filter((e) => !e.closedAt).length, real, holidays);
   const own = ownMargin(viewer.userId, c, trip);
   const stamps: Record<StampKind, { at: string; by: string } | null> = {
     confirmed: stamp(c.confirmedAt, c.confirmedBy),

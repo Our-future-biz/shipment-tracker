@@ -110,13 +110,13 @@ describe("margin, gates and attention", () => {
   it("names what needs attention", () => {
     const base = { ...none, status: "BOOKED" as const, pickupDate: "2026-10-16", promisedDate: null, belowFloor: false, marginApproved: false, marginCzk: 1000, tripRejectedAt: null };
     const now = t("2026-10-15T10:00:00Z");
-    expect(attentionReasons(base, "2026-10-15", now)).toEqual(["Pick-up within 24 h and no trip"]);
+    expect(attentionReasons(base, "2026-10-15", now)).toEqual(["Pick-up on Fri 16.10. and no trip"]);
     expect(attentionReasons({ ...base, pickupDate: "2026-10-20" }, "2026-10-15", now)).toEqual([]);
-    // Today is still "within 24 h"; a day already gone is not (User Council T6: one 36 days ago read so).
-    expect(attentionReasons({ ...base, pickupDate: "2026-10-15" }, "2026-10-15", now)).toEqual(["Pick-up within 24 h and no trip"]);
+    // Today says today; a day already gone says so (User Council T6: one 36 days ago read "within 24 h").
+    expect(attentionReasons({ ...base, pickupDate: "2026-10-15" }, "2026-10-15", now)).toEqual(["Pick-up today and no trip"]);
     expect(attentionReasons({ ...base, pickupDate: "2026-09-09" }, "2026-10-15", now)).toEqual(["Pick-up date passed and no trip"]);
     expect(attentionReasons({ ...base, status: "PLANNED", pickupDate: "2026-10-14" }, "2026-10-15", now)).toEqual(["Pick-up date passed and the transport order is not sent"]);
-    expect(attentionReasons({ ...base, status: "PLANNED" }, "2026-10-15", now)).toEqual(["Pick-up within 24 h and the transport order is not sent"]);
+    expect(attentionReasons({ ...base, status: "PLANNED" }, "2026-10-15", now)).toEqual(["Pick-up on Fri 16.10. and the transport order is not sent"]);
     expect(attentionReasons({ ...base, pickupDate: "2026-10-20", belowFloor: true, marginCzk: -10 }, "2026-10-15", now)).toEqual([
       "Margin below the floor: needs a manager's approval",
       "Negative margin",
@@ -124,6 +124,45 @@ describe("margin, gates and attention", () => {
     const delivered = { ...base, status: "DELIVERED" as const, deliveredAt: t("2026-10-12T10:00:00Z") };
     expect(attentionReasons(delivered, "2026-10-15", now)).toEqual(["POD missing for more than 2 days"]);
     expect(attentionReasons({ ...base, cancelledAt: now }, "2026-10-15", now)).toEqual([]);
+  });
+
+  describe("by working day, as Shipments → Managers (Owl Council 3, R3 · M7)", () => {
+    const base = { ...none, status: "BOOKED" as const, pickupDate: "2026-10-19", promisedDate: null, belowFloor: false, marginApproved: false, marginCzk: 1000, tripRejectedAt: null };
+    // Friday 16.10.2026, 11:00 Prague
+    const friday = t("2026-10-16T09:00:00Z");
+
+    it("on a Friday sees Monday's pick-ups, and the company's own day off moves the next working day on", () => {
+      expect(attentionReasons(base, "2026-10-16", friday)).toEqual(["Pick-up on Mon 19.10. and no trip"]);
+      expect(attentionReasons({ ...base, pickupDate: "2026-10-20" }, "2026-10-16", friday)).toEqual([]);
+      // Monday a company day off: Tuesday is the next working day, and is seen on Friday too.
+      expect(attentionReasons({ ...base, pickupDate: "2026-10-20" }, "2026-10-16", friday, ["2026-10-19"])).toEqual(["Pick-up on Tue 20.10. and no trip"]);
+    });
+
+    it("chases an order not confirmed: on the pick-up day at once, for the next working day from 14:00", () => {
+      const ordered = { ...base, status: "ORDERED" as const, tripId: "trip-1", orderSentAt: friday, scope: "FTL" as const };
+      expect(attentionReasons(ordered, "2026-10-16", friday)).toEqual([]);
+      expect(attentionReasons(ordered, "2026-10-16", t("2026-10-16T12:00:00Z"))).toEqual(["Ordered, not confirmed by the haulier — pick-up on Mon 19.10."]);
+      expect(attentionReasons({ ...ordered, pickupDate: "2026-10-16" }, "2026-10-16", friday)).toEqual(["Ordered, not confirmed by the haulier — pick-up today"]);
+      // Rejected says so instead; an LTL consignment's orders go per run.
+      expect(attentionReasons({ ...ordered, pickupDate: "2026-10-16", tripRejectedAt: friday }, "2026-10-16", friday)).toEqual(["The haulier rejected the transport order"]);
+      expect(attentionReasons({ ...ordered, pickupDate: "2026-10-16", scope: "LTL" as const }, "2026-10-16", friday)).toEqual([]);
+    });
+
+    it("sees a no-show the same day: from the end of the window, else the pick-up time and two hours, else 16:00", () => {
+      const confirmed = { ...base, status: "CONFIRMED" as const, pickupDate: "2026-10-16", confirmedAt: friday, scope: "FTL" as const };
+      expect(attentionReasons(confirmed, "2026-10-16", friday)).toEqual([]);
+      expect(attentionReasons(confirmed, "2026-10-16", t("2026-10-16T14:00:00Z"))).toEqual(["No pick-up stamped by 16:00 today"]);
+      expect(attentionReasons({ ...confirmed, pickupTime: "08:00" }, "2026-10-16", friday)).toEqual(["No pick-up stamped by 10:00 today"]);
+      expect(attentionReasons({ ...confirmed, pickupWindowTo: "2026-10-16T08:30:00Z" }, "2026-10-16", friday)).toEqual(["No pick-up stamped by 10:30 today"]);
+      expect(attentionReasons({ ...confirmed, pickupWindowTo: "2026-10-16T12:00" }, "2026-10-16", friday)).toEqual([]);
+    });
+
+    it("keeps a late delivery after midnight until it is delivered", () => {
+      const onRoad = { ...base, status: "PICKED_UP" as const, pickupDate: "2026-10-14", pickedUpAt: friday, promisedDate: "2026-10-15" };
+      expect(attentionReasons(onRoad, "2026-10-16", friday)).toEqual(["Late: promised Thu 15.10., not delivered"]);
+      expect(attentionReasons({ ...onRoad, promisedDate: "2026-10-16" }, "2026-10-16", friday)).toEqual([]);
+      expect(attentionReasons({ ...onRoad, status: "DELIVERED" as const, deliveredAt: friday }, "2026-10-16", friday)).toEqual([]);
+    });
   });
 
   it("names an Express fixed date one without its agreed day until the pick-up (mock council R24)", () => {

@@ -33,6 +33,8 @@ import { ApprovalChatDrawer } from "@/components/ApprovalChatDrawer";
 import { useCustomsOfficeAnswers, type CustomsOfficeRequestItem } from "@/hooks/useCustomsOfficeRequests";
 import { useCustomsVerdictNotices, type CustomsVerdictNotice } from "@/hooks/useShipmentAlerts";
 import { useTrackingBell, useTrackingMarkRead, type TrackingBellNotice } from "@/hooks/useShipmentTracking";
+import { useTruckingBell } from "@/hooks/useTruckingBell";
+import { consignmentHref, tripHref as truckingTripHref } from "@/lib/truckingLinks";
 import { useCoverNotesBell, useCoverNotesMarkRead, type CoverNotesNotice } from "@/hooks/useShipmentNotes";
 import { useDocumentChangeAnswers, type DocumentChangeRequestItem } from "@/hooks/useDocumentChangeRequests";
 import { HINT, ICON_BTN_GHOST, LABEL_TEXT } from "@/styles/ui";
@@ -297,6 +299,9 @@ export function NotificationBell() {
     refetchInterval: 60_000,
   });
   const handoversFailed = (handovers?.shipmentUpdatesFailed ?? 0) + (handovers?.truckingFailed ?? 0);
+  // Trucking Concept: a transport order rejected, or not confirmed by 14:00 the day before (Owl Council 3, M7) -
+  // for who sent it and the managers; asked only for who sees the concept modules.
+  const { notices: truckingNotices, markRead: markTruckingRead } = useTruckingBell(canSeeConcepts(user));
   // Customer invoices overdue on the user's jobs or customers, and late ones paid (D18).
   const { data: receivablesForMe } = useReceivableNotices();
   const receivableNotices = receivablesForMe?.notices ?? NO_RECEIVABLE_NOTICES;
@@ -325,6 +330,8 @@ export function NotificationBell() {
   const unreadVerdicts = verdicts.filter((v) => v.unread);
   const verdictsShown = (view === "unread" ? unreadVerdicts : verdicts).filter((v) => matchesAll(query, verdictTitle(v), verdictText(v), v.reviewedByName));
   const unreadTracking = trackingNotices.filter((n) => n.unread);
+  const unreadTrucking = truckingNotices.filter((n) => !n.read);
+  const truckingShown = (view === "unread" ? unreadTrucking : truckingNotices).filter((n) => matchesAll(query, n.tripRef, n.text, n.haulierName));
   const trackingShown = (view === "unread" ? unreadTracking : trackingNotices).filter((n) => matchesAll(query, trackingTitle(n), n.text, n.by));
   // Listed in both views: each stays until its tab is opened or its to-dos are finished.
   const coverShown = coverNotices.filter((n) => matchesAll(query, coverTitle(n), coverText(n), n.by));
@@ -635,7 +642,7 @@ export function NotificationBell() {
   const total =
     importInstructions.length +
     approvalChats.length +
-    unreadTracking.length + coverNotices.length + unreadDocumentAnswers.length + unreadVerdicts.length + unreadOfficeAnswers.length + unreadReleaseAnswers.length + (approvalsLine ? 1 : 0) + (handoversFailed > 0 ? 1 : 0) + unreadMentions.length + notices.length + fxAlerts.length + unreadAnswers.length + marginWaiting.length + unreadMarginAnswers.length + sellingWaiting.length + unreadSellingAnswers.length + creditWaiting.length + unreadCreditAnswers.length + (payablesToApprove > 0 ? 1 : 0) + payablesBooked.length + receivableNotices.length + changeWaiting.length + unreadChangeAnswers.length + supplierWaiting.length + unreadSupplierAnswers.length;
+    unreadTracking.length + unreadTrucking.length + coverNotices.length + unreadDocumentAnswers.length + unreadVerdicts.length + unreadOfficeAnswers.length + unreadReleaseAnswers.length + (approvalsLine ? 1 : 0) + (handoversFailed > 0 ? 1 : 0) + unreadMentions.length + notices.length + fxAlerts.length + unreadAnswers.length + marginWaiting.length + unreadMarginAnswers.length + sellingWaiting.length + unreadSellingAnswers.length + creditWaiting.length + unreadCreditAnswers.length + (payablesToApprove > 0 ? 1 : 0) + payablesBooked.length + receivableNotices.length + changeWaiting.length + unreadChangeAnswers.length + supplierWaiting.length + unreadSupplierAnswers.length;
   const openSupplierAnswer = (a: SupplierApprovalItem) => {
     if (!a.answerSeen) supplierSeen.mutate([a.threadId]);
     go(a.quoteNumber ? `/sales/quote/${encodeURIComponent(a.quoteNumber)}` : a.decision === "approved" && a.customerId ? `/customers/${a.customerId}` : "/customers");
@@ -1024,6 +1031,28 @@ export function NotificationBell() {
           </span>
         </button>
       ))}
+      {truckingShown.length > 0 && <div className={headingClass}>Trucking</div>}
+      {truckingShown.map((n) => (
+        <button
+          key={n.id}
+          type="button"
+          onClick={() => {
+            if (!n.read) markTruckingRead([n.id]);
+            // FTL: the consignment, where the haulier is swapped; an LTL run: its trip.
+            go(n.consignmentId ? consignmentHref(n.consignmentId) : truckingTripHref(n.tripId));
+          }}
+          className={rowClass}
+        >
+          <span className="flex items-center gap-2">
+            {!n.read && <span role="img" aria-label="Unread" className={`shrink-0 w-2 h-2 rounded-full ${n.urgent ? "bg-red-500" : "bg-amber-500"}`} />}
+            <span className={`min-w-0 flex-1 text-[13px] truncate ${n.read ? "font-medium text-slate-500" : "font-semibold text-slate-900"}`}>
+              {n.kind === "REJECTED" ? `Rejected · ${n.tripRef}` : `Not confirmed · ${n.tripRef}`}
+            </span>
+          </span>
+          <span className="text-[12px] text-slate-700 line-clamp-2">{n.text}</span>
+          <span className="block text-[11px] text-slate-400 mt-0.5">{[n.haulierName, formatTime(n.at)].filter(Boolean).join(" · ")}</span>
+        </button>
+      ))}
       {coverShown.length > 0 && <div className={headingClass}>To-dos on shipments you now cover</div>}
       {coverShown.map((n) => (
         <button key={`cover:${n.shipmentId}`} type="button" onClick={() => openCover(n)} className={rowClass}>
@@ -1086,7 +1115,7 @@ export function NotificationBell() {
           </span>
         </button>
       ))}
-      {trackingShown.length + coverShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + handoversShown + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && (
+      {trackingShown.length + truckingShown.length + coverShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + handoversShown + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && (
         <p className={`px-4 py-6 text-center ${HINT}`}>
           {query.trim() ? `Nothing matches “${query.trim()}”.` : view === "unread" ? "Nothing new." : `Nothing in the last ${READ_KEEP_DAYS} days.`}
         </p>

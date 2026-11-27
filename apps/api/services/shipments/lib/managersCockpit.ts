@@ -26,7 +26,6 @@ import {
   ETA_PASSED_KEPT_DAYS,
   ETD_PASSED_AFTER_DAYS,
   FREE_TIME_MISSING_ETA_WITHIN_DAYS,
-  HAULIER_TOMORROW_FROM,
   HOUSE_BOL_NOT_RELEASED_AFTER_WORKING_DAYS,
   MAWB_MISSING_ETD_WITHIN_DAYS,
   NO_TRACKING_AFTER_DAYS,
@@ -44,6 +43,7 @@ import { highLoadAbove, type TeamFacts } from "./managersCockpitTeam";
 import { personEmail } from "./shipmentEditRule";
 import { attentionFlags, workingDaysSince, type AttentionFacts, type AttentionRules, type AttentionShipment } from "./trackingAttention";
 import { freightKindOf, isTruckingJob, type FreightKind } from "./trackingEvents";
+import { chaseNotConfirmed } from "../../../lib/roadWork";
 
 // The operations managers' cockpit (Shipments → Managers, Council Outlay 11), worked out from the
 // company's active jobs, what Needs Attention knows about them and what their timelines say. Pure:
@@ -1096,11 +1096,11 @@ export function roadSignals(
   const pickup = job.pickupDate;
   if (pickup && !timeline.pickedUp && !hasLeft(job)) {
     const waitsForHaulier = isTruckingJob(job) && !timeline.haulierConfirmed;
+    // The same rule as Trucking's worklist and bell (lib/roadWork chaseNotConfirmed, Owl Council 3, R3).
+    const chase = waitsForHaulier ? chaseNotConfirmed(pickup, { today: day.today, nextWorkingDay: day.urgentUntil, minutes: day.minutes }) : null;
     if (pickup < day.today) out.push(urgent(OPS_RANK.pickupPassed, "road", "tracking", `Pick-up ${dm(pickup)} passed, not picked up`));
-    else if (pickup === day.today && waitsForHaulier) out.push(urgent(OPS_RANK.haulierToday, "road", "tracking", "Pick-up today, haulier not confirmed"));
-    else if (pickup > day.today && pickup <= day.urgentUntil && waitsForHaulier && day.minutes >= minutesOf(HAULIER_TOMORROW_FROM)!) {
-      out.push(attention(OPS_RANK.haulierTomorrow, "road", "tracking", `Pick-up ${dueWords(pickup, day.today)}, haulier not confirmed`));
-    }
+    else if (chase === "urgent") out.push(urgent(OPS_RANK.haulierToday, "road", "tracking", "Pick-up today, haulier not confirmed"));
+    else if (chase === "attention") out.push(attention(OPS_RANK.haulierTomorrow, "road", "tracking", `Pick-up ${dueWords(pickup, day.today)}, haulier not confirmed`));
   }
   if (isTruckingJob(job) && job.actualDeliveryDate && !timeline.podReceived) {
     const waited = workingDaysSince(job.actualDeliveryDate, day.today, day.holidays);

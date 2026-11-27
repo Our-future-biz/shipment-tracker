@@ -62,6 +62,28 @@ class TripRepository {
     return db.select().from(t).where(and(...clauses)).orderBy(desc(t.plannedPickupDate), desc(t.createdAt)).limit(MAX_LIST);
   }
 
+  /**
+   * The trips the Trucking bell may speak of (M7): live ones rejected by the haulier since `since`
+   * and not confirmed after, or ordered and not confirmed with the pick-up on or before `until`.
+   */
+  async bellTrips(companyId: string, until: string, since: Date): Promise<TruckingTripRecord[]> {
+    return db
+      .select()
+      .from(t)
+      .where(
+        and(
+          eq(t.companyId, companyId),
+          isNull(t.deletedAt),
+          isNull(t.cancelledAt),
+          isNull(t.confirmedAt),
+          isNotNull(t.orderSentAt),
+          sql`((${t.rejectedAt} IS NOT NULL AND ${t.rejectedAt} >= ${since}) OR (${t.rejectedAt} IS NULL AND ${t.status} = 'ORDERED' AND ${t.plannedPickupDate} <= ${until}))`,
+        ),
+      )
+      .orderBy(asc(t.plannedPickupDate))
+      .limit(MAX_LIST);
+  }
+
   /** Every trip counted by status, with how many of each are planned for pick-up on `day` (YYYY-MM-DD). */
   async statusCounts(companyId: string, day: string): Promise<TripStatusCount[]> {
     const rows = await db

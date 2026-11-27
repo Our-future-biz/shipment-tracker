@@ -1,5 +1,7 @@
 import { APIError } from "encore.dev/api";
-import { addDays, isRealYmd } from "../../../lib/businessDate";
+import { businessMinutes, isRealYmd } from "../../../lib/businessDate";
+import { chaseNotConfirmed, clockText, isLate, noShowFrom, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
+import { nextWorkingDay } from "../../../lib/workingDays";
 import { isUuid } from "../../../lib/uuid";
 import { normaliseCzPostcode } from "./haulierRules";
 import { SERVICE_LEVEL_CODES } from "./settingsRules";
@@ -7,6 +9,7 @@ import { roundToStep } from "./rateEngine";
 import type {
   ConsignmentFields,
   ConsignmentPriceInput,
+  ConsignmentScope,
   ConsignmentStatus,
   LoadInput,
   PodCheckInput,
@@ -392,7 +395,15 @@ export interface AttentionFacts extends ConsignmentFacts {
   findings?: string[];
   /** Our team checked the POD (Owl Council 3, R9 · C2): a POD in and not checked needs attention */
   podCheckedAt?: Date | null;
+  /** FTL or LTL: "not confirmed" is an FTL trip's (an LTL consignment's orders go per run) */
+  scope?: ConsignmentScope;
+  /** "HH:MM" agreed at booking, and the loading window's end (ISO, Prague): when no pick-up is a no-show */
+  pickupTime?: string | null;
+  pickupWindowTo?: string | null;
 }
+
+/** The haulier has the transport order and has not confirmed it (Owl Council 3, R3). */
+export const NOT_CONFIRMED = "Ordered, not confirmed by the haulier";
 
 /** Days after the delivery when a missing POD needs attention. */
 export const POD_OVERDUE_DAYS = 2;
@@ -400,20 +411,37 @@ export const POD_OVERDUE_DAYS = 2;
 /** An Express fixed date consignment with no agreed day (one booked before it was asked). */
 export const FIXED_DAY_MISSING = "Express fixed date without the agreed delivery day: give it in Edit";
 
-/** Plain-English reasons the consignment needs someone now ([] when none). `today` is the Prague day. */
-export function attentionReasons(c: AttentionFacts, today: string, now: Date): string[] {
+/**
+ * Plain-English reasons the consignment needs someone now ([] when none). `today` is the Prague day;
+ * `holidays` the company's own days off, for the next working day (Owl Council 3, R3: on a Friday
+ * Monday's pick-ups are seen, and the same rules as Shipments → Managers, lib/roadWork).
+ */
+export function attentionReasons(c: AttentionFacts, today: string, now: Date, holidays: readonly string[] = []): string[] {
   // A notice stays until a manager clears it, also on a cancelled consignment (a cancel after the invoice).
   const notices = c.notices ?? [];
   if (c.cancelledAt) return [...notices];
   const reasons: string[] = [...notices];
   // A price on a fallback matters until the job is billed.
   if (!c.readyToBillAt) reasons.push(...(c.findings ?? []).map((f) => `Priced on a fallback: ${f}`));
-  const soon = c.pickupDate <= addDays(today, 1);
-  // A pick-up day already gone is not "within 24 h" (User Council T6: one 36 days ago read so).
-  const when = c.pickupDate < today ? "date passed" : "within 24 h";
-  if (c.status === "BOOKED" && soon) reasons.push(`Pick-up ${when} and no trip`);
-  if (c.status === "PLANNED" && soon) reasons.push(`Pick-up ${when} and the transport order is not sent`);
+  const day: RoadDay = { today, nextWorkingDay: nextWorkingDay(today, holidays), minutes: businessMinutes(now) };
+  // Today and up to the next working day (a Friday: through Monday); a day already gone says so (User Council T6).
+  const pickup = pickupWhen(c.pickupDate, day);
+  const when = pickup === "passed" ? "date passed" : pickup === "today" ? "today" : `on ${weekdayDate(c.pickupDate)}`;
+  if (c.status === "BOOKED" && pickup) reasons.push(`Pick-up ${when} and no trip`);
+  if (c.status === "PLANNED" && pickup) reasons.push(`Pick-up ${when} and the transport order is not sent`);
   if (c.tripRejectedAt && !c.confirmedAt) reasons.push("The haulier rejected the transport order");
+  // Ordered and not confirmed: on the day at once, for the next working day from 14:00 (R3, M7).
+  if (c.status === "ORDERED" && !c.tripRejectedAt && c.scope !== "LTL") {
+    const chase = chaseNotConfirmed(c.pickupDate, day);
+    if (chase) reasons.push(`${NOT_CONFIRMED} — pick-up ${chase === "urgent" ? "today" : `on ${weekdayDate(c.pickupDate)}`}`);
+  }
+  // A no-show is seen the same day, from the end of the loading window (R3).
+  if ((c.status === "ORDERED" || c.status === "CONFIRMED") && c.pickupDate === today) {
+    const by = noShowFrom(c.pickupWindowTo, c.pickupTime);
+    if (day.minutes >= by) reasons.push(`No pick-up stamped by ${clockText(by)} today`);
+  }
+  // Late stays on the list after midnight (R3).
+  if (isLate(c.promisedDate, !!c.deliveredAt, today)) reasons.push(`Late: promised ${weekdayDate(c.promisedDate!)}, not delivered`);
   if (c.belowFloor && !c.marginApproved) reasons.push("Margin below the floor: needs a manager's approval");
   if (c.marginCzk !== null && c.marginCzk < 0) reasons.push("Negative margin");
   if ((c.status === "ORDERED" || c.status === "CONFIRMED") && c.pickupDate < today) reasons.push("Pick-up date passed and no pick-up stamped");

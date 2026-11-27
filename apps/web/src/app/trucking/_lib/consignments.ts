@@ -177,20 +177,20 @@ export function consignmentLifecycle(
   };
 }
 
-/** "Pick-up within 24 h and no trip +1": the first reason and how many more, or null. */
+/** "Pick-up today and no trip +1": the first reason and how many more, or null. */
 export function attentionSummary(reasons: readonly string[]): { first: string; more: number } | null {
   if (!reasons.length) return null;
   return { first: reasons[0]!, more: reasons.length - 1 };
 }
 
-/** The views the chips filter by; "openFtl" and "pickupPassed" belong to their tiles. */
-export type ChipView = Exclude<ConsignmentView, "openFtl" | "pickupPassed">;
+/** The views the chips filter by; the tiles' own views belong to their tiles. */
+export type ChipView = Exclude<ConsignmentView, "openFtl" | "pickupPassed" | "pickupNext" | "notConfirmed" | "late">;
 
 /** Quick filters of the Consignments tab (?view=); the server counts and filters them. */
 export const CONSIGNMENT_CHIPS: { id: ChipView; label: string; hint: string; danger?: boolean }[] = [
   { id: "attention", label: "Needs attention", hint: "Something is late or missing: no trip close to the pick-up, no confirmation, no POD, a margin waiting for approval", danger: true },
   { id: "pickupToday", label: "Pick-up today", hint: "Planned to be picked up today (Prague)" },
-  { id: "deliveryToday", label: "Delivery today", hint: "Promised for delivery today (Prague)" },
+  { id: "deliveryToday", label: "Delivery today", hint: "Promised for delivery today (Prague), and the late ones not delivered yet: they stay after midnight" },
   { id: "avizacePending", label: "Delivery notice pending", hint: "B2C or the delivery stop asks for a delivery notice, and none is recorded yet" },
   { id: "openExceptions", label: "Open exceptions", hint: "A delivery exception not yet decided and closed — keeps the consignment from Ready to bill", danger: true },
   { id: "podMissing", label: "POD missing", hint: "Delivered more than 2 working days ago, and the proof of delivery is not in yet", danger: true },
@@ -198,12 +198,20 @@ export const CONSIGNMENT_CHIPS: { id: ChipView; label: string; hint: string; dan
 ];
 
 /** The tiles over the Consignments grid: counts from the server, each opening the server view that counted it. */
-export const CONSIGNMENT_TILES: { id: "openFtlWithoutHaulier" | "pickupPassed" | "pickupToday" | "deliveryToday"; label: string; hint: string; view: ConsignmentView }[] = [
+// Counted by working day, as Shipments → Managers (Owl Council 3, R3): on a Friday "next working day" is Monday.
+export const CONSIGNMENT_TILES: {
+  id: "openFtlWithoutHaulier" | "pickupPassed" | "notConfirmed" | "pickupToday" | "pickupNext" | "late";
+  label: string;
+  hint: string;
+  view: ConsignmentView;
+}[] = [
   { id: "openFtlWithoutHaulier", label: "Open FTL without haulier", hint: "Booked FTL consignments not yet on a trip", view: "openFtl" },
   // The dispatcher's most urgent case gets its own count (User Council T6, mock council R23).
   { id: "pickupPassed", label: "Pick-up date passed", hint: "The pick-up day has gone and no truck is ordered: no trip yet, or its transport order not sent", view: "pickupPassed" },
+  { id: "notConfirmed", label: "Ordered, not confirmed", hint: "The transport order is sent and the haulier has not confirmed it (or rejected it) — as the Trips tab counts it", view: "notConfirmed" },
   { id: "pickupToday", label: "Pick-up today", hint: "Planned to be picked up today (Prague)", view: "pickupToday" },
-  { id: "deliveryToday", label: "Delivery today", hint: "Promised for delivery today (Prague)", view: "deliveryToday" },
+  { id: "pickupNext", label: "Pick-up next working day", hint: "Planned for the days up to the next working day — on a Friday, Saturday to Monday", view: "pickupNext" },
+  { id: "late", label: "Late", hint: "The promised delivery day has passed and it is not delivered", view: "late" },
 ];
 
 /** The view a ?view= value names (a chip's or a tile's), or null for none or an unknown one. */

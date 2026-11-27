@@ -28,11 +28,15 @@ export async function userNames(): Promise<Map<string, string>> {
  * failed call is logged and gives an empty map. The signed-in user themself is found too when a
  * superadmin works as another company (in their own company): the names stamp who did something.
  */
-export async function userRefs(ids: string[]): Promise<Map<string, { name: string; email: string; role: string }>> {
+export async function userRefs(
+  ids: string[],
+  /** Who the call is made as when the request has no app user (Trucking's haulier portal) */
+  as?: { userID: string; companyID: string; role: string },
+): Promise<Map<string, { name: string; email: string; role: string }>> {
   const wanted = [...new Set(ids.filter(Boolean))];
   if (!wanted.length) return new Map();
   try {
-    const { users } = await auth.userLookup({ ids: wanted, selfInOwnCompany: true });
+    const { users } = await auth.userLookup({ ids: wanted, selfInOwnCompany: true }, as ? { authData: as } : undefined);
     return new Map(users.map((u) => [u.id, { name: u.name, email: u.email, role: u.role }]));
   } catch (err) {
     log.warn(err, "users could not be looked up");

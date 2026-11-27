@@ -6035,6 +6035,10 @@ export namespace trucking {
             this.truckingTransportOrderSend = this.truckingTransportOrderSend.bind(this)
             this.truckingTripAssignLegs = this.truckingTripAssignLegs.bind(this)
             this.truckingTripCancel = this.truckingTripCancel.bind(this)
+            this.truckingBell = this.truckingBell.bind(this)
+            this.truckingBellRead = this.truckingBellRead.bind(this)
+            this.truckingMyContact = this.truckingMyContact.bind(this)
+            this.truckingMyContactSave = this.truckingMyContactSave.bind(this)
             this.truckingTripCreateFtl = this.truckingTripCreateFtl.bind(this)
             this.truckingTripCreateLtl = this.truckingTripCreateLtl.bind(this)
             this.truckingTripGet = this.truckingTripGet.bind(this)
@@ -7053,6 +7057,40 @@ export namespace trucking {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/trips/${encodeURIComponent(id)}/cancel`, JSON.stringify(params))
             return await resp.json() as controllers.TruckingTripResponse
+        }
+
+        /**
+         * The Trucking bell (Owl Council 3, M7): the transport orders the haulier rejected, or has not
+         * confirmed by 14:00 the day before the pick-up - the user's own, or every one for a manager.
+         */
+        public async truckingBell(): Promise<{
+    notices: interfaces.TruckingBellNotice[]
+}> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/bell`)
+            return await resp.json() as {
+    notices: interfaces.TruckingBellNotice[]
+}
+        }
+
+        public async truckingBellRead(params: controllers.TruckingBellReadRequest): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/trucking/bell/read`, JSON.stringify(params))
+        }
+
+        /**
+         * The mobile the user gives the hauliers: printed on the transport order with their name and
+         * e-mail (M7).
+         */
+        public async truckingMyContact(): Promise<controllers.TruckingMyContactResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/me/contact`)
+            return await resp.json() as controllers.TruckingMyContactResponse
+        }
+
+        public async truckingMyContactSave(params: controllers.TruckingMyContactRequest): Promise<controllers.TruckingMyContactResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("PUT", `/trucking/me/contact`, JSON.stringify(params))
+            return await resp.json() as controllers.TruckingMyContactResponse
         }
 
         /**
@@ -15490,6 +15528,24 @@ export namespace controllers {
         version: number
     }
 
+    export interface TruckingBellReadRequest {
+        /**
+         * "tripId:kind" of the lines seen
+         */
+        ids: string[]
+    }
+
+    export interface TruckingMyContactRequest {
+        /**
+         * "+420 777 123 456"; "" takes it off
+         */
+        mobile: string
+    }
+
+    export interface TruckingMyContactResponse {
+        mobile: string
+    }
+
     export interface TruckingTripCancelRequest {
         reason: string
         /**
@@ -18606,6 +18662,21 @@ export namespace interfaces {
          * The "Pick-up date passed" tile (mock council R23)
          */
         pickupPassed: number
+
+        /**
+         * Pick-ups on the days up to the next working day - a Friday sees Monday (Owl Council 3, R3)
+         */
+        pickupNext: number
+
+        /**
+         * FTL consignments whose transport order is sent and not confirmed (a rejected one too)
+         */
+        notConfirmed: number
+
+        /**
+         * Promised day passed, not delivered
+         */
+        late: number
     }
 
     export interface ConsignmentDetail {
@@ -18968,7 +19039,7 @@ export namespace interfaces {
      * pickupPassed = the pick-up day gone and the truck not ordered yet (BOOKED / PLANNED; mock council R23),
      * not groupage the customer brings to our warehouse (it gets no pick-up truck)
      */
-    export type ConsignmentView = "attention" | "pickupToday" | "deliveryToday" | "podMissing" | "readyToBill" | "avizacePending" | "openExceptions" | "openFtl" | "pickupPassed"
+    export type ConsignmentView = "attention" | "pickupToday" | "deliveryToday" | "podMissing" | "readyToBill" | "avizacePending" | "openExceptions" | "openFtl" | "pickupPassed" | "pickupNext" | "notConfirmed" | "late"
 
     export interface ContactItem {
         id: string
@@ -31125,6 +31196,37 @@ export namespace interfaces {
      * called it off; OURS = our change; OTHER = none of these.
      */
     export type TripCancelCause = "HAULIER" | "CUSTOMER" | "OURS" | "OTHER"
+
+    /**
+     * A line of the Trucking bell (Owl Council 3, M7), for the user who sent the transport order and
+     * for the managers: the haulier rejected it on its link, or has not confirmed it by 14:00 the day
+     * before the pick-up (at once on the day).
+     */
+    export interface TruckingBellNotice {
+        /**
+         * "tripId:kind"
+         */
+        id: string
+        kind: "REJECTED" | "NOT_CONFIRMED"
+        tripId: string
+        tripRef: string
+        /**
+         * FTL: the trip's consignment, where the haulier is swapped; null on an LTL run
+         */
+        consignmentId: string | null
+        haulierName: string
+        pickupDate: string
+        text: string
+        /**
+         * When it happened: the rejection, else when the order was sent
+         */
+        at: string
+        /**
+         * On the pick-up day (or after it), or rejected
+         */
+        urgent: boolean
+        read: boolean
+    }
 
     export interface TruckingDocumentItem {
         id: string

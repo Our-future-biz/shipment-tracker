@@ -13,6 +13,7 @@ import * as avizaceSchema from "../schemas/avizace.schema";
 import * as internalSchema from "../schemas/internal.schema";
 import * as rateGapSchema from "../schemas/rateGap.schema";
 import * as portalSchema from "../schemas/portal.schema";
+import * as truckingBellSchema from "../schemas/truckingBell.schema";
 
 export const DB = new SQLDatabase("trucking", {
   migrations: { path: "migrations", source: "drizzle" },
@@ -34,6 +35,7 @@ export const db = drizzle(pool, {
     ...internalSchema,
     ...rateGapSchema,
     ...portalSchema,
+    ...truckingBellSchema,
   },
 });
 

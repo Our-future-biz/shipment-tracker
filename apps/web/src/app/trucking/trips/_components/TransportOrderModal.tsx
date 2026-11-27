@@ -27,8 +27,11 @@ import {
   sendDialogText,
 } from "../../_lib/transportOrder";
 import { useTruckingSettings } from "@/hooks/useTrucking";
+import { useMyTruckingContact } from "@/hooks/useTruckingBell";
 import { savePdf } from "../../_lib/pdfFile";
 import { TruckingField } from "../../_components/TruckingField";
+
+const MOBILE_PATTERN = /^\+?[0-9 ()/-]{6,}$/;
 
 interface TransportOrderModalProps {
   mode: "print" | "send";
@@ -59,6 +62,11 @@ export const TransportOrderModal = ({ mode, trip, onClose, onPrint, onSend }: Tr
   // A send recorded whose PDF did not download: not a refusal, the order is recorded as sent.
   const [pdfFailed, setPdfFailed] = useState<string | null>(null);
   const linkRef = useRef<InputRef>(null);
+  // The sender's mobile, printed with their name and e-mail as our contact (Owl Council 3, M7); kept for the next orders.
+  const { mobile: savedMobile, hasLoaded: mobileLoaded, save: saveMobile } = useMyTruckingContact();
+  const [mobileText, setMobileText] = useState<string | null>(null);
+  const mobile = (mobileText ?? savedMobile).trim();
+  const mobileError = mobile && !MOBILE_PATTERN.test(mobile) ? "Give the mobile as digits, e.g. +420 777 123 456" : null;
   const { contacts } = useCustomerContacts(mode === "send" ? trip.haulierCustomerId : "");
   const suggestedTo = orderRecipientsOf(contacts);
   const to = toText ?? suggestedTo;
@@ -78,6 +86,7 @@ export const TransportOrderModal = ({ mode, trip, onClose, onPrint, onSend }: Tr
     setPdfFailed(null);
     let keepOpen = false;
     try {
+      if (mobileLoaded && mobile !== savedMobile) await saveMobile(mobile);
       if (mode === "print") {
         const res = await onPrint({ pickupPin: pinValue(pin), language });
         savePdf(res.file, orderFileName(orderNumber));
@@ -169,6 +178,21 @@ export const TransportOrderModal = ({ mode, trip, onClose, onPrint, onSend }: Tr
           />
         </TruckingField>
         {pinError && <div className="-mt-2 text-[12px] text-red-600">{pinError}</div>}
+        <TruckingField
+          label="Your mobile on the order"
+          hint={mobile ? "Printed with your name and e-mail as our contact, so the haulier can reach you; kept for your next orders" : "Without it the haulier gets only your name and e-mail"}
+        >
+          <Input
+            aria-label="Your mobile on the order"
+            inputMode="tel"
+            maxLength={40}
+            placeholder="+420 777 123 456"
+            status={mobileError ? "error" : undefined}
+            value={mobileText ?? savedMobile}
+            onChange={(e) => setMobileText(e.target.value)}
+          />
+        </TruckingField>
+        {mobileError && <div className="-mt-2 text-[12px] text-red-600">{mobileError}</div>}
         <TruckingField label="Language">
           <Radio.Group aria-label="Language" value={language} options={LANGUAGE_OPTIONS} onChange={(e) => setLanguage(e.target.value)} />
         </TruckingField>
@@ -192,7 +216,7 @@ export const TransportOrderModal = ({ mode, trip, onClose, onPrint, onSend }: Tr
           <Button onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="primary" onClick={handleSubmit} loading={busy} disabled={!!pinError || badRecipients.length > 0}>
+          <Button type="primary" onClick={handleSubmit} loading={busy} disabled={!!pinError || !!mobileError || badRecipients.length > 0}>
             {mode === "print" ? "Download PDF" : sendText.button}
           </Button>
         </div>

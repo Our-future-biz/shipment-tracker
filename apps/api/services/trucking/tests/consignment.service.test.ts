@@ -1023,6 +1023,22 @@ describe("list", () => {
     expect(countsOf([item], "2026-10-15", flags).pickupPassed).toBe(0);
     expect(countsOf([item], "2026-10-15", { ...flags, selfDelivered: new Set<string>() }).pickupPassed).toBe(1);
   });
+  it("counts by working day (Owl Council 3, R3): Friday sees Monday, not confirmed as the Trips tab, late kept after midnight", () => {
+    const row = (over: Record<string, unknown>) => ({ id: "c", scope: "FTL", status: "BOOKED", pickupDate: "2026-10-20", promisedDate: null, needsAttention: [], ...over }) as unknown as ConsignmentListItem;
+    const flags = { nextWorkingDay: "2026-10-19", podMissing: new Set<string>(), avizacePending: new Set<string>(), selfDelivered: new Set<string>() };
+    // Friday 16.10.: Saturday to Monday are "next working day"; Tuesday is not.
+    const items = [
+      row({ id: "mon", pickupDate: "2026-10-19" }),
+      row({ id: "sat", pickupDate: "2026-10-17", status: "ORDERED" }),
+      row({ id: "tue", pickupDate: "2026-10-20" }),
+      row({ id: "ltl", scope: "LTL", status: "ORDERED", pickupDate: "2026-10-22" }),
+      row({ id: "late", status: "PICKED_UP", pickupDate: "2026-10-14", promisedDate: "2026-10-15" }),
+      row({ id: "due", status: "PICKED_UP", pickupDate: "2026-10-15", promisedDate: "2026-10-16" }),
+      row({ id: "done", status: "DELIVERED", pickupDate: "2026-10-14", promisedDate: "2026-10-15" }),
+    ];
+    expect(countsOf(items, "2026-10-16", flags)).toMatchObject({ pickupNext: 2, notConfirmed: 1, late: 1, deliveryToday: 2 });
+  });
+
   it("gives each row its stamp times and the trip's truck and driver, so the job's Trucking tab needs no call per card", async () => {
     const { c, trip } = await seed({ status: "PICKED_UP", pickedUpAt: new Date("2026-10-15T06:00:00Z") }, { trip: true, sent: true });
     await tripRepository.update(TX as never, COMPANY, trip!.id, { tractorPlate: "1AB2345", driverName: "Petr Novák" } as never);
