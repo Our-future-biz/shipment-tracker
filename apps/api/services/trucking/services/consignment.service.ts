@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { returnStop, type ReturnRecord } from "../lib/tripCharges";
 import { czHolidays } from "../lib/czHolidays";
 import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
@@ -1246,7 +1247,7 @@ class ConsignmentService {
       }
     }
     if (trip && !trip.cancelledAt) {
-      await tripRepository.update(tx, companyId, trip.id, { cancelledAt: now, cancelledBy: by, cancelReason: why, status: "CANCELLED" }, { live: true });
+      await tripRepository.update(tx, companyId, trip.id, { cancelledAt: now, cancelledBy: by, cancelReason: why, status: "CANCELLED", cancelledConsignmentId: c.id }, { live: true });
       await tripRepository.revokeLinks(tx, companyId, trip.id);
       await consignmentRepository.retireLegs(tx, companyId, trip.id);
       owes.push(owed(actor, c, "costs", noCosts(tripSourceRef(trip.id))));
@@ -1262,6 +1263,54 @@ class ConsignmentService {
     await truckingOutboxRepository.enqueue(tx, companyId, owes);
     await this.settleBilling(tx, actor, c.shipmentId, c.id, by);
     return true;
+  }
+
+  /**
+   * The goods go back to the sender after loading (Owl Council 3, R7 · H6): any user, with the reason,
+   * on a full truck picked up and not delivered. The delivery stop becomes the pick-up place (the one
+   * it was is kept), an order already sent is to be sent again, and Needs attention asks a manager to
+   * record what the haulier and the customer are charged on the trip.
+   */
+  async returnToSender(actor: Actor, id: string, reason: unknown): Promise<ConsignmentDetail> {
+    const why = cleanReason(reason, "why the goods go back");
+    const companyId = actor.companyID;
+    const { c, trip } = await this.load(companyId, id);
+    if (c.cancelledAt) throw APIError.failedPrecondition("The consignment is cancelled");
+    if (c.scope !== "FTL") throw APIError.failedPrecondition("A return after loading is for a full truck");
+    if (!c.pickedUpAt) throw APIError.failedPrecondition("The goods are not picked up yet: cancel the booking instead");
+    if (c.deliveredAt) throw APIError.failedPrecondition("The goods are delivered");
+    if (c.returned) throw APIError.failedPrecondition("The goods are already on their way back to the sender");
+    if (!trip || trip.cancelledAt) throw APIError.failedPrecondition("The consignment has no trip");
+    const by = await userName(actor.userID);
+    const now = new Date();
+    const returned: ReturnRecord = { at: now.toISOString(), by, reason: why, delivery: c.delivery };
+    await inTx(async (tx) => {
+      const row = await consignmentRepository.update(tx, companyId, c.id, { delivery: returnStop(c.pickup, c.delivery), returned }, { version: c.version, live: true });
+      if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
+      // The haulier's order said another unloading place: it is to be sent again (R5 · S2).
+      if (trip.orderSentAt) {
+        await tripRepository.update(tx, companyId, trip.id, { orderChangedAt: now, orderChanges: orderChangesOf(["delivery"], trip.orderChangedAt ? trip.orderChanges : []) }, { live: true });
+      }
+      await consignmentRepository.addNotice(tx, companyId, c.id, {
+        key: `returned:${c.id}`,
+        code: "RETURNED_TO_SENDER",
+        text: `Going back to the sender after loading (${why}): a manager records what the haulier and the customer are charged on trip ${trip.ref}`,
+        at: now.toISOString(),
+      });
+      await appendEvent(tx, companyId, {
+        kind: "consignment_returned",
+        consignmentId: c.id,
+        tripId: trip.id,
+        byUserId: actor.userID || null,
+        byName: by,
+        payload: {
+          changes: { delivery: { before: c.delivery, after: row.delivery } },
+          reason: why,
+          summary: `Goods go back to the sender after loading: ${why}`,
+        },
+      });
+    });
+    return this.get(actor, id);
   }
 
   /**

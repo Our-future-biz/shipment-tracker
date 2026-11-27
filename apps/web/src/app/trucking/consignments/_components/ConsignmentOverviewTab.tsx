@@ -51,8 +51,16 @@ export const ConsignmentOverviewTab = ({ c }: ConsignmentOverviewTabProps) => (
   <div className="flex flex-col gap-4">
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <StopCard title="Pick-up" stop={c.pickup} clearedAt={c.personalDataClearedAt} />
-      <StopCard title="Delivery" stop={c.delivery} clearedAt={c.personalDataClearedAt} />
+      <StopCard title={c.returned ? "Delivery — back to the sender" : "Delivery"} stop={c.delivery} clearedAt={c.personalDataClearedAt} />
     </div>
+    {/* Goods sent back after loading (Owl Council 3, R7 · H6): where they were going, and why. */}
+    {c.returned && (
+      <SectionCard title="Returned after loading">
+        <Line k="Was going to" v={[c.returned.delivery.name, [c.returned.delivery.postcode, c.returned.delivery.city].filter(Boolean).join(" "), c.returned.delivery.country].filter(Boolean).join(", ")} />
+        <Line k="Why" v={c.returned.reason} />
+        <Line k="Recorded" v={`${businessDateTime(c.returned.at)}${c.returned.by ? ` · ${c.returned.by}` : ""}`} />
+      </SectionCard>
+    )}
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <SectionCard title="Order">
         <Line k="Customer" v={c.customerName} />

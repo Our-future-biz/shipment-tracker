@@ -6,8 +6,9 @@ import { useTrip, type TripDetail } from "@/hooks/useTruckingConsignments";
 import { TruckingTextModal } from "../../_components/TruckingTextModal";
 import { TransportOrderModal } from "./TransportOrderModal";
 import { TripCancelModal } from "./TripCancelModal";
+import { TripChargesModal } from "./TripChargesModal";
 
-export type TripDialog = "print" | "send" | "confirm" | "cancel" | "swap" | "coverRelease" | null;
+export type TripDialog = "print" | "send" | "confirm" | "cancel" | "swap" | "coverRelease" | "charges" | null;
 
 interface TripDialogsProps {
   trip: TripDetail;
@@ -21,7 +22,7 @@ interface TripDialogsProps {
 // cancel it or swap its haulier — shared by the consignment page and the trip page.
 export const TripDialogs = ({ trip, dialog, onClose, onSwapped }: TripDialogsProps) => {
   const toast = useToast();
-  const { print, send, confirm, cancel, releaseCover } = useTrip(trip.id);
+  const { print, send, confirm, cancel, releaseCover, setCharges } = useTrip(trip.id);
   const reportAndRethrow = (what: string) => (e: unknown) => {
     toast.error(`${what}: ${apiErrorMessage(e)}`);
     throw e;
@@ -56,6 +57,19 @@ export const TripDialogs = ({ trip, dialog, onClose, onSwapped }: TripDialogsPro
           releaseCover(reason)
             .then(() => toast.success(`${trip.ref} released above the cover`))
             .catch(reportAndRethrow("Could not release it"))
+        }
+      />
+    );
+  }
+  if (dialog === "charges") {
+    return (
+      <TripChargesModal
+        trip={trip}
+        onClose={onClose}
+        onSave={(req) =>
+          setCharges(req)
+            .then(() => toast.success(`Charges on ${trip.ref} saved`))
+            .catch(reportAndRethrow("Could not save the charges"))
         }
       />
     );

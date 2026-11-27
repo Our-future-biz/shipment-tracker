@@ -1,4 +1,6 @@
 import log from "encore.dev/log";
+import { CHARGE_LABEL, chargesText, type ChargeMoney, type TripChargeKind, type TripCharges } from "../lib/tripCharges";
+import { cleanCharges, type ChargeInput } from "../lib/tripChargeRules";
 import { changedFieldsText, driverValuesNotKept } from "../lib/retention";
 import { APIError } from "encore.dev/api";
 import { inTx } from "../db/db";
@@ -10,6 +12,7 @@ import { tripCoverOf } from "./cover.service";
 import { screeningsOf } from "./screeningRead";
 import { haulierRepository } from "../repositories/haulier.repository";
 import { truckingOutboxRepository, type TruckingOutboxInput } from "../repositories/truckingOutbox.repository";
+import { haulierInvoiceRepository } from "../repositories/haulierInvoice.repository";
 import { appendEvent, listEvents } from "../repositories/event.repository";
 import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { ConsignmentDetail, PricedSide, PriceSnapshot, TripDetail, TripListItem, TripPriceInput, TripCancelCause, TripQueueCounts, TripStatus } from "../interfaces/interfaces";
@@ -34,7 +37,7 @@ import { eventItem, factsOf, tripDetail, tripListItem, type HaulierAssessment, t
 import { capacityOf, tripFill } from "../lib/ltlRules";
 import { avizaceWarnings } from "../lib/avizaceRules";
 import { tripQueues } from "../lib/tripQueues";
-import { buyCosts, noCosts, plannedUpdate, tripSourceRef } from "../lib/truckingLinks";
+import { buyCosts, customerChargeCosts, noCosts, plannedUpdate, tripSourceRef } from "../lib/truckingLinks";
 import { userName } from "../lib/users";
 import { assess, haulierService, toProfile } from "./haulier.service";
 import { consignmentService, manualSnapshot, owed, rateRequestOf, snapshotOf } from "./consignment.service";
@@ -405,6 +408,72 @@ class TripService {
    * consignment goes back to BOOKED (a swap then plans it with the next haulier); the haulier's link
    * is revoked and the buy lines removed.
    */
+  /**
+   * A manager records what a full-truck trip that did not run as booked costs (Owl Council 3, R7 · H6):
+   * a cancelled trip - what the haulier invoices instead of its price - or goods returned after
+   * loading - what it invoices on top. Either way what the customer is charged, and a reason. The
+   * job's buying row and a selling line follow; the haulier's part is what its invoice is matched
+   * against, and is fixed once the trip is on a haulier invoice.
+   */
+  async setCharges(actor: Actor, id: string, input: { haulier?: ChargeInput | null; customer?: ChargeInput | null; reason?: unknown; version?: unknown }): Promise<TripDetail> {
+    requireManager(actor.role, "record charges for a cancelled trip or a return");
+    const companyId = actor.companyID;
+    const trip = await this.load(companyId, id);
+    if (!Number.isInteger(input.version) || input.version !== trip.version) throw APIError.aborted(TRIP_CONFLICT);
+    if (trip.kind !== "FTL") throw APIError.failedPrecondition("Charges are recorded on a full-truck trip");
+    const onTrip = await consignmentRepository.findByTrip(companyId, id);
+    const kind: TripChargeKind | null = trip.cancelledAt ? "CANCELLED" : onTrip?.returned ? "RETURNED" : null;
+    if (!kind) throw APIError.failedPrecondition("Charges are for a cancelled trip or goods returned after loading");
+    const bookingId = kind === "CANCELLED" ? (trip.cancelledConsignmentId ?? onTrip?.id ?? null) : onTrip!.id;
+    const c = bookingId ? (onTrip?.id === bookingId ? onTrip : await consignmentRepository.find(companyId, bookingId)) : null;
+    if (!c) throw APIError.failedPrecondition("The booking this trip carried is not known: charges cannot be recorded");
+    const clean = cleanCharges(input, { kind, buyCurrency: trip.buy?.currency ?? null, internal: c.internal });
+    const before = trip.charges ?? null;
+    const sameHaulier = JSON.stringify(before?.haulier ? { a: before.haulier.amount, c: before.haulier.currency } : null) === JSON.stringify(clean.haulier ? { a: clean.haulier.amount, c: clean.haulier.currency } : null);
+    if (!sameHaulier) {
+      const used = (await haulierInvoiceRepository.targetUses(companyId, [{ kind: "TRIP", id }])).find((u) => u.status !== "REJECTED");
+      if (used) throw APIError.failedPrecondition(`The trip is on haulier invoice ${used.invoiceNumber}: the haulier's charge can no longer change`);
+    }
+    const today = businessDay(new Date());
+    const money = async (m: { amount: number; currency: "CZK" | "EUR" } | null): Promise<ChargeMoney | null> =>
+      m ? { ...m, amountCzk: m.currency === "CZK" ? m.amount : (await manualSnapshot(m.amount, m.currency, clean.reason, null, today)).totalCzk } : null;
+    const by = await userName(actor.userID);
+    const charges: TripCharges = {
+      kind,
+      haulier: sameHaulier && before ? before.haulier : await money(clean.haulier),
+      customer: await money(clean.customer),
+      reason: clean.reason,
+      by,
+      at: new Date().toISOString(),
+      consignmentId: c.id,
+      consignmentRef: c.ref,
+    };
+    await inTx(async (tx) => {
+      const row = await tripRepository.update(tx, companyId, id, { charges }, { version: trip.version });
+      if (!row) throw APIError.aborted(TRIP_CONFLICT);
+      // The job's buying row follows the haulier's part (a job billed internally keeps it in Trucking's ledger).
+      const owes = [owed(actor, c, "costs", customerChargeCosts(id, trip.ref, charges))];
+      if (!c.internal) owes.unshift(owed(actor, c, "costs", buyCosts(row)));
+      await truckingOutboxRepository.enqueue(tx, companyId, owes);
+      if (kind === "RETURNED") await consignmentRepository.removeNotices(tx, companyId, c.id, [`returned:${c.id}`]);
+      await appendEvent(tx, companyId, {
+        kind: "trip_charges_set",
+        tripId: id,
+        consignmentId: c.id,
+        customerId: trip.haulierCustomerId,
+        byUserId: actor.userID || null,
+        byName: by,
+        payload: {
+          changes: { charges: { before, after: charges } },
+          reason: clean.reason,
+          summary: `${CHARGE_LABEL[kind]} on trip ${trip.ref}: ${chargesText(charges)} — ${clean.reason}`,
+        },
+      });
+    });
+    await deliverDue(c.id);
+    return this.get(actor, id);
+  }
+
   async cancel(actor: Actor, id: string, reason: unknown, cause: unknown, swap = false): Promise<TripDetail> {
     const why = cleanReason(reason, swap ? "a reason for the swap" : "a reason for the cancellation");
     const because = cleanCancelCause(cause);
@@ -423,7 +492,7 @@ class TripService {
         tx,
         companyId,
         id,
-        { cancelledAt: now, cancelledBy: by, cancelReason: why, cancelCause: because, status: "CANCELLED" },
+        { cancelledAt: now, cancelledBy: by, cancelReason: why, cancelCause: because, status: "CANCELLED", cancelledConsignmentId: c?.id ?? null },
         { live: true, version: trip.version },
       );
       if (!row) throw APIError.aborted(TRIP_CONFLICT);

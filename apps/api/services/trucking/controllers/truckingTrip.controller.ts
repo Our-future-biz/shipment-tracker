@@ -97,6 +97,26 @@ export const truckingTripCoverRelease = api(
   },
 );
 
+interface TruckingTripChargesRequest {
+  id: string;
+  /** What the haulier invoices: instead of the price (a cancelled trip) or on top of it (a return); null = nothing */
+  haulier?: { amount: number; currency: "CZK" | "EUR" } | null;
+  /** What we charge the customer; null = nothing */
+  customer?: { amount: number; currency: "CZK" | "EUR" } | null;
+  /** 3 to 500 characters */
+  reason: string;
+  /** The trip's version as read */
+  version: number;
+}
+
+// A manager records what a cancelled full-truck trip or a return after loading costs (Owl Council 3, R7 · H6).
+export const truckingTripCharges = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/trips/:id/charges" },
+  async ({ id, ...input }: TruckingTripChargesRequest): Promise<TruckingTripResponse> => {
+    return { trip: await tripService.setCharges(requireRole(), id, input) };
+  },
+);
+
 interface TruckingTripCancelRequest {
   id: string;
   reason: string;

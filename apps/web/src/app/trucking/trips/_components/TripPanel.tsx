@@ -1,5 +1,6 @@
 "use client";
 
+import { chargesLine } from "../../_lib/tripCharges";
 import Link from "next/link";
 import { Tooltip } from "antd";
 import { PushpinFilled } from "@ant-design/icons";
@@ -129,6 +130,23 @@ export const TripPanel = ({ trip, actions, manager = false, linkToTrip = false, 
           {trip.haulierIssues.length > 0 && <HaulierIssueList issues={trip.haulierIssues} />}
           <TripCoverLine trip={trip} manager={manager} closed={closed} onRelease={() => onDialog("coverRelease")} />
           <TripVehicleForm trip={trip} readOnly={closed} />
+          {/* A truck that did not run as booked: what the haulier and the customer are charged (Owl Council 3, R7 · H6). */}
+          {(trip.charges || trip.canCharge) && (
+            <div className="flex flex-wrap items-baseline gap-2 rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-900">
+              <span className="min-w-0 flex-1">
+                {trip.charges
+                  ? `${chargesLine(trip.charges)} — “${trip.charges.reason}” · ${trip.charges.by} ${businessDateTime(trip.charges.at)}`
+                  : trip.status === "CANCELLED"
+                    ? "No cancellation charges recorded: if the haulier charges for the cancelled truck, or the customer is to pay, a manager records it."
+                    : "The goods go back to the sender: a manager records what the haulier and the customer are charged."}
+              </span>
+              {trip.canCharge && manager && (
+                <button type="button" className={btnDefault} onClick={() => onDialog("charges")}>
+                  Charges…
+                </button>
+              )}
+            </div>
+          )}
           {trip.personalDataClearedAt && (
             <p className={`m-0 ${HINT}`}>The driver&apos;s name and phone were removed {businessDateTime(trip.personalDataClearedAt)} (kept 12 months after the delivery).</p>
           )}

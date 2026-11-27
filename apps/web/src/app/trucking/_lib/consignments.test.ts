@@ -28,9 +28,9 @@ import {
 import { formatPsc } from "./hauliers";
 
 const NO_STAMPS = { confirmed: null, pickedUp: null, delivered: null, podReceived: null };
-const MANAGER = { canCancel: true, canApproveMargin: true, ownMargin: false, canVoidStamp: true, canVoidConfirmation: true };
+const MANAGER = { canCancel: true, canApproveMargin: true, ownMargin: false, canVoidStamp: true, canVoidConfirmation: true, canReturn: false };
 // Any user cancels and voids the haulier's confirmation before the pick-up (Owl Council 3, D7).
-const USER = { canCancel: true, canApproveMargin: false, ownMargin: false, canVoidStamp: false, canVoidConfirmation: true };
+const USER = { canCancel: true, canApproveMargin: false, ownMargin: false, canVoidStamp: false, canVoidConfirmation: true, canReturn: false };
 
 type ActionInput = Parameters<typeof consignmentActions>[0];
 const consignment = (status: ConsignmentStatus, extra: Partial<ActionInput> = {}): ActionInput => ({

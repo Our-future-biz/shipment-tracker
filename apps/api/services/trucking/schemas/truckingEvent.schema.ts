@@ -29,6 +29,8 @@ export type TruckingEventKind =
   | "trip_created"
   | "trip_updated"
   | "trip_cancelled"
+  | "trip_charges_set"
+  | "consignment_returned"
   | "transport_order_printed"
   | "transport_order_sent"
   | "transport_order_confirmed"

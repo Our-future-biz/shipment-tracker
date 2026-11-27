@@ -1,4 +1,5 @@
 import type { PriceSnapshot } from "../interfaces/interfaces";
+import { CHARGE_LABEL, chargedPrice, type TripCharges } from "./tripCharges";
 
 // What Trucking owes the other services, as outbox payloads: the dates and plate written to the
 // job (ShipmentUpdate fields), and the lines it keeps in the job's Costs Breakdown. Pure.
@@ -76,10 +77,22 @@ export function sellCosts(consignment: { id: string; ref: string; sell: PriceSna
   };
 }
 
-/** What the haulier is paid for a trip (buying side, estimate); none when it has no price. */
-export function buyCosts(trip: { id: string; ref: string; buy: PriceSnapshot | null; haulierCustomerId: string; haulierName: string }): CostsPayload {
+/**
+ * What the haulier is paid for a trip (buying side, estimate); none when it has no price. A cancelled
+ * trip's cancellation charge and a return's extra line count (Owl Council 3, R7 · H6).
+ */
+export function buyCosts(trip: {
+  id: string;
+  ref: string;
+  buy: PriceSnapshot | null;
+  haulierCustomerId: string;
+  haulierName: string;
+  cancelledAt?: Date | null;
+  charges?: TripCharges | null;
+}): CostsPayload {
   const vendor = { name: trip.haulierName, id: trip.haulierCustomerId };
-  return { sourceRef: tripSourceRef(trip.id), buying: trip.buy ? lines(trip.ref, trip.buy, vendor) : [], selling: [] };
+  const price = chargedPrice({ buy: trip.buy, cancelledAt: trip.cancelledAt ?? null, charges: trip.charges ?? null });
+  return { sourceRef: tripSourceRef(trip.id), buying: price ? lines(trip.ref, price, vendor) : [], selling: [] };
 }
 
 /** Removes a consignment's / a trip's lines (a selling set already invoiced gets a negative difference line, named by `label`). */
@@ -185,4 +198,26 @@ export function exceptionCosts(e: { id: string }, consignmentRef: string, text: 
     haulierId: null,
   };
   return { sourceRef: exceptionSourceRef(e.id), buying: [], selling: [line], differenceLabel: differenceLabel(`${consignmentRef} · ${text}`) };
+}
+
+/** The sourceRef of a trip's customer charge in the job's Costs Breakdown. */
+export const tripChargesSourceRef = (tripId: string) => `trucking:trip-charges:${tripId}`;
+
+/** The customer's charge as a selling line on the job ("TCZ… · Cancellation charge (LCZ…)"); empty lists remove it. */
+export function customerChargeCosts(tripId: string, tripRef: string, charges: TripCharges | null): CostsPayload {
+  const sourceRef = tripChargesSourceRef(tripId);
+  if (!charges?.customer) return { sourceRef, buying: [], selling: [], differenceLabel: differenceLabel(`${charges?.consignmentRef ?? tripRef} · ${CHARGE_LABEL[charges?.kind ?? "CANCELLED"]}`) };
+  const c = charges.customer;
+  const line: CostLinePush = {
+    chargeCode: "road_freight",
+    description: `${priceLineDescription(charges.consignmentRef, CHARGE_LABEL[charges.kind])} (${tripRef})`,
+    qty: 1,
+    unit: "",
+    unitPrice: c.amount,
+    amount: c.amount,
+    currency: c.currency,
+    vendor: "",
+    haulierId: null,
+  };
+  return { sourceRef, buying: [], selling: [line], differenceLabel: differenceLabel(`${charges.consignmentRef} · ${CHARGE_LABEL[charges.kind]}`) };
 }

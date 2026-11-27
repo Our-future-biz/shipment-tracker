@@ -1,6 +1,8 @@
 // Plain interfaces for controllers and the web client. Never import Drizzle table types here —
 // Encore's parser cannot resolve the $inferSelect generic chain.
 
+import type { ReturnRecord, TripCharges } from "../lib/tripCharges";
+export type { ChargeMoney, ReturnRecord, TripChargeKind, TripCharges } from "../lib/tripCharges";
 import type { AvizaceRecord, DeliveryException, WarehouseExceptionItem } from "./avizace.interfaces";
 
 export type ServiceLevelCode = "D1" | "D2" | "D3" | "D4" | "EXP_SAMEDAY" | "EXP_1000" | "EXP_1200" | "EXP_FIXED";
@@ -888,7 +890,7 @@ export interface PriceSnapshot {
 }
 
 /** Why a notice is on a consignment. */
-export type ConsignmentNoticeCode = "PRICE_CHANGE_AFTER_INVOICE" | "HAULIER_CREDIT" | "INTERNAL_NOT_PRICED";
+export type ConsignmentNoticeCode = "PRICE_CHANGE_AFTER_INVOICE" | "HAULIER_CREDIT" | "INTERNAL_NOT_PRICED" | "RETURNED_TO_SENDER";
 
 /** Something that needs someone's look and no state shows; it stays in Needs attention until a manager clears it. */
 export interface ConsignmentNotice {
@@ -996,6 +998,8 @@ export interface ConsignmentDetail extends ConsignmentListItem {
   delivery: Stop;
   /** When the stop contacts were removed after the retention period (Owl Council 3, D29); null while kept */
   personalDataClearedAt: string | null;
+  /** The goods went back to the sender after loading (Owl Council 3, R7 · H6); null otherwise */
+  returned: ReturnRecord | null;
   load: LoadInput;
   /** The customer's price; null when not priced, and for an internal consignment (billed from the Internal tariff) */
   sell: PriceSnapshot | null;
@@ -1018,6 +1022,8 @@ export interface ConsignmentDetail extends ConsignmentListItem {
     canVoidStamp: boolean;
     /** Any user: voids the haulier's confirmation before the pick-up */
     canVoidConfirmation: boolean;
+    /** Any user: a full truck picked up, not delivered, goes back to the sender (Owl Council 3, R7 · H6) */
+    canReturn: boolean;
   };
   /** Phase 6: the avizace recorded last (null = none) */
   avizace: AvizaceRecord | null;
@@ -1084,6 +1090,10 @@ export interface TripDetail {
   conditionsAccepted: ConditionsAcceptance | null;
   /** When the driver's name and phone were removed after the retention period (D29); null while kept */
   personalDataClearedAt: string | null;
+  /** What the haulier and the customer are charged for a cancelled trip or a return (Owl Council 3, R7 · H6); null = none */
+  charges: TripCharges | null;
+  /** A manager may record charges now: a cancelled FTL trip, or one whose goods went back after loading */
+  canCharge: boolean;
   /** Set once the trip is cancelled: who, when, why and the cause (null when not asked) */
   cancellation: { at: string; by: string; reason: string; cause: TripCancelCause | null } | null;
 }

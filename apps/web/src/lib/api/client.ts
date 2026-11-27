@@ -6039,6 +6039,8 @@ export namespace trucking {
             this.truckingTripAssignLegs = this.truckingTripAssignLegs.bind(this)
             this.truckingTripCancel = this.truckingTripCancel.bind(this)
             this.truckingTripCoverRelease = this.truckingTripCoverRelease.bind(this)
+            this.truckingTripCharges = this.truckingTripCharges.bind(this)
+            this.truckingConsignmentReturn = this.truckingConsignmentReturn.bind(this)
             this.truckingTransportOrderCopy = this.truckingTransportOrderCopy.bind(this)
             this.truckingBell = this.truckingBell.bind(this)
             this.truckingBellRead = this.truckingBellRead.bind(this)
@@ -6320,6 +6322,15 @@ export namespace trucking {
         /**
          * Cancels a consignment (manager), refused after the pick-up; its trip and Trucking cost lines go with it.
          */
+        /**
+         * The goods go back to the sender after loading (any user, with the reason; Owl Council 3, R7 · H6).
+         */
+        public async truckingConsignmentReturn(id: string, params: controllers.TruckingConsignmentReasonRequest): Promise<controllers.TruckingConsignmentResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/return`, JSON.stringify(params))
+            return await resp.json() as controllers.TruckingConsignmentResponse
+        }
+
         public async truckingConsignmentCancel(id: string, params: controllers.TruckingConsignmentReasonRequest): Promise<controllers.TruckingConsignmentResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/cancel`, JSON.stringify(params))
@@ -7096,6 +7107,15 @@ export namespace trucking {
         /**
          * A manager releases a truck whose goods are worth more than its haulier's approved cargo cover (Owl Council 3, D25).
          */
+        /**
+         * A manager records what a cancelled full-truck trip or a return after loading costs (Owl Council 3, R7 · H6).
+         */
+        public async truckingTripCharges(id: string, params: controllers.TruckingTripChargesRequest): Promise<controllers.TruckingTripResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/trips/${encodeURIComponent(id)}/charges`, JSON.stringify(params))
+            return await resp.json() as controllers.TruckingTripResponse
+        }
+
         public async truckingTripCoverRelease(id: string, params: controllers.TruckingTripCoverReleaseRequest): Promise<controllers.TruckingTripResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/trips/${encodeURIComponent(id)}/cover-release`, JSON.stringify(params))
@@ -15658,6 +15678,34 @@ export namespace controllers {
         mobile: string
     }
 
+    export interface TruckingTripChargesRequest {
+        /**
+         * What the haulier invoices: instead of the price (a cancelled trip) or on top of it (a return); null = nothing
+         */
+        haulier?: {
+            amount: number
+            currency: "CZK" | "EUR"
+        } | null
+
+        /**
+         * What we charge the customer; null = nothing
+         */
+        customer?: {
+            amount: number
+            currency: "CZK" | "EUR"
+        } | null
+
+        /**
+         * 3 to 500 characters
+         */
+        reason: string
+
+        /**
+         * The trip's version as read
+         */
+        version: number
+    }
+
     export interface TruckingTripCoverReleaseRequest {
         /**
          * Why the goods may go above the haulier's cover (extra cover bought, say): 3 to 500 characters
@@ -18846,6 +18894,11 @@ export namespace interfaces {
          */
         personalDataClearedAt: string | null
 
+        /**
+         * The goods went back to the sender after loading (Owl Council 3, R7 · H6); null otherwise
+         */
+        returned: ReturnRecord | null
+
         load: LoadInput
         /**
          * The customer's price; null when not priced, and for an internal consignment (billed from the Internal tariff)
@@ -18909,6 +18962,11 @@ export namespace interfaces {
              * Any user: voids the haulier's confirmation before the pick-up
              */
             canVoidConfirmation: boolean
+
+            /**
+             * Any user: a full truck picked up, not delivered, goes back to the sender (Owl Council 3, R7 · H6)
+             */
+            canReturn: boolean
         }
         /**
          * Phase 6: the avizace recorded last (null = none)
@@ -19163,7 +19221,7 @@ export namespace interfaces {
     /**
      * Why a notice is on a consignment.
      */
-    export type ConsignmentNoticeCode = "PRICE_CHANGE_AFTER_INVOICE" | "HAULIER_CREDIT" | "INTERNAL_NOT_PRICED"
+    export type ConsignmentNoticeCode = "PRICE_CHANGE_AFTER_INVOICE" | "HAULIER_CREDIT" | "INTERNAL_NOT_PRICED" | "RETURNED_TO_SENDER"
 
     export type ConsignmentPriceInput = {
         source: "TARIFF"
@@ -31340,6 +31398,16 @@ export namespace interfaces {
         personalDataClearedAt: string | null
 
         /**
+         * What the haulier and the customer are charged for a cancelled trip or a return (Owl Council 3, R7 · H6); null = none
+         */
+        charges: TripCharges | null
+
+        /**
+         * A manager may record charges now: a cancelled FTL trip, or one whose goods went back after loading
+         */
+        canCharge: boolean
+
+        /**
          * The order changed after it was sent and is to be sent again: when, and what changed (Owl Council 3, R5 · S2)
          */
         orderChanged: {
@@ -31472,6 +31540,38 @@ export namespace interfaces {
     /**
      * The haulier's acceptance of our carrier conditions at Confirm (Owl Council 3, D27).
      */
+    export interface ChargeMoney {
+        amount: number
+        currency: "CZK" | "EUR"
+        /**
+         * In CZK at the ČNB rate of the day it was recorded
+         */
+        amountCzk: number
+    }
+
+    export type TripChargeKind = "CANCELLED" | "RETURNED"
+
+    export interface TripCharges {
+        kind: TripChargeKind
+        haulier: ChargeMoney | null
+        customer: ChargeMoney | null
+        reason: string
+        by: string
+        at: string
+        consignmentId: string
+        consignmentRef: string
+    }
+
+    /**
+     * Goods sent back to the sender after loading: when, by whom, why, and where they were going.
+     */
+    export interface ReturnRecord {
+        at: string
+        by: string
+        reason: string
+        delivery: Stop
+    }
+
     export interface ConditionsAcceptance {
         version: number
         at: string

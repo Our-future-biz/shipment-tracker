@@ -224,7 +224,14 @@ vi.mock("../repositories/haulierInvoice.repository", () => {
           .sort((a, b) => String(a.dueDate ?? "9999").localeCompare(String(b.dueDate ?? "9999")))
           .slice(0, limit),
       ),
-      doneTrips: vi.fn(async (_c: string, h: string) => mem.trips.filter((t) => t.haulierCustomerId === h && t.status === "DONE" && !t.cancelledAt && t.buy)),
+      doneTrips: vi.fn(async (_c: string, h: string) =>
+        mem.trips.filter(
+          (t) =>
+            t.haulierCustomerId === h &&
+            ((t.status === "DONE" && !t.cancelledAt && t.buy) ||
+              (t.cancelledAt && t.kind === "FTL" && (t as { charges?: { kind: string; haulier: unknown } }).charges?.kind === "CANCELLED" && (t as { charges?: { haulier: unknown } }).charges?.haulier)),
+        ),
+      ),
       donePartnerLegs: vi.fn(async (_c: string, h: string) =>
         mem.legs
           .filter((l) => l.haulierCustomerId === h && l.kind === "DELIVERY" && !l.tripId && l.status === "DONE" && l.buy)
@@ -661,6 +668,23 @@ describe("candidates", () => {
     ]);
     expect(await haulierInvoiceService.candidates(user, H2)).toEqual([expect.objectContaining({ ref: "LCZ2026000004" })]);
     await expect(haulierInvoiceService.candidates(user, "x")).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+});
+
+describe("a cancelled trip with a cancellation charge (Owl Council 3, R7 · H6)", () => {
+  it("is invoiced for its charge alone, and a cancelled trip without one is not invoiceable", async () => {
+    const id = randomUUID();
+    const charges = { kind: "CANCELLED", haulier: { amount: 600, currency: "CZK", amountCzk: 600 }, customer: null, reason: "Late cancel", by: "Jana", at: "2026-10-05T10:00:00Z", consignmentId: randomUUID(), consignmentRef: "TCZ2026000099" };
+    mem.trips.push({ id, ref: "LCZ2026000010", kind: "FTL", status: "CANCELLED", haulierCustomerId: H, cancelledAt: new Date(Date.now() - 3 * 86_400_000), plannedPickupDate: "2026-10-05", buy: snapshot([1000]), charges } as never);
+    const listed = await haulierInvoiceService.candidates(user, H);
+    expect(listed).toContainEqual(expect.objectContaining({ id, ref: "LCZ2026000010 (cancelled)", expected: 600, currency: "CZK" }));
+    const inv = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 60", totalNet: 600, vatAmount: 126, lines: [{ targetKind: "TRIP", targetId: id, invoiced: 600, note: "" }] }));
+    expect(inv.lines[0]).toMatchObject({ expected: 600, difference: 0 });
+    // Without a charge, a cancelled trip cannot be on an invoice.
+    (mem.trips.find((t) => t.id === id) as unknown as { charges: unknown }).charges = { ...charges, haulier: null };
+    await expect(haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 61", totalNet: 600, vatAmount: 126, lines: [{ targetKind: "TRIP", targetId: id, invoiced: 600, note: "" }] }))).rejects.toMatchObject({
+      message: "Line 1: trip LCZ2026000010 is not done",
+    });
   });
 });
 

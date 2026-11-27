@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { chargedPrice, invoiceableCancelled } from "../lib/tripCharges";
 import log from "encore.dev/log";
 import { APIError, ErrCode } from "encore.dev/api";
 import { customers, shipments } from "~encore/clients";
@@ -454,8 +455,9 @@ class HaulierInvoiceService {
         if (!t) throw bad(`Line ${n}: trip not found`);
         ref = t.ref;
         if (t.haulierCustomerId !== haulierId) throw bad(`Line ${n}: trip ${ref} was run by another haulier`);
-        if (t.cancelledAt || t.status !== "DONE") throw bad(`Line ${n}: trip ${ref} is not done`);
-        buy = t.buy;
+        // A cancelled trip is invoiced for its cancellation charge only (Owl Council 3, R7 · H6).
+        if (!invoiceableCancelled(t) && (t.cancelledAt || t.status !== "DONE")) throw bad(`Line ${n}: trip ${ref} is not done`);
+        buy = chargedPrice(t);
         repriced = !!t.buyRepricedAt;
         proof = { tripKind: t.kind };
       } else {
@@ -544,11 +546,16 @@ class HaulierInvoiceService {
       return { kind, id, tripKind: null, ref: partnerLegRef(c?.ref ?? ""), buy: leg.buy, jobs: c ? [{ shipmentId: c.shipmentId, consignmentId: c.id, weight: 1, internal: c.internal }] : [] };
     }
     const trip = await tripRepository.find(companyId, id);
-    if (!trip?.buy) return null;
+    if (!trip) return null;
     if (trip.kind === "FTL") {
-      const c = await consignmentRepository.findByTrip(companyId, trip.id);
-      return { kind, id, tripKind: "FTL", ref: trip.ref, buy: trip.buy, jobs: c ? [{ shipmentId: c.shipmentId, consignmentId: c.id, weight: 1, internal: c.internal }] : [] };
+      // A cancelled trip's charge goes to the job of the booking it carried; a return's extra line with the price (R7 · H6).
+      const price = chargedPrice(trip);
+      if (!price) return null;
+      const bookingId = trip.cancelledAt ? (trip.charges?.consignmentId ?? trip.cancelledConsignmentId) : null;
+      const c = bookingId ? ((await consignmentRepository.findMany(companyId, [bookingId]))[0] ?? null) : await consignmentRepository.findByTrip(companyId, trip.id);
+      return { kind, id, tripKind: "FTL", ref: trip.ref, buy: price, jobs: c ? [{ shipmentId: c.shipmentId, consignmentId: c.id, weight: 1, internal: c.internal }] : [] };
     }
+    if (!trip.buy) return null;
     // LTL: each job weighs its part of the estimate (Σ its legs' cost shares).
     const legs = await legRepository.forTrips(companyId, [trip.id]);
     const consignments = await consignmentRepository.findMany(companyId, [...new Set(legs.map((l) => l.consignmentId))]);
@@ -644,7 +651,7 @@ class HaulierInvoiceService {
       tripRepository.findMany(companyId, resolved.filter((r) => r.input.targetKind === "TRIP").map((r) => r.input.targetId), tx),
       legRepository.findMany(companyId, resolved.filter((r) => r.input.targetKind === "PARTNER_LEG").map((r) => r.input.targetId), tx),
     ]);
-    const buyNow = new Map([...trips, ...legs].map((x) => [x.id, x.buy?.total ?? null]));
+    const buyNow = new Map([...trips.map((t) => [t.id, chargedPrice(t)?.total ?? null] as const), ...legs.map((l) => [l.id, l.buy?.total ?? null] as const)]);
     const moved = resolved.find((r) => buyNow.get(r.input.targetId) !== r.buyTotal);
     if (moved) throw APIError.aborted(`The price of ${moved.ref} was changed meanwhile. Reload and try again.`);
     const dup = await haulierInvoiceRepository.findByNumber(tx, companyId, haulierId, clean.invoiceNumberKey, exceptId);
@@ -1433,7 +1440,11 @@ class HaulierInvoiceService {
       haulierInvoiceRepository.donePartnerLegs(companyId, haulierCustomerId),
     ]);
     const all: (Omit<HaulierInvoiceCandidate, "claimed" | "claimOpen" | "expected" | "alreadyInvoiced"> & { cost: number })[] = [
-      ...trips.map((t) => ({ kind: "TRIP" as const, id: t.id, ref: t.ref, date: t.plannedPickupDate, cost: t.buy!.total, currency: t.buy!.currency })),
+      ...trips.flatMap((t) => {
+        // A cancelled trip with a cancellation charge is invoiced for the charge (R7 · H6).
+        const price = chargedPrice(t);
+        return price ? [{ kind: "TRIP" as const, id: t.id, ref: t.cancelledAt ? `${t.ref} (cancelled)` : t.ref, date: t.plannedPickupDate, cost: price.total, currency: price.currency }] : [];
+      }),
       ...legs.map(({ leg, consignment: c }) => ({
         kind: "PARTNER_LEG" as const,
         id: leg.id,

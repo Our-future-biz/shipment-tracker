@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import type { ReturnRecord, TripCharges } from "../lib/tripCharges";
 import { pgTable, text, integer, numeric, date, boolean, jsonb, uuid, timestamp, index, uniqueIndex, check, primaryKey, foreignKey } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import { LETTERED_SALES_REFERENCE, PLAIN_SALES_REFERENCE_REPLACEMENT } from "../../../lib/salesReference";
@@ -143,6 +144,8 @@ export const truckingConsignmentTable = pgTable(
     notices: jsonb("notices").$type<ConsignmentNotice[]>().notNull().default([]),
     /** Phase 6: the avizace recorded last */
     avizace: jsonb("avizace").$type<AvizaceRecord>(),
+    /** The goods went back to the sender after loading (Owl Council 3, R7 · H6); the delivery stop is the sender since */
+    returned: jsonb("returned").$type<ReturnRecord>(),
     /** The stop contacts and the delivery notice's contact were removed after the retention period (Owl Council 3, D29) */
     personalDataClearedAt: timestamp("personal_data_cleared_at", { withTimezone: true }),
     version: integer("version").notNull().default(1),
@@ -260,6 +263,10 @@ export const truckingTripTable = pgTable(
     /** Why it was cancelled or its haulier swapped (Owl Council 3, M2 · R6): HAULIER counts on the haulier's scorecard */
     cancelCause: text("cancel_cause").$type<TripCancelCause>(),
     createdByUserId: uuid("created_by_user_id"),
+    /** What the haulier and the customer are charged for a cancelled trip or a return (Owl Council 3, R7 · H6); null = none */
+    charges: jsonb("charges").$type<TripCharges>(),
+    /** The booking the trip carried when it was cancelled (its job gets the charges) */
+    cancelledConsignmentId: uuid("cancelled_consignment_id"),
     /** The driver's name and phone were removed after the retention period (Owl Council 3, D29) */
     personalDataClearedAt: timestamp("personal_data_cleared_at", { withTimezone: true }),
     version: integer("version").notNull().default(1),

@@ -224,9 +224,11 @@ export function detail(
       ownMargin: own,
       canVoidStamp: viewer.manager && !c.cancelledAt,
       canVoidConfirmation: !c.cancelledAt && !c.pickedUpAt,
+      canReturn: c.scope === "FTL" && !!c.pickedUpAt && !c.deliveredAt && !c.cancelledAt && !c.returned && !!c.tripId,
     },
     avizace: c.avizace,
     personalDataClearedAt: c.personalDataClearedAt ? c.personalDataClearedAt.toISOString() : null,
+    returned: c.returned ?? null,
     exceptions,
     warehouseExceptions,
     notices: c.notices ?? [],
@@ -298,7 +300,7 @@ const stampOf = (at: Date | null, by: string | null) => (at ? { at: at.toISOStri
 
 export function tripDetail(
   t: TruckingTripRecord,
-  consignments: { id: string; ref: string }[],
+  consignments: { id: string; ref: string; returned?: unknown }[],
   haulier: HaulierAssessment,
   link: TruckingHaulierLinkRecord | null,
   events: TruckingEventItem[],
@@ -320,6 +322,9 @@ export function tripDetail(
     cover,
     conditionsAccepted: t.conditionsAccepted ?? null,
     personalDataClearedAt: t.personalDataClearedAt ? t.personalDataClearedAt.toISOString() : null,
+    charges: t.charges ?? null,
+    // A cancelled full-truck trip, or one whose goods went back after loading (R7 · H6); the screen offers it to managers.
+    canCharge: t.kind === "FTL" && (!!t.cancelledAt || consignments.some((c) => !!c.returned)),
     orderCopies: (t.orderCopies ?? []).map((x) => ({ id: x.id, at: x.at, by: x.by, fileName: x.fileName, sha256: x.sha256, sizeBytes: x.sizeBytes })),
     orderChanged: t.orderChangedAt ? { at: t.orderChangedAt.toISOString(), changes: t.orderChanges ?? [] } : null,
     cancellation: t.cancelledAt ? { at: t.cancelledAt.toISOString(), by: t.cancelledBy ?? "", reason: t.cancelReason ?? "", cause: t.cancelCause ?? null } : null,

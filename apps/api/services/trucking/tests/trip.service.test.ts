@@ -30,9 +30,12 @@ vi.mock("../services/settings.service", async () => {
 });
 vi.mock("../services/truckingOutbox.service", () => ({ deliverDue: vi.fn(async () => ({ sent: 0, retry: 0, failed: 0 })) }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
+vi.mock("../repositories/haulierInvoice.repository", () => ({ haulierInvoiceRepository: { targetUses: vi.fn(async () => []) } }));
 
 import { NOT_KEPT } from "../lib/retention";
 import { tripService } from "../services/trip.service";
+import { consignmentService } from "../services/consignment.service";
+import { haulierInvoiceRepository } from "../repositories/haulierInvoice.repository";
 import { haulierService } from "../services/haulier.service";
 import { eurRate, rateService } from "../services/rate.service";
 import { consignmentRepository } from "../repositories/consignment.repository";
@@ -318,5 +321,66 @@ describe("trip update and cancel", () => {
     expect(store.consignments[0]).toMatchObject({ status: "BOOKED", tripId: null });
     const again = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
     expect(again.trip.status).not.toBe("CANCELLED");
+  });
+});
+
+describe("a truck that did not run as booked (Owl Council 3, R7 · H6)", () => {
+  const charges = (over: Record<string, unknown> = {}) => ({ haulier: { amount: 3500, currency: "CZK" as const }, customer: { amount: 4000, currency: "CZK" as const }, reason: "Cancelled the evening before loading", ...over });
+
+  it("a manager records a cancelled trip's charges: the haulier's charge replaces the price on the job, the customer is charged, the trip is invoiceable", async () => {
+    const c = await booked();
+    const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    await tripService.cancel(user, trip.id, "Customer called it off", "CUSTOMER");
+    expect(store.trips[0]).toMatchObject({ cancelledConsignmentId: c.id });
+    const version = store.trips[0]!.version;
+    await expect(tripService.setCharges(user, trip.id, { ...charges(), version })).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(tripService.setCharges(manager, trip.id, { ...charges({ reason: "" }), version })).rejects.toMatchObject({ code: "invalid_argument" });
+    const t = await tripService.setCharges(manager, trip.id, { ...charges(), version });
+    expect(t.charges).toMatchObject({ kind: "CANCELLED", haulier: { amount: 3500, currency: "CZK", amountCzk: 3500 }, customer: { amount: 4000 }, consignmentId: c.id, consignmentRef: c.ref });
+    const costs = outboxOf("costs").slice(-2).map((r) => r.payload as { sourceRef: string; buying: { description: string; amount: number }[]; selling: { description: string; amount: number }[] });
+    expect(costs.find((p) => p.sourceRef === `trucking:trip:${trip.id}`)!.buying).toEqual([expect.objectContaining({ description: `${trip.ref} · Cancellation charge`, amount: 3500 })]);
+    expect(costs.find((p) => p.sourceRef === `trucking:trip-charges:${trip.id}`)!.selling).toEqual([
+      expect.objectContaining({ description: `${c.ref} · Cancellation charge (${trip.ref})`, amount: 4000 }),
+    ]);
+    expect(eventsOf("trip_charges_set").at(-1)!.payload).toMatchObject({ summary: expect.stringContaining("haulier 3,500 CZK, customer 4,000 CZK") });
+  });
+
+  it("refuses charges on a trip that ran as booked, and a new haulier charge once the trip is on a haulier invoice", async () => {
+    const c = await booked();
+    const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    await expect(tripService.setCharges(manager, trip.id, { ...charges(), version: store.trips[0]!.version })).rejects.toMatchObject({
+      message: "Charges are for a cancelled trip or goods returned after loading",
+    });
+    await tripService.cancel(user, trip.id, "Customer called it off", "CUSTOMER");
+    await tripService.setCharges(manager, trip.id, { ...charges(), version: store.trips[0]!.version });
+    vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValueOnce([{ targetKind: "TRIP", targetId: trip.id, invoiceId: "i1", invoiceNumber: "FV-77", status: "MATCHED" }]);
+    await expect(tripService.setCharges(manager, trip.id, { ...charges({ haulier: { amount: 2000, currency: "CZK" } }), version: store.trips[0]!.version })).rejects.toMatchObject({
+      message: "The trip is on haulier invoice FV-77: the haulier's charge can no longer change",
+    });
+    // The customer's part may still change (the invoice difference line follows).
+    const t = await tripService.setCharges(manager, trip.id, { ...charges({ customer: { amount: 4500, currency: "CZK" } }), version: store.trips[0]!.version });
+    expect(t.charges!.customer!.amount).toBe(4500);
+  });
+
+  it("goods go back to the sender after loading: the delivery becomes the pick-up place, a manager is asked for the charges, and the return is added to the haulier's price", async () => {
+    const c = await booked();
+    const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    await expect(consignmentService.returnToSender(user, c.id, "Consignee refused the goods")).rejects.toMatchObject({ message: "The goods are not picked up yet: cancel the booking instead" });
+    store.consignments[0]!.pickedUpAt = new Date();
+    store.trips[0]!.orderSentAt = new Date();
+    const before = store.consignments[0]!.delivery;
+    const back = await consignmentService.returnToSender(user, c.id, "Consignee refused the goods");
+    expect(back.returned).toMatchObject({ reason: "Consignee refused the goods", by: "Jana Nováková", delivery: before });
+    expect(back.delivery).toMatchObject({ kind: "DELIVERY", city: store.consignments[0]!.pickup.city, notes: expect.stringContaining("Return to sender") });
+    expect(back.notices).toEqual([expect.objectContaining({ code: "RETURNED_TO_SENDER" })]);
+    expect(store.trips[0]!.orderChanges).toContain("unloading place");
+    await expect(consignmentService.returnToSender(user, c.id, "Again")).rejects.toMatchObject({ message: "The goods are already on their way back to the sender" });
+
+    const t = await tripService.setCharges(manager, trip.id, { ...charges({ haulier: { amount: 900, currency: store.trips[0]!.buy!.currency } }), version: store.trips[0]!.version });
+    expect(t.charges).toMatchObject({ kind: "RETURNED", haulier: { amount: 900 } });
+    const buying = (outboxOf("costs").find((r) => (r.payload as { sourceRef: string }).sourceRef === `trucking:trip:${trip.id}` && (r.payload as { buying: unknown[] }).buying.length > 1)!.payload as { buying: { description: string; amount: number }[] }).buying;
+    expect(buying.at(-1)).toMatchObject({ description: `${trip.ref} · Return to sender`, amount: 900 });
+    // Recording the charges deals with the notice.
+    expect(store.consignments[0]!.notices).toEqual([]);
   });
 });

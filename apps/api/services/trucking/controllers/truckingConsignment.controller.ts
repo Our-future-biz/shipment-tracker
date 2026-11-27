@@ -148,6 +148,14 @@ export const truckingConsignmentCancel = api(
   },
 );
 
+// The goods go back to the sender after loading (any user, with the reason; Owl Council 3, R7 · H6).
+export const truckingConsignmentReturn = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/consignments/:id/return" },
+  async ({ id, reason }: TruckingConsignmentReasonRequest): Promise<TruckingConsignmentResponse> => {
+    return { consignment: await consignmentService.returnToSender(requireRole(), id, reason) };
+  },
+);
+
 interface TruckingConsignmentIdRequest {
   id: string;
 }

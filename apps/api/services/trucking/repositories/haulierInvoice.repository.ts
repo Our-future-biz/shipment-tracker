@@ -317,10 +317,12 @@ class HaulierInvoiceRepository {
         and(
           eq(t.companyId, companyId),
           eq(t.haulierCustomerId, haulierCustomerId),
-          eq(t.status, "DONE"),
-          isNull(t.cancelledAt),
           isNull(t.deletedAt),
-          isNotNull(t.buy),
+          // Done and priced, or cancelled with a cancellation charge the haulier invoices (Owl Council 3, R7 · H6).
+          or(
+            and(eq(t.status, "DONE"), isNull(t.cancelledAt), isNotNull(t.buy)),
+            and(isNotNull(t.cancelledAt), eq(t.kind, "FTL"), sql`${t.charges}->>'kind' = 'CANCELLED'`, sql`jsonb_typeof(${t.charges}->'haulier') = 'object'`),
+          ),
           notOnApprovedInvoice(companyId, "TRIP", t.id),
         ),
       )

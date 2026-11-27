@@ -23,6 +23,7 @@ export type StopInput = ConsignmentCreate["pickup"];
 export type LoadInput = ConsignmentCreate["load"];
 // The stamp a path names: the client types a path part as plain text, the stamps say which exist.
 export type StampKind = keyof ConsignmentDetail["stamps"];
+export type TripChargesRequest = Parameters<typeof api.trucking.truckingTripCharges>[1];
 /** Our team's check of a POD: clean, or with remarks (Owl Council 3, R9 · C2). */
 export type PodCheckInput = Parameters<typeof api.trucking.truckingConsignmentPodCheck>[1];
 export type PodCheck = NonNullable<ConsignmentDetail["podCheck"]>;
@@ -129,6 +130,8 @@ export function useConsignment(id: string) {
 
   const update = useMutation({ mutationFn: (req: ConsignmentUpdate) => api.trucking.truckingConsignmentUpdate(id, req), onSuccess: onChanged });
   const cancel = useMutation({ mutationFn: (reason: string) => api.trucking.truckingConsignmentCancel(id, { reason }), onSuccess: onChanged });
+  // Any user: the goods go back to the sender after loading (Owl Council 3, R7 · H6).
+  const returnToSender = useMutation({ mutationFn: (reason: string) => api.trucking.truckingConsignmentReturn(id, { reason }), onSuccess: onChanged });
   const approveMargin = useMutation({ mutationFn: (reason: string) => api.trucking.truckingConsignmentApproveMargin(id, { reason }), onSuccess: onChanged });
   // The customer was told the promised day moved (Owl Council 3, D11).
   const promiseTold = useMutation({ mutationFn: () => api.trucking.truckingConsignmentPromiseTold(id), onSuccess: onChanged });
@@ -167,6 +170,7 @@ export function useConsignment(id: string) {
     update: update.mutateAsync,
     isUpdating: update.isPending,
     cancel: cancel.mutateAsync,
+    returnToSender: returnToSender.mutateAsync,
     approveMargin: approveMargin.mutateAsync,
     promiseTold: promiseTold.mutateAsync,
     clearNotice: clearNotice.mutateAsync,
@@ -250,6 +254,8 @@ export function useTrip(id: string | null) {
   const send = useMutation({ mutationFn: (req: TransportOrderSendRequest) => api.trucking.truckingTransportOrderSend(id as string, req), onSuccess: onChanged });
   // A manager releases goods above the haulier's approved cargo cover (Owl Council 3, D25).
   const releaseCover = useMutation({ mutationFn: (reason: string) => api.trucking.truckingTripCoverRelease(id as string, { reason }), onSuccess: onChanged });
+  // A manager: what a cancelled trip or a return costs the haulier and the customer (Owl Council 3, R7 · H6).
+  const setCharges = useMutation({ mutationFn: (req: TripChargesRequest) => api.trucking.truckingTripCharges(id as string, req), onSuccess: onChanged });
   const confirm = useMutation({ mutationFn: (note: string) => api.trucking.truckingTransportOrderConfirm(id as string, { note }), onSuccess: onChanged });
   // Printing changes nothing but the history (an event "transport order printed").
   const print = useMutation({
@@ -266,6 +272,7 @@ export function useTrip(id: string | null) {
     isSaving: update.isPending,
     cancel: cancel.mutateAsync,
     releaseCover: releaseCover.mutateAsync,
+    setCharges: setCharges.mutateAsync,
     send: send.mutateAsync,
     confirm: confirm.mutateAsync,
     print: print.mutateAsync,

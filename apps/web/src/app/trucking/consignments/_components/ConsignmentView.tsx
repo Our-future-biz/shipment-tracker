@@ -69,6 +69,7 @@ type Dialog =
   | { kind: "upload" }
   | { kind: "checkPod" }
   | { kind: "cancel" }
+  | { kind: "return" }
   | { kind: "approve" }
   | { kind: "clearNotice"; notice: ConsignmentDetail["notices"][number] }
   | { kind: "partner"; leg: Leg }
@@ -101,7 +102,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const toast = useToast();
   const { user } = useAuth();
   const { settings } = useTruckingSettings();
-  const { consignment: c, isLoading, error, update, cancel, approveMargin, promiseTold, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
+  const { consignment: c, isLoading, error, update, cancel, returnToSender, approveMargin, promiseTold, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
   const { trip } = useTrip(c?.tripId ?? null);
   const { documents, isLoading: docsLoading, upload } = useConsignmentDocuments(consignmentId);
   const [tab, setTab] = useUrlParam<Tab>("tab", TABS, "overview");
@@ -184,6 +185,8 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
       disabled: !actions.approveMargin.allowed,
       onClick: () => setDialog({ kind: "approve" }),
     },
+    // The goods go back to the sender after loading (Owl Council 3, R7 · H6): a full truck picked up, not delivered.
+    ...(c.permissions.canReturn ? [{ key: "return", label: "Return to sender…", onClick: () => setDialog({ kind: "return" }) }] : []),
     {
       key: "cancel",
       danger: true,
@@ -455,6 +458,20 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
             cancel(reason)
               .then(() => toast.success(`${c.ref} cancelled`))
               .catch(fail("Could not cancel the consignment"))
+          }
+        />
+      )}
+      {dialog?.kind === "return" && (
+        <TruckingTextModal
+          title={`Return ${c.ref} to the sender`}
+          hint={`The goods go back to the pick-up place: it becomes the delivery stop (the one it was is kept)${liveTrip?.transportOrder?.sentAt ? `, and the transport order to ${liveTrip.haulierName} is to be sent again` : ""}. A manager then records what the haulier and the customer are charged on the trip. The reason is logged.`}
+          placeholder="Why the goods go back (required)"
+          okText="Return to sender"
+          onClose={close}
+          onSubmit={(reason) =>
+            returnToSender(reason)
+              .then(() => toast.success(`${c.ref} goes back to the sender`))
+              .catch(fail("Could not record the return"))
           }
         />
       )}
