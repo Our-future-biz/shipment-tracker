@@ -15,7 +15,7 @@ import { useUnsavedGuard } from "@/app/warehouse-concept/_lib/useUnsavedGuard";
 import { TERMS } from "../../_lib/glossary";
 import { isTruckingManager } from "../../_lib/roles";
 import { CONFLICT_TEXT, isVersionConflict } from "../../_lib/saveConflict";
-import { EMPTY_HUB, settingsProblems, TEXT_PLACEHOLDERS, waitingFreeOf, waitingFreeTimeOf, type SettingsDraft } from "../../_lib/settings";
+import { EMPTY_HUB, NO_SAFETY_ADVISER, settingsProblems, TEXT_PLACEHOLDERS, waitingFreeOf, waitingFreeTimeOf, type SettingsDraft } from "../../_lib/settings";
 import { FuelIndexSection } from "./FuelIndexSection";
 import { HubSection } from "./HubSection";
 import { ServiceLevelsTable } from "./ServiceLevelsTable";
@@ -35,6 +35,7 @@ const draftOf = (s: TruckingSettings): SettingsDraft => ({
   // Settings saved before Phase 5 have no hub yet.
   hub: { ...EMPTY_HUB, ...s.hub },
   waitingFreeMinutes: waitingFreeOf(s),
+  adrSafetyAdviser: { ...NO_SAFETY_ADVISER, ...s.adrSafetyAdviser },
 });
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -209,6 +210,24 @@ export const TruckingSettingsView = () => {
           </div>
           <p className={`mt-3 mb-0 ${HINT}`}>
             A truck may wait this long at loading or unloading for free; beyond it, waiting time is charged per started 15 minutes (the tariff&apos;s waiting-time surcharge).
+          </p>
+        </SectionCard>
+
+        {/* No transport order with dangerous goods goes out until one is named (Owl Council 3, C3, D28). */}
+        <SectionCard title="ADR safety adviser">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <TruckingField label="Name">
+              <Input aria-label="Safety adviser name" disabled={!canEdit} maxLength={100} value={draft.adrSafetyAdviser.name} onChange={(e) => set("adrSafetyAdviser", { ...draft.adrSafetyAdviser, name: e.target.value })} />
+            </TruckingField>
+            <TruckingField label="Phone">
+              <Input aria-label="Safety adviser phone" disabled={!canEdit} maxLength={40} value={draft.adrSafetyAdviser.phone} onChange={(e) => set("adrSafetyAdviser", { ...draft.adrSafetyAdviser, phone: e.target.value })} />
+            </TruckingField>
+            <TruckingField label="E-mail">
+              <Input aria-label="Safety adviser e-mail" disabled={!canEdit} maxLength={200} value={draft.adrSafetyAdviser.email} onChange={(e) => set("adrSafetyAdviser", { ...draft.adrSafetyAdviser, email: e.target.value })} />
+            </TruckingField>
+          </div>
+          <p className={`mb-0 mt-2 ${HINT}`}>
+            The company&apos;s dangerous goods safety adviser (ADR 1.8.3). Until one is named, no {TERMS.transportOrder.toLowerCase()} with ADR goods goes out.
           </p>
         </SectionCard>
 

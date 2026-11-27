@@ -29,7 +29,12 @@ vi.mock("../repositories/internal.repository", async () => ({ internalRepository
 vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { findMany: vi.fn(async () => []) } }));
 vi.mock("../services/haulier.service", async (orig) => ({ ...(await orig<object>()), haulierService: { get: vi.fn() } }));
 vi.mock("../services/rate.service", () => ({ rateService: { rate: vi.fn() }, eurRate: vi.fn() }));
-vi.mock("../services/settings.service", async () => ({ settingsService: { get: vi.fn(async () => (await import("./truckingFakes")).settings()) } }));
+// A named ADR safety adviser: the orders here carry dangerous goods (Owl Council 3, C3).
+vi.mock("../services/settings.service", async () => ({
+  settingsService: {
+    get: vi.fn(async () => ({ ...(await import("./truckingFakes")).settings(), adrSafetyAdviser: { name: "Ing. Petr Bezpečný", phone: "+420 777 555 666", email: "" } })),
+  },
+}));
 vi.mock("../services/truckingOutbox.service", () => ({ deliverDue: vi.fn(async () => ({ sent: 0, retry: 0, failed: 0 })) }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
 vi.mock("../storage/documentBucket", () => ({ truckingDocumentBucket: { upload: vi.fn(async () => undefined), remove: vi.fn(async () => undefined), download: vi.fn() } }));
@@ -51,12 +56,25 @@ import { hashToken } from "../lib/haulierToken";
 import type { HaulierDetail } from "../interfaces/interfaces";
 import type { TruckingConsignmentRecord } from "../schemas/truckingConsignment.schema";
 import type { TransportOrderDoc } from "../lib/documentTypes";
-import { COMPANY, CUSTOMER, HAULIER, SHIPMENT, TX, eventsOf, load, manager, outboxOf, resetStore, stop, store, user } from "./truckingFakes";
+import { randomUUID } from "node:crypto";
+import { NOTHING_VETTED } from "../lib/haulierRules";
+import { COMPANY, CUSTOMER, HAULIER, SHIPMENT, TX, eventsOf, load, manager, outboxOf, resetStore, settings, stop, store, user } from "./truckingFakes";
 
 const PIN = "482913";
 
 const haulier = (over: Partial<HaulierDetail> = {}): HaulierDetail =>
-  ({ customerId: HAULIER, companyName: "Bravo Trans s.r.o.", ico: "12345678", dic: "CZ12345678", city: "Brno", profile: { adrCapable: true, paymentDays: 45 }, status: "ok", issues: [], ...over }) as HaulierDetail;
+  ({
+    customerId: HAULIER,
+    companyName: "Bravo Trans s.r.o.",
+    ico: "12345678",
+    dic: "CZ12345678",
+    city: "Brno",
+    // Approved as ADR-capable by a manager (H5): what counts at send.
+    profile: { adrCapable: true, paymentDays: 45, vetted: { ...NOTHING_VETTED, adrCapable: true } },
+    status: "ok",
+    issues: [],
+    ...over,
+  }) as HaulierDetail;
 
 async function planned(over: Partial<TruckingConsignmentRecord> = {}) {
   const trip = await tripRepository.insert(TX as never, {
@@ -86,12 +104,14 @@ async function planned(over: Partial<TruckingConsignmentRecord> = {}) {
     pickupDate: "2026-10-16",
     pickup: { ...stop({ windowFrom: "2026-10-16T06:00:00Z", windowTo: "2026-10-16T10:00:00Z" }), postcode: "11000", id: "s1", kind: "PICKUP", actualArrival: null, actualDeparture: null },
     delivery: { ...stop({ name: "Beta a.s.", city: "Brno", avizaceRequired: true }), postcode: "60200", id: "s2", kind: "DELIVERY", actualArrival: null, actualDeparture: null },
-    load: load({ adr: true, adrUn: "1203", adrClass: "3", adrPackingGroup: "II", tailLift: true }),
+    load: load({ adr: true, adrUn: "1203", adrClass: "3", adrPackingGroup: "II", tailLift: true, adrShippingName: "UN 1203 MOTOR SPIRIT", adrTunnelCode: "D/E", adrQuantity: "4 drums, 800 l" }),
     sellCzk: 12000,
     estBuyCzk: 9000,
     tripId: trip.id,
     ...over,
   });
+  // Its ADR transport document is on file.
+  store.documents.push({ id: randomUUID(), companyId: COMPANY, consignmentId: c.id, kind: "ADR_DOCUMENT", fileName: "adr.pdf", deletedAt: null } as never);
   store.written = [];
   return { trip, c };
 }
@@ -148,7 +168,7 @@ describe("transport order: the document", () => {
     expect(doc.haulier).toMatchObject({ name: "Bravo Trans s.r.o.", ico: "12345678", dic: "CZ12345678", street: "Hlavní 5, Brno, 60200", contact: "Eva Dispečerka, +420 777 1, dispo@bravo.cz" });
     expect(doc.pickup).toMatchObject({ postcode: "110 00", windowText: "16 Oct 2026, 08:00–12:00", contact: "Jan Novák, +420 777 000 111" });
     expect(doc.delivery.avizaceRequired).toBe(true);
-    expect(doc.load.adr).toEqual({ un: "1203", className: "3", packingGroup: "II" });
+    expect(doc.load.adr).toMatchObject({ un: "1203", className: "3", packingGroup: "II" });
     expect(doc.paymentTerms).toContain("45");
     // SSL terms, forwarder liability (Civil Code), ADR duty, POD + payment, confidentiality, PIN secrecy.
     expect(doc.terms).toHaveLength(6);
@@ -216,6 +236,26 @@ describe("transport order: the document", () => {
     Object.assign(store.trips[0]!, { orderSentAt: new Date("2026-10-15T08:00:00Z"), orderChangedAt: new Date("2026-10-15T09:00:00Z"), orderChanges: ["load"], status: "ORDERED" });
     await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
     expect(store.trips[0]).toMatchObject({ orderChangedAt: null, orderChanges: [] });
+  });
+
+  it("holds an order with dangerous goods until the haulier is approved for ADR, a safety adviser is named and the ADR document is on file (C3, D28)", async () => {
+    const { trip, c } = await planned();
+    vi.mocked(haulierService.get).mockResolvedValueOnce(haulier({ profile: { adrCapable: true, paymentDays: 45, vetted: { ...NOTHING_VETTED, adrCapable: false } } as never }));
+    await expect(transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" })).rejects.toMatchObject({ message: "Bravo Trans s.r.o. is not approved as ADR-capable" });
+    store.documents = store.documents.filter((d) => d.consignmentId !== c.id);
+    await expect(transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" })).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Dangerous goods: upload the ADR transport document (Documents) before the order goes out",
+    });
+    const { settingsService } = await import("../services/settings.service");
+    vi.mocked(settingsService.get).mockResolvedValueOnce(settings());
+    await expect(transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" })).rejects.toMatchObject({ message: expect.stringContaining("name the company's ADR safety adviser") });
+  });
+
+  it("prints what the ADR transport document says", async () => {
+    const { trip } = await planned();
+    await transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" });
+    expect(lastDoc().load.adr).toEqual({ un: "1203", className: "3", packingGroup: "II", shippingName: "UN 1203 MOTOR SPIRIT", tunnelCode: "D/E", quantity: "4 drums, 800 l" });
   });
 
   it("refuses a malformed PIN and an unknown language", async () => {

@@ -80,6 +80,20 @@ export const ConsignmentLoadFields = ({ load, onChange, disabled = false }: Cons
               onChange={(g: LoadInput["adrPackingGroup"]) => set("adrPackingGroup", g)}
             />
           </TruckingField>
+          {/* What the ADR transport document says (ADR 5.4.1, Owl Council 3, C3); the document itself is uploaded under Documents. */}
+          <TruckingField label="Proper shipping name">
+            <Input aria-label="Proper shipping name" disabled={disabled} maxLength={200} placeholder="e.g. PAINT" value={load.adrShippingName ?? ""} onChange={(e) => set("adrShippingName", e.target.value)} />
+          </TruckingField>
+          <TruckingField label="Tunnel code" hint="As on the ADR document, e.g. D/E; - for none">
+            <Input aria-label="Tunnel code" disabled={disabled} maxLength={10} value={load.adrTunnelCode ?? ""} onChange={(e) => set("adrTunnelCode", e.target.value.toUpperCase())} />
+          </TruckingField>
+          <TruckingField label="Quantity">
+            <Input aria-label="ADR quantity" disabled={disabled} maxLength={100} placeholder="e.g. 4 drums, 800 l" value={load.adrQuantity ?? ""} onChange={(e) => set("adrQuantity", e.target.value)} />
+          </TruckingField>
+          <p className="m-0 text-[12px] text-amber-700 sm:col-span-3">
+            Dangerous goods go FTL only. The transport order goes out once the ADR transport document is uploaded (Documents), the haulier is approved as ADR-capable and the
+            company&apos;s safety adviser is named in Settings.
+          </p>
         </div>
       )}
       <TruckingField label="Goods">

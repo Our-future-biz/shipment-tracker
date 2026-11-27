@@ -7,7 +7,7 @@ import type { TruckingDocumentKind } from "../interfaces/interfaces";
 // name or what the client claims). A POD must be a photo or a PDF. Pure.
 
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
-export const DOCUMENT_KINDS: readonly TruckingDocumentKind[] = ["POD", "CMR", "DELIVERY_NOTE", "OTHER"];
+export const DOCUMENT_KINDS: readonly TruckingDocumentKind[] = ["POD", "CMR", "DELIVERY_NOTE", "ADR_DOCUMENT", "OTHER"];
 
 export interface CheckedFile {
   fileName: string;
@@ -38,6 +38,6 @@ export function checkUpload(fileName: unknown, fileBase64: unknown, photoOrPdf: 
 }
 
 export function documentKind(v: unknown): TruckingDocumentKind {
-  if (!DOCUMENT_KINDS.includes(v as TruckingDocumentKind)) throw APIError.invalidArgument("The document kind must be POD, CMR, DELIVERY_NOTE or OTHER");
+  if (!DOCUMENT_KINDS.includes(v as TruckingDocumentKind)) throw APIError.invalidArgument("The document kind must be POD, CMR, DELIVERY_NOTE, ADR_DOCUMENT or OTHER");
   return v as TruckingDocumentKind;
 }

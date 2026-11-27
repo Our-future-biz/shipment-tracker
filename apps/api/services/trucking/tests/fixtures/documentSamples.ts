@@ -74,7 +74,7 @@ export const sampleTransportOrder: TransportOrderDoc = {
     description: "Barvy a laky v plechovkách na EUR paletách, fóliováno",
     nonStackable: true,
     tailLift: true,
-    adr: { un: "1263", className: "3", packingGroup: "II" },
+    adr: { un: "1263", className: "3", packingGroup: "II", shippingName: "BARVA", tunnelCode: "D/E", quantity: "480 l" },
   },
   vehicleText: "Plachta 13,6 m, hydraulické čelo",
   plates: "1AB2345 / 2CD6789",

@@ -167,6 +167,13 @@ export function cleanLoad(l: LoadInput): LoadInput {
   if (adr && !/^\d{4}$/.test(adrUn)) throw bad("ADR goods need the UN number, 4 digits like 1203");
   if (adr && !adrClass) throw bad("ADR goods need the ADR class");
   if (!PACKING_GROUPS.includes(adrPackingGroup)) throw bad("The packing group must be I, II or III");
+  // What the ADR transport document says (ADR 5.4.1, Owl Council 3, C3).
+  const adrShippingName = adr ? text(l.adrShippingName, "The proper shipping name", 200) : "";
+  const adrTunnelCode = adr ? text(l.adrTunnelCode, "The tunnel restriction code", 10).toUpperCase().replace(/[()]/g, "") : "";
+  const adrQuantity = adr ? text(l.adrQuantity, "The quantity of dangerous goods", 100) : "";
+  if (adr && !adrShippingName) throw bad("ADR goods need the proper shipping name, as the ADR transport document gives it");
+  if (adr && !/^(-|[A-E](\/[A-E])?)$/.test(adrTunnelCode)) throw bad("ADR goods need the tunnel restriction code, like D/E (or - for none)");
+  if (adr && !adrQuantity) throw bad("ADR goods need the quantity, like 4 drums, 800 l");
   const load: LoadInput = {
     pieces: number(l.pieces ?? 0, "Colli"),
     palletPlaces: number(l.palletPlaces ?? 0, "Pallet places"),
@@ -177,6 +184,9 @@ export function cleanLoad(l: LoadInput): LoadInput {
     adrUn,
     adrClass,
     adrPackingGroup,
+    adrShippingName,
+    adrTunnelCode,
+    adrQuantity,
     nonStackable: l.nonStackable === true,
     tailLift: l.tailLift === true,
     b2c: l.b2c === true,
@@ -231,6 +241,8 @@ export function cleanFields(f: ConsignmentFields): ConsignmentFields {
   const scope = f.scope === undefined || f.scope === null ? "FTL" : f.scope;
   if (scope !== "FTL" && scope !== "LTL") throw bad("The scope must be FTL or LTL");
   const ltl = scope === "LTL";
+  // Dangerous goods go FTL only in the pilot (Owl Council 3, D28): a groupage run, our hub and the partners are not set up for ADR.
+  if (ltl && load.adr) throw bad("Dangerous goods (ADR) go FTL only: book them as a full truck");
   const partner = ltl && f.partnerHaulierCustomerId ? String(f.partnerHaulierCustomerId) : null;
   if (partner !== null && !isUuid(partner)) throw bad("Unknown partner haulier");
   const lastMile = ltl ? (f.lastMile ?? "OWN_RUN") : null;
@@ -632,11 +644,19 @@ export function transportOrderRefusal(o: {
   marginApproved: boolean;
   haulierName: string;
   haulierBlockIssues: string[];
+  /** Dangerous goods on the order (Owl Council 3, C3, D28), and what they need before it goes out */
+  adr?: { haulierAdrCapable: boolean; documentOnFile: boolean; safetyAdviserNamed: boolean; ltl: boolean } | null;
 }): string | null {
   if (o.consignmentCancelled) return "The consignment is cancelled";
   if (o.tripCancelled) return "The trip is cancelled";
   if (o.belowFloor && !o.marginApproved) return "The margin is below the floor: a manager must approve it before the transport order goes out";
   if (o.haulierBlockIssues.length) return `${o.haulierName} cannot be used: ${o.haulierBlockIssues.join("; ")}`;
+  if (o.adr) {
+    if (o.adr.ltl) return "Dangerous goods (ADR) go FTL only: they cannot go on a groupage run";
+    if (!o.adr.haulierAdrCapable) return `${o.haulierName} is not approved as ADR-capable`;
+    if (!o.adr.safetyAdviserNamed) return "Dangerous goods: name the company's ADR safety adviser in Trucking settings first";
+    if (!o.adr.documentOnFile) return "Dangerous goods: upload the ADR transport document (Documents) before the order goes out";
+  }
   return null;
 }
 

@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { pgTable, text, integer, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import type {
+  AdrSafetyAdviser,
   ChargeableFactors,
   HubAddress,
   MarginFloor,
@@ -28,6 +29,8 @@ export const truckingSettingsTable = pgTable(
     hub: jsonb("hub").$type<HubAddress>().notNull().default({ name: "", street: "", postcode: "", city: "", country: "CZ" }),
     /** Free waiting time before the WAITING_TIME surcharge counts (Phase 6) */
     waitingFreeTime: jsonb("waiting_free_time").$type<WaitingFreeTime>().notNull().default({ ltlMinutes: 30, ftlMinutes: 120 }),
+    /** The ADR safety adviser (Owl Council 3, C3); empty until a manager names one */
+    adrSafetyAdviser: jsonb("adr_safety_adviser").$type<AdrSafetyAdviser>().notNull().default({ name: "", phone: "", email: "" }),
     version: integer("version").notNull().default(1),
     /** Display name of who saved last */
     updatedBy: text("updated_by").notNull().default(""),

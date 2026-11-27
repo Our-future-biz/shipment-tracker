@@ -80,6 +80,8 @@ export interface TruckingSettings {
   transportOrder: TransportOrderTexts;
   hub: HubAddress;
   waitingFreeTime: WaitingFreeTime;
+  /** The company's named ADR safety adviser (Owl Council 3, C3): no ADR order goes out without one */
+  adrSafetyAdviser: AdrSafetyAdviser;
   version: number;
   updatedAt: string | null;
   /** Display name */
@@ -326,6 +328,14 @@ export interface TruckingSettingsInput {
   transportOrder: TransportOrderTexts;
   hub: HubAddress;
   waitingFreeTime: WaitingFreeTime;
+  adrSafetyAdviser: AdrSafetyAdviser;
+}
+
+/** The ADR safety adviser (ADR 1.8.3) the company names; all empty = not named yet. */
+export interface AdrSafetyAdviser {
+  name: string;
+  phone: string;
+  email: string;
 }
 
 export interface TruckingHaulierResponse {
@@ -760,6 +770,14 @@ export interface LoadInput {
   adrUn: string;
   adrClass: string;
   adrPackingGroup: "" | "I" | "II" | "III";
+  /**
+   * What the ADR transport document says (ADR 5.4.1, Owl Council 3, C3): the proper shipping name,
+   * the tunnel restriction code ("D/E", "-" for none) and the quantity ("4 drums, 800 l"). Required
+   * for ADR goods; "" otherwise (and on loads booked before they were asked).
+   */
+  adrShippingName?: string;
+  adrTunnelCode?: string;
+  adrQuantity?: string;
   nonStackable: boolean;
   tailLift: boolean;
   b2c: boolean;
@@ -1103,7 +1121,8 @@ export interface ConsignmentFields {
   fixedDeliveryDate?: string | null;
 }
 
-export type TruckingDocumentKind = "POD" | "CMR" | "DELIVERY_NOTE" | "OTHER";
+/** ADR_DOCUMENT: the ADR transport document (5.4.1) of dangerous goods - no ADR order goes out without it (Owl Council 3, C3) */
+export type TruckingDocumentKind = "POD" | "CMR" | "DELIVERY_NOTE" | "ADR_DOCUMENT" | "OTHER";
 
 /** How a POD came back: no remarks on the CMR / delivery note, or with remarks (damage, shortage, …). */
 export type PodCondition = "CLEAN" | "REMARKS";

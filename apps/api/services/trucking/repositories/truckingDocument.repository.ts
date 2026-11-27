@@ -61,6 +61,16 @@ class TruckingDocumentRepository {
     return row ?? null;
   }
 
+  /** The consignments among these with their ADR transport document on file (Owl Council 3, C3). */
+  async withAdrDocument(companyId: string, consignmentIds: string[]): Promise<Set<string>> {
+    if (!consignmentIds.length) return new Set();
+    const rows = await db
+      .select({ consignmentId: d.consignmentId })
+      .from(d)
+      .where(and(eq(d.companyId, companyId), inArray(d.consignmentId, consignmentIds), eq(d.kind, "ADR_DOCUMENT"), isNull(d.deletedAt)));
+    return new Set(rows.map((r) => r.consignmentId));
+  }
+
   async hasPod(companyId: string, consignmentId: string, reader: Tx | typeof db = db): Promise<boolean> {
     const [row] = await reader
       .select({ id: d.id })

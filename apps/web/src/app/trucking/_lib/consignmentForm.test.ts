@@ -68,7 +68,20 @@ describe("consignmentFormProblems", () => {
 
   it("asks ADR details and a reason for an agreed price", () => {
     const f = { ...valid(), load: { ...valid().load, adr: true }, priceSource: "MANUAL" as const, manualTotal: 5000 };
-    expect(consignmentFormProblems(f)).toEqual(["ADR: the UN number has 4 digits", "ADR: the class", "Agreed price: why the tariff is not used"]);
+    expect(consignmentFormProblems(f)).toEqual([
+      "ADR: the UN number has 4 digits",
+      "ADR: the class",
+      "ADR: the proper shipping name",
+      "ADR: the tunnel code, like D/E (- for none)",
+      "ADR: the quantity",
+      "Agreed price: why the tariff is not used",
+    ]);
+  });
+
+  it("takes the ADR document's details, and keeps ADR to FTL (Owl Council 3, C3, D28)", () => {
+    const load = { ...valid().load, adr: true, adrUn: "1263", adrClass: "3", adrShippingName: "PAINT", adrTunnelCode: "(D/E)", adrQuantity: "480 l" };
+    expect(consignmentFormProblems({ ...valid(), load })).toEqual([]);
+    expect(consignmentFormProblems({ ...valid(), load, scope: "LTL" })).toContain("Dangerous goods (ADR) go FTL only");
   });
 });
 

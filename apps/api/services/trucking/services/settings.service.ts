@@ -36,14 +36,23 @@ class SettingsService {
     companyId: string,
     userId: string,
     role: string,
-    input: Omit<TruckingSettingsInput, "hub" | "waitingFreeTime"> & { hub?: TruckingSettingsInput["hub"]; waitingFreeTime?: TruckingSettingsInput["waitingFreeTime"] },
+    input: Omit<TruckingSettingsInput, "hub" | "waitingFreeTime" | "adrSafetyAdviser"> & {
+      hub?: TruckingSettingsInput["hub"];
+      waitingFreeTime?: TruckingSettingsInput["waitingFreeTime"];
+      adrSafetyAdviser?: TruckingSettingsInput["adrSafetyAdviser"];
+    },
     version: number,
   ): Promise<TruckingSettings> {
     requireManager(role, "change the trucking settings");
     if (!Number.isInteger(version) || version < 0) throw APIError.invalidArgument("version must be the version you read (0 when none is saved yet)");
     const row = await settingsRepository.find(companyId);
     const stored = readSettings(row);
-    const next = cleanSettings({ ...input, hub: input.hub ?? stored.hub, waitingFreeTime: input.waitingFreeTime ?? stored.waitingFreeTime });
+    const next = cleanSettings({
+      ...input,
+      hub: input.hub ?? stored.hub,
+      waitingFreeTime: input.waitingFreeTime ?? stored.waitingFreeTime,
+      adrSafetyAdviser: input.adrSafetyAdviser ?? stored.adrSafetyAdviser,
+    });
     const cur = toSettings(row);
     if (cur.version !== version) throw APIError.aborted(SETTINGS_CONFLICT);
     const changes = settingsChanges(readSettings(row), next);

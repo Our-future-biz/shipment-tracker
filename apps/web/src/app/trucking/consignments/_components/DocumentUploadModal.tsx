@@ -12,6 +12,8 @@ export const DOCUMENT_KIND_LABELS: Record<DocumentKind, string> = {
   POD: `${TERMS.pod} (proof of delivery)`,
   CMR: TERMS.cmr,
   DELIVERY_NOTE: "Delivery note",
+  // Dangerous goods: no transport order goes out without it (Owl Council 3, C3).
+  ADR_DOCUMENT: "ADR transport document",
   OTHER: "Other",
 };
 
@@ -28,7 +30,7 @@ export const DocumentUploadModal = ({ defaultKind, onClose, onUpload }: Document
   const [kind, setKind] = useState<DocumentKind>(defaultKind);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
-  const problem = file ? uploadProblem(file, { imagesAndPdfOnly: kind === "POD" }) : null;
+  const problem = file ? uploadProblem(file, { imagesAndPdfOnly: kind === "POD" || kind === "ADR_DOCUMENT" }) : null;
 
   const handleOk = async () => {
     if (!file) return;

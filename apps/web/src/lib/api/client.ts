@@ -15401,6 +15401,11 @@ export namespace controllers {
         waitingFreeTime?: interfaces.WaitingFreeTime
 
         /**
+         * The ADR safety adviser (name with a phone or an e-mail, or all empty); left out = the saved one stays
+         */
+        adrSafetyAdviser?: interfaces.AdrSafetyAdviser
+
+        /**
          * The version read (0 when none is saved yet); a save on top of a newer one is refused with 409.
          */
         version: number
@@ -23118,6 +23123,15 @@ export namespace interfaces {
 
         adrClass: string
         adrPackingGroup: "" | "I" | "II" | "III"
+        /**
+         * What the ADR transport document says (ADR 5.4.1, Owl Council 3, C3): the proper shipping name,
+         * the tunnel restriction code ("D/E", "-" for none) and the quantity ("4 drums, 800 l"). Required
+         * for ADR goods; "" otherwise (and on loads booked before they were asked).
+         */
+        adrShippingName?: string
+
+        adrTunnelCode?: string
+        adrQuantity?: string
         nonStackable: boolean
         tailLift: boolean
         b2c: boolean
@@ -31430,7 +31444,7 @@ export namespace interfaces {
         remarks: string
     }
 
-    export type TruckingDocumentKind = "POD" | "CMR" | "DELIVERY_NOTE" | "OTHER"
+    export type TruckingDocumentKind = "POD" | "CMR" | "DELIVERY_NOTE" | "ADR_DOCUMENT" | "OTHER"
 
     export interface TruckingEventItem {
         id: string
@@ -31542,6 +31556,11 @@ export namespace interfaces {
         transportOrder: TransportOrderTexts
         hub: HubAddress
         waitingFreeTime: WaitingFreeTime
+        /**
+         * The company's named ADR safety adviser (Owl Council 3, C3): no ADR order goes out without one
+         */
+        adrSafetyAdviser: AdrSafetyAdviser
+
         version: number
         updatedAt: string | null
         /**
@@ -31745,6 +31764,15 @@ export namespace interfaces {
     /**
      * Waiting at a stop free of charge before the WAITING_TIME surcharge counts (Phase 6).
      */
+    /**
+     * The ADR safety adviser (ADR 1.8.3) the company names; all empty = not named yet.
+     */
+    export interface AdrSafetyAdviser {
+        name: string
+        phone: string
+        email: string
+    }
+
     export interface WaitingFreeTime {
         /**
          * Whole minutes, 0..1440; default 30

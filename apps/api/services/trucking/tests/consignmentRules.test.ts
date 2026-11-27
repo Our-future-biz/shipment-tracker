@@ -209,7 +209,15 @@ describe("input rules", () => {
     expect(f.pickup.postcode).toBe("11000");
     expect(f.delivery.avizaceRequired).toBe(true);
     expect(() => cleanFields({ ...fields, load: load({ adr: true, adrUn: "12", adrClass: "3" }) })).toThrow(/UN number/);
-    expect(cleanFields({ ...fields, load: load({ adr: true, adrUn: "UN 1203", adrClass: "3" }) }).load.adrUn).toBe("1203");
+    const doc = { adrShippingName: "UN 1203 GASOLINE", adrTunnelCode: "(D/E)", adrQuantity: "4 drums, 800 l" };
+    expect(cleanFields({ ...fields, load: load({ adr: true, adrUn: "UN 1203", adrClass: "3", ...doc }) }).load).toMatchObject({ adrUn: "1203", adrTunnelCode: "D/E" });
+    // What the ADR transport document says is asked too (Owl Council 3, C3).
+    expect(() => cleanFields({ ...fields, load: load({ adr: true, adrUn: "1203", adrClass: "3", ...doc, adrShippingName: "" }) })).toThrow(/proper shipping name/);
+    expect(() => cleanFields({ ...fields, load: load({ adr: true, adrUn: "1203", adrClass: "3", ...doc, adrTunnelCode: "Z" }) })).toThrow(/tunnel restriction code/);
+    expect(() => cleanFields({ ...fields, load: load({ adr: true, adrUn: "1203", adrClass: "3", ...doc, adrQuantity: "" }) })).toThrow(/quantity/);
+    expect(cleanFields({ ...fields, load: load({ adr: true, adrUn: "1203", adrClass: "3", ...doc, adrTunnelCode: "-" }) }).load.adrTunnelCode).toBe("-");
+    // ADR goes FTL only in the pilot (D28).
+    expect(() => cleanFields({ ...fields, scope: "LTL", load: load({ adr: true, adrUn: "1203", adrClass: "3", ...doc }) })).toThrow(/FTL only/);
     expect(() => cleanFields({ ...fields, pickup: stop({ postcode: "1100" }) })).toThrow(/postcode/);
     expect(cleanFields({ ...fields, delivery: stop({ country: "de", postcode: "10115" }) }).delivery).toMatchObject({ country: "DE", postcode: "10115" });
     expect(() => cleanFields({ ...fields, serviceLevel: null })).toThrow(/service level/);

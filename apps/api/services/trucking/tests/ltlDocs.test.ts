@@ -110,7 +110,7 @@ describe("LTL documents", () => {
       ["DELIVERY", "TCZ2026000002", "Beta s.r.o."],
     ]);
     expect(doc.totals).toEqual({ pieces: 4, palletPlaces: 4, ldm: 1.6, weightKg: 1200 });
-    expect(doc.load.adr).toEqual({ un: "1263", className: "3", packingGroup: "II" });
+    expect(doc.load.adr).toMatchObject({ un: "1263", className: "3", packingGroup: "II" });
     expect(doc.terms.some((t) => t.includes("dangerous goods"))).toBe(true);
     expect(doc.consignmentRef).toBe("TCZ2026000001, TCZ2026000002");
   });

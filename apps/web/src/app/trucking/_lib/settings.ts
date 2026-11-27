@@ -15,7 +15,11 @@ export interface SettingsDraft {
   transportOrder: interfaces.TransportOrderTexts;
   hub: interfaces.HubAddress;
   waitingFreeMinutes: WaitingFreeMinutes;
+  /** The ADR safety adviser (Owl Council 3, C3) */
+  adrSafetyAdviser: interfaces.AdrSafetyAdviser;
 }
+
+export const NO_SAFETY_ADVISER: interfaces.AdrSafetyAdviser = { name: "", phone: "", email: "" };
 
 /** Free waiting time per scope, as the screens use it (the API keeps it as waitingFreeTime). */
 export interface WaitingFreeMinutes {
@@ -91,6 +95,9 @@ export function settingsProblems(d: SettingsDraft): string[] {
   if (!d.transportOrder.emailSubject.trim()) out.push("Transport-order e-mail subject is required");
   if (!d.transportOrder.emailBody.trim()) out.push("Transport-order e-mail body is required");
   out.push(...hubProblems(d.hub));
+  const a = d.adrSafetyAdviser;
+  const anyAdviser = !!(a.name.trim() || a.phone.trim() || a.email.trim());
+  if (anyAdviser && (!a.name.trim() || !(a.phone.trim() || a.email.trim()))) out.push("ADR safety adviser: a name with a phone or an e-mail, or leave all three empty");
   for (const scope of ["LTL", "FTL"] as const) {
     const minutes = d.waitingFreeMinutes[scope];
     if (!Number.isInteger(minutes) || minutes < 0) out.push(`Free waiting time ${scope}: whole minutes, 0 or more`);

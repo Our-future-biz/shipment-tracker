@@ -113,7 +113,9 @@ export function docLoad(l: LoadInput): DocLoad {
     description: l.description,
     nonStackable: l.nonStackable,
     tailLift: l.tailLift,
-    adr: l.adr ? { un: l.adrUn, className: l.adrClass, packingGroup: l.adrPackingGroup } : null,
+    adr: l.adr
+      ? { un: l.adrUn, className: l.adrClass, packingGroup: l.adrPackingGroup, shippingName: l.adrShippingName ?? "", tunnelCode: l.adrTunnelCode ?? "", quantity: l.adrQuantity ?? "" }
+      : null,
   };
 }
 

@@ -120,7 +120,8 @@ class TruckingDocumentService {
     const companyId = actor.companyID;
     const { c } = await consignmentService.load(companyId, consignmentId);
     const kind = documentKind(input.kind);
-    const file = checkUpload(input.fileName, input.fileBase64, kind === "POD");
+    // A POD and the ADR transport document are a photo or a PDF.
+    const file = checkUpload(input.fileName, input.fileBase64, kind === "POD" || kind === "ADR_DOCUMENT");
     if (kind === "POD" && (await truckingDocumentRepository.hasPod(companyId, c.id))) throw APIError.failedPrecondition(POD_ON_FILE);
     const name = await userName(actor.userID);
     const row = await withStoredFile(companyId, c.id, file, (key) =>

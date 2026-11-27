@@ -379,7 +379,7 @@ export const truckingDocumentTable = pgTable(
     tenantIndex("trucking_document", table),
     index("trucking_document_consignment_idx").on(table.consignmentId),
     foreignKey({ name: "trucking_document_consignment_fk", columns: [table.consignmentId], foreignColumns: [truckingConsignmentTable.id] }).onDelete("restrict"),
-    check("trucking_document_kind_check", sql`${table.kind} IN ('POD', 'CMR', 'DELIVERY_NOTE', 'OTHER')`),
+    check("trucking_document_kind_check", sql`${table.kind} IN ('POD', 'CMR', 'DELIVERY_NOTE', 'ADR_DOCUMENT', 'OTHER')`),
     check("trucking_document_source_check", sql`${table.source} IN ('USER', 'HAULIER')`),
     check("trucking_document_haulier_condition_check", sql`${table.haulierCondition} IS NULL OR ${table.haulierCondition} IN ('CLEAN', 'REMARKS')`),
   ],

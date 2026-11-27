@@ -10,7 +10,18 @@ const draft: SettingsDraft = {
   transportOrder: { emailSubject: "Transport order {orderRef}", emailBody: "Dear {haulier}" },
   hub: EMPTY_HUB,
   waitingFreeMinutes: { LTL: 30, FTL: 120 },
+  adrSafetyAdviser: { name: "", phone: "", email: "" },
 };
+
+describe("the ADR safety adviser (Owl Council 3, C3)", () => {
+  it("may stay empty, but a name needs a phone or an e-mail", () => {
+    expect(settingsProblems(draft)).toEqual([]);
+    expect(settingsProblems({ ...draft, adrSafetyAdviser: { name: "Petr", phone: "", email: "" } })).toEqual([
+      "ADR safety adviser: a name with a phone or an e-mail, or leave all three empty",
+    ]);
+    expect(settingsProblems({ ...draft, adrSafetyAdviser: { name: "Petr", phone: "+420 777", email: "" } })).toEqual([]);
+  });
+});
 
 describe("vehicleTypeProblems", () => {
   it("passes a valid type", () => {

@@ -33,6 +33,7 @@ import type {
   ServiceLevelCode,
   StampKind,
   Stop,
+  LoadInput,
   StopInput,
   TariffScope,
 } from "../interfaces/interfaces";
@@ -1699,9 +1700,18 @@ function storedFields(c: TruckingConsignmentRecord): ConsignmentFields {
 }
 
 // What may not change after the pick-up: everything but the stops' notes and references.
+/**
+ * A load as compared: the ADR document fields a load booked before they were asked lacks read as
+ * "" (Owl Council 3, C3), and the keys in one order - so an older load is not "changed" by being read.
+ */
+function comparableLoad(l: LoadInput | null | undefined): Record<string, unknown> | null {
+  if (!l) return null;
+  return Object.fromEntries(Object.entries({ adrShippingName: "", adrTunnelCode: "", adrQuantity: "", ...l }).sort(([a], [b]) => a.localeCompare(b)));
+}
+
 function lockedPart(f: ConsignmentFields, price: ConsignmentFields["price"]): string {
   const stop = (s: StopInput) => ({ ...s, notes: "", reference: "" });
-  return JSON.stringify({ ...f, price, pickup: stop(f.pickup), delivery: stop(f.delivery) });
+  return JSON.stringify({ ...f, price, pickup: stop(f.pickup), delivery: stop(f.delivery), load: comparableLoad(f.load) });
 }
 
 const COMPARED: (keyof ConsignmentValues)[] = [
@@ -1729,7 +1739,8 @@ function changedFields(c: TruckingConsignmentRecord, v: ConsignmentValues): Reco
     if (!(key in v)) continue;
     const before = (c as Record<string, unknown>)[key] ?? null;
     const after = (v as Record<string, unknown>)[key] ?? null;
-    if (JSON.stringify(before) !== JSON.stringify(after)) out[key] = { before, after };
+    const same = key === "load" ? JSON.stringify(comparableLoad(before as LoadInput)) === JSON.stringify(comparableLoad(after as LoadInput)) : JSON.stringify(before) === JSON.stringify(after);
+    if (!same) out[key] = { before, after };
   }
   return out;
 }

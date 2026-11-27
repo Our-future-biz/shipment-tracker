@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
-import { cleanSettings, DEFAULT_SETTINGS, readSettings, SERVICE_LEVEL_CODES, settingsChanges } from "../lib/settingsRules";
+import { cleanSafetyAdviser, cleanSettings, DEFAULT_SETTINGS, readSettings, safetyAdviserNamed, SERVICE_LEVEL_CODES, settingsChanges } from "../lib/settingsRules";
 import type { TruckingSettingsInput } from "../interfaces/interfaces";
 
 const clone = (): TruckingSettingsInput => JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
@@ -135,5 +135,17 @@ describe("free waiting time (Phase 6)", () => {
     expect(() => cleanSettings(s)).toThrow(/whole minutes/);
     s.waitingFreeTime = { ltlMinutes: 30, ftlMinutes: 2000 };
     expect(() => cleanSettings(s)).toThrow(/FTL/);
+  });
+});
+
+describe("the ADR safety adviser (Owl Council 3, C3)", () => {
+  it("is all empty, or a name with a phone or an e-mail; an older row reads as not named", () => {
+    expect(cleanSafetyAdviser({ name: " ", phone: "", email: "" })).toEqual({ name: "", phone: "", email: "" });
+    expect(cleanSafetyAdviser({ name: "Ing. Petr Bezpečný", phone: "+420 777 555 666", email: "" })).toMatchObject({ name: "Ing. Petr Bezpečný" });
+    expect(() => cleanSafetyAdviser({ name: "Ing. Petr Bezpečný", phone: "", email: "" })).toThrow(/phone or an e-mail/);
+    expect(() => cleanSafetyAdviser({ name: "", phone: "+420 777", email: "" })).toThrow(/phone or an e-mail/);
+    expect(() => cleanSafetyAdviser({ name: "Petr", phone: "", email: "petr" })).toThrow(/not an e-mail address/);
+    expect(safetyAdviserNamed(readSettings({}).adrSafetyAdviser)).toBe(false);
+    expect(safetyAdviserNamed({ name: "Petr", phone: "", email: "petr@ssl.cz" })).toBe(true);
   });
 });

@@ -37,6 +37,9 @@ import { inStopOrder } from "../lib/ltlView";
 import { userName } from "../lib/users";
 import { userRefs } from "../../../lib/userNames";
 import { truckingBellRepository } from "../repositories/truckingBell.repository";
+import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
+import { vettedProfile } from "../lib/haulierRules";
+import { safetyAdviserNamed } from "../lib/settingsRules";
 import { haulierService } from "./haulier.service";
 import { consignmentService, owed } from "./consignment.service";
 import { tripService } from "./trip.service";
@@ -191,6 +194,15 @@ class TransportOrderService {
     if (!c) throw APIError.failedPrecondition("The trip has no consignment");
     const [settings, haulier] = await Promise.all([settingsService.get(companyId), haulierOf(companyId, trip.haulierCustomerId, undefined, { strict: true })]);
     const money = moneyOf(c, trip, settings.marginFloor);
+    // Dangerous goods: a hard block at send, with the ADR document and a named safety adviser (Owl Council 3, C3, D28).
+    const adr = c.load.adr
+      ? {
+          ltl: false,
+          haulierAdrCapable: vettedProfile(haulier.detail.profile).adrCapable,
+          documentOnFile: (await truckingDocumentRepository.withAdrDocument(companyId, [c.id])).has(c.id),
+          safetyAdviserNamed: safetyAdviserNamed(settings.adrSafetyAdviser),
+        }
+      : null;
     const refusal = transportOrderRefusal({
       consignmentCancelled: !!c.cancelledAt,
       tripCancelled: !!trip.cancelledAt,
@@ -198,6 +210,7 @@ class TransportOrderService {
       marginApproved: money.marginApproved,
       haulierName: trip.haulierName,
       haulierBlockIssues: haulier.detail.issues.filter((i) => i.severity === "block").map((i) => i.message),
+      adr,
     });
     if (refusal) throw APIError.failedPrecondition(refusal);
     return { trip, c, settings, haulier };
@@ -440,6 +453,8 @@ class TransportOrderService {
       const m = moneyOf(c, null, settings.marginFloor, allLegs);
       return m.belowFloor && !m.marginApproved;
     });
+    // Dangerous goods go FTL only (D28): a run carrying any is refused.
+    const dangerous = consignments.find((c) => c.load.adr && !c.cancelledAt);
     const refusal = transportOrderRefusal({
       consignmentCancelled: false,
       tripCancelled: !!trip.cancelledAt,
@@ -447,8 +462,10 @@ class TransportOrderService {
       marginApproved: false,
       haulierName: trip.haulierName,
       haulierBlockIssues: haulier.detail.issues.filter((i) => i.severity === "block").map((i) => i.message),
+      adr: dangerous ? { ltl: true, haulierAdrCapable: false, documentOnFile: false, safetyAdviserNamed: false } : null,
     });
-    if (refusal) throw APIError.failedPrecondition(low && !trip.cancelledAt ? `${low.ref}: ${refusal}` : refusal);
+    const named = trip.cancelledAt ? null : (low ?? (dangerous && refusal?.startsWith("Dangerous goods") ? dangerous : null));
+    if (refusal) throw APIError.failedPrecondition(named ? `${named.ref}: ${refusal}` : refusal);
     if (!docLegs.length) throw APIError.failedPrecondition("The trip has no legs yet");
     return { trip, settings, haulier, docLegs, consignmentIds: consignments.map((c) => c.id) };
   }

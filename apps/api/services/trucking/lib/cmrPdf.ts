@@ -77,7 +77,12 @@ export async function buildCmrPdf(doc: CmrDoc): Promise<Uint8Array> {
   if (handling) nature.push({ text: handling, bold: true });
   if (load.adr) {
     const un = /^UN/i.test(load.adr.un) ? load.adr.un : `UN ${load.adr.un}`;
-    const parts = [un, `${L("adrClass")} ${load.adr.className}`, load.adr.packingGroup && `${L("packingGroup")} ${load.adr.packingGroup}`];
+    // The ADR 5.4.1.1.1 form when the proper shipping name is known: "UN 1263 PAINT, 3, II, (D/E)", then the
+    // quantity (Owl Council 3, C3); a load booked before it was asked keeps the labelled form.
+    const name = load.adr.shippingName.replace(new RegExp(`^${un.replace(/\s+/g, "\\s*")}\\s*`, "i"), "");
+    const parts = load.adr.shippingName
+      ? [`${un} ${name}`.trim(), load.adr.className, load.adr.packingGroup, load.adr.tunnelCode && `(${load.adr.tunnelCode})`, load.adr.quantity]
+      : [un, `${L("adrClass")} ${load.adr.className}`, load.adr.packingGroup && `${L("packingGroup")} ${load.adr.packingGroup}`];
     nature.push({ text: `ADR: ${parts.filter(Boolean).join(", ")}`, bold: true, color: WARN });
   }
   const packing = [`${formatNumber(load.palletPlaces, lang)} ${L("pallets")}`, `${L("ldm")} ${formatNumber(load.ldm, lang)}`];

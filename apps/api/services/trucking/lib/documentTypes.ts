@@ -37,7 +37,8 @@ export interface DocLoad {
   description: string;
   nonStackable: boolean;
   tailLift: boolean;
-  adr: { un: string; className: string; packingGroup: string } | null;
+  /** With what the ADR transport document says (5.4.1, Owl Council 3, C3): name, tunnel code, quantity; "" when not asked yet */
+  adr: { un: string; className: string; packingGroup: string; shippingName: string; tunnelCode: string; quantity: string } | null;
 }
 
 export interface TransportOrderDoc {

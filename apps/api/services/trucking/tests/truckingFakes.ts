@@ -447,6 +447,9 @@ export const truckingDocumentRepository = {
     return copy(row);
   }),
   list: vi.fn(async (_companyId: string, consignmentId: string) => store.documents.filter((d) => d.consignmentId === consignmentId && !d.deletedAt).map(copy)),
+  withAdrDocument: vi.fn(
+    async (_companyId: string, ids: string[]) => new Set(store.documents.filter((d) => ids.includes(d.consignmentId) && d.kind === "ADR_DOCUMENT" && !d.deletedAt).map((d) => d.consignmentId)),
+  ),
   find: vi.fn(async (_companyId: string, id: string) => copy(store.documents.find((d) => d.id === id && !d.deletedAt) ?? null)),
   podOf: vi.fn(async (_companyId: string, consignmentId: string) => store.documents.find((d) => d.consignmentId === consignmentId && d.kind === "POD" && !d.deletedAt) ?? null),
   hasPod: vi.fn(async (_companyId: string, consignmentId: string) => store.documents.some((d) => d.consignmentId === consignmentId && d.kind === "POD" && !d.deletedAt)),

@@ -90,6 +90,9 @@ export const emptyLoad = (): LoadInput => ({
   adrUn: "",
   adrClass: "",
   adrPackingGroup: "",
+  adrShippingName: "",
+  adrTunnelCode: "",
+  adrQuantity: "",
   nonStackable: false,
   tailLift: false,
   b2c: false,
@@ -342,6 +345,11 @@ export function consignmentFormProblems(f: ConsignmentForm, opts: { limited?: bo
   if (l.weightKg <= 0) out.push("Weight (kg) is required");
   if (l.adr && !/^\d{4}$/.test(l.adrUn.trim())) out.push("ADR: the UN number has 4 digits");
   if (l.adr && !l.adrClass.trim()) out.push("ADR: the class");
+  // What the ADR transport document says (Owl Council 3, C3); ADR goes FTL only (D28).
+  if (l.adr && !(l.adrShippingName ?? "").trim()) out.push("ADR: the proper shipping name");
+  if (l.adr && !/^(-|[A-E](\/[A-E])?)$/.test((l.adrTunnelCode ?? "").trim().toUpperCase().replace(/[()]/g, ""))) out.push("ADR: the tunnel code, like D/E (- for none)");
+  if (l.adr && !(l.adrQuantity ?? "").trim()) out.push("ADR: the quantity");
+  if (l.adr && f.scope === "LTL") out.push("Dangerous goods (ADR) go FTL only");
   if (f.priceSource === "QUOTE" && !f.quoteNumber) out.push("A price from the quote needs the quote");
   if (f.priceSource === "MANUAL") {
     if (f.manualTotal == null || !(f.manualTotal > 0)) out.push("Agreed price: the total");

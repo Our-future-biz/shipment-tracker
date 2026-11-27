@@ -1,5 +1,6 @@
 import { APIError } from "encore.dev/api";
 import type {
+  AdrSafetyAdviser,
   ChargeableFactors,
   MarginFloor,
   ServiceLevelCode,
@@ -94,6 +95,24 @@ export const DEFAULT_TRANSPORT_ORDER: TransportOrderTexts = {
 
 export const DEFAULT_WAITING_FREE_TIME: WaitingFreeTime = { ltlMinutes: 30, ftlMinutes: 120 };
 
+export const NO_SAFETY_ADVISER: AdrSafetyAdviser = { name: "", phone: "", email: "" };
+
+/** Named: a name and a way to reach them. */
+export const safetyAdviserNamed = (a: AdrSafetyAdviser | null | undefined) => !!a?.name.trim() && !!(a.phone.trim() || a.email.trim());
+
+/** The safety adviser as saved: all empty, or a name with a phone or an e-mail. */
+export function cleanSafetyAdviser(a: AdrSafetyAdviser | null | undefined): AdrSafetyAdviser {
+  const out = {
+    name: text(a?.name ?? "", "The safety adviser's name", 100, false),
+    phone: text(a?.phone ?? "", "The safety adviser's phone", 40, false),
+    email: text(a?.email ?? "", "The safety adviser's e-mail", 200, false),
+  };
+  if (!out.name && !out.phone && !out.email) return NO_SAFETY_ADVISER;
+  if (!out.name || (!out.phone && !out.email)) throw bad("Name the ADR safety adviser with a phone or an e-mail, or leave all three empty");
+  if (out.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.email)) throw bad("The safety adviser's e-mail is not an e-mail address");
+  return out;
+}
+
 export const DEFAULT_SETTINGS: TruckingSettingsInput = {
   serviceLevels: DEFAULT_SERVICE_LEVELS,
   vehicleTypes: DEFAULT_VEHICLE_TYPES,
@@ -102,6 +121,7 @@ export const DEFAULT_SETTINGS: TruckingSettingsInput = {
   transportOrder: DEFAULT_TRANSPORT_ORDER,
   hub: EMPTY_HUB,
   waitingFreeTime: DEFAULT_WAITING_FREE_TIME,
+  adrSafetyAdviser: NO_SAFETY_ADVISER,
 };
 
 /** Largest loading length a vehicle may have: mega trailers and road trains (13.6 m is a standard trailer). */
@@ -216,6 +236,7 @@ export function cleanSettings(input: TruckingSettingsInput): TruckingSettingsInp
     transportOrder: cleanTransportOrder(input.transportOrder),
     hub: cleanHub(input.hub),
     waitingFreeTime: cleanWaitingFreeTime(input.waitingFreeTime),
+    adrSafetyAdviser: cleanSafetyAdviser(input.adrSafetyAdviser),
   };
 }
 
@@ -237,6 +258,7 @@ export function readSettings(stored: Partial<TruckingSettingsInput> | null): Tru
     transportOrder: stored.transportOrder ?? DEFAULT_TRANSPORT_ORDER,
     hub: stored.hub ?? EMPTY_HUB,
     waitingFreeTime: stored.waitingFreeTime ?? DEFAULT_WAITING_FREE_TIME,
+    adrSafetyAdviser: stored.adrSafetyAdviser ?? NO_SAFETY_ADVISER,
   };
 }
 

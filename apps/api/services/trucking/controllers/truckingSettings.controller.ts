@@ -3,6 +3,7 @@ import { getAuthData } from "~encore/auth";
 import { requireRole } from "../../../lib/rbac";
 import { settingsService } from "../services/settings.service";
 import type {
+  AdrSafetyAdviser,
   ChargeableFactors,
   HubAddress,
   MarginFloor,
@@ -38,6 +39,8 @@ interface TruckingSettingsUpdateRequest {
   hub?: HubAddress;
   /** Free waiting time (LTL / FTL minutes) before waiting is charged; left out = the saved one stays */
   waitingFreeTime?: WaitingFreeTime;
+  /** The ADR safety adviser (name with a phone or an e-mail, or all empty); left out = the saved one stays */
+  adrSafetyAdviser?: AdrSafetyAdviser;
   /** The version read (0 when none is saved yet); a save on top of a newer one is refused with 409. */
   version: number;
 }

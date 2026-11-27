@@ -373,6 +373,15 @@ export function drawLoadDetails(w: Writer, load: DocLoad, L: Labeler) {
       [L("adrClass"), load.adr.className],
       [L("packingGroup"), load.adr.packingGroup || "—"],
     ], { fill: WARN_TINT, border: WARN, valueColor: WARN });
+    // What the ADR transport document says (5.4.1, Owl Council 3, C3), when asked.
+    if (load.adr.shippingName || load.adr.tunnelCode || load.adr.quantity) {
+      w.ensure(40);
+      drawCells(w, [
+        [L("shippingName"), load.adr.shippingName || "—"],
+        [L("tunnelCode"), load.adr.tunnelCode ? `(${load.adr.tunnelCode})` : "—"],
+        [L("adrQuantity"), load.adr.quantity || "—"],
+      ], { fill: WARN_TINT, border: WARN, valueColor: WARN });
+    }
   } else {
     w.y -= 6;
   }
