@@ -3,6 +3,8 @@
 
 export type HaulierInvoiceStatus = "DRAFT" | "MATCHED" | "NEEDS_APPROVAL" | "APPROVED" | "BLOCKED" | "REJECTED";
 export type HaulierInvoiceTargetKind = "TRIP" | "PARTNER_LEG";
+/** An invoice, or the haulier's credit note to one of its approved invoices (Owl Council 3, F4 · H4 · F7). */
+export type HaulierInvoiceKind = "INVOICE" | "CREDIT_NOTE";
 
 export interface HaulierInvoiceLine {
   id: string;
@@ -16,13 +18,28 @@ export interface HaulierInvoiceLine {
   difference: number;
   currency: "CZK" | "EUR";
   note: string;
+  /**
+   * A CZK line against a trip or delivery priced in EUR (Owl Council 3, F7): what was expected in EUR, and the ČNB rate of
+   * the DUZP (the issue day without one) it was turned into CZK at; it matches within 1 CZK of rounding. null otherwise.
+   */
+  price: { currency: "CZK" | "EUR"; expected: number; rate: number } | null;
 }
 
 export interface HaulierInvoice {
   id: string;
   haulierCustomerId: string;
   haulierName: string;
+  /** An invoice's number, or a credit note's */
   invoiceNumber: string;
+  /**
+   * An invoice, or a credit note giving back part of an approved one (its amounts positive: what it gives back).
+   * A credit note is never blocked by the VAT register (nothing is paid on it); approved, it lowers the real cost.
+   */
+  kind: HaulierInvoiceKind;
+  /** A credit note's invoice; null for an invoice */
+  creditsInvoice: { id: string; invoiceNumber: string } | null;
+  /** An invoice's credit notes that are not rejected, oldest first ([] for a credit note) */
+  creditNotes: { id: string; invoiceNumber: string; status: HaulierInvoiceStatus; totalNet: number; currency: "CZK" | "EUR" }[];
   /** YYYY-MM-DD */
   issueDate: string;
   /** Our due date: the day we received it plus the haulier's agreed payment days (Owl Council 3, D12) */
@@ -57,6 +74,11 @@ export interface HaulierInvoice {
    * is more than 7 days old. [] otherwise.
    */
   payReasons: string[];
+  /**
+   * An approved invoice: what the haulier owes back per trip or delivery for a claim accepted in the job's claims
+   * file after the approval, less the credit notes given (Owl Council 3, D15). [] when nothing is owed.
+   */
+  creditOwed: { ref: string; amount: number; currency: "CZK" | "EUR" }[];
   approval: { byName: string; at: string; reason: string } | null;
   /** Who rejected it (REJECTED), when and why; null otherwise */
   rejection: { byName: string; at: string; reason: string } | null;
@@ -98,6 +120,29 @@ export interface UnpaidHaulierInvoice {
   currency: "CZK" | "EUR";
   /** False when it was approved before payments were noted here: it may have been paid already (K2) */
   paymentTracked: boolean;
+  /** A credit note not settled yet: what it gives back (totalGross is then below 0) */
+  creditNote: boolean;
+}
+
+/**
+ * A haulier's credit note, typed from its paper, against one of its approved invoices (Owl Council 3, F4 · H4 · F7).
+ * Its amounts are what it gives back (positive); its currency and bank account are the invoice's.
+ */
+export interface HaulierCreditNoteInput {
+  /** The credit note's own number */
+  invoiceNumber: string;
+  issueDate: string;
+  /** The day we received it (YYYY-MM-DD; today when not given) */
+  receivedOn?: string | null;
+  duzp: string | null;
+  totalNet: number;
+  vatAmount: number;
+  totalGross: number;
+  /** Its copy (PDF or photo, 10 MB): no credit note is approved without it */
+  fileName?: string;
+  fileBase64?: string;
+  /** Each trip or delivery of the invoice it gives back on, with how much (`invoiced`) */
+  lines: HaulierInvoiceLineInput[];
 }
 
 /** A line as entered: the trip or partner delivery and what the haulier invoiced for it. */
@@ -136,7 +181,10 @@ export interface HaulierInvoiceCandidate {
   /** YYYY-MM-DD: the trip's planned pick-up / the delivery day */
   date: string;
   expected: number;
+  /** Accepted in the job's claims file: taken off the expected cost */
   claimed: number;
+  /** A claim open in the job's claims file (Owl Council 3, D15): an invoice with it waits until it is answered */
+  claimOpen: number;
   currency: "CZK" | "EUR";
   /** Already on another invoice that is not rejected (and not approved yet) */
   alreadyInvoiced: boolean;
@@ -151,6 +199,10 @@ export interface HaulierInvoiceFact {
   haulierCustomerId: string;
   haulierName: string;
   invoiceNumber: string;
+  /** A credit note gives back part of an approved invoice: its net, VAT and gross are below 0 */
+  kind: HaulierInvoiceKind;
+  /** A credit note's invoice number; "" for an invoice */
+  creditsInvoiceNumber: string;
   /** YYYY-MM-DD (always set on a Trucking invoice) */
   issueDate: string | null;
   dueDate: string | null;

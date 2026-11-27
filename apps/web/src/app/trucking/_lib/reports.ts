@@ -128,16 +128,22 @@ export interface StatementLine {
   amountCzk: number;
 }
 
-/** The department statement: external sell + charged exceptions + internal charges − haulier cost (= resultCzk). */
+/**
+ * The department statement: external sell + charged exceptions + internal charges − haulier cost (= resultCzk). What is
+ * claimed from hauliers is in the haulier cost once taken off or credited (Owl Council 3, D15): told apart, never added.
+ */
 export function departmentLines(d: DepartmentResult): StatementLine[] {
   return [
     { label: "External sell", sign: "+", amountCzk: d.externalSellCzk },
     { label: "Charged exceptions", sign: "+", amountCzk: d.exceptionChargesCzk },
     { label: "Internal charges", sign: "+", amountCzk: d.internalChargesCzk },
-    { label: "Claimed from hauliers", sign: "+", amountCzk: d.haulierClaimsCzk },
     { label: "Haulier cost", sign: "−", amountCzk: d.haulierCostCzk },
   ];
 }
+
+/** What is claimed from hauliers in the period, said under the statement: in the haulier cost once taken off or credited. */
+export const claimsNote = (d: Pick<DepartmentResult, "haulierClaimsCzk">): string | null =>
+  d.haulierClaimsCzk ? "Claimed from hauliers in the period - in the haulier cost once taken off their invoices or credited, never added again" : null;
 
 /** Internal charges by department, largest first. */
 export function sortDepartments(rows: DepartmentResult["internalByDepartment"]): DepartmentResult["internalByDepartment"] {

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import dayjs from "dayjs";
-import { Alert, DatePicker, Input, Modal, Select } from "antd";
+import { Alert, DatePicker, Input, Modal, Select, Tooltip } from "antd";
 import { Table } from "@/components/Table";
 import { DecimalInput } from "@/components/DecimalInput";
 import { apiErrorMessage } from "@/lib/api";
@@ -14,7 +14,19 @@ import { HaulierOptionLabel } from "../../_components/HaulierOptionLabel";
 import { useInvoiceCandidates, type HaulierInvoiceCreate, type InvoiceCandidate } from "@/hooks/useTruckingMoney";
 import { normaliseBankAccount } from "../../_lib/bankAccounts";
 import { CURRENCIES } from "../../_lib/hauliers";
-import { TARGET_KIND_LABELS, differenceText, entryProblems, entrySummary, lineDifference, ourDueDay, paperWarnings, vatBlockers, type EntryHeader, type EntryLine } from "../../_lib/haulierInvoices";
+import {
+  TARGET_KIND_LABELS,
+  convertedLine,
+  differenceText,
+  entryProblems,
+  entrySummary,
+  lineDifference,
+  ourDueDay,
+  paperWarnings,
+  vatBlockers,
+  type EntryHeader,
+  type EntryLine,
+} from "../../_lib/haulierInvoices";
 import { formatMoney } from "../../_lib/tariffs";
 import { readUpload, uploadProblem } from "../../_lib/uploads";
 import { TruckingField } from "../../_components/TruckingField";
@@ -124,7 +136,17 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
       key: "claimed",
       title: "Our claims",
       align: "right" as const,
-      render: (_: unknown, t: InvoiceCandidate) => (t.claimed ? <span className="text-amber-700">{formatMoney(t.claimed, t.currency)}</span> : <span className={EMPTY}>—</span>),
+      render: (_: unknown, t: InvoiceCandidate) => (
+        <>
+          {t.claimed ? <span className="text-amber-700">{formatMoney(t.claimed, t.currency)}</span> : !t.claimOpen && <span className={EMPTY}>—</span>}
+          {/* Open in the job's claims file: the invoice waits until it is answered there (Owl Council 3, D15). */}
+          {t.claimOpen > 0 && (
+            <Tooltip title="Open in the job's claims file: an invoice with this trip waits until the claim is accepted, rejected or withdrawn there">
+              <div className="text-[12px] text-red-600">Claim open: {formatMoney(t.claimOpen, t.currency)}</div>
+            </Tooltip>
+          )}
+        </>
+      ),
     },
     {
       key: "invoiced",
@@ -145,6 +167,14 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
         const line = lineOf(t.id);
         // Nothing to compare until the amount is typed from the paper.
         if (!line || line.invoiced == null) return null;
+        // An EUR price on a CZK invoice: matched by the server at the ČNB rate of the DUZP.
+        if (convertedLine(t, header.currency)) {
+          return (
+            <Tooltip title="Priced in EUR: turned into CZK at the ČNB rate of the DUZP when the invoice is saved, and matched within 1 CZK">
+              <span className={HINT}>at ČNB rate</span>
+            </Tooltip>
+          );
+        }
         const d = lineDifference(line.invoiced, t.expected);
         return <span className={diffClass(d)}>{differenceText(d, t.currency)}</span>;
       },
@@ -202,13 +232,15 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
             <span>
               Invoiced <b>{formatMoney(summary.invoiced, header.currency)}</b>
             </span>
-            {typedAll && <span className={diffClass(summary.difference)}>Difference {differenceText(summary.difference, header.currency)}</span>}
+            {typedAll && !summary.converted && <span className={diffClass(summary.difference)}>Difference {differenceText(summary.difference, header.currency)}</span>}
             <span className={`ml-auto ${HINT}`}>
               {!typedAll
                 ? "Type each amount and the net total from the invoice"
-                : summary.exact
-                  ? "Exact match — approved by itself once saved, unless something below holds it or the haulier is blocked"
-                  : "Not an exact match — it will wait for a manager's approval with a reason"}
+                : summary.converted
+                  ? `${summary.converted === 1 ? "A line is" : `${summary.converted} lines are`} priced in EUR: matched at the ČNB rate of the DUZP when saved (within 1 CZK of rounding)`
+                  : summary.exact
+                    ? "Exact match — approved by itself once saved, unless something below holds it or the haulier is blocked"
+                    : "Not an exact match — it will wait for a manager's approval with a reason"}
             </span>
           </div>
         )}

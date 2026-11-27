@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { pgTable, text, integer, numeric, date, boolean, jsonb, uuid, timestamp, index, uniqueIndex, check, foreignKey } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
-import type { HaulierInvoiceStatus, HaulierInvoiceTargetKind } from "../interfaces/haulierInvoice.interfaces";
+import type { HaulierInvoiceKind, HaulierInvoiceStatus, HaulierInvoiceTargetKind } from "../interfaces/haulierInvoice.interfaces";
 
 // A haulier's invoice for trips and partner deliveries (Phase 6 B). The status is worked out on
 // every save (lib/haulierInvoiceRules.ts): BLOCKED while the haulier fails the VAT bank-account
@@ -35,6 +35,14 @@ export const truckingHaulierInvoiceTable = pgTable(
      */
     haulierVatId: text("haulier_vat_id").notNull().default(""),
     haulierCountry: text("haulier_country").notNull().default(""),
+    /**
+     * An invoice, or the haulier's credit note to one of its approved invoices (Owl Council 3, F4 · H4 · F7): it
+     * gives back part of that invoice - a claim accepted after it was approved, or a price put right - and lowers
+     * the real cost of the trips and deliveries it names. A credit note's invoice and its number (kept with it).
+     */
+    kind: text("kind").$type<HaulierInvoiceKind>().notNull().default("INVOICE"),
+    creditsInvoiceId: uuid("credits_invoice_id"),
+    creditsInvoiceNumber: text("credits_invoice_number").notNull().default(""),
     duzp: date("duzp", { mode: "string" }),
     currency: text("currency").$type<"CZK" | "EUR">().notNull(),
     totalNet: numeric("total_net", { precision: 14, scale: 2, mode: "number" }).notNull(),
@@ -84,6 +92,10 @@ export const truckingHaulierInvoiceTable = pgTable(
       .where(sql`deleted_at IS NULL AND status <> 'REJECTED'`),
     index("trucking_haulier_invoice_haulier_idx").on(table.companyId, table.haulierCustomerId, table.issueDate),
     index("trucking_haulier_invoice_status_idx").on(table.companyId, table.status),
+    index("trucking_haulier_invoice_credits_idx").on(table.companyId, table.creditsInvoiceId).where(sql`credits_invoice_id IS NOT NULL`),
+    foreignKey({ name: "trucking_haulier_invoice_credits_fk", columns: [table.creditsInvoiceId], foreignColumns: [table.id] }).onDelete("restrict"),
+    // A credit note, and only a credit note, names the invoice it gives part of back.
+    check("trucking_haulier_invoice_kind_check", sql`${table.kind} IN ('INVOICE', 'CREDIT_NOTE') AND (${table.kind} = 'CREDIT_NOTE') = (${table.creditsInvoiceId} IS NOT NULL)`),
     check("trucking_haulier_invoice_status_check", sql`${table.status} IN ('DRAFT', 'MATCHED', 'NEEDS_APPROVAL', 'APPROVED', 'BLOCKED', 'REJECTED')`),
     check("trucking_haulier_invoice_currency_check", sql`${table.currency} IN ('CZK', 'EUR')`),
     check("trucking_haulier_invoice_gross_check", sql`${table.totalGross} = ${table.totalNet} + ${table.vatAmount}`),
@@ -117,6 +129,15 @@ export const truckingHaulierInvoiceLineTable = pgTable(
     note: text("note").notNull().default(""),
     live: boolean("live").notNull().default(true),
     allocations: jsonb("allocations").$type<HaulierInvoiceAllocation[]>().notNull().default([]),
+    /** A credit note's line: what it gives back on the trip or delivery (`invoiced`, positive); never the target's one live invoice line */
+    credit: boolean("credit").notNull().default(false),
+    /**
+     * A CZK line against a trip or delivery priced in EUR (Owl Council 3, F7): the price's currency, what was expected in
+     * it, and the ČNB rate of the invoice's DUZP (its issue day without one) it was turned into CZK at; null otherwise.
+     */
+    priceCurrency: text("price_currency").$type<"CZK" | "EUR">(),
+    priceExpected: numeric("price_expected", { precision: 14, scale: 2, mode: "number" }),
+    rate: numeric("rate", { precision: 12, scale: 6, mode: "number" }),
   },
   (table) => [
     ...defaultTableIndexes("trucking_haulier_invoice_line", table),
@@ -124,7 +145,7 @@ export const truckingHaulierInvoiceLineTable = pgTable(
     index("trucking_haulier_invoice_line_invoice_idx").on(table.invoiceId),
     uniqueIndex("trucking_haulier_invoice_line_target_unique")
       .on(table.companyId, table.targetKind, table.targetId)
-      .where(sql`deleted_at IS NULL AND live`),
+      .where(sql`deleted_at IS NULL AND live AND NOT credit`),
     foreignKey({ name: "trucking_haulier_invoice_line_invoice_fk", columns: [table.invoiceId], foreignColumns: [truckingHaulierInvoiceTable.id] }).onDelete("restrict"),
     check("trucking_haulier_invoice_line_kind_check", sql`${table.targetKind} IN ('TRIP', 'PARTNER_LEG')`),
     check("trucking_haulier_invoice_line_currency_check", sql`${table.currency} IN ('CZK', 'EUR')`),

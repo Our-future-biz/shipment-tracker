@@ -474,6 +474,8 @@ class SupplierInvoiceService {
             refs: i.refs,
             daysOverdue: i.paidOn || i.status === "REJECTED" ? 0 : daysOverdue(i.dueDate, today),
             payReasons: i.payReasons ?? [],
+            kind: i.kind ?? "INVOICE",
+            creditsInvoiceNumber: i.creditsInvoiceNumber ?? "",
           }),
         ),
       };

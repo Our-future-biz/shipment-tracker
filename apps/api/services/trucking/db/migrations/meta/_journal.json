@@ -141,6 +141,13 @@
       "when": 1795750461732,
       "tag": "0019_vat_identity_bank_confirmation",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795755398707,
+      "tag": "0020_claims_credit_notes_eur_prices",
+      "breakpoints": true
     }
   ]
 }

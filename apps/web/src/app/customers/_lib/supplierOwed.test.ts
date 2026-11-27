@@ -97,3 +97,21 @@ describe("what we owe a supplier", () => {
     expect(supplierOwed(costs({ haulierInvoices: { ...NO_INVOICES, status: "included", truncated: true } })).invoicesTruncated).toBe(true);
   });
 });
+
+describe("a haulier's credit note not settled yet (Owl Council 3, F4 · H4)", () => {
+  it("is called a credit note in What we owe, its amount below 0", () => {
+    const res = supplierOwed(
+      costs({
+        haulierInvoices: {
+          ...NO_INVOICES,
+          status: "included",
+          owed: [invoice(), invoice({ id: "cn", invoiceNumber: "DOB-7", dueOn: "", overdueDays: 0, amount: -1210, creditNote: true })],
+          totals: [{ currency: "CZK", owed: 3790, overdue: 5000, untracked: 0 }],
+          counts: { owed: 2, untracked: 0, dueUnknown: 1 },
+        },
+      }),
+    );
+    expect(res.owed.find((i) => i.key === "haulier-invoice:cn")).toMatchObject({ ref: "Credit note", invoiceNumber: "DOB-7", amount: -1210 });
+    expect(res.owed.find((i) => i.key === "haulier-invoice:h1")).toMatchObject({ ref: "Haulier invoice" });
+  });
+});

@@ -7,8 +7,9 @@ import { sql, type SQL } from "drizzle-orm";
 //
 //   est_czk         FTL: the trip's buy; LTL leg on a trip: its cost share; partner delivery: its price
 //   real_czk        the approved invoice line of its trip (an LTL leg: its share of it,
-//                   cost_share / trip buy) or of the partner delivery; EUR lines at the rate of the
-//                   price snapshot they were invoiced against; null when no approved line covers it
+//                   cost_share / trip buy) or of the partner delivery, less what the approved credit
+//                   notes of that invoice give back on it (Owl Council 3, F4 · H4); EUR lines at the rate
+//                   of the price snapshot they were invoiced against; null when no approved line covers it
 //   invoice_number  the haulier's number of that invoice
 //   haulier_id      the trip's haulier, else the leg's (a partner delivery)
 
@@ -25,14 +26,22 @@ export function legCostParts(companyId: string, consignmentIds: SQL): SQL {
     FROM trucking_leg l
     LEFT JOIN trucking_trip t ON t.id = l.trip_id
     LEFT JOIN LATERAL (
-      SELECT CASE WHEN li.currency = 'CZK' THEN li.invoiced
+      SELECT CASE WHEN li.currency = 'CZK' THEN li.invoiced - coalesce(cr.credited, 0)
                   WHEN snap.buy->>'currency' = 'EUR' AND (snap.buy->>'total')::numeric > 0
-                    THEN li.invoiced * (snap.buy->>'totalCzk')::numeric / (snap.buy->>'total')::numeric END AS real_czk,
+                    THEN (li.invoiced - coalesce(cr.credited, 0)) * (snap.buy->>'totalCzk')::numeric / (snap.buy->>'total')::numeric END AS real_czk,
         i.invoice_number
       FROM trucking_haulier_invoice_line li
-      JOIN trucking_haulier_invoice i ON i.id = li.invoice_id AND i.status = 'APPROVED' AND i.deleted_at IS NULL
+      JOIN trucking_haulier_invoice i ON i.id = li.invoice_id AND i.status = 'APPROVED' AND i.deleted_at IS NULL AND i.kind = 'INVOICE'
       CROSS JOIN LATERAL (SELECT CASE WHEN l.trip_id IS NOT NULL THEN t.buy ELSE l.buy END AS buy) snap
-      WHERE li.company_id = l.company_id AND li.live AND li.deleted_at IS NULL
+      LEFT JOIN LATERAL (
+        SELECT sum(cl.invoiced) AS credited
+        FROM trucking_haulier_invoice_line cl
+        JOIN trucking_haulier_invoice ci ON ci.id = cl.invoice_id AND ci.status = 'APPROVED' AND ci.deleted_at IS NULL
+          AND ci.kind = 'CREDIT_NOTE' AND ci.credits_invoice_id = i.id
+        WHERE cl.company_id = li.company_id AND cl.live AND cl.credit AND cl.deleted_at IS NULL
+          AND cl.target_kind = li.target_kind AND cl.target_id = li.target_id
+      ) cr ON true
+      WHERE li.company_id = l.company_id AND li.live AND NOT li.credit AND li.deleted_at IS NULL
         AND ((l.trip_id IS NOT NULL AND li.target_kind = 'TRIP' AND li.target_id = l.trip_id)
           OR (l.trip_id IS NULL AND li.target_kind = 'PARTNER_LEG' AND li.target_id = l.id))
       LIMIT 1

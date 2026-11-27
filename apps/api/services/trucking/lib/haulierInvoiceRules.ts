@@ -140,6 +140,85 @@ export function autoApprovalHolds(p: BankChange | null, enteredBy: (string | nul
   return out;
 }
 
+/** A line's claims as the hold and the payment read them (Owl Council 3, D15), in the claim's currency. */
+export interface LineClaimState {
+  ref: string;
+  /** Open in the job's claims file (or not filed there yet), in the price's currency (`openCurrency`) */
+  open: number;
+  openCurrency: string;
+  /** What the haulier owes back on an approved line: claims accepted since, less what the line took off and the credit notes give; in the line's currency */
+  owed: number;
+  currency: string;
+}
+
+const amountText = (amount: number, currency: string) => `${amount.toFixed(2)} ${currency}`;
+
+/**
+ * A line whose trip or partner delivery has a claim open in the job's claims file (Owl Council 3, D15):
+ * the payment waits until the claim is accepted (then taken off the expected cost), rejected or withdrawn.
+ */
+export function claimHolds(lines: Pick<LineClaimState, "ref" | "open" | "currency">[]): string[] {
+  return lines
+    .filter((l) => l.open > 0)
+    .map((l) => `A claim of ${amountText(l.open, l.currency)} on ${l.ref} is open in the job's claims file: the payment waits until it is accepted, rejected or withdrawn there`);
+}
+
+/** What the haulier owes back on an approved line: what is accepted now, less what the line took off and the credit notes give. Never below 0. */
+export const creditOwed = (acceptedNow: number, takenOff: number, credited: number): number => Math.max(0, Math.round((acceptedNow - takenOff - credited) * 100) / 100);
+
+export const CLAIMS_NOT_READ = "The jobs' claims files could not be read just now: check the claims on its trips before paying";
+
+/** One line of a credit note against its invoice's line for the same trip or delivery (Owl Council 3, F4 · H4 · F7). */
+export interface CreditLineCheck {
+  ref: string;
+  /** The invoice line's amount */
+  invoiced: number;
+  /** What the invoice line took off for claims accepted before its approval */
+  claimed: number;
+  /** What is accepted in the job's claims file now */
+  acceptedNow: number;
+  /** What the invoice's other credit notes give back on it (approved, and still open) */
+  otherCredits: number;
+  /** What this credit note gives back on it */
+  credited: number;
+}
+
+/**
+ * A credit note's line checked (n: its number): above 0, and never more than its invoice line still holds after the other
+ * credit notes. Expected back: the credit owed for the claims accepted since the invoice was approved - a credit note for
+ * anything else (a price put right) is a difference a manager approves.
+ */
+export function creditLine(c: CreditLineCheck, n: number): { expected: number; room: number } {
+  const room = Math.round((c.invoiced - c.otherCredits) * 100) / 100;
+  if (!(c.credited > 0)) throw bad(`Line ${n}: what the credit note gives back on ${c.ref} must be above 0`);
+  if (cents(c.credited) > cents(room)) {
+    throw bad(`Line ${n}: ${c.ref} can be given back at most ${room.toFixed(2)} (its line on the invoice, less the credit notes already entered)`);
+  }
+  return { room, expected: Math.min(room, creditOwed(c.acceptedNow, c.claimed, c.otherCredits)) };
+}
+
+/** The haulier's invoice number a trip's real cost carries once credit notes gave part of it back (at most 100 characters). */
+export function creditedLabel(invoiceNumber: string, creditNumbers: string[]): string {
+  const full = `${invoiceNumber} less ${creditNumbers.join(", ")}`;
+  if (full.length <= 100) return full;
+  return `${invoiceNumber} less ${creditNumbers.length} credit notes`.slice(0, 100);
+}
+
+/**
+ * Why an approved invoice should not be paid yet because of its claims (D15): one open in the claims file, or a credit
+ * owed back for a claim accepted after the approval (pay it less that, or enter the haulier's credit note first). `null`
+ * lines: the claims files could not be read.
+ */
+export function claimPayReasons(lines: LineClaimState[] | null): string[] {
+  if (lines === null) return [CLAIMS_NOT_READ];
+  return [
+    ...lines.filter((l) => l.open > 0).map((l) => `A claim of ${amountText(l.open, l.openCurrency)} on ${l.ref} is open in the job's claims file: wait for its answer before paying`),
+    ...lines
+      .filter((l) => l.owed > 0)
+      .map((l) => `A credit of ${amountText(l.owed, l.currency)} is owed for ${l.ref} (a claim accepted after the approval): enter the haulier's credit note, or pay the invoice less it`),
+  ];
+}
+
 /** A consignment a line's payment waits for: its POD and its open delivery exceptions (Owl Council 3, D12). */
 export interface PodProof {
   ref: string;
@@ -271,7 +350,19 @@ export function bankAccountCheck(p: VatProfile | null, bankAccount: string): { p
 export interface MatchLine {
   expected: number;
   invoiced: number;
+  /** How far (in cents) the line may be off and still match: a CZK line against an EUR price may be off by the rounding */
+  tolerance?: number;
 }
+
+/** A CZK line against an EUR price matches within 1 CZK: the haulier turns the price into CZK and rounds (Owl Council 3, F7). */
+export const CONVERTED_TOLERANCE_CENTS = 100;
+
+/** A stored line as the match reads it: a converted one (it has a rate) with its rounding allowed. */
+export const matchLineOf = (l: { expected: number; invoiced: number; rate?: number | null }): MatchLine => ({
+  expected: l.expected,
+  invoiced: l.invoiced,
+  tolerance: l.rate ? CONVERTED_TOLERANCE_CENTS : 0,
+});
 
 export interface MatchResult {
   status: HaulierInvoiceStatus;
@@ -295,7 +386,8 @@ export function matchInvoice(totalNet: number, lines: MatchLine[], blockReasons:
   const difference = fromCents(cents(totalNet) - expected);
   const mismatches: string[] = [];
   lineDifferences.forEach((d, i) => {
-    if (d !== 0) mismatches.push(`Line ${i + 1}: invoiced ${d > 0 ? "more" : "less"} than expected by ${Math.abs(d).toFixed(2)}`);
+    // Exact, but for a converted line's rounding.
+    if (Math.abs(cents(d)) > (lines[i]!.tolerance ?? 0)) mismatches.push(`Line ${i + 1}: invoiced ${d > 0 ? "more" : "less"} than expected by ${Math.abs(d).toFixed(2)}`);
   });
   if (cents(totalNet) !== invoiced) mismatches.push(`The net total ${totalNet.toFixed(2)} is not the sum of the lines ${fromCents(invoiced).toFixed(2)}`);
   let status: HaulierInvoiceStatus;

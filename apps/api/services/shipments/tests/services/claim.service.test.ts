@@ -15,6 +15,7 @@ const claims = vi.hoisted(() => ({
   findClaim: vi.fn(),
   listCostClaims: vi.fn(),
   inTransaction: vi.fn(),
+  byTruckingExceptions: vi.fn(),
 }));
 const jobs = vi.hoisted(() => ({ getByIdForCompany: vi.fn() }));
 const history = vi.hoisted(() => ({ create: vi.fn() }));
@@ -87,6 +88,7 @@ beforeEach(() => {
   claims.syncShipmentFlag.mockResolvedValue({ before: "Yes", after: "Yes" });
   claims.listByShipmentId.mockResolvedValue([claim, costClaim]);
   claims.listCostClaims.mockResolvedValue([]);
+  claims.byTruckingExceptions.mockResolvedValue([]);
   lookup.userEmailOf.mockResolvedValue("eva@firma.cz");
   lookup.companyUsers.mockResolvedValue([{ id: JAN, email: "jan@firma.cz", displayName: "Jan" }]);
 });
@@ -413,5 +415,78 @@ describe("the claims on costs Accounts Payable reads", () => {
         createdAt: "2026-11-06T09:00:00.000Z",
       },
     ]);
+  });
+});
+
+describe("a claim against a haulier decided in Trucking (Owl Council 3, D15)", () => {
+  const EXCEPTION = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c08";
+  const HAULIER = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c09";
+  const input = (over = {}) => ({
+    truckingExceptionId: EXCEPTION,
+    shipmentId: SHIPMENT,
+    haulierCustomerId: HAULIER,
+    supplier: "Bravo Trans",
+    reason: "Damage: 2 pallets crushed (TCZ2026000017, Trip LCZ2026000012): photos on the POD",
+    amount: 1200,
+    currency: "czk",
+    ...over,
+  });
+
+  it("is filed on its job as a claim on costs, open, with no invoice number, in the job's history, by whoever decided it", async () => {
+    // The trucking user who decided it is on no job: a claim on costs is anyone's (D15).
+    shipments.mayChangeDetails.mockResolvedValue(false);
+    expect(await claimService.fileTruckingClaim(operator, input())).toEqual({ claimId: CLAIM, filed: true });
+    expect(created()).toEqual({
+      shipmentId: SHIPMENT,
+      kind: "cost",
+      supplier: "Bravo Trans",
+      reason: "Damage: 2 pallets crushed (TCZ2026000017, Trip LCZ2026000012): photos on the POD",
+      invoiceNumber: "",
+      amount: "1200.00 CZK",
+      claimAmount: "1200.00",
+      claimCurrency: "CZK",
+      status: "open",
+      truckingExceptionId: EXCEPTION,
+      haulierCustomerId: HAULIER,
+    });
+    expect(lines()).toEqual([expect.objectContaining({ field: "claimCreated", oldValue: null, newValue: expect.stringContaining("1200.00 CZK") })]);
+  });
+
+  it("is filed once: a send repeated finds it - even one a manager deleted since, which stays deleted", async () => {
+    claims.byTruckingExceptions.mockResolvedValue([{ ...costClaim, truckingExceptionId: EXCEPTION, deletedAt: new Date() }]);
+    expect(await claimService.fileTruckingClaim(operator, input())).toEqual({ claimId: CLAIM, filed: false });
+    expect(claims.insertClaim).not.toHaveBeenCalled();
+    expect(history.create).not.toHaveBeenCalled();
+  });
+
+  it("filed by a send at the same moment, that one stands", async () => {
+    claims.byTruckingExceptions.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...costClaim, id: "other", truckingExceptionId: EXCEPTION }]);
+    claims.inTransaction.mockRejectedValueOnce(Object.assign(new Error("duplicate key"), { code: "23505" }));
+    expect(await claimService.fileTruckingClaim(operator, input())).toEqual({ claimId: "other", filed: false });
+  });
+
+  it("is refused with a bad id, amount or currency, or on a job that is gone", async () => {
+    for (const bad of [{ truckingExceptionId: "x" }, { amount: 0 }, { amount: Number.NaN }, { currency: "koruna" }]) {
+      await expect(claimService.fileTruckingClaim(operator, input(bad))).rejects.toMatchObject({ code: "invalid_argument" });
+    }
+    jobs.getByIdForCompany.mockResolvedValue(null);
+    await expect(claimService.fileTruckingClaim(operator, input())).rejects.toBeInstanceOf(APIError);
+    expect(claims.insertClaim).not.toHaveBeenCalled();
+  });
+
+  it("stands where the claims file has it: its status, its amount now, and whether it was deleted", async () => {
+    claims.byTruckingExceptions.mockResolvedValue([
+      { ...costClaim, truckingExceptionId: EXCEPTION, status: "accepted", claimAmount: "900.00", claimCurrency: "CZK", deletedAt: null },
+    ]);
+    expect(await claimService.truckingClaimStates("c1", [EXCEPTION, EXCEPTION.toUpperCase(), "not-an-id"])).toEqual([
+      { truckingExceptionId: EXCEPTION, claimId: CLAIM, shipmentId: SHIPMENT, status: "accepted", claimAmount: 900, claimCurrency: "CZK", deleted: false },
+    ]);
+    expect(claims.byTruckingExceptions).toHaveBeenCalledWith("c1", [EXCEPTION]);
+    expect(await claimService.truckingClaimStates("c1", [])).toEqual([]);
+  });
+
+  it("is shown on the job's claims tab as raised in Trucking", async () => {
+    claims.listByShipmentId.mockResolvedValue([{ ...costClaim, truckingExceptionId: EXCEPTION }]);
+    expect((await claimService.list(operator, SHIPMENT)).claims).toEqual([expect.objectContaining({ truckingExceptionId: EXCEPTION, kind: "cost" })]);
   });
 });

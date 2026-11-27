@@ -68,6 +68,15 @@ class ShipmentClaimRepository extends TenantRepository<typeof shipmentClaimTable
     return db.transaction(work);
   }
 
+  /** The claims filed from these Trucking exceptions, deleted ones too (a deleted one is no longer pressed). */
+  async byTruckingExceptions(companyId: string, exceptionIds: string[], tx: Writer = db): Promise<ShipmentClaimRecord[]> {
+    if (!exceptionIds.length) return [];
+    return tx
+      .select()
+      .from(shipmentClaimTable)
+      .where(and(eq(shipmentClaimTable.companyId, companyId), inArray(shipmentClaimTable.truckingExceptionId, exceptionIds)));
+  }
+
   /** A new claim of the company's. */
   async insertClaim(companyId: string, data: Omit<NewShipmentClaimRecord, "companyId">, tx: Writer = db): Promise<ShipmentClaimRecord> {
     const [row] = await tx.insert(shipmentClaimTable).values({ ...data, companyId }).returning();

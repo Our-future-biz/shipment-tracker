@@ -2,7 +2,7 @@
 
 import type { DepartmentResult } from "@/hooks/useTruckingReports";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { departmentLines, marginText, sortDepartments } from "../_lib/reports";
+import { claimsNote, departmentLines, marginText, sortDepartments } from "../_lib/reports";
 import { formatMoney } from "../_lib/tariffs";
 
 interface ReportDepartmentCardProps {
@@ -10,7 +10,8 @@ interface ReportDepartmentCardProps {
 }
 
 // The Trucking department's result for the period as a small statement:
-// external sell + charged exceptions + internal charges + claims − haulier cost = result, with the internal charges per department.
+// external sell + charged exceptions + internal charges − haulier cost = result, with the internal charges per department.
+// What is claimed from hauliers is said under it: it is in the haulier cost once taken off or credited (Owl Council 3, D15).
 export const ReportDepartmentCard = ({ department }: ReportDepartmentCardProps) => {
   const byDepartment = sortDepartments(department.internalByDepartment);
   return (
@@ -36,6 +37,11 @@ export const ReportDepartmentCard = ({ department }: ReportDepartmentCardProps) 
           </dt>
           <dd className={`m-0 text-[16px] font-bold tabular-nums ${department.resultCzk < 0 ? "text-red-600" : "text-slate-900"}`}>{marginText(department.resultCzk)}</dd>
         </div>
+        {claimsNote(department) && (
+          <p className={`m-0 mt-2 ${HINT}`} title={claimsNote(department)!}>
+            Claimed from hauliers: {formatMoney(department.haulierClaimsCzk, "CZK")} - in the haulier cost once taken off their invoices or credited, never added again.
+          </p>
+        )}
         {department.unconvertedAmounts > 0 && (
           <p className="m-0 mt-2 text-[12px] text-warn">
             {department.unconvertedAmounts} EUR {department.unconvertedAmounts === 1 ? "amount has" : "amounts have"} no ČNB rate for its day

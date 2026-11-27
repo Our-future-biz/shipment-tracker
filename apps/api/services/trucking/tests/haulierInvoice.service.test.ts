@@ -131,7 +131,8 @@ vi.mock("../repositories/haulierInvoice.repository", () => {
     const live = mem.invoices.filter((i) => i.status !== "REJECTED");
     const keys = live.map((i) => `${i.haulierCustomerId}|${i.invoiceNumberKey}`);
     if (new Set(keys).size !== keys.length) throw unique("number");
-    const targets = mem.lines.filter((l) => l.live && !l.deletedAt).map((l) => `${l.targetKind}|${l.targetId}`);
+    // A credit note's lines give back on a target: never its one live invoice line.
+    const targets = mem.lines.filter((l) => l.live && !l.deletedAt && !l.credit).map((l) => `${l.targetKind}|${l.targetId}`);
     if (new Set(targets).size !== targets.length) throw unique("target");
   };
   const linesOf = (id: string) => mem.lines.filter((l) => l.invoiceId === id && !l.deletedAt);
@@ -150,11 +151,28 @@ vi.mock("../repositories/haulierInvoice.repository", () => {
       ),
       targetUses: vi.fn(async (_c: string, targets: { kind: string; id: string }[], except?: string) =>
         mem.lines
-          .filter((l) => l.live && !l.deletedAt && l.invoiceId !== except && targets.some((t) => t.kind === l.targetKind && t.id === l.targetId))
+          .filter((l) => l.live && !l.deletedAt && !l.credit && l.invoiceId !== except && targets.some((t) => t.kind === l.targetKind && t.id === l.targetId))
           .map((l) => {
             const inv = mem.invoices.find((i) => i.id === l.invoiceId)!;
             return { targetKind: l.targetKind, targetId: l.targetId, invoiceId: inv.id, invoiceNumber: inv.invoiceNumber, status: inv.status };
           }),
+      ),
+      creditsFor: vi.fn(async (_c: string, targets: { kind: string; id: string }[], except?: string) => {
+        const out = new Map<string, { approved: number; open: number }>();
+        for (const l of mem.lines.filter((x) => x.live && !x.deletedAt && x.credit && x.invoiceId !== except && targets.some((t) => t.kind === x.targetKind && t.id === x.targetId))) {
+          const inv = mem.invoices.find((i) => i.id === l.invoiceId)!;
+          if (inv.status === "REJECTED") continue;
+          const key = `${l.targetKind}:${l.targetId}`;
+          const now = out.get(key) ?? { approved: 0, open: 0 };
+          now[inv.status === "APPROVED" ? "approved" : "open"] += l.invoiced as number;
+          out.set(key, now);
+        }
+        return out;
+      }),
+      creditNotesOf: vi.fn(async (_c: string, ids: string[]) =>
+        mem.invoices
+          .filter((i) => i.kind === "CREDIT_NOTE" && ids.includes(i.creditsInvoiceId as string) && i.status !== "REJECTED")
+          .map((i) => ({ id: i.id, creditsInvoiceId: i.creditsInvoiceId, invoiceNumber: i.invoiceNumber, status: i.status, totalNet: i.totalNet, currency: i.currency })),
       ),
       insert: vi.fn(async (_tx: unknown, values: Record<string, unknown>, lines: Record<string, unknown>[]) => {
         const invoice = { approvedAt: null, approvedBy: null, approvalReason: null, rejectedAt: null, fileName: null, fileStorageKey: null, ...values, id: randomUUID(), createdAt: new Date() } as unknown as InvRow;
@@ -196,6 +214,10 @@ vi.mock("../repositories/haulierInvoice.repository", () => {
           .filter((i) => (!f.statuses || f.statuses.includes(i.status)) && (!f.haulierCustomerId || i.haulierCustomerId === f.haulierCustomerId))
           .map((invoice) => ({ invoice, lines: linesOf(invoice.id) })),
       ),
+      page: vi.fn(async (_c: string, f: { statuses?: string[]; ids?: string[] }, limit: number, offset: number) => {
+        const all = mem.invoices.filter((i) => (!f.statuses && !f.ids) || (f.statuses ?? []).includes(i.status) || (f.ids ?? []).includes(i.id));
+        return { stored: all.slice(offset, offset + limit).map((invoice) => ({ invoice, lines: linesOf(invoice.id) })), total: all.length };
+      }),
       unpaidApproved: vi.fn(async (_c: string, h: string, limit: number) =>
         mem.invoices
           .filter((i) => i.haulierCustomerId === h && i.status === "APPROVED" && !i.paidOn)
@@ -212,12 +234,13 @@ vi.mock("../repositories/haulierInvoice.repository", () => {
   };
 });
 
+import { APIError } from "encore.dev/api";
 import { customers, fx, shipments } from "~encore/clients";
 import { APPROVE_NEEDS_PAPERS, COPY_NEEDED, DUZP_NEEDED } from "../lib/haulierInvoiceRules";
 import { haulierInvoiceService, TARGETS_CHANGED } from "../services/haulierInvoice.service";
 import { haulierInvoiceRepository } from "../repositories/haulierInvoice.repository";
-import { setClaimsSource, noClaims } from "../lib/haulierClaims";
-import { FIGURES_CHANGED, FOUR_EYES } from "../lib/haulierInvoiceRules";
+import { setClaimsSource, noClaims, CLAIMS_UNREADABLE } from "../lib/haulierClaims";
+import { CLAIMS_NOT_READ, FIGURES_CHANGED, FOUR_EYES } from "../lib/haulierInvoiceRules";
 import type { HaulierInvoiceInput } from "../interfaces/haulierInvoice.interfaces";
 import type { PriceSnapshot } from "../interfaces/interfaces";
 
@@ -393,8 +416,8 @@ describe("matching", () => {
     expect(inv).toMatchObject({ status: "NEEDS_APPROVAL", difference: 100, lines: [{ difference: 0 }] });
   });
 
-  it("expects the cost less what is claimed against the haulier", async () => {
-    setClaimsSource({ claimedFor: async () => new Map([[FTL, 1500]]) });
+  it("expects the cost less what is claimed against the haulier and accepted", async () => {
+    setClaimsSource({ claimsFor: async () => new Map([[FTL, { accepted: 1500, open: 0 }]]) });
     const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 8500, vatAmount: 1785, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 8500, note: "" }] }));
     expect(inv).toMatchObject({ status: "APPROVED", lines: [{ expected: 8500, claimed: 1500, difference: 0 }] });
   });
@@ -524,7 +547,7 @@ describe("approve and reject", () => {
     const owed = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2026/303", dueDate: null, receivedOn: "2026-10-12", totalNet: 800, vatAmount: 168, lines: [{ targetKind: "PARTNER_LEG", targetId: LEG, invoiced: 800, note: "" }] }));
     expect(owed.status).toBe("APPROVED");
     expect(await haulierInvoiceService.unpaidOf(COMPANY, H)).toEqual({
-      invoices: [{ id: owed.id, invoiceNumber: "FV 2026/303", issueDate: "2026-10-10", dueDate: "2026-11-11", totalGross: 968, currency: "CZK", paymentTracked: true }],
+      invoices: [{ id: owed.id, invoiceNumber: "FV 2026/303", issueDate: "2026-10-10", dueDate: "2026-11-11", totalGross: 968, currency: "CZK", paymentTracked: true, creditNote: false }],
       truncated: false,
     });
     trackingSince.value = new Date(Date.now() + 60_000);
@@ -616,11 +639,11 @@ describe("candidates", () => {
   it("lists the haulier's done trips and partner deliveries not on an approved invoice, marking those on an open one", async () => {
     await haulierInvoiceService.create(user, invoice()); // FTL approved
     await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2", totalNet: 1001, lines: [{ targetKind: "TRIP", targetId: LTL, invoiced: 1001, note: "" }] })); // needs approval
-    setClaimsSource({ claimedFor: async () => new Map([[LEG, 50]]) });
+    setClaimsSource({ claimsFor: async () => new Map([[LEG, { accepted: 50, open: 20 }]]) });
     const targets = await haulierInvoiceService.candidates(user, H);
     expect(targets).toEqual([
-      { kind: "TRIP", id: LTL, ref: "LCZ2026000002", date: "2026-10-06", expected: 1000, claimed: 0, currency: "CZK", alreadyInvoiced: true },
-      { kind: "PARTNER_LEG", id: LEG, ref: "TCZ2026000003 partner delivery", date: "2026-10-08", expected: 750, claimed: 50, currency: "CZK", alreadyInvoiced: false },
+      { kind: "TRIP", id: LTL, ref: "LCZ2026000002", date: "2026-10-06", expected: 1000, claimed: 0, claimOpen: 0, currency: "CZK", alreadyInvoiced: true },
+      { kind: "PARTNER_LEG", id: LEG, ref: "TCZ2026000003 partner delivery", date: "2026-10-08", expected: 750, claimed: 50, claimOpen: 20, currency: "CZK", alreadyInvoiced: false },
     ]);
     expect(await haulierInvoiceService.candidates(user, H2)).toEqual([expect.objectContaining({ ref: "LCZ2026000004" })]);
     await expect(haulierInvoiceService.candidates(user, "x")).rejects.toMatchObject({ code: "invalid_argument" });
@@ -688,9 +711,9 @@ describe("four eyes and today's figures on approval", () => {
     await expect(haulierInvoiceService.approve(manager, inv.id, "Waiting time agreed")).rejects.toMatchObject({ code: "permission_denied", message: FOUR_EYES });
   });
 
-  it("refuses to approve on figures that changed since the save (a claim decided meanwhile)", async () => {
+  it("refuses to approve on figures that changed since the save (a claim accepted meanwhile)", async () => {
     const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 10200, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 10200, note: "" }] }));
-    setClaimsSource({ claimedFor: async () => new Map([[FTL, 500]]) });
+    setClaimsSource({ claimsFor: async () => new Map([[FTL, { accepted: 500, open: 0 }]]) });
     await expect(haulierInvoiceService.approve(manager, inv.id, "Waiting time agreed")).rejects.toMatchObject({ code: "failed_precondition", message: FIGURES_CHANGED });
   });
 
@@ -975,5 +998,241 @@ describe("the VAT register check, by date", () => {
     const paid = await haulierInvoiceService.markPaid(manager, inv.id, undefined, "Paid on Monday, the register was checked by phone");
     expect(paid.payment).not.toBeNull();
     expect(mem.events.at(-1)).toMatchObject({ kind: "haulier_invoice_paid", payload: expect.objectContaining({ reason: "Paid on Monday, the register was checked by phone" }) });
+  });
+});
+
+describe("claims in the job's claims file (Owl Council 3, D15)", () => {
+  const claims = (accepted: number, open: number) => setClaimsSource({ claimsFor: async () => new Map([[FTL, { accepted, open }]]) });
+
+  it("holds an exact match while a claim on its trip is open there, and no manager approves it until the claim is answered", async () => {
+    claims(0, 1500);
+    const held = await haulierInvoiceService.create(user, invoice());
+    expect(held).toMatchObject({ status: "NEEDS_APPROVAL", difference: 0, lines: [{ expected: 10000, claimed: 0 }] });
+    expect(held.holdReasons).toEqual([
+      "A claim of 1500.00 CZK on LCZ2026000001 is open in the job's claims file: the payment waits until it is accepted, rejected or withdrawn there",
+    ]);
+    await expect(haulierInvoiceService.approve(manager, held.id, "Pay it anyway")).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: expect.stringContaining("is open in the job's claims file"),
+    });
+    // Rejected by the haulier, or withdrawn: the full price is due.
+    claims(0, 0);
+    expect((await haulierInvoiceService.approve(manager, held.id, "The claim was withdrawn")).status).toBe("APPROVED");
+  });
+
+  it("takes off only what is accepted there: the haulier's lower invoice then matches exactly", async () => {
+    claims(1500, 0);
+    const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 8500, vatAmount: 1785, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 8500, note: "" }] }));
+    expect(inv).toMatchObject({ status: "APPROVED", lines: [{ expected: 8500, claimed: 1500 }], creditOwed: [], payReasons: [] });
+  });
+
+  it("counts a claim accepted after the approval once: a credit owed back, said before the invoice is paid", async () => {
+    const inv = await haulierInvoiceService.create(user, invoice());
+    expect(inv).toMatchObject({ status: "APPROVED", creditOwed: [] });
+    claims(1500, 0);
+    const later = await haulierInvoiceService.get(manager, inv.id);
+    expect(later.creditOwed).toEqual([{ ref: "LCZ2026000001", amount: 1500, currency: "CZK" }]);
+    expect(later.payReasons).toEqual([
+      "A credit of 1500.00 CZK is owed for LCZ2026000001 (a claim accepted after the approval): enter the haulier's credit note, or pay the invoice less it",
+    ]);
+    await expect(haulierInvoiceService.markPaid(manager, inv.id, undefined)).rejects.toMatchObject({ code: "failed_precondition" });
+    const paid = await haulierInvoiceService.markPaid(manager, inv.id, undefined, "Paid 10,600 CZK: the claim offset");
+    expect(paid.payment).not.toBeNull();
+    // Paid or not, the credit stays owed until a credit note gives it.
+    expect(paid.creditOwed).toEqual([{ ref: "LCZ2026000001", amount: 1500, currency: "CZK" }]);
+  });
+
+  it("says a claim opened after the approval before the invoice is paid", async () => {
+    const inv = await haulierInvoiceService.create(user, invoice());
+    claims(0, 700);
+    expect((await haulierInvoiceService.get(manager, inv.id)).payReasons).toEqual([
+      "A claim of 700.00 CZK on LCZ2026000001 is open in the job's claims file: wait for its answer before paying",
+    ]);
+  });
+
+  it("refuses a save while the claims files cannot be read, and only says so on an approved invoice it shows", async () => {
+    const inv = await haulierInvoiceService.create(user, invoice());
+    setClaimsSource({
+      claimsFor: async () => {
+        throw APIError.unavailable(CLAIMS_UNREADABLE);
+      },
+    });
+    await expect(haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 9", lines: [{ targetKind: "TRIP", targetId: LTL, invoiced: 1000, note: "" }], totalNet: 1000, vatAmount: 210 }))).rejects.toMatchObject({
+      code: "unavailable",
+    });
+    expect((await haulierInvoiceService.get(manager, inv.id)).payReasons).toEqual([CLAIMS_NOT_READ]);
+  });
+});
+
+describe("credit notes (Owl Council 3, F4 · H4 · F7)", () => {
+  const claims = (accepted: number, open = 0) => setClaimsSource({ claimsFor: async () => new Map([[FTL, { accepted, open }]]) });
+  const credit = (over: Record<string, unknown> = {}) => ({
+    invoiceNumber: "DOB-7",
+    issueDate: "2026-10-20",
+    duzp: "2026-10-20",
+    totalNet: 1500,
+    vatAmount: 315,
+    totalGross: 1815,
+    lines: [{ targetKind: "TRIP" as const, targetId: FTL, invoiced: 1500, note: "Damage claim accepted" }],
+    fileName: "dobropis.pdf",
+    fileBase64: Buffer.from("%PDF-1.4 cn").toString("base64"),
+    ...over,
+  });
+  /** An approved invoice of the FTL trip, its real cost sent; then a claim of 1,500 accepted after it. */
+  const approvedThenClaimed = async () => {
+    const inv = await haulierInvoiceService.create(user, invoice());
+    expect(inv.status).toBe("APPROVED");
+    claims(1500);
+    mem.outbox = [];
+    mem.events = [];
+    return inv;
+  };
+
+  it("gives back the credit owed for a claim accepted after the approval: matched exactly, approved at once, the trip's real cost lowered once", async () => {
+    const inv = await approvedThenClaimed();
+    const cn = await haulierInvoiceService.createCreditNote(user, inv.id, credit());
+    expect(cn).toMatchObject({
+      kind: "CREDIT_NOTE",
+      creditsInvoice: { id: inv.id, invoiceNumber: "FV 2026/101" },
+      invoiceNumber: "DOB-7",
+      currency: "CZK",
+      status: "APPROVED",
+      blockReasons: [],
+      payReasons: [],
+      lines: [{ target: { kind: "TRIP", id: FTL }, expected: 1500, invoiced: 1500, difference: 0 }],
+    });
+    // The trip's real cost on the Road job: the invoice's 10,000 less the credit note's 1,500, under both numbers.
+    expect(mem.outbox).toEqual([
+      expect.objectContaining({
+        kind: "real_costs",
+        shipmentId: S_ROAD,
+        payload: {
+          sourceRef: `trucking:trip:${FTL}`,
+          realLines: [
+            { description: "LCZ2026000001 · Line 0", amount: 7650, currency: "CZK", invoiceNumber: "FV 2026/101 less DOB-7" },
+            { description: "LCZ2026000001 · Line 1", amount: 850, currency: "CZK", invoiceNumber: "FV 2026/101 less DOB-7" },
+          ],
+        },
+      }),
+    ]);
+    expect(mem.events.map((e) => e.kind)).toEqual(["haulier_invoice_entered", "haulier_invoice_approved"]);
+    // The invoice owes nothing back now and lists its credit note.
+    const after = await haulierInvoiceService.get(manager, inv.id);
+    expect(after).toMatchObject({ creditOwed: [], payReasons: [], creditNotes: [{ id: cn.id, invoiceNumber: "DOB-7", status: "APPROVED", totalNet: 1500, currency: "CZK" }] });
+  });
+
+  it("is entered only against an approved invoice, and gives back only on its trips, never more than the line still holds", async () => {
+    const open = await haulierInvoiceService.create(user, invoice({ totalNet: 10200, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 10200, note: "" }] }));
+    expect(open.status).toBe("NEEDS_APPROVAL");
+    await expect(haulierInvoiceService.createCreditNote(user, open.id, credit())).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("against an approved invoice") });
+    await haulierInvoiceService.reject(manager, open.id, "Wrong amount");
+    const inv = await approvedThenClaimed();
+    await expect(haulierInvoiceService.createCreditNote(user, inv.id, credit({ lines: [{ targetKind: "TRIP", targetId: LTL, invoiced: 100, note: "" }], totalNet: 100, vatAmount: 21, totalGross: 121 }))).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: expect.stringContaining("is not on invoice FV 2026/101"),
+    });
+    await expect(haulierInvoiceService.createCreditNote(user, inv.id, credit({ lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 10000.01, note: "" }], totalNet: 10000.01, vatAmount: 2100, totalGross: 12100.01 }))).rejects.toMatchObject({
+      message: expect.stringContaining("can be given back at most 10000.00"),
+    });
+    const cn = await haulierInvoiceService.createCreditNote(user, inv.id, credit());
+    // Against a credit note, never; and the room taken by the first one is gone for the next.
+    await expect(haulierInvoiceService.createCreditNote(user, cn.id, credit({ invoiceNumber: "DOB-8" }))).rejects.toMatchObject({ code: "failed_precondition" });
+    await expect(haulierInvoiceService.createCreditNote(user, inv.id, credit({ invoiceNumber: "DOB-8", lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 9000, note: "" }], totalNet: 9000, vatAmount: 1890, totalGross: 10890 }))).rejects.toMatchObject({
+      message: expect.stringContaining("can be given back at most 8500.00"),
+    });
+  });
+
+  it("for anything but an accepted claim waits for a manager - never the one who entered it - and then lowers the real cost", async () => {
+    const inv = await haulierInvoiceService.create(user, invoice());
+    mem.outbox = [];
+    // A price put right: no claim behind it.
+    const cn = await haulierInvoiceService.createCreditNote(user, inv.id, credit({ totalNet: 400, vatAmount: 84, totalGross: 484, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 400, note: "Toll charged twice" }] }));
+    expect(cn).toMatchObject({ status: "NEEDS_APPROVAL", difference: 400, lines: [{ expected: 0, invoiced: 400, difference: 400 }] });
+    expect(mem.outbox).toEqual([]);
+    await expect(haulierInvoiceService.approve({ ...manager, userID: U }, cn.id, "Toll was charged twice")).rejects.toMatchObject({ code: "permission_denied" });
+    const approved = await haulierInvoiceService.approve(manager, cn.id, "Toll was charged twice");
+    expect(approved.status).toBe("APPROVED");
+    expect(mem.outbox).toEqual([expect.objectContaining({ kind: "real_costs", payload: expect.objectContaining({ realLines: [expect.objectContaining({ amount: 8640 }), expect.objectContaining({ amount: 960 })] }) })]);
+    expect(mem.events.at(-1)).toMatchObject({ kind: "haulier_invoice_approved", payload: expect.objectContaining({ summary: "Credit note DOB-7 approved: the real cost of its trips lowered" }) });
+  });
+
+  it("waits for its copy, like an invoice, and is never blocked by the VAT register: nothing is paid on it", async () => {
+    const inv = await approvedThenClaimed();
+    mem.profiles.set(H, profile({ vatUnreliable: true }));
+    const cn = await haulierInvoiceService.createCreditNote(user, inv.id, credit({ fileName: undefined, fileBase64: undefined }));
+    expect(cn).toMatchObject({ status: "NEEDS_APPROVAL", blockReasons: [] });
+    expect(cn.holdReasons).toEqual([expect.stringContaining("copy")]);
+  });
+
+  it("is settled, not paid: noted without the payment's checks, and owed the other way in What we owe until it is", async () => {
+    const inv = await approvedThenClaimed();
+    await haulierInvoiceService.markPaid(manager, inv.id, undefined, "Paid less the claim");
+    const cn = await haulierInvoiceService.createCreditNote(user, inv.id, credit());
+    expect(await haulierInvoiceService.unpaidOf(COMPANY, H)).toEqual({
+      invoices: [expect.objectContaining({ id: cn.id, invoiceNumber: "DOB-7", totalGross: -1815, creditNote: true })],
+      truncated: false,
+    });
+    const settled = await haulierInvoiceService.markPaid(manager, cn.id, undefined);
+    expect(settled.payment).not.toBeNull();
+    expect(mem.events.at(-1)).toMatchObject({ kind: "haulier_invoice_paid", payload: expect.objectContaining({ summary: expect.stringMatching(/^Credit note DOB-7 settled on .*: 1815.00 CZK given back$/) }) });
+    expect((await haulierInvoiceService.unpaidOf(COMPANY, H)).invoices).toEqual([]);
+  });
+
+  it("is handed to Accounts Payable as what it gives back, below 0, with its invoice's number", async () => {
+    const inv = await approvedThenClaimed();
+    await haulierInvoiceService.createCreditNote(user, inv.id, credit());
+    const { invoices } = await haulierInvoiceService.factsOf(COMPANY, {});
+    expect(invoices.find((f) => f.kind === "CREDIT_NOTE")).toMatchObject({ invoiceNumber: "DOB-7", creditsInvoiceNumber: "FV 2026/101", net: -1500, vat: -315, gross: -1815 });
+  });
+});
+
+describe("a CZK invoice against a price in EUR (Owl Council 3, F7)", () => {
+  /** The FTL trip priced 400 EUR (360 + 40); the ČNB rate of the DUZP 25.1. */
+  const eurTrip = (rate: number | null = 25.1) => {
+    mem.trips.find((t) => t.id === FTL)!.buy = snapshot([360, 40], "EUR");
+    vi.mocked(fx.fxResolve).mockResolvedValue({ rate, date: "2026-10-09", fixingDate: "2026-10-09" } as never);
+  };
+  const czk = (invoiced: number) => invoice({ totalNet: invoiced, vatAmount: Math.round(invoiced * 21) / 100, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced, note: "" }] });
+
+  it("turns the EUR price into CZK at the ČNB rate of the DUZP, matches within 1 CZK of rounding, and sends the real cost in CZK", async () => {
+    eurTrip();
+    const inv = await haulierInvoiceService.create(user, czk(10040));
+    expect(vi.mocked(fx.fxResolve)).toHaveBeenCalledWith({ currency: "EUR", date: "2026-10-09" });
+    expect(inv).toMatchObject({
+      status: "APPROVED",
+      currency: "CZK",
+      lines: [{ expected: 10040, invoiced: 10040, currency: "CZK", price: { currency: "EUR", expected: 400, rate: 25.1 } }],
+    });
+    expect(mem.outbox).toEqual([
+      expect.objectContaining({
+        kind: "real_costs",
+        payload: expect.objectContaining({ realLines: [expect.objectContaining({ amount: 9036, currency: "CZK" }), expect.objectContaining({ amount: 1004, currency: "CZK" })] }),
+      }),
+    ]);
+    // The haulier rounded to whole crowns: still a match.
+    mem.trips.find((t) => t.id === LTL)!.buy = snapshot([33.33], "EUR");
+    const rounded = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 2", totalNet: 837, vatAmount: 175.77, lines: [{ targetKind: "TRIP", targetId: LTL, invoiced: 837, note: "" }] }));
+    expect(rounded).toMatchObject({ status: "APPROVED", lines: [{ expected: 836.58, invoiced: 837, difference: 0.42 }] });
+  });
+
+  it("waits for a manager when the CZK amount is off by more than the rounding", async () => {
+    eurTrip();
+    const inv = await haulierInvoiceService.create(user, czk(10100));
+    expect(inv).toMatchObject({ status: "NEEDS_APPROVAL", lines: [{ expected: 10040, difference: 60 }] });
+  });
+
+  it("takes an accepted claim off in EUR before the price is turned into CZK", async () => {
+    eurTrip();
+    setClaimsSource({ claimsFor: async () => new Map([[FTL, { accepted: 40, open: 0 }]]) });
+    const inv = await haulierInvoiceService.create(user, czk(9036));
+    expect(inv).toMatchObject({ status: "APPROVED", lines: [{ expected: 9036, claimed: 1004, price: { expected: 360, rate: 25.1 } }] });
+  });
+
+  it("says when the rate cannot be read, never matching on a guess; an EUR invoice against a CZK price stays refused", async () => {
+    eurTrip(null);
+    await expect(haulierInvoiceService.create(user, czk(10040))).rejects.toMatchObject({ code: "unavailable", message: expect.stringContaining("The ČNB rate of 2026-10-09 could not be read") });
+    await expect(
+      haulierInvoiceService.create(user, invoice({ currency: "EUR", lines: [{ targetKind: "TRIP", targetId: LTL, invoiced: 40, note: "" }], totalNet: 40, vatAmount: 0 })),
+    ).rejects.toMatchObject({ message: expect.stringMatching(/priced in CZK; enter it on a CZK invoice/) });
   });
 });

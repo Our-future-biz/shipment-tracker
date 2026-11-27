@@ -73,7 +73,7 @@ const columns: ColumnsType<PayableRow> = [
         ) : (
           <span className={`${REF} font-semibold text-slate-900`}>{r.invoice.invoiceNumber || "—"}</span>
         )}
-        {r.source === "ap" && r.invoice.kind === "credit_note" && (
+        {((r.source === "ap" && r.invoice.kind === "credit_note") || (r.source === "haulier" && r.haulier.kind === "CREDIT_NOTE")) && (
           <Pill tone="slate" className="ml-1.5">
             Credit note
           </Pill>

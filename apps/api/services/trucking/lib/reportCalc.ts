@@ -611,9 +611,11 @@ export function haulierScores(input: HaulierInput): HaulierScore[] {
 
 /**
  * The department's result: what Road customers pay (consignments and the exceptions charged to
- * them), what other departments pay internally, and what is claimed back from hauliers, less every
- * haulier cost. EUR goes at the ČNB rate of the day; an amount without a rate can't be counted -
- * it is left out and counted in `unconvertedAmounts`, so a missing rate never passes as 0.
+ * them) and what other departments pay internally, less every haulier cost. What is claimed from
+ * hauliers is told apart, for information: it counts once, in the haulier cost - taken off the
+ * haulier's invoice or given back on its credit note (Owl Council 3, D15) - and adding it as income
+ * too counted it twice. EUR goes at the ČNB rate of the day; an amount without a rate can't be
+ * counted - it is left out and counted in `unconvertedAmounts`, so a missing rate never passes as 0.
  */
 export function departmentResult(
   groups: DeliveredGroup[],
@@ -641,7 +643,7 @@ export function departmentResult(
     haulierCostCzk,
     haulierClaimsCzk,
     unconvertedAmounts,
-    resultCzk: money(externalSellCzk + exceptionChargesCzk + internalChargesCzk + haulierClaimsCzk - haulierCostCzk),
+    resultCzk: money(externalSellCzk + exceptionChargesCzk + internalChargesCzk - haulierCostCzk),
     internalByDepartment: internal
       .map((g) => ({ department: g.department, amountCzk: money(g.amountCzk), consignments: g.consignments }))
       .sort((a, b) => b.amountCzk - a.amountCzk || a.department.localeCompare(b.department, "cs")),

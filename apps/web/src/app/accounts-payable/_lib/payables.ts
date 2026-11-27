@@ -118,8 +118,9 @@ export function statusChip(i: Pick<PayableInvoice, "status" | "paidOn">): Chip {
 
 const TRUCKING_TONE: Record<string, PillTone> = { "": "slate", i: "indigo", a: "amber", g: "green", r: "red" };
 
-/** A haulier invoice keeps Trucking's own chip (D3), Paid once Trucking noted it paid. */
-export function haulierChip(h: Pick<PayableHaulier, "status" | "paidOn">): Chip {
+/** A haulier invoice keeps Trucking's own chip (D3), Paid once Trucking noted it paid - a credit note Settled (Owl Council 3, F4 · H4). */
+export function haulierChip(h: Pick<PayableHaulier, "status" | "paidOn"> & Partial<Pick<PayableHaulier, "kind">>): Chip {
+  if (h.paidOn && h.kind === "CREDIT_NOTE") return { label: "Settled", tone: "green", tip: `Settled on ${formatDate(h.paidOn)}: paid back or taken off a payment (noted in Trucking)` };
   if (h.paidOn) return { label: "Paid", tone: "green", tip: `Paid on ${formatDate(h.paidOn)} (noted in Trucking)` };
   const chip = INVOICE_STATUS_CHIP[h.status as HaulierInvoiceStatus];
   if (!chip) return { label: h.status || "—", tone: "slate", tip: "Trucking's status" };

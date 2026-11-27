@@ -398,9 +398,9 @@ describe("department result", () => {
     expect(departmentResult([group({ sellCzk: 10000, costCzk: 6000 })], [], charged, eur)).toMatchObject({ exceptionChargesCzk: 2500, resultCzk: 6500, unconvertedAmounts: 1 });
   });
 
-  it("nets what is claimed back from hauliers", () => {
+  it("tells what is claimed from hauliers apart, never adding it again to a cost it is taken off already (Owl Council 3, D15)", () => {
     const claims = [{ haulierId: "h", currency: "CZK", day: "2026-10-05", n: 1, amount: 700 }];
-    expect(departmentResult([group({ sellCzk: 10000, costCzk: 6000 })], [], [], new Map(), claims)).toMatchObject({ haulierClaimsCzk: 700, resultCzk: 4700 });
+    expect(departmentResult([group({ sellCzk: 10000, costCzk: 6000 })], [], [], new Map(), claims)).toMatchObject({ haulierClaimsCzk: 700, resultCzk: 4000 });
   });
 
   it("counts an adjustment that takes a charge back (negative amount)", () => {

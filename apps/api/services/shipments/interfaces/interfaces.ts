@@ -667,6 +667,34 @@ export interface ClaimInput {
 }
 
 /** A live claim on costs, as Accounts Payable (the invoicing service) reads it. */
+/** A claim against a haulier decided in Trucking, as Trucking files it on the job (Owl Council 3, D15). */
+export interface TruckingClaimInput {
+  truckingExceptionId: string;
+  shipmentId: string;
+  haulierCustomerId: string;
+  /** The haulier's name */
+  supplier: string;
+  /** What happened, and why it is claimed */
+  reason: string;
+  /** The amount claimed, in the currency of the haulier's price */
+  amount: number;
+  currency: string;
+}
+
+/** Where a claim Trucking filed stands in the job's claims file. */
+export interface TruckingClaimState {
+  truckingExceptionId: string;
+  claimId: string;
+  shipmentId: string;
+  /** open | accepted | rejected | withdrawn */
+  status: string;
+  /** The amount claimed as the file has it now (it may be changed there, e.g. to what the haulier accepted); null when not given */
+  claimAmount: number | null;
+  claimCurrency: string;
+  /** A manager deleted it: it is no longer pressed */
+  deleted: boolean;
+}
+
 export interface CostClaimFact {
   id: string;
   shipmentId: string;
@@ -2130,6 +2158,11 @@ export interface ShipmentClaimView {
   noticeDeadline: string | null;
   /** Cargo, with the time limits on: the day a suit is time-barred; null when not counted. */
   suitDeadline: string | null;
+  /**
+   * A claim against a haulier decided in Trucking (Owl Council 3, D15): the delivery exception it came from;
+   * null for a claim raised here. Its status decides the haulier's invoice in Trucking.
+   */
+  truckingExceptionId: string | null;
 }
 
 /** A claim's fields as they are sent: ClaimInput with a cargo claim's own. "" clears a field. */

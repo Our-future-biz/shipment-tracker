@@ -76,13 +76,17 @@ class ExceptionRepository {
    * The CLAIM_HAULIER claims against trips / partner legs (for matching a haulier invoice:
    * expected = the target's cost − the claims), one row per claim.
    */
-  async claimsFor(companyId: string, targetIds: string[], reader: Tx | typeof db = db): Promise<{ targetKind: ClaimTargetKind; targetId: string; amount: number; currency: "CZK" | "EUR"; exceptionId: string }[]> {
+  async claimsFor(
+    companyId: string,
+    targetIds: string[],
+    reader: Tx | typeof db = db,
+  ): Promise<{ targetKind: ClaimTargetKind; targetId: string; amount: number; currency: "CZK" | "EUR"; exceptionId: string; filed: boolean }[]> {
     if (!targetIds.length) return [];
     const rows = await reader
-      .select({ targetKind: e.claimTargetKind, targetId: e.claimTargetId, amount: e.amount, currency: e.currency, exceptionId: e.id })
+      .select({ targetKind: e.claimTargetKind, targetId: e.claimTargetId, amount: e.amount, currency: e.currency, exceptionId: e.id, filed: e.claimFiled })
       .from(e)
       .where(and(...live(companyId), eq(e.decision, "CLAIM_HAULIER"), inArray(e.claimTargetId, targetIds)));
-    return rows.map((r) => ({ targetKind: r.targetKind!, targetId: r.targetId!, amount: r.amount ?? 0, currency: r.currency, exceptionId: r.exceptionId }));
+    return rows.map((r) => ({ targetKind: r.targetKind!, targetId: r.targetId!, amount: r.amount ?? 0, currency: r.currency, exceptionId: r.exceptionId, filed: !!r.filed }));
   }
 }
 

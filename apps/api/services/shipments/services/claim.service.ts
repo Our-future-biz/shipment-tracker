@@ -5,7 +5,17 @@ import { iso } from "../../../lib/db/serialize";
 import type { Actor } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
 import type { Tx } from "../db/db";
-import type { AnyClaimStatus, ClaimChangeInput, ClaimKind, CostClaimFact, ShipmentClaimView, ShipmentClaimsAnswer } from "../interfaces/interfaces";
+import type {
+  AnyClaimStatus,
+  ClaimChangeInput,
+  ClaimKind,
+  CostClaimFact,
+  ShipmentClaimView,
+  ShipmentClaimsAnswer,
+  TruckingClaimInput,
+  TruckingClaimState,
+} from "../interfaces/interfaces";
+import { isUniqueViolation } from "../../../lib/db/errors";
 import {
   ANY_CLAIM_STATUSES,
   CLAIM_HISTORY,
@@ -85,8 +95,50 @@ export function claimView(r: ShipmentClaimRecord, deadlines = NO_DEADLINES): Shi
     deadlineFrom: cargo ? deadlines.from : null,
     noticeDeadline: cargo ? deadlines.noticeBy : null,
     suitDeadline: cargo ? deadlines.suitBy : null,
+    truckingExceptionId: r.truckingExceptionId ?? null,
   };
 }
+
+/** At most this many Trucking exceptions in one ask for their claims' states (the endpoint caps it too). */
+export const TRUCKING_CLAIMS_MAX_IDS = 2000;
+const MAX_CLAIM_TEXT = 2000;
+
+/** The claim Trucking files, checked: ids, a positive amount and a currency code. */
+function truckingClaimValues(input: TruckingClaimInput) {
+  for (const [what, id] of [["exception", input.truckingExceptionId], ["shipment", input.shipmentId], ["haulier", input.haulierCustomerId]] as const) {
+    if (!isUuid(id)) throw APIError.invalidArgument(`The ${what} must be given by its id`);
+  }
+  if (typeof input.amount !== "number" || !Number.isFinite(input.amount) || input.amount <= 0 || input.amount >= 1e12) {
+    throw APIError.invalidArgument("The amount claimed must be a number above 0");
+  }
+  const currency = (input.currency ?? "").trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) throw APIError.invalidArgument("The currency must be a 3-letter code");
+  const amount = (Math.round(input.amount * 100) / 100).toFixed(2);
+  return {
+    kind: "cost" as const,
+    supplier: (input.supplier ?? "").trim().slice(0, 300),
+    reason: (input.reason ?? "").trim().slice(0, MAX_CLAIM_TEXT),
+    // No invoice number: Accounts Payable ties a claim to a supplier invoice by its number on the job, and
+    // the haulier's invoices are Trucking's, never Accounts Payable's.
+    invoiceNumber: "",
+    amount: `${amount} ${currency}`,
+    claimAmount: amount,
+    claimCurrency: currency,
+    status: "open" as const,
+    truckingExceptionId: input.truckingExceptionId.toLowerCase(),
+    haulierCustomerId: input.haulierCustomerId.toLowerCase(),
+  };
+}
+
+const truckingState = (r: ShipmentClaimRecord): TruckingClaimState => ({
+  truckingExceptionId: r.truckingExceptionId!,
+  claimId: r.id,
+  shipmentId: r.shipmentId,
+  status: r.status,
+  claimAmount: r.claimAmount === null || r.claimAmount === undefined || r.claimAmount === "" ? null : Number(r.claimAmount),
+  claimCurrency: r.claimCurrency,
+  deleted: !!r.deletedAt,
+});
 
 const fact = (r: ShipmentClaimRecord): CostClaimFact => ({
   id: r.id,
@@ -320,6 +372,40 @@ class ClaimService {
       if (!deleted) throw APIError.notFound("Claim not found");
       await recordAndSync(tx, actor, shipmentId, [{ field: CLAIM_HISTORY.deleted, oldValue: claimSummary(deleted), newValue: null }]);
     });
+  }
+
+  /**
+   * A claim against a haulier decided in Trucking (Owl Council 3, D15), filed on its job as a claim on costs,
+   * open, by the user who decided it: in the job's history and its Claim field as any claim. Once per
+   * exception - a send repeated finds the one filed, even one a manager deleted since (it stays deleted).
+   */
+  async fileTruckingClaim(actor: Actor, input: TruckingClaimInput): Promise<{ claimId: string; filed: boolean }> {
+    const values = truckingClaimValues(input);
+    const shipmentId = input.shipmentId.toLowerCase();
+    await liveShipment(shipmentId, actor.companyID);
+    const [known] = await shipmentClaimRepository.byTruckingExceptions(actor.companyID, [values.truckingExceptionId]);
+    if (known) return { claimId: known.id, filed: false };
+    try {
+      return await shipmentClaimRepository.inTransaction(async (tx) => {
+        const created = await shipmentClaimRepository.insertClaim(actor.companyID, { shipmentId, ...values }, tx);
+        await recordAndSync(tx, actor, shipmentId, [{ field: CLAIM_HISTORY.created, oldValue: null, newValue: claimSummary(created) }]);
+        return { claimId: created.id, filed: true };
+      });
+    } catch (err) {
+      // Filed by a send at the same moment: that one stands.
+      if (!isUniqueViolation(err)) throw err;
+      const [same] = await shipmentClaimRepository.byTruckingExceptions(actor.companyID, [values.truckingExceptionId]);
+      if (!same) throw err;
+      return { claimId: same.id, filed: false };
+    }
+  }
+
+  /** Where the claims Trucking filed from these exceptions stand (a deleted one says so); one not filed (yet) is left out. */
+  async truckingClaimStates(companyId: string, exceptionIds: string[]): Promise<TruckingClaimState[]> {
+    const ids = [...new Set(exceptionIds.filter(isUuid).map((v) => v.toLowerCase()))];
+    if (ids.length > TRUCKING_CLAIMS_MAX_IDS) throw APIError.invalidArgument(`At most ${TRUCKING_CLAIMS_MAX_IDS} exceptions at once`);
+    if (!ids.length) return [];
+    return (await shipmentClaimRepository.byTruckingExceptions(companyId, ids)).map(truckingState);
   }
 
   /**

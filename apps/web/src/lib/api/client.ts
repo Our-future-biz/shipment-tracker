@@ -5989,6 +5989,7 @@ export namespace trucking {
             this.truckingHaulierInvoiceReject = this.truckingHaulierInvoiceReject.bind(this)
             this.truckingHaulierInvoiceUnpaid = this.truckingHaulierInvoiceUnpaid.bind(this)
             this.truckingHaulierInvoiceUpdate = this.truckingHaulierInvoiceUpdate.bind(this)
+            this.truckingHaulierCreditNoteCreate = this.truckingHaulierCreditNoteCreate.bind(this)
             this.truckingHaulierList = this.truckingHaulierList.bind(this)
             this.truckingHaulierUnblock = this.truckingHaulierUnblock.bind(this)
             this.truckingHaulierUpdate = this.truckingHaulierUpdate.bind(this)
@@ -6592,6 +6593,12 @@ export namespace trucking {
         /**
          * DRAFT, NEEDS_APPROVAL or BLOCKED only; the status is worked out again.
          */
+        public async truckingHaulierCreditNoteCreate(id: string, params: controllers.HaulierCreditNoteRequest): Promise<controllers.HaulierInvoiceResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/haulier-invoices/${encodeURIComponent(id)}/credit-notes`, JSON.stringify(params))
+            return await resp.json() as controllers.HaulierInvoiceResponse
+        }
+
         public async truckingHaulierInvoiceUpdate(id: string, params: controllers.HaulierInvoiceUpdateRequest): Promise<controllers.HaulierInvoiceResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/trucking/haulier-invoices/${encodeURIComponent(id)}`, JSON.stringify(params))
@@ -11457,6 +11464,46 @@ export namespace controllers {
 
     export interface HaulierInvoiceResponse {
         invoice: interfaces.HaulierInvoice
+    }
+
+    export interface HaulierCreditNoteRequest {
+        /**
+         * The credit note's own number
+         */
+        invoiceNumber: string
+
+        /**
+         * YYYY-MM-DD
+         */
+        issueDate: string
+
+        /**
+         * The day we received it (YYYY-MM-DD); today when not given
+         */
+        receivedOn?: string | null
+
+        /**
+         * Datum uskutečnění zdanitelného plnění of the correction; a VAT payer's credit note needs it
+         */
+        duzp: string | null
+
+        /**
+         * What it gives back (positive), without VAT, its VAT and with VAT
+         */
+        totalNet: number
+
+        vatAmount: number
+        totalGross: number
+        /**
+         * Its copy: PDF or photo, at most 10 MB. No credit note is approved without it
+         */
+        fileName?: string
+
+        fileBase64?: string
+        /**
+         * Each trip or delivery of the invoice it gives back on, with how much (`invoiced`)
+         */
+        lines: interfaces.HaulierInvoiceLineInput[]
     }
 
     export interface HaulierInvoiceUpdateRequest {
@@ -21048,7 +21095,36 @@ export namespace interfaces {
         id: string
         haulierCustomerId: string
         haulierName: string
+        /**
+         * An invoice's number, or a credit note's
+         */
         invoiceNumber: string
+
+        /**
+         * An invoice, or a credit note giving back part of an approved one (its amounts positive: what it gives back).
+         * A credit note is never blocked by the VAT register (nothing is paid on it); approved, it lowers the real cost.
+         */
+        kind: HaulierInvoiceKind
+
+        /**
+         * A credit note's invoice; null for an invoice
+         */
+        creditsInvoice: {
+            id: string
+            invoiceNumber: string
+        } | null
+
+        /**
+         * An invoice's credit notes that are not rejected, oldest first ([] for a credit note)
+         */
+        creditNotes: {
+            id: string
+            invoiceNumber: string
+            status: HaulierInvoiceStatus
+            totalNet: number
+            currency: "CZK" | "EUR"
+        }[]
+
         /**
          * YYYY-MM-DD
          */
@@ -21121,6 +21197,16 @@ export namespace interfaces {
          */
         payReasons: string[]
 
+        /**
+         * An approved invoice: what the haulier owes back per trip or delivery for a claim accepted in the job's claims
+         * file after the approval, less the credit notes given (Owl Council 3, D15). [] when nothing is owed.
+         */
+        creditOwed: {
+            ref: string
+            amount: number
+            currency: "CZK" | "EUR"
+        }[]
+
         approval: {
             byName: string
             at: string
@@ -21169,7 +21255,16 @@ export namespace interfaces {
         date: string
 
         expected: number
+        /**
+         * Accepted in the job's claims file: taken off the expected cost
+         */
         claimed: number
+
+        /**
+         * A claim open in the job's claims file (Owl Council 3, D15): an invoice with it waits until it is answered
+         */
+        claimOpen: number
+
         currency: "CZK" | "EUR"
         /**
          * Already on another invoice that is not rejected (and not approved yet)
@@ -21214,6 +21309,15 @@ export namespace interfaces {
 
         currency: "CZK" | "EUR"
         note: string
+        /**
+         * A CZK line against a trip or delivery priced in EUR (Owl Council 3, F7): what was expected in EUR, and the ČNB rate of
+         * the DUZP (the issue day without one) it was turned into CZK at; it matches within 1 CZK of rounding. null otherwise.
+         */
+        price: {
+            currency: "CZK" | "EUR"
+            expected: number
+            rate: number
+        } | null
     }
 
     /**
@@ -21229,6 +21333,11 @@ export namespace interfaces {
     export type HaulierInvoiceStatus = "DRAFT" | "MATCHED" | "NEEDS_APPROVAL" | "APPROVED" | "BLOCKED" | "REJECTED"
 
     export type HaulierInvoiceTargetKind = "TRIP" | "PARTNER_LEG"
+
+    /**
+     * An invoice, or the haulier's credit note to one of its approved invoices (Owl Council 3, F4 · H4 · F7).
+     */
+    export type HaulierInvoiceKind = "INVOICE" | "CREDIT_NOTE"
 
     export interface HaulierIssue {
         code: HaulierIssueCode
@@ -24112,6 +24221,16 @@ export namespace interfaces {
          * An approved invoice not paid yet: why Trucking says it may not be paid today (VAT register, account); [] otherwise
          */
         payReasons: string[]
+
+        /**
+         * A credit note gives back part of an approved invoice (Owl Council 3, F4 · H4): its amounts are below 0
+         */
+        kind: "INVOICE" | "CREDIT_NOTE"
+
+        /**
+         * A credit note's invoice number; "" for an invoice
+         */
+        creditsInvoiceNumber: string
     }
 
     /**
@@ -28315,6 +28434,12 @@ export namespace interfaces {
          * Cargo, with the time limits on: the day a suit is time-barred; null when not counted.
          */
         suitDeadline: string | null
+
+        /**
+         * A claim against a haulier decided in Trucking (Owl Council 3, D15): the delivery exception it came from;
+         * null for a claim raised here. Its status decides the haulier's invoice in Trucking.
+         */
+        truckingExceptionId: string | null
     }
 
     /**
@@ -29574,11 +29699,15 @@ export namespace interfaces {
         overdueDays: number
 
         /**
-         * the invoice's total, with VAT
+         * the invoice's total, with VAT; a credit note's below 0
          */
         amount: number
 
         currency: string
+        /**
+         * A credit note not settled yet (Owl Council 3, F4 · H4): it takes what it gives back off what we owe
+         */
+        creditNote: boolean
     }
 
     /**

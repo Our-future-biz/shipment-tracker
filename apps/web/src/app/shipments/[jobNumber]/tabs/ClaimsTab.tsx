@@ -288,7 +288,11 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
               const status = claimStatusOf(c.status);
               return (
                 <tr key={c.id} className="hover:bg-slate-50">
-                  <td className={CELL}>{read(c.supplier)}</td>
+                  <td className={CELL}>
+                    {read(c.supplier)}
+                    {/* A claim against a haulier decided on a delivery exception in Trucking (Owl Council 3, D15). */}
+                    {c.truckingExceptionId && <div className={HINT}>Raised in Trucking</div>}
+                  </td>
                   <td className={CELL}>
                     {read(c.invoiceNumber)}
                     {/* the supplier invoice it disputes, on Finance → Accounts Payable (D15) */}
@@ -304,7 +308,9 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
                   <td className={CELL}>
                     <Pill tone={status.tone}>{status.label}</Pill>
                     {c.status === "open" ? (
-                      c.supplierInvoiceId && <div className={HINT}>Holds the invoice&apos;s payment</div>
+                      (c.supplierInvoiceId || c.truckingExceptionId) && (
+                        <div className={HINT}>{c.truckingExceptionId ? "Holds the haulier's invoice in Trucking" : "Holds the invoice's payment"}</div>
+                      )
                     ) : (
                       c.closedAt && (
                         <div className={`${HINT} truncate`} title={[businessDateTime(c.closedAt), c.closedBy].filter(Boolean).join(" · ")}>

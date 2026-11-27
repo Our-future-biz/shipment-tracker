@@ -186,10 +186,12 @@ export interface UnpaidHaulierInvoiceRow {
   invoiceNumber: string;
   issueDate: string;
   dueDate: string | null;
-  /** with VAT */
+  /** with VAT; a credit note's below 0 */
   totalGross: number;
   currency: string;
   paymentTracked: boolean;
+  /** A credit note not settled yet (Owl Council 3, F4 · H4): what it gives back is owed the other way */
+  creditNote?: boolean;
 }
 
 /** The invoice as What we owe shows it: owed by its own due day, or, approved before payments were noted here, untracked (K2). */
@@ -205,6 +207,7 @@ export function haulierInvoiceLine(i: UnpaidHaulierInvoiceRow, today: string): S
     overdueDays: kind === "owed" && dueOn && dueOn < today ? daysBetween(dueOn, today) : 0,
     amount: i.totalGross,
     currency: i.currency,
+    creditNote: !!i.creditNote,
   };
 }
 

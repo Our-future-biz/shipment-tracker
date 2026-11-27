@@ -300,7 +300,7 @@ class ReportsRepository {
   async invoicesBlocked(companyId: string): Promise<{ haulierId: string; n: number }[]> {
     const out = await rows(sql`
       SELECT haulier_customer_id::text AS haulier_id, count(*) AS n FROM trucking_haulier_invoice
-      WHERE company_id = ${companyId} AND deleted_at IS NULL AND status = 'BLOCKED' GROUP BY 1`);
+      WHERE company_id = ${companyId} AND deleted_at IS NULL AND status = 'BLOCKED' AND kind = 'INVOICE' GROUP BY 1`);
     return out.map((r) => ({ haulierId: String(r.haulier_id), n: n(r.n) }));
   }
 
@@ -309,7 +309,7 @@ class ReportsRepository {
     const out = await rows(sql`
       SELECT haulier_customer_id::text AS haulier_id, currency, issue_date::text AS day, count(*) AS n, sum(abs(difference)) AS amount
       FROM trucking_haulier_invoice
-      WHERE company_id = ${companyId} AND deleted_at IS NULL AND status = 'APPROVED' AND ${inPeriod(sql`approved_at`, period)}
+      WHERE company_id = ${companyId} AND deleted_at IS NULL AND status = 'APPROVED' AND kind = 'INVOICE' AND ${inPeriod(sql`approved_at`, period)}
       GROUP BY 1, 2, 3`);
     return out.map((r) => ({ haulierId: String(r.haulier_id), currency: String(r.currency), day: String(r.day), n: n(r.n), amount: n(r.amount) }));
   }

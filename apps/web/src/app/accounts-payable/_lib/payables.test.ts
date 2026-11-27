@@ -94,6 +94,8 @@ const haulier = (over: Partial<PayableHaulier> = {}): PayableHaulier => ({
   refs: ["TCZ2026000022"],
   daysOverdue: 0,
   payReasons: [],
+  kind: "INVOICE",
+  creditsInvoiceNumber: "",
   ...over,
 });
 
@@ -421,5 +423,12 @@ describe("the invoice's own totals (User Council, Anything new 2)", () => {
     expect(totalVsLines(invoice({ kind: "credit_note", totalNet: "300", amounts: [{ currency: "EUR", amount: -300 }] }))).toBeNull();
     // A refused invoice owes nothing: its refused lines are not compared (User Council review, Minor 6).
     expect(totalVsLines(invoice({ status: "refused", totalNet: "12000" }))).toBeNull();
+  });
+});
+
+describe("a haulier's credit note in Accounts Payable (Owl Council 3, F4 · H4)", () => {
+  it("is Settled once noted in Trucking, not Paid", () => {
+    expect(haulierChip({ status: "APPROVED", paidOn: "2026-11-10", kind: "CREDIT_NOTE" })).toMatchObject({ label: "Settled", tone: "green" });
+    expect(haulierChip({ status: "APPROVED", paidOn: "2026-11-10", kind: "INVOICE" })).toMatchObject({ label: "Paid" });
   });
 });

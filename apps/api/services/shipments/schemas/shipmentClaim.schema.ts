@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { date, numeric, pgTable, text, timestamp, uuid, index, check } from "drizzle-orm/pg-core";
+import { date, numeric, pgTable, text, timestamp, uuid, index, check, uniqueIndex } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import { shipmentTable } from "./shipment.schema";
 import type { AnyClaimStatus, ClaimKind } from "../interfaces/interfaces";
@@ -51,6 +51,13 @@ export const shipmentClaimTable = pgTable(
     insurerNotifiedOn: date("insurer_notified_on", { mode: "string" }),
     settledAmount: numeric("settled_amount", { precision: 14, scale: 2 }),
     settledCurrency: text("settled_currency").notNull().default(""),
+
+    // A claim against a haulier decided in Trucking (Owl Council 3, D15): the delivery exception it came
+    // from - one claim each, ever (a retried send finds it, a deleted one too) - and the haulier. Its
+    // status here decides the haulier's invoice in Trucking: open holds it, accepted is taken off it (or
+    // owed back on a credit note), rejected and withdrawn leave the full price.
+    truckingExceptionId: uuid("trucking_exception_id"),
+    haulierCustomerId: uuid("haulier_customer_id"),
   },
   (table) => [
     ...defaultTableIndexes("shipment_claim", table),
@@ -62,6 +69,10 @@ export const shipmentClaimTable = pgTable(
       "shipment_claim_status_check",
       sql`(${table.kind} = 'cost' AND ${table.status} IN ('open', 'accepted', 'rejected', 'withdrawn')) OR (${table.kind} = 'cargo' AND ${table.status} IN ('open', 'notified', 'with_insurer', 'settled', 'rejected', 'withdrawn'))`,
     ),
+    // One claim per Trucking exception, a deleted one included: a send repeated never files it twice.
+    uniqueIndex("shipment_claim_trucking_exception_unique")
+      .on(table.companyId, table.truckingExceptionId)
+      .where(sql`trucking_exception_id IS NOT NULL`),
     // The claims of a supplier invoice, read by Accounts Payable.
     index("shipment_claim_supplier_invoice_idx")
       .on(table.companyId, table.supplierInvoiceId)

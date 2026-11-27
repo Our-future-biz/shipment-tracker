@@ -48,6 +48,38 @@ export const truckingHaulierInvoiceCreate = api(
   },
 );
 
+interface HaulierCreditNoteRequest {
+  /** The approved invoice the credit note gives part of back */
+  id: string;
+  /** The credit note's own number */
+  invoiceNumber: string;
+  /** YYYY-MM-DD */
+  issueDate: string;
+  /** The day we received it (YYYY-MM-DD); today when not given */
+  receivedOn?: string | null;
+  /** Datum uskutečnění zdanitelného plnění of the correction; a VAT payer's credit note needs it */
+  duzp: string | null;
+  /** What it gives back (positive), without VAT, its VAT and with VAT */
+  totalNet: number;
+  vatAmount: number;
+  totalGross: number;
+  /** Its copy: PDF or photo, at most 10 MB. No credit note is approved without it */
+  fileName?: string;
+  fileBase64?: string;
+  /** Each trip or delivery of the invoice it gives back on, with how much (`invoiced`) */
+  lines: HaulierInvoiceLineInput[];
+}
+
+// Any user enters the haulier's credit note to an approved invoice (Owl Council 3, F4 · H4 · F7): an exact match
+// of the credit owed for claims accepted since is approved at once, anything else waits for a manager. It is then
+// corrected, approved, rejected and noted as settled through the invoice endpoints, by its own id.
+export const truckingHaulierCreditNoteCreate = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/haulier-invoices/:id/credit-notes", bodyLimit: 15 * 1024 * 1024 },
+  async ({ id, ...req }: HaulierCreditNoteRequest): Promise<HaulierInvoiceResponse> => {
+    return { invoice: await haulierInvoiceService.createCreditNote(requireRole(), id, req) };
+  },
+);
+
 interface HaulierInvoiceUpdateRequest extends HaulierInvoiceBody {
   id: string;
   /** The version read; a save on top of a newer one is refused with 409 */

@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import { APIError, ErrCode } from "@/lib/api/client";
 import {
   approveHint,
+  convertedLine,
+  creditDraft,
+  creditNoteProblems,
+  creditNoteRequest,
+  creditSummary,
+  docLabel,
   paymentState,
   differenceText,
   entryProblems,
@@ -19,7 +25,7 @@ import {
   type EntryLine,
 } from "./haulierInvoices";
 
-const target = (id: string, expected: number, currency: "CZK" | "EUR" = "CZK") => ({ kind: "TRIP" as const, id, ref: `LCZ${id}`, date: "2026-10-01", expected, claimed: 0, currency, alreadyInvoiced: false });
+const target = (id: string, expected: number, currency: "CZK" | "EUR" = "CZK") => ({ kind: "TRIP" as const, id, ref: `LCZ${id}`, date: "2026-10-01", expected, claimed: 0, claimOpen: 0, currency, alreadyInvoiced: false });
 const header: EntryHeader = { invoiceNumber: "FV-1", issueDate: "2026-10-10", currency: "CZK", totalNet: 15000, vatAmount: 3150, totalGross: 18150, bankAccount: "19-2000145399/0800" };
 
 describe("invoice difference", () => {
@@ -36,7 +42,7 @@ describe("invoice difference", () => {
       { target: target("1", 10000), invoiced: 10000, note: "" },
       { target: target("2", 5000), invoiced: 5000, note: "" },
     ];
-    expect(entrySummary(lines, header)).toEqual({ expected: 15000, invoiced: 15000, difference: 0, netDiffers: false, exact: true });
+    expect(entrySummary(lines, header)).toEqual({ expected: 15000, invoiced: 15000, difference: 0, netDiffers: false, converted: 0, exact: true });
     expect(entrySummary(lines, { totalNet: 15100 }).exact).toBe(false);
     const off = [lines[0]!, { ...lines[1]!, invoiced: 5200 }];
     expect(entrySummary(off, { totalNet: 15200 })).toMatchObject({ difference: 200, exact: false });
@@ -66,7 +72,8 @@ describe("invoice entry", () => {
   it("says what is missing", () => {
     expect(entryProblems(null, { ...header, invoiceNumber: "" }, [])).toEqual(["Choose the haulier", "Enter the invoice number", "Tick at least one trip or partner delivery"]);
     expect(entryProblems("h1", { ...header, totalGross: 18000 }, lines)).toEqual(["Net + VAT does not give the gross total"]);
-    expect(entryProblems("h1", header, [{ ...lines[0]!, target: target("1", 600, "EUR") }])).toEqual(["Every line must be in CZK, the invoice currency"]);
+    // A CZK price never goes on an EUR invoice (an EUR price on a CZK one does: Owl Council 3, F7).
+    expect(entryProblems("h1", { ...header, currency: "EUR" }, lines)).toEqual(["Every line must be in EUR, the invoice currency"]);
     expect(entryProblems("h1", { ...header, bankAccount: "124/0800" }, lines)[0]).toMatch(/check digit/);
   });
 });
@@ -166,7 +173,7 @@ describe("an open invoice saved again", () => {
     vatAmount: 21,
     totalGross: 121,
     bankAccount: "19-2000145399/0800",
-    lines: [{ id: "l1", target: { kind: "TRIP" as const, id: "t1", ref: "LCZ1" }, expected: 100, claimed: 0, invoiced: 100, difference: 0, currency: "CZK" as const, note: "x" }],
+    lines: [{ id: "l1", target: { kind: "TRIP" as const, id: "t1", ref: "LCZ1" }, expected: 100, claimed: 0, invoiced: 100, difference: 0, currency: "CZK" as const, note: "x", price: null }],
     version: 4,
   };
 
@@ -214,5 +221,67 @@ describe("a payment noted against the VAT register's word (Owl Council 3, D14 (a
     expect(payReasonProblem([], "")).toBeNull();
     expect(payReasonProblem(["The haulier is an unreliable VAT payer"], "  ")).toBe("Say why it was paid all the same");
     expect(payReasonProblem(["The haulier is an unreliable VAT payer"], "Paid on 20.11. before the register listed it")).toBeNull();
+  });
+});
+
+describe("a CZK invoice against an EUR price (Owl Council 3, F7)", () => {
+  const header = { invoiceNumber: "FV 1", issueDate: "2026-10-10", currency: "CZK" as const, totalNet: 10040, vatAmount: 2108.4, totalGross: 12148.4, bankAccount: "19-2000145399/0800" };
+
+  it("takes an EUR-priced trip on a CZK invoice, never a CZK price on an EUR one", () => {
+    expect(convertedLine({ currency: "EUR" }, "CZK")).toBe(true);
+    expect(convertedLine({ currency: "CZK" }, "EUR")).toBe(false);
+    expect(entryProblems("h1", header, [{ target: target("1", 400, "EUR"), invoiced: 10040, note: "" }])).toEqual([]);
+    expect(entryProblems("h1", { ...header, currency: "EUR" }, [{ target: target("1", 10040, "CZK"), invoiced: 10040, note: "" }])).toContain("Every line must be in EUR, the invoice currency");
+  });
+
+  it("leaves a converted line out of the figures it shows: the server matches it at the ČNB rate", () => {
+    const s = entrySummary([{ target: target("1", 400, "EUR"), invoiced: 10040, note: "" }, { target: target("2", 500), invoiced: 500, note: "" }], { totalNet: 10540, currency: "CZK" });
+    expect(s).toMatchObject({ converted: 1, expected: 500, invoiced: 10540, difference: 0, netDiffers: false, exact: false });
+  });
+});
+
+describe("a credit note's draft (Owl Council 3, F4 · H4 · F7)", () => {
+  const inv = {
+    lines: [
+      { id: "l1", target: { kind: "TRIP" as const, id: "t1", ref: "LCZ1" }, expected: 10000, claimed: 0, invoiced: 10000, difference: 0, currency: "CZK" as const, note: "", price: null },
+      { id: "l2", target: { kind: "TRIP" as const, id: "t2", ref: "LCZ2" }, expected: 800, claimed: 0, invoiced: 800, difference: 0, currency: "CZK" as const, note: "", price: null },
+    ],
+    creditOwed: [{ ref: "LCZ1", amount: 1500, currency: "CZK" as const }],
+  };
+
+  it("starts empty, typed from the paper, with what is owed back shown beside each trip", () => {
+    const d = creditDraft(inv);
+    expect(d.lines.map((l) => [l.target.ref, l.onInvoice, l.owed, l.amount])).toEqual([
+      ["LCZ1", 10000, 1500, null],
+      ["LCZ2", 800, 0, null],
+    ]);
+    expect(creditNoteProblems(d)).toEqual(["Enter the credit note's number", "Enter its issue date", "Type what it gives back on at least one trip or delivery", "Enter net, VAT and gross totals"]);
+  });
+
+  it("is exact when every trip gives back what is owed on it and the net is their sum; never more than the invoice line", () => {
+    const d = { ...creditDraft(inv), invoiceNumber: "DOB-7", issueDate: "2026-10-20", duzp: "2026-10-20", totalNet: 1500, vatAmount: 315, totalGross: 1815 };
+    d.lines[0]!.amount = 1500;
+    expect(creditSummary(d)).toEqual({ given: 1500, owed: 1500, netDiffers: false, exact: true });
+    expect(creditNoteProblems(d)).toEqual([]);
+    expect(creditNoteRequest(d, "2026-10-21", { fileName: "dobropis.pdf", fileBase64: "eA==" })).toEqual({
+      invoiceNumber: "DOB-7",
+      issueDate: "2026-10-20",
+      receivedOn: "2026-10-21",
+      duzp: "2026-10-20",
+      totalNet: 1500,
+      vatAmount: 315,
+      totalGross: 1815,
+      lines: [{ targetKind: "TRIP", targetId: "t1", invoiced: 1500, note: "" }],
+      fileName: "dobropis.pdf",
+      fileBase64: "eA==",
+    });
+    d.lines[1]!.amount = 900;
+    expect(creditSummary(d).exact).toBe(false);
+    expect(creditNoteProblems(d)).toContain("LCZ2: more than its line on the invoice gives");
+  });
+
+  it("is called what it is", () => {
+    expect(docLabel({ kind: "CREDIT_NOTE" })).toBe("Credit note");
+    expect(docLabel({ kind: "INVOICE" })).toBe("Haulier invoice");
   });
 });

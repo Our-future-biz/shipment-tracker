@@ -41,6 +41,8 @@ export interface OwedHaulierInvoiceLine {
   overdueDays: number;
   amount: number;
   currency: string;
+  /** A credit note not settled yet: its amount below 0 (Owl Council 3, F4 · H4); absent from an older answer */
+  creditNote?: boolean;
 }
 
 export interface OwedHaulierInvoiceTotal {
@@ -142,7 +144,8 @@ const invoiceItem = (i: OwedHaulierInvoiceLine): OwedItem => ({
   key: `haulier-invoice:${i.id}`,
   source: "haulier-invoice",
   href: `/trucking/haulier-invoices/${i.id}`,
-  ref: "Haulier invoice",
+  // A credit note not settled yet takes what it gives back off what we owe (its amount below 0, Owl Council 3, F4 · H4).
+  ref: i.creditNote ? "Credit note" : "Haulier invoice",
   category: "",
   description: "Trucking",
   invoiceNumber: i.invoiceNumber,

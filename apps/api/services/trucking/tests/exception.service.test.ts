@@ -166,8 +166,32 @@ describe("exceptions", () => {
     await exceptionService.decide(manager, e.id, decide("CLAIM_HAULIER", { amount: 1200 }));
     expect(store.exceptions[0]).toMatchObject({ claimTargetKind: "TRIP", claimTargetId: trip!.id, claimHaulierCustomerId: HAULIER, amount: 1200 });
     const { exceptionRepository } = await import("../repositories/exception.repository");
-    expect(await exceptionRepository.claimsFor(COMPANY, [trip!.id])).toEqual([expect.objectContaining({ targetKind: "TRIP", amount: 1200, currency: "CZK" })]);
+    expect(await exceptionRepository.claimsFor(COMPANY, [trip!.id])).toEqual([expect.objectContaining({ targetKind: "TRIP", amount: 1200, currency: "CZK", filed: true })]);
     expect(outboxOf("costs")).toEqual([]);
+  });
+
+  it("files a claim in the job's claims file, sent with the decision (Owl Council 3, D15)", async () => {
+    const { c, trip } = await seed();
+    const e = await exceptionService.create(user, c.id, exception());
+    await exceptionService.decide(manager, e.id, decide("CLAIM_HAULIER", { amount: 1200 }));
+    expect(store.exceptions[0]).toMatchObject({ claimFiled: true });
+    expect(outboxOf("claim")).toEqual([
+      expect.objectContaining({
+        shipmentId: c.shipmentId,
+        payload: {
+          truckingExceptionId: e.id,
+          haulierCustomerId: HAULIER,
+          supplier: trip!.haulierName,
+          reason: expect.stringContaining(`(${c.ref}, Trip ${trip!.ref})`),
+          amount: 1200,
+          currency: "CZK",
+        },
+      }),
+    ]);
+    // Absorbing or charging the customer files nothing.
+    const other = await exceptionService.create(user, c.id, exception());
+    await exceptionService.decide(manager, other.id, decide("ABSORB", { amount: 0 }));
+    expect(outboxOf("claim")).toHaveLength(1);
   });
 
   it("a claim must be in the currency of the haulier's price; a trip without a price has nothing to claim against (C15)", async () => {
@@ -190,7 +214,9 @@ describe("exceptions", () => {
     expect(eventsOf("haulier_credit_needed")).toEqual([expect.objectContaining({ payload: expect.objectContaining({ summary: expect.stringContaining("ask the haulier for a credit note") }) })]);
     const d = await consignmentService.get(user, c.id);
     expect(d.notices).toEqual([expect.objectContaining({ key: `claim:${e.id}`, code: "HAULIER_CREDIT" })]);
-    expect(d.needsAttention).toContain("Credit from haulier: claim of 1200 CZK on Trip LCZ2026000001 decided after invoice FV2026-118 was approved");
+    expect(d.needsAttention).toContain(
+      "Credit from haulier: claim of 1200 CZK on Trip LCZ2026000001 decided after invoice FV2026-118 was approved — once the haulier accepts it, enter its credit note",
+    );
     // A manager clears it once the credit note is in.
     await expect(consignmentService.clearNotice(user, c.id, `claim:${e.id}`, "Credit note received")).rejects.toMatchObject({ code: "permission_denied" });
     const cleared = await consignmentService.clearNotice(manager, c.id, `claim:${e.id}`, "Credit note DOB-7 received");

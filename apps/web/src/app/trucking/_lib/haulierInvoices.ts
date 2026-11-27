@@ -1,5 +1,5 @@
 import type { HaulierDetail } from "@/hooks/useTrucking";
-import type { HaulierInvoice, HaulierInvoiceStatus, InvoiceCandidate } from "@/hooks/useTruckingMoney";
+import type { HaulierCreditNoteRequest, HaulierInvoice, HaulierInvoiceLine, HaulierInvoiceStatus, InvoiceCandidate } from "@/hooks/useTruckingMoney";
 import { bankAccountProblem, isCzechAccount, isPublishedAccount } from "./bankAccounts";
 import type { StatusChip } from "./consignments";
 import { formatMoney } from "./tariffs";
@@ -53,13 +53,32 @@ export interface EntryHeader {
 /** The sum of the invoiced amounts of the lines. */
 export const linesTotal = (lines: readonly EntryLine[]) => round2(lines.reduce((sum, l) => sum + (l.invoiced ?? 0), 0));
 
-/** What the entry dialog shows before saving: the difference of every line and of the whole. */
-export function entrySummary(lines: readonly EntryLine[], header: Pick<EntryHeader, "totalNet">) {
-  const expected = round2(lines.reduce((sum, l) => sum + l.target.expected, 0));
+/**
+ * A line priced in EUR on a CZK invoice (Owl Council 3, F7): the server turns its price into CZK at the ČNB rate of the
+ * DUZP (the issue day without one) when it is saved, and matches it within 1 CZK of rounding.
+ */
+export const convertedLine = (target: Pick<InvoiceCandidate, "currency">, currency: EntryHeader["currency"]) => currency === "CZK" && target.currency === "EUR";
+
+/**
+ * What the entry dialog shows before saving: the difference of every line and of the whole. A line priced in EUR on a CZK
+ * invoice is matched by the server at the ČNB rate (`converted` counts them): it is left out of the figures here.
+ */
+export function entrySummary(lines: readonly EntryLine[], header: Pick<EntryHeader, "totalNet"> & Partial<Pick<EntryHeader, "currency">>) {
+  const currency = header.currency ?? "CZK";
+  const own = lines.filter((l) => !convertedLine(l.target, currency));
+  const converted = lines.length - own.length;
+  const expected = round2(own.reduce((sum, l) => sum + l.target.expected, 0));
   const invoiced = linesTotal(lines);
   const netDiffers = header.totalNet != null && round2(header.totalNet) !== invoiced;
-  const difference = round2(invoiced - expected);
-  return { expected, invoiced, difference, netDiffers, exact: difference === 0 && !netDiffers && lines.every((l) => lineDifference(l.invoiced, l.target.expected) === 0) };
+  const difference = round2(linesTotal(own) - expected);
+  return {
+    expected,
+    invoiced,
+    difference,
+    netDiffers,
+    converted,
+    exact: converted === 0 && difference === 0 && !netDiffers && own.every((l) => lineDifference(l.invoiced, l.target.expected) === 0),
+  };
 }
 
 /** Why an invoice cannot be saved yet, one line per problem. */
@@ -70,7 +89,10 @@ export function entryProblems(haulierCustomerId: string | null, header: EntryHea
   if (!header.issueDate) out.push("Enter the issue date");
   if (!lines.length) out.push("Tick at least one trip or partner delivery");
   if (lines.some((l) => l.invoiced == null)) out.push("Enter the invoiced amount of every line");
-  if (lines.some((l) => l.target.currency !== header.currency)) out.push(`Every line must be in ${header.currency}, the invoice currency`);
+  // An EUR price may go on a CZK invoice (turned into CZK at the ČNB rate of the DUZP); a CZK price never on an EUR one.
+  if (lines.some((l) => l.target.currency !== header.currency && !convertedLine(l.target, header.currency))) {
+    out.push(`Every line must be in ${header.currency}, the invoice currency`);
+  }
   if (header.totalNet == null || header.vatAmount == null || header.totalGross == null) out.push("Enter net, VAT and gross totals");
   else if (round2(header.totalNet + header.vatAmount) !== round2(header.totalGross)) out.push("Net + VAT does not give the gross total");
   const bank = bankAccountProblem(header.bankAccount);
@@ -248,3 +270,86 @@ export function resaveRequest(
 /** Whether an open invoice can be saved again (copy attached or checked again), and why not. */
 export const resaveState = (inv: Pick<HaulierInvoice, "status">): string | null =>
   inv.status === "DRAFT" || inv.status === "NEEDS_APPROVAL" || inv.status === "BLOCKED" ? null : "Only an open invoice is saved again";
+
+// ---- credit notes (Owl Council 3, F4 · H4 · F7) ------------------------------------------------
+
+/** What the page calls the document: a credit note, or the haulier's invoice. */
+export const docLabel = (inv: Pick<HaulierInvoice, "kind">) => (inv.kind === "CREDIT_NOTE" ? "Credit note" : "Haulier invoice");
+
+/** One trip or delivery of the invoice in the credit note's draft: what it may give back on, typed from the paper. */
+export interface CreditDraftLine {
+  target: HaulierInvoiceLine["target"];
+  /** The invoice line's amount: never given back beyond it (less what other credit notes gave - the server checks) */
+  onInvoice: number;
+  /** Owed back on it for claims accepted since the approval: the credit note that gives exactly this is approved by itself */
+  owed: number;
+  amount: number | null;
+  note: string;
+}
+
+export interface CreditDraft {
+  invoiceNumber: string;
+  issueDate: string | null;
+  duzp: string | null;
+  totalNet: number | null;
+  vatAmount: number | null;
+  totalGross: number | null;
+  lines: CreditDraftLine[];
+}
+
+/**
+ * A credit note's draft against an approved invoice: each of its trips or deliveries, with what is owed back on it shown
+ * beside it - the amounts start empty and are typed from the credit note's paper, as an invoice's are (Owl Council 3, H2).
+ */
+export function creditDraft(inv: Pick<HaulierInvoice, "lines" | "creditOwed">): CreditDraft {
+  const owedOf = new Map(inv.creditOwed.map((c) => [c.ref, c.amount]));
+  return {
+    invoiceNumber: "",
+    issueDate: null,
+    duzp: null,
+    totalNet: null,
+    vatAmount: null,
+    totalGross: null,
+    lines: inv.lines.map((l) => ({ target: l.target, onInvoice: l.invoiced, owed: owedOf.get(l.target.ref) ?? 0, amount: null, note: "" })),
+  };
+}
+
+/** The lines the credit note gives back on: those with an amount above 0. */
+const givenLines = (d: CreditDraft) => d.lines.filter((l) => l.amount != null && l.amount > 0);
+
+/** What the draft gives back against what is owed: exact when every line gives back what is owed on it and the net is their sum. */
+export function creditSummary(d: CreditDraft) {
+  const given = round2(givenLines(d).reduce((sum, l) => sum + (l.amount ?? 0), 0));
+  const owed = round2(d.lines.reduce((sum, l) => sum + l.owed, 0));
+  const netDiffers = d.totalNet != null && round2(d.totalNet) !== given;
+  const exact = given > 0 && !netDiffers && d.lines.every((l) => round2(l.amount ?? 0) === round2(l.owed));
+  return { given, owed, netDiffers, exact };
+}
+
+/** Why the credit note cannot be saved yet, one line per problem. */
+export function creditNoteProblems(d: CreditDraft): string[] {
+  const out: string[] = [];
+  if (!d.invoiceNumber.trim()) out.push("Enter the credit note's number");
+  if (!d.issueDate) out.push("Enter its issue date");
+  const given = givenLines(d);
+  if (!given.length) out.push("Type what it gives back on at least one trip or delivery");
+  for (const l of given) if (round2(l.amount!) > round2(l.onInvoice)) out.push(`${l.target.ref}: more than its line on the invoice gives`);
+  if (d.totalNet == null || d.vatAmount == null || d.totalGross == null) out.push("Enter net, VAT and gross totals");
+  else if (round2(d.totalNet + d.vatAmount) !== round2(d.totalGross)) out.push("Net + VAT does not give the gross total");
+  return out;
+}
+
+/** The request of a draft: only the lines it gives back on, with its copy when attached. */
+export function creditNoteRequest(d: CreditDraft, receivedOn: string, file?: { fileName: string; fileBase64: string }): HaulierCreditNoteRequest {
+  return {
+    invoiceNumber: d.invoiceNumber.trim(),
+    issueDate: d.issueDate!,
+    receivedOn,
+    duzp: d.duzp,
+    totalNet: d.totalNet!,
+    vatAmount: d.vatAmount!,
+    totalGross: d.totalGross!,
+    lines: givenLines(d).map((l) => ({ targetKind: l.target.kind, targetId: l.target.id, invoiced: l.amount!, note: l.note.trim() })),
+    ...(file ? { fileName: file.fileName, fileBase64: file.fileBase64 } : {}),
+  };
+}

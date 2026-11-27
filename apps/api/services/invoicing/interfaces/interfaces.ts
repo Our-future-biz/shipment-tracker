@@ -956,9 +956,11 @@ export interface SupplierHaulierInvoiceLine {
   dueOn: string;
   /** days past the due day; 0 when not overdue, not known or untracked */
   overdueDays: number;
-  /** the invoice's total, with VAT */
+  /** the invoice's total, with VAT; a credit note's below 0 */
   amount: number;
   currency: string;
+  /** A credit note not settled yet (Owl Council 3, F4 · H4): it takes what it gives back off what we owe */
+  creditNote: boolean;
 }
 
 /** What we owe a haulier on its Trucking invoices in one currency, with VAT, over all of them (not only those listed). */
@@ -1299,6 +1301,10 @@ export interface PayableHaulierItem {
   daysOverdue: number;
   /** An approved invoice not paid yet: why Trucking says it may not be paid today (VAT register, account); [] otherwise */
   payReasons: string[];
+  /** A credit note gives back part of an approved invoice (Owl Council 3, F4 · H4): its amounts are below 0 */
+  kind: "INVOICE" | "CREDIT_NOTE";
+  /** A credit note's invoice number; "" for an invoice */
+  creditsInvoiceNumber: string;
 }
 
 export interface PayableCounts {

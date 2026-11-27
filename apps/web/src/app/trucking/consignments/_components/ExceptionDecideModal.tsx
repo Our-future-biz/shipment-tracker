@@ -36,7 +36,8 @@ export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, 
 
   const effect: Record<ExceptionDecision, string> = {
     CHARGE_CUSTOMER: internal ? "The amount is added to this consignment's internal charge." : `A selling line is added to job ${jobNumber}.`,
-    CLAIM_HAULIER: "A claim against the haulier: taken off its expected cost when its invoice is matched (shown apart).",
+    CLAIM_HAULIER:
+      "A claim against the haulier, filed in the job's claims file. While it is open there, the haulier's invoice waits; accepted, it is taken off the invoice (or given back on the haulier's credit note); rejected or withdrawn, the full price is paid.",
     ABSORB: "We bear it; nothing is charged or claimed.",
     PENDING: "",
   };

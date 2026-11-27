@@ -37,6 +37,7 @@ export const OUTBOX_WHAT: Record<TruckingOutboxKind, string> = {
   pod: "POD on the shipment's Documents and timeline",
   delivery_advice: "delivery advice on the shipment's timeline",
   stamp: "stamp on the shipment's timeline",
+  claim: "claim against the haulier in the job's claims file",
 };
 
 // What users see of a failed delivery (stored as last_error and in the history): our own
@@ -83,6 +84,10 @@ export async function sendRow(row: TruckingOutboxRecord): Promise<void> {
       return;
     case "real_costs":
       await invoicing._internalInvoicingTruckingReal({ shipmentId: row.shipmentId, ...message.payload }, { authData });
+      return;
+    case "claim":
+      // Once per exception there: a send repeated finds the claim filed before.
+      await shipments._internalTruckingClaimFile({ shipmentId: row.shipmentId, ...message.payload }, { authData });
       return;
     case "pod": {
       const p = message.payload;

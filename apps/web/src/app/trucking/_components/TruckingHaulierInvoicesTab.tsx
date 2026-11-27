@@ -25,9 +25,14 @@ const COLUMNS: AppGridColumn<HaulierInvoice>[] = [
     text: (i) => i.invoiceNumber,
     sorter: (a, b) => byText(a.invoiceNumber, b.invoiceNumber),
     render: (_, i) => (
-      <Link href={haulierInvoiceHref(i.id)} onClick={(e) => e.stopPropagation()} className={`${LINK} ${REF} font-semibold`}>
-        {i.invoiceNumber}
-      </Link>
+      <span className="inline-flex flex-col">
+        <Link href={haulierInvoiceHref(i.id)} onClick={(e) => e.stopPropagation()} className={`${LINK} ${REF} font-semibold`}>
+          {i.invoiceNumber}
+        </Link>
+        {/* The haulier's credit note to one of its invoices (Owl Council 3, F4 · H4). */}
+        {i.creditsInvoice && <span className="text-[11px] text-violet-700">Credit note to {i.creditsInvoice.invoiceNumber}</span>}
+        {i.creditOwed.length > 0 && <span className="text-[11px] text-amber-700">Credit owed back</span>}
+      </span>
     ),
   },
   { key: "haulier", title: "Haulier", text: (i) => i.haulierName, sorter: (a, b) => byText(a.haulierName, b.haulierName) },

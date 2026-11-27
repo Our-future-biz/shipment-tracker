@@ -107,11 +107,15 @@ export interface DepartmentResult {
   exceptionChargesCzk: number;
   internalChargesCzk: number;
   haulierCostCzk: number;
-  /** Claimed back from hauliers (damage, delays) in the period, CZK */
+  /**
+   * Claimed from hauliers (damage, delays) in the period, CZK: for information only. A claim counts once, in the
+   * haulier cost - taken off the haulier's invoice, or given back on its credit note (Owl Council 3, D15) - never
+   * again as income.
+   */
   haulierClaimsCzk: number;
   /** EUR amounts with no ČNB rate for their day: left out of the figures above (never counted as 0) */
   unconvertedAmounts: number;
-  /** externalSell + exceptionCharges + internalCharges + haulierClaims − haulierCost */
+  /** externalSell + exceptionCharges + internalCharges − haulierCost */
   resultCzk: number;
   internalByDepartment: { department: string; amountCzk: number; consignments: number }[];
 }

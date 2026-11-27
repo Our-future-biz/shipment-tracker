@@ -141,10 +141,16 @@ const unpaid = (over: Partial<UnpaidHaulierInvoiceRow> = {}): UnpaidHaulierInvoi
 
 describe("a haulier's Trucking invoices in What we owe (C-1)", () => {
   it("are owed by their own due day, with VAT; one approved before payments were noted here is untracked, never overdue (K2)", () => {
-    expect(haulierInvoiceLine(unpaid(), TODAY)).toEqual({ id: "h1", invoiceNumber: "FV-1", kind: "owed", issueDate: "2026-10-01", dueOn: "2026-10-31", overdueDays: 4, amount: 1210, currency: "CZK" });
+    expect(haulierInvoiceLine(unpaid(), TODAY)).toEqual({ id: "h1", invoiceNumber: "FV-1", kind: "owed", issueDate: "2026-10-01", dueOn: "2026-10-31", overdueDays: 4, amount: 1210, currency: "CZK", creditNote: false });
     expect(haulierInvoiceLine(unpaid({ dueDate: TODAY }), TODAY)).toMatchObject({ overdueDays: 0 });
     expect(haulierInvoiceLine(unpaid({ dueDate: null }), TODAY)).toMatchObject({ dueOn: "", overdueDays: 0 });
     expect(haulierInvoiceLine(unpaid({ paymentTracked: false }), TODAY)).toMatchObject({ kind: "untracked", overdueDays: 0 });
+  });
+
+  it("take a credit note not settled off what we owe, said as one (Owl Council 3, F4 · H4)", () => {
+    const res = summarizeHaulierInvoices([unpaid({ totalGross: 1210 }), unpaid({ id: "cn", invoiceNumber: "DOB-7", dueDate: null, totalGross: -242, creditNote: true })], TODAY, { owed: 5, untracked: 5 });
+    expect(res.owed.find((l) => l.id === "cn")).toMatchObject({ invoiceNumber: "DOB-7", amount: -242, creditNote: true, overdueDays: 0 });
+    expect(res.totals).toEqual([expect.objectContaining({ currency: "CZK", owed: 968 })]);
   });
 
   it("are totalled per currency over all of them, the most urgent listed first, and counted", () => {
@@ -274,7 +280,7 @@ describe("reading What we owe", () => {
       expect(unpaidInvoices).toHaveBeenCalledWith({ customerId: SUPPLIER });
       expect(res.haulierInvoices).toEqual({
         status: "included",
-        owed: [{ id: "h1", invoiceNumber: "FV-1", kind: "owed", issueDate: "2026-10-01", dueOn: "2026-10-31", overdueDays: 4, amount: 1210, currency: "CZK" }],
+        owed: [{ id: "h1", invoiceNumber: "FV-1", kind: "owed", issueDate: "2026-10-01", dueOn: "2026-10-31", overdueDays: 4, amount: 1210, currency: "CZK", creditNote: false }],
         untracked: [expect.objectContaining({ id: "old", kind: "untracked" })],
         totals: [{ currency: "CZK", owed: 1210, overdue: 1210, untracked: 50 }],
         counts: { owed: 1, untracked: 1, dueUnknown: 0 },

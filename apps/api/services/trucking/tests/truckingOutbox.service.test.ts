@@ -6,7 +6,14 @@ vi.mock("../storage/documentBucket", () => ({ truckingDocumentBucket: bucket }))
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({
-  shipments: { _internalShipmentMarkBilling: vi.fn(), shipmentUpdate: vi.fn(), _internalModuleDocument: vi.fn(), _internalTrackingFact: vi.fn(), _internalTrackingFactVoid: vi.fn() },
+  shipments: {
+    _internalShipmentMarkBilling: vi.fn(),
+    shipmentUpdate: vi.fn(),
+    _internalModuleDocument: vi.fn(),
+    _internalTrackingFact: vi.fn(),
+    _internalTrackingFactVoid: vi.fn(),
+    _internalTruckingClaimFile: vi.fn(),
+  },
   invoicing: { _internalInvoicingTruckingLines: vi.fn() },
   auth: { userLookup: vi.fn() },
 }));
@@ -36,6 +43,12 @@ describe("outbox delivery", () => {
     expect(shipments.shipmentUpdate).toHaveBeenCalledWith({ shipmentId: S, pickupDate: "2026-10-16", plannedDeliveryDate: "2026-10-19" }, { authData: { ...authData, appWrite: true } });
     await sendRow(row("delivered", { actualDeliveryDate: "2026-10-16" }));
     expect(shipments.shipmentUpdate).toHaveBeenLastCalledWith({ shipmentId: S, actualDeliveryDate: "2026-10-16" }, { authData: { ...authData, appWrite: true } });
+  });
+
+  it("files a claim against the haulier in the job's claims file, as the manager who decided it (Owl Council 3, D15)", async () => {
+    const claim = { truckingExceptionId: "e1", haulierCustomerId: "h1", supplier: "Bravo Trans", reason: "Damage", amount: 1200, currency: "CZK" };
+    await sendRow(row("claim", claim));
+    expect(shipments._internalTruckingClaimFile).toHaveBeenCalledWith({ shipmentId: S, ...claim }, { authData });
   });
 
   it("asks Shipments for the Billing step, and pushes the cost lines to invoicing", async () => {

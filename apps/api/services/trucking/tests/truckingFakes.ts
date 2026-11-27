@@ -574,7 +574,7 @@ export const exceptionRepository = {
   claimsFor: vi.fn(async (companyId: string, ids: string[]) =>
     store.exceptions
       .filter((e) => e.companyId === companyId && e.decision === "CLAIM_HAULIER" && e.claimTargetId && ids.includes(e.claimTargetId))
-      .map((e) => ({ targetKind: e.claimTargetKind!, targetId: e.claimTargetId!, amount: e.amount ?? 0, currency: e.currency, exceptionId: e.id })),
+      .map((e) => ({ targetKind: e.claimTargetKind!, targetId: e.claimTargetId!, amount: e.amount ?? 0, currency: e.currency, exceptionId: e.id, filed: !!e.claimFiled })),
   ),
 };
 

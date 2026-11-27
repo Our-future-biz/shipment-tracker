@@ -1,4 +1,6 @@
 import { APIError } from "encore.dev/api";
+import log from "encore.dev/log";
+import { customers } from "~encore/clients";
 import { inTx } from "../db/db";
 import { exceptionRepository } from "../repositories/exception.repository";
 import { consignmentRepository } from "../repositories/consignment.repository";
@@ -42,7 +44,9 @@ import { deliverDue } from "./truckingOutbox.service";
 // consignment from becoming ready to bill; closing the last one settles the job's Billing again.
 // CHARGE_CUSTOMER adds a selling line to the job — or, for a job of another department, an
 // EXCEPTION row of the internal charge. CLAIM_HAULIER records what is claimed against the trip
-// or the partner's delivery (the haulier invoice match takes it off the expected cost).
+// or the partner's delivery and files it in the job's claims file in Shipments (Owl Council 3, D15),
+// where it is accepted, rejected or withdrawn: open, it holds the haulier's invoice; accepted, the
+// invoice match takes it off the expected cost (or a credit note gives it back).
 
 export const EXCEPTION_CONFLICT = "The exception was changed by someone else. Reload and try again.";
 const MAX_NOTE = 2000;
@@ -188,6 +192,7 @@ class ExceptionService {
           claimTargetKind: claim?.kind ?? null,
           claimTargetId: claim?.id ?? null,
           claimHaulierCustomerId: claim?.haulierCustomerId ?? null,
+          claimFiled: !!claim,
         },
         { version: e.version, pending: true, open: true },
       );
@@ -195,6 +200,19 @@ class ExceptionService {
       if (d.decision === "CHARGE_CUSTOMER") {
         if (c.internal) await internalBillingService.chargeException(tx, actor, c, decided, d.amount!, `${c.ref} ${text}`, by);
         else await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "costs", exceptionCosts(decided, c.ref, text, d.amount!, d.currency))]);
+      }
+      // The claim goes to the job's claims file (D15), sent with this decision: one claims file for every claim.
+      if (claim) {
+        await truckingOutboxRepository.enqueue(tx, companyId, [
+          owed(actor, c, "claim", {
+            truckingExceptionId: e.id,
+            haulierCustomerId: claim.haulierCustomerId,
+            supplier: claim.haulierName,
+            reason: `${text} (${c.ref}, ${claim.ref}): ${d.reason}`,
+            amount: d.amount!,
+            currency: d.currency,
+          }),
+        ]);
       }
       await appendEvent(tx, companyId, {
         kind: "exception_decided",
@@ -214,11 +232,16 @@ class ExceptionService {
         await consignmentService.addNotice(
           tx,
           c,
-          { key: `claim:${e.id}`, code: "HAULIER_CREDIT", text: `Credit from haulier: claim of ${what} decided after invoice ${approved.invoiceNumber} was approved`, at: new Date().toISOString() },
+          {
+            key: `claim:${e.id}`,
+            code: "HAULIER_CREDIT",
+            text: `Credit from haulier: claim of ${what} decided after invoice ${approved.invoiceNumber} was approved — once the haulier accepts it, enter its credit note`,
+            at: new Date().toISOString(),
+          },
           {
             kind: "haulier_credit_needed",
             by,
-            summary: `Claim of ${what} decided after the haulier's invoice ${approved.invoiceNumber} was approved: the real cost is booked already — ask the haulier for a credit note`,
+            summary: `Claim of ${what} decided after the haulier's invoice ${approved.invoiceNumber} was approved: the real cost is booked already — ask the haulier for a credit note, and enter it against invoice ${approved.invoiceNumber} once the claim is accepted in the job's claims file`,
             facts: { exceptionId: e.id, invoiceId: approved.invoiceId, amount: d.amount, currency: d.currency },
           },
         );
@@ -236,16 +259,38 @@ class ExceptionService {
     companyId: string,
     c: TruckingConsignmentRecord,
     e: TruckingExceptionRecord,
-  ): Promise<{ kind: ClaimTargetKind; id: string; haulierCustomerId: string; ref: string; currency: "CZK" | "EUR" | null } | null> {
+  ): Promise<{ kind: ClaimTargetKind; id: string; haulierCustomerId: string; haulierName: string; ref: string; currency: "CZK" | "EUR" | null } | null> {
     const legs = c.scope === "LTL" ? ltlLegsOf(c.id, await legRepository.forConsignments(companyId, [c.id])) : [];
     const leg = e.legId ? legs.find((l) => l.id === e.legId) : legs.find((l) => l.kind === "DELIVERY");
     const tripId = leg ? leg.tripId : c.tripId;
     if (tripId) {
       const trip = await tripRepository.find(companyId, tripId);
-      return trip && !trip.cancelledAt ? { kind: "TRIP", id: trip.id, haulierCustomerId: trip.haulierCustomerId, ref: `Trip ${trip.ref}`, currency: trip.buy?.currency ?? null } : null;
+      return trip && !trip.cancelledAt
+        ? { kind: "TRIP", id: trip.id, haulierCustomerId: trip.haulierCustomerId, haulierName: trip.haulierName, ref: `Trip ${trip.ref}`, currency: trip.buy?.currency ?? null }
+        : null;
     }
-    if (leg?.buy && leg.haulierCustomerId) return { kind: "PARTNER_LEG", id: leg.id, haulierCustomerId: leg.haulierCustomerId, ref: `The partner delivery of ${c.ref}`, currency: leg.buy.currency };
+    if (leg?.buy && leg.haulierCustomerId) {
+      return {
+        kind: "PARTNER_LEG",
+        id: leg.id,
+        haulierCustomerId: leg.haulierCustomerId,
+        haulierName: await this.haulierName(leg.haulierCustomerId),
+        ref: `The partner delivery of ${c.ref}`,
+        currency: leg.buy.currency,
+      };
+    }
     return null;
+  }
+
+  /** A partner's name for the claims file; "" when the Customer Database does not answer (the claim keeps the haulier's id). */
+  private async haulierName(customerId: string): Promise<string> {
+    try {
+      const { hauliers } = await customers._internalHaulierList({ ids: [customerId] });
+      return hauliers.find((h) => h.id === customerId)?.companyName ?? "";
+    } catch (err) {
+      log.warn(err, "trucking: the partner's name for a claim was not read", { customerId });
+      return "";
+    }
   }
 
   /** Any user, once decided. The job's Billing is settled again (this may have been the last open exception). */

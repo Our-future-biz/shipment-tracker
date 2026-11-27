@@ -27,9 +27,13 @@ export function CustomerHaulierInvoicesCard({ customerId }: CustomerHaulierInvoi
       title: "Invoice",
       dataIndex: "invoiceNumber",
       render: (v: string, r) => (
-        <Link href={`/trucking/haulier-invoices/${r.id}`} className={`font-medium ${LINK}`}>
-          {v || EMPTY_CELL}
-        </Link>
+        <span className="inline-flex flex-col">
+          <Link href={`/trucking/haulier-invoices/${r.id}`} className={`font-medium ${LINK}`}>
+            {v || EMPTY_CELL}
+          </Link>
+          {/* The haulier's credit note to one of its invoices (Owl Council 3, F4 · H4). */}
+          {r.creditsInvoice && <span className="text-[11px] text-violet-700">Credit note to {r.creditsInvoice.invoiceNumber}</span>}
+        </span>
       ),
     },
     { title: "Status", dataIndex: "status", render: (v: interfaces.HaulierInvoiceStatus) => <TruckingStatusChip chip={INVOICE_STATUS_CHIP[v]} /> },
@@ -41,7 +45,8 @@ export function CustomerHaulierInvoicesCard({ customerId }: CustomerHaulierInvoi
       key: "paid",
       render: (_, r) =>
         r.payment ? (
-          formatDate(r.payment.paidOn)
+          // A credit note is settled: paid back, or taken off a payment.
+          `${formatDate(r.payment.paidOn)}${r.kind === "CREDIT_NOTE" ? " (settled)" : ""}`
         ) : r.status !== "APPROVED" ? (
           EMPTY_CELL
         ) : r.paymentTracked ? (

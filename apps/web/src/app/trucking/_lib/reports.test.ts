@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
 import { periodRange } from "@/app/warehouse-concept/_components/kpi/kpiPeriod";
-import {
+import { claimsNote,
   affectedText,
   belowFloorText,
   claimsText,
@@ -155,14 +155,11 @@ describe("coverage gaps", () => {
 });
 
 describe("department result", () => {
-  it("reads external sell + charged exceptions + internal charges − haulier cost", () => {
-    const lines = departmentLines({
-      externalSellCzk: 100, exceptionChargesCzk: 20, internalChargesCzk: 50, haulierClaimsCzk: 5, haulierCostCzk: 120,
-      unconvertedAmounts: 0, resultCzk: 55, internalByDepartment: [],
-    });
-    expect(lines.map((l) => `${l.sign}${l.label}:${l.amountCzk}`)).toEqual([
-      "+External sell:100", "+Charged exceptions:20", "+Internal charges:50", "+Claimed from hauliers:5", "−Haulier cost:120",
-    ]);
+  it("reads external sell + charged exceptions + internal charges − haulier cost; the claims are said apart, never added (Owl Council 3, D15)", () => {
+    const d = { externalSellCzk: 100, exceptionChargesCzk: 20, internalChargesCzk: 50, haulierClaimsCzk: 5, haulierCostCzk: 120, unconvertedAmounts: 0, resultCzk: 50, internalByDepartment: [] };
+    expect(departmentLines(d).map((l) => `${l.sign}${l.label}:${l.amountCzk}`)).toEqual(["+External sell:100", "+Charged exceptions:20", "+Internal charges:50", "−Haulier cost:120"]);
+    expect(claimsNote(d)).toMatch(/in the haulier cost once taken off/);
+    expect(claimsNote({ haulierClaimsCzk: 0 })).toBeNull();
   });
 
   it("lists the departments largest first", () => {

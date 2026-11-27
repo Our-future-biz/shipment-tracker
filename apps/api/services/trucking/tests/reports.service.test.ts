@@ -185,7 +185,8 @@ describe("Trucking report", () => {
       haulierCostCzk: 10000,
       haulierClaimsCzk: 500,
       unconvertedAmounts: 0,
-      resultCzk: 4500,
+      // The claim is told apart, never added again to the cost it is taken off (Owl Council 3, D15).
+      resultCzk: 4000,
       internalByDepartment: [{ department: "Air", amountCzk: 3000, consignments: 2 }],
     });
   });
@@ -230,8 +231,9 @@ describe("Trucking report export", () => {
     expect([hauliers.getRow(2).getCell(3).value, hauliers.getRow(2).getCell(4).value]).toEqual([2, 1]);
     const dep = wb.getWorksheet("Department")!;
     expect(dep.getRow(3).values).toEqual([undefined, "+ Exceptions charged to customers", 1000]);
-    expect(dep.getRow(5).values).toEqual([undefined, "+ Claimed back from hauliers", 500]);
-    expect(dep.getRow(7).values).toEqual([undefined, "= Result", 4500]);
+    expect(dep.getRow(5).values).toEqual([undefined, "− Haulier cost", 10000]);
+    expect(dep.getRow(6).values).toEqual([undefined, "= Result", 4000]);
+    expect(dep.getRow(7).values).toEqual([undefined, "Claimed from hauliers (in the haulier cost once taken off or credited)", 500]);
     expect(dep.getRow(10).values).toEqual([undefined, "Air", 3000, 2]);
   });
 });

@@ -44,6 +44,8 @@ vi.mock("../repositories/haulier.repository", () => ({
 vi.mock("../repositories/haulierInvoice.repository", () => ({
   haulierInvoiceRepository: {
     paymentTrackingSince: vi.fn(async () => null),
+    creditsFor: vi.fn(async () => new Map()),
+    creditNotesOf: vi.fn(async () => []),
     page: vi.fn(async (companyId: string, f: { statuses?: string[]; ids?: string[] }, limit: number, offset: number) => {
       const any = !f.statuses && !f.ids;
       const all = mem.invoices
@@ -106,6 +108,9 @@ function invoice(over: Partial<Row> & Record<string, unknown> = {}): Row {
     haulierCustomerId: H,
     haulierName: "Rychlá doprava s.r.o.",
     invoiceNumber: `FV-${n}`,
+    kind: "INVOICE",
+    creditsInvoiceId: null,
+    creditsInvoiceNumber: "",
     issueDate: "2026-11-01",
     dueDate: "2026-12-01",
     duzp: "2026-11-01",
@@ -173,6 +178,8 @@ describe("_internalHaulierInvoiceList (Accounts Payable)", () => {
       haulierCustomerId: H,
       haulierName: "Rychlá doprava s.r.o.",
       invoiceNumber: "FV-1",
+      kind: "INVOICE",
+      creditsInvoiceNumber: "",
       issueDate: "2026-11-01",
       dueDate: "2026-12-01",
       duzp: "2026-11-01",

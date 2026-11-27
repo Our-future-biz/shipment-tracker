@@ -48,7 +48,23 @@ const liveLine = (companyId: string) => and(eq(li.companyId, companyId), isNull(
 // Not on an approved invoice yet. Filtered in SQL, before the list limit: otherwise a haulier's
 // already billed old trips fill the limit and their newer ones can never be invoiced.
 const notOnApprovedInvoice = (companyId: string, kind: HaulierInvoiceTargetKind, targetId: AnyColumn): SQL =>
-  sql`NOT EXISTS (SELECT 1 FROM ${li} JOIN ${i} ON ${i.id} = ${li.invoiceId} WHERE ${li.companyId} = ${companyId} AND ${li.deletedAt} IS NULL AND ${li.live} AND ${li.targetKind} = ${kind} AND ${li.targetId} = ${targetId} AND ${i.deletedAt} IS NULL AND ${i.status} = 'APPROVED')`;
+  sql`NOT EXISTS (SELECT 1 FROM ${li} JOIN ${i} ON ${i.id} = ${li.invoiceId} WHERE ${li.companyId} = ${companyId} AND ${li.deletedAt} IS NULL AND ${li.live} AND NOT ${li.credit} AND ${li.targetKind} = ${kind} AND ${li.targetId} = ${targetId} AND ${i.deletedAt} IS NULL AND ${i.status} = 'APPROVED')`;
+
+/** What the credit notes of a target give back: approved, and still open (not rejected). */
+export interface TargetCredits {
+  approved: number;
+  open: number;
+}
+
+/** A credit note of an invoice, as the invoice shows it. */
+export interface CreditNoteRef {
+  id: string;
+  creditsInvoiceId: string;
+  invoiceNumber: string;
+  status: HaulierInvoiceStatus;
+  totalNet: number;
+  currency: "CZK" | "EUR";
+}
 
 // Haulier invoices and their lines. Every write runs in the caller's transaction after
 // lockHaulier, so two saves for one haulier never interleave: the duplicate-number and
@@ -93,13 +109,56 @@ class HaulierInvoiceRepository {
   ): Promise<TargetUse[]> {
     if (!targets.length) return [];
     const which = or(...targets.map((t) => and(eq(li.targetKind, t.kind), eq(li.targetId, t.id))));
-    const clauses: SQL[] = [liveLine(companyId)!, eq(li.live, true), which!, isNull(i.deletedAt)];
+    // A credit note's lines are not the target's invoice: they give back on it.
+    const clauses: SQL[] = [liveLine(companyId)!, eq(li.live, true), eq(li.credit, false), which!, isNull(i.deletedAt)];
     if (exceptInvoiceId) clauses.push(ne(li.invoiceId, exceptInvoiceId));
     return reader
       .select({ targetKind: li.targetKind, targetId: li.targetId, invoiceId: i.id, invoiceNumber: i.invoiceNumber, status: i.status })
       .from(li)
       .innerJoin(i, eq(i.id, li.invoiceId))
       .where(and(...clauses));
+  }
+
+  /**
+   * What the credit notes give back on these targets, in their line's currency, by target ("KIND:id"): approved,
+   * and still open; a rejected one gives nothing. `exceptId`: a credit note saved again, left out.
+   */
+  async creditsFor(
+    companyId: string,
+    targets: { kind: HaulierInvoiceTargetKind; id: string }[],
+    exceptId?: string,
+    reader: Tx | typeof db = db,
+  ): Promise<Map<string, TargetCredits>> {
+    const out = new Map<string, TargetCredits>();
+    if (!targets.length) return out;
+    const which = or(...targets.map((t) => and(eq(li.targetKind, t.kind), eq(li.targetId, t.id))));
+    const clauses: SQL[] = [liveLine(companyId)!, eq(li.live, true), eq(li.credit, true), which!, isNull(i.deletedAt), ne(i.status, "REJECTED")];
+    if (exceptId) clauses.push(ne(li.invoiceId, exceptId));
+    const rows = await reader
+      .select({ targetKind: li.targetKind, targetId: li.targetId, approved: sql<boolean>`${i.status} = 'APPROVED'`, amount: sql<string>`sum(${li.invoiced})` })
+      .from(li)
+      .innerJoin(i, eq(i.id, li.invoiceId))
+      .where(and(...clauses))
+      .groupBy(li.targetKind, li.targetId, sql`${i.status} = 'APPROVED'`);
+    for (const r of rows) {
+      const key = `${r.targetKind}:${r.targetId}`;
+      const now = out.get(key) ?? { approved: 0, open: 0 };
+      const side = r.approved ? "approved" : "open";
+      now[side] = Math.round((now[side] + Number(r.amount ?? 0)) * 100) / 100;
+      out.set(key, now);
+    }
+    return out;
+  }
+
+  /** The credit notes of these invoices that are not rejected, oldest first. */
+  async creditNotesOf(companyId: string, invoiceIds: string[]): Promise<CreditNoteRef[]> {
+    if (!invoiceIds.length) return [];
+    const rows = await db
+      .select({ id: i.id, creditsInvoiceId: i.creditsInvoiceId, invoiceNumber: i.invoiceNumber, status: i.status, totalNet: i.totalNet, currency: i.currency })
+      .from(i)
+      .where(and(eq(i.companyId, companyId), isNull(i.deletedAt), eq(i.kind, "CREDIT_NOTE"), inArray(i.creditsInvoiceId, invoiceIds), ne(i.status, "REJECTED")))
+      .orderBy(asc(i.createdAt), asc(i.id));
+    return rows.map((r) => ({ ...r, creditsInvoiceId: r.creditsInvoiceId! }));
   }
 
   async insert(tx: Tx, values: NewTruckingHaulierInvoiceRecord, lines: LineValues[]): Promise<StoredInvoice> {
@@ -236,9 +295,10 @@ class HaulierInvoiceRepository {
     companyId: string,
     haulierCustomerId: string,
     limit: number,
-  ): Promise<Pick<TruckingHaulierInvoiceRecord, "id" | "invoiceNumber" | "issueDate" | "dueDate" | "totalGross" | "currency" | "approvedAt">[]> {
+  ): Promise<Pick<TruckingHaulierInvoiceRecord, "id" | "invoiceNumber" | "issueDate" | "dueDate" | "totalGross" | "currency" | "approvedAt" | "kind">[]> {
+    // Its credit notes not settled yet too: what they give back is owed the other way.
     return db
-      .select({ id: i.id, invoiceNumber: i.invoiceNumber, issueDate: i.issueDate, dueDate: i.dueDate, totalGross: i.totalGross, currency: i.currency, approvedAt: i.approvedAt })
+      .select({ id: i.id, invoiceNumber: i.invoiceNumber, issueDate: i.issueDate, dueDate: i.dueDate, totalGross: i.totalGross, currency: i.currency, approvedAt: i.approvedAt, kind: i.kind })
       .from(i)
       .where(and(eq(i.companyId, companyId), eq(i.haulierCustomerId, haulierCustomerId), isNull(i.deletedAt), eq(i.status, "APPROVED"), isNull(i.paidOn)))
       .orderBy(sql`${i.dueDate} ASC NULLS LAST`, asc(i.issueDate), asc(i.id))

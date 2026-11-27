@@ -184,3 +184,42 @@ describe("the real cost reaches the jobs like the estimate", () => {
     expect(realCosts(leg, 800, "EUR", "FV1", () => false).pushes[0]!.payload).toEqual({ sourceRef: "trucking:leg:l1", realLines: [{ description: "TCZ2026000002 partner delivery · Line 0", amount: 800, currency: "EUR", invoiceNumber: "FV1" }] });
   });
 });
+
+describe("claims and credit notes (Owl Council 3, D15, F4 · H4 · F7)", () => {
+  it("holds a line while a claim on its trip is open, and says what is owed back after the approval before paying", async () => {
+    const { claimHolds, claimPayReasons, CLAIMS_NOT_READ } = await import("../lib/haulierInvoiceRules");
+    expect(claimHolds([{ ref: "LCZ1", open: 0, currency: "CZK" }])).toEqual([]);
+    expect(claimHolds([{ ref: "LCZ1", open: 1200, currency: "CZK" }])).toEqual([
+      "A claim of 1200.00 CZK on LCZ1 is open in the job's claims file: the payment waits until it is accepted, rejected or withdrawn there",
+    ]);
+    expect(claimPayReasons(null)).toEqual([CLAIMS_NOT_READ]);
+    expect(claimPayReasons([{ ref: "LCZ1", open: 0, openCurrency: "EUR", owed: 300, currency: "EUR" }])).toEqual([
+      "A credit of 300.00 EUR is owed for LCZ1 (a claim accepted after the approval): enter the haulier's credit note, or pay the invoice less it",
+    ]);
+  });
+
+  it("owes back what is accepted now, less what the line took off and the credit notes give - never below 0", async () => {
+    const { creditOwed } = await import("../lib/haulierInvoiceRules");
+    expect(creditOwed(1500, 0, 0)).toBe(1500);
+    expect(creditOwed(1500, 1500, 0)).toBe(0);
+    expect(creditOwed(1500, 500, 400)).toBe(600);
+    expect(creditOwed(100, 500, 0)).toBe(0);
+  });
+
+  it("checks a credit note's line against its invoice line: above 0, never more than it still holds; expected is the credit owed", async () => {
+    const { creditLine } = await import("../lib/haulierInvoiceRules");
+    const line = { ref: "LCZ1", invoiced: 10000, claimed: 0, acceptedNow: 1500, otherCredits: 0, credited: 1500 };
+    expect(creditLine(line, 1)).toEqual({ room: 10000, expected: 1500 });
+    expect(creditLine({ ...line, otherCredits: 9000, credited: 1000 }, 1)).toEqual({ room: 1000, expected: 0 });
+    expect(() => creditLine({ ...line, credited: 0 }, 2)).toThrow("Line 2: what the credit note gives back on LCZ1 must be above 0");
+    expect(() => creditLine({ ...line, otherCredits: 9000, credited: 1000.01 }, 1)).toThrow(/at most 1000.00/);
+  });
+
+  it("names the trip's real cost after the invoice and its credit notes, in at most 100 characters", async () => {
+    const { creditedLabel } = await import("../lib/haulierInvoiceRules");
+    expect(creditedLabel("FV 2026/101", ["DOB-7"])).toBe("FV 2026/101 less DOB-7");
+    expect(creditedLabel("FV 2026/101", ["DOB-7", "DOB-9"])).toBe("FV 2026/101 less DOB-7, DOB-9");
+    const many = Array.from({ length: 12 }, (_, i) => `DOBROPIS-2026-${i}`);
+    expect(creditedLabel("FV 2026/101", many)).toBe("FV 2026/101 less 12 credit notes");
+  });
+});

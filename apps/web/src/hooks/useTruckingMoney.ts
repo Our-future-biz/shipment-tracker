@@ -15,6 +15,8 @@ export type HaulierInvoiceLine = HaulierInvoice["lines"][number];
 export type HaulierInvoiceCreate = Parameters<typeof api.trucking.truckingHaulierInvoiceCreate>[0];
 export type HaulierInvoiceUpdate = Parameters<typeof api.trucking.truckingHaulierInvoiceUpdate>[1];
 export type HaulierInvoiceLineInput = HaulierInvoiceCreate["lines"][number];
+/** The haulier's credit note to an approved invoice, typed from its paper (Owl Council 3, F4 · H4 · F7). */
+export type HaulierCreditNoteRequest = Parameters<typeof api.trucking.truckingHaulierCreditNoteCreate>[1];
 export type HaulierInvoiceListRequest = Parameters<typeof api.trucking.truckingHaulierInvoiceList>[0];
 export type InvoiceCandidate = Awaited<ReturnType<typeof api.trucking.truckingHaulierInvoiceCandidates>>["targets"][number];
 export type InternalMonth = Awaited<ReturnType<typeof api.trucking.truckingInternalMonthList>>["months"][number];
@@ -103,6 +105,15 @@ export function useHaulierInvoice(id: string) {
   const markUnpaid = useMutation({ mutationFn: (reason: string) => api.trucking.truckingHaulierInvoiceUnpaid(id, { reason }), onSuccess: onChanged });
   // Saved again as it is - its copy attached, or worked out again once a POD was checked (Owl Council 3, step 3).
   const update = useMutation({ mutationFn: (req: HaulierInvoiceUpdate) => api.trucking.truckingHaulierInvoiceUpdate(id, req), onSuccess: onChanged });
+  // The haulier's credit note to this approved invoice (Owl Council 3, F4 · H4 · F7): a document of its own, so the
+  // lists move and this invoice reads its credit notes again.
+  const createCreditNote = useMutation({
+    mutationFn: (req: HaulierCreditNoteRequest) => api.trucking.truckingHaulierCreditNoteCreate(id, req),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: truckingKeys.haulierInvoice(id) });
+      return refresh();
+    },
+  });
   return {
     invoice: query.data?.invoice ?? null,
     isLoading: query.isLoading,
@@ -114,6 +125,7 @@ export function useHaulierInvoice(id: string) {
     markUnpaid: markUnpaid.mutateAsync,
     update: update.mutateAsync,
     isUpdating: update.isPending,
+    createCreditNote: createCreditNote.mutateAsync,
   };
 }
 

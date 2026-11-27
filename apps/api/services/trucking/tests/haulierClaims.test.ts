@@ -1,45 +1,109 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
+vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 const claimsFor = vi.fn();
 const trips = vi.fn(async (): Promise<unknown[]> => []);
 const legs = vi.fn(async (): Promise<unknown[]> => []);
+const states = vi.fn(async (): Promise<{ claims: unknown[] }> => ({ claims: [] }));
+vi.mock("~encore/clients", () => ({ shipments: { _internalTruckingClaimStates: (...a: unknown[]) => states(...(a as [])) } }));
 vi.mock("../repositories/exception.repository", () => ({ exceptionRepository: { claimsFor: (...a: unknown[]) => claimsFor(...a) } }));
 vi.mock("../repositories/trip.repository", () => ({ tripRepository: { findMany: () => trips() } }));
 vi.mock("../repositories/leg.repository", () => ({ legRepository: { findMany: () => legs() } }));
 
-const { exceptionClaims } = await import("../lib/haulierClaims");
+const { exceptionClaims, CLAIMS_UNREADABLE } = await import("../lib/haulierClaims");
 
-describe("claims against a haulier, from delivery exceptions", () => {
-  it("sums the company's CLAIM_HAULIER amounts per target of the same kind", async () => {
+beforeEach(() => {
+  vi.clearAllMocks();
+  states.mockResolvedValue({ claims: [] });
+});
+
+const claim = (over: Record<string, unknown>) => ({ targetKind: "TRIP", targetId: "t1", amount: 500, currency: "CZK", exceptionId: "e1", filed: false, ...over });
+const state = (over: Record<string, unknown>) => ({ truckingExceptionId: "e1", claimId: "c1", shipmentId: "s1", status: "open", claimAmount: 500, claimCurrency: "CZK", deleted: false, ...over });
+
+describe("claims against a haulier decided before they went to the claims file", () => {
+  it("sums the company's CLAIM_HAULIER amounts per target of the same kind, taken off as before", async () => {
     claimsFor.mockResolvedValueOnce([
-      { targetKind: "TRIP", targetId: "t1", amount: 500, currency: "CZK", exceptionId: "e1" },
-      { targetKind: "TRIP", targetId: "t1", amount: 250, currency: "CZK", exceptionId: "e2" },
-      { targetKind: "PARTNER_LEG", targetId: "l1", amount: 90, currency: "CZK", exceptionId: "e3" },
+      claim({ exceptionId: "e1" }),
+      claim({ amount: 250, exceptionId: "e2" }),
+      claim({ targetKind: "PARTNER_LEG", targetId: "l1", amount: 90, exceptionId: "e3" }),
       // A trip claim never counts for a partner leg that happens to share the id.
-      { targetKind: "TRIP", targetId: "l1", amount: 999, currency: "CZK", exceptionId: "e4" },
+      claim({ targetId: "l1", amount: 999, exceptionId: "e4" }),
     ]);
-    const claimed = await exceptionClaims.claimedFor("company-1", [
+    const claimed = await exceptionClaims.claimsFor("company-1", [
       { kind: "TRIP", id: "t1" },
       { kind: "PARTNER_LEG", id: "l1" },
       { kind: "TRIP", id: "t2" },
     ]);
     expect(claimsFor).toHaveBeenCalledWith("company-1", ["t1", "l1", "t2"]);
-    expect(Object.fromEntries(claimed)).toEqual({ t1: 750, l1: 90 });
+    expect(Object.fromEntries(claimed)).toEqual({ t1: { accepted: 750, open: 0 }, l1: { accepted: 90, open: 0 } });
+    // Nothing filed: the claims files are not asked.
+    expect(states).not.toHaveBeenCalled();
   });
 
   it("sums only the claims in the target's buy currency, never CZK into a EUR price (C15)", async () => {
     trips.mockResolvedValueOnce([{ id: "t1", buy: { currency: "EUR" } }]);
     legs.mockResolvedValueOnce([{ id: "l1", buy: { currency: "CZK" } }]);
     claimsFor.mockResolvedValueOnce([
-      { targetKind: "TRIP", targetId: "t1", amount: 2000, currency: "CZK", exceptionId: "e1" },
-      { targetKind: "TRIP", targetId: "t1", amount: 80.1, currency: "EUR", exceptionId: "e2" },
-      { targetKind: "TRIP", targetId: "t1", amount: 0.2, currency: "EUR", exceptionId: "e3" },
-      { targetKind: "PARTNER_LEG", targetId: "l1", amount: 90, currency: "CZK", exceptionId: "e4" },
+      claim({ amount: 2000, currency: "CZK", exceptionId: "e1" }),
+      claim({ amount: 80.1, currency: "EUR", exceptionId: "e2" }),
+      claim({ amount: 0.2, currency: "EUR", exceptionId: "e3" }),
+      claim({ targetKind: "PARTNER_LEG", targetId: "l1", amount: 90, currency: "CZK", exceptionId: "e4" }),
     ]);
-    const claimed = await exceptionClaims.claimedFor("company-1", [
+    const claimed = await exceptionClaims.claimsFor("company-1", [
       { kind: "TRIP", id: "t1" },
       { kind: "PARTNER_LEG", id: "l1" },
     ]);
-    expect(Object.fromEntries(claimed)).toEqual({ t1: 80.3, l1: 90 });
+    expect(Object.fromEntries(claimed)).toEqual({ t1: { accepted: 80.3, open: 0 }, l1: { accepted: 90, open: 0 } });
+  });
+
+  it("reads nothing more for targets without a claim", async () => {
+    claimsFor.mockResolvedValueOnce([]);
+    expect((await exceptionClaims.claimsFor("company-1", [{ kind: "TRIP", id: "t1" }])).size).toBe(0);
+    expect(trips).not.toHaveBeenCalled();
+    expect(states).not.toHaveBeenCalled();
+  });
+});
+
+describe("claims in the job's claims file (Owl Council 3, D15)", () => {
+  it("count by where they stand there: open waits, accepted is taken off, rejected, withdrawn and deleted leave the full price", async () => {
+    claimsFor.mockResolvedValueOnce([
+      claim({ exceptionId: "open", filed: true, amount: 100 }),
+      claim({ exceptionId: "accepted", filed: true, amount: 200 }),
+      claim({ exceptionId: "rejected", filed: true, amount: 300 }),
+      claim({ exceptionId: "withdrawn", filed: true, amount: 400 }),
+      claim({ exceptionId: "deleted", filed: true, amount: 500 }),
+    ]);
+    states.mockResolvedValueOnce({
+      claims: [
+        state({ truckingExceptionId: "open", claimAmount: 100 }),
+        state({ truckingExceptionId: "accepted", status: "accepted", claimAmount: 200 }),
+        state({ truckingExceptionId: "rejected", status: "rejected", claimAmount: 300 }),
+        state({ truckingExceptionId: "withdrawn", status: "withdrawn", claimAmount: 400 }),
+        state({ truckingExceptionId: "deleted", status: "open", claimAmount: 500, deleted: true }),
+      ],
+    });
+    const claimed = await exceptionClaims.claimsFor("company-1", [{ kind: "TRIP", id: "t1" }]);
+    expect(states).toHaveBeenCalledWith({ exceptionIds: ["open", "accepted", "rejected", "withdrawn", "deleted"] });
+    expect(claimed.get("t1")).toEqual({ accepted: 200, open: 100 });
+  });
+
+  it("takes the amount the claims file has now (what the haulier accepted), and waits for one not filed there yet", async () => {
+    claimsFor.mockResolvedValueOnce([claim({ exceptionId: "e1", filed: true, amount: 5000 }), claim({ exceptionId: "e2", filed: true, amount: 700 })]);
+    states.mockResolvedValueOnce({ claims: [state({ truckingExceptionId: "e1", status: "accepted", claimAmount: 3000 })] });
+    expect((await exceptionClaims.claimsFor("company-1", [{ kind: "TRIP", id: "t1" }])).get("t1")).toEqual({ accepted: 3000, open: 700 });
+  });
+
+  it("waits for a claim the file puts in another currency than the price's, until it is put right there", async () => {
+    trips.mockResolvedValueOnce([{ id: "t1", buy: { currency: "CZK" } }]);
+    claimsFor.mockResolvedValueOnce([claim({ exceptionId: "e1", filed: true, amount: 5000 })]);
+    states.mockResolvedValueOnce({ claims: [state({ truckingExceptionId: "e1", status: "accepted", claimAmount: 200, claimCurrency: "EUR" })] });
+    expect((await exceptionClaims.claimsFor("company-1", [{ kind: "TRIP", id: "t1" }])).get("t1")).toEqual({ accepted: 0, open: 5000 });
+  });
+
+  it("is unavailable when the claims files cannot be read: never matched as if there were no claims", async () => {
+    claimsFor.mockResolvedValueOnce([claim({ exceptionId: "e1", filed: true })]);
+    states.mockRejectedValueOnce(new Error("shipments down"));
+    await expect(exceptionClaims.claimsFor("company-1", [{ kind: "TRIP", id: "t1" }])).rejects.toMatchObject({ code: "unavailable", message: CLAIMS_UNREADABLE });
   });
 });

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, integer, numeric, jsonb, uuid, timestamp, index, check, foreignKey } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, numeric, jsonb, uuid, timestamp, index, check, foreignKey, boolean } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import type { ExceptionCause, ExceptionDecision, ExceptionKind, FailedReason } from "../interfaces/avizace.interfaces";
 import { truckingConsignmentTable, truckingLegTable } from "./truckingConsignment.schema";
@@ -40,6 +40,11 @@ export const truckingExceptionTable = pgTable(
     claimTargetKind: text("claim_target_kind").$type<ClaimTargetKind>(),
     claimTargetId: uuid("claim_target_id"),
     claimHaulierCustomerId: uuid("claim_haulier_customer_id"),
+    /**
+     * A claim decided since claims go to the job's claims file in Shipments (Owl Council 3, D15): its
+     * status there decides the haulier's invoice. false for one decided before, still taken off as it was.
+     */
+    claimFiled: boolean("claim_filed").notNull().default(false),
     closedAt: timestamp("closed_at", { withTimezone: true }),
     closedBy: text("closed_by"),
     closeNote: text("close_note"),
