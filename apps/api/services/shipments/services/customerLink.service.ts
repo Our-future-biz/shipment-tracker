@@ -15,6 +15,9 @@ import { TRACKING_EVENTS_LIMIT, type TrackingActor } from "./tracking.service";
 import { shipmentService } from "./shipment.service";
 import { ourContact } from "./ourContact";
 import { pickupReadyOf } from "./pickupReadyOf";
+import { customerPodsOf } from "./customerPods";
+import { attachmentBucket } from "../storage/attachmentBucket";
+import type { FileContent } from "../../../lib/fileContent";
 
 class CustomerLinkService {
   private async requireShipment(shipmentId: string, companyId: string) {
@@ -63,16 +66,40 @@ class CustomerLinkService {
     if (!(await shipmentCustomerLinkRepository.revoke(shipmentId, actor.companyID, actor.userID))) throw APIError.notFound("This shipment has no link");
   }
 
+  /** The link that opens for this token today, with its shipment; null for every one that doesn't, alike. */
+  private async openLink(token: string, now: Date) {
+    if (!looksLikeLinkToken(token)) return null;
+    const link = await shipmentCustomerLinkRepository.liveByHash(hashLinkToken(token));
+    if (!link) return null;
+    const shipment = await shipmentRepository.getByIdForCompany(link.shipmentId, link.companyId);
+    if (!shipment || !linkMayOpen(shipment, businessDay(now))) return null;
+    return { link, shipment };
+  }
+
+  /**
+   * A POD the customer downloads from the page (Owl Council 3, S5): only through a link that opens today, and only
+   * a POD the page offers now (asked again, so a POD voided or replaced since is no longer handed out). Null otherwise.
+   */
+  async podContent(token: string, podId: string, now = new Date()): Promise<FileContent | null> {
+    const opened = await this.openLink(token, now);
+    if (!opened) return null;
+    const pod = (await customerPodsOf(opened.link.shipmentId, opened.link.companyId)).find((p) => p.id === podId.toLowerCase());
+    if (!pod) return null;
+    try {
+      return { fileName: pod.fileName, fileType: pod.fileType, buffer: await attachmentBucket.download(pod.storageKey) };
+    } catch (err) {
+      log.warn(err, "customer link: POD file missing from storage", { attachmentId: pod.id });
+      return null;
+    }
+  }
+
   /** The customer's page: the token is the only key, and every link that doesn't open answers alike. */
   async publicStatus(token: string, now = new Date()): Promise<PublicShipmentStatus> {
-    const invalid = () => APIError.notFound(LINK_INVALID);
-    if (!looksLikeLinkToken(token)) throw invalid();
-    const link = await shipmentCustomerLinkRepository.liveByHash(hashLinkToken(token));
-    if (!link) throw invalid();
+    const opened = await this.openLink(token, now);
+    if (!opened) throw APIError.notFound(LINK_INVALID);
+    const { link, shipment } = opened;
     const { companyId, shipmentId } = link;
-    const shipment = await shipmentRepository.getByIdForCompany(shipmentId, companyId);
-    if (!shipment || !linkMayOpen(shipment, businessDay(now))) throw invalid();
-    const [events, customsStatus, containers, our, shown, pickupReady] = await Promise.all([
+    const [events, customsStatus, containers, our, shown, pickupReady, pods] = await Promise.all([
       shipmentTrackingEventRepository.listByShipmentId(shipmentId, companyId, TRACKING_EVENTS_LIMIT),
       shipmentService.customsStatusOf(shipment, companyId),
       containerRepository.listByShipmentId(shipmentId, companyId),
@@ -82,13 +109,15 @@ class CustomerLinkService {
       shipmentService.getById(shipmentId, companyId, { fillBookedDimensions: false }),
       // "Ready for pick-up" from the warehouse (Owl Council 2, S9): only a company working in Warehouse Concept live.
       pickupReadyOf(shipmentId, companyId),
+      // The PODs we stand behind (Owl Council 3, S5): checked by our team, not voided, not replaced.
+      customerPodsOf(shipmentId, companyId),
     ]);
     // No names, audit or ticks go in, so none can come out.
     const { milestones } = buildTracking({ shipment, customsStatus, audit: [], changesCapped: false, events, notices: [], mayChangeDetails: false, tasks: [], names: new Map(), invoiced: null, now });
     // Knowing it was opened isn't worth failing the customer's page for.
     await shipmentCustomerLinkRepository.touchOpened(link.id, now).catch((err: unknown) => log.warn(err, "customer link: could not note the opening", { shipmentId }));
     const cargo = { pcs: shown?.pcs ?? shipment.pcs, typeOfPackages: shown?.typeOfPackages ?? shipment.typeOfPackages, totalGrossWeightKg: shown?.totalGrossWeightKg ?? "" };
-    return publicStatusOf({ ...shipment, ...cargo }, milestones, containers.map((c) => c.containerNumber).filter(Boolean), our, now, pickupReady);
+    return publicStatusOf({ ...shipment, ...cargo }, milestones, containers.map((c) => c.containerNumber).filter(Boolean), our, now, pickupReady, pods);
   }
 }
 

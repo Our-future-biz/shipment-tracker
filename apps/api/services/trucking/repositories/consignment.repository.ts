@@ -204,6 +204,11 @@ class ConsignmentRepository {
       .for("update");
   }
 
+  /** Every live consignment of a job (cancelled ones included), read only. */
+  async forShipment(companyId: string, shipmentId: string): Promise<TruckingConsignmentRecord[]> {
+    return db.select().from(c).where(and(eq(c.companyId, companyId), eq(c.shipmentId, shipmentId), isNull(c.deletedAt))).orderBy(c.createdAt);
+  }
+
   /**
    * Every live consignment of a job (cancelled ones included), locked for the caller's transaction.
    * Locked in id order (the rows are locked as they are sorted), so two transactions locking the

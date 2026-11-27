@@ -3,12 +3,12 @@
 import { Spin } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { SectionCard } from "@/components/SectionCard";
-import { isNotFound, publicApi } from "@/lib/api";
+import { API_BASE, isNotFound, publicApi } from "@/lib/api";
 import { businessDateTime, businessDayOf, businessToday, formatDate } from "@/lib/date";
 import type { interfaces } from "@/lib/api/client";
 import { BTN, EMPTY, HINT, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles/ui";
 import { Bi } from "@/app/haulier/_components/Bi";
-import { LEG_TITLES, TEXT, asOfText, cargoText, contactText, kindText, plannedPassed, routeText, stateText, stepText } from "./statusText";
+import { LEG_TITLES, TEXT, asOfText, cargoText, contactText, kindText, plannedPassed, podHref, routeText, stateText, stepText } from "./statusText";
 
 type State = interfaces.PublicMilestone["state"];
 
@@ -105,6 +105,8 @@ export function ShipmentStatusView({ token }: { token: string }) {
   const kind = kindText(status);
   const cargo = cargoText(status);
   const contact = contactText(status);
+  // An API from before the PODs were offered sends none (the web may be deployed first).
+  const pods = status.pods ?? [];
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-5">
       <div className="mx-auto flex max-w-xl flex-col gap-4">
@@ -158,6 +160,26 @@ export function ShipmentStatusView({ token }: { token: string }) {
             </SectionCard>
           );
         })}
+
+        {/* The proofs of delivery of our road deliveries, checked by our team (Owl Council 3, S5). */}
+        {pods.length > 0 && (
+          <SectionCard title={`${TEXT.pods.cs} · ${TEXT.pods.en}`} bodyClassName="p-0">
+            <ul className="m-0 p-0 list-none divide-y divide-slate-100">
+              {pods.map((p) => (
+                <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <a href={podHref(API_BASE, token, p.id)} download className="min-w-0 truncate text-[14px] font-medium text-indigo-600">
+                    {p.fileName}
+                  </a>
+                  {p.deliveredAt && (
+                    <span className="shrink-0 text-[13px] text-slate-700 tabular-nums">
+                      <Bi text={TEXT.podDelivered} /> {formatDate(businessDayOf(p.deliveredAt))}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </SectionCard>
+        )}
 
         {/* Whom to ask (user council E10): our company and its own phone and e-mail, never a person. */}
         {contact && (

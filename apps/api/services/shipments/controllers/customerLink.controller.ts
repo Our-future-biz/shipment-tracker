@@ -1,4 +1,5 @@
 import { api } from "encore.dev/api";
+import { writeFileResponse, writeNotFound } from "../../../lib/fileContent";
 import { getAuthData } from "~encore/auth";
 import type { PublicShipmentStatus, ShipmentCustomerLink } from "../interfaces/interfaces";
 import { customerLinkService } from "../services/customerLink.service";
@@ -38,5 +39,21 @@ export const publicShipmentStatus = api(
   { expose: true, auth: false, method: "GET", path: "/public/shipment-status/:token", sensitive: true },
   async ({ token }: { token: string }): Promise<{ status: PublicShipmentStatus }> => {
     return { status: await customerLinkService.publicStatus(token) };
+  },
+);
+
+// A POD from the customer's page (Owl Council 3, S5), without a login: the link's token is the key, and only a
+// POD the page offers now is handed out. Always a download. Every other ask answers the same 404.
+// Path: /public/shipment-status/:token/pods/:podId
+export const publicShipmentPod = api.raw(
+  { expose: true, auth: false, method: "GET", path: "/public/shipment-status/:token/pods/:podId", sensitive: true },
+  async (req, resp) => {
+    const parts = new URL(req.url ?? "", "http://localhost").pathname.split("/").filter(Boolean); // [public, shipment-status, token, pods, id]
+    const file = await customerLinkService.podContent(parts[2] ?? "", parts[4] ?? "");
+    if (!file) {
+      writeNotFound(resp);
+      return;
+    }
+    writeFileResponse(resp, file, true);
   },
 );

@@ -1654,7 +1654,20 @@ export interface PublicShipmentStatus {
   milestones: PublicMilestone[];
   /** The cargo is ready for pick-up in our warehouse (Owl Council 2, S9): in, every release line clear but the driver's PIN. */
   pickupReady: boolean;
+  /**
+   * The proofs of delivery the customer may download (Owl Council 3, S5): PODs of our road deliveries, checked by
+   * our team, not voided or replaced. Downloaded at /public/shipment-status/<token>/pods/<id>.
+   */
+  pods: PublicPod[];
   asOf: string;
+}
+
+/** A POD on the customer's page. */
+export interface PublicPod {
+  id: string;
+  fileName: string;
+  /** When the goods were delivered; null when not known */
+  deliveredAt: string | null;
 }
 
 /** One box's free time at the carrier, on the Tracking tab. */

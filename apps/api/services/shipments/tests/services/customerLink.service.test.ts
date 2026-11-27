@@ -22,6 +22,10 @@ vi.mock("../../repositories/shipmentTrackingEvent.repository", () => ({ shipment
 vi.mock("../../services/tracking.service", () => ({ TRACKING_EVENTS_LIMIT: 500 }));
 vi.mock("../../services/shipment.service", () => ({ shipmentService: service }));
 vi.mock("../../lib/trackingTimeline", () => ({ buildTracking: () => ({ milestones: [] }) }));
+const pods = vi.hoisted(() => ({ customerPodsOf: vi.fn(async () => [] as unknown[]) }));
+vi.mock("../../services/customerPods", () => pods);
+const bucket = vi.hoisted(() => ({ download: vi.fn() }));
+vi.mock("../../storage/attachmentBucket", () => ({ attachmentBucket: bucket }));
 
 import { containerRepository } from "../../repositories/container.repository";
 import { shipmentTrackingEventRepository } from "../../repositories/shipmentTrackingEvent.repository";
@@ -72,5 +76,50 @@ describe("the customer's page", () => {
     service.getById.mockResolvedValue({ pcs: "5", typeOfPackages: "Pallet(s)", totalGrossWeightKg: "250" });
     await customerLinkService.publicStatus(token, NOW);
     expect(service.getById).toHaveBeenCalledExactlyOnceWith(SHIPMENT, "c1", { fillBookedDimensions: false });
+  });
+});
+
+// Owl Council 3, S5: the PODs of our road deliveries, checked by our team, on the customer's page.
+describe("the PODs on the customer's page", () => {
+  const POD = { id: "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c0f", fileName: "POD TCZ2026000017.pdf", fileType: "application/pdf", storageKey: "s/abc", deliveredAt: "2026-11-09T10:00:00.000Z" };
+  const open = () => {
+    links.liveByHash.mockResolvedValue({ id: "l1", companyId: "c1", shipmentId: SHIPMENT });
+    const texts = Object.fromEntries(["jobNumber", "origin", "destination", "pcs", "typeOfPackages", "totalWeightTons", "totalGrossWeightKg"].map((k) => [k, ""]));
+    shipments.getByIdForCompany.mockResolvedValue({ id: SHIPMENT, status: "Booked", actualDeliveryDate: null, personInCharge: "", holidayCover: "", ...texts });
+    links.touchOpened.mockResolvedValue(undefined);
+    vi.mocked(shipmentTrackingEventRepository.listByShipmentId).mockResolvedValue([]);
+    vi.mocked(containerRepository.listByShipmentId).mockResolvedValue([]);
+    service.customsStatusOf.mockResolvedValue("");
+    service.getById.mockResolvedValue({ pcs: "", typeOfPackages: "", totalGrossWeightKg: "" });
+    pods.customerPodsOf.mockResolvedValue([POD]);
+  };
+
+  it("lists them by id, name and delivery time - never where the file is kept", async () => {
+    open();
+    const { token } = newLinkToken();
+    const status = await customerLinkService.publicStatus(token, NOW);
+    expect(pods.customerPodsOf).toHaveBeenCalledWith(SHIPMENT, "c1");
+    expect(status.pods).toEqual([{ id: POD.id, fileName: POD.fileName, deliveredAt: POD.deliveredAt }]);
+  });
+
+  it("hands out a POD the page offers now, through a link that opens", async () => {
+    open();
+    const { token } = newLinkToken();
+    bucket.download.mockResolvedValue(Buffer.from("pdf"));
+    expect(await customerLinkService.podContent(token, POD.id.toUpperCase(), NOW)).toEqual({ fileName: POD.fileName, fileType: "application/pdf", buffer: Buffer.from("pdf") });
+    expect(bucket.download).toHaveBeenCalledWith("s/abc");
+  });
+
+  it("hands out nothing for a POD no longer offered, a link that doesn't open, or a file gone from storage", async () => {
+    open();
+    const { token } = newLinkToken();
+    expect(await customerLinkService.podContent(token, "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c99", NOW)).toBeNull();
+    expect(await customerLinkService.podContent("not-a-token", POD.id, NOW)).toBeNull();
+    links.liveByHash.mockResolvedValueOnce(null);
+    expect(await customerLinkService.podContent(token, POD.id, NOW)).toBeNull();
+    shipments.getByIdForCompany.mockResolvedValueOnce({ id: SHIPMENT, status: "Booked", actualDeliveryDate: "2026-09-01" });
+    expect(await customerLinkService.podContent(token, POD.id, NOW)).toBeNull();
+    bucket.download.mockRejectedValueOnce(new Error("gone"));
+    expect(await customerLinkService.podContent(token, POD.id, NOW)).toBeNull();
   });
 });

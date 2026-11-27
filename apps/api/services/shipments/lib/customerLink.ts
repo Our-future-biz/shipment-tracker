@@ -88,7 +88,15 @@ function publicStates(milestones: readonly TrackingMilestone[]): PublicState[] {
 }
 
 /** What a customer sees of a shipment: nothing that isn't named here. */
-export function publicStatusOf(shipment: StatusShipment, milestones: readonly TrackingMilestone[], containers: readonly string[], our: OurContact, now: Date, pickupReady = false): PublicShipmentStatus {
+export function publicStatusOf(
+  shipment: StatusShipment,
+  milestones: readonly TrackingMilestone[],
+  containers: readonly string[],
+  our: OurContact,
+  now: Date,
+  pickupReady = false,
+  pods: readonly { id: string; fileName: string; deliveredAt: string | null }[] = [],
+): PublicShipmentStatus {
   const states = publicStates(milestones);
   return {
     ourCompany: our.name,
@@ -121,6 +129,8 @@ export function publicStatusOf(shipment: StatusShipment, milestones: readonly Tr
     })),
     // The warehouse's word that the driver can come (Owl Council 2, S9): a yes, never the reasons it waits.
     pickupReady,
+    // The PODs to download (Owl Council 3, S5): the file's id, name and delivery time only.
+    pods: pods.map((p) => ({ id: p.id, fileName: p.fileName, deliveredAt: p.deliveredAt })),
     asOf: now.toISOString(),
   };
 }

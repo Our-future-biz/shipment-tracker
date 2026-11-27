@@ -184,6 +184,22 @@ class ShipmentAttachmentRepository extends TenantRepository<typeof shipmentAttac
     return row ?? null;
   }
 
+  /** The live files handed over under these source refs (a Trucking POD: "trucking:<sha256>"). */
+  async bySourceRefs(shipmentId: string, companyId: string, sourceRefs: string[]): Promise<ShipmentAttachmentRecord[]> {
+    if (!sourceRefs.length) return [];
+    return this.db
+      .select()
+      .from(shipmentAttachmentTable)
+      .where(
+        and(
+          eq(shipmentAttachmentTable.companyId, companyId),
+          eq(shipmentAttachmentTable.shipmentId, shipmentId),
+          inArray(shipmentAttachmentTable.sourceRef, sourceRefs),
+          isNull(shipmentAttachmentTable.deletedAt),
+        ),
+      );
+  }
+
   /** Marks a handed-over file replaced (its name gets `prefix`, once); whether one was. */
   async markReplaced(shipmentId: string, companyId: string, sourceRef: string, prefix: string): Promise<boolean> {
     const rows = await this.db

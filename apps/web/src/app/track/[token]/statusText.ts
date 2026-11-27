@@ -144,7 +144,14 @@ export const TEXT = {
     cs: "Řidič se při výdeji prokáže dokladem totožnosti a podepíše převzetí. Den vyzvednutí, dopravce a SPZ nám prosím dejte vědět předem.",
     en: "The driver shows an ID document and signs for the cargo at the release. Please tell us the day of the pick-up, the haulier and the plate beforehand.",
   },
+  // Owl Council 3, S5: the proofs of delivery of our road deliveries.
+  pods: { cs: "Doklady o doručení (POD)", en: "Proof of delivery (POD)" },
+  podDelivered: { cs: "Doručeno", en: "Delivered" },
 } satisfies Record<string, BiText>;
+
+/** Where a POD on the customer's page is downloaded: the API's public address, under the link's token. */
+export const podHref = (apiBase: string, token: string, podId: string): string =>
+  `${apiBase.replace(/\/+$/, "")}/public/shipment-status/${encodeURIComponent(token)}/pods/${encodeURIComponent(podId)}`;
 
 /** "As of …, Prague time." in both languages. */
 export const asOfText = (when: string): BiText => ({

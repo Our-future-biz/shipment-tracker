@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { customerStateName } from "@/app/shipments/[jobNumber]/tabs/tracking/trackingText";
-import { asOfText, cargoText, contactText, kindText, plannedPassed, routeText, stateText, stepText } from "./statusText";
+import { asOfText, cargoText, contactText, kindText, plannedPassed, podHref, routeText, stateText, stepText } from "./statusText";
 
 const status = { origin: "", pol: "Ningbo (CNNBO)", pod: "Hamburg (DEHAM)", destination: "Praha" };
 
@@ -61,5 +61,12 @@ describe("the customer's tracking page (user council E10)", () => {
     expect(plannedPassed({ state: "unconfirmed", planned: "2026-11-01" }, "2026-11-20")).toBe(false);
     expect(stateText("open", true, false).en).toBe("Planned");
     expect(stateText("done", true, true).en).toBe("Done");
+  });
+});
+
+// Owl Council 3, S5: a POD on the customer's page is downloaded from the API's public address under the link's token.
+describe("where a POD is downloaded", () => {
+  it("is the API's address, the token and the POD's id", () => {
+    expect(podHref("https://api.example.com/", "tok_en-1", "f1")).toBe("https://api.example.com/public/shipment-status/tok_en-1/pods/f1");
   });
 });
