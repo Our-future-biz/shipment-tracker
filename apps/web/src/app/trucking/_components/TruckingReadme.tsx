@@ -326,6 +326,49 @@ export const TruckingReadme = () => (
       </p>
     </Part>
 
+    <Part title="Going live: the switch, the checklist and the run sheet">
+      <p>
+        Trucking opens to a company only when a superadmin switches it <b>On</b> in the Trucking settings, from a <b>cut-over day</b>, for the named{" "}
+        <b>pilot people</b> (nobody named = all the company&apos;s admins, managers and users). Name everyone who books, prices road quotes or looks after
+        hauliers. Accounts Payable and the haulier role in the Customer Database follow the company. A job opened before the cut-over day finishes the old
+        way: its road transport is not booked here. Superadmins always get in, to set things up before the day.
+      </p>
+      <p>
+        <b>Ready for the go</b>, under the switch, reads what is set up for the cut-over day: red holds the go, yellow is to look at. The run sheet below is
+        done before the day, in this order:
+      </p>
+      <ol className="mt-0 mb-2.5 list-decimal pl-5 [&_li]:mb-1.5">
+        <li>
+          <b>Before any of it</b> — the desk&apos;s owner, the 2–3 pilot customers and the 4–6 pilot hauliers are named; the lawyer&apos;s one-page carrier
+          conditions and the insurer&apos;s answer on our LTL role and a cargo policy are in.
+        </li>
+        <li>
+          <b>Set up</b> — the head of road confirms the Trucking settings and saves them; the carrier conditions go in; each pilot haulier is approved by
+          a manager with its insurance and licence certificates, its VAT register check and its published bank account; the pilot customers&apos; FTL
+          price lists are valid from the cut-over day.
+        </li>
+        <li>
+          <b>A TEST company first</b> — a superadmin switches the TEST company On from now with its manager named; with that manager&apos;s account (not as
+          superadmin on real jobs), run one FTL order end to end: book it,
+          plan the trip, send the order, confirm it on the haulier&apos;s link from a phone, stamp picked up and delivered, upload the POD on the link,
+          check it, see the job go to Billing and its costs in Costs Breakdown, enter the haulier&apos;s invoice with its copy, approve it, mark it paid,
+          and see it in Accounts Payable and the Pohoda export. The same day runs automatically in the database tests.
+        </li>
+        <li>
+          <b>Five real orders</b> — one real pilot haulier runs five orders through the link from a driver&apos;s phone: confirm with plate, driver and
+          phone, upload the POD, and our team checks each POD. Ready for the go counts them.
+        </li>
+        <li>
+          <b>The switch</b> — with nothing red left, a superadmin switches the company On for the cut-over day (Monday 11.01.2027) with the pilot people.
+        </li>
+      </ol>
+      <p>
+        The pilot is proven when every order is booked, run and invoiced here with no side spreadsheet; at least 90 % of PODs are in within 2 working
+        days; the customer invoice goes out within 2 working days of the POD; at least 70 % of haulier invoices match exactly; every rejection and
+        no-show is seen the same day; and the month-end Trucking margin per job equals Job Profit.
+      </p>
+    </Part>
+
     <Part title="Control and money">
       <ul>
         <li>

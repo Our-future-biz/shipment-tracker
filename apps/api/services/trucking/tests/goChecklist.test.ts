@@ -29,6 +29,7 @@ const ready = (over: Partial<GoFacts> = {}): GoFacts => ({
   fuelByIndex: true,
   fuelIndexSet: true,
   insuranceLists: [],
+  linkRuns: [{ haulierName: "HOPI", runs: 5 }],
   ...over,
 });
 const stateOf = (f: GoFacts, key: string) => goChecklist(f).items.find((i) => i.key === key)!;
@@ -86,6 +87,16 @@ describe("ready for the go", () => {
     expect(stateOf(ready({ emailConfigured: false }), "email").state).toBe("warn");
     // Only "todo" holds the go.
     expect(goChecklist(ready({ standardSell: false, buyLists: 0, adrAdviser: false, emailConfigured: false })).ready).toBe(true);
+  });
+
+  it("holds the go until one real haulier ran five orders end to end through the link", () => {
+    expect(stateOf(ready({ linkRuns: [] }), "rehearsal")).toMatchObject({ state: "todo", detail: expect.stringMatching(/^No order has run/) });
+    expect(stateOf(ready({ linkRuns: [{ haulierName: "HOPI", runs: 3 }, { haulierName: "NADOKO", runs: 1 }] }), "rehearsal")).toMatchObject({
+      state: "todo",
+      detail: "HOPI ran 3 of 5 orders end to end through the link: confirmed there, POD uploaded there and checked by our team.",
+      lines: ["NADOKO: 1"],
+    });
+    expect(goChecklist(ready({ linkRuns: [{ haulierName: "HOPI", runs: 3 }] })).ready).toBe(false);
   });
 
   it("cuts a long list of lines", () => {

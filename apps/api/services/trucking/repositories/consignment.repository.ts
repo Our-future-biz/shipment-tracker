@@ -5,6 +5,7 @@ import {
   truckingConsignmentTable,
   truckingLegTable,
   truckingRefCounterTable,
+  truckingTripTable,
   type NewTruckingConsignmentRecord,
   type TruckingConsignmentRecord,
   type TruckingRefSequence,
@@ -202,6 +203,32 @@ class ConsignmentRepository {
       .where(and(eq(c.companyId, companyId), eq(c.shipmentId, shipmentId), eq(c.scope, "LTL"), isNull(c.cancelledAt), isNull(c.deletedAt)))
       .orderBy(c.id)
       .for("update");
+  }
+
+  /**
+   * The pilot's rehearsal (Owl Council 3, step 8): per haulier, the company's full-truck orders run end to end through
+   * the haulier's link - confirmed on the link, the POD uploaded by the haulier and checked by our team, not cancelled.
+   */
+  async linkRunsByHaulier(companyId: string): Promise<{ haulierName: string; runs: number }[]> {
+    const t = truckingTripTable;
+    const rows = await db
+      .select({ haulierName: t.haulierName, runs: sql<number>`count(*)::int` })
+      .from(c)
+      .innerJoin(t, and(eq(t.id, c.tripId), eq(t.companyId, c.companyId)))
+      .where(
+        and(
+          eq(c.companyId, companyId),
+          isNull(c.deletedAt),
+          isNull(c.cancelledAt),
+          eq(c.podSource, "HAULIER"),
+          isNotNull(c.podCheckedAt),
+          eq(t.confirmedVia, "LINK"),
+          eq(t.kind, "FTL"),
+          isNull(t.cancelledAt),
+        ),
+      )
+      .groupBy(t.haulierName);
+    return rows.sort((a, b) => b.runs - a.runs);
   }
 
   /** Every live consignment of a job (cancelled ones included), read only. */

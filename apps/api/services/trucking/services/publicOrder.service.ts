@@ -88,6 +88,10 @@ export async function recordAnswer(
   details: ConfirmDetails | null = null,
 ): Promise<void> {
   const companyId = trip.companyId;
+  // The job first, as a stamp in the app takes it (consignment.service stampInTx): the haulier's Confirm and a
+  // dispatcher's Confirmed stamp at the same moment then take turns - the second is refused plainly ("already
+  // answered" / "Already stamped") - instead of locking each other in opposite order (a database deadlock).
+  if (c) await consignmentRepository.forShipmentLocked(tx, companyId, c.shipmentId);
   const now = new Date();
   const confirmedStatus = trip.kind === "FTL" ? tripStatus({ ...trip, confirmedAt: now }, c) : ltlTripStatus({ ...trip, confirmedAt: now });
   // The truck and driver the haulier gives, and its acceptance of our conditions (Owl Council 3, D27).

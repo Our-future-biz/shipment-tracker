@@ -2,6 +2,7 @@ import { businessDay } from "../../../lib/businessDate";
 import { companyUsersWithRoles } from "../../../lib/companyUsers";
 import { goChecklist, type GoChecklist } from "../lib/goChecklist";
 import { tariffRepository } from "../repositories/tariff.repository";
+import { consignmentRepository } from "../repositories/consignment.repository";
 import { fuelIndexService } from "./fuelIndex.service";
 import { haulierService } from "./haulier.service";
 import { settingsService } from "./settings.service";
@@ -15,13 +16,14 @@ export async function goChecklistOf(companyId: string, now = new Date()): Promis
   const today = businessDay(now);
   const sw = await truckingSwitchService.get(companyId, now);
   const day = sw.mode === "on" && sw.cutoverDay ? sw.cutoverDay : today;
-  const [users, hauliers, sell, buy, settings, fuel] = await Promise.all([
+  const [users, hauliers, sell, buy, settings, fuel, linkRuns] = await Promise.all([
     sw.pilot.length ? companyUsersWithRoles().catch(() => []) : Promise.resolve([]),
     haulierService.list(companyId, {}),
     tariffRepository.list(companyId, { side: "SELL", scope: "FTL" }),
     tariffRepository.list(companyId, { side: "BUY", scope: "FTL" }),
     settingsService.get(companyId),
     fuelIndexService.list(companyId),
+    consignmentRepository.linkRunsByHaulier(companyId),
   ]);
   const binding = await tariffRepository.bindingOn(
     companyId,
@@ -47,6 +49,7 @@ export async function goChecklistOf(companyId: string, now = new Date()): Promis
     emailConfigured: settings.emailConfigured,
     fuelByIndex: binding.some((v) => v.input.surcharges.some((x) => x.code === "FUEL" && x.calc === "FUEL_INDEX")),
     fuelIndexSet: fuel.some((m) => m.month === day.slice(0, 7)),
+    linkRuns,
     insuranceLists: binding.filter((v) => sellIds.has(v.tariffId) && v.input.surcharges.some((x) => x.code === "INSURANCE")).map((v) => nameOf.get(v.tariffId) ?? ""),
   });
 }

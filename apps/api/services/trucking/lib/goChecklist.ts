@@ -45,6 +45,8 @@ export interface GoFacts {
   fuelIndexSet: boolean;
   /** Binding sell lists that charge an Insurance surcharge */
   insuranceLists: string[];
+  /** The rehearsal: per haulier, full-truck orders run end to end through the link (confirmed there, POD uploaded there and checked by us) */
+  linkRuns: { haulierName: string; runs: number }[];
 }
 
 export const MAX_LINES = 10;
@@ -53,6 +55,8 @@ export const PILOT_HAULIERS = 4;
 export const PILOT_CUSTOMERS = 2;
 export const PILOT_MANAGERS = 2;
 export const PILOT_DISPATCHERS = 2;
+/** Step 8: one real haulier runs five orders through the link from a phone before the go */
+export const REHEARSAL_RUNS = 5;
 
 const czDay = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
 const cut = (lines: string[]) => (lines.length > MAX_LINES ? [...lines.slice(0, MAX_LINES), `… and ${lines.length - MAX_LINES} more`] : lines);
@@ -173,6 +177,20 @@ export function goChecklist(f: GoFacts): GoChecklist {
     f.insuranceLists.length
       ? item("insurance", "No Insurance line", "warn", "These sell lists charge Insurance: off until we hold a cargo policy with declarations (D25).", "/trucking/tariffs", f.insuranceLists)
       : item("insurance", "No Insurance line", "ok", "No sell list charges Insurance (D25).", null),
+  );
+
+  const best = f.linkRuns[0];
+  items.push(
+    item(
+      "rehearsal",
+      "Rehearsal through the haulier's link",
+      best && best.runs >= REHEARSAL_RUNS ? "ok" : "todo",
+      best
+        ? `${best.haulierName} ran ${best.runs} of ${REHEARSAL_RUNS} orders end to end through the link: confirmed there, POD uploaded there and checked by our team.`
+        : `No order has run end to end through a haulier's link yet. One real haulier runs ${REHEARSAL_RUNS} orders from a phone before the go (see the run sheet in Read me).`,
+      "/trucking/trips",
+      f.linkRuns.slice(1).map((r) => `${r.haulierName}: ${r.runs}`),
+    ),
   );
 
   return { day, ready: !items.some((i) => i.state === "todo"), items };
