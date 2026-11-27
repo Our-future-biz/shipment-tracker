@@ -97,6 +97,8 @@ export function useHaulier(customerId: string, { enabled = true } = {}) {
     mutationFn: (version: number) => api.trucking.truckingHaulierApprove(customerId, { version }),
     onSuccess: onChanged,
   });
+  // A manager reads the Czech VAT register now (Owl Council 3, D14 (b)).
+  const vatCheck = useMutation({ mutationFn: () => api.trucking.truckingHaulierVatCheck(customerId), onSuccess: onChanged });
 
   return {
     haulier: query.data?.haulier ?? null,
@@ -112,6 +114,8 @@ export function useHaulier(customerId: string, { enabled = true } = {}) {
     isAttaching: addCertificate.isPending,
     approve: approve.mutateAsync,
     isApproving: approve.isPending,
+    checkVat: vatCheck.mutateAsync,
+    isCheckingVat: vatCheck.isPending,
   };
 }
 

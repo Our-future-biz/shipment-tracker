@@ -1,5 +1,6 @@
 "use client";
 
+import { btnDefault } from "@/components/buttons";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import dayjs from "dayjs";
@@ -90,7 +91,7 @@ interface HaulierViewProps {
 export const HaulierView = ({ customerId }: HaulierViewProps) => {
   const toast = useToast();
   const { user } = useAuth();
-  const { haulier, isLoading, error, reload, save, isSaving, block, unblock, isBlocking, addCertificate, isAttaching, approve, isApproving } = useHaulier(customerId);
+  const { haulier, isLoading, error, reload, save, isSaving, block, unblock, isBlocking, addCertificate, isAttaching, approve, isApproving, checkVat, isCheckingVat } = useHaulier(customerId);
   const { settings } = useTruckingSettings();
   const [held, setHeld] = useState<HeldDraft<ProfileDraft> | null>(null);
   const draft = held?.draft ?? null;
@@ -322,6 +323,21 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-[13px] text-slate-700">
                   <span>Last checked: {draft.vatCheckedAt ? formatDate(draft.vatCheckedAt) : "never"}</span>
+                  {/* The Czech VAT register read now (Owl Council 3, D14 (b)): a manager. */}
+                  {canBlock && (
+                    <button
+                      type="button"
+                      className={`${btnDefault} ml-auto`}
+                      disabled={isCheckingVat}
+                      onClick={() =>
+                        void checkVat()
+                          .then(() => toast.success("VAT register checked"))
+                          .catch((e: unknown) => toast.error(`Could not check the VAT register: ${apiErrorMessage(e)}`))
+                      }
+                    >
+                      {isCheckingVat ? "Checking…" : "Check the VAT register now"}
+                    </button>
+                  )}
                 </div>
                 <HaulierBankAccounts accounts={draft.bankAccounts ?? []} onChange={() => undefined} readOnly />
                 {bankHold ? (
@@ -340,8 +356,9 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
                   )
                 )}
                 <p className={`m-0 ${HINT}`}>
-                  Checked by hand in the VAT register for now; a check older than 30 days shows a warning, and a payment is approved and paid only with a check made on or
-                  after the invoice&apos;s DUZP and within the last 7 days. A haulier invoice is blocked while the haulier is an unreliable VAT payer, its account is not
+                  The Czech VAT register is read automatically when an invoice is approved, before a payment is noted and once a day for every haulier we owe (by hand
+                  when it is out of reach); a check older than 30 days shows a warning, and a payment is approved and paid only with a check made on or after the
+                  invoice&apos;s DUZP and within the last 7 days. A haulier invoice is blocked while the haulier is an unreliable VAT payer, its account is not
                   published, or the invoice&apos;s account is not one listed here; a Czech VAT payer is paid only into a Czech account. For 30 days after an account is
                   added - and always when the user who added it enters the invoice - an exact match waits for a manager&apos;s approval.
                 </p>

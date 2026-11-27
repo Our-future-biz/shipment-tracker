@@ -1,4 +1,5 @@
 import { api } from "encore.dev/api";
+import { checkHaulierVatNow } from "../services/vatRegister.service";
 import { requireRole } from "../../../lib/rbac";
 import { haulierService } from "../services/haulier.service";
 import type { FileDownload, HaulierCertificateKind, TruckingHaulierResponse } from "../interfaces/interfaces";
@@ -43,5 +44,20 @@ export const truckingHaulierApprove = api(
   async ({ customerId, version }: HaulierApproveRequest): Promise<TruckingHaulierResponse> => {
     const { userID, companyID, role } = requireRole("superadmin", "admin", "manager");
     return { haulier: await haulierService.approve(companyID, userID, role, customerId, version) };
+  },
+);
+
+interface HaulierVatCheckRequest {
+  customerId: string;
+}
+
+// Manager: reads the Czech VAT register for the haulier now (Owl Council 3, D14 (b)) - unreliable or not, and its
+// published accounts - written as a save of its terms in the Customer Database; answered with the haulier as it is now.
+export const truckingHaulierVatCheck = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/hauliers/:customerId/vat-check" },
+  async ({ customerId }: HaulierVatCheckRequest): Promise<TruckingHaulierResponse> => {
+    const actor = requireRole("superadmin", "admin", "manager");
+    await checkHaulierVatNow(actor, customerId);
+    return { haulier: await haulierService.get(actor.companyID, customerId) };
   },
 );

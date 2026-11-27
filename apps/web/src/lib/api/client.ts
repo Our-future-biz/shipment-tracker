@@ -5981,6 +5981,7 @@ export namespace trucking {
             this.truckingFuelIndexSet = this.truckingFuelIndexSet.bind(this)
             this.truckingHaulierBlock = this.truckingHaulierBlock.bind(this)
             this.truckingHaulierApprove = this.truckingHaulierApprove.bind(this)
+            this.truckingHaulierVatCheck = this.truckingHaulierVatCheck.bind(this)
             this.truckingHaulierCertificateAdd = this.truckingHaulierCertificateAdd.bind(this)
             this.truckingHaulierCertificateFile = this.truckingHaulierCertificateFile.bind(this)
             this.truckingHaulierGet = this.truckingHaulierGet.bind(this)
@@ -6554,6 +6555,14 @@ export namespace trucking {
         public async truckingHaulierApprove(customerId: string, params: controllers.HaulierApproveRequest): Promise<interfaces.TruckingHaulierResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/hauliers/${encodeURIComponent(customerId)}/approve`, JSON.stringify(params))
+            return await resp.json() as interfaces.TruckingHaulierResponse
+        }
+
+        /**
+         * Manager: reads the Czech VAT register for the haulier now (Owl Council 3, D14 (b)).
+         */
+        public async truckingHaulierVatCheck(customerId: string): Promise<interfaces.TruckingHaulierResponse> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/hauliers/${encodeURIComponent(customerId)}/vat-check`)
             return await resp.json() as interfaces.TruckingHaulierResponse
         }
 

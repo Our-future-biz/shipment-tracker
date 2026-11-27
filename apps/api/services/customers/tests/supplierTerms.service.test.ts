@@ -383,3 +383,53 @@ describe("the one-off copy from Trucking", () => {
     expect(termsList).not.toHaveBeenCalled();
   });
 });
+
+describe("the VAT register read automatically (Owl Council 3, D14 (b))", () => {
+  const C1 = "00000000-0000-4000-8000-0000000000c1";
+  const by = { userId: "u1", name: "jana@ourfuture.biz" };
+  const haulier = (over: Record<string, unknown> = {}) =>
+    company({ id: C1, dic: "CZ12345678", supplierPaymentDays: 30, supplierCurrency: "CZK", supplierBankAccounts: ["19-2000145399/0800"], supplierBankAccountPublished: true, supplierVatCheckedAt: "2026-11-01", ...over });
+
+  it("writes the register's answer as a save: today's check, the published accounts, an added one confirmed by the register; a haulier's go to Trucking", async () => {
+    current = haulier();
+    const read = vi.fn(async () => [{ dic: "CZ12345678", status: "reliable" as const, accounts: ["19-2000145399/0800", "2235210247/0100"], unreliableSince: null }]);
+    const [check] = await supplierTermsService.checkRegister("co", [C1], by, read);
+    expect(read).toHaveBeenCalledWith(["CZ12345678"]);
+    expect(check).toMatchObject({ customerId: C1, result: "reliable", checkedOn: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
+    expect(written).toMatchObject({
+      supplierVatUnreliable: false,
+      supplierBankAccountPublished: true,
+      supplierBankAccounts: ["19-2000145399/0800", "2235210247/0100"],
+      supplierBankAccountsConfirmation: "Published in the Czech VAT register (read automatically)",
+      supplierBankAccountsConfirmedBy: "Czech VAT register",
+    });
+    expect(termsSet).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customerId: C1,
+        terms: expect.objectContaining({ vatUnreliable: false, bankAccounts: ["19-2000145399/0800", "2235210247/0100"] }),
+        bankAccountsChange: expect.objectContaining({ how: "Published in the Czech VAT register (read automatically)" }),
+      }),
+    );
+  });
+
+  it("marks an unreliable payer, adds no stamp when no account is new, and leaves a haulier whose terms are Trucking's alone", async () => {
+    current = haulier();
+    await supplierTermsService.checkRegister("co", [C1], by, async () => [{ dic: "CZ12345678", status: "unreliable", accounts: ["19-2000145399/0800"], unreliableSince: "2026-10-01" }]);
+    expect(written).toMatchObject({ supplierVatUnreliable: true, supplierBankAccounts: ["19-2000145399/0800"] });
+    expect(written).not.toHaveProperty("supplierBankAccountsChangedAt");
+    current = haulier({ supplierPaymentDays: null, supplierCurrency: null, supplierBankAccounts: [], supplierBankAccountPublished: false, supplierVatCheckedAt: null });
+    written = undefined;
+    const [check] = await supplierTermsService.checkRegister("co", [C1], by, async () => [{ dic: "CZ12345678", status: "reliable", accounts: [], unreliableSince: null }]);
+    expect(check!.result).toBe("terms_not_set");
+    expect(written).toBeUndefined();
+  });
+
+  it("asks nothing for a supplier without a Czech DIČ, and says unavailable when the register cannot be read", async () => {
+    current = haulier({ dic: "SK2020123456" });
+    const read = vi.fn();
+    expect(await supplierTermsService.checkRegister("co", [C1], by, read)).toEqual([expect.objectContaining({ result: "no_czech_dic" })]);
+    expect(read).not.toHaveBeenCalled();
+    current = haulier();
+    await expect(supplierTermsService.checkRegister("co", [C1], by, async () => Promise.reject(new Error("timeout")))).rejects.toMatchObject({ code: "unavailable" });
+  });
+});

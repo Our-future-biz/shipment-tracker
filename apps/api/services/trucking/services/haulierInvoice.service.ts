@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { NOT_REACHED, refreshHaulierVat } from "./vatRegister.service";
 import { cleanDifference, DIFFERENCE_ACTION_LABEL, linesAbove, type DifferenceInput } from "../lib/differenceDecision";
 import { rechargeCosts, type CostsPayload } from "../lib/truckingLinks";
 import { chargedPrice, invoiceableCancelled } from "../lib/tripCharges";
@@ -925,6 +926,8 @@ class HaulierInvoiceService {
     if (!APPROVABLE.includes(cur.invoice.status)) throw APIError.failedPrecondition(`An invoice that is ${cur.invoice.status.toLowerCase().replace("_", " ")} cannot be approved`);
     if (!cur.lines.length) throw APIError.failedPrecondition("The invoice has no lines");
     if (cur.invoice.kind === "CREDIT_NOTE") return this.approveCredit(actor, cur, why);
+    // The VAT register read now (Owl Council 3, D14 (b)); out of reach, the check of the last 7 days still counts.
+    const registerRead = await refreshHaulierVat([cur.invoice.haulierCustomerId]);
     // A line above its expected cost: who carries it is decided now (Owl Council 3, F8).
     const above = linesAbove(cur.lines);
     const haulierId = cur.invoice.haulierCustomerId;
@@ -961,7 +964,7 @@ class HaulierInvoiceService {
       }
       // The VAT register checked on or after the DUZP and within 7 days (Owl Council 3, D14 (a)).
       const vatCheck = vatCheckRefusal(profile?.vatCheckedAt ?? null, cur.invoice.duzp, businessDay(new Date()), party);
-      if (vatCheck) throw APIError.failedPrecondition(vatCheck);
+      if (vatCheck) throw APIError.failedPrecondition(registerRead ? vatCheck : `${vatCheck} (${NOT_REACHED})`);
       // Four eyes: who entered the invoice, or last changed the haulier's bank accounts, can't approve its payment.
       if (actor.userID && (savers(cur.invoice).includes(actor.userID) || actor.userID === profile?.bankAccountsChangedByUserId)) {
         throw APIError.permissionDenied(FOUR_EYES);
@@ -1062,6 +1065,8 @@ class HaulierInvoiceService {
     // And its claims (D15): one open in the job's claims file, or a credit owed back for one accepted since the approval.
     // A credit note is settled (the haulier paid it back, or it was taken off a payment): nothing is paid to it.
     const credit = cur.invoice.kind === "CREDIT_NOTE";
+    // The VAT register read on the day paid (Owl Council 3, D14 (b)); out of reach, the manual rule decides.
+    const registerRead = credit ? true : await refreshHaulierVat([cur.invoice.haulierCustomerId]);
     const extras = credit ? NO_EXTRAS : await this.readExtras(companyId, [cur]);
     const claims = lineClaimStates(cur.lines, extras.claims, givenBack(extras.credited));
     const reasons = credit
@@ -1069,7 +1074,7 @@ class HaulierInvoiceService {
       : [...paymentReasons(await this.profile(companyId, cur.invoice.haulierCustomerId), cur.invoice.bankAccount, identityOf(cur.invoice), day), ...claimPayReasons(claims)];
     const why = reasons.length && typeof reason === "string" && reason.trim() ? cleanReason(reason, "payment") : null;
     if (reasons.length && !why) {
-      throw APIError.failedPrecondition(`Before noting the payment: ${reasons.join("; ")}. If it was paid already, note it with the reason`).withDetails({ payReasons: reasons });
+      throw APIError.failedPrecondition(`Before noting the payment: ${reasons.join("; ")}${registerRead ? "" : ` (${NOT_REACHED})`}. If it was paid already, note it with the reason`).withDetails({ payReasons: reasons });
     }
     const by = await userName(actor.userID);
     await inTx(async (tx) => {

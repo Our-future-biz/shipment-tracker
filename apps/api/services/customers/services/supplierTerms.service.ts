@@ -11,6 +11,22 @@ import { bankAccountAdded, normaliseBankAccount } from "../../../lib/bankAccount
 import { businessDay } from "../../../lib/businessDate";
 import { userEmailOf } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
+import { readVatRegister, registerDigits, type VatRegisterEntry } from "../../../lib/vatRegister";
+
+/** What the automatic VAT register check found for one supplier (Owl Council 3, D14 (b)). */
+export interface VatRegisterCheck {
+  customerId: string;
+  dic: string;
+  /** reliable / unreliable / not_found in the register; no_czech_dic: nothing to ask; terms_not_set: a haulier whose terms are Trucking's alone */
+  result: "reliable" | "unreliable" | "not_found" | "no_czech_dic" | "terms_not_set";
+  accounts: string[];
+  /** The day written as the check's; null when nothing was written */
+  checkedOn: string | null;
+}
+
+/** How an account the register lists was confirmed, as an added one's confirmation is kept. */
+export const REGISTER_CONFIRMATION = "Published in the Czech VAT register (read automatically)";
+export const REGISTER_CONFIRMED_BY = "Czech VAT register";
 
 /** A supplier's terms and checks as a save sends them, every field. */
 export interface SupplierTermsInput {
@@ -245,6 +261,71 @@ class SupplierTermsService {
     });
     if (!row) throw APIError.notFound("Customer not found");
     return toCustomerItem(row);
+  }
+
+  /**
+   * The VAT register read automatically (Owl Council 3, D14 (b)): for each of these suppliers with a Czech DIČ,
+   * whether it is an unreliable VAT payer and the accounts it has published, written as a save of its terms
+   * would be - stored here, and a haulier's copied to Trucking - with today as the day of the check. An account
+   * the register lists that was not here is added with "published in the VAT register" as its confirmation (so
+   * Trucking's 30-day hold on exact-match invoices still applies). A haulier whose terms were never saved here
+   * is left as it is (Trucking holds them: a manager saves them here first). Throws unavailable when the
+   * register cannot be read.
+   */
+  async checkRegister(companyId: string, customerIds: string[], by: { userId: string | null; name: string }, read = readVatRegister): Promise<VatRegisterCheck[]> {
+    const ids = [...new Set(customerIds.filter(isUuid))];
+    const rows = (await Promise.all(ids.map((id) => customerRepository.getByIdForCompany(id, companyId)))).filter((r): r is CustomerRecord => !!r && isSupplier(r.roles));
+    const out: VatRegisterCheck[] = [];
+    const asked = rows.filter((r) => registerDigits(r.dic ?? ""));
+    for (const r of rows.filter((x) => !registerDigits(x.dic ?? ""))) out.push({ customerId: r.id, dic: r.dic ?? "", result: "no_czech_dic", accounts: [], checkedOn: null });
+    if (!asked.length) return out;
+    let entries: VatRegisterEntry[];
+    try {
+      entries = await read(asked.map((r) => r.dic!));
+    } catch (err) {
+      log.warn(err, "customers: the VAT register could not be read");
+      throw APIError.unavailable("The Czech VAT register could not be read just now: try again in a moment, or check it by hand");
+    }
+    const today = businessDay(new Date());
+    for (const r of asked) {
+      const digits = registerDigits(r.dic!)!;
+      const entry = entries.find((e) => registerDigits(e.dic) === digits);
+      if (!entry) {
+        out.push({ customerId: r.id, dic: r.dic!, result: "not_found", accounts: [], checkedOn: today });
+        continue;
+      }
+      if (r.roles.includes("haulier") && unsetHere(r)) {
+        out.push({ customerId: r.id, dic: r.dic!, result: "terms_not_set", accounts: entry.accounts, checkedOn: null });
+        continue;
+      }
+      const accounts = [...new Set(entry.accounts.map((a) => normaliseBankAccount(a)).filter((a): a is string => !!a))];
+      const row = await customerRepository.updateLocked(r.id, companyId, async (customer) => {
+        const cur = termsOfRow(customer);
+        const terms: CleanTerms = {
+          ...cur,
+          vatUnreliable: entry.status === "unreliable",
+          bankAccountPublished: accounts.length > 0,
+          vatCheckedAt: today,
+          // Not found in the register (not a VAT payer): what was kept here stays; else the register's accounts.
+          bankAccounts: entry.status === "not_found" ? cur.bankAccounts : accounts,
+        };
+        const bankChange: BankChange | null = bankAccountAdded(cur.bankAccounts, terms.bankAccounts)
+          ? { at: new Date(), byUserId: by.userId, by: by.name, how: REGISTER_CONFIRMATION, confirmedBy: REGISTER_CONFIRMED_BY }
+          : null;
+        if (customer.roles.includes("haulier") && cur.paymentDays !== null && cur.currency) {
+          await trucking._internalHaulierTermsSet({ customerId: r.id, terms: haulierTerms(terms), bankAccountsChange: sentChange(bankChange), byName: by.name });
+        }
+        return {
+          supplierVatUnreliable: terms.vatUnreliable,
+          supplierBankAccountPublished: terms.bankAccountPublished,
+          supplierVatCheckedAt: terms.vatCheckedAt,
+          supplierBankAccounts: terms.bankAccounts,
+          ...stampValues(bankChange),
+        };
+      });
+      out.push({ customerId: r.id, dic: r.dic!, result: row ? entry.status : "not_found", accounts, checkedOn: row ? today : null });
+    }
+    return out;
   }
 
   /**

@@ -228,6 +228,17 @@ class HaulierInvoiceRepository {
     return { invoice, lines };
   }
 
+  /** Every company's hauliers with an invoice still open, or approved and not paid (the daily VAT register check, D14 (b)). */
+  async hauliersOwed(): Promise<Map<string, string[]>> {
+    const rows = await db
+      .selectDistinct({ companyId: i.companyId, haulierId: i.haulierCustomerId })
+      .from(i)
+      .where(and(isNull(i.deletedAt), eq(i.kind, "INVOICE"), or(inArray(i.status, ["MATCHED", "NEEDS_APPROVAL", "BLOCKED", "DRAFT"]), and(eq(i.status, "APPROVED"), isNull(i.paidOn)))));
+    const out = new Map<string, string[]>();
+    for (const r of rows) out.set(r.companyId, [...(out.get(r.companyId) ?? []), r.haulierId]);
+    return out;
+  }
+
   // ---- the export to Pohoda (Owl Council 3, D13) ---------------------------------------------------
 
   /** Approved invoices and credit notes whose DUZP (the issue day without one) is from `from` to `to`, with their lines; at most `limit`. */
