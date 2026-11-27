@@ -353,3 +353,40 @@ export function creditNoteRequest(d: CreditDraft, receivedOn: string, file?: { f
     ...(file ? { fileName: file.fileName, fileBase64: file.fileBase64 } : {}),
   };
 }
+
+// ---- above the expected cost (Owl Council 3, F8) ------------------------------------------------------
+
+export type DifferenceAction = "RECHARGE" | "CLAIM" | "ABSORB";
+
+export const DIFFERENCE_ACTION_TEXT: Record<DifferenceAction, string> = {
+  RECHARGE: "Recharge to the customer",
+  CLAIM: "Claim it back from the haulier",
+  ABSORB: "Absorb it",
+};
+
+/** The road charge codes a recharge may go under, as the server takes them. */
+export const RECHARGE_CODE_OPTIONS: { value: string; label: string }[] = [
+  { value: "road_freight", label: "Basic freight" },
+  { value: "road_fuel", label: "Fuel surcharge" },
+  { value: "road_toll", label: "Road toll" },
+  { value: "waiting_time", label: "Waiting time" },
+  { value: "road_dangerous_goods", label: "Dangerous goods (ADR)" },
+  { value: "redelivery", label: "Redelivery" },
+  { value: "tail_lift", label: "Tail lift" },
+  { value: "remote_area", label: "Remote area" },
+];
+
+/** How much the invoice's lines are above their expected cost in all (cent noise ignored). */
+export function aboveExpected(lines: readonly { invoiced: number; expected: number }[]): number {
+  const sum = lines.reduce((n, l) => {
+    const above = Math.round((l.invoiced - l.expected) * 100) / 100;
+    return above >= 0.01 ? n + above : n;
+  }, 0);
+  return Math.round(sum * 100) / 100;
+}
+
+/** "Recharged to the customer as waiting_time" — what was done with it on approval. */
+export function differenceDecisionText(d: { action: DifferenceAction; chargeCode: string | null; amount: number; currency: string }, money: (n: number, c: string) => string): string {
+  const what = d.action === "RECHARGE" ? `recharged to the customer (${RECHARGE_CODE_OPTIONS.find((o) => o.value === d.chargeCode)?.label ?? d.chargeCode})` : d.action === "CLAIM" ? "claimed back from the haulier" : "absorbed";
+  return `${money(d.amount, d.currency)} above the expected cost ${what}`;
+}

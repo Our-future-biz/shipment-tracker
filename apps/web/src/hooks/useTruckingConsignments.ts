@@ -132,6 +132,11 @@ export function useConsignment(id: string) {
   const cancel = useMutation({ mutationFn: (reason: string) => api.trucking.truckingConsignmentCancel(id, { reason }), onSuccess: onChanged });
   // Any user: the goods go back to the sender after loading (Owl Council 3, R7 · H6).
   const returnToSender = useMutation({ mutationFn: (reason: string) => api.trucking.truckingConsignmentReturn(id, { reason }), onSuccess: onChanged });
+  // Any user: when the truck arrived at a stop and left it (Owl Council 3, R8).
+  const stopTimes = useMutation({
+    mutationFn: (req: { stop: "PICKUP" | "DELIVERY"; arrival: string | null; departure: string | null; version: number }) => api.trucking.truckingConsignmentStopTimes(id, req),
+    onSuccess: onChanged,
+  });
   const approveMargin = useMutation({ mutationFn: (reason: string) => api.trucking.truckingConsignmentApproveMargin(id, { reason }), onSuccess: onChanged });
   // The customer was told the promised day moved (Owl Council 3, D11).
   const promiseTold = useMutation({ mutationFn: () => api.trucking.truckingConsignmentPromiseTold(id), onSuccess: onChanged });
@@ -171,6 +176,7 @@ export function useConsignment(id: string) {
     isUpdating: update.isPending,
     cancel: cancel.mutateAsync,
     returnToSender: returnToSender.mutateAsync,
+    stopTimes: stopTimes.mutateAsync,
     approveMargin: approveMargin.mutateAsync,
     promiseTold: promiseTold.mutateAsync,
     clearNotice: clearNotice.mutateAsync,

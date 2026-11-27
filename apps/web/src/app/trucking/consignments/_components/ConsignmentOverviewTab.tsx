@@ -1,5 +1,7 @@
 "use client";
 
+import { btnDefault } from "@/components/buttons";
+import { waitingText } from "../../_lib/stopTimes";
 import Link from "next/link";
 import { SectionCard } from "@/components/SectionCard";
 import type { ConsignmentDetail } from "@/hooks/useTruckingConsignments";
@@ -29,8 +31,17 @@ const Line = ({ k, v }: { k: string; v: string }) => (
 const contactText = (stop: Stop, clearedAt: string | null) =>
   [stop.contactName, stop.contactPhone].filter(Boolean).join(" · ") || (clearedAt ? `Removed ${pragueDate(clearedAt)} (kept 12 months after the delivery)` : "");
 
-const StopCard = ({ title, stop, clearedAt }: { title: string; stop: Stop; clearedAt: string | null }) => (
-  <SectionCard title={title}>
+const StopCard = ({ title, stop, clearedAt, freeMinutes, onTimes }: { title: string; stop: Stop; clearedAt: string | null; freeMinutes: number; onTimes?: () => void }) => (
+  <SectionCard
+    title={title}
+    extra={
+      onTimes ? (
+        <button type="button" className={btnDefault} onClick={onTimes}>
+          Arrived / left…
+        </button>
+      ) : null
+    }
+  >
     <Line k="Name" v={stop.name} />
     <Line k="Address" v={[stop.street, [stop.country === "CZ" ? formatPsc(stop.postcode) : stop.postcode, stop.city].filter(Boolean).join(" "), stop.country].filter(Boolean).join(", ")} />
     <Line k="Time window" v={stop.windowFrom || stop.windowTo ? `${businessDateTime(stop.windowFrom) || "…"} – ${businessDateTime(stop.windowTo) || "…"}` : ""} />
@@ -39,19 +50,31 @@ const StopCard = ({ title, stop, clearedAt }: { title: string; stop: Stop; clear
     <Line k="Reference" v={stop.reference} />
     <Line k="Notes" v={stop.notes} />
     <Line k="Arrived / left" v={[businessDateTime(stop.actualArrival), businessDateTime(stop.actualDeparture)].filter(Boolean).join(" → ")} />
+    {/* The waiting over the free time (Owl Council 3, R8). */}
+    {waitingText(stop, freeMinutes) && <Line k="Waiting" v={waitingText(stop, freeMinutes)} />}
   </SectionCard>
 );
 
 interface ConsignmentOverviewTabProps {
   c: ConsignmentDetail;
+  /** The free waiting time of the consignment's scope, in minutes */
+  freeMinutes: number;
+  /** Records when the truck arrived at a stop and left it; absent = not offered (a cancelled consignment) */
+  onTimes?: (stop: "PICKUP" | "DELIVERY") => void;
 }
 
 // Overview: both stops in full, the goods and the sell price as it was priced.
-export const ConsignmentOverviewTab = ({ c }: ConsignmentOverviewTabProps) => (
+export const ConsignmentOverviewTab = ({ c, freeMinutes, onTimes }: ConsignmentOverviewTabProps) => (
   <div className="flex flex-col gap-4">
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <StopCard title="Pick-up" stop={c.pickup} clearedAt={c.personalDataClearedAt} />
-      <StopCard title={c.returned ? "Delivery — back to the sender" : "Delivery"} stop={c.delivery} clearedAt={c.personalDataClearedAt} />
+      <StopCard title="Pick-up" stop={c.pickup} clearedAt={c.personalDataClearedAt} freeMinutes={freeMinutes} onTimes={onTimes && (() => onTimes("PICKUP"))} />
+      <StopCard
+        title={c.returned ? "Delivery — back to the sender" : "Delivery"}
+        stop={c.delivery}
+        clearedAt={c.personalDataClearedAt}
+        freeMinutes={freeMinutes}
+        onTimes={onTimes && (() => onTimes("DELIVERY"))}
+      />
     </div>
     {/* Goods sent back after loading (Owl Council 3, R7 · H6): where they were going, and why. */}
     {c.returned && (

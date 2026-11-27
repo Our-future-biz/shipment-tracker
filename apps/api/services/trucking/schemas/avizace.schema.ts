@@ -48,6 +48,10 @@ export const truckingExceptionTable = pgTable(
      * status there decides the haulier's invoice. false for one decided before, still taken off as it was.
      */
     claimFiled: boolean("claim_filed").notNull().default(false),
+    /** What we pay the haulier on top of its price for it, in the trip's currency (Owl Council 3, R8); null = nothing */
+    haulierExtra: numeric("haulier_extra", { precision: 14, scale: 2, mode: "number" }),
+    haulierExtraCurrency: text("haulier_extra_currency").$type<"CZK" | "EUR">(),
+    haulierExtraTripId: uuid("haulier_extra_trip_id"),
     closedAt: timestamp("closed_at", { withTimezone: true }),
     closedBy: text("closed_by"),
     closeNote: text("close_note"),

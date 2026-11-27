@@ -19,7 +19,7 @@ import { btnDefault, btnPrimary } from "@/components/buttons";
 import { CARD, LABEL_TEXT, LINK, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles/ui";
 import { LINK_BTN, LINK_BTN_PRIMARY } from "../../_lib/linkButtons";
 import { CONSIGNMENT_STATUS_CHIP, STAMP_LABELS, consignmentActions, consignmentLifecycle, jobCostsHref, reasonsBesideNotices, stampOf, statusRank, tripHref, type ActionState } from "../../_lib/consignments";
-import { isExceptionOpen } from "../../_lib/exceptions";
+import { isExceptionOpen, offersHaulierExtra } from "../../_lib/exceptions";
 import { consignmentInternalAmount, monthOf } from "../../_lib/internalBilling";
 import { podWait } from "../../_lib/podMissing";
 import { POD_TO_CHECK_PREFIX, hubNotedDamage, podCheckText } from "../../_lib/podCheck";
@@ -55,6 +55,7 @@ import { PartnerLegModal } from "./PartnerLegModal";
 import { PlanTripModal } from "./PlanTripModal";
 import { PodCheckModal } from "./PodCheckModal";
 import { StampModal } from "./StampModal";
+import { StopTimesModal } from "./StopTimesModal";
 import { BackLink } from "@/components/BackLink";
 
 const TABS = ["overview", "trip", "exceptions", "documents", "history"] as const;
@@ -70,6 +71,7 @@ type Dialog =
   | { kind: "checkPod" }
   | { kind: "cancel" }
   | { kind: "return" }
+  | { kind: "times"; stop: "PICKUP" | "DELIVERY" }
   | { kind: "approve" }
   | { kind: "clearNotice"; notice: ConsignmentDetail["notices"][number] }
   | { kind: "partner"; leg: Leg }
@@ -102,7 +104,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const toast = useToast();
   const { user } = useAuth();
   const { settings } = useTruckingSettings();
-  const { consignment: c, isLoading, error, update, cancel, returnToSender, approveMargin, promiseTold, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
+  const { consignment: c, isLoading, error, update, cancel, returnToSender, stopTimes, approveMargin, promiseTold, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
   const { trip } = useTrip(c?.tripId ?? null);
   const { documents, isLoading: docsLoading, upload } = useConsignmentDocuments(consignmentId);
   const [tab, setTab] = useUrlParam<Tab>("tab", TABS, "overview");
@@ -363,7 +365,11 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
         {tab === "overview" && (
           <div className="flex flex-col gap-4">
             {ltl && legsTimeline}
-            <ConsignmentOverviewTab c={c} />
+            <ConsignmentOverviewTab
+              c={c}
+              freeMinutes={waitingFreeOf(settings)[c.scope === "LTL" ? "LTL" : "FTL"]}
+              onTimes={c.status === "CANCELLED" ? undefined : (stop) => setDialog({ kind: "times", stop })}
+            />
           </div>
         )}
         {tab === "trip" && ltl && legsTimeline}
@@ -461,6 +467,20 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           }
         />
       )}
+      {dialog?.kind === "times" && (
+        <StopTimesModal
+          title={`${dialog.stop === "PICKUP" ? "Pick-up" : "Delivery"}: when the truck arrived and left`}
+          arrival={(dialog.stop === "PICKUP" ? c.pickup : c.delivery).actualArrival}
+          departure={(dialog.stop === "PICKUP" ? c.pickup : c.delivery).actualDeparture}
+          freeMinutes={waitingFreeOf(settings)[c.scope === "LTL" ? "LTL" : "FTL"]}
+          onClose={close}
+          onSave={(times) =>
+            stopTimes({ stop: dialog.stop, ...times, version: c.version })
+              .then(() => toast.success("Times saved"))
+              .catch(fail("Could not save the times"))
+          }
+        />
+      )}
       {dialog?.kind === "return" && (
         <TruckingTextModal
           title={`Return ${c.ref} to the sender`}
@@ -555,6 +575,11 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           manager={isTruckingManager(user)}
           internal={c.internal}
           jobNumber={c.jobNumber}
+          extraTrip={
+            liveTrip && offersHaulierExtra(dialog.exception.kind, isTruckingManager(user), liveTrip)
+              ? { ref: liveTrip.ref, haulierName: liveTrip.haulierName, currency: liveTrip.buy!.currency }
+              : null
+          }
           onClose={close}
           onDecide={(req) =>
             decideException({ id: dialog.exception.id, req })

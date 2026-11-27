@@ -156,6 +156,25 @@ export const truckingConsignmentReturn = api(
   },
 );
 
+interface TruckingConsignmentStopTimesRequest {
+  id: string;
+  stop: "PICKUP" | "DELIVERY";
+  /** ISO; null = not known */
+  arrival: string | null;
+  /** ISO; null = not known */
+  departure: string | null;
+  /** The consignment's version as read */
+  version: number;
+}
+
+// When the truck arrived at a stop and left it (any user; Owl Council 3, R8).
+export const truckingConsignmentStopTimes = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/consignments/:id/stop-times" },
+  async ({ id, ...input }: TruckingConsignmentStopTimesRequest): Promise<TruckingConsignmentResponse> => {
+    return { consignment: await consignmentService.stopTimes(requireRole(), id, input) };
+  },
+);
+
 interface TruckingConsignmentIdRequest {
   id: string;
 }

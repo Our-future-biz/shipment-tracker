@@ -113,3 +113,19 @@ export function waitingText(waitingMinutes: number | null, freeMinutes: number):
   if (!blocks) return `${waitingMinutes} min waited, within the ${freeMinutes} min free time — nothing to charge`;
   return `${waitingMinutes} min waited, ${freeMinutes} free → ${blocks} × ${WAITING_BLOCK_MINUTES} min chargeable`;
 }
+
+/** The exceptions a manager may pay the haulier extra for (Owl Council 3, R8). */
+export const EXTRA_KINDS: readonly string[] = ["WAITING_TIME", "REDELIVERY", "FAILED_DELIVERY", "OTHER"];
+
+/** Whether the decision dialog offers "pay the haulier extra": a manager, a kind it fits, the consignment's full truck on a priced trip. */
+export function offersHaulierExtra(kind: string, manager: boolean, trip: { kind: string; status: string; buy: { currency: string } | null } | null): boolean {
+  return manager && EXTRA_KINDS.includes(kind) && !!trip && trip.kind === "FTL" && trip.status !== "CANCELLED" && !!trip.buy;
+}
+
+/** What stops paying the haulier extra with this decision, or null. */
+export function haulierExtraProblem(decision: ExceptionDecision, extra: number | null): string | null {
+  if (extra === null || extra === 0) return null;
+  if (extra < 0) return "The haulier's extra cannot be negative";
+  if (decision === "CLAIM_HAULIER") return "A claim against the haulier and paying it extra do not go together";
+  return null;
+}

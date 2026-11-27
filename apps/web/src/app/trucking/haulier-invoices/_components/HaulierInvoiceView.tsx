@@ -25,7 +25,7 @@ import { TERMS } from "../../_lib/glossary";
 import {
   INVOICE_STATUS_CHIP,
   TARGET_KIND_LABELS,
-  approveHint,
+  differenceDecisionText,
   differenceText,
   haulierInvoiceHref,
   haulierVatCardHref,
@@ -44,6 +44,7 @@ import { fileDataUrl } from "../../_lib/tariffUpload";
 import { TruckingStatusChip } from "../../_components/TruckingStatusChip";
 import { TruckingTextModal } from "../../_components/TruckingTextModal";
 import { BackLink } from "@/components/BackLink";
+import { HaulierApproveModal } from "./HaulierApproveModal";
 import { HaulierCreditNoteModal } from "./HaulierCreditNoteModal";
 
 const LIST_HREF = "/trucking?tab=haulierInvoices";
@@ -303,7 +304,7 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
             className="mt-3"
             type="success"
             showIcon
-            message={`Approved by ${inv.approval.byName} on ${businessDateTime(inv.approval.at)}${inv.approval.reason ? `: “${inv.approval.reason}”` : ""}`}
+            message={`Approved by ${inv.approval.byName} on ${businessDateTime(inv.approval.at)}${inv.approval.reason ? `: “${inv.approval.reason}”` : ""}${inv.differenceDecision ? ` — ${differenceDecisionText(inv.differenceDecision, formatMoney)}` : ""}`}
           />
         )}
         {inv.status === "APPROVED" && !inv.payment && inv.payReasons.length > 0 && (
@@ -495,17 +496,10 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
       </div>
 
       {dialog === "approve" && (
-        <TruckingTextModal
-          title={`Approve ${inv.invoiceNumber}`}
-          hint={approveHint(inv)}
-          placeholder="Reason (required)"
-          okText="Approve invoice"
+        <HaulierApproveModal
+          invoice={inv}
           onClose={() => setDialog(null)}
-          onSubmit={(reason) =>
-            approve(reason)
-              .then(() => toast.success(`${inv.invoiceNumber} approved`))
-              .catch(fail("Could not approve the invoice"))
-          }
+          onApprove={(req) => approve(req).then(() => toast.success(`${inv.invoiceNumber} approved`))}
         />
       )}
       {dialog === "credit" && (

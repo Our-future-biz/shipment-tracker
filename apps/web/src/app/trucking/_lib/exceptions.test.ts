@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chargeableWaitingBlocks, closeState, decisionChoices, decisionState, exceptionChip, exceptionDraftProblems, isExceptionOpen, waitingText } from "./exceptions";
+import { chargeableWaitingBlocks, closeState, decisionChoices, decisionState, exceptionChip, exceptionDraftProblems, haulierExtraProblem, isExceptionOpen, offersHaulierExtra, waitingText } from "./exceptions";
 
 describe("exception open / closed", () => {
   it("is open until decided and closed", () => {
@@ -57,5 +57,18 @@ describe("new exception", () => {
     expect(chargeableWaitingBlocks(null, 30)).toBe(0);
     expect(waitingText(75, 30)).toBe("75 min waited, 30 free → 3 × 15 min chargeable");
     expect(waitingText(20, 30)).toMatch(/nothing to charge/);
+  });
+});
+
+describe("paying the haulier extra (Owl Council 3, R8)", () => {
+  const trip = { kind: "FTL", status: "CONFIRMED", buy: { currency: "CZK" } };
+  it("is offered to a manager for waiting and the like, on a priced full truck", () => {
+    expect(offersHaulierExtra("WAITING_TIME", true, trip)).toBe(true);
+    expect(offersHaulierExtra("WAITING_TIME", false, trip)).toBe(false);
+    expect(offersHaulierExtra("DAMAGE", true, trip)).toBe(false);
+    expect(offersHaulierExtra("WAITING_TIME", true, { ...trip, kind: "PICKUP_RUN" })).toBe(false);
+    expect(offersHaulierExtra("WAITING_TIME", true, { ...trip, buy: null })).toBe(false);
+    expect(haulierExtraProblem("CLAIM_HAULIER", 400)).toBe("A claim against the haulier and paying it extra do not go together");
+    expect(haulierExtraProblem("CHARGE_CUSTOMER", 400)).toBeNull();
   });
 });

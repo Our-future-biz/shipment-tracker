@@ -230,7 +230,12 @@ export interface DecisionInput {
   amount: number | null;
   currency: "CZK" | "EUR" | null;
   reason: string;
+  /** What we pay the haulier on top of its price, in the trip's currency (Owl Council 3, R8); null / 0 = nothing */
+  haulierExtra?: number | null;
 }
+
+/** The exceptions we may pay the haulier extra for: its truck waited, came again, or something else it did for us. */
+export const EXTRA_KINDS: readonly ExceptionKind[] = ["WAITING_TIME", "REDELIVERY", "FAILED_DELIVERY", "OTHER"];
 
 /**
  * A decision as stored. Charging the customer or claiming from the haulier needs an amount above 0
@@ -247,7 +252,12 @@ export function cleanDecision(input: DecisionInput, current: { amount: number | 
   if (!manager && (decision !== "ABSORB" || (amount ?? 0) > 0)) {
     throw APIError.permissionDenied("Only a manager can charge the customer, claim from the haulier or absorb a cost");
   }
-  return { decision, cause, amount, currency, reason: cleanReason(input.reason, "a reason for the decision") };
+  const haulierExtra = cleanAmount(input.haulierExtra ?? null);
+  if (haulierExtra && haulierExtra > 0) {
+    if (!manager) throw APIError.permissionDenied("Only a manager can pay the haulier extra");
+    if (decision === "CLAIM_HAULIER") throw bad("A claim against the haulier and paying it extra do not go together");
+  }
+  return { decision, cause, amount, currency, reason: cleanReason(input.reason, "a reason for the decision"), haulierExtra: haulierExtra && haulierExtra > 0 ? haulierExtra : null };
 }
 
 /** The waiting text of a charge line: "Waiting time 45 min". */
@@ -297,4 +307,5 @@ export const exceptionItem = (e: TruckingExceptionRecord): DeliveryException => 
   decidedBy: e.decidedBy,
   closedAt: e.closedAt ? e.closedAt.toISOString() : null,
   photos: e.photos,
+  haulierExtra: e.haulierExtra !== null && e.haulierExtra !== undefined ? { amount: e.haulierExtra, currency: e.haulierExtraCurrency ?? "CZK" } : null,
 });

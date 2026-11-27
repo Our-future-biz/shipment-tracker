@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { cleanDifference, DIFFERENCE_ACTION_LABEL, linesAbove, type DifferenceInput } from "../lib/differenceDecision";
+import { rechargeCosts, type CostsPayload } from "../lib/truckingLinks";
 import { chargedPrice, invoiceableCancelled } from "../lib/tripCharges";
 import log from "encore.dev/log";
 import { APIError, ErrCode } from "encore.dev/api";
@@ -92,6 +94,16 @@ export const INVOICE_CONFLICT = "The invoice was changed by someone else. Reload
 const EDITABLE = OPEN_STATUSES;
 const APPROVABLE: HaulierInvoiceStatus[] = ["NEEDS_APPROVAL", "BLOCKED"];
 const AUTO_APPROVER = "Exact match (automatic)";
+const row0Currency = (c: string): "CZK" | "EUR" => (c === "EUR" ? "EUR" : "CZK");
+const owedTo = (actor: Actor, job: { consignmentId: string; shipmentId: string }, kind: "costs", payload: CostsPayload): TruckingOutboxInput => ({
+  consignmentId: job.consignmentId,
+  shipmentId: job.shipmentId,
+  kind,
+  payload,
+  actingUserId: actor.userID,
+  actingRole: actor.role,
+});
+
 const AUTO_REASON = "Every line and the net total match the expected cost exactly";
 
 const bad = (message: string) => APIError.invalidArgument(message);
@@ -276,6 +288,7 @@ function toInvoice({ invoice: r, lines }: StoredInvoice, profile: HaulierProfile
         : [],
     creditOwed: (claimStates ?? []).filter((c) => c.owed > 0).map((c) => ({ ref: c.ref, amount: c.owed, currency: c.currency as "CZK" | "EUR" })),
     approval: r.approvedAt ? { byName: r.approvedBy ?? "", at: r.approvedAt.toISOString(), reason: r.approvalReason ?? "" } : null,
+    differenceDecision: r.differenceDecision ?? null,
     rejection: r.rejectedAt ? { byName: r.rejectedBy ?? "", at: r.rejectedAt.toISOString(), reason: r.rejectReason ?? "" } : null,
     payment: r.paidOn ? { paidOn: r.paidOn, byName: r.paidBy ?? "", at: r.paidAt ? r.paidAt.toISOString() : "" } : null,
     paymentTracked: paymentTracked(r, trackingSince),
@@ -902,7 +915,7 @@ class HaulierInvoiceService {
    * Manager only, with a reason. Approves payment of an invoice with a difference. Refused - for
    * everyone - while the haulier fails the VAT bank-account check (worked out again now).
    */
-  async approve(actor: Actor, id: string, reason: unknown): Promise<HaulierInvoice> {
+  async approve(actor: Actor, id: string, reason: unknown, differenceInput?: DifferenceInput | null): Promise<HaulierInvoice> {
     requireManager(actor.role, "approve a haulier invoice");
     const why = cleanReason(reason, "approval");
     const companyId = actor.companyID;
@@ -911,6 +924,8 @@ class HaulierInvoiceService {
     if (!APPROVABLE.includes(cur.invoice.status)) throw APIError.failedPrecondition(`An invoice that is ${cur.invoice.status.toLowerCase().replace("_", " ")} cannot be approved`);
     if (!cur.lines.length) throw APIError.failedPrecondition("The invoice has no lines");
     if (cur.invoice.kind === "CREDIT_NOTE") return this.approveCredit(actor, cur, why);
+    // A line above its expected cost: who carries it is decided now (Owl Council 3, F8).
+    const above = linesAbove(cur.lines);
     const haulierId = cur.invoice.haulierCustomerId;
     // No payment without the invoice's copy and - from a VAT payer - its DUZP (Owl Council 3, F7).
     const party = await this.vatParty(haulierId);
@@ -926,6 +941,13 @@ class HaulierInvoiceService {
     // the lock below, so a change in between is refused rather than sent as a stale real cost.
     const targets = await this.realTargets(companyId, cur.lines);
     const plans = await this.planReal(companyId, cur.invoice, cur.lines, actor, targets);
+    // A recharge goes to the one customer job of each line above; a line shared by several jobs or billed internally cannot be.
+    const aboveJobs = above.map((x) => {
+      const t = targets[cur.lines.indexOf(x.line)] ?? null;
+      const jobs = t?.jobs ?? [];
+      return { ...x, jobs, job: jobs.length === 1 ? jobs[0]! : null, shared: jobs.length !== 1, internal: jobs.some((j) => j.internal) };
+    });
+    const aboveRefs = new Map((await consignmentRepository.findMany(companyId, aboveJobs.flatMap((x) => x.jobs.map((j) => j.consignmentId)))).map((c) => [c.id, c.ref]));
     let profile: HaulierProfile | null = null;
     const owed = await inTx(async (tx) => {
       await haulierInvoiceRepository.lockHaulier(tx, companyId, haulierId);
@@ -957,6 +979,16 @@ class HaulierInvoiceService {
       // The jobs' departments came from Shipments before the lock and are not read again (another
       // service's data is never locked here); the targets are ours, and must still be as planned.
       if (!sameRealTargets(targets, await this.realTargets(companyId, cur.lines))) throw APIError.aborted(TARGETS_CHANGED);
+      // Asked last, once nothing else stops the approval: who carries what is above the expected cost (F8).
+      const difference = cleanDifference(differenceInput, above.reduce((n, x) => n + x.above, 0));
+      if (difference?.action === "RECHARGE") {
+        const cannot = aboveJobs.find((x) => !x.job || x.internal);
+        if (cannot) {
+          throw APIError.failedPrecondition(
+            `${cannot.line.targetRef} ${cannot.shared ? "is shared by several jobs" : "is billed internally"}: its difference cannot be recharged to a customer — claim it back or absorb it`,
+          );
+        }
+      }
       const row = await haulierInvoiceRepository.update(tx, companyId, cur.invoice.id, cur.invoice.version, APPROVABLE, {
         status: "APPROVED",
         blockReasons: [],
@@ -966,11 +998,43 @@ class HaulierInvoiceService {
         approvedByUserId: actor.userID || null,
         approvedBy: by,
         approvalReason: why,
+        differenceDecision: difference
+          ? { ...difference, amount: Math.round(above.reduce((n, x) => n + x.above, 0) * 100) / 100, currency: row0Currency(cur.invoice.currency), by, at: new Date().toISOString() }
+          : null,
       });
       if (!row) throw APIError.aborted(INVOICE_CONFLICT);
       const owed = await this.writeReal(tx, companyId, plans, cur.lines);
-      await this.event(tx, companyId, actor, by, "haulier_invoice_approved", row, `Haulier invoice ${row.invoiceNumber} approved with a difference of ${row.difference.toFixed(2)} ${row.currency}`, why);
-      return owed;
+      // Recharged: a selling line on each customer job; claimed: a notice asks for the haulier's credit note (F8).
+      const extra: TruckingOutboxInput[] = [];
+      for (const x of aboveJobs) {
+        const money = `${x.above.toFixed(2)} ${row.currency}`;
+        if (difference?.action === "RECHARGE" && x.job) {
+          const ref = aboveRefs.get(x.job.consignmentId) ?? x.line.targetRef;
+          extra.push(owedTo(actor, x.job, "costs", rechargeCosts(x.line.id, ref, x.line.targetRef, row.invoiceNumber, x.above, row.currency, difference.chargeCode!)));
+        }
+        // A claim is noted on every job the line's cost is shared by (one credit note is asked for).
+        for (const job of difference?.action === "CLAIM" ? x.jobs : []) {
+          const added = await consignmentRepository.addNotice(tx, companyId, job.consignmentId, {
+            key: `difference:${x.line.id}`,
+            code: "HAULIER_CREDIT",
+            text: `Credit from haulier: ${money} above the expected cost on invoice ${row.invoiceNumber} (${x.line.targetRef}) is claimed back — once the haulier accepts, enter its credit note`,
+            at: new Date().toISOString(),
+          });
+          if (added) {
+            await appendEvent(tx, companyId, {
+              kind: "haulier_credit_needed",
+              consignmentId: job.consignmentId,
+              byUserId: actor.userID || null,
+              byName: by,
+              payload: { changes: {}, summary: `${money} above the expected cost on haulier invoice ${row.invoiceNumber} claimed back from the haulier`, facts: { invoiceId: row.id, lineId: x.line.id } },
+            });
+          }
+        }
+      }
+      if (extra.length) await truckingOutboxRepository.enqueue(tx, companyId, extra);
+      const said = difference ? `; what is above the expected cost is ${DIFFERENCE_ACTION_LABEL[difference.action]}${difference.chargeCode ? ` (${difference.chargeCode})` : ""}` : "";
+      await this.event(tx, companyId, actor, by, "haulier_invoice_approved", row, `Haulier invoice ${row.invoiceNumber} approved with a difference of ${row.difference.toFixed(2)} ${row.currency}${said}`, why);
+      return [...new Set([...owed, ...extra.map((o) => o.consignmentId)])];
     });
     await this.deliver(owed);
     return this.shownOne(companyId, await this.load(companyId, cur.invoice.id));

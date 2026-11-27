@@ -6041,6 +6041,7 @@ export namespace trucking {
             this.truckingTripCoverRelease = this.truckingTripCoverRelease.bind(this)
             this.truckingTripCharges = this.truckingTripCharges.bind(this)
             this.truckingConsignmentReturn = this.truckingConsignmentReturn.bind(this)
+            this.truckingConsignmentStopTimes = this.truckingConsignmentStopTimes.bind(this)
             this.truckingTransportOrderCopy = this.truckingTransportOrderCopy.bind(this)
             this.truckingBell = this.truckingBell.bind(this)
             this.truckingBellRead = this.truckingBellRead.bind(this)
@@ -6325,6 +6326,15 @@ export namespace trucking {
         /**
          * The goods go back to the sender after loading (any user, with the reason; Owl Council 3, R7 · H6).
          */
+        /**
+         * When the truck arrived at a stop and left it (any user; Owl Council 3, R8).
+         */
+        public async truckingConsignmentStopTimes(id: string, params: controllers.TruckingConsignmentStopTimesRequest): Promise<controllers.TruckingConsignmentResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/stop-times`, JSON.stringify(params))
+            return await resp.json() as controllers.TruckingConsignmentResponse
+        }
+
         public async truckingConsignmentReturn(id: string, params: controllers.TruckingConsignmentReasonRequest): Promise<controllers.TruckingConsignmentResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/return`, JSON.stringify(params))
@@ -6574,7 +6584,7 @@ export namespace trucking {
         /**
          * Manager; refused while BLOCKED (for everyone).
          */
-        public async truckingHaulierInvoiceApprove(id: string, params: controllers.HaulierInvoiceReasonRequest): Promise<controllers.HaulierInvoiceResponse> {
+        public async truckingHaulierInvoiceApprove(id: string, params: controllers.HaulierInvoiceApproveRequest): Promise<controllers.HaulierInvoiceResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/haulier-invoices/${encodeURIComponent(id)}/approve`, JSON.stringify(params))
             return await resp.json() as controllers.HaulierInvoiceResponse
@@ -11593,6 +11603,17 @@ export namespace controllers {
         reason: string
     }
 
+    export interface HaulierInvoiceApproveRequest {
+        reason: string
+        /**
+         * Asked when a line is above its expected cost (Owl Council 3, F8)
+         */
+        difference?: {
+            action: "RECHARGE" | "CLAIM" | "ABSORB"
+            chargeCode?: string | null
+        } | null
+    }
+
     export interface HaulierInvoiceResponse {
         invoice: interfaces.HaulierInvoice
     }
@@ -15158,6 +15179,11 @@ export namespace controllers {
          * 3 to 500 characters
          */
         reason: string
+
+        /**
+         * What we pay the haulier on top of its price, in the trip's currency (manager; Owl Council 3, R8); null = nothing
+         */
+        haulierExtra?: number | null
     }
 
     export interface TruckingExceptionListRequest {
@@ -15676,6 +15702,13 @@ export namespace controllers {
 
     export interface TruckingMyContactResponse {
         mobile: string
+    }
+
+    export interface TruckingConsignmentStopTimesRequest {
+        stop: "PICKUP" | "DELIVERY"
+        arrival: string | null
+        departure: string | null
+        version: number
     }
 
     export interface TruckingTripChargesRequest {
@@ -20095,6 +20128,13 @@ export namespace interfaces {
             id: string
             fileName: string
         }[]
+        /**
+         * What we pay the haulier on top of its price for it (Owl Council 3, R8); null = nothing
+         */
+        haulierExtra: {
+            amount: number
+            currency: "CZK" | "EUR"
+        } | null
     }
 
     /**
@@ -20144,6 +20184,13 @@ export namespace interfaces {
             id: string
             fileName: string
         }[]
+        /**
+         * What we pay the haulier on top of its price for it (Owl Council 3, R8); null = nothing
+         */
+        haulierExtra: {
+            amount: number
+            currency: "CZK" | "EUR"
+        } | null
     }
 
     /**
@@ -21561,6 +21608,12 @@ export namespace interfaces {
             at: string
             reason: string
         } | null
+
+        /**
+         * What the approving manager did with the part above the expected cost (Owl Council 3, F8); null = nothing was above
+         */
+        differenceDecision: DifferenceDecision | null
+
         /**
          * Who rejected it (REJECTED), when and why; null otherwise
          */
@@ -31540,6 +31593,17 @@ export namespace interfaces {
     /**
      * The haulier's acceptance of our carrier conditions at Confirm (Owl Council 3, D27).
      */
+    export type DifferenceAction = "RECHARGE" | "CLAIM" | "ABSORB"
+
+    export interface DifferenceDecision {
+        action: DifferenceAction
+        chargeCode: string | null
+        amount: number
+        currency: "CZK" | "EUR"
+        by: string
+        at: string
+    }
+
     export interface ChargeMoney {
         amount: number
         currency: "CZK" | "EUR"

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Input, Modal, Select } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import type { DeliveryException, ExceptionCause, ExceptionCurrency, ExceptionDecide, ExceptionDecision } from "@/hooks/useTruckingControl";
-import { CAUSE_LABELS, DECISION_LABELS, EXCEPTION_KIND_LABELS, decisionChoices, decisionState } from "../../_lib/exceptions";
+import { CAUSE_LABELS, DECISION_LABELS, EXCEPTION_KIND_LABELS, decisionChoices, decisionState, haulierExtraProblem } from "../../_lib/exceptions";
 import { CURRENCIES } from "../../_lib/hauliers";
 import { TruckingField } from "../../_components/TruckingField";
 import { HINT } from "@/styles/ui";
@@ -17,6 +17,8 @@ interface ExceptionDecideModalProps {
   manager: boolean;
   internal: boolean;
   jobNumber: string;
+  /** The full truck's trip the haulier may be paid extra on (Owl Council 3, R8); null = not offered */
+  extraTrip: { ref: string; haulierName: string; currency: string } | null;
   onClose: () => void;
   /** Rejects to keep the dialog open (the caller reports the error). */
   onDecide: (req: ExceptionDecide) => Promise<unknown>;
@@ -24,7 +26,7 @@ interface ExceptionDecideModalProps {
 
 // Decides who bears an exception. A manager may charge the customer, claim from the haulier or
 // absorb a cost; anyone else may only absorb it at no cost. The reason is kept.
-export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, onClose, onDecide }: ExceptionDecideModalProps) => {
+export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, extraTrip, onClose, onDecide }: ExceptionDecideModalProps) => {
   const choices = decisionChoices(manager);
   const [decision, setDecision] = useState<ExceptionDecision>(choices.includes(exception.decision as (typeof choices)[number]) ? exception.decision : choices[0]!);
   const [cause, setCause] = useState<ExceptionCause>(exception.cause);
@@ -32,7 +34,10 @@ export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, 
   const [currency, setCurrency] = useState<ExceptionCurrency>(exception.currency);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
-  const state = decisionState(decision, amount, manager, reason);
+  const [haulierExtra, setHaulierExtra] = useState<number | null>(null);
+  const base = decisionState(decision, amount, manager, reason);
+  const extraProblem = extraTrip ? haulierExtraProblem(decision, haulierExtra) : null;
+  const state = base.allowed && extraProblem ? { allowed: false, reason: extraProblem } : base;
 
   const effect: Record<ExceptionDecision, string> = {
     CHARGE_CUSTOMER: internal ? "The amount is added to this consignment's internal charge." : `A selling line is added to job ${jobNumber}.`,
@@ -45,7 +50,7 @@ export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, 
   const handleOk = async () => {
     setBusy(true);
     try {
-      await onDecide({ decision, cause, amount, currency, reason: reason.trim() });
+      await onDecide({ decision, cause, amount, currency, reason: reason.trim(), ...(extraTrip && haulierExtra ? { haulierExtra } : {}) });
       onClose();
     } catch {
       // Reported by the caller.
@@ -81,6 +86,12 @@ export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, 
           </TruckingField>
         </div>
         <p className="m-0 text-[13px] text-slate-600">{effect[decision]}</p>
+        {/* What we pay the haulier on top of its price for it (Owl Council 3, R8): added to what its invoice is matched against. */}
+        {extraTrip && (
+          <TruckingField label={`Pay ${extraTrip.haulierName} extra (${extraTrip.currency}, optional)`} hint={`Added to trip ${extraTrip.ref}'s price and the job's buying row; the haulier's invoice is matched against it`}>
+            <DecimalInput aria-label="Pay the haulier extra" min={0} value={haulierExtra} onChange={(v) => setHaulierExtra(v ?? null)} className="w-full" />
+          </TruckingField>
+        )}
         <TruckingField label="Reason">
           <Input.TextArea aria-label="Reason" autoSize={{ minRows: 2, maxRows: 5 }} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
         </TruckingField>

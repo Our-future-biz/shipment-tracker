@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import type { DifferenceDecision } from "../lib/differenceDecision";
 import { pgTable, text, integer, numeric, date, boolean, jsonb, uuid, timestamp, index, uniqueIndex, check, foreignKey } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import type { HaulierInvoiceKind, HaulierInvoiceStatus, HaulierInvoiceTargetKind } from "../interfaces/haulierInvoice.interfaces";
@@ -62,6 +63,8 @@ export const truckingHaulierInvoiceTable = pgTable(
     approvedByUserId: uuid("approved_by_user_id"),
     approvedBy: text("approved_by"),
     approvalReason: text("approval_reason"),
+    /** What a manager did with a difference above the expected cost when approving (Owl Council 3, F8); null = none */
+    differenceDecision: jsonb("difference_decision").$type<DifferenceDecision>(),
     rejectedAt: timestamp("rejected_at", { withTimezone: true }),
     rejectedByUserId: uuid("rejected_by_user_id"),
     rejectedBy: text("rejected_by"),

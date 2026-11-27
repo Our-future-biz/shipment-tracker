@@ -77,6 +77,7 @@ const ExceptionCard = ({
         <Fact k="Cause" v={CAUSE_LABELS[e.cause]} />
         <Fact k="Decision" v={DECISION_LABELS[e.decision]} />
         {e.amount != null && <Fact k="Amount" v={formatMoney(e.amount, e.currency)} />}
+        {e.haulierExtra && <Fact k="Haulier paid extra" v={formatMoney(e.haulierExtra.amount, e.haulierExtra.currency)} />}
         {e.pieces != null && <Fact k="Colli" v={e.pieces} />}
         {e.waitingMinutes != null && <Fact k="Waited" v={`${e.waitingMinutes} min`} />}
         {legText && <Fact k="Leg" v={legText} />}

@@ -150,11 +150,21 @@ interface HaulierInvoiceReasonRequest {
   reason: string;
 }
 
+interface HaulierInvoiceApproveRequest {
+  id: string;
+  reason: string;
+  /**
+   * Asked when a line is above its expected cost (Owl Council 3, F8): RECHARGE to the customer under
+   * a road charge code, CLAIM back from the haulier, or ABSORB
+   */
+  difference?: { action: "RECHARGE" | "CLAIM" | "ABSORB"; chargeCode?: string | null } | null;
+}
+
 // Manager; refused while BLOCKED (for everyone).
 export const truckingHaulierInvoiceApprove = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/haulier-invoices/:id/approve" },
-  async ({ id, reason }: HaulierInvoiceReasonRequest): Promise<HaulierInvoiceResponse> => {
-    return { invoice: await haulierInvoiceService.approve(requireRole(), id, reason) };
+  async ({ id, reason, difference }: HaulierInvoiceApproveRequest): Promise<HaulierInvoiceResponse> => {
+    return { invoice: await haulierInvoiceService.approve(requireRole(), id, reason, difference ?? null) };
   },
 );
 

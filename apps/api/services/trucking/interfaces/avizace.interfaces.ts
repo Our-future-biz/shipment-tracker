@@ -59,6 +59,8 @@ export interface DeliveryException {
   decidedBy: string | null;
   closedAt: string | null;
   photos: { id: string; fileName: string }[];
+  /** What we pay the haulier on top of its price for it (Owl Council 3, R8); null = nothing */
+  haulierExtra: { amount: number; currency: "CZK" | "EUR" } | null;
 }
 
 /** An exception in the cross-consignment list. */

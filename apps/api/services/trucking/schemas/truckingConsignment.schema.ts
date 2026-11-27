@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { ReturnRecord, TripCharges } from "../lib/tripCharges";
+import type { ReturnRecord, TripCharges, TripExtra } from "../lib/tripCharges";
 import { pgTable, text, integer, numeric, date, boolean, jsonb, uuid, timestamp, index, uniqueIndex, check, primaryKey, foreignKey } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import { LETTERED_SALES_REFERENCE, PLAIN_SALES_REFERENCE_REPLACEMENT } from "../../../lib/salesReference";
@@ -265,6 +265,8 @@ export const truckingTripTable = pgTable(
     createdByUserId: uuid("created_by_user_id"),
     /** What the haulier and the customer are charged for a cancelled trip or a return (Owl Council 3, R7 · H6); null = none */
     charges: jsonb("charges").$type<TripCharges>(),
+    /** What we pay the haulier on top of its price, decided on delivery exceptions (Owl Council 3, R8) */
+    extras: jsonb("extras").$type<TripExtra[]>().notNull().default([]),
     /** The booking the trip carried when it was cancelled (its job gets the charges) */
     cancelledConsignmentId: uuid("cancelled_consignment_id"),
     /** The driver's name and phone were removed after the retention period (Owl Council 3, D29) */

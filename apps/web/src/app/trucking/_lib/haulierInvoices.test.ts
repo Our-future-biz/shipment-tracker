@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { APIError, ErrCode } from "@/lib/api/client";
 import {
+  aboveExpected,
   approveHint,
+  differenceDecisionText,
   convertedLine,
   creditDraft,
   creditNoteProblems,
@@ -283,5 +285,14 @@ describe("a credit note's draft (Owl Council 3, F4 · H4 · F7)", () => {
   it("is called what it is", () => {
     expect(docLabel({ kind: "CREDIT_NOTE" })).toBe("Credit note");
     expect(docLabel({ kind: "INVOICE" })).toBe("Haulier invoice");
+  });
+});
+
+describe("above the expected cost (Owl Council 3, F8)", () => {
+  it("adds up what the lines are above, and says what was done with it", () => {
+    expect(aboveExpected([{ invoiced: 10_200, expected: 10_000 }, { invoiced: 900, expected: 1_000 }, { invoiced: 50.004, expected: 50 }])).toBe(200);
+    const money = (n: number, c: string) => `${n} ${c}`;
+    expect(differenceDecisionText({ action: "RECHARGE", chargeCode: "waiting_time", amount: 200, currency: "CZK" }, money)).toBe("200 CZK above the expected cost recharged to the customer (Waiting time)");
+    expect(differenceDecisionText({ action: "CLAIM", chargeCode: null, amount: 200, currency: "CZK" }, money)).toBe("200 CZK above the expected cost claimed back from the haulier");
   });
 });

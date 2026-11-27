@@ -112,6 +112,12 @@ vi.mock("../repositories/consignment.repository", () => ({
     findMany: vi.fn(async (_c: string, ids: string[]) => mem.consignments.filter((c) => ids.includes(c.id))),
     findByTrip: vi.fn(async (_c: string, tripId: string) => mem.consignments.find((c) => c.tripId === tripId) ?? null),
     findByTrips: vi.fn(async (_c: string, tripIds: string[]) => mem.consignments.filter((c) => !!c.tripId && tripIds.includes(c.tripId))),
+    addNotice: vi.fn(async (_tx: unknown, _c: string, id: string, notice: { key: string }) => {
+      const c = mem.consignments.find((x) => x.id === id) as unknown as { notices?: { key: string }[] } | undefined;
+      if (!c || (c.notices ?? []).some((n) => n.key === notice.key)) return false;
+      c.notices = [...(c.notices ?? []), notice];
+      return true;
+    }),
   },
 }));
 // The delivery exceptions open per consignment (none unless a test opens one).
@@ -494,12 +500,29 @@ describe("approve and reject", () => {
     const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 10200, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 10200, note: "waiting" }] }));
     await expect(haulierInvoiceService.approve(user, inv.id, "Waiting time agreed")).rejects.toMatchObject({ code: "permission_denied" });
     await expect(haulierInvoiceService.approve(manager, inv.id, "ok")).rejects.toMatchObject({ code: "invalid_argument" });
-    const approved = await haulierInvoiceService.approve(manager, inv.id, "Waiting time agreed");
-    expect(approved).toMatchObject({ status: "APPROVED", approval: { reason: "Waiting time agreed" } });
+    // 200 above the expected cost: who carries it is asked (Owl Council 3, F8).
+    await expect(haulierInvoiceService.approve(manager, inv.id, "Waiting time agreed")).rejects.toMatchObject({ message: expect.stringContaining("recharged to the customer, claimed back") });
+    const approved = await haulierInvoiceService.approve(manager, inv.id, "Waiting time agreed", { action: "ABSORB" });
+    expect(approved).toMatchObject({ status: "APPROVED", approval: { reason: "Waiting time agreed" }, differenceDecision: { action: "ABSORB", amount: 200, currency: "CZK", chargeCode: null } });
     expect(mem.outbox[0]!.payload.realLines.map((l: { amount: number }) => l.amount)).toEqual([9180, 1020]);
     await expect(haulierInvoiceService.approve(manager, inv.id, "Again please")).rejects.toMatchObject({ code: "failed_precondition" });
     await expect(haulierInvoiceService.reject(manager, inv.id, "Too late now")).rejects.toMatchObject({ code: "failed_precondition" });
     expect(mem.events.at(-1)).toMatchObject({ kind: "haulier_invoice_approved", customerId: H, payload: { reason: "Waiting time agreed" } });
+  });
+
+  it("what is above the expected cost is recharged to the customer under its code, or claimed back with a notice for the credit note (F8)", async () => {
+    const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 10200, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 10200, note: "waiting" }] }));
+    await expect(haulierInvoiceService.approve(manager, inv.id, "Waiting time agreed", { action: "RECHARGE" })).rejects.toMatchObject({ message: "Choose the charge code the customer is recharged under" });
+    const approved = await haulierInvoiceService.approve(manager, inv.id, "Waiting time agreed", { action: "RECHARGE", chargeCode: "waiting_time" });
+    expect(approved.differenceDecision).toMatchObject({ action: "RECHARGE", chargeCode: "waiting_time", amount: 200 });
+    const recharge = mem.outbox.find((r) => r.kind === "costs")!;
+    expect(recharge.payload).toMatchObject({ sourceRef: expect.stringMatching(/^trucking:recharge:/), buying: [], selling: [{ chargeCode: "waiting_time", amount: 200, currency: "CZK" }] });
+    expect((recharge.payload as unknown as { selling: { description: string }[] }).selling[0]!.description).toContain(`Extra haulier charge (${approved.invoiceNumber}`);
+
+    const other = await haulierInvoiceService.create(user, invoice({ invoiceNumber: "FV 9", totalNet: 1100, lines: [{ targetKind: "TRIP", targetId: LTL, invoiced: 1100, note: "" }] }));
+    await expect(haulierInvoiceService.approve(manager, other.id, "Extra pallets", { action: "RECHARGE", chargeCode: "road_freight" })).rejects.toMatchObject({ message: expect.stringContaining("cannot be recharged") });
+    await haulierInvoiceService.approve(manager, other.id, "Extra pallets", { action: "CLAIM" });
+    expect(mem.events.find((e) => e.kind === "haulier_credit_needed")).toBeTruthy();
   });
 
   it("pays no haulier the sanctions screening found, or whose screening cannot be read: held, and refused at approval (C7)", async () => {
@@ -761,7 +784,7 @@ describe("four eyes and today's figures on approval", () => {
     const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 10200, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 10200, note: "" }] }));
     vi.mocked(shipments._internalShipmentBasics).mockClear();
     vi.mocked(haulierInvoiceRepository.lockHaulier).mockClear();
-    expect(await haulierInvoiceService.approve(manager, inv.id, "Waiting time agreed")).toMatchObject({ status: "APPROVED" });
+    expect(await haulierInvoiceService.approve(manager, inv.id, "Waiting time agreed", { action: "ABSORB" })).toMatchObject({ status: "APPROVED" });
     expect(vi.mocked(shipments._internalShipmentBasics).mock.invocationCallOrder[0]!).toBeLessThan(vi.mocked(haulierInvoiceRepository.lockHaulier).mock.invocationCallOrder[0]!);
     expect(mem.outbox).toEqual([expect.objectContaining({ kind: "real_costs", shipmentId: S_ROAD })]);
   });

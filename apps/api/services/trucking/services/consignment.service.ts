@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { cleanStopTimes } from "../lib/stopTimes";
 import { returnStop, type ReturnRecord } from "../lib/tripCharges";
 import { czHolidays } from "../lib/czHolidays";
 import { APIError, ErrCode } from "encore.dev/api";
@@ -1263,6 +1264,38 @@ class ConsignmentService {
     await truckingOutboxRepository.enqueue(tx, companyId, owes);
     await this.settleBilling(tx, actor, c.shipmentId, c.id, by);
     return true;
+  }
+
+  /**
+   * When the truck arrived at a stop and left it (Owl Council 3, R8): any user, as the driver or the
+   * place told it. The waiting over the free time is worked out from them on the consignment page.
+   */
+  async stopTimes(actor: Actor, id: string, input: { stop?: unknown; arrival?: unknown; departure?: unknown; version?: unknown }): Promise<ConsignmentDetail> {
+    const companyId = actor.companyID;
+    const { c } = await this.load(companyId, id);
+    if (c.cancelledAt) throw APIError.failedPrecondition("The consignment is cancelled");
+    if (!Number.isInteger(input.version) || input.version !== c.version) throw APIError.aborted(CONSIGNMENT_CONFLICT);
+    const which = input.stop === "PICKUP" ? "pickup" : input.stop === "DELIVERY" ? "delivery" : null;
+    if (!which) throw APIError.invalidArgument("The stop must be PICKUP or DELIVERY");
+    const { arrival, departure } = cleanStopTimes(input.arrival, input.departure, new Date());
+    const before = c[which];
+    if ((before.actualArrival ?? null) === arrival && (before.actualDeparture ?? null) === departure) return this.get(actor, id);
+    const by = await userName(actor.userID);
+    await inTx(async (tx) => {
+      const row = await consignmentRepository.update(tx, companyId, c.id, { [which]: { ...before, actualArrival: arrival, actualDeparture: departure } }, { version: c.version, live: true });
+      if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
+      await appendEvent(tx, companyId, {
+        kind: "stop_times_recorded",
+        consignmentId: c.id,
+        byUserId: actor.userID || null,
+        byName: by,
+        payload: {
+          changes: { [`${which}Times`]: { before: { arrival: before.actualArrival ?? null, departure: before.actualDeparture ?? null }, after: { arrival, departure } } },
+          summary: `${which === "pickup" ? "Pick-up" : "Delivery"}: arrived ${arrival ? stampText(new Date(arrival)) : "—"}, left ${departure ? stampText(new Date(departure)) : "—"}`,
+        },
+      });
+    });
+    return this.get(actor, id);
   }
 
   /**

@@ -49,6 +49,8 @@ interface TruckingExceptionDecideRequest {
   currency: "CZK" | "EUR" | null;
   /** 3 to 500 characters */
   reason: string;
+  /** What we pay the haulier on top of its price, in the trip's currency (manager; Owl Council 3, R8); null = nothing */
+  haulierExtra?: number | null;
 }
 
 // Decides an exception once: a manager for CHARGE_CUSTOMER, CLAIM_HAULIER or ABSORB above 0.

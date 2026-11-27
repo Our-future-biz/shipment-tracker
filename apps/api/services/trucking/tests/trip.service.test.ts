@@ -384,3 +384,18 @@ describe("a truck that did not run as booked (Owl Council 3, R7 · H6)", () => {
     expect(store.consignments[0]!.notices).toEqual([]);
   });
 });
+
+describe("when the truck arrived and left (Owl Council 3, R8)", () => {
+  it("any user records a stop's times; the history keeps them, and they are checked", async () => {
+    const c = await booked();
+    const at = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    await expect(consignmentService.stopTimes(user, c.id, { stop: "DELIVERY", arrival: at(1), departure: at(3), version: store.consignments[0]!.version })).rejects.toMatchObject({
+      message: "The truck cannot leave before it arrived",
+    });
+    await expect(consignmentService.stopTimes(user, c.id, { stop: "HUB", arrival: at(3), departure: null, version: store.consignments[0]!.version })).rejects.toMatchObject({ code: "invalid_argument" });
+    const d = await consignmentService.stopTimes(user, c.id, { stop: "DELIVERY", arrival: at(3), departure: at(1), version: store.consignments[0]!.version });
+    expect(d.delivery).toMatchObject({ actualArrival: expect.any(String), actualDeparture: expect.any(String) });
+    expect(eventsOf("stop_times_recorded").at(-1)!.payload).toMatchObject({ summary: expect.stringMatching(/^Delivery: arrived .+, left .+/) });
+    await expect(consignmentService.stopTimes(user, c.id, { stop: "PICKUP", arrival: at(5), departure: null, version: 0 })).rejects.toMatchObject({ code: "aborted" });
+  });
+});

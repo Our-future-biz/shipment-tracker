@@ -34,6 +34,24 @@ export interface TripCharges {
   consignmentRef: string;
 }
 
+/**
+ * What we pay the haulier on top of its price for something that happened on the way - waiting over
+ * the free time, a second delivery (Owl Council 3, R8): decided on the delivery exception by a
+ * manager, in the trip's currency. It raises what the haulier's invoice is matched against.
+ */
+export interface TripExtra {
+  exceptionId: string;
+  /** The price line's code: WAITING_TIME, REDELIVERY or OTHER (its charge code follows) */
+  code: "WAITING_TIME" | "REDELIVERY" | "OTHER";
+  /** "Waiting time 95 min" */
+  label: string;
+  amount: number;
+  currency: ChargeCurrency;
+  by: string;
+  /** ISO */
+  at: string;
+}
+
 /** Goods sent back to the sender after loading: when, by whom, why, and where they were going. */
 export interface ReturnRecord {
   /** ISO */
@@ -55,9 +73,10 @@ const chargeLine = (kind: TripChargeKind, amount: number): PriceLine => ({ code:
 
 /**
  * What the haulier is paid for a trip, the charges counted: a cancelled trip only its cancellation
- * charge (null when there is none), a return its price with the return line added; else its price.
+ * charge (null when there is none); else its price with a return's line and the extras paid on top
+ * (R8) added.
  */
-export function chargedPrice(trip: { buy: PriceSnapshot | null; cancelledAt: Date | null; charges?: TripCharges | null }): PriceSnapshot | null {
+export function chargedPrice(trip: { buy: PriceSnapshot | null; cancelledAt: Date | null; charges?: TripCharges | null; extras?: TripExtra[] | null }): PriceSnapshot | null {
   const ch = trip.charges ?? null;
   if (trip.cancelledAt) {
     if (!ch || ch.kind !== "CANCELLED" || !ch.haulier) return null;
@@ -77,15 +96,15 @@ export function chargedPrice(trip: { buy: PriceSnapshot | null; cancelledAt: Dat
       overrideReason: ch.reason,
     };
   }
-  if (!trip.buy || !ch || ch.kind !== "RETURNED" || !ch.haulier) return trip.buy;
-  const extra = ch.haulier.amount;
+  if (!trip.buy) return null;
+  const added: PriceLine[] = [
+    ...(ch && ch.kind === "RETURNED" && ch.haulier ? [chargeLine("RETURNED", ch.haulier.amount)] : []),
+    ...(trip.extras ?? []).map((x): PriceLine => ({ code: x.code, label: x.label, qty: 1, unit: "", unitPrice: x.amount, amount: x.amount })),
+  ];
+  if (!added.length) return trip.buy;
+  const sum = round2(added.reduce((n, l) => n + l.amount, 0));
   const czkPerUnit = trip.buy.total ? trip.buy.totalCzk / trip.buy.total : 1;
-  return {
-    ...trip.buy,
-    total: round2(trip.buy.total + extra),
-    totalCzk: round2(trip.buy.totalCzk + extra * czkPerUnit),
-    lines: [...trip.buy.lines, chargeLine("RETURNED", extra)],
-  };
+  return { ...trip.buy, total: round2(trip.buy.total + sum), totalCzk: round2(trip.buy.totalCzk + sum * czkPerUnit), lines: [...trip.buy.lines, ...added] };
 }
 
 /** Whether a haulier invoice can carry a cancelled trip: it has a cancellation charge. */

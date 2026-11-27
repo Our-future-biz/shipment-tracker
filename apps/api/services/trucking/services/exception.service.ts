@@ -18,6 +18,7 @@ import type { Actor } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
 import {
   cleanDecision,
+  EXTRA_KINDS,
   cleanException,
   EXCEPTION_KINDS,
   EXCEPTION_LABEL,
@@ -28,7 +29,8 @@ import {
   type DecisionInput,
   type ExceptionInput,
 } from "../lib/avizaceRules";
-import { exceptionCosts } from "../lib/truckingLinks";
+import { buyCosts, exceptionCosts } from "../lib/truckingLinks";
+import type { TripExtra } from "../lib/tripCharges";
 import { checkUpload } from "../lib/truckingFiles";
 import { ltlLegsOf } from "../lib/ltlView";
 import { isManager } from "../lib/roles";
@@ -171,6 +173,20 @@ class ExceptionService {
    * an amount above 0). Charging an internal job needs CZK; a claim needs a trip or a partner's
    * delivery to claim against.
    */
+  /**
+   * The trip an extra for the haulier goes on (Owl Council 3, R8): the consignment's live full-truck
+   * trip, priced, not on an approved haulier invoice; refused otherwise.
+   */
+  private async extraTrip(companyId: string, c: TruckingConsignmentRecord, kind: ExceptionKind): Promise<TruckingTripRecord> {
+    if (!EXTRA_KINDS.includes(kind)) throw APIError.invalidArgument("The haulier is paid extra for waiting, a redelivery, a failed delivery or another job it did for us");
+    const trip = c.tripId ? await tripRepository.find(companyId, c.tripId) : null;
+    if (!trip || trip.cancelledAt || trip.kind !== "FTL") throw APIError.failedPrecondition("Paying the haulier extra is for a full truck on a trip");
+    if (!trip.buy) throw APIError.failedPrecondition(`${trip.ref} has no price to add the extra to`);
+    const approved = (await haulierInvoiceRepository.targetUses(companyId, [{ kind: "TRIP", id: trip.id }])).find((u) => u.status === "APPROVED");
+    if (approved) throw APIError.failedPrecondition(`${trip.ref} is on approved haulier invoice ${approved.invoiceNumber}: the extra can no longer be added to it`);
+    return trip;
+  }
+
   async decide(actor: Actor, id: string, input: DecisionInput): Promise<DeliveryException> {
     const companyId = actor.companyID;
     const e = await this.load(companyId, id);
@@ -191,6 +207,8 @@ class ExceptionService {
     if (claim && claim.currency !== d.currency) throw APIError.invalidArgument(`${claim.ref} is priced in ${claim.currency}: give the claim in ${claim.currency}`);
     // Decided after the haulier's invoice was approved: the real cost is booked already - a credit note is needed.
     const approved = claim ? (await haulierInvoiceRepository.targetUses(companyId, [{ kind: claim.kind, id: claim.id }])).find((u) => u.status === "APPROVED") : undefined;
+    // Paying the haulier extra (Owl Council 3, R8): on the full truck's trip, in its currency, while its invoice is not approved.
+    const extraTrip = d.haulierExtra ? await this.extraTrip(companyId, c, e.kind) : null;
     const by = await userName(actor.userID);
     const text = exceptionLineText(e);
     const row = await inTx(async (tx) => {
@@ -206,6 +224,9 @@ class ExceptionService {
           decidedAt: new Date(),
           decidedBy: by,
           decisionReason: d.reason,
+          haulierExtra: extraTrip ? d.haulierExtra : null,
+          haulierExtraCurrency: extraTrip ? extraTrip.buy!.currency : null,
+          haulierExtraTripId: extraTrip?.id ?? null,
           claimTargetKind: claim?.kind ?? null,
           claimTargetId: claim?.id ?? null,
           claimHaulierCustomerId: claim?.haulierCustomerId ?? null,
@@ -214,6 +235,21 @@ class ExceptionService {
         { version: e.version, pending: true, open: true },
       );
       if (!decided) throw APIError.aborted(EXCEPTION_CONFLICT);
+      if (extraTrip) {
+        const extra: TripExtra = {
+          exceptionId: e.id,
+          code: e.kind === "WAITING_TIME" ? "WAITING_TIME" : e.kind === "REDELIVERY" || e.kind === "FAILED_DELIVERY" ? "REDELIVERY" : "OTHER",
+          label: text,
+          amount: d.haulierExtra!,
+          currency: extraTrip.buy!.currency,
+          by,
+          at: new Date().toISOString(),
+        };
+        const trip = await tripRepository.update(tx, companyId, extraTrip.id, { extras: [...(extraTrip.extras ?? []), extra] }, { live: true });
+        if (!trip) throw APIError.aborted("The trip was changed meanwhile. Reload and try again.");
+        // The job's buying row follows (a job billed internally keeps it in Trucking's ledger).
+        if (!c.internal) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "costs", buyCosts(trip))]);
+      }
       if (d.decision === "CHARGE_CUSTOMER") {
         if (c.internal) await internalBillingService.chargeException(tx, actor, c, decided, d.amount!, `${c.ref} ${text}`, by);
         else await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "costs", exceptionCosts(decided, c.ref, text, d.amount!, d.currency))]);
@@ -240,7 +276,7 @@ class ExceptionService {
         payload: {
           changes: { decision: { before: "PENDING", after: d.decision } },
           reason: d.reason,
-          summary: `${text}: ${DECISION_TEXT[d.decision as keyof typeof DECISION_TEXT]}${d.amount ? ` ${d.amount} ${d.currency}` : ""}${c.internal && d.decision === "CHARGE_CUSTOMER" ? " (internal charge)" : ""}: ${d.reason}`,
+          summary: `${text}: ${DECISION_TEXT[d.decision as keyof typeof DECISION_TEXT]}${d.amount ? ` ${d.amount} ${d.currency}` : ""}${c.internal && d.decision === "CHARGE_CUSTOMER" ? " (internal charge)" : ""}${extraTrip ? `; the haulier is paid ${d.haulierExtra} ${extraTrip.buy!.currency} extra on ${extraTrip.ref}` : ""}: ${d.reason}`,
           facts: { exceptionId: e.id, decision: d.decision, amount: d.amount, claimTarget: claim && { kind: claim.kind, id: claim.id, haulierCustomerId: claim.haulierCustomerId } },
         },
       });

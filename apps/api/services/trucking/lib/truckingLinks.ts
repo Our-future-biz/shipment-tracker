@@ -1,5 +1,5 @@
 import type { PriceSnapshot } from "../interfaces/interfaces";
-import { CHARGE_LABEL, chargedPrice, type TripCharges } from "./tripCharges";
+import { CHARGE_LABEL, chargedPrice, type TripCharges, type TripExtra } from "./tripCharges";
 
 // What Trucking owes the other services, as outbox payloads: the dates and plate written to the
 // job (ShipmentUpdate fields), and the lines it keeps in the job's Costs Breakdown. Pure.
@@ -55,10 +55,25 @@ export const priceLineDescription = (ref: string, label: string) => `${ref} · $
 /** What a partner delivery's rows are named after: "TCZ… partner delivery". */
 export const partnerLegRef = (consignmentRef: string) => `${consignmentRef} partner delivery`;
 
-// Every price line is road freight; the line's label ("Fuel surcharge 12 %") tells them apart.
+/**
+ * The Costs Breakdown charge code of a price line (Owl Council 3, F8): fuel, toll, ADR, waiting and the
+ * other surcharges under their own code, so a finance report can tell them apart; the rest is road freight.
+ */
+export const LINE_CHARGE_CODE: Record<string, string> = {
+  FUEL: "road_fuel",
+  TOLL: "road_toll",
+  ADR: "road_dangerous_goods",
+  WAITING_TIME: "waiting_time",
+  REDELIVERY: "redelivery",
+  TAIL_LIFT: "tail_lift",
+  TIME_WINDOW: "timed_delivery",
+  REMOTE_AREA: "remote_area",
+};
+export const chargeCodeOf = (lineCode: string): string => LINE_CHARGE_CODE[lineCode] ?? "road_freight";
+
 const lines = (ref: string, price: PriceSnapshot, vendor: { name: string; id: string } | null): CostLinePush[] =>
   price.lines.map((l) => ({
-    chargeCode: "road_freight",
+    chargeCode: chargeCodeOf(l.code),
     description: priceLineDescription(ref, l.label),
     ...storableLine(l),
     amount: l.amount,
@@ -89,9 +104,10 @@ export function buyCosts(trip: {
   haulierName: string;
   cancelledAt?: Date | null;
   charges?: TripCharges | null;
+  extras?: TripExtra[] | null;
 }): CostsPayload {
   const vendor = { name: trip.haulierName, id: trip.haulierCustomerId };
-  const price = chargedPrice({ buy: trip.buy, cancelledAt: trip.cancelledAt ?? null, charges: trip.charges ?? null });
+  const price = chargedPrice({ buy: trip.buy, cancelledAt: trip.cancelledAt ?? null, charges: trip.charges ?? null, extras: trip.extras ?? null });
   return { sourceRef: tripSourceRef(trip.id), buying: price ? lines(trip.ref, price, vendor) : [], selling: [] };
 }
 
@@ -185,9 +201,10 @@ export function internalCosts(c: { id: string; ref: string }, charged: { amount:
 }
 
 /** A delivery exception charged to the customer: one selling line, "TCZ… · Waiting time 45 min". */
-export function exceptionCosts(e: { id: string }, consignmentRef: string, text: string, amount: number, currency: "CZK" | "EUR"): CostsPayload {
+export function exceptionCosts(e: { id: string; kind?: string }, consignmentRef: string, text: string, amount: number, currency: "CZK" | "EUR"): CostsPayload {
   const line: CostLinePush = {
-    chargeCode: "road_freight",
+    // Waiting and a second delivery under their own codes (Owl Council 3, F8).
+    chargeCode: e.kind === "WAITING_TIME" ? "waiting_time" : e.kind === "REDELIVERY" || e.kind === "FAILED_DELIVERY" ? "redelivery" : "road_freight",
     description: `${consignmentRef} · ${text}`,
     qty: 1,
     unit: "",
@@ -220,4 +237,14 @@ export function customerChargeCosts(tripId: string, tripRef: string, charges: Tr
     haulierId: null,
   };
   return { sourceRef, buying: [], selling: [line], differenceLabel: differenceLabel(`${charges.consignmentRef} · ${CHARGE_LABEL[charges.kind]}`) };
+}
+
+/** The sourceRef of a haulier invoice line's difference recharged to the customer (Owl Council 3, F8). */
+export const rechargeSourceRef = (invoiceLineId: string) => `trucking:recharge:${invoiceLineId}`;
+
+/** A difference recharged to the customer: one selling line, "TCZ… · Extra haulier charge (FV 123, LCZ…)". */
+export function rechargeCosts(invoiceLineId: string, consignmentRef: string, tripRef: string, invoiceNumber: string, amount: number, currency: "CZK" | "EUR", chargeCode: string): CostsPayload {
+  const description = `${consignmentRef} · Extra haulier charge (${invoiceNumber}, ${tripRef})`;
+  const line: CostLinePush = { chargeCode, description, qty: 1, unit: "", unitPrice: amount, amount, currency, vendor: "", haulierId: null };
+  return { sourceRef: rechargeSourceRef(invoiceLineId), buying: [], selling: [line], differenceLabel: differenceLabel(description) };
 }

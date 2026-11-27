@@ -94,7 +94,11 @@ export function useHaulierInvoice(id: string) {
     queryClient.setQueryData(truckingKeys.haulierInvoice(id), res);
     return refresh();
   };
-  const approve = useMutation({ mutationFn: (reason: string) => api.trucking.truckingHaulierInvoiceApprove(id, { reason }), onSuccess: onChanged });
+  // With who carries what is above the expected cost, when it is (Owl Council 3, F8).
+  const approve = useMutation({
+    mutationFn: (req: { reason: string; difference?: { action: "RECHARGE" | "CLAIM" | "ABSORB"; chargeCode?: string | null } }) => api.trucking.truckingHaulierInvoiceApprove(id, req),
+    onSuccess: onChanged,
+  });
   const reject = useMutation({ mutationFn: (reason: string) => api.trucking.truckingHaulierInvoiceReject(id, { reason }), onSuccess: onChanged });
   // Council Outlay 7, step 6b: an approved invoice noted as paid, and that taken back with a reason.
   // The reason only while the invoice says why it may not be paid (Owl Council 3, D14 (a), H1).

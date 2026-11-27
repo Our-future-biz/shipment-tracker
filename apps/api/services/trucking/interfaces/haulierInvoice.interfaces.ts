@@ -1,6 +1,9 @@
 // Phase 6 B: haulier invoices (the haulier's bill for trips and partner deliveries), matched
 // exactly against what we expect to pay, and the VAT bank-account check (ručení za DPH).
 
+import type { DifferenceDecision } from "../lib/differenceDecision";
+export type { DifferenceAction, DifferenceDecision } from "../lib/differenceDecision";
+
 export type HaulierInvoiceStatus = "DRAFT" | "MATCHED" | "NEEDS_APPROVAL" | "APPROVED" | "BLOCKED" | "REJECTED";
 export type HaulierInvoiceTargetKind = "TRIP" | "PARTNER_LEG";
 /** An invoice, or the haulier's credit note to one of its approved invoices (Owl Council 3, F4 · H4 · F7). */
@@ -80,6 +83,8 @@ export interface HaulierInvoice {
    */
   creditOwed: { ref: string; amount: number; currency: "CZK" | "EUR" }[];
   approval: { byName: string; at: string; reason: string } | null;
+  /** What the approving manager did with the part above the expected cost (Owl Council 3, F8); null = nothing was above */
+  differenceDecision: DifferenceDecision | null;
   /** Who rejected it (REJECTED), when and why; null otherwise */
   rejection: { byName: string; at: string; reason: string } | null;
   /** When it was paid (YYYY-MM-DD), who noted it and when; null while unpaid. Only an approved invoice is paid. */

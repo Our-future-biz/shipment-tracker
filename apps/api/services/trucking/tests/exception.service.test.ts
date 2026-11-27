@@ -242,10 +242,33 @@ describe("exceptions", () => {
     expect(row!.payload).toEqual({
       sourceRef: `trucking:exception:${e.id}`,
       buying: [],
-      selling: [expect.objectContaining({ chargeCode: "road_freight", description: `${c.ref} · Waiting time 45 min`, amount: 450, currency: "CZK" })],
+      // Waiting under its own charge code (Owl Council 3, F8).
+      selling: [expect.objectContaining({ chargeCode: "waiting_time", description: `${c.ref} · Waiting time 45 min`, amount: 450, currency: "CZK" })],
       differenceLabel: `${c.ref} · Waiting time 45 min · Price change after invoice`,
     });
     expect(store.internalCharges).toEqual([]);
+  });
+
+  it("a manager pays the haulier extra for waiting: it is added to the trip's price, the job's buying row and what its invoice is matched against (R8)", async () => {
+    vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValue([]);
+    const { c, trip } = await seed();
+    const e = await exceptionService.create(user, c.id, exception({ kind: "WAITING_TIME", pieces: null, waitingMinutes: 95, amount: 600 }));
+    await expect(exceptionService.decide(user, e.id, decide("ABSORB", { haulierExtra: 400 }))).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(exceptionService.decide(manager, e.id, decide("CLAIM_HAULIER", { haulierExtra: 400 }))).rejects.toMatchObject({ message: "A claim against the haulier and paying it extra do not go together" });
+    vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValueOnce([{ targetKind: "TRIP", targetId: trip.id, invoiceId: "i", invoiceNumber: "FV-1", status: "APPROVED" }]);
+    await expect(exceptionService.decide(manager, e.id, decide("CHARGE_CUSTOMER", { haulierExtra: 400 }))).rejects.toMatchObject({ message: expect.stringContaining("approved haulier invoice FV-1") });
+    const decided = await exceptionService.decide(manager, e.id, decide("CHARGE_CUSTOMER", { haulierExtra: 400 }));
+    expect(decided.haulierExtra).toEqual({ amount: 400, currency: "CZK" });
+    expect(store.trips[0]!.extras).toEqual([expect.objectContaining({ exceptionId: e.id, code: "WAITING_TIME", label: "Waiting time 95 min", amount: 400, currency: "CZK" })]);
+    const buying = outboxOf("costs").find((r) => (r.payload as { sourceRef: string }).sourceRef === `trucking:trip:${trip.id}`)!.payload as { buying: { chargeCode: string; description: string; amount: number }[] };
+    expect(buying.buying).toEqual([expect.objectContaining({ chargeCode: "waiting_time", description: "LCZ2026000001 · Waiting time 95 min", amount: 400 })]);
+    expect(eventsOf("exception_decided").at(-1)!.payload).toMatchObject({ summary: expect.stringContaining("the haulier is paid 400 CZK extra on LCZ2026000001") });
+  });
+
+  it("pays the haulier extra only for waiting, a redelivery, a failed delivery or other", async () => {
+    const { c } = await seed();
+    const e = await exceptionService.create(user, c.id, exception());
+    await expect(exceptionService.decide(manager, e.id, decide("ABSORB", { haulierExtra: 100 }))).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
   it("for a job of another department it adds to the internal charge instead (CZK only)", async () => {
