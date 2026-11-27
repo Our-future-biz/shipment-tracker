@@ -32,6 +32,9 @@ vi.mock("../services/truckingOutbox.service", () => ({
   addUnsentReasons: vi.fn(async (_companyId: string, items: unknown[]) => items),
 }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
+// The quote's tariff version and the fuel index, for the fuel line set again at booking (Owl Council 3, D23).
+vi.mock("../repositories/tariff.repository", () => ({ tariffRepository: { findVersion: vi.fn(async () => null) } }));
+vi.mock("../services/fuelIndex.service", () => ({ fuelIndexService: { list: vi.fn(async () => []) } }));
 
 import { customers, quotes, shipments } from "~encore/clients";
 import { consignmentService, countsOf, tariffRefusal, type ConsignmentCreateInput } from "../services/consignment.service";
@@ -174,7 +177,8 @@ describe("create and price sources", () => {
     const payload = costs!.payload as { sourceRef: string; selling: { description: string; amount: number }[]; buying: unknown[] };
     expect(payload.sourceRef).toBe(`trucking:consignment:${d.id}`);
     expect(payload.buying).toEqual([]);
-    expect(payload.selling.map((l) => l.description)).toEqual(["TCZ2026000001 · Freight", "TCZ2026000001 · Fuel surcharge"]);
+    // In the customer's words (Owl Council 3, S3): what the invoice prints.
+    expect(payload.selling.map((l) => l.description)).toEqual(["TCZ2026000001 · Road transport (next working day)", "TCZ2026000001 · Fuel surcharge"]);
     expect(rateService.rate).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ scope: "FTL", fromPostcode: "11000", toPostcode: "60200", serviceLevels: ["D1"], includeBuy: true }));
   });
 
@@ -312,6 +316,26 @@ describe("create and price sources", () => {
       // The quote's level, its load or less, its tail lift: priced from it.
       const d = await consignmentService.create(user, input({ ...asQuote, serviceLevel: "D2", load: load({ palletPlaces: 1, weightKg: 500, ldm: 0.5, cbm: 1, tailLift: true }) }));
       expect(d.sell).toMatchObject({ source: "QUOTE", total: 15000 });
+    });
+
+    it("sets the quote's fuel line again by the loading month's index (D23)", async () => {
+      const { tariffRepository } = await import("../repositories/tariff.repository");
+      const { fuelIndexService } = await import("../services/fuelIndex.service");
+      vi.mocked(tariffRepository.findVersion).mockResolvedValueOnce({ input: { surcharges: [{ code: "FUEL", calc: "FUEL_INDEX", value: 0, min: null, onBasePlusSurcharges: false }], rounding: { moneyStep: 1, weightStepKg: 1 } } } as never);
+      vi.mocked(fuelIndexService.list).mockResolvedValueOnce([{ month: "2026-10", percent: 8 }] as never);
+      const withFuel = quote({
+        data: {
+          ...data,
+          sellingLines: [
+            { chargeCode: "road_freight", description: "Road transport", qty: 1, unit: "trip", unitPrice: 15000, amount: 15000, currency: "CZK", tariffRef: "trucking:v1:D2" },
+            { chargeCode: "road_fuel", description: "Fuel surcharge 6 %", qty: 15000, unit: "base", unitPrice: 0.06, amount: 900, currency: "CZK", tariffRef: "trucking:v1:D2" },
+          ],
+        },
+      });
+      vi.mocked(quotes.salesQuoteGet).mockResolvedValue(withFuel as never);
+      const d = await consignmentService.create(user, input({ ...asQuote, serviceLevel: null }));
+      expect(d.sell!.lines.at(-1)).toMatchObject({ label: "Fuel surcharge 8 %", amount: 1200 });
+      expect(d.sell!.total).toBe(16200);
     });
 
     it("carries the quote's margin approval when the margin is the same or better", async () => {

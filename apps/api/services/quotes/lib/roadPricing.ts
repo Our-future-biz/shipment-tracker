@@ -2,6 +2,7 @@
 // chosen from the candidates, the cost lines the pricing writes and what it records. Pure; the
 // rating itself is the trucking service's.
 
+import { chargeCodeOf, customerLines } from "../../../lib/roadLines";
 import type { PricedSide, RateLevelResult, RateRequest, ServiceLevelCode, Unpriced } from "../../trucking/interfaces/interfaces";
 import type { QuoteRoadInput, QuoteRoadPricing } from "../interfaces/interfaces";
 import { TRUCKING_REF_PREFIX, formatMoney, isTruckingLine } from "./roadMargin";
@@ -70,8 +71,12 @@ export function choosePricing(result: RateLevelResult, haulierCustomerId: string
 /** The cost lines of a priced side: one per line of the engine's price, tagged with the tariff version and level. */
 export function truckingLines(side: PricedSide, serviceLevel: ServiceLevelCode, supplier?: { name: string; customerId: string }): PricedCostLine[] {
   const tariffRef = `${TRUCKING_REF_PREFIX}${side.tariffVersionId}:${serviceLevel}`;
-  return side.lines.map((line) => ({
+  // The customer's lines say what is paid for, an uplift folded into the freight; a haulier's keep the engine's notes
+  // (Owl Council 3, S3). Each line under its own charge code (F8).
+  const shown = supplier ? side.lines : customerLines(side.lines, serviceLevel);
+  return shown.map((line) => ({
     ...ROAD_FREIGHT,
+    chargeCode: chargeCodeOf(line.code),
     description: line.label,
     ...(supplier ? { supplier: supplier.name, supplierCustomerId: supplier.customerId } : {}),
     currency: side.currency,

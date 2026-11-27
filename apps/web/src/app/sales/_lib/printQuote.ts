@@ -7,6 +7,7 @@ import { escapeHtml } from "@/lib/html";
 import { formatDate } from "@/lib/date";
 import type { RouteWhere } from "@/lib/placeWhere";
 import { unpricedOverweight } from "./overweight";
+import { roadBlock } from "./roadBlock";
 import { fclOfferGroups, type OfferRow } from "./fclPricing";
 import type { PickableUser } from "@/lib/people";
 import { ownerNameForCustomer, ownerNameLoading } from "./ownerName";
@@ -330,6 +331,8 @@ export function quoteDocument(
       ${cargoFoot}
     </table>
     ${chargeable}
+
+    ${roadBlock(data)}
 
     ${rateOffer}
 

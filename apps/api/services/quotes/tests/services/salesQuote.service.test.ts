@@ -1928,8 +1928,9 @@ describe("road transport", () => {
       const tariffRef = "trucking:version-standard-3:D1";
       expect(document!.sellingLines).toEqual([
         manual(500),
-        { type: "Road freight", chargeCode: "road_freight", description: "Freight 1 001 – 1 500 kg, zone 3", currency: "CZK", amount: 4000, qty: 1, unit: "shipment", unitPrice: 4000, tariffRef },
-        { type: "Road freight", chargeCode: "road_freight", description: "Fuel surcharge 6.25 %", currency: "CZK", amount: 250, qty: 4000, unit: "base", unitPrice: 0.0625, tariffRef },
+        // The customer's lines in its words, each under its charge code (Owl Council 3, S3 · F8); the haulier's keep the engine's notes.
+        { type: "Road freight", chargeCode: "road_freight", description: "Road transport (next working day)", currency: "CZK", amount: 4000, qty: 1, unit: "shipment", unitPrice: 4000, tariffRef },
+        { type: "Road freight", chargeCode: "road_fuel", description: "Fuel surcharge 6.25 %", currency: "CZK", amount: 250, qty: 4000, unit: "base", unitPrice: 0.0625, tariffRef },
       ]);
       expect(document!.buyingLines).toEqual([
         {

@@ -88,6 +88,9 @@ import { cleanLtlChoice, hubPlace, LEG_SEQ, legEnds, legKindsFor, ltlPromise, lt
 import { ltlFactsOf, ltlLegsOf } from "../lib/ltlView";
 import { assertLtlWarehouse } from "../lib/warehouseLink";
 import { isPriced, promise, roundToStep, showPostcode } from "../lib/rateEngine";
+import { fuelRepriced } from "../lib/fuelAtBooking";
+import { tariffRepository } from "../repositories/tariff.repository";
+import { fuelIndexService } from "./fuelIndex.service";
 import { formatDay } from "../lib/format";
 import { LINK_DAYS_AFTER_PICKUP, linkExpiry } from "../lib/haulierToken";
 import { carriedApproval, quoteBookingRefusal, quoteRefusal, quoteSellLines, type QuoteFacts } from "../lib/quoteRules";
@@ -612,9 +615,13 @@ class ConsignmentService {
     const outside = quoteBookingRefusal(quote, f);
     if (outside) throw APIError.failedPrecondition(outside);
     await this.assertQuoteFree(companyId, quote.quoteNumber, exceptId);
-    const sold = quoteSellLines(quote);
-    if (!sold.ok) throw APIError.failedPrecondition(sold.reason);
+    const quoted = quoteSellLines(quote);
+    if (!quoted.ok) throw APIError.failedPrecondition(quoted.reason);
     const rp = (quote.data as { roadPricing: QuoteRoadPricing }).roadPricing;
+    // The fuel surcharge set again by the loading month's index (Owl Council 3, D23 (b)), as the quote's clause says.
+    const [version, months] = await Promise.all([tariffRepository.findVersion(companyId, rp.sell.tariffVersionId), fuelIndexService.list(companyId)]);
+    const fuel = fuelRepriced(quoted.lines, version?.input ?? null, months, f.pickupDate);
+    const sold = fuel.changed ? { ...quoted, lines: fuel.lines, total: roundToStep(fuel.lines.reduce((n, l) => n + l.amount, 0), 0.01) } : quoted;
     const level = f.serviceLevel ?? rp.serviceLevel;
     return {
       sell: {

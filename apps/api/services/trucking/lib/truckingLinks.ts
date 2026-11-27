@@ -1,4 +1,5 @@
 import type { PriceSnapshot } from "../interfaces/interfaces";
+import { chargeCodeOf, customerLines } from "../../../lib/roadLines";
 import { CHARGE_LABEL, chargedPrice, type TripCharges, type TripExtra } from "./tripCharges";
 
 // What Trucking owes the other services, as outbox payloads: the dates and plate written to the
@@ -55,21 +56,8 @@ export const priceLineDescription = (ref: string, label: string) => `${ref} · $
 /** What a partner delivery's rows are named after: "TCZ… partner delivery". */
 export const partnerLegRef = (consignmentRef: string) => `${consignmentRef} partner delivery`;
 
-/**
- * The Costs Breakdown charge code of a price line (Owl Council 3, F8): fuel, toll, ADR, waiting and the
- * other surcharges under their own code, so a finance report can tell them apart; the rest is road freight.
- */
-export const LINE_CHARGE_CODE: Record<string, string> = {
-  FUEL: "road_fuel",
-  TOLL: "road_toll",
-  ADR: "road_dangerous_goods",
-  WAITING_TIME: "waiting_time",
-  REDELIVERY: "redelivery",
-  TAIL_LIFT: "tail_lift",
-  TIME_WINDOW: "timed_delivery",
-  REMOTE_AREA: "remote_area",
-};
-export const chargeCodeOf = (lineCode: string): string => LINE_CHARGE_CODE[lineCode] ?? "road_freight";
+// The charge codes of the lines (Owl Council 3, F8), shared with Sales (lib/roadLines).
+export { LINE_CHARGE_CODE, chargeCodeOf } from "../../../lib/roadLines";
 
 const lines = (ref: string, price: PriceSnapshot, vendor: { name: string; id: string } | null): CostLinePush[] =>
   price.lines.map((l) => ({
@@ -87,7 +75,8 @@ export function sellCosts(consignment: { id: string; ref: string; sell: PriceSna
   return {
     sourceRef: consignmentSourceRef(consignment.id),
     buying: [],
-    selling: consignment.sell ? lines(consignment.ref, consignment.sell, null) : [],
+    // What the customer's invoice prints: the lines in the customer's words, an uplift folded into the freight (S3).
+    selling: consignment.sell ? lines(consignment.ref, { ...consignment.sell, lines: customerLines(consignment.sell.lines, consignment.sell.serviceLevel) }, null) : [],
     differenceLabel: differenceLabel(consignment.ref),
   };
 }
