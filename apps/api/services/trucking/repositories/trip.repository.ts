@@ -155,8 +155,13 @@ class TripRepository {
   // ---- the haulier's link ----------------------------------------------------------------------
 
   /** A new link for the trip; the old live one is revoked first (one live link per trip). */
+  /**
+   * A new link for the order sent (again). The links already out stay live - the driver holds one
+   * (Owl Council 3, T9) - and are carried as far as the new one; the haulier cannot change on a trip
+   * (a swap cancels it, which revokes them).
+   */
   async renewLink(tx: Tx, companyId: string, tripId: string, tokenHash: string, expiresAt: Date): Promise<TruckingHaulierLinkRecord> {
-    await this.revokeLinks(tx, companyId, tripId);
+    await this.extendLink(tx, companyId, tripId, expiresAt);
     const [row] = await tx.insert(l).values({ companyId, tripId, tokenHash, expiresAt }).returning();
     return row!;
   }
@@ -185,11 +190,14 @@ class TripRepository {
   }
 
   /** The live link of a trip (for its expiry), if any. */
+  /** The newest live link of the trip (an older one sent before stays live too, T9). */
   async liveLink(companyId: string, tripId: string): Promise<TruckingHaulierLinkRecord | null> {
     const [row] = await db
       .select()
       .from(l)
-      .where(and(eq(l.companyId, companyId), eq(l.tripId, tripId), isNull(l.revokedAt), isNull(l.deletedAt)));
+      .where(and(eq(l.companyId, companyId), eq(l.tripId, tripId), isNull(l.revokedAt), isNull(l.deletedAt)))
+      .orderBy(desc(l.createdAt))
+      .limit(1);
     return row ?? null;
   }
 

@@ -114,6 +114,26 @@ function tripMatches(t: TruckingTripRecord, g: TripGuard): boolean {
   return true;
 }
 
+type WorklistFake = { status?: string; shipmentId?: string; search?: string };
+
+const byNewestPickup = (rows: TruckingConsignmentRecord[]) =>
+  [...rows].sort((a, b) => b.pickupDate.localeCompare(a.pickupDate) || b.createdAt.getTime() - a.createdAt.getTime());
+
+/** The repository's worklist filter (status, job, search in ref, job, customer, reference, places, live trip ref / haulier, job digits). */
+function matchesWorklist(c: TruckingConsignmentRecord, companyId: string, f: WorklistFake): boolean {
+  if (c.companyId !== companyId || c.deletedAt) return false;
+  if (f.status && c.status !== f.status) return false;
+  if (f.shipmentId && c.shipmentId !== f.shipmentId) return false;
+  const q = (f.search ?? "").trim().toLowerCase();
+  if (!q) return true;
+  const trips = store.trips.filter((t) => !t.cancelledAt && (t.id === c.tripId || store.legs.some((l) => l.consignmentId === c.id && !l.deletedAt && l.tripId === t.id)));
+  const texts = [c.ref, c.jobNumber, c.customerName, c.pickup.reference ?? "", c.pickup.city, c.pickup.postcode, c.delivery.city, c.delivery.postcode, ...trips.flatMap((t) => [t.ref, t.haulierName])];
+  if (texts.some((x) => (x ?? "").toLowerCase().includes(q))) return true;
+  const digits = /^CZ(?:PROJECT|RAIL|ROAD|AIR|FCL|LCL|BB)?([0-9]+)$/.exec(q.toUpperCase())?.[1];
+  const own = /^CZ(?:PROJECT|RAIL|ROAD|AIR|FCL|LCL|BB)?([0-9]+)$/.exec(c.jobNumber)?.[1];
+  return !!digits && !!own && own.startsWith(digits);
+}
+
 export const consignmentRepository = {
   allocateRef: vi.fn(async (_tx: unknown, companyId: string, sequence: "TCZ" | "LCZ", year: number) => {
     const key = `${companyId}:${sequence}:${year}`;
@@ -185,9 +205,19 @@ export const consignmentRepository = {
   list: vi.fn(async (companyId: string, f: { status?: string; shipmentId?: string }) =>
     store.consignments.filter((c) => c.companyId === companyId && (!f.status || c.status === f.status) && (!f.shipmentId || c.shipmentId === f.shipmentId)).map(copy),
   ),
-  count: vi.fn(
-    async (companyId: string, f: { status?: string; shipmentId?: string }) =>
-      store.consignments.filter((c) => c.companyId === companyId && (!f.status || c.status === f.status) && (!f.shipmentId || c.shipmentId === f.shipmentId)).length,
+  count: vi.fn(async (companyId: string, f: WorklistFake) => store.consignments.filter((c) => matchesWorklist(c, companyId, f)).length),
+  // The worklist in the database (T4), as the repository's SQL does it.
+  inWork: vi.fn(async (companyId: string, f: WorklistFake) =>
+    byNewestPickup(
+      store.consignments.filter(
+        (c) => matchesWorklist(c, companyId, f) && ((c.status !== "READY_TO_BILL" && c.status !== "CANCELLED") || (c.status === "CANCELLED" && (c.notices ?? []).length > 0)),
+      ),
+    ).map(copy),
+  ),
+  page: vi.fn(async (companyId: string, f: WorklistFake, offset: number, limit: number) =>
+    byNewestPickup(store.consignments.filter((c) => matchesWorklist(c, companyId, f)))
+      .slice(offset, offset + limit)
+      .map(copy),
   ),
   forShipmentLocked: vi.fn(async (_tx: unknown, companyId: string, shipmentId: string) =>
     store.consignments.filter((c) => c.companyId === companyId && c.shipmentId === shipmentId).map(copy),
@@ -308,7 +338,8 @@ export const tripRepository = {
   }),
   renewLink: vi.fn(async (_tx: unknown, companyId: string, tripId: string, tokenHash: string, expiresAt: Date) => {
     remember({ tokenHash, expiresAt });
-    for (const l of store.links.filter((x) => x.tripId === tripId && !x.revokedAt)) l.revokedAt = new Date();
+    // The links already out stay live, carried as far as the new one (T9).
+    for (const l of store.links.filter((x) => x.tripId === tripId && !x.revokedAt && x.expiresAt && x.expiresAt.getTime() < expiresAt.getTime())) l.expiresAt = expiresAt;
     const row = { id: randomUUID(), companyId, tripId, tokenHash, expiresAt, revokedAt: null, createdAt: new Date(), updatedAt: new Date(), deletedAt: null };
     store.links.push(row);
     return copy(row);
@@ -323,7 +354,7 @@ export const tripRepository = {
     Object.assign(live, { expiresAt, updatedAt: new Date() });
     return copy(live);
   }),
-  liveLink: vi.fn(async (_companyId: string, tripId: string) => copy(store.links.find((l) => l.tripId === tripId && !l.revokedAt) ?? null)),
+  liveLink: vi.fn(async (_companyId: string, tripId: string) => copy(store.links.filter((l) => l.tripId === tripId && !l.revokedAt).at(-1) ?? null)),
   linkByHash: vi.fn(async (hash: string) => copy(store.links.find((l) => l.tokenHash === hash) ?? null)),
 };
 

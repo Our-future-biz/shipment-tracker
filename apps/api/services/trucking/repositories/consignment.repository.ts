@@ -15,9 +15,49 @@ import type { LegRealCost } from "../lib/haulierCost";
 import { legCostParts } from "./legCost.sql";
 import { plainSalesReference } from "../../../lib/salesReference";
 import { plainSalesReferenceSql } from "../../../lib/db/salesReferenceSql";
+import { JOB_NUMBER_PATTERN, referenceSearchDigits } from "../../../lib/jobNumber";
 
 const c = truckingConsignmentTable;
 const MAX_LIST = 1000;
+
+/** The worklist's filter in the database (Owl Council 3, T4): status, job and the search text. */
+export interface WorklistFilter {
+  status?: ConsignmentStatus;
+  shipmentId?: string;
+  search?: string;
+}
+
+/**
+ * The search in the database: ref, job number, customer, reference, cities, postcodes, and the
+ * ref or haulier of a live trip it is on; a job number by its digits whatever its letters (CZ00000023
+ * finds CZROAD00000023).
+ */
+function searchClause(search: string): SQL | null {
+  const text = search.trim();
+  if (!text) return null;
+  const like = `%${text.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+  const digits = referenceSearchDigits(text);
+  return sql`(
+    ${c.ref} ILIKE ${like} OR ${c.jobNumber} ILIKE ${like} OR ${c.customerName} ILIKE ${like}
+    OR coalesce(${c.pickup}->>'reference', '') ILIKE ${like}
+    OR coalesce(${c.pickup}->>'city', '') ILIKE ${like} OR coalesce(${c.pickup}->>'postcode', '') ILIKE ${like}
+    OR coalesce(${c.delivery}->>'city', '') ILIKE ${like} OR coalesce(${c.delivery}->>'postcode', '') ILIKE ${like}
+    OR EXISTS (
+      SELECT 1 FROM trucking_trip t
+      WHERE t.company_id = ${c.companyId} AND t.deleted_at IS NULL AND t.cancelled_at IS NULL
+        AND (t.ref ILIKE ${like} OR t.haulier_name ILIKE ${like})
+        AND (t.id = ${c.tripId} OR t.id IN (SELECT l.trip_id FROM trucking_leg l WHERE l.consignment_id = ${c.id} AND l.deleted_at IS NULL))
+    )
+    ${digits ? sql`OR coalesce(substring(${c.jobNumber} from ${JOB_NUMBER_PATTERN}), '') LIKE ${`${digits}%`}` : sql``}
+  )`;
+}
+
+function worklistClauses(companyId: string, filter: WorklistFilter): SQL[] {
+  const clauses = listClauses(companyId, filter);
+  const search = searchClause(filter.search ?? "");
+  if (search) clauses.push(search);
+  return clauses;
+}
 
 /** What the worklist is narrowed by in SQL: the company, the status, the job. */
 function listClauses(companyId: string, filter: { status?: ConsignmentStatus; shipmentId?: string }): SQL[] {
@@ -119,10 +159,39 @@ class ConsignmentRepository {
     return db.select().from(c).where(and(...listClauses(companyId, filter))).orderBy(desc(c.pickupDate), desc(c.createdAt)).limit(MAX_LIST);
   }
 
-  /** How many consignments the worklist's status and job match, listed or not. */
-  async count(companyId: string, filter: { status?: ConsignmentStatus; shipmentId?: string }): Promise<number> {
-    const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(c).where(and(...listClauses(companyId, filter)));
+  /** How many consignments the worklist's status, job and search match. */
+  async count(companyId: string, filter: WorklistFilter): Promise<number> {
+    const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(c).where(and(...worklistClauses(companyId, filter)));
     return Number(row?.n ?? 0);
+  }
+
+  /**
+   * The consignments still in work - not ready to bill, not cancelled (a cancelled one while a
+   * notice is on it) - that the filter matches, every one of them: the tiles, chips and their views
+   * are worked out over these (Owl Council 3, T4), never over a capped list.
+   */
+  async inWork(companyId: string, filter: WorklistFilter): Promise<TruckingConsignmentRecord[]> {
+    return db
+      .select()
+      .from(c)
+      .where(
+        and(
+          ...worklistClauses(companyId, filter),
+          sql`(${c.status} NOT IN ('READY_TO_BILL', 'CANCELLED') OR (${c.status} = 'CANCELLED' AND ${c.notices} <> '[]'::jsonb))`,
+        ),
+      )
+      .orderBy(desc(c.pickupDate), desc(c.createdAt));
+  }
+
+  /** One page of the worklist the filter matches, newest pick-up first (T4: paged, not capped). */
+  async page(companyId: string, filter: WorklistFilter, offset: number, limit: number): Promise<TruckingConsignmentRecord[]> {
+    return db
+      .select()
+      .from(c)
+      .where(and(...worklistClauses(companyId, filter)))
+      .orderBy(desc(c.pickupDate), desc(c.createdAt), desc(c.id))
+      .offset(offset)
+      .limit(limit);
   }
 
   /** The live LTL consignments of a job (not cancelled), locked for the caller's transaction, in id order (as forShipmentLocked). */

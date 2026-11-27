@@ -683,6 +683,19 @@ export type ConsignmentStatus =
   | "POD_RECEIVED"
   | "READY_TO_BILL"
   | "CANCELLED";
+/**
+ * A copy of a transport order as it was sent (Owl Council 3, T8): the PDF without the pick-up PIN
+ * and the haulier's link, kept with its SHA-256 fingerprint at each send.
+ */
+export interface OrderCopy {
+  id: string;
+  at: string;
+  by: string;
+  fileName: string;
+  sha256: string;
+  sizeBytes: number;
+}
+
 /** A move of a consignment's promise after the first (Owl Council 3, D11): shown with its reason, the customer told. */
 export interface PromiseChange {
   at: string;
@@ -958,6 +971,8 @@ export interface TripDetail {
   stamps: { departed: { at: string; by: string } | null; arrived: { at: string; by: string } | null };
   /** The order changed after it was sent and is to be sent again: when, and what changed (Owl Council 3, R5 · S2) */
   orderChanged: { at: string; changes: string[] } | null;
+  /** A copy of each order sent, oldest first (T8) */
+  orderCopies: OrderCopy[];
   /** Set once the trip is cancelled: who, when, why and the cause (null when not asked) */
   cancellation: { at: string; by: string; reason: string; cause: TripCancelCause | null } | null;
 }

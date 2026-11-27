@@ -4,7 +4,7 @@ import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
 import { customers, quotes, shipments, warehouseConcept } from "~encore/clients";
 import { db, inTx, type Tx } from "../db/db";
-import { consignmentRepository, STAMP_COLUMNS, type ConsignmentValues } from "../repositories/consignment.repository";
+import { consignmentRepository, type WorklistFilter, STAMP_COLUMNS, type ConsignmentValues } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
@@ -43,7 +43,6 @@ import { isLate } from "../../../lib/roadWork";
 import { promisedHourOf } from "../lib/settingsRules";
 import { nextWorkingDay } from "../../../lib/workingDays";
 import { isUuid } from "../../../lib/uuid";
-import { namesReferenceNumber } from "../../../lib/jobNumber";
 import type { Actor } from "../../../lib/rbac";
 import { sameSalesReference } from "../../../lib/salesReference";
 import {
@@ -188,7 +187,14 @@ export interface ConsignmentListQuery {
   view?: ConsignmentView;
   search?: string;
   shipmentId?: string;
+  /** 1-based; the worklist is listed a page at a time (Owl Council 3, T4) */
+  page?: number;
+  pageSize?: number;
 }
+
+/** A worklist page: the default, and the most one call lists. */
+export const WORKLIST_PAGE = 500;
+export const WORKLIST_PAGE_MAX = 1000;
 
 /** What a pricing gives a consignment. */
 interface Priced {
@@ -435,37 +441,55 @@ class ConsignmentService {
   }
 
   /**
-   * The worklist: the newest consignments (at most 1000) of the status and job, with how many
-   * there are in all; searched, its tiles and chips counted and its view filtered over those read.
+   * The worklist (Owl Council 3, T4): searched in the database, its tiles and chips counted over
+   * every consignment still in work (ready to bill in the database), and listed a page at a time -
+   * a view's consignments, or every consignment the status, job and search match, newest pick-up first.
    */
-  async list(
-    actor: Actor,
-    q: ConsignmentListQuery,
-  ): Promise<{ consignments: ConsignmentListItem[]; counts: ConsignmentCounts; listed: number; total: number; truncated: boolean }> {
-    if (q.shipmentId && !isUuid(q.shipmentId)) return { consignments: [], counts: emptyCounts(), listed: 0, total: 0, truncated: false };
-    const [found, total] = await Promise.all([
-      consignmentRepository.list(actor.companyID, { status: q.status, shipmentId: q.shipmentId }),
-      consignmentRepository.count(actor.companyID, { status: q.status, shipmentId: q.shipmentId }),
-    ]);
+  async list(actor: Actor, q: ConsignmentListQuery): Promise<{ consignments: ConsignmentListItem[]; counts: ConsignmentCounts; total: number; page: number; pageSize: number }> {
+    const pageSize = Math.min(Math.max(Math.trunc(Number(q.pageSize)) || WORKLIST_PAGE, 1), WORKLIST_PAGE_MAX);
+    const page = Math.max(Math.trunc(Number(q.page)) || 1, 1);
+    if (q.shipmentId && !isUuid(q.shipmentId)) return { consignments: [], counts: emptyCounts(), total: 0, page, pageSize };
+    const companyId = actor.companyID;
+    const filter: WorklistFilter = { status: q.status, shipmentId: q.shipmentId, search: (q.search ?? "").trim().slice(0, 100) };
+    const found = await consignmentRepository.inWork(companyId, filter);
     // Before the POD a consignment follows its job's department as Shipments has it now (C7).
-    const rows = (await this.refreshDepartments(actor, found, { warn: false }))
-      ? await consignmentRepository.list(actor.companyID, { status: q.status, shipmentId: q.shipmentId })
-      : found;
-    const tripIds = [...new Set(rows.map((r) => r.tripId).filter((x): x is string => !!x))];
+    const inWork = (await this.refreshDepartments(actor, found, { warn: false })) ? await consignmentRepository.inWork(companyId, filter) : found;
     const day = today();
+    const [built, readyToBill] = await Promise.all([
+      this.listItems(actor, inWork, day),
+      !q.status || q.status === "READY_TO_BILL" ? consignmentRepository.count(companyId, { ...filter, status: "READY_TO_BILL" }) : Promise.resolve(0),
+    ]);
+    const counts = { ...countsOf(built.items, day, built.flags), readyToBill };
+    const offset = (page - 1) * pageSize;
+    if (q.view && q.view !== "readyToBill") {
+      const matched = built.items.filter((i) => inView(i, q.view!, day, built.flags));
+      return { consignments: matched.slice(offset, offset + pageSize), counts, total: matched.length, page, pageSize };
+    }
+    const pageFilter = q.view === "readyToBill" ? { ...filter, status: "READY_TO_BILL" as const } : filter;
+    const [rows, total] = await Promise.all([consignmentRepository.page(companyId, pageFilter, offset, pageSize), consignmentRepository.count(companyId, pageFilter)]);
+    const known = new Map(built.items.map((i) => [i.id, i]));
+    const missing = rows.filter((r) => !known.has(r.id));
+    const extra = missing.length ? (await this.listItems(actor, missing, day)).items : [];
+    for (const i of extra) known.set(i.id, i);
+    return { consignments: rows.map((r) => known.get(r.id)!).filter(Boolean), counts, total, page, pageSize };
+  }
+
+  /** The list rows of these consignments, with what the views need beside them (ViewFlags). */
+  private async listItems(actor: Actor, rows: TruckingConsignmentRecord[], day: string): Promise<{ items: ConsignmentListItem[]; flags: ViewFlags }> {
+    const companyId = actor.companyID;
+    const tripIds = [...new Set(rows.map((r) => r.tripId).filter((x): x is string => !!x))];
     const [trips, settings, ltl, openExceptions, real, extraHolidays] = await Promise.all([
-      tripRepository.findMany(actor.companyID, tripIds),
-      settingsService.get(actor.companyID),
-      this.ltlContext(actor.companyID, rows.filter((r) => r.scope === "LTL").map((r) => r.id)),
-      exceptionRepository.openCounts(actor.companyID, rows.map((r) => r.id)),
-      consignmentRepository.legRealCosts(actor.companyID, rows.map((r) => r.id)),
+      tripRepository.findMany(companyId, tripIds),
+      settingsService.get(companyId),
+      this.ltlContext(companyId, rows.filter((r) => r.scope === "LTL").map((r) => r.id)),
+      exceptionRepository.openCounts(companyId, rows.map((r) => r.id)),
+      consignmentRepository.legRealCosts(companyId, rows.map((r) => r.id)),
       // Company holidays of the last weeks ("POD missing" in working days) and the next two (the next working day, R3).
-      this.holidaysAround(actor.companyID, day),
+      this.holidaysAround(companyId, day),
     ]);
     const tripOf = new Map([...trips.map((t) => [t.id, t] as const), ...ltl.tripOf]);
     const tripFor = (c: TruckingConsignmentRecord) => (c.scope === "LTL" ? currentTrip(c.id, ltl.legs, ltl.tripOf) : c.tripId ? (tripOf.get(c.tripId) ?? null) : null);
     const now = new Date();
-    const search = (q.search ?? "").trim().toLowerCase();
     const flags: ViewFlags = {
       nextWorkingDay: nextWorkingDay(day, extraHolidays),
       minutes: businessMinutes(now),
@@ -473,22 +497,9 @@ class ConsignmentService {
       avizacePending: new Set(rows.filter(avizacePending).map((c) => c.id)),
       selfDelivered: new Set(rows.filter((c) => c.scope === "LTL" && c.selfDelivered).map((c) => c.id)),
     };
-    const listed = rows
-      .map((c) => listItem(c, tripFor(c), settings.marginFloor, day, now, ltl.legs, openExceptions.get(c.id) ?? 0, real, extraHolidays))
-      .filter(
-        (i) =>
-          !search ||
-          [i.ref, i.jobNumber, i.customerName, i.reference, i.pickupCity, i.pickupPostcode, i.deliveryCity, i.deliveryPostcode, i.tripRef ?? "", i.haulierName ?? ""].some((v) =>
-            v.toLowerCase().includes(search),
-          ) ||
-          // A consignment keeps the job reference it copied, while the job's letters follow its
-          // Freight Mode: CZ00000023 and CZROAD00000023 find each other by the number.
-          namesReferenceNumber(i.jobNumber, search),
-      );
+    const listed = rows.map((c) => listItem(c, tripFor(c), settings.marginFloor, day, now, ltl.legs, openExceptions.get(c.id) ?? 0, real, extraHolidays));
     // Job updates that failed or wait too long need attention too.
-    const items = await addUnsentReasons(actor.companyID, listed);
-    const counts = countsOf(items, day, flags);
-    return { consignments: q.view ? items.filter((i) => inView(i, q.view!, day, flags)) : items, counts, listed: rows.length, total, truncated: total > rows.length };
+    return { items: await addUnsentReasons(companyId, listed), flags };
   }
 
   // ---- pricing -----------------------------------------------------------------------------------

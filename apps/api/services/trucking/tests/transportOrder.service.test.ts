@@ -97,6 +97,8 @@ async function planned(over: Partial<TruckingConsignmentRecord> = {}) {
 }
 
 const lastDoc = () => vi.mocked(buildTransportOrderPdf).mock.calls.at(-1)![0] as TransportOrderDoc;
+/** The order as sent: a send builds it, then its stored copy without the PIN and the link (T8). */
+const sentDoc = () => vi.mocked(buildTransportOrderPdf).mock.calls.at(-2)![0] as TransportOrderDoc;
 
 beforeEach(() => {
   resetStore();
@@ -254,7 +256,12 @@ describe("transport order: send and confirm", () => {
     expect(res.trip.transportOrder!.podLinkExpiresAt).toBe("2026-11-15T22:59:59.000Z");
     expect(store.consignments.find((x) => x.id === c.id)!.status).toBe("ORDERED");
     // The link printed on the order carries the token; only its hash is stored.
-    const link = lastDoc().podLink!;
+    const link = sentDoc().podLink!;
+    // The copy kept of it has neither the PIN nor the link (T8).
+    expect(lastDoc()).toMatchObject({ podLink: null, pickupPin: null });
+    expect(store.trips.find((t) => t.id === trip.id)!.orderCopies).toEqual([
+      expect.objectContaining({ fileName: "LCZ2026000007-sent-1.pdf", sha256: expect.stringMatching(/^[0-9a-f]{64}$/), storageKey: expect.stringMatching(/^transport-orders\//) }),
+    ]);
     const token = link.split("/").pop()!;
     expect(link).toMatch(/\/haulier\/order\/[A-Za-z0-9_-]{43}$/);
     expect(store.links).toHaveLength(1);
@@ -264,13 +271,13 @@ describe("transport order: send and confirm", () => {
     expect(res.haulierLink).toBe(link);
     expect(JSON.stringify(store.events)).not.toContain(token);
     expect(JSON.stringify(store.trips)).not.toContain(token);
-    // Sending again renews the link (the old one is revoked) and answers the new one.
+    // Sending again adds a link for the new order and answers it; the driver's link stays live (Owl Council 3, T9).
     const again = await transportOrderService.send(user, trip.id, { pickupPin: null, language: "cs", to: [], note: "" });
-    expect(store.links.filter((l) => !l.revokedAt)).toHaveLength(1);
-    expect(store.links).toHaveLength(2);
+    expect(store.links.filter((l) => !l.revokedAt)).toHaveLength(2);
     expect(again.haulierLink).toMatch(/\/haulier\/order\/[A-Za-z0-9_-]{43}$/);
     expect(again.haulierLink).not.toBe(link);
-    expect(store.links.find((l) => !l.revokedAt)!.tokenHash).toBe(hashToken(again.haulierLink!.split("/").pop()!));
+    expect(store.links.at(-1)!.tokenHash).toBe(hashToken(again.haulierLink!.split("/").pop()!));
+    expect(store.links[0]!).toMatchObject({ tokenHash: hashToken(token), revokedAt: null });
   });
 
   it("stores the link before anything is mailed: the mail carries the stored link, keyed by the new version", async () => {

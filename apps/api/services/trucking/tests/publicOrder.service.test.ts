@@ -126,9 +126,14 @@ describe("the link", () => {
     await expect(publicOrderService.get(expired.token)).rejects.toMatchObject(notFound);
     store.trips.find((t) => t.id === trip.id)!.cancelledAt = new Date();
     await expect(publicOrderService.get(token)).rejects.toMatchObject(notFound);
-    const renewed = await ordered();
-    await tripRepository.renewLink(TX as never, COMPANY, renewed.trip.id, newToken().hash, new Date("2026-12-01T00:00:00Z"));
-    await expect(publicOrderService.get(renewed.token)).rejects.toMatchObject(notFound);
+    // A revoked link (its trip's links revoked, as a cancel or swap does) answers the same.
+    const revoked = await ordered();
+    await tripRepository.revokeLinks(TX as never, COMPANY, revoked.trip.id);
+    await expect(publicOrderService.get(revoked.token)).rejects.toMatchObject(notFound);
+    // A re-sent order keeps the driver's link working (Owl Council 3, T9).
+    const resent = await ordered();
+    await tripRepository.renewLink(TX as never, COMPANY, resent.trip.id, newToken().hash, new Date("2026-12-01T00:00:00Z"));
+    await expect(publicOrderService.get(resent.token)).resolves.toMatchObject({ orderNumber: expect.any(String) });
   });
 });
 

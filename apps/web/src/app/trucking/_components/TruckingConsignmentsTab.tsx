@@ -7,8 +7,8 @@ import { Button, Tooltip } from "antd";
 import { PlusOutlined, TagsOutlined } from "@ant-design/icons";
 import { AppGrid, type AppGridColumn } from "@/components/AppGrid";
 import { Badge } from "@/components/Badge";
-import { ListCapNotice } from "@/components/ListCapNotice";
 import { useTruckingSettings } from "@/hooks/useTrucking";
+import { useDebounced } from "@/hooks/useDebounced";
 import { useConsignments, type ConsignmentListItem, type ConsignmentStatus } from "@/hooks/useTruckingConsignments";
 import { formatDate } from "@/lib/date";
 import { compareJobNumbers } from "@/lib/jobNumber";
@@ -36,6 +36,9 @@ import { LabelsModal } from "./LabelsModal";
 import { TruckingStatusChip } from "./TruckingStatusChip";
 import { LOADING_TEXT, byNumber, byText, dash, place, pragueDate } from "../_lib/format";
 import { TERMS } from "../_lib/glossary";
+
+/** Consignments per page from the server (Owl Council 3, T4); the grid pages them on screen. */
+const WORKLIST_PAGE = 500;
 
 const STATUSES = Object.keys(CONSIGNMENT_STATUS_CHIP) as ConsignmentStatus[];
 const stop = (e: React.MouseEvent) => e.stopPropagation();
@@ -202,7 +205,21 @@ export const TruckingConsignmentsTab = () => {
   const status = STATUSES.find((s) => s === searchParams.get("status")) ?? null;
   // ?job= (a job's shipment id): the consignments of one job, as Shipments and the Costs tab link here.
   const job = searchParams.get("job");
-  const { consignments, counts, cap, isLoading, isError } = useConsignments({ view: view ?? undefined, status: status ?? undefined, shipmentId: job ?? undefined }, { keepPrevious: true });
+  // Searched and paged on the server (Owl Council 3, T4): the search reaches every consignment, the tiles count them all.
+  const [search, setSearch] = useState("");
+  const serverSearch = useDebounced(search.trim(), 350);
+  const [page, setPage] = useState(1);
+  const pageKey = `${view ?? ""}|${status ?? ""}|${job ?? ""}|${serverSearch}`;
+  const [pageFor, setPageFor] = useState(pageKey);
+  if (pageFor !== pageKey) {
+    setPageFor(pageKey);
+    setPage(1);
+  }
+  const { consignments, counts, paging, isLoading, isError } = useConsignments(
+    { view: view ?? undefined, status: status ?? undefined, shipmentId: job ?? undefined, search: serverSearch || undefined, page, pageSize: WORKLIST_PAGE },
+    { keepPrevious: true },
+  );
+  const pages = paging ? Math.max(1, Math.ceil(paging.total / paging.pageSize)) : 1;
   const activeTile: ConsignmentTileId | null = CONSIGNMENT_TILES.find((t) => t.view === view)?.id ?? null;
   const chipView = CONSIGNMENT_CHIPS.find((c) => c.id === view)?.id ?? null;
   const jobNumber = job ? (consignments[0]?.jobNumber ?? null) : null;
@@ -237,14 +254,18 @@ export const TruckingConsignmentsTab = () => {
           <>
             <ConsignmentTiles active={activeTile} counts={counts} onSelect={handleTile} />
             <ConsignmentQuickChips active={chipView} counts={counts} onSelect={(id) => setFilter({ view: id, status: null })} />
-            {cap && (
-              <div className="mt-3">
-                <ListCapNotice
-                  shown={cap.listed}
-                  total={cap.total}
-                  noun="consignments"
-                  hint="older ones are not listed, searched or counted in the tiles and chips; filter by status or job to reach them"
-                />
+            {paging && pages > 1 && (
+              <div className="mt-3 flex flex-wrap items-center gap-3 text-[13px] text-slate-600">
+                <span>
+                  Showing {((paging.page - 1) * paging.pageSize + 1).toLocaleString("en-GB")}–{Math.min(paging.page * paging.pageSize, paging.total).toLocaleString("en-GB")} of{" "}
+                  {paging.total.toLocaleString("en-GB")} consignments, newest pick-up first · the tiles and chips count every one
+                </span>
+                <Button size="small" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+                  Newer
+                </Button>
+                <Button size="small" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>
+                  Older
+                </Button>
               </div>
             )}
             {job && (
@@ -260,6 +281,8 @@ export const TruckingConsignmentsTab = () => {
           </>
         }
         searchPlaceholder="Search consignment, job, customer, reference, city, haulier…"
+        search={search}
+        onSearchChange={setSearch}
         columns={columns}
         rows={consignments}
         rowKey={(c) => c.id}

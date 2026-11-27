@@ -103,6 +103,11 @@ export async function sendRow(row: TruckingOutboxRecord): Promise<void> {
         { shipmentId: row.shipmentId, fileName: p.fileName, fileType: p.contentType, contentBase64: bytes.toString("base64"), documentType: "CMR / POD", sourceRef: `trucking:${p.sha256}` },
         { authData },
       );
+      // A replaced POD: the old file at the job is marked replaced; the stamp's fact is already there (T5).
+      if ("replacesSha256" in p && p.replacesSha256) {
+        await shipments._internalModuleDocumentReplaced({ shipmentId: row.shipmentId, sourceRef: `trucking:${p.replacesSha256}` }, { authData });
+        return;
+      }
       await shipments._internalTrackingFact({ shipmentId: row.shipmentId, kind: "pod_received", occurredAt: p.stampedAt, note: p.fileName, externalId }, { authData });
       return;
     }

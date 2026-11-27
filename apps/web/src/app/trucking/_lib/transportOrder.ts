@@ -83,7 +83,7 @@ export function orderRecipientsOf(contacts: readonly OrderContact[]): string {
  * Said beside the haulier's link shown after Record as sent (T8/E1): the server keeps only its
  * hash, so this is the one time it can be copied; recording the order as sent again replaces it.
  */
-export const LINK_SHOWN_ONCE = "Shown once: copy it now. Record as sent again makes a new link that replaces this one.";
+export const LINK_SHOWN_ONCE = "Shown once: copy it now. Record as sent again adds a new link; this one keeps working for the driver.";
 
 /**
  * Once the server has recorded the send: the haulier's link is shown first - the server keeps only

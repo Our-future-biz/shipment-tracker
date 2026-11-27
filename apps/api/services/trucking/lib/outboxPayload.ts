@@ -17,6 +17,11 @@ export interface PodPayload {
   sha256: string;
   storageKey: string;
   stampedAt: string;
+  /**
+   * A manager replaced the POD after it went to the job (Owl Council 3, T5): the new file goes to the
+   * job's Documents and the one with this fingerprint there is marked replaced; the fact stays.
+   */
+  replacesSha256?: string;
 }
 
 /** The POD stamp of `stampedAt` was voided: its fact leaves the job's timeline (the file stays in its Documents). */

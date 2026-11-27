@@ -68,7 +68,7 @@ describe("To starts with the haulier's contacts (T8)", () => {
 
 describe("the haulier's link shown once (T8/E1)", () => {
   it("says it is shown once and how a new one is made", () => {
-    expect(LINK_SHOWN_ONCE).toBe("Shown once: copy it now. Record as sent again makes a new link that replaces this one.");
+    expect(LINK_SHOWN_ONCE).toBe("Shown once: copy it now. Record as sent again adds a new link; this one keeps working for the driver.");
     expect(LINK_SHOWN_ONCE).toContain(recordAsSentLabel(true).replace("…", ""));
   });
 

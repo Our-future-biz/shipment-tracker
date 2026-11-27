@@ -52,6 +52,22 @@ export const _internalModuleDocument = api(
   },
 );
 
+interface ModuleDocumentReplacedRequest {
+  shipmentId: string;
+  sourceRef: string & MinLen<1> & MaxLen<300>;
+}
+
+/**
+ * Internal API of the trucking service: a file it handed over was replaced (a POD replaced by a
+ * manager, Owl Council 3, T5) - its name says so; the new file comes as a document of its own.
+ */
+export const _internalModuleDocumentReplaced = api(
+  { expose: false, auth: true, method: "POST", path: "/internal/shipments/:shipmentId/documents/replaced" },
+  async ({ shipmentId, sourceRef }: ModuleDocumentReplacedRequest): Promise<{ marked: boolean }> => {
+    return { marked: await attachmentService.markReplacedFromModule(shipmentId, getAuthData()!.companyID, sourceRef) };
+  },
+);
+
 /** Internal API of the warehouse: the last free day of these container numbers, read instead of typed (D21). */
 export const _internalFreeTimeByContainer = api(
   { expose: false, auth: true, method: "POST", path: "/internal/shipments/free-time" },

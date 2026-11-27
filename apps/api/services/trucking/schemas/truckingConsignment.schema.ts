@@ -244,6 +244,8 @@ export const truckingTripTable = pgTable(
      */
     orderChangedAt: timestamp("order_changed_at", { withTimezone: true }),
     orderChanges: jsonb("order_changes").$type<string[]>().notNull().default([]),
+    /** A copy of each order sent - without the PIN and the link - with its fingerprint (Owl Council 3, T8); the bytes in trucking-documents */
+    orderCopies: jsonb("order_copies").$type<StoredOrderCopy[]>().notNull().default([]),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
     cancelledBy: text("cancelled_by"),
     cancelReason: text("cancel_reason"),
@@ -266,6 +268,17 @@ export const truckingTripTable = pgTable(
     check("trucking_trip_ref_check", sql`${table.ref} ~ '^LCZ[0-9]{10}$'`),
   ],
 );
+
+/** A copy of a transport order sent, as kept on the trip (the bytes in the trucking-documents bucket under storageKey). */
+export interface StoredOrderCopy {
+  id: string;
+  at: string;
+  by: string;
+  fileName: string;
+  storageKey: string;
+  sha256: string;
+  sizeBytes: number;
+}
 
 /** A job a trip carries (or carried) and one of its consignments (the outbox row's consignment). */
 export interface TripJobRef {

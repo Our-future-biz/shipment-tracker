@@ -1,4 +1,5 @@
 import log from "encore.dev/log";
+import { createHash, randomUUID } from "node:crypto";
 import { APIError } from "encore.dev/api";
 import { customers, invoicing, sales } from "~encore/clients";
 import { inTx } from "../db/db";
@@ -7,7 +8,7 @@ import { tripRepository } from "../repositories/trip.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { appendEvent } from "../repositories/event.repository";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
-import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
+import type { StoredOrderCopy, TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { DocLanguageCode, FileDownload, LegKind, TripDetail, TruckingSettings } from "../interfaces/interfaces";
 import type { DocParty } from "../lib/documentTypes";
 import type { Actor } from "../../../lib/rbac";
@@ -103,6 +104,31 @@ export async function ourCompany(as?: CallAs): Promise<DocParty> {
       }),
   ]);
   return profile || quote ? ourCompanyParty(profile, quote) : EMPTY_PARTY;
+}
+
+/**
+ * Keeps a copy of a transport order as sent (Owl Council 3, T8): the PDF without the pick-up PIN
+ * and the haulier's link, in the trucking-documents bucket, with its SHA-256 fingerprint.
+ */
+async function storeOrderCopy(trip: Pick<TruckingTripRecord, "id" | "ref" | "orderCopies">, bytes: Uint8Array, by: string, at: Date): Promise<StoredOrderCopy> {
+  const { truckingDocumentBucket } = await import("../storage/documentBucket");
+  const id = randomUUID();
+  const body = Buffer.from(bytes);
+  const storageKey = `transport-orders/${trip.id}/${id}.pdf`;
+  await truckingDocumentBucket.upload(storageKey, body, { contentType: "application/pdf" });
+  const n = (trip.orderCopies ?? []).length + 1;
+  return { id, at: at.toISOString(), by, fileName: `${trip.ref}-sent-${n}.pdf`, storageKey, sha256: createHash("sha256").update(body).digest("hex"), sizeBytes: body.length };
+}
+
+/** Runs the send; a send that does not go through takes its stored copy back. */
+async function withCopy<T>(copy: StoredOrderCopy, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    const { truckingDocumentBucket } = await import("../storage/documentBucket");
+    await truckingDocumentBucket.remove(copy.storageKey).catch((e: unknown) => log.warn(e, "trucking: an order copy of a send that failed was not removed", { storageKey: copy.storageKey }));
+    throw err;
+  }
 }
 
 /**
@@ -230,7 +256,7 @@ class TransportOrderService {
   /**
    * Any user. Sends the transport order - while e-mail is off it is recorded as sent ("recorded
    * only") and the PDF comes back for the user to send. A new haulier link (valid 30 days after the
-   * planned pick-up) replaces the old one and is printed on the order. Trip and consignment become
+   * planned pick-up) is printed on the order; the links sent before stay live, so the driver's keeps working (Owl Council 3, T9). Trip and consignment become
    * ORDERED. The link's hash is stored in the trip's locked, version-checked transaction BEFORE the
    * order is mailed or returned: a send that loses a race (or any conflict) mails and returns
    * nothing, so the haulier never holds a link that was not stored. The link also comes back once
@@ -255,7 +281,9 @@ class TransportOrderService {
     const mailing = emailConfigured() && to.length > 0;
     const by = await userName(actor.userID);
     const now = new Date();
-    const sentRow = await inTx(async (tx) => {
+    // A copy of the order as sent, without the PIN and the link, kept with its fingerprint (T8).
+    const copy = await storeOrderCopy(trip, await this.build(trip, c, lang, null, null, haulier, settings.vehicleTypes, our), by, now);
+    const sentRow = await withCopy(copy, () => inTx(async (tx) => {
       const locked = await tripRepository.lock(tx, companyId, trip.id);
       if (!locked || locked.cancelledAt || locked.version !== trip.version) throw APIError.aborted("The trip was changed by someone else. Reload and try again.");
       await tripRepository.renewLink(tx, companyId, trip.id, hash, expiresAt);
@@ -278,6 +306,7 @@ class TransportOrderService {
           // Sent again after a change: the haulier confirms the order as it now reads (R5 · S2).
           orderChangedAt: null,
           orderChanges: [],
+          orderCopies: [...(locked.orderCopies ?? []), copy],
           status: tripStatus(sent, c),
         },
         { live: true, version: trip.version },
@@ -299,7 +328,7 @@ class TransportOrderService {
         },
       });
       return row;
-    });
+    }));
 
     const texts = { orderRef: trip.ref, haulier: trip.haulierName, date: formatDay(trip.plannedPickupDate) };
     const mail = mailing
@@ -335,6 +364,16 @@ class TransportOrderService {
         },
       });
     });
+  }
+
+  /** Any user: a copy of an order as it was sent (T8), without the PIN and the link. */
+  async orderCopy(actor: Actor, tripId: string, copyId: string): Promise<FileDownload> {
+    const trip = await tripService.load(actor.companyID, tripId);
+    const copy = (trip.orderCopies ?? []).find((x) => x.id === copyId);
+    if (!copy) throw APIError.notFound("No such copy of the order");
+    const { truckingDocumentBucket } = await import("../storage/documentBucket");
+    const bytes = await truckingDocumentBucket.download(copy.storageKey);
+    return pdfFile(copy.fileName, bytes);
   }
 
   /** Any user: records the haulier's confirmation given by phone or e-mail (confirmedVia USER). */
@@ -533,7 +572,9 @@ class TransportOrderService {
     const recordedOnly = !mailing;
     const by = await userName(actor.userID);
     const now = new Date();
-    const sentRow = await inTx(async (tx) => {
+    // A copy of the order as sent, without the PIN, kept with its fingerprint (T8).
+    const copy = await storeOrderCopy(trip, pin ? await this.buildLtl(trip, docLegs, lang, null, haulier, settings, our) : Buffer.from(file.fileBase64, "base64"), by, now);
+    const sentRow = await withCopy(copy, () => inTx(async (tx) => {
       const locked = await tripRepository.lock(tx, companyId, trip.id);
       if (!locked || locked.cancelledAt || locked.version !== trip.version) throw APIError.aborted("The trip was changed by someone else. Reload and try again.");
       const values = {
@@ -547,6 +588,7 @@ class TransportOrderService {
         ourCompanyName: our.name,
         orderChangedAt: null,
         orderChanges: [],
+        orderCopies: [...(locked.orderCopies ?? []), copy],
         rejectedAt: null,
         rejectReason: null,
       };
@@ -566,7 +608,7 @@ class TransportOrderService {
       });
       await ltlTrips.settle(tx, actor, row);
       return row;
-    });
+    }));
     await deliverDue();
     const texts = { orderRef: trip.ref, haulier: trip.haulierName, date: formatDay(trip.plannedPickupDate) };
     const mail = mailing

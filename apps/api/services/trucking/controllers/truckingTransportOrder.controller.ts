@@ -14,6 +14,19 @@ interface TruckingTransportOrderPdfRequest {
   language: DocLanguageCode;
 }
 
+interface TruckingOrderCopyRequest {
+  id: string;
+  copyId: string;
+}
+
+// A copy of a transport order as it was sent (Owl Council 3, T8): without the PIN and the link.
+export const truckingTransportOrderCopy = api(
+  { expose: true, auth: true, method: "GET", path: "/trucking/trips/:id/order-copies/:copyId" },
+  async ({ id, copyId }: TruckingOrderCopyRequest): Promise<TruckingFileResponse> => {
+    return { file: await transportOrderService.orderCopy(requireRole(), id, copyId) };
+  },
+);
+
 // The transport order PDF. Refused while the margin is below the floor without approval, or the haulier is blocked.
 export const truckingTransportOrderPdf = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/trips/:id/transport-order/pdf", sensitive: true },

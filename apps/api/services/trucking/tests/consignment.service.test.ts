@@ -1016,16 +1016,31 @@ describe("list", () => {
     expect((await consignmentService.list(user, { search: "nothing" })).consignments).toHaveLength(0);
   });
 
-  it("says when more consignments match than the newest 1000 it read", async () => {
-    await seed({});
-    await seed({});
-    await seed({ status: "READY_TO_BILL" });
-    expect(await consignmentService.list(user, {})).toMatchObject({ listed: 3, total: 3, truncated: false });
-    expect(await consignmentService.list(user, { status: "READY_TO_BILL" })).toMatchObject({ listed: 1, total: 1, truncated: false });
-    // A view is worked out over what was read: still the same read, whatever the view keeps.
-    expect(await consignmentService.list(user, { view: "readyToBill" })).toMatchObject({ listed: 3, total: 3, truncated: false });
-    vi.mocked(consignmentRepository.count).mockResolvedValueOnce(1400);
-    expect(await consignmentService.list(user, {})).toMatchObject({ listed: 3, total: 1400, truncated: true });
+  it("lists a page at a time and counts every consignment still in work, never a capped list (Owl Council 3, T4)", async () => {
+    await seed({ pickupDate: "2026-10-20" });
+    await seed({ pickupDate: "2026-10-19" });
+    await seed({ status: "READY_TO_BILL", pickupDate: "2026-10-18" });
+    const first = await consignmentService.list(user, { pageSize: 2 });
+    expect(first).toMatchObject({ total: 3, page: 1, pageSize: 2 });
+    expect(first.consignments.map((x) => x.pickupDate)).toEqual(["2026-10-20", "2026-10-19"]);
+    const second = await consignmentService.list(user, { pageSize: 2, page: 2 });
+    expect(second.consignments.map((x) => x.status)).toEqual(["READY_TO_BILL"]);
+    // Ready to bill is counted in the database; the rest over every consignment in work.
+    expect(first.counts.readyToBill).toBe(1);
+    expect(await consignmentService.list(user, { view: "readyToBill" })).toMatchObject({ total: 1 });
+    expect(await consignmentService.list(user, { status: "READY_TO_BILL" })).toMatchObject({ total: 1 });
+    // The billed history is never read to count the tiles: only what is still in work.
+    expect(vi.mocked(consignmentRepository.inWork).mock.results.length).toBeGreaterThan(0);
+    const inWorkRead = await vi.mocked(consignmentRepository.inWork).mock.results.at(-1)!.value;
+    expect((inWorkRead as { status: string }[]).every((x) => x.status !== "READY_TO_BILL")).toBe(true);
+  });
+
+  it("searches in the database: ref, customer, place, the trip's haulier", async () => {
+    const a = await seed({ customerName: "Alfa Brno s.r.o." }, { trip: true, sent: true });
+    await seed({ customerName: "Beta" });
+    expect((await consignmentService.list(user, { search: "alfa" })).consignments.map((x) => x.id)).toEqual([a.c.id]);
+    expect((await consignmentService.list(user, { search: "bravo trans" })).consignments.map((x) => x.id)).toEqual([a.c.id]);
+    expect((await consignmentService.list(user, { search: "alfa" })).total).toBe(1);
   });
 
   it("finds a consignment by its job's reference whatever the letters: the copy keeps what it was given, the job's letters follow its Freight Mode", async () => {

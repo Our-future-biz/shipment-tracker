@@ -41,6 +41,9 @@ export interface NewAttachment {
   documentType: string;
 }
 
+/** What a handed-over file's name starts with once its module replaced it (a Trucking POD, Owl Council 3, T5). */
+export const REPLACED_PREFIX = "REPLACED – ";
+
 class AttachmentService {
   async list(shipmentId: string, companyId: string): Promise<AttachmentItem[]> {
     await shipmentService.requireLive(shipmentId, companyId);
@@ -118,6 +121,12 @@ class AttachmentService {
     });
     if (!created) await attachmentBucket.remove(storageKey).catch((err: unknown) => log.warn(err, "a duplicate handed-over file was not removed", { storageKey }));
     return { created };
+  }
+
+  /** A handed-over file was replaced in its module (a Trucking POD): its name starts "REPLACED – ", once. Whether one was marked. */
+  async markReplacedFromModule(shipmentId: string, companyId: string, sourceRef: string): Promise<boolean> {
+    await shipmentService.requireLive(shipmentId, companyId);
+    return shipmentAttachmentRepository.markReplaced(shipmentId, companyId, sourceRef, REPLACED_PREFIX);
   }
 
   /**

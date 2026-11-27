@@ -10,6 +10,7 @@ vi.mock("~encore/clients", () => ({
     _internalShipmentMarkBilling: vi.fn(),
     shipmentUpdate: vi.fn(),
     _internalModuleDocument: vi.fn(),
+    _internalModuleDocumentReplaced: vi.fn(),
     _internalTrackingFact: vi.fn(),
     _internalTrackingFactVoid: vi.fn(),
     _internalTruckingClaimFile: vi.fn(),
@@ -67,6 +68,13 @@ describe("outbox delivery", () => {
       { shipmentId: S, kind: "pod_received", occurredAt: "2026-11-05T09:00:00.000Z", note: "pod.pdf", externalId: "pod:c1:2026-11-05T09:00:00.000Z" },
       { authData },
     );
+  });
+
+  it("hands a replaced POD to the job and marks the old file there replaced; the stamp's fact stays (Owl Council 3, T5)", async () => {
+    await sendRow(row("pod", { fileName: "pod2.pdf", contentType: "application/pdf", sha256: "new", storageKey: "c/1/y", stampedAt: "2026-11-05T09:00:00.000Z", replacesSha256: "abc" }));
+    expect(shipments._internalModuleDocument).toHaveBeenCalledWith(expect.objectContaining({ fileName: "pod2.pdf", sourceRef: "trucking:new" }), { authData });
+    expect(shipments._internalModuleDocumentReplaced).toHaveBeenCalledWith({ shipmentId: S, sourceRef: "trucking:abc" }, { authData });
+    expect(shipments._internalTrackingFact).not.toHaveBeenCalled();
   });
 
   it("takes a voided POD's fact off the job's timeline and leaves its file in the Documents", async () => {

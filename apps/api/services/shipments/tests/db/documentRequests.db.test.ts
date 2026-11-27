@@ -123,3 +123,20 @@ describe("a request to change a Customs Office", () => {
     await expect(customsOfficeRequestRepository.answer(first!.id, companyId, { status: "rejected", ...answer, comment: "No" })).resolves.toBeNull();
   });
 });
+
+describe("a file Trucking handed over and then replaced (Owl Council 3, T5)", () => {
+  it("is named replaced once, only that one, and the new file stays as it came", async () => {
+    const companyId = randomUUID();
+    const [shipment] = await db.insert(shipmentTable).values({ companyId, jobNumber: `CZ${jobs++}`, tradeDirection: "Import", freightMode: "Road Freight" }).returning();
+    const shipmentId = shipment!.id;
+    await db.insert(shipmentAttachmentTable).values([
+      { companyId, shipmentId, fileName: "pod.jpg", storageKey: "k1", documentType: "CMR / POD", sourceRef: "trucking:old" },
+      { companyId, shipmentId, fileName: "pod2.pdf", storageKey: "k2", documentType: "CMR / POD", sourceRef: "trucking:new" },
+    ]);
+    expect(await shipmentAttachmentRepository.markReplaced(shipmentId, companyId, "trucking:old", "REPLACED – ")).toBe(true);
+    expect(await shipmentAttachmentRepository.markReplaced(shipmentId, companyId, "trucking:old", "REPLACED – ")).toBe(false);
+    expect(await shipmentAttachmentRepository.markReplaced(shipmentId, randomUUID(), "trucking:new", "REPLACED – ")).toBe(false);
+    const names = (await liveDocs(shipmentId)).map((d) => d.fileName).sort();
+    expect(names).toEqual(["REPLACED – pod.jpg", "pod2.pdf"]);
+  });
+});

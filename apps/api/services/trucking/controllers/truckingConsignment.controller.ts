@@ -20,21 +20,24 @@ import type {
 interface TruckingConsignmentListRequest {
   status?: ConsignmentStatus;
   view?: ConsignmentView;
-  /** Ref, job number, customer, city, postcode, trip ref or haulier */
+  /** Ref, job number, customer, reference, city, postcode, trip ref or haulier - searched in the database */
   search?: string;
   shipmentId?: string;
+  /** 1-based page (default 1) */
+  page?: number;
+  /** Consignments per page (default 500, at most 1000) */
+  pageSize?: number;
 }
 
 interface TruckingConsignmentListResponse {
+  /** One page: the view's consignments, or every one the status, job and search match, newest pick-up first */
   consignments: ConsignmentListItem[];
-  /** Over the consignments matching status / search / job, whatever the view (of those read) */
+  /** Over every consignment still in work that the status, job and search match (ready to bill counted in the database), whatever the view */
   counts: ConsignmentCounts;
-  /** How many of the newest consignments of the status and job were read (at most 1000), before the search and the view */
-  listed: number;
-  /** How many consignments the status and job match, read or not */
+  /** How many consignments the view (or the status, job and search) match, over every page (Owl Council 3, T4) */
   total: number;
-  /** More consignments match than were read: the oldest are not listed, searched or counted */
-  truncated: boolean;
+  page: number;
+  pageSize: number;
 }
 
 // The consignments worklist with its tiles and chips.

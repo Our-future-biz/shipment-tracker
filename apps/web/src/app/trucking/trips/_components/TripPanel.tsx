@@ -19,6 +19,7 @@ import { PriceSnapshotTable } from "../../_components/PriceSnapshotTable";
 import { TruckingStatusChip } from "../../_components/TruckingStatusChip";
 import type { TripDialog } from "./TripDialogs";
 import { TripVehicleForm } from "./TripVehicleForm";
+import { TripOrderCopies } from "./TripOrderCopies";
 import { pragueDate } from "../../_lib/format";
 import { RECORDED_AS_SENT, recordAsSentLabel } from "../../_lib/transportOrder";
 
@@ -141,7 +142,7 @@ export const TripPanel = ({ trip, actions, linkToTrip = false, onDialog }: TripP
                 trip.kind !== "FTL"
                   ? "None on an LTL trip — the PODs are uploaded per consignment"
                   : order?.podLinkExpiresAt
-                  ? `In the PDF, and shown once to copy when recorded as sent · valid to ${pragueDate(order.podLinkExpiresAt)} · ${recordAsSentLabel(true).replace("…", "")} makes a new one`
+                  ? `In the PDF, and shown once to copy when recorded as sent · valid to ${pragueDate(order.podLinkExpiresAt)} · ${recordAsSentLabel(true).replace("…", "")} adds a new one — the driver's link keeps working`
                   : sent
                     ? ""
                     : "Made when the order is recorded as sent, and shown once to copy"
@@ -155,6 +156,7 @@ export const TripPanel = ({ trip, actions, linkToTrip = false, onDialog }: TripP
               confirmation was cleared — {recordAsSentLabel(true).replace("…", "").toLowerCase()} so the haulier confirms the order as it now reads.
             </p>
           )}
+          <TripOrderCopies trip={trip} />
           {!closed && (
             <div className="flex flex-wrap gap-2">
               <ActionButton state={print} label="Print…" onClick={() => onDialog("print")} />

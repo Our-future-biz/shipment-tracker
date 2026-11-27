@@ -14,7 +14,10 @@ import { checkUpload, documentKind, type CheckedFile } from "../lib/truckingFile
 import { userName } from "../lib/users";
 import { requireManager } from "../lib/roles";
 import { cleanReason } from "../lib/consignmentRules";
-import { consignmentService } from "./consignment.service";
+import { consignmentService, owed } from "./consignment.service";
+import { consignmentRepository } from "../repositories/consignment.repository";
+import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
+import { deliverDue } from "./truckingOutbox.service";
 import type { Tx } from "../db/db";
 
 // Consignment documents: POD, CMR, delivery notes. Uploaded by users here, by the haulier through
@@ -142,6 +145,8 @@ class TruckingDocumentService {
     const reason = cleanReason(input.reason, "the reason for replacing the POD");
     const file = checkUpload(input.fileName, input.fileBase64, true);
     const name = await userName(actor.userID);
+    // The POD went to the job with its stamp (consignment.service stamp "pod"): the replacement follows it there.
+    const podSent = !!(await consignmentService.load(companyId, old.consignmentId)).c.podReceivedAt;
     const row = await withStoredFile(companyId, old.consignmentId, file, (key) =>
       inTx(async (tx) => {
         await truckingDocumentRepository.lockPod(tx, companyId, old.consignmentId);
@@ -171,9 +176,17 @@ class TruckingDocumentService {
             facts: { documentId: row.id, replacedDocumentId: old.id, kind: "POD", source: "USER", sha256: file.sha256 },
           },
         });
+        // A POD already handed to the job: the new file goes there too and the old one is marked replaced (T5).
+        const c = podSent ? await consignmentRepository.find(companyId, old.consignmentId, tx) : null;
+        if (c?.podReceivedAt) {
+          await truckingOutboxRepository.enqueue(tx, companyId, [
+            owed(actor, c, "pod", { fileName: file.fileName, contentType: file.contentType, sha256: file.sha256, storageKey: key, stampedAt: c.podReceivedAt.toISOString(), replacesSha256: old.sha256 }),
+          ]);
+        }
         return row;
       }),
     );
+    if (podSent) await deliverDue(old.consignmentId);
     return documentItem(row);
   }
 

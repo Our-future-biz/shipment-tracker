@@ -6036,6 +6036,7 @@ export namespace trucking {
             this.truckingTransportOrderSend = this.truckingTransportOrderSend.bind(this)
             this.truckingTripAssignLegs = this.truckingTripAssignLegs.bind(this)
             this.truckingTripCancel = this.truckingTripCancel.bind(this)
+            this.truckingTransportOrderCopy = this.truckingTransportOrderCopy.bind(this)
             this.truckingBell = this.truckingBell.bind(this)
             this.truckingBellRead = this.truckingBellRead.bind(this)
             this.truckingMyContact = this.truckingMyContact.bind(this)
@@ -6344,6 +6345,8 @@ export namespace trucking {
         public async truckingConsignmentList(params: controllers.TruckingConsignmentListRequest): Promise<controllers.TruckingConsignmentListResponse> {
             // Convert our params into the objects we need for the request
             const query = makeRecord<string, string | string[]>({
+                page:       params.page === undefined ? undefined : String(params.page),
+                pageSize:   params.pageSize === undefined ? undefined : String(params.pageSize),
                 search:     params.search,
                 shipmentId: params.shipmentId,
                 status:     params.status === undefined ? undefined : String(params.status),
@@ -7067,6 +7070,15 @@ export namespace trucking {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/trips/${encodeURIComponent(id)}/cancel`, JSON.stringify(params))
             return await resp.json() as controllers.TruckingTripResponse
+        }
+
+        /**
+         * A copy of a transport order as it was sent (Owl Council 3, T8): without the PIN and the link.
+         */
+        public async truckingTransportOrderCopy(id: string, copyId: string): Promise<controllers.TruckingFileResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/trips/${encodeURIComponent(id)}/order-copies/${encodeURIComponent(copyId)}`)
+            return await resp.json() as controllers.TruckingFileResponse
         }
 
         /**
@@ -14830,34 +14842,45 @@ export namespace controllers {
         status?: interfaces.ConsignmentStatus
         view?: interfaces.ConsignmentView
         /**
-         * Ref, job number, customer, city, postcode, trip ref or haulier
+         * Ref, job number, customer, reference, city, postcode, trip ref or haulier - searched in the database
          */
         search?: string
 
         shipmentId?: string
+        /**
+         * 1-based page (default 1)
+         */
+        page?: number
+
+        /**
+         * Consignments per page (default 500, at most 1000)
+         */
+        pageSize?: number
     }
 
     export interface TruckingConsignmentListResponse {
-        consignments: interfaces.ConsignmentListItem[]
         /**
-         * Over the consignments matching status / search / job, whatever the view (of those read)
+         * One page: the view's consignments, or every one the status, job and search match, newest pick-up first
+         */
+        consignments: interfaces.ConsignmentListItem[]
+
+        /**
+         * Over every consignment still in work that the status, job and search match (ready to bill counted in the database), whatever the view
          */
         counts: interfaces.ConsignmentCounts
 
         /**
-         * How many of the newest consignments of the status and job were read (at most 1000), before the search and the view
-         */
-        listed: number
-
-        /**
-         * How many consignments the status and job match, read or not
+         * How many consignments the view (or the status, job and search) match, over every page (Owl Council 3, T4)
          */
         total: number
 
-        /**
-         * More consignments match than were read: the oldest are not listed, searched or counted
-         */
-        truncated: boolean
+        page: number
+        pageSize: number
+    }
+
+    export interface TruckingOrderCopyRequest {
+        id: string
+        copyId: string
     }
 
     export interface TruckingConsignmentReasonRequest {
@@ -31154,6 +31177,11 @@ export namespace interfaces {
         }
 
         /**
+         * A copy of each order sent, oldest first (T8)
+         */
+        orderCopies: OrderCopy[]
+
+        /**
          * The order changed after it was sent and is to be sent again: when, and what changed (Owl Council 3, R5 · S2)
          */
         orderChanged: {
@@ -31282,6 +31310,19 @@ export namespace interfaces {
      * called it off; OURS = our change; OTHER = none of these.
      */
     export type TripCancelCause = "HAULIER" | "CUSTOMER" | "OURS" | "OTHER"
+
+    /**
+     * A copy of a transport order as it was sent (Owl Council 3, T8): the PDF without the pick-up PIN
+     * and the haulier's link, kept with its SHA-256 fingerprint at each send.
+     */
+    export interface OrderCopy {
+        id: string
+        at: string
+        by: string
+        fileName: string
+        sha256: string
+        sizeBytes: number
+    }
 
     /**
      * A move of a consignment's promise after the first (Owl Council 3, D11): shown with its reason, the customer told.

@@ -16,11 +16,13 @@ vi.mock("../repositories/truckingDocument.repository", async () => ({ truckingDo
 vi.mock("../repositories/event.repository", async () => (await import("./truckingFakes")).eventModule);
 vi.mock("../storage/documentBucket", () => ({ truckingDocumentBucket: { upload: vi.fn(async () => undefined), remove: vi.fn(async () => undefined), download: vi.fn() } }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
+vi.mock("../repositories/truckingOutbox.repository", async () => ({ truckingOutboxRepository: (await import("./truckingFakes")).truckingOutboxRepository }));
+vi.mock("../services/truckingOutbox.service", () => ({ deliverDue: vi.fn(async () => ({ sent: 0, retry: 0, failed: 0 })), addUnsentReasons: vi.fn(async (_c: string, items: unknown[]) => items) }));
 
 import { truckingDocumentService } from "../services/truckingDocument.service";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { truckingDocumentBucket } from "../storage/documentBucket";
-import { COMPANY, CUSTOMER, SHIPMENT, TX, eventsOf, load, manager, resetStore, stop, store, user } from "./truckingFakes";
+import { COMPANY, CUSTOMER, SHIPMENT, TX, eventsOf, load, manager, outboxOf, resetStore, stop, store, user } from "./truckingFakes";
 
 const PDF = Buffer.from("%PDF-1.7\n%…").toString("base64");
 
@@ -75,6 +77,22 @@ describe("one POD per consignment (decision 13)", () => {
     });
     // The replaced POD cannot be replaced again; the new one can.
     await expect(truckingDocumentService.replacePod(manager, pod.id, { fileName: "x.pdf", fileBase64: PDF, reason: "again" })).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("a POD replaced after it went to the job goes there too, naming the file it replaces (Owl Council 3, T5)", async () => {
+    const c = await consignment();
+    const pod = await truckingDocumentService.upload(user, c.id, { kind: "POD", fileName: "blurry.jpg", fileBase64: PDF });
+    store.consignments.find((x) => x.id === c.id)!.podReceivedAt = new Date("2026-10-15T09:00:00Z");
+    await truckingDocumentService.replacePod(manager, pod.id, { fileName: "pod.pdf", fileBase64: PDF, reason: "first photo unreadable" });
+    const sent = outboxOf("pod").map((r) => r.payload);
+    expect(sent).toEqual([expect.objectContaining({ fileName: "pod.pdf", stampedAt: "2026-10-15T09:00:00.000Z", replacesSha256: store.documents.find((d) => d.id === pod.id)!.sha256 })]);
+  });
+
+  it("a POD replaced before its stamp waits for the stamp: nothing goes to the job yet", async () => {
+    const c = await consignment();
+    const pod = await truckingDocumentService.upload(user, c.id, { kind: "POD", fileName: "blurry.jpg", fileBase64: PDF });
+    await truckingDocumentService.replacePod(manager, pod.id, { fileName: "pod.pdf", fileBase64: PDF, reason: "first photo unreadable" });
+    expect(outboxOf("pod")).toEqual([]);
   });
 
   it("removes the stored file when the save fails", async () => {

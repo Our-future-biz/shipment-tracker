@@ -74,7 +74,7 @@ const NO_DOCUMENTS: TruckingDocument[] = [];
  * job must never show the previous job's consignments.
  */
 export function useConsignments(filters: ConsignmentListRequest = {}, { enabled = true, keepPrevious = false } = {}) {
-  const key = { view: filters.view, status: filters.status, search: filters.search, shipmentId: filters.shipmentId };
+  const key = { view: filters.view, status: filters.status, search: filters.search, shipmentId: filters.shipmentId, page: filters.page === undefined ? undefined : String(filters.page), pageSize: filters.pageSize === undefined ? undefined : String(filters.pageSize) };
   const query = useQuery({
     queryKey: truckingKeys.consignmentList(key),
     queryFn: () => api.trucking.truckingConsignmentList(filters),
@@ -84,8 +84,8 @@ export function useConsignments(filters: ConsignmentListRequest = {}, { enabled 
   return {
     consignments: query.data?.consignments ?? NO_CONSIGNMENTS,
     counts: query.data?.counts ?? null,
-    /** The newest consignments read and how many match in all, when more match than were read; else null. */
-    cap: query.data?.truncated ? { listed: query.data.listed, total: query.data.total } : null,
+    /** The page listed and how many match over every page (Owl Council 3, T4: paged on the server, never capped). */
+    paging: query.data ? { page: query.data.page, pageSize: query.data.pageSize, total: query.data.total } : null,
     isLoading: query.isLoading,
     isError: query.isError,
     error: query.error,

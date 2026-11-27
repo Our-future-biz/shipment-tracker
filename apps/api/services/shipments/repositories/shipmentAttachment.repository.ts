@@ -184,6 +184,24 @@ class ShipmentAttachmentRepository extends TenantRepository<typeof shipmentAttac
     return row ?? null;
   }
 
+  /** Marks a handed-over file replaced (its name gets `prefix`, once); whether one was. */
+  async markReplaced(shipmentId: string, companyId: string, sourceRef: string, prefix: string): Promise<boolean> {
+    const rows = await this.db
+      .update(shipmentAttachmentTable)
+      .set({ fileName: sql`${prefix} || ${shipmentAttachmentTable.fileName}` })
+      .where(
+        and(
+          eq(shipmentAttachmentTable.companyId, companyId),
+          eq(shipmentAttachmentTable.shipmentId, shipmentId),
+          eq(shipmentAttachmentTable.sourceRef, sourceRef),
+          isNull(shipmentAttachmentTable.deletedAt),
+          sql`left(${shipmentAttachmentTable.fileName}, ${prefix.length}) <> ${prefix}`,
+        ),
+      )
+      .returning({ id: shipmentAttachmentTable.id });
+    return rows.length > 0;
+  }
+
   /** Adds a handed-over file unless one with its `sourceRef` is there; whether it did. */
   async addOnce(row: NewShipmentAttachmentRecord): Promise<boolean> {
     const added = await this.db.insert(shipmentAttachmentTable).values(row).onConflictDoNothing().returning({ id: shipmentAttachmentTable.id });
