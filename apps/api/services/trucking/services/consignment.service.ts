@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { acrossMonthsText, jobDelivery } from "../lib/jobDelivery";
 import { cleanStopTimes } from "../lib/stopTimes";
 import { returnStop, type ReturnRecord } from "../lib/tripCharges";
 import { czHolidays } from "../lib/czHolidays";
@@ -1263,6 +1264,8 @@ class ConsignmentService {
     });
     await truckingOutboxRepository.enqueue(tx, companyId, owes);
     await this.settleBilling(tx, actor, c.shipmentId, c.id, by);
+    // The job's other consignments may now all be delivered: it gets its delivery date (F6 · S7).
+    await this.settleJobDelivery(tx, actor, row, by);
     return true;
   }
 
@@ -1585,7 +1588,8 @@ class ConsignmentService {
       await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "stamp", { stamp: kind, at: time.toISOString() })]);
     }
     if (kind === "delivered") {
-      await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "delivered", { actualDeliveryDate: businessDay(time) })]);
+      // The job's delivery date only once every live consignment of it is delivered (Owl Council 3, F6 · S7).
+      await this.settleJobDelivery(tx, actor, row, by);
       if (c.scope === "LTL") await this.markDeliveryLeg(tx, companyId, c.id, true);
     }
     if (kind === "podReceived") {
@@ -1627,6 +1631,27 @@ class ConsignmentService {
    * PODs of one job at the same moment each wrote their own consignment and then waited for the
    * other's in settleBilling: a deadlock.
    */
+  /**
+   * The job's delivery date (Owl Council 3, F6 · S7): once every live consignment of the job is delivered,
+   * the last delivery's day goes to the job; across two months, Needs attention says the invoice's tax
+   * date is the last delivery's. Nothing while one is still on its way.
+   */
+  async settleJobDelivery(tx: Tx, actor: Pick<Actor, "userID" | "role" | "companyID">, c: TruckingConsignmentRecord, by: string): Promise<void> {
+    const companyId = actor.companyID;
+    const all = await consignmentRepository.forShipmentLocked(tx, companyId, c.shipmentId);
+    const { date, months } = jobDelivery(all);
+    if (!date) return;
+    await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "delivered", { actualDeliveryDate: date })]);
+    if (months.length > 1) {
+      await this.addNotice(
+        tx,
+        c,
+        { key: `months:${c.shipmentId}`, code: "DELIVERED_ACROSS_MONTHS", text: acrossMonthsText(c.jobNumber, months), at: new Date().toISOString() },
+        { kind: "delivered_across_months", summary: `Job ${c.jobNumber} delivered across month-end (${months.join(", ")})`, by },
+      );
+    }
+  }
+
   async lockJob(tx: Tx, companyId: string, shipmentId: string): Promise<void> {
     await consignmentRepository.forShipmentLocked(tx, companyId, shipmentId);
   }
@@ -1689,6 +1714,8 @@ class ConsignmentService {
           : consignmentStatus(next);
       const values: ConsignmentValues = { [cols.at]: null, [cols.by]: null, status };
       if (c.scope === "LTL" && kind === "delivered") await this.markDeliveryLeg(tx, companyId, c.id, false);
+      // A voided delivery takes the job's delivery date away: the job is not delivered as a whole now (F6 · S7).
+      if (kind === "delivered") await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "delivered", { actualDeliveryDate: "" })]);
       // A voided POD takes its check with it: the next one is checked again (Owl Council 3, R9 · C2).
       if (kind === "podReceived") {
         Object.assign(values, { podSource: null, readyToBillAt: null, podCheckedAt: null, podCheckedBy: null, podCheckedByUserId: null, podCondition: null, podRemarks: "" });

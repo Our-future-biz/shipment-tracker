@@ -890,7 +890,7 @@ export interface PriceSnapshot {
 }
 
 /** Why a notice is on a consignment. */
-export type ConsignmentNoticeCode = "PRICE_CHANGE_AFTER_INVOICE" | "HAULIER_CREDIT" | "INTERNAL_NOT_PRICED" | "RETURNED_TO_SENDER";
+export type ConsignmentNoticeCode = "PRICE_CHANGE_AFTER_INVOICE" | "HAULIER_CREDIT" | "INTERNAL_NOT_PRICED" | "RETURNED_TO_SENDER" | "DELIVERED_ACROSS_MONTHS";
 
 /** Something that needs someone's look and no state shows; it stays in Needs attention until a manager clears it. */
 export interface ConsignmentNotice {

@@ -439,6 +439,33 @@ describe("stamps", () => {
     expect(outboxOf("delivered")).toEqual([expect.objectContaining({ consignmentId: c.id, shipmentId: SHIPMENT, payload: { actualDeliveryDate: "2026-10-15" } })]);
   });
 
+  it("a job with two deliveries gets its delivery date only once both are delivered, the last day; a void takes it away (Owl Council 3, F6 · S7)", async () => {
+    const first = (await seed({ pickedUpAt: new Date("2026-10-15T06:00:00Z"), status: "PICKED_UP" }, { trip: true, sent: true })).c;
+    const second = (await seed({ pickedUpAt: new Date("2026-10-15T06:30:00Z"), status: "PICKED_UP" }, { trip: true, sent: true })).c;
+    await consignmentService.stamp(user, first.id, "delivered", "2026-10-15T08:00:00Z");
+    expect(outboxOf("delivered")).toEqual([]);
+    await consignmentService.stamp(user, second.id, "delivered", null);
+    expect(outboxOf("delivered")).toEqual([expect.objectContaining({ payload: { actualDeliveryDate: "2026-10-15" } })]);
+    await consignmentService.voidStamp(manager, second.id, "delivered", "Stamped on the wrong job");
+    expect(outboxOf("delivered").at(-1)!.payload).toEqual({ actualDeliveryDate: "" });
+  });
+
+  it("a job delivered across month-end is dated by the last delivery and Needs attention says so", async () => {
+    const early = (await seed({ pickedUpAt: new Date("2026-09-30T06:00:00Z"), deliveredAt: new Date("2026-09-30T12:00:00Z"), status: "DELIVERED" }, { trip: true, sent: true })).c;
+    const late = (await seed({ pickedUpAt: new Date("2026-10-15T06:00:00Z"), status: "PICKED_UP" }, { trip: true, sent: true })).c;
+    const d = await consignmentService.stamp(user, late.id, "delivered", null);
+    expect(outboxOf("delivered")).toEqual([expect.objectContaining({ payload: { actualDeliveryDate: "2026-10-15" } })]);
+    expect(d.notices).toEqual([expect.objectContaining({ code: "DELIVERED_ACROSS_MONTHS", text: expect.stringContaining("delivered in September 2026 and October 2026") })]);
+    expect(row(early.id).notices ?? []).toEqual([]);
+  });
+
+  it("a cancel that leaves only delivered consignments dates the job", async () => {
+    await seed({ pickedUpAt: new Date("2026-10-15T06:00:00Z"), deliveredAt: new Date("2026-10-15T08:00:00Z"), status: "DELIVERED" }, { trip: true, sent: true });
+    const open = (await seed({}, { trip: true, sent: true })).c;
+    await consignmentService.cancel(user, open.id, "Customer called it off");
+    expect(outboxOf("delivered")).toEqual([expect.objectContaining({ payload: { actualDeliveryDate: "2026-10-15" } })]);
+  });
+
   const delivered = { pickedUpAt: new Date("2026-10-14T06:00:00Z"), deliveredAt: new Date("2026-10-14T14:00:00Z"), status: "DELIVERED" as const };
 
   it("POD received needs a POD document - or a manager", async () => {

@@ -32,6 +32,7 @@ export type TruckingEventKind =
   | "trip_charges_set"
   | "consignment_returned"
   | "stop_times_recorded"
+  | "delivered_across_months"
   | "transport_order_printed"
   | "transport_order_sent"
   | "transport_order_confirmed"
