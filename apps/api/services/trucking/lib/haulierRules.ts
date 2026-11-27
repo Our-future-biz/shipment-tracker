@@ -59,6 +59,8 @@ export const defaultProfile = (customerId: string): HaulierProfile => ({
   bankAccountsChangedAt: null,
   bankAccountsChangedBy: null,
   bankAccountsChangedByUserId: null,
+  bankAccountsConfirmation: "",
+  bankAccountsConfirmedBy: "",
   bankChangeHoldUntil: null,
   costSplitBasis: "chargeable_weight",
   blocked: false,
@@ -275,3 +277,7 @@ export const managerOnlyChanges = (changes: Record<string, unknown>): (keyof typ
 
 /** The end of the hold after a bank-account change. */
 export const bankHoldUntil = (changedAt: Date): Date => new Date(changedAt.getTime() + BANK_HOLD_DAYS * 86_400_000);
+
+/** How the last added account was confirmed, in words: "the account was confirmed by Petr: called back …", or that it is not recorded. */
+export const bankConfirmationNote = (how: string, confirmedBy: string): string =>
+  how.trim() ? `the account was confirmed by ${confirmedBy.trim() || "someone not named"}: ${how.trim()}` : "how the account was confirmed is not recorded";

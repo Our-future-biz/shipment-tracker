@@ -95,7 +95,11 @@ export function useHaulierInvoice(id: string) {
   const approve = useMutation({ mutationFn: (reason: string) => api.trucking.truckingHaulierInvoiceApprove(id, { reason }), onSuccess: onChanged });
   const reject = useMutation({ mutationFn: (reason: string) => api.trucking.truckingHaulierInvoiceReject(id, { reason }), onSuccess: onChanged });
   // Council Outlay 7, step 6b: an approved invoice noted as paid, and that taken back with a reason.
-  const markPaid = useMutation({ mutationFn: (paidOn: string) => api.trucking.truckingHaulierInvoicePaid(id, { paidOn }), onSuccess: onChanged });
+  // The reason only while the invoice says why it may not be paid (Owl Council 3, D14 (a), H1).
+  const markPaid = useMutation({
+    mutationFn: (p: { paidOn: string; reason?: string }) => api.trucking.truckingHaulierInvoicePaid(id, p),
+    onSuccess: onChanged,
+  });
   const markUnpaid = useMutation({ mutationFn: (reason: string) => api.trucking.truckingHaulierInvoiceUnpaid(id, { reason }), onSuccess: onChanged });
   // Saved again as it is - its copy attached, or worked out again once a POD was checked (Owl Council 3, step 3).
   const update = useMutation({ mutationFn: (req: HaulierInvoiceUpdate) => api.trucking.truckingHaulierInvoiceUpdate(id, req), onSuccess: onChanged });

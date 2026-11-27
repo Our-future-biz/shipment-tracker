@@ -25,6 +25,10 @@ export interface SupplierTermsInput {
   bankAccounts: string[];
   /** The editor started from Trucking's copy (supplierTermsFromTrucking was true when the page read them). */
   fromTrucking?: boolean;
+  /** How an account added in this save was confirmed (e.g. "called back the number we already had"): needed when one is added. */
+  bankAccountConfirmation?: string;
+  /** Who confirmed it (a name): needed when an account is added. */
+  bankAccountConfirmedBy?: string;
 }
 
 export interface TermsActor {
@@ -49,6 +53,39 @@ interface CleanTerms {
   vatCheckedAt: string | null;
   bankAccounts: string[];
 }
+
+/** An account added: when, by whom (the save's user), and how and by whom it was confirmed. */
+interface BankChange {
+  at: Date;
+  byUserId: string | null;
+  by: string;
+  how: string;
+  confirmedBy: string;
+}
+
+export const MAX_CONFIRMATION = 300;
+export const MAX_CONFIRMED_BY = 120;
+
+/**
+ * How an added account was confirmed, and by whom (Owl Council 3, F2·H1·C6): both are needed whenever a save adds
+ * an account, for any supplier - the fake "our bank account changed" e-mail is answered by calling back a
+ * number we already had, never one from that e-mail.
+ */
+export function bankConfirmation(input: Pick<SupplierTermsInput, "bankAccountConfirmation" | "bankAccountConfirmedBy">): { how: string; confirmedBy: string } {
+  const how = (input.bankAccountConfirmation ?? "").trim();
+  const confirmedBy = (input.bankAccountConfirmedBy ?? "").trim();
+  if (!how || !confirmedBy) {
+    throw APIError.invalidArgument(
+      "A new bank account needs its confirmation: say how it was confirmed (for example, called back on a number we already had, not one from the e-mail) and who confirmed it",
+    );
+  }
+  if (how.length > MAX_CONFIRMATION) throw APIError.invalidArgument(`How the account was confirmed is at most ${MAX_CONFIRMATION} characters`);
+  if (confirmedBy.length > MAX_CONFIRMED_BY) throw APIError.invalidArgument(`Who confirmed the account is at most ${MAX_CONFIRMED_BY} characters`);
+  return { how, confirmedBy };
+}
+
+/** The stamp as Trucking takes it. */
+const sentChange = (c: BankChange | null) => c && { at: c.at.toISOString(), byUserId: c.byUserId, by: c.by, how: c.how, confirmedBy: c.confirmedBy };
 
 /** Trucking's copy of a haulier's terms, with when and by whom an account was last added there. */
 type TruckingTerms = NonNullable<Awaited<ReturnType<typeof trucking._internalHaulierTermsGet>>["haulier"]>;
@@ -122,7 +159,13 @@ const fromTruckingValues = (h: TruckingTerms): Partial<NewCustomerRecord> => ({
   supplierVatCheckedAt: h.vatCheckedAt,
   supplierBankAccounts: h.bankAccounts,
   ...(h.bankAccountsChange
-    ? { supplierBankAccountsChangedAt: new Date(h.bankAccountsChange.at), supplierBankAccountsChangedByUserId: h.bankAccountsChange.byUserId, supplierBankAccountsChangedBy: h.bankAccountsChange.by }
+    ? {
+        supplierBankAccountsChangedAt: new Date(h.bankAccountsChange.at),
+        supplierBankAccountsChangedByUserId: h.bankAccountsChange.byUserId,
+        supplierBankAccountsChangedBy: h.bankAccountsChange.by,
+        supplierBankAccountsConfirmation: h.bankAccountsChange.how,
+        supplierBankAccountsConfirmedBy: h.bankAccountsChange.confirmedBy,
+      }
     : {}),
 });
 
@@ -130,9 +173,17 @@ async function truckingTermsOf(customerId: string): Promise<TruckingTerms | null
   return (await trucking._internalHaulierTermsGet({ customerId })).haulier;
 }
 
-/** The values to store with a role change that adds or keeps an account's hold stamp. */
-const stampValues = (bankChange: { at: Date; byUserId: string | null; by: string } | null): Partial<NewCustomerRecord> =>
-  bankChange ? { supplierBankAccountsChangedAt: bankChange.at, supplierBankAccountsChangedByUserId: bankChange.byUserId, supplierBankAccountsChangedBy: bankChange.by } : {};
+/** The values to store with a save or a role change that adds or keeps an account's hold stamp. */
+const stampValues = (bankChange: BankChange | null): Partial<NewCustomerRecord> =>
+  bankChange
+    ? {
+        supplierBankAccountsChangedAt: bankChange.at,
+        supplierBankAccountsChangedByUserId: bankChange.byUserId,
+        supplierBankAccountsChangedBy: bankChange.by,
+        supplierBankAccountsConfirmation: bankChange.how,
+        supplierBankAccountsConfirmedBy: bankChange.confirmedBy,
+      }
+    : {};
 
 // A supplier's payment terms and VAT / bank checks (Council Outlay 7, step 6b): edited here only, by a
 // manager. A haulier's are copied to Trucking in the same save, before they are stored here, so a save
@@ -172,16 +223,14 @@ class SupplierTermsService {
         throw APIError.failedPrecondition("Trucking holds this haulier's terms, which the page did not show when it was opened: reload it and edit them from there");
       }
       const before = truckingCopy ? truckingCopy.bankAccounts : customer.supplierBankAccounts;
-      // An added account starts Trucking's 30-day hold on its exact-match invoices; removing one changes nothing a payment could go to.
-      const bankChange = bankAccountAdded(before, terms.bankAccounts) ? { at: new Date(), byUserId: actor.userID || null, by } : null;
+      // An added account starts Trucking's 30-day hold on its exact-match invoices, and is kept only with how and by
+      // whom it was confirmed; removing one changes nothing a payment could go to.
+      const bankChange: BankChange | null = bankAccountAdded(before, terms.bankAccounts)
+        ? { at: new Date(), byUserId: actor.userID || null, by, ...bankConfirmation(input) }
+        : null;
       // With the row locked, on purpose: Trucking gets the saves in the order they are stored (see above).
       if (sent) {
-        await trucking._internalHaulierTermsSet({
-          customerId,
-          terms: sent,
-          bankAccountsChange: bankChange && { at: bankChange.at.toISOString(), byUserId: bankChange.byUserId, by: bankChange.by },
-          byName: by,
-        });
+        await trucking._internalHaulierTermsSet({ customerId, terms: sent, bankAccountsChange: sentChange(bankChange), byName: by });
       }
       return {
         ...(truckingCopy ? fromTruckingValues(truckingCopy) : {}),
@@ -221,6 +270,8 @@ class SupplierTermsService {
           bankAccounts: h.bankAccounts,
           bankAccountsChangedAt: h.bankAccountsChange?.at ?? null,
           bankAccountsChangedBy: h.bankAccountsChange?.by ?? "",
+          bankAccountsConfirmation: h.bankAccountsChange?.how ?? "",
+          bankAccountsConfirmedBy: h.bankAccountsChange?.confirmedBy ?? "",
         },
       };
     } catch (err) {
@@ -248,13 +299,11 @@ class SupplierTermsService {
       throw err;
     }
     const { by } = actor;
-    const bankChange = current.supplierBankAccounts.length ? { at: new Date(), byUserId: actor.userId || null, by } : null;
-    await trucking._internalHaulierTermsSet({
-      customerId: current.id,
-      terms: sent,
-      bankAccountsChange: bankChange && { at: bankChange.at.toISOString(), byUserId: bankChange.byUserId, by: bankChange.by },
-      byName: by,
-    });
+    // Every account starts Trucking's hold now; how the last one added was confirmed is carried as recorded here.
+    const bankChange: BankChange | null = current.supplierBankAccounts.length
+      ? { at: new Date(), byUserId: actor.userId || null, by, how: current.supplierBankAccountsConfirmation, confirmedBy: current.supplierBankAccountsConfirmedBy }
+      : null;
+    await trucking._internalHaulierTermsSet({ customerId: current.id, terms: sent, bankAccountsChange: sentChange(bankChange), byName: by });
     return stampValues(bankChange);
   }
 

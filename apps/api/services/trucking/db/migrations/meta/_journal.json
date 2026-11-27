@@ -134,6 +134,13 @@
       "when": 1795726316169,
       "tag": "0018_invoice_received_on",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795750461732,
+      "tag": "0019_vat_identity_bank_confirmation",
+      "breakpoints": true
     }
   ]
 }

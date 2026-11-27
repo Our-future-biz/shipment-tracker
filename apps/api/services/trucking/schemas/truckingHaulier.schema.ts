@@ -36,6 +36,9 @@ export const truckingHaulierProfileTable = pgTable(
     bankAccountsChangedByUserId: uuid("bank_accounts_changed_by_user_id"),
     /** Display name of who changed them */
     bankAccountsChangedBy: text("bank_accounts_changed_by"),
+    /** How the last added account was confirmed and who confirmed it, as the Customer Database recorded it; "" = not recorded */
+    bankAccountsConfirmation: text("bank_accounts_confirmation").notNull().default(""),
+    bankAccountsConfirmedBy: text("bank_accounts_confirmed_by").notNull().default(""),
     costSplitBasis: text("cost_split_basis").$type<CostSplitBasis>().notNull().default("chargeable_weight"),
     blocked: boolean("blocked").notNull().default(false),
     blockReason: text("block_reason").notNull().default(""),

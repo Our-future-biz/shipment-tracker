@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Alert, Button, InputNumber, Select, Switch } from "antd";
+import { Alert, Button, Input, InputNumber, Select, Switch } from "antd";
 import { EditOutlined, LockOutlined } from "@ant-design/icons";
 import { SectionCard } from "@/components/SectionCard";
 import type { CustomerItem } from "@/hooks/useCustomers";
@@ -13,6 +13,7 @@ import { CURRENCIES } from "@/lib/enums";
 import { useToast } from "@/lib/toast";
 import { HaulierBankAccounts } from "@/app/trucking/hauliers/_components/HaulierBankAccounts";
 import { LABEL_TEXT } from "@/styles/ui";
+import { accountAdded, confirmationNote, confirmationProblem, MAX_CONFIRMATION, MAX_CONFIRMED_BY } from "../../_lib/bankConfirmation";
 
 interface SupplierTermsCardProps {
   customer: CustomerItem;
@@ -32,6 +33,8 @@ const draftOf = (c: CustomerItem, fromTrucking: boolean): SupplierTermsInput => 
   vatCheckedAt: c.supplierTerms.vatCheckedAt,
   bankAccounts: [...c.supplierTerms.bankAccounts],
   fromTrucking,
+  bankAccountConfirmation: "",
+  bankAccountConfirmedBy: "",
 });
 
 // What a haulier's save still lacks, as the server would refuse it: Trucking pays by the days, in CZK or EUR.
@@ -55,7 +58,11 @@ export function SupplierTermsCard({ customer }: SupplierTermsCardProps) {
   const shown = draft ?? draftOf(customer, supplierTermsFromTrucking);
   const set = <K extends keyof SupplierTermsInput>(key: K, value: SupplierTermsInput[K]) =>
     setDraft((d) => ({ ...(d ?? draftOf(customer, supplierTermsFromTrucking)), [key]: value }));
-  const missing = haulier && draft ? haulierMissing(draft) : null;
+  // An account added in this edit is kept only with how and by whom it was confirmed (Owl Council 3, F2·H1·C6).
+  const added = draft !== null && accountAdded(terms.bankAccounts, draft.bankAccounts);
+  const haulierProblem = haulier && draft ? haulierMissing(draft) : null;
+  const confirmProblem = draft ? confirmationProblem(added, draft.bankAccountConfirmation, draft.bankAccountConfirmedBy) : null;
+  const missing = haulierProblem ?? confirmProblem;
   // Trucking's copy could not be read: an edit from what is shown could wipe the VAT and bank details it holds.
   const canEdit = canEditSupplierTerms && !supplierTermsUnavailable;
   const holdUntil = terms.bankAccountsChangedAt ? new Date(Date.parse(terms.bankAccountsChangedAt) + BANK_HOLD_DAYS * 86_400_000) : null;
@@ -64,7 +71,9 @@ export function SupplierTermsCard({ customer }: SupplierTermsCardProps) {
 
   const handleSave = () => {
     if (!draft) return;
-    saveTerms(draft).then(
+    // The confirmation goes with a save that adds an account only.
+    const input = added ? draft : { ...draft, bankAccountConfirmation: undefined, bankAccountConfirmedBy: undefined };
+    saveTerms(input).then(
       () => {
         setDraft(null);
         toast.success(haulier ? "Saved, and copied to Trucking" : "Saved");
@@ -109,7 +118,7 @@ export function SupplierTermsCard({ customer }: SupplierTermsCardProps) {
             description="They are not saved in the Customer Database yet, and Trucking may hold more than is shown here. Reload the page in a moment to see and edit them."
           />
         )}
-        {missing && <Alert type="error" showIcon message={missing} />}
+        {haulierProblem && <Alert type="error" showIcon message={haulierProblem} />}
         {!canEditSupplierTerms && (
           <Alert type="info" showIcon icon={<LockOutlined />} message="Only a manager can change a supplier's payment terms and VAT / bank details." />
         )}
@@ -172,14 +181,50 @@ export function SupplierTermsCard({ customer }: SupplierTermsCardProps) {
             )}
           </div>
           <HaulierBankAccounts accounts={shown.bankAccounts} onChange={(v) => set("bankAccounts", v)} readOnly={!editing} haulier={haulier} />
+          {added && (
+            <div className="flex flex-col gap-2 rounded-md border border-amber-200 bg-amber-50 p-3">
+              <span className="text-[13px] font-medium text-amber-900">New account: how was it confirmed?</span>
+              <span className="text-[12px] text-amber-800">
+                Call the supplier back on a number we already had - never one from the e-mail or letter that announced the new account - and note it here.
+              </span>
+              <label className="flex flex-col gap-1">
+                <span className={LABEL_TEXT}>How it was confirmed</span>
+                <Input.TextArea
+                  aria-label="How the new account was confirmed"
+                  rows={2}
+                  maxLength={MAX_CONFIRMATION}
+                  placeholder="e.g. Called back +420 601 222 333, the number on our framework agreement"
+                  value={shown.bankAccountConfirmation}
+                  onChange={(e) => set("bankAccountConfirmation", e.target.value)}
+                  status={!shown.bankAccountConfirmation?.trim() ? "warning" : undefined}
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className={LABEL_TEXT}>Who confirmed it</span>
+                <Input
+                  aria-label="Who confirmed the new account"
+                  maxLength={MAX_CONFIRMED_BY}
+                  placeholder="Name"
+                  value={shown.bankAccountConfirmedBy}
+                  onChange={(e) => set("bankAccountConfirmedBy", e.target.value)}
+                  status={!shown.bankAccountConfirmedBy?.trim() ? "warning" : undefined}
+                />
+              </label>
+              {confirmProblem && <span className="text-[12px] text-red-600">{confirmProblem}</span>}
+            </div>
+          )}
           {terms.bankAccountsChangedAt && (
             <p className={`m-0 text-[12px] ${onHold ? "text-amber-700" : "text-slate-400"}`}>
               An account was added{terms.bankAccountsChangedBy ? ` by ${terms.bankAccountsChangedBy}` : ""} on {businessDateTime(terms.bankAccountsChangedAt)}
-              {onHold && holdUntil ? `: until ${formatDate(businessDayOf(holdUntil.toISOString()))} a haulier invoice waits for a manager, even on an exact match.` : "."}
+              {onHold && holdUntil ? `: until ${formatDate(businessDayOf(holdUntil.toISOString()))} a haulier invoice waits for a manager, even on an exact match.` : "."}{" "}
+              {confirmationNote(terms.bankAccountsConfirmation, terms.bankAccountsConfirmedBy)}
             </p>
           )}
           <p className="m-0 text-[11px] text-slate-400">
-            Checked by hand in the VAT register for now.{haulier ? " Trucking blocks paying a haulier invoice while the haulier is an unreliable VAT payer, its account is not published, or the invoice's account is not listed here." : ""}
+            Checked by hand in the VAT register for now.
+            {haulier
+              ? " Trucking blocks paying a haulier invoice while the haulier is an unreliable VAT payer, its account is not published, or the invoice's account is not listed here; a Czech VAT payer is paid only into a Czech account. Its payment is approved and paid only with a VAT register check made on or after the invoice's DUZP and within the last 7 days."
+              : ""}
           </p>
         </div>
       </div>

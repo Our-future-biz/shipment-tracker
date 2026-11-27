@@ -28,6 +28,13 @@ export const truckingHaulierInvoiceTable = pgTable(
     receivedOn: date("received_on", { mode: "string" }),
     /** The due date printed on the haulier's invoice */
     statedDueDate: date("stated_due_date", { mode: "string" }),
+    /**
+     * The haulier's VAT id and country when the invoice was saved (the Customer Database's): the VAT
+     * register's tests apply to a Czech VAT payer only (Owl Council 3, F2 · H1 · C6). "" = not known
+     * (an invoice saved before migration 0019): the tests then apply, as before.
+     */
+    haulierVatId: text("haulier_vat_id").notNull().default(""),
+    haulierCountry: text("haulier_country").notNull().default(""),
     duzp: date("duzp", { mode: "string" }),
     currency: text("currency").$type<"CZK" | "EUR">().notNull(),
     totalNet: numeric("total_net", { precision: 14, scale: 2, mode: "number" }).notNull(),

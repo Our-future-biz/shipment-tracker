@@ -9,7 +9,7 @@ const company = (over: Partial<CustomerItem> = {}): CustomerItem => ({
   creditLimit: 0, currency: "EUR", secondaryCurrencies: [], paymentTerms: "", freightPaymentTerms: "", dutyPaymentTerms: "",
   companyWebsite: "", logoUrl: "", logoSource: "", logoUpdatedAt: "", totalRevenue: 0, totalProfit: 0, totalShipments: 0,
   lastActivityDate: "", supplierRating: 4, supplierRatingReason: "", supplierRatingBy: "m@x.cz", supplierRatingAt: "2026-10-01T08:00:00Z",
-  supplierTerms: { paymentDays: 30, currency: "CZK", vatUnreliable: false, bankAccountPublished: true, vatCheckedAt: "2026-10-01", bankAccounts: ["19-2000145399/0800"], bankAccountsChangedAt: null, bankAccountsChangedBy: "" },
+  supplierTerms: { paymentDays: 30, currency: "CZK", vatUnreliable: false, bankAccountPublished: true, vatCheckedAt: "2026-10-01", bankAccounts: ["19-2000145399/0800"], bankAccountsChangedAt: null, bankAccountsChangedBy: "", bankAccountsConfirmation: "", bankAccountsConfirmedBy: "" },
   approvalStatus: "", language: "en",
   createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
   ...over,
@@ -119,6 +119,15 @@ describe("a supplier's Needs attention", () => {
       expect(keys({ customer: terms({ vatCheckedAt: "", bankAccounts: [] }) })).toEqual(["vat-not-checked"]);
       expect(keys({ customer: company({ supplierTerms: { ...company().supplierTerms, bankAccountsChangedAt: "2026-10-20T08:00:00Z", bankAccountsChangedBy: "jana@x.cz" } }) })).toEqual(["bank-account-added"]);
       expect(keys({ customer: company({ supplierTerms: { ...company().supplierTerms, bankAccountsChangedAt: "2026-10-01T08:00:00Z" } }) })).toEqual([]);
+    });
+
+    it("say how a recently added account was confirmed, or that it is not recorded (Owl Council 3, F2·H1·C6)", () => {
+      const added = (over: Partial<CustomerItem["supplierTerms"]>) =>
+        buildSupplierAttention(input({ customer: company({ supplierTerms: { ...company().supplierTerms, bankAccountsChangedAt: "2026-10-20T08:00:00Z", ...over } }) })).find(
+          (i) => i.key === "bank-account-added",
+        )?.detail;
+      expect(added({ bankAccountsConfirmation: "Called back the known number", bankAccountsConfirmedBy: "Eva" })).toContain("Confirmed by Eva: Called back the known number");
+      expect(added({})).toContain("How it was confirmed is not recorded.");
     });
 
     it("warn a haulier once about its bank account, not again as Trucking's (mock council S6-2)", () => {

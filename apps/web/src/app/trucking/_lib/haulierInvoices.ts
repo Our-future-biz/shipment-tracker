@@ -1,9 +1,10 @@
 import type { HaulierDetail } from "@/hooks/useTrucking";
 import type { HaulierInvoice, HaulierInvoiceStatus, InvoiceCandidate } from "@/hooks/useTruckingMoney";
-import { bankAccountProblem, isPublishedAccount } from "./bankAccounts";
+import { bankAccountProblem, isCzechAccount, isPublishedAccount } from "./bankAccounts";
 import type { StatusChip } from "./consignments";
 import { formatMoney } from "./tariffs";
 import { round2 } from "@/lib/money";
+import { ErrCode, isAPIError } from "@/lib/api/client";
 
 // Haulier invoices: matched line by line against what the trips and partner legs should cost.
 // Exact match only — any difference waits for a manager. Never approved while the haulier or its
@@ -79,11 +80,29 @@ export function entryProblems(haulierCustomerId: string | null, header: EntryHea
 
 type ProfileChecks = Pick<HaulierDetail["profile"], "vatUnreliable" | "bankAccountPublished" | "bankAccounts" | "blocked">;
 
+/** The haulier's VAT id and country, as the Customer Database has them. */
+export interface VatIdentity {
+  dic: string;
+  country: string;
+}
+
 /**
- * What would block this invoice with this haulier, before it is saved (the server decides): the
- * same four checks as BLOCKED, each with how to fix it.
+ * A Czech VAT payer, as the server reads it (czechVatPayer): a VAT id of a Czech company; nothing known at all
+ * counts as one (the strict reading). The account rules of the VAT register apply to it only.
  */
-export function vatBlockers(profile: ProfileChecks, bankAccount: string): { problem: string; fix: string }[] {
+export function czechVatPayer(party: VatIdentity | null | undefined): boolean {
+  if (!party || (!party.dic.trim() && !party.country.trim())) return true;
+  const dic = party.dic.trim().toUpperCase();
+  if (!dic) return false;
+  return (party.country.trim().toUpperCase() || dic.slice(0, 2) || "CZ").slice(0, 2) === "CZ";
+}
+
+/**
+ * What would block this invoice with this haulier, before it is saved (the server decides): the same
+ * checks as BLOCKED, each with how to fix it. A Czech VAT payer (`party`) is paid only into a Czech
+ * account published in the VAT register; the account rules do not apply to a haulier abroad.
+ */
+export function vatBlockers(profile: ProfileChecks, bankAccount: string, party?: VatIdentity | null): { problem: string; fix: string }[] {
   const out: { problem: string; fix: string }[] = [];
   if (profile.blocked) out.push({ problem: "The haulier is blocked", fix: "A manager unblocks it on the haulier page once the reason is cleared" });
   if (profile.vatUnreliable) {
@@ -91,6 +110,14 @@ export function vatBlockers(profile: ProfileChecks, bankAccount: string): { prob
       problem: "The haulier is an unreliable VAT payer",
       fix: "Check the VAT register; switch “Unreliable VAT payer” off in the haulier's VAT register card only when it is no longer listed",
     });
+  }
+  if (!czechVatPayer(party)) return out;
+  if (bankAccount.trim() && !isCzechAccount(bankAccount)) {
+    out.push({
+      problem: "The invoice's bank account is not a Czech account",
+      fix: "Ask the haulier for an invoice to its Czech account published in the VAT register. If it is no Czech VAT payer, correct its VAT id and country in the Customer Database",
+    });
+    return out;
   }
   if (!profile.bankAccountPublished) {
     out.push({
@@ -139,6 +166,20 @@ export function paymentState(invoice: Pick<HaulierInvoice, "status" | "payment">
   if (invoice.status !== "APPROVED") return { pay: "Only an approved invoice is paid", unpay: "Not paid" };
   return { pay: manager ? null : notManager, unpay: "Not paid" };
 }
+
+/**
+ * Why the server refused to note the payment on the day chosen (its details' payReasons: the VAT register
+ * check, the haulier's VAT status or account on that day); null when it refused for something else.
+ */
+export function payReasonsOf(err: unknown): string[] | null {
+  if (!isAPIError(err) || err.code !== ErrCode.FailedPrecondition) return null;
+  const reasons: unknown = err.details?.payReasons;
+  return Array.isArray(reasons) && reasons.length && reasons.every((r) => typeof r === "string") ? (reasons as string[]) : null;
+}
+
+/** What Mark paid still lacks: while something is against paying, why it was paid all the same. */
+export const payReasonProblem = (reasons: readonly string[], reason: string): string | null =>
+  reasons.length && !reason.trim() ? "Say why it was paid all the same" : null;
 
 export const haulierInvoiceHref = (id: string) => `/trucking/haulier-invoices/${id}`;
 

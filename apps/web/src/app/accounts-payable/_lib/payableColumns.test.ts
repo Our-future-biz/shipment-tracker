@@ -63,6 +63,7 @@ const haulier = (over: Partial<PayableHaulier> = {}): PayableHaulier => ({
   claimed: 0,
   refs: ["TCZ2026000022"],
   daysOverdue: 0,
+  payReasons: [],
   ...over,
 });
 

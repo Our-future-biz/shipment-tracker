@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Alert, DatePicker, Modal, Spin, Tooltip } from "antd";
+import { Alert, DatePicker, Input, Modal, Spin, Tooltip } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { DownloadOutlined } from "@ant-design/icons";
 import { apiErrorMessage, isNotFound } from "@/lib/api";
@@ -21,7 +21,20 @@ import { formatBankAccount } from "../../_lib/bankAccounts";
 import { tripHref } from "../../_lib/consignments";
 import { truckingFileSource } from "../../_lib/fileSource";
 import { TERMS } from "../../_lib/glossary";
-import { INVOICE_STATUS_CHIP, TARGET_KIND_LABELS, approveHint, differenceText, haulierVatCardHref, invoiceDecisionState, paymentState, resaveRequest, resaveState, vatBlockers } from "../../_lib/haulierInvoices";
+import {
+  INVOICE_STATUS_CHIP,
+  TARGET_KIND_LABELS,
+  approveHint,
+  differenceText,
+  haulierVatCardHref,
+  invoiceDecisionState,
+  payReasonProblem,
+  payReasonsOf,
+  paymentState,
+  resaveRequest,
+  resaveState,
+  vatBlockers,
+} from "../../_lib/haulierInvoices";
 import { readUpload, uploadProblem } from "../../_lib/uploads";
 import { isTruckingManager } from "../../_lib/roles";
 import { formatMoney } from "../../_lib/tariffs";
@@ -65,6 +78,9 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
   const [paying, setPaying] = useState(false);
   const [dialog, setDialog] = useState<"approve" | "reject" | "pay" | "unpay" | null>(null);
   const [paidOn, setPaidOn] = useState<Dayjs | null>(null);
+  // Why it may not be paid (Owl Council 3, D14 (a), H1): the server's refusal for the day chosen, else today's.
+  const [refusedReasons, setRefusedReasons] = useState<string[] | null>(null);
+  const [payReason, setPayReason] = useState("");
   const preview = useFilePreview();
 
   if (isLoading) {
@@ -105,7 +121,8 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
     }
   };
   const payment = paymentState(inv, isTruckingManager(user));
-  const fixes = haulier && inv.status === "BLOCKED" ? vatBlockers(haulier.profile, inv.bankAccount) : [];
+  const payReasons = refusedReasons ?? inv.payReasons;
+  const fixes = haulier && inv.status === "BLOCKED" ? vatBlockers(haulier.profile, inv.bankAccount, { dic: haulier.dic, country: haulier.country }) : [];
   const check = inv.bankAccountCheck;
   const report = (what: string) => (e: unknown) => {
     toast.error(`${what}: ${apiErrorMessage(e)}`);
@@ -199,6 +216,8 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
                   primary
                   onClick={() => {
                     setPaidOn(dayjs(businessToday()));
+                    setRefusedReasons(null);
+                    setPayReason("");
                     setDialog("pay");
                   }}
                 />
@@ -263,6 +282,26 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
             type="success"
             showIcon
             message={`Approved by ${inv.approval.byName} on ${businessDateTime(inv.approval.at)}${inv.approval.reason ? `: “${inv.approval.reason}”` : ""}`}
+          />
+        )}
+        {inv.status === "APPROVED" && !inv.payment && inv.payReasons.length > 0 && (
+          <Alert
+            className="mt-3"
+            type="error"
+            showIcon
+            message="Do not pay yet"
+            description={
+              <div className="flex flex-col gap-1.5">
+                <ul className="m-0 pl-5">
+                  {inv.payReasons.map((r) => (
+                    <li key={r}>{r}</li>
+                  ))}
+                </ul>
+                <Link href={haulierVatCardHref(inv.haulierCustomerId)} className={`${LINK} font-semibold`}>
+                  Open {inv.haulierName}&apos;s VAT register card
+                </Link>
+              </div>
+            }
           />
         )}
         {inv.rejection && (
@@ -383,24 +422,55 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
         <Modal
           open
           title={`Mark ${inv.invoiceNumber} paid`}
-          okText="Mark paid"
+          okText={payReasons.length ? "Note the payment anyway" : "Mark paid"}
+          okButtonProps={{ disabled: !paidOn || !!payReasonProblem(payReasons, payReason), danger: payReasons.length > 0 }}
           onCancel={() => setDialog(null)}
-          okButtonProps={{ disabled: !paidOn }}
           // Sent once: a second click while it saves does nothing (m11).
           confirmLoading={paying}
           onOk={() => {
             if (paying) return;
             setPaying(true);
-            markPaid(paidOn!.format("YYYY-MM-DD"))
+            markPaid({ paidOn: paidOn!.format("YYYY-MM-DD"), ...(payReasons.length ? { reason: payReason.trim() } : {}) })
               .then(() => {
                 setDialog(null);
                 toast.success(`${inv.invoiceNumber} noted as paid`);
               })
               // The dialog stays open by itself: only the toast, nothing thrown into an unhandled rejection.
-              .catch(report("Could not note the payment"))
+              // Refused for the day chosen: its reasons are shown and a reason asked.
+              .catch((e: unknown) => {
+                const reasons = payReasonsOf(e);
+                if (reasons) setRefusedReasons(reasons);
+                report("Could not note the payment")(e);
+              })
               .finally(() => setPaying(false));
           }}
         >
+          {payReasons.length > 0 && (
+            <Alert
+              type="error"
+              showIcon
+              className="mb-3"
+              message="Not to be paid yet"
+              description={
+                <div className="flex flex-col gap-2">
+                  <ul className="m-0 pl-5">
+                    {payReasons.map((r) => (
+                      <li key={r}>{r}</li>
+                    ))}
+                  </ul>
+                  <span>If it was paid already, note it with the reason: the invoice&apos;s history keeps it.</span>
+                  <Input.TextArea
+                    aria-label="Why it was paid all the same"
+                    rows={2}
+                    maxLength={500}
+                    placeholder="Why it was paid all the same (required)"
+                    value={payReason}
+                    onChange={(e) => setPayReason(e.target.value)}
+                  />
+                </div>
+              }
+            />
+          )}
           {haulier?.profile.vatUnreliable && (
             // The payment is made outside this system, so it is not refused; paying an unreliable VAT payer
             // can make us liable for its VAT (ručení za DPH, K16).
@@ -419,7 +489,11 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
             aria-label="Paid on"
             format="DD.MM.YYYY"
             value={paidOn}
-            onChange={setPaidOn}
+            onChange={(d) => {
+              setPaidOn(d);
+              // Worked out again by the server for the new day.
+              setRefusedReasons(null);
+            }}
             disabledDate={(d) => d.isAfter(dayjs(businessToday()), "day")}
             allowClear={false}
           />

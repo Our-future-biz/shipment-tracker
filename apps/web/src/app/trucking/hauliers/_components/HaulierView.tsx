@@ -26,6 +26,7 @@ import { HaulierBlockDialog } from "./HaulierBlockDialog";
 import { HaulierLanesTable } from "./HaulierLanesTable";
 import { HaulierPortalUsers } from "./HaulierPortalUsers";
 import { BackLink } from "@/components/BackLink";
+import { confirmationNote } from "@/app/customers/_lib/bankConfirmation";
 
 type ProfileDraft = Omit<HaulierUpdate, "version" | "preferredLanes"> & { preferredLanes: LaneDraft[] };
 
@@ -311,18 +312,26 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
                   <span>Last checked: {draft.vatCheckedAt ? formatDate(draft.vatCheckedAt) : "never"}</span>
                 </div>
                 <HaulierBankAccounts accounts={draft.bankAccounts ?? []} onChange={() => undefined} readOnly />
-                {bankHold && (
+                {bankHold ? (
                   <Alert
                     type="warning"
                     showIcon
                     message={`Bank accounts changed${p.bankAccountsChangedBy ? ` by ${p.bankAccountsChangedBy}` : ""} on ${businessDateTime(p.bankAccountsChangedAt!)}`}
-                    description={`Until ${businessDateTime(bankHold)} an invoice from this haulier is never approved automatically, even on an exact match: a manager approves it.`}
+                    description={`${confirmationNote(p.bankAccountsConfirmation, p.bankAccountsConfirmedBy)} Until ${businessDateTime(bankHold)} an invoice from this haulier is never approved automatically, even on an exact match: a manager approves it.`}
                   />
+                ) : (
+                  p.bankAccountsChangedAt && (
+                    <p className={`m-0 ${HINT}`}>
+                      Last account added{p.bankAccountsChangedBy ? ` by ${p.bankAccountsChangedBy}` : ""} on {businessDateTime(p.bankAccountsChangedAt)}.{" "}
+                      {confirmationNote(p.bankAccountsConfirmation, p.bankAccountsConfirmedBy)}
+                    </p>
+                  )
                 )}
                 <p className={`m-0 ${HINT}`}>
-                  Checked by hand in the VAT register for now; a check older than 30 days shows a warning. A haulier invoice is blocked while the haulier is an unreliable VAT
-                  payer, its account is not published, or the invoice&apos;s account is not one listed here. For 30 days after an account is added - and always when the
-                  user who added it enters the invoice - an exact match waits for a manager&apos;s approval.
+                  Checked by hand in the VAT register for now; a check older than 30 days shows a warning, and a payment is approved and paid only with a check made on or
+                  after the invoice&apos;s DUZP and within the last 7 days. A haulier invoice is blocked while the haulier is an unreliable VAT payer, its account is not
+                  published, or the invoice&apos;s account is not one listed here; a Czech VAT payer is paid only into a Czech account. For 30 days after an account is
+                  added - and always when the user who added it enters the invoice - an exact match waits for a manager&apos;s approval.
                 </p>
               </div>
             </SectionCard>

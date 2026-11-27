@@ -2,7 +2,23 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
-import { approvalPapersRefusal, APPROVE_NEEDS_PAPERS, cleanInvoiceInput, COPY_NEEDED, dueDateNote, DUZP_NEEDED, ourDueDate, paperHolds, vatRegimeHolds } from "../lib/haulierInvoiceRules";
+import {
+  approvalPapersRefusal,
+  APPROVE_NEEDS_PAPERS,
+  cleanInvoiceInput,
+  COPY_NEEDED,
+  czechVatPayer,
+  dueDateNote,
+  DUZP_NEEDED,
+  invoiceBlockReasons,
+  isCzechAccount,
+  ourDueDate,
+  paperHolds,
+  paymentReasons,
+  vatCheckRefusal,
+  vatRegimeHolds,
+  type VatProfile,
+} from "../lib/haulierInvoiceRules";
 
 // Owl Council 3, step 3 part 2 (D16, F7, D12): the invoice's own papers and our due date. Pure rules.
 
@@ -53,5 +69,50 @@ describe("our due date", () => {
     expect(cleanInvoiceInput({ ...base, receivedOn: "2026-10-11" }, "2026-10-15").receivedOn).toBe("2026-10-11");
     expect(() => cleanInvoiceInput({ ...base, receivedOn: "2026-10-09" }, "2026-10-15")).toThrow("The day we received the invoice cannot be before its issue date");
     expect(() => cleanInvoiceInput({ ...base, receivedOn: "2026-10-16" }, "2026-10-15")).toThrow("The day we received the invoice cannot be after today");
+  });
+});
+
+// Owl Council 3, step 3 part 3a (D14 (a); F2 · H1 · C6): the VAT register's tests for a Czech VAT payer only,
+// and its check on time - on or after the DUZP, within 7 days, and again for the day paid.
+describe("the VAT register", () => {
+  const ok: VatProfile = { vatUnreliable: false, bankAccountPublished: true, bankAccounts: ["19-2000145399/0800"], blocked: false, blockReason: "", vatCheckedAt: "2026-11-20" };
+  const DE = { dic: "DE811907980", country: "DE" };
+  const IBAN_DE = "DE89370400440532013000";
+
+  it("applies to a Czech VAT payer, and to one whose VAT id is not known", () => {
+    expect(czechVatPayer(null)).toBe(true);
+    expect(czechVatPayer({ dic: "", country: "" })).toBe(true);
+    expect(czechVatPayer(CZ)).toBe(true);
+    expect(czechVatPayer({ dic: "", country: "CZ" })).toBe(false);
+    expect(czechVatPayer(DE)).toBe(false);
+  });
+
+  it("knows a Czech account in every spelling from one abroad", () => {
+    expect(isCzechAccount("19-2000145399/0800")).toBe(true);
+    expect(isCzechAccount("CZ65 0800 0000 1920 0014 5399")).toBe(true);
+    expect(isCzechAccount(IBAN_DE)).toBe(false);
+  });
+
+  it("blocks a Czech VAT payer paid abroad, and leaves a foreign haulier's own account alone", () => {
+    expect(invoiceBlockReasons(ok, IBAN_DE, CZ)).toEqual([`Bank account ${IBAN_DE} is not a Czech account: paying a Czech VAT payer into an account abroad makes us liable for its VAT`]);
+    expect(invoiceBlockReasons({ ...ok, bankAccountPublished: false, bankAccounts: [] }, IBAN_DE, DE)).toEqual([]);
+    expect(invoiceBlockReasons({ ...ok, bankAccountPublished: false }, "19-2000145399/0800", { dic: "", country: "CZ" })).toEqual([]);
+    // Unreliable and blocked count for everybody.
+    expect(invoiceBlockReasons({ ...ok, vatUnreliable: true, blocked: true }, IBAN_DE, DE)).toHaveLength(2);
+  });
+
+  it("covers an approval when checked on or after the DUZP and within 7 days", () => {
+    expect(vatCheckRefusal("2026-11-20", "2026-11-19", "2026-11-27", CZ)).toBeNull();
+    expect(vatCheckRefusal(null, null, "2026-11-27", CZ)).toMatch(/^The VAT register has never been checked/);
+    expect(vatCheckRefusal("2026-11-18", "2026-11-19", "2026-11-20", CZ)).toMatch(/before the invoice's DUZP/);
+    expect(vatCheckRefusal("2026-11-19", null, "2026-11-27", CZ)).toMatch(/more than 7 days ago/);
+    expect(vatCheckRefusal(null, null, "2026-11-27", DE)).toBeNull();
+  });
+
+  it("is asked again for the day paid, with what blocks a payment now", () => {
+    expect(paymentReasons(ok, "19-2000145399/0800", CZ, "2026-11-27")).toEqual([]);
+    expect(paymentReasons(ok, "19-2000145399/0800", CZ, "2026-11-28")).toEqual([expect.stringMatching(/more than 7 days before the payment/)]);
+    expect(paymentReasons({ ...ok, vatUnreliable: true }, "19-2000145399/0800", CZ, "2026-11-21")).toEqual([expect.stringMatching(/unreliable VAT payer/)]);
+    expect(paymentReasons({ ...ok, vatCheckedAt: null }, IBAN_DE, DE, "2026-11-27")).toEqual([]);
   });
 });

@@ -302,6 +302,13 @@
       "when": 1795714130787,
       "tag": "0042_customer_screening",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1795750462232,
+      "tag": "0043_supplier_bank_confirmation",
+      "breakpoints": true
     }
   ]
 }

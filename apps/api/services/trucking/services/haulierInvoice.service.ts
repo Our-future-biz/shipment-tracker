@@ -45,6 +45,8 @@ import {
   OPEN_STATUSES,
   approvalPapersRefusal,
   dueDateNote,
+  paymentReasons,
+  vatCheckRefusal,
   ourDueDate,
   paperHolds,
   podHolds,
@@ -52,6 +54,7 @@ import {
   type CleanInvoice,
   type HaulierVatParty,
   type PodProof,
+  type VatIdentity,
 } from "../lib/haulierInvoiceRules";
 import { realCosts, type RealTarget, type TargetJob } from "../lib/haulierInvoiceReal";
 import { eurRate } from "./rate.service";
@@ -101,6 +104,13 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 /** A haulier with a VAT id is a VAT payer; one whose VAT details could not be read is taken as one (its DUZP is asked). */
 const vatPayer = (party: HaulierVatParty | null): boolean => (party ? !!party.dic.trim() : true);
 
+/** The VAT id and country an invoice was saved with; null when not known (one saved before migration 0019). */
+const identityOf = (r: { haulierVatId?: string | null; haulierCountry?: string | null }): VatIdentity | null =>
+  r.haulierVatId || r.haulierCountry ? { dic: r.haulierVatId ?? "", country: r.haulierCountry ?? "" } : null;
+
+/** The VAT id and country to keep on the invoice from the Customer Database's answer ("" when it gave none). */
+const identityValues = (party: HaulierVatParty | null) => ({ haulierVatId: party?.dic.trim() ?? "", haulierCountry: party?.country.trim().toUpperCase() ?? "" });
+
 /** The invoice's gross total in CZK: an EUR one at the ČNB rate of its DUZP (or issue day); null when the rate could not be read. */
 async function grossCzk(clean: CleanInvoice): Promise<number | null> {
   if (clean.currency === "CZK") return clean.totalGross;
@@ -145,7 +155,8 @@ function sameRealTargets(planned: (RealTarget | null)[], now: (RealTarget | null
 /** The invoice as shown: an open one with its status and block reasons worked out against the haulier's profile now. */
 function toInvoice({ invoice: r, lines }: StoredInvoice, profile: HaulierProfile | null, trackingSince: Date | null): HaulierInvoice {
   const open = OPEN_STATUSES.includes(r.status);
-  const blockReasons = open ? invoiceBlockReasons(profile, r.bankAccount) : r.blockReasons;
+  const party = identityOf(r);
+  const blockReasons = open ? invoiceBlockReasons(profile, r.bankAccount, party) : r.blockReasons;
   const status = currentStatus(r.status, r.totalNet, lines, blockReasons);
   return {
     id: r.id,
@@ -178,6 +189,7 @@ function toInvoice({ invoice: r, lines }: StoredInvoice, profile: HaulierProfile
     status,
     blockReasons,
     holdReasons: open || r.status === "APPROVED" ? (r.holdReasons ?? []) : [],
+    payReasons: r.status === "APPROVED" && !r.paidOn ? paymentReasons(profile, r.bankAccount, party, businessDay(new Date())) : [],
     approval: r.approvedAt ? { byName: r.approvedBy ?? "", at: r.approvedAt.toISOString(), reason: r.approvalReason ?? "" } : null,
     rejection: r.rejectedAt ? { byName: r.rejectedBy ?? "", at: r.rejectedAt.toISOString(), reason: r.rejectReason ?? "" } : null,
     payment: r.paidOn ? { paidOn: r.paidOn, byName: r.paidBy ?? "", at: r.paidAt ? r.paidAt.toISOString() : "" } : null,
@@ -221,6 +233,7 @@ function toFact(inv: HaulierInvoice): HaulierInvoiceFact {
     gross: inv.totalGross,
     status: inv.status,
     blockReasons: inv.blockReasons,
+    payReasons: inv.payReasons,
     approvedAt: inv.approval?.at ?? null,
     approvedBy: inv.approval?.byName ?? "",
     rejectedAt: inv.rejection?.at ?? null,
@@ -558,8 +571,10 @@ class HaulierInvoiceService {
     party: HaulierVatParty | null,
     proofHolds: string[],
   ) {
-    const blockReasons = invoiceBlockReasons(profile, clean.bankAccount);
+    const blockReasons = invoiceBlockReasons(profile, clean.bankAccount, party);
+    const vatCheck = vatCheckRefusal(profile?.vatCheckedAt ?? null, clean.duzp, businessDay(new Date()), party);
     const holdReasons = [
+      ...(vatCheck ? [vatCheck] : []),
       ...autoApprovalHolds(profile, enteredBy, new Date(), resolved.filter((r) => r.repriced).map((r) => r.ref)),
       ...vatRegimeHolds(party, clean.vatAmount, clean.totalNet, clean.currency),
       ...proofHolds,
@@ -610,6 +625,7 @@ class HaulierInvoiceService {
             haulierName,
             ...header,
             ...dueDates(clean, profile),
+            ...identityValues(party),
             bankAccountPublished: published,
             status: match.status,
             blockReasons,
@@ -675,6 +691,7 @@ class HaulierInvoiceService {
         const row = await haulierInvoiceRepository.update(tx, companyId, cur.invoice.id, input.version, EDITABLE, {
           ...header,
           ...dueDates(clean, profile),
+          ...identityValues(party),
           bankAccountPublished: published,
           status: match.status,
           blockReasons,
@@ -712,7 +729,8 @@ class HaulierInvoiceService {
     if (!cur.lines.length) throw APIError.failedPrecondition("The invoice has no lines");
     const haulierId = cur.invoice.haulierCustomerId;
     // No payment without the invoice's copy and - from a VAT payer - its DUZP (Owl Council 3, F7).
-    const papers = approvalPapersRefusal({ hasCopy: !!cur.invoice.fileStorageKey, duzp: cur.invoice.duzp, vatPayer: vatPayer(await this.vatParty(haulierId)) });
+    const party = await this.vatParty(haulierId);
+    const papers = approvalPapersRefusal({ hasCopy: !!cur.invoice.fileStorageKey, duzp: cur.invoice.duzp, vatPayer: vatPayer(party) });
     if (papers) throw APIError.failedPrecondition(papers);
     const by = await userName(actor.userID);
     // The real cost is planned before the transaction: the plan asks Shipments for the jobs'
@@ -727,10 +745,13 @@ class HaulierInvoiceService {
       // Worked out again under the haulier's lock: a claim decided, a price changed or the VAT
       // profile fixed (or broken) since the save counts - the payment is approved on today's figures.
       profile = await this.profile(companyId, haulierId);
-      const blockReasons = invoiceBlockReasons(profile, cur.invoice.bankAccount);
+      const blockReasons = invoiceBlockReasons(profile, cur.invoice.bankAccount, party);
       if (blockReasons.length) {
         throw APIError.failedPrecondition(`Payment cannot be approved (Czech VAT joint liability): ${blockReasons.join("; ")}`).withDetails({ blockReasons });
       }
+      // The VAT register checked on or after the DUZP and within 7 days (Owl Council 3, D14 (a)).
+      const vatCheck = vatCheckRefusal(profile?.vatCheckedAt ?? null, cur.invoice.duzp, businessDay(new Date()), party);
+      if (vatCheck) throw APIError.failedPrecondition(vatCheck);
       // Four eyes: who entered the invoice, or last changed the haulier's bank accounts, can't approve its payment.
       if (actor.userID && (savers(cur.invoice).includes(actor.userID) || actor.userID === profile?.bankAccountsChangedByUserId)) {
         throw APIError.permissionDenied(FOUR_EYES);
@@ -748,6 +769,7 @@ class HaulierInvoiceService {
       const row = await haulierInvoiceRepository.update(tx, companyId, cur.invoice.id, cur.invoice.version, APPROVABLE, {
         status: "APPROVED",
         blockReasons: [],
+        ...identityValues(party),
         bankAccountPublished: bankAccountCheck(profile, cur.invoice.bankAccount).published,
         approvedAt: new Date(),
         approvedByUserId: actor.userID || null,
@@ -768,7 +790,7 @@ class HaulierInvoiceService {
    * invoice's issue day; today when not given). There is no accounting link yet: this is what "paid" means
    * (Council Outlay 7, step 6b, E7).
    */
-  async markPaid(actor: Actor, id: string, paidOn: unknown): Promise<HaulierInvoice> {
+  async markPaid(actor: Actor, id: string, paidOn: unknown, reason?: unknown): Promise<HaulierInvoice> {
     requireManager(actor.role, "note a haulier invoice as paid");
     const companyId = actor.companyID;
     const today = businessDay(new Date());
@@ -778,6 +800,14 @@ class HaulierInvoiceService {
     if (cur.invoice.status !== "APPROVED") throw APIError.failedPrecondition("Only an approved invoice can be paid");
     if (cur.invoice.paidOn) throw APIError.failedPrecondition(`The invoice was already noted as paid on ${cur.invoice.paidOn}`);
     if (day < cur.invoice.issueDate) throw APIError.invalidArgument(`The day it was paid cannot be before the invoice was issued (${cur.invoice.issueDate})`);
+    // Checked again on the day paid (Owl Council 3, D14 (a), H1): the haulier's VAT status and account as
+    // they are now, and a VAT register check of the last 7 days. A payment made already despite them is
+    // noted with the manager's reason, which the history keeps.
+    const reasons = paymentReasons(await this.profile(companyId, cur.invoice.haulierCustomerId), cur.invoice.bankAccount, identityOf(cur.invoice), day);
+    const why = reasons.length && typeof reason === "string" && reason.trim() ? cleanReason(reason, "payment") : null;
+    if (reasons.length && !why) {
+      throw APIError.failedPrecondition(`Before noting the payment: ${reasons.join("; ")}. If it was paid already, note it with the reason`).withDetails({ payReasons: reasons });
+    }
     const by = await userName(actor.userID);
     await inTx(async (tx) => {
       const row = await haulierInvoiceRepository.update(tx, companyId, cur.invoice.id, cur.invoice.version, ["APPROVED"], {
@@ -787,7 +817,16 @@ class HaulierInvoiceService {
         paidBy: by,
       });
       if (!row) throw APIError.aborted(INVOICE_CONFLICT);
-      await this.event(tx, companyId, actor, by, "haulier_invoice_paid", row, `Haulier invoice ${row.invoiceNumber} paid on ${day}: ${row.totalGross.toFixed(2)} ${row.currency}`);
+      await this.event(
+        tx,
+        companyId,
+        actor,
+        by,
+        "haulier_invoice_paid",
+        row,
+        `Haulier invoice ${row.invoiceNumber} paid on ${day}: ${row.totalGross.toFixed(2)} ${row.currency}${why ? ` - although: ${reasons.join("; ")}` : ""}`,
+        why ?? undefined,
+      );
     });
     return this.get(actor, id);
   }

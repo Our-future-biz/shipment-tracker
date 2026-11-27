@@ -85,7 +85,7 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
   const warnings = paperWarnings({ hasFile: !!file, duzp, dic: haulier?.dic ?? "", currency: header.currency, totalGross: header.totalGross });
   const fileProblem = file ? uploadProblem(file, { imagesAndPdfOnly: true }) : null;
   const problems = [...entryProblems(haulierId, effectiveHeader, lines), ...(fileProblem ? [fileProblem] : [])];
-  const blockers = haulier ? vatBlockers(haulier.profile, header.bankAccount) : [];
+  const blockers = haulier ? vatBlockers(haulier.profile, header.bankAccount, { dic: haulier.dic, country: haulier.country }) : [];
 
   const handleOk = async () => {
     if (!haulierId || !effectiveHeader.issueDate) return;

@@ -11435,6 +11435,12 @@ export namespace controllers {
          * The day it was paid, YYYY-MM-DD; today when left out
          */
         paidOn?: string
+
+        /**
+         * Needed only while the invoice says why it may not be paid (its payReasons, worked out on the day
+         * paid): why it was paid all the same. Kept in its history (Owl Council 3, D14 (a), H1).
+         */
+        reason?: string
     }
 
     export interface HaulierInvoiceReasonRequest {
@@ -14454,6 +14460,16 @@ export namespace controllers {
          * a haulier whose terms Trucking holds is refused without it: it was made from values the page did not show.
          */
         fromTrucking?: boolean
+
+        /**
+         * How an account added in this save was confirmed (e.g. called back on a number we already had): needed when one is added.
+         */
+        bankAccountConfirmation?: string
+
+        /**
+         * Who confirmed it (a name): needed when an account is added.
+         */
+        bankAccountConfirmedBy?: string
     }
 
     export interface SupplierTermsSetResponse {
@@ -21015,6 +21031,11 @@ export namespace interfaces {
         dic: string
         city: string
         /**
+         * ISO country of the company, as the Customer Database has it ("" when not set): with dic, whether it is a Czech VAT payer
+         */
+        country: string
+
+        /**
          * Defaults when none is saved yet (version 0)
          */
         profile: HaulierProfile
@@ -21092,6 +21113,13 @@ export namespace interfaces {
          * Why an exact match was not approved automatically (NEEDS_APPROVAL): a recent bank-account change, the same user, a repriced trip; a manager decides
          */
         holdReasons: string[]
+
+        /**
+         * An approved invoice not paid yet: why it may not be paid today, worked out now (Owl Council 3, D14
+         * (a), H1) - the haulier's VAT status or account changed since the approval, or its VAT register check
+         * is more than 7 days old. [] otherwise.
+         */
+        payReasons: string[]
 
         approval: {
             byName: string
@@ -21319,6 +21347,12 @@ export namespace interfaces {
 
         bankAccountsChangedBy: string | null
         bankAccountsChangedByUserId: string | null
+        /**
+         * How that account was confirmed (e.g. called back a number we already had) and who confirmed it; "" = not recorded.
+         */
+        bankAccountsConfirmation: string
+
+        bankAccountsConfirmedBy: string
         /**
          * ISO: 30 days after the last bank-account change; until then an exact-match invoice waits for a manager. null = never changed
          */
@@ -24074,6 +24108,10 @@ export namespace interfaces {
         claimed: number
         refs: string[]
         daysOverdue: number
+        /**
+         * An approved invoice not paid yet: why Trucking says it may not be paid today (VAT register, account); [] otherwise
+         */
+        payReasons: string[]
     }
 
     /**
@@ -29817,6 +29855,12 @@ export namespace interfaces {
         bankAccountsChangedAt: string | null
 
         bankAccountsChangedBy: string
+        /**
+         * How that account was confirmed (e.g. called back a number we already had) and who confirmed it; "" when not recorded.
+         */
+        bankAccountsConfirmation: string
+
+        bankAccountsConfirmedBy: string
     }
 
     /**

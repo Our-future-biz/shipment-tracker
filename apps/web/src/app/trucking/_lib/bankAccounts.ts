@@ -73,6 +73,9 @@ function comparable(input: string): string {
   return normaliseBankAccount(`${value.slice(8, 14)}-${value.slice(14)}/${value.slice(4, 8)}`);
 }
 
+/** A Czech account, in the Czech form or as a Czech IBAN; any other IBAN is an account abroad (the server's isCzechAccount). */
+export const isCzechAccount = (account: string): boolean => /\/\d{4}$/.test(comparable(account));
+
 /** Whether an account is one of the published ones, however either is spelled (a Czech IBAN equals its Czech form). */
 export const isPublishedAccount = (account: string, published: readonly string[]) => {
   const value = comparable(account);

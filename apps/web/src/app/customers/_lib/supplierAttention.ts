@@ -5,6 +5,7 @@ import type { CustomerItem } from "@/hooks/useCustomers";
 import { addDays, businessDayOf, formatDate } from "@/lib/date";
 import { REASON_REQUIRED_UP_TO } from "@/lib/supplierRating";
 import type { AttentionItem } from "./customerAttention";
+import { confirmationNote } from "./bankConfirmation";
 import { DATED_DOCUMENT_TYPES } from "./constants";
 import { hasSupplierRole } from "./customerListViews";
 
@@ -167,7 +168,7 @@ export function buildSupplierAttention(input: SupplierAttentionInput): Attention
       key: "bank-account-added",
       severity: "warning",
       title: "Bank account added recently",
-      detail: `On ${formatDate(added)}${terms.bankAccountsChangedBy ? ` by ${terms.bankAccountsChangedBy}` : ""}: check a payment to it twice.`,
+      detail: `On ${formatDate(added)}${terms.bankAccountsChangedBy ? ` by ${terms.bankAccountsChangedBy}` : ""}: check a payment to it twice. ${confirmationNote(terms.bankAccountsConfirmation ?? "", terms.bankAccountsConfirmedBy ?? "")}`,
       tab: "finance",
     });
   }

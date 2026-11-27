@@ -26,6 +26,9 @@ const input = (over = {}) => ({
   bankAccountPublished: true,
   vatCheckedAt: "2026-11-01",
   bankAccounts: ["CZ65 0800 0000 1920 0014 5399"],
+  // How the added account was confirmed, and by whom (Owl Council 3, F2·H1·C6).
+  bankAccountConfirmation: "Called back +420 601 222 333, the number on our framework agreement",
+  bankAccountConfirmedBy: "Jana Nováková",
   ...over,
 });
 // A company whose terms were never set: every one as a new company has it.
@@ -64,7 +67,8 @@ const fullRow = () => ({
   totalRevenue: 0, totalProfit: 0, totalShipments: 0, lastActivityDate: null, supplierRating: null, supplierRatingReason: "", supplierRatingBy: "",
   supplierRatingByUserId: null, supplierRatingAt: null, supplierPaymentDays: 30, supplierCurrency: "EUR", supplierVatUnreliable: false,
   supplierBankAccountPublished: true, supplierVatCheckedAt: "2026-11-01", supplierBankAccounts: ["19-2000145399/0800"], supplierBankAccountsChangedAt: null,
-  supplierBankAccountsChangedByUserId: null, supplierBankAccountsChangedBy: "", createdAt: new Date(), updatedAt: new Date(), deletedAt: null,
+  supplierBankAccountsChangedByUserId: null, supplierBankAccountsChangedBy: "", supplierBankAccountsConfirmation: "", supplierBankAccountsConfirmedBy: "",
+  createdAt: new Date(), updatedAt: new Date(), deletedAt: null,
 });
 
 describe("a supplier's terms and checks", () => {
@@ -117,10 +121,21 @@ describe("a supplier's terms and checks", () => {
     expect(termsSet).toHaveBeenCalledWith({
       customerId: "c1",
       terms: { paymentDays: 30, currency: "EUR", vatUnreliable: false, bankAccountPublished: true, vatCheckedAt: "2026-11-01", bankAccounts: ["19-2000145399/0800"] },
-      bankAccountsChange: { at: "2026-11-04T09:00:00.000Z", byUserId: "u1", by: "jana@ourfuture.biz" },
+      bankAccountsChange: {
+        at: "2026-11-04T09:00:00.000Z",
+        byUserId: "u1",
+        by: "jana@ourfuture.biz",
+        how: "Called back +420 601 222 333, the number on our framework agreement",
+        confirmedBy: "Jana Nováková",
+      },
       byName: "jana@ourfuture.biz",
     });
-    expect(written).toEqual(expect.objectContaining({ supplierBankAccountsChangedBy: "jana@ourfuture.biz", supplierBankAccountsChangedAt: new Date("2026-11-04T09:00:00Z") }));
+    expect(written).toEqual(expect.objectContaining({
+      supplierBankAccountsChangedBy: "jana@ourfuture.biz",
+      supplierBankAccountsChangedAt: new Date("2026-11-04T09:00:00Z"),
+      supplierBankAccountsConfirmation: "Called back +420 601 222 333, the number on our framework agreement",
+      supplierBankAccountsConfirmedBy: "Jana Nováková",
+    }));
 
     written = undefined;
     termsSet.mockRejectedValue(new Error("trucking down"));
@@ -137,10 +152,39 @@ describe("a supplier's terms and checks", () => {
   });
 });
 
+describe("a new bank account's confirmation (Owl Council 3, F2·H1·C6)", () => {
+  it("is needed whenever a save adds an account, for a haulier and for any other supplier: nothing is sent or kept without it", async () => {
+    for (const roles of [["haulier"], ["rail_operator"]]) {
+      current = company({ roles });
+      for (const missing of [{ bankAccountConfirmation: "" }, { bankAccountConfirmedBy: "   " }, { bankAccountConfirmation: undefined, bankAccountConfirmedBy: undefined }]) {
+        await expect(supplierTermsService.set("co", "c1", MANAGER, input(missing))).rejects.toThrow(/needs its confirmation: say how it was confirmed .* and who confirmed it/);
+      }
+    }
+    expect(termsSet).not.toHaveBeenCalled();
+    expect(written).toBeUndefined();
+  });
+
+  it("is not asked when no account is added: the same accounts, or one taken off", async () => {
+    current = company({ supplierPaymentDays: 30, supplierBankAccounts: ["19-2000145399/0800", "DE89370400440532013000"] });
+    await supplierTermsService.set("co", "c1", MANAGER, input({ bankAccountConfirmation: undefined, bankAccountConfirmedBy: undefined, bankAccounts: ["19-2000145399/0800"] }));
+    expect(termsSet).toHaveBeenCalledWith(expect.objectContaining({ bankAccountsChange: null }));
+    expect(written).not.toHaveProperty("supplierBankAccountsConfirmation");
+  });
+
+  it("is kept trimmed, at most 300 characters for how and 120 for who", async () => {
+    await supplierTermsService.set("co", "c1", MANAGER, input({ bankAccountConfirmation: "  Called back the known number  ", bankAccountConfirmedBy: " Eva " }));
+    expect(written).toEqual(expect.objectContaining({ supplierBankAccountsConfirmation: "Called back the known number", supplierBankAccountsConfirmedBy: "Eva" }));
+    expect(termsSet.mock.calls[0][0].bankAccountsChange).toMatchObject({ how: "Called back the known number", confirmedBy: "Eva" });
+    await expect(supplierTermsService.set("co", "c1", MANAGER, input({ bankAccountConfirmation: "x".repeat(301) }))).rejects.toThrow(/at most 300/);
+    await expect(supplierTermsService.set("co", "c1", MANAGER, input({ bankAccountConfirmedBy: "x".repeat(121) }))).rejects.toThrow(/at most 120/);
+  });
+});
+
 describe("a haulier whose terms were never saved here (K1)", () => {
   const truckingCopy = {
     paymentDays: 14, currency: "EUR", vatUnreliable: true, bankAccountPublished: true, vatCheckedAt: "2026-09-01",
-    bankAccounts: ["19-2000145399/0800"], bankAccountsChange: { at: "2026-10-01T08:00:00.000Z", byUserId: "u9", by: "petr@ourfuture.biz" },
+    bankAccounts: ["19-2000145399/0800"],
+    bankAccountsChange: { at: "2026-10-01T08:00:00.000Z", byUserId: "u9", by: "petr@ourfuture.biz", how: "Called back the dispatcher we know", confirmedBy: "Petr" },
   };
 
   it("starts from Trucking's copy on the first save: an account Trucking lists is not new, and when it was added there stays", async () => {
@@ -153,6 +197,9 @@ describe("a haulier whose terms were never saved here (K1)", () => {
       supplierVatUnreliable: true,
       supplierBankAccountsChangedAt: new Date("2026-10-01T08:00:00.000Z"),
       supplierBankAccountsChangedBy: "petr@ourfuture.biz",
+      // How Trucking's account was confirmed is kept too: no account is new, so none is asked.
+      supplierBankAccountsConfirmation: "Called back the dispatcher we know",
+      supplierBankAccountsConfirmedBy: "Petr",
     }));
   });
 
@@ -221,7 +268,7 @@ describe("a haulier whose terms were never saved here (K1)", () => {
   });
 
   it("are shown as Trucking holds them, until they are saved here", async () => {
-    const item = (over: Record<string, unknown> = {}) => ({ id: "c1", roles: ["haulier"], supplierTerms: { paymentDays: null, currency: null, vatUnreliable: false, bankAccountPublished: false, vatCheckedAt: "", bankAccounts: [], bankAccountsChangedAt: null, bankAccountsChangedBy: "" }, ...over }) as never;
+    const item = (over: Record<string, unknown> = {}) => ({ id: "c1", roles: ["haulier"], supplierTerms: { paymentDays: null, currency: null, vatUnreliable: false, bankAccountPublished: false, vatCheckedAt: "", bankAccounts: [], bankAccountsChangedAt: null, bankAccountsChangedBy: "", bankAccountsConfirmation: "", bankAccountsConfirmedBy: "" }, ...over }) as never;
     termsGet.mockResolvedValue({ haulier: truckingCopy });
     expect(await supplierTermsService.shown(item())).toEqual({
       fromTrucking: true,
@@ -229,6 +276,7 @@ describe("a haulier whose terms were never saved here (K1)", () => {
       terms: {
         paymentDays: 14, currency: "EUR", vatUnreliable: true, bankAccountPublished: true, vatCheckedAt: "2026-09-01",
         bankAccounts: ["19-2000145399/0800"], bankAccountsChangedAt: "2026-10-01T08:00:00.000Z", bankAccountsChangedBy: "petr@ourfuture.biz",
+        bankAccountsConfirmation: "Called back the dispatcher we know", bankAccountsConfirmedBy: "Petr",
       },
     });
     // No Trucking profile, Trucking out of reach, another supplier: the Customer Database's own.
@@ -247,19 +295,28 @@ describe("a haulier whose terms were never saved here (K1)", () => {
 
 describe("a supplier that becomes a haulier (K3)", () => {
   const railOperator = (over: Record<string, unknown> = {}) =>
-    company({ roles: ["rail_operator"], supplierPaymentDays: 45, supplierCurrency: "EUR", supplierBankAccountPublished: true, supplierVatCheckedAt: "2026-10-10", supplierBankAccounts: ["19-2000145399/0800"], ...over }) as never;
+    company({
+      roles: ["rail_operator"], supplierPaymentDays: 45, supplierCurrency: "EUR", supplierBankAccountPublished: true, supplierVatCheckedAt: "2026-10-10",
+      supplierBankAccounts: ["19-2000145399/0800"], supplierBankAccountsConfirmation: "Called back the number we had", supplierBankAccountsConfirmedBy: "Eva", ...over,
+    }) as never;
 
-  it("sends its terms to Trucking first, every account on the 30-day hold", async () => {
+  it("sends its terms to Trucking first, every account on the 30-day hold, with how the account was confirmed here", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-04T09:00:00Z"));
     const stamp = await supplierTermsService.beforeRolesChange(railOperator(), ["rail_operator", "haulier"], JANA);
     expect(termsSet).toHaveBeenCalledWith({
       customerId: "c1",
       terms: { paymentDays: 45, currency: "EUR", vatUnreliable: false, bankAccountPublished: true, vatCheckedAt: "2026-10-10", bankAccounts: ["19-2000145399/0800"] },
-      bankAccountsChange: { at: "2026-11-04T09:00:00.000Z", byUserId: "u1", by: "jana@ourfuture.biz" },
+      bankAccountsChange: { at: "2026-11-04T09:00:00.000Z", byUserId: "u1", by: "jana@ourfuture.biz", how: "Called back the number we had", confirmedBy: "Eva" },
       byName: "jana@ourfuture.biz",
     });
-    expect(stamp).toEqual({ supplierBankAccountsChangedAt: new Date("2026-11-04T09:00:00Z"), supplierBankAccountsChangedByUserId: "u1", supplierBankAccountsChangedBy: "jana@ourfuture.biz" });
+    expect(stamp).toEqual({
+      supplierBankAccountsChangedAt: new Date("2026-11-04T09:00:00Z"),
+      supplierBankAccountsChangedByUserId: "u1",
+      supplierBankAccountsChangedBy: "jana@ourfuture.biz",
+      supplierBankAccountsConfirmation: "Called back the number we had",
+      supplierBankAccountsConfirmedBy: "Eva",
+    });
   });
 
   it("is refused while its currency is not one Trucking pays in", async () => {
@@ -285,7 +342,7 @@ describe("the one-off copy from Trucking", () => {
     const terms = { paymentDays: 14, currency: "CZK", vatUnreliable: true, bankAccountPublished: false, vatCheckedAt: "2026-09-01", bankAccounts: ["19-2000145399/0800"] };
     termsList.mockResolvedValue({
       hauliers: [
-        { customerId: "new", ...terms, bankAccountsChange: { at: "2026-10-01T08:00:00.000Z", byUserId: "u9", by: "Petr" } },
+        { customerId: "new", ...terms, bankAccountsChange: { at: "2026-10-01T08:00:00.000Z", byUserId: "u9", by: "Petr", how: "Called back", confirmedBy: "Jana" } },
         { customerId: "set", ...terms, bankAccountsChange: null },
         { customerId: "gone", ...terms, bankAccountsChange: null },
       ],
@@ -316,6 +373,8 @@ describe("the one-off copy from Trucking", () => {
       supplierBankAccounts: ["19-2000145399/0800"],
       supplierBankAccountsChangedAt: new Date("2026-10-01T08:00:00.000Z"),
       supplierBankAccountsChangedBy: "Petr",
+      supplierBankAccountsConfirmation: "Called back",
+      supplierBankAccountsConfirmedBy: "Jana",
     })]);
   });
 

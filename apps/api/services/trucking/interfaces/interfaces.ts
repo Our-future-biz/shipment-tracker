@@ -164,6 +164,9 @@ export interface HaulierProfile {
   bankAccountsChangedAt: string | null;
   bankAccountsChangedBy: string | null;
   bankAccountsChangedByUserId: string | null;
+  /** How that account was confirmed (e.g. called back a number we already had) and who confirmed it; "" = not recorded. */
+  bankAccountsConfirmation: string;
+  bankAccountsConfirmedBy: string;
   /** ISO: 30 days after the last bank-account change; until then an exact-match invoice waits for a manager. null = never changed */
   bankChangeHoldUntil: string | null;
   /** Default chargeable_weight */
@@ -206,6 +209,8 @@ export interface HaulierDetail {
   ico: string;
   dic: string;
   city: string;
+  /** ISO country of the company, as the Customer Database has it ("" when not set): with dic, whether it is a Czech VAT payer */
+  country: string;
   /** Defaults when none is saved yet (version 0) */
   profile: HaulierProfile;
   status: HaulierStatus;

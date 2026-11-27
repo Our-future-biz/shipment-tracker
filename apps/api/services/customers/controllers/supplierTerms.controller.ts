@@ -22,6 +22,10 @@ interface SupplierTermsSetRequest {
    * a haulier whose terms Trucking holds is refused without it: it was made from values the page did not show.
    */
   fromTrucking?: boolean;
+  /** How an account added in this save was confirmed (e.g. called back on a number we already had): needed when one is added. */
+  bankAccountConfirmation?: string & MaxLen<300>;
+  /** Who confirmed it (a name): needed when an account is added. */
+  bankAccountConfirmedBy?: string & MaxLen<120>;
 }
 
 interface SupplierTermsSetResponse {

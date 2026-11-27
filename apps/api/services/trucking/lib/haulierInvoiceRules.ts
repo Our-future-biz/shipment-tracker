@@ -4,7 +4,7 @@ import { isUuid } from "../../../lib/uuid";
 import { accountListed, normaliseBankAccount } from "./bankAccount";
 import { splitCents } from "./costSplit";
 import { formatDay } from "./format";
-import { BANK_HOLD_DAYS, bankHoldUntil } from "./haulierRules";
+import { BANK_HOLD_DAYS, bankConfirmationNote, bankHoldUntil } from "./haulierRules";
 import type { HaulierProfile } from "../interfaces/interfaces";
 import type { HaulierInvoiceInput, HaulierInvoiceLineInput, HaulierInvoiceStatus } from "../interfaces/haulierInvoice.interfaces";
 
@@ -29,21 +29,90 @@ export const invoiceNumberKey = (n: string): string => n.replace(/\s+/g, "").toU
 /** The profile parts the VAT check reads (null = the haulier has no trucking profile). */
 export type VatProfile = Pick<HaulierProfile, "vatUnreliable" | "bankAccountPublished" | "bankAccounts" | "blocked" | "blockReason" | "vatCheckedAt">;
 
-/** Why payment of an invoice to this haulier into `bankAccount` may not be approved; empty = it may. */
-export function invoiceBlockReasons(p: VatProfile | null, bankAccount: string): string[] {
+/** The haulier's VAT id and country as an invoice keeps them (both "" when not known). */
+export interface VatIdentity {
+  dic: string;
+  country: string;
+}
+
+/**
+ * Whether the Czech VAT register's rules apply to the haulier (Owl Council 3, F2 · H1 · C6): a Czech
+ * VAT payer - a VAT id, and Czech. One whose VAT id is not known is taken as one (as before).
+ */
+export function czechVatPayer(party: VatIdentity | null): boolean {
+  if (!party || (!party.dic.trim() && !party.country.trim())) return true;
+  const dic = party.dic.trim().toUpperCase();
+  if (!dic) return false;
+  return (party.country.trim().toUpperCase() || dic.slice(0, 2) || "CZ").slice(0, 2) === "CZ";
+}
+
+/** A Czech account: normalised (a Czech IBAN too), it reads "prefix-number/bank"; any other IBAN is an account abroad. */
+export const isCzechAccount = (account: string): boolean => /\/\d{4}$/.test(normaliseBankAccount(account) ?? account);
+
+/**
+ * Why payment of an invoice to this haulier into `bankAccount` may not be approved; empty = it may.
+ * The register's tests - the account published, and Czech - hold for a Czech VAT payer only: a foreign
+ * haulier or one that is no VAT payer is not in the register (Owl Council 3, F2 · H1 · C6). `party`:
+ * the haulier's VAT id and country, null when not known (the register's tests then apply).
+ */
+export function invoiceBlockReasons(p: VatProfile | null, bankAccount: string, party: VatIdentity | null = null): string[] {
   if (!p) return ["The haulier has no trucking profile: its VAT register check is not on file"];
   const out: string[] = [];
   if (p.vatUnreliable) out.push("The haulier is listed as an unreliable VAT payer (nespolehlivý plátce DPH): paying it would make us liable for its VAT");
-  if (!p.bankAccountPublished) out.push("The haulier's bank account is not marked as published in the VAT register");
-  if (!accountListed(bankAccount, p.bankAccounts ?? [])) {
-    out.push(`Bank account ${bankAccount} is not one of the haulier's accounts published in the VAT register`);
+  if (czechVatPayer(party)) {
+    if (!isCzechAccount(bankAccount)) {
+      out.push(`Bank account ${bankAccount} is not a Czech account: paying a Czech VAT payer into an account abroad makes us liable for its VAT`);
+    } else {
+      if (!p.bankAccountPublished) out.push("The haulier's bank account is not marked as published in the VAT register");
+      if (!accountListed(bankAccount, p.bankAccounts ?? [])) {
+        out.push(`Bank account ${bankAccount} is not one of the haulier's accounts published in the VAT register`);
+      }
+    }
   }
   if (p.blocked) out.push(p.blockReason ? `The haulier is blocked: ${p.blockReason}` : "The haulier is blocked");
   return out;
 }
 
+/** How long a VAT register check covers an approval or a payment (Owl Council 3, D14 (a), until the look-up is built). */
+export const VAT_CHECK_FRESH_DAYS = 7;
+
+/**
+ * Why the haulier's VAT register check does not cover approving the payment `today` (D14 (a)): never
+ * checked, checked before the invoice's DUZP, or more than 7 days ago. None for a haulier not in the
+ * Czech register.
+ */
+export function vatCheckRefusal(vatCheckedAt: string | null, duzp: string | null, today: string, party: VatIdentity | null): string | null {
+  if (!czechVatPayer(party)) return null;
+  const again = "check the VAT register again and note it on the haulier's VAT card";
+  if (!vatCheckedAt) return `The VAT register has never been checked for this haulier: ${again}`;
+  if (duzp && vatCheckedAt < duzp) return `The VAT register was last checked on ${formatDay(vatCheckedAt)}, before the invoice's DUZP ${formatDay(duzp)}: ${again}`;
+  if (vatCheckedAt < addDays(today, -VAT_CHECK_FRESH_DAYS)) {
+    return `The VAT register was last checked on ${formatDay(vatCheckedAt)}, more than ${VAT_CHECK_FRESH_DAYS} days ago: ${again}`;
+  }
+  return null;
+}
+
+/**
+ * Why an approved invoice may not be paid on `day` (D14 (a): "again on payment day"; H1): what blocks a
+ * payment to the haulier now - worked out again, it may have changed since the approval - and a VAT
+ * register check more than 7 days before the day.
+ */
+export function paymentReasons(p: VatProfile | null, bankAccount: string, party: VatIdentity | null, day: string): string[] {
+  const out = invoiceBlockReasons(p, bankAccount, party);
+  if (p && czechVatPayer(party)) {
+    if (!p.vatCheckedAt) out.push("The VAT register has never been checked for this haulier: check it before paying");
+    else if (p.vatCheckedAt < addDays(day, -VAT_CHECK_FRESH_DAYS)) {
+      out.push(`The VAT register was last checked on ${formatDay(p.vatCheckedAt)}, more than ${VAT_CHECK_FRESH_DAYS} days before the payment: check it again`);
+    }
+  }
+  return out;
+}
+
 /** The profile parts the auto-approval hold reads: the last bank-account change. */
-export type BankChange = Pick<HaulierProfile, "bankAccountsChangedAt" | "bankAccountsChangedBy" | "bankAccountsChangedByUserId">;
+export type BankChange = Pick<
+  HaulierProfile,
+  "bankAccountsChangedAt" | "bankAccountsChangedBy" | "bankAccountsChangedByUserId" | "bankAccountsConfirmation" | "bankAccountsConfirmedBy"
+>;
 
 /**
  * Why an invoice that matches exactly may still not approve itself (owner decisions 6 and 7):
@@ -57,7 +126,11 @@ export function autoApprovalHolds(p: BankChange | null, enteredBy: (string | nul
     const changed = new Date(p.bankAccountsChangedAt);
     const who = p.bankAccountsChangedBy ? ` by ${p.bankAccountsChangedBy}` : "";
     if (now.getTime() < bankHoldUntil(changed).getTime()) {
-      out.push(`The haulier's bank accounts were changed${who} on ${formatDay(changed.toISOString().slice(0, 10))}, less than ${BANK_HOLD_DAYS} days ago: a manager must approve the payment`);
+      // The approving manager sees how the account was confirmed: the answer to a fake "our account changed" e-mail.
+      const confirmed = bankConfirmationNote(p.bankAccountsConfirmation ?? "", p.bankAccountsConfirmedBy ?? "");
+      out.push(
+        `The haulier's bank accounts were changed${who} on ${formatDay(changed.toISOString().slice(0, 10))}, less than ${BANK_HOLD_DAYS} days ago (${confirmed}): a manager must approve the payment`,
+      );
     }
     if (p.bankAccountsChangedByUserId && enteredBy.includes(p.bankAccountsChangedByUserId)) {
       out.push("The user who last changed the haulier's bank accounts also entered this invoice: a manager must approve the payment");

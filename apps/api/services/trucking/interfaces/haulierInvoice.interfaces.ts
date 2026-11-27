@@ -51,6 +51,12 @@ export interface HaulierInvoice {
   blockReasons: string[];
   /** Why an exact match was not approved automatically (NEEDS_APPROVAL): a recent bank-account change, the same user, a repriced trip; a manager decides */
   holdReasons: string[];
+  /**
+   * An approved invoice not paid yet: why it may not be paid today, worked out now (Owl Council 3, D14
+   * (a), H1) - the haulier's VAT status or account changed since the approval, or its VAT register check
+   * is more than 7 days old. [] otherwise.
+   */
+  payReasons: string[];
   approval: { byName: string; at: string; reason: string } | null;
   /** Who rejected it (REJECTED), when and why; null otherwise */
   rejection: { byName: string; at: string; reason: string } | null;
@@ -158,6 +164,8 @@ export interface HaulierInvoiceFact {
   status: HaulierInvoiceStatus;
   /** Why payment may not be approved (BLOCKED) */
   blockReasons: string[];
+  /** An approved invoice not paid yet: why it may not be paid today (Owl Council 3, H1); [] otherwise */
+  payReasons: string[];
   /** ISO time; null until approved */
   approvedAt: string | null;
   approvedBy: string;

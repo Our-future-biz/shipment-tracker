@@ -138,13 +138,18 @@ interface HaulierInvoicePaidRequest {
   id: string;
   /** The day it was paid, YYYY-MM-DD; today when left out */
   paidOn?: string;
+  /**
+   * Needed only while the invoice says why it may not be paid (its payReasons, worked out on the day
+   * paid): why it was paid all the same. Kept in its history (Owl Council 3, D14 (a), H1).
+   */
+  reason?: string;
 }
 
-// Manager; an approved invoice only (Council Outlay 7, step 6b).
+// Manager; an approved invoice only (Council Outlay 7, step 6b). Checked again on the day paid.
 export const truckingHaulierInvoicePaid = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/haulier-invoices/:id/paid" },
-  async ({ id, paidOn }: HaulierInvoicePaidRequest): Promise<HaulierInvoiceResponse> => {
-    return { invoice: await haulierInvoiceService.markPaid(requireRole(), id, paidOn) };
+  async ({ id, paidOn, reason }: HaulierInvoicePaidRequest): Promise<HaulierInvoiceResponse> => {
+    return { invoice: await haulierInvoiceService.markPaid(requireRole(), id, paidOn, reason) };
   },
 );
 

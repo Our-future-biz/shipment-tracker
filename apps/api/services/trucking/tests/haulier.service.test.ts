@@ -242,22 +242,37 @@ describe("Trucking's copy of the Customer Database's terms (Council Outlay 7, st
   it("takes the Customer Database's save with before / after, and the stamp of an added account as it was made there", async () => {
     repo.find.mockResolvedValue({ profile: record({ bankAccounts: ["19-2000145399/0800"] }), lanes: [] });
     repo.save.mockResolvedValue(record({ version: 5 }));
-    const change = { at: "2026-10-15T09:00:00.000Z", byUserId: U, by: "jana@ourfuture.biz" };
+    const change = { at: "2026-10-15T09:00:00.000Z", byUserId: U, by: "jana@ourfuture.biz", how: " Called back +420 601 222 333 from our framework agreement ", confirmedBy: "Petr Novák" };
     await haulierService.setTermsFromCustomers(C, H, { ...terms, paymentDays: 45, vatUnreliable: true, bankAccounts: ["19-2000145399/0800", "DE89370400440532013000"] }, change, { userId: U, name: "jana@ourfuture.biz" });
     const [, , version, values, lanes, event] = repo.save.mock.calls[0];
     expect(version).toBe(4);
     // The lanes are not sent again: kept as they are.
     expect(lanes).toBeNull();
-    expect(values).toMatchObject({ paymentDays: 45, vatUnreliable: true, bankAccountsChangedAt: new Date(change.at), bankAccountsChangedByUserId: U, bankAccountsChangedBy: "jana@ourfuture.biz" });
+    expect(values).toMatchObject({
+      paymentDays: 45,
+      vatUnreliable: true,
+      bankAccountsChangedAt: new Date(change.at),
+      bankAccountsChangedByUserId: U,
+      bankAccountsChangedBy: "jana@ourfuture.biz",
+      bankAccountsConfirmation: "Called back +420 601 222 333 from our framework agreement",
+      bankAccountsConfirmedBy: "Petr Novák",
+    });
     expect(event).toMatchObject({
       kind: "profile_updated",
       byName: "jana@ourfuture.biz",
       payload: {
         changes: { paymentDays: { before: 30, after: 45 }, vatUnreliable: { before: false, after: true } },
         summary: expect.stringContaining("changed in the Customer Database"),
-        facts: { fromCustomerDatabase: true, vatBankChanged: ["vatUnreliable", "bankAccounts"], bankAccountAdded: true },
+        facts: {
+          fromCustomerDatabase: true,
+          vatBankChanged: ["vatUnreliable", "bankAccounts"],
+          bankAccountAdded: true,
+          bankAccountConfirmation: { how: "Called back +420 601 222 333 from our framework agreement", confirmedBy: "Petr Novák" },
+        },
       },
     });
+    // The history says how the account was confirmed, in words.
+    expect(event.payload.summary).toContain("(the account was confirmed by Petr Novák: Called back +420 601 222 333 from our framework agreement)");
   });
 
   it("writes nothing when nothing changed, makes the profile of a haulier that has none, and tries again once after a save in between", async () => {
@@ -281,9 +296,11 @@ describe("Trucking's copy of the Customer Database's terms (Council Outlay 7, st
   it("takes an account's hold stamp it does not have yet even when the values are the same (a retry, or the haulier role given again)", async () => {
     repo.find.mockResolvedValue({ profile: record({ bankAccounts: ["19-2000145399/0800"] }), lanes: [] });
     repo.save.mockResolvedValue(record({ version: 5 }));
-    const stamp = { at: "2026-11-04T09:00:00.000Z", byUserId: U, by: "anna@example.com" };
+    // The haulier role given to a supplier whose account was added before the confirmation was asked: none recorded.
+    const stamp = { at: "2026-11-04T09:00:00.000Z", byUserId: U, by: "anna@example.com", how: "", confirmedBy: "" };
     await haulierService.setTermsFromCustomers(C, H, terms, stamp, { userId: U, name: "x" });
-    expect(repo.save.mock.calls[0][3]).toMatchObject({ bankAccountsChangedAt: new Date(stamp.at), bankAccountsChangedBy: "anna@example.com" });
+    expect(repo.save.mock.calls[0][3]).toMatchObject({ bankAccountsChangedAt: new Date(stamp.at), bankAccountsChangedBy: "anna@example.com", bankAccountsConfirmation: "" });
+    expect(repo.save.mock.calls[0][5].payload.summary).toContain("(how the account was confirmed is not recorded)");
 
     repo.save.mockReset();
     repo.find.mockResolvedValue({ profile: record({ bankAccounts: ["19-2000145399/0800"], bankAccountsChangedAt: new Date(stamp.at) }), lanes: [] });
@@ -292,20 +309,34 @@ describe("Trucking's copy of the Customer Database's terms (Council Outlay 7, st
   });
 
   it("lists what it holds of each haulier, for the one-off copy into the Customer Database", async () => {
-    repo.listWithLaneCounts.mockResolvedValue([{ profile: record({ bankAccounts: ["19-2000145399/0800"], bankAccountsChangedAt: new Date("2026-10-01T08:00:00Z"), bankAccountsChangedBy: "Petr", bankAccountsChangedByUserId: U }), laneCount: 0 }]);
+    repo.listWithLaneCounts.mockResolvedValue([
+      {
+        profile: record({
+          bankAccounts: ["19-2000145399/0800"],
+          bankAccountsChangedAt: new Date("2026-10-01T08:00:00Z"),
+          bankAccountsChangedBy: "Petr",
+          bankAccountsChangedByUserId: U,
+          bankAccountsConfirmation: "called back the known number",
+          bankAccountsConfirmedBy: "Jana",
+        }),
+        laneCount: 0,
+      },
+    ]);
     expect(await haulierService.termsList(C)).toEqual([
-      { customerId: H, ...terms, bankAccountsChange: { at: "2026-10-01T08:00:00.000Z", byUserId: U, by: "Petr" } },
+      { customerId: H, ...terms, bankAccountsChange: { at: "2026-10-01T08:00:00.000Z", byUserId: U, by: "Petr", how: "called back the known number", confirmedBy: "Jana" } },
     ]);
   });
 
   it("shows the change and the end of the 30-day hold on the profile", async () => {
     repo.find.mockResolvedValue({
-      profile: record({ bankAccountsChangedAt: new Date("2026-10-01T08:00:00Z"), bankAccountsChangedBy: "Petr", bankAccountsChangedByUserId: U }),
+      profile: record({ bankAccountsChangedAt: new Date("2026-10-01T08:00:00Z"), bankAccountsChangedBy: "Petr", bankAccountsChangedByUserId: U, bankAccountsConfirmation: "called back", bankAccountsConfirmedBy: "Jana" }),
       lanes: [],
     });
     expect((await haulierService.get(C, H)).profile).toMatchObject({
       bankAccountsChangedAt: "2026-10-01T08:00:00.000Z",
       bankAccountsChangedBy: "Petr",
+      bankAccountsConfirmation: "called back",
+      bankAccountsConfirmedBy: "Jana",
       bankChangeHoldUntil: "2026-10-31T08:00:00.000Z",
     });
   });

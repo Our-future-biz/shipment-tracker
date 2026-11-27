@@ -1297,6 +1297,8 @@ export interface PayableHaulierItem {
   claimed: number;
   refs: string[];
   daysOverdue: number;
+  /** An approved invoice not paid yet: why Trucking says it may not be paid today (VAT register, account); [] otherwise */
+  payReasons: string[];
 }
 
 export interface PayableCounts {

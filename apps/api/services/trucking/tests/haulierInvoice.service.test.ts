@@ -268,7 +268,8 @@ const profile = (over: Record<string, unknown> = {}) => ({
   vatUnreliable: false,
   bankAccountPublished: true,
   bankAccounts: [ACCOUNT],
-  vatCheckedAt: "2026-10-01",
+  // Checked today: a check covers an approval or a payment for 7 days (Owl Council 3, D14 (a)).
+  vatCheckedAt: CHECKED_TODAY,
   costSplitBasis: "chargeable_weight",
   blocked: false,
   blockReason: "",
@@ -278,6 +279,9 @@ const profile = (over: Record<string, unknown> = {}) => ({
   version: 3,
   ...over,
 });
+
+/** Today in Prague: the test haulier's VAT register was checked today. */
+const CHECKED_TODAY = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Prague" });
 
 let FTL: string;
 let LTL: string;
@@ -356,7 +360,7 @@ describe("matching", () => {
       status: "APPROVED",
       invoiceNumber: "FV 2026/101",
       bankAccount: ACCOUNT,
-      bankAccountCheck: { published: true, checkedAt: "2026-10-01" },
+      bankAccountCheck: { published: true, checkedAt: CHECKED_TODAY },
       difference: 0,
       blockReasons: [],
       approval: { byName: "Exact match (automatic)" },
@@ -749,9 +753,27 @@ describe("no automatic approval after a bank-account change or a reprice (decisi
     const inv = await haulierInvoiceService.create(user, invoice());
     expect(inv).toMatchObject({ status: "NEEDS_APPROVAL", difference: 0, approval: null });
     expect(inv.holdReasons).toEqual([expect.stringContaining("bank accounts were changed by Petr")]);
+    // An account added before the confirmation was asked: the manager is told it is not recorded.
+    expect(inv.holdReasons[0]).toContain("(how the account was confirmed is not recorded)");
     expect(mem.outbox).toHaveLength(0);
     // A manager approves it with a reason.
     expect((await haulierInvoiceService.approve(manager, inv.id, "Account confirmed by phone")).status).toBe("APPROVED");
+  });
+
+  it("tells the approving manager how the new account was confirmed, and by whom (Owl Council 3, F2·H1·C6)", async () => {
+    mem.profiles.set(
+      H,
+      profile({
+        bankAccountsChangedAt: daysAgo(5),
+        bankAccountsChangedBy: "Petr",
+        bankAccountsChangedByUserId: OTHER,
+        bankAccountsConfirmation: "Called back +420 601 222 333 from the framework agreement",
+        bankAccountsConfirmedBy: "Jana Nováková",
+      }),
+    );
+    const inv = await haulierInvoiceService.create(user, invoice());
+    expect(inv.status).toBe("NEEDS_APPROVAL");
+    expect(inv.holdReasons[0]).toContain("(the account was confirmed by Jana Nováková: Called back +420 601 222 333 from the framework agreement)");
   });
 
   it("approves an exact match again once the 30 days are over", async () => {
@@ -909,5 +931,49 @@ describe("the invoice's own papers", () => {
   it("holds a Czech VAT payer's invoice whose VAT is not 21 % of the net", async () => {
     const inv = await haulierInvoiceService.create(user, invoice({ vatAmount: 2000 }));
     expect(inv.holdReasons).toEqual(["The VAT 2000.00 is not 21 % of the net (2100.00): a manager must check the VAT before the payment"]);
+  });
+});
+
+// Owl Council 3, step 3 part 3a (D14 (a); F2 · H1 · C6): the VAT register checked by hand but on time -
+// on or after the DUZP and within 7 days, again on the day paid - and its tests only for a Czech VAT payer.
+describe("the VAT register check, by date", () => {
+  const foreign = () =>
+    vi.mocked(customers._internalHaulierList).mockResolvedValue({ hauliers: [{ id: H, companyName: "Bravo Trans", ico: "", dic: "DE811907980", city: "Berlin", country: "DE" }] } as never);
+  const DE_IBAN = "DE89370400440532013000";
+
+  it("holds an exact match on a stale check, and no manager approves it until the register is checked again", async () => {
+    mem.profiles.set(H, profile({ vatCheckedAt: "2026-10-01" }));
+    const held = await haulierInvoiceService.create(user, invoice());
+    expect(held.holdReasons).toEqual([expect.stringMatching(/^The VAT register was last checked on .*, before the invoice's DUZP .*: check the VAT register again/)]);
+    await expect(haulierInvoiceService.approve(manager, held.id, "Checked by phone")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("check the VAT register again") });
+    mem.profiles.set(H, profile());
+    expect((await haulierInvoiceService.approve(manager, held.id, "Checked again today")).status).toBe("APPROVED");
+  });
+
+  it("pays a foreign haulier into its own account abroad: the register's tests are for Czech VAT payers only", async () => {
+    foreign();
+    mem.profiles.set(H, profile({ bankAccountPublished: false, bankAccounts: [], vatCheckedAt: null }));
+    const inv = await haulierInvoiceService.create(user, invoice({ vatAmount: 0, bankAccount: DE_IBAN }));
+    expect(inv).toMatchObject({ status: "APPROVED", blockReasons: [], holdReasons: [] });
+  });
+
+  it("blocks a Czech VAT payer's invoice into an account abroad", async () => {
+    mem.profiles.set(H, profile({ bankAccounts: [ACCOUNT, DE_IBAN] }));
+    const inv = await haulierInvoiceService.create(user, invoice({ bankAccount: DE_IBAN }));
+    expect(inv).toMatchObject({ status: "BLOCKED", blockReasons: [`Bank account ${DE_IBAN} is not a Czech account: paying a Czech VAT payer into an account abroad makes us liable for its VAT`] });
+  });
+
+  it("checks again on the day paid; a payment noted all the same needs the manager's reason, kept in the history", async () => {
+    const inv = await haulierInvoiceService.create(user, invoice());
+    expect(inv.payReasons).toEqual([]);
+    mem.profiles.set(H, profile({ vatCheckedAt: "2026-10-01" }));
+    expect((await haulierInvoiceService.get(manager, inv.id)).payReasons).toEqual([expect.stringMatching(/more than 7 days before the payment: check it again$/)]);
+    await expect(haulierInvoiceService.markPaid(manager, inv.id, undefined)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: expect.stringMatching(/^Before noting the payment: .* If it was paid already, note it with the reason$/),
+    });
+    const paid = await haulierInvoiceService.markPaid(manager, inv.id, undefined, "Paid on Monday, the register was checked by phone");
+    expect(paid.payment).not.toBeNull();
+    expect(mem.events.at(-1)).toMatchObject({ kind: "haulier_invoice_paid", payload: expect.objectContaining({ reason: "Paid on Monday, the register was checked by phone" }) });
   });
 });

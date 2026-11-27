@@ -897,7 +897,10 @@ describe("payables (the page)", () => {
     clients.haulierInvoices.mockResolvedValue({
       truncated: false,
       invoices: [
-        { id: "h1", haulierCustomerId: "hc", haulierName: "Haulier XY", invoiceNumber: "2611004", issueDate: "2026-11-05", dueDate: "2026-11-12", currency: "CZK", net: 100, vat: 21, gross: 121, status: "APPROVED", paidOn: null, claimed: 0, refs: ["TCZ1"] },
+        {
+          id: "h1", haulierCustomerId: "hc", haulierName: "Haulier XY", invoiceNumber: "2611004", issueDate: "2026-11-05", dueDate: "2026-11-12", currency: "CZK", net: 100, vat: 21, gross: 121,
+          status: "APPROVED", paidOn: null, claimed: 0, refs: ["TCZ1"], payReasons: ["The VAT register was last checked on 01.11.2026, more than 7 days before the payment: check it again"],
+        },
         { id: "h2", haulierCustomerId: "hc", haulierName: "Haulier XY", invoiceNumber: "2611005", issueDate: null, dueDate: "2026-11-01", currency: "CZK", net: 1, vat: 0, gross: 1, status: "REJECTED", paidOn: null, claimed: 0, refs: [] },
       ],
     });
@@ -911,6 +914,8 @@ describe("payables (the page)", () => {
       ["h1", 5],
       ["h2", 0],
     ]);
+    // Why Trucking says an approved one may not be paid today goes with it (Owl Council 3, H1); none from an older Trucking.
+    expect(asRoot.haulier.invoices.map((i) => i.payReasons)).toEqual([["The VAT register was last checked on 01.11.2026, more than 7 days before the payment: check it again"], []]);
     // Never added to the totals: they are with VAT, the lines without.
     expect(asRoot.totals.toPay).toEqual([{ currency: "EUR", amount: 1000 }]);
 

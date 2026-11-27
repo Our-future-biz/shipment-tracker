@@ -249,6 +249,9 @@ export interface SupplierTerms {
   /** When an account was last added (ISO), and by whom (e-mail); null / "" when never. */
   bankAccountsChangedAt: string | null;
   bankAccountsChangedBy: string;
+  /** How that account was confirmed (e.g. called back a number we already had) and who confirmed it; "" when not recorded. */
+  bankAccountsConfirmation: string;
+  bankAccountsConfirmedBy: string;
 }
 
 /** What Finance → Accounts Payable marks a supplier's invoices by: its terms, VAT register checks, approval and rating. */

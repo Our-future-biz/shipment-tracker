@@ -24,7 +24,15 @@ type ProfileValues = Omit<HaulierProfileInput, "preferredLanes"> &
   Partial<
     Pick<
       NewTruckingHaulierProfileRecord,
-      "blocked" | "blockReason" | "blockedAt" | "blockedBy" | "bankAccountsChangedAt" | "bankAccountsChangedByUserId" | "bankAccountsChangedBy"
+      | "blocked"
+      | "blockReason"
+      | "blockedAt"
+      | "blockedBy"
+      | "bankAccountsChangedAt"
+      | "bankAccountsChangedByUserId"
+      | "bankAccountsChangedBy"
+      | "bankAccountsConfirmation"
+      | "bankAccountsConfirmedBy"
     >
   >;
 

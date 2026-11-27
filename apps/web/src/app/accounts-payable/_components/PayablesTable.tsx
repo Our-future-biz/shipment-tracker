@@ -143,6 +143,12 @@ const columns: ColumnsType<PayableRow> = [
         <MarkPills invoice={r.invoice} />
       ) : (
         <div className="flex flex-wrap gap-1 max-w-[280px]">
+          {/* Approved in Trucking, but the VAT register says not to pay it today (Owl Council 3, D14 (a), H1). */}
+          {r.haulier.payReasons?.length > 0 && (
+            <Tooltip title={r.haulier.payReasons.join(" · ")}>
+              <Pill tone="red">Do not pay yet</Pill>
+            </Tooltip>
+          )}
           {r.haulier.daysOverdue > 0 && <Pill tone="red">{`${r.haulier.daysOverdue} ${r.haulier.daysOverdue === 1 ? "day" : "days"} overdue`}</Pill>}
           {r.haulier.claimed > 0 && (
             <Tooltip title="Trucking nets a haulier's claims off the lines">

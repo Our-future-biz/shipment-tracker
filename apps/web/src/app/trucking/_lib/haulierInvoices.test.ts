@@ -1,5 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { approveHint, paymentState, differenceText, entryProblems, entrySummary, invoiceDecisionState, lineDifference, ourDueDay, paperWarnings, resaveRequest, resaveState, vatBlockers, type EntryHeader, type EntryLine } from "./haulierInvoices";
+import { APIError, ErrCode } from "@/lib/api/client";
+import {
+  approveHint,
+  paymentState,
+  differenceText,
+  entryProblems,
+  entrySummary,
+  invoiceDecisionState,
+  lineDifference,
+  ourDueDay,
+  paperWarnings,
+  payReasonProblem,
+  payReasonsOf,
+  resaveRequest,
+  resaveState,
+  vatBlockers,
+  type EntryHeader,
+  type EntryLine,
+} from "./haulierInvoices";
 
 const target = (id: string, expected: number, currency: "CZK" | "EUR" = "CZK") => ({ kind: "TRIP" as const, id, ref: `LCZ${id}`, date: "2026-10-01", expected, claimed: 0, currency, alreadyInvoiced: false });
 const header: EntryHeader = { invoiceNumber: "FV-1", issueDate: "2026-10-10", currency: "CZK", totalNet: 15000, vatAmount: 3150, totalGross: 18150, bankAccount: "19-2000145399/0800" };
@@ -69,6 +87,23 @@ describe("VAT-register block", () => {
       "The invoice's bank account is not one of the haulier's published accounts",
     ]);
     expect(all[3]!.fix).toMatch(/Published bank accounts/);
+  });
+
+  it("pays a Czech VAT payer only into a Czech account, and leaves the account rules out for a haulier abroad (Owl Council 3, C6)", () => {
+    const czech = { dic: "CZ12345678", country: "CZ" };
+    const german = { dic: "DE123456789", country: "DE" };
+    const abroad = vatBlockers(ok, "DE89 3704 0044 0532 0130 00", czech);
+    expect(abroad.map((b) => b.problem)).toEqual(["The invoice's bank account is not a Czech account"]);
+    expect(abroad[0]!.fix).toMatch(/VAT id and country in the Customer Database/);
+    // A Czech IBAN is a Czech account.
+    expect(vatBlockers(ok, "CZ65 0800 0000 1920 0014 5399", czech)).toEqual([]);
+    // Nothing known of the haulier: read the strict way, as a Czech VAT payer.
+    expect(vatBlockers(ok, "DE89370400440532013000", null)).toHaveLength(1);
+    // A German haulier: no account rule, but unreliable or blocked still count.
+    expect(vatBlockers({ ...ok, bankAccountPublished: false, bankAccounts: [] }, "DE89370400440532013000", german)).toEqual([]);
+    expect(vatBlockers({ ...ok, blocked: true }, "DE89370400440532013000", german).map((b) => b.problem)).toEqual(["The haulier is blocked"]);
+    // A Czech company that is no VAT payer (no VAT id): no account rule either.
+    expect(vatBlockers({ ...ok, bankAccounts: [] }, "2000145399/0800", { dic: "", country: "CZ" })).toEqual([]);
   });
 });
 
@@ -158,5 +193,26 @@ describe("an open invoice saved again", () => {
     expect(resaveState({ status: "NEEDS_APPROVAL" })).toBeNull();
     expect(resaveState({ status: "BLOCKED" })).toBeNull();
     expect(resaveState({ status: "APPROVED" })).toBe("Only an open invoice is saved again");
+  });
+});
+
+describe("a payment noted against the VAT register's word (Owl Council 3, D14 (a), H1)", () => {
+  const refused = (details: Record<string, unknown> | undefined, code = ErrCode.FailedPrecondition) => new APIError(400, { code, message: "Before noting the payment: …", details });
+
+  it("reads why the server refused it for the day chosen, and nothing from another refusal", () => {
+    expect(payReasonsOf(refused({ payReasons: ["The VAT register was last checked on 01.11.2026, more than 7 days before the payment: check it again"] }))).toEqual([
+      "The VAT register was last checked on 01.11.2026, more than 7 days before the payment: check it again",
+    ]);
+    expect(payReasonsOf(refused(undefined))).toBeNull();
+    expect(payReasonsOf(refused({ payReasons: [] }))).toBeNull();
+    expect(payReasonsOf(refused({ payReasons: [1] }))).toBeNull();
+    expect(payReasonsOf(refused({ payReasons: ["x"] }, ErrCode.PermissionDenied))).toBeNull();
+    expect(payReasonsOf(new Error("network"))).toBeNull();
+  });
+
+  it("asks why it was paid all the same while something is against paying, and nothing otherwise", () => {
+    expect(payReasonProblem([], "")).toBeNull();
+    expect(payReasonProblem(["The haulier is an unreliable VAT payer"], "  ")).toBe("Say why it was paid all the same");
+    expect(payReasonProblem(["The haulier is an unreliable VAT payer"], "Paid on 20.11. before the register listed it")).toBeNull();
   });
 });

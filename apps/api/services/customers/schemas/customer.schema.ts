@@ -77,6 +77,10 @@ export const customerTable = pgTable(
     supplierBankAccountsChangedAt: timestamp("supplier_bank_accounts_changed_at", { withTimezone: true }),
     supplierBankAccountsChangedByUserId: uuid("supplier_bank_accounts_changed_by_user_id"),
     supplierBankAccountsChangedBy: text("supplier_bank_accounts_changed_by").notNull().default(""),
+    // How the last added account was confirmed, and who confirmed it (Owl Council 3, F2·H1·C6): the answer to a fake
+    // "our bank account changed" e-mail is a call back to a number we already had. "" for an account added before it was asked.
+    supplierBankAccountsConfirmation: text("supplier_bank_accounts_confirmation").notNull().default(""),
+    supplierBankAccountsConfirmedBy: text("supplier_bank_accounts_confirmed_by").notNull().default(""),
 
     // — A new supplier waiting for a manager (Sales → Managers → Company approval) —
     // A user who is no manager adds a supplier from a quote's Pricing: the company is in the Customer

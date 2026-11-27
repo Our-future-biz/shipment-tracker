@@ -473,6 +473,7 @@ class SupplierInvoiceService {
             claimed: i.claimed,
             refs: i.refs,
             daysOverdue: i.paidOn || i.status === "REJECTED" ? 0 : daysOverdue(i.dueDate, today),
+            payReasons: i.payReasons ?? [],
           }),
         ),
       };

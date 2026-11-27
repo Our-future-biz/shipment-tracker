@@ -16,6 +16,7 @@ import type { TruckingHaulierProfileRecord } from "../schemas/truckingHaulier.sc
 import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import {
+  bankConfirmationNote,
   bankHoldUntil,
   cleanProfileInput,
   defaultProfile,
@@ -52,7 +53,15 @@ const storedTerms = (r: TruckingHaulierProfileRecord): HaulierTerms & { bankAcco
   bankAccountPublished: r.bankAccountPublished,
   vatCheckedAt: r.vatCheckedAt,
   bankAccounts: r.bankAccounts ?? [],
-  bankAccountsChange: r.bankAccountsChangedAt ? { at: r.bankAccountsChangedAt.toISOString(), byUserId: r.bankAccountsChangedByUserId, by: r.bankAccountsChangedBy ?? "" } : null,
+  bankAccountsChange: r.bankAccountsChangedAt
+    ? {
+        at: r.bankAccountsChangedAt.toISOString(),
+        byUserId: r.bankAccountsChangedByUserId,
+        by: r.bankAccountsChangedBy ?? "",
+        how: r.bankAccountsConfirmation ?? "",
+        confirmedBy: r.bankAccountsConfirmedBy ?? "",
+      }
+    : null,
 });
 
 /** A stored profile as the input of a save, every field as it is. */
@@ -73,11 +82,15 @@ const inputOf = (p: HaulierProfile): HaulierProfileInput => ({
   preferredLanes: p.preferredLanes,
 });
 
-/** Who changed a haulier's published accounts and when, as the Customer Database stamped it. */
+/** Who changed a haulier's published accounts and when, and how the account was confirmed, as the Customer Database stamped it. */
 export interface BankAccountsChange {
   at: string;
   byUserId: string | null;
   by: string;
+  /** How the account was confirmed (e.g. called back a number we already had); "" when not recorded (one added before this was asked). */
+  how: string;
+  /** Who confirmed it; "" when not recorded. */
+  confirmedBy: string;
 }
 const MAX_REASON = 500;
 
@@ -88,6 +101,7 @@ interface HaulierCompanyItem {
   ico: string;
   dic: string;
   city: string;
+  country: string;
 }
 
 export const toProfile = ({ profile: r, lanes }: StoredProfile): HaulierProfile => ({
@@ -111,6 +125,8 @@ export const toProfile = ({ profile: r, lanes }: StoredProfile): HaulierProfile 
   bankAccountsChangedAt: r.bankAccountsChangedAt ? r.bankAccountsChangedAt.toISOString() : null,
   bankAccountsChangedBy: r.bankAccountsChangedBy ?? null,
   bankAccountsChangedByUserId: r.bankAccountsChangedByUserId ?? null,
+  bankAccountsConfirmation: r.bankAccountsConfirmation ?? "",
+  bankAccountsConfirmedBy: r.bankAccountsConfirmedBy ?? "",
   bankChangeHoldUntil: r.bankAccountsChangedAt ? bankHoldUntil(r.bankAccountsChangedAt).toISOString() : null,
   costSplitBasis: r.costSplitBasis,
   blocked: r.blocked,
@@ -177,6 +193,7 @@ class HaulierService {
       ico: company.ico,
       dic: company.dic,
       city: company.city,
+      country: company.country ?? "",
       profile,
       ...assess(stored ? profile : null, today()),
     };
@@ -270,16 +287,29 @@ class HaulierService {
       const stampKnown = !bankChange || cur.bankAccountsChangedAt === new Date(bankChange.at).toISOString();
       if (stored && !Object.keys(changes).length && stampKnown) return;
       const { preferredLanes: _lanes, ...values } = next;
-      const stamp = bankChange ? { bankAccountsChangedAt: new Date(bankChange.at), bankAccountsChangedByUserId: bankChange.byUserId, bankAccountsChangedBy: bankChange.by || null } : {};
+      const stamp = bankChange
+        ? {
+            bankAccountsChangedAt: new Date(bankChange.at),
+            bankAccountsChangedByUserId: bankChange.byUserId,
+            bankAccountsChangedBy: bankChange.by || null,
+            bankAccountsConfirmation: bankChange.how.trim(),
+            bankAccountsConfirmedBy: bankChange.confirmedBy.trim(),
+          }
+        : {};
       const vatBank = managerOnlyChanges(changes);
+      const confirmation = bankChange ? ` (${bankConfirmationNote(bankChange.how, bankChange.confirmedBy)})` : "";
       const saved = await haulierRepository.save(companyId, customerId, cur.version, { ...values, ...stamp }, null, {
         kind: stored ? "profile_updated" : "profile_created",
         byUserId: by.userId || null,
         byName: by.name,
         payload: {
           changes,
-          summary: `Payment terms and VAT / bank details changed in the Customer Database${vatBank.length ? `: ${vatBank.join(", ")}` : ""}`,
-          facts: { fromCustomerDatabase: true, ...(vatBank.length ? { vatBankChanged: vatBank, bankAccountAdded: !!bankChange } : {}) },
+          summary: `Payment terms and VAT / bank details changed in the Customer Database${vatBank.length ? `: ${vatBank.join(", ")}` : ""}${confirmation}`,
+          facts: {
+            fromCustomerDatabase: true,
+            ...(vatBank.length ? { vatBankChanged: vatBank, bankAccountAdded: !!bankChange } : {}),
+            ...(bankChange ? { bankAccountConfirmation: { how: bankChange.how.trim(), confirmedBy: bankChange.confirmedBy.trim() } } : {}),
+          },
         },
       });
       if (saved) return;

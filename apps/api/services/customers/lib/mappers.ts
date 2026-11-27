@@ -76,6 +76,8 @@ export const toSupplierTerms = (r: CustomerItemRow | CustomerRecord): SupplierTe
   bankAccounts: r.supplierBankAccounts,
   bankAccountsChangedAt: r.supplierBankAccountsChangedAt ? iso(r.supplierBankAccountsChangedAt) : null,
   bankAccountsChangedBy: r.supplierBankAccountsChangedBy,
+  bankAccountsConfirmation: r.supplierBankAccountsConfirmation,
+  bankAccountsConfirmedBy: r.supplierBankAccountsConfirmedBy,
 });
 
 export const toScreeningEntry = (r: CustomerScreeningRecord): ScreeningEntry => ({

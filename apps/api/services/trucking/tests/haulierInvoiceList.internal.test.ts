@@ -182,6 +182,8 @@ describe("_internalHaulierInvoiceList (Accounts Payable)", () => {
       gross: 1210,
       status: "APPROVED",
       blockReasons: [],
+      // Paid: nothing to say about paying it (Owl Council 3, H1).
+      payReasons: [],
       approvedAt: "2026-11-02T09:00:00.000Z",
       approvedBy: "Petr Novák",
       rejectedAt: null,
