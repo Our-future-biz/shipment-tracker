@@ -18,6 +18,7 @@ import type { TripLoadView } from "../lib/consignmentView";
 import type { CancelExpectedInput, ExpectArrivalInput, ExpectDepartureInput } from "../lib/warehouseLink";
 import { toProfile } from "./haulier.service";
 import { settingsService } from "./settings.service";
+import { vettedProfile } from "../lib/haulierRules";
 
 // What every change of an LTL trip's legs (or its price, plates or transport order) settles in
 // the same transaction, with the trip row locked: the stop order, each leg's share of the price
@@ -100,7 +101,8 @@ export function expectPayload(trip: TruckingTripRecord, job: { shipmentId: strin
 async function splitBasisOf(companyId: string, haulierId: string): Promise<{ basis: CostSplitBasis; adrCapable: boolean }> {
   const [stored] = await haulierRepository.findMany(companyId, [haulierId]);
   const p = stored ? toProfile(stored) : null;
-  return { basis: p?.costSplitBasis ?? "chargeable_weight", adrCapable: p?.adrCapable ?? false };
+  // ADR as a manager approved it (Owl Council 3, D17).
+  return { basis: p?.costSplitBasis ?? "chargeable_weight", adrCapable: p ? vettedProfile(p).adrCapable : false };
 }
 
 class LtlTrips {
@@ -196,7 +198,7 @@ class LtlTrips {
     const consignments = await consignmentRepository.findMany(companyId, [...new Set(legs.map((l) => l.consignmentId))]);
     const byId = new Map(consignments.map((c) => [c.id, c]));
     const profiles = await haulierRepository.findMany(companyId, [...new Set(trips.map((t) => t.haulierCustomerId))]);
-    const adrOf = new Map(profiles.map((p) => [p.profile.customerId, toProfile(p).adrCapable]));
+    const adrOf = new Map(profiles.map((p) => [p.profile.customerId, vettedProfile(toProfile(p)).adrCapable]));
     for (const t of trips) {
       const mine = inStopOrder(
         legs.filter((l) => l.tripId === t.id && byId.has(l.consignmentId)),

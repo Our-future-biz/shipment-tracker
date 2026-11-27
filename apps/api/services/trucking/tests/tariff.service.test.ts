@@ -212,3 +212,46 @@ describe("versions", () => {
     expect(repo.discard.mock.calls[0][2]).toMatchObject({ kind: "tariff_version_discarded" });
   });
 });
+
+describe("a haulier's buy-price rise (Owl Council 3, D17, H5)", () => {
+  const OTHER = "00000000-0000-0000-0000-000000000009";
+  const rate = (amount: number) => input({ rates: [{ serviceLevel: "D1", zoneCode: "1", bandId: "b1", amount, priceType: "PER_UNIT" }] });
+  const buyTariff = () => repo.find.mockResolvedValue(tariff({ side: "BUY", ownerCustomerId: H, name: "Rychlá doprava LTL" }));
+  const binding = (amount: number) => repo.bindingOn.mockResolvedValue([version({ id: "old", activatedAt: new Date(), validFrom: "2026-01-01", input: rate(amount) })]);
+  const activates = () => repo.activate.mockImplementation(async (_c, _id, values) => ({ ok: true, version: version({ ...values, activatedAt: new Date() }) }));
+
+  it("is activated by a second manager, never the one who uploaded it", async () => {
+    buyTariff();
+    binding(4);
+    activates();
+    repo.findVersion.mockResolvedValue(version({ input: rate(5) }));
+    await expect(tariffService.activate(C, U, "manager", V, "2026-11-01")).rejects.toMatchObject({
+      code: "permission_denied",
+      message: "This version raises the haulier's buy prices: a second manager activates it, not the one who uploaded it: 1 price up (at most +25 %)",
+    });
+    expect(repo.activate).not.toHaveBeenCalled();
+    expect((await tariffService.activate(C, OTHER, "manager", V, "2026-11-01")).status).toBe("SCHEDULED");
+  });
+
+  it("is checked against the version binding on the day it starts", async () => {
+    buyTariff();
+    binding(4);
+    activates();
+    repo.findVersion.mockResolvedValue(version({ input: rate(5) }));
+    await expect(tariffService.activate(C, U, "manager", V, "2026-12-01")).rejects.toMatchObject({ code: "permission_denied" });
+    expect(repo.bindingOn).toHaveBeenCalledWith(C, [T], "2026-12-01");
+  });
+
+  it("does not stop the uploader for a cut, a first version, or a sell price", async () => {
+    buyTariff();
+    activates();
+    binding(6);
+    repo.findVersion.mockResolvedValue(version({ input: rate(5) }));
+    expect((await tariffService.activate(C, U, "manager", V, "2026-11-01")).status).toBe("SCHEDULED");
+    repo.bindingOn.mockResolvedValue([]);
+    expect((await tariffService.activate(C, U, "manager", V, "2026-11-01")).status).toBe("SCHEDULED");
+    repo.find.mockResolvedValue(tariff());
+    binding(4);
+    expect((await tariffService.activate(C, U, "manager", V, "2026-11-01")).status).toBe("SCHEDULED");
+  });
+});

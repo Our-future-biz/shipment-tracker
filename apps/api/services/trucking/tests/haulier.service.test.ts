@@ -10,10 +10,13 @@ vi.mock("../repositories/portal.repository", () => ({ portalRepository: portal }
 vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: repo }));
 vi.mock("../services/settings.service", () => ({ settingsService: { vehicleCodes: vi.fn(async () => ["van", "tautliner_136"]) } }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
+const bucket = vi.hoisted(() => ({ upload: vi.fn(async () => undefined), download: vi.fn(async () => Buffer.from("%PDF-1.4 cert")), remove: vi.fn(async () => undefined) }));
+vi.mock("../storage/documentBucket", () => ({ truckingDocumentBucket: bucket }));
 
 import { customers } from "~encore/clients";
 import { haulierService } from "../services/haulier.service";
 import type { HaulierProfileInput } from "../interfaces/interfaces";
+import { vettedOf } from "../lib/haulierRules";
 
 const C = "00000000-0000-0000-0000-000000000001";
 const U = "00000000-0000-0000-0000-000000000002";
@@ -22,7 +25,18 @@ const H2 = "00000000-0000-0000-0000-0000000000a2";
 const haulierList = vi.mocked(customers._internalHaulierList);
 const company = (id: string, companyName: string) => ({ id, companyName, ico: "12345678", dic: "CZ12345678", city: "Brno", country: "CZ", rating: null, ratingReason: "", inUse: true });
 
-const record = (over: Record<string, unknown> = {}) => ({
+
+/** A stored profile row approved as it stands (Owl Council 3, D17): its vetted values are its own fields and lanes. */
+const approved = <T extends Record<string, unknown>>(row: T, lanes: object[] = []): T => ({
+  vetted: vettedOf({ ...(row as Record<string, unknown>), preferredLanes: lanes } as never),
+  approvedAt: new Date("2026-10-01T08:00:00Z"),
+  approvedBy: "Petr Novák",
+  approvedByUserId: "00000000-0000-0000-0000-0000000000f1",
+  certificates: (["INSURANCE", "LICENCE", "ADR"] as const).map((kind) => ({ id: `cert-${kind}`, kind, fileName: `${kind}.pdf`, contentType: "application/pdf", sizeBytes: 10, sha256: "x", storageKey: `k/${kind}`, uploadedAt: "2026-10-01T08:00:00.000Z", uploadedBy: "Jana", uploadedByUserId: null })),
+  ...row,
+});
+
+const record = (over: Record<string, unknown> = {}) => approved({
   id: "p1",
   companyId: C,
   customerId: H,
@@ -53,7 +67,7 @@ const record = (over: Record<string, unknown> = {}) => ({
   notes: "",
   version: 4,
   ...over,
-});
+}, (over.lanes as object[] | undefined) ?? []);
 
 const input = (over: Partial<HaulierProfileInput> = {}): HaulierProfileInput => ({
   insurer: "Kooperativa",
@@ -339,5 +353,79 @@ describe("Trucking's copy of the Customer Database's terms (Council Outlay 7, st
       bankAccountsConfirmedBy: "Jana",
       bankChangeHoldUntil: "2026-10-31T08:00:00.000Z",
     });
+  });
+});
+
+describe("approval with the certificates (Owl Council 3, D17, H5)", () => {
+  const pdf = Buffer.from("%PDF-1.4 certificate").toString("base64");
+  /** A profile any user prepared, never approved and with no certificate. */
+  const prepared = (over: Record<string, unknown> = {}) => record({ vetted: null, approvedAt: null, approvedBy: null, approvedByUserId: null, certificates: [], ...over });
+
+  it("keeps a haulier never approved off trips, whatever is typed, and says what its profile still lacks", async () => {
+    repo.find.mockResolvedValue({ profile: prepared({ insuranceValidTo: null }), lanes: [] });
+    const h = await haulierService.get(C, H);
+    expect(h.status).toBe("blocked");
+    expect(h.issues.map((i) => i.code)).toEqual(expect.arrayContaining(["not_approved", "missing_insurance"]));
+    expect(h.profile).toMatchObject({ vetted: null, approval: null, pendingApproval: [] });
+  });
+
+  it("is a manager's, and only with the insurance certificate and the licence on file - the ADR certificate too for ADR", async () => {
+    repo.find.mockResolvedValue({ profile: prepared(), lanes: [] });
+    await expect(haulierService.approve(C, U, "user", H, 4)).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(haulierService.approve(C, U, "manager", H, 4)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Before a manager approves the haulier: the insurance certificate, the road transport licence (koncese)",
+    });
+    const certs = ((record() as Record<string, unknown>).certificates as { kind: string }[]).filter((c) => c.kind !== "ADR");
+    repo.find.mockResolvedValue({ profile: prepared({ certificates: certs, adrCapable: true }), lanes: [] });
+    await expect(haulierService.approve(C, U, "manager", H, 4)).rejects.toMatchObject({ message: "Before a manager approves the haulier: the ADR certificate" });
+    await expect(haulierService.approve(C, U, "manager", H, 3)).rejects.toMatchObject({ code: "aborted" });
+  });
+
+  it("approved, the values as typed count: written with who and when, and the history says what", async () => {
+    repo.find.mockResolvedValue({ profile: prepared({ certificates: (record() as Record<string, unknown>).certificates }), lanes: [] });
+    repo.save.mockResolvedValue(record({ version: 5 }));
+    await haulierService.approve(C, U, "manager", H, 4);
+    const [, , version, values, lanes, event] = repo.save.mock.calls[0];
+    expect(version).toBe(4);
+    expect(lanes).toBeNull();
+    expect(values).toMatchObject({ vetted: { insuranceValidTo: "2027-06-30", licenceNo: "KON-1", adrCapable: false, preferredLanes: [] }, approvedBy: "Jana Nováková", approvedByUserId: U });
+    expect(values).not.toHaveProperty("preferredLanes");
+    expect(event).toMatchObject({ kind: "haulier_approved", payload: expect.objectContaining({ summary: expect.stringMatching(/^Approved with its certificates: insured to 2027-06-30, licence unlimited, 0 preferred lanes$/) }) });
+  });
+
+  it("changed after the approval, the approved values count until a manager approves the change", async () => {
+    // Approved insured to 2027-06-30; since then someone typed an end date already past, and a new preferred lane.
+    const approvedRow = record();
+    const lane = { id: "l1", originPostcodeFrom: "10000", originPostcodeTo: "19999", destPostcodeFrom: "60000", destPostcodeTo: "69999", serviceKind: "ANY", note: "" };
+    repo.find.mockResolvedValue({ profile: { ...approvedRow, insuranceValidTo: "2026-01-01" }, lanes: [lane] });
+    const h = await haulierService.get(C, H);
+    expect(h.status).toBe("warning");
+    expect(h.profile.pendingApproval).toEqual(["insurance", "preferred lanes"]);
+    expect(h.issues).toEqual([expect.objectContaining({ code: "pending_approval", severity: "warn", message: expect.stringContaining("(insurance, preferred lanes)") })]);
+  });
+
+  it("takes a certificate from any user onto the saved profile, kept in the documents bucket, and serves it back", async () => {
+    repo.find.mockResolvedValue({ profile: prepared(), lanes: [] });
+    repo.save.mockResolvedValue(record({ version: 5 }));
+    await haulierService.addCertificate(C, U, H, { kind: "INSURANCE", fileName: "pojistka.pdf", fileBase64: pdf });
+    expect(bucket.upload).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^${C}/haulier-certificates/`)), expect.any(Buffer), { contentType: "application/pdf" });
+    const [, , , values, , event] = repo.save.mock.calls[0];
+    expect(values.certificates).toEqual([expect.objectContaining({ kind: "INSURANCE", fileName: "pojistka.pdf", uploadedBy: "Jana Nováková", uploadedByUserId: U })]);
+    expect(event).toMatchObject({ kind: "haulier_certificate_added", payload: expect.objectContaining({ summary: "Insurance certificate attached: pojistka.pdf" }) });
+    await expect(haulierService.addCertificate(C, U, H, { kind: "PASSPORT", fileName: "x.pdf", fileBase64: pdf })).rejects.toMatchObject({ code: "invalid_argument" });
+    repo.find.mockResolvedValue(null);
+    await expect(haulierService.addCertificate(C, U, H, { kind: "LICENCE", fileName: "k.pdf", fileBase64: pdf })).rejects.toMatchObject({ code: "failed_precondition" });
+    repo.find.mockResolvedValue({ profile: record(), lanes: [] });
+    expect(await haulierService.certificateFile(C, H, "cert-LICENCE")).toMatchObject({ fileName: "LICENCE.pdf", contentType: "application/pdf" });
+    await expect(haulierService.certificateFile(C, H, "nope")).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("an approval from before certificates were kept asks for the missing ones, without stopping the haulier", async () => {
+    repo.find.mockResolvedValue({ profile: record({ approvedBy: "Before the approval step", approvedByUserId: null, certificates: [] }), lanes: [] });
+    const h = await haulierService.get(C, H);
+    expect(h.status).toBe("warning");
+    expect(h.profile.approval).toMatchObject({ legacy: true });
+    expect(h.issues).toEqual([expect.objectContaining({ code: "missing_certificate", message: "No insurance certificate, road transport licence (koncese) on file" })]);
   });
 });

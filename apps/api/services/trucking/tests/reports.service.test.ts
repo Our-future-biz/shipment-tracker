@@ -46,6 +46,7 @@ import { reportsService } from "../services/reports.service";
 import { DEFAULT_SETTINGS } from "../lib/settingsRules";
 import { REPORT_SHEETS } from "../lib/reportWorkbook";
 import type { DeliveredGroup } from "../lib/reportCalc";
+import { vettedOf } from "../lib/haulierRules";
 
 const C = "00000000-0000-0000-0000-000000000001";
 const H1 = "00000000-0000-0000-0000-0000000000a1";
@@ -77,8 +78,19 @@ const group = (over: Partial<DeliveredGroup> = {}): DeliveredGroup => ({
   ...over,
 });
 
+
+/** A stored profile row approved as it stands (Owl Council 3, D17): its vetted values are its own fields and lanes. */
+const approved = <T extends Record<string, unknown>>(row: T, lanes: object[] = []): T => ({
+  vetted: vettedOf({ ...(row as Record<string, unknown>), preferredLanes: lanes } as never),
+  approvedAt: new Date("2026-10-01T08:00:00Z"),
+  approvedBy: "Petr Novák",
+  approvedByUserId: "00000000-0000-0000-0000-0000000000f1",
+  certificates: (["INSURANCE", "LICENCE", "ADR"] as const).map((kind) => ({ id: `cert-${kind}`, kind, fileName: `${kind}.pdf`, contentType: "application/pdf", sizeBytes: 10, sha256: "x", storageKey: `k/${kind}`, uploadedAt: "2026-10-01T08:00:00.000Z", uploadedBy: "Jana", uploadedByUserId: null })),
+  ...row,
+});
+
 const profile = (customerId: string) => ({
-  profile: {
+  profile: approved({
     id: `p-${customerId}`,
     companyId: C,
     customerId,
@@ -108,7 +120,7 @@ const profile = (customerId: string) => ({
     blockedBy: null,
     notes: "",
     version: 1,
-  },
+  }),
   lanes: [],
 });
 

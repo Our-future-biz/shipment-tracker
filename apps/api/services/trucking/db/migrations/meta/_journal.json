@@ -148,6 +148,13 @@
       "when": 1795755398707,
       "tag": "0020_claims_credit_notes_eur_prices",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795756916624,
+      "tag": "0021_haulier_approval",
+      "breakpoints": true
     }
   ]
 }

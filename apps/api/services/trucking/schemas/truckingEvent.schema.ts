@@ -7,6 +7,8 @@ export type TruckingEventKind =
   | "profile_updated"
   | "haulier_blocked"
   | "haulier_unblocked"
+  | "haulier_approved"
+  | "haulier_certificate_added"
   | "tariff_created"
   | "tariff_updated"
   | "tariff_version_created"

@@ -1,0 +1,47 @@
+import { api } from "encore.dev/api";
+import { requireRole } from "../../../lib/rbac";
+import { haulierService } from "../services/haulier.service";
+import type { FileDownload, HaulierCertificateKind, TruckingHaulierResponse } from "../interfaces/interfaces";
+
+// A haulier's approval with its certificates (Owl Council 3, D17, H5): any user prepares the profile and attaches
+// the insurance certificate, the licence (koncese) and - for ADR - the ADR certificate; a manager approves it, and
+// only then do its insurance, licence, ADR and preferred lanes count.
+
+interface HaulierCertificateRequest {
+  customerId: string;
+  kind: HaulierCertificateKind;
+  fileName: string;
+  /** PDF or photo, at most 10 MB */
+  fileBase64: string;
+}
+
+export const truckingHaulierCertificateAdd = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/hauliers/:customerId/certificates", bodyLimit: 15 * 1024 * 1024 },
+  async ({ customerId, ...input }: HaulierCertificateRequest): Promise<TruckingHaulierResponse> => {
+    const { userID, companyID } = requireRole();
+    return { haulier: await haulierService.addCertificate(companyID, userID, customerId, input) };
+  },
+);
+
+export const truckingHaulierCertificateFile = api(
+  { expose: true, auth: true, method: "GET", path: "/trucking/hauliers/:customerId/certificates/:certificateId/file" },
+  async ({ customerId, certificateId }: { customerId: string; certificateId: string }): Promise<FileDownload> => {
+    const { companyID } = requireRole();
+    return haulierService.certificateFile(companyID, customerId, certificateId);
+  },
+);
+
+interface HaulierApproveRequest {
+  customerId: string;
+  /** The profile's version read: an approval of values changed meanwhile is refused */
+  version: number;
+}
+
+// Manager: approves the profile as it is typed now, once each certificate it needs is on file.
+export const truckingHaulierApprove = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/hauliers/:customerId/approve" },
+  async ({ customerId, version }: HaulierApproveRequest): Promise<TruckingHaulierResponse> => {
+    const { userID, companyID, role } = requireRole("superadmin", "admin", "manager");
+    return { haulier: await haulierService.approve(companyID, userID, role, customerId, version) };
+  },
+);

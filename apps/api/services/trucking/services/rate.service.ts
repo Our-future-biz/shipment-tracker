@@ -26,6 +26,7 @@ import { assess, toProfile } from "./haulier.service";
 import { settingsService } from "./settings.service";
 import { fuelIndexService } from "./fuelIndex.service";
 import { customerNames } from "./tariff.service";
+import { vettedProfile } from "../lib/haulierRules";
 
 /** Days of extra (company-uploaded) holidays fetched after the pickup: enough for D4 over Christmas. */
 const HOLIDAY_WINDOW_DAYS = 45;
@@ -139,7 +140,8 @@ class RateService {
           excluded.push({ customerId: owner, name, issues });
           continue;
         }
-        const preferred = !!profile?.preferredLanes.some((l) => laneMatches(l, req.fromPostcode, req.toPostcode, req.scope));
+        // A preferred lane counts once a manager approved it (Owl Council 3, D17, H5).
+        const preferred = !!profile && vettedProfile(profile).preferredLanes.some((l) => laneMatches(l, req.fromPostcode, req.toPostcode, req.scope));
         buy.push({ ...priced, ownerName: name, preferred });
       }
       const sortedBuy = sortBuy(buy);

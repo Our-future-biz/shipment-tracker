@@ -33,6 +33,11 @@ type ProfileValues = Omit<HaulierProfileInput, "preferredLanes"> &
       | "bankAccountsChangedBy"
       | "bankAccountsConfirmation"
       | "bankAccountsConfirmedBy"
+      | "vetted"
+      | "approvedAt"
+      | "approvedByUserId"
+      | "approvedBy"
+      | "certificates"
     >
   >;
 

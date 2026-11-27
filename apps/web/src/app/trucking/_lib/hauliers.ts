@@ -129,3 +129,48 @@ export function profileProblems(draft: ProfileDraftChecks): string[] {
   });
   return out;
 }
+
+// ---- approval with the certificates (Owl Council 3, D17, H5) ---------------------------------------
+
+export type HaulierCertificateKind = interfaces.HaulierCertificateKind;
+
+export const CERTIFICATE_LABELS: Record<HaulierCertificateKind, string> = {
+  INSURANCE: "Insurance certificate",
+  LICENCE: "Road transport licence (koncese)",
+  ADR: "ADR certificate",
+};
+
+/** The certificates a profile needs on file for its approval: insurance and licence, ADR when it is ADR-capable. */
+export const neededCertificates = (p: Pick<interfaces.HaulierProfile, "adrCapable">): HaulierCertificateKind[] =>
+  p.adrCapable ? ["INSURANCE", "LICENCE", "ADR"] : ["INSURANCE", "LICENCE"];
+
+/** The newest certificate of each kind on file. */
+export function latestCertificates(certificates: readonly interfaces.HaulierCertificateItem[]): Partial<Record<HaulierCertificateKind, interfaces.HaulierCertificateItem>> {
+  const out: Partial<Record<HaulierCertificateKind, interfaces.HaulierCertificateItem>> = {};
+  for (const c of certificates) if (!out[c.kind] || out[c.kind]!.uploadedAt < c.uploadedAt) out[c.kind] = c;
+  return out;
+}
+
+/**
+ * Why a manager cannot approve the saved profile now, or null (the server's approvalRefusal): not a manager, unsaved
+ * changes (it approves what is saved), insurance and licence not filled in, a certificate it needs missing.
+ */
+export function approvalProblem(p: interfaces.HaulierProfile, opts: { manager: boolean; dirty: boolean }): string | null {
+  if (!opts.manager) return "Only a manager approves a haulier";
+  if (p.version === 0) return "Save the profile first";
+  if (opts.dirty) return "Save your changes first: the approval is of the profile as saved";
+  const missing: string[] = [];
+  if (!p.insuranceValidTo || p.insuranceLimit === null) missing.push("the insurance's limit and end date");
+  if (!p.licenceNo || (!p.licenceUnlimited && !p.licenceValidTo)) missing.push("the licence number and its end date (or unlimited)");
+  for (const kind of neededCertificates(p)) if (!p.certificates.some((c) => c.kind === kind)) missing.push(`the ${kind === "ADR" ? "ADR certificate" : CERTIFICATE_LABELS[kind].toLowerCase()}`);
+  if (missing.length) return `Before it is approved: ${missing.join(", ")}`;
+  if (p.vetted && !p.pendingApproval.length) return "Approved as it is: nothing changed since";
+  return null;
+}
+
+/** Where the approval stands, in a line. */
+export function approvalText(p: Pick<interfaces.HaulierProfile, "approval" | "pendingApproval">): string {
+  if (!p.approval) return "Not approved yet: insurance, licence, ADR and preferred lanes count once a manager approves them with their certificates.";
+  const who = p.approval.legacy ? "Taken as approved when the approval step came in" : `Approved by ${p.approval.by}`;
+  return p.pendingApproval.length ? `${who}. Changed since (${p.pendingApproval.join(", ")}): the approved values count until a manager approves the change.` : `${who}.`;
+}

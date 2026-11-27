@@ -4,11 +4,13 @@ import { isUuid } from "../../../lib/uuid";
 import { formatDay } from "./format";
 import { normaliseBankAccount } from "./bankAccount";
 import type {
+  HaulierCertificateKind,
   HaulierIssue,
   HaulierProfile,
   HaulierProfileInput,
   HaulierStatus,
   PreferredLaneInput,
+  VettedFields,
 } from "../interfaces/interfaces";
 
 // Haulier profile rules: what a new profile starts with, the checks a save must pass, and the
@@ -69,10 +71,126 @@ export const defaultProfile = (customerId: string): HaulierProfile => ({
   blockedBy: null,
   notes: "",
   preferredLanes: [],
+  vetted: null,
+  approval: null,
+  pendingApproval: [],
+  certificates: [],
   version: 0,
 });
 
 export { formatDay };
+
+// ---- approval with the certificates (Owl Council 3, D17, H5) ---------------------------------------
+
+/** Who approved a profile that stood before the approval step: it was taken as approved as it was. */
+export const LEGACY_APPROVER = "Before the approval step";
+
+export const CERTIFICATE_LABELS: Record<HaulierCertificateKind, string> = {
+  INSURANCE: "insurance certificate",
+  LICENCE: "road transport licence (koncese)",
+  ADR: "ADR certificate",
+};
+
+/** The approved fields of a profile as they are typed now. */
+export function vettedOf(p: Pick<HaulierProfile, keyof Omit<VettedFields, "preferredLanes">> & { preferredLanes: PreferredLaneInput[] }): VettedFields {
+  return {
+    insurer: p.insurer,
+    insurancePolicyNo: p.insurancePolicyNo,
+    insuranceLimit: p.insuranceLimit,
+    insuranceCurrency: p.insuranceCurrency,
+    insuranceValidTo: p.insuranceValidTo,
+    licenceNo: p.licenceNo,
+    licenceValidTo: p.licenceUnlimited ? null : p.licenceValidTo,
+    licenceUnlimited: p.licenceUnlimited,
+    adrCapable: p.adrCapable,
+    preferredLanes: p.preferredLanes.map((l) => ({
+      originPostcodeFrom: l.originPostcodeFrom,
+      originPostcodeTo: l.originPostcodeTo,
+      destPostcodeFrom: l.destPostcodeFrom,
+      destPostcodeTo: l.destPostcodeTo,
+      serviceKind: l.serviceKind,
+      note: l.note ?? "",
+    })),
+  };
+}
+
+/** Nothing approved: what a profile counts as until a manager approves it. */
+export const NOTHING_VETTED: VettedFields = {
+  insurer: "",
+  insurancePolicyNo: "",
+  insuranceLimit: null,
+  insuranceCurrency: "EUR",
+  insuranceValidTo: null,
+  licenceNo: "",
+  licenceValidTo: null,
+  licenceUnlimited: false,
+  adrCapable: false,
+  preferredLanes: [],
+};
+
+const vettedLaneKey = (l: VettedFields["preferredLanes"][number]) =>
+  [l.originPostcodeFrom, l.originPostcodeTo, l.destPostcodeFrom, l.destPostcodeTo, l.serviceKind, l.note].join("|");
+const sameLanes = (a: VettedFields["preferredLanes"], b: VettedFields["preferredLanes"]) => {
+  const x = a.map(vettedLaneKey).sort();
+  const y = b.map(vettedLaneKey).sort();
+  return x.length === y.length && x.every((k, i) => k === y[i]);
+};
+const num = (v: number | null) => (v === null || v === undefined ? null : Math.round(Number(v) * 100) / 100);
+
+/** What changed (in words) between what was approved and what is typed now; [] when nothing did. */
+export function pendingChanges(approved: VettedFields | null, now: VettedFields): string[] {
+  const was = approved ?? NOTHING_VETTED;
+  const out: string[] = [];
+  if (was.insurer !== now.insurer || was.insurancePolicyNo !== now.insurancePolicyNo || num(was.insuranceLimit) !== num(now.insuranceLimit) || was.insuranceCurrency !== now.insuranceCurrency || was.insuranceValidTo !== now.insuranceValidTo) {
+    out.push("insurance");
+  }
+  if (was.licenceNo !== now.licenceNo || was.licenceUnlimited !== now.licenceUnlimited || (was.licenceValidTo ?? null) !== (now.licenceValidTo ?? null)) out.push("licence");
+  if (was.adrCapable !== now.adrCapable) out.push("ADR");
+  if (!sameLanes(was.preferredLanes, now.preferredLanes)) out.push("preferred lanes");
+  return out;
+}
+
+/**
+ * The profile as its rules read it: insurance, licence, ADR and preferred lanes as a manager approved them, never as
+ * typed since (Owl Council 3, D17, H5). Nothing approved: none of them counts.
+ */
+export function vettedProfile(p: HaulierProfile): HaulierProfile {
+  const v = p.vetted ?? NOTHING_VETTED;
+  return {
+    ...p,
+    ...v,
+    licenceValidTo: v.licenceUnlimited ? null : v.licenceValidTo,
+    preferredLanes: v.preferredLanes.map((l, i) => ({ id: `vetted-${i}`, ...l })),
+  };
+}
+
+/** The certificates a profile needs on file to be approved as it is typed: insurance and licence, ADR when it says ADR-capable. */
+export const neededCertificates = (p: Pick<HaulierProfile, "adrCapable">): HaulierCertificateKind[] => (p.adrCapable ? ["INSURANCE", "LICENCE", "ADR"] : ["INSURANCE", "LICENCE"]);
+
+/**
+ * Why a manager cannot approve the profile as it is typed now, or null: insurance and licence filled in, and each
+ * certificate it needs on file (Owl Council 3, D17).
+ */
+export function approvalRefusal(p: Pick<HaulierProfile, "insuranceValidTo" | "insuranceLimit" | "licenceNo" | "licenceUnlimited" | "licenceValidTo" | "adrCapable" | "certificates">): string | null {
+  const missing: string[] = [];
+  if (!p.insuranceValidTo || p.insuranceLimit === null) missing.push("the insurance's limit and end date");
+  if (!p.licenceNo || (!p.licenceUnlimited && !p.licenceValidTo)) missing.push("the licence number and its end date (or unlimited)");
+  for (const kind of neededCertificates(p)) if (!p.certificates.some((c) => c.kind === kind)) missing.push(`the ${CERTIFICATE_LABELS[kind]}`);
+  return missing.length ? `Before a manager approves the haulier: ${missing.join(", ")}` : null;
+}
+
+/** The approval's own issues: never approved (kept off trips), changes waiting, a certificate missing from an older approval. */
+export function approvalIssues(p: HaulierProfile): HaulierIssue[] {
+  if (!p.vetted) return [block("not_approved", "Not approved by a manager yet: insurance, licence, ADR and preferred lanes count once a manager approves them with their certificates")];
+  const out: HaulierIssue[] = [];
+  if (p.pendingApproval.length) {
+    out.push(warn("pending_approval", `Changed since the approval (${p.pendingApproval.join(", ")}): the approved values count until a manager approves the change`));
+  }
+  const vettedAdr = p.vetted.adrCapable;
+  const missing = (vettedAdr ? (["INSURANCE", "LICENCE", "ADR"] as const) : (["INSURANCE", "LICENCE"] as const)).filter((k) => !p.certificates.some((c) => c.kind === k));
+  if (missing.length) out.push(warn("missing_certificate", `No ${missing.map((k) => CERTIFICATE_LABELS[k]).join(", ")} on file`));
+  return out;
+}
 
 const block = (code: HaulierIssue["code"], message: string): HaulierIssue => ({ code, severity: "block", message });
 const warn = (code: HaulierIssue["code"], message: string): HaulierIssue => ({ code, severity: "warn", message });

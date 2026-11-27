@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { expiresWithin, formatPsc, HAULIER_CHIPS, HAULIER_STATUS_CHIP, issueFixHref, issueSummary, profileProblems, pscDigits, pscRangeProblem, sortIssues, type LaneDraft } from "./hauliers";
+import { approvalProblem, approvalText, expiresWithin, formatPsc, latestCertificates, HAULIER_CHIPS, HAULIER_STATUS_CHIP, issueFixHref, issueSummary, profileProblems, pscDigits, pscRangeProblem, sortIssues, type LaneDraft } from "./hauliers";
 
 const issue = (code: interfaces.HaulierIssueCode, severity: "block" | "warn", message: string = code): interfaces.HaulierIssue => ({ code, severity, message });
 
@@ -110,5 +110,41 @@ describe("where a haulier's issue is put right (mock council S6-4)", () => {
     expect(issueFixHref("c1", "insurance_expiring")).toBe("/trucking/hauliers/c1");
     expect(issueFixHref("c1", "missing_licence")).toBe("/trucking/hauliers/c1");
     expect(issueFixHref("c1", "blocked")).toBe("/trucking/hauliers/c1");
+  });
+});
+
+describe("a haulier's approval (Owl Council 3, D17, H5)", () => {
+  const base = {
+    version: 3,
+    insuranceValidTo: "2027-06-30",
+    insuranceLimit: 300000,
+    licenceNo: "KON-1",
+    licenceUnlimited: true,
+    licenceValidTo: null,
+    adrCapable: false,
+    certificates: [] as { kind: "INSURANCE" | "LICENCE" | "ADR"; uploadedAt: string }[],
+    vetted: null,
+    approval: null,
+    pendingApproval: [] as string[],
+  };
+  const cert = (kind: "INSURANCE" | "LICENCE" | "ADR", uploadedAt = "2026-11-01T08:00:00Z") => ({ id: kind + uploadedAt, kind, fileName: `${kind}.pdf`, contentType: "application/pdf", sizeBytes: 1, sha256: "x", uploadedAt, uploadedBy: "Jana" });
+  const p = (over: object = {}) => ({ ...base, ...over }) as never;
+
+  it("is a manager's, of the profile as saved, with insurance, licence and the certificates it needs", () => {
+    expect(approvalProblem(p(), { manager: false, dirty: false })).toBe("Only a manager approves a haulier");
+    expect(approvalProblem(p(), { manager: true, dirty: true })).toMatch(/Save your changes first/);
+    expect(approvalProblem(p(), { manager: true, dirty: false })).toBe("Before it is approved: the insurance certificate, the road transport licence (koncese)");
+    expect(approvalProblem(p({ certificates: [cert("INSURANCE"), cert("LICENCE")], adrCapable: true }), { manager: true, dirty: false })).toBe("Before it is approved: the ADR certificate");
+    expect(approvalProblem(p({ certificates: [cert("INSURANCE"), cert("LICENCE")] }), { manager: true, dirty: false })).toBeNull();
+    expect(approvalProblem(p({ certificates: [cert("INSURANCE"), cert("LICENCE")], vetted: {}, approval: { at: "x", by: "Petr", legacy: false } }), { manager: true, dirty: false })).toMatch(/nothing changed/);
+  });
+
+  it("says where it stands, and keeps the newest certificate of each kind", () => {
+    expect(approvalText(p())).toMatch(/^Not approved yet/);
+    expect(approvalText(p({ approval: { at: "x", by: "Petr", legacy: false }, pendingApproval: ["insurance"] }))).toBe(
+      "Approved by Petr. Changed since (insurance): the approved values count until a manager approves the change.",
+    );
+    expect(approvalText(p({ approval: { at: "x", by: "Before the approval step", legacy: true } }))).toBe("Taken as approved when the approval step came in.");
+    expect(latestCertificates([cert("INSURANCE", "2026-01-01T00:00:00Z"), cert("INSURANCE", "2026-11-01T00:00:00Z")] as never).INSURANCE?.uploadedAt).toBe("2026-11-01T00:00:00Z");
   });
 });

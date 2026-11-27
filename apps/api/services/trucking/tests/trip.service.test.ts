@@ -69,7 +69,8 @@ const haulier = (id: string, name: string, over: Partial<HaulierDetail> = {}, ad
     ico: "12345678",
     dic: "CZ12345678",
     city: "Brno",
-    profile: { adrCapable, paymentDays: 30 },
+    // Approved as ADR-capable or not (Owl Council 3, D17): the approved value counts.
+    profile: { adrCapable, paymentDays: 30, vetted: { adrCapable, preferredLanes: [] } },
     status: "ok",
     issues: [],
     ...over,
@@ -191,10 +192,10 @@ describe("FTL trip: haulier and buy price", () => {
     expect(store.trips).toHaveLength(0);
   });
 
-  it("refuses a haulier that is not ADR-capable for ADR goods", async () => {
+  it("refuses a haulier that is not approved as ADR-capable for ADR goods", async () => {
     const c = await booked({ load: load({ adr: true, adrUn: "1203", adrClass: "3" }) });
     await expect(tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } })).rejects.toMatchObject({
-      message: "Bravo Trans is not ADR-capable",
+      message: "Bravo Trans is not approved as ADR-capable",
     });
   });
 

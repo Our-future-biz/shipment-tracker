@@ -27,6 +27,10 @@ import {
 } from "../lib/tariffRules";
 import { validateVersion } from "../lib/tariffValidation";
 import { fuelIndexService } from "./fuelIndex.service";
+import { priceRise } from "../lib/tariffDiff";
+
+/** Said when the manager who uploaded a buy-price rise tries to activate it (Owl Council 3, D17, H5). */
+export const BUY_RISE_FOUR_EYES = "This version raises the haulier's buy prices: a second manager activates it, not the one who uploaded it";
 
 export const TARIFF_EXISTS = "This tariff already exists: there is one per side, scope and owner.";
 export const VERSION_CONFLICT = "The tariff version was changed by someone else. Reload and try again.";
@@ -254,6 +258,12 @@ class TariffService {
       throw APIError.failedPrecondition(`Fix the ${checked.errorCount} error${checked.errorCount === 1 ? "" : "s"} in this version before activating it`);
     }
     const tariff = await this.tariff(companyId, draft.tariffId);
+    // A haulier's buy-price rise is activated by a second manager, never the one who uploaded it (Owl Council 3, D17, H5).
+    if (tariff.side === "BUY" && row.createdByUserId && row.createdByUserId === userId) {
+      const binding = (await tariffRepository.bindingOn(companyId, [tariff.id], validFrom))[0] ?? null;
+      const rise = priceRise(draft.input, binding?.input ?? null);
+      if (rise.length) throw APIError.permissionDenied(`${BUY_RISE_FOUR_EYES}: ${rise.join("; ")}`).withDetails({ rise });
+    }
     const by = await userName(userId);
     const result = await tariffRepository.activate(
       companyId,

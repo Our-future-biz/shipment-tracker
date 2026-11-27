@@ -148,3 +148,28 @@ describe("surcharge changes", () => {
     expect(changes).toEqual(["Fuel surcharge: 12 % → fuel index", "ADR (dangerous goods): new, 350 flat", "Toll: removed"]);
   });
 });
+
+describe("a buy-price rise (Owl Council 3, D17, H5)", () => {
+  it("names the prices that go up and the surcharges new or changed; a cut, a removed surcharge or a first version is none", async () => {
+    const { priceRise } = await import("../lib/tariffDiff");
+    const v = (amount: number, surcharges: unknown[] = []) =>
+      ({
+        validFrom: "2026-11-01",
+        validTo: null,
+        factors: { kgPerLdm: 1750, kgPerCbm: 250, kgPerPalletPlace: 400 },
+        rounding: { weightStepKg: 1, moneyStep: 0.01 },
+        zones: [{ code: "1", label: "CZ", postcodeFrom: "10000", postcodeTo: "79999", remote: false }],
+        bands: [{ id: "b1", basis: "KG", fromExcl: 0, toIncl: null }],
+        rates: [{ serviceLevel: "D1", zoneCode: "1", bandId: "b1", amount, priceType: "PER_UNIT" }],
+        minCharges: [],
+        surcharges,
+        notes: "",
+      }) as never;
+    const toll = { code: "TOLL", calc: "PCT", value: 5, min: null, onBasePlusSurcharges: false };
+    expect(priceRise(v(5), null)).toEqual([]);
+    expect(priceRise(v(4), v(5))).toEqual([]);
+    expect(priceRise(v(5), v(4))).toEqual(["1 price up (at most +25 %)"]);
+    expect(priceRise(v(5, [toll]), v(5))).toEqual([expect.stringContaining("new")]);
+    expect(priceRise(v(5), v(5, [toll]))).toEqual([]);
+  });
+});

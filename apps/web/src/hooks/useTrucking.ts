@@ -80,6 +80,15 @@ export function useHaulier(customerId: string, { enabled = true } = {}) {
     mutationFn: (reason: string) => api.trucking.truckingHaulierUnblock(customerId, { reason }),
     onSuccess: onChanged,
   });
+  // Owl Council 3, D17: any user attaches the certificates, a manager approves the profile with them.
+  const addCertificate = useMutation({
+    mutationFn: (req: { kind: HaulierCertificateKind; fileName: string; fileBase64: string }) => api.trucking.truckingHaulierCertificateAdd(customerId, req),
+    onSuccess: onChanged,
+  });
+  const approve = useMutation({
+    mutationFn: (version: number) => api.trucking.truckingHaulierApprove(customerId, { version }),
+    onSuccess: onChanged,
+  });
 
   return {
     haulier: query.data?.haulier ?? null,
@@ -91,8 +100,17 @@ export function useHaulier(customerId: string, { enabled = true } = {}) {
     block: block.mutateAsync,
     unblock: unblock.mutateAsync,
     isBlocking: block.isPending || unblock.isPending,
+    addCertificate: addCertificate.mutateAsync,
+    isAttaching: addCertificate.isPending,
+    approve: approve.mutateAsync,
+    isApproving: approve.isPending,
   };
 }
+
+/** A haulier's certificate file (Owl Council 3, D17). */
+export const fetchHaulierCertificate = (customerId: string, certificateId: string) => api.trucking.truckingHaulierCertificateFile(customerId, certificateId);
+
+export type HaulierCertificateKind = "INSURANCE" | "LICENCE" | "ADR";
 
 // Tariffs, fuel index and the rate calculator (Phase 2a).
 

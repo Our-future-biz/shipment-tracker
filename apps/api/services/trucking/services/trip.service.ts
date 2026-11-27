@@ -26,6 +26,7 @@ import { settingsService } from "./settings.service";
 import { deliverDue } from "./truckingOutbox.service";
 import { ltlTrips } from "./ltlTrips";
 import { assertCzechPhone } from "../../../lib/phone";
+import { vettedProfile } from "../lib/haulierRules";
 
 // FTL trips: one consignment on one truck of a subcontracted haulier. The haulier is the
 // engine's first candidate (preferred lane, then cheapest) unless the user picks another - which
@@ -167,7 +168,8 @@ class TripService {
       const why = haulier.issues.filter((i) => i.severity === "block").map((i) => i.message);
       throw APIError.failedPrecondition(`${haulier.companyName} cannot be put on a trip: ${why.join("; ")}`).withDetails({ issues: haulier.issues });
     }
-    if (c.load.adr && !haulier.profile.adrCapable) throw APIError.failedPrecondition(`${haulier.companyName} is not ADR-capable`);
+    // ADR counts as a manager approved it, with its certificate (Owl Council 3, D17, H5).
+    if (c.load.adr && !vettedProfile(haulier.profile).adrCapable) throw APIError.failedPrecondition(`${haulier.companyName} is not approved as ADR-capable`);
 
     let buy: PriceSnapshot;
     if (price.source === "TARIFF") {

@@ -193,7 +193,7 @@ export const TariffVersionView = ({ tariffId, versionId }: TariffVersionViewProp
         </div>
       </div>
 
-      <TariffActivateDialog version={activateOpen ? version : null} loading={isActivating} onClose={() => setActivateOpen(false)} onActivate={handleActivate} />
+      <TariffActivateDialog version={activateOpen ? version : null} loading={isActivating} onClose={() => setActivateOpen(false)} onActivate={handleActivate} buy={tariff?.side === "BUY"} />
       <ConfirmModal
         open={discardOpen}
         onClose={() => setDiscardOpen(false)}

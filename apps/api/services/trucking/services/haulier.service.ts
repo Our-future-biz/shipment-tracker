@@ -1,8 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { APIError } from "encore.dev/api";
 import { customers } from "~encore/clients";
+import { checkUpload } from "../lib/truckingFiles";
+import { servedFileType } from "../../../lib/fileType";
 import { haulierRepository, type StoredProfile } from "../repositories/haulier.repository";
 import { portalRepository } from "../repositories/portal.repository";
 import type {
+  FileDownload,
+  HaulierCertificateKind,
   HaulierDetail,
   HaulierIssue,
   HaulierListItem,
@@ -16,7 +21,14 @@ import type { TruckingHaulierProfileRecord } from "../schemas/truckingHaulier.sc
 import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import {
+  approvalIssues,
+  approvalRefusal,
   bankConfirmationNote,
+  CERTIFICATE_LABELS,
+  LEGACY_APPROVER,
+  pendingChanges,
+  vettedOf,
+  vettedProfile,
   bankHoldUntil,
   cleanProfileInput,
   defaultProfile,
@@ -34,6 +46,9 @@ import type { Actor } from "../../../lib/rbac";
 type CallAs = Pick<Actor, "userID" | "companyID" | "role">;
 
 export const HAULIER_CONFLICT = "The haulier was changed by someone else. Reload and try again.";
+
+/** The documents bucket, loaded when a certificate is stored or read (this service is used far more often without it). */
+const certificateBucket = async () => (await import("../storage/documentBucket")).truckingDocumentBucket;
 
 /** The fields the Customer Database keeps for a haulier (HaulierTerms): never changed by a profile save in Trucking. */
 const termsOf = (p: HaulierTerms): HaulierTerms => ({
@@ -82,6 +97,12 @@ const inputOf = (p: HaulierProfile): HaulierProfileInput => ({
   preferredLanes: p.preferredLanes,
 });
 
+/** A stored profile's columns as a save writes them again, its lanes left as they are. */
+const profileValues = (p: HaulierProfile) => {
+  const { preferredLanes: _lanes, ...values } = inputOf(p);
+  return values;
+};
+
 /** Who changed a haulier's published accounts and when, and how the account was confirmed, as the Customer Database stamped it. */
 export interface BankAccountsChange {
   at: string;
@@ -104,7 +125,8 @@ interface HaulierCompanyItem {
   country: string;
 }
 
-export const toProfile = ({ profile: r, lanes }: StoredProfile): HaulierProfile => ({
+/** `lanesRead`: false when the lanes were not read (a list): what changed since the approval then leaves them out. */
+export const toProfile = ({ profile: r, lanes }: StoredProfile, lanesRead = true): HaulierProfile => ({
   customerId: r.customerId,
   insurer: r.insurer,
   insurancePolicyNo: r.insurancePolicyNo,
@@ -143,12 +165,33 @@ export const toProfile = ({ profile: r, lanes }: StoredProfile): HaulierProfile 
     serviceKind: l.serviceKind,
     note: l.note,
   })),
+  ...approvalOf(r, lanes, lanesRead),
   version: r.version,
 });
 
+/** A stored profile's approval (Owl Council 3, D17): what was approved, by whom, what changed since, the certificates on file. */
+function approvalOf(r: TruckingHaulierProfileRecord, lanes: StoredProfile["lanes"], lanesRead: boolean) {
+  const vetted = r.vetted ?? null;
+  const typed = vettedOf({ ...r, preferredLanes: lanes.map((l) => ({ ...l, note: l.note ?? "" })) });
+  const now = lanesRead || !vetted ? typed : { ...typed, preferredLanes: vetted.preferredLanes };
+  return {
+    vetted,
+    approval: vetted && r.approvedAt ? { at: r.approvedAt.toISOString(), by: r.approvedBy ?? "", legacy: !r.approvedByUserId && r.approvedBy === LEGACY_APPROVER } : null,
+    pendingApproval: vetted ? pendingChanges(vetted, now) : [],
+    certificates: (r.certificates ?? []).map(({ storageKey: _key, uploadedByUserId: _by, ...c }) => c),
+  };
+}
+
 /** Issues and status of a haulier on `today`; a haulier without a profile cannot be used yet. */
+/**
+ * Issues and status of a haulier on `today`; a haulier without a profile cannot be used yet. Insurance, licence and the
+ * rest count as a manager approved them (Owl Council 3, D17): one never approved is kept off trips, with what its prepared
+ * profile still lacks said beside it.
+ */
 export function assess(profile: HaulierProfile | null, today: string): { status: HaulierStatus; issues: HaulierIssue[] } {
-  const issues = profile ? haulierIssues(profile, today) : NO_PROFILE_ISSUES;
+  const issues = !profile
+    ? NO_PROFILE_ISSUES
+    : [...approvalIssues(profile), ...haulierIssues(profile.vetted ? vettedProfile(profile) : profile, today)];
   return { status: haulierStatus(issues), issues };
 }
 
@@ -207,7 +250,7 @@ class HaulierService {
     const search = filter.search?.trim().toLowerCase() ?? "";
     const items = hauliers.map((h): HaulierListItem => {
       const stored = byCustomer.get(h.id);
-      const profile = stored ? toProfile({ profile: stored.profile, lanes: [] }) : null;
+      const profile = stored ? toProfile({ profile: stored.profile, lanes: [] }, false) : null;
       return {
         customerId: h.id,
         companyName: h.companyName,
@@ -327,6 +370,102 @@ class HaulierService {
   async termsList(companyId: string): Promise<(HaulierTerms & { customerId: string; bankAccountsChange: BankAccountsChange | null })[]> {
     const profiles = await haulierRepository.listWithLaneCounts(companyId);
     return profiles.map(({ profile: r }) => ({ customerId: r.customerId, ...storedTerms(r) }));
+  }
+
+  // ---- approval with the certificates (Owl Council 3, D17, H5) --------------------------------------
+
+  /**
+   * Any user: attaches the insurance certificate, the licence or the ADR certificate (a PDF or a photo, 10 MB) to the
+   * haulier's saved profile; a manager approves the profile with them.
+   */
+  async addCertificate(companyId: string, userId: string, customerId: string, input: { kind: unknown; fileName: unknown; fileBase64: unknown }): Promise<HaulierDetail> {
+    const kind = input.kind as HaulierCertificateKind;
+    if (!(kind in CERTIFICATE_LABELS)) throw APIError.invalidArgument("The certificate must be INSURANCE, LICENCE or ADR");
+    const company = await this.company(customerId);
+    const stored = await haulierRepository.find(companyId, customerId);
+    if (!stored) throw APIError.failedPrecondition("Save the haulier's profile first, then attach its certificates");
+    const file = checkUpload(input.fileName, input.fileBase64, true);
+    const key = `${companyId}/haulier-certificates/${randomUUID()}`;
+    const bucket = await certificateBucket();
+    await bucket.upload(key, file.bytes, { contentType: file.contentType });
+    const by = await userName(userId);
+    const certificate = {
+      id: randomUUID(),
+      kind,
+      fileName: file.fileName,
+      contentType: file.contentType,
+      sizeBytes: file.bytes.length,
+      sha256: file.sha256,
+      storageKey: key,
+      uploadedAt: new Date().toISOString(),
+      uploadedBy: by,
+      uploadedByUserId: userId || null,
+    };
+    const saved = await haulierRepository.save(
+      companyId,
+      customerId,
+      stored.profile.version,
+      { ...profileValues(toProfile(stored)), certificates: [...(stored.profile.certificates ?? []), certificate] },
+      null,
+      {
+        kind: "haulier_certificate_added",
+        byUserId: userId || null,
+        byName: by,
+        payload: { changes: {}, summary: `${CERTIFICATE_LABELS[kind][0]!.toUpperCase()}${CERTIFICATE_LABELS[kind].slice(1)} attached: ${file.fileName}`, facts: { certificateId: certificate.id, kind } },
+      },
+    );
+    if (!saved) {
+      await bucket.remove(key).catch(() => undefined);
+      throw APIError.aborted(HAULIER_CONFLICT);
+    }
+    return this.detail(company, await haulierRepository.find(companyId, customerId));
+  }
+
+  /** A certificate's file. */
+  async certificateFile(companyId: string, customerId: string, certificateId: string): Promise<FileDownload> {
+    const stored = await haulierRepository.find(companyId, customerId);
+    const c = (stored?.profile.certificates ?? []).find((x) => x.id === certificateId);
+    if (!c) throw APIError.notFound("Certificate not found");
+    const bytes = await (await certificateBucket()).download(c.storageKey);
+    return { fileName: c.fileName, fileBase64: bytes.toString("base64"), contentType: servedFileType(c.contentType) };
+  }
+
+  /**
+   * Manager only (Owl Council 3, D17): approves the profile as it is typed now - its insurance, licence, ADR and
+   * preferred lanes then count - once each certificate it needs is on file. `version`: the version read.
+   */
+  async approve(companyId: string, userId: string, role: string, customerId: string, version: number): Promise<HaulierDetail> {
+    requireManager(role, "approve a haulier");
+    const company = await this.company(customerId);
+    const stored = await haulierRepository.find(companyId, customerId);
+    if (!stored) throw APIError.failedPrecondition("Save the haulier's profile first");
+    if (stored.profile.version !== version) throw APIError.aborted(HAULIER_CONFLICT);
+    const cur = toProfile(stored);
+    const refusal = approvalRefusal(cur);
+    if (refusal) throw APIError.failedPrecondition(refusal);
+    const vetted = vettedOf(cur);
+    const changed = pendingChanges(cur.vetted, vetted);
+    const by = await userName(userId);
+    const lanes = vetted.preferredLanes.length;
+    const saved = await haulierRepository.save(
+      companyId,
+      customerId,
+      version,
+      { ...profileValues(cur), vetted, approvedAt: new Date(), approvedByUserId: userId || null, approvedBy: by },
+      null,
+      {
+        kind: "haulier_approved",
+        byUserId: userId || null,
+        byName: by,
+        payload: {
+          changes: {},
+          summary: `Approved with its certificates${cur.vetted ? ` (changed: ${changed.join(", ") || "nothing"})` : ""}: insured to ${vetted.insuranceValidTo}, licence ${vetted.licenceUnlimited ? "unlimited" : `to ${vetted.licenceValidTo}`}${vetted.adrCapable ? ", ADR-capable" : ""}, ${lanes} preferred lane${lanes === 1 ? "" : "s"}`,
+          facts: { vetted, certificates: cur.certificates.map((c) => c.id) },
+        },
+      },
+    );
+    if (!saved) throw APIError.aborted(HAULIER_CONFLICT);
+    return this.detail(company, await haulierRepository.find(companyId, customerId));
   }
 
   /** Manager only: keeps the haulier off trips until unblocked, with the reason. */

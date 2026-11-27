@@ -16,11 +16,13 @@ interface TariffActivateDialogProps {
   loading: boolean;
   onClose: () => void;
   onActivate: (validFrom: string) => Promise<void>;
+  /** A haulier's buy tariff: a price rise is activated by a second manager (Owl Council 3, D17, H5) */
+  buy?: boolean;
 }
 
 // Activate… a draft from a date (manager). A version with errors cannot be activated: the dialog
 // says so and lists them; whatever else the server refuses is shown here too.
-export const TariffActivateDialog = ({ version, loading, onClose, onActivate }: TariffActivateDialogProps) => {
+export const TariffActivateDialog = ({ version, loading, onClose, onActivate, buy = false }: TariffActivateDialogProps) => {
   const today = businessToday();
   const [validFrom, setValidFrom] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -68,6 +70,14 @@ export const TariffActivateDialog = ({ version, loading, onClose, onActivate }: 
             </>
           ) : (
             <>
+              {buy && (
+                <Alert
+                  type="info"
+                  showIcon
+                  message="A buy-price rise needs a second manager"
+                  description="When this version raises any of the haulier's prices or adds or changes a surcharge, a manager other than the one who uploaded it activates it."
+                />
+              )}
               <TruckingField label="Valid from" hint="The version now active (or scheduled) ends the day before.">
                 <DatePicker
                   aria-label="Valid from"

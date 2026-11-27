@@ -79,6 +79,29 @@ export function surchargeChanges(next: TariffSurcharge[], prev: TariffSurcharge[
   return out;
 }
 
+/**
+ * How a version raises the prices of the one binding before it (Owl Council 3, D17, H5), in words: the prices that go up
+ * (with the largest rise) and the surcharges that are new or changed (one only removed is no rise). [] when none does -
+ * a first version has nothing to rise from.
+ */
+export function priceRise(next: TariffVersionInput, prev: TariffVersionInput | null): string[] {
+  if (!prev) return [];
+  const before = cells(prev);
+  let up = 0;
+  let largest: number | null = null;
+  for (const [key, a] of cells(next)) {
+    const b = before.get(key);
+    if (!b || a.amount <= b.amount) continue;
+    up++;
+    const pct = b.amount > 0 ? round2(((a.amount - b.amount) / b.amount) * 100) : null;
+    if (pct !== null && (largest === null || pct > largest)) largest = pct;
+  }
+  const out: string[] = [];
+  if (up) out.push(`${up} price${up === 1 ? "" : "s"} up${largest !== null ? ` (at most +${largest} %)` : ""}`);
+  out.push(...surchargeChanges(next.surcharges, prev.surcharges).filter((c) => !c.endsWith(": removed")));
+  return out;
+}
+
 /** The diff of `next` against `prev`; when there is nothing to compare with, an empty diff. */
 export function diffVersions(next: TariffVersionInput, prev: TariffVersionInput | null, against: TariffVersionSummary | null): TariffVersionDiff {
   const empty: TariffVersionDiff = {

@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { pgTable, text, integer, numeric, date, boolean, jsonb, uuid, timestamp, index, uniqueIndex, check, foreignKey } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
-import type { CostSplitBasis, LaneServiceKind } from "../interfaces/interfaces";
+import type { CostSplitBasis, HaulierCertificate, LaneServiceKind, VettedFields } from "../interfaces/interfaces";
 
 // The trucking profile of a haulier: a Customer Database company with the role "haulier"
 // (customer_id is a bare uuid into the customers database; no cross-database FK). One live
@@ -46,6 +46,18 @@ export const truckingHaulierProfileTable = pgTable(
     /** Display name of who blocked */
     blockedBy: text("blocked_by"),
     notes: text("notes").notNull().default(""),
+    /**
+     * What a manager approved with the certificates (Owl Council 3, D17, H5): insurance, licence, ADR and preferred
+     * lanes count as approved here, never as typed in the fields above, which any user may prepare. null = never
+     * approved. A profile from before the approval step was taken as approved as it stood (approvedBy says so).
+     */
+    vetted: jsonb("vetted").$type<VettedFields>(),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    approvedByUserId: uuid("approved_by_user_id"),
+    /** Display name */
+    approvedBy: text("approved_by"),
+    /** The insurance certificate, the licence (koncese) and the ADR certificate on file (trucking-documents bucket) */
+    certificates: jsonb("certificates").$type<HaulierCertificate[]>().notNull().default([]),
     version: integer("version").notNull().default(1),
   },
   (table) => [

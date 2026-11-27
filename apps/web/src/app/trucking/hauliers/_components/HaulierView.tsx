@@ -23,6 +23,7 @@ import { HaulierStatusChip } from "../../_components/HaulierStatusChip";
 import { TruckingField } from "../../_components/TruckingField";
 import { HaulierBankAccounts } from "./HaulierBankAccounts";
 import { HaulierBlockDialog } from "./HaulierBlockDialog";
+import { HaulierApprovalCard } from "./HaulierApprovalCard";
 import { HaulierLanesTable } from "./HaulierLanesTable";
 import { HaulierPortalUsers } from "./HaulierPortalUsers";
 import { BackLink } from "@/components/BackLink";
@@ -89,7 +90,7 @@ interface HaulierViewProps {
 export const HaulierView = ({ customerId }: HaulierViewProps) => {
   const toast = useToast();
   const { user } = useAuth();
-  const { haulier, isLoading, error, reload, save, isSaving, block, unblock, isBlocking } = useHaulier(customerId);
+  const { haulier, isLoading, error, reload, save, isSaving, block, unblock, isBlocking, addCertificate, isAttaching, approve, isApproving } = useHaulier(customerId);
   const { settings } = useTruckingSettings();
   const [held, setHeld] = useState<HeldDraft<ProfileDraft> | null>(null);
   const draft = held?.draft ?? null;
@@ -235,6 +236,17 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
                 Reload
               </Button>
             }
+          />
+        )}
+
+        {p.version > 0 && (
+          <HaulierApprovalCard
+            haulier={haulier}
+            manager={canBlock}
+            dirty={dirty}
+            addCertificate={addCertificate}
+            approve={approve}
+            busy={isAttaching || isApproving}
           />
         )}
 

@@ -5978,6 +5978,9 @@ export namespace trucking {
             this.truckingFuelIndexList = this.truckingFuelIndexList.bind(this)
             this.truckingFuelIndexSet = this.truckingFuelIndexSet.bind(this)
             this.truckingHaulierBlock = this.truckingHaulierBlock.bind(this)
+            this.truckingHaulierApprove = this.truckingHaulierApprove.bind(this)
+            this.truckingHaulierCertificateAdd = this.truckingHaulierCertificateAdd.bind(this)
+            this.truckingHaulierCertificateFile = this.truckingHaulierCertificateFile.bind(this)
             this.truckingHaulierGet = this.truckingHaulierGet.bind(this)
             this.truckingHaulierInvoiceApprove = this.truckingHaulierInvoiceApprove.bind(this)
             this.truckingHaulierInvoiceCandidates = this.truckingHaulierInvoiceCandidates.bind(this)
@@ -6494,6 +6497,24 @@ export namespace trucking {
         /**
          * Blocks a haulier (manager): it cannot be put on a trip until unblocked.
          */
+        public async truckingHaulierApprove(customerId: string, params: controllers.HaulierApproveRequest): Promise<interfaces.TruckingHaulierResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/hauliers/${encodeURIComponent(customerId)}/approve`, JSON.stringify(params))
+            return await resp.json() as interfaces.TruckingHaulierResponse
+        }
+
+        public async truckingHaulierCertificateAdd(customerId: string, params: controllers.HaulierCertificateRequest): Promise<interfaces.TruckingHaulierResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/hauliers/${encodeURIComponent(customerId)}/certificates`, JSON.stringify(params))
+            return await resp.json() as interfaces.TruckingHaulierResponse
+        }
+
+        public async truckingHaulierCertificateFile(customerId: string, certificateId: string): Promise<interfaces.FileDownload> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/hauliers/${encodeURIComponent(customerId)}/certificates/${encodeURIComponent(certificateId)}/file`)
+            return await resp.json() as interfaces.FileDownload
+        }
+
         public async truckingHaulierBlock(customerId: string, params: controllers.TruckingHaulierBlockRequest): Promise<interfaces.TruckingHaulierResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/hauliers/${encodeURIComponent(customerId)}/block`, JSON.stringify(params))
@@ -15051,6 +15072,22 @@ export namespace controllers {
         reason: string
     }
 
+    export interface HaulierCertificateRequest {
+        kind: interfaces.HaulierCertificateKind
+        fileName: string
+        /**
+         * PDF or photo, at most 10 MB
+         */
+        fileBase64: string
+    }
+
+    export interface HaulierApproveRequest {
+        /**
+         * The profile's version read: an approval of values changed meanwhile is refused
+         */
+        version: number
+    }
+
     export interface TruckingHaulierListRequest {
         status?: interfaces.HaulierStatus
         /**
@@ -21352,7 +21389,46 @@ export namespace interfaces {
         message: string
     }
 
-    export type HaulierIssueCode = "blocked" | "missing_insurance" | "insurance_expired" | "insurance_expiring" | "missing_licence" | "licence_expired" | "licence_expiring" | "vat_unreliable" | "vat_check_due" | "no_bank_account"
+    export type HaulierIssueCode = "blocked" | "missing_insurance" | "insurance_expired" | "insurance_expiring" | "missing_licence" | "licence_expired" | "licence_expiring" | "vat_unreliable" | "vat_check_due" | "no_bank_account" | "not_approved" | "pending_approval" | "missing_certificate"
+
+    /**
+     * The fields a manager approves with the certificates (Owl Council 3, D17, H5), as approved.
+     */
+    export interface VettedFields {
+        insurer: string
+        insurancePolicyNo: string
+        insuranceLimit: number | null
+        insuranceCurrency: HaulierCurrency
+        insuranceValidTo: string | null
+        licenceNo: string
+        licenceValidTo: string | null
+        licenceUnlimited: boolean
+        adrCapable: boolean
+        preferredLanes: {
+            originPostcodeFrom: string
+            originPostcodeTo: string
+            destPostcodeFrom: string
+            destPostcodeTo: string
+            serviceKind: LaneServiceKind
+            note: string
+        }[]
+    }
+
+    export type HaulierCertificateKind = "INSURANCE" | "LICENCE" | "ADR"
+
+    /**
+     * A certificate as the haulier page shows it (no storage key).
+     */
+    export interface HaulierCertificateItem {
+        id: string
+        kind: HaulierCertificateKind
+        fileName: string
+        contentType: string
+        sizeBytes: number
+        sha256: string
+        uploadedAt: string
+        uploadedBy: string
+    }
 
     export interface HaulierListItem {
         customerId: string
@@ -21482,6 +21558,26 @@ export namespace interfaces {
 
         notes: string
         preferredLanes: PreferredLane[]
+        /**
+         * What a manager approved with the certificates (Owl Council 3, D17): these values count, not the ones above; null = never
+         */
+        vetted: VettedFields | null
+
+        /**
+         * When and by whom; legacy = taken as approved as it stood when the approval step came in
+         */
+        approval: {
+            at: string
+            by: string
+            legacy: boolean
+        } | null
+
+        /**
+         * The approved fields changed since (in words): they count once a manager approves them
+         */
+        pendingApproval: string[]
+
+        certificates: HaulierCertificateItem[]
         version: number
     }
 

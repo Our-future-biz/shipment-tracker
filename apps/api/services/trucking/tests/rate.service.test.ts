@@ -26,6 +26,7 @@ import { customers, fx, holidays } from "~encore/clients";
 import { rateService } from "../services/rate.service";
 import { DEFAULT_SETTINGS } from "../lib/settingsRules";
 import type { PricedSide, RateRequest, TariffVersionInput, Unpriced } from "../interfaces/interfaces";
+import { vettedOf } from "../lib/haulierRules";
 
 const C = "00000000-0000-0000-0000-000000000001";
 const CUST = "00000000-0000-0000-0000-0000000000c1";
@@ -69,8 +70,19 @@ const prices = (perKg: number): TariffVersionInput => ({
 
 const version = (tariffId: string, perKg: number) => ({ id: `v-${tariffId}`, tariffId, versionNo: 1, input: prices(perKg) });
 
+
+/** A stored profile row approved as it stands (Owl Council 3, D17): its vetted values are its own fields and lanes. */
+const approved = <T extends Record<string, unknown>>(row: T, lanes: object[] = []): T => ({
+  vetted: vettedOf({ ...(row as Record<string, unknown>), preferredLanes: lanes } as never),
+  approvedAt: new Date("2026-10-01T08:00:00Z"),
+  approvedBy: "Petr Novák",
+  approvedByUserId: "00000000-0000-0000-0000-0000000000f1",
+  certificates: (["INSURANCE", "LICENCE", "ADR"] as const).map((kind) => ({ id: `cert-${kind}`, kind, fileName: `${kind}.pdf`, contentType: "application/pdf", sizeBytes: 10, sha256: "x", storageKey: `k/${kind}`, uploadedAt: "2026-10-01T08:00:00.000Z", uploadedBy: "Jana", uploadedByUserId: null })),
+  ...row,
+});
+
 const profile = (customerId: string, over: object = {}, lanes: object[] = []) => ({
-  profile: {
+  profile: approved({
     id: `p-${customerId}`,
     companyId: C,
     customerId,
@@ -101,7 +113,7 @@ const profile = (customerId: string, over: object = {}, lanes: object[] = []) =>
     notes: "",
     version: 1,
     ...over,
-  },
+  }, lanes),
   lanes,
 });
 
@@ -182,6 +194,15 @@ describe("rate calculator", () => {
     // the lane is origin → destination only
     const [back] = (await rateService.rate(C, request({ fromPostcode: "60200", toPostcode: "11000" }))).results;
     expect(back.buy[0].ownerName).toBe("Bravo");
+  });
+
+  it("counts a preferred lane only once a manager approved it, and leaves out a haulier never approved (Owl Council 3, D17, H5)", async () => {
+    // Alfa's lane was added after the approval: not preferred until approved, so the cheaper Bravo comes first.
+    const alfa = profile(H1, {}, [lane]);
+    hauliers.findMany.mockResolvedValue([{ ...alfa, profile: { ...alfa.profile, vetted: { ...(alfa.profile as unknown as { vetted: object }).vetted, preferredLanes: [] } } }, profile(H2), profile(H3, { vetted: null })]);
+    const [d1] = (await rateService.rate(C, request())).results;
+    expect(d1.buy.map((b) => [b.ownerName, b.preferred])).toEqual([["Bravo", false], ["Alfa", false]]);
+    expect(d1.excluded).toEqual([expect.objectContaining({ name: "Cyril", issues: expect.arrayContaining([expect.objectContaining({ code: "not_approved" })]) })]);
   });
 
   it("treats a haulier without a profile as blocked", async () => {

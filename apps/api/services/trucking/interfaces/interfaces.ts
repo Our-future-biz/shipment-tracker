@@ -116,7 +116,47 @@ export type HaulierIssueCode =
   | "vat_unreliable"
   | "vat_check_due"
   /** A warning: no account published in the VAT register, so every invoice from the haulier is blocked */
-  | "no_bank_account";
+  | "no_bank_account"
+  /** Never approved by a manager with its certificates (Owl Council 3, D17): kept off trips */
+  | "not_approved"
+  /** Insurance, licence, ADR or lanes changed since the approval: the approved values count until a manager approves the change */
+  | "pending_approval"
+  /** Approved before certificates were kept: one is missing */
+  | "missing_certificate";
+
+/** The fields a manager approves with the certificates (Owl Council 3, D17, H5), as approved. */
+export interface VettedFields {
+  insurer: string;
+  insurancePolicyNo: string;
+  insuranceLimit: number | null;
+  insuranceCurrency: HaulierCurrency;
+  insuranceValidTo: string | null;
+  licenceNo: string;
+  licenceValidTo: string | null;
+  licenceUnlimited: boolean;
+  adrCapable: boolean;
+  preferredLanes: { originPostcodeFrom: string; originPostcodeTo: string; destPostcodeFrom: string; destPostcodeTo: string; serviceKind: LaneServiceKind; note: string }[];
+}
+
+export type HaulierCertificateKind = "INSURANCE" | "LICENCE" | "ADR";
+
+/** A certificate on file, as stored (the file in the trucking-documents bucket). */
+export interface HaulierCertificate {
+  id: string;
+  kind: HaulierCertificateKind;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string;
+  storageKey: string;
+  /** ISO */
+  uploadedAt: string;
+  uploadedBy: string;
+  uploadedByUserId: string | null;
+}
+
+/** A certificate as the haulier page shows it (no storage key). */
+export type HaulierCertificateItem = Omit<HaulierCertificate, "storageKey" | "uploadedByUserId">;
 
 export interface HaulierIssue {
   code: HaulierIssueCode;
@@ -178,6 +218,13 @@ export interface HaulierProfile {
   blockedBy: string | null;
   notes: string;
   preferredLanes: PreferredLane[];
+  /** What a manager approved with the certificates (Owl Council 3, D17): these values count, not the ones above; null = never */
+  vetted: VettedFields | null;
+  /** When and by whom; legacy = taken as approved as it stood when the approval step came in */
+  approval: { at: string; by: string; legacy: boolean } | null;
+  /** The approved fields changed since (in words): they count once a manager approves them */
+  pendingApproval: string[];
+  certificates: HaulierCertificateItem[];
   version: number;
 }
 

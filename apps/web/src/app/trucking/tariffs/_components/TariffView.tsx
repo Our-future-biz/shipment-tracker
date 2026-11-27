@@ -237,7 +237,7 @@ export const TariffView = ({ tariffId }: TariffViewProps) => {
         </SectionCard>
       </div>
 
-      <TariffActivateDialog version={activating} loading={isActivating} onClose={() => setActivating(null)} onActivate={handleActivate} />
+      <TariffActivateDialog version={activating} loading={isActivating} onClose={() => setActivating(null)} onActivate={handleActivate} buy={tariff.side === "BUY"} />
       <ConfirmModal
         open={!!discarding}
         onClose={() => setDiscarding(null)}
