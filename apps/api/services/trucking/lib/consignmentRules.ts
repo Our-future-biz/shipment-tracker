@@ -174,6 +174,10 @@ export function cleanLoad(l: LoadInput): LoadInput {
   if (adr && !adrShippingName) throw bad("ADR goods need the proper shipping name, as the ADR transport document gives it");
   if (adr && !/^(-|[A-E](\/[A-E])?)$/.test(adrTunnelCode)) throw bad("ADR goods need the tunnel restriction code, like D/E (or - for none)");
   if (adr && !adrQuantity) throw bad("ADR goods need the quantity, like 4 drums, 800 l");
+  // What the goods are worth, compared with the haulier's cargo cover (Owl Council 3, D25).
+  const goodsValue = l.goodsValue === null || l.goodsValue === undefined || (l.goodsValue as unknown) === "" ? null : number(l.goodsValue, "The goods value");
+  const goodsValueCurrency = l.goodsValueCurrency === "EUR" ? "EUR" : "CZK";
+  if (goodsValue !== null && goodsValue >= 1e11) throw bad("The goods value is too large");
   const load: LoadInput = {
     pieces: number(l.pieces ?? 0, "Colli"),
     palletPlaces: number(l.palletPlaces ?? 0, "Pallet places"),
@@ -187,6 +191,8 @@ export function cleanLoad(l: LoadInput): LoadInput {
     adrShippingName,
     adrTunnelCode,
     adrQuantity,
+    goodsValue,
+    goodsValueCurrency,
     nonStackable: l.nonStackable === true,
     tailLift: l.tailLift === true,
     b2c: l.b2c === true,

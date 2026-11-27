@@ -1706,7 +1706,9 @@ function storedFields(c: TruckingConsignmentRecord): ConsignmentFields {
  */
 function comparableLoad(l: LoadInput | null | undefined): Record<string, unknown> | null {
   if (!l) return null;
-  return Object.fromEntries(Object.entries({ adrShippingName: "", adrTunnelCode: "", adrQuantity: "", ...l }).sort(([a], [b]) => a.localeCompare(b)));
+  return Object.fromEntries(
+    Object.entries({ adrShippingName: "", adrTunnelCode: "", adrQuantity: "", goodsValue: null, goodsValueCurrency: "CZK", ...l }).sort(([a], [b]) => a.localeCompare(b)),
+  );
 }
 
 function lockedPart(f: ConsignmentFields, price: ConsignmentFields["price"]): string {

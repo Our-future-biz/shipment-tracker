@@ -40,6 +40,8 @@ import { truckingBellRepository } from "../repositories/truckingBell.repository"
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
 import { vettedProfile } from "../lib/haulierRules";
 import { safetyAdviserNamed } from "../lib/settingsRules";
+import { coverRefusal } from "../lib/cover";
+import { tripCoverOf } from "./cover.service";
 import { haulierService } from "./haulier.service";
 import { consignmentService, owed } from "./consignment.service";
 import { tripService } from "./trip.service";
@@ -213,6 +215,9 @@ class TransportOrderService {
       adr,
     });
     if (refusal) throw APIError.failedPrecondition(refusal);
+    // Goods worth more than the haulier's approved cargo cover are held until a manager releases them (D25).
+    const cover = coverRefusal(await tripCoverOf(companyId, trip, [c]), trip.haulierName);
+    if (cover) throw APIError.failedPrecondition(cover);
     return { trip, c, settings, haulier };
   }
 
@@ -467,6 +472,9 @@ class TransportOrderService {
     const named = trip.cancelledAt ? null : (low ?? (dangerous && refusal?.startsWith("Dangerous goods") ? dangerous : null));
     if (refusal) throw APIError.failedPrecondition(named ? `${named.ref}: ${refusal}` : refusal);
     if (!docLegs.length) throw APIError.failedPrecondition("The trip has no legs yet");
+    // The truck's goods against the haulier's approved cargo cover (D25).
+    const cover = coverRefusal(await tripCoverOf(companyId, trip, consignments), trip.haulierName);
+    if (cover) throw APIError.failedPrecondition(cover);
     return { trip, settings, haulier, docLegs, consignmentIds: consignments.map((c) => c.id) };
   }
 

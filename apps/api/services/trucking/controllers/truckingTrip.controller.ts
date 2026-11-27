@@ -83,6 +83,20 @@ export const truckingTripUpdate = api(
   },
 );
 
+interface TruckingTripCoverReleaseRequest {
+  id: string;
+  /** Why the goods may go above the haulier's cover (extra cover bought, say): 3 to 500 characters */
+  reason: string;
+}
+
+// A manager releases a truck whose goods are worth more than its haulier's approved cargo cover (Owl Council 3, D25).
+export const truckingTripCoverRelease = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/trips/:id/cover-release" },
+  async ({ id, reason }: TruckingTripCoverReleaseRequest): Promise<TruckingTripResponse> => {
+    return { trip: await tripService.releaseCover(requireRole(), id, reason) };
+  },
+);
+
 interface TruckingTripCancelRequest {
   id: string;
   reason: string;

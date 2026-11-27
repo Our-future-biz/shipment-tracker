@@ -248,6 +248,8 @@ export function useTrip(id: string | null) {
     onSuccess: onChanged,
   });
   const send = useMutation({ mutationFn: (req: TransportOrderSendRequest) => api.trucking.truckingTransportOrderSend(id as string, req), onSuccess: onChanged });
+  // A manager releases goods above the haulier's approved cargo cover (Owl Council 3, D25).
+  const releaseCover = useMutation({ mutationFn: (reason: string) => api.trucking.truckingTripCoverRelease(id as string, { reason }), onSuccess: onChanged });
   const confirm = useMutation({ mutationFn: (note: string) => api.trucking.truckingTransportOrderConfirm(id as string, { note }), onSuccess: onChanged });
   // Printing changes nothing but the history (an event "transport order printed").
   const print = useMutation({
@@ -263,6 +265,7 @@ export function useTrip(id: string | null) {
     save: update.mutateAsync,
     isSaving: update.isPending,
     cancel: cancel.mutateAsync,
+    releaseCover: releaseCover.mutateAsync,
     send: send.mutateAsync,
     confirm: confirm.mutateAsync,
     print: print.mutateAsync,

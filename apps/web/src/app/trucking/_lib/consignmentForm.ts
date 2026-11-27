@@ -93,6 +93,8 @@ export const emptyLoad = (): LoadInput => ({
   adrShippingName: "",
   adrTunnelCode: "",
   adrQuantity: "",
+  goodsValue: null,
+  goodsValueCurrency: "CZK",
   nonStackable: false,
   tailLift: false,
   b2c: false,

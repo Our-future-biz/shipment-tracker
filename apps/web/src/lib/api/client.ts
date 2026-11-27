@@ -6036,6 +6036,7 @@ export namespace trucking {
             this.truckingTransportOrderSend = this.truckingTransportOrderSend.bind(this)
             this.truckingTripAssignLegs = this.truckingTripAssignLegs.bind(this)
             this.truckingTripCancel = this.truckingTripCancel.bind(this)
+            this.truckingTripCoverRelease = this.truckingTripCoverRelease.bind(this)
             this.truckingTransportOrderCopy = this.truckingTransportOrderCopy.bind(this)
             this.truckingBell = this.truckingBell.bind(this)
             this.truckingBellRead = this.truckingBellRead.bind(this)
@@ -7069,6 +7070,15 @@ export namespace trucking {
         public async truckingTripCancel(id: string, params: controllers.TruckingTripCancelRequest): Promise<controllers.TruckingTripResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/trips/${encodeURIComponent(id)}/cancel`, JSON.stringify(params))
+            return await resp.json() as controllers.TruckingTripResponse
+        }
+
+        /**
+         * A manager releases a truck whose goods are worth more than its haulier's approved cargo cover (Owl Council 3, D25).
+         */
+        public async truckingTripCoverRelease(id: string, params: controllers.TruckingTripCoverReleaseRequest): Promise<controllers.TruckingTripResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/trips/${encodeURIComponent(id)}/cover-release`, JSON.stringify(params))
             return await resp.json() as controllers.TruckingTripResponse
         }
 
@@ -15593,6 +15603,13 @@ export namespace controllers {
         mobile: string
     }
 
+    export interface TruckingTripCoverReleaseRequest {
+        /**
+         * Why the goods may go above the haulier's cover (extra cover bought, say): 3 to 500 characters
+         */
+        reason: string
+    }
+
     export interface TruckingTripCancelRequest {
         reason: string
         /**
@@ -23132,6 +23149,13 @@ export namespace interfaces {
 
         adrTunnelCode?: string
         adrQuantity?: string
+        /**
+         * What the goods are worth (Owl Council 3, C4 · M5 · H9, D25): compared with the haulier's cargo
+         * cover; null when not given (the cover is then not checked).
+         */
+        goodsValue?: number | null
+
+        goodsValueCurrency?: "CZK" | "EUR"
         nonStackable: boolean
         tailLift: boolean
         b2c: boolean
@@ -31196,6 +31220,11 @@ export namespace interfaces {
         orderCopies: OrderCopy[]
 
         /**
+         * Its goods against the haulier's cargo cover (D25); null when it could not be read
+         */
+        cover: TripCover | null
+
+        /**
          * The order changed after it was sent and is to be sent again: when, and what changed (Owl Council 3, R5 · S2)
          */
         orderChanged: {
@@ -31324,6 +31353,30 @@ export namespace interfaces {
      * called it off; OURS = our change; OTHER = none of these.
      */
     export type TripCancelCause = "HAULIER" | "CUSTOMER" | "OURS" | "OTHER"
+
+    /**
+     * A manager's release of a truck whose goods are worth more than its haulier's cover (Owl Council 3, D25).
+     */
+    export interface CoverRelease {
+        at: string
+        by: string
+        byUserId: string | null
+        reason: string
+        goodsCzk: number
+        limitCzk: number
+    }
+
+    /**
+     * A truck's goods against its haulier's approved cargo cover, in CZK at the ČNB rate (D25).
+     */
+    export interface TripCover {
+        goodsCzk: number | null
+        limitCzk: number | null
+        missing: number
+        over: boolean
+        unknown: boolean
+        released: CoverRelease | null
+    }
 
     /**
      * A copy of a transport order as it was sent (Owl Council 3, T8): the PDF without the pick-up PIN

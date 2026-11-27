@@ -693,6 +693,32 @@ export type ConsignmentStatus =
   | "POD_RECEIVED"
   | "READY_TO_BILL"
   | "CANCELLED";
+/** A manager's release of a truck whose goods are worth more than its haulier's cover (Owl Council 3, D25). */
+export interface CoverRelease {
+  at: string;
+  by: string;
+  byUserId: string | null;
+  reason: string;
+  /** The goods value (CZK) it was given for: more goods since need a new release */
+  goodsCzk: number;
+  limitCzk: number;
+}
+
+/** A truck's goods against its haulier's approved cargo cover, in CZK at the ČNB rate (D25). */
+export interface TripCover {
+  /** The goods value of its loads given (0 when none was given); null when it cannot be worked out (no rate) */
+  goodsCzk: number | null;
+  /** The haulier's approved insurance limit; null when none */
+  limitCzk: number | null;
+  /** Loads on the truck without a goods value */
+  missing: number;
+  over: boolean;
+  /** No ČNB rate to compare EUR amounts */
+  unknown: boolean;
+  /** A manager's release that covers these goods */
+  released: CoverRelease | null;
+}
+
 /**
  * A copy of a transport order as it was sent (Owl Council 3, T8): the PDF without the pick-up PIN
  * and the haulier's link, kept with its SHA-256 fingerprint at each send.
@@ -778,6 +804,12 @@ export interface LoadInput {
   adrShippingName?: string;
   adrTunnelCode?: string;
   adrQuantity?: string;
+  /**
+   * What the goods are worth (Owl Council 3, C4 · M5 · H9, D25): compared with the haulier's cargo
+   * cover; null when not given (the cover is then not checked, and Needs attention says so).
+   */
+  goodsValue?: number | null;
+  goodsValueCurrency?: "CZK" | "EUR";
   nonStackable: boolean;
   tailLift: boolean;
   b2c: boolean;
@@ -991,6 +1023,8 @@ export interface TripDetail {
   orderChanged: { at: string; changes: string[] } | null;
   /** A copy of each order sent, oldest first (T8) */
   orderCopies: OrderCopy[];
+  /** Its goods against the haulier's cargo cover (D25); null when it could not be read */
+  cover: TripCover | null;
   /** Set once the trip is cancelled: who, when, why and the cause (null when not asked) */
   cancellation: { at: string; by: string; reason: string; cause: TripCancelCause | null } | null;
 }

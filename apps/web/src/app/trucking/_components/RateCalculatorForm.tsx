@@ -115,16 +115,8 @@ export const RateCalculatorForm = ({ form, onChange, customer, laneOnly = false 
           <TruckingField label={`${TERMS.waitingTime} (hours)`}>
             <DecimalInput aria-label="Waiting hours" min={0} step={0.5} value={form.extras.waitingHours} onChange={(v) => setExtra("waitingHours", v ?? 0)} className="w-full" />
           </TruckingField>
-          <TruckingField label="Declared value (CZK)" hint="Set it to add insurance">
-            <DecimalInput
-              aria-label="Declared value in CZK"
-              min={0}
-              step={10000}
-              value={form.extras.declaredValueCzk}
-              onChange={(v) => setExtra("declaredValueCzk", v ?? null)}
-              className="w-full"
-            />
-          </TruckingField>
+          {/* No Insurance line until we hold a cargo policy with declarations (Owl Council 3, D25). */}
+          <p className="m-0 self-end text-[12px] text-slate-500 md:col-span-2">Insurance is not sold until we hold a cargo policy.</p>
         </div>
       </div>
 

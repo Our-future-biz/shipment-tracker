@@ -7,7 +7,7 @@ import { TruckingTextModal } from "../../_components/TruckingTextModal";
 import { TransportOrderModal } from "./TransportOrderModal";
 import { TripCancelModal } from "./TripCancelModal";
 
-export type TripDialog = "print" | "send" | "confirm" | "cancel" | "swap" | null;
+export type TripDialog = "print" | "send" | "confirm" | "cancel" | "swap" | "coverRelease" | null;
 
 interface TripDialogsProps {
   trip: TripDetail;
@@ -21,7 +21,7 @@ interface TripDialogsProps {
 // cancel it or swap its haulier — shared by the consignment page and the trip page.
 export const TripDialogs = ({ trip, dialog, onClose, onSwapped }: TripDialogsProps) => {
   const toast = useToast();
-  const { print, send, confirm, cancel } = useTrip(trip.id);
+  const { print, send, confirm, cancel, releaseCover } = useTrip(trip.id);
   const reportAndRethrow = (what: string) => (e: unknown) => {
     toast.error(`${what}: ${apiErrorMessage(e)}`);
     throw e;
@@ -40,6 +40,22 @@ export const TripDialogs = ({ trip, dialog, onClose, onSwapped }: TripDialogsPro
           confirm(note)
             .then(() => toast.success("Confirmation recorded"))
             .catch(reportAndRethrow("Could not record the confirmation"))
+        }
+      />
+    );
+  }
+  if (dialog === "coverRelease") {
+    return (
+      <TruckingTextModal
+        title={`Release ${trip.ref} above the haulier's cover`}
+        hint={`The goods on this truck are worth more than ${trip.haulierName}'s approved cargo cover. Release the order only when the gap is covered — the haulier bought extra cover for this load, say. Your name and the reason are kept; more goods later need a new release.`}
+        placeholder="Why the goods may go (required)"
+        okText="Release"
+        onClose={onClose}
+        onSubmit={(reason) =>
+          releaseCover(reason)
+            .then(() => toast.success(`${trip.ref} released above the cover`))
+            .catch(reportAndRethrow("Could not release it"))
         }
       />
     );

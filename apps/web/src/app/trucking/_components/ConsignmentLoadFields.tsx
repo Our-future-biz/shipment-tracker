@@ -96,6 +96,33 @@ export const ConsignmentLoadFields = ({ load, onChange, disabled = false }: Cons
           </p>
         </div>
       )}
+      {/* What the goods are worth: held against the haulier's approved cargo cover (Owl Council 3, D25). */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <TruckingField label="Goods value" hint="Checked against the haulier's cargo cover">
+          <div className="flex gap-2">
+            <DecimalInput
+              aria-label="Goods value"
+              className="w-full"
+              min={0}
+              step={10000}
+              disabled={disabled}
+              value={load.goodsValue ?? null}
+              onChange={(v) => set("goodsValue", v ?? null)}
+            />
+            <Select
+              aria-label="Goods value currency"
+              disabled={disabled}
+              value={load.goodsValueCurrency ?? "CZK"}
+              options={[
+                { value: "CZK", label: "CZK" },
+                { value: "EUR", label: "EUR" },
+              ]}
+              onChange={(v: "CZK" | "EUR") => set("goodsValueCurrency", v)}
+              className="w-[84px] shrink-0"
+            />
+          </div>
+        </TruckingField>
+      </div>
       <TruckingField label="Goods">
         <Input.TextArea aria-label="Goods description" disabled={disabled} autoSize={{ minRows: 1, maxRows: 3 }} value={load.description} onChange={(e) => set("description", e.target.value)} />
       </TruckingField>

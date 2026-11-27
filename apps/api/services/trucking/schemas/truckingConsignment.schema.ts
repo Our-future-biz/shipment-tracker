@@ -19,6 +19,7 @@ import type {
   TripStatus,
   TripCancelCause,
   PromiseChange,
+  CoverRelease,
   TruckingDocumentKind,
 } from "../interfaces/interfaces";
 import type { AvizaceRecord } from "../interfaces/avizace.interfaces";
@@ -246,6 +247,8 @@ export const truckingTripTable = pgTable(
     orderChanges: jsonb("order_changes").$type<string[]>().notNull().default([]),
     /** A copy of each order sent - without the PIN and the link - with its fingerprint (Owl Council 3, T8); the bytes in trucking-documents */
     orderCopies: jsonb("order_copies").$type<StoredOrderCopy[]>().notNull().default([]),
+    /** A manager released goods worth more than the haulier's cargo cover (Owl Council 3, D25); null = none */
+    coverRelease: jsonb("cover_release").$type<CoverRelease>(),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
     cancelledBy: text("cancelled_by"),
     cancelReason: text("cancel_reason"),

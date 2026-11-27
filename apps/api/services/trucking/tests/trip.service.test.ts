@@ -38,6 +38,7 @@ import { consignmentRepository } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
 import type { HaulierDetail, PricedSide, RateResponse } from "../interfaces/interfaces";
 import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
+import { NOTHING_VETTED } from "../lib/haulierRules";
 import { COMPANY, CUSTOMER, HAULIER, HAULIER2, SHIPMENT, TX, eventsOf, load, manager, outboxOf, resetStore, stop, store, user } from "./truckingFakes";
 
 const buySide = (owner: string, name: string, total: number, preferred = false): PricedSide => ({
@@ -279,6 +280,23 @@ describe("trip update and cancel", () => {
     expect(store.trips[0]).toMatchObject({ confirmedAt: null, status: "ORDERED" });
     expect(store.consignments[0]).toMatchObject({ confirmedAt: null, status: "ORDERED" });
     expect(outboxOf("stamp").map((r) => r.payload)).toContainEqual({ stamp: "confirmed", at: confirmedAt.toISOString(), voided: true });
+  });
+
+  it("a manager releases goods above the haulier's approved cover with a reason; within the cover there is nothing to release (D25)", async () => {
+    const c = await booked();
+    store.consignments[0]!.load = { ...store.consignments[0]!.load, goodsValue: 8_000_000, goodsValueCurrency: "CZK" };
+    const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    const { haulierRepository } = await import("../repositories/haulier.repository");
+    const stored = { profile: { customerId: HAULIER, vetted: { ...NOTHING_VETTED, insuranceLimit: 3_000_000, insuranceCurrency: "CZK" }, certificates: [], version: 1 }, lanes: [] };
+    vi.mocked(haulierRepository.findMany).mockResolvedValue([stored] as never);
+    const before = await tripService.get(user, trip.id);
+    expect(before.cover).toMatchObject({ goodsCzk: 8_000_000, limitCzk: 3_000_000, over: true, released: null });
+    await expect(tripService.releaseCover(user, trip.id, "Extra cover bought")).rejects.toMatchObject({ code: "permission_denied" });
+    const t = await tripService.releaseCover(manager, trip.id, "Extra cover bought for this load");
+    expect(t.cover?.released).toMatchObject({ reason: "Extra cover bought for this load", goodsCzk: 8_000_000, limitCzk: 3_000_000 });
+    store.consignments[0]!.load = { ...store.consignments[0]!.load, goodsValue: 1_000_000 };
+    await expect(tripService.releaseCover(manager, trip.id, "Again")).rejects.toMatchObject({ message: "The goods are within the haulier's cover: nothing to release" });
+    vi.mocked(haulierRepository.findMany).mockResolvedValue([]);
   });
 
   it("swaps the haulier: the trip is cancelled with the cause, the consignment is planned again with another haulier", async () => {

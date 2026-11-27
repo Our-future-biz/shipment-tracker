@@ -110,7 +110,7 @@ export const TripView = ({ tripId }: TripViewProps) => {
             )}
           </SectionCard>
         )}
-        <TripPanel trip={trip} actions={actions} onDialog={setDialog} />
+        <TripPanel trip={trip} actions={actions} manager={isTruckingManager(user)} onDialog={setDialog} />
         <SectionCard title="History">
           <TruckingSendAgain tripId={trip.id} manager={isTruckingManager(user)} />
           <TruckingHistory events={trip.events} />

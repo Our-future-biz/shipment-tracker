@@ -1,0 +1,20 @@
+import { describe, expect, it } from "vitest";
+import { coverText } from "./cover";
+
+const cover = (over: Partial<Parameters<typeof coverText>[0]> = {}) => ({ goodsCzk: 0, limitCzk: 3_000_000, missing: 0, over: false, unknown: false, released: null, ...over });
+
+describe("the truck's goods against the haulier's cargo cover (Owl Council 3, D25)", () => {
+  it("says when the order is held, and when it is within the cover", () => {
+    expect(coverText(cover({ goodsCzk: 8_000_000, over: true }))).toBe("Goods 8,000,000 CZK are worth more than the haulier's cover of 3,000,000 CZK — the order is held");
+    expect(coverText(cover({ goodsCzk: 1_000_000 }))).toBe("Goods 1,000,000 CZK within the haulier's cover of 3,000,000 CZK");
+    expect(coverText(cover({ goodsCzk: 1_000_000, missing: 2 }))).toBe("Goods 1,000,000 CZK within the haulier's cover of 3,000,000 CZK · 2 loads without a goods value, not checked");
+  });
+
+  it("says a released one is no longer held, and when nothing is checked", () => {
+    const released = { at: "2026-11-27T10:00:00Z", by: "Jana", byUserId: null, reason: "Extra cover", goodsCzk: 8_000_000, limitCzk: 3_000_000 };
+    expect(coverText(cover({ goodsCzk: 8_000_000, over: true, released }))).not.toContain("held");
+    expect(coverText(cover({ goodsCzk: 0, missing: 1 }))).toBe("No goods value given: the haulier's cover is not checked");
+    expect(coverText(cover())).toBe("");
+    expect(coverText(cover({ unknown: true, goodsCzk: null }))).toMatch(/no ČNB rate yet — the order is held/);
+  });
+});

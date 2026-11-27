@@ -20,6 +20,7 @@ import { TruckingStatusChip } from "../../_components/TruckingStatusChip";
 import type { TripDialog } from "./TripDialogs";
 import { TripVehicleForm } from "./TripVehicleForm";
 import { TripOrderCopies } from "./TripOrderCopies";
+import { TripCoverLine } from "./TripCoverLine";
 import { pragueDate } from "../../_lib/format";
 import { RECORDED_AS_SENT, recordAsSentLabel } from "../../_lib/transportOrder";
 
@@ -52,6 +53,8 @@ interface TripPanelProps {
   trip: TripDetail;
   /** What the trip's transport order allows now (an FTL trip: its consignment's actions); null while it loads (buttons then wait). */
   actions: Pick<ConsignmentActions, "printOrder" | "sendOrder" | "recordConfirmation"> | null;
+  /** A manager: may release goods above the haulier's cargo cover (D25) */
+  manager?: boolean;
   /** Shown on the consignment page: the trip's ref links to its own page. */
   linkToTrip?: boolean;
   onDialog: (dialog: TripDialog) => void;
@@ -60,7 +63,7 @@ interface TripPanelProps {
 // A trip as Trip & haulier shows it: the haulier and its status, the truck and driver, the transport
 // order (sent, recorded only, confirmed, the haulier's link), the buy price and the hauliers the
 // engine offered when it was planned.
-export const TripPanel = ({ trip, actions, linkToTrip = false, onDialog }: TripPanelProps) => {
+export const TripPanel = ({ trip, actions, manager = false, linkToTrip = false, onDialog }: TripPanelProps) => {
   const order = trip.transportOrder;
   const closed = trip.status === "CANCELLED" || trip.status === "DONE";
   const waiting: ActionState = { allowed: false, reason: "Loading…" };
@@ -124,6 +127,7 @@ export const TripPanel = ({ trip, actions, linkToTrip = false, onDialog }: TripP
             </p>
           )}
           {trip.haulierIssues.length > 0 && <HaulierIssueList issues={trip.haulierIssues} />}
+          <TripCoverLine trip={trip} manager={manager} closed={closed} onRelease={() => onDialog("coverRelease")} />
           <TripVehicleForm trip={trip} readOnly={closed} />
         </div>
       </SectionCard>

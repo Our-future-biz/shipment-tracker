@@ -254,11 +254,10 @@ describe("surcharges", () => {
     expect(line(r, "AVIZACE")).toMatchObject({ amount: 50, label: "Delivery notice — minimum" });
   });
 
-  it("charges insurance as a % of the declared value only when a value is declared", () => {
+  it("never sells Insurance until we hold a cargo policy, a declared value or not (Owl Council 3, D25)", () => {
     const surcharges = [surcharge({ code: "INSURANCE", calc: "PCT_OF_VALUE", value: 0.3, min: 200 })];
     expect(line(priced(rate({}, { surcharges })), "INSURANCE")).toBeUndefined();
-    expect(line(priced(rate({ extras: { ...NO_EXTRAS, declaredValueCzk: 500000 } }, { surcharges })), "INSURANCE")).toMatchObject({ amount: 1500 });
-    expect(line(priced(rate({ extras: { ...NO_EXTRAS, declaredValueCzk: 10000 } }, { surcharges })), "INSURANCE")).toMatchObject({ amount: 200 });
+    expect(line(priced(rate({ extras: { ...NO_EXTRAS, declaredValueCzk: 500000 } }, { surcharges })), "INSURANCE")).toBeUndefined();
   });
 
   it("adds the remote-area surcharge only in a remote zone", () => {
@@ -334,10 +333,10 @@ describe("money", () => {
     expect(rate({ weightKg: 200 }, {}, "D1", { currency: "EUR" })).toEqual({ reason: "No ČNB rate for EUR on 15 Oct 2026" });
   });
 
-  it("charges insurance on a EUR tariff on the declared CZK value converted to EUR", () => {
+  it("sells no Insurance on a EUR tariff either (D25)", () => {
     const surcharges = [surcharge({ code: "INSURANCE", calc: "PCT_OF_VALUE", value: 1 })];
     const r = priced(rate({ extras: { ...NO_EXTRAS, declaredValueCzk: 25000 } }, { surcharges }, "D1", { currency: "EUR" }, [], { rate: 25, date: "2026-10-14" }));
-    expect(line(r, "INSURANCE")!.amount).toBe(10);
+    expect(line(r, "INSURANCE")).toBeUndefined();
   });
 });
 

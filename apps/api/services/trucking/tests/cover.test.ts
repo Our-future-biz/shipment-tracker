@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest";
+import { coverRefusal, tripCover } from "../lib/cover";
+
+// A truck's goods against its haulier's approved cargo cover (Owl Council 3, C4 · M5 · H9, D25).
+describe("the haulier's cargo cover", () => {
+  const limit = { amount: 3_000_000, currency: "CZK" as const };
+
+  it("holds goods worth more than the cover, with what to do", () => {
+    const c = tripCover([{ amount: 8_000_000, currency: "CZK" }], limit, null, null);
+    expect(c).toMatchObject({ goodsCzk: 8_000_000, limitCzk: 3_000_000, over: true, missing: 0 });
+    expect(coverRefusal(c, "Bravo")).toBe(
+      "The goods (8,000,000 CZK) are worth more than Bravo's cargo cover (3,000,000 CZK): choose a haulier with enough cover, or a manager releases the order with a reason",
+    );
+    expect(coverRefusal(tripCover([{ amount: 2_000_000, currency: "CZK" }], limit, null, null), "Bravo")).toBeNull();
+  });
+
+  it("adds the loads of a truck, EUR at the ČNB rate, and a EUR cover too", () => {
+    const c = tripCover([{ amount: 1_000_000, currency: "CZK" }, { amount: 50_000, currency: "EUR" }, { amount: null, currency: "CZK" }], { amount: 100_000, currency: "EUR" }, 25, null);
+    expect(c).toMatchObject({ goodsCzk: 2_250_000, limitCzk: 2_500_000, missing: 1, over: false });
+  });
+
+  it("without a ČNB rate it cannot compare, and says so", () => {
+    const c = tripCover([{ amount: 50_000, currency: "EUR" }], limit, null, null);
+    expect(c.unknown).toBe(true);
+    expect(coverRefusal(c, "Bravo")).toMatch(/No ČNB rate/);
+  });
+
+  it("checks nothing when no goods value is given (it says how many loads lack one)", () => {
+    const c = tripCover([{ amount: null, currency: "CZK" }], limit, null, null);
+    expect(c).toMatchObject({ goodsCzk: 0, missing: 1, over: false });
+    expect(coverRefusal(c, "Bravo")).toBeNull();
+  });
+
+  it("a manager's release covers those goods or less; more goods need a new one", () => {
+    const release = { at: "2026-11-27T10:00:00Z", by: "Jana", byUserId: null, reason: "Extra cover bought", goodsCzk: 8_000_000, limitCzk: 3_000_000 };
+    expect(coverRefusal(tripCover([{ amount: 8_000_000, currency: "CZK" }], limit, null, release), "Bravo")).toBeNull();
+    expect(coverRefusal(tripCover([{ amount: 9_000_000, currency: "CZK" }], limit, null, release), "Bravo")).toMatch(/worth more than/);
+  });
+});

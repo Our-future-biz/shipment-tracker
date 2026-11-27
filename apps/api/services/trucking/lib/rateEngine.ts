@@ -241,7 +241,9 @@ export function surchargeApplies(code: SurchargeCode, extras: RateExtras, remote
     case "WAITING_TIME":
       return extras.waitingHours > 0;
     case "INSURANCE":
-      return extras.declaredValueCzk !== null;
+      // Off until we hold a cargo policy with declarations (Owl Council 3, D25): an Insurance line
+      // without a policy behind it would make us the insurer.
+      return false;
     case "REMOTE_AREA":
       return remoteZone;
     case "REDELIVERY":

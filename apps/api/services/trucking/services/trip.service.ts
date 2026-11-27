@@ -1,8 +1,11 @@
+import log from "encore.dev/log";
 import { APIError } from "encore.dev/api";
 import { inTx } from "../db/db";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
 import { legRepository } from "../repositories/leg.repository";
+import { requireManager } from "../lib/roles";
+import { tripCoverOf } from "./cover.service";
 import { haulierRepository } from "../repositories/haulier.repository";
 import { truckingOutboxRepository, type TruckingOutboxInput } from "../repositories/truckingOutbox.repository";
 import { appendEvent, listEvents } from "../repositories/event.repository";
@@ -100,8 +103,10 @@ class TripService {
     ]);
     let consignments: { id: string; ref: string }[];
     let load: TripLoadView;
+    let carried: TruckingConsignmentRecord[] = [];
     if (trip.kind === "FTL") {
       const c = await consignmentRepository.findByTrip(companyId, trip.id);
+      carried = c ? [c] : [];
       const capacity = capacityOf(settings.vehicleTypes.find((v) => v.code === trip.vehicleTypeCode) ?? null);
       consignments = c ? [c] : [];
       load = { legs: [], capacity, fill: tripFill(c ? [c.load] : [], capacity), warnings: c && !trip.cancelledAt ? avizaceWarnings([c]) : [] };
@@ -109,8 +114,14 @@ class TripService {
       const view = (await ltlTrips.loads(companyId, [trip], settings)).get(trip.id)!;
       consignments = view.consignments;
       load = view;
+      carried = await consignmentRepository.findMany(companyId, view.consignments.map((c) => c.id));
     }
-    return tripDetail(trip, consignments, assessments.get(trip.haulierCustomerId)!, link, events.map(eventItem), load);
+    // Its goods against the haulier's cargo cover (D25); a trip still shows when it cannot be read.
+    const cover = trip.cancelledAt ? null : await tripCoverOf(companyId, trip, carried).catch((err: unknown) => {
+      log.warn(err, "trucking: the cargo cover was not worked out", { tripId: trip.id });
+      return null;
+    });
+    return tripDetail(trip, consignments, assessments.get(trip.haulierCustomerId)!, link, events.map(eventItem), load, cover);
   }
 
   /**
@@ -343,6 +354,45 @@ class TripService {
     });
     if (consignment) await deliverDue(consignment.id);
     else if (trip.kind !== "FTL") await deliverDue();
+    return this.get(actor, id);
+  }
+
+  /**
+   * Manager, with the reason: releases a truck whose goods are worth more than its haulier's
+   * approved cargo cover (Owl Council 3, D25) - the haulier bought extra cover for it, say. The
+   * release covers these goods or less; more goods later need a new one.
+   */
+  async releaseCover(actor: Actor, id: string, reason: unknown): Promise<TripDetail> {
+    requireManager(actor.role, "release goods above the haulier's cover");
+    const why = cleanReason(reason, "a reason for the release");
+    const companyId = actor.companyID;
+    const trip = await this.load(companyId, id);
+    if (trip.cancelledAt) throw APIError.failedPrecondition("The trip is cancelled");
+    const carried =
+      trip.kind === "FTL"
+        ? [await consignmentRepository.findByTrip(companyId, trip.id)].filter((x): x is TruckingConsignmentRecord => !!x)
+        : await consignmentRepository.findMany(companyId, [...new Set((await legRepository.forTrips(companyId, [trip.id])).map((l) => l.consignmentId))]);
+    const cover = await tripCoverOf(companyId, trip, carried);
+    if (!cover.over && !cover.unknown) throw APIError.failedPrecondition("The goods are within the haulier's cover: nothing to release");
+    if (cover.goodsCzk === null || cover.limitCzk === null) throw APIError.failedPrecondition("The goods value cannot be compared yet (no ČNB rate): try again later");
+    const by = await userName(actor.userID);
+    const release = { at: new Date().toISOString(), by, byUserId: actor.userID || null, reason: why, goodsCzk: cover.goodsCzk, limitCzk: cover.limitCzk };
+    await inTx(async (tx) => {
+      const row = await tripRepository.update(tx, companyId, id, { coverRelease: release }, { live: true, version: trip.version });
+      if (!row) throw APIError.aborted(TRIP_CONFLICT);
+      await appendEvent(tx, companyId, {
+        kind: "trip_updated",
+        tripId: id,
+        consignmentId: carried.length === 1 ? carried[0]!.id : null,
+        byUserId: actor.userID || null,
+        byName: by,
+        payload: {
+          changes: {},
+          reason: why,
+          summary: `Goods of ${Math.round(release.goodsCzk).toLocaleString("en-GB")} CZK released above ${trip.haulierName}'s cover of ${Math.round(release.limitCzk).toLocaleString("en-GB")} CZK: ${why}`,
+        },
+      });
+    });
     return this.get(actor, id);
   }
 
