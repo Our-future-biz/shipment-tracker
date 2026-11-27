@@ -211,6 +211,13 @@
       "when": 1795767646299,
       "tag": "0029_carrier_conditions",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795768498025,
+      "tag": "0030_personal_data_retention",
+      "breakpoints": true
     }
   ]
 }

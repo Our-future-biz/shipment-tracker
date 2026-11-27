@@ -356,6 +356,21 @@ describe("order views", () => {
   });
 });
 
+describe("the stop contacts (Owl Council 3, C9)", () => {
+  it("are shown until 14 days after the delivery, then left out and said so", async () => {
+    const { trip: t, c } = await ftl();
+    const before = await portalOrderService.get(eva, t.id);
+    expect(before.contactsHidden).toBe(false);
+    expect(before.stops.find((s) => s.kind === "DELIVERY")!.contact).not.toBe("");
+    const row = store.consignments.find((x) => x.id === c.id)!;
+    row.pickedUpAt = new Date(Date.now() - 20 * 86_400_000);
+    row.deliveredAt = new Date(Date.now() - 15 * 86_400_000);
+    const after = await portalOrderService.get(eva, t.id);
+    expect(after.contactsHidden).toBe(true);
+    expect(after.stops.map((s) => s.contact)).toEqual(["", ""]);
+  });
+});
+
 describe("what each stop offers: Delivered and the POD only where the server takes them", () => {
   const offers = (s: { canDeliver: boolean; canUploadPod: boolean }) => [s.canDeliver, s.canUploadPod];
   const deliveryOf = async (id: string) => (await portalOrderService.get(eva, id)).stops.find((s) => s.kind === "DELIVERY")!;

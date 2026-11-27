@@ -25,12 +25,16 @@ const Line = ({ k, v }: { k: string; v: string }) => (
   </div>
 );
 
-const StopCard = ({ title, stop }: { title: string; stop: Stop }) => (
+/** The contact's line: removed 12 months after the delivery (Owl Council 3, D29) says so. */
+const contactText = (stop: Stop, clearedAt: string | null) =>
+  [stop.contactName, stop.contactPhone].filter(Boolean).join(" · ") || (clearedAt ? `Removed ${pragueDate(clearedAt)} (kept 12 months after the delivery)` : "");
+
+const StopCard = ({ title, stop, clearedAt }: { title: string; stop: Stop; clearedAt: string | null }) => (
   <SectionCard title={title}>
     <Line k="Name" v={stop.name} />
     <Line k="Address" v={[stop.street, [stop.country === "CZ" ? formatPsc(stop.postcode) : stop.postcode, stop.city].filter(Boolean).join(" "), stop.country].filter(Boolean).join(", ")} />
     <Line k="Time window" v={stop.windowFrom || stop.windowTo ? `${businessDateTime(stop.windowFrom) || "…"} – ${businessDateTime(stop.windowTo) || "…"}` : ""} />
-    <Line k="Contact" v={[stop.contactName, stop.contactPhone].filter(Boolean).join(" · ")} />
+    <Line k="Contact" v={contactText(stop, clearedAt)} />
     <Line k="Delivery notice" v={stop.avizaceRequired ? "Call before arriving" : "Not needed"} />
     <Line k="Reference" v={stop.reference} />
     <Line k="Notes" v={stop.notes} />
@@ -46,8 +50,8 @@ interface ConsignmentOverviewTabProps {
 export const ConsignmentOverviewTab = ({ c }: ConsignmentOverviewTabProps) => (
   <div className="flex flex-col gap-4">
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <StopCard title="Pick-up" stop={c.pickup} />
-      <StopCard title="Delivery" stop={c.delivery} />
+      <StopCard title="Pick-up" stop={c.pickup} clearedAt={c.personalDataClearedAt} />
+      <StopCard title="Delivery" stop={c.delivery} clearedAt={c.personalDataClearedAt} />
     </div>
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <SectionCard title="Order">

@@ -1,4 +1,5 @@
 import { showPostcode, fmt } from "./rateEngine";
+import { CONTACTS_KEPT_MONTHS, DOCUMENTS_KEPT_YEARS } from "./retention";
 import { formatDay } from "./format";
 import type { CmrDoc, DocLanguage, DocLoad, DocParty, DocStop, TransportOrderDoc } from "./documentTypes";
 import type { LoadInput, PriceSnapshot, ServiceLevelCode, StopInput } from "../interfaces/interfaces";
@@ -176,6 +177,12 @@ export function transportOrderTerms(
       language,
       "Objednávka, cena a údaje o zákazníkovi jsou důvěrné. Dopravce nesmí přepravu dále postoupit ani jednat přímo s naším zákazníkem bez našeho písemného souhlasu.",
       "This order, its price and the customer's details are confidential. The carrier may not subcontract the carriage or deal directly with our customer without our written consent.",
+    ),
+    // Personal data (Owl Council 3, C9 · D29): what we keep and for how long, and the carrier's duty.
+    say(
+      language,
+      `Osobní údaje řidičů a kontaktních osob použijeme jen k provedení přepravy; kontakty a telefony řidičů uchováváme ${CONTACTS_KEPT_MONTHS} měsíců po doručení, přepravní doklady ${DOCUMENTS_KEPT_YEARS} let. Dopravce s osobními údaji z objednávky nakládá stejně.`,
+      `We use the personal data of drivers and contact persons only to carry out the order; contacts and drivers' phones are kept ${CONTACTS_KEPT_MONTHS} months after delivery, transport documents ${DOCUMENTS_KEPT_YEARS} years. The carrier treats the personal data in this order the same way.`,
     ),
   );
   if (o.pinPrinted) {

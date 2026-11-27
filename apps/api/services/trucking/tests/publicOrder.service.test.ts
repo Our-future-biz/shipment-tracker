@@ -138,6 +138,22 @@ describe("the link", () => {
   });
 });
 
+describe("the stop contacts (Owl Council 3, C9)", () => {
+  it("shows them until 14 days after the delivery, then the link says they are no longer shown", async () => {
+    const { token, c } = await ordered();
+    const shown = await publicOrderService.get(token);
+    expect(shown.contactsHidden).toBe(false);
+    expect(shown.delivery.contactName).toBe(c.delivery.contactName);
+    const row = store.consignments.find((x) => x.id === c.id)!;
+    row.pickedUpAt = new Date(Date.now() - 16 * 86_400_000);
+    row.deliveredAt = new Date(Date.now() - 15 * 86_400_000);
+    const old = await publicOrderService.get(token);
+    expect(old.contactsHidden).toBe(true);
+    expect(old.pickup).toMatchObject({ contactName: "", contactPhone: "" });
+    expect(old.delivery).toMatchObject({ contactName: "", contactPhone: "", city: c.delivery.city });
+  });
+});
+
 describe("confirm or reject, once", () => {
   it("confirms through the link: trip and consignment confirmed by the haulier", async () => {
     const { token, c } = await ordered();

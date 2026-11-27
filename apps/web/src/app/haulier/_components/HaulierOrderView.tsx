@@ -13,6 +13,8 @@ import { Bi } from "./Bi";
 import { HaulierPodForm } from "./HaulierPodForm";
 import { HaulierRespondForm } from "./HaulierRespondForm";
 import { HaulierOrderPdf } from "./HaulierOrderPdf";
+import { PrivacyNotice } from "./PrivacyNotice";
+import { CONTACTS_HIDDEN } from "../_lib/privacy";
 import { HaulierStopCard } from "./HaulierStopCard";
 import { PortalCard } from "./PortalCard";
 
@@ -76,6 +78,11 @@ export const HaulierOrderView = ({ token }: HaulierOrderViewProps) => {
 
         <HaulierStopCard title={{ cs: "Nakládka", en: "Pick-up" }} stop={order.pickup} windowText={order.windowText.pickup} />
         <HaulierStopCard title={{ cs: "Vykládka", en: "Delivery" }} stop={order.delivery} windowText={order.windowText.delivery} />
+        {order.contactsHidden && (
+          <p className="m-0 text-[13px] text-slate-500">
+            <Bi text={CONTACTS_HIDDEN} />
+          </p>
+        )}
 
         <PortalCard title={<Bi text={{ cs: "Zboží", en: "Goods" }} />}>
           <div className="grid grid-cols-2 gap-2 text-[14px] text-slate-900">
@@ -113,6 +120,8 @@ export const HaulierOrderView = ({ token }: HaulierOrderViewProps) => {
             <div className={KPI_VALUE}>{formatMoney(order.agreedPrice.total, order.agreedPrice.currency)}</div>
           </PortalCard>
         )}
+
+        <PrivacyNotice company={order.ourCompany} />
 
         <footer className={`pb-6 text-center ${HINT}`}>
           {/* The moment the link ends, on our clock (Prague), not the phone's. */}

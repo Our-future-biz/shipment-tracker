@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_HUB, hubIsSet, hubProblems, settingsProblems, vehicleTypeProblems, waitingFreeOf, workingDaysText, type SettingsDraft } from "./settings";
+import { EMPTY_HUB, hubIsSet, hubProblems, retentionRunText, settingsProblems, vehicleTypeProblems, waitingFreeOf, workingDaysText, type SettingsDraft } from "./settings";
 
 const van = { code: "van", label: "Van", capacityLdm: 3, capacityKg: 1200, palletPlaces: 6, tailLift: false, active: true };
 const draft: SettingsDraft = {
@@ -100,5 +100,18 @@ describe("free waiting time", () => {
 
   it("is whole minutes, 0 or more", () => {
     expect(settingsProblems({ ...draft, waitingFreeMinutes: { LTL: -5, FTL: 120 } })).toEqual(["Free waiting time LTL: whole minutes, 0 or more"]);
+  });
+});
+
+describe("the retention job's last run in words (Owl Council 3, D29)", () => {
+  const when = (iso: string) => iso.slice(0, 10);
+  it("says what was removed, or that nothing was due", () => {
+    expect(retentionRunText(null, when)).toBe("Not run yet.");
+    expect(retentionRunText({ at: "2026-11-27T05:00:00Z", by: "the daily job", consignments: 0, trips: 0, events: 0, sessions: 0 }, when)).toBe(
+      "Last run 2026-11-27 by the daily job: nothing was due.",
+    );
+    expect(retentionRunText({ at: "2026-11-27T05:00:00Z", by: "Lukáš", consignments: 2, trips: 1, events: 5, sessions: 0 }, when)).toBe(
+      "Last run 2026-11-27 by Lukáš: personal data removed from 2 bookings, 1 trip, 5 history entries.",
+    );
   });
 });

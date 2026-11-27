@@ -113,3 +113,17 @@ export function workingDaysText(code: interfaces.ServiceLevelCode, days: number)
   if (days === 0) return "Same day";
   return `${days} working day${days === 1 ? "" : "s"}`;
 }
+
+/** What the retention job's last run removed, in words (Owl Council 3, D29). */
+export function retentionRunText(run: interfaces.RetentionRun | null, when: (iso: string) => string): string {
+  if (!run) return "Not run yet.";
+  const parts = [
+    [run.consignments, "booking", "bookings"],
+    [run.trips, "trip", "trips"],
+    [run.events, "history entry", "history entries"],
+    [run.sessions, "portal login", "portal logins"],
+  ]
+    .filter(([n]) => (n as number) > 0)
+    .map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
+  return `Last run ${when(run.at)} by ${run.by}: ${parts.length ? `personal data removed from ${parts.join(", ")}` : "nothing was due"}.`;
+}

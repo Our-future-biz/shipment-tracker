@@ -1,4 +1,5 @@
 import log from "encore.dev/log";
+import { consignmentWithoutContacts, contactsShown } from "../lib/retention";
 import { createHash, randomUUID } from "node:crypto";
 import { APIError } from "encore.dev/api";
 import { customers, invoicing, sales } from "~encore/clients";
@@ -528,13 +529,17 @@ class TransportOrderService {
     let bytes: Uint8Array;
     let consignmentId: string | null = null;
     if (trip.kind === "FTL") {
-      const c = await consignmentRepository.findByTrip(companyId, trip.id);
-      if (!c) throw APIError.failedPrecondition("The trip has no consignment");
-      consignmentId = c.id;
+      const found = await consignmentRepository.findByTrip(companyId, trip.id);
+      if (!found) throw APIError.failedPrecondition("The trip has no consignment");
+      consignmentId = found.id;
+      // The stop contacts only until 14 days after the delivery (Owl Council 3, C9).
+      const c = contactsShown(found) ? found : consignmentWithoutContacts(found);
       bytes = await this.build(trip, c, lang, null, null, haulier, settings.vehicleTypes, our, true);
     } else {
-      const { docLegs } = await this.docLegsOf(trip);
-      if (!docLegs.length) throw APIError.failedPrecondition("The trip has no legs yet");
+      const { docLegs: legs, consignments } = await this.docLegsOf(trip);
+      if (!legs.length) throw APIError.failedPrecondition("The trip has no legs yet");
+      const hidden = new Set(consignments.filter((x) => !contactsShown(x)).map((x) => x.ref));
+      const docLegs = legs.map((l) => (hidden.has(l.consignment.ref) ? { ...l, consignment: consignmentWithoutContacts(l.consignment) } : l));
       bytes = await this.buildLtl(trip, docLegs, lang, null, haulier, settings, our, true);
     }
     await inTx((tx) =>

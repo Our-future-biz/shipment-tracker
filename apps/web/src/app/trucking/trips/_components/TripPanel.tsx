@@ -6,7 +6,7 @@ import { PushpinFilled } from "@ant-design/icons";
 import { Badge } from "@/components/Badge";
 import { Pill } from "@/components/Pill";
 import { SectionCard } from "@/components/SectionCard";
-import { EMPTY, LABEL_TEXT, LINK, REF, TD } from "@/styles/ui";
+import { EMPTY, HINT, LABEL_TEXT, LINK, REF, TD } from "@/styles/ui";
 import type { TripDetail } from "@/hooks/useTruckingConsignments";
 import { formatDate, businessDateTime } from "@/lib/date";
 import { btnDefault, btnPrimary } from "@/components/buttons";
@@ -129,6 +129,9 @@ export const TripPanel = ({ trip, actions, manager = false, linkToTrip = false, 
           {trip.haulierIssues.length > 0 && <HaulierIssueList issues={trip.haulierIssues} />}
           <TripCoverLine trip={trip} manager={manager} closed={closed} onRelease={() => onDialog("coverRelease")} />
           <TripVehicleForm trip={trip} readOnly={closed} />
+          {trip.personalDataClearedAt && (
+            <p className={`m-0 ${HINT}`}>The driver&apos;s name and phone were removed {businessDateTime(trip.personalDataClearedAt)} (kept 12 months after the delivery).</p>
+          )}
         </div>
       </SectionCard>
 

@@ -6019,6 +6019,7 @@ export namespace trucking {
             this.truckingReportExport = this.truckingReportExport.bind(this)
             this.truckingSettingsGet = this.truckingSettingsGet.bind(this)
             this.truckingSettingsUpdate = this.truckingSettingsUpdate.bind(this)
+            this.truckingRetentionRun = this.truckingRetentionRun.bind(this)
             this.truckingTariffCreate = this.truckingTariffCreate.bind(this)
             this.truckingTariffGet = this.truckingTariffGet.bind(this)
             this.truckingTariffImport = this.truckingTariffImport.bind(this)
@@ -6891,6 +6892,15 @@ export namespace trucking {
         public async truckingSettingsGet(): Promise<controllers.TruckingSettingsResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/trucking/settings`)
+            return await resp.json() as controllers.TruckingSettingsResponse
+        }
+
+        /**
+         * A manager's "Clear now" (Owl Council 3, D29): removes the company's personal data past its period at once.
+         */
+        public async truckingRetentionRun(): Promise<controllers.TruckingSettingsResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/settings/retention-run`)
             return await resp.json() as controllers.TruckingSettingsResponse
         }
 
@@ -18831,6 +18841,11 @@ export namespace interfaces {
 
         pickup: Stop
         delivery: Stop
+        /**
+         * When the stop contacts were removed after the retention period (Owl Council 3, D29); null while kept
+         */
+        personalDataClearedAt: string | null
+
         load: LoadInput
         /**
          * The customer's price; null when not priced, and for an internal consignment (billed from the Internal tariff)
@@ -25214,6 +25229,11 @@ export namespace interfaces {
             text: string
         } | null
 
+        /**
+         * Some stop contacts are no longer shown: 14 days after the delivery (Owl Council 3, C9)
+         */
+        contactsHidden: boolean
+
         confirmation: {
             status: "AWAITING" | "CONFIRMED" | "REJECTED"
             at: string | null
@@ -25667,6 +25687,11 @@ export namespace interfaces {
             driverName: string
             driverPhone: string
         }
+
+        /**
+         * The stop contacts are no longer shown: 14 days after the delivery, or cancelled (Owl Council 3, C9)
+         */
+        contactsHidden: boolean
     }
 
     export interface QualityMetrics {
@@ -31310,6 +31335,11 @@ export namespace interfaces {
         conditionsAccepted: ConditionsAcceptance | null
 
         /**
+         * When the driver's name and phone were removed after the retention period (D29); null while kept
+         */
+        personalDataClearedAt: string | null
+
+        /**
          * The order changed after it was sent and is to be sent again: when, and what changed (Owl Council 3, R5 · S2)
          */
         orderChanged: {
@@ -31713,6 +31743,11 @@ export namespace interfaces {
          */
         carrierConditions: CarrierConditions
 
+        /**
+         * How long personal data is kept and the retention job's last run (Owl Council 3, D29). Read only, never saved.
+         */
+        retention: RetentionState
+
         version: number
         updatedAt: string | null
         /**
@@ -31919,6 +31954,26 @@ export namespace interfaces {
     /**
      * Our own one-page carrier conditions (Owl Council 3, C5 · H8, D27), checked by a lawyer; text "" = none yet.
      */
+    /**
+     * What the retention job removed in one run for a company (Owl Council 3, D29).
+     */
+    export interface RetentionRun {
+        at: string
+        /**
+         * "the daily job" or the manager who ran it
+         */
+        by: string
+        consignments: number
+        trips: number
+        events: number
+        sessions: number
+    }
+
+    export interface RetentionState {
+        lines: string[]
+        lastRun: RetentionRun | null
+    }
+
     export interface CarrierConditions {
         text: string
         /**

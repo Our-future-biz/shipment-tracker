@@ -9,6 +9,7 @@ import { BTN, HINT } from "@/styles/ui";
 import { portalSignOut } from "../_lib/portalClient";
 import { PORTAL_LOGIN_PATH } from "../_lib/portalSession";
 import { Bi } from "./Bi";
+import { PrivacyNotice } from "./PrivacyNotice";
 
 interface PortalFrameProps {
   children: ReactNode;
@@ -47,7 +48,10 @@ export const PortalFrame = ({ children }: PortalFrameProps) => {
           </button>
         </div>
       </header>
-      <div className="mx-auto flex max-w-xl flex-col gap-4 px-4 py-5">{children}</div>
+      <div className="mx-auto flex max-w-xl flex-col gap-4 px-4 py-5">
+        {children}
+        <PrivacyNotice company={me?.ourCompany ?? ""} />
+      </div>
     </main>
   );
 };

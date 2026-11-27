@@ -1,4 +1,5 @@
 import { APIError } from "encore.dev/api";
+import { contactsShown } from "../lib/retention";
 import { inTx } from "../db/db";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
@@ -297,7 +298,8 @@ class PortalOrderService {
           postcode: place.postcode,
           city: place.city,
           windowText: lineHaul ? "" : place.windowText,
-          contact: lineHaul ? "" : place.contact,
+          // The stop contacts only until 14 days after the delivery (Owl Council 3, C9).
+          contact: lineHaul || !contactsShown(s.c) ? "" : place.contact,
           reference: lineHaul ? "" : place.reference,
           notes: lineHaul ? "" : place.notes,
           avizaceRequired: !lineHaul && place.avizaceRequired,
@@ -307,6 +309,7 @@ class PortalOrderService {
           ...stopActions(o, s, pods.has(s.c.id)),
         };
       }),
+      contactsHidden: o.kind !== "LINEHAUL" && o.stops.some((s) => !contactsShown(s.c)),
       vehicleText: vehicle ? `${vehicle.label}${vehicle.tailLift ? ", tail lift" : ""}` : "",
       plates: t ? platesText(t.tractorPlate, t.trailerPlate) : "",
       driver: t ? [t.driverName, t.driverPhone].filter((x) => x.trim()).join(", ") : "",

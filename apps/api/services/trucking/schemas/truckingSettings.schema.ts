@@ -7,6 +7,7 @@ import type {
   ChargeableFactors,
   HubAddress,
   MarginFloor,
+  RetentionRun,
   ServiceLevelSetting,
   TransportOrderTexts,
   VehicleTypeSetting,
@@ -34,6 +35,8 @@ export const truckingSettingsTable = pgTable(
     adrSafetyAdviser: jsonb("adr_safety_adviser").$type<AdrSafetyAdviser>().notNull().default({ name: "", phone: "", email: "" }),
     /** Our carrier conditions (Owl Council 3, D27), versioned; empty until a manager pastes the lawyer's text */
     carrierConditions: jsonb("carrier_conditions").$type<CarrierConditions>().notNull().default({ text: "", version: 0, savedAt: null, savedBy: "" }),
+    /** The retention job's last run for this company (Owl Council 3, D29); null before the first */
+    retentionRun: jsonb("retention_run").$type<RetentionRun>(),
     version: integer("version").notNull().default(1),
     /** Display name of who saved last */
     updatedBy: text("updated_by").notNull().default(""),

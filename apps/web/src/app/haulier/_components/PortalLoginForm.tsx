@@ -10,6 +10,7 @@ import { portalSignIn } from "../_lib/portalClient";
 import { readPortalLoginHint, type PortalLoginHint } from "../_lib/portalSession";
 import { PORTAL_INPUT, PORTAL_LABEL, PORTAL_PRIMARY } from "../_lib/portalStyles";
 import { Bi } from "./Bi";
+import { PrivacyNotice } from "./PrivacyNotice";
 
 const STORAGE_BLOCKED = "Your browser does not let this site keep the sign-in for the tab. Allow site data for this page and try again.";
 
@@ -56,41 +57,45 @@ export const PortalLoginForm = () => {
 
   return (
     <main className="flex min-h-screen items-start justify-center bg-slate-50 px-4 py-10">
-      <form onSubmit={handleSubmit} className={`${CARD} w-full max-w-sm p-5`}>
-        {hint?.ourCompany && <div className={HINT}>{hint.ourCompany}</div>}
-        <h1 className={PAGE_TITLE}>
-          <Bi text={{ cs: "Portál dopravce", en: "Haulier portal" }} />
-        </h1>
-        <p className="mb-4 mt-1 text-[13px] text-slate-500">
-          <Bi text={{ cs: "Přihlaste se svým e-mailem a heslem.", en: "Sign in with your e-mail and password." }} />
-        </p>
-        <label className="block">
-          <span className={PORTAL_LABEL}>E-mail</span>
-          <input type="email" autoComplete="username" inputMode="email" className={PORTAL_INPUT} value={email} onChange={(e) => setEmail(e.target.value)} />
-        </label>
-        <label className="mt-3 block">
-          <span className={PORTAL_LABEL}>
-            <Bi text={{ cs: "Heslo", en: "Password" }} />
-          </span>
-          <input type="password" autoComplete="current-password" className={PORTAL_INPUT} value={password} onChange={(e) => setPassword(e.target.value)} />
-        </label>
-        {error && (
-          <p role="alert" className="mb-0 mt-3 text-[13px] text-red-600">
-            {error}
+      <div className="flex w-full max-w-sm flex-col gap-4">
+        <form onSubmit={handleSubmit} className={`${CARD} w-full p-5`}>
+          {hint?.ourCompany && <div className={HINT}>{hint.ourCompany}</div>}
+          <h1 className={PAGE_TITLE}>
+            <Bi text={{ cs: "Portál dopravce", en: "Haulier portal" }} />
+          </h1>
+          <p className="mb-4 mt-1 text-[13px] text-slate-500">
+            <Bi text={{ cs: "Přihlaste se svým e-mailem a heslem.", en: "Sign in with your e-mail and password." }} />
           </p>
-        )}
-        <button type="submit" disabled={busy || !email.trim() || !password} className={`${PORTAL_PRIMARY} mt-4`}>
-          {busy ? <Bi text={{ cs: "Přihlašuji…", en: "Signing in…" }} /> : <Bi text={{ cs: "Přihlásit", en: "Sign in" }} />}
-        </button>
-        <p className={`mb-0 mt-4 ${HINT}`}>
-          <Bi
-            text={{
-              cs: "Zapomenuté heslo? Požádejte dispečera o nový odkaz.",
-              en: "Forgot your password? Ask your dispatcher for a new link.",
-            }}
-          />
-        </p>
-      </form>
+          <label className="block">
+            <span className={PORTAL_LABEL}>E-mail</span>
+            <input type="email" autoComplete="username" inputMode="email" className={PORTAL_INPUT} value={email} onChange={(e) => setEmail(e.target.value)} />
+          </label>
+          <label className="mt-3 block">
+            <span className={PORTAL_LABEL}>
+              <Bi text={{ cs: "Heslo", en: "Password" }} />
+            </span>
+            <input type="password" autoComplete="current-password" className={PORTAL_INPUT} value={password} onChange={(e) => setPassword(e.target.value)} />
+          </label>
+          {error && (
+            <p role="alert" className="mb-0 mt-3 text-[13px] text-red-600">
+              {error}
+            </p>
+          )}
+          <button type="submit" disabled={busy || !email.trim() || !password} className={`${PORTAL_PRIMARY} mt-4`}>
+            {busy ? <Bi text={{ cs: "Přihlašuji…", en: "Signing in…" }} /> : <Bi text={{ cs: "Přihlásit", en: "Sign in" }} />}
+          </button>
+          <p className={`mb-0 mt-4 ${HINT}`}>
+            <Bi
+              text={{
+                cs: "Zapomenuté heslo? Požádejte dispečera o nový odkaz.",
+                en: "Forgot your password? Ask your dispatcher for a new link.",
+              }}
+            />
+          </p>
+        </form>
+        {/* The privacy notice before signing in (Owl Council 3, C9): the login keeps the IP address and browser. */}
+        <PrivacyNotice company={hint?.ourCompany ?? ""} />
+      </div>
     </main>
   );
 };

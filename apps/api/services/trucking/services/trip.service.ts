@@ -1,4 +1,5 @@
 import log from "encore.dev/log";
+import { changedFieldsText, driverValuesNotKept } from "../lib/retention";
 import { APIError } from "encore.dev/api";
 import { inTx } from "../db/db";
 import { consignmentRepository } from "../repositories/consignment.repository";
@@ -344,9 +345,10 @@ class TripService {
         consignmentId: consignment?.id ?? null,
         byUserId: actor.userID || null,
         byName: by,
+        // A driver's name or phone changed is logged, not the values (Owl Council 3, C9).
         payload: {
-          changes,
-          summary: `Trip ${trip.ref}: changed ${Object.keys(changes).join(", ")}${resend.length ? "; the transport order is to be sent again" : ""}`,
+          changes: driverValuesNotKept(changes),
+          summary: `Trip ${trip.ref}: changed ${changedFieldsText(Object.keys(changes))}${resend.length ? "; the transport order is to be sent again" : ""}`,
         },
       });
       if (consignment && changes.tractorPlate && values.tractorPlate) {

@@ -18,6 +18,7 @@ import { PortalCard } from "./PortalCard";
 import { PortalRespondCard } from "./PortalRespondCard";
 import { PortalStampCard } from "./PortalStampCard";
 import { PortalStopCard } from "./PortalStopCard";
+import { CONTACTS_HIDDEN } from "../_lib/privacy";
 
 interface PortalOrderViewProps {
   id: string;
@@ -138,6 +139,12 @@ export const PortalOrderView = ({ id }: PortalOrderViewProps) => {
           onUploadPod={(req) => o.uploadPod({ consignmentId: stop.consignmentId, ...req })}
         />
       ))}
+
+      {order.contactsHidden && (
+        <p className="m-0 text-[13px] text-slate-500">
+          <Bi text={CONTACTS_HIDDEN} />
+        </p>
+      )}
 
       {order.history.length > 0 && (
         <PortalCard title={<Bi text={{ cs: "Historie", en: "History" }} />}>

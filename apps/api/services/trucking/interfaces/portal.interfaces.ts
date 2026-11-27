@@ -100,6 +100,8 @@ export interface PortalOrder {
   vehicle: { tractorPlate: string; trailerPlate: string; driverName: string; driverPhone: string };
   /** Our carrier conditions to accept at Confirm (D27); null while none are set */
   conditions: { version: number; text: string } | null;
+  /** Some stop contacts are no longer shown: 14 days after the delivery (Owl Council 3, C9) */
+  contactsHidden: boolean;
   confirmation: { status: "AWAITING" | "CONFIRMED" | "REJECTED"; at: string | null; by: string | null };
   stamps: { loaded: string | null; departed: string | null; arrived: string | null };
   /** Newest first */

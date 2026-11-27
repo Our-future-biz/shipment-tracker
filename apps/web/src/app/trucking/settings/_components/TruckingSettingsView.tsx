@@ -18,6 +18,7 @@ import { CONFLICT_TEXT, isVersionConflict } from "../../_lib/saveConflict";
 import { EMPTY_HUB, NO_SAFETY_ADVISER, settingsProblems, TEXT_PLACEHOLDERS, waitingFreeOf, waitingFreeTimeOf, type SettingsDraft } from "../../_lib/settings";
 import { FuelIndexSection } from "./FuelIndexSection";
 import { HubSection } from "./HubSection";
+import { RetentionSection } from "./RetentionSection";
 import { ServiceLevelsTable } from "./ServiceLevelsTable";
 import { TruckingField } from "../../_components/TruckingField";
 import { VehicleTypesTable } from "./VehicleTypesTable";
@@ -43,7 +44,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export const TruckingSettingsView = () => {
   const toast = useToast();
   const { user } = useAuth();
-  const { settings, isLoading, isError, reload, save, isSaving } = useTruckingSettings();
+  const { settings, isLoading, isError, reload, save, isSaving, clearNow, isClearing } = useTruckingSettings();
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [conflict, setConflict] = useState(false);
 
@@ -232,6 +233,9 @@ export const TruckingSettingsView = () => {
             Hauliers accept the conditions when they confirm an order, and the version they accepted is kept. A changed text is saved as the next version.
           </p>
         </SectionCard>
+
+        {/* How long personal data is kept, and the retention job (Owl Council 3, D29). */}
+        <RetentionSection retention={settings.retention} canClear={canEdit} clearNow={clearNow} busy={isClearing} />
 
         {/* No transport order with dangerous goods goes out until one is named (Owl Council 3, C3, D28). */}
         <SectionCard title="ADR safety adviser">

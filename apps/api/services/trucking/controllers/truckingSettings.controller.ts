@@ -2,6 +2,7 @@ import { api } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { requireRole } from "../../../lib/rbac";
 import { settingsService } from "../services/settings.service";
+import { clearNow } from "../services/retention.service";
 import type {
   AdrSafetyAdviser,
   ChargeableFactors,
@@ -52,5 +53,16 @@ export const truckingSettingsUpdate = api(
   async ({ version, ...input }: TruckingSettingsUpdateRequest): Promise<TruckingSettingsResponse> => {
     const { userID, companyID, role } = requireRole("superadmin", "admin", "manager");
     return { settings: await settingsService.update(companyID, userID, role, input, version) };
+  },
+);
+
+// A manager's "Clear now" (Owl Council 3, D29): removes the company's personal data past its period at
+// once - the daily job does the same for every company - and returns the settings with the run.
+export const truckingRetentionRun = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/settings/retention-run" },
+  async (): Promise<TruckingSettingsResponse> => {
+    const { userID, companyID, role } = requireRole("superadmin", "admin", "manager");
+    await clearNow(companyID, userID, role);
+    return { settings: await settingsService.get(companyID) };
   },
 );

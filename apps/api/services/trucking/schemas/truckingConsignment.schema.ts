@@ -143,6 +143,8 @@ export const truckingConsignmentTable = pgTable(
     notices: jsonb("notices").$type<ConsignmentNotice[]>().notNull().default([]),
     /** Phase 6: the avizace recorded last */
     avizace: jsonb("avizace").$type<AvizaceRecord>(),
+    /** The stop contacts and the delivery notice's contact were removed after the retention period (Owl Council 3, D29) */
+    personalDataClearedAt: timestamp("personal_data_cleared_at", { withTimezone: true }),
     version: integer("version").notNull().default(1),
   },
   (table) => [
@@ -258,6 +260,8 @@ export const truckingTripTable = pgTable(
     /** Why it was cancelled or its haulier swapped (Owl Council 3, M2 · R6): HAULIER counts on the haulier's scorecard */
     cancelCause: text("cancel_cause").$type<TripCancelCause>(),
     createdByUserId: uuid("created_by_user_id"),
+    /** The driver's name and phone were removed after the retention period (Owl Council 3, D29) */
+    personalDataClearedAt: timestamp("personal_data_cleared_at", { withTimezone: true }),
     version: integer("version").notNull().default(1),
   },
   (table) => [

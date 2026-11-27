@@ -6,11 +6,13 @@ import { cleanSettings, nextConditions, readSettings, settingsChanges } from "..
 import { requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { emailConfigured } from "../../../lib/email";
+import { RETENTION_LINES } from "../lib/retention";
 
 export const SETTINGS_CONFLICT = "Settings were changed by someone else. Reload and try again.";
 
 const toSettings = (row: TruckingSettingsRecord | null): TruckingSettings => ({
   ...readSettings(row),
+  retention: { lines: [...RETENTION_LINES], lastRun: row?.retentionRun ?? null },
   version: row?.version ?? 0,
   updatedAt: row ? row.updatedAt.toISOString() : null,
   updatedBy: row ? row.updatedBy || null : null,

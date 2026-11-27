@@ -31,6 +31,7 @@ vi.mock("../services/settings.service", async () => {
 vi.mock("../services/truckingOutbox.service", () => ({ deliverDue: vi.fn(async () => ({ sent: 0, retry: 0, failed: 0 })) }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
 
+import { NOT_KEPT } from "../lib/retention";
 import { tripService } from "../services/trip.service";
 import { haulierService } from "../services/haulier.service";
 import { eurRate, rateService } from "../services/rate.service";
@@ -235,6 +236,13 @@ describe("trip update and cancel", () => {
     const t = await tripService.update(user, trip.id, { vehicleTypeCode: null, tractorPlate: "1ab 2345", trailerPlate: "2cd-6789", driverName: "Petr", driverPhone: "+420 601 111 222", version: trip.version });
     expect(t).toMatchObject({ tractorPlate: "1AB2345", trailerPlate: "2CD6789" });
     expect(outboxOf("plate")).toEqual([expect.objectContaining({ payload: { plateNumber: "1AB2345" } })]);
+    // The history says the driver changed, never the name or phone (Owl Council 3, C9).
+    const logged = eventsOf("trip_updated").at(-1)!.payload as { changes: Record<string, unknown>; summary: string };
+    expect(logged.changes.driverName).toEqual({ before: NOT_KEPT, after: NOT_KEPT });
+    expect(logged.changes.driverPhone).toEqual({ before: NOT_KEPT, after: NOT_KEPT });
+    expect(logged.changes.tractorPlate).toEqual({ before: "", after: "1AB2345" });
+    expect(logged.summary).toContain("driver");
+    expect(JSON.stringify(logged)).not.toMatch(/Petr|601 111/);
     await expect(tripService.update(user, trip.id, { vehicleTypeCode: null, tractorPlate: "X", trailerPlate: "", driverName: "", driverPhone: "", version: trip.version })).rejects.toMatchObject({
       code: "aborted",
     });

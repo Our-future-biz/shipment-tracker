@@ -84,6 +84,8 @@ export interface TruckingSettings {
   adrSafetyAdviser: AdrSafetyAdviser;
   /** Our own carrier conditions (Owl Council 3, D27): accepted at Confirm once a text is set */
   carrierConditions: CarrierConditions;
+  /** How long personal data is kept and the retention job's last run (Owl Council 3, D29). Read only, never saved. */
+  retention: RetentionState;
   version: number;
   updatedAt: string | null;
   /** Display name */
@@ -351,6 +353,28 @@ export interface CarrierConditions {
   version: number;
   savedAt: string | null;
   savedBy: string;
+}
+
+/** What the retention job removed in one run for a company (Owl Council 3, D29). */
+export interface RetentionRun {
+  /** ISO */
+  at: string;
+  /** "the daily job" or the manager who ran it */
+  by: string;
+  /** Bookings whose stop contacts were removed */
+  consignments: number;
+  /** Trips whose driver's name and phone were removed */
+  trips: number;
+  /** History entries the personal data was taken out of */
+  events: number;
+  /** Portal logins whose IP address and browser were removed */
+  sessions: number;
+}
+
+export interface RetentionState {
+  /** The periods in words */
+  lines: string[];
+  lastRun: RetentionRun | null;
 }
 
 /** The ADR safety adviser (ADR 1.8.3) the company names; all empty = not named yet. */
@@ -970,6 +994,8 @@ export interface ConsignmentDetail extends ConsignmentListItem {
   promiseChanges: PromiseChange[];
   pickup: Stop;
   delivery: Stop;
+  /** When the stop contacts were removed after the retention period (Owl Council 3, D29); null while kept */
+  personalDataClearedAt: string | null;
   load: LoadInput;
   /** The customer's price; null when not priced, and for an internal consignment (billed from the Internal tariff) */
   sell: PriceSnapshot | null;
@@ -1056,6 +1082,8 @@ export interface TripDetail {
   cover: TripCover | null;
   /** Our carrier conditions the haulier accepted at Confirm (D27); null when none were set, or before */
   conditionsAccepted: ConditionsAcceptance | null;
+  /** When the driver's name and phone were removed after the retention period (D29); null while kept */
+  personalDataClearedAt: string | null;
   /** Set once the trip is cancelled: who, when, why and the cause (null when not asked) */
   cancellation: { at: string; by: string; reason: string; cause: TripCancelCause | null } | null;
 }
@@ -1119,6 +1147,8 @@ export interface PublicTransportOrder {
   conditions: { version: number; text: string } | null;
   /** The truck and driver as we have them (prefilled at Confirm) */
   vehicle: { tractorPlate: string; trailerPlate: string; driverName: string; driverPhone: string };
+  /** The stop contacts are no longer shown: 14 days after the delivery, or cancelled (Owl Council 3, C9) */
+  contactsHidden: boolean;
 }
 
 /**

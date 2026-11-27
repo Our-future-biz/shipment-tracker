@@ -7,6 +7,7 @@ const repo = vi.hoisted(() => ({ find: vi.fn(), save: vi.fn() }));
 vi.mock("../repositories/settings.repository", () => ({ settingsRepository: repo }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
 
+import { RETENTION_LINES } from "../lib/retention";
 import { settingsService } from "../services/settings.service";
 import { DEFAULT_SETTINGS } from "../lib/settingsRules";
 import type { TruckingSettingsInput } from "../interfaces/interfaces";
@@ -24,7 +25,15 @@ beforeEach(() => {
 describe("trucking settings", () => {
   it("gives the defaults at version 0 before anything is saved", async () => {
     // emailConfigured: the server has no e-mail key (lib/email), so a transport order is recorded only.
-    expect(await settingsService.get(C)).toEqual({ ...DEFAULT_SETTINGS, version: 0, updatedAt: null, updatedBy: null, emailConfigured: false });
+    // retention: the periods in words and no run yet (Owl Council 3, D29).
+    expect(await settingsService.get(C)).toEqual({
+      ...DEFAULT_SETTINGS,
+      retention: { lines: [...RETENTION_LINES], lastRun: null },
+      version: 0,
+      updatedAt: null,
+      updatedBy: null,
+      emailConfigured: false,
+    });
   });
 
   it("lets only a manager, admin or superadmin save", async () => {

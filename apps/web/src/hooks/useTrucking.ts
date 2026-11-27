@@ -27,6 +27,12 @@ export function useTruckingSettings() {
     onSuccess: (res) => queryClient.setQueryData(truckingKeys.settings(), res),
   });
 
+  // "Clear now" (Owl Council 3, D29): the retention job for the company, the run back with the settings.
+  const clear = useMutation({
+    mutationFn: () => api.trucking.truckingRetentionRun(),
+    onSuccess: (res) => queryClient.setQueryData(truckingKeys.settings(), res),
+  });
+
   return {
     settings: query.data?.settings ?? null,
     isLoading: query.isLoading,
@@ -34,6 +40,8 @@ export function useTruckingSettings() {
     reload: query.refetch,
     save: update.mutateAsync,
     isSaving: update.isPending,
+    clearNow: clear.mutateAsync,
+    isClearing: clear.isPending,
   };
 }
 

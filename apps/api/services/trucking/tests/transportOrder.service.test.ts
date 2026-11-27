@@ -172,13 +172,16 @@ describe("transport order: the document", () => {
     expect(doc.delivery.avizaceRequired).toBe(true);
     expect(doc.load.adr).toMatchObject({ un: "1203", className: "3", packingGroup: "II" });
     expect(doc.paymentTerms).toContain("45");
-    // SSL terms, forwarder liability (Civil Code), ADR duty, POD + payment, confidentiality, PIN secrecy.
-    expect(doc.terms).toHaveLength(6);
+    // SSL terms, forwarder liability (Civil Code), ADR duty, POD + payment, confidentiality, personal data, PIN secrecy.
+    expect(doc.terms).toHaveLength(7);
     expect(doc.terms[0]).toContain("SSL");
     expect(doc.terms[1]).toContain("89/2012");
     expect(doc.terms[2]).toContain("UN 1203");
     expect(doc.terms[3]).toContain("POD");
     expect(doc.terms[4]).toContain("confidential");
+    // Personal data (Owl Council 3, C9 · D29): what we keep and for how long.
+    expect(doc.terms[5]).toContain("12 months after delivery");
+    expect(doc.terms[5]).toContain("10 years");
   });
 
   it("falls back to the company details printed on quotations", async () => {
@@ -187,7 +190,7 @@ describe("transport order: the document", () => {
     vi.mocked(sales.prefGet).mockResolvedValue({ value: { name: "SSL Quote s.r.o.", address: "Dlouhá 2\n110 00 Praha", companyId: "111", vatId: "CZ111", phone: "+420 1", email: "q@ssl.cz" } });
     await transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" });
     expect(lastDoc().ourCompany).toMatchObject({ name: "SSL Quote s.r.o.", street: "Dlouhá 2", city: "110 00 Praha", ico: "111", dic: "CZ111" });
-    expect(lastDoc().terms).toHaveLength(5);
+    expect(lastDoc().terms).toHaveLength(6);
   });
 
   it("never stores or logs the PIN: only that it was printed", async () => {

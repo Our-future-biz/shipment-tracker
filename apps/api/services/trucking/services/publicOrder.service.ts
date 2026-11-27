@@ -1,4 +1,5 @@
 import { APIError } from "encore.dev/api";
+import { contactsShown, withoutContact } from "../lib/retention";
 import { inTx, type Tx } from "../db/db";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
@@ -42,16 +43,19 @@ interface Opened {
 const publicStop = ({ id: _id, siteId: _siteId, ...s }: Stop): PublicTransportOrder["pickup"] => s;
 
 /** `conditions`: our carrier conditions to accept at Confirm (D27), null while none are set. */
-export function publicOrder(o: Opened, podUploaded: boolean, conditions: { version: number; text: string } | null = null): PublicTransportOrder {
+export function publicOrder(o: Opened, podUploaded: boolean, conditions: { version: number; text: string } | null = null, now: Date = new Date()): PublicTransportOrder {
   const { trip, c, link } = o;
+  // The stop contacts only until 14 days after the delivery (Owl Council 3, C9).
+  const shown = contactsShown(c, now);
   const status: PublicTransportOrder["status"] = c.deliveredAt ? "DELIVERED" : trip.confirmedAt ? "CONFIRMED" : trip.rejectedAt ? "REJECTED" : "AWAITING_CONFIRMATION";
   return {
     orderNumber: trip.ref,
     haulierName: trip.haulierName,
     ourCompany: trip.ourCompanyName,
     plannedPickupDate: trip.plannedPickupDate,
-    pickup: publicStop(c.pickup),
-    delivery: publicStop(c.delivery),
+    pickup: publicStop(shown ? c.pickup : withoutContact(c.pickup)),
+    delivery: publicStop(shown ? c.delivery : withoutContact(c.delivery)),
+    contactsHidden: !shown,
     // Worded here, in Prague time: a haulier's phone may be set to another time zone. When to load
     // and unload by, as the transport order prints it (Owl Council 3, R5 · S2).
     windowText: {
