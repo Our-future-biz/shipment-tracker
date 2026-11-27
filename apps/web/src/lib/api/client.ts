@@ -6048,6 +6048,9 @@ export namespace trucking {
             this.truckingConsignmentReturn = this.truckingConsignmentReturn.bind(this)
             this.truckingConsignmentStopTimes = this.truckingConsignmentStopTimes.bind(this)
             this.truckingTransportOrderCopy = this.truckingTransportOrderCopy.bind(this)
+            this.truckingAccess = this.truckingAccess.bind(this)
+            this.truckingSwitchGet = this.truckingSwitchGet.bind(this)
+            this.truckingSwitchSet = this.truckingSwitchSet.bind(this)
             this.truckingBell = this.truckingBell.bind(this)
             this.truckingBellRead = this.truckingBellRead.bind(this)
             this.truckingMyContact = this.truckingMyContact.bind(this)
@@ -7192,6 +7195,36 @@ export namespace trucking {
          * The Trucking bell (Owl Council 3, M7): the transport orders the haulier rejected, or has not
          * confirmed by 14:00 the day before the pick-up - the user's own, or every one for a manager.
          */
+        /**
+         * What the signed-in person may do with Trucking (the menu, the module's pages): answered for everybody signed in,
+         * so it stands outside the module's guard (encore.service.ts lets this one path through).
+         */
+        public async truckingAccess(): Promise<interfaces.TruckingAccess> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/access`)
+            return await resp.json() as interfaces.TruckingAccess
+        }
+
+        public async truckingSwitchGet(): Promise<{
+    switch: interfaces.TruckingSwitchItem
+}> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/switch`)
+            return await resp.json() as {
+    switch: interfaces.TruckingSwitchItem
+}
+        }
+
+        public async truckingSwitchSet(params: controllers.TruckingSwitchSetRequest): Promise<{
+    switch: interfaces.TruckingSwitchItem
+}> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("PUT", `/trucking/switch`, JSON.stringify(params))
+            return await resp.json() as {
+    switch: interfaces.TruckingSwitchItem
+}
+        }
+
         public async truckingBell(): Promise<{
     notices: interfaces.TruckingBellNotice[]
 }> {
@@ -15731,6 +15764,28 @@ export namespace controllers {
          * The trip's version read; stale = 409
          */
         version: number
+    }
+
+    export interface TruckingSwitchSetRequest {
+        /**
+         * off | on
+         */
+        mode: string
+
+        /**
+         * YYYY-MM-DD (Prague day) from which the company works in Trucking; empty = from now.
+         */
+        cutoverDay?: string
+
+        /**
+         * The pilot people (user ids); empty = every admin, manager and user of the company.
+         */
+        pilotUserIds?: string[]
+
+        /**
+         * Why, kept with the change.
+         */
+        note?: string
     }
 
     export interface TruckingBellReadRequest {
@@ -31802,6 +31857,76 @@ export namespace interfaces {
      * for the managers: the haulier rejected it on its link, or has not confirmed it by 14:00 the day
      * before the pick-up (at once on the day).
      */
+    /**
+     * What the signed-in person may do with Trucking, for the menu and the pages.
+     */
+    export interface TruckingAccess {
+        /**
+         * They work in Trucking: a superadmin, or a pilot person of a company switched on whose cut-over day has come.
+         */
+        allowed: boolean
+
+        /**
+         * Their company works in Trucking today (some screens elsewhere follow the company, not the person).
+         */
+        open: boolean
+
+        mode: string
+        cutoverDay: string
+    }
+
+    /**
+     * A pilot person as the switch card shows them.
+     */
+    export interface PilotPerson {
+        id: string
+        name: string
+        /**
+         * No longer a user of the company with a role that works in Trucking: kept on the list, without access
+         */
+        gone: boolean
+    }
+
+    /**
+     * One change of a company's switch, newest last.
+     */
+    export interface TruckingSwitchEvent {
+        at: string
+        by: string
+        mode: string
+        cutoverDay: string
+        /**
+         * The pilot people as they were set: their names ("" list = all the company's people)
+         */
+        people: string[]
+
+        note: string
+    }
+
+    /**
+     * A company's switch as the screens read it.
+     */
+    export interface TruckingSwitchItem {
+        mode: string
+        cutoverDay: string
+        /**
+         * The company works in Trucking today (On and the cut-over day has come).
+         */
+        open: boolean
+
+        /**
+         * The named pilot people; none = all the company's admins, managers and users.
+         */
+        pilot: PilotPerson[]
+
+        updatedBy: string
+        updatedAt: string | null
+        /**
+         * Its changes, newest first.
+         */
+        events: TruckingSwitchEvent[]
+    }
+
     export interface TruckingBellNotice {
         /**
          * "tripId:kind"

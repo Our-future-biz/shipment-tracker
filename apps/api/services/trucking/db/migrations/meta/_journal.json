@@ -253,6 +253,13 @@
       "when": 1795776756113,
       "tag": "0035_exception_notice",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1795779516339,
+      "tag": "0036_trucking_switch",
+      "breakpoints": true
     }
   ]
 }

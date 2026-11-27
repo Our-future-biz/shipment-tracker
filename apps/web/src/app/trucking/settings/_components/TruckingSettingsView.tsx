@@ -22,6 +22,7 @@ import { RetentionSection } from "./RetentionSection";
 import { ServiceLevelsTable } from "./ServiceLevelsTable";
 import { TruckingField } from "../../_components/TruckingField";
 import { VehicleTypesTable } from "./VehicleTypesTable";
+import { TruckingSwitchCard } from "./TruckingSwitchCard";
 import { BackLink } from "@/components/BackLink";
 
 // Trucking settings: service levels with their cut-offs, vehicle types, chargeable-weight factors,
@@ -134,6 +135,8 @@ export const TruckingSettingsView = () => {
             }
           />
         )}
+
+        <TruckingSwitchCard />
 
         <SectionCard title={`${TERMS.serviceLevel}s`} bodyClassName="p-0">
           <ServiceLevelsTable

@@ -2,7 +2,7 @@ import { APIError, middleware } from "encore.dev/api";
 import { Service } from "encore.dev/service";
 import { getAuthData } from "~encore/auth";
 import { warehouseRoleGuard } from "../../lib/warehouseRoleGuard";
-import { conceptCallRefusal } from "../../lib/rbac";
+import { truckingSwitchService } from "./services/truckingSwitch.service";
 import { appMeta } from "encore.dev";
 import log from "encore.dev/log";
 import { appUrlProblem, configureAppEnvironment, resolveAppUrl } from "../../lib/appUrl";
@@ -31,11 +31,16 @@ if (problem) log.warn("trucking: APP_URL unusable, links use the fallback", { pr
 //  - the endpoints other services call for their own users (expose: false): Sales' road pricing
 //    (_internalTruckingRate), the Customer Database's haulier terms, Invoicing's haulier invoices,
 //    Shipments' job changes, the facts of Shipments → Managers.
-// Who goes through: a superadmin (lib/rbac conceptCallRefusal), until a company switch is built for
-// the pilot's go date (Owl Council 3, D4 / D5). A warehouse account is refused first, by its own
-// guard (lib/warehouseRole: it works in Warehouse Concept only).
+// Who goes through (lib/switchOver, Owl Council 3, T6 · D5): a superadmin always; a company's pilot people once
+// a superadmin has switched the company on and its cut-over day has come. One path stands outside: GET
+// /trucking/access, which tells anybody signed in whether they work in Trucking (the menu asks it). A warehouse
+// account is refused first, by its own guard (lib/warehouseRole: it works in Warehouse Concept only).
+export const ACCESS_PATH = "/trucking/access";
 const truckingConceptGuard = middleware({ target: { expose: true, auth: true } }, async (req, next) => {
-  const refusal = conceptCallRefusal(getAuthData()?.role, "Trucking Concept");
+  const meta = req.requestMeta;
+  const call = meta?.type === "api-call" ? meta : undefined;
+  if (call?.method === "GET" && call.path === ACCESS_PATH) return next(req);
+  const refusal = await truckingSwitchService.callRefusal(getAuthData());
   if (refusal) throw APIError.permissionDenied(refusal);
   return next(req);
 });

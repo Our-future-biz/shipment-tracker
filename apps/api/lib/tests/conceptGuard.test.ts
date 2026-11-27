@@ -87,11 +87,15 @@ describe("Trucking Concept's guard", () => {
     }
   });
 
+  // Since the company switch (Owl Council 3, T6) the rule is the module's own: a superadmin, or a company's pilot
+  // people once it is switched on (lib/switchOver, tested there). One path stands outside: who may use Trucking.
   it("stands before every exposed endpoint that asks for a login, after the warehouse account's own guard", () => {
     expect(service).toMatch(/middleware\(\{ target: \{ expose: true, auth: true \} \}/);
-    expect(service).toMatch(/conceptCallRefusal\(getAuthData\(\)\?\.role, "Trucking Concept"\)/);
+    expect(service).toMatch(/truckingSwitchService\.callRefusal\(getAuthData\(\)\)/);
     expect(service).toMatch(/APIError\.permissionDenied\(refusal\)/);
     expect(service).toMatch(/middlewares: \[warehouseRoleGuard, truckingConceptGuard\]/);
+    expect(service).toMatch(/call\?\.method === "GET" && call\.path === ACCESS_PATH\) return next\(req\)/);
+    expect(service).toMatch(/ACCESS_PATH = "\/trucking\/access"/);
   });
 
   it("leaves outside it only the haulier's own pages, which check their own link or portal session", () => {

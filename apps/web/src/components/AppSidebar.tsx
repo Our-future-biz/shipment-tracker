@@ -61,6 +61,8 @@ export interface NavItem {
   switchedRoles?: string[];
   // Not shown once the company is switched (its page is then listed elsewhere).
   notWhenSwitched?: boolean;
+  // Shown too to a pilot person of a company switched on to Trucking (Owl Council 3, T6).
+  truckingPilot?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -134,7 +136,8 @@ const NAV_ITEMS: NavItem[] = [
   // The same page for admins and managers, who don't see the rest of the concept module - until
   // their company is switched: then it is under Warehouse Concept, as a superadmin has it.
   { path: "/warehouse-concept/managers", label: "Warehouse Managers", icon: ClipboardTextIcon, roles: ["admin", "manager"], notWhenSwitched: true },
-  { path: "/trucking", label: "Trucking Concept", icon: TruckIcon, roles: ["superadmin"] },
+  // Trucking Concept: superadmins, and a company's pilot people once a superadmin switched it on and its cut-over day has come.
+  { path: "/trucking", label: "Trucking Concept", icon: TruckIcon, roles: ["superadmin"], truckingPilot: true },
   {
     path: "/calendar",
     label: "Calendar",
@@ -149,14 +152,18 @@ const NAV_ITEMS: NavItem[] = [
   { path: "/loading-planner", label: "Loading Planner", icon: ShippingContainerIcon },
 ];
 
-/** The menu's user: the role, and whether their company is switched to Warehouse Concept (false when not known). */
-export type NavUser = { role: string; warehouseSwitched?: boolean };
+/**
+ * The menu's user: the role, whether their company is switched to Warehouse Concept, and whether they work in
+ * Trucking (a pilot person of a company switched on) - false when not known.
+ */
+export type NavUser = { role: string; warehouseSwitched?: boolean; truckingAllowed?: boolean };
 
 /** Hide role-restricted items the user can't access. */
-export function navItemVisible(item: Pick<NavItem, "roles" | "switchedRoles" | "notWhenSwitched">, user: NavUser | null): boolean {
+export function navItemVisible(item: Pick<NavItem, "roles" | "switchedRoles" | "notWhenSwitched" | "truckingPilot">, user: NavUser | null): boolean {
   if (item.notWhenSwitched && user?.warehouseSwitched) return false;
   if (!item.roles) return true;
   if (user == null) return false;
+  if (item.truckingPilot && user.truckingAllowed) return true;
   return item.roles.includes(user.role) || (!!user.warehouseSwitched && !!item.switchedRoles?.includes(user.role));
 }
 

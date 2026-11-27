@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { trucking } from "~encore/clients";
 import type { RateRequest } from "../../interfaces/interfaces";
+import { truckingSwitchRepository } from "../../repositories/truckingSwitch.repository";
+import { truckingSwitchService } from "../../services/truckingSwitch.service";
 
 // The guard of Trucking Concept's endpoints (encore.service.ts; Owl Council 3, T1 / M1), asked
 // through Encore itself: the call runs the service's middleware, as a call from the web does. Runs
@@ -30,7 +32,7 @@ const RATE: RateRequest = {
 
 describe("a call to Trucking Concept's endpoints with a login", () => {
   it("is refused for a user, a manager and an admin, whatever the endpoint asks itself", async () => {
-    const refused = { code: "permission_denied", message: "Trucking Concept is a prototype and is not open to your account." };
+    const refused = { code: "permission_denied", message: "Trucking Concept is not open to your account." };
     for (const role of ["user", "manager", "admin"]) {
       await expect(trucking.truckingSettingsGet(as(role)), role).rejects.toMatchObject(refused);
       await expect(trucking.truckingRate(RATE, as(role)), role).rejects.toMatchObject(refused);
@@ -61,5 +63,35 @@ describe("what Trucking Concept's guard leaves open", () => {
       (err: { code?: string }) => err.code,
     );
     expect(outcome).not.toBe("permission_denied");
+  });
+});
+
+// The company switch (Owl Council 3, T6 · D5), asked through Encore as the web asks it.
+describe("a company switched on to Trucking", () => {
+  const event = (mode: string) => ({ at: new Date().toISOString(), by: "Test", mode, cutoverDay: "", people: [], note: "" });
+
+  it("lets its named pilot people in from the cut-over day, and nobody else of it", async () => {
+    const companyId = randomUUID();
+    const pilot = randomUUID();
+    await truckingSwitchRepository.set(companyId, { mode: "on", cutoverDay: "2020-01-01", pilotUserIds: [pilot] }, "Test", event("on"));
+    const of = (userID: string, role = "user") => ({ authData: { userID, companyID: companyId, role } });
+    expect((await trucking.truckingSettingsGet(of(pilot))).settings).toBeDefined();
+    await expect(trucking.truckingSettingsGet(of(randomUUID(), "manager"))).rejects.toMatchObject({ code: "permission_denied" });
+    // Who may use Trucking is answered to everybody signed in.
+    expect(await trucking.truckingAccess(of(randomUUID(), "manager"))).toMatchObject({ allowed: false, open: true, mode: "on" });
+    expect(await trucking.truckingAccess(of(pilot))).toMatchObject({ allowed: true, open: true });
+  });
+
+  it("before its cut-over day nobody of it gets in, and Off closes it again; its history keeps each change", async () => {
+    const companyId = randomUUID();
+    const pilot = randomUUID();
+    await truckingSwitchRepository.set(companyId, { mode: "on", cutoverDay: "2099-01-01", pilotUserIds: [] }, "Test", event("on"));
+    const of = (userID: string) => ({ authData: { userID, companyID: companyId, role: "user" } });
+    await expect(trucking.truckingSettingsGet(of(pilot))).rejects.toMatchObject({ code: "permission_denied" });
+    const row = await truckingSwitchRepository.set(companyId, { mode: "off", cutoverDay: "", pilotUserIds: [] }, "Test", event("off"));
+    expect(row.events.map((e) => e.mode)).toEqual(["on", "off"]);
+    // Saving through the service forgets the copy it keeps for 30 seconds; written here around it, so forget it here.
+    truckingSwitchService.forget();
+    expect(await trucking.truckingAccess(of(pilot))).toMatchObject({ allowed: false, open: false, mode: "off" });
   });
 });

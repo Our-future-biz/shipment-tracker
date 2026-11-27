@@ -144,7 +144,7 @@ describe("the menu", () => {
     expect(menu("admin", false).map((i) => i.label)).toContain("Warehouse Managers");
     expect(menu("admin", true).map((i) => i.label)).not.toContain("Warehouse Managers");
     expect(navGroupHolding(menu("admin", true), "/warehouse-concept/managers")).toBe("/warehouse-concept");
-    // Trucking Concept is not part of the switch.
+    // Trucking Concept is not part of the warehouse's switch: it has its own (below).
     expect(menu("admin", true).map((i) => i.label)).not.toContain("Trucking Concept");
     // A superadmin's menu is the same either way.
     expect(menu("superadmin", true).map((i) => i.label)).toEqual(menu("superadmin", false).map((i) => i.label));
@@ -404,5 +404,16 @@ describe("the menu", () => {
     expect(navItemVisible({ roles: ["superadmin"], switchedRoles: ["user"] }, { role: "user" })).toBe(false);
     expect(navItemVisible({ roles: ["superadmin"] }, { role: "user", warehouseSwitched: true })).toBe(false);
     expect(navItemVisible({ roles: ["admin"], notWhenSwitched: true }, { role: "admin", warehouseSwitched: true })).toBe(false);
+  });
+});
+
+// Owl Council 3, T6: Trucking's own company switch - a pilot person of a company switched on sees it in the menu.
+describe("Trucking Concept in the menu", () => {
+  it("shows for a pilot person, and for nobody else but a superadmin", () => {
+    for (const role of ["admin", "manager", "user"]) {
+      expect(visibleNavItems({ role, truckingAllowed: true }).map((i) => i.label)).toContain("Trucking Concept");
+      expect(visibleNavItems({ role, truckingAllowed: false }).map((i) => i.label)).not.toContain("Trucking Concept");
+    }
+    expect(visibleNavItems({ role: "superadmin" }).map((i) => i.label)).toContain("Trucking Concept");
   });
 });
