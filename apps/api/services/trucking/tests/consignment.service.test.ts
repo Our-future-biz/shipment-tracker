@@ -645,6 +645,35 @@ describe("update", () => {
     expect(d.delivery).toMatchObject({ notes: "Gate 4", reference: "PO-9", id: "s2" });
   });
 
+  it("a change after the order was sent clears the haulier's confirmation and asks to send it again (Owl Council 3, R5 · S2)", async () => {
+    const confirmedAt = new Date("2026-10-15T09:00:00Z");
+    const { c, trip } = await seed({ confirmedAt, confirmedBy: "Bravo dispatch", status: "CONFIRMED" }, { trip: true, sent: true });
+    Object.assign(store.trips[0]!, { confirmedAt, confirmedVia: "LINK", confirmedBy: "Bravo dispatch", status: "CONFIRMED" });
+    const d = await consignmentService.update(user, c.id, fields({ load: load({ weightKg: 22000 }) }));
+    expect(store.trips[0]).toMatchObject({ confirmedAt: null, confirmedVia: null, status: "ORDERED" });
+    expect(store.trips[0]!.orderChanges).toContain("load");
+    expect(row(c.id)).toMatchObject({ confirmedAt: null, status: "ORDERED" });
+    expect(d.needsAttention.some((r) => r.startsWith("Changed after the transport order was sent") && r.includes("load"))).toBe(true);
+    // The confirmation leaves the job's timeline, as a voided one does.
+    expect(outboxOf("stamp").map((r) => r.payload)).toContainEqual({ stamp: "confirmed", at: confirmedAt.toISOString(), voided: true });
+    expect(eventsOf("consignment_updated").at(-1)!.payload).toMatchObject({ summary: expect.stringContaining("to be sent again and the haulier's confirmation is cleared") });
+    void trip;
+  });
+
+  it("a change before the order is sent asks nothing", async () => {
+    const { c } = await seed({}, { trip: true });
+    await consignmentService.update(user, c.id, fields({ load: load({ weightKg: 22000 }) }));
+    expect(store.trips[0]!.orderChangedAt ?? null).toBeNull();
+  });
+
+  it("keeps the Express hour with the level (R5 · S2)", async () => {
+    const { c } = await seed();
+    await consignmentService.update(user, c.id, fields({ serviceLevel: "EXP_1000" }));
+    expect(row(c.id).promisedTime).toBe("10:00");
+    await consignmentService.update(user, c.id, fields({ serviceLevel: "D2", version: 2 }));
+    expect(row(c.id).promisedTime).toBeNull();
+  });
+
   it("never reprices silently; reprice prices again and owes the new sell lines", async () => {
     const { c } = await seed({ sell: { source: "TARIFF", total: 12000, totalCzk: 12000, currency: "CZK", lines: [] } as never });
     vi.mocked(rateService.rate).mockResolvedValue(rated(13000, [9000]));

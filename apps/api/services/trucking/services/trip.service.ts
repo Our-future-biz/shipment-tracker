@@ -11,7 +11,7 @@ import type { ConsignmentDetail, PricedSide, PriceSnapshot, TripDetail, TripList
 import type { Actor } from "../../../lib/rbac";
 import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
-import { cleanCancelCause, cleanPrice, cleanReason, consignmentStatus, marginOf, normalisePlate, TRIP_CANCEL_CAUSE_LABEL, truckingRefYear } from "../lib/consignmentRules";
+import { cleanCancelCause, cleanPrice, cleanReason, consignmentStatus, marginOf, normalisePlate, orderChangesOf, TRIP_CANCEL_CAUSE_LABEL, tripStatus, truckingRefYear } from "../lib/consignmentRules";
 import { eventItem, factsOf, tripDetail, tripListItem, type HaulierAssessment, type TripLoadView } from "../lib/consignmentView";
 import { capacityOf, tripFill } from "../lib/ltlRules";
 import { avizaceWarnings } from "../lib/avizaceRules";
@@ -291,8 +291,24 @@ class TripService {
     const consignment = await consignmentRepository.findByTrip(companyId, id);
     const by = await userName(actor.userID);
     await inTx(async (tx) => {
-      const row = await tripRepository.update(tx, companyId, id, values, { version: trip.version, live: true });
+      // An FTL order already sent asks for another vehicle: the haulier's confirmation no longer
+      // holds - it is cleared and the order is to be sent again (Owl Council 3, R5 · S2).
+      const resend =
+        trip.kind === "FTL" && trip.orderSentAt && consignment && !consignment.pickedUpAt ? orderChangesOf(Object.keys(changes), trip.orderChangedAt ? trip.orderChanges : []) : [];
+      const cleared = resend.length ? ({ confirmedAt: null, confirmedVia: null, confirmedBy: null, orderChangedAt: new Date(), orderChanges: resend } as const) : {};
+      const row = await tripRepository.update(
+        tx,
+        companyId,
+        id,
+        { ...values, ...cleared, ...(resend.length ? { status: tripStatus({ ...trip, confirmedAt: null }, consignment) } : {}) },
+        { version: trip.version, live: true },
+      );
       if (!row) throw APIError.aborted(TRIP_CONFLICT);
+      if (resend.length && consignment?.confirmedAt) {
+        const status = consignmentStatus({ ...factsOf(consignment, row), confirmedAt: null });
+        await consignmentRepository.update(tx, companyId, consignment.id, { confirmedAt: null, confirmedBy: null, status }, { tripId: id, live: true });
+        await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, consignment, "stamp", { stamp: "confirmed", at: consignment.confirmedAt.toISOString(), voided: true })]);
+      }
       // An LTL trip already announced to our warehouse is announced again with the new vehicle and driver.
       if (row.kind !== "FTL" && row.orderSentAt) await ltlTrips.settle(tx, actor, (await tripRepository.lock(tx, companyId, id)) ?? row);
       await appendEvent(tx, companyId, {
@@ -301,7 +317,10 @@ class TripService {
         consignmentId: consignment?.id ?? null,
         byUserId: actor.userID || null,
         byName: by,
-        payload: { changes, summary: `Trip ${trip.ref}: changed ${Object.keys(changes).join(", ")}` },
+        payload: {
+          changes,
+          summary: `Trip ${trip.ref}: changed ${Object.keys(changes).join(", ")}${resend.length ? "; the transport order is to be sent again" : ""}`,
+        },
       });
       if (consignment && changes.tractorPlate && values.tractorPlate) {
         await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, consignment, "plate", { plateNumber: values.tractorPlate })]);

@@ -263,6 +263,24 @@ describe("trip update and cancel", () => {
     await expect(tripService.cancel(manager, trip.id, "Too late", "CUSTOMER")).rejects.toMatchObject({ code: "failed_precondition" });
   });
 
+  it("another vehicle after the order was sent clears the haulier's confirmation and asks to send it again (R5 · S2)", async () => {
+    const c = await booked();
+    const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: "tautliner_136", price: { source: "TARIFF" } });
+    const confirmedAt = new Date("2026-10-15T09:00:00Z");
+    Object.assign(store.trips[0]!, { orderSentAt: new Date("2026-10-15T08:00:00Z"), confirmedAt, confirmedVia: "LINK", status: "CONFIRMED" });
+    Object.assign(store.consignments[0]!, { confirmedAt, status: "CONFIRMED" });
+    const base = { tractorPlate: "", trailerPlate: "", driverName: "", driverPhone: "", version: store.trips[0]!.version };
+    // Plates and driver are the haulier's answer: no new order.
+    await tripService.update(user, trip.id, { ...base, vehicleTypeCode: "tautliner_136", driverName: "Petr" });
+    expect(store.trips[0]!.confirmedAt).toEqual(confirmedAt);
+    expect(store.trips[0]!.orderChangedAt ?? null).toBeNull();
+    const t = await tripService.update(user, trip.id, { ...base, vehicleTypeCode: "solo_72", driverName: "Petr", version: store.trips[0]!.version });
+    expect(t.orderChanged).toMatchObject({ changes: ["vehicle"] });
+    expect(store.trips[0]).toMatchObject({ confirmedAt: null, status: "ORDERED" });
+    expect(store.consignments[0]).toMatchObject({ confirmedAt: null, status: "ORDERED" });
+    expect(outboxOf("stamp").map((r) => r.payload)).toContainEqual({ stamp: "confirmed", at: confirmedAt.toISOString(), voided: true });
+  });
+
   it("swaps the haulier: the trip is cancelled with the cause, the consignment is planned again with another haulier", async () => {
     const c = await booked();
     const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });

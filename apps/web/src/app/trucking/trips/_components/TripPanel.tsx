@@ -148,10 +148,17 @@ export const TripPanel = ({ trip, actions, linkToTrip = false, onDialog }: TripP
               }
             />
           </div>
+          {trip.orderChanged && !closed && (
+            // Changed after it was sent: the haulier's confirmation was cleared (Owl Council 3, R5 · S2).
+            <p className="m-0 rounded-md bg-amber-50 px-3 py-2 text-[13px] text-amber-800">
+              Changed after it was sent ({trip.orderChanged.changes.join(", ") || "the order"}, {businessDateTime(trip.orderChanged.at)}): the haulier&apos;s
+              confirmation was cleared — {recordAsSentLabel(true).replace("…", "").toLowerCase()} so the haulier confirms the order as it now reads.
+            </p>
+          )}
           {!closed && (
             <div className="flex flex-wrap gap-2">
               <ActionButton state={print} label="Print…" onClick={() => onDialog("print")} />
-              <ActionButton state={send} label={recordAsSentLabel(sent)} primary={!sent} onClick={() => onDialog("send")} />
+              <ActionButton state={send} label={recordAsSentLabel(sent)} primary={!sent || !!trip.orderChanged} onClick={() => onDialog("send")} />
               <ActionButton state={confirm} label="Record confirmation…" primary={sent && confirm.allowed} onClick={() => onDialog("confirm")} />
             </div>
           )}

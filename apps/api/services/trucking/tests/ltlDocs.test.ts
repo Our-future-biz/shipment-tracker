@@ -17,6 +17,7 @@ const consignment = (ref: string, over: Partial<DocConsignment> = {}): DocConsig
   pickup: stop({ name: "Alfa s.r.o.", postcode: "11000", city: "Praha" }),
   delivery: stop({ name: "Beta s.r.o.", postcode: "60200", city: "Brno", street: "Nová 5" }),
   load: load({ pieces: 3, palletPlaces: 3, ldm: 1.2, weightKg: 900 }),
+  pickupDate: "2026-10-16",
   ...over,
 });
 const trip = { ref: "LCZ2026000007", kind: "DELIVERY_RUN" as const, plannedPickupDate: "2026-10-16", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr", driverPhone: "+420 1", buy: null };

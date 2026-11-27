@@ -91,6 +91,8 @@ export const truckingConsignmentTable = pgTable(
     delivery: jsonb("delivery").$type<Stop>().notNull(),
     load: jsonb("load").$type<LoadInput>().notNull(),
     promisedDate: date("promised_date", { mode: "string" }),
+    /** The Express hour the delivery is promised by ("10:00"), null for a level with none: printed on the order and measured (Owl Council 3, R5 · S2) */
+    promisedTime: text("promised_time"),
     chargeableKg: numeric("chargeable_kg", { precision: 12, scale: 2, mode: "number" }),
     sell: jsonb("sell").$type<PriceSnapshot>(),
     sellCzk: numeric("sell_czk", { precision: 14, scale: 2, mode: "number" }),
@@ -230,6 +232,12 @@ export const truckingTripTable = pgTable(
     confirmedBy: text("confirmed_by"),
     rejectedAt: timestamp("rejected_at", { withTimezone: true }),
     rejectReason: text("reject_reason"),
+    /**
+     * The order changed after it was sent (Owl Council 3, R5 · S2): the haulier's confirmation is
+     * cleared and the order is to be sent again; what changed ("pick-up date", "load"). Cleared by the next send.
+     */
+    orderChangedAt: timestamp("order_changed_at", { withTimezone: true }),
+    orderChanges: jsonb("order_changes").$type<string[]>().notNull().default([]),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
     cancelledBy: text("cancelled_by"),
     cancelReason: text("cancel_reason"),

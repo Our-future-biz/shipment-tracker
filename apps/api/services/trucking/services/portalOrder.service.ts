@@ -14,7 +14,7 @@ import { cleanHaulierPodWord, POD_DELIVERED_AT_NEEDED, stampRefusal, stampTime }
 import { factsOf } from "../lib/consignmentView";
 import { ltlStampRefusal } from "../lib/ltlRules";
 import { inStopOrder } from "../lib/ltlView";
-import { docStop, fixedDeliveryDay, platesText } from "../lib/truckingDocs";
+import { deliveryStopOf, docStop, loadingText, platesText, unloadByText } from "../lib/truckingDocs";
 import { depotStop } from "../lib/ltlDocs";
 import { checkUpload } from "../lib/truckingFiles";
 import { cleanText } from "../lib/portalRules";
@@ -280,8 +280,13 @@ class PortalOrderService {
       ...base,
       stops: o.stops.map((s): PortalStop => {
         const lineHaul = o.kind === "LINEHAUL";
-        // The consignee's stop of an Express fixed date says its agreed day, as the transport order prints it.
-        const place = docStop(s.place, s.kind === "DELIVERY" && !lineHaul ? fixedDeliveryDay(s.c) : null);
+        // When to load and unload by, as the transport order prints it (Owl Council 3, R5 · S2).
+        const place =
+          s.kind === "PICKUP"
+            ? docStop(s.place, loadingText(s.c.pickupDate, s.c.pickupTime))
+            : s.kind === "DELIVERY" && !lineHaul
+              ? docStop(deliveryStopOf(s.place, s.c), unloadByText(s.c))
+              : docStop(s.place);
         return {
           consignmentRef: s.c.ref,
           consignmentId: s.c.id,

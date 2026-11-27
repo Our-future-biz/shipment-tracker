@@ -282,10 +282,14 @@ export function legTimeline(c: TimelineInput): LegTimelineStep[] {
 }
 
 /** The promised date as the consignment page shows it: final after the gate-in, an estimate before. */
-export function promisedText(c: Pick<ConsignmentDetail, "scope" | "promisedDate" | "promisedFinal">): { text: string; estimated: boolean; note: string } {
+export function promisedText(
+  c: Pick<ConsignmentDetail, "scope" | "promisedDate" | "promisedFinal"> & Partial<Pick<ConsignmentDetail, "promisedTime">>,
+): { text: string; estimated: boolean; note: string } {
   if (!c.promisedDate) return { text: "Agreed per order", estimated: false, note: "" };
   const estimated = c.scope === "LTL" && !c.promisedFinal;
-  return { text: formatDate(c.promisedDate), estimated, note: estimated ? "Estimated until the warehouse confirms the gate-in" : "" };
+  // The Express hour it is promised by, measured too (Owl Council 3, R5 · S2).
+  const by = c.promisedTime ? ` by ${c.promisedTime}` : "";
+  return { text: `${formatDate(c.promisedDate)}${by}`, estimated, note: estimated ? "Estimated until the warehouse confirms the gate-in" : "" };
 }
 
 // ── Prices of a new trip or a partner delivery ──

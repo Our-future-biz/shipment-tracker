@@ -30,36 +30,58 @@ export function windowText(from: string | null, to: string | null): string {
   return from ? `${formatDay(pragueDay(from))}, from ${pragueTime(from)}` : `${formatDay(pragueDay(to!))}, by ${pragueTime(to!)}`;
 }
 
-/**
- * The day agreed with the customer of an Express fixed date consignment (its promised date), else
- * null: the haulier is told it on the delivery stop (User Council Q13). Another level's promised
- * date is our promise to the customer, not a slot for the haulier.
- */
-export const fixedDeliveryDay = (c: { serviceLevel?: ServiceLevelCode | null; promisedDate?: string | null }): string | null =>
-  c.serviceLevel === "EXP_FIXED" ? (c.promisedDate ?? null) : null;
+/** What says when the haulier unloads (Owl Council 3, R5 · S2, D9). */
+export interface UnloadFacts {
+  serviceLevel?: ServiceLevelCode | null;
+  promisedDate?: string | null;
+  /** The Express hour, "10:00" (consignment promisedTime) */
+  promisedTime?: string | null;
+  /** The window agreed with the consignee, when one was (avizace) */
+  avizace?: { agreedFrom: string | null; agreedTo: string | null } | null;
+}
 
 /**
- * A stop's window as printed; with none, an Express fixed date's agreed day ("21 Oct 2026"). Its
- * "by" time is the window's end, so that reads "21 Oct 2026, by 14:00": the window's day first, the
- * promised date else, as the avizace says it (avizaceRules avizaceTemplate).
+ * The unload-by the haulier is held to when the stop has no window (Owl Council 3, R5 · S2, D9: the
+ * promised day on every FTL and partner delivery, with the Express hour): "1 Dec 2026, by 10:00";
+ * an Express fixed date's agreed day as the day itself ("21 Oct 2026", User Council Q13); "by
+ * 1 Dec 2026" for the others; null without a promised day.
  */
-export const stopWindowText = (s: Pick<StopInput, "windowFrom" | "windowTo">, fixedDay: string | null = null): string =>
-  windowText(s.windowFrom, s.windowTo) || (fixedDay ? formatDay(fixedDay) : "");
+export function unloadByText(c: UnloadFacts): string | null {
+  if (!c.promisedDate) return null;
+  if (c.promisedTime) return `${formatDay(c.promisedDate)}, by ${c.promisedTime}`;
+  return c.serviceLevel === "EXP_FIXED" || c.serviceLevel === "EXP_SAMEDAY" ? formatDay(c.promisedDate) : `by ${formatDay(c.promisedDate)}`;
+}
+
+/** The loading day and the time agreed at booking, when the stop has no window (R5): "16 Oct 2026, 08:00". */
+export const loadingText = (pickupDate: string, pickupTime?: string | null): string => `${formatDay(pickupDate)}${pickupTime ? `, ${pickupTime}` : ""}`;
+
+/** The delivery stop as the haulier is held to it: the window agreed with the consignee (avizace) replaces the stop's own. */
+export function deliveryStopOf<S extends Pick<StopInput, "windowFrom" | "windowTo">>(stop: S, c: UnloadFacts): S {
+  const agreed = c.avizace;
+  return agreed && (agreed.agreedFrom || agreed.agreedTo) ? { ...stop, windowFrom: agreed.agreedFrom, windowTo: agreed.agreedTo } : stop;
+}
+
+/**
+ * A stop's window as printed ("21 Oct 2026, by 14:00" - its "by" time is the window's end); with
+ * none, `fallback`: the loading day and time, or the unload-by (loadingText, unloadByText).
+ */
+export const stopWindowText = (s: Pick<StopInput, "windowFrom" | "windowTo">, fallback: string | null = null): string =>
+  windowText(s.windowFrom, s.windowTo) || (fallback ?? "");
 
 const joinNonEmpty = (parts: (string | null | undefined)[], sep = ", ") => parts.map((p) => (p ?? "").trim()).filter(Boolean).join(sep);
 
 /** A CZ postcode as printed ("110 00"); others as stored. */
 const printedPostcode = (postcode: string, country: string) => (country === "CZ" ? showPostcode(postcode) : postcode);
 
-/** A stop as printed; `fixedDay` (fixedDeliveryDay) is said on a delivery stop with no window. */
-export function docStop(s: StopInput, fixedDay: string | null = null): DocStop {
+/** A stop as printed; `when` (loadingText, unloadByText) is said on a stop with no window. */
+export function docStop(s: StopInput, when: string | null = null): DocStop {
   return {
     name: s.name,
     street: s.street,
     postcode: printedPostcode(s.postcode, s.country),
     city: s.city,
     country: s.country,
-    windowText: stopWindowText(s, fixedDay),
+    windowText: stopWindowText(s, when),
     contact: joinNonEmpty([s.contactName, s.contactPhone]),
     reference: s.reference,
     notes: s.notes,
@@ -179,7 +201,7 @@ export interface TransportOrderInput {
   };
   vehicle: { label: string; tailLift: boolean } | null;
   /** With the level and promised date: an Express fixed date's agreed day is printed on the delivery stop */
-  consignment: { ref: string; jobNumber: string; pickup: StopInput; delivery: StopInput; load: LoadInput; serviceLevel?: ServiceLevelCode | null; promisedDate?: string | null };
+  consignment: { ref: string; jobNumber: string; pickup: StopInput; delivery: StopInput; load: LoadInput; pickupTime?: string | null } & UnloadFacts;
   /** Typed by the user for this print; printed only */
   pickupPin: string | null;
   /** No PIN: the order says the dispatcher gives it (the haulier portal's copy) */
@@ -198,8 +220,9 @@ export function transportOrderDoc(i: TransportOrderInput): TransportOrderDoc {
     consignmentRef: i.consignment.ref,
     jobNumber: i.consignment.jobNumber,
     plannedPickupDate: i.trip.plannedPickupDate,
-    pickup: docStop(i.consignment.pickup),
-    delivery: docStop(i.consignment.delivery, fixedDeliveryDay(i.consignment)),
+    // When to load and unload by, always (Owl Council 3, R5 · S2).
+    pickup: docStop(i.consignment.pickup, loadingText(i.trip.plannedPickupDate, i.consignment.pickupTime)),
+    delivery: docStop(deliveryStopOf(i.consignment.delivery, i.consignment), unloadByText(i.consignment)),
     load,
     vehicleText: vehicleText(i.vehicle?.label ?? null, i.vehicle?.tailLift ?? false, i.language),
     plates: platesText(i.trip.tractorPlate, i.trip.trailerPlate),

@@ -13,7 +13,7 @@ import { ltlTripStatus } from "../lib/ltlRules";
 import { factsOf } from "../lib/consignmentView";
 import { hashToken, looksLikeToken, tokenMatches } from "../lib/haulierToken";
 import { checkUpload } from "../lib/truckingFiles";
-import { fixedDeliveryDay, stopWindowText } from "../lib/truckingDocs";
+import { deliveryStopOf, loadingText, stopWindowText, unloadByText } from "../lib/truckingDocs";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
 import { consignmentService, owed } from "./consignment.service";
@@ -49,9 +49,12 @@ export function publicOrder(o: Opened, podUploaded: boolean): PublicTransportOrd
     plannedPickupDate: trip.plannedPickupDate,
     pickup: publicStop(c.pickup),
     delivery: publicStop(c.delivery),
-    // Worded here, in Prague time: a haulier's phone may be set to another time zone. An Express
-    // fixed date's agreed day is said on the delivery, as the transport order prints it.
-    windowText: { pickup: stopWindowText(c.pickup), delivery: stopWindowText(c.delivery, fixedDeliveryDay(c)) },
+    // Worded here, in Prague time: a haulier's phone may be set to another time zone. When to load
+    // and unload by, as the transport order prints it (Owl Council 3, R5 · S2).
+    windowText: {
+      pickup: stopWindowText(c.pickup, loadingText(trip.plannedPickupDate, c.pickupTime)),
+      delivery: stopWindowText(deliveryStopOf(c.delivery, c), unloadByText(c)),
+    },
     load: c.load,
     agreedPrice: trip.buy ? { total: trip.buy.total, currency: trip.buy.currency } : null,
     status,

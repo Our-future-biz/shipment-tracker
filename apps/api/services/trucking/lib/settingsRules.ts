@@ -16,6 +16,13 @@ import { cleanHub, EMPTY_HUB } from "./ltlRules";
 /** All service levels, in the order they are always shown, with their fixed working days. */
 export const SERVICE_LEVEL_CODES: readonly ServiceLevelCode[] = ["D1", "D2", "D3", "D4", "EXP_SAMEDAY", "EXP_1000", "EXP_1200", "EXP_FIXED"];
 
+/**
+ * The hour an Express level promises the delivery by (rateEngine promiseOf says "by 10:00"), kept on
+ * the consignment, printed on the order and measured (Owl Council 3, R5 · S2); null for the others.
+ */
+export const PROMISED_HOUR: Partial<Record<ServiceLevelCode, string>> = { EXP_1000: "10:00", EXP_1200: "12:00" };
+export const promisedHourOf = (level: ServiceLevelCode | null | undefined): string | null => (level ? (PROMISED_HOUR[level] ?? null) : null);
+
 const WORKING_DAYS: Record<ServiceLevelCode, number> = {
   D1: 1,
   D2: 2,

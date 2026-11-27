@@ -397,10 +397,40 @@ export interface AttentionFacts extends ConsignmentFacts {
   podCheckedAt?: Date | null;
   /** FTL or LTL: "not confirmed" is an FTL trip's (an LTL consignment's orders go per run) */
   scope?: ConsignmentScope;
+  /** The Express hour it is promised by ("10:00") */
+  promisedTime?: string | null;
+  /** The order changed after it was sent and is not sent again yet: what changed (R5 · S2) */
+  orderChanges?: string[] | null;
   /** "HH:MM" agreed at booking, and the loading window's end (ISO, Prague): when no pick-up is a no-show */
   pickupTime?: string | null;
   pickupWindowTo?: string | null;
 }
+
+/** What the haulier's order says, as a change after sending names it (Owl Council 3, R5 · S2). */
+export const ORDER_FIELD_LABEL: Record<string, string> = {
+  pickupDate: "pick-up date",
+  pickupTime: "pick-up time",
+  pickup: "loading place",
+  delivery: "unloading place",
+  load: "load",
+  serviceLevel: "service level",
+  promisedDate: "unload-by day",
+  promisedTime: "unload-by hour",
+  vehicleTypeCode: "vehicle",
+};
+
+/** The order's own fields among the changes (labels, in ORDER_FIELD_LABEL's order); [] when none. */
+export function orderChangesOf(changed: Iterable<string>, before: readonly string[] = []): string[] {
+  const keys = new Set(changed);
+  const labels = Object.entries(ORDER_FIELD_LABEL)
+    .filter(([k]) => keys.has(k))
+    .map(([, l]) => l);
+  return labels.length ? [...new Set([...before, ...labels])] : [];
+}
+
+/** The order changed after it was sent: Needs attention says so until it is sent again. */
+export const sendAgainText = (changes: readonly string[]) =>
+  `Changed after the transport order was sent (${changes.join(", ") || "the order"}): record it as sent again — the haulier confirms it again`;
 
 /** The haulier has the transport order and has not confirmed it (Owl Council 3, R3). */
 export const NOT_CONFIRMED = "Ordered, not confirmed by the haulier";
@@ -430,6 +460,7 @@ export function attentionReasons(c: AttentionFacts, today: string, now: Date, ho
   if (c.status === "BOOKED" && pickup) reasons.push(`Pick-up ${when} and no trip`);
   if (c.status === "PLANNED" && pickup) reasons.push(`Pick-up ${when} and the transport order is not sent`);
   if (c.tripRejectedAt && !c.confirmedAt) reasons.push("The haulier rejected the transport order");
+  if (c.orderChanges && BEFORE_PICKUP.includes(c.status)) reasons.push(sendAgainText(c.orderChanges));
   // Ordered and not confirmed: on the day at once, for the next working day from 14:00 (R3, M7).
   if (c.status === "ORDERED" && !c.tripRejectedAt && c.scope !== "LTL") {
     const chase = chaseNotConfirmed(c.pickupDate, day);
@@ -441,7 +472,10 @@ export function attentionReasons(c: AttentionFacts, today: string, now: Date, ho
     if (day.minutes >= by) reasons.push(`No pick-up stamped by ${clockText(by)} today`);
   }
   // Late stays on the list after midnight (R3).
-  if (isLate(c.promisedDate, !!c.deliveredAt, today)) reasons.push(`Late: promised ${weekdayDate(c.promisedDate!)}, not delivered`);
+  if (isLate(c.promisedDate, !!c.deliveredAt, today, c.promisedTime ?? null, day.minutes)) {
+    const promised = c.promisedDate === today ? `today by ${c.promisedTime}` : `${weekdayDate(c.promisedDate!)}${c.promisedTime ? ` by ${c.promisedTime}` : ""}`;
+    reasons.push(`Late: promised ${promised}, not delivered`);
+  }
   if (c.belowFloor && !c.marginApproved) reasons.push("Margin below the floor: needs a manager's approval");
   if (c.marginCzk !== null && c.marginCzk < 0) reasons.push("Negative margin");
   if ((c.status === "ORDERED" || c.status === "CONFIRMED") && c.pickupDate < today) reasons.push("Pick-up date passed and no pick-up stamped");

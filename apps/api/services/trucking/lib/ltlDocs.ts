@@ -1,6 +1,6 @@
 import { showPostcode } from "./rateEngine";
 import { formatNumber } from "./docFormat";
-import { docLoad, docStop, fixedDeliveryDay, platesText, say, transportOrderDoc, transportOrderTerms, vehicleText } from "./truckingDocs";
+import { deliveryStopOf, docLoad, docStop, loadingText, platesText, say, transportOrderDoc, transportOrderTerms, unloadByText, vehicleText } from "./truckingDocs";
 import { TRIP_KIND_LABEL } from "./ltlRules";
 import type { DocLanguage, DocLoad, DocParty } from "./documentTypes";
 import type { LabelDoc, LtlTransportOrderDoc, ManifestDoc, ManifestRow, TransportOrderStop } from "./ltlDocumentTypes";
@@ -18,9 +18,13 @@ export interface DocConsignment {
   pickup: StopInput;
   delivery: StopInput;
   load: LoadInput;
-  /** An Express fixed date's agreed day is printed on its delivery stop (truckingDocs fixedDeliveryDay) */
+  /** The loading day and time, and the unload-by printed at the consignee (truckingDocs loadingText, unloadByText) */
+  pickupDate: string;
+  pickupTime?: string | null;
   serviceLevel?: ServiceLevelCode | null;
   promisedDate?: string | null;
+  promisedTime?: string | null;
+  avizace?: { agreedFrom: string | null; agreedTo: string | null } | null;
 }
 
 /** A leg on the trip with its consignment, in stop order. */
@@ -243,8 +247,15 @@ export function ltlTransportOrderDoc(i: LtlTransportOrderInput): LtlTransportOrd
   const stops: TransportOrderStop[] = i.legs.map((l) => {
     const c = l.consignment;
     const at = l.kind === "PICKUP" ? c.pickup : l.kind === "LINEHAUL" ? depotStop(l.toText, l.toPostcode) : c.delivery;
-    // A delivery run's stop at the consignee says an Express fixed date's agreed day, as the FTL order does.
-    return { ...docStop(at, l.kind === "DELIVERY" ? fixedDeliveryDay(c) : null), kind: l.kind === "PICKUP" ? "PICKUP" : "DELIVERY", consignmentRef: c.ref, load: docLoad(c.load) };
+    // When to load and unload by, as the FTL order says it (Owl Council 3, R5 · S2): the pick-up day
+    // and time at a pick-up, the unload-by at the consignee; a line haul's depot stop has its own trip day.
+    const stop =
+      l.kind === "PICKUP"
+        ? docStop(at, loadingText(c.pickupDate, c.pickupTime))
+        : l.kind === "DELIVERY"
+          ? docStop(deliveryStopOf(at, c), unloadByText(c))
+          : docStop(at);
+    return { ...stop, kind: l.kind === "PICKUP" ? "PICKUP" : "DELIVERY", consignmentRef: c.ref, load: docLoad(c.load) };
   });
   return {
     ...base,

@@ -189,12 +189,31 @@ describe("transport order: the document", () => {
     await transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" });
     expect(lastDoc().delivery.windowText).toBe("21 Oct 2026, by 14:00");
     expect(publicOrder(opened(), false).windowText.delivery).toBe("21 Oct 2026, by 14:00");
-    // Another level with no window prints none: its promised date is a promise to the customer, not a slot for the haulier.
+    // Every level prints its promised day as the unload-by (Owl Council 3, D9: was none but Express fixed date).
     store.consignments[0]!.delivery = { ...store.consignments[0]!.delivery, windowTo: null };
     store.consignments[0]!.serviceLevel = "D2";
     await transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" });
-    expect(lastDoc().delivery.windowText).toBe("");
-    expect(publicOrder(opened(), false).windowText.delivery).toBe("");
+    expect(lastDoc().delivery.windowText).toBe("by 21 Oct 2026");
+    expect(publicOrder(opened(), false).windowText.delivery).toBe("by 21 Oct 2026");
+  });
+
+  it("says when to load and unload by on every order: the pick-up day and time, the Express hour, the window agreed with the consignee (R5 · S2)", async () => {
+    const { trip } = await planned({ serviceLevel: "EXP_1000", promisedDate: "2026-10-19", promisedTime: "10:00", pickupTime: "07:30" });
+    store.consignments[0]!.pickup = { ...store.consignments[0]!.pickup, windowFrom: null, windowTo: null };
+    await transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" });
+    expect(lastDoc().pickup.windowText).toBe("16 Oct 2026, 07:30");
+    expect(lastDoc().delivery.windowText).toBe("19 Oct 2026, by 10:00");
+    // The window agreed with the consignee (avizace) is what the haulier is held to.
+    store.consignments[0]!.avizace = { at: "2026-10-15T08:00:00Z", by: "Jana", channel: "PHONE", contact: "", agreedFrom: "2026-10-19T06:00:00Z", agreedTo: "2026-10-19T07:00:00Z", note: "" } as never;
+    await transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" });
+    expect(lastDoc().delivery.windowText).toBe("19 Oct 2026, 08:00–09:00");
+  });
+
+  it("sending again after a change clears the mark: the haulier confirms the order as it now reads (R5 · S2)", async () => {
+    const { trip } = await planned();
+    Object.assign(store.trips[0]!, { orderSentAt: new Date("2026-10-15T08:00:00Z"), orderChangedAt: new Date("2026-10-15T09:00:00Z"), orderChanges: ["load"], status: "ORDERED" });
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    expect(store.trips[0]).toMatchObject({ orderChangedAt: null, orderChanges: [] });
   });
 
   it("refuses a malformed PIN and an unknown language", async () => {

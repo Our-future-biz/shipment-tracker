@@ -275,6 +275,9 @@ class TransportOrderService {
           ourCompanyName: our.name,
           rejectedAt: null,
           rejectReason: null,
+          // Sent again after a change: the haulier confirms the order as it now reads (R5 · S2).
+          orderChangedAt: null,
+          orderChanges: [],
           status: tripStatus(sent, c),
         },
         { live: true, version: trip.version },
@@ -542,6 +545,8 @@ class TransportOrderService {
         orderTo: to,
         ...(pin ? { pinPrinted: true } : {}),
         ourCompanyName: our.name,
+        orderChangedAt: null,
+        orderChanges: [],
         rejectedAt: null,
         rejectReason: null,
       };

@@ -38,8 +38,9 @@ import type {
 } from "../interfaces/interfaces";
 import type { WarehouseExceptionItem } from "../interfaces/avizace.interfaces";
 import type { QuoteRoadPricing } from "../../quotes/interfaces/interfaces";
-import { addDays, businessDay, isRealYmd } from "../../../lib/businessDate";
+import { addDays, businessDay, businessMinutes, isRealYmd } from "../../../lib/businessDate";
 import { isLate } from "../../../lib/roadWork";
+import { promisedHourOf } from "../lib/settingsRules";
 import { nextWorkingDay } from "../../../lib/workingDays";
 import { isUuid } from "../../../lib/uuid";
 import { namesReferenceNumber } from "../../../lib/jobNumber";
@@ -53,6 +54,7 @@ import {
   consignmentStatus,
   HUB_NOTED_DAMAGE,
   marginOf,
+  orderChangesOf,
   OWN_MARGIN,
   ownMargin,
   POD_ALREADY_CHECKED,
@@ -461,6 +463,7 @@ class ConsignmentService {
     const search = (q.search ?? "").trim().toLowerCase();
     const flags: ViewFlags = {
       nextWorkingDay: nextWorkingDay(day, extraHolidays),
+      minutes: businessMinutes(now),
       podMissing: new Set(rows.filter((c) => podMissing(c, day, extraHolidays)).map((c) => c.id)),
       avizacePending: new Set(rows.filter(avizacePending).map((c) => c.id)),
       selfDelivered: new Set(rows.filter((c) => c.scope === "LTL" && c.selfDelivered).map((c) => c.id)),
@@ -744,6 +747,7 @@ class ConsignmentService {
         delivery: toStop(f.delivery, "DELIVERY"),
         load: f.load,
         promisedDate: priced.promisedDate,
+        promisedTime: promisedHourOf(priced.serviceLevel),
         chargeableKg: priced.chargeableKg,
         sell: priced.sell,
         sellCzk: priced.sell.totalCzk,
@@ -845,6 +849,7 @@ class ConsignmentService {
       delivery: toStop(f.delivery, "DELIVERY", c.delivery),
       load: f.load,
       promisedDate,
+      promisedTime: promisedHourOf(level),
       ...(ltl ? { selfDelivered: ltl.selfDelivered, lastMile: ltl.lastMile, partnerHaulierCustomerId: ltl.partnerHaulierCustomerId } : {}),
       ...(priced ? { sell: priced.sell, sellCzk: priced.sell.totalCzk, estBuyCzk: priced.estBuyCzk, chargeableKg: priced.chargeableKg } : {}),
       belowFloor,
@@ -852,6 +857,13 @@ class ConsignmentService {
       internal,
     };
     const changes = changedFields(c, values);
+    // An FTL order already sent that now says something else (date, place, load, level): the haulier's
+    // confirmation no longer holds - it is cleared and the order is to be sent again (Owl Council 3, R5 · S2).
+    const resend =
+      liveTrip && liveTrip.kind === "FTL" && liveTrip.orderSentAt && !c.pickedUpAt
+        ? orderChangesOf([...Object.keys(changes), ...(c.promisedTime !== values.promisedTime ? ["promisedTime"] : [])], liveTrip.orderChangedAt ? liveTrip.orderChanges : [])
+        : [];
+    if (resend.length && c.confirmedAt) Object.assign(values, { confirmedAt: null, confirmedBy: null, status: consignmentStatus({ ...factsOf(c, liveTrip), confirmedAt: null }) });
     // A quote the consignment names from now on is held to one consignment per quote (one priced
     // from the quote was checked with its price).
     const namesNewQuote = !!values.quoteNumber && !(c.quoteNumber && sameSalesReference(values.quoteNumber, c.quoteNumber));
@@ -870,6 +882,18 @@ class ConsignmentService {
       if (ltl && legPlan?.rebuild) {
         await legRepository.retire(tx, companyId, legPlan.legIds);
         await legRepository.insertMany(tx, newLegs(companyId, { id, pickup: f.pickup, delivery: f.delivery }, ltl, hub));
+      }
+      if (resend.length && liveTrip) {
+        const cleared = { confirmedAt: null, confirmedVia: null, confirmedBy: null } as const;
+        await tripRepository.update(
+          tx,
+          companyId,
+          liveTrip.id,
+          { ...cleared, orderChangedAt: new Date(), orderChanges: resend, status: tripStatus({ ...liveTrip, ...cleared }, row) },
+          { live: true },
+        );
+        // The haulier's confirmation leaves the job's timeline, as a voided one does.
+        if (c.confirmedAt) owes.push(owed(actor, row, "stamp", { stamp: "confirmed", at: c.confirmedAt.toISOString(), voided: true }));
       }
       // FTL: the trip is picked up when the consignment is; the job learns the new dates.
       let linkExpiresAt: Date | null = null;
@@ -894,7 +918,9 @@ class ConsignmentService {
           changes,
           summary: priced
             ? `${input.reprice ? "Repriced" : "Agreed price changed"}: ${money(priced.sell.total, priced.sell.currency)} (${priced.sell.source.toLowerCase()})`
-            : `Changed ${Object.keys(changes).join(", ")}${linkExpiresAt ? `; the haulier's link is valid until ${formatDay(addDays(f.pickupDate, LINK_DAYS_AFTER_PICKUP))}` : ""}`,
+            : `Changed ${Object.keys(changes).join(", ")}${linkExpiresAt ? `; the haulier's link is valid until ${formatDay(addDays(f.pickupDate, LINK_DAYS_AFTER_PICKUP))}` : ""}${
+                resend.length ? `; the transport order is to be sent again${c.confirmedAt ? " and the haulier's confirmation is cleared" : ""}` : ""
+              }`,
           ...(linkExpiresAt ? { facts: { linkExpiresAt: linkExpiresAt.toISOString() } } : {}),
         },
       });
@@ -1714,6 +1740,8 @@ const DELIVERED_OR_LATER: ConsignmentStatus[] = ["DELIVERED", "POD_RECEIVED", "R
 export interface ViewFlags {
   /** The first working day after today (a Friday: Monday) - "Pick-ups next working day" (R3) */
   nextWorkingDay?: string;
+  /** Prague clock now, minutes since midnight: an Express hour passed today is late (R5 · S2) */
+  minutes?: number;
   /** Delivered more than 2 working days ago without POD */
   podMissing: ReadonlySet<string>;
   /** Needs an avizace, none recorded, not delivered */
@@ -1743,7 +1771,7 @@ export function inView(i: ConsignmentListItem, view: ConsignmentView, day: strin
       // As the Trips tab's "Ordered, not confirmed": the order sent, no confirmation (a rejected one too).
       return i.scope === "FTL" && i.status === "ORDERED";
     case "late":
-      return isLate(i.promisedDate, DELIVERED_OR_LATER.includes(i.status), day);
+      return isLate(i.promisedDate, DELIVERED_OR_LATER.includes(i.status), day, i.promisedTime ?? null, flags.minutes ?? null);
     case "podMissing":
       return flags.podMissing.has(i.id);
     case "readyToBill":

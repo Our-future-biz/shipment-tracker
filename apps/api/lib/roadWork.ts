@@ -79,9 +79,17 @@ function windowMinutes(v: string): number | null {
 /** "16:00" from minutes since midnight. */
 export const clockText = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
-/** Late: the promised day has passed and it is not delivered - it stays on the list after midnight. */
-export function isLate(promisedDate: string | null, delivered: boolean, today: string): boolean {
-  return !!promisedDate && !delivered && promisedDate < today;
+/**
+ * Late: the promised day has passed and it is not delivered - it stays on the list after midnight;
+ * on the promised day itself once the Express hour has passed (`promisedTime`, `minutes` = Prague
+ * clock now; Owl Council 3, R5 · S2).
+ */
+export function isLate(promisedDate: string | null, delivered: boolean, today: string, promisedTime: string | null = null, minutes: number | null = null): boolean {
+  if (!promisedDate || delivered) return false;
+  if (promisedDate < today) return true;
+  if (promisedDate !== today || !promisedTime || minutes === null) return false;
+  const by = minutesOf(promisedTime);
+  return by !== null && minutes > by;
 }
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

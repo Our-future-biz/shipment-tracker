@@ -234,6 +234,11 @@ describe("promisedText", () => {
     expect(promisedText({ scope: "FTL", promisedDate: "2026-10-19", promisedFinal: false } as Input).estimated).toBe(false);
     expect(promisedText({ scope: "FTL", promisedDate: null, promisedFinal: false } as Input).text).toBe("Agreed per order");
   });
+
+  it("says the Express hour it is promised by (Owl Council 3, R5 · S2)", () => {
+    expect(promisedText({ scope: "FTL", promisedDate: "2026-10-19", promisedFinal: false, promisedTime: "10:00" }).text).toBe("19.10.2026 by 10:00");
+    expect(promisedText({ scope: "FTL", promisedDate: "2026-10-19", promisedFinal: false, promisedTime: null }).text).toBe("19.10.2026");
+  });
 });
 
 describe("prices and depots", () => {

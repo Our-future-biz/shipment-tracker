@@ -18816,6 +18816,10 @@ export namespace interfaces {
         deliveryPostcode: string
         deliveryCity: string
         promisedDate: string | null
+        /**
+         * The Express hour it is promised by ("10:00"), null for a level with none (Owl Council 3, R5 · S2)
+         */
+        promisedTime: string | null
         palletPlaces: number
         ldm: number
         weightKg: number
@@ -18917,6 +18921,10 @@ export namespace interfaces {
         deliveryPostcode: string
         deliveryCity: string
         promisedDate: string | null
+        /**
+         * The Express hour it is promised by ("10:00"), null for a level with none (Owl Council 3, R5 · S2)
+         */
+        promisedTime: string | null
         palletPlaces: number
         ldm: number
         weightKg: number
@@ -31074,6 +31082,14 @@ export namespace interfaces {
                 by: string
             } | null
         }
+
+        /**
+         * The order changed after it was sent and is to be sent again: when, and what changed (Owl Council 3, R5 · S2)
+         */
+        orderChanged: {
+            at: string
+            changes: string[]
+        } | null
 
         /**
          * Set once the trip is cancelled: who, when, why and the cause (null when not asked)

@@ -123,9 +123,9 @@ const buildColumns = (levelLabel: (code: string | null) => string): AppGridColum
   {
     key: "promised",
     title: "Promised",
-    text: (c) => formatDate(c.promisedDate),
+    text: (c) => (c.promisedDate ? `${formatDate(c.promisedDate)}${c.promisedTime ? ` by ${c.promisedTime}` : ""}` : ""),
     sorter: (a, b) => byText(a.promisedDate ?? "9999", b.promisedDate ?? "9999"),
-    render: (_, c) => formatDate(c.promisedDate) || dash,
+    render: (_, c) => (c.promisedDate ? `${formatDate(c.promisedDate)}${c.promisedTime ? ` by ${c.promisedTime}` : ""}` : dash),
   },
   { key: "pallets", title: "Pallet places", text: (c) => formatQty(c.palletPlaces), sorter: (a, b) => a.palletPlaces - b.palletPlaces },
   { key: "ldm", title: "LDM", text: (c) => formatQty(c.ldm), sorter: (a, b) => a.ldm - b.ldm, defaultVisible: false },

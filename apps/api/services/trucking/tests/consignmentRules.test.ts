@@ -157,6 +157,21 @@ describe("margin, gates and attention", () => {
       expect(attentionReasons({ ...confirmed, pickupWindowTo: "2026-10-16T12:00" }, "2026-10-16", friday)).toEqual([]);
     });
 
+    it("is late on the day once the Express hour has passed (R5 · S2)", () => {
+      const express = { ...base, status: "PICKED_UP" as const, pickupDate: "2026-10-15", pickedUpAt: friday, promisedDate: "2026-10-16", promisedTime: "10:00" };
+      // 11:00 Prague
+      expect(attentionReasons(express, "2026-10-16", friday)).toEqual(["Late: promised today by 10:00, not delivered"]);
+      expect(attentionReasons(express, "2026-10-16", t("2026-10-16T07:30:00Z"))).toEqual([]);
+    });
+
+    it("asks to send the order again after a change, until the pick-up", () => {
+      const changed = { ...base, status: "ORDERED" as const, tripId: "trip-1", orderSentAt: friday, scope: "FTL" as const, pickupDate: "2026-10-22", orderChanges: ["pick-up date", "load"] };
+      expect(attentionReasons(changed, "2026-10-16", friday)).toEqual([
+        "Changed after the transport order was sent (pick-up date, load): record it as sent again — the haulier confirms it again",
+      ]);
+      expect(attentionReasons({ ...changed, status: "PICKED_UP" as const, pickedUpAt: friday }, "2026-10-16", friday)).toEqual([]);
+    });
+
     it("keeps a late delivery after midnight until it is delivered", () => {
       const onRoad = { ...base, status: "PICKED_UP" as const, pickupDate: "2026-10-14", pickedUpAt: friday, promisedDate: "2026-10-15" };
       expect(attentionReasons(onRoad, "2026-10-16", friday)).toEqual(["Late: promised Thu 15.10., not delivered"]);

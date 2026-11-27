@@ -252,7 +252,7 @@ export function onTimeKpi(groups: DeliveredGroup[], levelLabels: Map<string, str
     unit: "%",
     n,
     measured:
-      "Delivered consignments whose delivered date (Prague) is on or before the final promised date: FTL the date promised from the planned pick-up, LTL the date promised from the confirmed gate-in at our warehouse. Counts consignments delivered in the period.",
+      "Delivered consignments whose delivered date (Prague) is on or before the final promised date — on that day by the promised hour for Express by 10:00 / 12:00: FTL the date promised from the planned pick-up, LTL the date promised from the confirmed gate-in at our warehouse. Counts consignments delivered in the period.",
     notMeasured: notes(
       !delivered && "No consignment delivered in this period",
       delivered > 0 && !n && "No delivered consignment had a final promised date",

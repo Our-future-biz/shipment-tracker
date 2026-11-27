@@ -40,6 +40,14 @@ const dayEnd = (day: string) => sql`(((${day}::date) + 1)::timestamp AT TIME ZON
 const inPeriod = (column: SQL, p: ReportPeriod) => sql`${column} >= ${dayStart(p.from)} AND ${column} < ${dayEnd(p.to)}`;
 const pragueDay = (column: SQL) => sql`((${column} AT TIME ZONE ${TZ})::date)::text`;
 
+/**
+ * Delivered on time: by the promised day, and on that day by the Express hour when one was promised
+ * (Owl Council 3, R5 · S2: "by 10:00" delivered at 16:00 is late).
+ */
+const ON_TIME = sql.raw(
+  `(delivered_day < promised OR (delivered_day = promised AND (promised_time IS NULL OR (delivered_at AT TIME ZONE '${TZ}')::time <= promised_time::time)))`,
+);
+
 /** The CTEs dc (the delivered consignments), p (their leg cost parts) and d (one row each, with cost and haulier). */
 function deliveredCtes(companyId: string, p: ReportPeriod, f: ChargeableFactors, floor: MarginFloor): SQL {
   return sql`
@@ -48,6 +56,7 @@ function deliveredCtes(companyId: string, p: ReportPeriod, f: ChargeableFactors,
         coalesce(c.pickup->>'postcode', '') AS from_pc, coalesce(c.delivery->>'postcode', '') AS to_pc,
         (c.delivered_at AT TIME ZONE ${TZ})::date AS delivered_day, c.delivered_at, c.pod_received_at,
         CASE WHEN c.scope = 'LTL' AND NOT c.promised_final THEN NULL ELSE c.promised_date END AS promised,
+        c.promised_time,
         c.sell_czk, c.est_buy_czk,
         coalesce(nullif(c.chargeable_kg, 0), greatest(
           coalesce((c.load->>'weightKg')::numeric, 0),
@@ -103,7 +112,7 @@ class ReportsRepository {
         count(*) AS delivered,
         count(*) FILTER (WHERE customer_failed) AS customer_failed,
         count(*) FILTER (WHERE NOT customer_failed AND promised IS NULL) AS no_promise,
-        count(*) FILTER (WHERE NOT customer_failed AND promised IS NOT NULL AND delivered_day <= promised) AS on_time,
+        count(*) FILTER (WHERE NOT customer_failed AND promised IS NOT NULL AND ${ON_TIME}) AS on_time,
         count(*) FILTER (WHERE failed) AS failed,
         count(*) FILTER (WHERE avizace_needed) AS avizace_needed,
         count(*) FILTER (WHERE avizace_needed AND avizace_before) AS avizace_before,
@@ -181,7 +190,7 @@ class ReportsRepository {
     const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor)}
       SELECT haulier_id::text AS haulier_id, max(haulier_name) AS haulier_name, count(*) AS delivered,
         count(*) FILTER (WHERE NOT customer_failed AND promised IS NOT NULL) AS measured,
-        count(*) FILTER (WHERE NOT customer_failed AND promised IS NOT NULL AND delivered_day <= promised) AS on_time,
+        count(*) FILTER (WHERE NOT customer_failed AND promised IS NOT NULL AND ${ON_TIME}) AS on_time,
         count(*) FILTER (WHERE failed) AS failed
       FROM d WHERE haulier_id IS NOT NULL GROUP BY haulier_id`);
     return out.map((r) => ({
