@@ -10,6 +10,7 @@ import { toDecimal } from "../lib/amounts";
 import { BILLED_LATE_DECIDED } from "../lib/billedLock";
 import { INVOICED } from "../lib/shipmentStatus";
 import { CANCELLED_STATUS, seesTruckingConcept } from "../lib/supplierCosts";
+import { truckingOpenForCaller } from "./truckingOpen";
 import {
   approvalProblem,
   claimsOf,
@@ -388,9 +389,11 @@ class SupplierInvoiceService {
     const [costLines, masterLines] = await Promise.all([repo.costLinesOf(actor.companyID, ids), repo.masterLinesOf(actor.companyID, ids)]);
     const ctx = await this.context(actor.companyID, costLines, masterLines, shown, expectedLines.map((l) => l.shipmentId));
     const invoices = this.build(shown, costLines, masterLines, ctx, today, email);
-    // Trucking's haulier rows only for whoever sees the Trucking Concept, as its haulier invoices below (D17).
-    const expected = this.expected(seesTruckingConcept(actor.role) ? expectedLines : expectedLines.filter((l) => !l.sourceTruckingRef), ctx.jobs, email);
-    const haulier = await this.haulier(actor, today);
+    // Trucking's haulier rows only for whoever sees Trucking, as its haulier invoices below (D17): a superadmin, or
+    // anybody of a company switched on to it (Owl Council 3, T6).
+    const sees = actor.role === "superadmin" || seesTruckingConcept(actor.role, await truckingOpenForCaller());
+    const expected = this.expected(sees ? expectedLines : expectedLines.filter((l) => !l.sourceTruckingRef), ctx.jobs, email);
+    const haulier = await this.haulier(sees, today);
 
     const open = invoices.filter(isOpen);
     const toPay = open.filter((i) => i.status === "approved" && i.kind === "invoice");
@@ -451,9 +454,9 @@ class SupplierInvoiceService {
     });
   }
 
-  /** Trucking's haulier invoices, for superadmins only (D17): shown with a Trucking mark, acted on in Trucking. */
-  private async haulier(actor: Actor, today: string): Promise<PayablesResponse["haulier"]> {
-    if (!seesTruckingConcept(actor.role)) return { status: "hidden", invoices: [], truncated: false };
+  /** Trucking's haulier invoices, for whoever sees Trucking (D17, T6): shown with a Trucking mark, acted on in Trucking. */
+  private async haulier(sees: boolean, today: string): Promise<PayablesResponse["haulier"]> {
+    if (!sees) return { status: "hidden", invoices: [], truncated: false };
     try {
       const { invoices, truncated } = await trucking._internalHaulierInvoiceList({});
       return {

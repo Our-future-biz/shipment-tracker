@@ -1,4 +1,5 @@
 import { APIError } from "encore.dev/api";
+import { truckingOpenForCaller } from "./truckingOpen";
 import log from "encore.dev/log";
 import { customers, shipments, trucking } from "~encore/clients";
 import { isUuid } from "../../../lib/uuid";
@@ -94,7 +95,7 @@ class SupplierCostsService {
    */
   private async haulierInvoices(supplierId: string, isHaulier: boolean, role: string, today: string): Promise<SupplierHaulierInvoices> {
     if (!isHaulier) return noHaulierInvoices("none");
-    if (!seesTruckingConcept(role)) return noHaulierInvoices("hidden");
+    if (role !== "superadmin" && !seesTruckingConcept(role, await truckingOpenForCaller())) return noHaulierInvoices("hidden");
     try {
       const { invoices, truncated } = await trucking._internalHaulierInvoicesUnpaid({ customerId: supplierId });
       return { status: "included", ...summarizeHaulierInvoices(invoices, today, SHOWN), truncated };

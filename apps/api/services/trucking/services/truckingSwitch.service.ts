@@ -111,8 +111,8 @@ class TruckingSwitchService {
     const note = (input.note ?? "").trim();
     if (note.length > 500) throw APIError.invalidArgument("The note is too long (at most 500 characters)");
     const mode = values.mode as "off" | "on";
-    // Off has no day to wait for and no desk.
-    const cutoverDay = mode === "on" ? values.cutoverDay : "";
+    // Off has no day to wait for and no desk; On "from now" is kept as today, so the jobs opened before it are known.
+    const cutoverDay = mode === "on" ? values.cutoverDay || businessDay(new Date()) : "";
     const pilotUserIds = mode === "on" ? ids : [];
     let names: string[] = [];
     if (pilotUserIds.length) {

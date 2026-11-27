@@ -670,3 +670,9 @@ export const internalRepository = {
   statementsForMonths: vi.fn(async (companyId: string, months: string[]) => store.statements.filter((s) => s.companyId === companyId && months.includes(s.month)).map(copy)),
   statement: vi.fn(async (companyId: string, number: string) => copy(store.statements.find((s) => s.companyId === companyId && s.number === number) ?? null)),
 };
+
+/** The company's Trucking switch (Owl Council 3, T6): Off unless a test sets it. */
+export const truckingSwitchRepository = {
+  find: vi.fn(async (): Promise<unknown> => null),
+  set: vi.fn(),
+};

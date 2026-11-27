@@ -32,6 +32,7 @@ vi.mock("../../repositories/invoice.repository", () => ({ invoiceRepository: { f
 const costs = vi.hoisted(() => ({ listByShipmentId: vi.fn() }));
 vi.mock("../../repositories/invoiceCost.repository", () => ({ invoiceCostRepository: costs }));
 const clients = vi.hoisted(() => ({
+  truckingSwitch: vi.fn(async () => ({ allowed: false, open: false, mode: "off", cutoverDay: "" })),
   supplierFacts: vi.fn(),
   shipmentBasics: vi.fn(),
   masterJobBasics: vi.fn(),
@@ -42,7 +43,7 @@ const clients = vi.hoisted(() => ({
 vi.mock("~encore/clients", () => ({
   customers: { _internalSupplierFacts: clients.supplierFacts },
   shipments: { _internalShipmentBasics: clients.shipmentBasics, _internalMasterJobBasics: clients.masterJobBasics, _internalCostClaims: clients.costClaims, _internalAttachmentLink: clients.attachmentLink },
-  trucking: { _internalHaulierInvoiceList: clients.haulierInvoices },
+  trucking: { _internalHaulierInvoiceList: clients.haulierInvoices, _internalTruckingSwitchState: clients.truckingSwitch },
 }));
 const users = vi.hoisted(() => ({ companyUsersWithRoles: vi.fn(), userEmailOf: vi.fn() }));
 vi.mock("../../../../lib/companyUsers", () => users);
@@ -921,6 +922,11 @@ describe("payables (the page)", () => {
     const asManager = await service.payables(manager);
     expect(asManager.haulier).toEqual({ status: "hidden", invoices: [], truncated: false });
     expect(clients.haulierInvoices).not.toHaveBeenCalled();
+
+    // Once the company is switched on to Trucking (Owl Council 3, T6), its finance people see them too - not only the pilot desk.
+    clients.truckingSwitch.mockResolvedValueOnce({ allowed: false, open: true, mode: "on", cutoverDay: "2027-01-11" });
+    expect((await service.payables(manager)).haulier.status).toBe("included");
+    clients.haulierInvoices.mockClear();
 
     const asRoot = await service.payables(superadmin);
     expect(asRoot.haulier.status).toBe("included");

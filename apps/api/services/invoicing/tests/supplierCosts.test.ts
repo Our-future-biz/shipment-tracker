@@ -5,7 +5,12 @@ vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 const customerGet = vi.hoisted(() => vi.fn());
 const basics = vi.hoisted(() => vi.fn());
 const unpaidInvoices = vi.hoisted(() => vi.fn());
-vi.mock("~encore/clients", () => ({ customers: { customerGet }, shipments: { _internalShipmentBasics: basics }, trucking: { _internalHaulierInvoicesUnpaid: unpaidInvoices } }));
+const truckingSwitch = vi.hoisted(() => vi.fn(async () => ({ allowed: false, open: false, mode: "off", cutoverDay: "" })));
+vi.mock("~encore/clients", () => ({
+  customers: { customerGet },
+  shipments: { _internalShipmentBasics: basics },
+  trucking: { _internalHaulierInvoicesUnpaid: unpaidInvoices, _internalTruckingSwitchState: truckingSwitch },
+}));
 const repo = vi.hoisted(() => ({
   openReceivedTotals: vi.fn(),
   openExpectedByShipment: vi.fn(),
@@ -174,9 +179,13 @@ describe("a haulier's Trucking invoices in What we owe (C-1)", () => {
     expect(res.counts).toEqual({ owed: 3, untracked: 2, dueUnknown: 1 });
   });
 
-  it("are seen by those who see the Trucking Concept: superadmins", () => {
+  it("are seen by superadmins, and by the company's people once it is switched on to Trucking (Owl Council 3, T6)", () => {
     expect(seesTruckingConcept("superadmin")).toBe(true);
-    for (const role of ["admin", "manager", "user"]) expect(seesTruckingConcept(role)).toBe(false);
+    for (const role of ["admin", "manager", "user"]) {
+      expect(seesTruckingConcept(role)).toBe(false);
+      expect(seesTruckingConcept(role, true)).toBe(true);
+    }
+    expect(seesTruckingConcept("warehouse", true)).toBe(false);
   });
 });
 

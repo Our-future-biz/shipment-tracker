@@ -18,7 +18,7 @@ import { TruckingTab } from "./_tabs/TruckingTab";
 import { FinanceTab } from "./_tabs/FinanceTab";
 import { DocumentsTab } from "./_tabs/DocumentsTab";
 import { CommunicationTab } from "./_tabs/CommunicationTab";
-import { useCanSeeConcepts } from "@/lib/auth/AuthContext";
+import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 import { useCustomerInvoices } from "@/hooks/useCustomerInvoices";
 import { isSupplierOnly } from "../_lib/supplierStatus";
 import { CustomerHaulierInvoicesCard } from "./_components/CustomerHaulierInvoicesCard";
@@ -42,17 +42,17 @@ export function CustomerDetailContent() {
   const rawTab = searchParams.get("tab") ?? DEFAULT_TAB;
   const tabKey = CUSTOMER_TAB_ALIASES[rawTab] ?? rawTab;
   // The Trucking tab only while the company has the Trucking Concept (Platform → Companies).
-  const canSeeConcepts = useCanSeeConcepts();
+  const seesTrucking = useCanUseTrucking();
   // A supplier only: what it owes us (sales invoices) still shows; what we owe a haulier is Trucking's, a concept.
   const { invoices } = useCustomerInvoices(id);
   const supplierOnly = !!customer && isSupplierOnly(customer.roles);
   // A haulier's Trucking invoices, also for a company that is a customer too (K9).
-  const owedByHaulier = !!customer?.roles.includes("haulier") && canSeeConcepts;
+  const owedByHaulier = !!customer?.roles.includes("haulier") && seesTrucking;
   const hasSalesInvoices = invoices.length > 0;
   // Trucking and its loading/unloading Sites belong to Trucking Concept (superadmins only). A supplier only is
   // nobody's customer: no Shipments or Quotes of its own. Finance stays: every supplier has its terms and checks there.
   const detailTabs = CUSTOMER_DETAIL_TABS.filter((t) => {
-    if (!canSeeConcepts && (t.key === "trucking" || t.key === "sites")) return false;
+    if (!seesTrucking && (t.key === "trucking" || t.key === "sites")) return false;
     return !supplierOnly || (t.key !== "shipments" && t.key !== "quotes");
   });
   const activeTab = detailTabs.some((t) => t.key === tabKey) ? tabKey : DEFAULT_TAB;

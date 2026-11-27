@@ -148,9 +148,11 @@ describe("the basics of jobs", () => {
       invoicingStatus: "Invoiced",
       warehouseReceivedDate: null,
       warehouseReleasedDate: null,
+      createdAt: new Date("2026-10-14T08:00:00Z"),
     };
     vi.mocked(shipmentRepository.basicsByIds).mockResolvedValue([row]);
-    await expect(roadJobService.basics(COMPANY, [JOB, JOB, "no id"])).resolves.toEqual([row]);
+    // When the job was opened goes out as text (Trucking's cut-over day, Owl Council 3, T6).
+    await expect(roadJobService.basics(COMPANY, [JOB, JOB, "no id"])).resolves.toEqual([{ ...row, createdAt: "2026-10-14T08:00:00.000Z" }]);
     expect(shipmentRepository.basicsByIds).toHaveBeenCalledWith(COMPANY, [JOB]);
   });
 });

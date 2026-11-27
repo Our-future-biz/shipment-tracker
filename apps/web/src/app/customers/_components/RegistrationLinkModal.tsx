@@ -6,7 +6,8 @@ import { CopyOutlined } from "@ant-design/icons";
 import { AppModal } from "@/components/AppModal";
 import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
-import { useCanManageCustomers, useCanSeeConcepts, useAuth } from "@/lib/auth/AuthContext";
+import { useCanManageCustomers, useAuth } from "@/lib/auth/AuthContext";
+import { useTruckingInCompany } from "@/hooks/useTruckingAccess";
 import { formatDate } from "@/lib/date";
 import { useRegistrationLinks } from "@/hooks/useCompanyRegistration";
 import { useToast } from "@/lib/toast";
@@ -23,7 +24,7 @@ const CUSTOMER_ONLY: interfaces.CustomerRole[] = ["customer"];
 // A link a company registers itself through: one use, 14 days, sent by the user. The roles are decided
 // here and the company never sees them; a manager answers the registration on Company approval.
 export function RegistrationLinkModal({ open, onClose }: RegistrationLinkModalProps) {
-  const canSeeConcepts = useCanSeeConcepts();
+  const truckingInCompany = useTruckingInCompany();
   const isManager = useCanManageCustomers();
   const { user } = useAuth();
   const toast = useToast();
@@ -81,7 +82,7 @@ export function RegistrationLinkModal({ open, onClose }: RegistrationLinkModalPr
         <div className="flex flex-col gap-3">
           <div>
             <div className={`${LABEL_TEXT} mb-1.5`}>Roles</div>
-            <Checkbox.Group options={customerRoleOptions(canSeeConcepts)} value={roles} onChange={setRoles} />
+            <Checkbox.Group options={customerRoleOptions(truckingInCompany)} value={roles} onChange={setRoles} />
             {roles.length === 0 && <div className="text-[12px] text-red-600 mt-1">Choose at least one role</div>}
           </div>
           <label className="block">

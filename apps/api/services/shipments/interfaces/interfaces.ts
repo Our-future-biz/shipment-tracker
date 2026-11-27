@@ -1099,6 +1099,8 @@ export interface RoadJobBasics {
   warehouseReceivedDate: string | null;
   /** Released from the warehouse, YYYY-MM-DD; null while not */
   warehouseReleasedDate: string | null;
+  /** When the job was opened (ISO): one opened before Trucking's cut-over day is not booked into Trucking (Owl Council 3, T6) */
+  createdAt: string;
 }
 
 /** A name the people backfill could not turn into a user's e-mail: it fits no user, or more than one. */

@@ -8,7 +8,7 @@ vi.mock("../repositories/truckingSwitch.repository", () => ({ truckingSwitchRepo
 vi.mock("../../../lib/companyUsers", () => users);
 vi.mock("../lib/users", () => ({ userName: vi.fn(async (id: string) => (id ? "Lukas Slavik" : "")) }));
 
-import { NOT_OPEN, OFF_SWITCH, onPilot, switchRefusal, truckingCallRefusal, truckingOpen } from "../lib/switchOver";
+import { NOT_OPEN, OFF_SWITCH, jobBeforeCutoverRefusal, onPilot, switchRefusal, truckingCallRefusal, truckingOpen } from "../lib/switchOver";
 import { truckingSwitchService } from "../services/truckingSwitch.service";
 
 const JANA = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
@@ -44,6 +44,17 @@ describe("who gets into Trucking", () => {
   });
 });
 
+describe("a job opened before the cut-over day", () => {
+  it("finishes the old way once the company is on; nothing is refused while it is off", () => {
+    expect(jobBeforeCutoverRefusal(on(), { jobNumber: "CZ1", createdDay: "2027-01-08" })).toBe(
+      "Job CZ1 was opened before Trucking started here (11.01.2027): it finishes the old way. Book the road transport on a new job.",
+    );
+    expect(jobBeforeCutoverRefusal(on(), { jobNumber: "CZ1", createdDay: "2027-01-11" })).toBeNull();
+    expect(jobBeforeCutoverRefusal(OFF_SWITCH, { jobNumber: "CZ1", createdDay: "2020-01-01" })).toBeNull();
+    expect(jobBeforeCutoverRefusal(on(), { jobNumber: "CZ1", createdDay: "" })).toBeNull();
+  });
+});
+
 describe("the switch", () => {
   const row = (over = {}) => ({ mode: "on", cutoverDay: "2027-01-11", pilotUserIds: [JANA], updatedBy: "Lukas Slavik", updatedAt: new Date("2026-11-27T10:00:00Z"), events: [], ...over });
 
@@ -64,6 +75,13 @@ describe("the switch", () => {
     const item = await truckingSwitchService.set("c1", "u0", "superadmin", { mode: "on", cutoverDay: "2027-01-11", pilotUserIds: [JANA.toUpperCase(), JANA], note: "Pilot desk" });
     expect(repo.set).toHaveBeenCalledWith("c1", { mode: "on", cutoverDay: "2027-01-11", pilotUserIds: [JANA] }, "Lukas Slavik", expect.objectContaining({ mode: "on", people: ["Jana"], note: "Pilot desk" }));
     expect(item).toMatchObject({ mode: "on", open: false, pilot: [{ id: JANA, name: "Jana", gone: false }] });
+  });
+
+  it("On \"from now\" is kept as today, so the jobs opened before it are known", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-27T10:00:00Z"), toFake: ["Date"] });
+    await truckingSwitchService.set("c1", "u0", "superadmin", { mode: "on", cutoverDay: "" });
+    vi.useRealTimers();
+    expect(repo.set).toHaveBeenCalledWith("c1", { mode: "on", cutoverDay: "2026-11-27", pilotUserIds: [] }, "Lukas Slavik", expect.objectContaining({ cutoverDay: "2026-11-27" }));
   });
 
   it("refuses a pilot person who is no admin, manager or user of the company; Off drops the day and the desk", async () => {

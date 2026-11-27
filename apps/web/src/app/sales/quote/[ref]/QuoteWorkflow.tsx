@@ -183,7 +183,8 @@ import { AskMarginApprovalDialog } from "./_components/AskMarginApprovalDialog";
 import { QuoteShipmentsDialog } from "./_components/QuoteShipmentsDialog";
 import { QuotePriceTile } from "./_components/QuotePriceTile";
 import { useQuoteShipments } from "@/hooks/useQuoteShipments";
-import { useAuth, useCanSeeConcepts } from "@/lib/auth/AuthContext";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 import { limitCzechPhone } from "@/lib/phone";
 import { CargoDimensionAdrFields } from "@/app/shipments/[jobNumber]/tabs/CargoDimensionAdrFields";
 import { CARD, LABEL_TEXT } from "@/styles/ui";
@@ -240,8 +241,8 @@ function blankRoutingTitle(data: SalesQuoteData): string {
 }
 
 export function QuoteWorkflow() {
-  const canSeeConcepts = useCanSeeConcepts();
-  const truckingOn = canSeeConcepts;
+  const seesTrucking = useCanUseTrucking();
+  const truckingOn = seesTrucking;
   const { user } = useAuth();
   // The reference in the address: what the quote is loaded and saved by. The page names the quote by
   // its reference as stored (`ref` below), which takes the letters of its Freight Mode while it is open.

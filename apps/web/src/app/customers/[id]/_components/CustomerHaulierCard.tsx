@@ -6,7 +6,7 @@ import { useHaulier } from "@/hooks/useTrucking";
 import { formatDate } from "@/lib/date";
 import { HaulierIssueList } from "@/app/trucking/_components/HaulierIssueList";
 import { HaulierStatusChip } from "@/app/trucking/_components/HaulierStatusChip";
-import { useCanSeeConcepts } from "@/lib/auth/AuthContext";
+import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 import { LINK } from "@/styles/ui";
 
 interface CustomerHaulierCardProps {
@@ -20,8 +20,8 @@ const TOP_ISSUES = 3;
 export function CustomerHaulierCard({ customerId }: CustomerHaulierCardProps) {
   const { haulier, isLoading, error } = useHaulier(customerId);
   // Trucking itself is a concept module: the way there only for those who see it.
-  const canSeeConcepts = useCanSeeConcepts();
-  const link = canSeeConcepts && (
+  const seesTrucking = useCanUseTrucking();
+  const link = seesTrucking && (
     <Link href={`/trucking/hauliers/${customerId}`} className={`text-xs font-semibold whitespace-nowrap ${LINK}`}>
       Open in Trucking
     </Link>

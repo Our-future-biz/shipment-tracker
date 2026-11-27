@@ -12,7 +12,7 @@ import { useToast } from "@/lib/toast";
 import { ApprovalChatDrawer } from "@/components/ApprovalChatDrawer";
 import { LINK_CLASS } from "@/components/linkClass";
 import { Pill } from "@/components/Pill";
-import { useCanSeeConcepts } from "@/lib/auth/AuthContext";
+import { useTruckingInCompany } from "@/hooks/useTruckingAccess";
 import { refreshCustomerLists } from "@/hooks/useCustomers";
 import { supplierApprovalKeys, useSupplierApprovals, type SupplierApprovalItem } from "@/hooks/useSupplierApprovals";
 import { CUSTOMER_ROLE_LABELS, customerRoleOptions } from "@/app/customers/_lib/constants";
@@ -282,12 +282,12 @@ export function SalesCompanyApprovals() {
 function EditSupplierModal({ item, onClose }: { item: SupplierApprovalItem; onClose: () => void }) {
   const toast = useToast();
   const queryClient = useQueryClient();
-  const canSeeConcepts = useCanSeeConcepts();
+  const truckingInCompany = useTruckingInCompany();
   const [companyName, setCompanyName] = useState(item.companyName);
   const [dic, setDic] = useState(item.dic);
   const [roles, setRoles] = useState<interfaces.CustomerRole[]>(item.roles);
   const [saving, setSaving] = useState(false);
-  const options = customerRoleOptions(canSeeConcepts);
+  const options = customerRoleOptions(truckingInCompany);
   // A company that registered by link may be a customer; one added from a quote's Pricing is a supplier.
   const rolesAreFine = item.registered ? roles.length > 0 : roles.some((r) => r !== "customer");
 

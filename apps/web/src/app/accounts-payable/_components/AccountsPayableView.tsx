@@ -65,7 +65,7 @@ export function AccountsPayableView() {
   const controls = tab === "expected" ? expectedControls : invoiceControls;
   const checks = tab === "expected" ? EXPECTED_TABLE.checks : INVOICE_TABLE.checks;
 
-  // Haulier invoices only when the server includes them (superadmins, D17); never with AP actions.
+  // Haulier invoices only when the server includes them (a superadmin, or a company switched on to Trucking: D17, T6); never with AP actions.
   const hauliers = useMemo(() => (data?.haulier.status === "included" ? data.haulier.invoices : []), [data]);
   const allRows = useMemo(() => mergeRows(data?.invoices ?? [], hauliers), [data, hauliers]);
   const suppliers = useMemo(() => supplierOptions(allRows, data?.expected ?? []), [allRows, data]);
@@ -226,7 +226,7 @@ export function AccountsPayableView() {
         {/* What the list leaves out, said so nobody takes a missing invoice for one that does not exist. */}
         <div className={HINT}>
           Amounts are without VAT, per currency, as the invoices bill the jobs.
-          {data?.haulier.status === "hidden" && " Haulier invoices from Trucking are not included: they are kept in Trucking, shown here to superadmins only while Trucking is a concept."}
+          {data?.haulier.status === "hidden" && " Haulier invoices from Trucking are not included: they are kept in Trucking, and shown here once Trucking is switched on for this company."}
           {data?.haulier.status === "included" && " Haulier invoices from Trucking are listed with their own status and amount with VAT, and never added to the totals; they are approved and paid in Trucking."}
         </div>
 

@@ -85,6 +85,8 @@ import { buyCosts, consignmentSourceRef, differenceLabel, internalSourceRef, leg
 import { departmentPlan, isInternalDepartment, ROAD_DEPARTMENT, type DepartmentPlan } from "../lib/internalRules";
 import { avizacePending, exceptionItem, exceptionLineText, podMissing } from "../lib/avizaceRules";
 import { exceptionNoticeOf } from "../lib/exceptionNotice";
+import { jobBeforeCutoverRefusal } from "../lib/switchOver";
+import { truckingSwitchService } from "./truckingSwitch.service";
 import { cleanLtlChoice, hubPlace, LEG_SEQ, legEnds, legKindsFor, ltlPromise, ltlStampRefusal, ltlStatus, type LtlChoice } from "../lib/ltlRules";
 import { ltlFactsOf, ltlLegsOf } from "../lib/ltlView";
 import { assertLtlWarehouse } from "../lib/warehouseLink";
@@ -708,12 +710,15 @@ class ConsignmentService {
   }
 
   // The job a consignment is put under: live, and for the same customer when it names one.
-  private async job(shipmentId: string, customerId: string): Promise<{ shipmentId: string; jobNumber: string; department: string }> {
+  private async job(companyId: string, shipmentId: string, customerId: string): Promise<{ shipmentId: string; jobNumber: string; department: string }> {
     if (!isUuid(shipmentId)) throw bad("Unknown job");
     const { shipments: found } = await shipments._internalShipmentBasics({ ids: [shipmentId] });
     const job = found[0];
     if (!job) throw APIError.notFound("Job not found");
     if (job.customerId && job.customerId !== customerId) throw APIError.failedPrecondition(`Job ${job.jobNumber} is for another customer`);
+    // A job opened before the company's cut-over day finishes the old way (Owl Council 3, T6).
+    const late = jobBeforeCutoverRefusal(await truckingSwitchService.of(companyId), { jobNumber: job.jobNumber, createdDay: job.createdAt ? businessDay(new Date(job.createdAt)) : "" });
+    if (late) throw APIError.failedPrecondition(late);
     return { shipmentId: job.id, jobNumber: job.jobNumber, department: job.department ?? "" };
   }
 
@@ -748,7 +753,7 @@ class ConsignmentService {
     if (screening && screening !== "unread" && isScreeningHit(screening)) {
       throw APIError.failedPrecondition(`${customerName}: its sanctions screening found ${screening === "match" ? "a match" : "a possible match"} - a manager clears it in the Customer Database first`);
     }
-    const existingJob = input.shipmentId ? await this.job(input.shipmentId, input.customerId) : null;
+    const existingJob = input.shipmentId ? await this.job(companyId, input.shipmentId, input.customerId) : null;
     const priced = await this.price(companyId, input.customerId, f);
     // A quote priced from was checked with its price; one named at another price is checked here.
     if (priced.sell.source !== "QUOTE") await this.assertQuoteFree(companyId, f.quoteNumber);

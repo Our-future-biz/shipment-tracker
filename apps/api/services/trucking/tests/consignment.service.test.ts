@@ -24,6 +24,7 @@ vi.mock("../repositories/truckingDocument.repository", async () => ({ truckingDo
 vi.mock("../repositories/truckingOutbox.repository", async () => ({ truckingOutboxRepository: (await import("./truckingFakes")).truckingOutboxRepository }));
 vi.mock("../repositories/event.repository", async () => (await import("./truckingFakes")).eventModule);
 vi.mock("../repositories/exception.repository", async () => ({ exceptionRepository: (await import("./truckingFakes")).exceptionRepository }));
+vi.mock("../repositories/truckingSwitch.repository", async () => ({ truckingSwitchRepository: (await import("./truckingFakes")).truckingSwitchRepository }));
 vi.mock("../repositories/internal.repository", async () => ({ internalRepository: (await import("./truckingFakes")).internalRepository }));
 vi.mock("../services/rate.service", () => ({ rateService: { rate: vi.fn() }, eurRate: vi.fn() }));
 vi.mock("../services/settings.service", async () => ({ settingsService: { get: vi.fn(async () => (await import("./truckingFakes")).settings()) } }));
@@ -196,6 +197,23 @@ describe("create and price sources", () => {
     expect(shipments._internalShipmentCreateRoad).toHaveBeenCalledWith(
       expect.objectContaining({ customerId: CUSTOMER, pickupPostcode: "11000", deliveryPostcode: "60200", pickupDate: "2026-10-16", plannedDeliveryDate: "2026-10-19", loadType: "Full Load" }),
     );
+  });
+
+  it("refuses a job opened before the company's cut-over day: it finishes the old way (Owl Council 3, T6)", async () => {
+    const { truckingSwitchRepository } = await import("./truckingFakes");
+    const { truckingSwitchService } = await import("../services/truckingSwitch.service");
+    truckingSwitchService.forget();
+    truckingSwitchRepository.find.mockResolvedValue({ mode: "on", cutoverDay: "2026-11-01", pilotUserIds: [] });
+    vi.mocked(shipments._internalShipmentBasics).mockResolvedValue({ shipments: [{ id: SHIPMENT, jobNumber: "CZ00000042", customerId: CUSTOMER, createdAt: "2026-10-31T23:30:00.000Z" }] } as never);
+    // 31 Oct 23:30 UTC is already 1 Nov 00:30 in Prague: the job is the cut-over day's, so it is booked.
+    await expect(consignmentService.create(user, input())).resolves.toMatchObject({ jobNumber: "CZ00000042" });
+    vi.mocked(shipments._internalShipmentBasics).mockResolvedValue({ shipments: [{ id: SHIPMENT, jobNumber: "CZ00000042", customerId: CUSTOMER, createdAt: "2026-10-31T10:00:00.000Z" }] } as never);
+    await expect(consignmentService.create(user, input())).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Job CZ00000042 was opened before Trucking started here (01.11.2026): it finishes the old way. Book the road transport on a new job.",
+    });
+    truckingSwitchRepository.find.mockResolvedValue(null);
+    truckingSwitchService.forget();
   });
 
   it("refuses a job of another customer", async () => {

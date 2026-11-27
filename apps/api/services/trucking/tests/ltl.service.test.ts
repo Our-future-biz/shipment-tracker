@@ -35,6 +35,7 @@ vi.mock("../repositories/truckingDocument.repository", async () => ({ truckingDo
 vi.mock("../repositories/truckingOutbox.repository", async () => ({ truckingOutboxRepository: (await import("./truckingFakes")).truckingOutboxRepository }));
 vi.mock("../repositories/event.repository", async () => (await import("./truckingFakes")).eventModule);
 vi.mock("../repositories/exception.repository", async () => ({ exceptionRepository: (await import("./truckingFakes")).exceptionRepository }));
+vi.mock("../repositories/truckingSwitch.repository", async () => ({ truckingSwitchRepository: (await import("./truckingFakes")).truckingSwitchRepository }));
 vi.mock("../repositories/internal.repository", async () => ({ internalRepository: (await import("./truckingFakes")).internalRepository }));
 vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { findMany: vi.fn(async () => []) } }));
 const invoices = vi.hoisted(() => ({ lockHaulier: vi.fn(async () => undefined), targetUses: vi.fn(async (): Promise<{ invoiceNumber: string }[]> => []) }));

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCanSeeConcepts } from "@/lib/auth/AuthContext";
+import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 import { tripHref, tripLabel } from "@/lib/tripSource";
 import { PILL_CLASS } from "./Pill";
 
@@ -14,10 +14,10 @@ interface TripMarkerProps {
 // figures). A link to the trip when its id is known and the company has Trucking — it is changed
 // there, not here.
 export function TripMarker({ x, className = "" }: TripMarkerProps) {
-  const canSeeConcepts = useCanSeeConcepts();
+  const seesTrucking = useCanUseTrucking();
   const label = tripLabel(x);
   if (!label) return null;
-  const href = canSeeConcepts ? tripHref(x) : null;
+  const href = seesTrucking ? tripHref(x) : null;
   // In the shape of every pill (PILL_CLASS), in the app's indigo.
   const cls = `${PILL_CLASS} bg-indigo-100 text-indigo-700 ${className}`;
   return href ? (

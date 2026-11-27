@@ -23,10 +23,11 @@ import type {
 } from "../interfaces/interfaces";
 
 /**
- * Whether the caller sees a haulier's Trucking invoices: the Trucking Concept is for superadmins only, as the web
- * shows it (apps/web/src/lib/concepts.ts canSeeConcepts), so the server leaves them out for everyone else (C-1).
+ * Whether the caller sees a haulier's Trucking invoices and Trucking's rows in Expected (C-1, D17): a superadmin
+ * always; the company's admins, managers and users once a superadmin has switched the company on to Trucking and its
+ * cut-over day has come (Owl Council 3, T6) - finance follows the company, not the pilot desk.
  */
-export const seesTruckingConcept = (role: string): boolean => role === "superadmin";
+export const seesTruckingConcept = (role: string, truckingOpen = false): boolean => role === "superadmin" || (truckingOpen && ["admin", "manager", "user"].includes(role));
 
 export interface SupplierCostRow {
   id: string;

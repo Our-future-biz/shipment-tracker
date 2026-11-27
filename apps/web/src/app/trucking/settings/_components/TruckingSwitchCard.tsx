@@ -74,8 +74,9 @@ export function TruckingSwitchCard() {
         </p>
       )}
       <p className={`${HINT} mt-0 mb-3`}>
-        Superadmins always get in, to set up the pilot hauliers, the customers&apos; prices and the service levels before the day. Switching off closes Trucking to the company&apos;s people again;
-        nothing recorded is lost.
+        Superadmins always get in, to set up the pilot hauliers, the customers&apos; prices and the service levels before the day. Name everyone who books, prices road quotes or looks after
+        hauliers; Accounts Payable and the haulier role in the Customer Database follow the company, not the list. A job opened before the cut-over day finishes the old way. Switching off
+        closes Trucking to the company&apos;s people again; nothing recorded is lost.
       </p>
       {superadmin ? (
         <div className="flex items-end gap-3 flex-wrap">

@@ -49,3 +49,14 @@ export function switchRefusal(input: { mode: string; cutoverDay: string; pilotUs
   if (input.pilotUserIds.length > MAX_PILOT_PEOPLE) return `At most ${MAX_PILOT_PEOPLE} pilot people`;
   return null;
 }
+
+/**
+ * Why a booking is not put on this existing job, or null: a job opened before the company's cut-over day finishes the
+ * old way (T6) - its road transport is booked as it always was, and a new one is booked on a new job. Only once the
+ * company is switched on; while it is off (the prototype) nothing is refused.
+ */
+export function jobBeforeCutoverRefusal(s: TruckingSwitch, job: { jobNumber: string; createdDay: string }): string | null {
+  if (s.mode !== "on" || !s.cutoverDay || !job.createdDay || job.createdDay >= s.cutoverDay) return null;
+  const d = s.cutoverDay;
+  return `Job ${job.jobNumber} was opened before Trucking started here (${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}): it finishes the old way. Book the road transport on a new job.`;
+}

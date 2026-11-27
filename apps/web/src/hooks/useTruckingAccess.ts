@@ -29,3 +29,16 @@ export function useTruckingAccess(): { allowed: boolean; open: boolean; cutoverD
     isLoading: !superadmin && !!user && query.isLoading,
   };
 }
+
+/** Whether the signed-in person works in Trucking: what calls Trucking's own pages and prices follows this (T6). */
+export const useCanUseTrucking = (): boolean => useTruckingAccess().allowed;
+
+/**
+ * Whether the signed-in person's company works in Trucking (a superadmin always): what only names Trucking - the
+ * haulier role offered in the Customer Database - follows the company, not the pilot desk (T6).
+ */
+export function useTruckingInCompany(): boolean {
+  const { user } = useAuth();
+  const { open } = useTruckingAccess();
+  return user?.role === "superadmin" || open;
+}

@@ -100,7 +100,7 @@ class RoadJobService {
   async basics(companyId: string, ids: string[]): Promise<RoadJobBasics[]> {
     const wanted = [...new Set((ids ?? []).filter(isUuid))];
     if (wanted.length > MAX_IDS) throw APIError.invalidArgument(`At most ${MAX_IDS} jobs at once`);
-    return shipmentRepository.basicsByIds(companyId, wanted);
+    return (await shipmentRepository.basicsByIds(companyId, wanted)).map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }));
   }
 
   /**
