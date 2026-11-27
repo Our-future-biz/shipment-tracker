@@ -251,6 +251,8 @@ describe("rate calculator", () => {
       tariffs.bindingOn.mockResolvedValue([version("std", 10)]);
       const [d1] = (await rateService.rate(C, request({ customerId: CUST2, includeBuy: false }))).results;
       expect(d1.sell).toMatchObject({ tariffId: "std", tariffName: "Standard (customer list not valid on 15 Oct 2026)", total: 3000 });
+      // The booking says the contract list lapsed (Owl Council 3, S8).
+      expect((d1.sell as { findings?: string[] }).findings).toContainEqual(expect.stringContaining("the customer's contract list has no version valid on 15 Oct 2026 - priced at Standard"));
     });
 
     it("prices a customer without a tariff of its own on the Standard list", async () => {

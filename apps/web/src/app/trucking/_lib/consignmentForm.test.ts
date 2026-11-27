@@ -16,6 +16,7 @@ import {
   stopFromSite,
   toCreateRequest,
   toUpdateRequest,
+  withStop,
   windowDay,
   windowTime,
   withFixedDelivery,
@@ -309,5 +310,22 @@ describe("a missing Standard sell list", () => {
     expect(missingSellListNote({ ...form, priceSource: "MANUAL" }, [])).toBeNull();
     expect(missingSellListNote({ ...form, priceSource: "QUOTE" }, [])).toBeNull();
     expect(missingSellListNote(form, null)).toBeNull();
+  });
+});
+
+// A site's "Tail lift needed" ticks the load's tail lift (Owl Council 3, S6).
+describe("the site's tail lift", () => {
+  const lift = { ...site, id: "s2", tailLiftNeeded: true } as CustomerSiteItem;
+  it("ticks it when a site that needs one is put on a stop, and never unticks it", () => {
+    const f = emptyConsignmentForm("new", TODAY);
+    const withLift = withStop(f, "delivery", stopFromSite(lift), [site, lift]);
+    expect(withLift.load.tailLift).toBe(true);
+    expect(withStop(f, "delivery", stopFromSite(site), [site, lift]).load.tailLift).toBe(false);
+    expect(withStop(withLift, "delivery", stopFromSite(site), [site, lift]).load.tailLift).toBe(true);
+  });
+
+  it("from a job whose delivery site needs one", () => {
+    const job = { id: "sh1", jobNumber: "CZ1", customerId: "cust", customer: "ACME", deliverySiteId: "s2", deliveryPostcode: "60200", consignee: "Shop", deliveryCountry: "CZ" };
+    expect(formFromShipment(job as unknown as ShipmentItem, [lift], TODAY).load.tailLift).toBe(true);
   });
 });

@@ -178,6 +178,14 @@ describe("create and price sources", () => {
     expect(rateService.rate).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ scope: "FTL", fromPostcode: "11000", toPostcode: "60200", serviceLevels: ["D1"], includeBuy: true }));
   });
 
+  it("asks the delivery notice surcharge only for the delivery stop, not for a pick-up site's contact (Owl Council 3, S6)", async () => {
+    await consignmentService.create(user, input({ pickup: stop({ avizaceRequired: true }), delivery: stop({ name: "Beta a.s.", postcode: "602 00", city: "Brno", avizaceRequired: false }) }));
+    expect(vi.mocked(rateService.rate).mock.calls.at(-1)![1].extras).toMatchObject({ avizace: false });
+    store.consignments = [];
+    await consignmentService.create(user, input({ delivery: stop({ name: "Beta a.s.", postcode: "602 00", city: "Brno", avizaceRequired: true }) }));
+    expect(vi.mocked(rateService.rate).mock.calls.at(-1)![1].extras).toMatchObject({ avizace: true });
+  });
+
   it("creates a Road / Domestic job when the order has none", async () => {
     const d = await consignmentService.create(user, input({ shipmentId: null }));
     expect(d.jobNumber).toBe("CZ00000099");

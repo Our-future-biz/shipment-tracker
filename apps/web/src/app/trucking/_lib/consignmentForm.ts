@@ -158,6 +158,10 @@ function stopFrom(siteId: string | null | undefined, postcode: string | null | u
  * (its time window) are added to the site's own loading notes rather than hidden by them.
  */
 export function formFromShipment(shipment: ShipmentItem, sites: readonly CustomerSiteItem[], today: string): ConsignmentForm {
+  return withSitesTailLift(jobForm(shipment, sites, today), sites);
+}
+
+function jobForm(shipment: ShipmentItem, sites: readonly CustomerSiteItem[], today: string): ConsignmentForm {
   const form = emptyConsignmentForm("job", today);
   const delivery = stopFrom(shipment.deliverySiteId, shipment.deliveryPostcode, { name: shipment.consignee, street: shipment.deliveryAddress, country: shipment.deliveryCountry || "CZ" }, sites);
   const siteContact = !!(delivery.contactName || delivery.contactPhone);
@@ -181,6 +185,10 @@ export function formFromShipment(shipment: ShipmentItem, sites: readonly Custome
 
 /** The order of a quote's road transport: customer, sites or postcodes, date, what is carried and the level priced. */
 export function formFromQuote(quoteNumber: string, data: SalesQuoteData, sites: readonly CustomerSiteItem[], today: string): ConsignmentForm {
+  return withSitesTailLift(quoteForm(quoteNumber, data, sites, today), sites);
+}
+
+function quoteForm(quoteNumber: string, data: SalesQuoteData, sites: readonly CustomerSiteItem[], today: string): ConsignmentForm {
   const form = emptyConsignmentForm("quote", today);
   const road = data.road;
   const delivery = stopFrom(road?.toSiteId, road?.toPostcode, {}, sites);
@@ -439,3 +447,19 @@ export function toUpdateRequest(f: ConsignmentForm, version: number, reprice: bo
     fixedDeliveryDate: c.fixedDeliveryDate,
   };
 }
+
+/** Whether a stop's site asks for a tail lift (Owl Council 3, S6: the site's "Tail lift needed"). */
+const siteNeedsTailLift = (stop: StopInput, sites: readonly CustomerSiteItem[]) => !!stop.siteId && !!sites.find((s) => s.id === stop.siteId)?.tailLiftNeeded;
+
+/**
+ * The form with a stop set: a site that needs a tail lift ticks the load's tail lift (never unticks it - the
+ * user may still take it off), so the tail-lift surcharge and the haulier's truck follow the site.
+ */
+export function withStop(form: ConsignmentForm, which: "pickup" | "delivery", stop: StopInput, sites: readonly CustomerSiteItem[]): ConsignmentForm {
+  const next = { ...form, [which]: stop };
+  return siteNeedsTailLift(stop, sites) && !form.load.tailLift ? { ...next, load: { ...next.load, tailLift: true } } : next;
+}
+
+/** A form filled from a job or a quote, its sites' tail lift ticked. */
+export const withSitesTailLift = (form: ConsignmentForm, sites: readonly CustomerSiteItem[]): ConsignmentForm =>
+  siteNeedsTailLift(form.pickup, sites) || siteNeedsTailLift(form.delivery, sites) ? { ...form, load: { ...form.load, tailLift: true } } : form;

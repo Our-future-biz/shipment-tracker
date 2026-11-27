@@ -31765,9 +31765,14 @@ export namespace interfaces {
          * "tripId:kind"
          */
         id: string
-        kind: "REJECTED" | "NOT_CONFIRMED"
+        kind: "REJECTED" | "NOT_CONFIRMED" | "SELL_LIST_ENDING"
         tripId: string
         tripRef: string
+
+        /**
+         * Where the line opens, when not the trip (a tariff)
+         */
+        href?: string
         /**
          * FTL: the trip's consignment, where the haulier is swapped; null on an LTL run
          */

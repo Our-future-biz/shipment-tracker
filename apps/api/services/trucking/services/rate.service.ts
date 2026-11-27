@@ -119,7 +119,14 @@ class RateService {
       if (!standard) return own ? neither(own) : unpriced(`No Standard ${req.scope} sell list`);
       if (own && !standardValid) return neither(own);
       const base = priceOn(standard, level);
-      if (own && isPriced(base)) return { ...base, tariffName: `Standard (customer list not valid on ${formatDay(day)})` };
+      // The customer's contract list has lapsed (Owl Council 3, S8): priced at Standard, and the booking says so.
+      if (own && isPriced(base)) {
+        return {
+          ...base,
+          tariffName: `Standard (customer list not valid on ${formatDay(day)})`,
+          findings: [...(base.findings ?? []), `${own.name}: the customer's contract list has no version valid on ${formatDay(day)} - priced at Standard; agree its new prices`],
+        };
+      }
       return base;
     };
 

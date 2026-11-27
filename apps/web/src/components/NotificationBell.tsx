@@ -1039,7 +1039,7 @@ export function NotificationBell() {
           onClick={() => {
             if (!n.read) markTruckingRead([n.id]);
             // FTL: the consignment, where the haulier is swapped; an LTL run: its trip.
-            go(n.consignmentId ? consignmentHref(n.consignmentId) : truckingTripHref(n.tripId));
+            go(n.href ?? (n.consignmentId ? consignmentHref(n.consignmentId) : truckingTripHref(n.tripId)));
           }}
           className={rowClass}
         >

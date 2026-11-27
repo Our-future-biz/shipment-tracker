@@ -293,7 +293,8 @@ export function rateRequestOf(
     extras: {
       adr: l.adr,
       tailLift: l.tailLift,
-      avizace: f.pickup.avizaceRequired || f.delivery.avizaceRequired,
+      // The delivery notice is the consignee's (Owl Council 3, S6): a pick-up site's contact to call adds no surcharge.
+      avizace: f.delivery.avizaceRequired,
       timeWindow: !!(f.pickup.windowFrom || f.pickup.windowTo || f.delivery.windowFrom || f.delivery.windowTo),
       b2c: l.b2c,
       nonStackable: l.nonStackable,

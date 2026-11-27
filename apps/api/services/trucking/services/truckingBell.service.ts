@@ -5,7 +5,9 @@ import { addDays } from "../../../lib/businessDate";
 import { roadDay } from "../../../lib/roadWork";
 import { isUuid } from "../../../lib/uuid";
 import type { TruckingBellNotice } from "../interfaces/interfaces";
-import { BELL_REJECTED_DAYS, bellLines } from "../lib/truckingBell";
+import { BELL_REJECTED_DAYS, bellLines, sellListLines, sellListsEnding } from "../lib/truckingBell";
+import { tariffRepository } from "../repositories/tariff.repository";
+import { customers } from "~encore/clients";
 import { czHolidays } from "../lib/czHolidays";
 import { isManager } from "../lib/roles";
 import { consignmentRepository } from "../repositories/consignment.repository";
@@ -36,7 +38,39 @@ class TruckingBellService {
       ftl.length ? consignmentRepository.findByTrips(companyId, ftl) : Promise.resolve([]),
     ]);
     const consignmentOf = new Map(consignments.filter((c) => c.tripId).map((c) => [c.tripId!, c.id]));
-    return bellLines(trips, day, { userId: actor.userID, manager: isManager(actor.role) }, seen, consignmentOf);
+    const viewer = { userId: actor.userID, manager: isManager(actor.role) };
+    return [...bellLines(trips, day, viewer, seen, consignmentOf), ...(await this.sellListLines(companyId, viewer, day.today, now))];
+  }
+
+  /**
+   * A customer's contract list ending within 30 days with no next version (Owl Council 3, S8): a line for the
+   * customer's sales owner and the managers. The customer's name and owner come from the Customer Database;
+   * out of reach, the lines are left out this time (logged).
+   */
+  private async sellListLines(companyId: string, viewer: { userId: string; manager: boolean }, today: string, now: Date): Promise<TruckingBellNotice[]> {
+    try {
+      const tariffs = await tariffRepository.list(companyId, { side: "SELL" });
+      const own = tariffs.filter((t) => t.ownerCustomerId);
+      if (!own.length) return [];
+      const versions = (await tariffRepository.versionSummaries(companyId, own.map((t) => t.id))).filter((v) => v.activatedAt && !v.supersededAt);
+      const ending = sellListsEnding(own, versions, today);
+      if (!ending.length) return [];
+      const customersOf = new Map<string, { name: string; owner: string | null }>();
+      for (const id of [...new Set(ending.map((e) => e.customerId))]) {
+        const { customer } = await customers.customerGet({ id });
+        customersOf.set(id, { name: customer.companyName, owner: customer.salesOwnerUserId ?? null });
+      }
+      const seen = await truckingBellRepository.seen(companyId, viewer.userId, ending.map((e) => e.tariffId));
+      return sellListLines(
+        ending.map((e) => ({ ...e, customerName: customersOf.get(e.customerId)?.name ?? "", salesOwnerUserId: customersOf.get(e.customerId)?.owner ?? null })),
+        viewer,
+        seen,
+        now,
+      );
+    } catch (err) {
+      log.warn("trucking: the contract lists ending were not read for the bell", { error: err instanceof Error ? err.message : String(err) });
+      return [];
+    }
   }
 
   /** The user has seen these lines ("tripId:kind"). */
@@ -44,7 +78,7 @@ class TruckingBellService {
     if (!Array.isArray(ids) || ids.length > 200) throw APIError.invalidArgument("Give the bell lines read");
     const lines = ids.map((id) => {
       const [tripId, kind] = typeof id === "string" ? id.split(":") : [];
-      if (!tripId || !isUuid(tripId) || (kind !== "REJECTED" && kind !== "NOT_CONFIRMED")) throw APIError.invalidArgument("Unknown bell line");
+      if (!tripId || !isUuid(tripId) || (kind !== "REJECTED" && kind !== "NOT_CONFIRMED" && kind !== "SELL_LIST_ENDING")) throw APIError.invalidArgument("Unknown bell line");
       return { tripId, kind: kind as TruckingBellKind };
     });
     await truckingBellRepository.markSeen(actor.companyID, actor.userID, lines);

@@ -1496,9 +1496,12 @@ export interface TruckingOperationsFacts {
 export interface TruckingBellNotice {
   /** "tripId:kind" */
   id: string;
-  kind: "REJECTED" | "NOT_CONFIRMED";
+  /** SELL_LIST_ENDING (Owl Council 3, S8): tripId is the tariff, tripRef its name, haulierName the customer, pickupDate the day it ends */
+  kind: "REJECTED" | "NOT_CONFIRMED" | "SELL_LIST_ENDING";
   tripId: string;
   tripRef: string;
+  /** Where the line opens, when not the trip (a tariff) */
+  href?: string;
   /** FTL: the trip's consignment, where the haulier is swapped; null on an LTL run */
   consignmentId: string | null;
   haulierName: string;

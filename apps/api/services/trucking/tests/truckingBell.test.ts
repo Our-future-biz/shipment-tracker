@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bellLines, type BellTrip } from "../lib/truckingBell";
+import { bellLines, sellListLines, sellListsEnding, type BellTrip } from "../lib/truckingBell";
 import { roadDay } from "../../../lib/roadWork";
 
 const SENDER = "00000000-0000-0000-0000-0000000000a1";
@@ -57,5 +57,46 @@ describe("the Trucking bell (Owl Council 3, M7)", () => {
       new Set(),
     );
     expect(lines.map((l) => l.tripId)).toEqual(["b", "c", "a"]);
+  });
+});
+
+describe("a customer's contract list about to end (Owl Council 3, S8)", () => {
+  const tariffs = [
+    { id: "t1", name: "Alfa 2026", side: "SELL", ownerCustomerId: "c1" },
+    { id: "t2", name: "Beta 2026", side: "SELL", ownerCustomerId: "c2" },
+    { id: "t3", name: "Gama 2026", side: "SELL", ownerCustomerId: "c3" },
+    { id: "std", name: "Standard", side: "SELL", ownerCustomerId: null },
+    { id: "h1", name: "Bravo buy", side: "BUY", ownerCustomerId: "h" },
+  ];
+  const versions = [
+    { tariffId: "t1", validFrom: "2026-01-01", validTo: "2026-12-15" },
+    { tariffId: "t2", validFrom: "2026-01-01", validTo: "2026-12-15" },
+    { tariffId: "t2", validFrom: "2026-12-16", validTo: null },
+    { tariffId: "t3", validFrom: "2026-01-01", validTo: "2027-03-31" },
+    { tariffId: "std", validFrom: "2026-01-01", validTo: "2026-12-01" },
+    { tariffId: "h1", validFrom: "2026-01-01", validTo: "2026-12-01" },
+  ];
+
+  it("finds a customer's list ending within 30 days with no next version", () => {
+    expect(sellListsEnding(tariffs, versions, "2026-11-27")).toEqual([{ tariffId: "t1", name: "Alfa 2026", customerId: "c1", endsOn: "2026-12-15", daysLeft: 18 }]);
+    expect(sellListsEnding(tariffs, versions, "2026-11-01")).toEqual([]);
+  });
+
+  it("is a line for the customer's sales owner and the managers, opening the tariff", () => {
+    const ending = [{ tariffId: "t1", name: "Alfa 2026", customerId: "c1", customerName: "Alfa a.s.", salesOwnerUserId: "u-sales", endsOn: "2026-12-15", daysLeft: 5 }];
+    const now = new Date("2026-12-10T08:00:00Z");
+    const mine = sellListLines(ending, { userId: "u-sales", manager: false }, new Set(), now);
+    expect(mine).toEqual([
+      expect.objectContaining({
+        id: "t1:SELL_LIST_ENDING",
+        kind: "SELL_LIST_ENDING",
+        href: "/trucking/tariffs/t1",
+        urgent: true,
+        read: false,
+        text: "Alfa a.s.'s contract list Alfa 2026 ends on 15. 12. 2026 (in 5 days) with no next version: agree its new prices, or the customer is priced at Standard",
+      }),
+    ]);
+    expect(sellListLines(ending, { userId: "u-other", manager: false }, new Set(), now)).toEqual([]);
+    expect(sellListLines(ending, { userId: "u-boss", manager: true }, new Set(["t1:SELL_LIST_ENDING"]), now)[0]!.read).toBe(true);
   });
 });

@@ -239,6 +239,13 @@
       "when": 1795773524100,
       "tag": "0033_pohoda_export",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1795775422561,
+      "tag": "0034_bell_sell_lists",
+      "breakpoints": true
     }
   ]
 }

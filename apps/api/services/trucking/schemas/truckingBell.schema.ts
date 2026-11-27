@@ -18,7 +18,7 @@ export const truckingBellSeenTable = pgTable(
   },
   (table) => [
     uniqueIndex("trucking_bell_seen_unique").on(table.companyId, table.userId, table.tripId, table.kind),
-    check("trucking_bell_seen_kind_check", sql`${table.kind} IN ('REJECTED', 'NOT_CONFIRMED')`),
+    check("trucking_bell_seen_kind_check", sql`${table.kind} IN ('REJECTED', 'NOT_CONFIRMED', 'SELL_LIST_ENDING')`),
   ],
 );
 
@@ -36,5 +36,5 @@ export const truckingDispatcherContactTable = pgTable(
   (table) => [uniqueIndex("trucking_dispatcher_contact_unique").on(table.companyId, table.userId)],
 );
 
-export type TruckingBellKind = "REJECTED" | "NOT_CONFIRMED";
+export type TruckingBellKind = "REJECTED" | "NOT_CONFIRMED" | "SELL_LIST_ENDING";
 export type TruckingBellSeenRecord = typeof truckingBellSeenTable.$inferSelect;
