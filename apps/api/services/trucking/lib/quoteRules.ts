@@ -102,3 +102,84 @@ export function quoteSellLines(q: Pick<QuoteFacts, "quoteNumber" | "data">): { o
   );
   return { ok: true, currency, total: round2(lines.reduce((a, l) => a + l.amount, 0)), lines };
 }
+
+// ---- the booking matches the quote (Owl Council 3, S1 · S10, D21) ----------------------------------
+
+const EPS = 1e-6;
+
+/** What of the booking the quote's price must cover. */
+export interface QuoteBooking {
+  serviceLevel: string | null;
+  load: { palletPlaces: number; ldm: number; weightKg: number; cbm: number; adr: boolean; tailLift: boolean; b2c: boolean; nonStackable: boolean };
+  pickup: { avizaceRequired: boolean; windowFrom: string | null; windowTo: string | null };
+  delivery: { avizaceRequired: boolean; windowFrom: string | null; windowTo: string | null };
+}
+
+const EXTRA_WORDS: Record<string, string> = {
+  adr: "dangerous goods (ADR)",
+  tailLift: "a tail lift",
+  avizace: "a delivery notice",
+  timeWindow: "a time window",
+  b2c: "a delivery to a private person",
+  nonStackable: "non-stackable goods",
+};
+
+/** The extras a booking asks for, as a quote names them. */
+export function bookingExtras(b: QuoteBooking): Record<string, boolean> {
+  return {
+    adr: b.load.adr,
+    tailLift: b.load.tailLift,
+    avizace: b.pickup.avizaceRequired || b.delivery.avizaceRequired,
+    timeWindow: !!(b.pickup.windowFrom || b.pickup.windowTo || b.delivery.windowFrom || b.delivery.windowTo),
+    b2c: b.load.b2c,
+    nonStackable: b.load.nonStackable,
+  };
+}
+
+/**
+ * Why the quote's price does not cover this booking (D21: the same level, a load up to the quote's, no extra the
+ * quote did not sell), or null. Price it from the tariff then.
+ */
+export function quoteBookingRefusal(q: Pick<QuoteFacts, "quoteNumber" | "data">, b: QuoteBooking): string | null {
+  const data = isObject(q.data) ? q.data : {};
+  const rp = isObject(data.roadPricing) ? data.roadPricing : {};
+  const road = isObject(data.road) ? data.road : {};
+  const name = `Quote ${q.quoteNumber}`;
+  const tail = "price it from the tariff, or quote it again";
+  if (b.serviceLevel && typeof rp.serviceLevel === "string" && b.serviceLevel !== rp.serviceLevel) {
+    return `${name} is priced for ${String(rp.serviceLabel ?? rp.serviceLevel)}: book it at that level, or ${tail}`;
+  }
+  const over: string[] = [];
+  const cap = (what: string, booked: number, quoted: unknown, unit: string) => {
+    if (isNumber(quoted) && booked > quoted + EPS) over.push(`${what} ${booked}${unit} (quoted ${quoted}${unit})`);
+  };
+  cap("pallet places", b.load.palletPlaces, road.palletPlaces, "");
+  cap("loading metres", b.load.ldm, road.ldm, " m");
+  cap("weight", b.load.weightKg, road.weightKg, " kg");
+  cap("volume", b.load.cbm, road.cbm, " m³");
+  if (over.length) return `The load is more than ${name} was priced for: ${over.join(", ")} - ${tail}`;
+  const sold = isObject(road.extras) ? road.extras : {};
+  const added = Object.entries(bookingExtras(b))
+    .filter(([k, on]) => on && sold[k] !== true)
+    .map(([k]) => EXTRA_WORDS[k] ?? k);
+  if (added.length) return `${name} does not include ${added.join(", ")}: ${tail}`;
+  return null;
+}
+
+/** The quote's manager approval of a margin below the floor, carried to the booking when its margin is the same or better (S10); else null. */
+export function carriedApproval(
+  q: Pick<QuoteFacts, "quoteNumber" | "data">,
+  bookingMarginCzk: number | null,
+): { byUserId: string; byName: string; at: string; reason: string; marginCzk: number | null } | null {
+  const data = isObject(q.data) ? q.data : {};
+  const a = isObject(data.marginApproval) ? data.marginApproval : null;
+  if (!a || bookingMarginCzk === null || !isNumber(a.marginCzk)) return null;
+  if (bookingMarginCzk + 0.005 < a.marginCzk) return null;
+  return {
+    byUserId: String(a.byUserId ?? ""),
+    byName: String(a.byName ?? ""),
+    at: String(a.at ?? ""),
+    reason: `Approved on quote ${q.quoteNumber}: ${String(a.reason ?? "")}`.slice(0, 500),
+    marginCzk: bookingMarginCzk,
+  };
+}

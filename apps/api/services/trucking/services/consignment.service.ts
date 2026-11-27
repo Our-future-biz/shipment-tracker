@@ -90,7 +90,7 @@ import { assertLtlWarehouse } from "../lib/warehouseLink";
 import { isPriced, promise, roundToStep, showPostcode } from "../lib/rateEngine";
 import { formatDay } from "../lib/format";
 import { LINK_DAYS_AFTER_PICKUP, linkExpiry } from "../lib/haulierToken";
-import { quoteRefusal, quoteSellLines } from "../lib/quoteRules";
+import { carriedApproval, quoteBookingRefusal, quoteRefusal, quoteSellLines, type QuoteFacts } from "../lib/quoteRules";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { isManager, requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
@@ -213,6 +213,8 @@ interface Priced {
   chargeableKg: number | null;
   /** The quote priced from, as Sales numbers it now (the one stored: it is what one quote prices once by). */
   quoteNumber?: string;
+  /** The quote itself, when priced from one: its manager's margin approval carries (Owl Council 3, S10) */
+  quote?: QuoteFacts;
 }
 
 /** An outbox row owed by a change, sent as `actor`. */
@@ -605,6 +607,9 @@ class ConsignmentService {
     }
     const refusal = quoteRefusal(quote, { customerId, fromPostcode: f.pickup.postcode, toPostcode: f.delivery.postcode, scope: scopeOf(f), today: today() });
     if (refusal) throw APIError.failedPrecondition(refusal);
+    // The quote's price covers only what it was priced for (Owl Council 3, S1, D21): its level, its load, its extras.
+    const outside = quoteBookingRefusal(quote, f);
+    if (outside) throw APIError.failedPrecondition(outside);
     await this.assertQuoteFree(companyId, quote.quoteNumber, exceptId);
     const sold = quoteSellLines(quote);
     if (!sold.ok) throw APIError.failedPrecondition(sold.reason);
@@ -630,6 +635,7 @@ class ConsignmentService {
       promisedDate: await this.promiseFor(companyId, level, f.pickupDate, f.pickupTime),
       chargeableKg: null,
       quoteNumber: quote.quoteNumber,
+      quote,
     };
   }
 
@@ -738,7 +744,10 @@ class ConsignmentService {
     // A quote priced from was checked with its price; one named at another price is checked here.
     if (priced.sell.source !== "QUOTE") await this.assertQuoteFree(companyId, f.quoteNumber);
     const { marginFloor, hub } = await settingsService.get(companyId);
-    const belowFloor = marginOf(priced.sell.totalCzk, priced.estBuyCzk, marginFloor).belowFloor;
+    const margin = marginOf(priced.sell.totalCzk, priced.estBuyCzk, marginFloor);
+    const belowFloor = margin.belowFloor;
+    // A margin a manager approved on the quote is not asked again when it is the same or better (Owl Council 3, S10).
+    const carried = belowFloor && priced.quote ? carriedApproval(priced.quote, margin.marginCzk) : null;
     const by = await userName(actor.userID);
     // A domestic-only order gets its Road / Domestic job first (another database: no shared transaction).
     const job = existingJob ?? { department: ROAD_DEPARTMENT, ...(await shipments._internalShipmentCreateRoad({
@@ -799,6 +808,7 @@ class ConsignmentService {
         sellCzk: priced.sell.totalCzk,
         estBuyCzk: priced.estBuyCzk,
         belowFloor,
+        ...(carried ? { marginApproval: carried } : {}),
         createdByUserId: actor.userID || null,
         department: job.department,
         internal,
@@ -812,7 +822,7 @@ class ConsignmentService {
         payload: {
           changes: {},
           summary: `Created ${ref}${ltl ? " (groupage)" : ""} for job ${job.jobNumber}: ${routeText(f.pickup, f.delivery)}, ${money(priced.sell.total, priced.sell.currency)} (${priced.sell.source.toLowerCase()})`,
-          facts: { source: priced.sell.source, belowFloor, jobCreated: !input.shipmentId, scope: row.scope, internal, department: job.department },
+          facts: { source: priced.sell.source, belowFloor, jobCreated: !input.shipmentId, scope: row.scope, internal, department: job.department, ...(carried ? { marginApprovalFromQuote: carried.byName } : {}) },
         },
       });
       if (ltl) await legRepository.insertMany(tx, newLegs(companyId, row, ltl, hub));
@@ -880,7 +890,10 @@ class ConsignmentService {
     const sell = priced?.sell ?? c.sell;
     const estBuyCzk = priced ? priced.estBuyCzk : c.estBuyCzk;
     const liveTrip = trip && !trip.cancelledAt ? trip : null;
-    const belowFloor = marginOf(sell?.totalCzk ?? null, liveTrip?.buyCzk ?? estBuyCzk, marginFloor).belowFloor;
+    const editMargin = marginOf(sell?.totalCzk ?? null, liveTrip?.buyCzk ?? estBuyCzk, marginFloor);
+    const belowFloor = editMargin.belowFloor;
+    // Priced from a quote again with no approval yet: the quote's carries when the margin is the same or better (S10).
+    const carriedOnEdit = belowFloor && !c.marginApproval && priced?.quote ? carriedApproval(priced.quote, editMargin.marginCzk) : null;
     // The job's department: followed before the POD, frozen after it (decision 8).
     const plan = departmentPlan(c, await this.departmentOf(c));
     const department = plan.kind === "refresh" || plan.kind === "fill" ? plan.department : c.department;
@@ -899,6 +912,7 @@ class ConsignmentService {
       ...(ltl ? { selfDelivered: ltl.selfDelivered, lastMile: ltl.lastMile, partnerHaulierCustomerId: ltl.partnerHaulierCustomerId } : {}),
       ...(priced ? { sell: priced.sell, sellCzk: priced.sell.totalCzk, estBuyCzk: priced.estBuyCzk, chargeableKg: priced.chargeableKg } : {}),
       belowFloor,
+      ...(carriedOnEdit ? { marginApproval: carriedOnEdit } : {}),
       department,
       internal,
     };

@@ -183,8 +183,11 @@ export function formFromShipment(shipment: ShipmentItem, sites: readonly Custome
 export function formFromQuote(quoteNumber: string, data: SalesQuoteData, sites: readonly CustomerSiteItem[], today: string): ConsignmentForm {
   const form = emptyConsignmentForm("quote", today);
   const road = data.road;
+  const delivery = stopFrom(road?.toSiteId, road?.toPostcode, {}, sites);
   return {
     ...form,
+    // The quote's scope and every extra it sold come with it (Owl Council 3, S1): an LTL quote books LTL.
+    scope: road?.scope === "LTL" ? "LTL" : "FTL",
     customerId: data.customerId ?? null,
     customerName: data.customerName ?? null,
     quoteNumber,
@@ -192,7 +195,7 @@ export function formFromQuote(quoteNumber: string, data: SalesQuoteData, sites: 
     pickupDate: road?.pickupDate && road.pickupDate >= today ? road.pickupDate : today,
     pickupTime: road?.pickupTime ?? null,
     pickup: stopFrom(road?.fromSiteId, road?.fromPostcode, {}, sites),
-    delivery: stopFrom(road?.toSiteId, road?.toPostcode, {}, sites),
+    delivery: road?.extras.avizace ? { ...delivery, avizaceRequired: true } : delivery,
     load: road
       ? {
           ...form.load,

@@ -281,6 +281,12 @@ describe("prefill", () => {
     expect(f).toMatchObject({ quoteNumber: "QCZ1", serviceLevel: "D2", priceSource: "QUOTE", pickupDate: TODAY });
     expect(f.load).toMatchObject({ palletPlaces: 33, weightKg: 24000, tailLift: true });
     expect(f.delivery.postcode).toBe("11000");
+    // Its scope and the delivery notice it sold come with it (Owl Council 3, S1).
+    expect(f.scope).toBe("FTL");
+    expect(f.delivery.avizaceRequired).toBe(false);
+    const ltl = formFromQuote("QCZ2", { ...data, road: { ...data.road!, scope: "LTL", extras: { ...data.road!.extras, avizace: true } } } as SalesQuoteData, [site], TODAY);
+    expect(ltl.scope).toBe("LTL");
+    expect(ltl.delivery.avizaceRequired).toBe(true);
   });
 });
 

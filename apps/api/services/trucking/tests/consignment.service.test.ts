@@ -286,6 +286,43 @@ describe("create and price sources", () => {
     await expect(consignmentService.create(user, input(asQuote))).rejects.toMatchObject({ code: "failed_precondition" });
   });
 
+  describe("the booking matches the quote (Owl Council 3, S1 · S10, D21)", () => {
+    const asQuote = { quoteNumber: "QCZ20261010001", price: { source: "QUOTE" as const } };
+    const data = quote().quote.data;
+    const withRoad = (road: Record<string, unknown>, over: Record<string, unknown> = {}) =>
+      quote({ data: { ...data, road: { ...data.road, palletPlaces: 2, ldm: 1, weightKg: 800, cbm: 3, extras: { adr: false, tailLift: true, avizace: false, timeWindow: false, b2c: false, nonStackable: false }, ...road }, ...over } });
+
+    it("refuses the quote's price for another level, a bigger load or an extra it did not sell", async () => {
+      vi.mocked(quotes.salesQuoteGet).mockResolvedValue(withRoad({}) as never);
+      await expect(consignmentService.create(user, input({ ...asQuote, serviceLevel: "EXP_1000" }))).rejects.toMatchObject({ message: expect.stringMatching(/^Quote QCZ20261010001 is priced for D2: book it at that level/) });
+      await expect(consignmentService.create(user, input({ ...asQuote, serviceLevel: null, load: load({ palletPlaces: 10, weightKg: 800, ldm: 1, cbm: 3 }) }))).rejects.toMatchObject({
+        message: "The load is more than Quote QCZ20261010001 was priced for: pallet places 10 (quoted 2) - price it from the tariff, or quote it again",
+      });
+      await expect(consignmentService.create(user, input({ ...asQuote, serviceLevel: null, load: load({ palletPlaces: 2, weightKg: 800, ldm: 1, cbm: 3, nonStackable: true }) }))).rejects.toMatchObject({
+        message: expect.stringContaining("does not include non-stackable goods"),
+      });
+      // The quote's level, its load or less, its tail lift: priced from it.
+      const d = await consignmentService.create(user, input({ ...asQuote, serviceLevel: "D2", load: load({ palletPlaces: 1, weightKg: 500, ldm: 0.5, cbm: 1, tailLift: true }) }));
+      expect(d.sell).toMatchObject({ source: "QUOTE", total: 15000 });
+    });
+
+    it("carries the quote's margin approval when the margin is the same or better", async () => {
+      const approval = { byUserId: "u-boss", byName: "boss@ourfuture.biz", at: "2026-10-10T10:00:00Z", reason: "Strategic lane", marginCzk: 500 };
+      // 15,000 sell and 14,500 buy: 500 CZK, below the floor.
+      const low = (marginApproval: unknown, buy = 14500) =>
+        quote({ roadMargin: { needsApproval: false }, data: { ...data, marginApproval, roadPricing: { ...data.roadPricing, buy: { ...data.roadPricing.buy, total: buy, totalCzk: buy } } } });
+      vi.mocked(quotes.salesQuoteGet).mockResolvedValueOnce(low(approval) as never);
+      const ok = await consignmentService.create(user, input({ ...asQuote, serviceLevel: null }));
+      expect(ok).toMatchObject({ belowFloor: true, marginApproved: true, marginApproval: { byName: "boss@ourfuture.biz", reason: "Approved on quote QCZ20261010001: Strategic lane" } });
+      expect(ok.needsAttention).not.toContain("Margin below the floor: needs a manager's approval");
+      // Worse than approved: asked again.
+      store.consignments = [];
+      vi.mocked(quotes.salesQuoteGet).mockResolvedValueOnce(low({ ...approval, marginCzk: 600 }) as never);
+      const again = await consignmentService.create(user, input({ ...asQuote, serviceLevel: null }));
+      expect(again).toMatchObject({ belowFloor: true, marginApproved: false });
+    });
+  });
+
   describe("only a quote that may price it (decision 10, C9)", () => {
     const asQuote = { quoteNumber: "QCZ20261010001", serviceLevel: null, price: { source: "QUOTE" as const } };
     const refused = async (over: Record<string, unknown>, message: string | RegExp) => {
