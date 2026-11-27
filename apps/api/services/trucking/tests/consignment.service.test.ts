@@ -1325,6 +1325,10 @@ describe("the POD check", () => {
     const d = await consignmentService.checkPod(user, c.id, { condition: "REMARKS", remarkKind: "DAMAGE", remarks: "2 cartons crushed, noted on the CMR" });
     expect(d.podCheck).toMatchObject({ condition: "REMARKS", remarks: "2 cartons crushed, noted on the CMR" });
     expect(store.exceptions).toEqual([expect.objectContaining({ consignmentId: c.id, kind: "DAMAGE", description: "Remarks on the POD: 2 cartons crushed, noted on the CMR", cause: "UNKNOWN" })]);
+    // The job is told with the check (Owl Council 3, S5): its chat and its claims file.
+    expect(outboxOf("exception_notice")).toEqual([
+      expect.objectContaining({ payload: expect.objectContaining({ exceptionId: store.exceptions[0]!.id, kind: "DAMAGE", consignmentRef: c.ref, note: "Remarks on the POD: 2 cartons crushed, noted on the CMR" }) }),
+    ]);
     expect(row(c.id).status).toBe("POD_RECEIVED");
     expect(outboxOf("billing")).toHaveLength(0);
   });

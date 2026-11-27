@@ -84,6 +84,7 @@ const ExceptionCard = ({
         {e.decidedAt && <Fact k="Decided" v={`${businessDateTime(e.decidedAt)}${e.decidedBy ? ` · ${e.decidedBy}` : ""}`} />}
         {e.closedAt && <Fact k="Closed" v={businessDateTime(e.closedAt)} />}
         {e.warehouseExceptionId && <Fact k="From" v="a Warehouse exception" />}
+        {e.jobClaim && <Fact k="Job claim" v={e.jobClaim.opened ? "Cargo claim opened on the job" : "Added to the job's open cargo claim"} />}
       </div>
       {e.photos.length > 0 && (
         <ul className="mt-2 mb-0 flex list-none flex-wrap gap-2 p-0">

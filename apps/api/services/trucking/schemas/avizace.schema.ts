@@ -52,6 +52,12 @@ export const truckingExceptionTable = pgTable(
     haulierExtra: numeric("haulier_extra", { precision: 14, scale: 2, mode: "number" }),
     haulierExtraCurrency: text("haulier_extra_currency").$type<"CZK" | "EUR">(),
     haulierExtraTripId: uuid("haulier_extra_trip_id"),
+    /**
+     * A damage or shortage on the job's claims file (Owl Council 3, S5): the cargo claim it opened there, or the
+     * job's open one it was added to (jobClaimOpened false); null until the job has answered.
+     */
+    jobClaimId: uuid("job_claim_id"),
+    jobClaimOpened: boolean("job_claim_opened").notNull().default(false),
     closedAt: timestamp("closed_at", { withTimezone: true }),
     closedBy: text("closed_by"),
     closeNote: text("close_note"),

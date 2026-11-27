@@ -96,8 +96,19 @@ export function claimView(r: ShipmentClaimRecord, deadlines = NO_DEADLINES): Shi
     noticeDeadline: cargo ? deadlines.noticeBy : null,
     suitDeadline: cargo ? deadlines.suitBy : null,
     truckingExceptionId: r.truckingExceptionId ?? null,
+    truckingCargoExceptionId: r.truckingCargoExceptionId ?? null,
   };
 }
+
+/** What a damage or shortage recorded in Trucking opens on its job (Owl Council 3, S5). */
+export interface TruckingCargoClaimInput {
+  truckingExceptionId: string;
+  shipmentId: string;
+  /** Damaged (a damage) | Incomplete (a shortage) */
+  cargoState: string;
+  note: string;
+}
+export const TRUCKING_CARGO_STATES = ["Damaged", "Incomplete"];
 
 /** At most this many Trucking exceptions in one ask for their claims' states (the endpoint caps it too). */
 export const TRUCKING_CLAIMS_MAX_IDS = 2000;
@@ -397,6 +408,57 @@ class ClaimService {
       const [same] = await shipmentClaimRepository.byTruckingExceptions(actor.companyID, [values.truckingExceptionId]);
       if (!same) throw err;
       return { claimId: same.id, filed: false };
+    }
+  }
+
+  /**
+   * A damage or shortage recorded in Trucking (Owl Council 3, S5) on its job's claims file: the cargo claim it
+   * opened before (a send repeated, even one a manager deleted since: it stays deleted); else the job's open
+   * cargo claim, which it is added to (the oldest, when there are several); else a new cargo claim, open,
+   * Damaged or Incomplete, looked after by the job's Person in Charge (nobody's when that is no user), in the
+   * job's history as any claim. `told`: the job was told of this exception before - nothing new is opened then
+   * (the claim it opened or joined is only found). Null when there is none to give.
+   */
+  async truckingCargoClaim(actor: Actor, input: TruckingCargoClaimInput, told: boolean): Promise<{ claimId: string; opened: boolean } | null> {
+    if (!isUuid(input.truckingExceptionId)) throw APIError.invalidArgument("The exception must be given by its id");
+    if (!TRUCKING_CARGO_STATES.includes(input.cargoState)) throw APIError.invalidArgument(`The cargo state must be one of: ${TRUCKING_CARGO_STATES.join(", ")}`);
+    const exceptionId = input.truckingExceptionId.toLowerCase();
+    const shipment = await liveShipment(input.shipmentId.toLowerCase(), actor.companyID);
+    const known = await shipmentClaimRepository.byTruckingCargoException(actor.companyID, exceptionId);
+    if (known) return { claimId: known.id, opened: true };
+    const [open] = await shipmentClaimRepository.openCargoClaimsByShipmentIds(actor.companyID, [shipment.id]);
+    if (open) return { claimId: open.id, opened: false };
+    if (told) return null;
+    // The Person in Charge by its user id, else by its e-mail (an old value may carry a name after it).
+    const users = await companyUsers().catch(() => []);
+    const picId = (shipment.personInChargeUserId ?? "").toLowerCase();
+    const picEmail = shipment.personInCharge.split(" — ")[0]!.trim().toLowerCase();
+    const owner = (picId && users.find((u) => u.id.toLowerCase() === picId)) || (picEmail ? users.find((u) => u.email.toLowerCase() === picEmail) : undefined);
+    try {
+      return await shipmentClaimRepository.inTransaction(async (tx) => {
+        const created = await shipmentClaimRepository.insertClaim(
+          actor.companyID,
+          {
+            shipmentId: shipment.id,
+            kind: "cargo",
+            cargoState: input.cargoState,
+            note: input.note.trim().slice(0, MAX_CLAIM_TEXT),
+            status: "open",
+            ownerUserId: owner?.id ?? null,
+            ownerName: owner?.email ?? "",
+            truckingCargoExceptionId: exceptionId,
+          },
+          tx,
+        );
+        await recordAndSync(tx, actor, shipment.id, [{ field: CLAIM_HISTORY.created, oldValue: null, newValue: claimSummary(created) }]);
+        return { claimId: created.id, opened: true };
+      });
+    } catch (err) {
+      // Opened by a send at the same moment: that one stands.
+      if (!isUniqueViolation(err)) throw err;
+      const same = await shipmentClaimRepository.byTruckingCargoException(actor.companyID, exceptionId);
+      if (!same) throw err;
+      return { claimId: same.id, opened: true };
     }
   }
 

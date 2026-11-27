@@ -586,6 +586,8 @@ export const exceptionRepository = {
       closedBy: null,
       closeNote: null,
       photos: [],
+      jobClaimId: null,
+      jobClaimOpened: false,
       version: 1,
       ...values,
     } as TruckingExceptionRecord;

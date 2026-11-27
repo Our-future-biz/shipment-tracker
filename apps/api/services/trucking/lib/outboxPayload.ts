@@ -55,6 +55,19 @@ export interface ClaimFilePayload {
   currency: string;
 }
 
+/** An exception recorded on a consignment, for its job's chat and (a damage or shortage) its claims file (Owl Council 3, S5). */
+export interface ExceptionNoticePayload {
+  exceptionId: string;
+  kind: string;
+  /** A failed delivery's reason (REFUSED_DAMAGED: the goods were refused as damaged); null otherwise */
+  failedReason: string | null;
+  /** What it is in words ("Damage", "Waiting time 45 min") */
+  label: string;
+  consignmentRef: string;
+  pieces: number | null;
+  note: string;
+}
+
 export interface TruckingOutboxPayloads {
   planned: ShipmentFields;
   plate: ShipmentFields;
@@ -69,6 +82,7 @@ export interface TruckingOutboxPayloads {
   delivery_advice: DeliveryAdvicePayload;
   stamp: StampPayload;
   claim: ClaimFilePayload;
+  exception_notice: ExceptionNoticePayload;
 }
 
 export type TruckingOutboxPayload = TruckingOutboxPayloads[TruckingOutboxKind];
@@ -89,6 +103,8 @@ const isStamp = (p: TruckingOutboxPayload): p is StampPayload => "stamp" in p &&
 const isRealCosts = (p: TruckingOutboxPayload): p is RealCostsPayload => "sourceRef" in p && isString(p.sourceRef) && "realLines" in p && Array.isArray(p.realLines);
 const isClaimFile = (p: TruckingOutboxPayload): p is ClaimFilePayload =>
   "truckingExceptionId" in p && isString(p.truckingExceptionId) && "haulierCustomerId" in p && isString(p.haulierCustomerId) && "amount" in p && typeof p.amount === "number" && "currency" in p && isString(p.currency);
+const isExceptionNotice = (p: TruckingOutboxPayload): p is ExceptionNoticePayload =>
+  "exceptionId" in p && isString(p.exceptionId) && "kind" in p && isString(p.kind) && "label" in p && isString(p.label) && "consignmentRef" in p && isString(p.consignmentRef);
 const isCancelExpected = (p: TruckingOutboxPayload): p is CancelExpectedInput => "shipmentId" in p && isString(p.shipmentId) && "tripRef" in p && isString(p.tripRef);
 const isExpectDeparture = (p: TruckingOutboxPayload): p is ExpectDepartureInput => isCancelExpected(p) && "expectedAt" in p && isString(p.expectedAt);
 const isExpectArrival = (p: TruckingOutboxPayload): p is ExpectArrivalInput => isExpectDeparture(p) && "pieces" in p && typeof p.pieces === "number";
@@ -137,6 +153,8 @@ export function parseOutboxRow(row: { id: string; kind: TruckingOutboxKind; payl
         return isCancelExpected(p) ? { kind: row.kind, payload: p } : null;
       case "claim":
         return isClaimFile(p) ? { kind: row.kind, payload: p } : null;
+      case "exception_notice":
+        return isExceptionNotice(p) ? { kind: row.kind, payload: p } : null;
     }
   })();
   if (!fits) throw new Error(`trucking outbox row ${row.id}: the payload does not fit kind ${row.kind}`);

@@ -153,6 +153,20 @@ describe("exceptions", () => {
     expect(eventsOf("exception_created").length + eventsOf("exception_decided").length + eventsOf("exception_closed").length).toBe(3);
   });
 
+  it("tells the job of it with the same change: its chat, and a damage its claims file (Owl Council 3, S5)", async () => {
+    const { c } = await seed();
+    const e = await exceptionService.create(user, c.id, exception({ pieces: 2, description: "Two cartons crushed" }));
+    expect(outboxOf("exception_notice")).toEqual([
+      expect.objectContaining({
+        consignmentId: c.id,
+        shipmentId: SHIPMENT,
+        actingUserId: user.userID,
+        payload: { exceptionId: e.id, kind: "DAMAGE", failedReason: null, label: "Damage", consignmentRef: c.ref, pieces: 2, note: "Two cartons crushed" },
+      }),
+    ]);
+    expect(e.jobClaim).toBeNull();
+  });
+
   it("'Haulier did not come' names the trip and haulier, is the haulier's, and only before the pick-up (Owl Council 3, M4 · H10)", async () => {
     const { c } = await seed({ status: "ORDERED", pickedUpAt: null });
     const e = await exceptionService.create(user, c.id, exception({ kind: "NO_SHOW", cause: "CUSTOMER", pieces: null, description: "Nobody came by 12:00" }));

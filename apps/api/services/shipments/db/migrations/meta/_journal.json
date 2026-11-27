@@ -813,6 +813,13 @@
       "when": 1795755399506,
       "tag": "0115_trucking_claims",
       "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1795776612547,
+      "tag": "0116_trucking_cargo_claims",
+      "breakpoints": true
     }
   ]
 }

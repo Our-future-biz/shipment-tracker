@@ -77,6 +77,16 @@ class ShipmentClaimRepository extends TenantRepository<typeof shipmentClaimTable
       .where(and(eq(shipmentClaimTable.companyId, companyId), inArray(shipmentClaimTable.truckingExceptionId, exceptionIds)));
   }
 
+  /** The cargo claim opened by this Trucking damage / shortage (Owl Council 3, S5), a deleted one too. */
+  async byTruckingCargoException(companyId: string, exceptionId: string, tx: Writer = db): Promise<ShipmentClaimRecord | null> {
+    const [row] = await tx
+      .select()
+      .from(shipmentClaimTable)
+      .where(and(eq(shipmentClaimTable.companyId, companyId), eq(shipmentClaimTable.truckingCargoExceptionId, exceptionId)))
+      .limit(1);
+    return row ?? null;
+  }
+
   /** A new claim of the company's. */
   async insertClaim(companyId: string, data: Omit<NewShipmentClaimRecord, "companyId">, tx: Writer = db): Promise<ShipmentClaimRecord> {
     const [row] = await tx.insert(shipmentClaimTable).values({ ...data, companyId }).returning();

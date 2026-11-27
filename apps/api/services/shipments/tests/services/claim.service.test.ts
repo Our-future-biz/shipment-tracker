@@ -16,6 +16,8 @@ const claims = vi.hoisted(() => ({
   listCostClaims: vi.fn(),
   inTransaction: vi.fn(),
   byTruckingExceptions: vi.fn(),
+  byTruckingCargoException: vi.fn(),
+  openCargoClaimsByShipmentIds: vi.fn(),
 }));
 const jobs = vi.hoisted(() => ({ getByIdForCompany: vi.fn() }));
 const history = vi.hoisted(() => ({ create: vi.fn() }));
@@ -89,6 +91,8 @@ beforeEach(() => {
   claims.listByShipmentId.mockResolvedValue([claim, costClaim]);
   claims.listCostClaims.mockResolvedValue([]);
   claims.byTruckingExceptions.mockResolvedValue([]);
+  claims.byTruckingCargoException.mockResolvedValue(null);
+  claims.openCargoClaimsByShipmentIds.mockResolvedValue([]);
   lookup.userEmailOf.mockResolvedValue("eva@firma.cz");
   lookup.companyUsers.mockResolvedValue([{ id: JAN, email: "jan@firma.cz", displayName: "Jan" }]);
 });
@@ -488,5 +492,67 @@ describe("a claim against a haulier decided in Trucking (Owl Council 3, D15)", (
   it("is shown on the job's claims tab as raised in Trucking", async () => {
     claims.listByShipmentId.mockResolvedValue([{ ...costClaim, truckingExceptionId: EXCEPTION }]);
     expect((await claimService.list(operator, SHIPMENT)).claims).toEqual([expect.objectContaining({ truckingExceptionId: EXCEPTION, kind: "cost" })]);
+  });
+});
+
+describe("a damage or shortage recorded in Trucking (Owl Council 3, S5)", () => {
+  const EXCEPTION = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c0a";
+  const EVA = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c0b";
+  const input = (over = {}) => ({ truckingExceptionId: EXCEPTION.toUpperCase(), shipmentId: SHIPMENT, cargoState: "Damaged", note: "Damage on TCZ2026000017, 2 colli: crushed", ...over });
+
+  beforeEach(() => {
+    lookup.companyUsers.mockResolvedValue([
+      { id: JAN, email: "jan@firma.cz", displayName: "Jan" },
+      { id: EVA, email: "eva@firma.cz", displayName: "Eva" },
+    ]);
+  });
+
+  it("opens a cargo claim on the job, open, looked after by its Person in Charge, in the job's history", async () => {
+    // The dispatcher who recorded it is on no job: Trucking opens it for the job.
+    shipments.mayChangeDetails.mockResolvedValue(false);
+    expect(await claimService.truckingCargoClaim(operator, input(), false)).toEqual({ claimId: CLAIM, opened: true });
+    expect(created()).toEqual({
+      shipmentId: SHIPMENT,
+      kind: "cargo",
+      cargoState: "Damaged",
+      note: "Damage on TCZ2026000017, 2 colli: crushed",
+      status: "open",
+      ownerUserId: EVA,
+      ownerName: "eva@firma.cz",
+      truckingCargoExceptionId: EXCEPTION,
+    });
+    expect(lines()).toEqual([expect.objectContaining({ field: "claimCreated", oldValue: null })]);
+  });
+
+  it("is added to the job's open cargo claim instead, and opens nothing", async () => {
+    claims.openCargoClaimsByShipmentIds.mockResolvedValue([{ id: "open-one" }]);
+    expect(await claimService.truckingCargoClaim(operator, input({ cargoState: "Incomplete" }), false)).toEqual({ claimId: "open-one", opened: false });
+    expect(claims.openCargoClaimsByShipmentIds).toHaveBeenCalledWith("c1", [SHIPMENT]);
+    expect(claims.insertClaim).not.toHaveBeenCalled();
+  });
+
+  it("is opened once: a send repeated finds it, even one deleted since; told before, nothing new is opened", async () => {
+    claims.byTruckingCargoException.mockResolvedValueOnce({ ...claim, deletedAt: new Date() });
+    expect(await claimService.truckingCargoClaim(operator, input(), false)).toEqual({ claimId: CLAIM, opened: true });
+    expect(await claimService.truckingCargoClaim(operator, input(), true)).toBeNull();
+    expect(claims.insertClaim).not.toHaveBeenCalled();
+  });
+
+  it("opened by a send at the same moment, that one stands; a Person in Charge who is no user leaves it nobody's", async () => {
+    jobs.getByIdForCompany.mockResolvedValue({ ...job, personInCharge: "gone@firma.cz" });
+    claims.byTruckingCargoException.mockResolvedValueOnce(null).mockResolvedValueOnce({ ...claim, id: "other" });
+    claims.inTransaction.mockRejectedValueOnce(Object.assign(new Error("duplicate key"), { code: "23505" }));
+    expect(await claimService.truckingCargoClaim(operator, input(), false)).toEqual({ claimId: "other", opened: true });
+    claims.inTransaction.mockImplementation(async (work: (tx: unknown) => Promise<unknown>) => work(TX));
+    await claimService.truckingCargoClaim(operator, input(), false);
+    expect(created()).toMatchObject({ ownerUserId: null, ownerName: "" });
+  });
+
+  it("is refused with a bad id or cargo state, or on a job that is gone", async () => {
+    await expect(claimService.truckingCargoClaim(operator, input({ truckingExceptionId: "x" }), false)).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(claimService.truckingCargoClaim(operator, input({ cargoState: "Lost" }), false)).rejects.toMatchObject({ code: "invalid_argument" });
+    jobs.getByIdForCompany.mockResolvedValue(null);
+    await expect(claimService.truckingCargoClaim(operator, input(), false)).rejects.toBeInstanceOf(APIError);
+    expect(claims.insertClaim).not.toHaveBeenCalled();
   });
 });

@@ -20182,6 +20182,15 @@ export namespace interfaces {
             amount: number
             currency: "CZK" | "EUR"
         } | null
+
+        /**
+         * A damage or shortage on the job's claims file (Owl Council 3, S5): the cargo claim it opened there, or the
+         * job's open one it was added to (opened false); null until the job has answered, and for other exceptions.
+         */
+        jobClaim: {
+            id: string
+            opened: boolean
+        } | null
     }
 
     /**
@@ -20237,6 +20246,15 @@ export namespace interfaces {
         haulierExtra: {
             amount: number
             currency: "CZK" | "EUR"
+        } | null
+
+        /**
+         * A damage or shortage on the job's claims file (Owl Council 3, S5): the cargo claim it opened there, or the
+         * job's open one it was added to (opened false); null until the job has answered, and for other exceptions.
+         */
+        jobClaim: {
+            id: string
+            opened: boolean
         } | null
     }
 
@@ -29049,6 +29067,11 @@ export namespace interfaces {
          * null for a claim raised here. Its status decides the haulier's invoice in Trucking.
          */
         truckingExceptionId: string | null
+
+        /**
+         * A cargo claim opened by a damage or shortage recorded in Trucking (Owl Council 3, S5); null otherwise.
+         */
+        truckingCargoExceptionId: string | null
     }
 
     /**

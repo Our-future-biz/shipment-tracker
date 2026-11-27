@@ -30,6 +30,7 @@ import {
   type ExceptionInput,
 } from "../lib/avizaceRules";
 import { buyCosts, exceptionCosts } from "../lib/truckingLinks";
+import { exceptionNoticeOf } from "../lib/exceptionNotice";
 import type { TripExtra } from "../lib/tripCharges";
 import { checkUpload } from "../lib/truckingFiles";
 import { ltlLegsOf } from "../lib/ltlView";
@@ -130,8 +131,11 @@ class ExceptionService {
           facts: { exceptionId: created.id, kind: x.kind, failedReason: x.failedReason, cause: x.cause },
         },
       });
+      // The job is told, with this change (S5): its chat, and a damage or shortage its claims file.
+      await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "exception_notice", exceptionNoticeOf(created, c.ref))]);
       return created;
     });
+    await deliverDue(c.id);
     return exceptionItem(row);
   }
 

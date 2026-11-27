@@ -17,6 +17,8 @@ import type { TruckingOutboxPayload } from "../lib/outboxPayload";
  *  - pod: the POD file and its stamp handed to the job's Documents and timeline
  *  - delivery_advice: the avizace given, for the job's timeline
  *  - stamp: the haulier's confirmation or the pick-up, for the job's timeline
+ *  - claim: a claim against the haulier, for the job's claims file
+ *  - exception_notice: an exception recorded, for the job's chat (a damage or shortage also on its claims file)
  */
 export type TruckingOutboxKind =
   | "planned"
@@ -31,7 +33,8 @@ export type TruckingOutboxKind =
   | "pod"
   | "delivery_advice"
   | "stamp"
-  | "claim";
+  | "claim"
+  | "exception_notice";
 export type { OutboxStatus } from "../../../lib/outbox/outbox.columns";
 
 // One update owed to the consignment's job (Shipments) or its Costs Breakdown (Invoicing). It is
@@ -57,7 +60,7 @@ export const truckingOutboxTable = pgTable(
     index("trucking_outbox_due_idx").on(table.nextAttemptAt).where(sql`status = 'pending'`),
     index("trucking_outbox_shipment_idx").on(table.shipmentId, table.createdAt).where(sql`status = 'pending'`),
     index("trucking_outbox_consignment_idx").on(table.consignmentId),
-    check("trucking_outbox_kind_check", sql`${table.kind} IN ('planned', 'plate', 'delivered', 'billing', 'costs', 'expect_arrival', 'expect_departure', 'cancel_expected', 'real_costs', 'pod', 'delivery_advice', 'stamp', 'claim')`),
+    check("trucking_outbox_kind_check", sql`${table.kind} IN ('planned', 'plate', 'delivered', 'billing', 'costs', 'expect_arrival', 'expect_departure', 'cancel_expected', 'real_costs', 'pod', 'delivery_advice', 'stamp', 'claim', 'exception_notice')`),
     outboxStatusCheck("trucking_outbox_status_check", table),
   ],
 );

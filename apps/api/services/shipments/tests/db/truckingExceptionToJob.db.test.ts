@@ -1,0 +1,94 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
+import { and, eq } from "drizzle-orm";
+
+vi.mock("~encore/clients", () => ({ auth: {}, customers: {}, invoicing: {}, quotes: {}, warehouse: { _internalPickupPlates: async () => ({ plates: [] }) } }));
+vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
+const users = vi.hoisted(() => ({ jan: "", eva: "" }));
+vi.mock("../../../../lib/companyUsers", async (original) => ({
+  ...(await original<object>()),
+  companyUsers: async () => [
+    { id: users.jan, email: "jan@firma.cz", displayName: "Jan" },
+    { id: users.eva, email: "eva@firma.cz", displayName: "Eva" },
+  ],
+  userEmailOf: async () => "dispatch@firma.cz",
+}));
+
+import { db } from "../../db/db";
+import { shipmentTable } from "../../schemas/shipment.schema";
+import { shipmentClaimTable } from "../../schemas/shipmentClaim.schema";
+import { shipmentCommentTable } from "../../schemas/shipmentComment.schema";
+import { truckingExceptionToJob } from "../../services/truckingException.service";
+
+// Migration 0116 against the shipments database (Owl Council 3, S5): an exception recorded in Trucking on its
+// job - the cargo claim it opens or joins, the chat line, once per exception. Runs only under `encore test`
+// (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).
+
+users.jan = randomUUID();
+users.eva = randomUUID();
+const DISPATCHER = randomUUID();
+
+const newShipment = async () => {
+  const companyId = randomUUID();
+  const [row] = await db
+    .insert(shipmentTable)
+    .values({ companyId, jobNumber: "CZ00000001", tradeDirection: "Import", personInCharge: "jan@firma.cz", salesPerson: "eva@firma.cz" })
+    .returning();
+  return row!;
+};
+const req = (shipmentId: string, over = {}) => ({
+  shipmentId,
+  exceptionId: randomUUID(),
+  kind: "DAMAGE",
+  failedReason: null,
+  label: "Damage",
+  consignmentRef: "TCZ2026000017",
+  pieces: 2,
+  note: "crushed",
+  ...over,
+});
+const claimsOf = (s: { id: string; companyId: string }) =>
+  db.select().from(shipmentClaimTable).where(and(eq(shipmentClaimTable.shipmentId, s.id), eq(shipmentClaimTable.companyId, s.companyId)));
+const chatOf = (s: { id: string }) => db.select().from(shipmentCommentTable).where(eq(shipmentCommentTable.shipmentId, s.id));
+
+describe("an exception from Trucking on its job", () => {
+  it("a damage opens a cargo claim looked after by the Person in Charge and tags the job's people, once", async () => {
+    const s = await newShipment();
+    const actor = { userID: DISPATCHER, companyID: s.companyId, role: "user" };
+    const damage = req(s.id);
+    const first = await truckingExceptionToJob(actor, damage);
+    expect(first).toMatchObject({ posted: true, claimOpened: true });
+    const [claim] = await claimsOf(s);
+    expect(claim).toMatchObject({ id: first.claimId, kind: "cargo", cargoState: "Damaged", status: "open", ownerUserId: users.jan, truckingCargoExceptionId: damage.exceptionId, note: "Damage on TCZ2026000017, 2 colli: crushed" });
+    const [line] = await chatOf(s);
+    expect(line).toMatchObject({ authorId: DISPATCHER, mentionedUserIds: [users.jan, users.eva] });
+    expect(line!.message).toMatch(/^Trucking exception on TCZ2026000017: Damage, 2 colli — crushed\nA cargo claim is opened on the job/);
+
+    // Sent again: nothing more, the same claim.
+    expect(await truckingExceptionToJob(actor, damage)).toEqual({ posted: false, claimId: first.claimId, claimOpened: true });
+    expect(await claimsOf(s)).toHaveLength(1);
+    expect(await chatOf(s)).toHaveLength(1);
+  });
+
+  it("a shortage on a job with an open cargo claim joins it; a waiting time opens none", async () => {
+    const s = await newShipment();
+    const actor = { userID: DISPATCHER, companyID: s.companyId, role: "user" };
+    const first = await truckingExceptionToJob(actor, req(s.id));
+    const short = await truckingExceptionToJob(actor, req(s.id, { kind: "SHORTAGE", label: "Shortage", pieces: 1 }));
+    expect(short).toEqual({ posted: true, claimId: first.claimId, claimOpened: false });
+    const waiting = await truckingExceptionToJob(actor, req(s.id, { kind: "WAITING_TIME", label: "Waiting time 45 min", pieces: null, note: "" }));
+    expect(waiting).toEqual({ posted: true, claimId: null, claimOpened: false });
+    expect(await claimsOf(s)).toHaveLength(1);
+    expect((await chatOf(s)).map((c) => c.message.split("\n")[1])).toEqual(
+      expect.arrayContaining(["Added to the job's open cargo claim (Claims tab). Tell the customer, and notify the carrier within the claim period."]),
+    );
+  });
+
+  it("the database keeps one claim per exception", async () => {
+    const s = await newShipment();
+    const exceptionId = randomUUID();
+    const row = { companyId: s.companyId, shipmentId: s.id, kind: "cargo" as const, status: "open" as const, truckingCargoExceptionId: exceptionId };
+    await db.insert(shipmentClaimTable).values(row);
+    await expect(db.insert(shipmentClaimTable).values(row)).rejects.toThrow();
+  });
+});

@@ -69,3 +69,45 @@ export function warehouseExceptionNotice(
   if (tagged.length) lines.push(tagged.map((u) => `@${u.displayName || u.email}`).join(" "));
   return { message: lines.join("\n"), tagged };
 }
+
+/** The shipment's history field of a Trucking exception told to its people; its value carries the exception's id. */
+export const TRUCKING_EXCEPTION_TOLD = "truckingExceptionTold";
+
+export interface TruckingExceptionFacts {
+  /** The exception's kind: DAMAGE, SHORTAGE, FAILED_DELIVERY, ... */
+  kind: string;
+  /** What it is in words ("Damage", "Waiting time 45 min") */
+  label: string;
+  /** The consignment it was recorded on (TCZ…) */
+  consignmentRef: string;
+  pieces: number | null;
+  note: string;
+  /** A damage or shortage: the cargo claim it opened on the job, or the job's open one it was added to; null for none. */
+  claim: "opened" | "joined" | null;
+}
+
+/**
+ * An exception recorded in Trucking (Owl Council 3, S5: a damage, a shortage or a failed delivery stayed in
+ * Trucking - the job's people never learned of it), as a line in the shipment's chat: what happened on which
+ * consignment, what it means for the job, tagging the Person in Charge, the Holiday Cover and the Sales
+ * Person, never the one who recorded it. Pure.
+ */
+export function truckingExceptionNotice(
+  shipment: { personInCharge: string; holidayCover: string; salesPerson?: string | null },
+  users: readonly CompanyUser[],
+  e: TruckingExceptionFacts,
+  authorId: string,
+): { message: string; tagged: CompanyUser[] } {
+  const tagged: CompanyUser[] = [];
+  for (const field of [shipment.personInCharge, shipment.holidayCover, shipment.salesPerson ?? ""]) {
+    const user = userByEmail(personOf(field), [...users]);
+    if (user && user.id !== authorId && !tagged.includes(user)) tagged.push(user);
+  }
+  const pieces = e.pieces ? `, ${e.pieces} colli` : "";
+  const lines = [`Trucking exception on ${e.consignmentRef}: ${e.label}${pieces}${e.note.trim() ? ` — ${e.note.trim()}` : ""}`];
+  if (e.claim === "opened") lines.push("A cargo claim is opened on the job (Claims tab). Tell the customer, and notify the carrier within the claim period.");
+  else if (e.claim === "joined") lines.push("Added to the job's open cargo claim (Claims tab). Tell the customer, and notify the carrier within the claim period.");
+  else lines.push("Tell the customer if it changes the delivery. Trucking decides who pays for it.");
+  if (tagged.length) lines.push(tagged.map((u) => `@${u.displayName || u.email}`).join(" "));
+  return { message: lines.join("\n"), tagged };
+}

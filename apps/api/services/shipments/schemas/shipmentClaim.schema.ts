@@ -58,6 +58,10 @@ export const shipmentClaimTable = pgTable(
     // owed back on a credit note), rejected and withdrawn leave the full price.
     truckingExceptionId: uuid("trucking_exception_id"),
     haulierCustomerId: uuid("haulier_customer_id"),
+    // A cargo claim opened on the job by a damage or shortage recorded in Trucking (Owl Council 3, S5): the
+    // exception it came from - one claim each, ever (a retried send finds it). A job that already had an open
+    // cargo claim keeps that one instead (the chat line says so) and nothing is written here.
+    truckingCargoExceptionId: uuid("trucking_cargo_exception_id"),
   },
   (table) => [
     ...defaultTableIndexes("shipment_claim", table),
@@ -73,6 +77,9 @@ export const shipmentClaimTable = pgTable(
     uniqueIndex("shipment_claim_trucking_exception_unique")
       .on(table.companyId, table.truckingExceptionId)
       .where(sql`trucking_exception_id IS NOT NULL`),
+    uniqueIndex("shipment_claim_trucking_cargo_exception_unique")
+      .on(table.companyId, table.truckingCargoExceptionId)
+      .where(sql`trucking_cargo_exception_id IS NOT NULL`),
     // The claims of a supplier invoice, read by Accounts Payable.
     index("shipment_claim_supplier_invoice_idx")
       .on(table.companyId, table.supplierInvoiceId)

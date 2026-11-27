@@ -84,6 +84,7 @@ import { detail, eventItem, factsOf, listItem, moneyOf } from "../lib/consignmen
 import { buyCosts, consignmentSourceRef, differenceLabel, internalSourceRef, legSourceRef, noCosts, partnerLegCosts, sellCosts, tripSourceRef } from "../lib/truckingLinks";
 import { departmentPlan, isInternalDepartment, ROAD_DEPARTMENT, type DepartmentPlan } from "../lib/internalRules";
 import { avizacePending, exceptionItem, exceptionLineText, podMissing } from "../lib/avizaceRules";
+import { exceptionNoticeOf } from "../lib/exceptionNotice";
 import { cleanLtlChoice, hubPlace, LEG_SEQ, legEnds, legKindsFor, ltlPromise, ltlStampRefusal, ltlStatus, type LtlChoice } from "../lib/ltlRules";
 import { ltlFactsOf, ltlLegsOf } from "../lib/ltlView";
 import { assertLtlWarehouse } from "../lib/warehouseLink";
@@ -1519,6 +1520,8 @@ class ConsignmentService {
           facts: { exceptionId: created.id, kind: x.kind, failedReason: null, cause: "UNKNOWN", fromPodCheck: true },
         },
       });
+      // The job is told with the check (Owl Council 3, S5): its chat, and a damage or shortage its claims file.
+      await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "exception_notice", exceptionNoticeOf(created, c.ref))]);
     }
     return row;
   }

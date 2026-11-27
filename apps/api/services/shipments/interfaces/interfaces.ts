@@ -2163,6 +2163,8 @@ export interface ShipmentClaimView {
    * null for a claim raised here. Its status decides the haulier's invoice in Trucking.
    */
   truckingExceptionId: string | null;
+  /** A cargo claim opened by a damage or shortage recorded in Trucking (Owl Council 3, S5); null otherwise. */
+  truckingCargoExceptionId: string | null;
 }
 
 /** A claim's fields as they are sent: ClaimInput with a cargo claim's own. "" clears a field. */

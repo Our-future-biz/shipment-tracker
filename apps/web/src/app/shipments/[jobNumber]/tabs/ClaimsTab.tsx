@@ -243,7 +243,10 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
                     )}
                   </td>
                   <td className={`${CELL} ${CARGO_STATE_TONE[c.cargoState] ?? ""}`}>{read(c.cargoState)}</td>
-                  <td className={CELL}>{read(c.note, "two")}</td>
+                  <td className={CELL}>
+                    {read(c.note, "two")}
+                    {c.truckingCargoExceptionId && <div className={HINT}>Raised in Trucking</div>}
+                  </td>
                   <td className={`${CELL} tabular-nums`}>
                     {read(claimAmountText(c))}
                     {settled && <div className={`${HINT} truncate`} title={`Settled ${settled}`}>Settled {settled}</div>}

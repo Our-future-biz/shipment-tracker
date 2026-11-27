@@ -208,3 +208,32 @@ describe("a warehouse exception told to the shipment's people", () => {
     expect(repo.createWithHistory).not.toHaveBeenCalled();
   });
 });
+
+// Owl Council 3, S5: an exception recorded in Trucking reaches the job's chat and its people.
+describe("a Trucking exception told to the shipment's people", () => {
+  const e = { kind: "SHORTAGE", label: "Shortage", consignmentRef: "TCZ2026000017", pieces: 1, note: "one pallet missing", claim: "opened" as const };
+
+  it("posts the line as the one who recorded it, tags the job's people, and keeps the exception's id in the history", async () => {
+    shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "" } as never);
+    repo.createWithHistory.mockClear();
+    repo.createWithHistory.mockImplementation(async (_companyId, c, history) => {
+      expect(history("c9")).toEqual({ field: "truckingExceptionTold", oldValue: "e-1", newValue: "Shortage 1 colli on TCZ2026000017" });
+      return { id: "c9", ...c } as never;
+    });
+    expect(await commentService.postTruckingExceptionNotice("s1", "c1", "u-me", e, "e-1")).toBe(true);
+    expect(repo.createWithHistory).toHaveBeenCalledWith(
+      "c1",
+      { shipmentId: "s1", authorId: "u-me", message: expect.stringMatching(/^Trucking exception on TCZ2026000017: Shortage, 1 colli — one pallet missing\nA cargo claim is opened/), mentionedUserIds: ["u-eva"] },
+      expect.any(Function),
+    );
+  });
+
+  it("posts nothing when the same exception comes again", async () => {
+    shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "" } as never);
+    vi.mocked(shipmentAuditRepository.hasValue).mockResolvedValueOnce(true);
+    repo.createWithHistory.mockClear();
+    expect(await commentService.postTruckingExceptionNotice("s1", "c1", "u-me", e, "e-1")).toBe(false);
+    expect(shipmentAuditRepository.hasValue).toHaveBeenCalledWith("c1", "s1", "truckingExceptionTold", "e-1");
+    expect(repo.createWithHistory).not.toHaveBeenCalled();
+  });
+});

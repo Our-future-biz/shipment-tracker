@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import { datesMovedNotices, notToldNotices, proposedNotices, type DateMovedRow, type ProposedRow, type ToldRow } from "../lib/trackingBell";
-import { exceptionNotice, warehouseExceptionNotice } from "../lib/trackingChatNotice";
+import { exceptionNotice, truckingExceptionNotice, warehouseExceptionNotice } from "../lib/trackingChatNotice";
 
 const names = new Map([["u2", "petr@firma.cz"]]);
 const moved = (over: Partial<DateMovedRow> = {}): DateMovedRow => ({
@@ -151,5 +151,39 @@ describe("a warehouse exception in the shipment's chat", () => {
     expect(out.message.split("\n")[0]).toBe("Warehouse exception: Short 3 colli on WCZ2026000007");
     expect(out.message).toMatch(/Recorded after the cargo left the warehouse/);
     expect(warehouseExceptionNotice({ personInCharge: "jan@firma.cz", holidayCover: "" }, [JAN], e, JAN.id).tagged).toEqual([]);
+  });
+});
+
+// Owl Council 3, S5: a damage, a shortage or a failed delivery recorded in Trucking stayed in Trucking.
+describe("a Trucking exception in the shipment's chat", () => {
+  const JAN = { id: "u1", email: "jan@firma.cz", displayName: "Jan" };
+  const EVA = { id: "u2", email: "eva@firma.cz", displayName: "Eva" };
+  const SALES = { id: "u9", email: "sales@firma.cz", displayName: "Sára" };
+  const job = { personInCharge: "jan@firma.cz", holidayCover: "eva@firma.cz — Eva", salesPerson: "sales@firma.cz" };
+  const e = { kind: "DAMAGE", label: "Damage", consignmentRef: "TCZ2026000017", pieces: 2, note: " two cartons crushed ", claim: "opened" as const };
+
+  it("says what happened on which consignment, that a cargo claim is opened, tagging the job's people", () => {
+    const out = truckingExceptionNotice(job, [JAN, EVA, SALES], e, "dispatcher");
+    expect(out.message).toBe(
+      [
+        "Trucking exception on TCZ2026000017: Damage, 2 colli — two cartons crushed",
+        "A cargo claim is opened on the job (Claims tab). Tell the customer, and notify the carrier within the claim period.",
+        "@Jan @Eva @Sára",
+      ].join("\n"),
+    );
+    expect(out.tagged).toEqual([JAN, EVA, SALES]);
+  });
+
+  it("says when it joined the job's open claim, and what an exception with no claim means", () => {
+    expect(truckingExceptionNotice(job, [JAN], { ...e, claim: "joined" }, "x").message.split("\n")[1]).toBe(
+      "Added to the job's open cargo claim (Claims tab). Tell the customer, and notify the carrier within the claim period.",
+    );
+    const waiting = truckingExceptionNotice(job, [JAN], { ...e, kind: "WAITING_TIME", label: "Waiting time 45 min", pieces: null, note: "", claim: null }, "x");
+    expect(waiting.message.split("\n").slice(0, 2)).toEqual(["Trucking exception on TCZ2026000017: Waiting time 45 min", "Tell the customer if it changes the delivery. Trucking decides who pays for it."]);
+  });
+
+  it("never tags the one who recorded it, nor anyone twice", () => {
+    expect(truckingExceptionNotice({ personInCharge: "jan@firma.cz", holidayCover: "", salesPerson: "jan@firma.cz" }, [JAN, EVA], e, EVA.id).tagged).toEqual([JAN]);
+    expect(truckingExceptionNotice({ personInCharge: "jan@firma.cz", holidayCover: "" }, [JAN], e, JAN.id).tagged).toEqual([]);
   });
 });

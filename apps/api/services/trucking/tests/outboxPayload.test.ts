@@ -17,6 +17,8 @@ describe("parseOutboxRow", () => {
     expect(parseOutboxRow(row("cancel_expected", { shipmentId: "s", tripRef: "LCZ1" })).kind).toBe("cancel_expected");
     const claim = { truckingExceptionId: "e1", haulierCustomerId: "h1", supplier: "Bravo Trans", reason: "Damage", amount: 1200, currency: "CZK" };
     expect(parseOutboxRow(row("claim", claim))).toEqual({ kind: "claim", payload: claim });
+    const notice = { exceptionId: "e1", kind: "DAMAGE", failedReason: null, label: "Damage", consignmentRef: "TCZ1", pieces: 2, note: "" };
+    expect(parseOutboxRow(row("exception_notice", notice))).toEqual({ kind: "exception_notice", payload: notice });
   });
 
   it("refuses a payload that does not fit its kind instead of sending it", () => {
@@ -25,6 +27,7 @@ describe("parseOutboxRow", () => {
     expect(() => parseOutboxRow(row("expect_arrival", { shipmentId: "s", tripRef: "L", expectedAt: "x" }))).toThrow(/expect_arrival/);
     expect(() => parseOutboxRow(row("cancel_expected", null))).toThrow(/cancel_expected/);
     expect(() => parseOutboxRow(row("claim", { truckingExceptionId: "e1", amount: "1200" }))).toThrow(/kind claim/);
+    expect(() => parseOutboxRow(row("exception_notice", { exceptionId: "e1", kind: "DAMAGE" }))).toThrow(/kind exception_notice/);
   });
 });
 

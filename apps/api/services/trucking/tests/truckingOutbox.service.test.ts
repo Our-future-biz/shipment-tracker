@@ -14,6 +14,7 @@ vi.mock("~encore/clients", () => ({
     _internalTrackingFact: vi.fn(),
     _internalTrackingFactVoid: vi.fn(),
     _internalTruckingClaimFile: vi.fn(),
+    _internalTruckingExceptionNotice: vi.fn(),
   },
   invoicing: { _internalInvoicingTruckingLines: vi.fn() },
   auth: { userLookup: vi.fn() },
@@ -21,6 +22,8 @@ vi.mock("~encore/clients", () => ({
 vi.mock("../db/db", () => ({ db: {} }));
 vi.mock("../repositories/truckingOutbox.repository", () => ({ truckingOutboxRepository: {} }));
 vi.mock("../repositories/event.repository", () => ({ appendEvent: vi.fn() }));
+const exceptions = vi.hoisted(() => ({ setJobClaim: vi.fn() }));
+vi.mock("../repositories/exception.repository", () => ({ exceptionRepository: exceptions }));
 
 import { auth, invoicing, shipments } from "~encore/clients";
 import { outboxErrorText, sendRow } from "../services/truckingOutbox.service";
@@ -50,6 +53,18 @@ describe("outbox delivery", () => {
     const claim = { truckingExceptionId: "e1", haulierCustomerId: "h1", supplier: "Bravo Trans", reason: "Damage", amount: 1200, currency: "CZK" };
     await sendRow(row("claim", claim));
     expect(shipments._internalTruckingClaimFile).toHaveBeenCalledWith({ shipmentId: S, ...claim }, { authData });
+  });
+
+  it("tells the job of an exception, and keeps the job's cargo claim it is on (Owl Council 3, S5)", async () => {
+    const notice = { exceptionId: "e1", kind: "DAMAGE", failedReason: null, label: "Damage", consignmentRef: "TCZ2026000017", pieces: 2, note: "crushed" };
+    vi.mocked(shipments._internalTruckingExceptionNotice).mockResolvedValueOnce({ posted: true, claimId: "k1", claimOpened: true });
+    await sendRow(row("exception_notice", notice));
+    expect(shipments._internalTruckingExceptionNotice).toHaveBeenCalledWith({ shipmentId: S, ...notice }, { authData });
+    expect(exceptions.setJobClaim).toHaveBeenCalledWith(C, "e1", "k1", true);
+    // A waiting time opens no claim: nothing is kept.
+    vi.mocked(shipments._internalTruckingExceptionNotice).mockResolvedValueOnce({ posted: true, claimId: null, claimOpened: false });
+    await sendRow(row("exception_notice", { ...notice, kind: "WAITING_TIME", label: "Waiting time 45 min" }));
+    expect(exceptions.setJobClaim).toHaveBeenCalledTimes(1);
   });
 
   it("asks Shipments for the Billing step, and pushes the cost lines to invoicing", async () => {

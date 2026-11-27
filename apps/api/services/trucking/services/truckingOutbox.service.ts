@@ -2,6 +2,7 @@ import { truckingDocumentBucket } from "../storage/documentBucket";
 import log from "encore.dev/log";
 import { invoicing, shipments } from "~encore/clients";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
+import { exceptionRepository } from "../repositories/exception.repository";
 import { appendEvent } from "../repositories/event.repository";
 import type { TruckingOutboxKind, TruckingOutboxRecord } from "../schemas/truckingOutbox.schema";
 import { parseOutboxRow, podFactId, stampFactId } from "../lib/outboxPayload";
@@ -38,6 +39,7 @@ export const OUTBOX_WHAT: Record<TruckingOutboxKind, string> = {
   delivery_advice: "delivery advice on the shipment's timeline",
   stamp: "stamp on the shipment's timeline",
   claim: "claim against the haulier in the job's claims file",
+  exception_notice: "exception in the job's chat (a damage or shortage on its claims file)",
 };
 
 // What users see of a failed delivery (stored as last_error and in the history): our own
@@ -89,6 +91,12 @@ export async function sendRow(row: TruckingOutboxRecord): Promise<void> {
       // Once per exception there: a send repeated finds the claim filed before.
       await shipments._internalTruckingClaimFile({ shipmentId: row.shipmentId, ...message.payload }, { authData });
       return;
+    case "exception_notice": {
+      // Once per exception there: a send repeated posts and opens nothing more.
+      const answer = await shipments._internalTruckingExceptionNotice({ shipmentId: row.shipmentId, ...message.payload }, { authData });
+      if (answer.claimId) await exceptionRepository.setJobClaim(row.companyId, message.payload.exceptionId, answer.claimId, answer.claimOpened);
+      return;
+    }
     case "pod": {
       const p = message.payload;
       const externalId = podFactId(row.consignmentId, p.stampedAt);

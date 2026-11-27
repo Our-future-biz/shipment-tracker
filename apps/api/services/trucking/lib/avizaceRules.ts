@@ -308,4 +308,5 @@ export const exceptionItem = (e: TruckingExceptionRecord): DeliveryException => 
   closedAt: e.closedAt ? e.closedAt.toISOString() : null,
   photos: e.photos,
   haulierExtra: e.haulierExtra !== null && e.haulierExtra !== undefined ? { amount: e.haulierExtra, currency: e.haulierExtraCurrency ?? "CZK" } : null,
+  jobClaim: e.jobClaimId ? { id: e.jobClaimId, opened: e.jobClaimOpened ?? false } : null,
 });

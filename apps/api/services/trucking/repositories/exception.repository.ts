@@ -26,6 +26,11 @@ class ExceptionRepository {
     return row!;
   }
 
+  /** The job's cargo claim a damage or shortage is on (Owl Council 3, S5), as the job answered; the version is left alone (no user's change). */
+  async setJobClaim(companyId: string, id: string, claimId: string, opened: boolean): Promise<void> {
+    await db.update(e).set({ jobClaimId: claimId, jobClaimOpened: opened }).where(and(eq(e.companyId, companyId), eq(e.id, id)));
+  }
+
   async find(companyId: string, id: string, reader: Tx | typeof db = db): Promise<TruckingExceptionRecord | null> {
     const [row] = await reader.select().from(e).where(and(...live(companyId), eq(e.id, id)));
     return row ?? null;
