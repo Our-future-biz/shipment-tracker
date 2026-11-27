@@ -317,6 +317,7 @@ export function tripDetail(
     warnings: load.warnings,
     stamps: { departed: stampOf(t.departedAt, t.departedBy), arrived: stampOf(t.arrivedAt, t.arrivedBy) },
     cover,
+    conditionsAccepted: t.conditionsAccepted ?? null,
     orderCopies: (t.orderCopies ?? []).map((x) => ({ id: x.id, at: x.at, by: x.by, fileName: x.fileName, sha256: x.sha256, sizeBytes: x.sizeBytes })),
     orderChanged: t.orderChangedAt ? { at: t.orderChangedAt.toISOString(), changes: t.orderChanges ?? [] } : null,
     cancellation: t.cancelledAt ? { at: t.cancelledAt.toISOString(), by: t.cancelledBy ?? "", reason: t.cancelReason ?? "", cause: t.cancelCause ?? null } : null,

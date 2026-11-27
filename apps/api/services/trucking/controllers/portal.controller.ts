@@ -131,14 +131,21 @@ interface PortalOrderRespondRequest extends PortalOrderRequest {
   action: "CONFIRM" | "REJECT";
   /** Required to reject */
   reason: string;
+  /** To confirm (Owl Council 3, D27): the truck's plate, the trailer's (when there is one), the driver's name and phone */
+  tractorPlate?: string;
+  trailerPlate?: string;
+  driverName?: string;
+  driverPhone?: string;
+  /** To confirm, once we have our own carrier conditions: they are accepted */
+  acceptConditions?: boolean;
 }
 
 // Confirms or rejects a trip's transport order, once.
 export const portalOrderRespond = api(
   { expose: true, auth: false, method: "POST", path: "/portal/orders/:id/respond", sensitive: true },
-  async ({ session, id, action, reason }: PortalOrderRespondRequest): Promise<PortalOrderResponse> => {
+  async ({ session, id, ...input }: PortalOrderRespondRequest): Promise<PortalOrderResponse> => {
     const caller = await portalAuthService.authenticate(session);
-    return { order: await portalOrderService.respond(caller, id, { action, reason }) };
+    return { order: await portalOrderService.respond(caller, id, input) };
   },
 );
 

@@ -2,31 +2,35 @@
 
 import { useState } from "react";
 import { apiErrorMessage } from "@/lib/api";
-import type { PublicRespond } from "@/hooks/useTruckingConsignments";
-import { respondProblem } from "../_lib/publicOrder";
+import type { PublicRespond, PublicTransportOrder } from "@/hooks/useTruckingConsignments";
+import { confirmDraftOf, confirmProblem, respondProblem, type ConfirmDraft } from "../_lib/publicOrder";
+import { ConfirmDetailsFields } from "./ConfirmDetailsFields";
 import { PORTAL_DANGER, PORTAL_INPUT, PORTAL_LABEL, PORTAL_PRIMARY, PORTAL_SECONDARY } from "../_lib/portalStyles";
 import { Bi } from "./Bi";
 import { PortalCard } from "./PortalCard";
 
 interface HaulierRespondFormProps {
+  /** The truck and driver as we have them, and our conditions to accept (D27) */
+  order: Pick<PublicTransportOrder, "vehicle" | "conditions">;
   busy: boolean;
   onRespond: (req: PublicRespond) => Promise<unknown>;
 }
 
 // Confirm or reject the order, once: the name of who answers, and the reason of a rejection.
-export const HaulierRespondForm = ({ busy, onRespond }: HaulierRespondFormProps) => {
+export const HaulierRespondForm = ({ order, busy, onRespond }: HaulierRespondFormProps) => {
+  const [draft, setDraft] = useState<ConfirmDraft>(() => confirmDraftOf(order.vehicle));
   const [name, setName] = useState("");
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const action = rejecting ? "REJECT" : "CONFIRM";
-  const problem = respondProblem(action, name, reason);
+  const problem = respondProblem(action, name, reason) ?? (rejecting ? null : confirmProblem(draft, order.conditions));
 
   const handleSubmit = async () => {
     if (problem) return;
     setError(null);
     try {
-      await onRespond({ action, name: name.trim(), reason: reason.trim() });
+      await onRespond({ action, name: name.trim(), reason: reason.trim(), ...(rejecting ? {} : { ...draft }) });
     } catch (e) {
       setError(apiErrorMessage(e));
     }
@@ -40,6 +44,11 @@ export const HaulierRespondForm = ({ busy, onRespond }: HaulierRespondFormProps)
         </span>
         <input className={PORTAL_INPUT} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
       </label>
+      {!rejecting && (
+        <div className="mt-3">
+          <ConfirmDetailsFields draft={draft} onChange={setDraft} conditions={order.conditions} />
+        </div>
+      )}
       {rejecting && (
         <label className="mt-3 block">
           <span className={PORTAL_LABEL}>

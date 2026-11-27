@@ -5951,6 +5951,7 @@ export namespace trucking {
             this.publicTransportOrderGet = this.publicTransportOrderGet.bind(this)
             this.publicTransportOrderPod = this.publicTransportOrderPod.bind(this)
             this.publicTransportOrderRespond = this.publicTransportOrderRespond.bind(this)
+            this.publicTransportOrderPdf = this.publicTransportOrderPdf.bind(this)
             this.truckingAvizaceRecord = this.truckingAvizaceRecord.bind(this)
             this.truckingAvizaceTemplate = this.truckingAvizaceTemplate.bind(this)
             this.truckingCmrPdf = this.truckingCmrPdf.bind(this)
@@ -6255,6 +6256,15 @@ export namespace trucking {
         /**
          * Confirm or reject the order, once.
          */
+        /**
+         * The order's PDF as the haulier keeps it: without the pick-up PIN and the link (Owl Council 3, D27).
+         */
+        public async publicTransportOrderPdf(token: string): Promise<controllers.PublicTransportOrderPdfResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/public/transport-orders/${encodeURIComponent(token)}/pdf`)
+            return await resp.json() as controllers.PublicTransportOrderPdfResponse
+        }
+
         public async publicTransportOrderRespond(token: string, params: controllers.PublicTransportOrderRespondRequest): Promise<controllers.PublicTransportOrderResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/public/transport-orders/${encodeURIComponent(token)}/respond`, JSON.stringify(params))
@@ -12451,6 +12461,19 @@ export namespace controllers {
          */
         reason: string
 
+        /**
+         * To confirm (Owl Council 3, D27): the truck's plate, the trailer's (when there is one), the driver's name and phone
+         */
+        tractorPlate?: string
+
+        trailerPlate?: string
+        driverName?: string
+        driverPhone?: string
+        /**
+         * To confirm, once we have our own carrier conditions: they are accepted
+         */
+        acceptConditions?: boolean
+
         session?: string
     }
 
@@ -12728,6 +12751,23 @@ export namespace controllers {
          * Required to reject
          */
         reason: string
+
+        /**
+         * To confirm (Owl Council 3, D27): the truck's plate, the trailer's (when there is one), the driver's name and phone
+         */
+        tractorPlate?: string
+
+        trailerPlate?: string
+        driverName?: string
+        driverPhone?: string
+        /**
+         * To confirm, once we have our own carrier conditions: they are accepted
+         */
+        acceptConditions?: boolean
+    }
+
+    export interface PublicTransportOrderPdfResponse {
+        file: interfaces.FileDownload
     }
 
     export interface PublicTransportOrderResponse {
@@ -15414,6 +15454,11 @@ export namespace controllers {
          * The ADR safety adviser (name with a phone or an e-mail, or all empty); left out = the saved one stays
          */
         adrSafetyAdviser?: interfaces.AdrSafetyAdviser
+
+        /**
+         * Our carrier conditions' text (the lawyer's, D27); a changed text is the next version; left out = the saved ones stay
+         */
+        carrierConditionsText?: string
 
         /**
          * The version read (0 when none is saved yet); a save on top of a newer one is refused with 409.
@@ -25151,6 +25196,24 @@ export namespace interfaces {
         vehicleText: string
         plates: string
         driver: string
+        /**
+         * The truck and driver as we have them, prefilled at Confirm (Owl Council 3, D27)
+         */
+        vehicle: {
+            tractorPlate: string
+            trailerPlate: string
+            driverName: string
+            driverPhone: string
+        }
+
+        /**
+         * Our carrier conditions to accept at Confirm (D27); null while none are set
+         */
+        conditions: {
+            version: number
+            text: string
+        } | null
+
         confirmation: {
             status: "AWAITING" | "CONFIRMED" | "REJECTED"
             at: string | null
@@ -25587,6 +25650,23 @@ export namespace interfaces {
         status: "AWAITING_CONFIRMATION" | "CONFIRMED" | "REJECTED" | "DELIVERED"
         podUploaded: boolean
         linkExpiresAt: string
+        /**
+         * Our carrier conditions to accept at Confirm (D27); null while none are set
+         */
+        conditions: {
+            version: number
+            text: string
+        } | null
+
+        /**
+         * The truck and driver as we have them (prefilled at Confirm)
+         */
+        vehicle: {
+            tractorPlate: string
+            trailerPlate: string
+            driverName: string
+            driverPhone: string
+        }
     }
 
     export interface QualityMetrics {
@@ -31225,6 +31305,11 @@ export namespace interfaces {
         cover: TripCover | null
 
         /**
+         * Our carrier conditions the haulier accepted at Confirm (D27); null when none were set, or before
+         */
+        conditionsAccepted: ConditionsAcceptance | null
+
+        /**
          * The order changed after it was sent and is to be sent again: when, and what changed (Owl Council 3, R5 · S2)
          */
         orderChanged: {
@@ -31353,6 +31438,15 @@ export namespace interfaces {
      * called it off; OURS = our change; OTHER = none of these.
      */
     export type TripCancelCause = "HAULIER" | "CUSTOMER" | "OURS" | "OTHER"
+
+    /**
+     * The haulier's acceptance of our carrier conditions at Confirm (Owl Council 3, D27).
+     */
+    export interface ConditionsAcceptance {
+        version: number
+        at: string
+        by: string
+    }
 
     /**
      * A manager's release of a truck whose goods are worth more than its haulier's cover (Owl Council 3, D25).
@@ -31614,6 +31708,11 @@ export namespace interfaces {
          */
         adrSafetyAdviser: AdrSafetyAdviser
 
+        /**
+         * Our own carrier conditions (Owl Council 3, D27): accepted at Confirm once a text is set
+         */
+        carrierConditions: CarrierConditions
+
         version: number
         updatedAt: string | null
         /**
@@ -31817,6 +31916,20 @@ export namespace interfaces {
     /**
      * Waiting at a stop free of charge before the WAITING_TIME surcharge counts (Phase 6).
      */
+    /**
+     * Our own one-page carrier conditions (Owl Council 3, C5 · H8, D27), checked by a lawyer; text "" = none yet.
+     */
+    export interface CarrierConditions {
+        text: string
+        /**
+         * 0 = none set yet
+         */
+        version: number
+
+        savedAt: string | null
+        savedBy: string
+    }
+
     /**
      * The ADR safety adviser (ADR 1.8.3) the company names; all empty = not named yet.
      */

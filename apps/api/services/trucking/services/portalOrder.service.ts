@@ -21,7 +21,8 @@ import { cleanText } from "../lib/portalRules";
 import { actingFor, type PortalCaller } from "./portalAuth.service";
 import { consignmentService } from "./consignment.service";
 import { ltlService } from "./ltl.service";
-import { CONFIRM_BEFORE_POD, recordAnswer } from "./publicOrder.service";
+import { CONFIRM_BEFORE_POD, conditionsOf, recordAnswer, type ConfirmInput } from "./publicOrder.service";
+import { cleanConfirmDetails } from "../lib/consignmentRules";
 import { settingsService } from "./settings.service";
 import { transportOrderService } from "./transportOrder.service";
 import { assertNoPod, insertDocument, POD_ON_FILE_HAULIER, withStoredFile } from "./truckingDocument.service";
@@ -309,6 +310,9 @@ class PortalOrderService {
       vehicleText: vehicle ? `${vehicle.label}${vehicle.tailLift ? ", tail lift" : ""}` : "",
       plates: t ? platesText(t.tractorPlate, t.trailerPlate) : "",
       driver: t ? [t.driverName, t.driverPhone].filter((x) => x.trim()).join(", ") : "",
+      vehicle: { tractorPlate: t?.tractorPlate ?? "", trailerPlate: t?.trailerPlate ?? "", driverName: t?.driverName ?? "", driverPhone: t?.driverPhone ?? "" },
+      // Our carrier conditions to accept at Confirm (D27).
+      conditions: settings.carrierConditions.version > 0 && settings.carrierConditions.text ? { version: settings.carrierConditions.version, text: settings.carrierConditions.text } : null,
       confirmation: !t
         ? { status: "CONFIRMED", at: null, by: null }
         : t.confirmedAt
@@ -322,7 +326,7 @@ class PortalOrderService {
   }
 
   /** Confirm or reject a trip's transport order, once; a rejection needs the reason. */
-  async respond(caller: PortalCaller, id: string, input: { action: unknown; reason: unknown }): Promise<PortalOrder> {
+  async respond(caller: PortalCaller, id: string, input: ConfirmInput & { action: unknown; reason: unknown }): Promise<PortalOrder> {
     const o = await this.load(caller, id);
     const trip = o.trip;
     if (!trip) throw APIError.failedPrecondition("A partner delivery has no transport order to confirm");
@@ -331,7 +335,9 @@ class PortalOrderService {
     const reason = action === "REJECT" ? cleanText(input.reason, "Give the reason for rejecting", 3, MAX_REASON) : "";
     if (trip.confirmedAt || trip.rejectedAt) throw APIError.failedPrecondition("This transport order was already answered");
     const c = trip.kind === "FTL" ? (o.stops[0]?.c ?? null) : null;
-    await inTx((tx) => recordAnswer(tx, trip, c, action, caller.who, reason, "PORTAL"));
+    // A Confirm gives the truck and driver and accepts our conditions, as on the link (Owl Council 3, D27).
+    const details = action === "CONFIRM" ? cleanConfirmDetails(input, (await conditionsOf(trip.companyId))?.version ?? 0) : null;
+    await inTx((tx) => recordAnswer(tx, trip, c, action, caller.who, reason, "PORTAL", details));
     return this.get(caller, id);
   }
 

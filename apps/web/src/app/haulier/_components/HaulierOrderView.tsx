@@ -12,6 +12,7 @@ import { PORTAL_BADGE_TONE } from "../_lib/portalStyles";
 import { Bi } from "./Bi";
 import { HaulierPodForm } from "./HaulierPodForm";
 import { HaulierRespondForm } from "./HaulierRespondForm";
+import { HaulierOrderPdf } from "./HaulierOrderPdf";
 import { HaulierStopCard } from "./HaulierStopCard";
 import { PortalCard } from "./PortalCard";
 
@@ -59,7 +60,8 @@ export const HaulierOrderView = ({ token }: HaulierOrderViewProps) => {
           </Badge>
         </header>
 
-        {canRespond(order) && <HaulierRespondForm busy={isResponding} onRespond={respond} />}
+        {canRespond(order) && <HaulierRespondForm order={order} busy={isResponding} onRespond={respond} />}
+        <HaulierOrderPdf token={token} />
         {canUploadPod(order) && <HaulierPodForm busy={isUploading} onUpload={uploadPod} />}
         {!order.podUploaded && order.status !== "REJECTED" && (
           <p className="m-0 text-[13px] text-slate-500">

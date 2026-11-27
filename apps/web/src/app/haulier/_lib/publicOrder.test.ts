@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DELIVERED_AT_NEEDED, PUBLIC_STATUS, canRespond, canUploadPod, deliveredAtToSend, podFormProblem, podProblem, podWordProblem, respondProblem } from "./publicOrder";
+import { DELIVERED_AT_NEEDED, PUBLIC_STATUS, canRespond, canUploadPod, deliveredAtToSend, podFormProblem, podProblem, podWordProblem, respondProblem, confirmDraftOf, confirmProblem } from "./publicOrder";
 
 describe("haulier page", () => {
   it("names every status in Czech and English", () => {
@@ -55,5 +55,17 @@ describe("the haulier's word on its POD", () => {
     expect(podFormProblem({ ...f, deliveredAtNeeded: false })).toBeNull();
     expect(podFormProblem({ ...f, deliveredAt: "2026-10-15T08:30:00.000Z", word: null }, new Date("2026-10-15T10:00:00Z"))).toMatchObject({ en: "Say whether the document has remarks." });
     expect(podFormProblem({ ...f, deliveredAt: "2026-10-15T08:30:00.000Z" }, new Date("2026-10-15T10:00:00Z"))).toBeNull();
+  });
+});
+
+describe("what a Confirm gives (Owl Council 3, D27)", () => {
+  const draft = { tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr", driverPhone: "+420 603 111 222", acceptConditions: false };
+  it("asks the truck, the driver and the phone, and the conditions once we have them", () => {
+    expect(confirmProblem(draft, null)).toBeNull();
+    expect(confirmProblem({ ...draft, tractorPlate: " " }, null)?.en).toBe("Enter the truck's registration plate.");
+    expect(confirmProblem({ ...draft, driverPhone: "x" }, null)?.en).toMatch(/driver's phone/);
+    expect(confirmProblem(draft, { version: 2 })?.en).toBe("Accept our carrier conditions.");
+    expect(confirmProblem({ ...draft, acceptConditions: true }, { version: 2 })).toBeNull();
+    expect(confirmDraftOf({ tractorPlate: "1AB2345", trailerPlate: "", driverName: "", driverPhone: "" })).toMatchObject({ tractorPlate: "1AB2345", acceptConditions: false });
   });
 });

@@ -23,7 +23,7 @@ import {
   tripStatus,
 } from "../lib/consignmentRules";
 import { factsOf, moneyOf } from "../lib/consignmentView";
-import { cmrDoc, EMPTY_PARTY, platesText, transportOrderDoc } from "../lib/truckingDocs";
+import { cmrDoc, EMPTY_PARTY, platesText, transportOrderDoc, type OrderTerms } from "../lib/truckingDocs";
 import { asQuoteCompanyDetails, haulierParty, ourCompanyParty, type IssuerProfile, type QuoteCompanyDetails } from "../lib/truckingParties";
 import { haulierLinkUrl, linkExpiry, newToken } from "../lib/haulierToken";
 import { formatDay } from "../lib/format";
@@ -43,6 +43,7 @@ import { safetyAdviserNamed } from "../lib/settingsRules";
 import { coverRefusal } from "../lib/cover";
 import { SCREENING_UNREAD } from "../lib/haulierScreening";
 import { tripCoverOf } from "./cover.service";
+import { portalRepository } from "../repositories/portal.repository";
 import { haulierService } from "./haulier.service";
 import { consignmentService, owed } from "./consignment.service";
 import { tripService } from "./trip.service";
@@ -110,6 +111,17 @@ export async function ourCompany(as?: CallAs): Promise<DocParty> {
       }),
   ]);
   return profile || quote ? ourCompanyParty(profile, quote) : EMPTY_PARTY;
+}
+
+/** Whether the haulier has a live portal user: it then answers in the portal, and its orders carry no link (D27). */
+async function hasPortalUsers(companyId: string, haulierCustomerId: string): Promise<boolean> {
+  return (await portalRepository.usersOf(companyId, haulierCustomerId)).some((u) => u.status === "ACTIVE");
+}
+
+/** What the order's terms say: our conditions' version once set, and the portal for a haulier that works there (D27). */
+async function orderTermsOf(trip: Pick<TruckingTripRecord, "companyId" | "haulierCustomerId">): Promise<OrderTerms> {
+  const [{ carrierConditions }, portal] = await Promise.all([settingsService.get(trip.companyId), hasPortalUsers(trip.companyId, trip.haulierCustomerId)]);
+  return { conditionsVersion: carrierConditions.text ? carrierConditions.version : 0, portal };
 }
 
 /**
@@ -248,6 +260,7 @@ class TransportOrderService {
       pickupPin: pin,
       pinAsGiven,
       podLink,
+      terms: await orderTermsOf(trip),
     });
     return buildTransportOrderPdf(doc);
   }
@@ -293,9 +306,11 @@ class TransportOrderService {
     if ((await tripService.load(companyId, tripId)).kind !== "FTL") return this.sendLtl(actor, tripId, lang, pin, to, note);
     const { trip, c, settings, haulier } = await this.ready(actor, tripId);
     const our = await withDispatcher(await ourCompany(), companyId, actor.userID);
+    // A haulier with portal users answers there: its order carries no link (Owl Council 3, D27).
+    const portal = await hasPortalUsers(companyId, trip.haulierCustomerId);
     const { token, hash } = newToken();
     const expiresAt = linkExpiry(trip.plannedPickupDate);
-    const link = haulierLinkUrl(appUrl(), token);
+    const link = portal ? null : haulierLinkUrl(appUrl(), token);
     const bytes = await this.build(trip, c, lang, pin, link, haulier, settings.vehicleTypes, our);
     const file = pdfFile(`${trip.ref}.pdf`, bytes);
     // While e-mail is off every send is "recorded only"; a mail that fails later is recorded then.
@@ -307,7 +322,7 @@ class TransportOrderService {
     const sentRow = await withCopy(copy, () => inTx(async (tx) => {
       const locked = await tripRepository.lock(tx, companyId, trip.id);
       if (!locked || locked.cancelledAt || locked.version !== trip.version) throw APIError.aborted("The trip was changed by someone else. Reload and try again.");
-      await tripRepository.renewLink(tx, companyId, trip.id, hash, expiresAt);
+      if (link) await tripRepository.renewLink(tx, companyId, trip.id, hash, expiresAt);
       const sent = { ...locked, orderSentAt: now, rejectedAt: null };
       const row = await tripRepository.update(
         tx,
@@ -345,7 +360,7 @@ class TransportOrderService {
         payload: {
           changes: {},
           summary: `Transport order ${trip.ref} ${mailing ? "sent" : "marked as sent (recorded only)"}${to.length ? ` to ${to.join(", ")}` : ""}${pin ? " (PIN printed)" : ""}`,
-          facts: { recordedOnly: !mailing, to, pinPrinted: !!pin, language: lang, note, linkExpiresAt: expiresAt.toISOString() },
+          facts: { recordedOnly: !mailing, to, pinPrinted: !!pin, language: lang, note, ...(link ? { linkExpiresAt: expiresAt.toISOString() } : { portal: true }) },
         },
       });
       return row;
@@ -357,7 +372,13 @@ class TransportOrderService {
           to,
           cc: [],
           subject: fillOrderText(settings.transportOrder.emailSubject, texts),
-          text: [fillOrderText(settings.transportOrder.emailBody, texts), note, `Confirm the order and upload the POD: ${link}`].filter(Boolean).join("\n\n"),
+          text: [
+            fillOrderText(settings.transportOrder.emailBody, texts),
+            note,
+            link ? `Confirm the order and upload the POD: ${link}` : `Confirm the order and upload the POD in the haulier portal: ${appUrl()}/haulier/portal`,
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
           attachments: [{ filename: file.fileName, content: file.fileBase64 }],
           idempotencyKey: `${trip.id}:${sentRow.version}`,
         })
@@ -555,6 +576,7 @@ class TransportOrderService {
       pickupPin: pin,
       pinAsGiven,
       podLink: null,
+      terms: await orderTermsOf(trip),
     });
     return buildLtlTransportOrderPdf(doc);
   }

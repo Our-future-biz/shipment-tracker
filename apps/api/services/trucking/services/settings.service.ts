@@ -2,7 +2,7 @@ import { APIError } from "encore.dev/api";
 import { settingsRepository } from "../repositories/settings.repository";
 import type { TruckingSettingsRecord } from "../schemas/truckingSettings.schema";
 import type { TruckingSettings, TruckingSettingsInput } from "../interfaces/interfaces";
-import { cleanSettings, readSettings, settingsChanges } from "../lib/settingsRules";
+import { cleanSettings, nextConditions, readSettings, settingsChanges } from "../lib/settingsRules";
 import { requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { emailConfigured } from "../../../lib/email";
@@ -36,10 +36,12 @@ class SettingsService {
     companyId: string,
     userId: string,
     role: string,
-    input: Omit<TruckingSettingsInput, "hub" | "waitingFreeTime" | "adrSafetyAdviser"> & {
+    input: Omit<TruckingSettingsInput, "hub" | "waitingFreeTime" | "adrSafetyAdviser" | "carrierConditions"> & {
       hub?: TruckingSettingsInput["hub"];
       waitingFreeTime?: TruckingSettingsInput["waitingFreeTime"];
       adrSafetyAdviser?: TruckingSettingsInput["adrSafetyAdviser"];
+      /** The conditions' text; a changed one is the next version (D27); left out, they stay */
+      carrierConditionsText?: string;
     },
     version: number,
   ): Promise<TruckingSettings> {
@@ -47,11 +49,13 @@ class SettingsService {
     if (!Number.isInteger(version) || version < 0) throw APIError.invalidArgument("version must be the version you read (0 when none is saved yet)");
     const row = await settingsRepository.find(companyId);
     const stored = readSettings(row);
+    const { carrierConditionsText, ...rest } = input;
     const next = cleanSettings({
-      ...input,
+      ...rest,
       hub: input.hub ?? stored.hub,
       waitingFreeTime: input.waitingFreeTime ?? stored.waitingFreeTime,
       adrSafetyAdviser: input.adrSafetyAdviser ?? stored.adrSafetyAdviser,
+      carrierConditions: nextConditions(stored.carrierConditions, carrierConditionsText, await userName(userId), new Date()),
     });
     const cur = toSettings(row);
     if (cur.version !== version) throw APIError.aborted(SETTINGS_CONFLICT);

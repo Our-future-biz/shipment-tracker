@@ -36,6 +36,7 @@ const draftOf = (s: TruckingSettings): SettingsDraft => ({
   hub: { ...EMPTY_HUB, ...s.hub },
   waitingFreeMinutes: waitingFreeOf(s),
   adrSafetyAdviser: { ...NO_SAFETY_ADVISER, ...s.adrSafetyAdviser },
+  carrierConditionsText: s.carrierConditions?.text ?? "",
 });
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -210,6 +211,25 @@ export const TruckingSettingsView = () => {
           </div>
           <p className={`mt-3 mb-0 ${HINT}`}>
             A truck may wait this long at loading or unloading for free; beyond it, waiting time is charged per started 15 minutes (the tariff&apos;s waiting-time surcharge).
+          </p>
+        </SectionCard>
+
+        {/* Our own carrier conditions, the lawyer's text: accepted by the haulier at Confirm, the version kept (Owl Council 3, D27). */}
+        <SectionCard title="Our carrier conditions">
+          <Input.TextArea
+            aria-label="Carrier conditions"
+            disabled={!canEdit}
+            autoSize={{ minRows: 4, maxRows: 16 }}
+            maxLength={20000}
+            placeholder="Paste the one-page carrier conditions checked by the lawyer"
+            value={draft.carrierConditionsText}
+            onChange={(e) => set("carrierConditionsText", e.target.value)}
+          />
+          <p className={`mb-0 mt-2 ${HINT}`}>
+            {settings.carrierConditions?.version
+              ? `Version ${settings.carrierConditions.version}${settings.carrierConditions.savedBy ? `, saved by ${settings.carrierConditions.savedBy}` : ""}${settings.carrierConditions.savedAt ? ` on ${businessDateTime(settings.carrierConditions.savedAt)}` : ""}. `
+              : "None yet: orders refer to the SSL terms until the lawyer's text is pasted here. "}
+            Hauliers accept the conditions when they confirm an order, and the version they accepted is kept. A changed text is saved as the next version.
           </p>
         </SectionCard>
 

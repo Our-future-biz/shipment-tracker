@@ -3,27 +3,35 @@
 import { useState } from "react";
 import { apiErrorMessage } from "@/lib/api";
 import { rejectProblem } from "../_lib/portal";
+import { confirmDraftOf, confirmProblem, type ConfirmDraft } from "../_lib/publicOrder";
+import { ConfirmDetailsFields } from "./ConfirmDetailsFields";
 import { PORTAL_DANGER, PORTAL_INPUT, PORTAL_LABEL, PORTAL_PRIMARY, PORTAL_SECONDARY } from "../_lib/portalStyles";
 import { Bi } from "./Bi";
 import { PortalCard } from "./PortalCard";
 
 interface PortalRespondCardProps {
+  /** The truck and driver as we have them, and our conditions to accept (D27) */
+  vehicle: { tractorPlate: string; trailerPlate: string; driverName: string; driverPhone: string };
+  conditions: { version: number; text: string } | null;
   busy: boolean;
-  onRespond: (req: { action: "CONFIRM" | "REJECT"; reason: string }) => Promise<unknown>;
+  onRespond: (req: { action: "CONFIRM" | "REJECT"; reason: string } & Partial<ConfirmDraft>) => Promise<unknown>;
 }
 
 // Confirm or reject the order, once. The signed-in portal user is who answers; a rejection needs its reason.
-export const PortalRespondCard = ({ busy, onRespond }: PortalRespondCardProps) => {
+export const PortalRespondCard = ({ vehicle, conditions, busy, onRespond }: PortalRespondCardProps) => {
   const [rejecting, setRejecting] = useState(false);
+  const [draft, setDraft] = useState<ConfirmDraft>(() => confirmDraftOf(vehicle));
+  const confirmBlock = confirmProblem(draft, conditions);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const problem = rejecting ? rejectProblem(reason) : null;
 
   const handleSend = async (action: "CONFIRM" | "REJECT") => {
     if (action === "REJECT" && problem) return;
+    if (action === "CONFIRM" && confirmBlock) return;
     setError(null);
     try {
-      await onRespond({ action, reason: action === "REJECT" ? reason.trim() : "" });
+      await onRespond(action === "REJECT" ? { action, reason: reason.trim() } : { action, reason: "", ...draft });
     } catch (e) {
       setError(apiErrorMessage(e));
     }
@@ -31,6 +39,12 @@ export const PortalRespondCard = ({ busy, onRespond }: PortalRespondCardProps) =
 
   return (
     <PortalCard title={<Bi text={{ cs: "Potvrďte prosím objednávku", en: "Please confirm the order" }} />}>
+      {!rejecting && <ConfirmDetailsFields draft={draft} onChange={setDraft} conditions={conditions} />}
+      {!rejecting && confirmBlock && (draft.tractorPlate || draft.driverName) && (
+        <p className="mb-0 mt-2 text-[13px] text-red-600">
+          <Bi text={confirmBlock} />
+        </p>
+      )}
       {rejecting && (
         <label className="block">
           <span className={PORTAL_LABEL}>
@@ -69,7 +83,7 @@ export const PortalRespondCard = ({ busy, onRespond }: PortalRespondCardProps) =
           <>
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || !!confirmBlock}
               onClick={() => handleSend("CONFIRM")}
               className={`${PORTAL_PRIMARY} flex-1`}
             >

@@ -11,6 +11,7 @@ const draft: SettingsDraft = {
   hub: EMPTY_HUB,
   waitingFreeMinutes: { LTL: 30, FTL: 120 },
   adrSafetyAdviser: { name: "", phone: "", email: "" },
+  carrierConditionsText: "",
 };
 
 describe("the ADR safety adviser (Owl Council 3, C3)", () => {

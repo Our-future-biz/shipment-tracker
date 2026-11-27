@@ -210,7 +210,7 @@ describe("scope: a portal user sees and acts on its own haulier's orders only", 
     const notFound = { code: "not_found", message: ORDER_NOT_FOUND };
     for (const id of [own.trip.id, p.leg.id]) {
       await expect(portalOrderService.get(other, id)).rejects.toMatchObject(notFound);
-      await expect(portalOrderService.respond(other, id, { action: "CONFIRM", reason: "" })).rejects.toMatchObject(notFound);
+      await expect(portalOrderService.respond(other, id, { action: "CONFIRM", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" })).rejects.toMatchObject(notFound);
       await expect(portalOrderService.stamp(other, id, { kind: "LOADED", at: null })).rejects.toMatchObject(notFound);
       await expect(portalOrderService.transportOrder(other, id)).rejects.toMatchObject(notFound);
     }
@@ -348,7 +348,7 @@ describe("order views", () => {
       { kind: "margin_approved", consignmentId: c.id, at: new Date("2026-10-14T07:00:00Z"), id: "e2", payload: { changes: {}, summary: "Margin 12345 CZK approved" } },
       { kind: "consignment_updated", consignmentId: c.id, at: new Date("2026-10-14T07:30:00Z"), id: "e3", payload: { changes: {}, summary: "Internal note: call the boss" } },
     );
-    await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "" });
+    await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" });
     await portalOrderService.stamp(eva, t.id, { kind: "LOADED", at: null });
     const { history } = await portalOrderService.get(eva, t.id);
     expect(history.map((h) => h.text)).toEqual([expect.stringContaining(`${c.ref}: Picked up`), "Order confirmed", "Transport order sent"]);
@@ -368,7 +368,7 @@ describe("what each stop offers: Delivered and the POD only where the server tak
       [false, false],
     ]);
     await expect(portalOrderService.delivered(eva, t.id, c.id, { at: null, receiverName: "" })).rejects.toMatchObject({ message: "Stamp the pick-up first" });
-    await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "" });
+    await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" });
     expect(offers(await deliveryOf(t.id))).toEqual([false, true]);
     await portalOrderService.stamp(eva, t.id, { kind: "LOADED", at: null });
     expect(offers(await deliveryOf(t.id))).toEqual([true, true]);
@@ -394,7 +394,7 @@ describe("what each stop offers: Delivered and the POD only where the server tak
     expect(offers(await deliveryOf(t.id))).toEqual([false, false]);
     gateIn(a.id);
     expect(offers(await deliveryOf(t.id))).toEqual([true, false]);
-    await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "" });
+    await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" });
     expect(offers(await deliveryOf(t.id))).toEqual([true, true]);
   });
 
@@ -418,7 +418,7 @@ describe("what each stop offers: Delivered and the POD only where the server tak
 describe("confirm or reject, once (trips only)", () => {
   it("confirms an FTL order as the portal user: trip and consignment confirmed, an event by the haulier", async () => {
     const { trip: t, c } = await ftl();
-    const order = await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "" });
+    const order = await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" });
     expect(order.confirmation).toMatchObject({ status: "CONFIRMED", by: "Eva Malá (haulier)" });
     expect(tripOf(t.id)).toMatchObject({ status: "CONFIRMED", confirmedVia: "LINK", confirmedBy: "Eva Malá (haulier)" });
     expect(cOf(c.id)).toMatchObject({ status: "CONFIRMED", confirmedBy: "Eva Malá (haulier)" });
@@ -439,7 +439,7 @@ describe("confirm or reject, once (trips only)", () => {
 
   it("a partner delivery has nothing to confirm", async () => {
     const { leg } = await partner();
-    await expect(portalOrderService.respond(eva, leg.id, { action: "CONFIRM", reason: "" })).rejects.toMatchObject({ code: "failed_precondition" });
+    await expect(portalOrderService.respond(eva, leg.id, { action: "CONFIRM", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" })).rejects.toMatchObject({ code: "failed_precondition" });
   });
 });
 
@@ -505,7 +505,7 @@ describe("stamps through the trucking services' own checks", () => {
     await expect(portalOrderService.delivered(eva, t.id, a.id, { at: null, receiverName: "" })).rejects.toMatchObject({ message: expect.stringContaining("no gate-in") });
     gateIn(a.id);
     gateIn(b.id);
-    await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "" });
+    await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" });
     await portalOrderService.stamp(eva, t.id, { kind: "DEPARTED", at: null });
     const order = await portalOrderService.delivered(eva, t.id, a.id, { at: null, receiverName: "" });
     expect(order.stops[0]!.deliveredAt).toBe("2026-10-15T10:00:00.000Z");
@@ -549,7 +549,7 @@ describe("stamps through the trucking services' own checks", () => {
       code: "failed_precondition",
       message: "Confirm the transport order first: the POD can be uploaded once the order is confirmed.",
     });
-    await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "" });
+    await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" });
     await expect(portalOrderService.pod(eva, t.id, c.id, { fileName: "x.html", fileBase64: HTML, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" })).rejects.toMatchObject({ code: "invalid_argument" });
     expect(store.documents).toHaveLength(0);
     await portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" });

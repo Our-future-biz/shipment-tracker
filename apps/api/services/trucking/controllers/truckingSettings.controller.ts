@@ -41,6 +41,8 @@ interface TruckingSettingsUpdateRequest {
   waitingFreeTime?: WaitingFreeTime;
   /** The ADR safety adviser (name with a phone or an e-mail, or all empty); left out = the saved one stays */
   adrSafetyAdviser?: AdrSafetyAdviser;
+  /** Our carrier conditions' text (the lawyer's, D27); a changed text is the next version; left out = the saved ones stay */
+  carrierConditionsText?: string;
   /** The version read (0 when none is saved yet); a save on top of a newer one is refused with 409. */
   version: number;
 }

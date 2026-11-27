@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
-import { cleanSafetyAdviser, cleanSettings, DEFAULT_SETTINGS, readSettings, safetyAdviserNamed, SERVICE_LEVEL_CODES, settingsChanges } from "../lib/settingsRules";
+import { cleanSafetyAdviser, nextConditions, NO_CONDITIONS, cleanSettings, DEFAULT_SETTINGS, readSettings, safetyAdviserNamed, SERVICE_LEVEL_CODES, settingsChanges } from "../lib/settingsRules";
 import type { TruckingSettingsInput } from "../interfaces/interfaces";
 
 const clone = (): TruckingSettingsInput => JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
@@ -147,5 +147,17 @@ describe("the ADR safety adviser (Owl Council 3, C3)", () => {
     expect(() => cleanSafetyAdviser({ name: "Petr", phone: "", email: "petr" })).toThrow(/not an e-mail address/);
     expect(safetyAdviserNamed(readSettings({}).adrSafetyAdviser)).toBe(false);
     expect(safetyAdviserNamed({ name: "Petr", phone: "", email: "petr@ssl.cz" })).toBe(true);
+  });
+});
+
+describe("our carrier conditions (Owl Council 3, D27)", () => {
+  it("a changed text is the next version with who and when; the same text, or none sent, keeps it", () => {
+    const at = new Date("2026-11-27T08:00:00Z");
+    const v1 = nextConditions(NO_CONDITIONS, "  1. The carrier…  ", "Jana", at);
+    expect(v1).toEqual({ text: "1. The carrier…", version: 1, savedAt: "2026-11-27T08:00:00.000Z", savedBy: "Jana" });
+    expect(nextConditions(v1, "1. The carrier…", "Petr", at)).toBe(v1);
+    expect(nextConditions(v1, undefined, "Petr", at)).toBe(v1);
+    expect(nextConditions(v1, "1. The carrier, changed", "Petr", at)).toMatchObject({ version: 2, savedBy: "Petr" });
+    expect(() => nextConditions(v1, "x".repeat(20001), "Petr", at)).toThrow(/at most 20000/);
   });
 });

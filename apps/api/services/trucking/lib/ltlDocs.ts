@@ -1,6 +1,6 @@
 import { showPostcode } from "./rateEngine";
 import { formatNumber } from "./docFormat";
-import { deliveryStopOf, docLoad, docStop, loadingText, platesText, say, transportOrderDoc, transportOrderTerms, unloadByText, vehicleText } from "./truckingDocs";
+import { deliveryStopOf, docLoad, docStop, loadingText, platesText, say, transportOrderDoc, transportOrderTerms, unloadByText, vehicleText, type OrderTerms } from "./truckingDocs";
 import { TRIP_KIND_LABEL } from "./ltlRules";
 import type { DocLanguage, DocLoad, DocParty } from "./documentTypes";
 import type { LabelDoc, LtlTransportOrderDoc, ManifestDoc, ManifestRow, TransportOrderStop } from "./ltlDocumentTypes";
@@ -217,6 +217,8 @@ export interface LtlTransportOrderInput extends Omit<ManifestInput, "capacity" |
   /** No PIN: the order says the dispatcher gives it (the haulier portal's copy) */
   pinAsGiven?: boolean;
   podLink: string | null;
+  /** Our conditions and where the haulier answers (D27) */
+  terms?: OrderTerms;
 }
 
 /**
@@ -243,6 +245,7 @@ export function ltlTransportOrderDoc(i: LtlTransportOrderInput): LtlTransportOrd
     pickupPin: i.pickupPin,
     pinAsGiven: i.pinAsGiven,
     podLink: i.podLink,
+    terms: i.terms,
   });
   const stops: TransportOrderStop[] = i.legs.map((l) => {
     const c = l.consignment;
@@ -261,7 +264,7 @@ export function ltlTransportOrderDoc(i: LtlTransportOrderInput): LtlTransportOrd
     ...base,
     delivery: docStop(ends.to ?? hub),
     load,
-    terms: transportOrderTerms(i.language, { adr: load.adr, paymentDays: i.paymentDays, pinPrinted: !!i.pickupPin }),
+    terms: transportOrderTerms(i.language, { adr: load.adr, paymentDays: i.paymentDays, pinPrinted: !!i.pickupPin, ...i.terms }),
     stops,
     totals: totalsOf(loads),
   };

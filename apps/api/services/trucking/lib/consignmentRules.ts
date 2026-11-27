@@ -1,5 +1,6 @@
 import { APIError } from "encore.dev/api";
 import { businessMinutes, isRealYmd } from "../../../lib/businessDate";
+import { czechPhoneProblem } from "../../../lib/phone";
 import { chaseNotConfirmed, clockText, isLate, noShowFrom, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
 import type { ScreeningRead } from "./haulierScreening";
 import { nextWorkingDay } from "../../../lib/workingDays";
@@ -491,6 +492,38 @@ const promiseWords = (date: string | null, time: string | null) => (date ? `${we
 export function promiseUntoldText(changes: readonly PromiseChange[] | null | undefined): string | null {
   const last = [...(changes ?? [])].reverse().find((x) => !x.toldAt);
   return last ? `Promised day moved from ${promiseWords(last.from, last.fromTime)} to ${promiseWords(last.to, last.toTime)} (${last.reason}): tell the customer` : null;
+}
+
+// ---- what the haulier confirms (Owl Council 3, C5 · H8, D27) -------------------------------------
+
+/** The truck and driver the haulier gives at Confirm, and its acceptance of our conditions. */
+export interface ConfirmDetails {
+  tractorPlate: string;
+  trailerPlate: string;
+  driverName: string;
+  driverPhone: string;
+  /** The conditions' version accepted; 0 when none are set yet */
+  conditionsVersion: number;
+}
+
+export const CONDITIONS_NOT_ACCEPTED = "Accept our carrier conditions to confirm the order";
+
+/**
+ * What a Confirm must give (D27): the truck's plate, the driver's name and phone (the trailer's
+ * plate when there is one), and - once we have our own conditions - their acceptance.
+ */
+export function cleanConfirmDetails(input: { tractorPlate?: unknown; trailerPlate?: unknown; driverName?: unknown; driverPhone?: unknown; acceptConditions?: unknown }, conditionsVersion: number): ConfirmDetails {
+  const tractorPlate = normalisePlate(input.tractorPlate);
+  if (!tractorPlate) throw bad("Give the truck's registration plate");
+  const trailerPlate = normalisePlate(input.trailerPlate);
+  const driverName = typeof input.driverName === "string" ? input.driverName.trim() : "";
+  if (driverName.length < 2 || driverName.length > 100) throw bad("Give the driver's name");
+  const driverPhone = typeof input.driverPhone === "string" ? input.driverPhone.trim() : "";
+  if (!/^\+?[0-9 ()/-]{6,40}$/.test(driverPhone)) throw bad("Give the driver's phone, e.g. +420 777 123 456");
+  const czech = czechPhoneProblem(driverPhone);
+  if (czech) throw bad(`Driver phone: ${czech}`);
+  if (conditionsVersion > 0 && input.acceptConditions !== true) throw bad(CONDITIONS_NOT_ACCEPTED);
+  return { tractorPlate, trailerPlate, driverName, driverPhone, conditionsVersion };
 }
 
 // ---- sanctions screening (Owl Council 3, C7) -----------------------------------------------------

@@ -34,7 +34,8 @@ import { truckingDocumentRepository } from "../repositories/truckingDocument.rep
 import { truckingDocumentBucket } from "../storage/documentBucket";
 import { newToken } from "../lib/haulierToken";
 import { HAULIER_BLOCKED_LINK } from "../lib/portalRules";
-import { COMPANY, CUSTOMER, HAULIER, SERVICE_USER, SHIPMENT, TX, eventsOf, load, outboxOf, resetStore, stop, store } from "./truckingFakes";
+import { COMPANY, CUSTOMER, HAULIER, SERVICE_USER, SHIPMENT, TX, eventsOf, load, outboxOf, resetStore, stop, store, settings } from "./truckingFakes";
+import { CONDITIONS_NOT_ACCEPTED } from "../lib/consignmentRules";
 
 const SENDER = "00000000-0000-0000-0000-000000000003";
 const PDF = Buffer.from("%PDF-1.7\n%…").toString("base64");
@@ -140,7 +141,7 @@ describe("the link", () => {
 describe("confirm or reject, once", () => {
   it("confirms through the link: trip and consignment confirmed by the haulier", async () => {
     const { token, c } = await ordered();
-    const order = await publicOrderService.respond(token, { action: "CONFIRM", name: "Eva", reason: "" });
+    const order = await publicOrderService.respond(token, { action: "CONFIRM", name: "Eva", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" });
     expect(order.status).toBe("CONFIRMED");
     expect(store.trips[0]).toMatchObject({ status: "CONFIRMED", confirmedVia: "LINK", confirmedBy: "Eva (haulier)" });
     expect(store.consignments.find((x) => x.id === c.id)).toMatchObject({ status: "CONFIRMED", confirmedBy: "Eva (haulier)" });
@@ -148,6 +149,28 @@ describe("confirm or reject, once", () => {
       code: "failed_precondition",
       message: "This transport order was already answered",
     });
+  });
+
+  it("a Confirm gives the truck and the driver, and accepts our carrier conditions once we have them (Owl Council 3, C5 · H8, D27)", async () => {
+    const { token, c } = await ordered();
+    const truck = { tractorPlate: "1ab 2345", trailerPlate: "2CD6789", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" };
+    await expect(publicOrderService.respond(token, { action: "CONFIRM", name: "Eva", reason: "", ...truck, tractorPlate: "" })).rejects.toMatchObject({ message: "Give the truck's registration plate" });
+    await expect(publicOrderService.respond(token, { action: "CONFIRM", name: "Eva", reason: "", ...truck, driverPhone: "" })).rejects.toMatchObject({ code: "invalid_argument" });
+    const { settingsService } = await import("../services/settings.service");
+    const withConditions = { ...settings(), carrierConditions: { text: "1. The carrier…", version: 2, savedAt: "2026-11-27T08:00:00Z", savedBy: "Jana" } };
+    vi.mocked(settingsService.get).mockResolvedValue(withConditions);
+    expect((await publicOrderService.get(token)).conditions).toEqual({ version: 2, text: "1. The carrier…" });
+    await expect(publicOrderService.respond(token, { action: "CONFIRM", name: "Eva", reason: "", ...truck })).rejects.toMatchObject({ message: CONDITIONS_NOT_ACCEPTED });
+    const order = await publicOrderService.respond(token, { action: "CONFIRM", name: "Eva", reason: "", ...truck, acceptConditions: true });
+    expect(order.vehicle).toEqual({ tractorPlate: "1AB2345", trailerPlate: "2CD6789", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" });
+    expect(store.trips[0]).toMatchObject({ conditionsAccepted: { version: 2, by: "Eva (haulier)" } });
+    // The job learns the truck's plate; the history keeps the plate, never the driver's name or phone (C9).
+    expect(outboxOf("plate").map((r) => r.payload)).toContainEqual({ plateNumber: "1AB2345" });
+    const summary = (eventsOf("transport_order_confirmed")[0]!.payload as { summary: string }).summary;
+    expect(summary).toContain("truck 1AB2345 / 2CD6789, driver given; our carrier conditions v2 accepted");
+    expect(summary).not.toContain("Petr");
+    vi.mocked(settingsService.get).mockResolvedValue(settings());
+    void c;
   });
 
   it("a rejection needs the name and the reason, and shows on the worklist", async () => {

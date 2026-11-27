@@ -1,6 +1,6 @@
 import { api } from "encore.dev/api";
 import { publicOrderService } from "../services/publicOrder.service";
-import type { PublicTransportOrder } from "../interfaces/interfaces";
+import type { FileDownload, PublicTransportOrder } from "../interfaces/interfaces";
 
 // The haulier's page, without a login: the link's token is the only key. Every invalid, expired
 // or revoked link answers the same 404 "This link is no longer valid".
@@ -27,7 +27,30 @@ interface PublicTransportOrderRespondRequest {
   name: string;
   /** Required to reject */
   reason: string;
+  /** To confirm (Owl Council 3, D27): the truck's plate, the trailer's (when there is one), the driver's name and phone */
+  tractorPlate?: string;
+  trailerPlate?: string;
+  driverName?: string;
+  driverPhone?: string;
+  /** To confirm, once we have our own carrier conditions: they are accepted */
+  acceptConditions?: boolean;
 }
+
+interface PublicTransportOrderPdfRequest {
+  token: string;
+}
+
+interface PublicTransportOrderPdfResponse {
+  file: FileDownload;
+}
+
+// The order's PDF as the haulier keeps it: without the pick-up PIN and the link (Owl Council 3, D27).
+export const publicTransportOrderPdf = api(
+  { expose: true, auth: false, method: "GET", path: "/public/transport-orders/:token/pdf", sensitive: true },
+  async ({ token }: PublicTransportOrderPdfRequest): Promise<PublicTransportOrderPdfResponse> => {
+    return { file: await publicOrderService.pdf(token) };
+  },
+);
 
 // Confirm or reject the order, once.
 export const publicTransportOrderRespond = api(

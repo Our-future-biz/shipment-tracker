@@ -20,6 +20,7 @@ import type {
   TripCancelCause,
   PromiseChange,
   CoverRelease,
+  ConditionsAcceptance,
   TruckingDocumentKind,
 } from "../interfaces/interfaces";
 import type { AvizaceRecord } from "../interfaces/avizace.interfaces";
@@ -249,6 +250,8 @@ export const truckingTripTable = pgTable(
     orderCopies: jsonb("order_copies").$type<StoredOrderCopy[]>().notNull().default([]),
     /** A manager released goods worth more than the haulier's cargo cover (Owl Council 3, D25); null = none */
     coverRelease: jsonb("cover_release").$type<CoverRelease>(),
+    /** Our carrier conditions the haulier accepted at Confirm, the version kept (Owl Council 3, D27) */
+    conditionsAccepted: jsonb("conditions_accepted").$type<ConditionsAcceptance>(),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
     cancelledBy: text("cancelled_by"),
     cancelReason: text("cancel_reason"),

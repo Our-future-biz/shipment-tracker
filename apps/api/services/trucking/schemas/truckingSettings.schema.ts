@@ -3,6 +3,7 @@ import { pgTable, text, integer, jsonb, uniqueIndex } from "drizzle-orm/pg-core"
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import type {
   AdrSafetyAdviser,
+  CarrierConditions,
   ChargeableFactors,
   HubAddress,
   MarginFloor,
@@ -31,6 +32,8 @@ export const truckingSettingsTable = pgTable(
     waitingFreeTime: jsonb("waiting_free_time").$type<WaitingFreeTime>().notNull().default({ ltlMinutes: 30, ftlMinutes: 120 }),
     /** The ADR safety adviser (Owl Council 3, C3); empty until a manager names one */
     adrSafetyAdviser: jsonb("adr_safety_adviser").$type<AdrSafetyAdviser>().notNull().default({ name: "", phone: "", email: "" }),
+    /** Our carrier conditions (Owl Council 3, D27), versioned; empty until a manager pastes the lawyer's text */
+    carrierConditions: jsonb("carrier_conditions").$type<CarrierConditions>().notNull().default({ text: "", version: 0, savedAt: null, savedBy: "" }),
     version: integer("version").notNull().default(1),
     /** Display name of who saved last */
     updatedBy: text("updated_by").notNull().default(""),

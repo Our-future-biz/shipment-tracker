@@ -131,13 +131,24 @@ export const paymentTermsText = (language: DocLanguage, days: number) =>
  * liability as a forwarder and the carrier's, the ADR duty when the goods are dangerous, POD and
  * payment, confidentiality, and the PIN's secrecy when one is printed.
  */
-export function transportOrderTerms(language: DocLanguage, o: { adr: DocLoad["adr"]; paymentDays: number; pinPrinted: boolean }): string[] {
+export function transportOrderTerms(
+  language: DocLanguage,
+  o: { adr: DocLoad["adr"]; paymentDays: number; pinPrinted: boolean } & OrderTerms,
+): string[] {
+  // Our own carrier conditions once a manager has saved the lawyer's text (Owl Council 3, D27); the SSL terms until then.
+  const v = o.conditionsVersion ?? 0;
   const terms = [
-    say(
-      language,
-      "Objednávka se řídí Všeobecnými podmínkami Svazu spedice a logistiky České republiky (SSL) v platném znění; dopravce je přijímá potvrzením objednávky.",
-      "This order is governed by the General Terms and Conditions of the Association of Forwarding and Logistics of the Czech Republic (SSL), current version; the carrier accepts them by confirming the order.",
-    ),
+    v > 0
+      ? say(
+          language,
+          `Objednávka se řídí našimi přepravními podmínkami pro dopravce (verze ${v}), zobrazenými u objednávky; dopravce je přijímá potvrzením objednávky.`,
+          `This order is governed by our carrier conditions (version ${v}), shown with the order; the carrier accepts them by confirming the order.`,
+        )
+      : say(
+          language,
+          "Objednávka se řídí Všeobecnými podmínkami Svazu spedice a logistiky České republiky (SSL) v platném znění; dopravce je přijímá potvrzením objednávky.",
+          "This order is governed by the General Terms and Conditions of the Association of Forwarding and Logistics of the Czech Republic (SSL), current version; the carrier accepts them by confirming the order.",
+        ),
     say(
       language,
       "Jednáme jako zasílatel podle § 2471 a násl. zákona č. 89/2012 Sb., občanský zákoník. Dopravce odpovídá za zásilku od jejího převzetí do vydání příjemci podle § 2555 a násl. občanského zákoníku, u mezinárodní přepravy podle Úmluvy CMR.",
@@ -158,8 +169,8 @@ export function transportOrderTerms(language: DocLanguage, o: { adr: DocLoad["ad
   terms.push(
     say(
       language,
-      `Dopravce doloží doručení podepsaným dokladem (POD / CMR) a nahraje jej přes odkaz v této objednávce. Platba: ${paymentTermsText("cs", o.paymentDays)}.`,
-      `The carrier proves delivery with a signed POD / CMR and uploads it through the link in this order. Payment: ${paymentTermsText("en", o.paymentDays)}.`,
+      `Dopravce doloží doručení podepsaným dokladem (POD / CMR) a nahraje jej ${o.portal ? "v portálu dopravce" : "přes odkaz v této objednávce"}. Platba: ${paymentTermsText("cs", o.paymentDays)}.`,
+      `The carrier proves delivery with a signed POD / CMR and uploads it ${o.portal ? "in the haulier portal" : "through the link in this order"}. Payment: ${paymentTermsText("en", o.paymentDays)}.`,
     ),
     say(
       language,
@@ -173,6 +184,14 @@ export function transportOrderTerms(language: DocLanguage, o: { adr: DocLoad["ad
     );
   }
   return terms;
+}
+
+/** What the order's terms say of our conditions and where the haulier answers (Owl Council 3, D27). */
+export interface OrderTerms {
+  /** Our carrier conditions' version; 0 or left out = none yet (the SSL terms) */
+  conditionsVersion?: number;
+  /** The haulier works in the portal: no link on the order */
+  portal?: boolean;
 }
 
 /** "Agreed price" or "Tariff Bravo 2026 v3", with "excl. VAT". */
@@ -209,6 +228,8 @@ export interface TransportOrderInput {
   /** No PIN: the order says the dispatcher gives it (the haulier portal's copy) */
   pinAsGiven?: boolean;
   podLink: string | null;
+  /** Our conditions and where the haulier answers (D27) */
+  terms?: OrderTerms;
 }
 
 export function transportOrderDoc(i: TransportOrderInput): TransportOrderDoc {
@@ -234,7 +255,7 @@ export function transportOrderDoc(i: TransportOrderInput): TransportOrderDoc {
     pickupPin: i.pickupPin,
     pinAsGiven: !i.pickupPin && !!i.pinAsGiven,
     podLink: i.podLink,
-    terms: transportOrderTerms(i.language, { adr: load.adr, paymentDays: i.paymentDays, pinPrinted: !!i.pickupPin }),
+    terms: transportOrderTerms(i.language, { adr: load.adr, paymentDays: i.paymentDays, pinPrinted: !!i.pickupPin, ...i.terms }),
   };
 }
 

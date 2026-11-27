@@ -96,6 +96,10 @@ export interface PortalOrder {
   vehicleText: string;
   plates: string;
   driver: string;
+  /** The truck and driver as we have them, prefilled at Confirm (Owl Council 3, D27) */
+  vehicle: { tractorPlate: string; trailerPlate: string; driverName: string; driverPhone: string };
+  /** Our carrier conditions to accept at Confirm (D27); null while none are set */
+  conditions: { version: number; text: string } | null;
   confirmation: { status: "AWAITING" | "CONFIRMED" | "REJECTED"; at: string | null; by: string | null };
   stamps: { loaded: string | null; departed: string | null; arrived: string | null };
   /** Newest first */

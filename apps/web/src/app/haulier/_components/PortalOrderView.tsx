@@ -95,7 +95,7 @@ export const PortalOrderView = ({ id }: PortalOrderViewProps) => {
         )}
       </header>
 
-      {canRespond(order) && <PortalRespondCard busy={o.isResponding} onRespond={o.respond} />}
+      {canRespond(order) && <PortalRespondCard vehicle={order.vehicle} conditions={order.conditions} busy={o.isResponding} onRespond={o.respond} />}
 
       <PortalStampCard order={order} loadedAt={o.loadedAt} stampingKind={o.stampingKind} onStamp={o.stamp} />
 

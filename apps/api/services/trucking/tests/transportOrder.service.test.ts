@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The transport order and CMR run for real against in-memory repositories (truckingFakes); the
 // PDF builders are stand-ins that record the document they are given.
+// No portal users unless a test says so: the order carries the link (Owl Council 3, D27).
+vi.mock("../repositories/portal.repository", () => ({ portalRepository: { usersOf: vi.fn(async () => []) } }));
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({
@@ -269,6 +271,30 @@ describe("transport order: the document", () => {
     const { trip } = await planned();
     await transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" });
     expect(lastDoc().load.adr).toEqual({ un: "1203", className: "3", packingGroup: "II", shippingName: "UN 1203 MOTOR SPIRIT", tunnelCode: "D/E", quantity: "4 drums, 800 l" });
+  });
+
+  it("a haulier with portal users answers there: its order carries no link, and says so (Owl Council 3, D27)", async () => {
+    const { trip } = await planned();
+    const { portalRepository } = await import("../repositories/portal.repository");
+    vi.mocked(portalRepository.usersOf).mockResolvedValue([{ status: "ACTIVE" }] as never);
+    const res = await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    expect(res.haulierLink).toBeNull();
+    expect(store.links).toHaveLength(0);
+    expect(sentDoc().podLink).toBeNull();
+    expect(sentDoc().terms.join(" ")).toContain("uploads it in the haulier portal");
+    vi.mocked(portalRepository.usersOf).mockResolvedValue([]);
+  });
+
+  it("the order is governed by our carrier conditions once we have them, the SSL terms until then (D27)", async () => {
+    const { trip } = await planned();
+    await transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" });
+    expect(lastDoc().terms[0]).toContain("Association of Forwarding and Logistics");
+    const { settingsService } = await import("../services/settings.service");
+    const base = await settingsService.get(COMPANY);
+    vi.mocked(settingsService.get).mockResolvedValue({ ...base, carrierConditions: { text: "1. The carrier…", version: 3, savedAt: null, savedBy: "" } });
+    await transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" });
+    expect(lastDoc().terms[0]).toBe("This order is governed by our carrier conditions (version 3), shown with the order; the carrier accepts them by confirming the order.");
+    vi.mocked(settingsService.get).mockImplementation(async () => ({ ...base }));
   });
 
   it("refuses a malformed PIN and an unknown language", async () => {

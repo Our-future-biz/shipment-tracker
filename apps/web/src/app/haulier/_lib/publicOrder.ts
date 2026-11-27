@@ -85,3 +85,23 @@ export function deliveredAtToSend(fieldValue: string): string | null {
   const d = new Date(fieldValue);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
+
+/** What a Confirm gives (Owl Council 3, C5 · H8, D27): the truck, the trailer when there is one, the driver, and the acceptance of our conditions. */
+export interface ConfirmDraft {
+  tractorPlate: string;
+  trailerPlate: string;
+  driverName: string;
+  driverPhone: string;
+  acceptConditions: boolean;
+}
+
+export const confirmDraftOf = (v: { tractorPlate: string; trailerPlate: string; driverName: string; driverPhone: string }): ConfirmDraft => ({ ...v, acceptConditions: false });
+
+/** Why a Confirm cannot be sent yet, or null. */
+export function confirmProblem(d: ConfirmDraft, conditions: { version: number } | null): BiText | null {
+  if (!d.tractorPlate.trim()) return { cs: "Vyplňte SPZ tahače / vozidla.", en: "Enter the truck's registration plate." };
+  if (d.driverName.trim().length < 2) return { cs: "Vyplňte jméno řidiče.", en: "Enter the driver's name." };
+  if (!/^\+?[0-9 ()/-]{6,40}$/.test(d.driverPhone.trim())) return { cs: "Vyplňte telefon řidiče, např. +420 777 123 456.", en: "Enter the driver's phone, e.g. +420 777 123 456." };
+  if (conditions && !d.acceptConditions) return { cs: "Potvrďte souhlas s našimi přepravními podmínkami.", en: "Accept our carrier conditions." };
+  return null;
+}

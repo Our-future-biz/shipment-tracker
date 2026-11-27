@@ -1,6 +1,7 @@
 import { APIError } from "encore.dev/api";
 import type {
   AdrSafetyAdviser,
+  CarrierConditions,
   ChargeableFactors,
   MarginFloor,
   ServiceLevelCode,
@@ -97,6 +98,21 @@ export const DEFAULT_WAITING_FREE_TIME: WaitingFreeTime = { ltlMinutes: 30, ftlM
 
 export const NO_SAFETY_ADVISER: AdrSafetyAdviser = { name: "", phone: "", email: "" };
 
+export const NO_CONDITIONS: CarrierConditions = { text: "", version: 0, savedAt: null, savedBy: "" };
+export const MAX_CONDITIONS = 20000;
+
+/**
+ * The carrier conditions after a save that sends `text` (D27): the same text keeps its version; a
+ * changed one is the next version, with who and when. Left out (undefined), the saved ones stay.
+ */
+export function nextConditions(stored: CarrierConditions, text: string | undefined, by: string, at: Date): CarrierConditions {
+  if (text === undefined) return stored;
+  const clean = String(text).replace(/\r\n/g, "\n").trim();
+  if (clean.length > MAX_CONDITIONS) throw bad(`The carrier conditions can be at most ${MAX_CONDITIONS} characters long`);
+  if (clean === stored.text) return stored;
+  return { text: clean, version: stored.version + 1, savedAt: at.toISOString(), savedBy: by };
+}
+
 /** Named: a name and a way to reach them. */
 export const safetyAdviserNamed = (a: AdrSafetyAdviser | null | undefined) => !!a?.name.trim() && !!(a.phone.trim() || a.email.trim());
 
@@ -122,6 +138,7 @@ export const DEFAULT_SETTINGS: TruckingSettingsInput = {
   hub: EMPTY_HUB,
   waitingFreeTime: DEFAULT_WAITING_FREE_TIME,
   adrSafetyAdviser: NO_SAFETY_ADVISER,
+  carrierConditions: NO_CONDITIONS,
 };
 
 /** Largest loading length a vehicle may have: mega trailers and road trains (13.6 m is a standard trailer). */
@@ -237,6 +254,8 @@ export function cleanSettings(input: TruckingSettingsInput): TruckingSettingsInp
     hub: cleanHub(input.hub),
     waitingFreeTime: cleanWaitingFreeTime(input.waitingFreeTime),
     adrSafetyAdviser: cleanSafetyAdviser(input.adrSafetyAdviser),
+    // Worked out by nextConditions (the version follows the text); kept as given here.
+    carrierConditions: input.carrierConditions ?? NO_CONDITIONS,
   };
 }
 
@@ -259,6 +278,7 @@ export function readSettings(stored: Partial<TruckingSettingsInput> | null): Tru
     hub: stored.hub ?? EMPTY_HUB,
     waitingFreeTime: stored.waitingFreeTime ?? DEFAULT_WAITING_FREE_TIME,
     adrSafetyAdviser: stored.adrSafetyAdviser ?? NO_SAFETY_ADVISER,
+    carrierConditions: stored.carrierConditions ?? NO_CONDITIONS,
   };
 }
 

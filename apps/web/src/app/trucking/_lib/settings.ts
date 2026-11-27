@@ -17,6 +17,8 @@ export interface SettingsDraft {
   waitingFreeMinutes: WaitingFreeMinutes;
   /** The ADR safety adviser (Owl Council 3, C3) */
   adrSafetyAdviser: interfaces.AdrSafetyAdviser;
+  /** Our carrier conditions' text (D27); a changed text is saved as the next version */
+  carrierConditionsText: string;
 }
 
 export const NO_SAFETY_ADVISER: interfaces.AdrSafetyAdviser = { name: "", phone: "", email: "" };

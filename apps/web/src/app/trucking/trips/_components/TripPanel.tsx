@@ -137,6 +137,9 @@ export const TripPanel = ({ trip, actions, manager = false, linkToTrip = false, 
           <div>
             <Line k="Number" v={order?.number ?? ""} />
             <Line k="State" v={orderState} />
+            {trip.conditionsAccepted && (
+              <Line k="Our conditions" v={`Version ${trip.conditionsAccepted.version} accepted by ${trip.conditionsAccepted.by} ${businessDateTime(trip.conditionsAccepted.at)}`} />
+            )}
             <Line k={RECORDED_AS_SENT} v={sent ? `${businessDateTime(order?.sentAt)}${order?.sentBy ? ` · ${order.sentBy}` : ""}${order?.recordedOnly ? " · not e-mailed" : ""}` : ""} />
             <Line k="Pick-up PIN" v={order ? (order.pinPrinted ? "Printed on the order (not kept)" : "Not printed") : ""} />
             {/* The link itself is not kept (only its hash): it is in the PDF and was shown once to copy (T8/E1). */}

@@ -82,6 +82,8 @@ export interface TruckingSettings {
   waitingFreeTime: WaitingFreeTime;
   /** The company's named ADR safety adviser (Owl Council 3, C3): no ADR order goes out without one */
   adrSafetyAdviser: AdrSafetyAdviser;
+  /** Our own carrier conditions (Owl Council 3, D27): accepted at Confirm once a text is set */
+  carrierConditions: CarrierConditions;
   version: number;
   updatedAt: string | null;
   /** Display name */
@@ -335,6 +337,20 @@ export interface TruckingSettingsInput {
   hub: HubAddress;
   waitingFreeTime: WaitingFreeTime;
   adrSafetyAdviser: AdrSafetyAdviser;
+  carrierConditions: CarrierConditions;
+}
+
+/**
+ * Our own one-page carrier conditions (Owl Council 3, C5 · H8, D27), checked by a lawyer: printed on
+ * the order by reference and accepted by the haulier at Confirm, the version kept. text "" = none yet
+ * (the order then refers to the SSL terms as before). Each change of the text is a new version.
+ */
+export interface CarrierConditions {
+  text: string;
+  /** 0 = none set yet */
+  version: number;
+  savedAt: string | null;
+  savedBy: string;
 }
 
 /** The ADR safety adviser (ADR 1.8.3) the company names; all empty = not named yet. */
@@ -699,6 +715,13 @@ export type ConsignmentStatus =
   | "POD_RECEIVED"
   | "READY_TO_BILL"
   | "CANCELLED";
+/** The haulier's acceptance of our carrier conditions at Confirm (Owl Council 3, D27). */
+export interface ConditionsAcceptance {
+  version: number;
+  at: string;
+  by: string;
+}
+
 /** A manager's release of a truck whose goods are worth more than its haulier's cover (Owl Council 3, D25). */
 export interface CoverRelease {
   at: string;
@@ -1031,6 +1054,8 @@ export interface TripDetail {
   orderCopies: OrderCopy[];
   /** Its goods against the haulier's cargo cover (D25); null when it could not be read */
   cover: TripCover | null;
+  /** Our carrier conditions the haulier accepted at Confirm (D27); null when none were set, or before */
+  conditionsAccepted: ConditionsAcceptance | null;
   /** Set once the trip is cancelled: who, when, why and the cause (null when not asked) */
   cancellation: { at: string; by: string; reason: string; cause: TripCancelCause | null } | null;
 }
@@ -1090,6 +1115,10 @@ export interface PublicTransportOrder {
   status: "AWAITING_CONFIRMATION" | "CONFIRMED" | "REJECTED" | "DELIVERED";
   podUploaded: boolean;
   linkExpiresAt: string;
+  /** Our carrier conditions to accept at Confirm (D27); null while none are set */
+  conditions: { version: number; text: string } | null;
+  /** The truck and driver as we have them (prefilled at Confirm) */
+  vehicle: { tractorPlate: string; trailerPlate: string; driverName: string; driverPhone: string };
 }
 
 /**

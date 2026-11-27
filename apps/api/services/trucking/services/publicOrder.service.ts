@@ -7,8 +7,9 @@ import { HAULIER_BLOCKED_LINK } from "../lib/portalRules";
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
 import { appendEvent } from "../repositories/event.repository";
 import type { TruckingConsignmentRecord, TruckingHaulierLinkRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
-import type { PublicTransportOrder, Stop } from "../interfaces/interfaces";
-import { cleanHaulierPodWord, consignmentStatus, POD_DELIVERED_AT_NEEDED, stampTime, tripStatus } from "../lib/consignmentRules";
+import type { FileDownload, PublicTransportOrder, Stop } from "../interfaces/interfaces";
+import { cleanConfirmDetails, cleanHaulierPodWord, consignmentStatus, POD_DELIVERED_AT_NEEDED, stampTime, tripStatus, type ConfirmDetails } from "../lib/consignmentRules";
+import { settingsService } from "./settings.service";
 import { ltlTripStatus } from "../lib/ltlRules";
 import { factsOf } from "../lib/consignmentView";
 import { hashToken, looksLikeToken, tokenMatches } from "../lib/haulierToken";
@@ -19,6 +20,7 @@ import { truckingOutboxRepository } from "../repositories/truckingOutbox.reposit
 import { consignmentService, owed } from "./consignment.service";
 import { assertNoPod, insertDocument, POD_ON_FILE_HAULIER, withStoredFile } from "./truckingDocument.service";
 import { deliverDue } from "./truckingOutbox.service";
+import { transportOrderService } from "./transportOrder.service";
 
 // The haulier's page (no login): the transport order without the customer's prices, Confirm /
 // Reject once, and the POD upload. The link's token is 32 random bytes; only its SHA-256 is
@@ -39,7 +41,8 @@ interface Opened {
 
 const publicStop = ({ id: _id, siteId: _siteId, ...s }: Stop): PublicTransportOrder["pickup"] => s;
 
-export function publicOrder(o: Opened, podUploaded: boolean): PublicTransportOrder {
+/** `conditions`: our carrier conditions to accept at Confirm (D27), null while none are set. */
+export function publicOrder(o: Opened, podUploaded: boolean, conditions: { version: number; text: string } | null = null): PublicTransportOrder {
   const { trip, c, link } = o;
   const status: PublicTransportOrder["status"] = c.deliveredAt ? "DELIVERED" : trip.confirmedAt ? "CONFIRMED" : trip.rejectedAt ? "REJECTED" : "AWAITING_CONFIRMATION";
   return {
@@ -60,6 +63,8 @@ export function publicOrder(o: Opened, podUploaded: boolean): PublicTransportOrd
     status,
     podUploaded,
     linkExpiresAt: link.expiresAt.toISOString(),
+    conditions,
+    vehicle: { tractorPlate: trip.tractorPlate, trailerPlate: trip.trailerPlate, driverName: trip.driverName, driverPhone: trip.driverPhone },
   };
 }
 
@@ -76,12 +81,25 @@ export async function recordAnswer(
   who: string,
   reason: string,
   via: "LINK" | "PORTAL",
+  details: ConfirmDetails | null = null,
 ): Promise<void> {
   const companyId = trip.companyId;
   const now = new Date();
   const confirmedStatus = trip.kind === "FTL" ? tripStatus({ ...trip, confirmedAt: now }, c) : ltlTripStatus({ ...trip, confirmedAt: now });
+  // The truck and driver the haulier gives, and its acceptance of our conditions (Owl Council 3, D27).
+  const given = details
+    ? {
+        tractorPlate: details.tractorPlate,
+        trailerPlate: details.trailerPlate,
+        driverName: details.driverName,
+        driverPhone: details.driverPhone,
+        conditionsAccepted: details.conditionsVersion > 0 ? { version: details.conditionsVersion, at: now.toISOString(), by: who } : null,
+      }
+    : {};
   const values =
-    action === "CONFIRM" ? { confirmedAt: now, confirmedVia: "LINK" as const, confirmedBy: who, status: confirmedStatus } : { rejectedAt: now, rejectReason: reason };
+    action === "CONFIRM"
+      ? { confirmedAt: now, confirmedVia: "LINK" as const, confirmedBy: who, status: confirmedStatus, ...given }
+      : { rejectedAt: now, rejectReason: reason };
   const row = await tripRepository.update(tx, companyId, trip.id, values, { live: true, sent: true, unanswered: true });
   if (!row) throw APIError.failedPrecondition("This transport order was already answered");
   if (action === "CONFIRM" && trip.kind === "FTL" && c && !c.confirmedAt) {
@@ -92,8 +110,12 @@ export async function recordAnswer(
       { confirmedAt: now, confirmedBy: who, status: consignmentStatus({ ...factsOf(c, row), confirmedAt: now }) },
       { stampEmpty: "confirmed", tripId: trip.id },
     );
-    // The haulier's answer reaches the job as the service identity, like the POD does.
-    await truckingOutboxRepository.enqueue(tx, companyId, [owed(await serviceActor(companyId), c, "stamp", { stamp: "confirmed", at: now.toISOString() })]);
+    // The haulier's answer reaches the job as the service identity, like the POD does; with the truck's plate it gave.
+    const service = await serviceActor(companyId);
+    await truckingOutboxRepository.enqueue(tx, companyId, [
+      owed(service, c, "stamp", { stamp: "confirmed", at: now.toISOString() }),
+      ...(details?.tractorPlate ? [owed(service, c, "plate", { plateNumber: details.tractorPlate })] : []),
+    ]);
   }
   await appendEvent(tx, companyId, {
     kind: action === "CONFIRM" ? "transport_order_confirmed" : "transport_order_rejected",
@@ -105,10 +127,31 @@ export async function recordAnswer(
     payload: {
       changes: {},
       ...(reason ? { reason } : {}),
-      summary: action === "CONFIRM" ? `Transport order ${trip.ref} confirmed by the haulier` : `Transport order ${trip.ref} rejected by the haulier: ${reason}`,
-      facts: { via },
+      // The plate is the truck's; the driver's name and phone are not written into the history (C9).
+      summary:
+        action === "CONFIRM"
+          ? `Transport order ${trip.ref} confirmed by the haulier${details ? `, truck ${details.tractorPlate}${details.trailerPlate ? ` / ${details.trailerPlate}` : ""}, driver given` : ""}${
+              details && details.conditionsVersion > 0 ? `; our carrier conditions v${details.conditionsVersion} accepted` : ""
+            }`
+          : `Transport order ${trip.ref} rejected by the haulier: ${reason}`,
+      facts: { via, ...(details && details.conditionsVersion > 0 ? { conditionsVersion: details.conditionsVersion } : {}) },
     },
   });
+}
+
+/** What a Confirm sends besides the answer (D27). */
+export interface ConfirmInput {
+  tractorPlate?: unknown;
+  trailerPlate?: unknown;
+  driverName?: unknown;
+  driverPhone?: unknown;
+  acceptConditions?: unknown;
+}
+
+/** Our carrier conditions to accept at Confirm (D27); null while none are set. */
+export async function conditionsOf(companyId: string): Promise<{ version: number; text: string } | null> {
+  const { carrierConditions } = await settingsService.get(companyId);
+  return carrierConditions.version > 0 && carrierConditions.text ? { version: carrierConditions.version, text: carrierConditions.text } : null;
 }
 
 const name = (v: unknown, what: string, min: number, max: number): string => {
@@ -138,11 +181,16 @@ class PublicOrderService {
 
   async get(token: string): Promise<PublicTransportOrder> {
     const o = await this.open(token);
-    return publicOrder(o, await truckingDocumentRepository.hasPod(o.c.companyId, o.c.id));
+    const [pod, conditions] = await Promise.all([truckingDocumentRepository.hasPod(o.c.companyId, o.c.id), conditionsOf(o.trip.companyId)]);
+    return publicOrder(o, pod, conditions);
   }
 
-  /** Confirm or reject, once: a second answer is refused. A rejection needs the reason. */
-  async respond(token: string, input: { action: unknown; name: unknown; reason: unknown }): Promise<PublicTransportOrder> {
+  /**
+   * Confirm or reject, once: a second answer is refused. A rejection needs the reason; a Confirm
+   * the truck's plate, the driver's name and phone and - once we have our own conditions - their
+   * acceptance (Owl Council 3, C5 · H8, D27).
+   */
+  async respond(token: string, input: ConfirmInput & { action: unknown; name: unknown; reason: unknown }): Promise<PublicTransportOrder> {
     const o = await this.open(token);
     const { trip, c } = o;
     const action = input.action;
@@ -150,8 +198,15 @@ class PublicOrderService {
     const who = `${name(input.name, "Give your name", 2, MAX_NAME)} (haulier)`;
     const reason = action === "REJECT" ? name(input.reason, "Give the reason for rejecting", 3, MAX_REASON) : "";
     if (trip.confirmedAt || trip.rejectedAt) throw APIError.failedPrecondition("This transport order was already answered");
-    await inTx((tx) => recordAnswer(tx, trip, c, action, who, reason, "LINK"));
+    const details = action === "CONFIRM" ? cleanConfirmDetails(input, (await conditionsOf(trip.companyId))?.version ?? 0) : null;
+    await inTx((tx) => recordAnswer(tx, trip, c, action, who, reason, "LINK", details));
     return this.get(token);
+  }
+
+  /** The order's PDF as the haulier may keep it: without the pick-up PIN and the link (Owl Council 3, D27). */
+  async pdf(token: string): Promise<FileDownload> {
+    const o = await this.open(token);
+    return transportOrderService.haulierCopy(o.trip, await serviceActor(o.trip.companyId), "the haulier (link)");
   }
 
   /**
