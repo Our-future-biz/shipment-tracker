@@ -23,6 +23,7 @@ import {
   type Shipment,
 } from "../lib/rateEngine";
 import { assess, toProfile } from "./haulier.service";
+import { screeningsOf } from "./screeningRead";
 import { settingsService } from "./settings.service";
 import { fuelIndexService } from "./fuelIndex.service";
 import { customerNames } from "./tariff.service";
@@ -74,11 +75,13 @@ class RateService {
     const used = [standard, own, internal, ...buyTariffs].filter((t): t is TruckingTariffRecord => !!t);
 
     const buyOwners = buyTariffs.map((t) => t.ownerCustomerId!);
-    const [names, fxRate, profiles, liveHauliers] = await Promise.all([
+    const [names, fxRate, profiles, liveHauliers, screenings] = await Promise.all([
       customerNames(used.map((t) => t.ownerCustomerId)),
       used.some((t) => t.currency === "EUR") ? eurRate(day) : Promise.resolve(null),
       haulierRepository.findMany(companyId, buyOwners),
       buyOwners.length ? customers._internalHaulierList({ ids: buyOwners }).then((r) => r.hauliers) : Promise.resolve([]),
+      // A haulier the sanctions screening found is never offered (Owl Council 3, C7).
+      screeningsOf(buyOwners),
     ]);
     const profileOf = new Map(profiles.map((p) => [p.profile.customerId, toProfile(p)]));
     const haulierName = new Map(liveHauliers.map((h) => [h.id, h.companyName]));
@@ -135,7 +138,7 @@ class RateService {
         const priced = priceOn(t, level.code);
         if (!isPriced(priced)) continue;
         const profile = profileOf.get(owner) ?? null;
-        const { status, issues } = assess(profile, today);
+        const { status, issues } = assess(profile, today, screenings.get(owner));
         if (status === "blocked") {
           excluded.push({ customerId: owner, name, issues });
           continue;

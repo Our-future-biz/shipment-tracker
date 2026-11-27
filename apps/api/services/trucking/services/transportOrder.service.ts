@@ -41,6 +41,7 @@ import { truckingDocumentRepository } from "../repositories/truckingDocument.rep
 import { vettedProfile } from "../lib/haulierRules";
 import { safetyAdviserNamed } from "../lib/settingsRules";
 import { coverRefusal } from "../lib/cover";
+import { SCREENING_UNREAD } from "../lib/haulierScreening";
 import { tripCoverOf } from "./cover.service";
 import { haulierService } from "./haulier.service";
 import { consignmentService, owed } from "./consignment.service";
@@ -218,6 +219,8 @@ class TransportOrderService {
     // Goods worth more than the haulier's approved cargo cover are held until a manager releases them (D25).
     const cover = coverRefusal(await tripCoverOf(companyId, trip, [c]), trip.haulierName);
     if (cover) throw APIError.failedPrecondition(cover);
+    // No order goes to a haulier whose sanctions screening cannot be read now (a match blocks it above) (C7).
+    if (haulier.detail.issues.some((i) => i.code === "screening_unread")) throw APIError.failedPrecondition(`${trip.haulierName}: ${SCREENING_UNREAD}`);
     return { trip, c, settings, haulier };
   }
 
@@ -475,6 +478,7 @@ class TransportOrderService {
     // The truck's goods against the haulier's approved cargo cover (D25).
     const cover = coverRefusal(await tripCoverOf(companyId, trip, consignments), trip.haulierName);
     if (cover) throw APIError.failedPrecondition(cover);
+    if (haulier.detail.issues.some((i) => i.code === "screening_unread")) throw APIError.failedPrecondition(`${trip.haulierName}: ${SCREENING_UNREAD}`);
     return { trip, settings, haulier, docLegs, consignmentIds: consignments.map((c) => c.id) };
   }
 

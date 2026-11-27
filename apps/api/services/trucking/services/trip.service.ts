@@ -6,6 +6,7 @@ import { tripRepository } from "../repositories/trip.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { requireManager } from "../lib/roles";
 import { tripCoverOf } from "./cover.service";
+import { screeningsOf } from "./screeningRead";
 import { haulierRepository } from "../repositories/haulier.repository";
 import { truckingOutboxRepository, type TruckingOutboxInput } from "../repositories/truckingOutbox.repository";
 import { appendEvent, listEvents } from "../repositories/event.repository";
@@ -86,10 +87,10 @@ class TripService {
 
   /** Status and issues of the trips' hauliers today. */
   async haulierAssessments(companyId: string, ids: string[]): Promise<Map<string, HaulierAssessment>> {
-    const stored = await haulierRepository.findMany(companyId, [...new Set(ids)]);
+    const [stored, screenings] = await Promise.all([haulierRepository.findMany(companyId, [...new Set(ids)]), screeningsOf(ids)]);
     const byId = new Map(stored.map((s) => [s.profile.customerId, toProfile(s)]));
     const day = businessDay(new Date());
-    return new Map(ids.map((id) => [id, assess(byId.get(id) ?? null, day)]));
+    return new Map(ids.map((id) => [id, assess(byId.get(id) ?? null, day, screenings.get(id))]));
   }
 
   async get(actor: Actor, id: string): Promise<TripDetail> {

@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // The service runs for real against stand-ins for its repository, the settings and the
 // customers service (no database or Encore runtime under vitest).
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
-vi.mock("~encore/clients", () => ({ customers: { _internalHaulierList: vi.fn() } }));
+vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+// Screened clear unless a test says otherwise (Owl Council 3, C7).
+vi.mock("~encore/clients", () => ({ customers: { _internalHaulierList: vi.fn(), _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })) } }));
 const repo = vi.hoisted(() => ({ find: vi.fn(), listWithLaneCounts: vi.fn(), save: vi.fn() }));
 const portal = vi.hoisted(() => ({ revokeSessionsOfHaulier: vi.fn(async () => undefined) }));
 vi.mock("../repositories/portal.repository", () => ({ portalRepository: portal }));

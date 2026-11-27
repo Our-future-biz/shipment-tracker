@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({
-  customers: { _internalHaulierList: vi.fn() },
+  customers: { _internalHaulierList: vi.fn(), _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })) },
   shipments: { _internalShipmentBasics: vi.fn() },
   // The ČNB rate an EUR invoice's 50,000 CZK is counted at (none unless a test gives one).
   fx: { fxResolve: vi.fn(async () => ({ rate: null, date: "", fixingDate: null })) },
@@ -493,6 +493,20 @@ describe("approve and reject", () => {
     await expect(haulierInvoiceService.approve(manager, inv.id, "Again please")).rejects.toMatchObject({ code: "failed_precondition" });
     await expect(haulierInvoiceService.reject(manager, inv.id, "Too late now")).rejects.toMatchObject({ code: "failed_precondition" });
     expect(mem.events.at(-1)).toMatchObject({ kind: "haulier_invoice_approved", customerId: H, payload: { reason: "Waiting time agreed" } });
+  });
+
+  it("pays no haulier the sanctions screening found, or whose screening cannot be read: held, and refused at approval (C7)", async () => {
+    vi.mocked(customers._internalScreeningOf).mockResolvedValue({ parties: [{ id: H, companyName: "Bravo", result: "possible_match", screenedAt: new Date().toISOString() }] } as never);
+    const held = await haulierInvoiceService.create(user, invoice());
+    expect(held.status).not.toBe("APPROVED");
+    expect(held.holdReasons).toContainEqual(expect.stringContaining("its sanctions screening found a possible match"));
+    await expect(haulierInvoiceService.approve(manager, held.id, "Looks fine to me")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("possible match") });
+    vi.mocked(customers._internalScreeningOf).mockRejectedValue(new Error("customers down"));
+    await expect(haulierInvoiceService.approve(manager, held.id, "Looks fine to me")).rejects.toMatchObject({ message: expect.stringContaining("could not be read") });
+    vi.mocked(customers._internalScreeningOf).mockReset();
+    vi.mocked(customers._internalScreeningOf).mockImplementation((async ({ customerIds }: { customerIds: string[] }) => ({
+      parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })),
+    })) as never);
   });
 
   it("only a manager rejects, with a reason; the trip may then go on another invoice", async () => {

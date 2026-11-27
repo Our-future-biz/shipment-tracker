@@ -124,7 +124,13 @@ export type HaulierIssueCode =
   /** Insurance, licence, ADR or lanes changed since the approval: the approved values count until a manager approves the change */
   | "pending_approval"
   /** Approved before certificates were kept: one is missing */
-  | "missing_certificate";
+  | "missing_certificate"
+  /** Sanctions screening (Owl Council 3, C7): a match or a possible match blocks; not screened, due again or unread warns */
+  | "screening_match"
+  | "screening_possible_match"
+  | "not_screened"
+  | "screening_due"
+  | "screening_unread";
 
 /** The fields a manager approves with the certificates (Owl Council 3, D17, H5), as approved. */
 export interface VettedFields {

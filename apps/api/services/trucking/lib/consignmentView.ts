@@ -16,7 +16,7 @@ import type {
 } from "../interfaces/interfaces";
 import type { DeliveryException, WarehouseExceptionItem } from "../interfaces/avizace.interfaces";
 import type { TruckingConsignmentRecord, TruckingHaulierLinkRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
-import { approvalCovers, attentionReasons, marginOf, ownMargin, type ConsignmentFacts } from "./consignmentRules";
+import { approvalCovers, attentionReasons, marginOf, ownMargin, type ConsignmentFacts, type ScreeningFacts } from "./consignmentRules";
 import { legItem, ltlLegsOf } from "./ltlView";
 import { haulierCostOf, type CostPart, type LegRealCost } from "./haulierCost";
 import { avizaceNeeded } from "./avizaceRules";
@@ -77,6 +77,7 @@ export function listItem(
   openExceptions = 0,
   real: LegRealCost[] = [],
   holidays: readonly string[] = [],
+  screening?: ScreeningFacts,
 ): ConsignmentListItem {
   const money = moneyOf(c, trip, floor, legs, real);
   const liveTrip = trip && !trip.cancelledAt ? trip : null;
@@ -136,6 +137,7 @@ export function listItem(
         scope: c.scope,
         pickupTime: c.pickupTime,
         pickupWindowTo: c.pickup.windowTo ?? null,
+        screening,
       },
       today,
       now,
@@ -179,8 +181,9 @@ export function detail(
   warehouseExceptions: WarehouseExceptionItem[] = [],
   real: LegRealCost[] = [],
   holidays: readonly string[] = [],
+  screening?: ScreeningFacts,
 ): ConsignmentDetail {
-  const item = listItem(c, trip, floor, today, now, legs, exceptions.filter((e) => !e.closedAt).length, real, holidays);
+  const item = listItem(c, trip, floor, today, now, legs, exceptions.filter((e) => !e.closedAt).length, real, holidays, screening);
   const own = ownMargin(viewer.userId, c, trip);
   const stamps: Record<StampKind, { at: string; by: string } | null> = {
     confirmed: stamp(c.confirmedAt, c.confirmedBy),

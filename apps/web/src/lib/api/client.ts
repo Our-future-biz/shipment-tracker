@@ -21583,7 +21583,7 @@ export namespace interfaces {
         message: string
     }
 
-    export type HaulierIssueCode = "blocked" | "missing_insurance" | "insurance_expired" | "insurance_expiring" | "missing_licence" | "licence_expired" | "licence_expiring" | "vat_unreliable" | "vat_check_due" | "no_bank_account" | "not_approved" | "pending_approval" | "missing_certificate"
+    export type HaulierIssueCode = "blocked" | "missing_insurance" | "insurance_expired" | "insurance_expiring" | "missing_licence" | "licence_expired" | "licence_expiring" | "vat_unreliable" | "vat_check_due" | "no_bank_account" | "not_approved" | "pending_approval" | "missing_certificate" | "screening_match" | "screening_possible_match" | "not_screened" | "screening_due" | "screening_unread"
 
     /**
      * The fields a manager approves with the certificates (Owl Council 3, D17, H5), as approved.

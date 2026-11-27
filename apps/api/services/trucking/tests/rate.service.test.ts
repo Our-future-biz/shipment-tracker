@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("~encore/clients", () => ({
-  customers: { _internalHaulierList: vi.fn(), _internalCustomerPipelineList: vi.fn() },
+  customers: { _internalHaulierList: vi.fn(), _internalCustomerPipelineList: vi.fn(), _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })) },
   fx: { fxResolve: vi.fn() },
   holidays: { _internalHolidaysCzNational: vi.fn() },
 }));
@@ -184,6 +184,18 @@ describe("rate calculator", () => {
     expect(d1).toMatchObject({ marginCzk: 1500, marginPercent: 50, belowFloor: false });
     expect(d1.internal).toEqual({ reason: "No internal LTL tariff" });
     expect(fx.fxResolve).toHaveBeenCalledWith({ currency: "EUR", date: "2026-10-15" });
+  });
+
+  it("never offers a haulier the sanctions screening found (Owl Council 3, C7)", async () => {
+    vi.mocked(customers._internalScreeningOf).mockResolvedValueOnce({
+      parties: [
+        { id: H1, companyName: "Alfa", result: "clear", screenedAt: new Date().toISOString() },
+        { id: H2, companyName: "Bravo", result: "match", screenedAt: new Date().toISOString() },
+      ],
+    } as never);
+    const [d1] = (await rateService.rate(C, request())).results;
+    expect(d1.buy.map((b) => b.ownerName)).toEqual(["Alfa"]);
+    expect(d1.excluded.find((x) => x.customerId === H2)?.issues).toContainEqual(expect.objectContaining({ code: "screening_match", severity: "block" }));
   });
 
   it("puts a haulier with a preferred lane first, even when dearer", async () => {

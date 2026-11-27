@@ -1,6 +1,7 @@
 import { APIError } from "encore.dev/api";
 import { businessMinutes, isRealYmd } from "../../../lib/businessDate";
 import { chaseNotConfirmed, clockText, isLate, noShowFrom, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
+import type { ScreeningRead } from "./haulierScreening";
 import { nextWorkingDay } from "../../../lib/workingDays";
 import { isUuid } from "../../../lib/uuid";
 import { normaliseCzPostcode } from "./haulierRules";
@@ -418,6 +419,8 @@ export interface AttentionFacts extends ConsignmentFacts {
   scope?: ConsignmentScope;
   /** The Express hour it is promised by ("10:00") */
   promisedTime?: string | null;
+  /** The sanctions screening of the customer and the trip's haulier, before the pick-up (Owl Council 3, C7) */
+  screening?: ScreeningFacts;
   /** Moves of the promise, the customer to be told of the last untold one (D11) */
   promiseChanges?: PromiseChange[] | null;
   /** The order changed after it was sent and is not sent again yet: what changed (R5 · S2) */
@@ -490,6 +493,33 @@ export function promiseUntoldText(changes: readonly PromiseChange[] | null | und
   return last ? `Promised day moved from ${promiseWords(last.from, last.fromTime)} to ${promiseWords(last.to, last.toTime)} (${last.reason}): tell the customer` : null;
 }
 
+// ---- sanctions screening (Owl Council 3, C7) -----------------------------------------------------
+
+/** Where the customer and the trip's haulier stand on the sanctions screening ("unread": not asked). */
+export interface ScreeningFacts {
+  customer?: ScreeningRead;
+  haulier?: ScreeningRead;
+  haulierName: string;
+}
+
+const SCREENING_WORDS: Partial<Record<ScreeningRead, string>> = {
+  match: "its sanctions screening found a match",
+  possible_match: "its sanctions screening found a possible match",
+  none: "not screened against the sanctions lists",
+  due: "its sanctions screening is over a year old",
+};
+
+/** What Needs attention says of the screening before the pick-up; nothing when clear or not read. */
+export function screeningReasons(s: ScreeningFacts | undefined): string[] {
+  if (!s) return [];
+  const out: string[] = [];
+  const customer = s.customer ? SCREENING_WORDS[s.customer] : undefined;
+  if (customer) out.push(`Customer: ${customer}`);
+  const haulier = s.haulier ? SCREENING_WORDS[s.haulier] : undefined;
+  if (haulier) out.push(`${s.haulierName || "Haulier"}: ${haulier}`);
+  return out;
+}
+
 /** What the haulier's order says, as a change after sending names it (Owl Council 3, R5 · S2). */
 export const ORDER_FIELD_LABEL: Record<string, string> = {
   pickupDate: "pick-up date",
@@ -547,6 +577,7 @@ export function attentionReasons(c: AttentionFacts, today: string, now: Date, ho
   if (c.orderChanges && BEFORE_PICKUP.includes(c.status)) reasons.push(sendAgainText(c.orderChanges));
   const untold = promiseUntoldText(c.promiseChanges);
   if (untold) reasons.push(untold);
+  reasons.push(...screeningReasons(c.screening));
   // Ordered and not confirmed: on the day at once, for the next working day from 14:00 (R3, M7).
   if (c.status === "ORDERED" && !c.tripRejectedAt && c.scope !== "LTL") {
     const chase = chaseNotConfirmed(c.pickupDate, day);

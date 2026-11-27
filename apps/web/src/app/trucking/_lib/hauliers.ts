@@ -31,8 +31,12 @@ const CUSTOMER_FINANCE_ISSUES: ReadonlySet<interfaces.HaulierIssueCode> = new Se
  * register and bank account, else the haulier page (insurance, licence, blocked). Plan trip links
  * each warning there (User Council T10: "with a direct link to the field"; mock council S6-4).
  */
+const SCREENING_ISSUES: ReadonlySet<interfaces.HaulierIssueCode> = new Set(["screening_match", "screening_possible_match", "not_screened", "screening_due"]);
+
 export function issueFixHref(customerId: string, code: interfaces.HaulierIssueCode): string {
   const id = encodeURIComponent(customerId);
+  // The sanctions screening is kept in the Customer Database, on the company's overview (Owl Council 3, C7).
+  if (SCREENING_ISSUES.has(code)) return `/customers/${id}`;
   return CUSTOMER_FINANCE_ISSUES.has(code) ? `/customers/${id}?tab=finance` : `/trucking/hauliers/${id}`;
 }
 

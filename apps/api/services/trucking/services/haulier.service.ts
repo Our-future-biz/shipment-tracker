@@ -41,6 +41,8 @@ import {
 import { requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { settingsService } from "./settings.service";
+import { screeningsOf } from "./screeningRead";
+import { screeningIssues, type ScreeningRead } from "../lib/haulierScreening";
 import type { Actor } from "../../../lib/rbac";
 
 type CallAs = Pick<Actor, "userID" | "companyID" | "role">;
@@ -188,10 +190,12 @@ function approvalOf(r: TruckingHaulierProfileRecord, lanes: StoredProfile["lanes
  * rest count as a manager approved them (Owl Council 3, D17): one never approved is kept off trips, with what its prepared
  * profile still lacks said beside it.
  */
-export function assess(profile: HaulierProfile | null, today: string): { status: HaulierStatus; issues: HaulierIssue[] } {
-  const issues = !profile
-    ? NO_PROFILE_ISSUES
-    : [...approvalIssues(profile), ...haulierIssues(profile.vetted ? vettedProfile(profile) : profile, today)];
+/** `screening`: the haulier's sanctions screening (C7) when the caller read it; left out, nothing is said of it. */
+export function assess(profile: HaulierProfile | null, today: string, screening?: ScreeningRead): { status: HaulierStatus; issues: HaulierIssue[] } {
+  const issues = [
+    ...(!profile ? NO_PROFILE_ISSUES : [...approvalIssues(profile), ...haulierIssues(profile.vetted ? vettedProfile(profile) : profile, today)]),
+    ...screeningIssues(screening),
+  ];
   return { status: haulierStatus(issues), issues };
 }
 
@@ -228,8 +232,9 @@ class HaulierService {
     return company;
   }
 
-  private detail(company: HaulierCompanyItem, stored: StoredProfile | null): HaulierDetail {
+  private async detail(company: HaulierCompanyItem, stored: StoredProfile | null, as?: CallAs): Promise<HaulierDetail> {
     const profile = stored ? toProfile(stored) : defaultProfile(company.id);
+    const screening = (await screeningsOf([company.id], as)).get(company.id);
     return {
       customerId: company.id,
       companyName: company.companyName,
@@ -238,7 +243,7 @@ class HaulierService {
       city: company.city,
       country: company.country ?? "",
       profile,
-      ...assess(stored ? profile : null, today()),
+      ...assess(stored ? profile : null, today(), screening),
     };
   }
 
@@ -246,6 +251,7 @@ class HaulierService {
   async list(companyId: string, filter: { status?: HaulierStatus; search?: string }): Promise<HaulierListItem[]> {
     const [{ hauliers }, profiles] = await Promise.all([customers._internalHaulierList({}), haulierRepository.listWithLaneCounts(companyId)]);
     const byCustomer = new Map(profiles.map((x) => [x.profile.customerId, x]));
+    const screenings = await screeningsOf(hauliers.map((h) => h.id));
     const day = today();
     const search = filter.search?.trim().toLowerCase() ?? "";
     const items = hauliers.map((h): HaulierListItem => {
@@ -257,7 +263,7 @@ class HaulierService {
         ico: h.ico,
         city: h.city,
         hasProfile: !!profile,
-        ...assess(profile, day),
+        ...assess(profile, day, screenings.get(h.id)),
         insuranceValidTo: profile?.insuranceValidTo ?? null,
         licenceValidTo: profile && !profile.licenceUnlimited ? profile.licenceValidTo : null,
         adrCapable: profile?.adrCapable ?? false,
@@ -277,7 +283,7 @@ class HaulierService {
   /** `as`: who the Customer Database is asked as when the request has no app user (the haulier portal). */
   async get(companyId: string, customerId: string, as?: CallAs): Promise<HaulierDetail> {
     const company = await this.company(customerId, as);
-    return this.detail(company, await haulierRepository.find(companyId, customerId));
+    return this.detail(company, await haulierRepository.find(companyId, customerId), as);
   }
 
   /** Whether the haulier may be put on a trip today (no block issue), with all its issues. */
@@ -301,7 +307,7 @@ class HaulierService {
     const next = { ...checked, ...termsOf(cur) };
     if (cur.version !== version) throw APIError.aborted(HAULIER_CONFLICT);
     const changes = profileChanges(cur, next);
-    if (stored && !Object.keys(changes).length) return this.detail(company, stored);
+    if (stored && !Object.keys(changes).length) return await this.detail(company, stored);
     const by = await userName(userId);
     const { preferredLanes, ...values } = next;
     const saved = await haulierRepository.save(companyId, customerId, version, values, preferredLanes, {
@@ -418,7 +424,7 @@ class HaulierService {
       await bucket.remove(key).catch(() => undefined);
       throw APIError.aborted(HAULIER_CONFLICT);
     }
-    return this.detail(company, await haulierRepository.find(companyId, customerId));
+    return await this.detail(company, await haulierRepository.find(companyId, customerId));
   }
 
   /** A certificate's file. */
@@ -465,7 +471,7 @@ class HaulierService {
       },
     );
     if (!saved) throw APIError.aborted(HAULIER_CONFLICT);
-    return this.detail(company, await haulierRepository.find(companyId, customerId));
+    return await this.detail(company, await haulierRepository.find(companyId, customerId));
   }
 
   /** Manager only: keeps the haulier off trips until unblocked, with the reason. */

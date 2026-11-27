@@ -105,6 +105,9 @@ describe("profileProblems", () => {
 describe("where a haulier's issue is put right (mock council S6-4)", () => {
   it("sends the VAT register and bank account to the Customer Database's Finance tab, the rest to the haulier page", () => {
     expect(issueFixHref("c1", "no_bank_account")).toBe("/customers/c1?tab=finance");
+    // The sanctions screening is recorded on the company in the Customer Database (Owl Council 3, C7).
+    expect(issueFixHref("c1", "screening_match")).toBe("/customers/c1");
+    expect(issueFixHref("c1", "not_screened")).toBe("/customers/c1");
     expect(issueFixHref("c1", "vat_check_due")).toBe("/customers/c1?tab=finance");
     expect(issueFixHref("c1", "vat_unreliable")).toBe("/customers/c1?tab=finance");
     expect(issueFixHref("c1", "insurance_expiring")).toBe("/trucking/hauliers/c1");

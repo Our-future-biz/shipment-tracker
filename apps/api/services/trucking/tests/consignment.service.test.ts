@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({
-  customers: { customerGet: vi.fn() },
+  customers: { customerGet: vi.fn(), _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })) },
   shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn(), _internalShipmentRoadRetire: vi.fn() },
   quotes: { salesQuoteGet: vi.fn() },
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
@@ -626,6 +626,17 @@ describe("buy: real once a haulier invoice is approved", () => {
     store.realCosts = [{ legId: "leg-1", consignmentId: c.id, tripId: trip!.id, realCzk: 11900, invoiceNumber: "TEST-PINV-003" }];
     const d = await consignmentService.approveMargin(manager, c.id, "Haulier charged waiting time");
     expect(d).toMatchObject({ buyCzk: 11900, belowFloor: true, marginApproved: true, marginApproval: { marginCzk: 100 } });
+  });
+});
+
+describe("sanctions screening (Owl Council 3, C7)", () => {
+  it("refuses to book a customer the screening found, and warns before the pick-up when one is not screened", async () => {
+    vi.mocked(customers._internalScreeningOf).mockResolvedValueOnce({ parties: [{ id: CUSTOMER, companyName: "Alfa", result: "match", screenedAt: new Date().toISOString() }] } as never);
+    await expect(consignmentService.create(user, input())).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("its sanctions screening found a match") });
+    const { c } = await seed({}, { trip: true });
+    vi.mocked(customers._internalScreeningOf).mockResolvedValueOnce({ parties: [] } as never);
+    const [item] = (await consignmentService.list(user, {})).consignments.filter((x) => x.id === c.id);
+    expect(item!.needsAttention).toEqual(expect.arrayContaining(["Customer: not screened against the sanctions lists", "Bravo Trans: not screened against the sanctions lists"]));
   });
 });
 

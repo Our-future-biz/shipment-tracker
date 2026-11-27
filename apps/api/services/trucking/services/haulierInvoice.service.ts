@@ -74,6 +74,8 @@ import { isInternalDepartment } from "../lib/internalRules";
 import { checkUpload, type CheckedFile } from "../lib/truckingFiles";
 import { requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
+import { screeningsOf } from "./screeningRead";
+import { screeningStop } from "../lib/haulierScreening";
 import { toProfile } from "./haulier.service";
 import { deliverDue } from "./truckingOutbox.service";
 
@@ -341,6 +343,12 @@ function paidOnDay(value: unknown): string {
 /** Who entered or saved the invoice (and `also`, saving it now): none of them may approve its payment. */
 const savers = (inv: Pick<TruckingHaulierInvoiceRecord, "createdByUserId" | "enteredByUserIds">, also?: string): string[] =>
   [...new Set([inv.createdByUserId, ...inv.enteredByUserIds, also].filter((id): id is string => !!id))];
+
+/** A hold while the haulier's sanctions screening found a (possible) match or cannot be read (Owl Council 3, C7). */
+async function screeningHolds(haulierId: string, name: string): Promise<string[]> {
+  const stop = screeningStop((await screeningsOf([haulierId])).get(haulierId), name || "The haulier");
+  return stop ? [stop] : [];
+}
 
 class HaulierInvoiceService {
   /** The haulier's name in the Customer Database; not found when it is not a live haulier there. */
@@ -770,6 +778,7 @@ class HaulierInvoiceService {
     const { blockReasons, holdReasons, match, published } = this.assess(profile, clean, resolved, [actor.userID || null], party, [
       ...(await this.proofHolds(companyId, resolved)),
       ...papers,
+      ...(await screeningHolds(haulierId, haulierName)),
     ]);
     const by = await userName(actor.userID);
     const approved = match.status === "APPROVED";
@@ -842,7 +851,7 @@ class HaulierInvoiceService {
       resolved,
       [actor.userID || null, cur.invoice.createdByUserId, ...cur.invoice.enteredByUserIds],
       party,
-      [...(await this.proofHolds(companyId, resolved)), ...papers],
+      [...(await this.proofHolds(companyId, resolved)), ...papers, ...(await screeningHolds(haulierId, cur.invoice.haulierName))],
     );
     const by = await userName(actor.userID);
     const approved = match.status === "APPROVED";
@@ -900,6 +909,9 @@ class HaulierInvoiceService {
     const party = await this.vatParty(haulierId);
     const papers = approvalPapersRefusal({ hasCopy: !!cur.invoice.fileStorageKey, duzp: cur.invoice.duzp, vatPayer: vatPayer(party) });
     if (papers) throw APIError.failedPrecondition(papers);
+    // Nothing is paid to a haulier the sanctions screening found, or that cannot be read now (Owl Council 3, C7).
+    const [screened] = await screeningHolds(haulierId, cur.invoice.haulierName);
+    if (screened) throw APIError.failedPrecondition(screened);
     const by = await userName(actor.userID);
     // The real cost is planned before the transaction: the plan asks Shipments for the jobs'
     // departments, and the haulier's lock is not held while another service answers. What it is

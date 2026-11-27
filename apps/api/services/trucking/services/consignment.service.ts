@@ -41,6 +41,8 @@ import type { WarehouseExceptionItem } from "../interfaces/avizace.interfaces";
 import type { QuoteRoadPricing } from "../../quotes/interfaces/interfaces";
 import { addDays, businessDay, businessMinutes, isRealYmd } from "../../../lib/businessDate";
 import { isLate } from "../../../lib/roadWork";
+import { isScreeningHit } from "../../../lib/screening";
+import { screeningsOf } from "./screeningRead";
 import { promisedHourOf } from "../lib/settingsRules";
 import { nextWorkingDay } from "../../../lib/workingDays";
 import { isUuid } from "../../../lib/uuid";
@@ -48,6 +50,7 @@ import type { Actor } from "../../../lib/rbac";
 import { sameSalesReference } from "../../../lib/salesReference";
 import {
   agreedPriceChanged,
+  BEFORE_PICKUP,
   cleanFields,
   cleanPodCheck,
   cleanReason,
@@ -410,6 +413,11 @@ class ConsignmentService {
     const legs = ltl?.legs ?? [];
     const tripRefs = new Map([...(ltl?.tripOf.values() ?? [])].map((t) => [t.id, t.ref]));
     const shownTrip = ltl ? currentTrip(c.id, legs, ltl.tripOf) : trip;
+    // The customer's and the haulier's sanctions screening, before the pick-up (Owl Council 3, C7).
+    const liveShown = shownTrip && !shownTrip.cancelledAt ? shownTrip : null;
+    const early = BEFORE_PICKUP.includes(c.status) && !c.cancelledAt;
+    const screened = early ? await screeningsOf([c.customerId, ...(liveShown ? [liveShown.haulierCustomerId] : [])]) : null;
+    const screening = screened ? { customer: screened.get(c.customerId), haulier: liveShown ? screened.get(liveShown.haulierCustomerId) : undefined, haulierName: liveShown?.haulierName ?? "" } : undefined;
     return detail(
       c,
       shownTrip,
@@ -424,6 +432,7 @@ class ConsignmentService {
       warehouseExceptions,
       real,
       holidays,
+      screening,
     );
   }
 
@@ -490,6 +499,14 @@ class ConsignmentService {
     ]);
     const tripOf = new Map([...trips.map((t) => [t.id, t] as const), ...ltl.tripOf]);
     const tripFor = (c: TruckingConsignmentRecord) => (c.scope === "LTL" ? currentTrip(c.id, ltl.legs, ltl.tripOf) : c.tripId ? (tripOf.get(c.tripId) ?? null) : null);
+    // The sanctions screening of the customers and their hauliers, asked before the pick-up (Owl Council 3, C7).
+    const early = rows.filter((r) => BEFORE_PICKUP.includes(r.status) && !r.cancelledAt);
+    const screenings = await screeningsOf(early.flatMap((r) => [r.customerId, ...(tripFor(r) ? [tripFor(r)!.haulierCustomerId] : [])]));
+    const screeningFor = (c: TruckingConsignmentRecord) => {
+      if (!BEFORE_PICKUP.includes(c.status) || c.cancelledAt) return undefined;
+      const trip = tripFor(c);
+      return { customer: screenings.get(c.customerId), haulier: trip && !trip.cancelledAt ? screenings.get(trip.haulierCustomerId) : undefined, haulierName: trip?.haulierName ?? "" };
+    };
     const now = new Date();
     const flags: ViewFlags = {
       nextWorkingDay: nextWorkingDay(day, extraHolidays),
@@ -498,7 +515,7 @@ class ConsignmentService {
       avizacePending: new Set(rows.filter(avizacePending).map((c) => c.id)),
       selfDelivered: new Set(rows.filter((c) => c.scope === "LTL" && c.selfDelivered).map((c) => c.id)),
     };
-    const listed = rows.map((c) => listItem(c, tripFor(c), settings.marginFloor, day, now, ltl.legs, openExceptions.get(c.id) ?? 0, real, extraHolidays));
+    const listed = rows.map((c) => listItem(c, tripFor(c), settings.marginFloor, day, now, ltl.legs, openExceptions.get(c.id) ?? 0, real, extraHolidays, screeningFor(c)));
     // Job updates that failed or wait too long need attention too.
     return { items: await addUnsentReasons(companyId, listed), flags };
   }
@@ -708,6 +725,11 @@ class ConsignmentService {
     // LTL only for a company whose warehouse works in Warehouse Concept (Owl Council 3, D6): refused before a job is made.
     if (ltl) await assertLtlWarehouse();
     const customerName = await this.customerName(input.customerId);
+    // A customer the sanctions screening found is not booked (Owl Council 3, C7); one not screened warns on the worklist.
+    const screening = (await screeningsOf([input.customerId])).get(input.customerId);
+    if (screening && screening !== "unread" && isScreeningHit(screening)) {
+      throw APIError.failedPrecondition(`${customerName}: its sanctions screening found ${screening === "match" ? "a match" : "a possible match"} - a manager clears it in the Customer Database first`);
+    }
     const existingJob = input.shipmentId ? await this.job(input.shipmentId, input.customerId) : null;
     const priced = await this.price(companyId, input.customerId, f);
     // A quote priced from was checked with its price; one named at another price is checked here.
