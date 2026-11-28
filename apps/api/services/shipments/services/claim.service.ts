@@ -30,7 +30,7 @@ import {
   type CargoClaimInput,
 } from "../lib/cargoClaim";
 import { claimDeadlines, NO_DEADLINES, TIME_LIMITS_OFF, type ClaimTimeLimits } from "../lib/claimTimeLimits";
-import { closingStamps, costClaimColumns, isClosedStatus, type CostClaimInput } from "../lib/costClaim";
+import { changesClaimDecision, closingStamps, costClaimColumns, isClosedStatus, TRUCKING_CLAIM_REFUSAL, type CostClaimInput } from "../lib/costClaim";
 import { isDetailsManager } from "../lib/shipmentEditRule";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
 import { shipmentClaimRepository, type ClaimFields } from "../repositories/shipmentClaim.repository";
@@ -48,7 +48,9 @@ import { shipmentService } from "./shipment.service";
 // Holiday Cover or a manager (as the job's details are: a job nobody is named on is open to anyone -
 // lib/shipmentEditRule); its named owner - a claims clerk not on the job, say - changes that one
 // claim too (K23), but adds none and deletes none. A claim on costs stays open to every user of the company (D15: Accounts
-// Payable's "Raise claim" calls this same endpoint as the clerk). Either kind is deleted by a manager only. Its creation, every change of its status or owner and its
+// Payable's "Raise claim" calls this same endpoint as the clerk) - but a claim against a haulier raised in Trucking is a
+// manager's decision there, so its status, amount and currency are a manager's to change here (Test Council S7-02).
+// Either kind is deleted by a manager only. Its creation, every change of its status or owner and its
 // deletion are written into the job's history, in the same turn as the claim and the job's Claim
 // field (Yes while an OPEN claim stands), which is written into the history too when it changes.
 
@@ -302,6 +304,7 @@ class ClaimService {
       timeLimitsOn: limits.enabled,
       mayEdit,
       mayEditCost: true,
+      mayDecideTruckingClaims: isDetailsManager(actor.role),
       // K23: who may not change the job's cargo claims may still change those they own.
       ownedClaimIds: mayEdit ? [] : rows.filter((r) => ownsClaim(r, actor.userID)).map((r) => r.id),
       mayDelete: isDetailsManager(actor.role),
@@ -350,6 +353,11 @@ class ClaimService {
     const owner = existing.kind === "cargo" && parts.ownerUserId !== undefined ? await ownerOf(parts.ownerUserId) : {};
     const status = parts.status as AnyClaimStatus | undefined;
     const data: ClaimFields = { ...parts.text, ...parts.columns, ...owner, ...(status !== undefined ? { status } : {}) };
+    // Test Council S7-02: a claim raised in Trucking holds the haulier's invoice, and closed or lowered here the full
+    // price is paid - a manager decided it, and only a manager gives it up. Its reason and notes stay everybody's.
+    if (existing.truckingExceptionId && !isDetailsManager(actor.role) && changesClaimDecision(existing, data)) {
+      throw APIError.permissionDenied(TRUCKING_CLAIM_REFUSAL);
+    }
     const after = { ...existing, ...data } as ShipmentClaimRecord;
     if (existing.kind === "cargo") checkCargoState(after);
     // The status decides whether the stamps move.
@@ -360,6 +368,9 @@ class ClaimService {
       const locked = await shipmentClaimRepository.findClaim(existing.id, shipmentId, actor.companyID, tx, true);
       if (!locked) throw APIError.notFound("Claim not found");
       if (locked.status !== existing.status || locked.ownerUserId !== existing.ownerUserId) throw APIError.aborted(CLAIM_CHANGED_MEANWHILE);
+      // S7-02 judged again on the row as it is under the lock (Review 3): an amount a manager changed in the same
+      // moment is not written over by a user's save that sent the old amount "as it is".
+      if (locked.truckingExceptionId && !isDetailsManager(actor.role) && changesClaimDecision(locked, data)) throw APIError.permissionDenied(TRUCKING_CLAIM_REFUSAL);
       const saved = await shipmentClaimRepository.updateClaim(existing.id, shipmentId, actor.companyID, data, tx);
       if (!saved) throw APIError.notFound("Claim not found");
       const lines: Line[] = [];

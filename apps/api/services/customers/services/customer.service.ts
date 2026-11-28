@@ -277,6 +277,9 @@ const MANAGER_FIELDS = [
   "roles",
 ] as const satisfies readonly (keyof CustomerPatch)[];
 
+export const SUPPLIER_VAT_NUMBER_MANAGERS = "Only a manager can change the VAT number (DIČ) of a supplier";
+const sameVatNumber = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").replace(/\s+/g, "").toUpperCase() === (b ?? "").replace(/\s+/g, "").toUpperCase();
+
 /** The manager-only fields a patch writes; empty when a plain user may make it. */
 export function managerFieldsIn(patch: CustomerPatch): string[] {
   return MANAGER_FIELDS.filter((key) => patch[key] !== undefined);
@@ -647,6 +650,12 @@ class CustomerService {
     const row = fromCurrent
       ? await customerRepository.updateLocked(id, companyId, async (current) => {
           const locked = { ...values };
+          // A supplier's VAT number decides whether the VAT register's rules apply to what we pay it: cleared or changed, a
+          // Czech haulier's invoices were no longer checked against the register (Test Council S7-03). A manager's, like its
+          // bank accounts; judged on the row as it is now, under its lock.
+          if (locked.dic !== undefined && isSupplier(current.roles) && !sameVatNumber(locked.dic, current.dic) && !canManageSales(role)) {
+            throw APIError.permissionDenied(SUPPLIER_VAT_NUMBER_MANAGERS);
+          }
           if (addRoles.length) {
             // Each role kept once, the company's own first; unchanged when it has them all.
             const union = requireRoles([...(locked.roles ?? current.roles), ...addRoles]);

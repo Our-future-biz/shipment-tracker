@@ -6,7 +6,45 @@ import { ADDRESS_TYPES, type AddressItem, type AddressType } from "../interfaces
 import { toAddressItem } from "../lib/mappers";
 import { SITE_RACE, isSiteRace } from "../lib/addressSite";
 import { CUSTOMER_ICO_UNIQUE } from "../lib/registerNumber";
+import { canManageSales } from "../../../lib/salesPolicy";
+import { isSupplier, type CustomerRole } from "../interfaces/interfaces";
 import { customerService } from "./customer.service";
+
+export const SUPPLIER_SEAT_COUNTRY_MANAGERS = "Only a manager can change the country of a supplier's registered address";
+
+/**
+ * Whether this write is refused to its caller (Test Council S7-03): the country of a supplier's Registered address is
+ * copied onto the company (lib/seat), and that country decides whether the Czech VAT register's rules apply to what we
+ * pay it - a Czech haulier moved "abroad" was no longer checked against the register. So a write that leaves a supplier
+ * with a Registered address in another country than the company has now is a manager's, like its bank accounts.
+ * `seatCountry`: the country of the Registered address after the write; null when the address is not Registered then.
+ */
+export function seatCountryRefused(customer: { roles: readonly CustomerRole[]; country: string | null }, seatCountry: string | null, role: string | undefined): boolean {
+  if (role === undefined || seatCountry === null || canManageSales(role) || !isSupplier(customer.roles)) return false;
+  return seatCountry.trim().toUpperCase() !== (customer.country ?? "").trim().toUpperCase();
+}
+
+/**
+ * Refuses a plain user's change of an address that would give a supplier another seat country (Test Council S7-03;
+ * Review 3 R3A-2): asked by every write of an address a person makes - the Addresses tab and the Sites tab, which
+ * writes the same row. Only a write that CHANGES the seat's country is judged - the Registered address's country
+ * changed, or another address made Registered - so a seat whose country already differs from the company's (older
+ * data) stays anyone's to edit otherwise (Review 3, minor 1). `role` undefined: not a person's write.
+ */
+export async function assertSeatCountryKept(
+  companyId: string,
+  before: { customerId: string; types: readonly AddressType[]; country: string },
+  change: { country?: string; types?: readonly AddressType[] },
+  role: string | undefined,
+): Promise<void> {
+  if (role === undefined || canManageSales(role)) return;
+  const wasSeat = before.types.includes("Registered");
+  const isSeat = (change.types ?? before.types).includes("Registered");
+  const country = change.country ?? before.country;
+  const moved = change.country !== undefined && change.country.trim().toUpperCase() !== before.country.trim().toUpperCase();
+  if (!isSeat || !((wasSeat && moved) || !wasSeat)) return;
+  if (seatCountryRefused(await customerService.requireLive(before.customerId, companyId), country, role)) throw APIError.permissionDenied(SUPPLIER_SEAT_COUNTRY_MANAGERS);
+}
 
 export interface AddressInput {
   types: AddressType[];
@@ -80,8 +118,10 @@ class CustomerAddressService {
     return (await customerAddressRepository.findByCustomer(customerId, companyId)).map(toAddressItem);
   }
 
-  async create(companyId: string, customerId: string, input: AddressInput): Promise<AddressItem> {
-    await customerService.requireLive(customerId, companyId);
+  /** `role`: the caller's, when a person makes the write (the endpoints): a supplier's seat country is a manager's to change. */
+  async create(companyId: string, customerId: string, input: AddressInput, role?: string): Promise<AddressItem> {
+    const customer = await customerService.requireLive(customerId, companyId);
+    if (seatCountryRefused(customer, input.types.includes("Registered") ? input.country : null, role)) throw APIError.permissionDenied(SUPPLIER_SEAT_COUNTRY_MANAGERS);
     const row = await oneRegistered(() =>
       customerAddressRepository.createWithSeat(companyId, {
         customerId,
@@ -97,11 +137,17 @@ class CustomerAddressService {
   // `addTypes` instead of `types`: added to the types the address has when the write runs, under its row
   // lock. "Add to the Registered address" sent the whole list as the page had read it, so a Billing moved
   // to the address meanwhile ("Use for invoices") was taken off it again (review of system-23).
-  async update(id: string, companyId: string, input: AddressPatch): Promise<AddressItem> {
+  async update(id: string, companyId: string, input: AddressPatch, role?: string): Promise<AddressItem> {
     const { addTypes, ...fields } = input;
     if (addTypes !== undefined && fields.types !== undefined) throw APIError.invalidArgument("Send the types or the types to add, not both");
     const values = addressValues(fields);
     const added = addTypes === undefined ? null : addressTypes(addTypes);
+    // A plain user's write that would move a supplier's seat to another country is refused before anything is written
+    // (Test Council S7-03): the address as it is now, with the types and the country this write gives it.
+    if (values.country !== undefined || values.types !== undefined || added) {
+      const before = await customerAddressRepository.findLive(id, companyId);
+      if (before) await assertSeatCountryKept(companyId, before, { country: values.country, types: values.types ?? (added ? [...before.types, ...added] : undefined) }, role);
+    }
     const change = added ? (locked: { types: AddressType[] }) => ({ ...values, types: addressTypes([...locked.types, ...added]) }) : values;
     const row = await oneRegistered(() => customerAddressRepository.updateWithSeat(id, companyId, change), "update");
     if (!row) throw APIError.notFound("Address not found");

@@ -120,9 +120,24 @@ export function czechVatPayer(party: VatIdentity | null | undefined): boolean {
 }
 
 /**
+ * The haulier's VAT id and country as the server's rules read them (stricterIdentity; Test Council S7-03): today's,
+ * or - when those would switch the VAT register's rules off - the ones a manager approved the haulier with.
+ */
+export function ruledIdentity(today: VatIdentity, approved: VatIdentity | null | undefined): VatIdentity {
+  return approved && czechVatPayer(approved) && !czechVatPayer(today) ? approved : today;
+}
+
+/** "exported to Pohoda 5.11.2026 10:00", or who entered it there by hand and why (Review 3 R3A-3). */
+export function pohodaLine(inv: { pohodaByHand: { by: string; reason: string } | null }, when: string): string {
+  return inv.pohodaByHand ? `entered in Pohoda by hand, marked by ${inv.pohodaByHand.by} ${when}${inv.pohodaByHand.reason ? `: “${inv.pohodaByHand.reason}”` : ""}` : `exported to Pohoda ${when}`;
+}
+
+/**
  * What would block this invoice with this haulier, before it is saved (the server decides): the same
  * checks as BLOCKED, each with how to fix it. A Czech VAT payer (`party`) is paid only into a Czech
- * account published in the VAT register; the account rules do not apply to a haulier abroad.
+ * account published in the VAT register; a haulier abroad, or one that is no VAT payer, is not in the
+ * register - but its invoice's account must still be one on its list (Test Council S7-01: an account only
+ * the invoice names is how a redirected invoice gets paid).
  */
 export function vatBlockers(profile: ProfileChecks, bankAccount: string, party?: VatIdentity | null): { problem: string; fix: string }[] {
   const out: { problem: string; fix: string }[] = [];
@@ -133,11 +148,19 @@ export function vatBlockers(profile: ProfileChecks, bankAccount: string, party?:
       fix: "Check the VAT register; switch “Unreliable VAT payer” off in the haulier's VAT register card only when it is no longer listed",
     });
   }
-  if (!czechVatPayer(party)) return out;
+  if (!czechVatPayer(party)) {
+    if (bankAccount.trim() && !isPublishedAccount(bankAccount, profile.bankAccounts)) {
+      out.push({
+        problem: "The invoice's bank account is not one of the haulier's bank accounts on file",
+        fix: "Confirm the account with the haulier on a phone number we already have; a manager then adds it to the bank accounts on the haulier page",
+      });
+    }
+    return out;
+  }
   if (bankAccount.trim() && !isCzechAccount(bankAccount)) {
     out.push({
       problem: "The invoice's bank account is not a Czech account",
-      fix: "Ask the haulier for an invoice to its Czech account published in the VAT register. If it is no Czech VAT payer, correct its VAT id and country in the Customer Database",
+      fix: "Ask the haulier for an invoice to its Czech account published in the VAT register. If it is no Czech VAT payer, a manager corrects its VAT id and country in the Customer Database and approves the haulier again",
     });
     return out;
   }

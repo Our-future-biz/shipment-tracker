@@ -1,4 +1,4 @@
-import type { DeliveryException, ExceptionCause, ExceptionDecision, ExceptionKind, FailedReason } from "@/hooks/useTruckingControl";
+import type { DeliveryException, ExceptionCause, ExceptionClaimAgainst, ExceptionDecision, ExceptionKind, FailedReason } from "@/hooks/useTruckingControl";
 import type { ActionState, StatusChip } from "./consignments";
 
 // Delivery exceptions: what went wrong at delivery, who bears it and whether it is settled.
@@ -66,6 +66,20 @@ export function decisionState(decision: ExceptionDecision, amount: number | null
   if (!manager && (decision !== "ABSORB" || cost > 0)) return no("Only a manager can charge the customer, claim from the haulier or absorb a cost above 0");
   if (reason.trim().length < 3) return no("Give the reason");
   return yes;
+}
+
+/**
+ * What the Decide dialog says under "Claim from the haulier" (Test Council S9-01): whom the claim goes against - a
+ * no-show's own haulier, never the replacement - or why it cannot be raised in Trucking. `claim` undefined: not
+ * read yet (or not readable): the claim then waits, it is never saved blind.
+ */
+export function claimAgainstState(claim: ExceptionClaimAgainst | undefined, failed: boolean): { text: string; allowed: boolean } {
+  if (failed) return { text: "Whom the claim would be against could not be read: close this dialog and try again", allowed: false };
+  if (!claim) return { text: "Reading whom the claim would be against…", allowed: false };
+  if (claim.refusal || !claim.target) return { text: claim.refusal ?? "Nothing to claim against", allowed: false };
+  const { haulierName, ref, currency } = claim.target;
+  const where = `${ref.charAt(0).toLowerCase()}${ref.slice(1)}`;
+  return { text: `Claim from ${haulierName || "the haulier"} (${where})${currency ? `, in ${currency}` : ""}.`, allowed: true };
 }
 
 /** Whether an exception can be decided now. */

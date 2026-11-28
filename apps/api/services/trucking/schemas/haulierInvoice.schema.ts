@@ -66,6 +66,14 @@ export const truckingHaulierInvoiceTable = pgTable(
     /** The last export to Pohoda that carried it (Owl Council 3, D13); null = never exported */
     pohodaExportId: uuid("pohoda_export_id"),
     pohodaExportedAt: timestamp("pohoda_exported_at", { withTimezone: true }),
+    /**
+     * Who marked it "Entered in Pohoda by hand", and why (Review 3 R3A-3): a document the export leaves out (its figures
+     * do not add up, no ČNB rate) is booked by hand and could never get the export mark - it stayed in every month-end
+     * accrual and every later export pulled it in again. Marked, pohoda_exported_at is the day of the mark and no export
+     * carries it. Null = not marked.
+     */
+    pohodaByHandBy: text("pohoda_by_hand_by"),
+    pohodaByHandReason: text("pohoda_by_hand_reason"),
     /** What a manager did with a difference above the expected cost when approving (Owl Council 3, F8); null = none */
     differenceDecision: jsonb("difference_decision").$type<DifferenceDecision>(),
     rejectedAt: timestamp("rejected_at", { withTimezone: true }),
@@ -188,6 +196,8 @@ export const truckingPohodaExportTable = pgTable(
     fileSha256: text("file_sha256").notNull(),
     /** The file, base64 of its Windows-1250 bytes */
     fileBase64: text("file_base64").notNull(),
+    /** The documents it could not put in the file, with why (Review 3 R3A-3; Test Council S11-04): kept, not only said once in the dialog */
+    skipped: jsonb("skipped").$type<{ invoiceNumber: string; haulierName: string; kind: "INVOICE" | "CREDIT_NOTE"; reason: string }[]>().notNull().default([]),
     createdByUserId: uuid("created_by_user_id"),
     createdBy: text("created_by").notNull().default(""),
   },

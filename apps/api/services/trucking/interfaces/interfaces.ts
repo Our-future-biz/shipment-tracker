@@ -127,7 +127,7 @@ export type HaulierIssueCode =
   | "no_bank_account"
   /** Never approved by a manager with its certificates (Owl Council 3, D17): kept off trips */
   | "not_approved"
-  /** Insurance, licence, ADR or lanes changed since the approval: the approved values count until a manager approves the change */
+  /** Insurance, licence, ADR or lanes changed since the approval: a change for the worse counts at once, one for the better once a manager approves it */
   | "pending_approval"
   /** Approved before certificates were kept: one is missing */
   | "missing_certificate"
@@ -138,8 +138,20 @@ export type HaulierIssueCode =
   | "screening_due"
   | "screening_unread";
 
+/** The haulier's VAT id (DIČ) and country as the Customer Database had them when a manager approved the haulier (Test Council S7-03). */
+export interface VettedVatIdentity {
+  dic: string;
+  country: string;
+}
+
 /** The fields a manager approves with the certificates (Owl Council 3, D17, H5), as approved. */
 export interface VettedFields {
+  /**
+   * The VAT id and country the haulier was approved with (Test Council S7-03): the VAT register's rules for a Czech VAT
+   * payer keep applying to its invoices when these are changed in the Customer Database, until a manager approves the
+   * haulier again. Absent on a haulier approved before they were kept.
+   */
+  vatIdentity?: VettedVatIdentity;
   insurer: string;
   insurancePolicyNo: string;
   insuranceLimit: number | null;

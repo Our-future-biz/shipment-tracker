@@ -176,6 +176,100 @@ describe("exceptions", () => {
     await expect(exceptionService.create(user, picked.c.id, exception({ kind: "NO_SHOW", pieces: null }))).rejects.toMatchObject({ code: "failed_precondition", message: "The goods are picked up: the haulier came" });
   });
 
+  // Test Council S9-01: haulier A does not come, the dispatcher swaps to haulier B, a manager claims for the no-show.
+  const HAULIER_B = "00000000-0000-0000-0000-0000000000b7";
+  const swapToB = async (c: TruckingConsignmentRecord, tripA: { id: string }) => {
+    store.trips.find((t) => t.id === tripA.id)!.cancelledAt = new Date("2026-10-15T09:00:00Z");
+    const tripB = await tripRepository.insert(TX, {
+      companyId: COMPANY,
+      ref: "LCZ2026000002",
+      haulierCustomerId: HAULIER_B,
+      haulierName: "Charlie Sped",
+      plannedPickupDate: "2026-10-16",
+      status: "ORDERED",
+      orderSentAt: new Date("2026-10-15T09:30:00Z"),
+      buy: { source: "MANUAL", tariffId: null, tariffVersionId: null, versionNo: null, tariffName: "", serviceLevel: "D1", currency: "CZK", total: 9000, totalCzk: 9000, lines: [], ratedAt: "", overrideReason: "Rescue truck" },
+      buyCzk: 9000,
+    });
+    store.consignments.find((x) => x.id === c.id)!.tripId = tripB.id;
+    return tripB;
+  };
+  const noShow = () => exception({ kind: "NO_SHOW", pieces: null, amount: null, description: "Nobody came by 12:00" });
+
+  it("a claim for a no-show never goes against the replacement haulier: after the swap it is refused, and nothing is filed or held (S9-01)", async () => {
+    const { c, trip } = await seed({ status: "ORDERED", pickedUpAt: null });
+    const e = await exceptionService.create(user, c.id, noShow());
+    const tripB = await swapToB(c, trip!);
+    await expect(exceptionService.decide(manager, e.id, decide("CLAIM_HAULIER", { amount: 2500, currency: "CZK" }))).rejects.toMatchObject({
+      code: "failed_precondition",
+      message:
+        "Bravo Trans did not come and its trip LCZ2026000001 is cancelled: it sends no invoice a claim could be taken off. Raise the claim against Bravo Trans by hand in the job's Claims tab (Claim on costs), and choose another decision here",
+    });
+    expect(store.exceptions[0]).toMatchObject({ decision: "PENDING", claimTargetId: null, claimHaulierCustomerId: null });
+    expect(outboxOf("claim")).toEqual([]);
+    // Nothing stands against the replacement's trip: its invoice is matched at its full price.
+    const { exceptionRepository } = await import("../repositories/exception.repository");
+    expect(await exceptionRepository.claimsFor(COMPANY, [tripB.id, trip!.id])).toEqual([]);
+    // The dialog is told the same before the manager saves.
+    expect(await exceptionService.claimTargetOf(manager, e.id)).toEqual({ target: null, refusal: expect.stringContaining("Bravo Trans did not come and its trip LCZ2026000001 is cancelled") });
+    // The exception can still be decided another way and closed.
+    expect(await exceptionService.decide(manager, e.id, decide("ABSORB", { amount: 2500, currency: "CZK" }))).toMatchObject({ decision: "ABSORB" });
+  });
+
+  it("the same between the swap and the new plan: refused with the haulier's name, not 'nothing to claim against' (S9-01)", async () => {
+    const { c, trip } = await seed({ status: "ORDERED", pickedUpAt: null });
+    const e = await exceptionService.create(user, c.id, noShow());
+    store.trips.find((t) => t.id === trip!.id)!.cancelledAt = new Date("2026-10-15T09:00:00Z");
+    store.consignments.find((x) => x.id === c.id)!.tripId = null;
+    await expect(exceptionService.decide(manager, e.id, decide("CLAIM_HAULIER", { amount: 2500, currency: "CZK" }))).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: expect.stringContaining("Raise the claim against Bravo Trans by hand"),
+    });
+  });
+
+  it("a no-show whose haulier keeps the trip (it came the next day) is claimed against that trip and haulier, and the dialog names them (S9-01)", async () => {
+    const { c, trip } = await seed({ status: "ORDERED", pickedUpAt: null });
+    const e = await exceptionService.create(user, c.id, noShow());
+    expect(await exceptionService.claimTargetOf(user, e.id)).toEqual({ target: { haulierName: "Bravo Trans", ref: "Trip LCZ2026000001", currency: "CZK" }, refusal: null });
+    await exceptionService.decide(manager, e.id, decide("CLAIM_HAULIER", { amount: 2500, currency: "CZK" }));
+    expect(store.exceptions[0]).toMatchObject({ claimTargetKind: "TRIP", claimTargetId: trip!.id, claimHaulierCustomerId: HAULIER });
+    expect(outboxOf("claim")).toEqual([expect.objectContaining({ payload: expect.objectContaining({ haulierCustomerId: HAULIER, supplier: "Bravo Trans" }) })]);
+  });
+
+  it("an LTL pick-up run that did not come is claimed against the pick-up run, never the delivery run's haulier (S9-01)", async () => {
+    const { c, trip: pickupRun } = await seed({ status: "ORDERED", pickedUpAt: null, scope: "LTL", tripId: null });
+    const deliveryRun = await tripRepository.insert(TX, {
+      companyId: COMPANY,
+      ref: "LCZ2026000009",
+      kind: "DELIVERY_RUN",
+      haulierCustomerId: HAULIER_B,
+      haulierName: "Charlie Sped",
+      plannedPickupDate: "2026-10-17",
+      status: "ORDERED",
+      orderSentAt: new Date("2026-10-15T09:30:00Z"),
+      buy: { source: "MANUAL", tariffId: null, tariffVersionId: null, versionNo: null, tariffName: "", serviceLevel: "D1", currency: "CZK", total: 4000, totalCzk: 4000, lines: [], ratedAt: "", overrideReason: "Agreed" },
+      buyCzk: 4000,
+    });
+    store.ltlLegs.push(
+      { id: "00000000-0000-0000-0000-00000000aa01", companyId: COMPANY, consignmentId: c.id, kind: "PICKUP", seq: 1, tripId: pickupRun!.id, status: "PLANNED", haulierCustomerId: null, buy: null, deletedAt: null } as never,
+      { id: "00000000-0000-0000-0000-00000000aa02", companyId: COMPANY, consignmentId: c.id, kind: "DELIVERY", seq: 3, tripId: deliveryRun.id, status: "PLANNED", haulierCustomerId: null, buy: null, deletedAt: null } as never,
+    );
+    const e = await exceptionService.create(user, c.id, noShow());
+    expect(e).toMatchObject({ tripId: pickupRun!.id, haulierCustomerId: HAULIER });
+    expect(await exceptionService.claimTargetOf(manager, e.id)).toEqual({ target: { haulierName: "Bravo Trans", ref: "Trip LCZ2026000001", currency: "CZK" }, refusal: null });
+    await exceptionService.decide(manager, e.id, decide("CLAIM_HAULIER", { amount: 800, currency: "CZK" }));
+    expect(store.exceptions[0]).toMatchObject({ claimTargetKind: "TRIP", claimTargetId: pickupRun!.id, claimHaulierCustomerId: HAULIER });
+  });
+
+  it("any other exception is claimed against the consignment's trip as before, and the dialog names its haulier (S9-01)", async () => {
+    const { c } = await seed();
+    const e = await exceptionService.create(user, c.id, exception());
+    expect(await exceptionService.claimTargetOf(manager, e.id)).toEqual({ target: { haulierName: "Bravo Trans", ref: "Trip LCZ2026000001", currency: "CZK" }, refusal: null });
+    store.consignments.find((x) => x.id === c.id)!.tripId = null;
+    expect(await exceptionService.claimTargetOf(manager, e.id)).toEqual({ target: null, refusal: "Nothing to claim against: the consignment has no trip or partner delivery" });
+    await expect(exceptionService.decide(manager, e.id, decide("CLAIM_HAULIER", { amount: 100 }))).rejects.toMatchObject({ code: "failed_precondition", message: "Nothing to claim against: the consignment has no trip or partner delivery" });
+  });
+
   it("anyone may absorb nothing; absorbing an amount is a manager's", async () => {
     const { c } = await seed();
     const e = await exceptionService.create(user, c.id, exception({ amount: null }));

@@ -12,7 +12,9 @@ const ready = (over: Partial<GoFacts> = {}): GoFacts => ({
       { name: "Petr", role: "user", gone: false },
       { name: "Eva", role: "manager", gone: false },
       { name: "Lukas", role: "admin", gone: false },
+      { name: "Iva", role: "manager", gone: false, finance: true },
     ],
+    finance: [{ name: "Iva", role: "manager", gone: false }],
   },
   hauliers: ["A", "B", "C", "D"].map((name) => ({ name, status: "ok" as const, firstIssue: "", inUse: true })),
   contractLists: [
@@ -46,7 +48,7 @@ describe("ready for the go", () => {
     const off = goChecklist(ready({ switch: { mode: "off", cutoverDay: "", pilot: [] } }));
     expect(off.day).toBe("2026-11-27");
     expect(off.ready).toBe(false);
-    expect(off.items.filter((i) => i.state === "todo").map((i) => i.key)).toEqual(["switch", "pilot"]);
+    expect(off.items.filter((i) => i.state === "todo").map((i) => i.key)).toEqual(["switch", "pilot", "finance"]);
     expect(stateOf(ready({ settings: { savedAt: null, savedBy: null } }), "settings")).toMatchObject({ state: "todo", detail: expect.stringContaining("8 % / 300 CZK") });
     expect(stateOf(ready({ carrierConditions: false }), "conditions").state).toBe("todo");
     expect(stateOf(ready({ activeServiceLevels: 0 }), "levels").state).toBe("todo");
@@ -61,6 +63,30 @@ describe("ready for the go", () => {
     const gone = ready();
     gone.switch.pilot.push({ name: "Karel", role: "", gone: true });
     expect(stateOf(gone, "pilot")).toMatchObject({ state: "warn", lines: ["Karel: no longer a user who can work in Trucking"] });
+  });
+
+  // Test Council X-Q2 (a): finance works on Trucking's own pages, which only pilot people open.
+  it("holds the go until finance is named on the pilot list, and says when none of them is a manager", () => {
+    expect(stateOf(ready(), "finance")).toMatchObject({ state: "ok", detail: "1 named for the finance work, 1 of them a manager." });
+    // A manager who also does finance is still one of the desk's managers (Review 3, minor 6); a finance clerk is no dispatcher.
+    expect(stateOf(ready(), "pilot")).toMatchObject({ state: "ok", detail: "2 dispatchers and 3 managers named." });
+    const twoAndTwo = ready();
+    twoAndTwo.switch.pilot = [
+      { name: "Jana", role: "user", gone: false },
+      { name: "Petr", role: "user", gone: false },
+      { name: "Eva", role: "manager", gone: false },
+      { name: "Iva", role: "manager", gone: false, finance: true },
+      { name: "Ota", role: "user", gone: false, finance: true },
+    ];
+    expect(stateOf(twoAndTwo, "pilot")).toMatchObject({ state: "ok", detail: "2 dispatchers and 2 managers named." });
+    const desk = ready().switch.pilot.filter((p) => !p.finance);
+    const none = ready({ switch: { mode: "on", cutoverDay: "2027-01-11", pilot: desk, finance: [] } });
+    expect(stateOf(none, "finance")).toMatchObject({ state: "todo", detail: expect.stringContaining("Nobody is named for the finance work") });
+    expect(goChecklist(none).ready).toBe(false);
+    const clerk = ready({ switch: { mode: "on", cutoverDay: "2027-01-11", pilot: desk, finance: [{ name: "Ota", role: "user", gone: false }] } });
+    expect(stateOf(clerk, "finance")).toMatchObject({ state: "warn", detail: "1 named, none a manager: approving a payment, Mark paid and the Pohoda export are a manager's." });
+    const gone = ready({ switch: { mode: "on", cutoverDay: "2027-01-11", pilot: desk, finance: [{ name: "Iva", role: "", gone: true }] } });
+    expect(stateOf(gone, "finance")).toMatchObject({ state: "todo", lines: ["Iva: no longer a user who can work in Trucking"] });
   });
 
   it("counts the hauliers ready and names the others with their first issue; one not in use is left out", () => {

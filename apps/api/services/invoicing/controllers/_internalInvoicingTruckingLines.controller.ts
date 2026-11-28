@@ -5,7 +5,7 @@ import type { TruckingCostLine, TruckingLinesResult } from "../interfaces/interf
 
 interface TruckingLinesRequest {
   shipmentId: string;
-  /** "trucking:consignment:<id>" (selling lines) or "trucking:trip:<id>" (buying lines) */
+  /** The set: "trucking:consignment|trip|leg|internal|exception|trip-charges|recharge:<id>" or "trucking:trip:<id>:job:<id>" (utils/truckingLines checkSourceRef) */
   sourceRef: string;
   buying: TruckingCostLine[];
   selling: TruckingCostLine[];
@@ -17,7 +17,8 @@ interface TruckingLinesRequest {
  * Internal API of the trucking service: replaces the Costs Breakdown rows a consignment or trip
  * keeps on its job (soft delete + insert in one transaction). Selling rows already on an issued
  * invoice are kept as they are and counted in the answer; the difference to the new lines is
- * added as its own line ("<sourceRef>:diff:<n>") and answered. Empty lists remove the rows.
+ * added as its own line ("<sourceRef>:diff:<n>") and answered. Empty lists remove the rows. The quote's
+ * lines the set replaced are answered too (replacedQuoteLines), for the job's history.
  */
 export const _internalInvoicingTruckingLines = api(
   { expose: false, auth: true, method: "PUT", path: "/internal/invoicing/trucking-lines" },

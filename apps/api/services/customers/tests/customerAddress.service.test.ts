@@ -5,6 +5,7 @@ const addresses = vi.hoisted(() => ({
   updateWithSeat: vi.fn(),
   softDeleteWithSeat: vi.fn(),
   moveBilling: vi.fn(),
+  findLive: vi.fn(),
 }));
 const requireLive = vi.hoisted(() => vi.fn());
 // Logo links are signed with a secret, which needs the Encore runtime.
@@ -18,6 +19,7 @@ vi.mock("encore.dev/api", () => ({
     invalidArgument: (msg: string) => new Error(msg),
     alreadyExists: (msg: string) => new Error(msg),
     aborted: (msg: string) => new Error(msg),
+    permissionDenied: (msg: string) => new Error(msg),
   },
 }));
 
@@ -57,6 +59,53 @@ describe("customer addresses", () => {
     expect(item.types).toEqual(["Registered", "Pickup", "Delivery"]);
     await expect(customerAddressService.update("a1", COMPANY, { types: [] })).rejects.toThrow("Choose at least one type");
     expect(addresses.updateWithSeat).not.toHaveBeenCalled();
+  });
+
+  // Test Council S7-03: the Registered address's country is copied onto the company, and it decides whether the Czech
+  // VAT register's rules apply to what we pay a haulier.
+  it("leave the country of a supplier's registered address to a manager", async () => {
+    const REFUSED = "Only a manager can change the country of a supplier's registered address";
+    const haulier = { id: "c1", roles: ["haulier"], country: "CZ" };
+    requireLive.mockResolvedValue(haulier);
+    addresses.findLive.mockResolvedValue(row({ types: ["Registered"], country: "CZ" }));
+    addresses.updateWithSeat.mockResolvedValue(row({ types: ["Registered"] }));
+    addresses.createWithSeat.mockResolvedValue(row({ types: ["Registered"] }));
+
+    // The seat moved abroad, another address made the seat, a new seat in another country: a plain user's is refused.
+    await expect(customerAddressService.update("a1", COMPANY, { country: "sk" }, "user")).rejects.toThrow(REFUSED);
+    addresses.findLive.mockResolvedValue(row({ types: ["Pickup"], country: "SK" }));
+    await expect(customerAddressService.update("a1", COMPANY, { addTypes: ["Registered"] }, "user")).rejects.toThrow(REFUSED);
+    await expect(customerAddressService.update("a1", COMPANY, { types: ["Registered", "Pickup"] }, "user")).rejects.toThrow(REFUSED);
+    await expect(customerAddressService.create(COMPANY, "c1", { types: ["Registered"], street: "a", city: "b", postalCode: "c", country: "SK" }, "user")).rejects.toThrow(REFUSED);
+    expect(addresses.updateWithSeat).not.toHaveBeenCalled();
+    expect(addresses.createWithSeat).not.toHaveBeenCalled();
+
+    // A manager may; so may a plain user who leaves the seat's country alone, or edits another address.
+    await customerAddressService.update("a1", COMPANY, { addTypes: ["Registered"] }, "manager");
+    addresses.findLive.mockResolvedValue(row({ types: ["Registered"], country: "CZ" }));
+    await customerAddressService.update("a1", COMPANY, { street: "Nová 1" }, "user");
+    await customerAddressService.update("a1", COMPANY, { country: "CZ" }, "user");
+    addresses.findLive.mockResolvedValue(row({ types: ["Pickup"], country: "CZ" }));
+    await customerAddressService.update("a1", COMPANY, { country: "SK" }, "user");
+    await customerAddressService.create(COMPANY, "c1", { types: ["Registered"], street: "a", city: "b", postalCode: "c", country: "CZ" }, "user");
+    expect(addresses.updateWithSeat).toHaveBeenCalledTimes(4);
+
+    // Review 3, minor 1: a seat whose country already differs from the company's (older data) is not held against a
+    // plain user's ordinary edit - only a write that changes the seat's country is judged.
+    addresses.findLive.mockResolvedValue(row({ types: ["Registered"], country: "SK" }));
+    await customerAddressService.update("a1", COMPANY, { types: ["Registered", "Pickup"] }, "user");
+    await customerAddressService.update("a1", COMPANY, { country: "SK", street: "Nová 2" }, "user");
+    await expect(customerAddressService.update("a1", COMPANY, { country: "PL" }, "user")).rejects.toThrow(REFUSED);
+    expect(addresses.updateWithSeat).toHaveBeenCalledTimes(6);
+    addresses.updateWithSeat.mockClear();
+    addresses.updateWithSeat.mockResolvedValue(row({ types: ["Registered"] }));
+    for (let i = 0; i < 4; i++) await customerAddressService.update("a1", COMPANY, { street: "Nová 3" }, "user");
+
+    // A company that is a customer only keeps its addresses anyone's to edit.
+    requireLive.mockResolvedValue({ id: "c1", roles: ["customer"], country: "CZ" });
+    addresses.findLive.mockResolvedValue(row({ types: ["Registered"], country: "CZ" }));
+    await customerAddressService.update("a1", COMPANY, { country: "SK" }, "user");
+    expect(addresses.updateWithSeat).toHaveBeenCalledTimes(5);
   });
 
   it("can't be added under a customer that isn't live in the company", async () => {

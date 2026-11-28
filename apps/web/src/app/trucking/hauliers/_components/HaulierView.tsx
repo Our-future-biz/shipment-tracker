@@ -359,7 +359,7 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
                   The Czech VAT register is read automatically when an invoice is approved, before a payment is noted and once a day for every haulier we owe (by hand
                   when it is out of reach); a check older than 30 days shows a warning, and a payment is approved and paid only with a check made on or after the
                   invoice&apos;s DUZP and within the last 7 days. A haulier invoice is blocked while the haulier is an unreliable VAT payer, its account is not
-                  published, or the invoice&apos;s account is not one listed here; a Czech VAT payer is paid only into a Czech account. For 30 days after an account is
+                  published, or the invoice&apos;s account is not one listed here (any haulier&apos;s, also one abroad or without a VAT id); a Czech VAT payer is paid only into a Czech account. For 30 days after an account is
                   added - and always when the user who added it enters the invoice - an exact match waits for a manager&apos;s approval.
                 </p>
               </div>

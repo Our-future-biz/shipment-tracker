@@ -46,7 +46,12 @@ export interface ReceivedDoc {
   partner: ReceivedParty;
   /** What it charges for, each net in its currency (the trips and deliveries) */
   lines: { text: string; net: number }[];
+  /** Why it must not be paid for now, said first in the internal note (Test Council S10-02); absent when it may */
+  doNotPay?: string;
 }
+
+/** The haulier's sanctions screening found a (possible) match: the document is booked, and marked so nobody pays it from the bank (Test Council S10-02). */
+export const DO_NOT_PAY_SCREENING = "NEPLATIT – sankční kontrola";
 
 const cents = (n: number) => Math.round(n * 100);
 const money = (n: number) => {
@@ -109,7 +114,7 @@ function writeDoc(x: Xml, d: ReceivedDoc) {
   if (p.country && p.country !== "CZ") x.ref("typ:country", p.country);
   x.close("typ:address").close("inv:partnerIdentity");
   x.open("inv:paymentType").leaf("typ:paymentType", "draft").close("inv:paymentType");
-  x.leaf("inv:intNote", `${credit ? "Dobropis" : "Faktura"} dopravce ${d.invoiceNumber} ze Shipment Tracker${home ? "" : `; kurz ČNB k DUZP 1 ${d.currency} = ${rateText(d.rate!)} CZK`}`);
+  x.leaf("inv:intNote", `${d.doNotPay ? `${d.doNotPay}; ` : ""}${credit ? "Dobropis" : "Faktura"} dopravce ${d.invoiceNumber} ze Shipment Tracker${home ? "" : `; kurz ČNB k DUZP 1 ${d.currency} = ${rateText(d.rate!)} CZK`}`);
   x.close("inv:invoiceHeader");
 
   // Items: one per trip or delivery, its net as a single price without VAT; or one for the whole net.

@@ -195,7 +195,11 @@ export function AccountsPayableView() {
           <KpiTile
             label="Expected"
             value={totals ? <Amounts list={totals.expected} /> : "—"}
-            hint={counts ? `${counts.expected} estimates, no invoice yet` : undefined}
+            hint={
+              counts
+                ? `${counts.expected} estimates, no invoice yet${data?.expected.some((e) => e.fromTrucking) ? "; Trucking's are accrued in Trucking → Month-end, not in this total" : ""}`
+                : undefined
+            }
             onClick={() => setTab("expected")}
           />
           {/* An open claim holds the invoice's payment until it is settled or withdrawn (D15). */}

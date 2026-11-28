@@ -30,7 +30,8 @@ const company = (id: string, companyName: string) => ({ id, companyName, ico: "1
 
 /** A stored profile row approved as it stands (Owl Council 3, D17): its vetted values are its own fields and lanes. */
 const approved = <T extends Record<string, unknown>>(row: T, lanes: object[] = []): T => ({
-  vetted: vettedOf({ ...(row as Record<string, unknown>), preferredLanes: lanes } as never),
+  // With the VAT id and country the company has (Test Council S7-03): an approval made since they are kept.
+  vetted: { ...vettedOf({ ...(row as Record<string, unknown>), preferredLanes: lanes } as never), vatIdentity: { dic: "CZ12345678", country: "CZ" } },
   approvedAt: new Date("2026-10-01T08:00:00Z"),
   approvedBy: "Petr Novák",
   approvedByUserId: "00000000-0000-0000-0000-0000000000f1",
@@ -396,15 +397,68 @@ describe("approval with the certificates (Owl Council 3, D17, H5)", () => {
     expect(event).toMatchObject({ kind: "haulier_approved", payload: expect.objectContaining({ summary: expect.stringMatching(/^Approved with its certificates: insured to 2027-06-30, licence unlimited, 0 preferred lanes$/) }) });
   });
 
-  it("changed after the approval, the approved values count until a manager approves the change", async () => {
-    // Approved insured to 2027-06-30; since then someone typed an end date already past, and a new preferred lane.
+  // Test Council S7-03: the haulier's invoices are read by the VAT id and country it was approved with.
+  it("keeps the VAT id and country it has in the Customer Database with the approval, and says when they changed since", async () => {
+    repo.find.mockResolvedValue({ profile: prepared({ certificates: (record() as Record<string, unknown>).certificates }), lanes: [] });
+    repo.save.mockResolvedValue(record({ version: 5 }));
+    const company = (await haulierService.get(C, H)) as { dic: string; country: string };
+    await haulierService.approve(C, U, "manager", H, 4);
+    const identity = { dic: company.dic.toUpperCase(), country: company.country.toUpperCase() };
+    expect(repo.save.mock.calls[0][3]).toMatchObject({ vetted: { vatIdentity: identity } });
+
+    // Approved with these: nothing waits. Approved with others (the VAT id cleared since, say): it shows as changed.
+    const approvedRow = record() as Record<string, unknown>;
+    repo.find.mockResolvedValue({ profile: { ...approvedRow, vetted: { ...(approvedRow.vetted as object), vatIdentity: identity } }, lanes: [] });
+    expect((await haulierService.get(C, H)).profile.pendingApproval).toEqual([]);
+    repo.find.mockResolvedValue({ profile: { ...approvedRow, vetted: { ...(approvedRow.vetted as object), vatIdentity: { dic: "CZ99999999", country: "CZ" } } }, lanes: [] });
+    const changed = await haulierService.get(C, H);
+    expect(changed.profile.pendingApproval).toEqual(["VAT id or country"]);
+    expect(changed.issues).toContainEqual(expect.objectContaining({ code: "pending_approval", message: expect.stringContaining("(VAT id or country)") }));
+    // Insurance and licence still read as approved: the identity is no field of the profile.
+    expect(changed.profile).not.toHaveProperty("vatIdentity");
+  });
+
+  // Review 3, minor 9: a haulier approved before the identity was kept has no second layer until approved again.
+  it("says so of a haulier whose approval keeps no VAT id and country yet, so a manager approves it again", async () => {
+    const old = record() as Record<string, unknown>;
+    const { vatIdentity: _none, ...vettedBefore } = old.vetted as Record<string, unknown>;
+    repo.find.mockResolvedValue({ profile: { ...old, vetted: vettedBefore }, lanes: [] });
+    const h = await haulierService.get(C, H);
+    expect(h.profile.pendingApproval).toEqual(["VAT id and country: not kept with the approval yet, approve again"]);
+    expect(h.status).toBe("warning");
+    expect(h.issues).toEqual([expect.objectContaining({ code: "pending_approval", severity: "warn" })]);
+    // The hauliers list - and "Ready for the go", which counts the hauliers that are ok - says it too.
+    repo.listWithLaneCounts.mockResolvedValue([{ profile: { ...old, vetted: vettedBefore }, laneCount: 0 }]);
+    expect((await haulierService.list(C, {})).find((x) => x.customerId === H)).toMatchObject({ status: "warning", issues: [expect.objectContaining({ code: "pending_approval" })] });
+  });
+
+  it("changed for the better after the approval, the approved values count until a manager approves the change", async () => {
+    // Approved insured to 2027-06-30; since then someone typed a later end date, and a new preferred lane.
     const approvedRow = record();
     const lane = { id: "l1", originPostcodeFrom: "10000", originPostcodeTo: "19999", destPostcodeFrom: "60000", destPostcodeTo: "69999", serviceKind: "ANY", note: "" };
-    repo.find.mockResolvedValue({ profile: { ...approvedRow, insuranceValidTo: "2026-01-01" }, lanes: [lane] });
+    repo.find.mockResolvedValue({ profile: { ...approvedRow, insuranceValidTo: "2028-06-30" }, lanes: [lane] });
     const h = await haulierService.get(C, H);
     expect(h.status).toBe("warning");
     expect(h.profile.pendingApproval).toEqual(["insurance", "preferred lanes"]);
     expect(h.issues).toEqual([expect.objectContaining({ code: "pending_approval", severity: "warn", message: expect.stringContaining("(insurance, preferred lanes)") })]);
+  });
+
+  // Test Council S7-06. This replaces the case that pinned the fault: an end date already past, typed
+  // after the approval, left the haulier at "warning" and on trips until a manager approved it.
+  it("changed for the worse after the approval, the typed value counts at once: the haulier is kept off trips", async () => {
+    const blocks = async (typed: Record<string, unknown>) => {
+      repo.find.mockResolvedValue({ profile: { ...record(), ...typed }, lanes: [] });
+      const h = await haulierService.get(C, H);
+      return { status: h.status, codes: h.issues.filter((i) => i.severity === "block").map((i) => i.code) };
+    };
+    // The insurance was cancelled: its end date is past
+    expect(await blocks({ insuranceValidTo: "2026-01-01" })).toEqual({ status: "blocked", codes: ["insurance_expired"] });
+    // Someone cleared the insurance, or its limit: it counts as none
+    expect(await blocks({ insuranceValidTo: null })).toEqual({ status: "blocked", codes: ["missing_insurance"] });
+    expect(await blocks({ insuranceLimit: null })).toEqual({ status: "blocked", codes: ["missing_insurance"] });
+    // The licence ended, or was cleared
+    expect(await blocks({ licenceUnlimited: false, licenceValidTo: "2026-09-30" })).toEqual({ status: "blocked", codes: ["licence_expired"] });
+    expect(await blocks({ licenceNo: "" })).toEqual({ status: "blocked", codes: ["missing_licence"] });
   });
 
   it("takes a certificate from any user onto the saved profile, kept in the documents bucket, and serves it back", async () => {

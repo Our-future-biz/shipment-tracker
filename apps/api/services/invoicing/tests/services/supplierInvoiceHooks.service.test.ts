@@ -35,6 +35,8 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
   const rows: Row[] = [];
   let next = 0;
   const blank = (): Omit<Row, "id" | "companyId" | "shipmentId"> => ({
+    sourceQuoteTrucking: false,
+    replacedByTruckingRef: null,
     createdAt: new Date(next * 1000),
     updatedAt: new Date(next * 1000),
     deletedAt: null,

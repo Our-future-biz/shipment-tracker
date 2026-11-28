@@ -68,6 +68,22 @@ export interface DeliveryException {
   jobClaim: { id: string; opened: boolean } | null;
 }
 
+/** The haulier a "claim from the haulier" on an exception would go against (Test Council S9-01). */
+export interface ExceptionClaimTarget {
+  haulierName: string;
+  /** "Trip LCZ2026000001" or "The partner delivery of TCZ…" */
+  ref: string;
+  /** The currency of its price, which the claim must be in; null when it has no price */
+  currency: "CZK" | "EUR" | null;
+}
+
+/** Whom a claim on the exception would be against, or why none can be raised in Trucking. */
+export interface ExceptionClaimAgainst {
+  target: ExceptionClaimTarget | null;
+  /** Why "claim from the haulier" is refused for it; null when it is not */
+  refusal: string | null;
+}
+
 /** An exception in the cross-consignment list. */
 export interface DeliveryExceptionListItem extends DeliveryException {
   consignmentRef: string;

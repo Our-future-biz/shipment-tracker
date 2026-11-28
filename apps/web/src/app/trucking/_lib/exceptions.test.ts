@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chargeableWaitingBlocks, closeState, decisionChoices, decisionState, exceptionChip, exceptionDraftProblems, haulierExtraProblem, isExceptionOpen, offersHaulierExtra, waitingText } from "./exceptions";
+import { chargeableWaitingBlocks, claimAgainstState, closeState, decisionChoices, decisionState, exceptionChip, exceptionDraftProblems, haulierExtraProblem, isExceptionOpen, offersHaulierExtra, waitingText } from "./exceptions";
 
 describe("exception open / closed", () => {
   it("is open until decided and closed", () => {
@@ -57,6 +57,29 @@ describe("new exception", () => {
     expect(chargeableWaitingBlocks(null, 30)).toBe(0);
     expect(waitingText(75, 30)).toBe("75 min waited, 30 free → 3 × 15 min chargeable");
     expect(waitingText(20, 30)).toMatch(/nothing to charge/);
+  });
+});
+
+describe("whom a claim goes against, said in the Decide dialog (Test Council S9-01)", () => {
+  it("names the haulier and the trip the server will file the claim against", () => {
+    expect(claimAgainstState({ target: { haulierName: "Bravo Trans", ref: "Trip LCZ2026000001", currency: "CZK" }, refusal: null }, false)).toEqual({
+      text: "Claim from Bravo Trans (trip LCZ2026000001), in CZK.",
+      allowed: true,
+    });
+    expect(claimAgainstState({ target: { haulierName: "", ref: "The partner delivery of TCZ2026000007", currency: null }, refusal: null }, false).text).toBe(
+      "Claim from the haulier (the partner delivery of TCZ2026000007).",
+    );
+  });
+
+  it("says why a no-show's claim cannot be raised here once its haulier was swapped, and keeps Save off", () => {
+    const refusal = "Bravo Trans did not come and its trip LCZ2026000001 is cancelled: it sends no invoice a claim could be taken off.";
+    expect(claimAgainstState({ target: null, refusal }, false)).toEqual({ text: refusal, allowed: false });
+    expect(claimAgainstState({ target: null, refusal: null }, false)).toEqual({ text: "Nothing to claim against", allowed: false });
+  });
+
+  it("never lets a claim be saved before it is known whom it is against", () => {
+    expect(claimAgainstState(undefined, false).allowed).toBe(false);
+    expect(claimAgainstState(undefined, true)).toEqual({ text: "Whom the claim would be against could not be read: close this dialog and try again", allowed: false });
   });
 });
 

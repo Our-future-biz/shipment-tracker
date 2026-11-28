@@ -145,7 +145,15 @@ export interface TruckingReport {
   department: DepartmentResult;
 }
 
-/** A haulier cost to accrue at month-end: done, no haulier invoice in (Owl Council 3, F1 · M6). */
+/** Where the haulier invoice of a cost still to accrue stands (Test Council S11-03). */
+export interface MonthEndInvoice {
+  /** The haulier's invoice number */
+  number: string;
+  /** WAITING: entered, not approved yet; APPROVED: approved, not exported to Pohoda yet */
+  state: "WAITING" | "APPROVED";
+}
+
+/** A haulier cost to accrue at month-end: done, and not in the books - no haulier invoice in, or one not approved or not exported to Pohoda yet (Owl Council 3, F1 · M6; Test Council S11-03). */
 export interface MonthEndAccrual {
   kind: "TRIP" | "PARTNER_LEG";
   id: string;
@@ -164,6 +172,8 @@ export interface MonthEndAccrual {
   amount: number;
   currency: "CZK" | "EUR";
   amountCzk: number;
+  /** Its haulier invoice, entered but not in the books yet; null when none is in */
+  invoice: MonthEndInvoice | null;
 }
 
 /** A consignment delivered and its POD not in: its job cannot be billed. */
@@ -189,13 +199,32 @@ export interface TrendWeek {
   marginPercent: number | null;
 }
 
+/** The accrual's CZK total of one state (Review 3 R3A-3): no haulier invoice in, one waiting for approval, one approved and not in Pohoda yet. */
+export interface MonthEndStateTotal {
+  state: "NONE" | "WAITING" | "APPROVED";
+  rows: number;
+  czk: number;
+}
+
+export interface MonthEndCurrencyTotal {
+  currency: "CZK" | "EUR";
+  amount: number;
+}
+
+export interface MonthEndTotals {
+  byCurrency: MonthEndCurrencyTotal[];
+  czk: number;
+  /** Always the three states, in the order NONE, WAITING, APPROVED */
+  byState: MonthEndStateTotal[];
+}
+
 /** Trucking's month-end (Owl Council 3, F1 · M6). */
 export interface TruckingMonthEnd {
   month: string;
   /** The month's last day */
   monthEnd: string;
   accruals: MonthEndAccrual[];
-  accrualTotals: { byCurrency: { currency: "CZK" | "EUR"; amount: number }[]; czk: number };
+  accrualTotals: MonthEndTotals;
   podsOut: MonthEndPodOut[];
   /** The last 13 weeks to today, oldest first */
   trend: TrendWeek[];

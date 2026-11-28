@@ -145,7 +145,7 @@ describe("a haulier's approval (Owl Council 3, D17, H5)", () => {
   it("says where it stands, and keeps the newest certificate of each kind", () => {
     expect(approvalText(p())).toMatch(/^Not approved yet/);
     expect(approvalText(p({ approval: { at: "x", by: "Petr", legacy: false }, pendingApproval: ["insurance"] }))).toBe(
-      "Approved by Petr. Changed since (insurance): the approved values count until a manager approves the change.",
+      "Approved by Petr. Changed since (insurance): a change for the worse counts at once, one for the better once a manager approves it.",
     );
     expect(approvalText(p({ approval: { at: "x", by: "Before the approval step", legacy: true } }))).toBe("Taken as approved when the approval step came in.");
     expect(latestCertificates([cert("INSURANCE", "2026-01-01T00:00:00Z"), cert("INSURANCE", "2026-11-01T00:00:00Z")] as never).INSURANCE?.uploadedAt).toBe("2026-11-01T00:00:00Z");

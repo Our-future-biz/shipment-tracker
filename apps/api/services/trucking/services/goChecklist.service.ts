@@ -17,7 +17,7 @@ export async function goChecklistOf(companyId: string, now = new Date()): Promis
   const sw = await truckingSwitchService.get(companyId, now);
   const day = sw.mode === "on" && sw.cutoverDay ? sw.cutoverDay : today;
   const [users, hauliers, sell, buy, settings, fuel, linkRuns] = await Promise.all([
-    sw.pilot.length ? companyUsersWithRoles().catch(() => []) : Promise.resolve([]),
+    sw.pilot.length || sw.finance.length ? companyUsersWithRoles().catch(() => []) : Promise.resolve([]),
     haulierService.list(companyId, {}),
     tariffRepository.list(companyId, { side: "SELL", scope: "FTL" }),
     tariffRepository.list(companyId, { side: "BUY", scope: "FTL" }),
@@ -37,7 +37,12 @@ export async function goChecklistOf(companyId: string, now = new Date()): Promis
   const nameOf = new Map(sell.map((t) => [t.id, t.name]));
   return goChecklist({
     today,
-    switch: { mode: sw.mode, cutoverDay: sw.cutoverDay, pilot: sw.pilot.map((p) => ({ name: p.name, role: roleOf.get(p.id) ?? "", gone: p.gone })) },
+    switch: {
+      mode: sw.mode,
+      cutoverDay: sw.cutoverDay,
+      pilot: sw.pilot.map((p) => ({ name: p.name, role: roleOf.get(p.id) ?? "", gone: p.gone, finance: p.finance })),
+      finance: sw.finance.map((p) => ({ name: p.name, role: roleOf.get(p.id) ?? "", gone: p.gone })),
+    },
     hauliers: hauliers.map((h) => ({ name: h.companyName, status: h.status, firstIssue: firstIssue(h.issues), inUse: h.inUse })),
     contractLists: sell.filter((t) => t.ownerCustomerId).map((t) => ({ name: t.name, binding: bindingIds.has(t.id) })),
     standardSell: sell.some((t) => !t.ownerCustomerId && bindingIds.has(t.id)),

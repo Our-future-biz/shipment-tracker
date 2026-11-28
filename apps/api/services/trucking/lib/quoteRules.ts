@@ -166,17 +166,28 @@ export function quoteBookingRefusal(q: Pick<QuoteFacts, "quoteNumber" | "data">,
   return null;
 }
 
-/** The quote's manager approval of a margin below the floor, carried to the booking when its margin is the same or better (S10); else null. */
+/**
+ * The quote's manager approval of a margin below the floor, carried to the booking when its margin is the same or better (S10); else null.
+ *
+ * Never the booking's own people's approval (Test Council S8-03): `ownPeople` are who booked the
+ * consignment and who planned its live trip - the two the Approve button refuses ("nobody approves
+ * their own margin", D7). A manager who approved the quote's margin and then books it himself would
+ * otherwise have approved his own booking; it waits for another manager instead. An approval that
+ * does not say who gave it is not carried either, as nobody can tell it is not their own.
+ */
 export function carriedApproval(
   q: Pick<QuoteFacts, "quoteNumber" | "data">,
   bookingMarginCzk: number | null,
+  ownPeople: readonly (string | null | undefined)[],
 ): { byUserId: string; byName: string; at: string; reason: string; marginCzk: number | null } | null {
   const data = isObject(q.data) ? q.data : {};
   const a = isObject(data.marginApproval) ? data.marginApproval : null;
   if (!a || bookingMarginCzk === null || !isNumber(a.marginCzk)) return null;
   if (bookingMarginCzk + 0.005 < a.marginCzk) return null;
+  const approver = String(a.byUserId ?? "");
+  if (!approver || ownPeople.includes(approver)) return null;
   return {
-    byUserId: String(a.byUserId ?? ""),
+    byUserId: approver,
     byName: String(a.byName ?? ""),
     at: String(a.at ?? ""),
     reason: `Approved on quote ${q.quoteNumber}: ${String(a.reason ?? "")}`.slice(0, 500),

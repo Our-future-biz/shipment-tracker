@@ -19,6 +19,8 @@ export interface QuoteBuyingRow {
   realQty: string;
   realCurrency: string;
   unit: string;
+  /** Whether the quote's line was priced from a trucking tariff: true, Trucking's own lines replace the row; false, never (Review 3, M1) */
+  sourceQuoteTrucking: boolean;
 }
 
 /** A selling row of Costs Breakdown, as a quote's selling line fills it. */
@@ -30,6 +32,8 @@ export interface QuoteSellingRow {
   amount: string | null;
   currency: string;
   invoice: boolean;
+  /** Whether the quote's line was priced from a trucking tariff: true, Trucking's own lines replace the row; false, never (Review 3, M1) */
+  sourceQuoteTrucking: boolean;
 }
 
 // A quote line without a unit price is one charge: its amount is the whole of it.
@@ -80,6 +84,8 @@ interface QuoteLine {
   /** the price of one `qty`: the unit price, or the whole line's amount when the qty is 1 */
   amount: string | null;
   currency: string;
+  /** priced from a trucking tariff (isTruckingLine) */
+  trucking: boolean;
 }
 
 const toAmount = (cents: number | null) => (cents === null ? null : (cents / 100).toFixed(2));
@@ -118,6 +124,8 @@ function linesOf(value: unknown, quoteCurrency: string, skipTrucking: boolean): 
       amount: perUnit ? toAmount(unitPriceCents) : toAmount(cents),
       // A line without a currency of its own is in the quote's.
       currency: text(line.currency) || quoteCurrency,
+      // Where the line's price came from, kept on the copied row: only such a line is Trucking's to replace.
+      trucking: isTruckingLine(line),
     });
   }
   return lines;
@@ -148,6 +156,7 @@ export function quoteLinesToCostRows(data: unknown, opts: { skipTrucking?: boole
       realQty: line.qty,
       realCurrency: line.currency,
       unit: line.unit,
+      sourceQuoteTrucking: line.trucking,
     })),
     selling: linesOf(doc.sellingLines, quoteCurrency, opts.skipTrucking === true).map((line) => ({
       category: line.category,
@@ -157,6 +166,7 @@ export function quoteLinesToCostRows(data: unknown, opts: { skipTrucking?: boole
       amount: line.amount,
       currency: line.currency,
       invoice: true,
+      sourceQuoteTrucking: line.trucking,
     })),
   };
 }

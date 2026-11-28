@@ -6,7 +6,7 @@ import type { CustomerSiteItem, CustomerSiteKind } from "../interfaces/interface
 import { toCustomerSiteItem } from "../lib/mappers";
 import { normaliseCountry, normalisePostcode } from "../lib/postcode";
 import { SITE_RACE, isSiteRace, typesForKind, typesWithoutSite } from "../lib/addressSite";
-import { addressTypes } from "./customerAddress.service";
+import { addressTypes, assertSeatCountryKept } from "./customerAddress.service";
 import { customerService } from "./customer.service";
 import { isUniqueViolation } from "../../../lib/db/errors";
 import { assertCzechPhone } from "../../../lib/phone";
@@ -127,7 +127,8 @@ class CustomerSiteService {
   // The site's own customer is used (not one sent by the client), so making it the default can
   // only clear the flag on that customer's other sites. A new country or postcode is checked
   // together with the other one as stored, so the pair always stays valid.
-  async update(id: string, companyId: string, input: Partial<CustomerSiteInput>): Promise<CustomerSiteItem> {
+  // `role`: the caller's, when a person makes the write (the endpoint): a supplier's seat country is a manager's.
+  async update(id: string, companyId: string, input: Partial<CustomerSiteInput>, role?: string): Promise<CustomerSiteItem> {
     const existing = await customerSiteRepository.getByIdForCompany(id, companyId);
     if (!existing) throw APIError.notFound(SITE_GONE);
     requireCoordinate(input.lat, 90, "Latitude");
@@ -146,6 +147,9 @@ class CustomerSiteService {
       if (input.street !== undefined) change.street = input.street.trim();
       if (input.city !== undefined) change.city = input.city.trim();
       if (input.kind !== undefined) change.types = addressTypes(typesForKind(address.types, input.kind));
+      // The site's address may be the company's Registered one: its country is then the company's, and for a supplier a
+      // manager's to change, here as in the Addresses tab (Review 3 R3A-2; Test Council S7-03).
+      await assertSeatCountryKept(companyId, address, { country: change.country, types: change.types }, role);
       const row = await oneDefault(() => customerAddressRepository.updateWithSeat(address.id, companyId, change, details));
       if (!row) throw APIError.notFound(SITE_GONE);
       return this.siteOf(address.id, companyId);

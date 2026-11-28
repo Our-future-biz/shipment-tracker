@@ -23,6 +23,8 @@ import {
   resaveRequest,
   resaveState,
   vatBlockers,
+  ruledIdentity,
+  pohodaLine,
   type EntryHeader,
   type EntryLine,
 } from "./haulierInvoices";
@@ -87,6 +89,20 @@ describe("VAT-register block", () => {
     expect(vatBlockers(ok, "CZ65 0800 0000 1920 0014 5399")).toEqual([]);
   });
 
+  // Review 3, minor 4 and R3A-3.
+  it("warns by the identity the haulier was approved with when today's would switch the rules off; and words the Pohoda mark", () => {
+    const czech = { dic: "CZ12345678", country: "CZ" };
+    const cleared = { dic: "", country: "CZ" };
+    expect(ruledIdentity(cleared, czech)).toEqual(czech);
+    expect(ruledIdentity({ dic: "CZ12345678", country: "SK" }, czech)).toEqual(czech);
+    expect(ruledIdentity(cleared, undefined)).toEqual(cleared);
+    expect(ruledIdentity(czech, { dic: "DE1", country: "DE" })).toEqual(czech);
+    // The DIČ cleared in the Customer Database: the entry screen still says the account is not published.
+    expect(vatBlockers({ ...ok, bankAccountPublished: false }, "19-2000145399/0800", ruledIdentity(cleared, czech)).map((b) => b.problem)).toEqual(["The haulier's bank account is not published in the VAT register"]);
+    expect(pohodaLine({ pohodaByHand: null }, "5.11.2026 10:00")).toBe("exported to Pohoda 5.11.2026 10:00");
+    expect(pohodaLine({ pohodaByHand: { by: "Jana", reason: "doc. 41" } }, "5.11.2026 10:00")).toBe("entered in Pohoda by hand, marked by Jana 5.11.2026 10:00: “doc. 41”");
+  });
+
   it("names each reason with how to fix it", () => {
     const all = vatBlockers({ vatUnreliable: true, bankAccountPublished: false, bankAccounts: [], blocked: true }, "2000145399/0800");
     expect(all.map((b) => b.problem)).toEqual([
@@ -108,11 +124,21 @@ describe("VAT-register block", () => {
     expect(vatBlockers(ok, "CZ65 0800 0000 1920 0014 5399", czech)).toEqual([]);
     // Nothing known of the haulier: read the strict way, as a Czech VAT payer.
     expect(vatBlockers(ok, "DE89370400440532013000", null)).toHaveLength(1);
-    // A German haulier: no account rule, but unreliable or blocked still count.
-    expect(vatBlockers({ ...ok, bankAccountPublished: false, bankAccounts: [] }, "DE89370400440532013000", german)).toEqual([]);
-    expect(vatBlockers({ ...ok, blocked: true }, "DE89370400440532013000", german).map((b) => b.problem)).toEqual(["The haulier is blocked"]);
-    // A Czech company that is no VAT payer (no VAT id): no account rule either.
-    expect(vatBlockers({ ...ok, bankAccounts: [] }, "2000145399/0800", { dic: "", country: "CZ" })).toEqual([]);
+    // A German haulier paid into its own account, on its list: the register's rules ("published", "Czech") are not
+    // asked, but unreliable or blocked still count.
+    const own = { ...ok, bankAccountPublished: false, bankAccounts: ["DE89 3704 0044 0532 0130 00"] };
+    expect(vatBlockers(own, "DE89370400440532013000", german)).toEqual([]);
+    expect(vatBlockers({ ...own, blocked: true }, "DE89370400440532013000", german).map((b) => b.problem)).toEqual(["The haulier is blocked"]);
+    // Test Council S7-01 (this test pinned "no account on file → nothing blocks"): an account that is not on the
+    // haulier's list blocks, whoever the haulier is - abroad, or a Czech company without a VAT id.
+    for (const party of [german, { dic: "", country: "CZ" }]) {
+      const redirected = vatBlockers({ ...ok, bankAccounts: [] }, "DE89370400440532013000", party);
+      expect(redirected.map((b) => b.problem)).toEqual(["The invoice's bank account is not one of the haulier's bank accounts on file"]);
+      expect(redirected[0]!.fix).toMatch(/a manager then adds it/);
+    }
+    // A Czech company that is no VAT payer (no VAT id), paid into its account on file: "published" is not asked of it.
+    // (Changed for S7-01: with no account on file this used to pass.)
+    expect(vatBlockers({ ...ok, bankAccountPublished: false }, "19-2000145399/0800", { dic: "", country: "CZ" })).toEqual([]);
   });
 });
 

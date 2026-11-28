@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
-import { cleanLane, cleanProfileInput, defaultProfile, formatDay, haulierIssues, haulierStatus, normaliseCzPostcode } from "../lib/haulierRules";
+import { cleanLane, cleanProfileInput, defaultProfile, formatDay, haulierIssues, haulierStatus, lowerCover, normaliseCzPostcode, vettedOf, vettedProfile } from "../lib/haulierRules";
 import type { HaulierProfile, HaulierProfileInput, PreferredLaneInput } from "../interfaces/interfaces";
 
 const TODAY = "2026-10-15";
@@ -72,7 +72,7 @@ describe("haulier issues and status", () => {
 
   it("warns (never blocks) when no bank account from the VAT register is listed: its invoices will be blocked (T10)", () => {
     const none = haulierIssues(good({ bankAccounts: [] }), TODAY);
-    expect(none).toEqual([{ code: "no_bank_account", severity: "warn", message: "No bank account from the VAT register listed — its invoices will be blocked" }]);
+    expect(none).toEqual([{ code: "no_bank_account", severity: "warn", message: "No bank account on file — its invoices will be blocked" }]);
     expect(haulierStatus(none)).toBe("warning");
     expect(haulierIssues(good({ bankAccounts: [], bankAccountPublished: false }), TODAY)).toEqual(none);
     // Listed but not marked published: payment is refused all the same, so it is said too.
@@ -100,6 +100,66 @@ const lane = (over: Partial<PreferredLaneInput> = {}): PreferredLaneInput => ({
   serviceKind: "ANY",
   note: " daily ",
   ...over,
+});
+
+// Test Council S7-06: bad news about a haulier typed after the approval counts at once; only a change
+// for the better waits for a manager.
+describe("the profile as its rules read it: the stricter of approved and typed", () => {
+  // Approved: insured to 30 June 2027 for 1,000,000 EUR, an unlimited licence, ADR-capable.
+  const approvedAs = { insuranceLimit: 1_000_000, insuranceCurrency: "EUR" as const, insuranceValidTo: "2027-06-30", licenceNo: "KON-123", licenceUnlimited: true, licenceValidTo: null as string | null, adrCapable: true };
+  const typed = (over: Partial<HaulierProfile> = {}, vettedOver: Partial<typeof approvedAs> = {}) =>
+    good({ ...approvedAs, ...vettedOver, vetted: vettedOf({ ...good(), ...approvedAs, ...vettedOver }), ...over });
+  const blockCodes = (p: HaulierProfile) => haulierIssues(vettedProfile(p), TODAY).filter((i) => i.severity === "block").map((i) => i.code);
+
+  it("unchanged since the approval, it reads as approved", () => {
+    expect(vettedProfile(typed())).toMatchObject(approvedAs);
+    expect(blockCodes(typed())).toEqual([]);
+  });
+
+  it("an insurance end date typed earlier counts at once; a later one waits for a manager", () => {
+    expect(vettedProfile(typed({ insuranceValidTo: "2026-11-30" })).insuranceValidTo).toBe("2026-11-30");
+    expect(blockCodes(typed({ insuranceValidTo: "2026-09-30" }))).toEqual(["insurance_expired"]);
+    expect(vettedProfile(typed({ insuranceValidTo: "2028-06-30" })).insuranceValidTo).toBe("2027-06-30");
+    // Approved to a day already past, a later day typed: still expired until a manager approves it
+    expect(blockCodes(typed({ insuranceValidTo: "2027-09-30" }, { insuranceValidTo: "2026-09-30" }))).toEqual(["insurance_expired"]);
+  });
+
+  it("a lower cover counts at once, a higher one waits; in another currency they are compared in CZK", () => {
+    expect(vettedProfile(typed({ insuranceLimit: 100_000 }))).toMatchObject({ insuranceLimit: 100_000, insuranceCurrency: "EUR" });
+    expect(vettedProfile(typed({ insuranceLimit: 5_000_000 }))).toMatchObject({ insuranceLimit: 1_000_000, insuranceCurrency: "EUR" });
+    // 2,000,000 CZK is less than 1,000,000 EUR at 25 CZK; 30,000,000 CZK is more
+    expect(vettedProfile(typed({ insuranceLimit: 2_000_000, insuranceCurrency: "CZK" }), 25)).toMatchObject({ insuranceLimit: 2_000_000, insuranceCurrency: "CZK" });
+    expect(vettedProfile(typed({ insuranceLimit: 30_000_000, insuranceCurrency: "CZK" }), 25)).toMatchObject({ insuranceLimit: 1_000_000, insuranceCurrency: "EUR" });
+    // No rate: nobody can tell which is lower - the EUR one is answered, and the cover check says there is no rate
+    expect(lowerCover({ amount: 1_000_000, currency: "EUR" }, { amount: 2_000_000, currency: "CZK" }, null)).toEqual({ amount: 1_000_000, currency: "EUR" });
+    expect(lowerCover({ amount: 2_000_000, currency: "CZK" }, { amount: 1_000_000, currency: "EUR" }, null)).toEqual({ amount: 1_000_000, currency: "EUR" });
+  });
+
+  it("a cleared insurance or licence counts as none, without a certificate or an approval", () => {
+    expect(blockCodes(typed({ insuranceValidTo: null }))).toEqual(["missing_insurance"]);
+    expect(blockCodes(typed({ insuranceLimit: null }))).toEqual(["missing_insurance"]);
+    expect(blockCodes(typed({ licenceNo: "" }))).toEqual(["missing_licence"]);
+    // No longer unlimited and no end date given
+    expect(blockCodes(typed({ licenceUnlimited: false, licenceValidTo: null }))).toEqual(["missing_licence"]);
+  });
+
+  it("a licence that ended counts at once; 'unlimited' typed over an approved end date waits", () => {
+    expect(blockCodes(typed({ licenceUnlimited: false, licenceValidTo: "2026-09-30" }))).toEqual(["licence_expired"]);
+    const limited = { licenceUnlimited: false, licenceValidTo: "2026-12-31" };
+    expect(vettedProfile(typed({ licenceUnlimited: true, licenceValidTo: null }, limited))).toMatchObject(limited);
+    expect(vettedProfile(typed({ licenceUnlimited: false, licenceValidTo: "2026-11-30" }, limited))).toMatchObject({ licenceUnlimited: false, licenceValidTo: "2026-11-30" });
+    expect(vettedProfile(typed({ licenceUnlimited: false, licenceValidTo: "2027-12-31" }, limited))).toMatchObject(limited);
+  });
+
+  it("ADR switched off counts at once; switched on, it waits for a manager", () => {
+    expect(vettedProfile(typed({ adrCapable: false })).adrCapable).toBe(false);
+    expect(vettedProfile(typed({ adrCapable: true }, { adrCapable: false })).adrCapable).toBe(false);
+    expect(vettedProfile(typed()).adrCapable).toBe(true);
+  });
+
+  it("never approved, nothing counts, whatever is typed", () => {
+    expect(vettedProfile(good({ adrCapable: true }))).toMatchObject({ insuranceLimit: null, insuranceValidTo: null, licenceNo: "", adrCapable: false, preferredLanes: [] });
+  });
 });
 
 describe("preferred lanes", () => {

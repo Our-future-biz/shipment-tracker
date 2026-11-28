@@ -12,6 +12,7 @@ import { deliverOutboxRow, runOutboxDelivery, type OutboxHandlers } from "../../
 import { actingAuthNow, sendShipmentUpdateAs } from "../../../lib/outbox/shipmentUpdateAs";
 import { db } from "../db/db";
 import { recordSellingDifferences } from "./sellingDifference.service";
+import { tellReplacedQuoteLines } from "./quoteLinesReplaced.service";
 
 // Delivery of what consignments and trips owe their job: dates and plate (ShipmentUpdate), the
 // Billing step (shipments), the Trucking lines of Costs Breakdown (invoicing) and an LTL trip's
@@ -141,6 +142,8 @@ export async function sendRow(row: TruckingOutboxRecord): Promise<void> {
       const result = await invoicing._internalInvoicingTruckingLines({ shipmentId: row.shipmentId, ...message.payload }, { authData });
       // A selling set kept for an issued invoice: Invoicing added the difference as its own line (decision 9).
       await recordSellingDifferences(row, result?.differences);
+      // The quote's estimates its lines replaced: each into the job's history (Review 3, M1).
+      await tellReplacedQuoteLines(row, result?.replacedQuoteLines, authData);
       return;
     }
   }

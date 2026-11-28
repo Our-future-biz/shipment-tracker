@@ -56,24 +56,53 @@ async function consignment(companyId: string, over: Partial<NewTruckingConsignme
   return row!;
 }
 
-async function onInvoice(companyId: string, haulierId: string, tripId: string, status: "MATCHED" | "REJECTED") {
+/** `exported`: an approved invoice that went to Pohoda - the only one that is "in the books" (Test Council S11-03). */
+async function onInvoice(companyId: string, haulierId: string, tripId: string, status: "NEEDS_APPROVAL" | "BLOCKED" | "APPROVED" | "REJECTED", exported = false): Promise<string> {
   const [inv] = await db
     .insert(truckingHaulierInvoiceTable)
-    .values({ companyId, haulierCustomerId: haulierId, invoiceNumber: `FV${++seq}`, invoiceNumberKey: `FV${seq}`, issueDate: "2026-11-25", currency: "CZK", totalNet: 9_000, vatAmount: 1_890, totalGross: 10_890, bankAccount: "", status, ...(status === "REJECTED" ? { rejectedAt: new Date(), rejectedBy: "Jana", rejectReason: "Wrong price" } : {}) })
+    .values({
+      companyId,
+      haulierCustomerId: haulierId,
+      invoiceNumber: `FV${++seq}`,
+      invoiceNumberKey: `FV${seq}`,
+      issueDate: "2026-11-25",
+      currency: "CZK",
+      totalNet: 9_000,
+      vatAmount: 1_890,
+      totalGross: 10_890,
+      bankAccount: "",
+      status,
+      ...(status === "REJECTED" ? { rejectedAt: new Date(), rejectedBy: "Jana", rejectReason: "Wrong price" } : {}),
+      ...(status === "APPROVED" ? { approvedAt: new Date(), approvedBy: "Jana" } : {}),
+      ...(exported ? { pohodaExportedAt: new Date() } : {}),
+    })
     .returning();
   await db.insert(truckingHaulierInvoiceLineTable).values({ companyId, invoiceId: inv!.id, targetKind: "TRIP", targetId: tripId, expected: 9_000, invoiced: 9_000, currency: "CZK" });
+  return inv!.invoiceNumber;
 }
 
 const delivered = (at: string): Partial<NewTruckingConsignmentRecord> => ({ status: "DELIVERED", pickedUpAt: new Date(new Date(at).getTime() - 3_600_000), deliveredAt: new Date(at) });
 
 describe("month-end", () => {
-  it("accrues trips delivered by the month's end with no live haulier invoice, and cancelled ones with a charge", async () => {
+  // Changed for Test Council S11-03: it pinned that a trip on an open invoice (status MATCHED, which today's code never
+  // gives) is not accrued. A trip is in the books only once its invoice is approved AND exported to Pohoda.
+  it("accrues trips delivered by the month's end whose haulier invoice is not in the books, and cancelled ones with a charge", async () => {
     const company = randomUUID();
     const done = await trip(company);
     const c1 = await consignment(company, { ...delivered("2026-11-20T10:00:00Z"), tripId: done.id });
     const invoiced = await trip(company);
     await consignment(company, { ...delivered("2026-11-21T10:00:00Z"), tripId: invoiced.id });
-    await onInvoice(company, invoiced.haulierCustomerId, invoiced.id, "MATCHED");
+    await onInvoice(company, invoiced.haulierCustomerId, invoiced.id, "APPROVED", true);
+    // Entered and held (the VAT check, a second person), blocked, or approved after the month's file was made: still to accrue.
+    const held = await trip(company);
+    await consignment(company, { ...delivered("2026-11-21T11:00:00Z"), tripId: held.id });
+    const heldNumber = await onInvoice(company, held.haulierCustomerId, held.id, "NEEDS_APPROVAL");
+    const blocked = await trip(company);
+    await consignment(company, { ...delivered("2026-11-21T12:00:00Z"), tripId: blocked.id });
+    await onInvoice(company, blocked.haulierCustomerId, blocked.id, "BLOCKED");
+    const late = await trip(company);
+    await consignment(company, { ...delivered("2026-11-21T13:00:00Z"), tripId: late.id });
+    const lateNumber = await onInvoice(company, late.haulierCustomerId, late.id, "APPROVED");
     const rejected = await trip(company);
     await consignment(company, { ...delivered("2026-11-22T10:00:00Z"), tripId: rejected.id });
     await onInvoice(company, rejected.haulierCustomerId, rejected.id, "REJECTED");
@@ -90,8 +119,13 @@ describe("month-end", () => {
     await trip(company, { cancelledAt: new Date("2026-11-10T09:00:00Z"), status: "CANCELLED" });
 
     const sources = await reportsRepository.accrualSources(company, "2026-11-30");
-    expect(sources.map((s) => s.ref).sort()).toEqual([cancelled.ref, done.ref, rejected.ref].sort());
-    expect(sources.find((s) => s.id === done.id)).toMatchObject({ consignmentRef: c1.ref, jobNumber: "CZROAD1", internal: false });
+    expect(sources.map((s) => s.ref).sort()).toEqual([cancelled.ref, done.ref, rejected.ref, held.ref, blocked.ref, late.ref].sort());
+    expect(sources.find((s) => s.id === done.id)).toMatchObject({ consignmentRef: c1.ref, jobNumber: "CZROAD1", internal: false, invoice: null });
+    // A rejected invoice is no invoice; the others say where theirs stands.
+    expect(sources.find((s) => s.id === rejected.id)!.invoice).toBeNull();
+    expect(sources.find((s) => s.id === held.id)!.invoice).toEqual({ number: heldNumber, approved: false });
+    expect(sources.find((s) => s.id === blocked.id)!.invoice).toMatchObject({ approved: false });
+    expect(sources.find((s) => s.id === late.id)!.invoice).toEqual({ number: lateNumber, approved: true });
     expect(sources.find((s) => s.id === cancelled.id)).toMatchObject({ consignmentRef: booking.ref, charges: { haulier: { amount: 1_500 } } });
   });
 

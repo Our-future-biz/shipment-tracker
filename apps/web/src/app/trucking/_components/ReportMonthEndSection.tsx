@@ -8,14 +8,16 @@ import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
 import { EMPTY, HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { formatMoney } from "../_lib/tariffs";
-import { monthOptions, percentText, weekLabel } from "../_lib/monthEnd";
+import { accrualInvoiceText, monthOptions, percentText, stateTotals, weekLabel } from "../_lib/monthEnd";
 import { ReportCard } from "./ReportCard";
 
 const czk = (n: number) => formatMoney(n, "CZK");
 
 // Trucking's month-end (Owl Council 3, F1 · M6): what to accrue for the hauliers - done by the month's
-// last day, no haulier invoice in - the PODs still out that keep jobs from being billed, and the trend of
-// the last 13 weeks. The same haulier costs show in Accounts Payable → Expected, marked Trucking.
+// last day and not in the books yet: no haulier invoice in, or one not approved or not exported to Pohoda
+// (Test Council S11-03) - the PODs still out that keep jobs from being billed, and the trend of the last 13
+// weeks. This is the one haulier accrual: Accounts Payable → Expected lists the same costs marked Trucking
+// and leaves them out of its total.
 export const ReportMonthEndSection = () => {
   const today = businessToday();
   const options = monthOptions(today);
@@ -33,7 +35,9 @@ export const ReportMonthEndSection = () => {
         {m && (
           <div className="flex flex-col gap-3">
             <p className={`m-0 ${HINT}`}>
-              Trips and partner deliveries done by {formatDate(m.monthEnd)} — delivered, or cancelled with a charge — whose haulier invoice is not in yet, at what the haulier will invoice.
+              Trips and partner deliveries done by {formatDate(m.monthEnd)} — delivered, or cancelled with a charge — whose haulier invoice is not in the books yet: none is in, or
+              it waits for its approval or for the export to Pohoda. At what the haulier will invoice. This is the haulier accrual: Accounts Payable → Expected lists the same
+              costs marked Trucking and leaves them out of its total.
             </p>
             {m.accruals.length === 0 ? (
               <p className={`m-0 text-[13px] ${EMPTY}`}>Nothing to accrue.</p>
@@ -46,6 +50,7 @@ export const ReportMonthEndSection = () => {
                       <th className={TH}>Haulier</th>
                       <th className={TH}>Done</th>
                       <th className={TH}>Consignment · job</th>
+                      <th className={TH}>Haulier invoice</th>
                       <th className={`${TH} !text-right`}>To accrue</th>
                       <th className={`${TH} !text-right`}>CZK</th>
                     </tr>
@@ -69,6 +74,7 @@ export const ReportMonthEndSection = () => {
                           <span className={REF}>{a.consignmentRef}</span> · {a.jobNumber}
                           {a.internal && <span className={`ml-1 ${HINT}`}>(internal)</span>}
                         </td>
+                        <td className={`${TD} whitespace-nowrap ${a.invoice ? "text-amber-700" : "text-slate-500"}`}>{accrualInvoiceText(a.invoice)}</td>
                         <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{formatMoney(a.amount, a.currency)}</td>
                         <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{czk(a.amountCzk)}</td>
                       </tr>
@@ -82,6 +88,19 @@ export const ReportMonthEndSection = () => {
                 In all: <b>{m.accrualTotals.byCurrency.map((t) => formatMoney(t.amount, t.currency)).join(" + ")}</b>
                 {m.accrualTotals.byCurrency.some((t) => t.currency !== "CZK") && <> · {czk(m.accrualTotals.czk)} at the rates of pricing</>}
               </p>
+            )}
+            {/* The total in three (Review 3 R3A-3): what is approved and not in Pohoda yet may be booked there already. */}
+            {m.accruals.length > 0 && (
+              <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-[13px] text-slate-700">
+                {stateTotals(m.accrualTotals.byState).map((s) => (
+                  <li key={s.state}>
+                    {s.label}: <b className="tabular-nums">{czk(s.czk)}</b> <span className={HINT}>({s.rows})</span>
+                    {s.state === "APPROVED" && (
+                      <span className={`ml-1 ${HINT}`}>— if the accountant entered one in Pohoda by hand, a manager marks it so on the invoice and it leaves this list</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
         )}

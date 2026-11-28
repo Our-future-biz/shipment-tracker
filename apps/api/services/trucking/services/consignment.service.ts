@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { acrossMonthsText, jobDelivery } from "../lib/jobDelivery";
 import { cleanStopTimes } from "../lib/stopTimes";
+import { sameValue, stableJson } from "../lib/sameValue";
 import { returnStop, type ReturnRecord } from "../lib/tripCharges";
 import { czHolidays } from "../lib/czHolidays";
 import { APIError, ErrCode } from "encore.dev/api";
@@ -676,7 +677,9 @@ class ConsignmentService {
     const planned = legs.some((l) => l.status !== "OPEN");
     const choiceChanged = ltl.selfDelivered !== c.selfDelivered || ltl.lastMile !== c.lastMile || ltl.partnerHaulierCustomerId !== c.partnerHaulierCustomerId;
     const placesChanged = placeKey(f.pickup) !== placeKey(c.pickup) || placeKey(f.delivery) !== placeKey(c.delivery);
-    const loadChanged = JSON.stringify(f.load) !== JSON.stringify(c.load);
+    // By value, as an edit's other checks compare a load (Test Council S8-01): as text, a stored load
+    // never matched a typed one, and every edit of a planned LTL consignment was refused.
+    const loadChanged = !sameValue(comparableLoad(f.load), comparableLoad(c.load));
     return {
       legIds: legs.map((l) => l.id),
       rebuild: !planned && (choiceChanged || placesChanged),
@@ -761,7 +764,8 @@ class ConsignmentService {
     const margin = marginOf(priced.sell.totalCzk, priced.estBuyCzk, marginFloor);
     const belowFloor = margin.belowFloor;
     // A margin a manager approved on the quote is not asked again when it is the same or better (Owl Council 3, S10).
-    const carried = belowFloor && priced.quote ? carriedApproval(priced.quote, margin.marginCzk) : null;
+    // Not the approval of the person booking: that would be their own margin (Test Council S8-03).
+    const carried = belowFloor && priced.quote ? carriedApproval(priced.quote, margin.marginCzk, [actor.userID]) : null;
     const by = await userName(actor.userID);
     // A domestic-only order gets its Road / Domestic job first (another database: no shared transaction).
     const job = existingJob ?? { department: ROAD_DEPARTMENT, ...(await shipments._internalShipmentCreateRoad({
@@ -907,7 +911,10 @@ class ConsignmentService {
     const editMargin = marginOf(sell?.totalCzk ?? null, liveTrip?.buyCzk ?? estBuyCzk, marginFloor);
     const belowFloor = editMargin.belowFloor;
     // Priced from a quote again with no approval yet: the quote's carries when the margin is the same or better (S10).
-    const carriedOnEdit = belowFloor && !c.marginApproval && priced?.quote ? carriedApproval(priced.quote, editMargin.marginCzk) : null;
+    // Not the approval of who booked it or planned its live trip - the edit's margin counts that trip's
+    // buy price - as the Approve button refuses the same two (Test Council S8-03).
+    const carriedOnEdit =
+      belowFloor && !c.marginApproval && priced?.quote ? carriedApproval(priced.quote, editMargin.marginCzk, [c.createdByUserId, liveTrip?.createdByUserId]) : null;
     // The job's department: followed before the POD, frozen after it (decision 8).
     const plan = departmentPlan(c, await this.departmentOf(c));
     const department = plan.kind === "refresh" || plan.kind === "fill" ? plan.department : c.department;
@@ -1874,7 +1881,9 @@ function comparableLoad(l: LoadInput | null | undefined): Record<string, unknown
 
 function lockedPart(f: ConsignmentFields, price: ConsignmentFields["price"]): string {
   const stop = (s: StopInput) => ({ ...s, notes: "", reference: "" });
-  return JSON.stringify({ ...f, price, pickup: stop(f.pickup), delivery: stop(f.delivery), load: comparableLoad(f.load) });
+  // By value, the order of the keys aside: a stored stop comes back from Postgres in another key
+  // order than a typed one, and as plain text the two never matched (Test Council S8-01).
+  return stableJson({ ...f, price, pickup: stop(f.pickup), delivery: stop(f.delivery), load: comparableLoad(f.load) });
 }
 
 const COMPARED: (keyof ConsignmentValues)[] = [
@@ -1902,7 +1911,10 @@ function changedFields(c: TruckingConsignmentRecord, v: ConsignmentValues): Reco
     if (!(key in v)) continue;
     const before = (c as Record<string, unknown>)[key] ?? null;
     const after = (v as Record<string, unknown>)[key] ?? null;
-    const same = key === "load" ? JSON.stringify(comparableLoad(before as LoadInput)) === JSON.stringify(comparableLoad(after as LoadInput)) : JSON.stringify(before) === JSON.stringify(after);
+    // By value, the order of the keys aside (Test Council S8-01): the stops, the load and the price are
+    // jsonb, which Postgres reads back in its own key order - compared as text, an untouched loading
+    // or unloading place was "changed" on every save, and a sent order lost its confirmation.
+    const same = key === "load" ? sameValue(comparableLoad(before as LoadInput), comparableLoad(after as LoadInput)) : sameValue(before, after);
     if (!same) out[key] = { before, after };
   }
   return out;

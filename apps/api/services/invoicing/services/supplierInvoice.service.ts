@@ -418,7 +418,9 @@ class SupplierInvoiceService {
       totals: {
         toPay: flat(toPay),
         overdue: flat(overdue),
-        expected: sumByCurrency(expected.map((e) => ({ amount: e.estimate, currency: e.currency }))),
+        // Without Trucking's haulier rows (Test Council S11-03): they are accrued in Trucking → Reports → Month-end, which
+        // knows the month and the internal jobs. Counted here too, the two "to accrue" totals overlapped and were added twice.
+        expected: sumByCurrency(expected.filter((e) => !e.fromTrucking).map((e) => ({ amount: e.estimate, currency: e.currency }))),
       },
       dueThisWeek: open.filter((i) => i.kind === "invoice" && i.due !== null && i.due >= today && i.due <= weekEnd).length,
       canDecide: this.canDecide(actor),

@@ -232,6 +232,30 @@ describe("sales owner", () => {
   });
 });
 
+// Test Council S7-03: the VAT number decides whether the VAT register's rules apply to what we pay a supplier.
+describe("a supplier's VAT number", () => {
+  const HAULIER = { ...STORED, roles: ["haulier"] };
+
+  it("is a manager's to clear or change; a customer's stays anyone's", async () => {
+    lockedWrite(HAULIER, { id: "c1", createdAt: now, updatedAt: now });
+    await expect(customerService.update("c1", COMPANY, "user", { dic: "" })).rejects.toMatchObject({ code: "permission_denied", message: "Only a manager can change the VAT number (DIČ) of a supplier" });
+    await expect(customerService.update("c1", COMPANY, "user", { dic: "SK2020123456" })).rejects.toMatchObject({ code: "permission_denied" });
+    // The same number typed again (spaces, small letters) is no change.
+    written = null;
+    await customerService.update("c1", COMPANY, "user", { dic: " cz 12345678 " });
+    expect(written).toMatchObject({ dic: " cz 12345678 " });
+    for (const role of ["manager", "admin", "superadmin"]) {
+      written = null;
+      await customerService.update("c1", COMPANY, role, { dic: "" });
+      expect(written).toMatchObject({ dic: "" });
+    }
+    lockedWrite(STORED, { id: "c1", createdAt: now, updatedAt: now });
+    written = null;
+    await customerService.update("c1", COMPANY, "user", { dic: "" });
+    expect(written).toMatchObject({ dic: "" });
+  });
+});
+
 describe("manager-only fields", () => {
   it("lets a plain user edit the record but not the commercial fields", async () => {
     customers.updateForCompany.mockResolvedValue({ id: "c1", createdAt: now, updatedAt: now });

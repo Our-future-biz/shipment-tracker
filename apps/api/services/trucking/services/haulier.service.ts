@@ -27,6 +27,8 @@ import {
   CERTIFICATE_LABELS,
   LEGACY_APPROVER,
   pendingChanges,
+  VAT_IDENTITY_CHANGED,
+  VAT_IDENTITY_NOT_KEPT,
   vettedOf,
   vettedProfile,
   bankHoldUntil,
@@ -38,6 +40,7 @@ import {
   NO_PROFILE_ISSUES,
   profileChanges,
 } from "../lib/haulierRules";
+import { sameIdentity } from "../lib/haulierInvoiceRules";
 import { requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { settingsService } from "./settings.service";
@@ -222,6 +225,21 @@ const editable = (p: HaulierProfile): Omit<HaulierProfileInput, "preferredLanes"
   notes: p.notes,
 });
 
+/** The haulier's VAT id and country as the Customer Database has them. */
+const identityOf = (company: { dic?: string | null; country?: string | null }) => ({ dic: (company.dic ?? "").trim().toUpperCase(), country: (company.country ?? "").trim().toUpperCase() });
+
+/**
+ * The profile, saying so when the haulier's VAT id or country in the Customer Database is no longer what a manager
+ * approved it with (Test Council S7-03): it shows as changed since the approval, and a manager approves it again.
+ */
+function withIdentityChange(profile: HaulierProfile, company: { dic?: string | null; country?: string | null }): HaulierProfile {
+  if (!profile.vetted) return profile;
+  const approved = profile.vetted.vatIdentity;
+  const says = !approved ? VAT_IDENTITY_NOT_KEPT : sameIdentity(approved, identityOf(company)) ? null : VAT_IDENTITY_CHANGED;
+  if (!says || profile.pendingApproval.includes(says)) return profile;
+  return { ...profile, pendingApproval: [...profile.pendingApproval, says] };
+}
+
 class HaulierService {
   /** The company in the Customer Database, if it is a live haulier there. */
   private async company(customerId: string, as?: CallAs): Promise<HaulierCompanyItem> {
@@ -233,7 +251,7 @@ class HaulierService {
   }
 
   private async detail(company: HaulierCompanyItem, stored: StoredProfile | null, as?: CallAs): Promise<HaulierDetail> {
-    const profile = stored ? toProfile(stored) : defaultProfile(company.id);
+    const profile = withIdentityChange(stored ? toProfile(stored) : defaultProfile(company.id), company);
     const screening = (await screeningsOf([company.id], as)).get(company.id);
     return {
       customerId: company.id,
@@ -256,7 +274,7 @@ class HaulierService {
     const search = filter.search?.trim().toLowerCase() ?? "";
     const items = hauliers.map((h): HaulierListItem => {
       const stored = byCustomer.get(h.id);
-      const profile = stored ? toProfile({ profile: stored.profile, lanes: [] }, false) : null;
+      const profile = stored ? withIdentityChange(toProfile({ profile: stored.profile, lanes: [] }, false), h) : null;
       return {
         customerId: h.id,
         companyName: h.companyName,
@@ -449,8 +467,10 @@ class HaulierService {
     const cur = toProfile(stored);
     const refusal = approvalRefusal(cur);
     if (refusal) throw APIError.failedPrecondition(refusal);
-    const vetted = vettedOf(cur);
-    const changed = pendingChanges(cur.vetted, vetted);
+    // With the VAT id and country it has in the Customer Database now (Test Council S7-03): its invoices are read by these.
+    const vatIdentity = identityOf(company);
+    const vetted = { ...vettedOf(cur), vatIdentity };
+    const changed = [...pendingChanges(cur.vetted, vetted), ...(cur.vetted?.vatIdentity && !sameIdentity(cur.vetted.vatIdentity, vatIdentity) ? [VAT_IDENTITY_CHANGED] : [])];
     const by = await userName(userId);
     const lanes = vetted.preferredLanes.length;
     const saved = await haulierRepository.save(

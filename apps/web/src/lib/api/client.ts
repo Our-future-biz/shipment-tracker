@@ -6036,6 +6036,7 @@ export namespace trucking {
             this.truckingDocumentList = this.truckingDocumentList.bind(this)
             this.truckingDocumentReplacePod = this.truckingDocumentReplacePod.bind(this)
             this.truckingDocumentUpload = this.truckingDocumentUpload.bind(this)
+            this.truckingExceptionClaimTarget = this.truckingExceptionClaimTarget.bind(this)
             this.truckingExceptionClose = this.truckingExceptionClose.bind(this)
             this.truckingExceptionCreate = this.truckingExceptionCreate.bind(this)
             this.truckingExceptionDecide = this.truckingExceptionDecide.bind(this)
@@ -6058,6 +6059,7 @@ export namespace trucking {
             this.truckingHaulierInvoicePaid = this.truckingHaulierInvoicePaid.bind(this)
             this.truckingHaulierInvoiceReject = this.truckingHaulierInvoiceReject.bind(this)
             this.truckingHaulierInvoiceUnpaid = this.truckingHaulierInvoiceUnpaid.bind(this)
+            this.truckingHaulierInvoicePohodaByHand = this.truckingHaulierInvoicePohodaByHand.bind(this)
             this.truckingHaulierInvoiceUpdate = this.truckingHaulierInvoiceUpdate.bind(this)
             this.truckingHaulierCreditNoteCreate = this.truckingHaulierCreditNoteCreate.bind(this)
             this.truckingHaulierList = this.truckingHaulierList.bind(this)
@@ -6109,6 +6111,7 @@ export namespace trucking {
             this.truckingPohodaExport = this.truckingPohodaExport.bind(this)
             this.truckingPohodaExportList = this.truckingPohodaExportList.bind(this)
             this.truckingPohodaExportFile = this.truckingPohodaExportFile.bind(this)
+            this.truckingPohodaNotExported = this.truckingPohodaNotExported.bind(this)
             this.truckingConsignmentReturn = this.truckingConsignmentReturn.bind(this)
             this.truckingConsignmentStopTimes = this.truckingConsignmentStopTimes.bind(this)
             this.truckingTransportOrderCopy = this.truckingTransportOrderCopy.bind(this)
@@ -6198,9 +6201,15 @@ export namespace trucking {
             })
 
             // Construct the body with only the fields which we want encoded within the body (excluding query string or header fields)
+            // Test Council X-02: the plate, the driver and "conditions accepted" go with a Confirm - the server refuses one without them
             const body: Record<string, any> = {
-                action: params.action,
-                reason: params.reason,
+                acceptConditions: params.acceptConditions,
+                action:           params.action,
+                driverName:       params.driverName,
+                driverPhone:      params.driverPhone,
+                reason:           params.reason,
+                tractorPlate:     params.tractorPlate,
+                trailerPlate:     params.trailerPlate,
             }
 
             // Now make the actual call to the API
@@ -6253,11 +6262,14 @@ export namespace trucking {
             })
 
             // Construct the body with only the fields which we want encoded within the body (excluding query string or header fields)
+            // Test Council X-02: "clean / with remarks" and the remarks go with the POD - the server refuses one without them
             const body: Record<string, any> = {
+                condition:    params.condition,
                 deliveredAt:  params.deliveredAt,
                 fileBase64:   params.fileBase64,
                 fileName:     params.fileName,
                 receiverName: params.receiverName,
+                remarks:      params.remarks,
             }
 
             // Now make the actual call to the API
@@ -6551,6 +6563,15 @@ export namespace trucking {
         }
 
         /**
+         * Whom "claim from the haulier" on the exception would be against - shown in the Decide dialog (any user; Test Council S9-01).
+         */
+        public async truckingExceptionClaimTarget(id: string): Promise<controllers.TruckingExceptionClaimTargetResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/exceptions/${encodeURIComponent(id)}/claim-target`)
+            return await resp.json() as controllers.TruckingExceptionClaimTargetResponse
+        }
+
+        /**
          * Closes a decided exception (any user).
          */
         public async truckingExceptionClose(id: string, params: controllers.TruckingExceptionCloseRequest): Promise<controllers.TruckingExceptionResponse> {
@@ -6736,6 +6757,14 @@ export namespace trucking {
         /**
          * Manager, with a reason: a payment noted by mistake.
          */
+        /**
+         * Manager, with a reason (Review 3 R3A-3): an approved document the export leaves out was entered in Pohoda by hand; entered false takes the mark back.
+         */
+        public async truckingHaulierInvoicePohodaByHand(id: string, params: { entered: boolean; reason: string }): Promise<controllers.HaulierInvoiceResponse> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/haulier-invoices/${encodeURIComponent(id)}/pohoda-by-hand`, JSON.stringify(params))
+            return await resp.json() as controllers.HaulierInvoiceResponse
+        }
+
         public async truckingHaulierInvoiceUnpaid(id: string, params: controllers.HaulierInvoiceReasonRequest): Promise<controllers.HaulierInvoiceResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/haulier-invoices/${encodeURIComponent(id)}/unpaid`, JSON.stringify(params))
@@ -7218,7 +7247,7 @@ export namespace trucking {
         /**
          * A manager exports the approved haulier invoices and credit notes of the DUZP days to Pohoda (Owl Council 3, D13).
          */
-        public async truckingPohodaExport(params: { from: string; to: string; includeExported?: boolean }): Promise<{ export: HaulierPohodaExport }> {
+        public async truckingPohodaExport(params: { from: string; to: string; includeExported?: boolean; includeEarlier?: boolean }): Promise<{ export: HaulierPohodaExport }> {
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/pohoda-exports`, JSON.stringify(params))
             return await resp.json() as { export: HaulierPohodaExport }
         }
@@ -7227,6 +7256,12 @@ export namespace trucking {
         public async truckingPohodaExportList(): Promise<{ exports: HaulierPohodaExportItem[] }> {
             const resp = await this.baseClient.callTypedAPI("GET", `/trucking/pohoda-exports`)
             return await resp.json() as { exports: HaulierPohodaExportItem[] }
+        }
+
+        /** The approved invoices and credit notes in no export yet (a manager; Test Council S11-04). */
+        public async truckingPohodaNotExported(): Promise<{ documents: PohodaNotExported[]; truncated: boolean }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/pohoda-not-exported`)
+            return await resp.json() as { documents: PohodaNotExported[]; truncated: boolean }
         }
 
         /** An export's file again, the same bytes (a manager). */
@@ -11773,6 +11808,11 @@ export namespace controllers {
             action: "RECHARGE" | "CLAIM" | "ABSORB"
             chargeCode?: string | null
         } | null
+
+        /**
+         * The hold reasons the page showed the manager (Review 3 R3A-1): refused when the POD or the delivery exceptions changed since
+         */
+        seenHoldReasons?: string[]
     }
 
     export interface HaulierInvoiceResponse {
@@ -15296,6 +15336,10 @@ export namespace controllers {
         document: interfaces.TruckingDocumentItem
     }
 
+    export interface TruckingExceptionClaimTargetResponse {
+        claim: interfaces.ExceptionClaimAgainst
+    }
+
     export interface TruckingExceptionCloseRequest {
         note: string
     }
@@ -15862,6 +15906,11 @@ export namespace controllers {
          * The pilot people (user ids); empty = every admin, manager and user of the company.
          */
         pilotUserIds?: string[]
+
+        /**
+         * Who of them does the finance work: haulier invoices, approvals above 50,000 CZK, Mark paid, the Pohoda export (Test Council X-Q2).
+         */
+        financeUserIds?: string[]
 
         /**
          * Why, kept with the change.
@@ -20710,6 +20759,33 @@ export namespace interfaces {
 
     export type ExceptionCause = "CUSTOMER" | "HAULIER" | "US" | "UNKNOWN"
 
+    /**
+     * Whom a claim on the exception would be against, or why none can be raised in Trucking.
+     */
+    export interface ExceptionClaimAgainst {
+        target: ExceptionClaimTarget | null
+        /**
+         * Why "claim from the haulier" is refused for it; null when it is not
+         */
+        refusal: string | null
+    }
+
+    /**
+     * The haulier a "claim from the haulier" on an exception would go against (Test Council S9-01).
+     */
+    export interface ExceptionClaimTarget {
+        haulierName: string
+        /**
+         * "Trip LCZ2026000001" or "The partner delivery of TCZ…"
+         */
+        ref: string
+
+        /**
+         * The currency of its price, which the claim must be in; null when it has no price
+         */
+        currency: "CZK" | "EUR" | null
+    }
+
     export type ExceptionDecision = "CHARGE_CUSTOMER" | "CLAIM_HAULIER" | "ABSORB" | "PENDING"
 
     export type ExceptionKind = "FAILED_DELIVERY" | "DAMAGE" | "SHORTAGE" | "OVERAGE" | "WAITING_TIME" | "REDELIVERY" | "NO_SHOW" | "OTHER"
@@ -21977,9 +22053,14 @@ export namespace interfaces {
         differenceDecision: DifferenceDecision | null
 
         /**
-         * When it was last exported to Pohoda (Owl Council 3, D13); null = never
+         * When it was last exported to Pohoda (Owl Council 3, D13) - or marked "Entered in Pohoda by hand"; null = never
          */
         pohodaExportedAt: string | null
+
+        /**
+         * Marked "Entered in Pohoda by hand" by a manager, with the reason (Review 3 R3A-3): no export carries it; null = not marked
+         */
+        pohodaByHand: { by: string; reason: string } | null
 
         /**
          * Who rejected it (REJECTED), when and why; null otherwise
@@ -22127,6 +22208,11 @@ export namespace interfaces {
      * The fields a manager approves with the certificates (Owl Council 3, D17, H5), as approved.
      */
     export interface VettedFields {
+        /**
+         * The VAT id and country the haulier was approved with (Test Council S7-03); absent on one approved before they were kept
+         */
+        vatIdentity?: { dic: string; country: string }
+
         insurer: string
         insurancePolicyNo: string
         insuranceLimit: number | null
@@ -29411,6 +29497,11 @@ export namespace interfaces {
         mayEditCost: boolean
 
         /**
+         * Whether the caller may change the status, amount and currency of a claim raised in Trucking (`truckingExceptionId`): a manager only (Test Council S7-02).
+         */
+        mayDecideTruckingClaims: boolean
+
+        /**
          * The claims on the shipment the caller may change though `mayEdit` is false: those they are the named owner of (K23). They add none and delete none.
          */
         ownedClaimIds: string[]
@@ -32252,6 +32343,11 @@ export namespace interfaces {
          * No longer a user of the company with a role that works in Trucking: kept on the list, without access
          */
         gone: boolean
+
+        /**
+         * Does the finance work of the pilot: haulier invoices, approvals above 50,000 CZK, Mark paid, the Pohoda export (Test Council X-Q2)
+         */
+        finance: boolean
     }
 
     /**
@@ -32266,6 +32362,11 @@ export namespace interfaces {
          * The pilot people as they were set: their names ("" list = all the company's people)
          */
         people: string[]
+
+        /**
+         * Of them, who does the finance work (Test Council X-Q2); absent on a change made before finance was named
+         */
+        finance?: string[]
 
         note: string
     }
@@ -32285,6 +32386,11 @@ export namespace interfaces {
          * The named pilot people; none = all the company's admins, managers and users.
          */
         pilot: PilotPerson[]
+
+        /**
+         * Who does the finance work of the pilot (Test Council X-Q2): each is a pilot person - on the list above when one is named.
+         */
+        finance: PilotPerson[]
 
         updatedBy: string
         updatedAt: string | null
@@ -35250,10 +35356,14 @@ export interface TruckingMonthEnd {
         amount: number
         currency: "CZK" | "EUR"
         amountCzk: number
+        /** Its haulier invoice, entered but not in the books yet (WAITING for approval, or APPROVED and not exported to Pohoda); null when none is in (Test Council S11-03) */
+        invoice: { number: string; state: "WAITING" | "APPROVED" } | null
     }[]
     accrualTotals: {
         byCurrency: { currency: "CZK" | "EUR"; amount: number }[]
         czk: number
+        /** The CZK total by where the haulier invoice stands, always NONE, WAITING, APPROVED (Review 3 R3A-3) */
+        byState: { state: "NONE" | "WAITING" | "APPROVED"; rows: number; czk: number }[]
     }
     podsOut: { id: string; ref: string; jobNumber: string; customerName: string; deliveredOn: string; internal: boolean }[]
     trend: { week: string; delivered: number; onTimePercent: number | null; sellCzk: number; costCzk: number; marginCzk: number; marginPercent: number | null }[]
@@ -35270,8 +35380,20 @@ export interface HaulierPohodaExport {
     documents: number
     invoices: number
     creditNotes: number
+    /** Of the documents, those with a DUZP before `from` that had never been exported (Test Council S11-04) */
+    earlier: number
     skipped: { invoiceNumber: string; haulierName: string; kind: "INVOICE" | "CREDIT_NOTE"; reason: string }[]
     warnings: string[]
+}
+
+/** An approved haulier invoice or credit note that is in no export to Pohoda yet (Test Council S11-04). */
+export interface PohodaNotExported {
+    id: string
+    invoiceNumber: string
+    haulierName: string
+    kind: "INVOICE" | "CREDIT_NOTE"
+    /** Its DUZP, the issue day without one (YYYY-MM-DD) */
+    day: string
 }
 
 /** An export to Pohoda as the list shows it. */
@@ -35283,4 +35405,6 @@ export interface HaulierPohodaExportItem {
     to: string
     documents: number
     fileName: string
+    /** The documents it could not put in the file, with why: entered in Pohoda by hand (Review 3 R3A-3) */
+    skipped: { invoiceNumber: string; haulierName: string; kind: "INVOICE" | "CREDIT_NOTE"; reason: string }[]
 }

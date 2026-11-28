@@ -192,6 +192,31 @@ describe("changing a site of an address", () => {
     expect(sites.updateInCustomer).not.toHaveBeenCalled();
   });
 
+  // Review 3 R3A-2 (Test Council S7-03): the Sites tab writes the same address row as the Addresses tab.
+  it("leaves the country of a supplier's registered address to a manager, here as in the Addresses tab", async () => {
+    sites.getByIdForCompany.mockResolvedValue(siteRow({ addressId: "a1" }));
+    addresses.findLive.mockResolvedValue(addressRow({ types: ["Registered", "Pickup"] }));
+    addresses.updateWithSeat.mockResolvedValue(addressRow());
+    sites.findByAddress.mockResolvedValue(siteRow({ addressId: "a1" }));
+    customers.getByIdForCompany.mockResolvedValue({ id: "c1", roles: ["haulier"], country: "CZ" });
+    await expect(customerSiteService.update("s1", COMPANY, { country: "SK", postcode: "811 01" }, "user")).rejects.toMatchObject({
+      code: "permission_denied",
+      message: "Only a manager can change the country of a supplier's registered address",
+    });
+    expect(addresses.updateWithSeat).not.toHaveBeenCalled();
+    // A manager may; a plain user may change everything else of it, the postcode too (the country is sent along unchanged).
+    await customerSiteService.update("s1", COMPANY, { country: "SK", postcode: "811 01" }, "manager");
+    await customerSiteService.update("s1", COMPANY, { postcode: "602 00", label: "Dock B" }, "user");
+    expect(addresses.updateWithSeat).toHaveBeenCalledTimes(2);
+    // A site of an address that is not the seat, or a company that is a customer only: anyone's.
+    addresses.findLive.mockResolvedValue(addressRow());
+    await customerSiteService.update("s1", COMPANY, { country: "SK", postcode: "811 01" }, "user");
+    addresses.findLive.mockResolvedValue(addressRow({ types: ["Registered", "Pickup"] }));
+    customers.getByIdForCompany.mockResolvedValue({ id: "c1", roles: ["customer"], country: "CZ" });
+    await customerSiteService.update("s1", COMPANY, { country: "SK", postcode: "811 01" }, "user");
+    expect(addresses.updateWithSeat).toHaveBeenCalledTimes(4);
+  });
+
   it("keeps the postcode as typed on the address, checked for the country", async () => {
     sites.getByIdForCompany.mockResolvedValue(siteRow({ addressId: "a1" }));
     addresses.findLive.mockResolvedValue(addressRow());

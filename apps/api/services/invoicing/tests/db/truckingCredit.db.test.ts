@@ -25,6 +25,10 @@ import type { SellingLineWrite } from "../../repositories/sellingCost.repository
 import { invoiceLineTable, invoiceTable } from "../../schemas/invoice.schema";
 import { invoiceCostTable } from "../../schemas/invoiceCost.schema";
 import { invoiceSellingCostTable as s, type InvoiceSellingCostRecord } from "../../schemas/invoiceSellingCost.schema";
+import { quoteCostImportRepository } from "../../repositories/quoteCostImport.repository";
+import { quoteLinesToCostRows } from "../../utils/quoteCostImport.utils";
+import { checkLines, checkSourceRef, truckingBuyingRow, truckingSellingRow } from "../../utils/truckingLines.utils";
+import { buyCosts, customerChargeCosts, sellCosts, type CostsPayload } from "../../../trucking/lib/truckingLinks";
 
 /** An issued invoice of the shipment billing these selling rows (status "credited" for one credited in full). */
 const invoiceOf = async (companyId: string, shipmentId: string, rows: InvoiceSellingCostRecord[], status: "issued" | "credited" = "issued") => {
@@ -170,10 +174,11 @@ describe("a Trucking price changed after the invoice (Y1 / P1)", () => {
 
 describe("quote road estimates and Trucking's lines", () => {
   const quoteRows = async (companyId: string, shipmentId: string) => {
-    const selling = await sellingRow(companyId, shipmentId, { sourceQuoteNumber: "Q-1", description: "Delivery", category: "delivery" });
+    // Copied before the mark existed (source_quote_trucking null): a road-coded quote line is the leg's estimate, as it always was.
+    const selling = await sellingRow(companyId, shipmentId, { sourceQuoteNumber: "Q-1", description: "Delivery", category: "delivery", sourceQuoteTrucking: null });
     const [buying] = await db
       .insert(invoiceCostTable)
-      .values({ companyId, shipmentId, category: "delivery", estAmount: "800.00", estCurrency: "CZK", sourceQuoteNumber: "Q-1" })
+      .values({ companyId, shipmentId, category: "delivery", estAmount: "800.00", estCurrency: "CZK", sourceQuoteNumber: "Q-1", sourceQuoteTrucking: null })
       .returning();
     return { selling, buying: buying! };
   };
@@ -309,6 +314,234 @@ describe("quote road estimates and Trucking's lines", () => {
     ]);
   });
 
+  // ---- Test Council S11-02 / S12-01: a road quote priced from the tariffs has a charge code per line -------------
+  // The whole road: the quote as Sales stores it, copied to the job as "Create New Shipment" copies it (no
+  // consignment yet, so nothing is left out), then Trucking's own payloads pushed as the delivery pushes them.
+  const QUOTE = "QCZROAD20261128001";
+  const quoteLine = (chargeCode: string, description: string, amount: number, tariffRef: string | null = "trucking:sell:1") => ({ type: "Road", chargeCode, description, amount, currency: "CZK", ...(tariffRef ? { tariffRef } : {}) });
+  const tariffQuote = {
+    currency: "CZK",
+    sellingLines: [
+      quoteLine("road_freight", "Road transport (next working day)", 10000),
+      quoteLine("road_fuel", "Fuel surcharge 10 %", 1000),
+      quoteLine("road_toll", "Road toll", 500),
+      quoteLine("tail_lift", "Tail lift", 300),
+      quoteLine("customs", "Customs clearance", 900, null),
+    ],
+    buyingLines: [
+      quoteLine("road_freight", "Haulier freight", 8000, "trucking:buy:1"),
+      quoteLine("road_fuel", "Haulier fuel", 800, "trucking:buy:1"),
+      quoteLine("road_toll", "Haulier toll", 500, "trucking:buy:1"),
+      quoteLine("customs", "Customs broker", 600, null),
+    ],
+  };
+  const copyQuote = async (companyId: string, shipmentId: string) => {
+    const rows = quoteLinesToCostRows(tariffQuote);
+    expect(await quoteCostImportRepository.copy(companyId, shipmentId, QUOTE, rows, false, "CZK")).toMatchObject({ buying: 4, selling: 5 });
+  };
+  const priceLine = (code: string, label: string, amount: number) => ({ code, label, qty: 1, unit: "", unitPrice: amount, amount });
+  const snapshot = (lines: ReturnType<typeof priceLine>[]) => ({ currency: "CZK", total: lines.reduce((n, l) => n + l.amount, 0), serviceLevel: "D1", lines }) as never;
+  const sellOf = (fuel = 1000) => snapshot([priceLine("FREIGHT", "Freight D1", 10000), priceLine("FUEL", "Fuel surcharge 10 %", fuel), priceLine("TOLL", "Road toll", 500), priceLine("TAIL_LIFT", "Tail lift", 300)]);
+  const buyOf = () => snapshot([priceLine("FREIGHT", "Freight", 8000), priceLine("FUEL", "Fuel surcharge", 800), priceLine("TOLL", "Road toll", 500)]);
+  /** One of Trucking's payloads written as _internalInvoicingTruckingLines writes it. */
+  const deliver = (companyId: string, shipmentId: string, payload: CostsPayload) =>
+    truckingLinesRepository.replace(
+      companyId,
+      shipmentId,
+      checkSourceRef(payload.sourceRef),
+      checkLines(payload.buying, "buying").map(truckingBuyingRow),
+      checkLines(payload.selling, "selling").map((l) => truckingSellingRow(l, l.description)),
+      payload.differenceLabel,
+    );
+  const sellingByCode = async (shipmentId: string) =>
+    (await db.select().from(s).where(and(eq(s.shipmentId, shipmentId), isNull(s.deletedAt))))
+      .filter((r) => !r.sourceTruckingRef?.includes(":quote:"))
+      .map((r) => `${r.category} ${r.amount} ${r.sourceTruckingRef ? "trucking" : "quote"}`)
+      .sort();
+  const buyingByCode = async (shipmentId: string) =>
+    (await db.select().from(invoiceCostTable).where(and(eq(invoiceCostTable.shipmentId, shipmentId), isNull(invoiceCostTable.deletedAt))))
+      .map((r) => `${r.category} ${r.estAmount} ${r.sourceTruckingRef ? "trucking" : "quote"}`)
+      .sort();
+
+  it("a road quote copied before the booking: the consignment's lines replace the quote's freight, fuel, toll and tail lift - each is billed once, and the customs line stays (S11-02 / S12-01)", async () => {
+    const { companyId, shipmentId } = job();
+    await copyQuote(companyId, shipmentId);
+    const consignmentId = randomUUID();
+    await deliver(companyId, shipmentId, sellCosts({ id: consignmentId, ref: "TCZ2026000012", sell: sellOf() }));
+    expect(await sellingByCode(shipmentId)).toEqual(
+      ["customs 900.00 quote", "road_freight 10000.00 trucking", "road_fuel 1000.00 trucking", "road_toll 500.00 trucking", "tail_lift 300.00 trucking"].sort(),
+    );
+    // The selling push is no business of the buying side: the haulier estimates wait for the trip.
+    expect((await buyingByCode(shipmentId)).filter((r) => r.endsWith("quote"))).toHaveLength(4);
+    await deliver(companyId, shipmentId, buyCosts({ id: randomUUID(), ref: "LCZ2026000004", buy: buyOf(), haulierCustomerId: randomUUID(), haulierName: "Bravo Trans" }));
+    expect(await buyingByCode(shipmentId)).toEqual(["customs 600.00 quote", "road_freight 8000.00 trucking", "road_fuel 800.00 trucking", "road_toll 500.00 trucking"].sort());
+    // The same pushes again leave the same rows.
+    await deliver(companyId, shipmentId, sellCosts({ id: consignmentId, ref: "TCZ2026000012", sell: sellOf() }));
+    expect((await sellingByCode(shipmentId)).filter((r) => r.startsWith("road_fuel"))).toEqual(["road_fuel 1000.00 trucking"]);
+  });
+
+  it("a quote buying estimate with a real cost or a vendor invoice on it is never taken away, whatever its code (S11-02)", async () => {
+    const { companyId, shipmentId } = job();
+    await copyQuote(companyId, shipmentId);
+    const c = invoiceCostTable;
+    await db.update(c).set({ realAmount: "790.00", invoiceNumber: "FV 77" }).where(and(eq(c.shipmentId, shipmentId), eq(c.category, "road_fuel")));
+    await deliver(companyId, shipmentId, buyCosts({ id: randomUUID(), ref: "LCZ2026000004", buy: buyOf(), haulierCustomerId: randomUUID(), haulierName: "Bravo Trans" }));
+    expect((await buyingByCode(shipmentId)).filter((r) => r.endsWith("quote"))).toEqual(["customs 600.00 quote", "road_fuel 800.00 quote"]);
+  });
+
+  it("the quote's road lines invoiced first (a prepayment): the consignment is priced on all of them - fuel and toll are not billed again, only what changed (S11-02)", async () => {
+    const { companyId, shipmentId } = job();
+    await copyQuote(companyId, shipmentId);
+    const road = (await db.select().from(s).where(and(eq(s.shipmentId, shipmentId), isNull(s.deletedAt)))).filter((r) => r.category !== "customs");
+    expect(road).toHaveLength(4);
+    await invoiceOf(companyId, shipmentId, road);
+    const consignmentId = randomUUID();
+    const ref = `trucking:consignment:${consignmentId}`;
+    // Priced as quoted: nothing more to bill.
+    const same = await deliver(companyId, shipmentId, sellCosts({ id: consignmentId, ref: "TCZ2026000012", sell: sellOf() }));
+    expect(same.differences).toEqual([]);
+    expect(await sellingByCode(shipmentId)).toEqual(["customs 900.00 quote", "road_freight 10000.00 quote", "road_fuel 1000.00 quote", "road_toll 500.00 quote", "tail_lift 300.00 quote"].sort());
+    // The fuel index of the month of loading is higher: only the 200 more is billed.
+    const dearer = await deliver(companyId, shipmentId, sellCosts({ id: consignmentId, ref: "TCZ2026000012", sell: sellOf(1200) }));
+    expect(dearer.differences).toEqual([{ sourceRef: `${ref}:diff:1`, currency: "CZK", amount: 200 }]);
+  });
+
+  it("only part of the quote's road lines invoiced: the rest is taken away, and Trucking bills what the invoiced line does not (S11-02)", async () => {
+    const { companyId, shipmentId } = job();
+    await copyQuote(companyId, shipmentId);
+    const [freight] = await db.select().from(s).where(and(eq(s.shipmentId, shipmentId), eq(s.category, "road_freight")));
+    await invoiceOf(companyId, shipmentId, [freight!]);
+    const consignmentId = randomUUID();
+    const first = await deliver(companyId, shipmentId, sellCosts({ id: consignmentId, ref: "TCZ2026000012", sell: sellOf() }));
+    // 11,800 in all, 10,000 of it on the invoice: fuel, toll and tail lift come as the one difference line.
+    expect(first.differences).toEqual([{ sourceRef: `trucking:consignment:${consignmentId}:diff:1`, currency: "CZK", amount: 1800 }]);
+    expect((await sellingByCode(shipmentId)).filter((r) => r.endsWith("quote"))).toEqual(["customs 900.00 quote", "road_freight 10000.00 quote"]);
+  });
+
+  it("a cancelled truck's charge to the customer is written beside the quote's road lines, never in their place (S11-01)", async () => {
+    const { companyId, shipmentId } = job();
+    await copyQuote(companyId, shipmentId);
+    const tripId = randomUUID();
+    const charges = { kind: "CANCELLED", consignmentRef: "TCZ2026000012", customer: { amount: 4000, currency: "CZK" } } as never;
+    const done = await deliver(companyId, shipmentId, customerChargeCosts(tripId, "LCZ2026000004", charges));
+    expect(done).toMatchObject({ selling: 1, sellingKept: 0 });
+    expect(await sellingByCode(shipmentId)).toEqual(
+      ["customs 900.00 quote", "road_freight 10000.00 quote", "road_freight 4000.00 trucking", "road_fuel 1000.00 quote", "road_toll 500.00 quote", "tail_lift 300.00 quote"].sort(),
+    );
+    // The charge taken back (the set sent empty) removes its own line only.
+    await deliver(companyId, shipmentId, customerChargeCosts(tripId, "LCZ2026000004", null));
+    expect((await sellingByCode(shipmentId)).filter((r) => r.endsWith("trucking"))).toEqual([]);
+    expect((await sellingByCode(shipmentId)).filter((r) => r.endsWith("quote"))).toHaveLength(5);
+  });
+
+  // ---- Review 3, M1: the quote's lines Trucking replaces are the ones marked at the copy, never a hand-typed one ----
+  // The reviewer's quote: priced from the tariffs (10,000 + 1,000 + 500), plus a surcharge Sales agreed and typed by
+  // hand (waiting 1,200) and customs 900; on the buying side the haulier's freight and a rail terminal's waiting.
+  const mixedQuote = {
+    currency: "CZK",
+    sellingLines: [
+      quoteLine("road_freight", "Road transport (next working day)", 10000),
+      quoteLine("road_fuel", "Fuel surcharge 10 %", 1000),
+      quoteLine("road_toll", "Road toll", 500),
+      quoteLine("waiting_time", "Waiting at loading, 2 h agreed", 1200, null),
+      quoteLine("customs", "Customs clearance", 900, null),
+    ],
+    buyingLines: [quoteLine("road_freight", "Haulier freight", 8000, "trucking:buy:1"), quoteLine("waiting_time", "Rail terminal waiting", 400, null)],
+  };
+  const legSell = (fuel = 1000) => snapshot([priceLine("FREIGHT", "Freight D1", 10000), priceLine("FUEL", "Fuel surcharge 10 %", fuel), priceLine("TOLL", "Road toll", 500)]);
+  const billed = async (shipmentId: string) =>
+    (await db.select().from(s).where(and(eq(s.shipmentId, shipmentId), isNull(s.deletedAt), eq(s.invoice, true)))).reduce((n, r) => n + Number(r.amount) * Number(r.qty ?? 1), 0);
+
+  it("a hand-typed surcharge on a tariff-priced quote stays billed when the consignment is booked: 13,600, not 12,400 - and fuel and toll are billed once (M1)", async () => {
+    const { companyId, shipmentId } = job();
+    expect(await quoteCostImportRepository.copy(companyId, shipmentId, QUOTE, quoteLinesToCostRows(mixedQuote), false, "CZK")).toMatchObject({ buying: 2, selling: 5 });
+    const consignmentId = randomUUID();
+    const pushed = await deliver(companyId, shipmentId, sellCosts({ id: consignmentId, ref: "TCZ2026000012", sell: legSell() }));
+    expect(await sellingByCode(shipmentId)).toEqual(
+      ["customs 900.00 quote", "road_freight 10000.00 trucking", "road_fuel 1000.00 trucking", "road_toll 500.00 trucking", "waiting_time 1200.00 quote"].sort(),
+    );
+    expect(await billed(shipmentId)).toBe(13600);
+    // What the push took away is answered - for the job's history: which line, of which quote, how much.
+    expect(pushed.replacedQuoteLines?.map((l) => [l.side, l.quoteNumber, l.description, l.amount, l.currency])).toEqual([
+      ["selling", QUOTE, "Road transport (next working day)", 10000, "CZK"],
+      ["selling", QUOTE, "Fuel surcharge 10 %", 1000, "CZK"],
+      ["selling", QUOTE, "Road toll", 500, "CZK"],
+    ]);
+    // The rows keep the set that took them; the same push again names the same rows and takes nothing more away.
+    const gone = await db.select().from(s).where(and(eq(s.shipmentId, shipmentId), eq(s.replacedByTruckingRef, `trucking:consignment:${consignmentId}`)));
+    expect(gone.map((r) => [r.sourceQuoteTrucking, !!r.deletedAt])).toEqual([[true, true], [true, true], [true, true]]);
+    const again = await deliver(companyId, shipmentId, sellCosts({ id: consignmentId, ref: "TCZ2026000012", sell: legSell(1100) }));
+    expect(again.replacedQuoteLines?.map((l) => l.id).sort()).toEqual(pushed.replacedQuoteLines!.map((l) => l.id).sort());
+    expect(await billed(shipmentId)).toBe(13700);
+  });
+
+  it("'Copy from quote' after the booking copies the hand-typed line only, and the consignment's later pushes leave it (M1)", async () => {
+    const { companyId, shipmentId } = job();
+    const consignmentId = randomUUID();
+    await deliver(companyId, shipmentId, sellCosts({ id: consignmentId, ref: "TCZ2026000012", sell: legSell() }));
+    // As importQuote copies it once the job has a consignment: the quote's trucking lines left out.
+    expect(await truckingLinesRepository.hasConsignmentRows(companyId, shipmentId)).toBe(true);
+    expect(await quoteCostImportRepository.copy(companyId, shipmentId, QUOTE, quoteLinesToCostRows(mixedQuote, { skipTrucking: true }), false, "CZK")).toMatchObject({ buying: 1, selling: 2 });
+    const repriced = await deliver(companyId, shipmentId, sellCosts({ id: consignmentId, ref: "TCZ2026000012", sell: legSell(1200) }));
+    expect(repriced.replacedQuoteLines).toBeUndefined();
+    expect((await sellingByCode(shipmentId)).filter((r) => r.endsWith("quote"))).toEqual(["customs 900.00 quote", "waiting_time 1200.00 quote"]);
+    expect(await billed(shipmentId)).toBe(10000 + 1200 + 500 + 1200 + 900);
+  });
+
+  it("the buying side: the trip's lines replace the quote's haulier estimate, another supplier's estimate under a surcharge code stays (M1)", async () => {
+    const { companyId, shipmentId } = job();
+    await quoteCostImportRepository.copy(companyId, shipmentId, QUOTE, quoteLinesToCostRows(mixedQuote), false, "CZK");
+    const pushed = await deliver(companyId, shipmentId, buyCosts({ id: randomUUID(), ref: "LCZ2026000004", buy: buyOf(), haulierCustomerId: randomUUID(), haulierName: "Bravo Trans" }));
+    expect(await buyingByCode(shipmentId)).toEqual(["road_freight 8000.00 trucking", "road_fuel 800.00 trucking", "road_toll 500.00 trucking", "waiting_time 400.00 quote"].sort());
+    expect(pushed.replacedQuoteLines?.map((l) => [l.side, l.description, l.amount])).toEqual([["buying", "Haulier freight", 8000]]);
+    // No selling line of the quote was touched by the trip's push.
+    expect((await sellingByCode(shipmentId)).filter((r) => r.endsWith("quote"))).toHaveLength(5);
+  });
+
+  it("quote lines invoiced first (a prepayment), from before the mark: Trucking's 8,800 is measured against the delivery line only - 800 more to bill, not a credit of 700 (M1)", async () => {
+    const { companyId, shipmentId, ref } = job();
+    const delivery = await sellingRow(companyId, shipmentId, { sourceQuoteNumber: "Q-1", description: "Delivery", category: "delivery", amount: "8000.00", sourceQuoteTrucking: null });
+    const waiting = await sellingRow(companyId, shipmentId, { sourceQuoteNumber: "Q-1", description: "Waiting agreed", category: "waiting_time", amount: "1500.00", sourceQuoteTrucking: null });
+    await invoiceOf(companyId, shipmentId, [delivery, waiting]);
+    const first = await truckingLinesRepository.replace(companyId, shipmentId, ref, [], push("8800.00"));
+    expect(first.differences).toEqual([{ sourceRef: `${ref}:diff:1`, currency: "CZK", amount: 800 }]);
+    // Only the delivery line is named as what the set is priced on.
+    const markers = (await db.select().from(s).where(and(eq(s.shipmentId, shipmentId), isNull(s.deletedAt)))).map((r) => r.sourceTruckingRef).filter((r) => r?.includes(":quote:"));
+    expect(markers).toEqual([`${ref}:quote:${delivery.id}`]);
+    expect(await live(s, waiting.id)).toBe(true);
+  });
+
+  it("a surcharge known to be typed by hand (false) stays, also under a code the push brings: never retired, never what the set is priced on; the leg typed by hand goes, or it would be billed twice (M1)", async () => {
+    const { companyId, shipmentId, ref } = job();
+    // As the copy writes a hand-typed quote line since the mark exists; a row the app inserts without saying is false too.
+    const hand = (category: string, amount: string) => sellingRow(companyId, shipmentId, { sourceQuoteNumber: "Q-HAND", description: category, category, amount, sourceQuoteTrucking: false });
+    const [fuel, delivery] = [await hand("road_fuel", "150.00"), await hand("tail_lift", "700.00")];
+    const leg = await hand("road_freight", "9500.00");
+    const unsaid = await sellingRow(companyId, shipmentId, { sourceQuoteNumber: "Q-HAND", description: "waiting", category: "waiting_time", amount: "90.00" });
+    expect(unsaid.sourceQuoteTrucking).toBe(false);
+    const [handBuy] = await db.insert(invoiceCostTable).values({ companyId, shipmentId, category: "road_fuel", estAmount: "120.00", estCurrency: "CZK", sourceQuoteNumber: "Q-HAND", sourceQuoteTrucking: false }).returning();
+    await invoiceOf(companyId, shipmentId, [delivery]);
+    const fuelPush = [...push("10000.00"), { ...push("1000.00")[0]!, category: "road_fuel", description: "Fuel" }, { ...push("80.00")[0]!, category: "waiting_time", description: "Waiting" }];
+    const pushed = await truckingLinesRepository.replace(companyId, shipmentId, ref, [{ ...roadBuying[0]!, category: "road_fuel" }], fuelPush);
+    expect([await live(s, fuel.id), await live(s, delivery.id), await live(s, unsaid.id), await live(invoiceCostTable, handBuy!.id)]).toEqual([true, true, true, true]);
+    // The hand-typed leg is what Trucking's own price stands for now: it goes, and is named.
+    expect(await live(s, leg.id)).toBe(false);
+    expect(pushed.replacedQuoteLines?.map((l) => l.description)).toEqual(["road_freight"]);
+    // The invoiced hand-typed surcharge is not what the consignment is priced on: its own lines are written in full.
+    expect(pushed).toMatchObject({ selling: 3, sellingKept: 0, differences: [] });
+  });
+
+  it("rows copied before the mark existed (null): the four road codes go as always, a surcharge only when the push brings the same code (M1, the stop-gap)", async () => {
+    const { companyId, shipmentId, ref } = job();
+    const old = (category: string, amount: string) => sellingRow(companyId, shipmentId, { sourceQuoteNumber: "Q-OLD", description: category, category, amount, sourceQuoteTrucking: null });
+    const [freight, fuel, waiting, tailLift] = [await old("road_freight", "10000.00"), await old("road_fuel", "1000.00"), await old("waiting_time", "1200.00"), await old("tail_lift", "300.00")];
+    expect(freight.sourceQuoteTrucking).toBeNull();
+    const fuelPush = [...push("10000.00"), { ...push("1000.00")[0]!, category: "road_fuel", description: "Fuel" }];
+    const pushed = await truckingLinesRepository.replace(companyId, shipmentId, ref, [], fuelPush);
+    expect([await live(s, freight.id), await live(s, fuel.id), await live(s, waiting.id), await live(s, tailLift.id)]).toEqual([false, false, true, true]);
+    expect(pushed.replacedQuoteLines?.map((l) => l.description).sort()).toEqual(["road_freight", "road_fuel"]);
+  });
+
   it("a re-push of a set left off the invoice keeps the day it first came on the job (m6)", async () => {
     const { companyId, shipmentId, ref } = job();
     await truckingLinesRepository.replace(companyId, shipmentId, ref, [], push("1000.00"));
@@ -350,7 +583,7 @@ describe("a credit owed, given on a credit note", () => {
 
   it("a credited quote road line a consignment is priced on settles that consignment's credit owed (M2)", async () => {
     const { companyId, shipmentId, ref } = job();
-    const quote = await sellingRow(companyId, shipmentId, { sourceQuoteNumber: "Q-1", description: "Delivery", category: "delivery" });
+    const quote = await sellingRow(companyId, shipmentId, { sourceQuoteNumber: "Q-1", description: "Delivery", category: "delivery", sourceQuoteTrucking: null });
     await invoiceOf(companyId, shipmentId, [quote]);
     await truckingLinesRepository.replace(companyId, shipmentId, ref, [], push("950.00"));
     const diffs = await truckingLinesRepository.openCreditDiffs(db, companyId, shipmentId, [quote.id]);

@@ -223,7 +223,7 @@ export function SupplierTermsCard({ customer }: SupplierTermsCardProps) {
           <p className="m-0 text-[11px] text-slate-400">
             Checked by hand in the VAT register for now.
             {haulier
-              ? " Trucking blocks paying a haulier invoice while the haulier is an unreliable VAT payer, its account is not published, or the invoice's account is not listed here; a Czech VAT payer is paid only into a Czech account. Its payment is approved and paid only with a VAT register check made on or after the invoice's DUZP and within the last 7 days."
+              ? " Trucking blocks paying a haulier invoice while the haulier is an unreliable VAT payer, its account is not published, or the invoice's account is not listed here (any haulier's, also one abroad or without a VAT id); a Czech VAT payer is paid only into a Czech account. Its payment is approved and paid only with a VAT register check made on or after the invoice's DUZP and within the last 7 days."
               : ""}
           </p>
         </div>

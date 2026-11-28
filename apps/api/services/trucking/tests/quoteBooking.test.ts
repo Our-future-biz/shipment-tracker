@@ -34,9 +34,23 @@ describe("what a quote's price covers", () => {
 
   it("carries a manager's approval of the quote's margin when the booking's is the same or better", () => {
     const approved = quote({}, { marginApproval: { byUserId: "u", byName: "boss", at: "2026-10-10T10:00:00Z", reason: "Strategic", marginCzk: 500 } });
-    expect(carriedApproval(approved, 500)).toEqual({ byUserId: "u", byName: "boss", at: "2026-10-10T10:00:00Z", reason: "Approved on quote Q1: Strategic", marginCzk: 500 });
-    expect(carriedApproval(approved, 499)).toBeNull();
-    expect(carriedApproval(quote(), 900)).toBeNull();
-    expect(carriedApproval(approved, null)).toBeNull();
+    expect(carriedApproval(approved, 500, ["booker"])).toEqual({ byUserId: "u", byName: "boss", at: "2026-10-10T10:00:00Z", reason: "Approved on quote Q1: Strategic", marginCzk: 500 });
+    expect(carriedApproval(approved, 499, ["booker"])).toBeNull();
+    expect(carriedApproval(quote(), 900, ["booker"])).toBeNull();
+    expect(carriedApproval(approved, null, ["booker"])).toBeNull();
+  });
+
+  it("does not carry the approval of who booked or planned the trip, nor one that names nobody (Test Council S8-03)", () => {
+    const by = (byUserId: unknown) => quote({}, { marginApproval: { byUserId, byName: "boss", at: "2026-10-10T10:00:00Z", reason: "Strategic", marginCzk: 500 } });
+    // The approver booked it himself
+    expect(carriedApproval(by("u"), 500, ["u"])).toBeNull();
+    // The approver planned the live trip
+    expect(carriedApproval(by("u"), 500, ["booker", "u"])).toBeNull();
+    // No trip yet, or people not known: another manager's approval carries
+    expect(carriedApproval(by("u"), 500, ["booker", undefined])?.byUserId).toBe("u");
+    expect(carriedApproval(by("u"), 500, [null, null])?.byUserId).toBe("u");
+    // Nobody can tell whose it is
+    expect(carriedApproval(by(""), 500, ["booker"])).toBeNull();
+    expect(carriedApproval(by(undefined), 500, [null])).toBeNull();
   });
 });

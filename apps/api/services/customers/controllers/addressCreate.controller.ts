@@ -23,6 +23,6 @@ interface AddressCreateResponse {
 export const addressCreate = api(
   { expose: true, auth: true, method: "POST", path: "/customers/:customerId/addresses" },
   async ({ customerId, ...input }: AddressCreateRequest): Promise<AddressCreateResponse> => {
-    return { address: await customerAddressService.create(getAuthData()!.companyID, customerId, input) };
+    return { address: await customerAddressService.create(getAuthData()!.companyID, customerId, input, getAuthData()!.role) };
   },
 );

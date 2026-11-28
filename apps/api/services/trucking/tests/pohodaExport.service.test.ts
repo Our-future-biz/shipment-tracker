@@ -9,10 +9,20 @@ vi.mock("../services/transportOrder.service", () => ({
   haulierOf: vi.fn(async () => ({ party: { name: "Bravo Trans s.r.o.", street: "Hlavní 5", postcode: "602 00", city: "Brno", country: "CZ", ico: "12345678", dic: "", contact: "" } })),
   ourCompany: vi.fn(async () => ({ name: "CTO", street: "", postcode: "", city: "", country: "CZ", ico: "87654321", dic: "", contact: "" })),
 }));
-const store = vi.hoisted(() => ({ invoices: [] as unknown[], exports: [] as Record<string, unknown>[], marked: [] as string[] }));
+const store = vi.hoisted(() => ({
+  invoices: [] as unknown[],
+  /** Approved, never exported, with a DUZP before the period (Test Council S11-04) */
+  earlier: [] as unknown[],
+  exports: [] as Record<string, unknown>[],
+  marked: [] as string[],
+  /** The hauliers' sanctions screening by id (Test Council S10-02); none = clear */
+  screenings: new Map<string, string>(),
+}));
+vi.mock("../services/screeningRead", () => ({ screeningsOf: vi.fn(async (ids: string[]) => new Map(ids.map((id) => [id, store.screenings.get(id) ?? "clear"]))) }));
 vi.mock("../repositories/haulierInvoice.repository", () => ({
   haulierInvoiceRepository: {
     approvedForExport: vi.fn(async () => store.invoices),
+    approvedNotExported: vi.fn(async (_c: string, before: string | null) => (before ? store.earlier : [...store.earlier, ...store.invoices.filter((s) => !(s as { invoice: { pohodaExportedAt: unknown } }).invoice.pohodaExportedAt)])),
     recordPohodaExport: vi.fn(async (_tx: unknown, row: Record<string, unknown>, ids: string[]) => {
       store.exports.push(row);
       store.marked.push(...ids);
@@ -22,7 +32,7 @@ vi.mock("../repositories/haulierInvoice.repository", () => ({
   },
 }));
 
-import { exportToPohoda, pohodaExportFile, pohodaExports } from "../services/pohodaExport.service";
+import { exportToPohoda, notInPohoda, pohodaExportFile, pohodaExports } from "../services/pohodaExport.service";
 
 // Approved haulier invoices to Pohoda (Owl Council 3, D13).
 
@@ -54,8 +64,10 @@ const invoice = (over: Record<string, unknown> = {}, lines = [{ targetRef: "LCZ2
 
 beforeEach(() => {
   store.invoices = [];
+  store.earlier = [];
   store.exports = [];
   store.marked = [];
+  store.screenings.clear();
 });
 
 describe("exporting haulier invoices to Pohoda", () => {
@@ -83,6 +95,72 @@ describe("exporting haulier invoices to Pohoda", () => {
     const again = await exportToPohoda(manager as never, { from: "2026-11-01", to: "2026-11-30", includeExported: true });
     expect(again.documents).toBe(1);
     expect(again.warnings).toEqual([expect.stringContaining("Exported before and in this file again: FV 118")]);
+  });
+
+  // Test Council S11-04: approved on 12 November with a DUZP of 28 October, after October's file was made.
+  it("takes in a document approved after its month was exported, says so, and lists what is in no export yet", async () => {
+    const late = invoice({ id: "0e5c7b1a-0000-4000-8000-000000000009", invoiceNumber: "FV 2026/233", issueDate: "2026-10-29", duzp: "2026-10-28" });
+    store.invoices = [invoice()];
+    store.earlier = [late];
+    expect(await notInPohoda(manager as never)).toEqual({
+      documents: [
+        { id: "0e5c7b1a-0000-4000-8000-000000000009", invoiceNumber: "FV 2026/233", haulierName: "Bravo Trans s.r.o.", kind: "INVOICE", day: "2026-10-28" },
+        { id: "0e5c7b1a-0000-4000-8000-000000000001", invoiceNumber: "FV 118", haulierName: "Bravo Trans s.r.o.", kind: "INVOICE", day: "2026-11-19" },
+      ],
+      truncated: false,
+    });
+    await expect(notInPohoda(user as never)).rejects.toMatchObject({ code: "permission_denied" });
+
+    const out = await exportToPohoda(manager as never, { from: "2026-11-01", to: "2026-11-30" });
+    expect(out).toMatchObject({ documents: 2, earlier: 1 });
+    expect(out.warnings).toEqual([expect.stringContaining("Approved after their month was exported, and in this file now (DUZP before 1. 11. 2026): FV 2026/233")]);
+    expect(store.marked).toContain("0e5c7b1a-0000-4000-8000-000000000009");
+    expect(Buffer.from(out.contentBase64, "base64").toString("latin1")).toContain("<inv:dateTax>2026-10-28</inv:dateTax>");
+
+    // Left out when the manager unticks it; and alone in a period with nothing else approved.
+    store.marked = [];
+    const without = await exportToPohoda(manager as never, { from: "2026-11-01", to: "2026-11-30", includeEarlier: false });
+    expect(without).toMatchObject({ documents: 1, earlier: 0, warnings: [] });
+    store.invoices = [];
+    expect(await exportToPohoda(manager as never, { from: "2026-11-01", to: "2026-11-30" })).toMatchObject({ documents: 1, earlier: 1 });
+  });
+
+  // Test Council S10-02: a hit found after the approval; the received invoice is still booked.
+  it("marks an unpaid invoice of a haulier the sanctions screening found, and warns; a paid one and a credit note are not marked", async () => {
+    store.screenings.set("h1", "possible_match");
+    store.invoices = [
+      invoice(),
+      invoice({ id: "0e5c7b1a-0000-4000-8000-000000000004", invoiceNumber: "FV 121", paidOn: "2026-11-25" }),
+      invoice({ id: "0e5c7b1a-0000-4000-8000-000000000005", invoiceNumber: "DOB 3", kind: "CREDIT_NOTE", creditsInvoiceNumber: "FV 118" }),
+    ];
+    const out = await exportToPohoda(manager as never, { from: "2026-11-01", to: "2026-11-30" });
+    expect(out.documents).toBe(3);
+    expect(out.warnings).toEqual([expect.stringMatching(/^Do not pay: the haulier's sanctions screening found a match or a possible match - FV 118 \(Bravo Trans s\.r\.o\.\)\. In the file each is marked/)]);
+    const xml = Buffer.from(out.contentBase64, "base64").toString("latin1");
+    expect(xml.match(/<inv:intNote>NEPLATIT/g)).toHaveLength(1);
+    expect(xml).toMatch(/<inv:intNote>NEPLATIT . sank.n. kontrola; Faktura dopravce FV 118 /);
+
+    // A screening that cannot be read: nothing is marked, the manager is told to look.
+    store.screenings.set("h1", "unread");
+    store.marked = [];
+    const unread = await exportToPohoda(manager as never, { from: "2026-11-01", to: "2026-11-30", includeExported: true });
+    expect(Buffer.from(unread.contentBase64, "base64").toString("latin1")).not.toContain("NEPLATIT");
+    expect(unread.warnings).toEqual([expect.stringContaining("The sanctions screening could not be read just now for Bravo Trans s.r.o.")]);
+  });
+
+  // Review 3 R3A-3.
+  it("never carries a document entered in Pohoda by hand, and keeps what the file could not take on the export's record", async () => {
+    const byHand = invoice({ id: "0e5c7b1a-0000-4000-8000-000000000006", invoiceNumber: "FV 130", pohodaExportedAt: new Date("2026-11-26T09:00:00Z"), pohodaByHandBy: "Jana Nováková" });
+    const broken = invoice({ id: "0e5c7b1a-0000-4000-8000-000000000007", invoiceNumber: "FV 131", totalNet: 9_300, vatAmount: 1_953, totalGross: 11_253 });
+    store.invoices = [invoice(), byHand, broken];
+    const out = await exportToPohoda(manager as never, { from: "2026-11-01", to: "2026-11-30", includeExported: true });
+    expect(out.documents).toBe(1);
+    expect(store.marked).toEqual(["0e5c7b1a-0000-4000-8000-000000000001"]);
+    const leftOut = { invoiceNumber: "FV 131", haulierName: "Bravo Trans s.r.o.", kind: "INVOICE", reason: "Not in the file: its lines do not add up to its net total. Enter it in Pohoda by hand, then mark it “Entered in Pohoda by hand” on the invoice" };
+    expect(out.skipped).toEqual([expect.objectContaining({ invoiceNumber: "FV 130", reason: "Entered in Pohoda by hand on 26. 11. 2026" }), leftOut]);
+    // On the record: what could not go in the file - not what was only exported or entered before.
+    expect(store.exports[0]!.skipped).toEqual([leftOut]);
+    expect((await pohodaExports(manager as never))[0]!.skipped).toEqual([leftOut]);
   });
 
   it("leaves out a document whose figures do not add up, and refuses an empty period", async () => {

@@ -11,6 +11,7 @@ describe("a history entry's label", () => {
   it("is the app's own for what it writes under its own keys", () => {
     expect(historyLabel("claimStatus")).toBe("Claim status");
     expect(historyLabel("claimDeleted")).toBe("Claim deleted");
+    expect(historyLabel("quoteLineReplacedByTrucking")).toBe("Quote line replaced by Trucking");
     expect(historyLabel("handOver")).toBe("Handed over by a manager");
     expect(historyLabel("deletedAt")).toBe("Shipment deleted");
     expect(historyLabel("absenceCover")).toBe("Holiday Cover while away");

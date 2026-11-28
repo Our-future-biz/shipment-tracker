@@ -49,7 +49,7 @@ const columns: ColumnsType<PayableExpected> = [
         {text(e.vendor)}
         {/* A haulier cost from Trucking (Owl Council 3, F1 · M6): its invoice is entered there. */}
         {e.fromTrucking && (
-          <Tooltip title="A haulier cost from Trucking: the haulier's invoice is entered in Trucking → Haulier invoices">
+          <Tooltip title="A haulier cost from Trucking: accrued in Trucking → Reports → Month-end, so it is not counted in the Expected total here. The haulier's invoice is entered in Trucking → Haulier invoices">
             <Pill tone="slate" className="ml-1.5">
               Trucking
             </Pill>

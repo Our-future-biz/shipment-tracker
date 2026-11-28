@@ -204,6 +204,17 @@ describe("FTL trip: haulier and buy price", () => {
     });
   });
 
+  it("refuses ADR goods for a haulier approved for ADR whose profile says since that it no longer is (Test Council S7-06)", async () => {
+    const c = await booked({ load: load({ adr: true, adrUn: "1203", adrClass: "3" }) });
+    // Approved as ADR-capable; a dispatcher has switched it off since (the ADR driver left).
+    const noLonger = { ...haulier(HAULIER, "Bravo Trans", {}, true) };
+    noLonger.profile = { ...noLonger.profile, adrCapable: false };
+    vi.mocked(haulierService.get).mockResolvedValue(noLonger);
+    await expect(tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: HAULIER, vehicleTypeCode: null, price: { source: "TARIFF" } })).rejects.toMatchObject({
+      message: "Bravo Trans is not approved as ADR-capable",
+    });
+  });
+
   it("takes an agreed price (MANUAL) when the haulier has no tariff price; refuses TARIFF then", async () => {
     vi.mocked(rateService.rate).mockResolvedValue(rated([]));
     const c = await booked();
@@ -298,7 +309,7 @@ describe("trip update and cancel", () => {
     store.consignments[0]!.load = { ...store.consignments[0]!.load, goodsValue: 8_000_000, goodsValueCurrency: "CZK" };
     const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
     const { haulierRepository } = await import("../repositories/haulier.repository");
-    const stored = { profile: { customerId: HAULIER, vetted: { ...NOTHING_VETTED, insuranceLimit: 3_000_000, insuranceCurrency: "CZK" }, certificates: [], version: 1 }, lanes: [] };
+    const stored = { profile: { customerId: HAULIER, insuranceLimit: 3_000_000, insuranceCurrency: "CZK", vetted: { ...NOTHING_VETTED, insuranceLimit: 3_000_000, insuranceCurrency: "CZK" }, certificates: [], version: 1 }, lanes: [] };
     vi.mocked(haulierRepository.findMany).mockResolvedValue([stored] as never);
     const before = await tripService.get(user, trip.id);
     expect(before.cover).toMatchObject({ goodsCzk: 8_000_000, limitCzk: 3_000_000, over: true, released: null });

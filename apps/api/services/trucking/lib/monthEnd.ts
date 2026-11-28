@@ -3,8 +3,9 @@ import type { PriceSnapshot } from "../interfaces/interfaces";
 import { chargedPrice, type TripCharges, type TripExtra } from "./tripCharges";
 
 // Trucking's month-end (Owl Council 3, F1 · M6): the haulier costs to accrue - delivered (or cancelled
-// with a charge) by the month's last day and no haulier invoice in for them - the PODs still out that
-// keep the job from being billed, and a 13-week trend. Pure.
+// with a charge) by the month's last day and not in the books yet: no haulier invoice in, or one that is
+// not approved or not exported to Pohoda yet (Test Council S11-03) - the PODs still out that keep the job
+// from being billed, and a 13-week trend. Pure.
 
 export const TREND_WEEKS = 13;
 
@@ -57,6 +58,14 @@ export interface AccrualSource {
   jobNumber: string;
   shipmentId: string;
   internal: boolean;
+  /** Its haulier invoice when one is entered but not in the books yet (not approved, or approved and not exported to Pohoda); null = none in (Test Council S11-03) */
+  invoice?: { number: string; approved: boolean } | null;
+}
+
+/** Where the haulier invoice of a cost still to accrue stands (Test Council S11-03): entered and waiting for its approval, or approved and not exported to Pohoda yet. */
+export interface AccrualInvoice {
+  number: string;
+  state: "WAITING" | "APPROVED";
 }
 
 export interface AccrualRow {
@@ -75,6 +84,8 @@ export interface AccrualRow {
   amount: number;
   currency: "CZK" | "EUR";
   amountCzk: number;
+  /** null = no haulier invoice is in for it */
+  invoice: AccrualInvoice | null;
 }
 
 /** The rows to accrue: what the haulier will invoice for each (its price, the charges counted); none without a price. */
@@ -99,19 +110,37 @@ export function accrualRows(sources: AccrualSource[]): AccrualRow[] {
           amount: price.total,
           currency: price.currency,
           amountCzk: price.totalCzk,
+          invoice: s.invoice ? { number: s.invoice.number, state: s.invoice.approved ? "APPROVED" : "WAITING" } : null,
         },
       ];
     })
     .sort((a, b) => a.doneOn.localeCompare(b.doneOn) || a.ref.localeCompare(b.ref));
 }
 
-/** The rows' totals per currency, and in CZK. */
-export function accrualTotals(rows: AccrualRow[]): { byCurrency: { currency: "CZK" | "EUR"; amount: number }[]; czk: number } {
+/** Where a row to accrue stands: no haulier invoice in, one waiting for its approval, one approved and not in Pohoda yet. */
+export type AccrualState = "NONE" | "WAITING" | "APPROVED";
+export const ACCRUAL_STATES: readonly AccrualState[] = ["NONE", "WAITING", "APPROVED"];
+export const accrualState = (r: Pick<AccrualRow, "invoice">): AccrualState => r.invoice?.state ?? "NONE";
+
+/**
+ * The rows' totals per currency, and in CZK - and the CZK total split by where the haulier invoice stands (Review 3
+ * R3A-3): "approved, not in Pohoda yet" is a cost the accountant may have booked already, so it is shown apart, never
+ * hidden in one figure. Always the three states, in order.
+ */
+export function accrualTotals(rows: AccrualRow[]): {
+  byCurrency: { currency: "CZK" | "EUR"; amount: number }[];
+  czk: number;
+  byState: { state: AccrualState; rows: number; czk: number }[];
+} {
   const by = new Map<"CZK" | "EUR", number>();
   let czk = 0;
   for (const r of rows) {
     by.set(r.currency, Math.round(((by.get(r.currency) ?? 0) + r.amount) * 100) / 100);
     czk += r.amountCzk;
   }
-  return { byCurrency: [...by.entries()].map(([currency, amount]) => ({ currency, amount })).sort((a, b) => a.currency.localeCompare(b.currency)), czk: Math.round(czk * 100) / 100 };
+  const byState = ACCRUAL_STATES.map((state) => {
+    const of = rows.filter((r) => accrualState(r) === state);
+    return { state, rows: of.length, czk: Math.round(of.reduce((n, r) => n + r.amountCzk, 0) * 100) / 100 };
+  });
+  return { byCurrency: [...by.entries()].map(([currency, amount]) => ({ currency, amount })).sort((a, b) => a.currency.localeCompare(b.currency)), czk: Math.round(czk * 100) / 100, byState };
 }

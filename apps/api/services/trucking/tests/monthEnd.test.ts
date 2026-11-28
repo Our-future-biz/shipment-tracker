@@ -55,6 +55,29 @@ describe("the month and the weeks", () => {
   });
 });
 
+// Test Council S11-03: a trip stays to accrue until its haulier invoice is approved AND exported to Pohoda.
+describe("a cost whose haulier invoice is in but not in the books", () => {
+  it("is still accrued, with its invoice's number and whether it waits for approval or for the export", () => {
+    const rows = accrualRows([
+      source({ id: "t1", ref: "LCZ2026000001" }),
+      source({ id: "t2", ref: "LCZ2026000002", invoice: { number: "FV 77", approved: false } }),
+      source({ id: "t3", ref: "LCZ2026000003", invoice: { number: "FV 78", approved: true } }),
+    ]);
+    expect(rows.map((r) => [r.ref, r.invoice])).toEqual([
+      ["LCZ2026000001", null],
+      ["LCZ2026000002", { number: "FV 77", state: "WAITING" }],
+      ["LCZ2026000003", { number: "FV 78", state: "APPROVED" }],
+    ]);
+    expect(accrualTotals(rows).czk).toBe(27_000);
+    // Review 3 R3A-3: the total split by where the invoice stands - "approved, not in Pohoda yet" may be booked already.
+    expect(accrualTotals(rows).byState).toEqual([
+      { state: "NONE", rows: 1, czk: 9_000 },
+      { state: "WAITING", rows: 1, czk: 9_000 },
+      { state: "APPROVED", rows: 1, czk: 9_000 },
+    ]);
+  });
+});
+
 describe("what to accrue", () => {
   it("each done trip at what the haulier will invoice: its price with extras, a cancelled one its charge, none without a price", () => {
     const rows = accrualRows([
@@ -86,6 +109,11 @@ describe("what to accrue", () => {
         { currency: "EUR", amount: 440 },
       ],
       czk: 21_500,
+      byState: [
+        { state: "NONE", rows: 3, czk: 21_500 },
+        { state: "WAITING", rows: 0, czk: 0 },
+        { state: "APPROVED", rows: 0, czk: 0 },
+      ],
     });
   });
 

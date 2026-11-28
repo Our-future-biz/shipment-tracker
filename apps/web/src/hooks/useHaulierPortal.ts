@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { portalApi } from "@/app/haulier/_lib/portalClient";
+import { portalApi, type PortalPodBody, type PortalRespondBody } from "@/app/haulier/_lib/portalClient";
 import type { PortalOrder, PortalStampKind } from "@/app/haulier/_lib/portal";
 import { truckingKeys } from "./truckingKeys";
 
@@ -32,15 +32,16 @@ export function usePortalOrder(id: string) {
     return queryClient.invalidateQueries({ queryKey: [...truckingKeys.portal(), "orders"] });
   };
 
-  const respond = useMutation({ mutationFn: (req: { action: "CONFIRM" | "REJECT"; reason: string }) => portalApi.respond(id, req), onSuccess: onChanged });
+  // Test Council X-02: the request types are the API's own, so the plate, the driver and "conditions
+  // accepted" of a Confirm, and "clean / with remarks" of a POD, are part of what these calls carry.
+  const respond = useMutation({ mutationFn: (req: PortalRespondBody) => portalApi.respond(id, req), onSuccess: onChanged });
   const stamp = useMutation({ mutationFn: (kind: PortalStampKind) => portalApi.stamp(id, { kind, at: null }), onSuccess: onChanged });
   const delivered = useMutation({
     mutationFn: ({ consignmentId, ...req }: { consignmentId: string; at: string | null; receiverName: string }) => portalApi.delivered(id, consignmentId, req),
     onSuccess: onChanged,
   });
   const pod = useMutation({
-    mutationFn: ({ consignmentId, ...req }: { consignmentId: string; fileName: string; fileBase64: string; receiverName: string; deliveredAt: string | null }) =>
-      portalApi.pod(id, consignmentId, req),
+    mutationFn: ({ consignmentId, ...req }: { consignmentId: string } & PortalPodBody) => portalApi.pod(id, consignmentId, req),
     onSuccess: onChanged,
   });
 

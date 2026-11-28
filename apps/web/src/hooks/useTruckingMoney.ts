@@ -96,7 +96,13 @@ export function useHaulierInvoice(id: string) {
   };
   // With who carries what is above the expected cost, when it is (Owl Council 3, F8).
   const approve = useMutation({
-    mutationFn: (req: { reason: string; difference?: { action: "RECHARGE" | "CLAIM" | "ABSORB"; chargeCode?: string | null } }) => api.trucking.truckingHaulierInvoiceApprove(id, req),
+    mutationFn: (req: { reason: string; difference?: { action: "RECHARGE" | "CLAIM" | "ABSORB"; chargeCode?: string | null }; seenHoldReasons?: string[] }) =>
+      api.trucking.truckingHaulierInvoiceApprove(id, req),
+    onSuccess: onChanged,
+  });
+  // An approved document the export left out, entered in Pohoda by hand - or that mark taken back (Review 3 R3A-3).
+  const pohodaByHand = useMutation({
+    mutationFn: (p: { entered: boolean; reason: string }) => api.trucking.truckingHaulierInvoicePohodaByHand(id, p),
     onSuccess: onChanged,
   });
   const reject = useMutation({ mutationFn: (reason: string) => api.trucking.truckingHaulierInvoiceReject(id, { reason }), onSuccess: onChanged });
@@ -127,6 +133,7 @@ export function useHaulierInvoice(id: string) {
     reject: reject.mutateAsync,
     markPaid: markPaid.mutateAsync,
     markUnpaid: markUnpaid.mutateAsync,
+    pohodaByHand: pohodaByHand.mutateAsync,
     update: update.mutateAsync,
     isUpdating: update.isPending,
     createCreditNote: createCreditNote.mutateAsync,

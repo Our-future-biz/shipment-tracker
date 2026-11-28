@@ -260,6 +260,20 @@
       "when": 1795779516339,
       "tag": "0036_trucking_switch",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1795843523000,
+      "tag": "0037_switch_finance",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1795845348570,
+      "tag": "0038_pohoda_by_hand",
+      "breakpoints": true
     }
   ]
 }

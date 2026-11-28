@@ -411,17 +411,25 @@ class ReportsRepository {
   // ---- month-end (Owl Council 3, F1 · M6) --------------------------------------------------------
 
   /**
-   * What the hauliers will invoice and has no live haulier invoice line yet, done by the end of `monthEnd`
-   * (a Prague day): full trucks delivered, full trucks cancelled with a cancellation charge, partner
-   * deliveries delivered. One row each; the price is worked out by the caller (lib/monthEnd).
+   * What the hauliers' costs are not in the books for yet, done by the end of `monthEnd` (a Prague day): full
+   * trucks delivered, full trucks cancelled with a cancellation charge, partner deliveries delivered. One row
+   * each; the price is worked out by the caller (lib/monthEnd).
+   *
+   * "In the books" is an APPROVED haulier invoice that went to Pohoda (Test Council S11-03): a trip used to drop
+   * out as soon as an invoice was typed in, while only approved ones are exported - so one held for the VAT check
+   * or a second person, or approved after its month's file (S11-04), was in neither the accrual nor the books.
+   * Such a trip stays, with its invoice's number and whether it is approved.
    */
   async accrualSources(companyId: string, monthEnd: string): Promise<AccrualSource[]> {
-    const noInvoice = (kind: string, id: SQL) => sql`NOT EXISTS (
-      SELECT 1 FROM trucking_haulier_invoice_line li JOIN trucking_haulier_invoice i ON i.id = li.invoice_id
-      WHERE li.target_kind = ${kind} AND li.target_id = ${id} AND li.live AND NOT li.credit AND i.deleted_at IS NULL AND i.status <> 'REJECTED')`;
+    const liveLine = (kind: string, id: SQL) => sql`trucking_haulier_invoice_line li JOIN trucking_haulier_invoice i ON i.id = li.invoice_id
+      WHERE li.target_kind = ${kind} AND li.target_id = ${id} AND li.live AND NOT li.credit AND i.deleted_at IS NULL AND i.status <> 'REJECTED'`;
+    const noInvoice = (kind: string, id: SQL) => sql`NOT EXISTS (SELECT 1 FROM ${liveLine(kind, id)} AND i.status = 'APPROVED' AND i.pohoda_exported_at IS NOT NULL)`;
+    const invoiceOf = (kind: string, id: SQL) =>
+      sql`(SELECT jsonb_build_object('number', i.invoice_number, 'approved', i.status = 'APPROVED') FROM ${liveLine(kind, id)} ORDER BY i.created_at DESC LIMIT 1)`;
     const trips = await rows(sql`
       SELECT t.id, t.ref, t.haulier_customer_id, t.haulier_name, t.buy, t.cancelled_at, t.charges, t.extras,
-        coalesce(c.delivered_at, t.cancelled_at) AS done_at, c.ref AS consignment_ref, c.job_number, c.shipment_id, c.internal
+        coalesce(c.delivered_at, t.cancelled_at) AS done_at, c.ref AS consignment_ref, c.job_number, c.shipment_id, c.internal,
+        ${invoiceOf("TRIP", sql`t.id`)} AS invoice
       FROM trucking_trip t
       JOIN trucking_consignment c ON c.deleted_at IS NULL AND (
         (t.cancelled_at IS NULL AND c.trip_id = t.id) OR (t.cancelled_at IS NOT NULL AND c.id::text = t.charges->>'consignmentId'))
@@ -431,12 +439,17 @@ class ReportsRepository {
         AND ${noInvoice("TRIP", sql`t.id`)}`);
     const legs = await rows(sql`
       SELECT l.id, c.ref || ' partner delivery' AS ref, l.haulier_customer_id, l.buy, c.delivered_at AS done_at,
-        c.ref AS consignment_ref, c.job_number, c.shipment_id, c.internal
+        c.ref AS consignment_ref, c.job_number, c.shipment_id, c.internal,
+        ${invoiceOf("PARTNER_LEG", sql`l.id`)} AS invoice
       FROM trucking_leg l JOIN trucking_consignment c ON c.id = l.consignment_id
       WHERE l.company_id = ${companyId} AND l.deleted_at IS NULL AND l.kind = 'DELIVERY' AND l.trip_id IS NULL AND l.buy IS NOT NULL
         AND l.haulier_customer_id IS NOT NULL AND c.deleted_at IS NULL AND c.cancelled_at IS NULL AND c.delivered_at < ${dayEnd(monthEnd)}
         AND ${noInvoice("PARTNER_LEG", sql`l.id`)}`);
     const date = (v: unknown) => (v instanceof Date ? v : new Date(String(v)));
+    const invoice = (v: unknown): AccrualSource["invoice"] => {
+      const found = (typeof v === "string" ? JSON.parse(v) : v) as { number?: unknown; approved?: unknown } | null;
+      return found ? { number: String(found.number ?? ""), approved: found.approved === true } : null;
+    };
     return [
       ...trips.map(
         (r): AccrualSource => ({
@@ -454,6 +467,7 @@ class ReportsRepository {
           jobNumber: String(r.job_number ?? ""),
           shipmentId: String(r.shipment_id),
           internal: r.internal === true,
+          invoice: invoice(r.invoice),
         }),
       ),
       ...legs.map(
@@ -472,6 +486,7 @@ class ReportsRepository {
           jobNumber: String(r.job_number ?? ""),
           shipmentId: String(r.shipment_id),
           internal: r.internal === true,
+          invoice: invoice(r.invoice),
         }),
       ),
     ];

@@ -23,6 +23,12 @@ export interface TargetClaims {
   accepted: number;
   /** Open in the claims file, or not filed there yet: the haulier's invoice waits for it. */
   open: number;
+  /**
+   * What the claims file no longer claims of what a manager decided to claim (Test Council S7-02): a claim rejected,
+   * withdrawn or deleted there in full, one lowered there by what it was lowered. The price is due in full for it, but
+   * never by an invoice approving itself - a manager approves that payment. Left out when nothing was given up.
+   */
+  givenUp?: number;
 }
 
 /** Where claims come from: target id → its claims; a target without any is left out. */
@@ -90,9 +96,14 @@ export const exceptionClaims: ClaimsSource = {
     const filed = mine.filter((r) => r.filed).map((r) => r.exceptionId);
     const states = filed.length ? await fileStates(filed) : new Map<string, FileState>();
     const out = new Map<string, TargetClaims>();
-    const add = (targetId: string, side: keyof TargetClaims, amount: number) => {
+    const add = (targetId: string, side: "accepted" | "open", amount: number) => {
       const now = out.get(targetId) ?? { accepted: 0, open: 0 };
       now[side] = round2(now[side] + amount);
+      out.set(targetId, now);
+    };
+    const giveUp = (targetId: string, amount: number) => {
+      const now = out.get(targetId) ?? { accepted: 0, open: 0 };
+      now.givenUp = round2((now.givenUp ?? 0) + amount);
       out.set(targetId, now);
     };
     for (const r of mine) {
@@ -109,9 +120,14 @@ export const exceptionClaims: ClaimsSource = {
         add(r.targetId, "open", r.amount);
         continue;
       }
-      if (state.deleted || state.status === "rejected" || state.status === "withdrawn") continue;
+      if (state.deleted || state.status === "rejected" || state.status === "withdrawn") {
+        // The full price is due - and said, so the invoice waits for a manager (S7-02).
+        giveUp(r.targetId, r.amount);
+        continue;
+      }
       const amount = state.claimAmount ?? r.amount;
       const sameCurrency = !state.claimCurrency || !currency || state.claimCurrency === currency;
+      if (sameCurrency && amount < r.amount) giveUp(r.targetId, r.amount - amount);
       add(r.targetId, state.status === "accepted" && sameCurrency ? "accepted" : "open", sameCurrency ? amount : r.amount);
     }
     return out;

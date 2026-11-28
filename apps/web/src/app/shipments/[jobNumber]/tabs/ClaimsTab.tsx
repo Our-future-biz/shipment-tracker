@@ -18,7 +18,7 @@ import { noticeWords } from "./tracking/trackingText";
 import { RowActionsMenu } from "@/app/shipments/_components/RowActionsMenu";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { ClaimFormModal, type ClaimValues } from "./ClaimFormModal";
-import { claimAmountText, claimDeadlines, claimStatusOf, deadlineFromText, figureText, type Claim } from "./claimValues";
+import { claimAmountText, claimDeadlines, claimStatusOf, deadlineFromText, figureText, truckingDecisionLocked, type Claim } from "./claimValues";
 import { apInvoiceHref } from "@/lib/accountsPayable";
 import { supplierInvoiceOptions } from "./supplierInvoiceLink";
 
@@ -51,6 +51,8 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
   // Until the answer says so, nothing can be added, changed or deleted here.
   const mayEditOf = (kind: "cargo" | "cost") => (kind === "cargo" ? (data?.mayEdit ?? false) : (data?.mayEditCost ?? false));
   const mayDelete = data?.mayDelete ?? false;
+  // Test Council S7-02: a claim raised in Trucking is a manager's to close or lower (an older answer has no word: nobody's).
+  const decisionLocked = (c?: Claim) => truckingDecisionLocked(c, data?.mayDecideTruckingClaims);
   // K23: a claim's named owner changes that claim, though not the job's other claims (an older answer has no list: none).
   const mayEditClaim = (c: Claim) => mayEditOf(c.kind) || (c.kind === "cargo" && (data?.ownedClaimIds ?? []).includes(c.id));
   const timeLimitsOn = data?.timeLimitsOn ?? false;
@@ -182,6 +184,7 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
           kind={form.kind}
           claim={form.claim}
           invoiceOptions={invoiceOptions}
+          decisionLocked={decisionLocked(form.claim)}
           saving={create.isPending || update.isPending}
           onClose={() => setForm(null)}
           onSave={saveForm}
@@ -294,7 +297,7 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
                   <td className={CELL}>
                     {read(c.supplier)}
                     {/* A claim against a haulier decided on a delivery exception in Trucking (Owl Council 3, D15). */}
-                    {c.truckingExceptionId && <div className={HINT}>Raised in Trucking</div>}
+                    {c.truckingExceptionId && <div className={HINT}>{decisionLocked(c) ? "Raised in Trucking: a manager decides" : "Raised in Trucking"}</div>}
                   </td>
                   <td className={CELL}>
                     {read(c.invoiceNumber)}

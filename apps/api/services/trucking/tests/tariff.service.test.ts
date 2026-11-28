@@ -11,6 +11,7 @@ const repo = vi.hoisted(() => ({
   versionSummaries: vi.fn(),
   findVersion: vi.fn(),
   bindingOn: vi.fn(),
+  activatedVersions: vi.fn(),
   createVersion: vi.fn(),
   activate: vi.fn(),
   discard: vi.fn(),
@@ -96,6 +97,7 @@ beforeEach(() => {
   repo.find.mockResolvedValue(tariff());
   repo.versionSummaries.mockResolvedValue([]);
   repo.bindingOn.mockResolvedValue([]);
+  repo.activatedVersions.mockResolvedValue([]);
   fuel.list.mockResolvedValue([]);
   vi.mocked(customers._internalCustomerPipelineList).mockResolvedValue({ data: [{ id: H, companyName: "Rychlá doprava s.r.o.", status: "Active", label: "CLIENT", salesOwner: "", createdAt: "" }] } as never);
   vi.mocked(customers._internalHaulierList).mockResolvedValue({ hauliers: [] });
@@ -217,7 +219,10 @@ describe("a haulier's buy-price rise (Owl Council 3, D17, H5)", () => {
   const OTHER = "00000000-0000-0000-0000-000000000009";
   const rate = (amount: number) => input({ rates: [{ serviceLevel: "D1", zoneCode: "1", bandId: "b1", amount, priceType: "PER_UNIT" }] });
   const buyTariff = () => repo.find.mockResolvedValue(tariff({ side: "BUY", ownerCustomerId: H, name: "Rychlá doprava LTL" }));
-  const binding = (amount: number) => repo.bindingOn.mockResolvedValue([version({ id: "old", activatedAt: new Date(), validFrom: "2026-01-01", input: rate(amount) })]);
+  const old = (amount: number, over: object = {}) => version({ id: "old", activatedAt: new Date("2026-01-01T08:00:00Z"), validFrom: "2026-01-01", input: rate(amount), ...over });
+  // The tariff's activated versions, as the rise check reads them (the draft itself is never one of them).
+  const activated = (...versions: object[]) => repo.activatedVersions.mockResolvedValue(versions);
+  const binding = (amount: number) => activated(old(amount));
   const activates = () => repo.activate.mockImplementation(async (_c, _id, values) => ({ ok: true, version: version({ ...values, activatedAt: new Date() }) }));
 
   it("is activated by a second manager, never the one who uploaded it", async () => {
@@ -239,16 +244,57 @@ describe("a haulier's buy-price rise (Owl Council 3, D17, H5)", () => {
     activates();
     repo.findVersion.mockResolvedValue(version({ input: rate(5) }));
     await expect(tariffService.activate(C, U, "manager", V, "2026-12-01")).rejects.toMatchObject({ code: "permission_denied" });
-    expect(repo.bindingOn).toHaveBeenCalledWith(C, [T], "2026-12-01");
+    expect(repo.activatedVersions).toHaveBeenCalledWith(C, T);
+    // Two versions: the one binding on the first day counts, not the cheaper one that ended before it.
+    activated(old(3, { id: "older", validFrom: "2025-01-01", validTo: "2025-12-31" }), old(6));
+    expect((await tariffService.activate(C, U, "manager", V, "2026-12-01")).status).toBe("SCHEDULED");
   });
 
-  it("does not stop the uploader for a cut, a first version, or a sell price", async () => {
+  // Test Council S7-05: the old list ends on 31 December and the new one starts on 1 January, so nothing
+  // binds on its first day - it was let through as "a first version". This test replaces the case that
+  // pinned that ("nothing binding" passing for the uploader).
+  it("the 1 January renewal is checked against the list that ended on 31 December", async () => {
+    buyTariff();
+    activates();
+    activated(old(4, { validTo: "2026-12-31" }));
+    repo.findVersion.mockResolvedValue(version({ input: rate(5) }));
+    await expect(tariffService.activate(C, U, "manager", V, "2027-01-01")).rejects.toMatchObject({
+      code: "permission_denied",
+      message: "This version raises the haulier's buy prices: a second manager activates it, not the one who uploaded it: 1 price up (at most +25 %)",
+    });
+    expect(repo.activate).not.toHaveBeenCalled();
+    expect((await tariffService.activate(C, OTHER, "manager", V, "2027-01-01")).status).toBe("SCHEDULED");
+  });
+
+  it("a list that lapsed some time ago, or a gap made on purpose, is no way round the second manager", async () => {
+    buyTariff();
+    activates();
+    repo.findVersion.mockResolvedValue(version({ input: rate(5) }));
+    // Lapsed in the summer
+    activated(old(4, { validTo: "2026-06-30" }));
+    await expect(tariffService.activate(C, U, "manager", V, "2026-11-01")).rejects.toMatchObject({ code: "permission_denied" });
+    // The two clicks: a copy at the old prices valid to today, then the rise from tomorrow
+    activated(old(4, { validTo: "2026-10-14" }), old(4, { id: "copy", activatedAt: new Date("2026-10-15T09:00:00Z"), validFrom: "2026-10-15", validTo: "2026-10-15" }));
+    await expect(tariffService.activate(C, U, "manager", V, "2026-10-16")).rejects.toMatchObject({ code: "permission_denied" });
+    // The only other version was replaced before it started: still what the haulier was last given
+    activated(old(4, { validFrom: "2026-12-01", supersededAt: new Date("2026-10-10T08:00:00Z") }));
+    await expect(tariffService.activate(C, U, "manager", V, "2026-11-01")).rejects.toMatchObject({ code: "permission_denied" });
+    expect(repo.activate).not.toHaveBeenCalled();
+  });
+
+  it("does not stop the uploader for a cut, the tariff's very first version, or a sell price", async () => {
     buyTariff();
     activates();
     binding(6);
     repo.findVersion.mockResolvedValue(version({ input: rate(5) }));
     expect((await tariffService.activate(C, U, "manager", V, "2026-11-01")).status).toBe("SCHEDULED");
-    repo.bindingOn.mockResolvedValue([]);
+    // A cut against the list that ended
+    activated(old(6, { validTo: "2026-10-31" }));
+    expect((await tariffService.activate(C, U, "manager", V, "2026-11-01")).status).toBe("SCHEDULED");
+    // No other version was ever activated (the draft itself does not count)
+    activated();
+    expect((await tariffService.activate(C, U, "manager", V, "2026-11-01")).status).toBe("SCHEDULED");
+    activated(version({ activatedAt: new Date(), input: rate(4) }));
     expect((await tariffService.activate(C, U, "manager", V, "2026-11-01")).status).toBe("SCHEDULED");
     repo.find.mockResolvedValue(tariff());
     binding(4);

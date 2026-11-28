@@ -741,6 +741,19 @@ export interface TruckingSellingDifference {
   amount: number;
 }
 
+/** A line copied from a quote that a Trucking set's own lines replaced (Review 3, M1). */
+export interface TruckingReplacedQuoteLine {
+  /** The Costs Breakdown row taken away: the same row is named again when the push is sent twice */
+  id: string;
+  side: "selling" | "buying";
+  quoteNumber: string;
+  /** Its words, else its charge code */
+  description: string;
+  /** What it came to (quantity × price; a buying line's estimate) */
+  amount: number;
+  currency: string;
+}
+
 export interface TruckingLinesResult {
   buying: number;
   selling: number;
@@ -748,6 +761,11 @@ export interface TruckingLinesResult {
   sellingKept: number;
   /** When kept: every live difference line of the set (those this push added included); [] otherwise */
   differences: TruckingSellingDifference[];
+  /**
+   * Every quote line this set's pushes took away, this push's and earlier ones' (Review 3, M1): Trucking writes
+   * each into the job's history, once. Left out when there is none.
+   */
+  replacedQuoteLines?: TruckingReplacedQuoteLine[];
 }
 
 /** The real cost of one Trucking buying row, from an approved haulier invoice (rows in their order). */

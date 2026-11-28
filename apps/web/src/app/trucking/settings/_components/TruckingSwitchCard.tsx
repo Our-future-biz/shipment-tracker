@@ -13,7 +13,7 @@ import { TRUCKING_ACCESS_KEY } from "@/hooks/useTruckingAccess";
 import { Badge } from "@/components/Badge";
 import { SectionCard } from "@/components/SectionCard";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { PILOT_ROLES, switchEventText, switchMeaning } from "../../_lib/switchText";
+import { FINANCE_WORK, PILOT_ROLES, financeLine, financeOnPilot, switchEventText, switchMeaning } from "../../_lib/switchText";
 import { GO_CHECKLIST_KEY } from "./GoChecklistCard";
 
 const SWITCH_KEY = ["trucking-switch"] as const;
@@ -34,12 +34,15 @@ export function TruckingSwitchCard() {
   const [mode, setMode] = useState("off");
   const [cutoverDay, setCutoverDay] = useState("");
   const [pilot, setPilot] = useState<string[]>([]);
+  // Who of the pilot people does the finance work (Test Council X-Q2): those pages open to pilot people only.
+  const [finance, setFinance] = useState<string[]>([]);
   const [note, setNote] = useState("");
   useEffect(() => {
     if (!current) return;
     setMode(current.mode);
     setCutoverDay(current.cutoverDay);
     setPilot(current.pilot.map((p) => p.id));
+    setFinance(current.finance.map((p) => p.id));
   }, [current]);
   const options = useMemo(
     () =>
@@ -50,7 +53,14 @@ export function TruckingSwitchCard() {
     [users],
   );
   const save = useMutation({
-    mutationFn: () => api.trucking.truckingSwitchSet({ mode, cutoverDay: mode === "on" ? cutoverDay : "", pilotUserIds: mode === "on" ? pilot : [], note: note.trim() }),
+    mutationFn: () =>
+      api.trucking.truckingSwitchSet({
+        mode,
+        cutoverDay: mode === "on" ? cutoverDay : "",
+        pilotUserIds: mode === "on" ? pilot : [],
+        financeUserIds: mode === "on" ? financeOnPilot(finance, pilot) : [],
+        note: note.trim(),
+      }),
     onSuccess: (res) => {
       queryClient.setQueryData(SWITCH_KEY, res);
       void queryClient.invalidateQueries({ queryKey: TRUCKING_ACCESS_KEY });
@@ -61,8 +71,11 @@ export function TruckingSwitchCard() {
     onError: (e) => toast.error(apiErrorMessage(e)),
   });
   if (!current) return null;
-  const dirty = mode !== current.mode || (mode === "on" && (cutoverDay !== current.cutoverDay || !sameSet(pilot, current.pilot.map((p) => p.id))));
+  const dirty =
+    mode !== current.mode ||
+    (mode === "on" && (cutoverDay !== current.cutoverDay || !sameSet(pilot, current.pilot.map((p) => p.id)) || !sameSet(financeOnPilot(finance, pilot), current.finance.map((p) => p.id))));
   const gone = current.pilot.filter((p) => p.gone);
+  const financeNow = financeLine(current);
 
   return (
     <SectionCard title="Company switch">
@@ -70,6 +83,7 @@ export function TruckingSwitchCard() {
         <Badge tone={current.open ? "g" : current.mode === "on" ? "a" : ""}>{current.open ? "On" : current.mode === "on" ? `On from ${day(current.cutoverDay)}` : "Off"}</Badge>
         <span className="text-[13px] text-slate-700">{switchMeaning(current)}</span>
       </div>
+      {financeNow && <p className={`mt-0 mb-2 text-[13px] ${current.finance.length ? "text-slate-700" : "text-amber-700"}`}>{financeNow}</p>}
       {gone.length > 0 && (
         <p className="mt-0 mb-2 text-[13px] text-amber-700">
           No longer a user who can work in Trucking: {gone.map((p) => p.name).join(", ")}. They do not get in; take them off the list.
@@ -77,7 +91,8 @@ export function TruckingSwitchCard() {
       )}
       <p className={`${HINT} mt-0 mb-3`}>
         Superadmins always get in, to set up the pilot hauliers, the customers&apos; prices and the service levels before the day. Name everyone who books, prices road quotes or looks after
-        hauliers; Accounts Payable and the haulier role in the Customer Database follow the company, not the list. A job opened before the cut-over day finishes the old way. Switching off
+        hauliers, and the finance people: {FINANCE_WORK} are Trucking pages, open to pilot people only. Accounts Payable (it shows the haulier invoices, and acts on none) and
+        the haulier role in the Customer Database follow the company, not the list. A job opened before the cut-over day finishes the old way. Switching off
         closes Trucking to the company&apos;s people again; nothing recorded is lost.
       </p>
       {superadmin ? (
@@ -117,6 +132,18 @@ export function TruckingSwitchCard() {
                   optionFilterProp="label"
                   placeholder="Nobody named = all the company's people"
                   aria-label="The pilot people"
+                />
+              </label>
+              <label className="flex flex-col gap-1 min-w-[280px] flex-1" title={`Finance does its Trucking work on Trucking's own pages: ${FINANCE_WORK}`}>
+                <span className={LABEL_TEXT}>Finance (of the pilot people)</span>
+                <Select
+                  mode="multiple"
+                  value={financeOnPilot(finance, pilot)}
+                  onChange={setFinance}
+                  options={pilot.length ? options.filter((o) => pilot.includes(o.value)) : options}
+                  optionFilterProp="label"
+                  placeholder="Who enters, approves, pays and exports haulier invoices"
+                  aria-label="The finance people of the pilot"
                 />
               </label>
             </>

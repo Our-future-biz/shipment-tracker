@@ -2219,6 +2219,8 @@ export interface ShipmentClaimsAnswer {
   mayEdit: boolean;
   /** Whether the caller may add and change its claims on costs: always - every user of the company may (D15, Accounts Payable's "Raise claim"). */
   mayEditCost: boolean;
+  /** Whether the caller may change the status, amount and currency of a claim raised in Trucking (`truckingExceptionId`): a manager only (Test Council S7-02). */
+  mayDecideTruckingClaims: boolean;
   /** The claims on the shipment the caller may change though `mayEdit` is false: those they are the named owner of (K23). They add none and delete none. */
   ownedClaimIds: string[];
   /** Whether the caller may delete one, of either kind: a manager only. */

@@ -24,6 +24,7 @@ import {
   ourDueDay,
   paperWarnings,
   vatBlockers,
+  ruledIdentity,
   type EntryHeader,
   type EntryLine,
 } from "../../_lib/haulierInvoices";
@@ -97,7 +98,8 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
   const warnings = paperWarnings({ hasFile: !!file, duzp, dic: haulier?.dic ?? "", currency: header.currency, totalGross: header.totalGross });
   const fileProblem = file ? uploadProblem(file, { imagesAndPdfOnly: true }) : null;
   const problems = [...entryProblems(haulierId, effectiveHeader, lines), ...(fileProblem ? [fileProblem] : [])];
-  const blockers = haulier ? vatBlockers(haulier.profile, header.bankAccount, { dic: haulier.dic, country: haulier.country }) : [];
+  // By the identity the server will read (Review 3, minor 4): the one the haulier was approved with when today's would switch the register's rules off.
+  const blockers = haulier ? vatBlockers(haulier.profile, header.bankAccount, ruledIdentity({ dic: haulier.dic, country: haulier.country }, haulier.profile.vetted?.vatIdentity)) : [];
 
   const handleOk = async () => {
     if (!haulierId || !effectiveHeader.issueDate) return;

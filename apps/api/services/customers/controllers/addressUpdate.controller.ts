@@ -28,6 +28,6 @@ interface AddressUpdateResponse {
 export const addressUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/customer-addresses/:id" },
   async ({ id, ...input }: AddressUpdateRequest): Promise<AddressUpdateResponse> => {
-    return { address: await customerAddressService.update(id, getAuthData()!.companyID, input) };
+    return { address: await customerAddressService.update(id, getAuthData()!.companyID, input, getAuthData()!.role) };
   },
 );

@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import {
+  accountNotOnFile,
   approvalPapersRefusal,
+  identityHolds,
+  sameIdentity,
+  stricterIdentity,
   APPROVE_NEEDS_PAPERS,
   cleanInvoiceInput,
   COPY_NEEDED,
@@ -95,10 +99,46 @@ describe("the VAT register", () => {
 
   it("blocks a Czech VAT payer paid abroad, and leaves a foreign haulier's own account alone", () => {
     expect(invoiceBlockReasons(ok, IBAN_DE, CZ)).toEqual([`Bank account ${IBAN_DE} is not a Czech account: paying a Czech VAT payer into an account abroad makes us liable for its VAT`]);
-    expect(invoiceBlockReasons({ ...ok, bankAccountPublished: false, bankAccounts: [] }, IBAN_DE, DE)).toEqual([]);
+    // Its own account, on its list: "published" and "Czech" are the register's tests, for Czech VAT payers only.
+    expect(invoiceBlockReasons({ ...ok, bankAccountPublished: false, bankAccounts: [IBAN_DE] }, IBAN_DE, DE)).toEqual([]);
     expect(invoiceBlockReasons({ ...ok, bankAccountPublished: false }, "19-2000145399/0800", { dic: "", country: "CZ" })).toEqual([]);
     // Unreliable and blocked count for everybody.
-    expect(invoiceBlockReasons({ ...ok, vatUnreliable: true, blocked: true }, IBAN_DE, DE)).toHaveLength(2);
+    expect(invoiceBlockReasons({ ...ok, bankAccounts: [IBAN_DE], vatUnreliable: true, blocked: true }, IBAN_DE, DE)).toHaveLength(2);
+  });
+
+  // Test Council S7-01 (this test used to pin the opposite: "bankAccounts: [] … toEqual([])"): an account only the
+  // invoice names is how a redirected invoice is paid, whoever the haulier is.
+  it("blocks any haulier's invoice into an account that is not on the haulier's list", () => {
+    const notOnFile = [accountNotOnFile(IBAN_DE)];
+    expect(invoiceBlockReasons({ ...ok, bankAccountPublished: false, bankAccounts: [] }, IBAN_DE, DE)).toEqual(notOnFile);
+    expect(invoiceBlockReasons(ok, IBAN_DE, { dic: "SK2020123456", country: "SK" })).toEqual(notOnFile);
+    // A Czech haulier that is no VAT payer, or whose VAT id was never typed.
+    expect(invoiceBlockReasons(ok, IBAN_DE, { dic: "", country: "CZ" })).toEqual(notOnFile);
+    expect(notOnFile[0]).toBe(`Bank account ${IBAN_DE} is not one of the haulier's bank accounts on file: confirm it with the haulier on a phone number we already have, then a manager adds it to the haulier's accounts`);
+    // And at the payment: the account taken off the list since the approval.
+    expect(paymentReasons({ ...ok, bankAccounts: [] }, IBAN_DE, DE, "2026-11-27")).toEqual(notOnFile);
+  });
+
+  // Test Council S7-03.
+  it("reads the stricter of today's VAT id and country and those a manager approved the haulier with, and holds on a difference", () => {
+    const cleared = { dic: "", country: "CZ" };
+    const moved = { dic: "CZ12345678", country: "SK" };
+    expect(stricterIdentity(cleared, CZ)).toEqual(CZ);
+    expect(stricterIdentity(moved, CZ)).toEqual(CZ);
+    // Nothing kept with the approval, or nothing switched off: today's stands.
+    expect(stricterIdentity(cleared, null)).toEqual(cleared);
+    expect(stricterIdentity(CZ, DE)).toEqual(CZ);
+    expect(stricterIdentity(DE, DE)).toEqual(DE);
+    // Not known today is the strict reading already.
+    expect(stricterIdentity(null, DE)).toBeNull();
+    expect(sameIdentity({ dic: " cz12345678 ", country: "" }, CZ)).toBe(true);
+    expect(identityHolds(CZ, CZ)).toEqual([]);
+    expect(identityHolds(cleared, null)).toEqual([]);
+    expect(identityHolds(cleared, CZ)).toEqual([
+      "The haulier's VAT id or country in the Customer Database (no VAT id, CZ) is not what a manager approved the haulier with (CZ12345678, CZ): a manager must approve the payment, and approves the haulier again if the change is right",
+    ]);
+    // With the approved identity the register's rules still block: the account is not published.
+    expect(invoiceBlockReasons({ ...ok, bankAccountPublished: false }, "19-2000145399/0800", stricterIdentity(cleared, CZ))).toEqual(["The haulier's bank account is not marked as published in the VAT register"]);
   });
 
   it("covers an approval when checked on or after the DUZP and within 7 days", () => {
@@ -113,6 +153,6 @@ describe("the VAT register", () => {
     expect(paymentReasons(ok, "19-2000145399/0800", CZ, "2026-11-27")).toEqual([]);
     expect(paymentReasons(ok, "19-2000145399/0800", CZ, "2026-11-28")).toEqual([expect.stringMatching(/more than 7 days before the payment/)]);
     expect(paymentReasons({ ...ok, vatUnreliable: true }, "19-2000145399/0800", CZ, "2026-11-21")).toEqual([expect.stringMatching(/unreliable VAT payer/)]);
-    expect(paymentReasons({ ...ok, vatCheckedAt: null }, IBAN_DE, DE, "2026-11-27")).toEqual([]);
+    expect(paymentReasons({ ...ok, bankAccounts: [IBAN_DE], vatCheckedAt: null }, IBAN_DE, DE, "2026-11-27")).toEqual([]);
   });
 });

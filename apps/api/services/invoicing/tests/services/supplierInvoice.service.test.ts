@@ -904,7 +904,10 @@ describe("payables (the page)", () => {
       ["e1", false],
       ["t1", true],
     ]);
-    expect(root.totals.expected).toEqual([{ currency: "CZK", amount: 9300 }]);
+    // Changed for Test Council S11-03 (it pinned 9,300: Trucking's 9,000 counted here and in Trucking's month-end): the
+    // haulier row is listed and marked, but accrued in Trucking → Month-end, so it is not in this total.
+    expect(root.totals.expected).toEqual([{ currency: "CZK", amount: 300 }]);
+    expect(root.counts.expected).toBe(2);
     expect((await service.payables(manager)).expected.map((e) => e.lineId)).toEqual(["e1"]);
   });
 

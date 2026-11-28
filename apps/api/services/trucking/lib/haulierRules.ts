@@ -92,7 +92,7 @@ export const CERTIFICATE_LABELS: Record<HaulierCertificateKind, string> = {
 };
 
 /** The approved fields of a profile as they are typed now. */
-export function vettedOf(p: Pick<HaulierProfile, keyof Omit<VettedFields, "preferredLanes">> & { preferredLanes: PreferredLaneInput[] }): VettedFields {
+export function vettedOf(p: Pick<HaulierProfile, keyof Omit<VettedFields, "preferredLanes" | "vatIdentity">> & { preferredLanes: PreferredLaneInput[] }): VettedFields {
   return {
     insurer: p.insurer,
     insurancePolicyNo: p.insurancePolicyNo,
@@ -137,6 +137,15 @@ const sameLanes = (a: VettedFields["preferredLanes"], b: VettedFields["preferred
 };
 const num = (v: number | null) => (v === null || v === undefined ? null : Math.round(Number(v) * 100) / 100);
 
+/** What the haulier page says changed when the VAT id or country is no longer the one it was approved with (Test Council S7-03). */
+export const VAT_IDENTITY_CHANGED = "VAT id or country";
+/**
+ * What it says of a haulier approved before the VAT id and country were kept with the approval (Review 3, minor 9):
+ * until a manager approves it again nothing holds its invoices when they are changed - so it shows as waiting, on the
+ * haulier, the hauliers list and "Ready for the go".
+ */
+export const VAT_IDENTITY_NOT_KEPT = "VAT id and country: not kept with the approval yet, approve again";
+
 /** What changed (in words) between what was approved and what is typed now; [] when nothing did. */
 export function pendingChanges(approved: VettedFields | null, now: VettedFields): string[] {
   const was = approved ?? NOTHING_VETTED;
@@ -150,16 +159,57 @@ export function pendingChanges(approved: VettedFields | null, now: VettedFields)
   return out;
 }
 
+/** A cargo cover: the insurance limit and its currency. */
+export interface CoverLimit {
+  amount: number | null;
+  currency: VettedFields["insuranceCurrency"];
+}
+
 /**
- * The profile as its rules read it: insurance, licence, ADR and preferred lanes as a manager approved them, never as
- * typed since (Owl Council 3, D17, H5). Nothing approved: none of them counts.
+ * The lower of the approved and the typed cover (Test Council S7-06). None on either side is none. In
+ * two currencies they are compared in CZK at `eurRate`; with no rate nobody can tell which is lower,
+ * and the EUR one is answered - the cover check then says there is no rate instead of trusting either.
  */
-export function vettedProfile(p: HaulierProfile): HaulierProfile {
-  const v = p.vetted ?? NOTHING_VETTED;
+export function lowerCover(approved: CoverLimit, typed: CoverLimit, eurRate: number | null): CoverLimit {
+  if (approved.amount === null || typed.amount === null) return { amount: null, currency: approved.currency };
+  if (approved.currency === typed.currency) return typed.amount < approved.amount ? typed : approved;
+  if (!eurRate) return approved.currency === "EUR" ? approved : typed;
+  const czk = (c: CoverLimit) => (c.currency === "EUR" ? (c.amount ?? 0) * eurRate : (c.amount ?? 0));
+  return czk(typed) < czk(approved) ? typed : approved;
+}
+
+const earlierDay = (a: string | null, b: string | null): string | null => (a === null || b === null ? null : a < b ? a : b);
+
+/**
+ * The profile as its rules read it (Owl Council 3, D17, H5): insurance, licence, ADR and preferred lanes as a manager
+ * approved them - a change for the better typed since waits for a manager. Nothing approved: none of them counts.
+ *
+ * A change for the worse counts at once, without an approval or a certificate (Test Council S7-06): field by field
+ * the stricter of the approved and the typed value is taken - the earlier insurance end date, the lower cover, the
+ * earlier licence end date (unlimited only when both say so), ADR only when both say so; an insurance or a licence
+ * someone cleared counts as none. A dispatcher who learns that a policy was cancelled or an ADR driver left types it
+ * in, and the haulier is kept off trips and ADR orders from that moment, not from a manager's next approval.
+ * `eurRate` (CZK for 1 EUR) is needed only where the cover's amount is compared: without it a cover typed in another
+ * currency than the approved one cannot be ranked (lowerCover).
+ */
+export function vettedProfile(p: HaulierProfile, eurRate: number | null = null): HaulierProfile {
+  if (!p.vetted) return { ...p, ...NOTHING_VETTED, preferredLanes: [] };
+  // The VAT identity kept with the approval is the invoices' to read (haulierInvoiceRules), not a field of the profile.
+  const { vatIdentity: _identity, ...v } = p.vetted;
+  const cover = lowerCover({ amount: v.insuranceLimit, currency: v.insuranceCurrency }, { amount: p.insuranceLimit ?? null, currency: p.insuranceCurrency }, eurRate);
+  // The licence's end: none while both are unlimited; else the earliest end date given, and a limited one without a date has none.
+  const licenceUnlimited = v.licenceUnlimited && p.licenceUnlimited === true;
+  const ends = [...(v.licenceUnlimited ? [] : [v.licenceValidTo ?? null]), ...(p.licenceUnlimited === true ? [] : [p.licenceValidTo || null])];
   return {
     ...p,
     ...v,
-    licenceValidTo: v.licenceUnlimited ? null : v.licenceValidTo,
+    insuranceLimit: cover.amount,
+    insuranceCurrency: cover.currency,
+    insuranceValidTo: earlierDay(v.insuranceValidTo, p.insuranceValidTo || null),
+    licenceNo: p.licenceNo ? v.licenceNo : "",
+    licenceUnlimited,
+    licenceValidTo: licenceUnlimited ? null : ends.reduce<string | null>((a, b) => earlierDay(a, b), ends[0] ?? null),
+    adrCapable: v.adrCapable && p.adrCapable === true,
     preferredLanes: v.preferredLanes.map((l, i) => ({ id: `vetted-${i}`, ...l })),
   };
 }
@@ -184,7 +234,8 @@ export function approvalIssues(p: HaulierProfile): HaulierIssue[] {
   if (!p.vetted) return [block("not_approved", "Not approved by a manager yet: insurance, licence, ADR and preferred lanes count once a manager approves them with their certificates")];
   const out: HaulierIssue[] = [];
   if (p.pendingApproval.length) {
-    out.push(warn("pending_approval", `Changed since the approval (${p.pendingApproval.join(", ")}): the approved values count until a manager approves the change`));
+    // What a change for the worse does is said by its own issue (expired, missing); this line says why a better value does not count yet (Test Council S7-06).
+    out.push(warn("pending_approval", `Changed since the approval (${p.pendingApproval.join(", ")}): a change for the worse counts at once, one for the better once a manager approves it`));
   }
   const vettedAdr = p.vetted.adrCapable;
   const missing = (vettedAdr ? (["INSURANCE", "LICENCE", "ADR"] as const) : (["INSURANCE", "LICENCE"] as const)).filter((k) => !p.certificates.some((c) => c.kind === k));
@@ -238,7 +289,7 @@ export function haulierIssues(p: HaulierProfile, today: string): HaulierIssue[] 
   // (haulierInvoiceRules.ts invoiceBlockReasons). Said here already (T10) so the hauliers list,
   // the haulier page and Plan trip warn before the trip; transport is never held up, only payment.
   if (!(p.bankAccounts ?? []).length) {
-    issues.push(warn("no_bank_account", "No bank account from the VAT register listed — its invoices will be blocked"));
+    issues.push(warn("no_bank_account", "No bank account on file — its invoices will be blocked"));
   } else if (!p.bankAccountPublished) {
     issues.push(warn("no_bank_account", "The bank account is not marked as published in the VAT register — its invoices will be blocked"));
   }

@@ -19,6 +19,7 @@ import {
   claimFilled,
   claimSendable,
   isOpenStatus,
+  TRUCKING_CLAIM_LOCKED,
   type Claim,
   type ClaimValues,
 } from "./claimValues";
@@ -40,6 +41,11 @@ interface ClaimFormModalProps {
    * supplier, number and currency filled in). Left out, a new claim starts empty; a claim being changed ignores it.
    */
   initial?: ClaimValues;
+  /**
+   * A claim raised in Trucking, opened by a user who is no manager (Test Council S7-02): its status, amount and currency
+   * are a manager's to change - shown, not editable. The server refuses them too.
+   */
+  decisionLocked?: boolean;
   saving: boolean;
   onClose: () => void;
   /** Saves the values (for a claim being changed, only the fields changed); rejects when the server refuses them (the dialog then stays open). */
@@ -56,7 +62,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 /** A claim's fields in a dialog: "+" opens it empty, ⋯ > Edit with the claim's values. */
-export function ClaimFormModal({ kind, claim, invoiceOptions = [], initial, saving, onClose, onSave }: ClaimFormModalProps) {
+export function ClaimFormModal({ kind, claim, invoiceOptions = [], initial, decisionLocked = false, saving, onClose, onSave }: ClaimFormModalProps) {
   const [values, setValues] = useState<ClaimValues>(() => ({
     ...(kind === "cargo"
       ? {
@@ -130,7 +136,7 @@ export function ClaimFormModal({ kind, claim, invoiceOptions = [], initial, savi
         {kind === "cargo" ? (
           <CargoClaimFields claim={claim} values={values} set={set} problem={problem} firstSelect={firstSelect} />
         ) : (
-          <CostClaimFields claim={claim} values={values} set={set} invoiceOptions={invoiceOptions} firstInput={firstInput} />
+          <CostClaimFields claim={claim} values={values} set={set} invoiceOptions={invoiceOptions} firstInput={firstInput} decisionLocked={decisionLocked} />
         )}
       </div>
     </AppModal>
@@ -140,12 +146,24 @@ export function ClaimFormModal({ kind, claim, invoiceOptions = [], initial, savi
 const CURRENCY_OPTIONS = CURRENCIES.map(({ code, name }) => ({ value: code, label: code, title: name }));
 
 /** A figure and its currency side by side (the claimed amount; a cargo claim's settled amount). */
-function AmountField({ label, amount, currency, onChange }: { label: string; amount?: string; currency?: string; onChange: (amount: string, currency: string) => void }) {
+function AmountField({
+  label,
+  amount,
+  currency,
+  onChange,
+  disabled = false,
+}: {
+  label: string;
+  amount?: string;
+  currency?: string;
+  onChange: (amount: string, currency: string) => void;
+  disabled?: boolean;
+}) {
   return (
     <div className="flex gap-3">
       <div className="min-w-0 flex-1">
         <Field label={label}>
-          <Input value={amount} inputMode="decimal" placeholder="0.00" onChange={(e) => onChange(e.target.value, currency ?? "")} />
+          <Input value={amount} inputMode="decimal" placeholder="0.00" disabled={disabled} onChange={(e) => onChange(e.target.value, currency ?? "")} />
         </Field>
       </div>
       <div className="w-[120px]">
@@ -153,6 +171,7 @@ function AmountField({ label, amount, currency, onChange }: { label: string; amo
           <Select
             value={currency || undefined}
             placeholder="CUR"
+            disabled={disabled}
             allowClear
             showSearch
             options={CURRENCY_OPTIONS}
@@ -204,12 +223,14 @@ interface CostClaimFieldsProps {
   set: (patch: ClaimValues) => void;
   invoiceOptions: SupplierInvoiceOption[];
   firstInput: React.RefObject<InputRef | null>;
+  /** Raised in Trucking, and the user is no manager: the status, amount and currency are shown only (Test Council S7-02) */
+  decisionLocked: boolean;
 }
 
 // A claim on costs (Council Outlay 9, D15): the supplier invoice it disputes, picked from the invoices this
 // shipment's buying lines are on, the claimed amount as a figure with its currency, and where it stands. An
 // open claim holds the invoice's payment on Accounts Payable; accepting, rejecting or withdrawing it closes it.
-function CostClaimFields({ claim, values, set, invoiceOptions, firstInput }: CostClaimFieldsProps) {
+function CostClaimFields({ claim, values, set, invoiceOptions, firstInput, decisionLocked }: CostClaimFieldsProps) {
   const linked = values.supplierInvoiceId ?? "";
   // The invoice it names may no longer be on one of the lines here (its number was cleared): it stays named.
   const options = [
@@ -266,20 +287,22 @@ function CostClaimFields({ claim, values, set, invoiceOptions, firstInput }: Cos
         label="Claimed amount"
         amount={values.claimAmount}
         currency={values.claimCurrency}
+        disabled={decisionLocked}
         onChange={(claimAmount, claimCurrency) => set({ claimAmount, claimCurrency })}
       />
       {values.amount !== undefined && (
         <Field label="Disputed amount (as typed before)">
-          <Input value={values.amount} onChange={(e) => set({ amount: e.target.value })} />
+          <Input value={values.amount} disabled={decisionLocked} onChange={(e) => set({ amount: e.target.value })} />
         </Field>
       )}
       <Field label="Status">
         <Select
           value={values.status || "open"}
+          disabled={decisionLocked}
           options={CLAIM_STATUSES.map(({ value, label }) => ({ value, label }))}
           onChange={(v: string) => set({ status: v })}
         />
-        <StatusNote kind="cost" claim={claim} status={values.status || "open"} holdsPayment={!!linked} />
+        {decisionLocked ? <span className={HINT}>{TRUCKING_CLAIM_LOCKED}</span> : <StatusNote kind="cost" claim={claim} status={values.status || "open"} holdsPayment={!!linked} />}
       </Field>
     </>
   );

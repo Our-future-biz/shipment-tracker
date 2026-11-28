@@ -38,6 +38,22 @@ export const invoiceSellingCostTable = pgTable(
      */
     sourceTruckingRef: text("source_trucking_ref"),
     /**
+     * Whether the row was copied from a quote's line priced from a trucking tariff (its tariffRef "trucking:…";
+     * Review 3, M1). True: the estimate of the road leg Trucking prices again, which its own lines replace. False:
+     * known not to be - a line Sales typed by hand on the quote, a row entered here, any row the app writes - and
+     * never taken for the leg's estimate, whatever its charge code. Null: not known, a row from before the column
+     * existed (migration 0044 leaves them so); only for those the code-based stop-gap applies (utils/truckingLines
+     * replacedWithoutMark). Every row written from now on says true or false: the column has no default in the
+     * database, and an insert that names neither writes false here.
+     */
+    sourceQuoteTrucking: boolean("source_quote_trucking").$defaultFn(() => false),
+    /**
+     * The Trucking set whose push took this copied quote line away ("trucking:consignment:<id>", Review 3, M1);
+     * null for any other row. Kept on the deleted row, so the push can name what it replaced again when it is
+     * sent twice - the job's history is told of every such line, once.
+     */
+    replacedByTruckingRef: text("replaced_by_trucking_ref"),
+    /**
      * The master job's line the row sells on at cost ("master:<masterJobId>:<lineId>", as on the
      * buying share); null for any other row. Kept by the master job's split and read-only in Costs Breakdown.
      */

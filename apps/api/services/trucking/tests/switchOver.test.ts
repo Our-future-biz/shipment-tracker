@@ -13,6 +13,7 @@ import { truckingSwitchService } from "../services/truckingSwitch.service";
 
 const JANA = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
 const PETR = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c02";
+const EVA = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c03";
 const on = (over = {}) => ({ mode: "on" as const, cutoverDay: "2027-01-11", pilotUserIds: [JANA], ...over });
 
 describe("who gets into Trucking", () => {
@@ -66,6 +67,7 @@ describe("the switch", () => {
     users.companyUsersWithRoles.mockResolvedValue([
       { id: JANA, email: "jana@firma.cz", displayName: "Jana", role: "user" },
       { id: PETR, email: "petr@firma.cz", displayName: "Petr", role: "warehouse" },
+      { id: EVA, email: "eva@firma.cz", displayName: "Eva", role: "manager" },
     ]);
   });
 
@@ -73,22 +75,47 @@ describe("the switch", () => {
     await expect(truckingSwitchService.set("c1", "u0", "admin", { mode: "on" })).rejects.toMatchObject({ code: "permission_denied" });
     repo.find.mockResolvedValue(row());
     const item = await truckingSwitchService.set("c1", "u0", "superadmin", { mode: "on", cutoverDay: "2027-01-11", pilotUserIds: [JANA.toUpperCase(), JANA], note: "Pilot desk" });
-    expect(repo.set).toHaveBeenCalledWith("c1", { mode: "on", cutoverDay: "2027-01-11", pilotUserIds: [JANA] }, "Lukas Slavik", expect.objectContaining({ mode: "on", people: ["Jana"], note: "Pilot desk" }));
+    expect(repo.set).toHaveBeenCalledWith("c1", { mode: "on", cutoverDay: "2027-01-11", pilotUserIds: [JANA], financeUserIds: [] }, "Lukas Slavik", expect.objectContaining({ mode: "on", people: ["Jana"], note: "Pilot desk" }));
     expect(item).toMatchObject({ mode: "on", open: false, pilot: [{ id: JANA, name: "Jana", gone: false }] });
+  });
+
+  // Test Council X-Q2 (a).
+  it("names who of the pilot people does the finance work; a finance person must be on the pilot list", async () => {
+    await expect(truckingSwitchService.set("c1", "u0", "superadmin", { mode: "on", pilotUserIds: [JANA], financeUserIds: [EVA] })).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: "Each finance person must be on the pilot list: add them to the pilot people first",
+    });
+    await expect(truckingSwitchService.set("c1", "u0", "superadmin", { mode: "on", financeUserIds: [PETR] })).rejects.toMatchObject({ code: "invalid_argument" });
+    repo.find.mockResolvedValue(row({ pilotUserIds: [JANA, EVA], financeUserIds: [EVA] }));
+    const item = await truckingSwitchService.set("c1", "u0", "superadmin", { mode: "on", cutoverDay: "2027-01-11", pilotUserIds: [JANA, EVA], financeUserIds: [EVA.toUpperCase()] });
+    expect(repo.set).toHaveBeenCalledWith(
+      "c1",
+      { mode: "on", cutoverDay: "2027-01-11", pilotUserIds: [JANA, EVA], financeUserIds: [EVA] },
+      "Lukas Slavik",
+      expect.objectContaining({ people: ["Jana", "Eva"], finance: ["Eva"] }),
+    );
+    expect(item.pilot).toEqual([
+      { id: JANA, name: "Jana", gone: false, finance: false },
+      { id: EVA, name: "Eva", gone: false, finance: true },
+    ]);
+    expect(item.finance).toEqual([{ id: EVA, name: "Eva", gone: false, finance: true }]);
+    // Off drops the finance people with the desk.
+    await truckingSwitchService.set("c1", "u0", "superadmin", { mode: "off", pilotUserIds: [JANA, EVA], financeUserIds: [EVA] });
+    expect(repo.set).toHaveBeenLastCalledWith("c1", { mode: "off", cutoverDay: "", pilotUserIds: [], financeUserIds: [] }, "Lukas Slavik", expect.objectContaining({ finance: [] }));
   });
 
   it("On \"from now\" is kept as today, so the jobs opened before it are known", async () => {
     vi.useFakeTimers({ now: new Date("2026-11-27T10:00:00Z"), toFake: ["Date"] });
     await truckingSwitchService.set("c1", "u0", "superadmin", { mode: "on", cutoverDay: "" });
     vi.useRealTimers();
-    expect(repo.set).toHaveBeenCalledWith("c1", { mode: "on", cutoverDay: "2026-11-27", pilotUserIds: [] }, "Lukas Slavik", expect.objectContaining({ cutoverDay: "2026-11-27" }));
+    expect(repo.set).toHaveBeenCalledWith("c1", { mode: "on", cutoverDay: "2026-11-27", pilotUserIds: [], financeUserIds: [] }, "Lukas Slavik", expect.objectContaining({ cutoverDay: "2026-11-27" }));
   });
 
   it("refuses a pilot person who is no admin, manager or user of the company; Off drops the day and the desk", async () => {
     await expect(truckingSwitchService.set("c1", "u0", "superadmin", { mode: "on", pilotUserIds: [PETR] })).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(truckingSwitchService.set("c1", "u0", "superadmin", { mode: "on", pilotUserIds: ["x"] })).rejects.toMatchObject({ code: "invalid_argument" });
     await truckingSwitchService.set("c1", "u0", "superadmin", { mode: "off", cutoverDay: "2027-01-11", pilotUserIds: [JANA] });
-    expect(repo.set).toHaveBeenLastCalledWith("c1", { mode: "off", cutoverDay: "", pilotUserIds: [] }, "Lukas Slavik", expect.objectContaining({ mode: "off", people: [] }));
+    expect(repo.set).toHaveBeenLastCalledWith("c1", { mode: "off", cutoverDay: "", pilotUserIds: [], financeUserIds: [] }, "Lukas Slavik", expect.objectContaining({ mode: "off", people: [] }));
   });
 
   it("answers the guard and the menu: a superadmin without a read, a pilot person from the day", async () => {
@@ -107,8 +134,8 @@ describe("the switch", () => {
   it("marks a pilot person who is no longer a user who can work in Trucking", async () => {
     repo.find.mockResolvedValue(row({ pilotUserIds: [JANA, PETR] }));
     expect((await truckingSwitchService.get("c1")).pilot).toEqual([
-      { id: JANA, name: "Jana", gone: false },
-      { id: PETR, name: "Petr", gone: true },
+      { id: JANA, name: "Jana", gone: false, finance: false },
+      { id: PETR, name: "Petr", gone: true, finance: false },
     ]);
   });
 });

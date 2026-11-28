@@ -108,8 +108,9 @@ const buying = (category: string): QuoteBuyingRow => ({
   realQty: "1",
   realCurrency: "USD",
   unit: "",
+  sourceQuoteTrucking: false,
 });
-const selling = (category: string): QuoteSellingRow => ({ category, description: "", customer: "ITTEC s.r.o.", qty: "1", amount: "2400.00", currency: "USD", invoice: true });
+const selling = (category: string): QuoteSellingRow => ({ category, description: "", customer: "ITTEC s.r.o.", qty: "1", amount: "2400.00", currency: "USD", invoice: true, sourceQuoteTrucking: false });
 const BUYING = [buying("Ocean freight"), buying("THC Destination")];
 const SELLING = [selling("Ocean freight")];
 

@@ -260,13 +260,31 @@ describe("transport order: the document", () => {
   it("holds an order whose goods are worth more than the haulier's approved cover until a manager releases it (D25)", async () => {
     const { trip } = await planned({ load: load({ goodsValue: 8_000_000, goodsValueCurrency: "CZK" }) });
     const { haulierRepository } = await import("../repositories/haulier.repository");
-    vi.mocked(haulierRepository.findMany).mockResolvedValue([{ profile: { customerId: HAULIER, vetted: { ...NOTHING_VETTED, insuranceLimit: 3_000_000, insuranceCurrency: "CZK" }, certificates: [], version: 1 }, lanes: [] }] as never);
+    vi.mocked(haulierRepository.findMany).mockResolvedValue([{ profile: { customerId: HAULIER, insuranceLimit: 3_000_000, insuranceCurrency: "CZK", vetted: { ...NOTHING_VETTED, insuranceLimit: 3_000_000, insuranceCurrency: "CZK" }, certificates: [], version: 1 }, lanes: [] }] as never);
     await expect(transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" })).rejects.toMatchObject({
       code: "failed_precondition",
       message: expect.stringContaining("are worth more than Bravo Trans s.r.o.'s cargo cover (3,000,000 CZK)"),
     });
     store.trips[0]!.coverRelease = { at: "2026-10-15T08:00:00Z", by: "Jana", byUserId: null, reason: "Extra cover", goodsCzk: 8_000_000, limitCzk: 3_000_000 };
     await expect(transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" })).resolves.toMatchObject({ recordedOnly: true });
+    vi.mocked(haulierRepository.findMany).mockResolvedValue([]);
+  });
+
+  it("holds it against a lower cover typed since the approval, at once; a higher one typed does not let it go (Test Council S7-06)", async () => {
+    const { trip } = await planned({ load: load({ goodsValue: 8_000_000, goodsValueCurrency: "CZK" }) });
+    const { haulierRepository } = await import("../repositories/haulier.repository");
+    const stored = (typed: number, approved: number) =>
+      [{ profile: { customerId: HAULIER, insuranceLimit: typed, insuranceCurrency: "CZK", vetted: { ...NOTHING_VETTED, insuranceLimit: approved, insuranceCurrency: "CZK" }, certificates: [], version: 1 }, lanes: [] }] as never;
+    // Approved for 10,000,000 CZK; the insurer cut it to 1,000,000 and a dispatcher typed that in.
+    vi.mocked(haulierRepository.findMany).mockResolvedValue(stored(1_000_000, 10_000_000));
+    await expect(transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" })).rejects.toMatchObject({
+      message: expect.stringContaining("are worth more than Bravo Trans s.r.o.'s cargo cover (1,000,000 CZK)"),
+    });
+    // Approved for 3,000,000; 10,000,000 typed and not approved yet.
+    vi.mocked(haulierRepository.findMany).mockResolvedValue(stored(10_000_000, 3_000_000));
+    await expect(transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" })).rejects.toMatchObject({
+      message: expect.stringContaining("cargo cover (3,000,000 CZK)"),
+    });
     vi.mocked(haulierRepository.findMany).mockResolvedValue([]);
   });
 

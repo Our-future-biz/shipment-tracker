@@ -11,13 +11,16 @@ import { eurRate } from "./rate.service";
 /**
  * A truck's goods against its haulier's approved cargo cover (Owl Council 3, C4 · M5 · H9, D25): the
  * goods value of the live loads on it, in CZK at today's ČNB rate, against the insurance limit a
- * manager approved (only approved values count, H5).
+ * manager approved (H5) - or a lower one typed since, which counts at once (Test Council S7-06).
  */
 export async function tripCoverOf(companyId: string, trip: TruckingTripRecord, consignments: readonly TruckingConsignmentRecord[]): Promise<TripCover> {
   const [stored] = await haulierRepository.findMany(companyId, [trip.haulierCustomerId]);
-  const vetted = stored ? vettedProfile(toProfile(stored)) : { ...NOTHING_VETTED };
+  const profile = stored ? toProfile(stored) : null;
   const goods = consignments.filter((c) => !c.cancelledAt).map((c) => ({ amount: c.load.goodsValue ?? null, currency: c.load.goodsValueCurrency ?? ("CZK" as const) }));
-  const needsRate = goods.some((g) => g.amount !== null && g.currency === "EUR") || (vetted.insuranceLimit !== null && vetted.insuranceCurrency === "EUR");
+  // The rate is read when the goods, the approved cover or the cover typed since is in EUR: the lower
+  // of the two covers is the one compared, in CZK when their currencies differ.
+  const coverInEur = !!profile?.vetted && [profile.vetted, profile].some((x) => x.insuranceLimit !== null && x.insuranceLimit !== undefined && x.insuranceCurrency === "EUR");
+  const needsRate = goods.some((g) => g.amount !== null && g.currency === "EUR") || coverInEur;
   let rate: number | null = null;
   if (needsRate) {
     try {
@@ -26,5 +29,6 @@ export async function tripCoverOf(companyId: string, trip: TruckingTripRecord, c
       log.warn(err, "trucking: no ČNB rate for the cargo cover");
     }
   }
+  const vetted = profile ? vettedProfile(profile, rate) : { ...NOTHING_VETTED };
   return tripCover(goods, { amount: vetted.insuranceLimit, currency: vetted.insuranceCurrency === "EUR" ? "EUR" : "CZK" }, rate, trip.coverRelease ?? null);
 }

@@ -10,6 +10,8 @@ export interface TruckingSwitchEvent {
   cutoverDay: string;
   /** The pilot people as they were set: their names ("" list = all the company's people) */
   people: string[];
+  /** Of them, who does the finance work (Test Council X-Q2); absent on a change made before finance was named */
+  finance?: string[];
   note: string;
 }
 
@@ -27,6 +29,12 @@ export const truckingSwitchTable = pgTable(
     cutoverDay: text("cutover_day").notNull().default(""),
     /** The pilot people (user ids); empty = every admin, manager and user of the company. */
     pilotUserIds: jsonb("pilot_user_ids").$type<string[]>().notNull().default([]),
+    /**
+     * Who of the pilot people does the finance work (user ids; Test Council X-Q2): entering haulier invoices, approving
+     * above 50,000 CZK, Mark paid and the Pohoda export are Trucking pages, open to pilot people only - so finance is
+     * named with the desk, and "Ready for the go" says when nobody is.
+     */
+    financeUserIds: jsonb("finance_user_ids").$type<string[]>().notNull().default([]),
     updatedBy: text("updated_by").notNull().default(""),
     events: jsonb("events").$type<TruckingSwitchEvent[]>().notNull().default([]),
   },

@@ -131,6 +131,18 @@ class TariffRepository extends TenantRepository<typeof truckingTariffTable> {
       .where(and(eq(v.companyId, companyId), inArray(v.tariffId, tariffIds), binding, lte(v.validFrom, day), or(isNull(v.validTo), gte(v.validTo, day))));
   }
 
+  /**
+   * Every version of the tariff that was ever activated - ended, superseded or still to start
+   * included - with its input: what a new version's prices are compared with when none binds on
+   * its first day (Test Council S7-05, lib/tariffDiff riseBaseline).
+   */
+  async activatedVersions(companyId: string, tariffId: string): Promise<TruckingTariffVersionRecord[]> {
+    return db
+      .select()
+      .from(v)
+      .where(and(eq(v.companyId, companyId), eq(v.tariffId, tariffId), isNull(v.deletedAt), isNotNull(v.activatedAt)));
+  }
+
   // A new draft numbered after the tariff's last version. The tariff row is locked so two drafts
   // created at once get different numbers (the unique index is the backstop).
   async createVersion(companyId: string, tariffId: string, values: NewVersionValues, event: TruckingEventInput): Promise<TruckingTariffVersionRecord | null> {

@@ -371,6 +371,37 @@ describe("create and price sources", () => {
       const again = await consignmentService.create(user, input({ ...asQuote, serviceLevel: null }));
       expect(again).toMatchObject({ belowFloor: true, marginApproved: false });
     });
+
+    describe("never the booking's own people's approval (Test Council S8-03)", () => {
+      const approvalBy = (byUserId: string) => ({ byUserId, byName: "Martin Vedoucí", at: "2026-10-10T10:00:00Z", reason: "Strategic lane", marginCzk: 500 });
+      const low = (marginApproval: unknown) =>
+        quote({ roadMargin: { needsApproval: false }, data: { ...data, marginApproval, roadPricing: { ...data.roadPricing, buy: { ...data.roadPricing.buy, total: 14500, totalCzk: 14500 } } } });
+
+      it("a manager who approved the quote's margin and books it himself has not approved his booking: it waits for another manager", async () => {
+        vi.mocked(quotes.salesQuoteGet).mockResolvedValueOnce(low(approvalBy(manager.userID)) as never);
+        const own = await consignmentService.create(manager, input({ ...asQuote, serviceLevel: null }));
+        expect(own).toMatchObject({ belowFloor: true, marginApproved: false, marginApproval: null });
+        expect(own.needsAttention).toContain("Margin below the floor: needs a manager's approval");
+        expect(row(own.id).marginApproval ?? null).toBeNull();
+      });
+
+      it("'Price again' from the quote does not carry the approval of the one who planned the live trip, or of the one who booked", async () => {
+        const planner = "00000000-0000-0000-0000-0000000000a1";
+        const booker = "00000000-0000-0000-0000-0000000000b2";
+        // Booked by one person, its trip planned by another; the quote's margin was approved by the planner.
+        const { c } = await seed({ createdByUserId: booker, quoteNumber: "QCZ20261010001" }, { trip: true });
+        Object.assign(store.trips[0]!, { createdByUserId: planner, buyCzk: 14500 });
+        const again = (version: number) => consignmentService.update(user, c.id, { ...input({ ...asQuote, serviceLevel: null }), version, reprice: true });
+
+        vi.mocked(quotes.salesQuoteGet).mockResolvedValueOnce(low(approvalBy(planner)) as never);
+        expect(await again(1)).toMatchObject({ belowFloor: true, marginApproved: false });
+        vi.mocked(quotes.salesQuoteGet).mockResolvedValueOnce(low(approvalBy(booker)) as never);
+        expect(await again(row(c.id).version)).toMatchObject({ belowFloor: true, marginApproved: false });
+        // Another manager's approval of the quote still carries.
+        vi.mocked(quotes.salesQuoteGet).mockResolvedValueOnce(low(approvalBy("u-boss")) as never);
+        expect(await again(row(c.id).version)).toMatchObject({ belowFloor: true, marginApproved: true, marginApproval: { reason: "Approved on quote QCZ20261010001: Strategic lane" } });
+      });
+    });
   });
 
   describe("only a quote that may price it (decision 10, C9)", () => {
@@ -783,6 +814,58 @@ describe("update", () => {
     expect(outboxOf("stamp").map((r) => r.payload)).toContainEqual({ stamp: "confirmed", at: confirmedAt.toISOString(), voided: true });
     expect(eventsOf("consignment_updated").at(-1)!.payload).toMatchObject({ summary: expect.stringContaining("to be sent again and the haulier's confirmation is cleared") });
     void trip;
+  });
+
+  describe("read back as Postgres stores it (Test Council S8-01)", () => {
+    // A jsonb object comes back with its keys in Postgres' own order - shorter keys first, then by
+    // their bytes - never the order the server wrote them in.
+    const asStored = <T extends object>(o: T): T =>
+      Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))) as T;
+    const storedOrder = (id: string) => {
+      const r = row(id);
+      Object.assign(r, { pickup: asStored(r.pickup), delivery: asStored(r.delivery), load: asStored(r.load) });
+      // The test's own premise: the keys really are in another order than the server builds them in
+      expect(Object.keys(r.pickup)).not.toEqual(Object.keys({ ...stop(), id: "", kind: "", actualArrival: null, actualDeparture: null }));
+    };
+    const sameDelivery = { delivery: stop({ city: "Brno", postcode: "602 00" }) };
+    const confirmedAt = new Date("2026-10-15T09:00:00Z");
+    const sentAndConfirmed = async () => {
+      // promisedTime null, as the database holds a column nobody filled
+      const { c } = await seed({ confirmedAt, confirmedBy: "Bravo dispatch", status: "CONFIRMED", promisedTime: null }, { trip: true, sent: true });
+      Object.assign(store.trips[0]!, { confirmedAt, confirmedVia: "LINK", confirmedBy: "Bravo dispatch", status: "CONFIRMED" });
+      storedOrder(c.id);
+      return c;
+    };
+
+    it("a save with nothing changed writes nothing: the haulier's confirmation stands", async () => {
+      const c = await sentAndConfirmed();
+      await consignmentService.update(user, c.id, fields(sameDelivery));
+      expect(row(c.id)).toMatchObject({ confirmedAt, status: "CONFIRMED", version: 1 });
+      expect(store.trips[0]).toMatchObject({ confirmedAt, confirmedVia: "LINK", status: "CONFIRMED" });
+      expect(store.trips[0]!.orderChangedAt ?? null).toBeNull();
+      expect(eventsOf("consignment_updated")).toHaveLength(0);
+      expect(outboxOf("stamp")).toHaveLength(0);
+    });
+
+    it("a new delivery reference is saved and names the unloading place only - never the loading place", async () => {
+      const c = await sentAndConfirmed();
+      await consignmentService.update(user, c.id, fields({ delivery: stop({ city: "Brno", postcode: "602 00", reference: "PO-4711" }) }));
+      expect(row(c.id).delivery).toMatchObject({ reference: "PO-4711" });
+      expect(Object.keys((eventsOf("consignment_updated").at(-1)!.payload as { changes: object }).changes)).toEqual(["delivery"]);
+      // The order prints the reference, so it is to be sent again - for the unloading place alone
+      expect(store.trips[0]!.orderChanges).toEqual(["unloading place"]);
+    });
+
+    it("after the pick-up the notes and references are saved, anything else is still refused", async () => {
+      const { c } = await seed({ pickedUpAt: new Date(), status: "PICKED_UP" });
+      storedOrder(c.id);
+      const d = await consignmentService.update(user, c.id, fields({ delivery: stop({ city: "Brno", postcode: "602 00", notes: "Gate 4", reference: "PO-9" }) }));
+      expect(d.delivery).toMatchObject({ notes: "Gate 4", reference: "PO-9", id: "s2" });
+      storedOrder(c.id);
+      await expect(consignmentService.update(user, c.id, fields({ ...sameDelivery, version: 2, load: load({ weightKg: 6000 }) }))).rejects.toMatchObject({
+        message: "After the pick-up only notes and references can change",
+      });
+    });
   });
 
   it("a change before the order is sent asks nothing", async () => {

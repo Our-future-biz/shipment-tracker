@@ -35,6 +35,7 @@ vi.mock("../../../../lib/companyUsers", () => lookup);
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import { GENERAL_PRACTICE, TIME_LIMITS_OFF } from "../../lib/claimTimeLimits";
 import { CLAIM_DELETE_REFUSAL, CLAIM_EDIT_REFUSAL, CARGO_ONLY_REFUSAL, COST_ONLY_REFUSAL, OWNER_NOT_A_USER, claimService } from "../../services/claim.service";
+import { TRUCKING_CLAIM_REFUSAL } from "../../lib/costClaim";
 
 const SHIPMENT = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
 const CLAIM = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c02";
@@ -492,6 +493,50 @@ describe("a claim against a haulier decided in Trucking (Owl Council 3, D15)", (
   it("is shown on the job's claims tab as raised in Trucking", async () => {
     claims.listByShipmentId.mockResolvedValue([{ ...costClaim, truckingExceptionId: EXCEPTION }]);
     expect((await claimService.list(operator, SHIPMENT)).claims).toEqual([expect.objectContaining({ truckingExceptionId: EXCEPTION, kind: "cost" })]);
+  });
+
+  // Test Council S7-02: a manager raised it; closed or lowered in the claims file, the haulier is paid in full.
+  const filed = { ...costClaim, supplier: "Bravo Trans", invoiceNumber: "", reason: "Damage", amount: "1200.00 CZK", claimAmount: "1200.00", claimCurrency: "CZK", status: "open", truckingExceptionId: EXCEPTION };
+
+  it("is not withdrawn, rejected, accepted, lowered or moved to another currency by a user who is no manager: refused on the server, nothing written (S7-02)", async () => {
+    claims.findClaim.mockResolvedValue(filed);
+    for (const change of [{ status: "withdrawn" }, { status: "rejected" }, { status: "accepted" }, { claimAmount: "0.01" }, { claimAmount: "" }, { claimCurrency: "EUR" }, { amount: "1 CZK" }, { reason: "Tidied", status: "withdrawn" }]) {
+      await expect(claimService.update(operator, SHIPMENT, CLAIM, change), JSON.stringify(change)).rejects.toMatchObject({ code: "permission_denied", message: TRUCKING_CLAIM_REFUSAL });
+    }
+    expect(claims.updateClaim).not.toHaveBeenCalled();
+    expect(history.create).not.toHaveBeenCalled();
+  });
+
+  it("keeps its reason and notes open to everyone, and a save that sends its status and amount as they are (S7-02)", async () => {
+    claims.findClaim.mockResolvedValue(filed);
+    await expect(claimService.update(operator, SHIPMENT, CLAIM, { reason: "Damage: photos sent to the haulier", note: "Asked 12.11." })).resolves.toMatchObject({ status: "open", claimAmount: "1200.00" });
+    await expect(claimService.update(operator, SHIPMENT, CLAIM, { reason: "Damage", status: "open", claimAmount: "1200", claimCurrency: "czk", amount: "1200.00 CZK" })).resolves.toMatchObject({ status: "open" });
+    expect(claims.updateClaim).toHaveBeenCalledTimes(2);
+  });
+
+  it("is decided in the claims file by a manager: withdrawn, or accepted at what the haulier agreed to, in the job's history under the manager's name (S7-02)", async () => {
+    claims.findClaim.mockResolvedValue(filed);
+    await expect(claimService.update(manager, SHIPMENT, CLAIM, { status: "accepted", claimAmount: "900.00" })).resolves.toMatchObject({ status: "accepted", claimAmount: "900.00" });
+    expect(lines()).toEqual([expect.objectContaining({ field: "claimStatus", userId: USER })]);
+    await expect(claimService.update(manager, SHIPMENT, CLAIM, { status: "withdrawn" })).resolves.toMatchObject({ status: "withdrawn" });
+  });
+
+  it("is judged on the claim as it is under the lock: a user's save sending the old amount 'as it is' does not write over a manager's change of the same moment (Review 3)", async () => {
+    // Read before the turn: 1200. Under the lock: a manager has lowered it to 900 meanwhile (status and owner as they were).
+    claims.findClaim.mockResolvedValueOnce(filed).mockResolvedValueOnce({ ...filed, claimAmount: "900.00", amount: "900.00 CZK" });
+    await expect(claimService.update(operator, SHIPMENT, CLAIM, { reason: "Tidied", claimAmount: "1200.00" })).rejects.toMatchObject({ code: "permission_denied", message: TRUCKING_CLAIM_REFUSAL });
+    expect(claims.updateClaim).not.toHaveBeenCalled();
+  });
+
+  it("leaves a claim on costs that Trucking did not raise as open as it was: anyone closes it (D15)", async () => {
+    claims.findClaim.mockResolvedValue({ ...filed, truckingExceptionId: null });
+    await expect(claimService.update(operator, SHIPMENT, CLAIM, { status: "withdrawn", claimAmount: "10" })).resolves.toMatchObject({ status: "withdrawn" });
+  });
+
+  it("tells the claims tab who may decide it: a manager only (S7-02)", async () => {
+    await expect(claimService.list(operator, SHIPMENT)).resolves.toMatchObject({ mayEditCost: true, mayDecideTruckingClaims: false });
+    await expect(claimService.list(manager, SHIPMENT)).resolves.toMatchObject({ mayDecideTruckingClaims: true });
+    await expect(claimService.list({ ...operator, role: "admin" }, SHIPMENT)).resolves.toMatchObject({ mayDecideTruckingClaims: true });
   });
 });
 

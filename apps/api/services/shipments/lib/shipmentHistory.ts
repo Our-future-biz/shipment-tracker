@@ -38,6 +38,8 @@ const OWN_LABELS: Record<string, string> = {
   paymentOverride: "Released before payment",
   [PREPAYMENT_UNCHECKED_FIELD]: "Prepayment not checked",
   freeTime: "Free time",
+  // services/truckingQuoteLines QUOTE_LINE_REPLACED_FIELD (kept as text here: lib never imports a service).
+  quoteLineReplacedByTrucking: "Quote line replaced by Trucking",
   deletedAt: "Shipment deleted",
 };
 

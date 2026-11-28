@@ -20,6 +20,7 @@ import { formatMoney } from "../_lib/tariffs";
 import { HaulierInvoiceEntryModal } from "../haulier-invoices/_components/HaulierInvoiceEntryModal";
 import { TruckingStatusChip } from "./TruckingStatusChip";
 import { LOADING_TEXT, byText, dash, pragueDate } from "../_lib/format";
+import { IN_POHODA, NOT_IN_POHODA, pohodaState } from "../_lib/pohodaExport";
 
 
 const COLUMNS: AppGridColumn<HaulierInvoice>[] = [
@@ -68,6 +69,26 @@ const COLUMNS: AppGridColumn<HaulierInvoice>[] = [
     text: (i) => differenceText(i.difference, i.currency),
     sorter: (a, b) => Math.abs(a.difference) - Math.abs(b.difference),
     render: (_, i) => <span className={i.difference ? "font-semibold text-amber-700" : "text-emerald-700"}>{differenceText(i.difference, i.currency)}</span>,
+  },
+  // An approved document that is in no export yet (Test Council S11-04): filter the column by "Not in Pohoda".
+  {
+    key: "pohoda",
+    title: "Pohoda",
+    text: pohodaState,
+    filterOptions: [NOT_IN_POHODA, IN_POHODA],
+    sorter: (a, b) => byText(pohodaState(a), pohodaState(b)),
+    render: (_, i) =>
+      i.status !== "APPROVED" ? (
+        dash
+      ) : i.pohodaExportedAt ? (
+        <span className="text-slate-600">
+          {i.pohodaByHand ? "By hand" : "Exported"} {pragueDate(i.pohodaExportedAt)}
+        </span>
+      ) : (
+        <Tooltip title="Approved, and in no export to Pohoda yet: the next export takes it in, whatever its DUZP">
+          <span className="font-semibold text-amber-700">{NOT_IN_POHODA}</span>
+        </Tooltip>
+      ),
   },
   { key: "lines", title: "Lines", text: (i) => i.lines.map((l) => l.target.ref).join(", "), render: (_, i) => <span className={REF}>{i.lines.map((l) => l.target.ref).join(", ")}</span> },
   { key: "created", title: "Entered", text: (i) => `${pragueDate(i.createdAt)}${i.createdBy ? ` · ${i.createdBy}` : ""}`, sorter: (a, b) => byText(a.createdAt, b.createdAt) },

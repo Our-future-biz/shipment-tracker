@@ -27,7 +27,8 @@ export interface GoChecklist {
 
 export interface GoFacts {
   today: string;
-  switch: { mode: string; cutoverDay: string; pilot: { name: string; role: string; gone: boolean }[] };
+  /** `finance`: who does the finance work of the pilot (Test Council X-Q2); a pilot person marked `finance` is one of them */
+  switch: { mode: string; cutoverDay: string; pilot: { name: string; role: string; gone: boolean; finance?: boolean }[]; finance?: { name: string; role: string; gone: boolean }[] };
   hauliers: { name: string; status: HaulierStatus; firstIssue: string; inUse: boolean }[];
   /** The customers' own FTL sell lists, and whether each has a version binding on the day */
   contractLists: { name: string; binding: boolean }[];
@@ -76,9 +77,11 @@ export function goChecklist(f: GoFacts): GoChecklist {
       : item("switch", "Trucking switched on", "todo", "Switch Trucking On for this company with its cut-over day (D1: Monday 11.01.2027).", SETTINGS),
   );
 
+  // The desk is its dispatchers and managers. A manager who also does the finance work is still one of its managers
+  // (Review 3, minor 6); a finance person who is no manager is no dispatcher, and is counted on the finance line only.
   const named = s.pilot.filter((p) => !p.gone);
   const managers = named.filter((p) => p.role === "manager" || p.role === "admin").length;
-  const others = named.length - managers;
+  const others = named.filter((p) => p.role !== "manager" && p.role !== "admin" && !p.finance).length;
   const gone = s.pilot.filter((p) => p.gone).map((p) => `${p.name}: no longer a user who can work in Trucking`);
   items.push(
     s.mode !== "on"
@@ -90,6 +93,21 @@ export function goChecklist(f: GoFacts): GoChecklist {
           : item("pilot", "Pilot desk named", "warn", `${others} dispatchers and ${managers} managers named; the pilot is 2–3 dispatchers and 2 managers (D1, D8).`, SETTINGS, gone),
   );
 
+  // Finance named (Test Council X-Q2 (a)): entering haulier invoices, approving above 50,000 CZK, Mark paid and the Pohoda
+  // export are Trucking pages, open to pilot people only - Accounts Payable shows the haulier invoices but acts on none.
+  const finance = (s.finance ?? []).filter((p) => !p.gone);
+  const financeManagers = finance.filter((p) => p.role === "manager" || p.role === "admin").length;
+  const financeGone = (s.finance ?? []).filter((p) => p.gone).map((p) => `${p.name}: no longer a user who can work in Trucking`);
+  const FINANCE_WORK = "entering haulier invoices, approving above 50,000 CZK, Mark paid and the Pohoda export";
+  items.push(
+    s.mode !== "on"
+      ? item("finance", "Finance named", "todo", `Name who does the finance work with the switch: ${FINANCE_WORK} are Trucking pages, open to pilot people only.`, SETTINGS)
+      : !finance.length
+        ? item("finance", "Finance named", "todo", `Nobody is named for the finance work: ${FINANCE_WORK} are Trucking pages, open to pilot people only. Tick Finance beside them on the pilot list.`, SETTINGS, financeGone)
+        : !financeManagers
+          ? item("finance", "Finance named", "warn", `${finance.length} named, none a manager: approving a payment, Mark paid and the Pohoda export are a manager's.`, SETTINGS, financeGone)
+          : item("finance", "Finance named", financeGone.length ? "warn" : "ok", `${finance.length} named for the finance work, ${financeManagers} of them a manager.`, SETTINGS, financeGone),
+  );
   const live = f.hauliers.filter((h) => h.inUse);
   const ready = live.filter((h) => h.status === "ok");
   const notReady = live.filter((h) => h.status !== "ok").map((h) => `${h.name}: ${h.firstIssue || "not ready"}`);

@@ -71,6 +71,32 @@ export function costClaimColumns(input: CostClaimInput): { columns: CostClaimCol
   return { columns };
 }
 
+/** What a user who is no manager is told when changing what a claim raised in Trucking claims, or where it stands. */
+export const TRUCKING_CLAIM_REFUSAL = "This claim was raised in Trucking: only a manager can change its status, its amount or its currency";
+
+const sameAmount = (a: string | null | undefined, b: string | null | undefined): boolean => {
+  const [x, y] = [(a ?? "").trim(), (b ?? "").trim()];
+  return x === y || (x !== "" && y !== "" && Number(x) === Number(y));
+};
+
+/**
+ * Whether a change gives a claim another status, claimed amount or currency than it has (Test Council S7-02).
+ * Raising a claim against a haulier is a manager's decision in Trucking, and where the claim stands in the job's
+ * claims file decides what the haulier is paid: rejected, withdrawn or lowered, the full price is due. So giving
+ * it up is a manager's too - the reason and the notes stay everybody's. A field not sent, or sent as it is, is no
+ * change ("120.5" is "120.50").
+ */
+export function changesClaimDecision(
+  existing: { status: string; claimAmount: string | null; claimCurrency: string; amount: string },
+  changes: { status?: string; claimAmount?: string | null; claimCurrency?: string; amount?: string },
+): boolean {
+  if (changes.status !== undefined && changes.status !== existing.status) return true;
+  if (changes.claimAmount !== undefined && !sameAmount(changes.claimAmount, existing.claimAmount)) return true;
+  if (changes.claimCurrency !== undefined && changes.claimCurrency.trim().toUpperCase() !== (existing.claimCurrency ?? "").trim().toUpperCase()) return true;
+  // The amount as text, which the claims file shows when there is no figure.
+  return changes.amount !== undefined && changes.amount.trim() !== (existing.amount ?? "").trim();
+}
+
 /** Whether any cost field is sent with something in it (an empty one only clears). */
 export const fillsCostFields = (input: CostClaimInput): boolean =>
   [input.supplierInvoiceId, input.claimAmount, input.claimCurrency].some((v) => (v ?? "").trim() !== "") || input.status !== undefined;

@@ -20,6 +20,8 @@ interface TruckingSwitchSetRequest {
   cutoverDay?: string;
   /** The pilot people (user ids); empty = every admin, manager and user of the company. */
   pilotUserIds?: string[] & MaxLen<30>;
+  /** Who of them does the finance work: haulier invoices, approvals above 50,000 CZK, Mark paid, the Pohoda export (Test Council X-Q2). */
+  financeUserIds?: string[] & MaxLen<30>;
   /** Why, kept with the change. */
   note?: string & MaxLen<500>;
 }

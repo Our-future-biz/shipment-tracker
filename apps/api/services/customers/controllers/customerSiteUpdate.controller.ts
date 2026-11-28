@@ -33,6 +33,6 @@ interface CustomerSiteUpdateResponse {
 export const customerSiteUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/customer-sites/:id" },
   async ({ id, ...input }: CustomerSiteUpdateRequest): Promise<CustomerSiteUpdateResponse> => {
-    return { site: await customerSiteService.update(id, getAuthData()!.companyID, input) };
+    return { site: await customerSiteService.update(id, getAuthData()!.companyID, input, getAuthData()!.role) };
   },
 );

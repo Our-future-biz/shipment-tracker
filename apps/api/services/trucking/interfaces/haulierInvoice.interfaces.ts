@@ -85,8 +85,10 @@ export interface HaulierInvoice {
   approval: { byName: string; at: string; reason: string } | null;
   /** What the approving manager did with the part above the expected cost (Owl Council 3, F8); null = nothing was above */
   differenceDecision: DifferenceDecision | null;
-  /** When it was last exported to Pohoda (Owl Council 3, D13); null = never */
+  /** When it was last exported to Pohoda (Owl Council 3, D13) - or marked "Entered in Pohoda by hand"; null = never */
   pohodaExportedAt: string | null;
+  /** Marked "Entered in Pohoda by hand" by a manager, with the reason (Review 3 R3A-3): no export carries it; null = not marked */
+  pohodaByHand: PohodaByHand | null;
   /** Who rejected it (REJECTED), when and why; null otherwise */
   rejection: { byName: string; at: string; reason: string } | null;
   /** When it was paid (YYYY-MM-DD), who noted it and when; null while unpaid. Only an approved invoice is paid. */
@@ -262,8 +264,20 @@ export interface HaulierPohodaExport {
   documents: number;
   invoices: number;
   creditNotes: number;
+  /** Of the documents, those with a DUZP before `from` that had never been exported (approved after their month's file was made; Test Council S11-04) */
+  earlier: number;
   skipped: PohodaExportSkipped[];
   warnings: string[];
+}
+
+/** An approved invoice or credit note that is in no export to Pohoda yet (Test Council S11-04). */
+export interface PohodaNotExported {
+  id: string;
+  invoiceNumber: string;
+  haulierName: string;
+  kind: "INVOICE" | "CREDIT_NOTE";
+  /** Its DUZP, the issue day without one (YYYY-MM-DD): the day an export's period goes by */
+  day: string;
 }
 
 /** An export as the list shows it. */
@@ -275,4 +289,12 @@ export interface HaulierPohodaExportItem {
   to: string;
   documents: number;
   fileName: string;
+  /** The documents it could not put in the file, with why: entered in Pohoda by hand (Review 3 R3A-3) */
+  skipped: PohodaExportSkipped[];
+}
+
+/** A manager's mark that an approved document was entered in Pohoda by hand (Review 3 R3A-3). */
+export interface PohodaByHand {
+  by: string;
+  reason: string;
 }

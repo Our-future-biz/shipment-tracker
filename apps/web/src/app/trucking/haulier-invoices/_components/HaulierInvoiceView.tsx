@@ -36,6 +36,8 @@ import {
   resaveRequest,
   resaveState,
   vatBlockers,
+  ruledIdentity,
+  pohodaLine,
 } from "../../_lib/haulierInvoices";
 import { readUpload, uploadProblem } from "../../_lib/uploads";
 import { isTruckingManager } from "../../_lib/roles";
@@ -77,11 +79,11 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
   const toast = useToast();
   const { user } = useAuth();
   const router = useRouter();
-  const { invoice: inv, isLoading, error, approve, reject, markPaid, markUnpaid, update, isUpdating, createCreditNote } = useHaulierInvoice(invoiceId);
+  const { invoice: inv, isLoading, error, reload, approve, reject, markPaid, markUnpaid, pohodaByHand, update, isUpdating, createCreditNote } = useHaulierInvoice(invoiceId);
   // Read for a blocked invoice (what to fix) and for an approved one (whether the haulier is now an unreliable VAT payer, K16).
   const { haulier } = useHaulier(inv?.haulierCustomerId ?? "", { enabled: inv?.status === "BLOCKED" || inv?.status === "APPROVED" });
   const [paying, setPaying] = useState(false);
-  const [dialog, setDialog] = useState<"approve" | "reject" | "pay" | "unpay" | "credit" | null>(null);
+  const [dialog, setDialog] = useState<"approve" | "reject" | "pay" | "unpay" | "credit" | "byHand" | "notByHand" | null>(null);
   const [paidOn, setPaidOn] = useState<Dayjs | null>(null);
   // Why it may not be paid (Owl Council 3, D14 (a), H1): the server's refusal for the day chosen, else today's.
   const [refusedReasons, setRefusedReasons] = useState<string[] | null>(null);
@@ -127,7 +129,7 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
   };
   const payment = paymentState(inv, isTruckingManager(user));
   const payReasons = refusedReasons ?? inv.payReasons;
-  const fixes = haulier && inv.status === "BLOCKED" ? vatBlockers(haulier.profile, inv.bankAccount, { dic: haulier.dic, country: haulier.country }) : [];
+  const fixes = haulier && inv.status === "BLOCKED" ? vatBlockers(haulier.profile, inv.bankAccount, ruledIdentity({ dic: haulier.dic, country: haulier.country }, haulier.profile.vetted?.vatIdentity)) : [];
   const check = inv.bankAccountCheck;
   const report = (what: string) => (e: unknown) => {
     toast.error(`${what}: ${apiErrorMessage(e)}`);
@@ -229,6 +231,19 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
                 Enter credit note…
               </button>
             )}
+            {/* An approved document the export leaves out is booked in Pohoda by hand: a manager says so here (Review 3 R3A-3). */}
+            {inv.status === "APPROVED" && isTruckingManager(user) && !inv.pohodaExportedAt && (
+              <Tooltip title="For a document the export to Pohoda left out and the accountant entered there by hand: it then leaves the month-end accrual, and no later export takes it in">
+                <button type="button" className={btnDefault} onClick={() => setDialog("byHand")}>
+                  Entered in Pohoda by hand…
+                </button>
+              </Tooltip>
+            )}
+            {inv.status === "APPROVED" && isTruckingManager(user) && inv.pohodaByHand && (
+              <button type="button" className={btnDefault} onClick={() => setDialog("notByHand")}>
+                Not entered in Pohoda…
+              </button>
+            )}
             {inv.status === "APPROVED" &&
               (inv.payment ? (
                 <GuardedButton reason={payment.unpay} label={credit ? "Take back settlement…" : "Take back payment…"} onClick={() => setDialog("unpay")} />
@@ -304,7 +319,7 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
             className="mt-3"
             type="success"
             showIcon
-            message={`Approved by ${inv.approval.byName} on ${businessDateTime(inv.approval.at)}${inv.approval.reason ? `: “${inv.approval.reason}”` : ""}${inv.differenceDecision ? ` — ${differenceDecisionText(inv.differenceDecision, formatMoney)}` : ""}${inv.pohodaExportedAt ? ` · exported to Pohoda ${businessDateTime(inv.pohodaExportedAt)}` : ""}`}
+            message={`Approved by ${inv.approval.byName} on ${businessDateTime(inv.approval.at)}${inv.approval.reason ? `: “${inv.approval.reason}”` : ""}${inv.differenceDecision ? ` — ${differenceDecisionText(inv.differenceDecision, formatMoney)}` : ""}${inv.pohodaExportedAt ? ` · ${pohodaLine(inv, businessDateTime(inv.pohodaExportedAt))}` : ""}`}
           />
         )}
         {inv.status === "APPROVED" && !inv.payment && inv.payReasons.length > 0 && (
@@ -499,7 +514,17 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
         <HaulierApproveModal
           invoice={inv}
           onClose={() => setDialog(null)}
-          onApprove={(req) => approve(req).then(() => toast.success(`${inv.invoiceNumber} approved`))}
+          // With the holds this page shows (Review 3 R3A-1): refused when the POD or an exception changed since it was
+          // opened - the page is then read again, so the manager sees what holds the invoice now.
+          onApprove={(req) =>
+            approve({ ...req, seenHoldReasons: inv.holdReasons }).then(
+              () => toast.success(`${inv.invoiceNumber} approved`),
+              (e: unknown) => {
+                void reload();
+                throw e;
+              },
+            )
+          }
         />
       )}
       {dialog === "credit" && (
@@ -608,6 +633,24 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
             markUnpaid(reason)
               .then(() => toast.success(`${inv.invoiceNumber}: payment taken back`))
               .catch(fail("Could not take the payment back"))
+          }
+        />
+      )}
+      {(dialog === "byHand" || dialog === "notByHand") && (
+        <TruckingTextModal
+          title={dialog === "byHand" ? `${inv.invoiceNumber}: entered in Pohoda by hand` : `${inv.invoiceNumber}: not entered in Pohoda`}
+          hint={
+            dialog === "byHand"
+              ? "For a document the export left out and the accountant entered in Pohoda by hand. It leaves the month-end accrual and no later export takes it in. Your name and the reason are kept."
+              : "Takes the “entered by hand” mark back: the document is in no export again, and the next export takes it in."
+          }
+          placeholder={dialog === "byHand" ? "Reason (required), e.g. Pohoda's document number" : "Reason (required)"}
+          okText={dialog === "byHand" ? "Mark as entered" : "Take the mark back"}
+          onClose={() => setDialog(null)}
+          onSubmit={(reason) =>
+            pohodaByHand({ entered: dialog === "byHand", reason })
+              .then(() => toast.success(dialog === "byHand" ? `${inv.invoiceNumber} marked as entered in Pohoda by hand` : `${inv.invoiceNumber}: mark taken back`))
+              .catch(fail("Could not save the mark"))
           }
         />
       )}

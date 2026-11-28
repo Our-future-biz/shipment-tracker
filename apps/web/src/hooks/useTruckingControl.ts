@@ -17,6 +17,7 @@ export type DeliveryException = Awaited<ReturnType<typeof api.trucking.truckingE
 export type ExceptionCreate = Parameters<typeof api.trucking.truckingExceptionCreate>[1];
 export type ExceptionDecide = Parameters<typeof api.trucking.truckingExceptionDecide>[1];
 export type ExceptionPhoto = Parameters<typeof api.trucking.truckingExceptionPhoto>[1];
+export type ExceptionClaimAgainst = Awaited<ReturnType<typeof api.trucking.truckingExceptionClaimTarget>>["claim"];
 export type ExceptionKind = ExceptionCreate["kind"];
 export type FailedReason = NonNullable<ExceptionCreate["failedReason"]>;
 export type ExceptionCause = NonNullable<ExceptionCreate["cause"]>;

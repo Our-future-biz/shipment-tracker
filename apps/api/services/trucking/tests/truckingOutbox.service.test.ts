@@ -15,6 +15,7 @@ vi.mock("~encore/clients", () => ({
     _internalTrackingFactVoid: vi.fn(),
     _internalTruckingClaimFile: vi.fn(),
     _internalTruckingExceptionNotice: vi.fn(),
+    _internalTruckingQuoteLinesReplaced: vi.fn(async () => ({ written: 1 })),
   },
   invoicing: { _internalInvoicingTruckingLines: vi.fn() },
   auth: { userLookup: vi.fn() },
@@ -23,6 +24,8 @@ vi.mock("../db/db", () => ({ db: {} }));
 vi.mock("../repositories/truckingOutbox.repository", () => ({ truckingOutboxRepository: {} }));
 vi.mock("../repositories/event.repository", () => ({ appendEvent: vi.fn() }));
 const exceptions = vi.hoisted(() => ({ setJobClaim: vi.fn() }));
+const consignments = vi.hoisted(() => ({ find: vi.fn(async (): Promise<unknown> => ({ id: "c1", ref: "TCZ2026000012", notices: [] })) }));
+vi.mock("../repositories/consignment.repository", () => ({ consignmentRepository: consignments }));
 vi.mock("../repositories/exception.repository", () => ({ exceptionRepository: exceptions }));
 
 import { auth, invoicing, shipments } from "~encore/clients";
@@ -131,6 +134,22 @@ describe("outbox delivery", () => {
     const costs = { sourceRef: "trucking:trip:t1", buying: [{ description: "x" }], selling: [] };
     await sendRow(row("costs", costs));
     expect(invoicing._internalInvoicingTruckingLines).toHaveBeenCalledWith({ shipmentId: S, ...costs }, { authData });
+  });
+
+  it("tells the job's history of every quote line its costs push replaced, as the acting user; nothing replaced, nothing told (Review 3, M1)", async () => {
+    const costs = { sourceRef: "trucking:consignment:k1", buying: [], selling: [{ description: "x" }] };
+    const replaced = [{ id: "00000000-0000-0000-0000-0000000000e1", side: "selling" as const, quoteNumber: "QCZ1", description: "Fuel surcharge 10 %", amount: 1000, currency: "CZK" }];
+    vi.mocked(invoicing._internalInvoicingTruckingLines).mockResolvedValueOnce({ buying: 0, selling: 1, sellingKept: 0, differences: [], replacedQuoteLines: replaced });
+    await sendRow(row("costs", costs));
+    expect(shipments._internalTruckingQuoteLinesReplaced).toHaveBeenCalledWith({ shipmentId: S, by: "TCZ2026000012", lines: replaced }, { authData });
+    vi.mocked(shipments._internalTruckingQuoteLinesReplaced).mockClear();
+    vi.mocked(invoicing._internalInvoicingTruckingLines).mockResolvedValueOnce({ buying: 0, selling: 1, sellingKept: 0, differences: [] });
+    await sendRow(row("costs", costs));
+    expect(shipments._internalTruckingQuoteLinesReplaced).not.toHaveBeenCalled();
+    // The history not taken: the row fails and is sent again (Invoicing names the lines again, Shipments keeps each once).
+    vi.mocked(invoicing._internalInvoicingTruckingLines).mockResolvedValueOnce({ buying: 0, selling: 1, sellingKept: 0, differences: [], replacedQuoteLines: replaced });
+    vi.mocked(shipments._internalTruckingQuoteLinesReplaced).mockRejectedValueOnce(new Error("shipments down"));
+    await expect(sendRow(row("costs", costs))).rejects.toThrow("shipments down");
   });
 
   it("sends a row a superadmin caused while working as the company as them, with their own company", async () => {

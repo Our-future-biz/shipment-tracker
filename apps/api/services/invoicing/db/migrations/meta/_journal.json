@@ -309,6 +309,13 @@
       "when": 1795708971665,
       "tag": "0043_selling_warehouse_ref",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1795845884731,
+      "tag": "0044_quote_trucking_mark",
+      "breakpoints": true
     }
   ]
 }

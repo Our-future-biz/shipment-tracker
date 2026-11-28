@@ -102,6 +102,26 @@ export function priceRise(next: TariffVersionInput, prev: TariffVersionInput | n
   return out;
 }
 
+/**
+ * The version a new one's prices are compared with for a rise, when it starts on `day` (Test Council
+ * S7-05). `activated` are the tariff's versions that were ever activated:
+ * 1. the one binding on `day`;
+ * 2. else the latest one that started before `day` and was not superseded - the list that ended on
+ *    31 December when the new one starts on 1 January, or a list that lapsed some time ago;
+ * 3. else the one activated last, whatever became of it (replaced before it started, or still to start).
+ * Null only for the tariff's very first version: nothing else is free of the second manager. Comparing
+ * with the version binding on the day alone let the normal renewal - and a gap made on purpose - through.
+ */
+export function riseBaseline<V extends { validFrom: string; validTo: string | null; activatedAt: Date | null; supersededAt: Date | null }>(activated: readonly V[], day: string): V | null {
+  const live = activated.filter((v) => v.activatedAt && !v.supersededAt);
+  const onDay = live.find((v) => v.validFrom <= day && (v.validTo === null || v.validTo >= day));
+  if (onDay) return onDay;
+  const at = (v: V) => v.activatedAt?.getTime() ?? 0;
+  const before = live.filter((v) => v.validFrom < day).sort((a, b) => b.validFrom.localeCompare(a.validFrom) || at(b) - at(a))[0];
+  if (before) return before;
+  return activated.filter((v) => v.activatedAt).sort((a, b) => at(b) - at(a))[0] ?? null;
+}
+
 /** The diff of `next` against `prev`; when there is nothing to compare with, an empty diff. */
 export function diffVersions(next: TariffVersionInput, prev: TariffVersionInput | null, against: TariffVersionSummary | null): TariffVersionDiff {
   const empty: TariffVersionDiff = {

@@ -37,6 +37,9 @@ async function withSession<T>(call: (session: string) => Promise<T>): Promise<T>
 }
 
 type Body<R> = Omit<R, "session">;
+/** What a Confirm or a Reject carries, and what a POD upload carries: the API's own requests (Test Council X-02). */
+export type PortalRespondBody = Body<controllers.PortalOrderRespondRequest>;
+export type PortalPodBody = Body<controllers.PortalPodUploadRequest>;
 
 export const portalApi = {
   me: () => withSession((session) => publicApi.trucking.portalMe({ session })),

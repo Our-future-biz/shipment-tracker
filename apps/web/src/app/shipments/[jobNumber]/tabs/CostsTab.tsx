@@ -272,7 +272,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   // Only the trips these rows name are read (a few), not the whole trips list.
   const tripIds = [...new Set([...truckingRefs.values()].flatMap((ref) => {
     const parsed = parseTruckingRef(ref);
-    return parsed?.kind === "trip" ? [parsed.id] : [];
+    return parsed?.kind === "trip" || parsed?.kind === "trip-charges" ? [parsed.id] : [];
   }))];
   // Trucking Concept is for superadmins only: everyone else still sees the rows (they are costs),
   // tagged without a link, and nothing is asked of Trucking.

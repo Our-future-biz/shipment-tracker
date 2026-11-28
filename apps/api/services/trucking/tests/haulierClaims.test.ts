@@ -85,13 +85,22 @@ describe("claims in the job's claims file (Owl Council 3, D15)", () => {
     });
     const claimed = await exceptionClaims.claimsFor("company-1", [{ kind: "TRIP", id: "t1" }]);
     expect(states).toHaveBeenCalledWith({ exceptionIds: ["open", "accepted", "rejected", "withdrawn", "deleted"] });
-    expect(claimed.get("t1")).toEqual({ accepted: 200, open: 100 });
+    // What was given up there (300 + 400 + 500) is said: the invoice then waits for a manager (Test Council S7-02).
+    expect(claimed.get("t1")).toEqual({ accepted: 200, open: 100, givenUp: 1200 });
+  });
+
+  it("says a claim given up in the claims file even when it is the trip's only one, and nothing for one raised there (S7-02)", async () => {
+    claimsFor.mockResolvedValueOnce([claim({ exceptionId: "e1", filed: true, amount: 2500 }), claim({ targetId: "t2", exceptionId: "e2", filed: true, amount: 800 })]);
+    states.mockResolvedValueOnce({ claims: [state({ truckingExceptionId: "e1", status: "withdrawn", claimAmount: 2500 }), state({ truckingExceptionId: "e2", status: "accepted", claimAmount: 900 })] });
+    const claimed = await exceptionClaims.claimsFor("company-1", [{ kind: "TRIP", id: "t1" }, { kind: "TRIP", id: "t2" }]);
+    expect(claimed.get("t1")).toEqual({ accepted: 0, open: 0, givenUp: 2500 });
+    expect(claimed.get("t2")).toEqual({ accepted: 900, open: 0 });
   });
 
   it("takes the amount the claims file has now (what the haulier accepted), and waits for one not filed there yet", async () => {
     claimsFor.mockResolvedValueOnce([claim({ exceptionId: "e1", filed: true, amount: 5000 }), claim({ exceptionId: "e2", filed: true, amount: 700 })]);
     states.mockResolvedValueOnce({ claims: [state({ truckingExceptionId: "e1", status: "accepted", claimAmount: 3000 })] });
-    expect((await exceptionClaims.claimsFor("company-1", [{ kind: "TRIP", id: "t1" }])).get("t1")).toEqual({ accepted: 3000, open: 700 });
+    expect((await exceptionClaims.claimsFor("company-1", [{ kind: "TRIP", id: "t1" }])).get("t1")).toEqual({ accepted: 3000, open: 700, givenUp: 2000 });
   });
 
   it("waits for a claim the file puts in another currency than the price's, until it is put right there", async () => {

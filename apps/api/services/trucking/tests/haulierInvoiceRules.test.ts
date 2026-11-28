@@ -4,12 +4,98 @@ import { describe, expect, it, vi } from "vitest";
 // the real cost, and the checks of an invoice as entered.
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
-import { bankAccountCheck, cleanInvoiceInput, cleanReason, invoiceBlockReasons, invoiceNumberKey, matchInvoice, splitLike, type VatProfile } from "../lib/haulierInvoiceRules";
+import {
+  bankAccountCheck,
+  claimedBackOnLine,
+  claimPayReasons,
+  cleanInvoiceInput,
+  cleanReason,
+  creditLine,
+  invoiceBlockReasons,
+  invoiceNumberKey,
+  matchInvoice,
+  podHolds,
+  isPodHold,
+  POD_CHANGED,
+  samePodHolds,
+  withPodHoldsNow,
+  podPayReasons,
+  splitLike,
+  type PodProof,
+  type VatProfile,
+} from "../lib/haulierInvoiceRules";
 import { realCosts, type RealTarget } from "../lib/haulierInvoiceReal";
 import type { PriceSnapshot } from "../interfaces/interfaces";
 
 const ACCOUNT = "19-2000145399/0800";
 const ok: VatProfile = { vatUnreliable: false, bankAccountPublished: true, bankAccounts: [ACCOUNT], blocked: false, blockReason: "", vatCheckedAt: "2026-10-01" };
+
+// Test Council S6-01: the POD and the delivery exceptions are looked at again when the invoice is shown, approved and paid.
+describe("the proof of delivery after the invoice was saved", () => {
+  const at = new Date("2026-11-20T10:00:00Z");
+  const proof = (over: Partial<PodProof> = {}): PodProof => ({ ref: "TCZ1", podReceivedAt: at, podCheckedAt: at, openExceptions: 0, ...over });
+  const NO_POD = "TCZ1: no POD is in yet: a manager must approve the payment";
+  const UNCHECKED = "TCZ1: our team has not checked the POD yet: a manager must approve the payment";
+  const EXCEPTION = "TCZ1: a delivery exception is open: a manager must approve the payment";
+
+  // Review 3 R3A-1: the saved POD holds are replaced by today's, never added to.
+  it("reads an invoice's POD holds from today, whatever it was saved with", () => {
+    const voided = [proof({ podReceivedAt: null, podCheckedAt: null, openExceptions: 1 })];
+    const OTHER = "Above 50,000 CZK: a second person must approve the payment";
+    expect(podHolds(voided)).toEqual([NO_POD, EXCEPTION]);
+    expect(withPodHoldsNow([OTHER], voided)).toEqual([OTHER, NO_POD, EXCEPTION]);
+    // Saved with "no POD yet"; the POD came in and was checked since: no longer said.
+    expect(withPodHoldsNow([NO_POD, OTHER], [proof()])).toEqual([OTHER]);
+    expect(withPodHoldsNow([UNCHECKED, OTHER], voided)).toEqual([OTHER, NO_POD, EXCEPTION]);
+    expect([NO_POD, UNCHECKED, EXCEPTION, OTHER].map(isPodHold)).toEqual([true, true, true, false]);
+  });
+
+  it("knows when the POD holds a manager was shown are not today's", () => {
+    expect(samePodHolds(["x", NO_POD], [NO_POD, "y"])).toBe(true);
+    expect(samePodHolds([NO_POD, EXCEPTION], [EXCEPTION, NO_POD])).toBe(true);
+    expect(samePodHolds([], [NO_POD])).toBe(false);
+    expect(samePodHolds([NO_POD], [UNCHECKED])).toBe(false);
+    expect(POD_CHANGED).toMatch(/reload the invoice/);
+  });
+
+  it("says Do not pay yet for a POD taken back or an exception opened since the approval", () => {
+    expect(podPayReasons([proof()], [])).toEqual([]);
+    expect(podPayReasons([proof({ podReceivedAt: null, podCheckedAt: null })], [])).toEqual(["TCZ1: its POD was taken back after the approval and none is in: wait for a POD our team has checked before paying"]);
+    expect(podPayReasons([proof({ podCheckedAt: null })], [])).toEqual(["TCZ1: its POD was changed after the approval and our team has not checked it: check the POD before paying"]);
+    expect(podPayReasons([proof({ openExceptions: 2 })], [])).toEqual(["TCZ1: a delivery exception was opened after the approval: wait for a manager's decision on it before paying"]);
+  });
+
+  it("does not say again what a manager approved knowingly, nor a proof that got better since", () => {
+    expect(podPayReasons([proof({ podReceivedAt: null, podCheckedAt: null, openExceptions: 1 })], [NO_POD, EXCEPTION])).toEqual([]);
+    // Approved with no POD in; one came and waits for our check: better than at the approval.
+    expect(podPayReasons([proof({ podCheckedAt: null })], [NO_POD])).toEqual([]);
+    // Approved with the POD unchecked; then it was voided: worse.
+    expect(podPayReasons([proof({ podReceivedAt: null, podCheckedAt: null })], [UNCHECKED])).toHaveLength(1);
+  });
+});
+
+// Test Council S11-Q1 (b): a difference "claimed back from the haulier" is owed back like an accepted claim.
+describe("a difference claimed back from the haulier", () => {
+  it("is what the line was approved above its expected cost, for that decision only", () => {
+    expect(claimedBackOnLine({ invoiced: 10_200, expected: 10_000 }, { action: "CLAIM" })).toBe(200);
+    expect(claimedBackOnLine({ invoiced: 10_200, expected: 10_000 }, { action: "ABSORB" })).toBe(0);
+    expect(claimedBackOnLine({ invoiced: 10_200, expected: 10_000 }, { action: "RECHARGE" })).toBe(0);
+    expect(claimedBackOnLine({ invoiced: 10_200, expected: 10_000 }, null)).toBe(0);
+    // A line at or below its expected cost has nothing claimed back.
+    expect(claimedBackOnLine({ invoiced: 9_900, expected: 10_000 }, { action: "CLAIM" })).toBe(0);
+  });
+
+  it("is expected on the credit note, and said at the payment in its own words", () => {
+    // Nothing accepted in the claims file: the 200 claimed back is what the credit note is expected to give.
+    expect(creditLine({ ref: "LCZ1", invoiced: 10_200, claimed: 0, acceptedNow: 200, otherCredits: 0, credited: 200 }, 1)).toEqual({ room: 10_200, expected: 200 });
+    const line = { ref: "LCZ1", open: 0, openCurrency: "CZK", currency: "CZK" };
+    expect(claimPayReasons([{ ...line, owed: 200, claimedBack: 200 }])).toEqual([
+      "A credit of 200.00 CZK is owed for LCZ1 (what was above the expected cost, claimed back from the haulier at the approval): enter the haulier's credit note, or pay the invoice less it",
+    ]);
+    expect(claimPayReasons([{ ...line, owed: 700, claimedBack: 200 }])[0]).toContain("(claimed back from the haulier at the approval, and a claim accepted since)");
+    expect(claimPayReasons([{ ...line, owed: 500 }])[0]).toContain("(a claim accepted after the approval)");
+  });
+});
 
 describe("exact match", () => {
   it("approves automatically when every line and the net total match to the cent", () => {
@@ -195,6 +281,14 @@ describe("claims and credit notes (Owl Council 3, D15, F4 · H4 · F7)", () => {
     expect(claimPayReasons(null)).toEqual([CLAIMS_NOT_READ]);
     expect(claimPayReasons([{ ref: "LCZ1", open: 0, openCurrency: "EUR", owed: 300, currency: "EUR" }])).toEqual([
       "A credit of 300.00 EUR is owed for LCZ1 (a claim accepted after the approval): enter the haulier's credit note, or pay the invoice less it",
+    ]);
+  });
+
+  it("holds a line whose claim was given up or lowered in the claims file for a manager (Test Council S7-02)", async () => {
+    const { claimGivenUpHolds } = await import("../lib/haulierInvoiceRules");
+    expect(claimGivenUpHolds([{ ref: "LCZ1", givenUp: 0, currency: "CZK" }])).toEqual([]);
+    expect(claimGivenUpHolds([{ ref: "LCZ1", givenUp: 2500, currency: "CZK" }, { ref: "LCZ2", givenUp: 0, currency: "EUR" }])).toEqual([
+      "A claim on LCZ1 was rejected, withdrawn, deleted or lowered in the job's claims file (2500.00 CZK no longer claimed): a manager must approve the payment",
     ]);
   });
 

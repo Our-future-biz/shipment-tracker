@@ -13,9 +13,10 @@ vi.mock("../storage/documentBucket", () => ({ truckingDocumentBucket: {} }));
 vi.mock("../services/truckingOutbox.service", () => ({ deliverDue: vi.fn() }));
 vi.mock("../services/settings.service", () => ({ settingsService: { get: vi.fn(), vehicleCodes: vi.fn(async () => []) } }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
-vi.mock("../repositories/trip.repository", () => ({ tripRepository: {} }));
-vi.mock("../repositories/leg.repository", () => ({ legRepository: {} }));
-vi.mock("../repositories/consignment.repository", () => ({ consignmentRepository: {} }));
+// The POD of what an invoice's lines delivered is read for the page (Test Council S6-01): nothing delivered here.
+vi.mock("../repositories/trip.repository", () => ({ tripRepository: { findMany: vi.fn(async () => []) } }));
+vi.mock("../repositories/leg.repository", () => ({ legRepository: { findMany: vi.fn(async () => []), forTrips: vi.fn(async () => []) } }));
+vi.mock("../repositories/consignment.repository", () => ({ consignmentRepository: { findMany: vi.fn(async () => []), findByTrips: vi.fn(async () => []) } }));
 vi.mock("../repositories/truckingOutbox.repository", () => ({ truckingOutboxRepository: {} }));
 vi.mock("../repositories/event.repository", () => ({ appendEvent: vi.fn() }));
 

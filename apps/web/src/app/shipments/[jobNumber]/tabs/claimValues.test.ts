@@ -8,6 +8,7 @@ import {
   claimAmountText,
   claimChanges,
   claimDeadlines,
+  truckingDecisionLocked,
   claimFilled,
   claimSendable,
   claimStatusOf,
@@ -178,5 +179,18 @@ describe("a claim on the shipment", () => {
     expect(claimDeadlines({ ...dated, kind: "cost" }, true, "2026-11-19")).toEqual([]);
     expect(deadlineFromText("arrival")).toBe("from arrival");
     expect(deadlineFromText(null)).toBe("");
+  });
+});
+
+describe("a claim raised in Trucking (Test Council S7-02)", () => {
+  it("has its status and amount shown only to a user who is no manager; any other claim on costs stays open", () => {
+    const raised = { truckingExceptionId: "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c08" };
+    expect(truckingDecisionLocked(raised, false)).toBe(true);
+    // An answer from before the server said who may: nobody, never everybody.
+    expect(truckingDecisionLocked(raised, undefined)).toBe(true);
+    expect(truckingDecisionLocked(raised, true)).toBe(false);
+    expect(truckingDecisionLocked({ truckingExceptionId: null }, false)).toBe(false);
+    // A new claim.
+    expect(truckingDecisionLocked(undefined, false)).toBe(false);
   });
 });

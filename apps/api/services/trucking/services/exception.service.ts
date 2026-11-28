@@ -12,7 +12,7 @@ import { truckingOutboxRepository } from "../repositories/truckingOutbox.reposit
 import { appendEvent } from "../repositories/event.repository";
 import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { ClaimTargetKind, TruckingExceptionRecord } from "../schemas/avizace.schema";
-import type { DeliveryException, DeliveryExceptionListItem, ExceptionKind } from "../interfaces/avizace.interfaces";
+import type { DeliveryException, DeliveryExceptionListItem, ExceptionClaimAgainst, ExceptionKind } from "../interfaces/avizace.interfaces";
 import type { TariffScope } from "../interfaces/interfaces";
 import type { Actor } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
@@ -25,6 +25,8 @@ import {
   exceptionItem,
   exceptionLineText,
   freeMinutesFor,
+  noShowClaimRefusal,
+  NOTHING_TO_CLAIM,
   waitingCharge,
   type DecisionInput,
   type ExceptionInput,
@@ -52,6 +54,9 @@ import { deliverDue } from "./truckingOutbox.service";
 // invoice match takes it off the expected cost (or a credit note gives it back).
 
 export const EXCEPTION_CONFLICT = "The exception was changed by someone else. Reload and try again.";
+
+/** A trip or a partner's delivery a claim goes against, with its haulier and its price's currency (null: no price). */
+type ClaimTargetFound = { kind: ClaimTargetKind; id: string; haulierCustomerId: string; haulierName: string; ref: string; currency: "CZK" | "EUR" | null };
 const MAX_NOTE = 2000;
 
 const scopeOf = (c: TruckingConsignmentRecord): TariffScope => (c.scope === "LTL" ? "LTL" : "FTL");
@@ -204,8 +209,9 @@ class ExceptionService {
     if (d.decision === "CHARGE_CUSTOMER" && c.internal && d.currency !== "CZK") {
       throw APIError.invalidArgument("The job is billed internally: give the amount in CZK");
     }
-    const claim = d.decision === "CLAIM_HAULIER" ? await this.claimTarget(companyId, c, e) : null;
-    if (d.decision === "CLAIM_HAULIER" && !claim) throw APIError.failedPrecondition("Nothing to claim against: the consignment has no trip or partner delivery");
+    const against = d.decision === "CLAIM_HAULIER" ? await this.claimAgainst(companyId, c, e) : null;
+    if (against?.refusal) throw APIError.failedPrecondition(against.refusal);
+    const claim = against?.target ?? null;
     // A claim is taken off the haulier's price: it must be in that price's currency (C15).
     if (claim && !claim.currency) throw APIError.failedPrecondition(`${claim.ref} has no price to claim against`);
     if (claim && claim.currency !== d.currency) throw APIError.invalidArgument(`${claim.ref} is priced in ${claim.currency}: give the claim in ${claim.currency}`);
@@ -309,6 +315,31 @@ class ExceptionService {
     return exceptionItem(row);
   }
 
+  /** Any user: the haulier a "claim from the haulier" on this exception would go against, for the Decide dialog (Test Council S9-01). */
+  async claimTargetOf(actor: Actor, id: string): Promise<ExceptionClaimAgainst> {
+    const e = await this.load(actor.companyID, id);
+    const { c } = await consignmentService.load(actor.companyID, e.consignmentId);
+    const { target, refusal } = await this.claimAgainst(actor.companyID, c, e);
+    return { target: target ? { haulierName: target.haulierName, ref: target.ref, currency: target.currency } : null, refusal };
+  }
+
+  /**
+   * What a claim on the exception is against, or why none can be raised (Test Council S9-01). A no-show: the
+   * trip it recorded - the haulier that did not come, an LTL one's pick-up run - while that trip is live;
+   * refused once it is cancelled (noShowClaimRefusal), and never the consignment's trip of today. Any other
+   * exception: claimTarget.
+   */
+  private async claimAgainst(companyId: string, c: TruckingConsignmentRecord, e: TruckingExceptionRecord): Promise<{ target: ClaimTargetFound | null; refusal: string | null }> {
+    if (e.kind === "NO_SHOW") {
+      const trip = e.tripId ? await tripRepository.find(companyId, e.tripId) : null;
+      const refusal = noShowClaimRefusal(e, trip);
+      if (refusal || !trip) return { target: null, refusal: refusal ?? NOTHING_TO_CLAIM };
+      return { target: { kind: "TRIP", id: trip.id, haulierCustomerId: trip.haulierCustomerId, haulierName: trip.haulierName, ref: `Trip ${trip.ref}`, currency: trip.buy?.currency ?? null }, refusal: null };
+    }
+    const target = await this.claimTarget(companyId, c, e);
+    return { target, refusal: target ? null : NOTHING_TO_CLAIM };
+  }
+
   // What a claim is against: the exception's leg (its trip, or the partner's delivery), else the
   // FTL trip, else the LTL delivery leg's; null when there is nothing.
   // The target's buy currency comes with it (null when it has no price).
@@ -316,7 +347,7 @@ class ExceptionService {
     companyId: string,
     c: TruckingConsignmentRecord,
     e: TruckingExceptionRecord,
-  ): Promise<{ kind: ClaimTargetKind; id: string; haulierCustomerId: string; haulierName: string; ref: string; currency: "CZK" | "EUR" | null } | null> {
+  ): Promise<ClaimTargetFound | null> {
     const legs = c.scope === "LTL" ? ltlLegsOf(c.id, await legRepository.forConsignments(companyId, [c.id])) : [];
     const leg = e.legId ? legs.find((l) => l.id === e.legId) : legs.find((l) => l.kind === "DELIVERY");
     const tripId = leg ? leg.tripId : c.tripId;

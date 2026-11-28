@@ -9,6 +9,8 @@ export interface TruckingSwitchValues {
   mode: "off" | "on";
   cutoverDay: string;
   pilotUserIds: string[];
+  /** Left out = kept as it is */
+  financeUserIds?: string[];
 }
 
 // A company's Trucking switch (Owl Council 3, T6): one row, made on its first change.

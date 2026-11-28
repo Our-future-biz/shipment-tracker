@@ -176,5 +176,5 @@ export function approvalProblem(p: interfaces.HaulierProfile, opts: { manager: b
 export function approvalText(p: Pick<interfaces.HaulierProfile, "approval" | "pendingApproval">): string {
   if (!p.approval) return "Not approved yet: insurance, licence, ADR and preferred lanes count once a manager approves them with their certificates.";
   const who = p.approval.legacy ? "Taken as approved when the approval step came in" : `Approved by ${p.approval.by}`;
-  return p.pendingApproval.length ? `${who}. Changed since (${p.pendingApproval.join(", ")}): the approved values count until a manager approves the change.` : `${who}.`;
+  return p.pendingApproval.length ? `${who}. Changed since (${p.pendingApproval.join(", ")}): a change for the worse counts at once, one for the better once a manager approves it.` : `${who}.`;
 }

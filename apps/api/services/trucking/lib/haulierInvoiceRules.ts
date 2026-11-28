@@ -11,8 +11,9 @@ import type { HaulierInvoiceInput, HaulierInvoiceLineInput, HaulierInvoiceStatus
 // Haulier invoice rules (owner decisions, Phase 6): EXACT match only - any difference from what we
 // expect to pay needs a manager's approval with a reason; and payment is never approved while
 // the haulier is an unreliable VAT payer, its account is not published in the VAT register, the
-// invoice's account is not one of its published accounts, or the haulier is blocked (Czech VAT
-// joint liability, ručení za DPH) - a hard block nobody can override. Pure.
+// invoice's account is not one of its accounts on file (any haulier, a Czech VAT payer or not: Test
+// Council S7-01), or the haulier is blocked (Czech VAT joint liability, ručení za DPH; a redirected
+// invoice) - a hard block nobody can override. Pure.
 
 export const MAX_INVOICE_LINES = 200;
 export const MAX_REASON = 500;
@@ -46,28 +47,75 @@ export function czechVatPayer(party: VatIdentity | null): boolean {
   return (party.country.trim().toUpperCase() || dic.slice(0, 2) || "CZ").slice(0, 2) === "CZ";
 }
 
+const shownIdentity = (p: VatIdentity) => {
+  const dic = p.dic.trim().toUpperCase();
+  return { dic, country: (p.country.trim().toUpperCase() || dic.slice(0, 2) || "CZ").slice(0, 2) };
+};
+
+/** Whether two readings of a haulier's VAT id and country say the same (spaces and capitals aside; no country = the VAT id's, else CZ). */
+export function sameIdentity(a: VatIdentity, b: VatIdentity): boolean {
+  const x = shownIdentity(a);
+  const y = shownIdentity(b);
+  return x.dic === y.dic && x.country === y.country;
+}
+
+/**
+ * The stricter of two readings of the haulier's VAT id and country (Test Council S7-03): the one the
+ * VAT register's rules apply to. `now`: as the Customer Database has them today (null = not known, the
+ * strict reading already); `approved`: as a manager approved the haulier with (null = none kept).
+ * So clearing a VAT id or moving the seat abroad in the Customer Database never switches the rules off.
+ */
+export function stricterIdentity(now: VatIdentity | null, approved: VatIdentity | null | undefined): VatIdentity | null {
+  if (!now || !approved) return now;
+  return czechVatPayer(approved) && !czechVatPayer(now) ? approved : now;
+}
+
+/**
+ * A hold while the haulier's VAT id or country in the Customer Database is not what a manager approved
+ * the haulier with (Test Council S7-03): the invoice never approves itself on a changed identity. A
+ * manager approves the haulier again on its page once the change is real.
+ */
+export function identityHolds(now: VatIdentity | null, approved: VatIdentity | null | undefined): string[] {
+  if (!now || !approved || sameIdentity(now, approved)) return [];
+  const text = (p: VatIdentity) => {
+    const s = shownIdentity(p);
+    return `${s.dic || "no VAT id"}, ${s.country}`;
+  };
+  return [
+    `The haulier's VAT id or country in the Customer Database (${text(now)}) is not what a manager approved the haulier with (${text(approved)}): a manager must approve the payment, and approves the haulier again if the change is right`,
+  ];
+}
+
 /** A Czech account: normalised (a Czech IBAN too), it reads "prefix-number/bank"; any other IBAN is an account abroad. */
 export const isCzechAccount = (account: string): boolean => /\/\d{4}$/.test(normaliseBankAccount(account) ?? account);
 
+/** The invoice names an account we do not have for the haulier (Test Council S7-01): not paid until a manager has put it on the haulier's list. */
+export const accountNotOnFile = (bankAccount: string) =>
+  `Bank account ${bankAccount} is not one of the haulier's bank accounts on file: confirm it with the haulier on a phone number we already have, then a manager adds it to the haulier's accounts`;
+
 /**
  * Why payment of an invoice to this haulier into `bankAccount` may not be approved; empty = it may.
- * The register's tests - the account published, and Czech - hold for a Czech VAT payer only: a foreign
- * haulier or one that is no VAT payer is not in the register (Owl Council 3, F2 · H1 · C6). `party`:
- * the haulier's VAT id and country, null when not known (the register's tests then apply).
+ * For EVERY haulier the invoice's account must be one of the haulier's accounts on file (Test Council
+ * S7-01): an account only the invoice names is how a redirected invoice gets paid, and a foreign haulier
+ * or one that is no VAT payer is no safer from that than a Czech VAT payer. The register's own tests -
+ * the account published, and Czech - hold for a Czech VAT payer only: nobody else is in the register
+ * (Owl Council 3, F2 · H1 · C6). `party`: the haulier's VAT id and country, null when not known (the
+ * register's tests then apply).
  */
 export function invoiceBlockReasons(p: VatProfile | null, bankAccount: string, party: VatIdentity | null = null): string[] {
   if (!p) return ["The haulier has no trucking profile: its VAT register check is not on file"];
   const out: string[] = [];
   if (p.vatUnreliable) out.push("The haulier is listed as an unreliable VAT payer (nespolehlivý plátce DPH): paying it would make us liable for its VAT");
+  const onFile = accountListed(bankAccount, p.bankAccounts ?? []);
   if (czechVatPayer(party)) {
     if (!isCzechAccount(bankAccount)) {
       out.push(`Bank account ${bankAccount} is not a Czech account: paying a Czech VAT payer into an account abroad makes us liable for its VAT`);
     } else {
       if (!p.bankAccountPublished) out.push("The haulier's bank account is not marked as published in the VAT register");
-      if (!accountListed(bankAccount, p.bankAccounts ?? [])) {
-        out.push(`Bank account ${bankAccount} is not one of the haulier's accounts published in the VAT register`);
-      }
+      if (!onFile) out.push(`Bank account ${bankAccount} is not one of the haulier's accounts published in the VAT register`);
     }
+  } else if (!onFile) {
+    out.push(accountNotOnFile(bankAccount));
   }
   if (p.blocked) out.push(p.blockReason ? `The haulier is blocked: ${p.blockReason}` : "The haulier is blocked");
   return out;
@@ -149,7 +197,19 @@ export interface LineClaimState {
   /** What the haulier owes back on an approved line: claims accepted since, less what the line took off and the credit notes give; in the line's currency */
   owed: number;
   currency: string;
+  /** Of `owed`, what was above the expected cost and "claimed back from the haulier" at the approval (Test Council S11-Q1 (b)); 0 when none */
+  claimedBack?: number;
 }
+
+/**
+ * What a line was approved above its expected cost when the manager's decision was "claimed back from the
+ * haulier" (Test Council S11-Q1 (b)): the haulier owes it back, as it owes an accepted claim - Mark paid
+ * warns, and the credit note for exactly it approves itself. 0 for any other decision.
+ */
+export const claimedBackOnLine = (l: { invoiced: number; expected: number }, decision: { action: string } | null | undefined): number => {
+  const above = Math.round((l.invoiced - l.expected) * 100) / 100;
+  return decision?.action === "CLAIM" && above >= 0.01 ? above : 0;
+};
 
 const amountText = (amount: number, currency: string) => `${amount.toFixed(2)} ${currency}`;
 
@@ -161,6 +221,18 @@ export function claimHolds(lines: Pick<LineClaimState, "ref" | "open" | "currenc
   return lines
     .filter((l) => l.open > 0)
     .map((l) => `A claim of ${amountText(l.open, l.currency)} on ${l.ref} is open in the job's claims file: the payment waits until it is accepted, rejected or withdrawn there`);
+}
+
+/**
+ * A line whose trip or partner delivery had a claim a manager decided, given up since in the job's claims file -
+ * rejected, withdrawn, deleted or lowered there (Test Council S7-02). The full price is due, but the invoice never
+ * approves itself on it: a manager approves the payment, with a reason, and never the one who entered the invoice
+ * (FOUR_EYES) - so nobody both gives a claim up and releases the money alone.
+ */
+export function claimGivenUpHolds(lines: { ref: string; givenUp: number; currency: string }[]): string[] {
+  return lines
+    .filter((l) => l.givenUp > 0)
+    .map((l) => `A claim on ${l.ref} was rejected, withdrawn, deleted or lowered in the job's claims file (${amountText(l.givenUp, l.currency)} no longer claimed): a manager must approve the payment`);
 }
 
 /** What the haulier owes back on an approved line: what is accepted now, less what the line took off and the credit notes give. Never below 0. */
@@ -215,9 +287,16 @@ export function claimPayReasons(lines: LineClaimState[] | null): string[] {
     ...lines.filter((l) => l.open > 0).map((l) => `A claim of ${amountText(l.open, l.openCurrency)} on ${l.ref} is open in the job's claims file: wait for its answer before paying`),
     ...lines
       .filter((l) => l.owed > 0)
-      .map((l) => `A credit of ${amountText(l.owed, l.currency)} is owed for ${l.ref} (a claim accepted after the approval): enter the haulier's credit note, or pay the invoice less it`),
+      .map((l) => `A credit of ${amountText(l.owed, l.currency)} is owed for ${l.ref} (${owedWhy(l)}): enter the haulier's credit note, or pay the invoice less it`),
   ];
 }
+
+/** Where a line's credit owed comes from, in words. */
+const owedWhy = (l: LineClaimState): string => {
+  const back = l.claimedBack ?? 0;
+  if (back <= 0) return "a claim accepted after the approval";
+  return cents(l.owed) <= cents(back) ? "what was above the expected cost, claimed back from the haulier at the approval" : "claimed back from the haulier at the approval, and a claim accepted since";
+};
 
 /** A consignment a line's payment waits for: its POD and its open delivery exceptions (Owl Council 3, D12). */
 export interface PodProof {
@@ -236,9 +315,61 @@ export interface PodProof {
 export function podHolds(consignments: PodProof[]): string[] {
   const out: string[] = [];
   for (const c of [...consignments].sort((a, b) => a.ref.localeCompare(b.ref))) {
-    if (!c.podReceivedAt) out.push(`${c.ref}: no POD is in yet: a manager must approve the payment`);
-    else if (!c.podCheckedAt) out.push(`${c.ref}: our team has not checked the POD yet: a manager must approve the payment`);
-    if (c.openExceptions > 0) out.push(`${c.ref}: a delivery exception is open: a manager must approve the payment`);
+    if (!c.podReceivedAt) out.push(NO_POD(c.ref));
+    else if (!c.podCheckedAt) out.push(POD_UNCHECKED(c.ref));
+    if (c.openExceptions > 0) out.push(EXCEPTION_OPEN(c.ref));
+  }
+  return out;
+}
+
+const NO_POD = (ref: string) => `${ref}: no POD is in yet: a manager must approve the payment`;
+const POD_UNCHECKED = (ref: string) => `${ref}: our team has not checked the POD yet: a manager must approve the payment`;
+const EXCEPTION_OPEN = (ref: string) => `${ref}: a delivery exception is open: a manager must approve the payment`;
+
+const POD_HOLD = /: (no POD is in yet|our team has not checked the POD yet|a delivery exception is open): a manager must approve the payment$/;
+
+/** Whether a hold reason is one of the POD's (podHolds): those are read again from the consignments, never trusted as saved. */
+export const isPodHold = (hold: string): boolean => POD_HOLD.test(hold);
+
+/**
+ * An invoice's hold reasons with the POD ones as they are NOW (Test Council S6-01, Review 3 R3A-1): the ones saved on
+ * the day it was typed are dropped and today's put in their place. So an open invoice shows what is really open - a POD
+ * that came in since is no longer said to be missing, one voided since is - and a manager's approval stores the POD
+ * holds of that moment, which is what "Do not pay yet" later compares with.
+ */
+export const withPodHoldsNow = (saved: readonly string[], consignments: PodProof[]): string[] => [...saved.filter((h) => !isPodHold(h)), ...podHolds(consignments)];
+
+/** Whether two lists of hold reasons name the same POD holds (the order aside). */
+export function samePodHolds(a: readonly string[], b: readonly string[]): boolean {
+  const x = a.filter(isPodHold).sort();
+  const y = b.filter(isPodHold).sort();
+  return x.length === y.length && x.every((h, i) => h === y[i]);
+}
+
+/** The approval is refused when the POD holds the manager was shown are not today's (Review 3 R3A-1): the reason must cover what is really open. */
+export const POD_CHANGED = "The POD or the delivery exceptions of this invoice changed since you opened it: reload the invoice and look again at what holds it";
+
+/**
+ * Why an approved invoice should not be paid yet because of its proof of delivery (Test Council S6-01; Owl
+ * Council 3, D12: the haulier is paid after a POD our team accepted and with no open exception): a POD taken
+ * back, or a delivery exception opened, since the approval. `heldAtApproval`: the hold reasons the invoice was
+ * approved with - what a manager approved knowingly (no POD yet, an exception open) is not said again.
+ */
+export function podPayReasons(consignments: PodProof[], heldAtApproval: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const c of [...consignments].sort((a, b) => a.ref.localeCompare(b.ref))) {
+    const before = heldAtApproval.includes(NO_POD(c.ref)) ? 2 : heldAtApproval.includes(POD_UNCHECKED(c.ref)) ? 1 : 0;
+    const now = !c.podReceivedAt ? 2 : !c.podCheckedAt ? 1 : 0;
+    if (now > before) {
+      out.push(
+        now === 2
+          ? `${c.ref}: its POD was taken back after the approval and none is in: wait for a POD our team has checked before paying`
+          : `${c.ref}: its POD was changed after the approval and our team has not checked it: check the POD before paying`,
+      );
+    }
+    if (c.openExceptions > 0 && !heldAtApproval.includes(EXCEPTION_OPEN(c.ref))) {
+      out.push(`${c.ref}: a delivery exception was opened after the approval: wait for a manager's decision on it before paying`);
+    }
   }
   return out;
 }

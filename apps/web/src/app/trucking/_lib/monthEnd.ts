@@ -11,6 +11,29 @@ export function monthOptions(today: string, count = 12): { value: string; label:
   });
 }
 
+/**
+ * Where the haulier invoice of a cost still to accrue stands (Test Council S11-03): a trip stays on the list until its
+ * invoice is approved and exported to Pohoda, so one that is typed in but held is neither lost nor counted as booked.
+ */
+export function accrualInvoiceText(invoice: { number: string; state: "WAITING" | "APPROVED" } | null): string {
+  if (!invoice) return "Not in";
+  return invoice.state === "APPROVED" ? `${invoice.number} · approved, not in Pohoda yet` : `${invoice.number} · waits for approval`;
+}
+
+const STATE_LABEL: Record<"NONE" | "WAITING" | "APPROVED", string> = {
+  NONE: "no haulier invoice in",
+  WAITING: "invoice in, waits for approval",
+  APPROVED: "approved, not in Pohoda yet",
+};
+
+/**
+ * The accrual's CZK total by where the haulier invoice stands (Review 3 R3A-3), the states with rows only: what is
+ * "approved, not in Pohoda yet" may be booked there already, so the accountant sees it apart.
+ */
+export function stateTotals(byState: readonly { state: "NONE" | "WAITING" | "APPROVED"; rows: number; czk: number }[]): { state: string; label: string; rows: number; czk: number }[] {
+  return byState.filter((s) => s.rows > 0).map((s) => ({ state: s.state, label: STATE_LABEL[s.state], rows: s.rows, czk: s.czk }));
+}
+
 /** "23.11." from a week's Monday. */
 export const weekLabel = (monday: string) => `${Number(monday.slice(8, 10))}.${Number(monday.slice(5, 7))}.`;
 

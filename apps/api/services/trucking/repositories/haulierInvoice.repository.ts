@@ -253,6 +253,22 @@ class HaulierInvoiceRepository {
     return this.withLines(companyId, invoices);
   }
 
+  /**
+   * Approved invoices and credit notes that never went in an export (Test Council S11-04): one approved after its
+   * month was exported is in no later period's file. `before`: only those whose DUZP (the issue day without one) is
+   * before that day; null = all of them. Oldest first, with their lines; at most `limit`.
+   */
+  async approvedNotExported(companyId: string, before: string | null, limit: number): Promise<StoredInvoice[]> {
+    const day = sql`coalesce(${i.duzp}, ${i.issueDate})`;
+    const invoices = await db
+      .select()
+      .from(i)
+      .where(and(eq(i.companyId, companyId), isNull(i.deletedAt), eq(i.status, "APPROVED"), isNull(i.pohodaExportedAt), ...(before ? [sql`${day} < ${before}`] : [])))
+      .orderBy(asc(day), asc(i.invoiceNumber))
+      .limit(limit);
+    return this.withLines(companyId, invoices);
+  }
+
   /** The export and the invoices it carried, marked (no version bump: an export is no edit of the invoice). */
   async recordPohodaExport(tx: Tx, row: typeof truckingPohodaExportTable.$inferInsert, invoiceIds: string[], at: Date): Promise<void> {
     await tx.insert(truckingPohodaExportTable).values(row);
@@ -275,6 +291,7 @@ class HaulierInvoiceRepository {
         invoiceIds: e.invoiceIds,
         fileName: e.fileName,
         fileSha256: e.fileSha256,
+        skipped: e.skipped,
         createdByUserId: e.createdByUserId,
         createdBy: e.createdBy,
       })

@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Input, Modal, Select } from "antd";
+import { api } from "@/lib/api";
 import { DecimalInput } from "@/components/DecimalInput";
 import type { DeliveryException, ExceptionCause, ExceptionCurrency, ExceptionDecide, ExceptionDecision } from "@/hooks/useTruckingControl";
-import { CAUSE_LABELS, DECISION_LABELS, EXCEPTION_KIND_LABELS, decisionChoices, decisionState, haulierExtraProblem } from "../../_lib/exceptions";
+import { CAUSE_LABELS, DECISION_LABELS, EXCEPTION_KIND_LABELS, claimAgainstState, decisionChoices, decisionState, haulierExtraProblem } from "../../_lib/exceptions";
 import { CURRENCIES } from "../../_lib/hauliers";
 import { TruckingField } from "../../_components/TruckingField";
 import { HINT } from "@/styles/ui";
@@ -37,7 +39,17 @@ export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, 
   const [haulierExtra, setHaulierExtra] = useState<number | null>(null);
   const base = decisionState(decision, amount, manager, reason);
   const extraProblem = extraTrip ? haulierExtraProblem(decision, haulierExtra) : null;
-  const state = base.allowed && extraProblem ? { allowed: false, reason: extraProblem } : base;
+  // Whom a claim would go against, as the server will file it (Test Council S9-01): named before the manager saves.
+  const claimQuery = useQuery({
+    queryKey: ["trucking", "exception-claim-target", exception.id],
+    queryFn: () => api.trucking.truckingExceptionClaimTarget(exception.id),
+    enabled: manager,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const against = decision === "CLAIM_HAULIER" ? claimAgainstState(claimQuery.data?.claim, claimQuery.isError) : null;
+  const withExtra = base.allowed && extraProblem ? { allowed: false, reason: extraProblem } : base;
+  const state = withExtra.allowed && against && !against.allowed ? { allowed: false, reason: against.text } : withExtra;
 
   const effect: Record<ExceptionDecision, string> = {
     CHARGE_CUSTOMER: internal ? "The amount is added to this consignment's internal charge." : `A selling line is added to job ${jobNumber}.`,
@@ -86,6 +98,7 @@ export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, 
           </TruckingField>
         </div>
         <p className="m-0 text-[13px] text-slate-600">{effect[decision]}</p>
+        {against && <p className={`m-0 text-[13px] ${against.allowed ? "font-medium text-slate-900" : "text-red-600"}`}>{against.text}</p>}
         {/* What we pay the haulier on top of its price for it (Owl Council 3, R8): added to what its invoice is matched against. */}
         {extraTrip && (
           <TruckingField label={`Pay ${extraTrip.haulierName} extra (${extraTrip.currency}, optional)`} hint={`Added to trip ${extraTrip.ref}'s price and the job's buying row; the haulier's invoice is matched against it`}>
@@ -96,7 +109,7 @@ export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, 
           <Input.TextArea aria-label="Reason" autoSize={{ minRows: 2, maxRows: 5 }} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
         </TruckingField>
         {!manager && <p className={`m-0 ${HINT}`}>Charging the customer, claiming from the haulier or absorbing a cost above 0 is a manager&apos;s decision.</p>}
-        {!state.allowed && reason.trim().length >= 3 && <p className="m-0 text-[12px] text-red-600">{state.reason}</p>}
+        {!state.allowed && reason.trim().length >= 3 && state.reason !== against?.text && <p className="m-0 text-[12px] text-red-600">{state.reason}</p>}
       </div>
     </Modal>
   );

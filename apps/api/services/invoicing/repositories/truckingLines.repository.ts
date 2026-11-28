@@ -23,13 +23,16 @@ import {
   pricedOnQuote,
   quoteAnchorRef,
   quoteAnchorRow,
+  quoteEstimatesReplaced,
+  QUOTE_ROAD_CODES,
   ROAD_CODES,
+  replacedWithoutMark,
   sellingReplaceable,
   setRefOf,
 } from "../utils/truckingLines.utils";
 import { realRowValues } from "../utils/truckingReal.utils";
 import { qtyOrOne } from "../lib/invoiceCalc";
-import type { TruckingLinesResult, TruckingRealLine } from "../interfaces/interfaces";
+import type { TruckingLinesResult, TruckingRealLine, TruckingReplacedQuoteLine } from "../interfaces/interfaces";
 import type { OpenCreditDiff } from "../lib/partialCredit";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -44,20 +47,33 @@ export type TruckingSellingValues = Omit<NewInvoiceSellingCostRecord, "companyId
 export const truckingLinesLock = (tx: Tx, shipmentId: string) =>
   tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`trucking-lines:${shipmentId}`}))`);
 
-const isRoad = (rows: { category?: string | null }[]) => rows.some((r) => (ROAD_CODES as readonly string[]).includes(String(r.category ?? "")));
-
-/** A quote road selling line: copied from a quote, not pushed by Trucking, of a road code. */
-const quoteRoadSelling = (companyId: string, shipmentId: string) => {
+/** A live selling line copied from a quote, not pushed by Trucking. */
+const quoteSelling = (companyId: string, shipmentId: string) => {
   const s = invoiceSellingCostTable;
-  return and(
-    eq(s.companyId, companyId),
-    eq(s.shipmentId, shipmentId),
-    isNull(s.deletedAt),
-    isNull(s.sourceTruckingRef),
-    sql`${s.sourceQuoteNumber} <> ''`,
-    inArray(s.category, [...ROAD_CODES]),
-  );
+  return and(eq(s.companyId, companyId), eq(s.shipmentId, shipmentId), isNull(s.deletedAt), isNull(s.sourceTruckingRef), sql`${s.sourceQuoteNumber} <> ''`);
 };
+
+/**
+ * Which copied quote lines are the road leg's estimate Trucking's own lines stand for (Test Council S11-02;
+ * Review 3, M1; utils quoteLineReplaced): the ones marked at the copy as priced from a trucking tariff - fuel,
+ * toll and every other surcharge of a tariff-priced quote. A line marked false (typed by hand) is one only under
+ * the four road codes - the leg itself, billed twice if it stayed; its surcharges stay. Where the mark is not known
+ * (null: copied before it existed), the codes of the stop-gap, `unmarked` (utils replacedWithoutMark: the four road
+ * codes, and a surcharge code the push itself brings).
+ */
+const replacedByMark = (table: CostTable, unmarked: readonly string[]) =>
+  or(
+    eq(table.sourceQuoteTrucking, true),
+    and(eq(table.sourceQuoteTrucking, false), inArray(table.category, [...ROAD_CODES])),
+    and(isNull(table.sourceQuoteTrucking), inArray(table.category, [...unmarked])),
+  );
+
+/** A quote road selling line: copied from a quote, and the leg's estimate (replacedByMark). */
+const quoteRoadSelling = (companyId: string, shipmentId: string, unmarked: readonly string[]) =>
+  and(quoteSelling(companyId, shipmentId), replacedByMark(invoiceSellingCostTable, unmarked));
+
+/** A cost row's value: quantity (1 when none) × price. */
+const amountOf = (qty: string | null, amount: string | null) => Math.round(Number(amount ?? 0) * qtyOrOne(qty) * 100) / 100;
 
 /** A row's value below nothing (a credit owed), in cents. */
 const valueOf = (r: { qty: string | null; amount: string | null }) => Math.round(Number(r.amount ?? 0) * qtyOrOne(r.qty) * 100) / 100;
@@ -113,7 +129,9 @@ class TruckingLinesRepository {
       const writes: SellingLineWrite[] = [];
       const done = async (result: TruckingLinesResult) => {
         if (after && writes.length) await after(tx, writes);
-        return result;
+        // Named on every push of the set, so a push sent twice still tells the job's history of each (M1).
+        const replacedQuoteLines = await this.replacedQuoteLines(tx, companyId, shipmentId, sourceRef);
+        return replacedQuoteLines.length ? { ...result, replacedQuoteLines } : result;
       };
       // Road lines copied from a quote are the estimate the consignment now prices: they go when
       // Trucking writes its own road lines of that side, or the cost or the charge is counted twice.
@@ -121,10 +139,16 @@ class TruckingLinesRepository {
       // take the customer's road charge away. Only untouched estimates go - nothing with a real cost,
       // a vendor invoice or on an invoice. A quote line a consignment was priced on, its invoice
       // credited since, goes with that consignment's next push, whatever it brings (and never with
-      // another one's).
-      const roadSelling = isRoad(selling);
-      const roadBuying = isRoad(buying);
-      const retired = await this.retireQuoteRoadEstimates(tx, companyId, shipmentId, sourceRef, { selling: roadSelling, buying: roadBuying });
+      // another one's). Only a set that prices the leg replaces them (Test Council S11-02,
+      // quoteEstimatesReplaced), and of the quote's lines only those priced from a trucking tariff - its
+      // fuel, toll and other surcharges as well - never a line Sales added by hand under such a code, which
+      // is in nobody else's price (Review 3, M1: replacedByMark). What goes keeps the set that took it.
+      const { selling: roadSelling, buying: roadBuying } = quoteEstimatesReplaced(sourceRef, buying, selling);
+      const sellingCodes = replacedWithoutMark(selling.map((r) => r.category));
+      const retired = await this.retireQuoteRoadEstimates(tx, companyId, shipmentId, sourceRef, {
+        selling: roadSelling ? sellingCodes : null,
+        buying: roadBuying ? replacedWithoutMark(buying.map((r) => r.category)) : null,
+      });
       writes.push(...retired.map((before) => ({ before, now: null })));
       const of = (table: CostTable) =>
         and(eq(table.companyId, companyId), eq(table.shipmentId, shipmentId), eq(table.sourceTruckingRef, sourceRef), isNull(table.deletedAt));
@@ -146,7 +170,7 @@ class TruckingLinesRepository {
       const sellingPlan = sellingReplaceable(currentSelling.map((r) => r.id), invoiced);
       // The quote's road line the customer was invoiced already, when this consignment is priced on it (n8).
       const anchor = quoteAnchor
-        ? await this.quoteAnchorOf(tx, companyId, shipmentId, sourceRef, { ownRows: 0, differenceRows: differenceRows.length, markers, roadSelling }, invoiced)
+        ? await this.quoteAnchorOf(tx, companyId, shipmentId, sourceRef, { ownRows: 0, differenceRows: differenceRows.length, markers, roadSelling }, invoiced, sellingCodes)
         : [];
       // A marker bills nothing: no status follows it coming or going.
       const valued = (rows: InvoiceSellingCostRecord[]) => rows.filter((r) => !isQuoteAnchor(r.sourceTruckingRef));
@@ -261,15 +285,20 @@ class TruckingLinesRepository {
     sourceRef: string,
     set: { ownRows: number; differenceRows: number; markers: { ref: string | null }[]; roadSelling: boolean },
     invoiced: Set<string>,
+    unmarked: readonly string[],
   ) {
     const s = invoiceSellingCostTable;
-    const quoteRows = await tx.select({ id: s.id, qty: s.qty, amount: s.amount, currency: s.currency }).from(s).where(quoteRoadSelling(companyId, shipmentId));
-    const invoicedQuoteRoad = quoteRows.filter((r) => invoiced.has(r.id));
+    const read = { id: s.id, qty: s.qty, amount: s.amount, currency: s.currency };
     if (set.markers.length) {
-      // Anchored for good: the lines it names, while they are invoiced (credited, the set bills on its own again).
-      const named = new Set(set.markers.map((m) => anchoredQuoteRowOf(m.ref)));
-      return invoicedQuoteRoad.filter((r) => named.has(r.id));
+      // Anchored for good: the lines it names, while they are invoiced (credited, the set bills on its own again) -
+      // by their ids, whatever this push brings.
+      const named = set.markers.map((m) => anchoredQuoteRowOf(m.ref)).filter((id): id is string => !!id);
+      const rows = named.length ? await tx.select(read).from(s).where(and(quoteSelling(companyId, shipmentId), inArray(s.id, named))) : [];
+      return rows.filter((r) => invoiced.has(r.id));
     }
+    // A first price: on the quote's invoiced lines this push stands for (M1: the mark, else the stop-gap's codes).
+    const quoteRows = await tx.select(read).from(s).where(quoteRoadSelling(companyId, shipmentId, unmarked));
+    const invoicedQuoteRoad = quoteRows.filter((r) => invoiced.has(r.id));
     if (!invoicedQuoteRoad.length) return [];
     // The other consignments' live rows (their markers too): one of them is priced, so this one is not the first.
     const others = await tx
@@ -322,7 +351,9 @@ class TruckingLinesRepository {
 
   /**
    * Retires the quote's road estimates Trucking's own lines replace, of the sides it writes road lines
-   * of (`which`); answers the selling rows it took away. A quote road selling line on an invoice stays.
+   * of (`which`: per side the stop-gap's codes for lines without the mark, null = the side is not replaced);
+   * answers the selling rows it took away. A quote road selling line on an invoice stays. Each row taken
+   * away keeps the set that took it (replaced_by_trucking_ref): the push names them in its answer.
    *
    * A quote road selling line a consignment's marker names (n8, B1) is that consignment's price of the
    * leg, once its invoice was credited or cancelled too: the set has only its marker, and the line, open
@@ -335,14 +366,14 @@ class TruckingLinesRepository {
     companyId: string,
     shipmentId: string,
     sourceRef: string,
-    which: { selling: boolean; buying: boolean },
+    which: { selling: readonly string[] | null; buying: readonly string[] | null },
   ): Promise<InvoiceSellingCostRecord[]> {
     const now = new Date();
     const c = invoiceCostTable;
     const buying = which.buying
       ? await tx
           .update(c)
-          .set({ deletedAt: now, updatedAt: now })
+          .set({ deletedAt: now, updatedAt: now, replacedByTruckingRef: sourceRef })
           .where(
             and(
               eq(c.companyId, companyId),
@@ -350,7 +381,7 @@ class TruckingLinesRepository {
               isNull(c.deletedAt),
               isNull(c.sourceTruckingRef),
               sql`${c.sourceQuoteNumber} <> ''`,
-              inArray(c.category, [...ROAD_CODES]),
+              replacedByMark(c, which.buying),
               isNull(c.realAmount),
               eq(c.invoiceNumber, ""),
               eq(c.received, false),
@@ -368,15 +399,48 @@ class TruckingLinesRepository {
         .where(and(eq(s.companyId, companyId), eq(s.shipmentId, shipmentId), isNull(s.deletedAt), like(s.sourceTruckingRef, "trucking:consignment:%:quote:%")));
       const ownNamed = new Set(markers.filter((m) => isQuoteAnchor(m.ref, sourceRef)).map((m) => anchoredQuoteRowOf(m.ref)));
       const otherNamed = new Set(markers.filter((m) => !isQuoteAnchor(m.ref, sourceRef)).map((m) => anchoredQuoteRowOf(m.ref)));
-      const candidates = which.selling || ownNamed.size ? await tx.select({ id: s.id }).from(s).where(quoteRoadSelling(companyId, shipmentId)) : [];
+      // The leg's estimates of this push (when it brings road selling lines), and the lines this set is priced on.
+      const own = [...ownNamed].filter((id): id is string => !!id);
+      const wanted = [...(which.selling ? [replacedByMark(s, which.selling)] : []), ...(own.length ? [inArray(s.id, own)] : [])];
+      const candidates = wanted.length ? await tx.select({ id: s.id }).from(s).where(and(quoteSelling(companyId, shipmentId), or(...wanted))) : [];
       const invoiced = candidates.length ? await invoiceRepository.invoicedSellingRowIds(shipmentId, companyId, tx) : new Set<string>();
-      const sellingIds = candidates.map((r) => r.id).filter((id) => !invoiced.has(id) && !otherNamed.has(id) && (which.selling || ownNamed.has(id)));
-      selling = sellingIds.length ? await tx.update(s).set({ deletedAt: now, updatedAt: now }).where(inArray(s.id, sellingIds)).returning() : [];
+      const sellingIds = candidates.map((r) => r.id).filter((id) => !invoiced.has(id) && !otherNamed.has(id));
+      selling = sellingIds.length
+        ? await tx.update(s).set({ deletedAt: now, updatedAt: now, replacedByTruckingRef: sourceRef }).where(inArray(s.id, sellingIds)).returning()
+        : [];
     }
     if (buying.length || selling.length) {
       log.info("invoicing: quote road estimates replaced by Trucking's lines", { shipmentId, buying: buying.length, selling: selling.length });
     }
     return selling;
+  }
+
+  /**
+   * Every line copied from a quote that this set's pushes took away, both sides (Review 3, M1): what the push
+   * answers, so the job's history says what was replaced, by which consignment or trip, and for how much.
+   */
+  private async replacedQuoteLines(tx: Tx, companyId: string, shipmentId: string, sourceRef: string): Promise<TruckingReplacedQuoteLine[]> {
+    const s = invoiceSellingCostTable;
+    const c = invoiceCostTable;
+    const selling = await tx
+      .select({ id: s.id, quoteNumber: s.sourceQuoteNumber, description: s.description, category: s.category, qty: s.qty, amount: s.amount, currency: s.currency })
+      .from(s)
+      .where(and(eq(s.companyId, companyId), eq(s.shipmentId, shipmentId), eq(s.replacedByTruckingRef, sourceRef)))
+      .orderBy(asc(s.sortOrder), asc(s.id));
+    const buying = await tx
+      .select({ id: c.id, quoteNumber: c.sourceQuoteNumber, description: c.description, category: c.category, qty: c.estQty, amount: c.estAmount, currency: c.estCurrency })
+      .from(c)
+      .where(and(eq(c.companyId, companyId), eq(c.shipmentId, shipmentId), eq(c.replacedByTruckingRef, sourceRef)))
+      .orderBy(asc(c.sortOrder), asc(c.id));
+    const line = (side: "selling" | "buying") => (r: (typeof selling)[number]): TruckingReplacedQuoteLine => ({
+      id: r.id,
+      side,
+      quoteNumber: r.quoteNumber,
+      description: r.description.trim() || r.category,
+      amount: amountOf(r.qty, r.amount),
+      currency: r.currency,
+    });
+    return [...selling.map(line("selling")), ...buying.map(line("buying"))];
   }
 
   /**
@@ -416,7 +480,9 @@ class TruckingLinesRepository {
       .select({
         id: s.id,
         ref: s.sourceTruckingRef,
-        quoteRoad: sql<boolean>`(${s.sourceTruckingRef} is null and ${s.sourceQuoteNumber} <> '' and ${inArray(s.category, [...ROAD_CODES])})`,
+        // A copied quote line that can be the leg's estimate: marked so, or - its mark not known - of a road leg's code.
+        // Which set is priced on it is the set's own marker's to say (creditSetsOf).
+        quoteRoad: sql<boolean>`(${s.sourceTruckingRef} is null and ${s.sourceQuoteNumber} <> '' and (${s.sourceQuoteTrucking} is true or (${s.sourceQuoteTrucking} is false and ${inArray(s.category, [...ROAD_CODES])}) or (${s.sourceQuoteTrucking} is null and ${inArray(s.category, [...QUOTE_ROAD_CODES])})))`,
       })
       .from(s)
       .where(and(eq(s.companyId, companyId), eq(s.shipmentId, shipmentId), inArray(s.id, ids)));
@@ -538,14 +604,23 @@ class TruckingLinesRepository {
     const diffSets = [...new Set(rows.filter((r) => r.ref?.includes(":diff:")).map((r) => setRefOf(r.ref)!))];
     if (!diffSets.length) return [];
     const invoiced = await invoiceRepository.invoicedSellingRowIds(shipmentId, companyId, tx);
-    const quote = await tx.select({ id: s.id, qty: s.qty, amount: s.amount, currency: s.currency }).from(s).where(quoteRoadSelling(companyId, shipmentId));
+    // The quote lines the sets' markers name, by their ids; and for a set priced on the quote before the markers,
+    // the leg's estimates as they were known then (the mark, else the four road codes).
+    const namedIds = [...new Set(rows.map((r) => anchoredQuoteRowOf(r.ref)).filter((id): id is string => !!id))];
+    const legacy = replacedWithoutMark([]);
+    const quote = (
+      await tx
+        .select({ id: s.id, qty: s.qty, amount: s.amount, currency: s.currency, category: s.category, marked: s.sourceQuoteTrucking })
+        .from(s)
+        .where(and(quoteSelling(companyId, shipmentId), namedIds.length ? or(replacedByMark(s, legacy), inArray(s.id, namedIds)) : replacedByMark(s, legacy)))
+    ).map((q) => ({ ...q, ref: null as string | null, estimate: q.marked === true || (q.marked === null && legacy.includes(q.category)) }));
     const retire: string[] = [];
     for (const set of diffSets) {
       const ofSet = rows.filter((r) => setRefOf(r.ref) === set);
       // A set priced on the quote's road line has no rows of its own: the line is part of what it comes to -
       // the lines its markers name (B1), or, priced on it before the markers, every quote road line.
       const named = new Set(ofSet.map((r) => anchoredQuoteRowOf(r.ref)).filter((id): id is string => !!id));
-      const group = ofSet.some((r) => r.ref === set) ? ofSet : [...ofSet, ...(named.size ? quote.filter((q) => named.has(q.id)) : quote)];
+      const group = ofSet.some((r) => r.ref === set) ? ofSet : [...ofSet, ...(named.size ? quote.filter((q) => named.has(q.id)) : quote.filter((q) => q.estimate))];
       if (group.some((r) => invoiced.has(r.id)) || !comesToNothing(group)) continue;
       retire.push(...group.map((r) => r.id).filter((id) => !retire.includes(id)));
     }

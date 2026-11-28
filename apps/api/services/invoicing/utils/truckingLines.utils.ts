@@ -3,16 +3,21 @@
 // the customer pays, selling side), "trucking:trip:<id>" (what the haulier is paid, buying side),
 // "trucking:trip:<id>:job:<shipmentId>" (a job's share of an LTL trip), "trucking:leg:<id>" (a
 // partner's delivery), "trucking:internal:<consignmentId>" (what another department's job pays
-// Trucking) and "trucking:exception:<id>" (a delivery exception charged to the customer).
+// Trucking), "trucking:exception:<id>" (a delivery exception charged to the customer),
+// "trucking:trip-charges:<trip id>" (the customer's charge for a cancelled truck or a return) and
+// "trucking:recharge:<haulier invoice line id>" (a haulier's extra charge recharged to the customer).
 // Pure, so the mapping and the issued-invoice rule have their tests.
 
 import { APIError } from "encore.dev/api";
 import { toChargeCode } from "../../../lib/chargeCodes";
+import { LINE_CHARGE_CODE } from "../../../lib/roadLines";
 import { qtyOrOne } from "../lib/invoiceCalc";
 import type { TruckingCostLine, TruckingSellingDifference } from "../interfaces/interfaces";
 
 const ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const SOURCE_REF = new RegExp(`^trucking:((consignment|leg|internal|exception):${ID}|trip:${ID}(:job:${ID})?)$`);
+// Test Council S11-01: "trip-charges" and "recharge" are Trucking's too - refused here, a cancelled truck, a return
+// or a recharged haulier charge never reached the job and the customer was never billed.
+const SOURCE_REF = new RegExp(`^trucking:((consignment|leg|internal|exception|trip-charges|recharge):${ID}|trip:${ID}(:job:${ID})?)$`);
 const CURRENCY = /^[A-Z]{3}$/;
 const MAX_LINES = 50;
 
@@ -27,10 +32,73 @@ export function sameCostCodes(code: string): string[] {
   return (ROAD_CODES as readonly string[]).includes(code) ? [...ROAD_CODES] : [code];
 }
 
+/**
+ * The charge codes of a road leg as a quote prices it and Trucking prices it again (Test Council S11-02 / S12-01):
+ * the road codes, and every surcharge the rate engine gives its own code (fuel, toll, ADR, waiting, second
+ * delivery, tail lift, time window, remote area - lib/roadLines LINE_CHARGE_CODE). A line of one of them copied
+ * from a quote is the estimate Trucking's own lines replace; left beside them, the customer pays the fuel and the
+ * toll twice. Kept apart from ROAD_CODES on purpose: that list also refuses a cost posted by hand under "the same
+ * code" on a job Trucking prices (sameCostCodes), and a terminal's waiting time or another supplier's ADR cost
+ * on such a job is a cost of its own.
+ */
+export const QUOTE_ROAD_CODES: readonly string[] = [...new Set([...ROAD_CODES, ...Object.values(LINE_CHARGE_CODE)])];
+
+/** Whether any of these rows is of a road leg's charge code (QUOTE_ROAD_CODES). */
+export const hasQuoteRoadCode = (rows: readonly { category?: string | null }[]): boolean => rows.some((r) => QUOTE_ROAD_CODES.includes(String(r.category ?? "")));
+
+/** The surcharges of a road leg that have a charge code of their own (QUOTE_ROAD_CODES less the four road codes). */
+export const QUOTE_SURCHARGE_CODES: readonly string[] = QUOTE_ROAD_CODES.filter((code) => !(ROAD_CODES as readonly string[]).includes(code));
+
+/**
+ * The charge codes under which a copied quote line whose mark is NOT KNOWN is still taken as the road leg's
+ * estimate, for a push that brings lines of `pushedCodes` (Review 3, M1). The mark (invoice_selling_cost /
+ * invoice_cost source_quote_trucking, set at the copy) decides for every row written since it exists: true, the
+ * line is Trucking's to replace whatever its code; false, never. This is the stop-gap for rows from before the
+ * mark only (null), which cannot say where their price came from:
+ *  - the four road codes, as one group, as always: a road freight line of a quote beside Trucking's freight is the
+ *    same leg twice;
+ *  - a surcharge code only when the push itself brings a line of that code - the quote's fuel beside Trucking's
+ *    fuel. A surcharge Trucking does not price (waiting agreed by Sales, another supplier's waiting or ADR cost) is
+ *    nobody else's line: it stays, and stays billed.
+ */
+export function replacedWithoutMark(pushedCodes: readonly (string | null | undefined)[]): string[] {
+  const pushed = new Set(pushedCodes.map((code) => String(code ?? "")));
+  return [...ROAD_CODES, ...QUOTE_SURCHARGE_CODES.filter((code) => pushed.has(code))];
+}
+
+/**
+ * Whether a copied quote line is the road leg's estimate a push of `pushedCodes` replaces: marked true, yes; marked
+ * false (typed by hand), only under one of the four road codes - that is the leg itself, which Trucking prices now,
+ * and left it would bill the leg twice, as before the mark; a surcharge typed by hand stays and stays billed, also
+ * under a code the push brings. Not known (null, a row from before the mark): by the stop-gap.
+ */
+export const quoteLineReplaced = (row: { category?: string | null; sourceQuoteTrucking: boolean | null }, pushedCodes: readonly (string | null | undefined)[]): boolean =>
+  row.sourceQuoteTrucking === true ||
+  (row.sourceQuoteTrucking === false ? (ROAD_CODES as readonly string[]) : replacedWithoutMark(pushedCodes)).includes(String(row.category ?? ""));
+
+const PRICES_THE_LEG = /^trucking:(consignment|trip|leg|internal):/;
+
+/**
+ * The sides of the quote's road estimates a push replaces (Test Council S11-02): the side it brings road lines of,
+ * and only when the set is the road leg's own price - a consignment (what the customer pays), a trip, a job's
+ * share of one, a partner's delivery or the internal line (what the leg costs). A charge on top of the leg - a
+ * delivery exception, a cancelled truck's or a return's charge, a recharged haulier charge (S11-01) - prices no
+ * leg: on a job whose consignment has no price of its own the quote's road lines are still what the customer
+ * pays, and must stay. Which lines of that side go is each line's own question (quoteLineReplaced).
+ */
+export function quoteEstimatesReplaced(
+  sourceRef: string,
+  buying: readonly { category?: string | null }[],
+  selling: readonly { category?: string | null }[],
+): { buying: boolean; selling: boolean } {
+  if (!PRICES_THE_LEG.test(sourceRef)) return { buying: false, selling: false };
+  return { buying: hasQuoteRoadCode(buying), selling: hasQuoteRoadCode(selling) };
+}
+
 /** A sourceRef as Trucking sends it; throws invalid_argument otherwise. */
 export function checkSourceRef(sourceRef: string): string {
   const ref = (sourceRef ?? "").trim().toLowerCase();
-  if (!SOURCE_REF.test(ref)) throw APIError.invalidArgument("sourceRef must be trucking:consignment|trip|leg|internal|exception:<id> (or trucking:trip:<id>:job:<id>)");
+  if (!SOURCE_REF.test(ref)) throw APIError.invalidArgument("sourceRef must be trucking:consignment|trip|leg|internal|exception|trip-charges|recharge:<id> (or trucking:trip:<id>:job:<id>)");
   return ref;
 }
 

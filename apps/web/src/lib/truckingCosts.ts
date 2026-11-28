@@ -3,15 +3,17 @@ import { consignmentHref, jobConsignmentsHref, tripHref } from "./truckingLinks"
 // Cost rows Trucking writes on a job (Costs Breakdown), by their source ref: a consignment's selling
 // rows "trucking:consignment:<id>", a trip's buying rows "trucking:trip:<id>" (or
 // "trucking:trip:<id>:job:<shipment>" when a trip carries several jobs), a partner delivery
-// "trucking:leg:<id>", the internal charge "trucking:internal:<consignment>" and a charged exception
-// "trucking:exception:<id>". They are kept by Trucking — read-only in the Costs Breakdown — and
+// "trucking:leg:<id>", the internal charge "trucking:internal:<consignment>", a charged exception
+// "trucking:exception:<id>", the customer's charge for a cancelled truck or a return
+// "trucking:trip-charges:<trip>" and a haulier's extra charge recharged to the customer
+// "trucking:recharge:<haulier invoice line>". They are kept by Trucking — read-only in the Costs Breakdown — and
 // their tag links to where they change.
 
-export type TruckingRef = { kind: "consignment" | "trip" | "leg" | "internal" | "exception"; id: string };
+export type TruckingRef = { kind: "consignment" | "trip" | "leg" | "internal" | "exception" | "trip-charges" | "recharge"; id: string };
 
 /** The Trucking record a cost row comes from, or null for a row of the job's own. */
 export function parseTruckingRef(sourceRef: string | null | undefined): TruckingRef | null {
-  const m = /^trucking:(consignment|trip|leg|internal|exception):([^:]+)/.exec(sourceRef ?? "");
+  const m = /^trucking:(consignment|trip-charges|trip|leg|internal|exception|recharge):([^:]+)/.exec(sourceRef ?? "");
   return m ? { kind: m[1] as TruckingRef["kind"], id: m[2]! } : null;
 }
 
@@ -53,6 +55,15 @@ function truckingCostTagWithLink(sourceRef: string | null | undefined, ctx: TagC
   if (ref?.kind === "trip") {
     const tripRef = ctx.tripRefs.get(ref.id);
     return { label: tripRef ? `${kept} · trip ${tripRef}` : `${kept} · trip`, href: tripHref(ref.id), title: `${kept} — the trip's buy price; open the trip to change it` };
+  }
+  // A cancelled truck's or a return's charge to the customer: set on the trip's Charges (Test Council S11-01).
+  if (ref?.kind === "trip-charges") {
+    const tripRef = ctx.tripRefs.get(ref.id);
+    return { label: tripRef ? `${kept} · charge of trip ${tripRef}` : `${kept} · trip charge`, href: tripHref(ref.id), title: `${kept} — the customer's charge for a cancelled truck or a return; open the trip's Charges to change it` };
+  }
+  // A haulier's extra charge a manager recharged to the customer when approving its invoice: it has no page of its own.
+  if (ref?.kind === "recharge") {
+    return { label: `${kept} · recharged haulier charge`, href: jobConsignmentsHref(ctx.shipmentId), title: `${kept} — an extra haulier charge recharged to the customer when its invoice was approved` };
   }
   return { label: kept, href: jobConsignmentsHref(ctx.shipmentId), title: `${kept} — open the job's consignments to change it` };
 }

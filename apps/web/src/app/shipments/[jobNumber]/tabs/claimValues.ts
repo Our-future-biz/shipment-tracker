@@ -8,6 +8,17 @@ import type { PillTone } from "@/components/Pill";
 export type ClaimValues = controllers.ClaimUpdateRequest;
 export type Claim = interfaces.ShipmentClaimView;
 
+/** What a user who is no manager reads on a claim raised in Trucking. */
+export const TRUCKING_CLAIM_LOCKED = "Raised in Trucking: a manager decides its status and amount";
+
+/**
+ * Whether a claim's status, amount and currency are shown only (Test Council S7-02): a claim against a haulier raised
+ * in Trucking is a manager's decision, and closed or lowered here the haulier is paid in full - so only a manager
+ * (`mayDecide`, as the server answers; an older answer without it: nobody) changes them. The server refuses it too.
+ */
+export const truckingDecisionLocked = (claim: Pick<Claim, "truckingExceptionId"> | undefined, mayDecide: boolean | undefined): boolean =>
+  !!claim?.truckingExceptionId && !mayDecide;
+
 /** Where a claim on costs stands (Council Outlay 9, D15): open holds its invoice's payment on Accounts Payable. */
 export const CLAIM_STATUSES: { value: interfaces.ClaimStatus; label: string; tone: PillTone }[] = [
   { value: "open", label: "Open", tone: "amber" },

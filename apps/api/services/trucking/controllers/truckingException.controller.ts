@@ -5,6 +5,7 @@ import type {
   DeliveryException,
   DeliveryExceptionListItem,
   ExceptionCause,
+  ExceptionClaimAgainst,
   ExceptionDecision,
   ExceptionKind,
   FailedReason,
@@ -58,6 +59,18 @@ export const truckingExceptionDecide = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/exceptions/:id/decide" },
   async ({ id, ...input }: TruckingExceptionDecideRequest): Promise<TruckingExceptionResponse> => {
     return { exception: await exceptionService.decide(requireRole(), id, input) };
+  },
+);
+
+interface TruckingExceptionClaimTargetResponse {
+  claim: ExceptionClaimAgainst;
+}
+
+// Whom "claim from the haulier" on the exception would be against - shown in the Decide dialog (any user; Test Council S9-01).
+export const truckingExceptionClaimTarget = api(
+  { expose: true, auth: true, method: "GET", path: "/trucking/exceptions/:id/claim-target" },
+  async ({ id }: { id: string }): Promise<TruckingExceptionClaimTargetResponse> => {
+    return { claim: await exceptionService.claimTargetOf(requireRole(), id) };
   },
 );
 

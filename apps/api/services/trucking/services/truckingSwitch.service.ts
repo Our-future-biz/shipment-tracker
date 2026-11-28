@@ -4,7 +4,7 @@ import { companyUsersWithRoles } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
 import { truckingSwitchRepository } from "../repositories/truckingSwitch.repository";
 import type { TruckingSwitchEvent } from "../schemas/truckingSwitch.schema";
-import { OFF_SWITCH, PILOT_ROLES, onPilot, switchRefusal, truckingCallRefusal, truckingOpen, type TruckingSwitch } from "../lib/switchOver";
+import { MAX_PILOT_PEOPLE, OFF_SWITCH, PILOT_ROLES, onPilot, switchRefusal, truckingCallRefusal, truckingOpen, type TruckingSwitch } from "../lib/switchOver";
 import { userName } from "../lib/users";
 
 /** A pilot person as the switch card shows them. */
@@ -13,6 +13,8 @@ export interface PilotPerson {
   name: string;
   /** No longer a user of the company with a role that works in Trucking: kept on the list, without access */
   gone: boolean;
+  /** Does the finance work of the pilot: haulier invoices, approvals above 50,000 CZK, Mark paid, the Pohoda export (Test Council X-Q2) */
+  finance: boolean;
 }
 
 /** A company's switch as the screens read it. */
@@ -23,6 +25,8 @@ export interface TruckingSwitchItem {
   open: boolean;
   /** The named pilot people; none = all the company's admins, managers and users. */
   pilot: PilotPerson[];
+  /** Who does the finance work of the pilot (Test Council X-Q2): each is a pilot person - on the list above when one is named. */
+  finance: PilotPerson[];
   updatedBy: string;
   updatedAt: string | null;
   /** Its changes, newest first. */
@@ -73,19 +77,23 @@ class TruckingSwitchService {
     const row = await truckingSwitchRepository.find(companyId);
     const value: TruckingSwitch = row ? { mode: row.mode, cutoverDay: row.cutoverDay, pilotUserIds: row.pilotUserIds } : OFF_SWITCH;
     // The pilot by name; one no longer a user of the company with a working role is marked, not dropped.
-    const users = value.pilotUserIds.length ? await companyUsersWithRoles().catch(() => null) : [];
+    // Finance people are pilot people: on the list when one is named, else named beside "everybody".
+    const financeIds = row?.financeUserIds ?? [];
+    const listedIds = [...new Set([...value.pilotUserIds, ...financeIds])];
+    const users = listedIds.length ? await companyUsersWithRoles().catch(() => null) : [];
     const byId = new Map((users ?? []).map((u) => [u.id.toLowerCase(), u]));
-    const pilot = await Promise.all(
-      value.pilotUserIds.map(async (id): Promise<PilotPerson> => {
-        const u = byId.get(id);
-        return { id, name: u ? u.displayName || u.email : await userName(id), gone: users !== null && (!u || !PILOT_ROLES.includes(u.role)) };
-      }),
-    );
+    const person = async (id: string): Promise<PilotPerson> => {
+      const u = byId.get(id);
+      return { id, name: u ? u.displayName || u.email : await userName(id), gone: users !== null && (!u || !PILOT_ROLES.includes(u.role)), finance: financeIds.includes(id) };
+    };
+    const pilot = await Promise.all(value.pilotUserIds.map(person));
+    const finance = await Promise.all(financeIds.map(person));
     return {
       mode: value.mode,
       cutoverDay: value.cutoverDay,
       open: truckingOpen(value, businessDay(now)),
       pilot,
+      finance,
       updatedBy: row?.updatedBy ?? "",
       updatedAt: row ? row.updatedAt.toISOString() : null,
       events: [...(row?.events ?? [])].reverse(),
@@ -100,10 +108,15 @@ class TruckingSwitchService {
     companyId: string,
     userId: string,
     role: string,
-    input: { mode: string; cutoverDay?: string; pilotUserIds?: string[]; note?: string },
+    input: { mode: string; cutoverDay?: string; pilotUserIds?: string[]; financeUserIds?: string[]; note?: string },
   ): Promise<TruckingSwitchItem> {
     if (role !== "superadmin") throw APIError.permissionDenied("Only a superadmin switches a company's Trucking");
     const ids = [...new Set((input.pilotUserIds ?? []).map((v) => (v ?? "").trim().toLowerCase()).filter(Boolean))];
+    const financeIds = [...new Set((input.financeUserIds ?? []).map((v) => (v ?? "").trim().toLowerCase()).filter(Boolean))];
+    if (financeIds.length > MAX_PILOT_PEOPLE) throw APIError.invalidArgument(`At most ${MAX_PILOT_PEOPLE} finance people`);
+    if (financeIds.some((id) => !isUuid(id))) throw APIError.invalidArgument("A finance person must be given by their user id");
+    // Finance works on Trucking's own pages, which only pilot people open (Test Council X-Q2): named, they are on the list.
+    if (ids.length && financeIds.some((id) => !ids.includes(id))) throw APIError.invalidArgument("Each finance person must be on the pilot list: add them to the pilot people first");
     const values = { mode: (input.mode ?? "").trim(), cutoverDay: (input.cutoverDay ?? "").trim(), pilotUserIds: ids };
     const refusal = switchRefusal(values);
     if (refusal) throw APIError.invalidArgument(refusal);
@@ -114,16 +127,19 @@ class TruckingSwitchService {
     // Off has no day to wait for and no desk; On "from now" is kept as today, so the jobs opened before it are known.
     const cutoverDay = mode === "on" ? values.cutoverDay || businessDay(new Date()) : "";
     const pilotUserIds = mode === "on" ? ids : [];
+    const financeUserIds = mode === "on" ? financeIds : [];
     let names: string[] = [];
-    if (pilotUserIds.length) {
+    let financeNames: string[] = [];
+    if (pilotUserIds.length || financeUserIds.length) {
       const users = await companyUsersWithRoles();
       const byId = new Map(users.map((u) => [u.id.toLowerCase(), u]));
-      const strangers = pilotUserIds.filter((id) => !byId.has(id) || !PILOT_ROLES.includes(byId.get(id)!.role));
+      const strangers = [...pilotUserIds, ...financeUserIds].filter((id) => !byId.has(id) || !PILOT_ROLES.includes(byId.get(id)!.role));
       if (strangers.length) throw APIError.invalidArgument("Each pilot person must be an admin, manager or user of this company");
       names = pilotUserIds.map((id) => byId.get(id)!.displayName || byId.get(id)!.email);
+      financeNames = financeUserIds.map((id) => byId.get(id)!.displayName || byId.get(id)!.email);
     }
     const by = await userName(userId);
-    await truckingSwitchRepository.set(companyId, { mode, cutoverDay, pilotUserIds }, by, { at: new Date().toISOString(), by, mode, cutoverDay, people: names, note });
+    await truckingSwitchRepository.set(companyId, { mode, cutoverDay, pilotUserIds, financeUserIds }, by, { at: new Date().toISOString(), by, mode, cutoverDay, people: names, finance: financeNames, note });
     cache.delete(companyId);
     return this.get(companyId);
   }
