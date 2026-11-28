@@ -1,4 +1,5 @@
 import { APIError } from "encore.dev/api";
+import { isUniqueViolation } from "../../../lib/db/errors";
 import { isUuid } from "../../../lib/uuid";
 import type { CoLoadingServiceItem, CoLoadingSettings, ServiceMoney } from "../interfaces/interfaces";
 import { cleanServiceMoney, moneyOfRow, type ServiceMoneyInput } from "../lib/coLoadingServiceMoney";
@@ -33,9 +34,18 @@ const toItem = (r: CoLoadingServiceRecord): CoLoadingServiceItem => ({
 // reopened by managers (the controller lets only them do it). A closed service's tile is hidden from
 // users; it stays in the app and is open again once reopened.
 class CoLoadingServiceService {
-  /** The company's services. Every one is made by a manager with New Service; none is made by the app. */
+  /**
+   * The company's services. Every one is made by a manager with New Service; none is made by the app.
+   * An open one that shares its lane with another open one - made before the lane rule, or by two
+   * managers at the same moment - names the other (Test Council S1-13): both would count and offer
+   * the same shipments, so a manager closes one.
+   */
   async list(companyId: string, role: string): Promise<CoLoadingServiceItem[]> {
-    return servicesSeenBy(await repo.list(companyId), role).map(toItem);
+    const rows = await repo.list(companyId);
+    return servicesSeenBy(rows, role).map((r) => {
+      const clash = r.closedAt === null ? sameLaneService(rows, r, r.id) : null;
+      return clash ? { ...toItem(r), sameLaneAs: clash.name } : toItem(r);
+    });
   }
 
   // A closed service still opens from a link anyone has, saying it is closed: it stays in the app.
@@ -148,7 +158,15 @@ class CoLoadingServiceService {
     // Another service took its lane while it was closed: two open ones would claim the same shipments.
     const taken = await this.sameLane(row, companyId, row.id);
     if (taken) throw APIError.failedPrecondition(sameLaneError(taken));
-    const open = await repo.setClosed(id, companyId, null);
+    let open: CoLoadingServiceRecord | null;
+    try {
+      open = await repo.setClosed(id, companyId, null);
+    } catch (err) {
+      // Another service opened on this lane at the same moment: the database's one-open-lane rule stopped this one (Test Council S1-13).
+      if (!isUniqueViolation(err)) throw err;
+      const now = await this.sameLane(row, companyId, row.id);
+      throw APIError.failedPrecondition(now ? sameLaneError(now) : "Another open service took this lane just now. Reload and look again.");
+    }
     if (!open) throw APIError.notFound("Service not found");
     return toItem(open);
   }
@@ -184,6 +202,11 @@ class CoLoadingServiceService {
     if (!row) {
       // The name is taken: by a closed service, which a manager can reopen instead, or an open one.
       const taken = await repo.byName(checked.values.name, actor.companyID);
+      // Or no service has the name: another one opened on this lane at the same moment (Test Council S1-13).
+      if (!taken) {
+        const now = await this.sameLane(checked.values, actor.companyID);
+        throw APIError.alreadyExists(now ? sameLaneError(now) : "Another open service took this lane just now. Reload and look again.");
+      }
       throw APIError.alreadyExists(
         taken?.closedAt
           ? `There is a closed service called "${taken.name}" already. Reopen it instead.`

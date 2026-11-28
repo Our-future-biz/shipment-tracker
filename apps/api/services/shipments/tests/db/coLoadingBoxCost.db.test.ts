@@ -155,6 +155,28 @@ describe("a container's box costs, saved", () => {
     await expect(repo.save(s.id, companyId, 1, three(900), three(1000), JANA)).rejects.toMatchObject({ by: "Eva Malá" });
   });
 
+  it("confirm the defaults as they are when asked: the person's name on each unchanged one, recorded as confirmed (Test Council S2-05)", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId);
+    await repo.save(s.id, companyId, 1, three(1000, { destination: 300 }), null, { id: null, name: "Service default" });
+    // A plain save of the same figures confirms nothing: nothing changed.
+    await repo.save(s.id, companyId, 1, three(1000, { destination: 300 }), three(1000, { destination: 300 }), EVA);
+    expect(await repo.costedContainers(s.id, companyId)).toEqual([]);
+    // Changing the ocean freight confirms that line only; "Confirm as they are" the rest.
+    await repo.save(s.id, companyId, 1, three(1200, { destination: 300 }), three(1000, { destination: 300 }), EVA);
+    expect(await stored(s.id, companyId)).toEqual([
+      [1, "destination", "300.00", "EUR", "Service default"],
+      [1, "ocean", "1200.00", "USD", "Eva Malá"],
+    ]);
+    await repo.save(s.id, companyId, 1, three(1200, { destination: 300 }), three(1200, { destination: 300 }), JANA, true);
+    expect(await stored(s.id, companyId)).toEqual([
+      [1, "destination", "300.00", "EUR", "Jana Nová"],
+      [1, "ocean", "1200.00", "USD", "Eva Malá"],
+    ]);
+    const confirmed = (await recordOf(s.id, companyId)).filter((c) => c.changedByName === "Jana Nová");
+    expect(confirmed.map((c) => [c.kind, c.oldAmount, c.newAmount])).toEqual([["destination", "300.00", "300.00"]]);
+  });
+
   it("record a change of the sailing itself in the same record, under container 0", async () => {
     const companyId = randomUUID();
     const s = await newSailing(companyId);

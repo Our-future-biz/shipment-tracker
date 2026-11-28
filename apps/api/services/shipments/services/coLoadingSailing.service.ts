@@ -1,6 +1,6 @@
 import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
-import { customers, fx, invoicing } from "~encore/clients";
+import { fx, invoicing } from "~encore/clients";
 import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
@@ -11,17 +11,25 @@ import { boxCostsOf, checkBoxCosts, type BoxCostLineInput, type BoxCostStored, t
 import { canManageServices } from "../lib/coLoadingService";
 import { BoxCostsChangedMeanwhile, coLoadingBoxCostRepository as boxCostRepo } from "../repositories/coLoadingBoxCost.repository";
 import { sailingEarnings, sailingProfit, type ShipmentMoney } from "../lib/coLoadingEarnings";
+// What of a box is invoiced, and which month it is accrued in (Test Council S2-01, S2-03, S2-05, S2-Q1): the money methods' own imports.
+import { boxBooked, masterJobOfSailing, ownLinesOf, sameAmounts, type InvoicesInTick, type MasterJobLeftOut } from "../lib/coLoadingBooked";
+import { accrualDayIn, accrualWindow, dayAfter, daySetToLeave, EARLIER_READ_LIMIT, lookBackFrom, type AccrualSailing } from "../lib/coLoadingAccruals";
+// A manager's "All invoices are in" of a box cost (Review 2 money M2): the money methods' own imports too.
+import { invoicedSent, invoicesInRefusal, isBoxCostKind } from "../lib/coLoadingInvoicesIn";
+import type { CoLoadingInvoicesInRecord } from "../schemas/coLoadingInvoicesIn.schema";
+import { BOX_COST_KINDS } from "../lib/coLoadingBoxCosts";
+import type { BoxBookingLine, BoxCostBooking, BoxCostKind } from "../interfaces/interfaces";
 import { boxFillOf, boxUtilization } from "../lib/boxUtilization";
 import { planCargoOf, sailingReference } from "../lib/coLoadingPlanCargo";
 import { boxOverNotice, dangerousSinceLinkedNotice } from "../lib/coLoadingBoxOverNotice";
-import { isLoadState, LOAD_STATE_LABEL, marksLoadedOnLeaving, removalReasonRefusal, stageMoveRefusal } from "../lib/coLoadingLoadState";
+import { isLeaving, isLoadState, linkMarkRefusal, LOAD_STATE_LABEL, loadMarkRefusal, marksLoadedOnLeaving, removalReasonRefusal, screeningGoAheadNote, stageMoveRefusal } from "../lib/coLoadingLoadState";
 import { moneyOfRow, serviceTrend, trendSailings, withFloor } from "../lib/coLoadingServiceMoney";
 import { boxIsOver, overStep } from "../lib/coLoadingCargoChange";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { stageHasLeft } from "../lib/coLoadingSailing";
 import { checkSailingInput, isSailingStage, LINK_AT_ONCE_MAX, linkReasonRefusal, linkRefusal, moveRefusal, stageChange, oddInBox, sailingEdit, sailingRemovalRefusal, type SailingDetails, type SailingInput } from "../lib/coLoadingSailing";
 import { userNameOf } from "../lib/userName";
-import { companyUsers } from "../../../lib/companyUsers";
+import { companyUsers, companyUsersWithRoles } from "../../../lib/companyUsers";
 import { shipmentCommentRepository } from "../repositories/shipmentComment.repository";
 import { coLoadingSailingRepository as repo, SailingChangedMeanwhile, type LinkedCargo, type MoveJudge, type RemovalJudge, type SailingShown } from "../repositories/coLoadingSailing.repository";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
@@ -33,7 +41,8 @@ import { shipmentCustomerNoticeRepository } from "../repositories/shipmentCustom
 import { notToldCount, rolledRows, sailedRows } from "../lib/coLoadingNotices";
 import { monthSailings, serviceMonths, type ServiceMonths } from "../lib/coLoadingMonths";
 import { accrualDays, monthAccruals, type MonthAccruals } from "../lib/coLoadingAccruals";
-import { partyIdsOf, sailingScreening, type LastScreening, type SailingScreening, type ShipmentParties } from "../lib/coLoadingScreening";
+import { sailingScreening, type SailingScreening, type ShipmentParties } from "../lib/coLoadingScreening";
+import { lastScreeningsOf, type PartiesScreening } from "./coLoadingScreeningRead";
 
 /** The service's transit days, as a sailing's arrival is worked out from them (Owl Council 2, S7). */
 type Transit = { transitDays: number | null; hubDays: number | null } | null | undefined;
@@ -60,8 +69,8 @@ const toItem = (r: CoLoadingSailingRecord, transit?: Transit): CoLoadingSailingI
 /** How many shipments' money Invoicing answers in one call. */
 const MONEY_AT_ONCE = 500;
 
-/** How many companies' screening the Customer Database is asked for in one call. */
-const SCREENING_AT_ONCE = 2000;
+/** How many Master Jobs' cost lines Invoicing answers in one call. */
+const MASTER_JOBS_AT_ONCE = 500;
 
 /** How many days' rates the list of sailings reads at once: the rates service's connections are shared by every page. */
 const RATE_DAYS_AT_ONCE = 4;
@@ -72,14 +81,34 @@ const today = () => businessDay(new Date());
 /** Who wrote a service's default box costs on a new sailing (Council Outlay 14, B4): nobody - the service gave them. */
 const SERVICE_DEFAULT = { id: null, name: "Service default" };
 
+/** A list in words: "cut-off", "vessel and cut-off", "vessel, voyage and cut-off". */
+const listWords = (items: readonly string[]) => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+
+/** What a stage change may carry with it. */
+export interface StageOptions {
+  /** On leaving: the shipments not yet marked Loaded or Short-shipped are marked Loaded in the same turn (Owl Council 2, L1). */
+  markLoaded?: boolean;
+  /** How many unmarked shipments the dialog showed when the rest was confirmed as loaded: a different count is refused (Test Council S1-12). */
+  unmarkedSeen?: number;
+  /** On leaving: the day it left, which becomes its departure date (Test Council S1-Q2 (b)). Refused with a change that does not make it leave. */
+  departureDate?: string;
+  /** A manager's reason to go ahead with a screening match aboard, kept in the sailing's record (Test Council S2-Q2 (b)). */
+  screeningReason?: string;
+  /** The Actual Departure is cleared with this change (Test Council S1-08): only a set-back of a sailing that has left. */
+  clearAtd?: boolean;
+}
+
 /** The shipments a master job shares costs into. */
 const mastersOf = (linked: readonly LinkedCargo[]) => new Set(linked.filter((s) => s.masterJobId).map((s) => s.id));
 
 /**
  * The money of these shipments by id, from Invoicing, 500 at a time; null when it could not be
- * read - then nothing is known, and nothing is shown as 0.
+ * read - then nothing is known, and nothing is shown as 0. `boxDirection` gives each shipment its
+ * sailing's service's direction: it sorts the shipment's own lines of the box's kinds into the box's
+ * costs, as the Master Job's are (Review money minor 15) - its own trade direction still chooses its
+ * rates.
  */
-async function moneyOf(linked: readonly LinkedCargo[]): Promise<Map<string, ShipmentMoney> | null> {
+async function moneyOf(linked: readonly LinkedCargo[], boxDirection: (s: LinkedCargo) => string | undefined): Promise<Map<string, ShipmentMoney> | null> {
   const money = new Map<string, ShipmentMoney>();
   try {
     for (let i = 0; i < linked.length; i += MONEY_AT_ONCE) {
@@ -91,6 +120,7 @@ async function moneyOf(linked: readonly LinkedCargo[]): Promise<Map<string, Ship
           estimatedDeparture: s.estimatedDeparture,
           actualArrival: s.actualArrival,
           actualDeparture: s.actualDeparture,
+          boxDirection: boxDirection(s),
         })),
       });
       for (const m of items) money.set(m.shipmentId, m);
@@ -100,6 +130,52 @@ async function moneyOf(linked: readonly LinkedCargo[]): Promise<Map<string, Ship
     log.warn(err, "Co-Loading earnings: the shipments' money could not be read", { shipments: linked.length });
     return null;
   }
+}
+
+/**
+ * Of the Master Jobs these sailings' counted shipments are on, those that are a live sailing's own
+ * (Review money minor 1): a box with no Master Job of its own never reads another sailing's as its
+ * own (lib/coLoadingBooked masterJobOfSailing). One read, only for the sailings that have none. Null
+ * when it could not be read: then only the boxes that needed it are not judged, each said so - the
+ * list and the Earnings tab still answer.
+ */
+async function masterJobsOfSailingsFor(
+  rows: readonly { masterJobId: string | null; counted: readonly { masterJobId: string | null }[] }[],
+  companyId: string,
+): Promise<Set<string> | null> {
+  const ids = [...new Set(rows.filter((r) => !r.masterJobId).flatMap((r) => r.counted.flatMap((s) => (s.masterJobId ? [s.masterJobId] : []))))];
+  if (ids.length === 0) return new Set();
+  try {
+    return await repo.masterJobsOfSailings(ids, companyId);
+  } catch (err) {
+    log.warn(err, "Co-Loading: whose Master Jobs the boxes' shipments are on could not be read", { masterJobs: ids.length });
+    return null;
+  }
+}
+
+/**
+ * The cost lines of these sailings' Master Jobs, by sailing (Test Council S2-01): what each box's
+ * invoices are read from (lib/coLoadingBooked), with why one its shipments are on is not read
+ * (`leftOut`, Review money minor 1). A sailing with no Master Job has none. Null when Invoicing could
+ * not be read - then nothing of the boxes is judged, and nothing is shown as 0.
+ */
+async function masterJobLinesOf(
+  sailings: readonly { sailingId: string; masterJobId: string | null; leftOut?: MasterJobLeftOut | null; direction: string; mode: string }[],
+): Promise<Map<string, { id: string | null; lines: BoxBookingLine[]; leftOut: MasterJobLeftOut | null }> | null> {
+  const asked = new Map<string, { masterJobId: string; direction: string; mode: string }>();
+  for (const s of sailings) if (s.masterJobId) asked.set(s.masterJobId, { masterJobId: s.masterJobId, direction: s.direction, mode: s.mode });
+  const lines = new Map<string, BoxBookingLine[]>();
+  try {
+    const all = [...asked.values()];
+    for (let i = 0; i < all.length; i += MASTER_JOBS_AT_ONCE) {
+      const { masterJobs } = await invoicing._internalCoLoadingMasterJobLines({ masterJobs: all.slice(i, i + MASTER_JOBS_AT_ONCE) });
+      for (const m of masterJobs) lines.set(m.masterJobId, m.lines);
+    }
+  } catch (err) {
+    log.warn(err, "Co-Loading: the sailings' Master Job costs could not be read", { masterJobs: asked.size });
+    return null;
+  }
+  return new Map(sailings.map((s) => [s.sailingId, { id: s.masterJobId, lines: s.masterJobId ? (lines.get(s.masterJobId) ?? []) : [], leftOut: s.leftOut ?? null }]));
 }
 
 /**
@@ -128,6 +204,12 @@ async function ratesOfDays(days: readonly string[]): Promise<Map<string, BoxRate
   await Promise.all(Array.from({ length: Math.min(RATE_DAYS_AT_ONCE, left.length) }, reader));
   return out;
 }
+
+/** The live "All invoices are in" ticks of a sailing as the box's booking reads them (Review 2 money M2). */
+const ticksOf = (records: readonly CoLoadingInvoicesInRecord[], sailingId: string): InvoicesInTick[] =>
+  records
+    .filter((r) => r.sailingId === sailingId && isBoxCostKind(r.costKind))
+    .map((r) => ({ kind: r.costKind as BoxCostKind, invoiced: r.invoiced, byName: r.confirmedByName, at: r.confirmedAt.toISOString() }));
 
 /** A stored box cost as the rules read it. */
 const storedCost = (r: { containerNo: number; kind: string; amount: string | null; currency: string; note: string }): BoxCostStored => ({
@@ -187,19 +269,39 @@ class CoLoadingSailingService {
    * controller lets only them ask. Money that cannot be read is said to be not known.
    */
   async earnings(id: string, companyId: string): Promise<SailingEarnings> {
-    const sailing = await this.get(id, companyId);
+    // The stored sailing: its Master Job is read with it (Test Council S2-01).
+    const sailing = isUuid(id) ? await repo.get(id, companyId) : null;
+    if (!sailing) throw APIError.notFound("Sailing not found");
     const service = await coLoadingServiceService.get(sailing.serviceId, companyId);
     const linked = await repo.boxShipments(sailing.id, companyId);
     const box = fillOf(sailing, service, await coLoadingServiceService.planningVolumePct(companyId), linked);
-    const stored = (await boxCostRepo.list(sailing.id, companyId)).map(storedCost);
+    const records = await boxCostRepo.list(sailing.id, companyId);
+    const stored = records.map(storedCost);
     // The rates are asked for only once a cost is set.
     const day = stored.some((s) => s.amount !== null) ? await ratesOn(sailing.departureDate) : null;
-    const earnings = sailingEarnings(box.rows, await moneyOf(linked), mastersOf(linked), boxCostsOf(sailing.containerCount, stored, day, sailing.departureDate), box.fullPct);
-    // The containers whose costs are the service's defaults still (Owl Council 2, F9): they have an amount, and no person has set one.
-    const confirmed = new Set(await boxCostRepo.costedContainers(sailing.id, companyId));
-    const unconfirmedContainers = [...new Set(stored.filter((s) => s.amount !== null && s.containerNo <= sailing.containerCount && !confirmed.has(s.containerNo)).map((s) => s.containerNo))].sort((a, b) => a - b);
+    const counted = linked.filter((s) => s.status !== CANCELLED_STATUS);
+    // The Master Job its box is read from: never another sailing's, nor one some of its shipments are not on (Review money minor 1).
+    const boxMasterJob = masterJobOfSailing(sailing, counted, await masterJobsOfSailingsFor([{ masterJobId: sailing.masterJobId, counted }], companyId));
+    const [money, masterJobs, ticks] = await Promise.all([
+      // Its shipments' own box lines sorted by the service's direction, as the Master Job's are (Review money minor 15).
+      moneyOf(linked, () => service.direction),
+      masterJobLinesOf([{ sailingId: sailing.id, masterJobId: boxMasterJob.id, leftOut: boxMasterJob.leftOut, direction: service.direction, mode: service.mode }]),
+      // A manager's "All invoices are in" of its box costs (Review 2 money M2).
+      boxCostRepo.invoicesInOf([sailing.id], companyId),
+    ]);
+    const boxCosts = boxCostsOf(sailing.containerCount, stored, day, sailing.departureDate);
+    const earnings = sailingEarnings(box.rows, money, mastersOf(linked), boxCosts, box.fullPct);
+    // What of the box is invoiced beside its estimate, by the rule of the month-end list (Test Council S2-03).
+    const booked = boxBooked(boxCosts, masterJobs ? (masterJobs.get(sailing.id) ?? null) : null, ownLinesOf(counted, money), day, ticksOf(ticks, sailing.id));
+    // The costs that are the service's defaults still (Owl Council 2, F9), each by itself (Test Council S2-05): an amount
+    // nobody set, on a container the sailing has. A person's change of one of a container's costs confirms that one only.
+    const unconfirmedLines = records
+      .filter((r) => r.amount !== null && !r.updatedById && r.containerNo <= sailing.containerCount)
+      .map((r) => ({ containerNo: r.containerNo, kind: r.kind as BoxCostKind }))
+      .sort((a, b) => a.containerNo - b.containerNo || BOX_COST_KINDS.indexOf(a.kind) - BOX_COST_KINDS.indexOf(b.kind));
+    const unconfirmedContainers = [...new Set(unconfirmedLines.map((l) => l.containerNo))];
     // The service's minimum earning per W/M marks the rows below it (Council Outlay 14, B4).
-    return { ...withFloor(earnings, (await coLoadingServiceService.money(sailing.serviceId, companyId)).minEarningPerWm), unconfirmedContainers };
+    return { ...withFloor(earnings, (await coLoadingServiceService.money(sailing.serviceId, companyId)).minEarningPerWm), unconfirmedContainers, unconfirmedLines, booked };
   }
 
   /**
@@ -239,10 +341,18 @@ class CoLoadingSailingService {
   async trend(serviceId: string, companyId: string): Promise<ServiceTrend> {
     const service = await coLoadingServiceService.get(serviceId, companyId);
     const day = today();
-    const chosen = await this.earningsOf(trendSailings(await repo.listByService(serviceId, companyId), day), [service], companyId);
+    const all = await repo.listByService(serviceId, companyId);
+    // Review money minor 6: a box that most likely never sailed is left out BEFORE the last eight are picked, so eight
+    // show when eight sailed. Only a sailing left by its date and not by its stage can be one: its counted shipments
+    // are counted first - a count, no money.
+    const maybeBlank = all.filter((r) => !stageHasLeft(r.stage) && r.departureDate !== null && r.departureDate < day).map((r) => r.id);
+    const counted = maybeBlank.length > 0 ? await repo.countedShipmentsOf(maybeBlank, companyId, CANCELLED_STATUS) : new Map<string, number>();
+    const picked = trendSailings(all, day, (r) => counted.get(r.id) ?? 0);
+    const chosen = await this.earningsOf(picked.chosen, [service], companyId);
     return serviceTrend(
       chosen.map(({ row, fullPct, earnings }) => ({ sailingId: row.id, name: [row.vessel, row.voyage].filter(Boolean).join(" "), departureDate: row.departureDate, stage: row.stage, createdAt: row.createdAt, fullPct, earnings })),
       day,
+      picked.notSailed,
     );
   }
 
@@ -293,116 +403,235 @@ class CoLoadingSailingService {
 
   /**
    * The month-end accrual list (Owl Council 2, F10): the company's sailings of every service - a
-   * closed one's too - that departed in the month, with box costs estimated and not booked in full on
-   * their shipments, and those with no box costs at all. The running month is read to today. For
-   * managers: the controller lets only them ask.
+   * closed one's too - whose box's tax date is in the month (Test Council S2-Q1: an import box by its
+   * arrival, an export box by its departure), with what of each box is still to accrue, cost by cost
+   * and in each currency (lib/coLoadingAccruals). The departures around the month are read, and each
+   * box's day is worked out from its shipments' dates and its service's transit days before any money
+   * is read; so are the sailings that left with no departure date (Review money minor 8), dated by the
+   * day they were set to Departed or their cut-off where their shipments carry no date, and listed in
+   * the running month only where nothing dates them (Review 2 money M3). The running month is read to
+   * today. Besides (Review money M3, the owner's "yes"): the boxes of earlier months still open, as
+   * they stand today, looked back LOOK_BACK_MONTHS - their departures read newest first, at most
+   * EARLIER_READ_LIMIT, the older ones counted - and their money read with the month's in one batch.
+   * For managers: the controller lets only them ask.
    */
   async accruals(month: string, companyId: string): Promise<MonthAccruals> {
-    const days = accrualDays(month, today());
+    const day = today();
+    const days = accrualDays(month, day);
     if ("error" in days) throw APIError.invalidArgument(days.error);
-    const rows = await repo.departedBetween(companyId, days.from, days.to);
-    const services = await coLoadingServiceService.list(companyId, "manager");
-    const withMoney = await this.earningsOf(rows, services, companyId);
-    return monthAccruals(
-      month,
-      days,
-      withMoney.map(({ row, earnings }) => ({
-        sailingId: row.id,
-        serviceId: row.serviceId,
-        serviceName: services.find((x) => x.id === row.serviceId)?.name ?? "",
-        name: [row.vessel, row.voyage].filter(Boolean).join(" "),
-        departureDate: row.departureDate!,
-        stage: row.stage,
-        containers: row.containerCount,
-        earnings,
-      })),
+    const window = accrualWindow(days);
+    // Review money minor 8: the sailings that left with no departure date too - set to Departed before "Departed" asked
+    // for the day - which no window of departures holds: by their shipments' dates, else the day they were set to Departed
+    // (their record of changes) or their cut-off (Review 2 money M3), and only with none of these in the running month.
+    // Review money M3: the earlier departures a box still open may be among, back to the look-back day, the newest first.
+    const back = lookBackFrom(month);
+    const [dated, undated, services, before] = await Promise.all([
+      repo.departedBetween(companyId, window.from, window.to),
+      repo.leftWithoutDate(companyId),
+      coLoadingServiceService.list(companyId, "manager"),
+      window.from > back ? repo.departedBefore(companyId, back, window.from, EARLIER_READ_LIMIT) : Promise.resolve([]),
+    ]);
+    // A read cut at its limit looks back only to its oldest departure: those of that day are left with the older ones,
+    // counted - never a part of a day.
+    const cut = before.length >= EARLIER_READ_LIMIT ? before[before.length - 1]!.departureDate! : null;
+    const earlierRead = cut ? before.filter((r) => r.departureDate !== cut) : before;
+    const lookedBackTo = cut ? dayAfter(cut) : back;
+    const candidates = [...dated, ...earlierRead, ...undated];
+    const [cargo, stageChanges] = await Promise.all([repo.boxShipmentsOf(candidates.map((r) => r.id), companyId), repo.stageChangesOf(undated.map((r) => r.id), companyId)]);
+    const setToLeave = (sailingId: string) => daySetToLeave(stageChanges.filter((c) => c.sailingId === sailingId));
+    // Each box dated once: in the month, or before it and on or after the day looked back to (Review money M3). One read
+    // here but dated before that day - a sailing with no departure date, an export whose shipments left before it - is
+    // counted with the older ones.
+    let olderRead = 0;
+    const chosen = new Map(
+      candidates.flatMap((row) => {
+        const service = services.find((s) => s.id === row.serviceId);
+        if (!service) return [];
+        const counted = (cargo.get(row.id) ?? []).filter((s) => s.status !== CANCELLED_STATUS);
+        const on = accrualDayIn(month, { from: "0000-01-01", to: days.to }, service.direction, row, counted, arrivalOf(row.departureDate, service).etaPort, day, row.departureDate ? null : setToLeave(row.id));
+        if (!on) return [];
+        if (on.date < lookedBackTo) {
+          olderRead++;
+          return [];
+        }
+        return [[row.id, { row, on, service, earlier: on.date < days.from }] as const];
+      }),
     );
+    const [withMoney, olderDated] = await Promise.all([
+      this.earningsOf([...chosen.values()].map((c) => c.row), services, companyId, { booked: true, cargo }),
+      repo.countDepartedBefore(companyId, lookedBackTo),
+    ]);
+    const sailingsOf = (earlier: boolean): AccrualSailing[] =>
+      withMoney.flatMap(({ row, earnings }) => {
+        const { on, service, earlier: isEarlier } = chosen.get(row.id)!;
+        if (isEarlier !== earlier) return [];
+        return [{
+          sailingId: row.id,
+          serviceId: row.serviceId,
+          serviceName: service.name,
+          name: [row.vessel, row.voyage].filter(Boolean).join(" "),
+          departureDate: row.departureDate,
+          stage: row.stage,
+          containers: row.containerCount,
+          direction: service.direction,
+          day: on,
+          earnings,
+        }];
+      });
+    return monthAccruals(month, days, sailingsOf(false), { from: lookedBackTo, sailings: sailingsOf(true), olderNotLookedAt: olderDated + olderRead });
   }
 
   /**
    * The parties the sailing carries and how each stands in sanctions screening (Owl Council 2, C9):
-   * each counted shipment's Customer, Shipper and Consignee. For everyone: no money. Not read - and
-   * so not flagged - when the Customer Database does not answer.
+   * each counted shipment's Customer, Shipper and Consignee, a name typed by hand with the screening
+   * the desk recorded for it (Test Council S2-Q3). For everyone: no money. When the Customer Database
+   * does not answer, its companies are not judged - `read` says so - and only the matches recorded
+   * for typed names are known (S2-15).
    */
   async screening(id: string, companyId: string): Promise<SailingScreening> {
     const sailing = await this.get(id, companyId);
     const parties = await repo.partiesOf([sailing.id], companyId);
-    return sailingScreening(parties, await this.lastScreenings(parties, companyId), today(), CANCELLED_STATUS);
+    const known = await this.lastScreenings(parties, companyId);
+    // A typed name that reads as a Customer Database company that matched is a match too (Review money M2); a
+    // clear after a hit counts only on the shipments it was recorded with (Review 2, R2-M1).
+    return sailingScreening(parties, known?.byId ?? null, today(), CANCELLED_STATUS, known?.matchedByName);
   }
 
-  /** The screening marks of these sailings for the board: how many parties are not screened and how many matched. Null when it could not be read. */
-  private async screeningMarksOf(sailings: readonly CoLoadingSailingRecord[], companyId: string): Promise<Map<string, { unscreened: number; hits: number }> | null> {
+  /**
+   * The screening marks of these sailings for the board, by sailing: how many parties are not
+   * screened and how many matched, the screenings recorded for typed names counted as a company's
+   * (Test Council S2-Q3). When the Customer Database could not be read, every sailing is marked
+   * `read: false` - not "no marks" - with the matches known all the same, so a match is never
+   * silently left off (Test Council S2-15). `read` is left out when it was read.
+   */
+  private async screeningMarksOf(sailings: readonly CoLoadingSailingRecord[], companyId: string): Promise<Map<string, { unscreened: number; hits: number; read?: false }>> {
     if (sailings.length === 0) return new Map();
     const parties = await repo.partiesOf(sailings.map((s) => s.id), companyId);
-    const last = await this.lastScreenings(parties, companyId);
-    if (!last) return null;
+    const known = await this.lastScreenings(parties, companyId);
+    const last = known?.byId ?? null;
     const day = today();
     return new Map(
       sailings.map((s) => {
-        const own = sailingScreening(parties.filter((p) => p.sailingId === s.id), last, day, CANCELLED_STATUS);
-        return [s.id, { unscreened: own.unscreened, hits: own.hits }];
+        const own = sailingScreening(parties.filter((p) => p.sailingId === s.id), last, day, CANCELLED_STATUS, known?.matchedByName);
+        return [s.id, own.read ? { unscreened: own.unscreened, hits: own.hits } : { unscreened: 0, hits: own.hits, read: false as const }];
       }),
     );
   }
 
-  /** The last screening of every Customer Database company these shipments name, by id; null when the Customer Database could not be read. */
-  private async lastScreenings(parties: readonly ShipmentParties[], companyId: string): Promise<Map<string, LastScreening> | null> {
-    const ids = partyIdsOf(parties);
-    const out = new Map<string, LastScreening>();
-    if (ids.length === 0) return out;
-    try {
-      for (let i = 0; i < ids.length; i += SCREENING_AT_ONCE) {
-        const { parties: found } = await customers._internalScreeningOf({ customerIds: ids.slice(i, i + SCREENING_AT_ONCE) });
-        for (const p of found) out.set(p.id.toLowerCase(), p);
-      }
-      return out;
-    } catch (err) {
-      log.warn(err, "Co-Loading: the parties' screening could not be read", { companyId, parties: ids.length });
-      return null;
-    }
+  /**
+   * The last screening of every Customer Database company these shipments name, by id, and its
+   * companies that matched whose name a party typed by hand on them reads as (Review money M2); null
+   * when the Customer Database could not be read.
+   */
+  private async lastScreenings(parties: readonly ShipmentParties[], companyId: string): Promise<PartiesScreening | null> {
+    // One read for the sailings and for the shipments Link shipments offers alike (Test Council S2-Q2).
+    return lastScreeningsOf(parties, companyId);
   }
 
-  /** These sailings with their earnings, read together (see `profits`); `services` holds the service of each. */
+  /**
+   * These sailings with their earnings, read together (see `profits`); `services` holds the service of
+   * each. With `booked` (the month-end list, Test Council S2-01), what of each box is invoiced too: its
+   * Master Job's lines in one more call, and the rates of every departure day - an invoice in another
+   * currency is valued at them though no box cost is set. `cargo`: the boxes' shipments, read already.
+   */
   private async earningsOf(
     rows: readonly CoLoadingSailingRecord[],
-    services: readonly { id: string; mode: string; inlandWeightKg: number | null }[],
+    services: readonly { id: string; mode: string; inlandWeightKg: number | null; direction?: string }[],
     companyId: string,
+    more: { booked?: boolean; cargo?: ReadonlyMap<string, LinkedCargo[]> } = {},
   ): Promise<{ row: CoLoadingSailingRecord; fullPct: number | null; earnings: SailingEarnings }[]> {
     if (rows.length === 0) return [];
     const ids = rows.map((r) => r.id);
-    const [cargo, planningPct, costs] = await Promise.all([repo.boxShipmentsOf(ids, companyId), coLoadingServiceService.planningVolumePct(companyId), boxCostRepo.listOf(ids, companyId)]);
+    const [cargo, planningPct, costs] = await Promise.all([more.cargo ?? repo.boxShipmentsOf(ids, companyId), coLoadingServiceService.planningVolumePct(companyId), boxCostRepo.listOf(ids, companyId)]);
     const costsOf = new Map<string, BoxCostStored[]>();
     for (const c of costs) costsOf.set(c.sailingId, [...(costsOf.get(c.sailingId) ?? []), storedCost(c)]);
-    const money = await moneyOf([...cargo.values()].flat());
+    const serviceOf = (r: CoLoadingSailingRecord) => services.find((s) => s.id === r.serviceId);
+    const linkedOf = (r: CoLoadingSailingRecord) => cargo.get(r.id) ?? [];
+    const countedOf = (r: CoLoadingSailingRecord) => linkedOf(r).filter((s) => s.status !== CANCELLED_STATUS);
+    // Each shipment's own box lines sorted by its sailing's service's direction, as the Master Job's are (Review money minor 15).
+    const boxDirections = new Map(rows.flatMap((r) => linkedOf(r).map((s) => [s.id, serviceOf(r)?.direction] as const)));
+    // The Master Job each box is read from: never another sailing's, nor one some of its shipments are not on (Review money minor 1).
+    const ofSailings = more.booked ? await masterJobsOfSailingsFor(rows.map((r) => ({ masterJobId: r.masterJobId, counted: countedOf(r) })), companyId) : new Set<string>();
+    const [money, masterJobs, ticks] = await Promise.all([
+      moneyOf(rows.flatMap(linkedOf), (s) => boxDirections.get(s.id)),
+      more.booked
+        ? masterJobLinesOf(
+            rows.map((r) => {
+              const boxMasterJob = masterJobOfSailing(r, countedOf(r), ofSailings);
+              return { sailingId: r.id, masterJobId: boxMasterJob.id, leftOut: boxMasterJob.leftOut, direction: serviceOf(r)?.direction ?? "", mode: serviceOf(r)?.mode ?? "" };
+            }),
+          )
+        : Promise.resolve(null),
+      // The managers' "All invoices are in" of the boxes' costs, in one read (Review 2 money M2).
+      more.booked ? boxCostRepo.invoicesInOf(ids, companyId) : Promise.resolve([]),
+    ]);
     // One read of the rates per departure date among the sailings that have a cost set ("" = no date: the latest rates).
-    const days = await ratesOfDays([...new Set(rows.filter((r) => costsOf.get(r.id)?.some((c) => c.amount !== null)).map((r) => r.departureDate ?? ""))]);
+    const days = await ratesOfDays([...new Set(rows.filter((r) => more.booked || costsOf.get(r.id)?.some((c) => c.amount !== null)).map((r) => r.departureDate ?? ""))]);
     return rows.flatMap((r) => {
-      const service = services.find((s) => s.id === r.serviceId);
+      const service = serviceOf(r);
       if (!service) return [];
-      const linked = cargo.get(r.id) ?? [];
+      const linked = linkedOf(r);
       const box = fillOf(r, service, planningPct, linked);
-      const boxCosts = boxCostsOf(r.containerCount, costsOf.get(r.id) ?? [], days.get(r.departureDate ?? "") ?? null, r.departureDate);
-      return [{ row: r, fullPct: box.fullPct, earnings: sailingEarnings(box.rows, money, mastersOf(linked), boxCosts, box.fullPct) }];
+      const day = days.get(r.departureDate ?? "") ?? null;
+      const boxCosts = boxCostsOf(r.containerCount, costsOf.get(r.id) ?? [], day, r.departureDate);
+      const earnings = sailingEarnings(box.rows, money, mastersOf(linked), boxCosts, box.fullPct);
+      if (!more.booked) return [{ row: r, fullPct: box.fullPct, earnings }];
+      const booked = boxBooked(boxCosts, masterJobs ? (masterJobs.get(r.id) ?? null) : null, ownLinesOf(countedOf(r), money), day, ticksOf(ticks, r.id));
+      return [{ row: r, fullPct: box.fullPct, earnings: { ...earnings, booked } }];
     });
   }
 
   /**
    * Sets one container's Origin Costs, Ocean Freight and Destination Costs. For managers and admins
    * (the controller); allowed on a closed service too, to correct them (D17). Every changed line is
-   * recorded with who changed it and the old and new figure (D16).
+   * recorded with who changed it and the old and new figure (D16). With `confirm` ("Confirm as they
+   * are", Test Council S2-05), a service's default sent unchanged is confirmed: written with the
+   * person's name, and recorded as confirmed.
    */
-  async saveBoxCosts(id: string, containerNo: number, lines: BoxCostLineInput[], expected: BoxCostLineInput[] | null, actor: { userID: string; companyID: string }): Promise<void> {
+  async saveBoxCosts(id: string, containerNo: number, lines: BoxCostLineInput[], expected: BoxCostLineInput[] | null, actor: { userID: string; companyID: string }, confirm = false): Promise<void> {
     const sailing = await this.get(id, actor.companyID);
     const checked = checkBoxCosts(containerNo, sailing.containerCount, lines);
     if ("error" in checked) throw APIError.invalidArgument(checked.error);
     try {
-      await boxCostRepo.save(sailing.id, actor.companyID, containerNo, checked.lines, expected, { id: actor.userID, name: await userNameOf(actor.userID) });
+      await boxCostRepo.save(sailing.id, actor.companyID, containerNo, checked.lines, expected, { id: actor.userID, name: await userNameOf(actor.userID) }, confirm);
     } catch (err) {
       // Somebody else saved this container's costs since the dialog read them (K12): nothing is overwritten unseen.
       if (err instanceof BoxCostsChangedMeanwhile)
         throw APIError.failedPrecondition(`These costs were changed meanwhile${err.by ? ` by ${err.by}` : ""}. Nothing was saved: close the dialog and open it again to see them.`);
       throw err;
     }
+  }
+
+  /**
+   * A manager ticks "All invoices are in" of one box cost of the sailing (`confirmed`), or takes it back
+   * (Review 2 money M2, the owner's answer "Yes, add the tick"). For managers (the controller). The cost
+   * is read as Earnings reads it - before the sailing's lock, as no other service is asked under a lock -
+   * and `invoiced`, what its invoices came to as the person saw them, must be what they come to now:
+   * else nothing is written and the person is asked to look again. The tick is offered only on a cost
+   * with an invoice and something still to accrue, and taken back only where it is ticked
+   * (lib/coLoadingInvoicesIn). Written under the sailing's lock with its record of changes. The cost's
+   * new state is answered.
+   */
+  async setInvoicesIn(id: string, kind: string, confirmed: boolean, invoiced: { currency: string; amount: number }[], actor: { userID: string; companyID: string }): Promise<BoxCostBooking> {
+    if (!isUuid(id)) throw APIError.notFound("Sailing not found");
+    if (!isBoxCostKind(kind)) throw APIError.invalidArgument("Pick the box cost: Origin Costs, Ocean Freight or Destination Costs.");
+    const sent = invoicedSent(invoiced);
+    if ("error" in sent) throw APIError.invalidArgument(sent.error);
+    const now = (await this.earnings(id, actor.companyID)).booked;
+    const cost = now?.read ? now.costs.find((c) => c.kind === kind) : undefined;
+    if (!cost) throw APIError.unavailable("What is invoiced for this box could not be read just now, so nothing was ticked. Try again in a moment.");
+    if (!sameAmounts(cost.booked, sent.amounts)) throw APIError.aborted("The invoices of this cost changed meanwhile: look again");
+    const refusal = invoicesInRefusal(cost, confirmed);
+    if (refusal) throw APIError.failedPrecondition(refusal);
+    const by = { id: actor.userID, name: await userNameOf(actor.userID) };
+    const written = await boxCostRepo.setInvoicesIn(id, actor.companyID, kind, confirmed ? sent.amounts : null, by, (live) => {
+      // Under the lock: another manager may have ticked it, or taken it back, since it was read.
+      if (!confirmed && !live) throw APIError.failedPrecondition(invoicesInRefusal({ ...cost, invoicesIn: undefined }, false)!);
+      if (confirmed && live && sameAmounts(live.invoiced, sent.amounts)) throw APIError.failedPrecondition(`"All invoices are in" was ticked meanwhile by ${live.confirmedByName || "someone else"}.`);
+    });
+    if (!written) throw APIError.notFound("Sailing not found");
+    const after = (await this.earnings(id, actor.companyID)).booked;
+    return after?.costs.find((c) => c.kind === kind) ?? cost;
   }
 
   /** The service's transit days; none when it cannot be read (the sailing shows no arrival then). */
@@ -477,8 +706,13 @@ class CoLoadingSailingService {
     try {
       row = await repo.setDetailsRecorded(sailing.id, actor.companyID, details, by, judge, expected);
     } catch (err) {
-      if (err instanceof SailingChangedMeanwhile)
-        throw APIError.failedPrecondition(`This sailing was changed meanwhile${err.by ? ` by ${err.by}` : ""}. Nothing was saved: close the dialog and open it again to see it.`);
+      // Named: what was changed, and by whom it was last (Test Council S1-10). The dialog reads the
+      // sailing again on this refusal and shows it as it is now, with what was typed in it kept.
+      if (err instanceof SailingChangedMeanwhile) {
+        const fields = err.fields ?? [];
+        const what = fields.length > 0 ? `This sailing's ${listWords(fields)} ${fields.length === 1 ? "was" : "were"} changed meanwhile` : "This sailing was changed meanwhile";
+        throw APIError.failedPrecondition(`${what}${err.by ? ` by ${err.by}` : ""}. Nothing was saved: the dialog now shows the sailing as it is, with your changes kept - check them and save again.`);
+      }
       throw err;
     }
     if (!row) throw APIError.notFound("Sailing not found");
@@ -494,27 +728,44 @@ class CoLoadingSailingService {
    *   Short-shipped; with `markLoaded` the ones not marked yet are marked Loaded in the same turn -
    *   the word of whoever sets the stage (L1).
    * - Once it has left, only a manager or an admin sets it back to an earlier stage (C11).
+   * Test Council S1, S2: the confirmed count of unmarked shipments must still hold (S1-12); a sailing
+   * leaves with the day it left - given, it becomes its departure date in the same turn, and one with
+   * no departure date is refused without it (S1-Q2 (b), S2-08); and closing it for cargo or letting
+   * it leave while a party aboard matched in sanctions screening is a manager's step with a reason
+   * (S2-Q2 (b)) - the marks read as the sailing's screening card serves them.
    */
-  async setStage(id: string, stage: string, actor: { userID: string; companyID: string; role?: string }, markLoaded = false): Promise<CoLoadingSailingItem> {
+  async setStage(id: string, stage: string, actor: { userID: string; companyID: string; role?: string }, options: StageOptions | boolean = false): Promise<CoLoadingSailingItem> {
+    const opts: StageOptions = typeof options === "boolean" ? { markLoaded: options } : options;
+    const markLoaded = opts.markLoaded === true;
     const sailing = await this.get(id, actor.companyID);
     await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
     const isManager = canManageServices(actor.role ?? "");
+    // Read before the lock (it asks the Customer Database), for any stage a match would hold back; judged under it.
+    // A match known counts whatever `read` says: when the Customer Database could not be read, `hits` holds the
+    // matches recorded for names typed by hand (Review R1-m4).
+    const screened = stage === "closed" || stageHasLeft(stage) ? await this.screening(sailing.id, actor.companyID) : null;
+    const screeningHits = screened?.hits ?? 0;
+    const reason = (opts.screeningReason ?? "").trim();
     const row = await repo.setStageRecorded(
       sailing.id,
       actor.companyID,
       stage,
       by,
-      (now, unmarked) => {
-        const judged = stageChange(now, stage);
+      (now, unmarked, nowRow) => {
+        const judged = stageChange(now, stage, screeningHits > 0 && reason ? screeningGoAheadNote(reason) : "");
         if ("error" in judged) throw APIError.invalidArgument(judged.error);
         if (!judged.change || !isSailingStage(stage)) return judged.change;
-        const refusal = stageMoveRefusal(now, stage, { unmarked, markLoaded, isManager });
+        const refusal = stageMoveRefusal(now, stage, { unmarked, markLoaded, isManager, unmarkedSeen: opts.unmarkedSeen, screeningHits, screeningReason: reason });
         if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
         if (refusal) throw APIError.failedPrecondition(refusal.refused);
+        const leaving = isLeaving(now, stage);
+        if (opts.departureDate && !leaving) throw APIError.invalidArgument("The actual departure is written when the sailing leaves: set it to Departed, Arrived or Devanned from Open or Closed for cargo.");
+        if (leaving && !opts.departureDate && nowRow && !nowRow.departureDate) throw APIError.invalidArgument("This sailing has no departure date: give the day it left.");
+        if (opts.clearAtd && !(stageHasLeft(now) && !stageHasLeft(stage))) throw APIError.invalidArgument("The actual departure is cleared only when a sailing that has left is set back.");
         return judged.change;
       },
-      { cancelledStatus: CANCELLED_STATUS, markLoaded: (now) => isSailingStage(stage) && marksLoadedOnLeaving(now, stage, markLoaded) },
+      { cancelledStatus: CANCELLED_STATUS, markLoaded: (now) => isSailingStage(stage) && marksLoadedOnLeaving(now, stage, markLoaded), departureOnLeaving: opts.departureDate },
     );
     if (!row) throw APIError.notFound("Sailing not found");
     return toItem(row, await this.transitOf(row.serviceId, actor.companyID));
@@ -523,15 +774,25 @@ class CoLoadingSailingService {
   /**
    * Marks where these shipments stand in the sailing's box (Owl Council 2, L1): Booked, In hub,
    * Loaded or Short-shipped, all or none, by anyone - not while the service is closed. The mark is
-   * what "sailed" and the load list go by; it changes neither the box's fill nor Earnings.
+   * what "sailed" and the load list go by; it changes neither the box's fill nor Earnings. Once the
+   * sailing has left, only managers and admins set one back to Booked or In hub (Test Council
+   * S1-06) - judged again on the stage under the sailing's lock, which a stage change takes too: one
+   * set to Departed while the mark waited for it holds (Review R1-m11).
    */
-  async setLoadStates(id: string, shipmentIds: string[], state: string, actor: { userID: string; companyID: string }): Promise<{ marked: number }> {
+  async setLoadStates(id: string, shipmentIds: string[], state: string, actor: { userID: string; companyID: string; role?: string }): Promise<{ marked: number }> {
     const ids = this.several(shipmentIds, "mark");
     if (!isLoadState(state)) throw APIError.invalidArgument(`Pick the mark: ${Object.values(LOAD_STATE_LABEL).join(", ")}.`);
     const sailing = await this.get(id, actor.companyID);
     await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
+    const isManager = canManageServices(actor.role ?? "");
+    const notYours = loadMarkRefusal(sailing.stage, state, isManager);
+    if (notYours) throw APIError.permissionDenied(notYours);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
-    if (!(await repo.setLoadStates(sailing.id, ids, actor.companyID, state, by))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was marked. Read the list again.");
+    const judged = (now: CoLoadingSailingRecord) => {
+      const refusal = loadMarkRefusal(now.stage, state, isManager);
+      if (refusal) throw APIError.permissionDenied(refusal);
+    };
+    if (!(await repo.setLoadStates(sailing.id, ids, actor.companyID, state, by, judged))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was marked. Read the list again.");
     return { marked: ids.length };
   }
 
@@ -562,11 +823,13 @@ class CoLoadingSailingService {
   async board(companyId: string): Promise<CoLoadingBoard> {
     // Open services only, as users see them: a closed one takes nothing new.
     const services = await coLoadingServiceService.list(companyId, "user");
-    const [coming, planningPct, waiting] = await Promise.all([
-      // With the ones whose date has passed and whose stage has not moved on: they stay on the board (Owl Council 2, L5).
+    const [coming, planningPct, waiting, slippedBefore] = await Promise.all([
+      // With the ones whose date has passed and whose stage has not moved on: they stay on the board (Owl Council 2, L5),
+      // those of the last 60 days; the older ones are counted (Test Council S1-09).
       repo.comingOfServices(services.map((s) => s.id), companyId, today(), true),
       coLoadingServiceService.planningVolumePct(companyId),
       repo.waitingByKind(companyId),
+      repo.slippedBeforeOfServices(services.map((s) => s.id), companyId, today()),
     ]);
     // The boxes on the water (Owl Council 2, L6): left and not yet devanned, where most of an import box's work is.
     const water = await repo.onTheWaterOfServices(services.map((s) => s.id), companyId);
@@ -599,8 +862,10 @@ class CoLoadingSailingService {
         const own = s.serviceName.trim().toLowerCase();
         // Of its Service Name, and of the kind its box is for: a full load or an air job waits for no LCL box.
         const mine = own ? waiting.filter((w) => w.serviceName === own && !oddInBox(s.mode, w)) : [];
-        return { id: s.id, name: s.name, frequency: s.frequency, waiting: mine.reduce((n, w) => n + w.shipments, 0) };
+        // Two open services of one lane count the same shipments twice (Test Council S1-13): the other one is named (coLoadingServiceService list).
+        return { id: s.id, name: s.name, frequency: s.frequency, waiting: mine.reduce((n, w) => n + w.shipments, 0), ...(s.sameLaneAs ? { sameLaneAs: s.sameLaneAs } : {}) };
       }),
+      slippedBefore,
     };
   }
 
@@ -883,7 +1148,9 @@ class CoLoadingSailingService {
       if (!(await repo.claimDangerousNotice(sailing.id, shipmentId, companyId))) return;
       try {
         const author = isUuid(authorId) ? authorId : (await serviceActor(companyId)).userID;
-        const notice = dangerousSinceLinkedNotice(shipment, { name: [sailing.vessel, sailing.voyage].filter(Boolean).join(" "), createdById: sailing.createdById }, await companyUsers(), row.adr, author);
+        // Once the box has sailed, the managers hear of it too (Test Council S1-11); the line is worded by the stage.
+        const managers = stageHasLeft(sailing.stage) ? (await companyUsersWithRoles()).filter((u) => u.role === "manager") : [];
+        const notice = dangerousSinceLinkedNotice(shipment, { name: [sailing.vessel, sailing.voyage].filter(Boolean).join(" "), createdById: sailing.createdById, stage: sailing.stage }, await companyUsers(), row.adr, author, managers);
         await shipmentCommentRepository.createForCompany(companyId, { shipmentId, authorId: author, message: notice.message, mentionedUserIds: notice.tagged.map((u) => u.id) });
       } catch (err) {
         await repo.unclaimDangerousNotice(sailing.id, shipmentId, companyId);
@@ -958,15 +1225,22 @@ class CoLoadingSailingService {
    * Links the shipments to the sailing (its box), all or none: each must be the service's own (its
    * Service Name) and on no sailing yet. Not while the service is closed. A sailing closed for cargo
    * or at a later stage takes them only with a reason - judged again on its stage under its lock,
-   * which a removal of the sailing waits for (repository link).
+   * which a removal of the sailing waits for (repository link). On a sailing that has left, the
+   * links start with `loadState` - Loaded or Short-shipped, as the one who links says - so a shipment
+   * linked late is on "Sailed", or said to be left behind, instead of Booked for ever (Test Council
+   * S1-07); without one, a link to a sailing that has left is refused, under its lock too (Review
+   * R1-m5): every screen that links to one asks first.
    */
-  async linkShipments(sailingId: string, shipmentIds: string[], actor: { userID: string; companyID: string }, reason?: string): Promise<{ linked: number }> {
+  async linkShipments(sailingId: string, shipmentIds: string[], actor: { userID: string; companyID: string }, reason?: string, loadState?: string): Promise<{ linked: number }> {
     const ids = [...new Set(shipmentIds)];
     if (ids.length === 0) throw APIError.invalidArgument("Pick the shipments to link.");
     // The API takes no more (MaxLen); never some of them in silence.
     if (ids.length > LINK_AT_ONCE_MAX) throw APIError.invalidArgument(`Link at most ${LINK_AT_ONCE_MAX} shipments at once.`);
+    if (loadState !== undefined && loadState !== "loaded" && loadState !== "short_shipped") throw APIError.invalidArgument("A shipment linked to a sailing that has left is Loaded or Short-shipped.");
     const sailing = await this.get(sailingId, actor.companyID);
     const service = await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
+    const noMark = linkMarkRefusal(sailing.stage, loadState);
+    if (noMark) throw APIError.invalidArgument(noMark);
     // Closed for cargo or later: the shipment still goes on it, with the reason kept on its link (C3).
     const noReason = linkReasonRefusal(sailing.stage, reason);
     if (noReason) throw APIError.invalidArgument(noReason);
@@ -976,9 +1250,10 @@ class CoLoadingSailingService {
     const refusals = found.flatMap((s) => linkRefusal({ ...s, onSailing: onSailing.get(s.id) ?? null }, service.serviceName, sailingId, service.mode) ?? []);
     if (refusals.length > 0) throw APIError.failedPrecondition(refusals.join(" "));
     const outcome = await repo.link(sailing.id, ids, actor.companyID, { id: actor.userID, name: await userNameOf(actor.userID) }, (now) => {
-      const refused = linkReasonRefusal(now.stage, reason);
+      const refused = linkReasonRefusal(now.stage, reason) ?? linkMarkRefusal(now.stage, loadState);
       if (refused) throw APIError.invalidArgument(refused);
-      return now.stage === "open" ? "" : (reason ?? "").trim();
+      const note = now.stage === "open" ? "" : (reason ?? "").trim();
+      return loadState && stageHasLeft(now.stage) ? { note, loadState } : note;
     });
     if (outcome === "gone") throw APIError.notFound("Sailing not found");
     // Linked meanwhile by someone else: nothing is linked, and the list read again shows where.

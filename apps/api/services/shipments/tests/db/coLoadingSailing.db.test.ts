@@ -8,6 +8,7 @@ import { coLoadingSailingRepository as repo, SailingChangedMeanwhile } from "../
 import { coLoadingBoxCostChangeTable as changes, coLoadingBoxCostTable as costs } from "../../schemas/coLoadingBoxCost.schema";
 import { coLoadingSailingTable as sailings, type CoLoadingSailingRecord } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../../schemas/coLoadingSailingShipment.schema";
+import { coLoadingServiceTable } from "../../schemas/coLoadingService.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { coLoadingSettingRepository } from "../../repositories/coLoadingSetting.repository";
 import { coLoadingLogRepository } from "../../repositories/coLoadingLog.repository";
@@ -706,5 +707,70 @@ describe("the reads of the month view, the accrual list and the screening mark (
     const removed = await newSailing(companyId, { departureDate: "2026-10-15" });
     await db.update(sailings).set({ deletedAt: new Date() }).where(eq(sailings.id, removed.id));
     expect((await repo.departedBetween(companyId, "2026-10-01", "2026-10-31")).map((r) => r.id)).toEqual([first.id, last.id]);
+  });
+});
+
+describe("Test Council S1: the board's slipped sailings, export boxes on the water, Departed's day, a late link's mark and who changed an edited field", () => {
+  it("keeps on the board only the sailings slipped in the last 60 days, the latest first, and counts the older ones (S1-09)", async () => {
+    const [companyId, serviceId] = [randomUUID(), randomUUID()];
+    const ahead = await newSailing(companyId, { serviceId, departureDate: "2026-12-03" });
+    const undated = await newSailing(companyId, { serviceId, departureDate: null });
+    const lately = await newSailing(companyId, { serviceId, departureDate: "2026-11-20" });
+    const longer = await newSailing(companyId, { serviceId, stage: "closed", departureDate: "2026-10-01" });
+    await newSailing(companyId, { serviceId, departureDate: "2026-05-01" });
+    await newSailing(companyId, { serviceId, stage: "departed", departureDate: "2026-05-01" });
+    const board = await repo.comingOfServices([serviceId], companyId, "2026-11-26", true);
+    expect(board.map((r) => r.id)).toEqual([lately.id, longer.id, ahead.id, undated.id]);
+    // Without the slipped ones, as the move dialog and a quote read the sailings still to come.
+    expect((await repo.comingOfServices([serviceId], companyId, "2026-11-26")).map((r) => r.id)).toEqual([ahead.id, undated.id]);
+    expect(await repo.slippedBeforeOfServices([serviceId], companyId, "2026-11-26")).toEqual([{ serviceId, sailings: 1 }]);
+    expect(await repo.slippedBeforeOfServices([serviceId], randomUUID(), "2026-11-26")).toEqual([]);
+  });
+
+  it("lets an export box leave the boxes on the water once it has Arrived, an import one only once Devanned (S1-Q3)", async () => {
+    const companyId = randomUUID();
+    const service = async (direction: "import" | "export") =>
+      (await db.insert(coLoadingServiceTable).values({ companyId, name: `Service ${randomUUID().slice(0, 8)}`, serviceName: direction === "import" ? "ISHA" : "ESHA", frequency: "weekly", direction, mode: "sea_lcl" }).returning())[0]!.id;
+    const [imports, exports] = [await service("import"), await service("export")];
+    const importArrived = await newSailing(companyId, { serviceId: imports, stage: "arrived", departureDate: "2026-11-01" });
+    const exportDeparted = await newSailing(companyId, { serviceId: exports, stage: "departed", departureDate: "2026-11-10" });
+    await newSailing(companyId, { serviceId: exports, stage: "arrived", departureDate: "2026-11-05" });
+    expect((await repo.onTheWaterOfServices([imports, exports], companyId)).map((r) => r.id)).toEqual([exportDeparted.id, importArrived.id]);
+  });
+
+  it("makes the day it left the sailing's departure date in the turn that lets it leave, recorded beside the stage (S1-Q2 (b))", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId, { stage: "closed", departureDate: "2026-11-24" });
+    const stage = { kind: "stage", oldAmount: null, newAmount: null, oldNote: "Closed for cargo", newNote: "Departed" };
+    const row = await repo.setStageRecorded(s.id, companyId, "departed", EVA, () => stage, { cancelledStatus: "Cancelled Shipment", markLoaded: () => false, departureOnLeaving: "2026-11-25" });
+    expect(row).toMatchObject({ stage: "departed", departureDate: "2026-11-25" });
+    expect((await recordOf(s.id, companyId)).map((c) => [c.kind, c.oldNote, c.newNote])).toEqual([
+      ["departure", "2026-11-24", "2026-11-25"],
+      ["stage", "Closed for cargo", "Departed"],
+    ]);
+    // A change that does not make it leave moves no date.
+    const back = await repo.setStageRecorded(s.id, companyId, "arrived", EVA, () => ({ ...stage, oldNote: "Departed", newNote: "Arrived" }), { cancelledStatus: "Cancelled Shipment", markLoaded: () => false, departureOnLeaving: "2026-11-26" });
+    expect(back?.departureDate).toBe("2026-11-25");
+  });
+
+  it("starts a link to a sailing that has left with the mark its judge gives, by the one who links (S1-07)", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId, { stage: "departed" });
+    const shipment = randomUUID();
+    expect(await repo.link(s.id, [shipment], companyId, JANA, () => ({ note: "Forgot to link", loadState: "loaded" }))).toBe("linked");
+    expect((await linksOf(companyId))[0]).toMatchObject({ linkedNote: "Forgot to link", loadState: "loaded", loadStateByName: "Jana Nová" });
+  });
+
+  it("names, when Edit sailing is refused, what differs and who changed that - not who last ticked a step (S1-10)", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId, { cutoffDate: "2026-12-01" });
+    const shown = { vessel: s.vessel, voyage: s.voyage, pol: s.pol, pod: s.pod, hub: s.hub, containerType: s.containerType, containerCount: 1, cutoffDate: "2026-12-01", departureDate: null };
+    const facts = (now: CoLoadingSailingRecord) => ({ vessel: now.vessel, voyage: now.voyage, pol: now.pol, pod: now.pod, hub: now.hub, containerType: now.containerType });
+    await repo.setDetailsRecorded(s.id, companyId, { containerCount: 1, cutoffDate: "2026-12-05" }, EVA, (now) => ({ changes: [{ kind: "cutoff", oldAmount: null, newAmount: null, oldNote: "2026-12-01", newNote: "2026-12-05" }], facts: facts(now) }), shown);
+    // Jana ticks a step of the checklist afterwards: she is not who moved the cut-off.
+    await db.insert(changes).values({ companyId, sailingId: s.id, containerNo: 0, kind: "check", oldNote: "", newNote: "Booking sent", changedById: JANA.id, changedByName: JANA.name });
+    const refused = await repo.setDetailsRecorded(s.id, companyId, { containerCount: 1, cutoffDate: "2026-12-02" }, JANA, (now) => ({ changes: [], facts: facts(now) }), shown).catch((err: unknown) => err);
+    expect(refused).toBeInstanceOf(SailingChangedMeanwhile);
+    expect(refused).toMatchObject({ by: "Eva Malá", fields: ["cut-off"] });
   });
 });

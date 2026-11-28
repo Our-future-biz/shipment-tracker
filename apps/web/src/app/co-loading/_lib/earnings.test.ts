@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { estimateMeetsBooked, departureMovedSinceCosts, checksSummary, earningsChecks, unpricedShipments, lead, breakEvenWords, profitGlance, unsoldWords, profitProvisional, amountWords, boxCostWords, boxRateWords, changeWords, earningsNotes, floorWords, trendArrow, trendWords, earningsWarnings, invoicedHint, marginWords, sailingProfitOf, type BoxCostChange, type EarningsAmount, type EarningsRow, type SailingBoxCosts, type SailingEarnings } from "./earnings";
+import type { interfaces } from "@/lib/api/client";
+import { estimateMeetsBooked, departureMovedSinceCosts, checksSummary, earningsChecks, unpricedShipments, lead, breakEvenWords, profitGlance, unsoldWords, profitProvisional, amountWords, boxCostWords, boxRateWords, changeWords, earningsNotes, floorWords, invoicesInWords, trendArrow, trendWords, earningsWarnings, invoicedHint, marginWords, sailingProfitOf, type BoxCostChange, type EarningsAmount, type EarningsRow, type SailingBoxCosts, type SailingEarnings } from "./earnings";
 // The server's own reading of a sailing's profit (shipments lib/coLoadingEarnings): pure, so it runs here
 // beside the header's copy, and the two cannot drift apart unseen.
 import { sailingProfit as serverSailingProfit } from "../../../../../api/services/shipments/lib/coLoadingEarnings";
@@ -213,45 +214,211 @@ describe("box costs in words", () => {
   });
 });
 
-describe("the estimate beside what is booked, passed-on costs and unconfirmed defaults (Owl Council 2, F1, F2, F9)", () => {
-  const withBox = (ownBox: number, masterJob: number, boxCosts = 50000, more: Partial<SailingEarnings> = {}) => {
-    const base = earnings(more);
-    return { ...base, totals: { ...base.totals, ownBox: amt(ownBox), masterJob: amt(masterJob), boxCosts: amt(boxCosts) } };
+// Test Council S2-03: these tests used to set the estimate against everything on the houses' Costs - their own freight
+// and every Master Job share, estimates and passed-on demurrage included - so a red "profit too high" came out where
+// the profit was right. The server's one rule (api lib/coLoadingBooked) reads the Master Job's invoices, kind by kind.
+describe("the estimate beside what is invoiced, passed-on extras and unconfirmed defaults (Owl Council 2, F1, F2, F9; Test Council S2-02, S2-03, S2-05)", () => {
+  type Cost = Partial<interfaces.BoxCostBooking> & { kind: interfaces.BoxCostKind };
+  const cost = (more: Cost): interfaces.BoxCostBooking => ({
+    source: "master_job",
+    state: "not_invoiced",
+    estimate: [],
+    notSet: [],
+    booked: [],
+    estimatedOnMasterJob: [],
+    onExpected: [],
+    toAccrue: [],
+    accruedAtMasterJob: false,
+    estimateValue: null,
+    bookedValue: null,
+    variance: null,
+    shortBy: [],
+    ownInvoiced: [],
+    unvalued: false,
+    alsoOwn: [],
+    ...more,
+  });
+  const booked = (costs: interfaces.BoxCostBooking[], alsoOwn = 0, read = true): interfaces.BoxBooked => ({
+    read,
+    masterJobId: "mj-1",
+    masterJobLeftOut: null,
+    costs,
+    extras: { booked: [], estimated: [] },
+    totals: { estimate: amt(0), booked: amt(0), onExpected: amt(0), toAccrue: amt(0), alsoOwn: amt(alsoOwn), variance: null },
+    missingCurrencies: [],
+  });
+  const withBox = (b: interfaces.BoxBooked | undefined, boxCosts = 50000) => {
+    const base = earnings();
+    return { ...base, totals: { ...base.totals, boxCosts: amt(boxCosts) }, booked: b };
   };
+  const invoicedOcean = (bookedCzk: number, estimateCzk = 50000) =>
+    cost({ kind: "ocean", state: "invoiced", estimateValue: amt(estimateCzk), bookedValue: amt(bookedCzk), variance: amt(bookedCzk - estimateCzk), booked: [{ currency: "EUR", amount: bookedCzk / 25 }] });
 
-  it("says nothing while no box cost is set, and that no invoice is set against the estimate while nothing is booked", () => {
+  it("says nothing while no box cost is set, nor to an API that reads no invoices yet", () => {
     expect(estimateMeetsBooked(earnings())).toBeNull();
-    expect(estimateMeetsBooked(withBox(0, 0))).toEqual({ text: "The box costs (2,000.00 EUR) are estimates typed here. Nothing is on the shipments' own Costs or a Master Job for this box yet, so no invoice has been set against them.", far: false });
+    expect(estimateMeetsBooked(withBox(undefined))).toBeNull();
   });
 
-  it("sets the two side by side, and says so when they are far apart", () => {
-    expect(estimateMeetsBooked(withBox(5000, 46250))).toEqual({
-      text: "Box costs estimated here: 2,000.00 EUR. On the shipments' own Costs for this box (own freight and Master Job shares): 2,050.00 EUR - 50.00 EUR more than estimated.",
+  it("says no invoice is in while only estimates are on the Master Job: an estimate is no invoice (Test Council S2-01)", () => {
+    expect(estimateMeetsBooked(withBox(booked([cost({ kind: "ocean", estimatedOnMasterJob: [{ currency: "EUR", amount: 2000 }] })])))).toEqual({
+      text: "Box costs estimated here: 2,000.00 EUR. Its Master Job carries estimates for this box too, no invoice yet.",
       far: false,
     });
-    const far = estimateMeetsBooked(withBox(0, 62500))!;
+    expect(estimateMeetsBooked(withBox(booked([cost({ kind: "ocean", source: "none" })])))!.text).toBe("Box costs estimated here: 2,000.00 EUR. No invoice for this box is on its Master Job or the shipments' own Costs yet.");
+    expect(estimateMeetsBooked(withBox(booked([], 0, false))))!.toMatchObject({ far: false, text: expect.stringContaining("could not be read") });
+  });
+
+  it("sets each cost invoiced in full against its own estimate, and says so when it is far above it", () => {
+    expect(estimateMeetsBooked(withBox(booked([invoicedOcean(51250)])))).toEqual({
+      text: "Box costs estimated here: 2,000.00 EUR. Invoiced in full: Ocean Freight - 2,050.00 EUR against 2,000.00 EUR estimated, 50.00 EUR more than estimated.",
+      far: false,
+    });
+    const far = estimateMeetsBooked(withBox(booked([invoicedOcean(62500)])))!;
     expect(far.far).toBe(true);
-    expect(far.text).toContain("500.00 EUR more than estimated. Check the estimate: the profit above is too high by that much.");
-    // Less than estimated is said and is never a thing to fix: an invoice may still be to come.
-    expect(estimateMeetsBooked(withBox(0, 6250))).toEqual({
-      text: "Box costs estimated here: 2,000.00 EUR. On the shipments' own Costs for this box (own freight and Master Job shares): 250.00 EUR - 1,750.00 EUR less than estimated so far.",
-      far: false,
-    });
-    expect(estimateMeetsBooked(withBox(0, 50000))!.text).toContain("- the same.");
+    // Review money minor 5: the words used to end "…more than estimated. Check the estimate…"; judged cost by cost now,
+    // they name the cost that is over its own estimate, and by how much.
+    expect(far.text).toContain("500.00 EUR more than estimated. Invoiced well over the estimate: Ocean Freight by 500.00 EUR. Check the estimate: the profit above is too high by that much.");
+    // Less than estimated is said and is never a thing to fix.
+    expect(estimateMeetsBooked(withBox(booked([invoicedOcean(45000)])))!).toMatchObject({ far: false, text: expect.stringContaining("200.00 EUR less than estimated") });
+    // A cost not invoiced yet is no part of the comparison: the ocean freight's invoice does not wait for the destination's.
+    const part = estimateMeetsBooked(withBox(booked([invoicedOcean(50000), cost({ kind: "destination", state: "not_invoiced" }), cost({ kind: "origin", state: "part" })])))!;
+    expect(part.text).toBe("Box costs estimated here: 2,000.00 EUR. Invoiced in full: Ocean Freight - 2,000.00 EUR against 2,000.00 EUR estimated, the same. Partly invoiced: Origin Costs. Not invoiced yet: Destination Costs.");
     // As a thing to fix when far, a note otherwise.
-    expect(earningsChecks(withBox(0, 62500)).some((c) => c.wrong && c.text.startsWith("Box costs estimated here"))).toBe(true);
-    expect(earningsChecks(withBox(0, 50000)).some((c) => !c.wrong && c.text.startsWith("Box costs estimated here"))).toBe(true);
+    expect(earningsChecks(withBox(booked([invoicedOcean(62500)]))).some((c) => c.wrong && c.text.startsWith("Box costs estimated here"))).toBe(true);
+    expect(earningsChecks(withBox(booked([invoicedOcean(50000)]))).some((c) => !c.wrong && c.text.startsWith("Box costs estimated here"))).toBe(true);
   });
 
-  it("names selling that passes a Master Job's costs on, and box costs nobody confirmed", () => {
+  it("says the shipments' own freight apart, as maybe entered twice, and never blames the estimate for it (Test Council S2-03, case 1)", () => {
+    const text = estimateMeetsBooked(withBox(booked([invoicedOcean(50000)], 42500)))!;
+    expect(text).toEqual({
+      text: "Box costs estimated here: 2,000.00 EUR. Invoiced in full: Ocean Freight - 2,000.00 EUR against 2,000.00 EUR estimated, the same. Also on the shipments' own Costs for this box: 1,700.00 EUR. Check it is not entered twice.",
+      far: false,
+    });
+  });
+
+  it("flags a cost estimated at 0 that is invoiced (Test Council S2-03, case 4)", () => {
+    expect(estimateMeetsBooked(withBox(booked([invoicedOcean(20000, 0)]), 0))!.far).toBe(true);
+  });
+
+  // Review money minor 5: the check was made on the sum of the invoiced costs, so a cost estimated at 0 and invoiced hid
+  // among the others, and two costs off in opposite directions cancelled out.
+  it("judges 'profit too high' cost by cost, each against its own estimate", () => {
+    const invoiced = (kind: interfaces.BoxCostKind, bookedCzk: number, estimateCzk: number) =>
+      cost({ kind, state: "invoiced", estimateValue: amt(estimateCzk), bookedValue: amt(bookedCzk), variance: amt(bookedCzk - estimateCzk), booked: [{ currency: "CZK", amount: bookedCzk }] });
+    // Origin estimated at 0 and invoiced 3,000 CZK, beside ocean freight and destination at their estimates: 3,000 CZK
+    // is under a tenth of the 46,000 CZK together, but Origin is as far off as can be.
+    const origin = estimateMeetsBooked(withBox(booked([invoiced("origin", 3000, 0), invoiced("ocean", 37000, 37000), invoiced("destination", 9000, 9000)]), 46000))!;
+    expect(origin.far).toBe(true);
+    expect(origin.text).toContain("Invoiced well over the estimate: Origin Costs by 120.00 EUR.");
+    // Ocean freight a fifth over its estimate, destination a fifth under: the sum is the same, the ocean freight's estimate is wrong.
+    const opposite = estimateMeetsBooked(withBox(booked([invoiced("ocean", 30000, 25000), invoiced("destination", 20000, 25000)]), 50000))!;
+    expect(opposite.far).toBe(true);
+    expect(opposite.text).toContain("the same. Invoiced well over the estimate: Ocean Freight by 200.00 EUR.");
+    // Each within a tenth of its own: no flag.
+    expect(estimateMeetsBooked(withBox(booked([invoiced("ocean", 26000, 25000), invoiced("destination", 24000, 25000)]), 50000))!.far).toBe(false);
+  });
+
+  // Review money M1: a cost whose invoices are far below its estimate was "Invoiced in full … less than estimated": the
+  // container whose invoice had not come, or the supplier who had not invoiced, read as a saving.
+  it("never says 'invoiced in full' of a cost invoiced far below its estimate, and says the last invoice may still be to come", () => {
+    const short = cost({
+      kind: "ocean",
+      state: "part",
+      estimate: [{ currency: "USD", amount: 3700 }],
+      booked: [{ currency: "USD", amount: 1850 }],
+      estimateValue: amt(74000),
+      bookedValue: amt(37000),
+      shortBy: [{ currency: "USD", amount: 1850 }],
+      toAccrue: [{ currency: "USD", amount: 1850 }],
+    });
+    const destination = cost({ kind: "destination", state: "invoiced", estimateValue: amt(18000), bookedValue: amt(18000), variance: amt(0), booked: [{ currency: "CZK", amount: 18000 }] });
+    const words = estimateMeetsBooked(withBox(booked([short, destination]), 92000))!;
+    expect(words.text).toBe(
+      "Box costs estimated here: 3,680.00 EUR. Invoiced in full: Destination Costs - 720.00 EUR against 720.00 EUR estimated, the same. Ocean Freight invoiced 1,850.00 USD below the estimate - 1,850.00 USD against 3,700.00 USD: check the last invoice is in. Until it is, the rest is to accrue.",
+    );
+    expect(words.far).toBe(false);
+    // Only it: not "Partly invoiced", not "Invoiced in full".
+    expect(estimateMeetsBooked(withBox(booked([short]), 74000))!.text).not.toMatch(/Invoiced in full|Partly invoiced|No invoice/);
+  });
+
+  // Review 2 money minors 1, 2, and a Master Job that could not be told: what the shortfall rule now reads beside the houses' invoices and the rates, said on Earnings.
+  it("names a house's invoiced line counted toward a cost, a cost not set against its estimate for want of a rate, and a Master Job not told", () => {
+    const onHouse = cost({ kind: "ocean", state: "invoiced", estimateValue: amt(74000), bookedValue: amt(74000), variance: amt(0), booked: [{ currency: "USD", amount: 3700 }], ownInvoiced: [{ currency: "USD", amount: 1850 }] });
+    expect(estimateMeetsBooked(withBox(booked([onHouse]), 74000))!.text).toBe(
+      "Box costs estimated here: 2,960.00 EUR. Invoiced in full: Ocean Freight - 2,960.00 EUR against 2,960.00 EUR estimated, the same. Of Ocean Freight's invoices, 1,850.00 USD is on the shipments' own Costs: check it is not entered twice.",
+    );
+    const unvalued = cost({ kind: "ocean", state: "invoiced", booked: [{ currency: "CZK", amount: 20000 }], unvalued: true });
+    expect(estimateMeetsBooked(withBox(booked([unvalued])))!).toEqual({
+      text: "Box costs estimated here: 2,000.00 EUR. Invoiced, not set against its estimate for want of an exchange rate: Ocean Freight - 20,000.00 CZK. It may still be short: try again once the rates can be read.",
+      far: false,
+    });
+    expect(estimateMeetsBooked(withBox({ ...booked([], 0, false), masterJobId: null, masterJobLeftOut: "not_read" }))!.text).toBe(
+      "Box costs estimated here: 2,000.00 EUR. Its Master Job could not be read just now, so the estimate is not set against what is invoiced. Try again in a moment.",
+    );
+  });
+
+  // Review 2 money M2 (the owner's answer "Yes, add the tick"): Earnings says a manager's "All invoices are in" in words.
+  it("says a cost a manager ticked \"All invoices are in\": who, when and its difference, not accrued - or that its invoices changed since", () => {
+    const TICK = { byName: "Jana Nová", at: "2026-11-27T09:00:00.000Z", invoiced: [{ currency: "USD", amount: 1300 }] };
+    const ticked = cost({
+      kind: "ocean",
+      state: "invoiced",
+      estimate: [{ currency: "USD", amount: 1850 }],
+      booked: [{ currency: "USD", amount: 1300 }],
+      estimateValue: amt(37000),
+      bookedValue: amt(26000),
+      variance: amt(-11000),
+      invoicesIn: { ...TICK, lapsed: false },
+    });
+    expect(invoicesInWords(ticked)).toBe("Ocean Freight: all invoices are in (Jana Nová, 27.11.2026): 550.00 USD under the estimate, not accrued.");
+    expect(estimateMeetsBooked(withBox(booked([ticked]), 37000))!.text).toBe(
+      "Box costs estimated here: 1,480.00 EUR. Invoiced in full: Ocean Freight - 1,040.00 EUR against 1,480.00 EUR estimated, 440.00 EUR less than estimated. Ocean Freight: all invoices are in (Jana Nová, 27.11.2026): 550.00 USD under the estimate, not accrued.",
+    );
+    // In other currencies than the estimate's: the difference in the main figure.
+    expect(invoicesInWords({ ...ticked, booked: [{ currency: "CZK", amount: 26000 }] })).toBe("Ocean Freight: all invoices are in (Jana Nová, 27.11.2026): 440.00 EUR under the estimate, not accrued.");
+    expect(invoicesInWords({ ...ticked, invoicesIn: { ...TICK, lapsed: true } })).toBe("The invoices of Ocean Freight changed since Jana Nová ticked All invoices are in on 27.11.2026: tick it again if they are all in.");
+    expect(invoicesInWords(cost({ kind: "ocean" }))).toBe("");
+  });
+
+  it("words a tick and an Undo in the record of changes (Review 2 money M2)", () => {
+    const change = (oldNote: string, newNote: string): BoxCostChange => ({ id: "c1", containerNo: 0, kind: "invoices_in", oldAmount: null, oldCurrency: "", oldNote, newAmount: null, newCurrency: "", newNote, changedByName: "Jana Nová", changedAt: "2026-11-27T09:00:00Z" });
+    expect(changeWords(change("", "Ocean Freight: invoices 1,300.00 USD"), false)).toBe('"All invoices are in" ticked - Ocean Freight: invoices 1,300.00 USD');
+    expect(changeWords(change("Ocean Freight: invoices 1,300.00 USD", "Ocean Freight: invoices 1,850.00 USD"), false)).toBe('"All invoices are in" ticked again - Ocean Freight: invoices 1,850.00 USD');
+    expect(changeWords(change("Ocean Freight: invoices 1,300.00 USD", ""), false)).toBe('"All invoices are in" taken back - Ocean Freight: invoices 1,300.00 USD');
+  });
+
+  it("says a sailing with no Master Job of its own reads none, and why (Review money minor 1)", () => {
+    const leftOut = (why: "other_sailing" | "not_all") => estimateMeetsBooked(withBox({ ...booked([cost({ kind: "ocean", source: "none" })]), masterJobId: null, masterJobLeftOut: why }))!.text;
+    expect(leftOut("other_sailing")).toBe(
+      "Box costs estimated here: 2,000.00 EUR. This sailing has no Master Job of its own, and its shipments are on another sailing's: that one's invoices are not read for this box. Give the sailing its own Master Job on Linked shipments, or take the shipments off the other one. No invoice for this box is on its Master Job or the shipments' own Costs yet.",
+    );
+    expect(leftOut("not_all")).toContain("its shipments are not all on one: no Master Job's invoices are read for this box. Link the box's Master Job to the sailing on Linked shipments.");
+  });
+
+  it("names selling that passes a Master Job's extras on by what it earns over their cost, and each cost nobody confirmed", () => {
     const passed = earnings();
-    const checks = earningsChecks({ ...passed, totals: { ...passed.totals, passedOn: amt(20000) }, unconfirmedContainers: [1] });
+    const checks = earningsChecks({ ...passed, totals: { ...passed.totals, passedOn: amt(25000), passedOnCost: amt(20000) }, unconfirmedLines: [{ containerNo: 1, kind: "origin" }, { containerNo: 1, kind: "destination" }], unconfirmedContainers: [1] });
     expect(checks.map((c) => c.text)).toEqual([
-      "Selling of 800.00 EUR passes a Master Job's costs on to the shipments. It is left out of the revenue here, as those costs are left out too.",
-      "The box costs are the service's defaults: nobody has confirmed them for this sailing. Save them once they are checked.",
+      "Selling of 1,000.00 EUR passes a Master Job's extras on to the shipments: demurrage, detention, storage and the like, which the box costs do not include. It counts in the revenue only by what it earns over their cost of 800.00 EUR.",
+      'Origin Costs, Destination Costs are the service\'s defaults: nobody has confirmed them for this sailing. Check them in Change costs and press "Confirm as they are", or change them.',
     ]);
     expect(checks.every((c) => !c.wrong)).toBe(true);
-    expect(earningsChecks({ ...passed, totals: { ...passed.totals, passedOn: amt(0) }, unconfirmedContainers: [] })).toEqual([]);
+    // An answer that names the containers only, from before each cost was judged by itself.
+    expect(earningsChecks({ ...passed, unconfirmedContainers: [1] }).map((c) => c.text)).toEqual(["The box costs are the service's defaults: nobody has confirmed them for this sailing. Save them once they are checked."]);
+    expect(earningsChecks({ ...passed, totals: { ...passed.totals, passedOn: amt(0) }, unconfirmedLines: [], unconfirmedContainers: [] })).toEqual([]);
+  });
+
+  it("reads a web deployed a moment before its API, which sends no passed-on total, without breaking (Test Council S2-17)", () => {
+    const old = earnings();
+    const totals: Partial<SailingEarnings["totals"]> = { ...old.totals };
+    delete totals.passedOn;
+    expect(() => earningsChecks({ ...old, totals: totals as SailingEarnings["totals"] })).not.toThrow();
+    expect(earningsChecks({ ...old, totals: totals as SailingEarnings["totals"] })).toEqual([]);
+  });
+
+  it("says a default confirmed as it was in the record of changes (Test Council S2-05)", () => {
+    const confirmed: BoxCostChange = { id: "1", containerNo: 1, kind: "origin", oldAmount: 100, oldCurrency: "EUR", oldNote: "Service default", newAmount: 100, newCurrency: "EUR", newNote: "Service default", changedByName: "Jana", changedAt: "2026-11-27T10:00:00Z" };
+    expect(changeWords(confirmed, false)).toBe("Origin Costs: 100.00 EUR confirmed as it was");
   });
 });
 
@@ -526,6 +693,9 @@ describe("the service's minimum and its trend (Council Outlay 14, B4 and B5)", (
     expect(trendWords(base)).toBe("Last 8 sailings: average fill 62%, average profit 1,240.00 EUR, 2 below break-even.");
     expect(trendWords({ ...base, profitKnown: 5, breakEvenKnown: 6 })).toBe("Last 8 sailings: average fill 62%, average profit 1,240.00 EUR (of 5 known), 2 below break-even (of 6 known).");
     expect(trendWords({ sailings: [null], averageFillPct: null, averageProfitEur: null, profitKnown: 0, belowBreakEven: 0, breakEvenKnown: 0 })).toBe("Last sailing: fill not known, profit not known, break-even not known.");
+    // Boxes that most likely never sailed are left out, and said (Test Council S2-07).
+    expect(trendWords({ ...base, notSailed: 1 })).toBe("Last 8 sailings: average fill 62%, average profit 1,240.00 EUR, 2 below break-even. 1 sailing that most likely never sailed is left out.");
+    expect(trendWords({ sailings: [], averageFillPct: null, averageProfitEur: null, profitKnown: 0, belowBreakEven: 0, breakEvenKnown: 0, notSailed: 2 })).toBe("No sailing of this service has left yet. 2 sailings that most likely never sailed are left out.");
     expect(trendWords({ ...base, sailings: [] })).toBe("No sailing of this service has left yet.");
     // An average that rounds to nothing is no loss: never "-0.00 EUR".
     expect(trendWords({ ...base, averageProfitEur: -0 })).toBe("Last 8 sailings: average fill 62%, average profit 0.00 EUR, 2 below break-even.");

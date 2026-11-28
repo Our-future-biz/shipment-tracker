@@ -29,13 +29,16 @@ interface BoxCostsModalProps {
   /** "40' HC", for the title; and whether the sailing has more than one container. */
   containerType: string;
   several: boolean;
+  /** The costs of this container that are still the service's defaults: nobody has confirmed them (Test Council S2-05). */
+  unconfirmed?: BoxCostKind[];
 }
 
 // "Set costs": one container's Origin Costs, Ocean Freight and Destination Costs (Council Outlay 13).
 // Each is an estimate in its own currency, with a note; an empty amount means "not set", 0 means
 // "known to cost nothing". Managers and admins set them, also on a closed service, and every change
-// is kept in the record of changes.
-export function BoxCostsModal({ open, onClose, sailingId, container, containerType, several }: BoxCostsModalProps) {
+// is kept in the record of changes. The service's defaults a new sailing starts with are confirmed as
+// they are, unchanged, with "Confirm as they are" (Test Council S2-05): a save confirms only what it changes.
+export function BoxCostsModal({ open, onClose, sailingId, container, containerType, several, unconfirmed = [] }: BoxCostsModalProps) {
   const save = useSailingBoxCosts(sailingId);
   const message = useMessages();
   const stored = container.lines.map(lineOf);
@@ -74,6 +77,17 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
       message.error(apiErrorMessage(err));
     }
   };
+  // Nothing typed, and defaults nobody has confirmed: they can be confirmed as they are.
+  const confirmable = !dirty && unconfirmed.length > 0;
+  const handleConfirm = async () => {
+    try {
+      await save.mutateAsync({ containerNo: container.containerNo, lines: opened, expected: opened, confirm: true });
+      message.success(`Costs of ${name} confirmed`);
+      onClose();
+    } catch (err) {
+      message.error(apiErrorMessage(err));
+    }
+  };
 
   return (
     <AppModal
@@ -91,9 +105,15 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
           <Button onClick={close} disabled={save.isPending}>
             {leaving ? "Discard" : "Cancel"}
           </Button>
-          <Button type="primary" loading={save.isPending} disabled={!dirty} onClick={handleSave}>
-            Save
-          </Button>
+          {confirmable ? (
+            <Button type="primary" loading={save.isPending} onClick={handleConfirm}>
+              Confirm as they are
+            </Button>
+          ) : (
+            <Button type="primary" loading={save.isPending} disabled={!dirty} onClick={handleSave}>
+              Save
+            </Button>
+          )}
         </div>
       }
     >
@@ -137,6 +157,12 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
             />
           </fieldset>
         ))}
+        {unconfirmed.length > 0 && (
+          <p className="m-0 text-[13px] text-slate-700" role="status">
+            {unconfirmed.map((k) => BOX_COST_LABEL[k]).join(", ")} {unconfirmed.length === 1 ? "is the service's default" : "are the service's defaults"}: nobody has confirmed{" "}
+            {unconfirmed.length === 1 ? "it" : "them"} for this sailing. Change what is wrong, or confirm {unconfirmed.length === 1 ? "it" : "them"} as {unconfirmed.length === 1 ? "it is" : "they are"}.
+          </p>
+        )}
         <p className={`${HINT} m-0`}>
           Leave empty what you do not know yet. Type 0 if there is no cost. Every change is recorded with your name. The trunk haul to the hub belongs under Origin Costs, not on
           the shipments.

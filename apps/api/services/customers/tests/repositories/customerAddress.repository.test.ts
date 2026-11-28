@@ -203,6 +203,31 @@ describe("the customer's seat follows its Registered address", () => {
     expect(fake.state.addressWrites).toHaveLength(1); // only the delete's attempt; the update stopped at the read
     expect(fake.state.customerWrites).toEqual([]);
   });
+
+  // Review money minor 11 (Test Council S2-14): a company whose seat moves to another country after a clear
+  // screening is due to be screened again, as after a new name or VAT number - judged in the seat's own write.
+  it("a seat in another country takes the result off a clear screening, in the same write; another result stays", async () => {
+    fake.state.before = [{ types: ["Registered"] }];
+    fake.state.address = address({ street: "Wittelsbacherplatz 2", city: "München", postalCode: "80333", country: "DE" });
+    fake.state.seat = [seatOf(fake.state.address)];
+    await customerAddressRepository.updateWithSeat("a1", COMPANY, { street: "Wittelsbacherplatz 2", city: "München", postalCode: "80333", country: "DE" });
+    const set = fake.state.customerWrites[0]!.set;
+    expect(set).toMatchObject({ country: "DE" });
+    const { sql, params } = new PgDialect().sqlToQuery(set.screeningResult as SQL);
+    // Only a clear screening, and only when the stored country (a blank one is CZ) is not the new one.
+    expect(sql).toBe(`case when "customer"."screening_result" = 'clear' and coalesce(nullif(upper(btrim("customer"."country")), ''), 'CZ') <> $1 then '' else "customer"."screening_result" end`);
+    expect(params).toEqual(["DE"]);
+    // The new country is compared as a screening reads it.
+    fake.state.seat = [seatOf(address({ country: " de " }))];
+    await customerAddressRepository.updateWithSeat("a1", COMPANY, { country: " de " });
+    expect(new PgDialect().sqlToQuery(fake.state.customerWrites[1]!.set.screeningResult as SQL).params).toEqual(["DE"]);
+  });
+
+  it("a seat written without a country - the Registered address deleted - leaves the screening as it is", async () => {
+    fake.state.address = address();
+    await customerAddressRepository.softDeleteWithSeat("a1", COMPANY);
+    expect(fake.state.customerWrites[0]!.set).not.toHaveProperty("screeningResult");
+  });
 });
 
 describe("a Pickup / Delivery address's site", () => {

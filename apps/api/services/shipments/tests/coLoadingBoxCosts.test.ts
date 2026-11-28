@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoxUtilizationRow } from "../interfaces/interfaces";
-import { boxCostChanges, boxCostsChangedBy, boxCostsOf, checkBoxCosts, sailingDetailChanges, shareCents, type BoxCostStored } from "../lib/coLoadingBoxCosts";
+import { boxCostChanges, boxCostsChangedBy, boxCostsOf, boxCostsToConfirm, checkBoxCosts, sailingDetailChanges, shareCents, type BoxCostStored } from "../lib/coLoadingBoxCosts";
 import { profitProvisional, sailingEarnings, sailingProfit, type ShipmentMoney } from "../lib/coLoadingEarnings";
 
 const cost = (containerNo: number, kind: string, amount: number | null, currency = "EUR", note = ""): BoxCostStored => ({ containerNo, kind, amount, currency, note });
@@ -63,6 +63,21 @@ describe("the record of changes", () => {
   });
   it("tells 0 from not set", () => {
     expect(boxCostChanges([cost(1, "ocean", null)], next(0))).toHaveLength(1);
+  });
+});
+
+describe("\"Confirm as they are\" (Test Council S2-05)", () => {
+  const line = (kind: string, amount: number | null, updatedById: string | null) => ({ kind, amount, currency: "EUR", note: "Service default", updatedById });
+  const sent = (kind: string, amount: number | null) => ({ kind, amount, currency: "EUR", note: "Service default" });
+
+  it("confirms the defaults sent as they are stored, which nobody set yet", () => {
+    const stored = [line("origin", 100, null), line("ocean", 2000, null), line("destination", 300, "u-eva")];
+    expect(boxCostsToConfirm(stored, [sent("origin", 100), sent("ocean", 2000), sent("destination", 300)]).map((l) => l.kind)).toEqual(["origin", "ocean"]);
+  });
+
+  it("leaves a line changed now - its change confirms it - a cost not set, and a line not stored", () => {
+    const stored = [line("origin", 100, null), line("ocean", null, null)];
+    expect(boxCostsToConfirm(stored, [sent("origin", 150), sent("ocean", null), sent("destination", 300)])).toEqual([]);
   });
 });
 

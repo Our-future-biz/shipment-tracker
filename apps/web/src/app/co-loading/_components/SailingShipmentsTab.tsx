@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Button, Checkbox, Dropdown, Input, Modal, Space, Spin, Tooltip } from "antd";
+import { Button, Checkbox, Dropdown, Input, Modal, Radio, Space, Spin, Tooltip } from "antd";
 import {
   CopyOutlined,
   DisconnectOutlined,
@@ -17,7 +17,7 @@ import {
 import { apiErrorMessage } from "@/lib/api";
 import { useDebounced } from "@/hooks/useDebounced";
 import { useShipments, type ShipmentItem } from "@/hooks/useShipments";
-import { useCoLoadingSailings, useSailingCandidates, useSailingMasterJob, useSailingRemoved, useSailingShipmentFacts, useSailingShipmentLinks, useSailingUtilization, type CoLoadingSailing } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingSailings, useSailingCandidates, useSailingMasterJob, useSailingRemoved, useSailingShipmentFacts, useSailingShipmentLinks, useSailingUtilization, useShipmentsScreening, type CoLoadingSailing } from "@/hooks/useCoLoadingServices";
 import { linkedCount } from "@/app/shipments/_components/MasterJobDialog";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
@@ -30,9 +30,13 @@ import { useMessages } from "@/lib/toast";
 import { ADD_BTN, EMPTY_STATE, HINT, LINK, MODAL_TITLE, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 import { sinceLinkedWords, boxCargoOf, cutoffWarning, oddInBox, oddWarning, overfillWarning, removedReasonWords, tableCbm, tableKg, type BoxUtilization } from "../_lib/boxUtilization";
 import { downloadCsv } from "@/lib/csv";
-import { loadListCells, loadListFileName, loadListOf, manifestCells, manifestsOf } from "../_lib/loadList";
+import { loadListCells, loadListFileName, loadListOf, manifestCells, manifestNotReady, manifestsOf } from "../_lib/loadList";
 import { downloadLoadListPdf } from "../_lib/loadListPdf";
-import { LOAD_STATE_HINT, LOAD_STATE_LABEL, LOAD_STATE_TONE, LOAD_STATES, loadStateOf, marksLine, moveWords, type LoadState } from "../_lib/loadState";
+import { LOAD_STATE_HINT, LOAD_STATE_LABEL, LOAD_STATE_TONE, LOAD_STATES, loadStateOf, marksAllowed, marksLine, moveWords, type LoadState } from "../_lib/loadState";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { canManageServices } from "../_lib/services";
+import { ShortShippedModal } from "./ShortShippedModal";
+import { linkScreeningWarning, shipmentScreeningMark, type ShipmentScreening } from "../_lib/attention";
 import { linkNeedsReason, nextSailingAfter, SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf, statusBeforeDeparture } from "../_lib/sailings";
 import { copyResultWords, differsWords } from "../_lib/shipmentFacts";
 import { CopyToShipmentsModal } from "./CopyToShipmentsModal";
@@ -124,10 +128,18 @@ export function SailingShipmentsTab({
   const marks = marksLine(box?.rows ?? []);
   // Left behind and still on a sailing that has left: to move on to a sailing still to come.
   const leftBehind = stageHasLeft(sailing) ? linked.filter((s) => partOf.get(s.id)?.counted && loadStateOf(partOf.get(s.id)) === "short_shipped") : [];
+  // Short-shipped while on the sailing's Master Job: asked first whether to take it off (Test Council S1-01).
+  const [shortShipping, setShortShipping] = useState<{ ids: string[]; what: string } | null>(null);
+  const markNow = async (shipmentIds: string[], state: LoadState, what: string, leaveMasterJob?: boolean) => {
+    const answer = await mark.mutateAsync({ shipmentIds, state, leaveMasterJob });
+    message.success(`${what} marked ${LOAD_STATE_LABEL[state]}${answer.leftMasterJob ? ` · ${answer.leftMasterJob} taken off the Master Job` : ""}`);
+    for (const note of answer.notes ?? []) message.warning(note);
+  };
   const setMark = async (shipmentIds: string[], state: LoadState, what: string) => {
+    const onMasterJob = new Set((masterJobData?.shipments ?? []).filter((r) => r.place === "on").map((r) => r.shipmentId));
+    if (state === "short_shipped" && masterJobData?.masterJob && shipmentIds.some((id) => onMasterJob.has(id))) return setShortShipping({ ids: shipmentIds, what });
     try {
-      await mark.mutateAsync({ shipmentIds, state });
-      message.success(`${what} marked ${LOAD_STATE_LABEL[state]}`);
+      await markNow(shipmentIds, state, what);
     } catch (err) {
       message.error(apiErrorMessage(err));
     }
@@ -139,10 +151,14 @@ export function SailingShipmentsTab({
     message.success(words.done);
     for (const note of words.notes) message.warning(note);
   };
+  // Once the sailing has left, Booked and In hub are a manager's (Test Council S1-06); the server judges the same.
+  const { user } = useAuth();
+  const allowedMarks = marksAllowed(sailing, canManageServices(user?.role));
   const markItems = LOAD_STATES.map((state) => ({
     key: state,
+    disabled: !allowedMarks.includes(state),
     label: (
-      <span>
+      <span title={allowedMarks.includes(state) ? undefined : "The sailing has left: only managers and admins set a shipment back to this."}>
         {LOAD_STATE_LABEL[state]} <span className="text-[12px] text-slate-500">· {LOAD_STATE_HINT[state]}</span>
       </span>
     ),
@@ -174,12 +190,18 @@ export function SailingShipmentsTab({
   const [copying, setCopying] = useState(false);
   const [listBusy, setListBusy] = useState(false);
   // The sailing's Master Job: the manifest is one list per container of it (Owl Council 2, L12 / C8).
-  const { data: masterJobData } = useSailingMasterJob(sailing.id);
+  const { data: masterJobData, isError: masterJobFailed } = useSailingMasterJob(sailing.id);
+  // Made only once the Master Job's read has answered (Test Council S2-13): why not yet, or null.
+  const manifestUnready = manifestNotReady({ answered: !!masterJobData, failed: masterJobFailed });
   // A house's manifest line: ready, or what it still lacks - read from the same model the lists are made from.
   const manifestOf = new Map(box ? loadListOf(sailing, serviceLabel, linked, box.rows, businessToday(), formatDate).rows.map((r) => [r.jobNumber, r.missing]) : []);
   // The load list (A8) is made from what is on screen: the shipments' own fields and the box's figures.
   const makeList = async (kind: "pdf" | "csv" | "manifestPdf" | "manifestCsv") => {
     if (!box) return;
+    if (kind.startsWith("manifest") && !masterJobData) {
+      message.error(`The manifest cannot be made yet: ${manifestUnready}. Try again in a moment.`);
+      return;
+    }
     const list = loadListOf(sailing, serviceLabel, linked, box.rows, businessToday(), formatDate);
     const manifests = kind.startsWith("manifest") ? manifestsOf(sailing, serviceLabel, linked, box.rows, masterJobData?.masterJob ?? null, businessToday(), formatDate) : [];
     setListBusy(true);
@@ -221,8 +243,9 @@ export function SailingShipmentsTab({
                 { key: "csv", label: "Excel (CSV file)" },
                 { type: "divider" },
                 // One list per container of the Master Job, with its number, seal, Master B/L, House B/Ls, HS codes and prepaid / collect. Nothing is filed from the app.
-                { key: "manifestPdf", label: "Manifest PDF (a list per container)" },
-                { key: "manifestCsv", label: "Manifest, Excel (CSV file)" },
+                // Not until the Master Job is read (Test Council S2-13).
+                { key: "manifestPdf", disabled: !!manifestUnready, label: manifestUnready ? `Manifest PDF - ${manifestUnready}` : "Manifest PDF (a list per container)" },
+                { key: "manifestCsv", disabled: !!manifestUnready, label: manifestUnready ? `Manifest, Excel - ${manifestUnready}` : "Manifest, Excel (CSV file)" },
               ],
               onClick: ({ key }) => void makeList(key as "pdf" | "csv" | "manifestPdf" | "manifestCsv"),
             }}
@@ -543,10 +566,24 @@ export function SailingShipmentsTab({
         sailing={sailing}
         what={toRemove?.jobNumber ?? ""}
         removing={unlink.isPending}
-        onRemove={async (reason) => {
+        onRemove={async (reason, leaveMasterJob) => {
           if (!toRemove) return;
-          await unlink.mutateAsync({ shipmentId: toRemove.id, reason });
-          message.success(`${toRemove.jobNumber} removed from ${name}`);
+          const answer = await unlink.mutateAsync({ shipmentId: toRemove.id, reason, leaveMasterJob });
+          message.success(`${toRemove.jobNumber} removed from ${name}${answer.leftMasterJob ? " and its Master Job" : ""}`);
+          for (const note of answer.notes ?? []) message.warning(note);
+        }}
+      />
+      {/* Short-shipped while on the sailing's Master Job: off it too, unless unticked (Test Council S1-01). */}
+      <ShortShippedModal
+        open={!!shortShipping}
+        onClose={() => setShortShipping(null)}
+        what={shortShipping?.what ?? ""}
+        several={(shortShipping?.ids.length ?? 0) > 1}
+        masterJob={masterJobData?.masterJob?.mczNumber ?? ""}
+        marking={mark.isPending}
+        onMark={async (leaveMasterJob) => {
+          if (!shortShipping) return;
+          await markNow(shortShipping.ids, "short_shipped", shortShipping.what, leaveMasterJob);
         }}
       />
       <MoveShipmentModal
@@ -581,9 +618,10 @@ export function SailingShipmentsTab({
         what={ticked.length === 1 ? "1 shipment" : `${ticked.length} shipments`}
         several={ticked.length > 1}
         removing={unlinkMany.isPending}
-        onRemove={async (reason) => {
-          const { removed: gone } = await unlinkMany.mutateAsync({ shipmentIds: ticked, reason });
-          message.success(`${linkedCount(gone)} removed from ${name}`);
+        onRemove={async (reason, leaveMasterJob) => {
+          const answer = await unlinkMany.mutateAsync({ shipmentIds: ticked, reason, leaveMasterJob });
+          message.success(`${linkedCount(answer.removed)} removed from ${name}${answer.leftMasterJob ? ` · ${answer.leftMasterJob} taken off the Master Job` : ""}`);
+          for (const note of answer.notes ?? []) message.warning(note);
           setTicked([]);
         }}
       />
@@ -608,9 +646,12 @@ export function SailingShipmentsTab({
         box={box}
         onClose={() => setPicking(false)}
         lateStage={linkNeedsReason(sailing) ? SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase() : null}
-        onLink={async (ids, reason) => {
-          await link.mutateAsync({ shipmentIds: ids, reason });
+        hasLeft={stageHasLeft(sailing)}
+        onLink={async (ids, reason, loadState) => {
+          const answer = await link.mutateAsync({ shipmentIds: ids, reason, loadState });
           message.success(`Linked ${linkedCount(ids.length)} to ${name}`);
+          // What could not be written with it - an ATD refused by its own rule, another Master Job's - stays to be read, as the marks' does (Review R1-m5).
+          for (const note of answer.notes ?? []) message.warning(note);
         }}
       />
     </SectionCard>
@@ -629,10 +670,13 @@ function LinkSailingShipmentsModal({
   box,
   cutoff,
   lateStage,
+  hasLeft,
   onClose,
   onLink,
 }: {
   open: boolean;
+  /** The sailing has left: linking asks whether the shipments sailed on it (Test Council S1-07). */
+  hasLeft: boolean;
   /** The sailing is closed for cargo or at a later stage, in words ("closed for cargo"): linking then asks why. Null while it is open. */
   lateStage: string | null;
   /** The remark when the sailing's cut-off has passed; null otherwise. */
@@ -643,23 +687,32 @@ function LinkSailingShipmentsModal({
   /** The box as it stands, to warn before a link would overfill it; null while it is read. */
   box: BoxUtilization | null;
   onClose: () => void;
-  onLink: (shipmentIds: string[], reason?: string) => Promise<void>;
+  onLink: (shipmentIds: string[], reason?: string, loadState?: "loaded" | "short_shipped") => Promise<void>;
 }) {
   const message = useMessages();
   const [query, setQuery] = useState("");
   const [reason, setReason] = useState("");
+  // On a sailing that has left, whether these shipments sailed on it: a link then starts Loaded or Short-shipped, so it
+  // is on "Sailed", its customer is told and it gets the departure date - not left "Booked" for ever (Test Council S1-07).
+  const [sailed, setSailed] = useState<"loaded" | "short_shipped" | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  // What each ticked shipment would add to the box, kept by id: a tick stays through a new search.
-  const [cargoOf, setCargoOf] = useState<Record<string, { weightKg: number; volumeCbm: number; odd: string | null }>>({});
+  // What each ticked shipment would add to the box, kept by id: a tick stays through a new search. With its
+  // job number and its parties' screening as read when it was ticked (Test Council S2-Q2).
+  const [cargoOf, setCargoOf] = useState<Record<string, { weightKg: number; volumeCbm: number; odd: string | null; jobNumber: string; screening: ShipmentScreening | null }>>({});
   const [linking, setLinking] = useState(false);
   const search = useDebounced(query, 300);
   const results = useSailingCandidates(serviceName, search, open);
   const candidates = results.candidates;
+  // The parties' sanctions screening beside each shipment offered, before it goes in the box (Test Council S2-Q2).
+  const screening = useShipmentsScreening(
+    candidates.map((s) => s.id),
+    open,
+  );
   const toggle = (s: ShipmentItem) => {
     setSelected((prev) => (prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id]));
     // What the box will count of it: its Dimensions lines first, then its typed totals.
     const { weightKg, volumeCbm } = boxCargoOf(s);
-    setCargoOf((prev) => ({ ...prev, [s.id]: { weightKg, volumeCbm, odd: oddInBox(serviceMode, s) } }));
+    setCargoOf((prev) => ({ ...prev, [s.id]: { weightKg, volumeCbm, odd: oddInBox(serviceMode, s), jobNumber: s.jobNumber, screening: screening.byShipment.get(s.id) ?? null } }));
   };
   // A warning only: the overflow is the user's decision.
   const warning = box
@@ -671,19 +724,25 @@ function LinkSailingShipmentsModal({
     : null;
   // A shipment of another kind than the box is for (another mode, a container of its own) is not linked: the server refuses it (K3).
   const odd = oddWarning(selected.flatMap((id) => cargoOf[id]?.odd ?? []));
+  // A ticked shipment carrying a party that matched in screening, or a screening not read: said, the decision is the user's (Test Council S2-Q2).
+  const screeningWarning = linkScreeningWarning(
+    selected.map((id) => ({ jobNumber: cargoOf[id]?.jobNumber ?? id, screening: screening.byShipment.get(id) ?? cargoOf[id]?.screening ?? null })),
+    screening.read && !screening.isError,
+  );
 
   const close = () => {
     setQuery("");
     setSelected([]);
     setCargoOf({});
     setReason("");
+    setSailed(null);
     onClose();
   };
   const handleLink = async () => {
     if (selected.length === 0 || linking) return;
     setLinking(true);
     try {
-      await onLink(selected, lateStage ? reason.trim() : undefined);
+      await onLink(selected, lateStage ? reason.trim() : undefined, hasLeft && sailed ? sailed : undefined);
       close();
     } catch (err) {
       message.error(`Linking the shipments failed: ${apiErrorMessage(err)}`);
@@ -706,7 +765,7 @@ function LinkSailingShipmentsModal({
             <Button onClick={close}>Cancel</Button>
             <Button
               type="primary"
-              disabled={selected.length === 0 || odd !== null || (lateStage !== null && !reason.trim())}
+              disabled={selected.length === 0 || odd !== null || (lateStage !== null && !reason.trim()) || (hasLeft && sailed === null)}
               loading={linking}
               onClick={handleLink}
             >
@@ -736,6 +795,24 @@ function LinkSailingShipmentsModal({
             <span className="text-[13px] font-medium text-amber-800">This sailing is {lateStage}. Say why these shipments still go on it.</span>
             <Input.TextArea aria-label="Why the shipments still go on this sailing" rows={2} maxLength={300} placeholder="e.g. Carrier accepted late cargo" value={reason} onChange={(e) => setReason(e.target.value)} />
           </label>
+        )}
+        {hasLeft && (
+          <div className="flex flex-col gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
+            <span className="text-[13px] font-medium text-amber-800">This sailing has left. Did these shipments sail on it?</span>
+            <Radio.Group value={sailed} onChange={(e) => setSailed(e.target.value)} aria-label="Did these shipments sail on it">
+              <Radio value="loaded">Yes, loaded</Radio>
+              <Radio value="short_shipped">No, short-shipped</Radio>
+            </Radio.Group>
+          </div>
+        )}
+        {screeningWarning && (
+          <p
+            className={`m-0 flex items-start gap-2 rounded-lg border px-3 py-2 text-[13px] ${screeningWarning.tone === "red" ? "border-red-200 bg-red-50 text-red-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}
+            role="status"
+          >
+            <WarningOutlined className="mt-0.5" aria-hidden />
+            <span>{screeningWarning.text}</span>
+          </p>
         )}
         {[cutoff, warning, odd].map(
           (text) =>
@@ -772,6 +849,8 @@ function LinkSailingShipmentsModal({
                 const party = s.customer || s.shipper || s.consignee;
                 // As the box will count it: its Dimensions lines first, then its typed totals.
                 const cargo = boxCargoOf(s);
+                // Red for a party that matched in screening, amber for one not screened (Test Council S2-Q2).
+                const mark = shipmentScreeningMark(screening.byShipment.get(s.id));
                 return (
                   <tr
                     key={s.id}
@@ -793,6 +872,11 @@ function LinkSailingShipmentsModal({
                     </td>
                     <td className={`${TD} truncate`}>
                       <span className={`${REF} font-semibold text-slate-900`}>{s.jobNumber}</span>
+                      {mark && (
+                        <span className={`block truncate text-[11px] font-medium ${mark.tone === "red" ? "text-red-600" : "text-amber-700"}`} title={mark.detail}>
+                          {mark.text}
+                        </span>
+                      )}
                     </td>
                     <td
                       className={`${TD} truncate ${!s.customer && party ? "!text-slate-400" : ""}`}

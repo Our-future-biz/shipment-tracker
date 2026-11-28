@@ -220,6 +220,16 @@ describe("Edit sailing, judged on the sailing as it is", () => {
       invalid: "The cut-off cannot be after the departure date.",
     });
   });
+
+  it("lets anyone move the departure date until the sailing has left, then managers only (Test Council S1-Q2 (b))", () => {
+    const left = { ...stored, departureDate: "2026-11-20", stage: "departed" };
+    expect(sailingEdit(left, { containerCount: 1, cutoffDate: null, departureDate: "2026-11-21" }, anyone)).toEqual({ denied: "This sailing has left: only managers and admins move its departure date, the day it left." });
+    expect(sailingEdit(left, { containerCount: 1, cutoffDate: null, departureDate: "2026-11-21" }, { ...anyone, mayMoveCosts: true })).toMatchObject({ changes: [expect.objectContaining({ kind: "departure" })] });
+    // The rest of a sailing that has left stays anyone's, and so does a date sent back as it is.
+    expect(sailingEdit(left, { containerCount: 1, cutoffDate: null, departureDate: "2026-11-20", hub: "Brno (CZBRQ)" }, anyone)).toHaveProperty("changes");
+    // Still Open or Closed for cargo with its date passed (it slipped): anyone moves it.
+    expect(sailingEdit({ ...left, stage: "closed" }, { containerCount: 1, cutoffDate: null, departureDate: "2026-11-27" }, anyone)).toHaveProperty("changes");
+  });
 });
 
 describe("removing a sailing made by mistake", () => {

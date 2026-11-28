@@ -68,6 +68,23 @@ describe("recording that a sailing's customers were told", () => {
     expect(notices.createForShipments).toHaveBeenCalledWith(COMPANY, [{ shipmentId: A, kind: "sailed", channel: "phone", toldTo: "Alfa s.r.o.", subject: "Sailed on MSC Anna 445W", note: "Told Petr", toldById: "u-user" }]);
   });
 
+  it("does not record a rolled customer told again for the same move: a double click or a retry writes one notice and one log entry (Test Council S1-12)", async () => {
+    logRepo.noticeLinks.mockResolvedValue([
+      link(A, "CZLCL1"),
+      link(B, "CZLCL2", { customerId: "cust-b", removedAt: new Date("2026-11-22T08:00:00Z"), removedReason: "moved", removedNote: "Box full", movedToVessel: "WEEK 52", movedToVoyage: "" }),
+    ]);
+    // Told since it was moved.
+    notices.ofKind.mockImplementation(async (_ids: unknown, kind: unknown) => (kind === "rolled" ? [{ shipmentId: B, createdAt: new Date("2026-11-22T09:00:00Z"), toldById: null, channel: "email" }] : []));
+    const now = await service.record(SAILING, { kind: "rolled", shipmentIds: [B], channel: "email" }, USER);
+    expect(notices.createForShipments).not.toHaveBeenCalled();
+    expect(customerLog._internalNoteFromShipment).not.toHaveBeenCalled();
+    expect(now.rolled[0]).toMatchObject({ shipmentId: B, told: { channel: "email" } });
+    // "Sailed" told again stands as before: the latest word.
+    notices.ofKind.mockImplementation(async (_ids: unknown, kind: unknown) => (kind === "sailed" ? [{ shipmentId: A, createdAt: new Date("2026-11-23T09:00:00Z"), toldById: null, channel: "email" }] : []));
+    await service.record(SAILING, { kind: "sailed", shipmentIds: [A], channel: "phone" }, USER);
+    expect(notices.createForShipments).toHaveBeenCalledTimes(1);
+  });
+
   it("names where a rolled shipment went and why", async () => {
     await service.record(SAILING, { kind: "rolled", shipmentIds: [B], channel: "email" }, USER);
     expect(notices.createForShipments).toHaveBeenCalledWith(COMPANY, [expect.objectContaining({ shipmentId: B, kind: "rolled", subject: "Rolled from MSC Anna 445W to WEEK 52: Box full" })]);

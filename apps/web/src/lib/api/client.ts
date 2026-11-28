@@ -3451,8 +3451,10 @@ export namespace shipments {
             this.coLoadingSailingProfits = this.coLoadingSailingProfits.bind(this)
             this.coLoadingSailingBoxCostChanges = this.coLoadingSailingBoxCostChanges.bind(this)
             this.coLoadingSailingBoxCostsSave = this.coLoadingSailingBoxCostsSave.bind(this)
+            this.coLoadingSailingInvoicesIn = this.coLoadingSailingInvoicesIn.bind(this)
             this.coLoadingSailingDetails = this.coLoadingSailingDetails.bind(this)
             this.coLoadingSailingStage = this.coLoadingSailingStage.bind(this)
+            this.coLoadingSailingDeparture = this.coLoadingSailingDeparture.bind(this)
             this.coLoadingSailingLoadStates = this.coLoadingSailingLoadStates.bind(this)
             this.coLoadingSailingRemove = this.coLoadingSailingRemove.bind(this)
             this.coLoadingSailingPlanCargo = this.coLoadingSailingPlanCargo.bind(this)
@@ -3487,6 +3489,8 @@ export namespace shipments {
             this.coLoadingServiceFillers = this.coLoadingServiceFillers.bind(this)
             this.coLoadingServiceMonths = this.coLoadingServiceMonths.bind(this)
             this.coLoadingSailingScreening = this.coLoadingSailingScreening.bind(this)
+            this.coLoadingSailingScreeningRecord = this.coLoadingSailingScreeningRecord.bind(this)
+            this.coLoadingShipmentsScreening = this.coLoadingShipmentsScreening.bind(this)
             this.coLoadingAccruals = this.coLoadingAccruals.bind(this)
             this.coLoadingSailingLog = this.coLoadingSailingLog.bind(this)
             this.coLoadingSailingNotices = this.coLoadingSailingNotices.bind(this)
@@ -3774,15 +3778,18 @@ export namespace shipments {
 
         /**
          * Links shipments to the sailing (its box), all or none: the service's own (its Service Name), each on
-         * no sailing yet. Refused while the service is closed.
+         * no sailing yet. Refused while the service is closed; one that has left takes them with their mark.
+         * `notes`: what could not be written with it (read with a guard: an older API sends none).
          */
         public async coLoadingSailingLinkShipments(id: string, params: controllers.CoLoadingSailingLinkRequest): Promise<{
     linked: number
+    notes?: string[]
 }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/shipments`, JSON.stringify(params))
             return await resp.json() as {
     linked: number
+    notes?: string[]
 }
         }
 
@@ -3809,15 +3816,19 @@ export namespace shipments {
         }
 
         /**
-         * Takes a shipment off the sailing. Refused while the service is closed.
+         * Takes a shipment off the sailing - with leaveMasterJob, off its Master Job too. Refused while the service is closed.
+         * The answer's fields are read with a guard: an older API sends no body.
          */
-        public async coLoadingSailingUnlinkShipment(id: string, shipmentId: string, params: { reason?: string } = {}): Promise<void> {
+        public async coLoadingSailingUnlinkShipment(id: string, shipmentId: string, params: { reason?: string; leaveMasterJob?: boolean } = {}): Promise<{ removed?: number; leftMasterJob?: number; notes?: string[] }> {
             // Convert our params into the objects we need for the request
             const query = makeRecord<string, string | string[]>({
                 reason: params.reason,
+                leaveMasterJob: params.leaveMasterJob === undefined ? undefined : String(params.leaveMasterJob),
             })
 
-            await this.baseClient.callTypedAPI("DELETE", `/co-loading/sailings/${encodeURIComponent(id)}/shipments/${encodeURIComponent(shipmentId)}`, undefined, {query})
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/co-loading/sailings/${encodeURIComponent(id)}/shipments/${encodeURIComponent(shipmentId)}`, undefined, {query})
+            const body = await resp.text()
+            return (body ? JSON.parse(body) : {}) as { removed?: number; leftMasterJob?: number; notes?: string[] }
         }
 
         /**
@@ -3832,8 +3843,17 @@ export namespace shipments {
         /**
          * Sets one container's box costs: estimates, for managers and admins, also on a closed service.
          */
-        public async coLoadingSailingBoxCostsSave(id: string, params: { containerNo: number; lines: { kind: string; amount: number | null; currency: string; note: string }[]; expected?: { kind: string; amount: number | null; currency: string; note: string }[] }): Promise<void> {
+        public async coLoadingSailingBoxCostsSave(id: string, params: { containerNo: number; lines: { kind: string; amount: number | null; currency: string; note: string }[]; expected?: { kind: string; amount: number | null; currency: string; note: string }[]; confirm?: boolean }): Promise<void> {
             await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}/box-costs`, JSON.stringify(params))
+        }
+
+        /**
+         * A manager's "All invoices are in" of one box cost (Review 2 money M2): `confirmed` ticks it, false takes it back; `invoiced` is what its invoices came to as shown. Answers the cost as it now stands.
+         */
+        public async coLoadingSailingInvoicesIn(id: string, params: { kind: string; confirmed: boolean; invoiced: { currency: string; amount: number }[] }): Promise<interfaces.BoxCostBooking> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/invoices-in`, JSON.stringify(params))
+            return await resp.json() as interfaces.BoxCostBooking
         }
 
         /**
@@ -3847,22 +3867,48 @@ export namespace shipments {
 
         /**
          * Sets the sailing's stage by hand: open, closed (for cargo), departed, arrived or devanned. It leaves only once
-         * every counted shipment is marked Loaded or Short-shipped (markLoaded marks the rest); once it has left, only
-         * managers and admins set it back.
+         * every counted shipment is marked Loaded or Short-shipped (markLoaded marks the rest, `unmarked` as the dialog
+         * showed them); once it has left, only managers and admins set it back. On leaving, `actualDeparture` becomes its
+         * departure date and - unless writeAtd is false - is written to its Master Job and loaded shipments; replaceAtd,
+         * leaveMasterJobIds (the houses to take off the Master Job first, as the dialog showed them), sailedInBoxIds (the
+         * houses on no sailing said to have sailed in this box), clearAtd (a manager's set-back) and screeningReason (a
+         * manager's go-ahead with a screening match aboard) as the API says.
          */
-        public async coLoadingSailingStage(id: string, params: { stage: string; markLoaded?: boolean; actualDeparture?: string }): Promise<interfaces.CoLoadingSailingItem> {
+        public async coLoadingSailingStage(id: string, params: { stage: string; markLoaded?: boolean; unmarked?: number; actualDeparture?: string; writeAtd?: boolean; replaceAtd?: boolean; leaveMasterJobIds?: string[]; sailedInBoxIds?: string[]; clearAtd?: boolean; screeningReason?: string }): Promise<interfaces.CoLoadingSailingItem> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}/stage`, JSON.stringify(params))
             return await resp.json() as interfaces.CoLoadingSailingItem
         }
 
         /**
-         * Marks where these shipments stand in the sailing's box, all or none: "booked", "in_hub", "loaded" or "short_shipped".
+         * What "Departed" would write, for its dialog: the Master Job's ATD, its houses that did not sail, the ATDs already
+         * recorded, those that differ from the day and the shipments the caller may not change - for the day, ticks and
+         * answers the dialog holds, as the stage change would weigh them. Nothing is written.
          */
-        public async coLoadingSailingLoadStates(id: string, params: { shipmentIds: string[]; state: string }): Promise<{ marked: number }> {
+        public async coLoadingSailingDeparture(id: string, params: { actualDeparture?: string; markLoaded?: boolean; replaceAtd?: boolean; leaveMasterJobIds?: string[]; sailedInBoxIds?: string[] } = {}): Promise<interfaces.SailingDeparture> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                actualDeparture:   params.actualDeparture,
+                leaveMasterJobIds: params.leaveMasterJobIds?.map((v) => v),
+                markLoaded:        params.markLoaded === undefined ? undefined : String(params.markLoaded),
+                replaceAtd:        params.replaceAtd === undefined ? undefined : String(params.replaceAtd),
+                sailedInBoxIds:    params.sailedInBoxIds?.map((v) => v),
+            })
+
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/sailings/${encodeURIComponent(id)}/departure`, undefined, {query})
+            return await resp.json() as interfaces.SailingDeparture
+        }
+
+        /**
+         * Marks where these shipments stand in the sailing's box, all or none: "booked", "in_hub", "loaded" or "short_shipped".
+         * With "short_shipped" and leaveMasterJob, off the sailing's Master Job too. leftMasterJob and notes are read with a
+         * guard: an older API sends neither.
+         */
+        public async coLoadingSailingLoadStates(id: string, params: { shipmentIds: string[]; state: string; leaveMasterJob?: boolean }): Promise<{ marked: number; leftMasterJob?: number; notes?: string[] }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}/load-states`, JSON.stringify(params))
-            return await resp.json() as { marked: number }
+            return await resp.json() as { marked: number; leftMasterJob?: number; notes?: string[] }
         }
 
         /**
@@ -3875,12 +3921,13 @@ export namespace shipments {
         }
 
         /**
-         * Takes several shipments off the sailing, all or none. Refused while the service is closed.
+         * Takes several shipments off the sailing, all or none - with leaveMasterJob, off its Master Job too. Refused while the
+         * service is closed. leftMasterJob and notes are read with a guard: an older API sends neither.
          */
-        public async coLoadingSailingUnlinkShipments(id: string, params: { shipmentIds: string[]; reason?: string }): Promise<{ removed: number }> {
+        public async coLoadingSailingUnlinkShipments(id: string, params: { shipmentIds: string[]; reason?: string; leaveMasterJob?: boolean }): Promise<{ removed: number; leftMasterJob?: number; notes?: string[] }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/remove-shipments`, JSON.stringify(params))
-            return await resp.json() as { removed: number }
+            return await resp.json() as { removed: number; leftMasterJob?: number; notes?: string[] }
         }
 
         /**
@@ -4101,6 +4148,23 @@ export namespace shipments {
         public async coLoadingSailingScreening(id: string): Promise<interfaces.SailingScreening> {
             const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/sailings/${encodeURIComponent(id)}/screening`)
             return await resp.json() as interfaces.SailingScreening
+        }
+
+        /**
+         * Records a sanctions screening of a party typed by hand on the sailing's shipments (Test Council S2-Q3); answers with the
+         * sailing's screening as it now stands.
+         */
+        public async coLoadingSailingScreeningRecord(id: string, params: { name: string; result: string; lists: string; note?: string }): Promise<interfaces.SailingScreening> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/screening`, JSON.stringify(params))
+            return await resp.json() as interfaces.SailingScreening
+        }
+
+        /**
+         * The sanctions screening of these shipments' parties (Test Council S2-Q2): beside Link shipments and on a shipment's page.
+         */
+        public async coLoadingShipmentsScreening(params: { shipmentIds: string[] }): Promise<interfaces.ShipmentsScreening> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/screening-of-shipments`, JSON.stringify(params))
+            return await resp.json() as interfaces.ShipmentsScreening
         }
 
         /**
@@ -9668,6 +9732,12 @@ export namespace controllers {
          * Why they still go on a sailing that is closed for cargo or at a later stage; asked only then
          */
         reason?: string
+
+        /**
+         * On a sailing that has left, needed: the mark they start with, "loaded" or "short_shipped"; a Loaded one takes the
+         * day it left as its ATD. On one still to come, they start Booked
+         */
+        loadState?: string
     }
 
     export interface CoLoadingServiceCreateRequest {
@@ -17520,6 +17590,78 @@ export namespace interfaces {
     }
 
     /**
+     * An amount in its own currency.
+     */
+    export interface MoneyIn {
+        currency: string
+        amount: number
+    }
+
+    /**
+     * How one box cost of a sailing (every container's together) stands against its invoices (Test Council S2-01, S2-04).
+     */
+    export interface BoxCostBooking {
+        kind: BoxCostKind
+        /**
+         * Where its invoices are read: the sailing's Master Job once that has a line of it, else the shipments' own Costs.
+         */
+        source: "master_job" | "own" | "none"
+        state: "invoiced" | "part" | "not_invoiced" | "not_set"
+        estimate: MoneyIn[]
+        notSet: number[]
+        booked: MoneyIn[]
+        estimatedOnMasterJob: MoneyIn[]
+        /**
+         * Its lines on the shipments' own Costs with an estimate only: Accounts Payable's Expected list accrues them.
+         */
+        onExpected: MoneyIn[]
+        toAccrue: MoneyIn[]
+        accruedAtMasterJob: boolean
+        estimateValue: EarningsAmount | null
+        bookedValue: EarningsAmount | null
+        /**
+         * Invoiced: what is invoiced less the estimate, at the estimate's rates; null otherwise.
+         */
+        variance: EarningsAmount | null
+        /**
+         * Its invoices are in, far below its estimate (Review money M1): what it is short by, to accrue until the last invoice is in; empty otherwise.
+         */
+        shortBy: MoneyIn[]
+        /**
+         * Its invoiced lines on a shipment's own Costs that count toward its invoices, in `booked`, as the Master Job's alone fall short (Review 2 money minor 1); empty otherwise.
+         */
+        ownInvoiced: MoneyIn[]
+        /**
+         * Its invoices could not be set against its estimate for want of a rate: it may be short (Review 2 money minor 2).
+         */
+        unvalued: boolean
+        /**
+         * A manager's "All invoices are in" of it (Review 2 money M2): who, when (ISO), what its invoices came to then; `lapsed`: they changed since. Left out while not ticked.
+         */
+        invoicesIn?: { byName: string; at: string; invoiced: MoneyIn[]; lapsed: boolean }
+        /**
+         * Lines of it on the shipments' own Costs while the Master Job is where it is invoiced: maybe entered twice.
+         */
+        alsoOwn: MoneyIn[]
+    }
+
+    /**
+     * What of a sailing's box is invoiced, cost by cost, beside its estimate.
+     */
+    export interface BoxBooked {
+        read: boolean
+        masterJobId: string | null
+        /**
+         * The sailing has no Master Job of its own, and the one its shipments are on is not read: another sailing's own, or not all of them are on it (Review money minor 1); "not_read": whose it is could not be read, so the box is not judged.
+         */
+        masterJobLeftOut: "other_sailing" | "not_all" | "not_read" | null
+        costs: BoxCostBooking[]
+        extras: { booked: MoneyIn[]; estimated: MoneyIn[] }
+        totals: { estimate: EarningsAmount; booked: EarningsAmount; onExpected: EarningsAmount; toAccrue: EarningsAmount; alsoOwn: EarningsAmount; variance: EarningsAmount | null }
+        missingCurrencies: string[]
+    }
+
+    /**
      * One kept change of a box cost.
      */
     export interface BoxCostChange {
@@ -17531,7 +17673,7 @@ export namespace interfaces {
         /**
          * A box cost, or a change of the sailing that moves them: "containers" (numbers in the amounts) or "departure" (dates in the notes).
          */
-        kind: BoxCostKind | "containers" | "departure" | "cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job"
+        kind: BoxCostKind | "containers" | "departure" | "cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in"
         oldAmount: number | null
         oldCurrency: string
         oldNote: string
@@ -17585,9 +17727,10 @@ export namespace interfaces {
         masterJob: EarningsAmount
 
         /**
-         * Its selling that passes a master job's cost on: NOT counted in `selling`.
+         * Its selling that passes a Master Job's extra on: counted in `selling` only by what it earns over the extra's cost.
          */
         passedOn?: EarningsAmount
+        passedOnCost?: EarningsAmount
         /**
          * Its share of the box costs by W/M, and what it earns after it; null while no box cost is set or it has no share.
          */
@@ -17646,9 +17789,10 @@ export namespace interfaces {
             masterJob: EarningsAmount
 
             /**
-             * Selling that passes a master job's cost on at cost: left out of `selling`, as its cost is left out too.
+             * Selling that passes a Master Job's extra on (demurrage, storage, ...): counted in `selling` only by what it earns over the extras' cost, `passedOnCost`.
              */
             passedOn: EarningsAmount
+            passedOnCost?: EarningsAmount
             /**
              * The box costs, and the profit after them; null while no box cost is set.
              */
@@ -17665,6 +17809,14 @@ export namespace interfaces {
          * The containers whose costs are still the service's defaults: nobody has confirmed them for this sailing.
          */
         unconfirmedContainers?: number[]
+        /**
+         * Each of those costs by itself (Test Council S2-05).
+         */
+        unconfirmedLines?: { containerNo: number; kind: BoxCostKind }[]
+        /**
+         * What of the box is invoiced, cost by cost, beside its estimate: the rule of the month-end accrual list too (Test Council S2-03).
+         */
+        booked?: BoxBooked
         /**
          * The box costs are set but no shipment has a W/M to share them by.
          */
@@ -17894,9 +18046,11 @@ export namespace interfaces {
         shortShipped?: number
 
         /**
-         * On the board only (Owl Council 2, C9): its parties not screened for sanctions, and those that matched.
+         * On the board only (Owl Council 2, C9): its parties not screened for sanctions, and those that matched. `read: false`
+         * when the Customer Database could not be read (Test Council S2-15): only the matches recorded for names typed by hand
+         * are counted then. Left out when read.
          */
-        screening?: { unscreened: number; hits: number }
+        screening?: { unscreened: number; hits: number; read?: boolean }
     }
 
     /**
@@ -17914,19 +18068,74 @@ export namespace interfaces {
          * Its shipments on no sailing yet: not cancelled, of the kind its box is for.
          */
         waiting: number
+
+        /**
+         * Another open service that takes the same shipments, by its name; left out when there is none.
+         */
+        sameLaneAs?: string
     }
 
     /**
      * The board: every open service's sailings still to come, and each service's waiting shipments.
      */
     export interface CoLoadingBoard {
+        /**
+         * With them the slipped ones: a departure date in the last 60 days passed while the stage still says Open or
+         * Closed for cargo.
+         */
         sailings: CoLoadingBoardSailing[]
 
         /**
          * The sailings on the water: set to Departed or Arrived, not yet Devanned - the last to leave first, at most 100.
+         * An export box leaves the list once it has Arrived.
          */
         onTheWater: CoLoadingBoardSailing[]
         services: CoLoadingBoardService[]
+        /**
+         * The services with sailings whose departure date passed more than 60 days ago while their stage still says Open
+         * or Closed for cargo: counted, not listed. Left out by an older API.
+         */
+        slippedBefore?: { serviceId: string; sailings: number }[]
+    }
+
+    /**
+     * What "Departed" would write, for its dialog: the sailing's Master Job and the ATD it carries, its houses that did
+     * not sail on it, the ATDs its shipments already carry, and the shipments the person may not change.
+     */
+    export interface SailingDeparture {
+        /**
+         * The sailing's Master Job; null when it has none.
+         */
+        masterJob: { mczNumber: string; actualDeparture: string | null } | null
+
+        /**
+         * The Master Job's houses not marked Loaded on this sailing, whatever the dialog answered for them:
+         * "short_shipped", "unmarked", "other_sailing" (on another sailing, named in `sailing`) or "off_sailing" (on no
+         * sailing). Through the Master Job they would get its ATD.
+         */
+        notSailed: { shipmentId: string; jobNumber: string; place: string; sailing?: string }[]
+
+        /**
+         * The counted shipments on the sailing that carry an ATD already, by job number.
+         */
+        recorded: { shipmentId: string; jobNumber: string; actualDeparture: string }[]
+
+        /**
+         * The ATDs recorded that differ from the day asked, written over only with replaceAtd. `onMasterJob`: replacing it
+         * is the Master Job's own write, so unticked, none of its houses takes the day. Left out by an older API.
+         */
+        differing?: { what: string; actualDeparture: string; onMasterJob: boolean }[]
+
+        /**
+         * The job numbers of the shipments the step would change for the day, ticks and answers asked whose details the
+         * person may not change: writing the ATD is refused for them.
+         */
+        notYours: string[]
+
+        /**
+         * The Master Job's cancelled houses: counted nowhere, but on it, so its save writes them. Left out by an older API.
+         */
+        cancelledOnMasterJob?: string[]
     }
 
     /**
@@ -18085,9 +18294,10 @@ export namespace interfaces {
 
         /**
          * On the answer of a stage change to Departed that carried an Actual Departure: how many shipments carry it now,
-         * and what was not written, each a sentence.
+         * and what was not written, each a sentence. On a manager's set-back that cleared it: `cleared`, the shipments it
+         * was taken off.
          */
-        atd?: { written: number; notes: string[] }
+        atd?: { written: number; cleared?: number; notes: string[] }
     }
 
     /**
@@ -18144,6 +18354,12 @@ export namespace interfaces {
          * Days from the arrival at the port until the cargo is available at the hub; null while not known.
          */
         hubDays: number | null
+
+        /**
+         * On the list of services only: another open service that takes the same Service Name's shipments by the same
+         * kind of freight, by its name. Left out when there is none.
+         */
+        sameLaneAs?: string
     }
 
     /**
@@ -18194,6 +18410,10 @@ export namespace interfaces {
         profitKnown: number
         belowBreakEven: number
         breakEvenKnown: number
+        /**
+         * Sailings that most likely never sailed (nothing counted in them, never Departed): left out of the trend (Test Council S2-07).
+         */
+        notSailed?: number
     }
 
     /**
@@ -18267,6 +18487,17 @@ export namespace interfaces {
             voyage: string
             containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[] }[]
             shipmentCount: number
+            /**
+             * Its shipments by job number, the sailing's own or not, cancelled ones left out (Test Council S2-06). Left out by an API from before it.
+             */
+            houses?: { shipmentId: string; jobNumber: string }[]
+            /**
+             * The box's arrival as the Master Job holds it (Test Council S2-12): the carrier's ETA, the ATA, and the hub day from them; null
+             * when not known. Left out by an API from before it.
+             */
+            estimatedArrival?: string | null
+            actualArrival?: string | null
+            availableAtHub?: string | null
         } | null
         /**
          * The sailing's shipments, by job number: "on" its Master Job, in an"other", or in "none".
@@ -30491,6 +30722,8 @@ export namespace interfaces {
         by: string
         /** When (ISO). */
         at: string
+        /** Renamed, or given another VAT number or country, after this clear screening (Test Council S2-14): due again. Left out otherwise. */
+        changedSince?: boolean
     }
 
     export interface ScreeningEntry extends CustomerScreening {
@@ -30501,18 +30734,41 @@ export namespace interfaces {
      * The parties a Co-Loading sailing carries and how each stands in sanctions screening (Owl Council 2, C9).
      */
     export interface SailingScreening {
-        /** False when the Customer Database could not be read: nothing is known then. */
+        /**
+         * False when the Customer Database could not be read: nothing is known of its companies then, but a match recorded for a
+         * name typed by hand is listed and counted all the same (Test Council S2-15).
+         */
         read: boolean
-        parties: {
-            customerId: string | null
-            name: string
-            roles: ("Customer" | "Shipper" | "Consignee")[]
-            jobNumbers: string[]
-            state: "clear" | "due" | "none" | "possible_match" | "match"
-            screenedAt: string | null
-        }[]
+        parties: ScreenedParty[]
         unscreened: number
         hits: number
+    }
+
+    /** A party of a Co-Loading shipment and how it stands in sanctions screening (Owl Council 2, C9). */
+    export interface ScreenedParty {
+        customerId: string | null
+        name: string
+        roles: ("Customer" | "Shipper" | "Consignee")[]
+        jobNumbers: string[]
+        state: "clear" | "due" | "none" | "possible_match" | "match"
+        screenedAt: string | null
+        /**
+         * A name typed by hand (Test Council S2-Q3): the screening its state is read from - a match of the name recorded on any of
+         * the company's shipments (`recordedOn`: on which), or of a Customer Database company of the same name (`company`; lists,
+         * note and who are on its page) (Review money M2), a manager's clear of these shipments' party after it (Review 2, R2-M1),
+         * or the name's newest screening - or null while there is none. Left out for a Customer Database company, and by an API
+         * from before it.
+         */
+        recorded?: { result: "clear" | "possible_match" | "match"; lists: string; note: string; by: string; at: string; recordedOn?: string; company?: { id: string; name: string } } | null
+        /** A company renamed, or given another VAT number or country, after its clear screening (Test Council S2-14). Left out otherwise. */
+        changedSince?: boolean
+    }
+
+    /** The screening of each of these shipments' parties (Test Council S2-Q2): beside Link shipments and on a shipment's page. */
+    export interface ShipmentsScreening {
+        /** False when the Customer Database could not be read. */
+        read: boolean
+        shipments: { shipmentId: string; parties: ScreenedParty[]; unscreened: number; hits: number }[]
     }
 
     /**
@@ -30535,6 +30791,10 @@ export namespace interfaces {
         sailingsLeft: number
         enough: boolean
         noDate: number
+        /**
+         * Sailings of the months shown that most likely never sailed: nothing on them, never set to Departed (Test Council S2-07).
+         */
+        notSailed: number
     }
 
     /**
@@ -30552,19 +30812,85 @@ export namespace interfaces {
             serviceId: string
             serviceName: string
             name: string
-            departureDate: string
+            departureDate: string | null
             stage: string
             containers: number
-            group: "nothing_booked" | "part_booked" | "no_costs" | "not_read"
+            direction: string
+            /**
+             * The day that put it into the month, and what that day is (Test Council S2-Q1); with no departure date and nothing on its shipments: "stage" the day it was set to Departed, "cutoff" its cut-off (Review 2 money M3), "none" the running month (Review money minor 8).
+             */
+            accrualDate: string
+            accrualBasis: "arrival" | "eta" | "transit" | "atd" | "departure" | "stage" | "cutoff" | "none"
+            /**
+             * "to_check": nothing to accrue by the list's rule, but a person must look - Master Job extras, a cost not valued, a cost invoiced only with a house's own line (Review 2 money).
+             */
+            group: "nothing_booked" | "part_booked" | "incomplete" | "to_check" | "no_costs" | "not_read" | "not_sailed" | "differs"
             estimate: EarningsAmount | null
             costsNotSet: number
             missingCurrencies: string[]
+            /**
+             * The ČNB rates could not be read just then (Review 2 money minor 2).
+             */
+            ratesNotRead: boolean
             ratesProvisional: boolean
             booked: EarningsAmount | null
+            onExpected: EarningsAmount | null
             toAccrue: EarningsAmount | null
+            /**
+             * Each currency of it (Test Council S2-Q4).
+             */
+            amounts: { currency: string; estimate: number; booked: number; onExpected: number; toAccrue: number }[]
+            variance: EarningsAmount | null
+            /**
+             * How each box cost stands; `short`: its invoices are far below its estimate, by `shortBy` - partly invoiced, the rest to accrue (Review money M1); `ownInvoiced`: a house's invoiced lines counted toward its invoices (Review 2 money minor 1); `unvalued`: not set against its estimate for want of a rate (Review 2 money minor 2).
+             */
+            costs: {
+                kind: BoxCostKind
+                state: "invoiced" | "part" | "not_invoiced" | "not_set"
+                accruedAtMasterJob: boolean
+                short: boolean
+                shortBy: MoneyIn[]
+                ownInvoiced: MoneyIn[]
+                unvalued: boolean
+                /**
+                 * What its invoices come to, in each currency: what "All invoices are in" is ticked with (Review 2 money M2).
+                 */
+                booked: MoneyIn[]
+                /**
+                 * A manager's "All invoices are in" of it; left out while not ticked (Review 2 money M2).
+                 */
+                invoicesIn?: { byName: string; at: string; invoiced: MoneyIn[]; lapsed: boolean }
+            }[]
+            alsoOwn: MoneyIn[]
+            /**
+             * The Master Job's extras with no invoice yet: no box costs, outside the box's total, accrued nowhere in the app (Review money minor 3).
+             */
+            extrasNotInvoiced: MoneyIn[]
+            /**
+             * The sailing has no Master Job of its own, and the one its shipments are on is not read for it, and why (Review money minor 1); "not_read": whose it is could not be read just then.
+             */
+            masterJobLeftOut: "other_sailing" | "not_all" | "not_read" | null
             stageBehind: boolean
+            /**
+             * Set on a box of an earlier month still open (Review money M3): the month of its tax date (YYYY-MM); its group is how it stands today.
+             */
+            fromMonth?: string
         }[]
         toAccrueCzk: number
+        toAccrueByCurrency: MoneyIn[]
+        /**
+         * The boxes of earlier months still open, as things stand today (Review money M3): the rows with `fromMonth`. The month's own figures above leave them out.
+         */
+        earlier: {
+            from: string
+            boxes: number
+            toAccrueCzk: number
+            toAccrueByCurrency: MoneyIn[]
+            notJudged: number
+            olderNotLookedAt: number
+        }
+        totalToAccrueCzk: number
+        totalToAccrueByCurrency: MoneyIn[]
     }
 
     export interface SupplierRatingEntry {

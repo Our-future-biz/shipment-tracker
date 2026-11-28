@@ -10,7 +10,8 @@ import { RemoveFromSailingModal } from "@/app/co-loading/_components/RemoveFromS
 import { containersWords, fillWords } from "@/app/co-loading/_lib/boxUtilization";
 import { CUTOFF_TONE, cutoffState, cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, sailingHref, sailingTitle, stageOf } from "@/app/co-loading/_lib/sailings";
 import { shipmentSailingKind, useShipmentSailing, type ShipmentSailingItem } from "@/hooks/useCoLoadingServices";
-import { apiErrorMessage } from "@/lib/api";
+import { ShipmentScreeningMark } from "./ShipmentScreeningMark";
+import { apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT, LINK } from "@/styles/ui";
@@ -27,6 +28,18 @@ interface ChipShipment {
 /** The sailing's place in the header, in a few words: "WEEK 51 · cut-off 03.12.2026 · box 13%". */
 export function sailingChipWords(s: { vessel: string; voyage: string; cutoffDate: string | null; fill?: { fullPct: number | null } }, formatDay: (d: string) => string = (d) => d): string {
   return [sailingTitle(s), s.cutoffDate ? `cut-off ${formatDay(s.cutoffDate)}` : "", s.fill && s.fill.fullPct !== null ? `box ${s.fill.fullPct}%` : ""].filter(Boolean).join(" · ");
+}
+
+/**
+ * A move from the shipment's page refused, in words that fit the page (Review R1-m9): a move from here always takes
+ * the shipment off the old sailing's Master Job, so one refused for that has nothing to untick here - ask its people or
+ * a manager, or move it on the sailing's own page, where the move can leave it on the Master Job. Any other refusal is
+ * said in the server's words.
+ */
+export function moveRefusalWords(err: unknown, jobNumber: string, fromSailing: string): string {
+  if (isAPIError(err) && err.code === ErrCode.PermissionDenied)
+    return `Only its Handled By or Holiday Cover, or a manager, can take ${jobNumber} off the Master Job of ${fromSailing}, which a move from here does. Nothing was moved: ask them, or move it on the sailing's own page, where it can stay on the Master Job.`;
+  return apiErrorMessage(err);
 }
 
 /** One sailing to pick, as a row: its name and service, its dates, how full it is. */
@@ -117,8 +130,9 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
       }
       setDialog(null);
     } catch (err) {
-      // In the server's words: on another sailing meanwhile, the service closed, not this box's kind of shipment.
-      setError(apiErrorMessage(err));
+      // In the server's words: on another sailing meanwhile, the service closed, not this box's kind of shipment. A move
+      // refused for the Master Job in words of this page: the server's tell what to untick, which is not offered here.
+      setError(dialog === "move" && on ? moveRefusalWords(err, shipment.jobNumber, sailingTitle(on)) : apiErrorMessage(err));
     }
   };
 
@@ -160,6 +174,8 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
           Put on a sailing
         </button>
       )}
+      {/* Its parties' sanctions screening, where the shipment is put in a box (Test Council S2-Q2). */}
+      <ShipmentScreeningMark shipmentId={shipment.id} />
 
       <AppModal
         open={dialog === "put" || dialog === "move"}
@@ -244,10 +260,12 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
         sailing={on}
         what={shipment.jobNumber}
         removing={unlink.isPending}
-        onRemove={async (why) => {
+        onRemove={async (why, leaveMasterJob) => {
           if (!on) return;
-          await unlink.mutateAsync({ sailingId: on.id, reason: why });
-          message.success(`${shipment.jobNumber} taken off ${sailingTitle(on)}`);
+          // With the dialog's tick, off the sailing's Master Job too (Test Council S1-01, S2-06).
+          const answer = await unlink.mutateAsync({ sailingId: on.id, reason: why, leaveMasterJob });
+          message.success(`${shipment.jobNumber} taken off ${sailingTitle(on)}${answer.leftMasterJob ? " and its Master Job" : ""}`);
+          for (const note of answer.notes ?? []) message.warning(note);
         }}
       />
     </>

@@ -68,7 +68,8 @@ export function ServiceMonthsCard({ serviceId }: { serviceId: string }) {
       )}
       <p className={`${HINT} m-0 border-t border-slate-100 px-4 py-2.5`}>
         Live figures, by the month of each sailing&apos;s departure. A month&apos;s profit per box is &quot;not known&quot; until every sailing of it has a complete profit, as the trend counts
-        it. Rolled: shipments moved on from the month&apos;s sailings to a later one. Customers told: of the shipments that sailed and those rolled.
+        it. Rolled: shipments moved on from the month&apos;s sailings to a later one. Customers told: of the shipments that sailed and those rolled. A sailing with nothing on it that was
+        never set to Departed is in no month: most likely it did not sail.
       </p>
     </SectionCard>
   );

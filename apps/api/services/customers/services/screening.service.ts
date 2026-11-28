@@ -2,7 +2,7 @@ import { APIError } from "encore.dev/api";
 import { userEmailOf } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
 import { canManageSales } from "../../../lib/salesPolicy";
-import { screeningRefusal, type ScreeningInput, type ScreeningResult } from "../../../lib/screening";
+import { screeningNameKey, screeningRefusal, type ScreeningInput, type ScreeningResult } from "../../../lib/screening";
 import type { CustomerItem, PartyScreening, ScreeningEntry } from "../interfaces/interfaces";
 import { toCustomerItem, toScreeningEntry } from "../lib/mappers";
 import { customerScreeningRepository as repo } from "../repositories/customerScreening.repository";
@@ -10,6 +10,13 @@ import { customerService } from "./customer.service";
 
 /** How many companies another service asks about at once. */
 export const SCREENING_AT_ONCE_MAX = 2000;
+
+const toPartyScreening = (r: { id: string; companyName: string; screeningResult: string; screenedAt: Date | null }): PartyScreening => ({
+  id: r.id,
+  companyName: r.companyName,
+  result: r.screeningResult,
+  screenedAt: r.screenedAt ? r.screenedAt.toISOString() : null,
+});
 
 // A company's sanctions screening (Owl Council 2, C9). The app checks no list: whoever checked records
 // what they found, against which lists, and it is kept with who and when (lib/screening for the
@@ -53,7 +60,21 @@ class ScreeningService {
   async lastOf(companyId: string, ids: string[]): Promise<PartyScreening[]> {
     const wanted = [...new Set(ids.filter(isUuid).map((id) => id.toLowerCase()))];
     if (wanted.length > SCREENING_AT_ONCE_MAX) throw APIError.invalidArgument(`At most ${SCREENING_AT_ONCE_MAX} companies at once.`);
-    return (await repo.lastOf(companyId, wanted)).map((r) => ({ id: r.id, companyName: r.companyName, result: r.screeningResult, screenedAt: r.screenedAt ? r.screenedAt.toISOString() : null }));
+    return (await repo.lastOf(companyId, wanted)).map(toPartyScreening);
+  }
+
+  /**
+   * The company's live customers whose last screening found a match or a possible match and whose
+   * name reads as one of `nameKeys` (lib/screening screeningNameKey): a name typed by hand on a
+   * Co-Loading shipment that reads as a company that matched is a match too (Review money M2). The
+   * companies that matched are few, so they are read whole and their names compared here, the way
+   * the typed names are made.
+   */
+  async matchedNamed(companyId: string, nameKeys: string[]): Promise<PartyScreening[]> {
+    const wanted = new Set(nameKeys.filter((k) => typeof k === "string" && k !== ""));
+    if (wanted.size > SCREENING_AT_ONCE_MAX) throw APIError.invalidArgument(`At most ${SCREENING_AT_ONCE_MAX} names at once.`);
+    if (wanted.size === 0) return [];
+    return (await repo.matchedOf(companyId)).filter((r) => wanted.has(screeningNameKey(r.companyName))).map(toPartyScreening);
   }
 }
 

@@ -1,16 +1,38 @@
 import { describe, expect, it } from "vitest";
-import { arrivalOf, transitProblem } from "../lib/coLoadingSettings";
+import { arrivalOf, hubDayOf, transitProblem } from "../lib/coLoadingSettings";
 import { serviceFillers } from "../lib/coLoadingFillers";
 
 // Owl Council 2, step 11: a sailing's arrival from the service's transit days (S7), and who fills the
 // box and who is missing (S12).
 
 describe("a sailing's arrival (S7)", () => {
-  it("is the departure plus the days at sea, and the days to the hub after that", () => {
-    expect(arrivalOf("2026-12-03", { transitDays: 18, hubDays: 3 })).toEqual({ etaPort: "2026-12-21", availableAtHub: "2026-12-24" });
-    // Over a month's and a year's end.
+  it("is the departure plus the days at sea, and the days to the hub after that, moved off a Czech public holiday (Test Council S2-09)", () => {
+    // ETA Monday 21.12 + 3 days is Christmas Eve, a public holiday (it was given as the hub day): the next
+    // working day is Monday 28.12, after the two Christmas days and the weekend.
+    expect(arrivalOf("2026-12-03", { transitDays: 18, hubDays: 3 })).toEqual({ etaPort: "2026-12-21", availableAtHub: "2026-12-28" });
+    // Over a month's and a year's end: the ETA on a Sunday, two days later a Tuesday, a working day.
     expect(arrivalOf("2026-12-20", { transitDays: 14, hubDays: 2 })).toEqual({ etaPort: "2027-01-03", availableAtHub: "2027-01-05" });
     expect(arrivalOf("2026-12-03", { transitDays: 18, hubDays: null })).toEqual({ etaPort: "2026-12-21", availableAtHub: null });
+  });
+
+  it("never gives the hub day on a weekend: the days at sea stay calendar days, the vessel sails every day", () => {
+    // ETA Friday 27.11 + 1 day = Saturday 28.11: Monday 30.11.
+    expect(arrivalOf("2026-11-09", { transitDays: 18, hubDays: 1 })).toEqual({ etaPort: "2026-11-27", availableAtHub: "2026-11-30" });
+    // ETA on a Saturday with no days to the hub: the next working day.
+    expect(arrivalOf("2026-11-10", { transitDays: 18, hubDays: 0 })).toEqual({ etaPort: "2026-11-28", availableAtHub: "2026-11-30" });
+    // ETA Friday 4.12 + 0: that working day itself.
+    expect(arrivalOf("2026-11-16", { transitDays: 18, hubDays: 0 })).toEqual({ etaPort: "2026-12-04", availableAtHub: "2026-12-04" });
+  });
+
+  it("counts the days to the hub as calendar days, as every service's figure means, and only then moves the day (Review money minor 7)", () => {
+    // ETA Thursday 26.11 + 3 days is Sunday 29.11, so Monday 30.11. Counted in working days it was Tuesday 1.12.
+    expect(arrivalOf("2026-11-08", { transitDays: 18, hubDays: 3 })).toEqual({ etaPort: "2026-11-26", availableAtHub: "2026-11-30" });
+    // ETA Friday 27.11 + 2 days is Sunday 29.11, so Monday 30.11 (working days: Tuesday 1.12).
+    expect(hubDayOf("2026-11-27", 2)).toBe("2026-11-30");
+    // ETA Monday 16.11 + 1 day is 17.11, a public holiday: Wednesday 18.11.
+    expect(hubDayOf("2026-11-16", 1)).toBe("2026-11-18");
+    // A week of calendar days from a Monday is the next Monday (working days: the Wednesday after).
+    expect(hubDayOf("2026-11-23", 7)).toBe("2026-11-30");
   });
 
   it("is not known without a departure date or days at sea", () => {

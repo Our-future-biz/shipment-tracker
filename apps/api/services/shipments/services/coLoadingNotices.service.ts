@@ -46,9 +46,12 @@ class CoLoadingNoticesService {
 
   /**
    * Records that the customers of these shipments were told, one notice on each shipment, all
-   * together or none. All are checked first; a shipment already told is told again without harm - the
-   * latest word stands. Sailed and rolled are no kinds the Communication log takes, nor a checklist
-   * tick's (lib/customerNotice): the notices are all there is to write.
+   * together or none. All are checked first; a shipment already told it sailed is told again without
+   * harm - the latest word stands. One already told it was rolled, since that move, is not recorded
+   * again: a double click or a retry after a timeout would put a second notice on the shipment and a
+   * second entry in the customer's Communication log (Test Council S1-12). Sailed and rolled are no
+   * kinds the Communication log takes, nor a checklist tick's (lib/customerNotice): the notices are
+   * all there is to write.
    */
   async record(id: string, input: { kind: string; shipmentIds: string[]; channel: string; note?: string }, actor: { userID: string; companyID: string }): Promise<SailingCustomerNotices> {
     if (!isSailingNoticeKind(input.kind)) throw APIError.invalidArgument("Say whether the customers were told the cargo sailed, or that it was rolled.");
@@ -59,9 +62,11 @@ class CoLoadingNoticesService {
     const now = await this.list(sailing.id, actor.companyID);
     if (input.kind === "sailed" && !now.hasSailed) throw APIError.failedPrecondition("This sailing is not set to Departed yet: set its stage first.");
     const rows = input.kind === "sailed" ? now.sailed : now.rolled;
-    const ids = [...new Set(input.shipmentIds)];
-    const refusal = recordRefusal(ids, rows, input.kind);
+    const asked = [...new Set(input.shipmentIds)];
+    const refusal = recordRefusal(asked, rows, input.kind);
     if (refusal) throw APIError.invalidArgument(refusal);
+    const ids = input.kind === "rolled" ? asked.filter((id) => !rows.find((r) => r.shipmentId === id)?.told) : asked;
+    if (ids.length === 0) return now;
     const name = [sailing.vessel, sailing.voyage].filter(Boolean).join(" ");
     const kind = input.kind;
     const channel = input.channel;

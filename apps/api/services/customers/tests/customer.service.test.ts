@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const customers = vi.hoisted(() => ({
   getByIdForCompany: vi.fn(),
   updateForCompany: vi.fn(),
+  updateLocked: vi.fn(),
   softDeleteWithChildren: vi.fn(),
   listDeleted: vi.fn(),
   getDeletedForCompany: vi.fn(),
@@ -71,6 +72,16 @@ const contactRow = (over: Record<string, unknown> = {}) => ({
 });
 
 beforeEach(() => vi.clearAllMocks());
+
+// A new name or VAT number is written with the row locked, judged against the screening on it (Test Council
+// S2-14): the stand-in hands `work` the row as stored, keeps what it writes in `written`, and gives back `saved`.
+let written: Record<string, unknown> | null = null;
+const lockedWrite = (stored: Record<string, unknown>, saved: unknown) =>
+  customers.updateLocked.mockImplementation(async (_id: string, _company: string, work: (row: unknown) => Promise<Record<string, unknown> | null>) => {
+    written = await work(stored);
+    return saved;
+  });
+const STORED = { companyName: "Alfa s.r.o.", dic: "CZ12345678", screeningResult: "", roles: ["customer"], currency: "CZK", secondaryCurrencies: [] };
 
 describe("customerService.updateRollups", () => {
   it("stores the totals, an empty last activity as no date", async () => {
@@ -233,14 +244,47 @@ describe("manager-only fields", () => {
   });
 
   it("lets a manager, an admin and a superadmin rename the company, but not a plain user", async () => {
-    customers.updateForCompany.mockResolvedValue({ id: "c1", companyName: "Alfa Group s.r.o.", createdAt: now, updatedAt: now });
+    lockedWrite(STORED, { id: "c1", companyName: "Alfa Group s.r.o.", createdAt: now, updatedAt: now });
     await expect(customerService.update("c1", COMPANY, "user", { companyName: "Alfa Group s.r.o." })).rejects.toMatchObject({ code: "permission_denied" });
-    expect(customers.updateForCompany).not.toHaveBeenCalled();
+    expect(customers.updateLocked).not.toHaveBeenCalled();
     for (const role of ["manager", "admin", "superadmin"]) {
       await customerService.update("c1", COMPANY, role, { companyName: "Alfa Group s.r.o." });
     }
-    expect(customers.updateForCompany).toHaveBeenCalledTimes(3);
-    expect(customers.updateForCompany).toHaveBeenLastCalledWith("c1", COMPANY, { companyName: "Alfa Group s.r.o." });
+    expect(customers.updateLocked).toHaveBeenCalledTimes(3);
+    expect(written).toEqual({ companyName: "Alfa Group s.r.o." });
+    expect(customers.updateForCompany).not.toHaveBeenCalled();
+  });
+});
+
+describe("a rename or another VAT number after a clear screening (Test Council S2-14)", () => {
+  const screened = { ...STORED, screeningResult: "clear" };
+  const saved = { id: "c1", companyName: "ABC Holding s.r.o.", createdAt: now, updatedAt: now };
+
+  it("takes the clear result off, judged on the row as it is stored under the lock: the company is due to be screened again", async () => {
+    lockedWrite(screened, saved);
+    await customerService.update("c1", COMPANY, "manager", { companyName: "ABC Holding s.r.o." });
+    expect(customers.updateLocked).toHaveBeenCalledWith("c1", COMPANY, expect.any(Function));
+    expect(written).toEqual({ companyName: "ABC Holding s.r.o.", screeningResult: "" });
+    await customerService.update("c1", COMPANY, "user", { dic: "CZ87654321" });
+    expect(written).toEqual({ dic: "CZ87654321", screeningResult: "" });
+  });
+
+  it("leaves the screening as it is for the same name written another way, a VAT number added, or a company that matched", async () => {
+    lockedWrite(screened, saved);
+    await customerService.update("c1", COMPANY, "manager", { companyName: "ALFA s. r. o." });
+    expect(written).toEqual({ companyName: "ALFA s. r. o." });
+    lockedWrite({ ...screened, dic: "" }, saved);
+    await customerService.update("c1", COMPANY, "user", { dic: "CZ12345678" });
+    expect(written).toEqual({ dic: "CZ12345678" });
+    lockedWrite({ ...screened, screeningResult: "match" }, saved);
+    await customerService.update("c1", COMPANY, "manager", { companyName: "ABC Holding s.r.o." });
+    expect(written).toEqual({ companyName: "ABC Holding s.r.o." });
+  });
+
+  it("does not lock the row for an edit that is neither the name nor the VAT number", async () => {
+    customers.updateForCompany.mockResolvedValue({ id: "c1", createdAt: now, updatedAt: now });
+    await customerService.update("c1", COMPANY, "user", { companyWebsite: "https://alfa.cz" });
+    expect(customers.updateLocked).not.toHaveBeenCalled();
   });
 });
 
@@ -712,12 +756,13 @@ describe("customer change events (shipments, quotes, follow-ups and trucking kee
   });
 
   it("an edit sends the saved name and account type, after the write", async () => {
-    customers.updateForCompany.mockResolvedValue(saved({ companyName: "Alfa Group s.r.o." }));
+    // A new name is written with the row locked (Test Council S2-14).
+    lockedWrite(STORED, saved({ companyName: "Alfa Group s.r.o." }));
     await customerService.update("c1", COMPANY, "manager", { companyName: "Alfa Group s.r.o.", label: "KEY ACCOUNT" });
     expect(topics.customerChanged.publish).toHaveBeenCalledWith({
       companyId: COMPANY, customerId: "c1", companyName: "Alfa Group s.r.o.", label: "KEY ACCOUNT", deleted: false,
     });
-    expect(customers.updateForCompany.mock.invocationCallOrder[0]).toBeLessThan(topics.customerChanged.publish.mock.invocationCallOrder[0]!);
+    expect(customers.updateLocked.mock.invocationCallOrder[0]).toBeLessThan(topics.customerChanged.publish.mock.invocationCallOrder[0]!);
   });
 
   it("any edit is sent, not only a new name (subscribers skip what is already current)", async () => {
@@ -727,17 +772,19 @@ describe("customer change events (shipments, quotes, follow-ups and trucking kee
   });
 
   it("the name is stored trimmed, and a blank one is refused before anything is written or sent", async () => {
-    customers.updateForCompany.mockResolvedValue(saved());
+    lockedWrite(STORED, saved());
     await customerService.update("c1", COMPANY, "manager", { companyName: "  Alfa s.r.o. " });
-    expect(customers.updateForCompany).toHaveBeenCalledWith("c1", COMPANY, { companyName: "Alfa s.r.o." });
+    expect(customers.updateLocked).toHaveBeenCalledWith("c1", COMPANY, expect.any(Function));
+    expect(written).toEqual({ companyName: "Alfa s.r.o." });
     vi.clearAllMocks();
     await expect(customerService.update("c1", COMPANY, "manager", { companyName: "   " })).rejects.toThrow("The company name can't be empty");
+    expect(customers.updateLocked).not.toHaveBeenCalled();
     expect(customers.updateForCompany).not.toHaveBeenCalled();
     expect(topics.customerChanged.publish).not.toHaveBeenCalled();
   });
 
   it("nothing is sent for a customer that isn't there", async () => {
-    customers.updateForCompany.mockResolvedValue(null);
+    customers.updateLocked.mockResolvedValue(null);
     await expect(customerService.update("x", COMPANY, "manager", { companyName: "Beta" })).rejects.toThrow("Customer not found");
     customers.softDeleteWithChildren.mockResolvedValue(null);
     await expect(customerService.softDelete("x", COMPANY)).rejects.toThrow("Customer not found");

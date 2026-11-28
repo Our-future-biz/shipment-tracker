@@ -27,20 +27,35 @@ export const SCREENING_LISTS_DEFAULT = "EU, UN, OFAC";
 const isResult = (value: unknown): value is ScreeningResult => typeof value === "string" && (SCREENING_RESULTS as readonly string[]).includes(value);
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 
-/** Where a company stands from its last screening (null: never screened). `today` is YYYY-MM-DD. */
-export function screeningState(last: { result: string; at: string } | null | undefined, today: string): ScreeningState {
+/**
+ * Where a company stands from its last screening (null: never screened). `today` is YYYY-MM-DD. A
+ * company renamed or given another VAT number after a clear screening is due again (Test Council
+ * S2-14): the screening was of the old details.
+ */
+export function screeningState(last: { result: string; at: string; changedSince?: boolean } | null | undefined, today: string): ScreeningState {
   if (!last || !last.at || !isResult(last.result)) return "none";
   if (last.result !== "clear") return last.result;
+  if (last.changedSince) return "due";
   return daysBetween(last.at.slice(0, 10), today) > SCREENING_VALID_DAYS ? "due" : "clear";
 }
 
-/** The day a clear screening runs out (YYYY-MM-DD), for "valid until"; null for none or a hit. */
-export function screeningValidUntil(last: { result: string; at: string } | null | undefined): string | null {
-  if (!last || last.result !== "clear" || !last.at) return null;
+/** The day a clear screening runs out (YYYY-MM-DD), for "valid until"; null for none, a hit, or one the company has changed since. */
+export function screeningValidUntil(last: { result: string; at: string; changedSince?: boolean } | null | undefined): string | null {
+  if (!last || last.result !== "clear" || !last.at || last.changedSince) return null;
   const day = new Date(`${last.at.slice(0, 10)}T00:00:00Z`);
   day.setUTCDate(day.getUTCDate() + SCREENING_VALID_DAYS);
   return day.toISOString().slice(0, 10);
 }
+
+/** A screening on record that matched: setting it back to clear is a manager's. */
+export const screeningWasHit = (current: string): boolean => current === "match" || current === "possible_match";
+
+/**
+ * What the screening dialog opens with (Test Council S2-16): "Clear" for a party with no match on
+ * record; nothing after a match or a possible match, so nobody - a plain user above all, who may not
+ * pick it - starts from "Clear" on a party that matched. The server refuses such a clear anyway.
+ */
+export const initialScreeningResult = (current: string): ScreeningResult | null => (screeningWasHit(current) ? null : "clear");
 
 /** What is wrong with a screening before it is sent, in the server's words; null when it can go. `current` is the stored result ("" for none). */
 export function screeningProblem(input: { result: string; lists: string; note: string }, current: string, isManager: boolean): string | null {

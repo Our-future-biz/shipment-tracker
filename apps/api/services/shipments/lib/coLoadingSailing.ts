@@ -114,11 +114,15 @@ export const isSailingStage = (stage: unknown): stage is SailingStage => typeof 
 export const stageHasLeft = (stage: string): boolean => stage === "departed" || stage === "arrived" || stage === "devanned";
 export const LINK_REASON_MAX = 300;
 
-/** A stage change as the record of changes keeps it; null when the stage is the one it has; an error for a stage that is none. */
-export function stageChange(now: string, next: unknown): { change: SailingChangeNote | null } | { error: string } {
+/**
+ * A stage change as the record of changes keeps it; null when the stage is the one it has; an error
+ * for a stage that is none. `note`: what the change carries with it in the record - a manager's
+ * reason to go ahead with a screening match aboard (Test Council S2-Q2) - after the stage's name.
+ */
+export function stageChange(now: string, next: unknown, note = ""): { change: SailingChangeNote | null } | { error: string } {
   if (!isSailingStage(next)) return { error: "Pick the stage: Open, Closed for cargo, Departed, Arrived or Devanned." };
   if (next === now) return { change: null };
-  return { change: { kind: "stage", oldAmount: null, newAmount: null, oldNote: isSailingStage(now) ? SAILING_STAGE_LABEL[now] : now, newNote: SAILING_STAGE_LABEL[next] } };
+  return { change: { kind: "stage", oldAmount: null, newAmount: null, oldNote: isSailingStage(now) ? SAILING_STAGE_LABEL[now] : now, newNote: note.trim() ? `${SAILING_STAGE_LABEL[next]} · ${note.trim()}` : SAILING_STAGE_LABEL[next] } };
 }
 
 /**
@@ -153,8 +157,8 @@ export interface SailingDetails {
   containerType?: string;
 }
 
-/** A sailing as "Edit sailing" finds it. */
-export type SailingStored = SailingFacts & { containerCount: number; cutoffDate: string | null; departureDate: string | null };
+/** A sailing as "Edit sailing" finds it; its stage, where known, decides who moves its departure date. */
+export type SailingStored = SailingFacts & { containerCount: number; cutoffDate: string | null; departureDate: string | null; stage?: string };
 
 /** One change of a sailing as the record of changes keeps it: numbers in the amounts, words and dates in the notes. */
 export interface SailingChangeNote {
@@ -218,9 +222,12 @@ export type SailingEdit = { invalid: string } | { denied: string } | { changes: 
  * set for: once a container has box costs, only managers and admins change them (Council Review 7,
  * K13; Council Outlay 14, D3). `mayMoveCosts` says whether the editor is one of them. The vessel,
  * the voyage, the ports, the HUB and the cut-off stay anyone's - and so does the departure date
- * (Owl Council 2, L5, D13): a vessel slips while the manager is away, and a sailing left with a
- * date that has passed helps nobody. Moving it moves the day the box costs are valued at; the
- * change is recorded, and Earnings says to the managers that the date moved after the costs were set.
+ * until the sailing has left (Owl Council 2, L5, D13): a vessel slips while the manager is away, and
+ * a sailing left with a date that has passed helps nobody. Once its stage says it has left, the
+ * date is the day it left - the day its box costs are valued at and the month it is accrued in -
+ * and only managers and admins move it (Test Council S1-Q2 (b)). Moving it moves the day the box
+ * costs are valued at; the change is recorded, and Earnings says to the managers that the date
+ * moved after the costs were set.
  */
 export function sailingEdit(
   stored: SailingStored,
@@ -243,6 +250,8 @@ export function sailingEdit(
   const boxChanged = typeChanged || moving.some((c) => c.kind === "containers");
   if (boxChanged && !context.mayMoveCosts && context.costedContainers.length > 0)
     return { denied: "This sailing has box costs: only managers and admins change its container type or its number of containers." };
+  if (stored.stage !== undefined && stageHasLeft(stored.stage) && !context.mayMoveCosts && moving.some((c) => c.kind === "departure"))
+    return { denied: "This sailing has left: only managers and admins move its departure date, the day it left." };
   return { changes: [...moving, ...sailingFactChanges(stored, checked.facts, details.cutoffDate)], facts: checked.facts };
 }
 

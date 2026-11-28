@@ -10,6 +10,8 @@ const costs = vi.hoisted(() => ({ listByShipmentIds: vi.fn() }));
 vi.mock("../../repositories/invoiceCost.repository", () => ({ invoiceCostRepository: costs }));
 const invoices = vi.hoisted(() => ({ listOpenInvoicesWithSources: vi.fn() }));
 vi.mock("../../repositories/invoice.repository", () => ({ invoiceRepository: invoices }));
+const masterJobCosts = vi.hoisted(() => ({ list: vi.fn() }));
+vi.mock("../../repositories/masterJobCost.repository", () => ({ masterJobCostRepository: masterJobCosts }));
 const fx = vi.hoisted(() => ({ _internalFxJobRatesRead: vi.fn() }));
 vi.mock("~encore/clients", () => ({ fx }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
@@ -81,5 +83,61 @@ describe("a sailing's shipments' money", () => {
     expect(await service.forJobs(COMPANY, [])).toEqual([]);
     expect(fx._internalFxJobRatesRead).not.toHaveBeenCalled();
     expect((await service.forJobs(COMPANY, [job(A), job(A)])).map((m) => m.shipmentId)).toEqual([A]);
+  });
+
+  it("sorts each shipment's own box lines by its trade direction where its sailing's service's is not given (Test Council S2-01)", async () => {
+    costs.listByShipmentIds.mockResolvedValue([buy({ category: "locals", estAmount: "300" }), buy({ id: "b2", shipmentId: B, category: "locals", estAmount: "200" })]);
+    const [a, b] = await service.forJobs(COMPANY, [job(A), { ...job(B), tradeDirection: "Export" }]);
+    expect(a!.ownBoxLines).toEqual([{ kind: "destination", booked: false, currency: "CZK", amount: 300 }]);
+    expect(b!.ownBoxLines).toEqual([{ kind: "origin", booked: false, currency: "CZK", amount: 200 }]);
+  });
+
+  // Review money minor 15: a house with a blank or wrong trade direction put its local lines on the other end of the
+  // route than the Master Job's, so Accounts Payable's Expected figure was taken off the wrong box cost.
+  it("sorts each shipment's own box lines by its sailing's service's direction, as the Master Job's are, its rates still by its own dates", async () => {
+    costs.listByShipmentIds.mockResolvedValue([buy({ category: "locals", estAmount: "300" }), buy({ id: "b2", shipmentId: B, category: "locals", estAmount: "200" })]);
+    // An import box: A's trade direction is blank, B's says Export.
+    const [a, b] = await service.forJobs(COMPANY, [{ ...job(A), tradeDirection: "", boxDirection: "import" }, { ...job(B), tradeDirection: "Export", boxDirection: "import" }]);
+    expect(a!.ownBoxLines).toEqual([{ kind: "destination", booked: false, currency: "CZK", amount: 300 }]);
+    expect(b!.ownBoxLines).toEqual([{ kind: "destination", booked: false, currency: "CZK", amount: 200 }]);
+    // fx is asked with each job's own dates and trade direction only.
+    expect(fx._internalFxJobRatesRead).toHaveBeenCalledWith({
+      jobs: [
+        { shipmentId: A, dates: { ...DATES, tradeDirection: "" }, invoiced: true },
+        { shipmentId: B, dates: { ...DATES, tradeDirection: "Export" }, invoiced: false },
+      ],
+      currencies: ["EUR"],
+    });
+  });
+});
+
+describe("a sailing's Master Job's lines (Test Council S2-01)", () => {
+  const M1 = "5d3f0b7e-1111-4111-8111-000000000001";
+  const M2 = "5d3f0b7e-1111-4111-8111-000000000002";
+  const line = (over: Record<string, unknown>) => ({ category: "ocean_freight", estQty: null, estAmount: null, estCurrency: "USD", realQty: null, realAmount: null, realCurrency: "USD", supplierInvoiceId: null, ...over });
+
+  it("reads each Master Job's own lines once, of the caller's company, sorted by its service's direction and mode", async () => {
+    masterJobCosts.list.mockImplementation(async (_company: string, id: string) =>
+      id === M1 ? [line({ estAmount: "1850" }), line({ category: "inland_haulage", estAmount: "9000", estCurrency: "CZK", realAmount: "9000", realCurrency: "CZK" })] : [line({ category: "inland_haulage", estAmount: "500", estCurrency: "EUR" })],
+    );
+    const read = await service.masterJobLines(COMPANY, [
+      { masterJobId: M1, direction: "import", mode: "sea_lcl" },
+      { masterJobId: M2, direction: "export", mode: "sea_lcl" },
+      { masterJobId: M1, direction: "import", mode: "sea_lcl" },
+    ]);
+    expect(masterJobCosts.list).toHaveBeenCalledTimes(2);
+    expect(masterJobCosts.list).toHaveBeenCalledWith(COMPANY, M1);
+    expect(read).toEqual([
+      { masterJobId: M1, lines: [{ kind: "destination", booked: true, currency: "CZK", amount: 9000 }, { kind: "ocean", booked: false, currency: "USD", amount: 1850 }] },
+      { masterJobId: M2, lines: [{ kind: "origin", booked: false, currency: "EUR", amount: 500 }] },
+    ]);
+  });
+
+  it("gives no lines for a Master Job with none, and reads nothing for none asked", async () => {
+    masterJobCosts.list.mockResolvedValue([]);
+    expect(await service.masterJobLines(COMPANY, [{ masterJobId: M1, direction: "import", mode: "sea_lcl" }])).toEqual([{ masterJobId: M1, lines: [] }]);
+    masterJobCosts.list.mockClear();
+    expect(await service.masterJobLines(COMPANY, [])).toEqual([]);
+    expect(masterJobCosts.list).not.toHaveBeenCalled();
   });
 });

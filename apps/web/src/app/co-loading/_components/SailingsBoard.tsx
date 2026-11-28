@@ -8,7 +8,8 @@ import { BTN, CARD, EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { byCutoff, freeWords, sailingAttention, serviceAttention, waterAttention } from "../_lib/attention";
 import { containersWords } from "../_lib/boxUtilization";
 import { profitGlance } from "../_lib/earnings";
-import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, sailingHref, sailingTitle } from "../_lib/sailings";
+import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, sailingHref, sailingTitle, slippedBeforeWords } from "../_lib/sailings";
+import { sameLaneWords } from "../_lib/services";
 import { AttentionChips } from "./AttentionChips";
 import { SailingStagePill } from "./SailingStageControl";
 import { BoxFillChip } from "./BoxFillChip";
@@ -36,7 +37,11 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
     );
 
   const sailings = byCutoff(board.sailings);
-  const services = board.services.map((s) => ({ ...s, flags: serviceAttention(s, board.sailings.filter((x) => x.serviceId === s.id).length) })).filter((s) => s.flags.length > 0);
+  // Older slipped sailings are counted per service, not listed (Test Council S1-09); an older API sends none.
+  const slippedBefore = new Map((board.slippedBefore ?? []).map((s) => [s.serviceId, s.sailings]));
+  const services = board.services
+    .map((s) => ({ ...s, flags: serviceAttention(s, board.sailings.filter((x) => x.serviceId === s.id).length), clash: sameLaneWords(s), older: slippedBeforeWords(slippedBefore.get(s.id) ?? 0) }))
+    .filter((s) => s.flags.length > 0 || s.clash || s.older);
 
   return (
     <div className="flex flex-col gap-4">
@@ -49,6 +54,9 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
                   {s.name}
                 </Link>
                 <AttentionChips flags={s.flags} />
+                {/* Two open services of one lane count the same waiting shipments (Test Council S1-13). */}
+                {s.clash && <span className="text-[12px] font-medium text-red-600">{s.clash}</span>}
+                {s.older && <span className="text-[12px] text-red-600">{s.older}</span>}
               </li>
             ))}
           </ul>
@@ -130,7 +138,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
           </div>
         )}
       </section>
-      {/* The boxes on the water (Owl Council 2, L6): left and not yet devanned - where most of an import box's work is. */}
+      {/* The boxes on the water (Owl Council 2, L6): left and not yet devanned - where most of an import box's work is. An export box leaves it at Arrived (Test Council S1-Q3). */}
       <section className={`${CARD} px-4 py-3`} aria-label="Sailings departed and not yet devanned">
         <h3 className="m-0 mb-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Departed, not devanned ({board.onTheWater.length})</h3>
         {board.onTheWater.length === 0 ? (
@@ -173,7 +181,9 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
           </div>
         )}
       </section>
-      <p className={`${HINT} m-0`}>Every open service&apos;s sailings that have not left yet, by cut-off. A sailing stays on the board until it is set to Departed. One whose departure date has passed is marked in red: move its date if the vessel slipped, or set its stage. Below them, the boxes that have left and are not devanned yet: set a sailing to Devanned and it leaves the board.</p>
+      <p className={`${HINT} m-0`}>
+        Every open service&apos;s sailings that have not left yet, by cut-off. A sailing stays on the board until it is set to Departed. One whose departure date has passed in the last 60 days is marked in red: move its date if the vessel slipped, or set its stage; older ones are counted above, by service. Below them, the boxes that have left and are not devanned yet, each with its arrival worked out from the day it left: set a sailing to Devanned and it leaves the board - an export box, unpacked abroad, once it has Arrived.
+      </p>
     </div>
   );
 }

@@ -1,6 +1,9 @@
 import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
-import { customers, warehouseConcept } from "~encore/clients";
+import { customers, invoicing, warehouseConcept } from "~encore/clients";
+import { serviceActor } from "../../../lib/outbox/serviceIdentity";
+import { shipmentCommentRepository } from "../repositories/shipmentComment.repository";
+import { resplitNeeded, resplitNotice } from "../lib/masterJobResplit";
 import { SWITCHED_JOB } from "../lib/warehouseFence";
 import { isUuid } from "../../../lib/uuid";
 import { masterJobRepository } from "../repositories/masterJob.repository";
@@ -465,16 +468,18 @@ class MasterJobService {
         `${locked.join(", ")} ${locked.length === 1 ? "is already invoiced, so it" : "are already invoiced, so they"} can't take this master job's ATA / ATD — credit the invoice first; none of the shipments was linked`,
       );
     }
-    const left: (string | null)[] = [];
+    const left: { shipment: ShipmentRecord; masterJobId: string | null }[] = [];
     try {
       for (const shipment of shipments) {
         await this.attachShipment(shipment.id, companyId, row.mczNumber, userId, { dropShares: false });
-        left.push(shipment.masterJobId);
+        left.push({ shipment, masterJobId: shipment.masterJobId });
       }
     } finally {
       // They carry nothing of the master jobs they left - also when a later one failed, as those
       // before it did leave theirs; this one's costs reach them when its split is processed.
-      await dropSharesOfLeftShipments(left.filter((masterJobId) => masterJobId !== id));
+      const moved = left.filter((l) => l.masterJobId && l.masterJobId !== id);
+      await dropSharesOfLeftShipments(moved.map((l) => l.masterJobId));
+      for (const l of moved) await this.askToResplit(l.masterJobId!, companyId, l.shipment, userId);
     }
     return this.get(id, companyId);
   }
@@ -501,7 +506,10 @@ class MasterJobService {
       await this.unassignFromContainers(shipment.masterJobId, companyId, shipmentId);
     }
     // It carries nothing of a master job it left; the new one's costs reach it when its split is processed.
-    if (dropShares && shipment.masterJobId !== linked?.masterJobId) await dropSharesOfLeftShipments([shipment.masterJobId]);
+    if (dropShares && shipment.masterJobId !== linked?.masterJobId) {
+      await dropSharesOfLeftShipments([shipment.masterJobId]);
+      if (shipment.masterJobId) await this.askToResplit(shipment.masterJobId, companyId, shipment, userId);
+    }
   }
 
   /**
@@ -518,21 +526,45 @@ class MasterJobService {
     if (problem) throw APIError.failedPrecondition(problem);
   }
 
-  async unlinkShipment(id: string, companyId: string, shipmentId: string): Promise<MasterJobDetail> {
+  /** `userId`: who takes it off, for the line asking to process the split again (askToResplit); left out, the company's service identity writes it. */
+  async unlinkShipment(id: string, companyId: string, shipmentId: string, userId?: string): Promise<MasterJobDetail> {
     await this.require(id, companyId);
     const shipment = await shipmentRepository.getByIdForCompany(shipmentId, companyId);
     if (!shipment || shipment.masterJobId !== id) throw APIError.notFound("Shipment is not on this master job");
-    await this.detachShipment(shipmentId, companyId);
+    await this.detachShipment(shipmentId, companyId, userId);
     return this.get(id, companyId);
   }
 
   /** Takes a shipment off its master job. It keeps its data; it just stops being assigned to any container. */
-  async detachShipment(shipmentId: string, companyId: string): Promise<void> {
+  async detachShipment(shipmentId: string, companyId: string, userId?: string): Promise<void> {
     const shipment = await shipmentRepository.getByIdForCompany(shipmentId, companyId);
     if (!shipment) throw APIError.notFound(`Shipment ${shipmentId} not found`);
     await shipmentService.unlinkMasterJob(shipmentId, companyId);
     if (shipment.masterJobId) await this.unassignFromContainers(shipment.masterJobId, companyId, shipmentId);
     await dropSharesOfLeftShipments([shipment.masterJobId]);
+    if (shipment.masterJobId) await this.askToResplit(shipment.masterJobId, companyId, shipment, userId);
+  }
+
+  /**
+   * A house left this master job (by any path that takes one off it: the Master Jobs page, the
+   * shipment's page, a move onto another master job, a Co-Loading roll or removal): when the master
+   * job's costs were split into shares and the shares still on its other houses no longer match the
+   * split, a line in the leaving house's chat asks the master job's Handled By and Holiday Cover to
+   * process the split again (Test Council S1-Q4 (b)). The split is a person's decision: nothing is
+   * re-split here. Best effort: the house is off the master job either way.
+   */
+  private async askToResplit(masterJobId: string, companyId: string, house: { id: string; jobNumber: string }, userId?: string): Promise<void> {
+    try {
+      const { split } = await invoicing.invoicingMasterJobCosts({ masterJobId });
+      if (!resplitNeeded(split)) return;
+      const masterJob = await masterJobRepository.getByIdForCompany(masterJobId, companyId);
+      if (!masterJob) return;
+      const author = userId && isUuid(userId) ? userId : (await serviceActor(companyId)).userID;
+      const notice = resplitNotice(house, masterJob, await companyUsers(), author);
+      await shipmentCommentRepository.createForCompany(companyId, { shipmentId: house.id, authorId: author, message: notice.message, mentionedUserIds: notice.tagged.map((u) => u.id) });
+    } catch (err) {
+      log.warn(err, "master job: the people were not asked to process the split again after a shipment left", { masterJobId, shipmentId: house.id });
+    }
   }
 
   /** The company's live master jobs among `ids`; ids that are no ids, deleted or unknown ones are left out. */
@@ -669,7 +701,9 @@ class MasterJobService {
       Object.assign(data, legacyContainerGroups(containers.map((c) => c.type)));
     }
     if (Object.keys(data).length === 0) return;
-    await shipmentService.update(shipmentId, companyId, data as ShipmentUpdateData, userId, undefined, origin);
+    // A container row the Master Job takes off a house gives its cargo lines to the shipment (container none): the
+    // Master Job's page edits containers, never a house's cargo (Review 2, sailings: the R1-M3 harm by this path).
+    await shipmentService.update(shipmentId, companyId, data as ShipmentUpdateData, userId, undefined, origin, undefined, { keepCargoOfRemovedContainers: containers !== null });
   }
 
   private async unassignFromContainers(id: string, companyId: string, shipmentId: string): Promise<void> {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoxRow } from "./boxUtilization";
-import { freightTermsOf, loadListCells, loadListFileName, loadListMarks, loadListOf, manifestCells, manifestsOf } from "./loadList";
+import { freightTermsOf, loadListCells, loadListFileName, loadListMarks, loadListOf, manifestCells, manifestNotReady, manifestsOf, saleIncotermOf } from "./loadList";
 import { buildLoadListPdf } from "./loadListPdf";
 
 const sailing = { vessel: "MSC Anna", voyage: "445W", pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC", containerCount: 2, cutoffDate: "2026-12-03", departureDate: null };
@@ -146,5 +146,60 @@ describe("the manifest", () => {
   it("names what a house's line still lacks", () => {
     const [list] = manifestsOf(sailingOf, "S", [ship("a", { hsCode: "", incotermOrigin: "", houseBolNumber: null })], rows.slice(0, 1), null, "2026-11-26");
     expect(list!.rows[0]!.missing).toEqual(["House B/L", "HS code", "Prepaid / collect (Incoterm)"]);
+  });
+
+  it("reads prepaid or collect as Customs does, by direction: an import from Incoterms Origin, an export from Incoterms Destination (Test Council S2-Q5)", () => {
+    // An export sold CIF, its Origin term left as the supplier's EXW: prepaid, from Destination. It read "Collect (EXW)" from Origin.
+    const exported = ship("a", { tradeDirection: "Export", incotermOrigin: "EXW", incotermDestination: "CIF" });
+    expect(saleIncotermOf(exported)).toEqual({ incoterm: "CIF", field: "Incoterms Destination" });
+    expect(manifestsOf(sailingOf, "S", [exported], rows.slice(0, 1), mj, "2026-11-26")[0]!.rows[0]).toMatchObject({ freight: "Prepaid (CIF)", missing: [] });
+    // An export with its term typed only in Destination is complete; one with it only in Origin lacks it, named where to type it.
+    const onlyOrigin = ship("a", { tradeDirection: "export", incotermOrigin: "FOB", incotermDestination: "" });
+    expect(manifestsOf(sailingOf, "S", [onlyOrigin], rows.slice(0, 1), mj, "2026-11-26")[0]!.rows[0]!.missing).toEqual(["Prepaid / collect (Incoterms Destination)"]);
+    // An import keeps reading Origin; a shipment with no direction, whichever is filled in.
+    expect(saleIncotermOf({ tradeDirection: "Import", incotermOrigin: "FOB", incotermDestination: "DAP" })).toEqual({ incoterm: "FOB", field: "Incoterms Origin" });
+    expect(saleIncotermOf({ tradeDirection: "", incotermOrigin: "", incotermDestination: "DAP" })).toEqual({ incoterm: "DAP", field: "Incoterm" });
+  });
+
+  it("names the Master Job's houses that are not linked to the sailing under their container's list, never leaves them off unsaid (Test Council S2-06)", () => {
+    // CZLCL…320 is on container MSCU6119027 of the Master Job but could not be linked to the sailing; CZLCL…330 is on
+    // the Master Job on no container. The linked ones a, b, c are the sailing's own.
+    const houses = [
+      { shipmentId: "a", jobNumber: "a" },
+      { shipmentId: "b", jobNumber: "b" },
+      { shipmentId: "x320", jobNumber: "CZLCL00000320" },
+      { shipmentId: "x330", jobNumber: "CZLCL00000330" },
+    ];
+    const withUnlinked = { ...mj, containers: [{ ...mj.containers[0]!, shipmentIds: ["a", "x320"] }, mj.containers[1]!], houses };
+    const lists = manifestsOf(sailingOf, "Import from Shanghai", [ship("a"), ship("b"), ship("c")], rows, withUnlinked, "2026-11-26");
+    expect(lists.map((l) => [l.title, l.rows.map((r) => r.jobNumber), l.notLinked])).toEqual([
+      ["Manifest MSC Anna 445W — MSCU6119027", ["a"], ["CZLCL00000320"]],
+      ["Manifest MSC Anna 445W — TGHU1111110", ["b"], []],
+      ["Manifest MSC Anna 445W — not on a container yet", ["c"], ["CZLCL00000330"]],
+    ]);
+    // Said in the file for Excel and in the PDF alike.
+    expect(manifestCells(lists)).toContainEqual(["", "On the Master Job but not linked to this sailing, so not on the list: CZLCL00000320. Link it to the sailing, or take it off the Master Job."]);
+    expect(buildLoadListPdf(lists).getNumberOfPages()).toBe(3);
+    // Only a house on no container, and none of the sailing's own left: its own last list still names it.
+    const onlyUnlinked = manifestsOf(sailingOf, "S", [ship("a")], rows.slice(0, 1), { ...mj, containers: [{ ...mj.containers[0]!, shipmentIds: ["a"] }], houses: [{ shipmentId: "a", jobNumber: "a" }, houses[3]!] }, "2026-11-26");
+    expect(onlyUnlinked.map((l) => [l.rows.length, l.notLinked])).toEqual([
+      [1, []],
+      [0, ["CZLCL00000330"]],
+    ]);
+    // A Master Job with no containers yet: its one list names them all.
+    expect(manifestsOf(sailingOf, "S", [ship("a")], rows.slice(0, 1), { ...mj, containers: [], houses }, "2026-11-26")[0]!.notLinked).toEqual(["b", "CZLCL00000320", "CZLCL00000330"]);
+    // A cancelled shipment linked to the sailing is the sailing's own (counted as cancelled), not "not linked"; an older API sends no houses.
+    expect(manifestsOf(sailingOf, "S", [ship("a")], [row({ shipmentId: "a", jobNumber: "a", counted: false })], { ...mj, containers: [], houses: houses.slice(0, 1) }, "2026-11-26")[0]!.notLinked).toEqual([]);
+    expect(manifestsOf(sailingOf, "S", [ship("a")], rows.slice(0, 1), mj, "2026-11-26").every((l) => l.notLinked.length === 0)).toBe(true);
+    // A load list knows no Master Job.
+    expect(loadListOf(sailing, "S", [], [], "2026-11-26").notLinked).toEqual([]);
+  });
+
+  it("waits for the sailing's Master Job to be read, and says why, instead of printing 'none linked' (Test Council S2-13)", () => {
+    expect(manifestNotReady({ answered: false, failed: false })).toBe("reading the sailing's Master Job…");
+    expect(manifestNotReady({ answered: false, failed: true })).toBe("the sailing's Master Job could not be read");
+    expect(manifestNotReady({ answered: true, failed: false })).toBeNull();
+    // A Master Job read before and read again with a failure is still the one read.
+    expect(manifestNotReady({ answered: true, failed: true })).toBeNull();
   });
 });

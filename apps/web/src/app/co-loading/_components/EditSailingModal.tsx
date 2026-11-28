@@ -8,8 +8,9 @@ import { useSailingDetails, useSailingRemove, type CoLoadingSailing, type Sailin
 import { apiErrorMessage } from "@/lib/api";
 import { containerTypeOptions } from "@/lib/cargo";
 import { useMessages } from "@/lib/toast";
+import { formatDate } from "@/lib/date";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { sailingEditOf, sailingFormError, sailingTitle, sailingWeek, voyageNeeded } from "../_lib/sailings";
+import { mayMoveDeparture, rebaseEdit, sailingEditOf, sailingFormError, sailingTitle, sailingWeek, voyageNeeded } from "../_lib/sailings";
 
 // The container types grouped by size, as Create new sailing offers them.
 const CONTAINER_TYPE_GROUPS = containerTypeOptions("");
@@ -55,12 +56,16 @@ const formOf = (s: CoLoadingSailing): Form => ({
 // named, a wrong port or container type is put right, and every change is kept in the sailing's
 // record. The number of containers adds up in Box utilization; the departure date's ČNB rates value
 // the box costs. Anyone changes these - but once a container has box costs, only managers and admins
-// change the container type, the number of containers and the departure date; nothing while the
-// service is closed. A manager or admin may remove a sailing made by mistake, while it holds nothing.
+// change the container type and the number of containers, and once the sailing has left only they
+// move its departure date, the day it left (Test Council S1-Q2 (b)); nothing while the service is
+// closed. A manager or admin may remove a sailing made by mistake, while it holds nothing. A save
+// refused because a colleague changed the sailing meanwhile reads it again: the form takes their
+// values where nothing was typed, keeps what was, and says what they changed (Test Council S1-10).
 export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved }: { open: boolean; onClose: () => void; sailing: CoLoadingSailing; isManager: boolean; onRemoved?: () => void }) {
-  // Once a container has box costs, these three move the managers' figures: only they change them (Council Review 7, K13).
+  // Once a container has box costs, these move the managers' figures: only they change them (Council Review 7, K13).
   const costed = sailing.costedContainers ?? [];
   const locked = costed.length > 0 && !isManager;
+  const dateLocked = !mayMoveDeparture(sailing, isManager);
   const save = useSailingDetails(sailing.id);
   const remove = useSailingRemove(sailing.id);
   const message = useMessages();
@@ -68,6 +73,9 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved 
   // The sailing as the form showed it when it opened - not as it is read again behind the open dialog.
   const [shown, setShown] = useState<SailingShown>(shownOf(sailing));
   const [error, setError] = useState<string | null>(null);
+  // A save was refused over a colleague's change: the sailing read again is taken in, and what they changed is said.
+  const [meanwhile, setMeanwhile] = useState(false);
+  const [changedMeanwhile, setChangedMeanwhile] = useState<{ label: string; now: string }[]>([]);
   const set = <K extends keyof Form>(key: K, value: Form[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
     setError(null);
@@ -77,9 +85,22 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved 
     setForm(formOf(sailing));
     setShown(shownOf(sailing));
     setError(null);
+    setMeanwhile(false);
+    setChangedMeanwhile([]);
     // Only opening sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+  useEffect(() => {
+    if (!open || !meanwhile) return;
+    const rebased = rebaseEdit(form, shown, shownOf(sailing));
+    if (rebased.changed.length === 0) return;
+    setForm(rebased.form);
+    setShown(rebased.shown);
+    setChangedMeanwhile(rebased.changed.map((c) => ({ label: c.label, now: c.now === null ? "none" : c.field === "cutoffDate" || c.field === "departureDate" ? formatDate(c.now) : c.now })));
+    setMeanwhile(false);
+    // The sailing read again after the refusal sets this off.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sailing, meanwhile]);
 
   const start = formOf(sailing);
   const same = (Object.keys(start) as (keyof Form)[]).every((k) => (typeof form[k] === "string" ? (form[k] as string).trim() : form[k]) === start[k]);
@@ -102,7 +123,10 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved 
       message.success(`Sailing ${sailingTitle({ vessel: week ?? form.vessel.trim(), voyage: form.voyage.trim() })} saved`);
       onClose();
     } catch (err) {
-      setError(apiErrorMessage(err));
+      const words = apiErrorMessage(err);
+      setError(words);
+      // The hook reads the sailing again on a refusal; this one is over a colleague's change.
+      if (words.includes("changed meanwhile")) setMeanwhile(true);
     }
   };
   const handleRemove = async () => {
@@ -203,14 +227,24 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved 
           )}
           {field(
             "Departure date",
-            <Input type="date" aria-label="Departure date" value={form.departureDate} onChange={(e) => set("departureDate", e.target.value)} allowClear />,
-            wrongOrder ? "The cut-off cannot be after the departure date." : "The day the sailing leaves. Its exchange rates value the box costs on Earnings.",
+            <Input type="date" aria-label="Departure date" value={form.departureDate} onChange={(e) => set("departureDate", e.target.value)} allowClear disabled={dateLocked} />,
+            wrongOrder
+              ? "The cut-off cannot be after the departure date."
+              : dateLocked
+                ? "The sailing has left: this is the day it left, and only managers and admins move it."
+                : "The day the sailing leaves. Its exchange rates value the box costs on Earnings.",
             wrongOrder ? "red" : "hint",
           )}
         </div>
+        {changedMeanwhile.length > 0 && (
+          <p className="m-0 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
+            Changed meanwhile: {changedMeanwhile.map((c) => `${c.label} is now ${c.now}`).join(" · ")}. The form shows it as it is now, with what you typed kept: check it and save again.
+          </p>
+        )}
         {locked && (
           <p className={`${HINT} m-0`}>
-            This sailing has box costs, so only managers and admins change its container type and its number of containers. Anyone moves the departure date: the box costs are then valued at that day&apos;s rates, and Earnings tells the managers that the date moved.
+            This sailing has box costs, so only managers and admins change its container type and its number of containers.{" "}
+            {dateLocked ? "" : "Anyone moves the departure date until the sailing has left: the box costs are then valued at that day's rates, and Earnings tells the managers that the date moved."}
           </p>
         )}
         {error && (

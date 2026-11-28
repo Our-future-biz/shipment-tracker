@@ -149,19 +149,17 @@ describe("a service month by month (M4)", () => {
   });
 });
 
+// What is invoiced and what is to accrue, cost by cost and currency by currency, and which month a box is in
+// (Test Council S2-01, S2-04, S2-07, S2-18, S2-Q1, S2-Q4): tests/coLoadingAccruals.test.ts. The tests here that read
+// "booked" as everything on the houses' Costs, estimates included, and compared it in crowns within a crown, pinned
+// the faults those findings are about; they are replaced there.
 describe("the month-end accrual list (F10)", () => {
-  type Money = { estimate?: number | null; ownBox?: number; masterJob?: number; known?: boolean; notSet?: number; missing?: string[] };
+  type Money = { known?: boolean; shipments?: number; missing?: string[] };
   const earnings = (money: Money = {}) =>
     ({
       moneyKnown: money.known ?? true,
-      totals: { ownBox: amount(money.ownBox ?? 0), masterJob: amount(money.masterJob ?? 0) },
-      boxCosts: {
-        set: money.estimate !== null,
-        total: amount(money.estimate ?? 2000),
-        notSet: Array.from({ length: money.notSet ?? 0 }, () => ({ containerNo: 1, kind: "destination" })),
-        missingCurrencies: money.missing ?? [],
-        rateProvisional: false,
-      },
+      totals: { shipments: money.shipments ?? 1 },
+      boxCosts: { set: true, total: amount(2000), notSet: [], missingCurrencies: money.missing ?? [], rateProvisional: false },
     }) as unknown as SailingEarnings;
   const sailing = (name: string, departureDate: string, money: Money = {}, more: Partial<AccrualSailing> = {}): AccrualSailing => ({
     sailingId: name,
@@ -171,6 +169,8 @@ describe("the month-end accrual list (F10)", () => {
     departureDate,
     stage: "departed",
     containers: 1,
+    direction: "import",
+    day: { date: departureDate, basis: "departure" },
     earnings: earnings(money),
     ...more,
   });
@@ -185,30 +185,19 @@ describe("the month-end accrual list (F10)", () => {
     expect(lastMonth("2026-01-03")).toBe("2025-12");
   });
 
-  it("accrues the estimate where nothing is booked, the rest where part is, and lists a box nobody has costed", () => {
+  it("judges nothing it could not read, and lists apart a box with nothing on it that was never set to Departed (Test Council S2-07)", () => {
     const list = monthAccruals("2026-10", { from: "2026-10-01", to: "2026-10-31", monthOpen: false }, [
-      sailing("WEEK 44", "2026-10-30", { estimate: null }),
-      sailing("WEEK 43", "2026-10-23", { estimate: 2000, masterJob: 1500 }),
-      sailing("WEEK 42", "2026-10-16", { estimate: 2000, ownBox: 1000, masterJob: 1000 }),
-      sailing("WEEK 41", "2026-10-09", { estimate: 2000, notSet: 1 }),
-      sailing("WEEK 40", "2026-10-02", { estimate: 1800, known: false }),
+      sailing("WEEK 40", "2026-10-02", { known: false }),
+      sailing("WEEK 41", "2026-10-09", { shipments: 0 }, { stage: "open" }),
     ]);
     expect(list.rows.map((r) => [r.name, r.group, r.toAccrue])).toEqual([
-      ["WEEK 41", "nothing_booked", amount(2000)],
-      ["WEEK 43", "part_booked", amount(500)],
-      ["WEEK 44", "no_costs", null],
       ["WEEK 40", "not_read", null],
+      ["WEEK 41", "not_sailed", null],
     ]);
-    expect(list.rows[0]).toMatchObject({ costsNotSet: 1, booked: amount(0) });
-    expect(list).toMatchObject({ sailings: 5, bookedInFull: 1, toAccrueCzk: 62_500 });
-  });
-
-  it("counts a box booked to within a crown of its estimate as booked in full", () => {
-    expect(accrualRow(sailing("W", "2026-10-02", { estimate: 2000, masterJob: 1999.98 }))).toBeNull();
-    expect(accrualRow(sailing("W", "2026-10-02", { estimate: 2000, masterJob: 2400 }))).toBeNull();
+    expect(list).toMatchObject({ sailings: 2, bookedInFull: 0, toAccrueCzk: 0, toAccrueByCurrency: [] });
   });
 
   it("marks a sailing whose stage was never moved on, and names a currency left out of the estimate", () => {
-    expect(accrualRow(sailing("W", "2026-10-02", { missing: ["USD"] }, { stage: "closed" }))).toMatchObject({ stageBehind: true, missingCurrencies: ["USD"] });
+    expect(accrualRow(sailing("W", "2026-10-02", { missing: ["USD"], known: false }, { stage: "closed" }))).toMatchObject({ stageBehind: true, missingCurrencies: ["USD"] });
   });
 });

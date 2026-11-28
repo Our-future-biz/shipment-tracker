@@ -7,7 +7,7 @@
 // its selling is shown apart. An amount with no rate is left out and named: a total with gaps says
 // "incomplete". Money that could not be read is not known - never shown as 0.
 
-import type { BoxUtilizationRow, EarningsAmount, EarningsRow, SailingBoxCosts, SailingEarnings, SailingProfit } from "../interfaces/interfaces";
+import type { BoxBookingLine, BoxUtilizationRow, EarningsAmount, EarningsRow, SailingBoxCosts, SailingEarnings, SailingProfit } from "../interfaces/interfaces";
 import { boxCostsOf, shareCents } from "./coLoadingBoxCosts";
 
 /** A shipment's money as Invoicing gives it (its `_internalCoLoadingMoney`). */
@@ -19,8 +19,14 @@ export interface ShipmentMoney {
   otherCzk: number;
   ownBoxCzk: number;
   masterJobCzk: number;
-  /** Selling that passes a master job's cost on: left out of `sellingCzk` (Owl Council 2, F2). Left out by an older answer. */
+  /**
+   * Selling that passes a Master Job's extra on, and what those extras cost: in `sellingCzk` only by what it
+   * earns over that cost (Owl Council 2, F2; Test Council S2-02). Left out by an older answer.
+   */
   passedOnCzk?: number;
+  passedOnCostCzk?: number;
+  /** Its own lines of the box's kinds, by kind, whether invoiced and currency (Test Council S2-01). Left out by an older answer. */
+  ownBoxLines?: BoxBookingLine[];
   sellingLines: number;
   untickedLines: number;
   unrecognisedLines: number;
@@ -93,6 +99,7 @@ export function sailingEarnings(
       ownBox: of(m?.ownBoxCzk ?? 0),
       masterJob: of(m?.masterJobCzk ?? 0),
       passedOn: of(m?.passedOnCzk ?? 0),
+      passedOnCost: of(m?.passedOnCostCzk ?? 0),
       boxShare: null,
       profit: null,
       noShare: box.set && s.counted && !(s.freightTons > 0),
@@ -178,6 +185,7 @@ export function sailingEarnings(
       ownBox: sum((r) => r.ownBox),
       masterJob: sum((r) => r.masterJob),
       passedOn: sum((r) => r.passedOn ?? { czk: 0, eur: 0 }),
+      passedOnCost: sum((r) => r.passedOnCost ?? { czk: 0, eur: 0 }),
       boxCosts: box.set ? box.total : null,
       profit,
       marginPct: profit ? marginOf(profit, selling) : null,

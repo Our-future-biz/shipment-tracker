@@ -36,6 +36,8 @@ export function invalidateAfterSailingLinks(qc: QueryClient, sailingId: string) 
     qc.invalidateQueries({ queryKey: sailingKey(sailingId) }),
     // The service's list of sailings shows each box's fill too.
     qc.invalidateQueries({ queryKey: [...LIST_KEY, "sailings"] }),
+    // A removal may take the shipment off the sailing's Master Job too (Test Council S1-01).
+    qc.invalidateQueries({ queryKey: ["master-jobs"] }),
   ]);
 }
 
@@ -177,7 +179,8 @@ export function useCoLoadingSailings(serviceId: string) {
     mutationFn: (input: CoLoadingSailingNew) => api.shipments.coLoadingSailingCreate(serviceId, input),
     onSuccess: () => qc.invalidateQueries({ queryKey: key }),
   });
-  return { sailings: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, error: query.error, create };
+  // `refetch`: a list that could not be read is read again by hand (Schedule to send, Test Council S2-10).
+  return { sailings: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, error: query.error, refetch: query.refetch, create };
 }
 
 /** One sailing, for its own page. */
@@ -237,12 +240,26 @@ export function useSailingProfits(serviceId: string, enabled: boolean) {
 
 type BoxCostInput = { kind: string; amount: number | null; currency: string; note: string };
 
-/** Setting one container's box costs. The earnings and the record of changes are read again. */
+/** Setting one container's box costs, or confirming its service's defaults as they are (`confirm`, Test Council S2-05). The earnings and the record of changes are read again. */
 export function useSailingBoxCosts(id: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (costs: { containerNo: number; lines: BoxCostInput[]; expected: BoxCostInput[] }) => api.shipments.coLoadingSailingBoxCostsSave(id, costs),
+    mutationFn: (costs: { containerNo: number; lines: BoxCostInput[]; expected: BoxCostInput[]; confirm?: boolean }) => api.shipments.coLoadingSailingBoxCostsSave(id, costs),
     onSuccess: () => qc.invalidateQueries({ queryKey: sailingKey(id) }),
+  });
+}
+
+/**
+ * A manager's "All invoices are in" of one box cost of a sailing, ticked or taken back (Review 2 money M2). Whatever the
+ * answer - also "changed meanwhile: look again" - the month-end list and the sailing's views are read again.
+ */
+export function useSailingInvoicesIn() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sailingId, ...params }: { sailingId: string; kind: interfaces.BoxCostKind; confirmed: boolean; invoiced: { currency: string; amount: number }[] }) =>
+      api.shipments.coLoadingSailingInvoicesIn(sailingId, params),
+    onSettled: (_answer, _error, { sailingId }) =>
+      Promise.all([qc.invalidateQueries({ queryKey: [...LIST_KEY, "accruals"] }), qc.invalidateQueries({ queryKey: sailingKey(sailingId) })]),
   });
 }
 
@@ -262,24 +279,63 @@ export type SailingShown = { vessel: string; voyage: string; pol: string; pod: s
 /** What "Edit sailing" sends: the sailing's facts with its number of containers and its dates, and the sailing as the form showed it. */
 export type SailingEditInput = { containerCount: number; cutoffDate: string | null; departureDate: string | null; vessel?: string; voyage?: string; pol?: string; pod?: string; hub?: string; containerType?: string; expected?: SailingShown };
 
-/** "Edit sailing": all of the sailing. Every view of it is read again, and the shipments lists, which name it. */
+/**
+ * "Edit sailing": all of the sailing. Every view of it is read again, and the shipments lists, which name it. A save
+ * refused because a colleague changed the sailing meanwhile reads it again too (Test Council S1-10): the dialog then
+ * shows it as it is now, instead of refusing the same save until the page is reloaded.
+ */
 export function useSailingDetails(id: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (details: SailingEditInput) => api.shipments.coLoadingSailingDetails(id, details),
     onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments"] })]),
+    onError: () => qc.invalidateQueries({ queryKey: sailingKey(id) }),
   });
 }
+
+/** What a stage change sends (the API's own words in client.ts). */
+export type SailingStageInput = { stage: string; markLoaded?: boolean; unmarked?: number; actualDeparture?: string; writeAtd?: boolean; replaceAtd?: boolean; leaveMasterJobIds?: string[]; sailedInBoxIds?: string[]; clearAtd?: boolean; screeningReason?: string };
+
+/**
+ * A stage change refused: the sailing's box, its marks and Departed's preview are read again (Review R1-m3), so the
+ * next try reads the count and the houses as they are now - not the same refusal until the page is reloaded.
+ */
+export const afterStageRefused = (qc: QueryClient, id: string) => qc.invalidateQueries({ queryKey: sailingKey(id) });
 
 /** Setting a sailing's stage by hand (Council Outlay 14, C3). Every view of the sailing is read again: its lists, the board, a shipment's chip. */
 export function useSailingStage(id: string) {
   const qc = useQueryClient();
   return useMutation({
-    // `markLoaded`: on leaving, the shipments not yet marked Loaded or Short-shipped are marked Loaded in the same turn (Owl Council 2, L1).
-    // `actualDeparture` (with Departed): the day it left, written to its Master Job and its loaded shipments (L13) - so the shipments lists are read again too.
-    mutationFn: (input: { stage: string; markLoaded?: boolean; actualDeparture?: string }) => api.shipments.coLoadingSailingStage(id, input),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments"] })]),
+    // `markLoaded`: on leaving, the shipments not yet marked Loaded or Short-shipped are marked Loaded in the same turn (Owl Council 2, L1),
+    // `unmarked` as many as the dialog showed (Test Council S1-12). `actualDeparture` on leaving: the day it left, its departure date from
+    // then on, written to its Master Job and its loaded shipments (L13; Test Council S1-01, S1-02, S1-Q2) - so the shipments lists are read
+    // again too, and the Master Jobs.
+    mutationFn: (input: SailingStageInput) => api.shipments.coLoadingSailingStage(id, input),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: ["master-jobs"] })]),
+    onError: () => afterStageRefused(qc, id),
   });
+}
+
+/** What Departed's dialog asks its preview for: the day typed, its ticks and answers, as the stage change would send them (Review R1-m10). */
+export type SailingDepartureAsk = { actualDeparture?: string; markLoaded?: boolean; replaceAtd?: boolean; leaveMasterJobIds?: string[]; sailedInBoxIds?: string[] };
+
+/**
+ * What "Departed" would write, for its dialog (Test Council S1-01, S1-02, S1-04): the Master Job's ATD, its houses
+ * that did not sail, the ATDs already recorded, those that differ and the shipments the person may not change - for
+ * the day, ticks and answers the dialog holds (`ask`, Review R1-m10), read again as they change. Read fresh each time
+ * the dialog opens (`enabled`), under the sailing's key; the last answer stays shown while the next is read
+ * (`isFetching`: the dialog's Set waits for it).
+ */
+export function useSailingDeparture(id: string, enabled: boolean, ask: SailingDepartureAsk = {}) {
+  const query = useQuery({
+    queryKey: [...sailingKey(id, "departure"), ask],
+    queryFn: () => api.shipments.coLoadingSailingDeparture(id, ask),
+    enabled: enabled && isUuid(id),
+    staleTime: 0,
+    refetchOnMount: "always",
+    placeholderData: (previous) => previous,
+  });
+  return { departure: query.data ?? null, isLoading: query.isLoading, isFetching: query.isFetching, isError: query.isError };
 }
 
 /** Removing a sailing made by mistake (managers and admins; an empty one only). The lists of sailings are read again. */
@@ -319,7 +375,11 @@ export function useShipmentSailing(shipmentId: string, kind = "") {
   });
   const settle = () => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments"] })]);
   const link = useMutation({ mutationFn: (input: { sailingId: string; reason?: string }) => api.shipments.coLoadingSailingLinkShipments(input.sailingId, { shipmentIds: [shipmentId], reason: input.reason }), onSuccess: settle });
-  const unlink = useMutation({ mutationFn: (input: { sailingId: string; reason?: string }) => api.shipments.coLoadingSailingUnlinkShipment(input.sailingId, shipmentId, { reason: input.reason }), onSuccess: settle });
+  // `leaveMasterJob`: off the sailing's Master Job too (Test Council S1-01, S2-06), as Remove from sailing asks.
+  const unlink = useMutation({
+    mutationFn: (input: { sailingId: string; reason?: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingUnlinkShipment(input.sailingId, shipmentId, { reason: input.reason, leaveMasterJob: input.leaveMasterJob }),
+    onSuccess: settle,
+  });
   // From the shipment's own page a move is a roll with all of it (Owl Council 2, L4): the new sailing's vessel and dates, and off the old sailing's Master Job.
   const move = useMutation({
     mutationFn: (input: { fromSailingId: string; toSailingId: string; reason: string }) =>
@@ -357,34 +417,39 @@ export function useSailingRemoved(id: string) {
 export function useSailingShipmentLinks(sailingId: string) {
   const qc = useQueryClient();
   const settle = () => invalidateAfterSailingLinks(qc, sailingId);
+  // `loadState`: on a sailing that has left, the mark the links start with (Test Council S1-07).
   const link = useMutation({
-    mutationFn: (input: { shipmentIds: string[]; reason?: string }) => api.shipments.coLoadingSailingLinkShipments(sailingId, input),
+    mutationFn: (input: { shipmentIds: string[]; reason?: string; loadState?: "loaded" | "short_shipped" }) => api.shipments.coLoadingSailingLinkShipments(sailingId, input),
     onSuccess: settle,
   });
-  // `reason`: asked once the sailing is no longer Open (Owl Council 2, C11).
+  // `reason`: asked once the sailing is no longer Open (Owl Council 2, C11). `leaveMasterJob`: off its Master Job too (Test Council S1-01, S2-06).
   const unlink = useMutation({
-    mutationFn: (input: { shipmentId: string; reason?: string }) => api.shipments.coLoadingSailingUnlinkShipment(sailingId, input.shipmentId, { reason: input.reason }),
+    mutationFn: (input: { shipmentId: string; reason?: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingUnlinkShipment(sailingId, input.shipmentId, { reason: input.reason, leaveMasterJob: input.leaveMasterJob }),
     onSuccess: settle,
   });
   // Where shipments stand in the box, marked by hand (Owl Council 2, L1): the box's rows, the customers to tell and the history show it.
+  // Short-shipped with `leaveMasterJob` takes them off the Master Job too (Test Council S1-01): the shipments and the Master Jobs change then.
   const mark = useMutation({
-    mutationFn: (input: { shipmentIds: string[]; state: string }) => api.shipments.coLoadingSailingLoadStates(sailingId, input),
-    onSuccess: () => qc.invalidateQueries({ queryKey: sailingKey(sailingId) }),
+    mutationFn: (input: { shipmentIds: string[]; state: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingLoadStates(sailingId, input),
+    onSuccess: (_answer, input) =>
+      input.leaveMasterJob || input.state === "loaded"
+        ? Promise.all([qc.invalidateQueries({ queryKey: sailingKey(sailingId) }), qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: ["master-jobs"] })])
+        : qc.invalidateQueries({ queryKey: sailingKey(sailingId) }),
   });
-  // The shipment leaves this sailing for another: both boxes change, so all of Co-Loading is read again.
+  // The shipment leaves this sailing for another: both boxes change, and the old Master Job when it is taken off it - all of Co-Loading is read again.
+  const settleAll = () => Promise.all([qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["master-jobs"] })]);
   const move = useMutation({
     mutationFn: (input: { shipmentId: string; toSailingId: string; reason: string } & RollOptions) =>
       api.shipments.coLoadingSailingMoveShipment(sailingId, input.shipmentId, { toSailingId: input.toSailingId, reason: input.reason, copyFacts: input.copyFacts, leaveMasterJob: input.leaveMasterJob }),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: LIST_KEY })]),
+    onSuccess: settleAll,
   });
   // Several at once, all or none (Council Outlay 14, A9).
-  const settleAll = () => Promise.all([qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: LIST_KEY })]);
   const moveMany = useMutation({
     mutationFn: (input: { shipmentIds: string[]; toSailingId: string; reason: string } & RollOptions) => api.shipments.coLoadingSailingMoveShipments(sailingId, input),
     onSuccess: settleAll,
   });
   const unlinkMany = useMutation({
-    mutationFn: (input: { shipmentIds: string[]; reason?: string }) => api.shipments.coLoadingSailingUnlinkShipments(sailingId, input),
+    mutationFn: (input: { shipmentIds: string[]; reason?: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingUnlinkShipments(sailingId, input),
     onSuccess: settleAll,
   });
   return { link, unlink, move, moveMany, unlinkMany, mark };
@@ -549,6 +614,45 @@ export function useServiceMonths(serviceId: string, enabled: boolean) {
 export function useSailingScreening(id: string) {
   const query = useQuery({ queryKey: sailingKey(id, "screening"), queryFn: () => api.shipments.coLoadingSailingScreening(id), enabled: isUuid(id), staleTime: 0, refetchOnWindowFocus: true });
   return { screening: query.data ?? null, isLoading: query.isLoading, isError: query.isError };
+}
+
+/**
+ * Recording a screening of a party typed by hand on the sailing's card (Test Council S2-Q3). The card
+ * takes the sailing's screening the answer brings; every other mark of Co-Loading - the board, the
+ * header, the shipments' screening beside Link shipments and on their pages - is read again.
+ */
+export function useSailingScreeningRecord(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (params: { name: string; result: string; lists: string; note?: string }) => api.shipments.coLoadingSailingScreeningRecord(id, params),
+    onSuccess: (screening) => {
+      qc.setQueryData(sailingKey(id, "screening"), screening);
+      return qc.invalidateQueries({ queryKey: LIST_KEY });
+    },
+  });
+}
+
+/**
+ * The sanctions screening of these shipments' parties (Test Council S2-Q2): beside the shipments Link
+ * shipments offers, and on a shipment's own page. Under the Co-Loading key, so a screening recorded in
+ * the Customer Database or on a sailing's card reads it again.
+ */
+export function useShipmentsScreening(shipmentIds: readonly string[], enabled = true) {
+  const ids = [...new Set(shipmentIds.filter(isUuid))].sort();
+  const query = useQuery({
+    queryKey: [...LIST_KEY, "screening-of-shipments", ids.join(",")],
+    queryFn: () => api.shipments.coLoadingShipmentsScreening({ shipmentIds: ids }),
+    enabled: enabled && ids.length > 0,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+  return {
+    byShipment: new Map((query.data?.shipments ?? []).map((s) => [s.shipmentId, s])),
+    /** False when the Customer Database could not be read; true while nothing is known yet. */
+    read: query.data?.read ?? true,
+    isLoading: enabled && ids.length > 0 && query.isLoading,
+    isError: query.isError,
+  };
 }
 
 /** The month-end accrual list of a month, YYYY-MM (Owl Council 2, F10): managers only. Read while `enabled` (its dialog is open). */

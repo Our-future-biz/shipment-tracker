@@ -3,6 +3,7 @@
 // the inland leg between the port and the hub. Pure.
 
 import { PLANNING_VOLUME_SHARE } from "../../../lib/containerCapacity";
+import { isWorkingDay, nextWorkingDay } from "../../../lib/workingDays";
 
 /** The planning share a company starts with, in whole percent. */
 export const DEFAULT_PLANNING_VOLUME_PCT = Math.round(PLANNING_VOLUME_SHARE * 100);
@@ -47,11 +48,28 @@ const addDaysTo = (ymd: string, n: number): string => {
   return d.toISOString().slice(0, 10);
 };
 
-/** A sailing's estimated arrival at the port of discharge and the day its cargo is available at the hub; null where not known. */
+/**
+ * The day cargo that reaches the port of discharge on `etaPort` is available at the hub: `hubDays`
+ * calendar days later, as every service's figure has always meant, moved on to the next Czech working
+ * day when that falls on a weekend or a public holiday such as Christmas Eve (Test Council S2-09,
+ * lib/workingDays): the hub day goes to customers on the schedule, who book a truck for it. Moved, not
+ * counted in working days, so a service's days mean what the managers typed them as (Review money
+ * minor 7): an ETA on a Thursday and 3 days is the Sunday, so the Monday.
+ */
+export function hubDayOf(etaPort: string, hubDays: number): string {
+  const day = addDaysTo(etaPort, hubDays);
+  return isWorkingDay(day) ? day : nextWorkingDay(day);
+}
+
+/**
+ * A sailing's estimated arrival at the port of discharge and the day its cargo is available at the
+ * hub (hubDayOf); null where not known. A vessel sails every day, so the days at sea are calendar
+ * days and the ETA at the port may be any day.
+ */
 export function arrivalOf(departureDate: string | null | undefined, transit: { transitDays: number | null; hubDays: number | null } | null | undefined): { etaPort: string | null; availableAtHub: string | null } {
   // A service read before its transit days were kept has none (left out, not 0).
   const days = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0;
   if (!departureDate || !/^\d{4}-\d{2}-\d{2}$/.test(departureDate) || !transit || !days(transit.transitDays)) return { etaPort: null, availableAtHub: null };
   const etaPort = addDaysTo(departureDate, transit.transitDays);
-  return { etaPort, availableAtHub: days(transit.hubDays) ? addDaysTo(etaPort, transit.hubDays) : null };
+  return { etaPort, availableAtHub: days(transit.hubDays) ? hubDayOf(etaPort, transit.hubDays) : null };
 }

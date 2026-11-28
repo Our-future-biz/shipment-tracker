@@ -86,6 +86,16 @@ describe("a service's trend (Council Outlay 14, B5)", () => {
     expect(trend).toMatchObject({ profitKnown: 8, belowBreakEven: 0, breakEvenKnown: 8 });
   });
 
+  it("leaves out a box that most likely never sailed (nothing counted, never Departed) and counts it (Test Council S2-07)", () => {
+    const withShipments = (n: number, shipments: number, more: Partial<TrendInput> = {}) => {
+      const s = sailing(n, more);
+      return { ...s, earnings: { ...s.earnings, totals: { ...s.earnings.totals, shipments } } as SailingEarnings };
+    };
+    const trend = serviceTrend([withShipments(1, 3), withShipments(2, 0), withShipments(3, 0, { stage: "departed" })], TODAY);
+    expect(trend.sailings.map((s) => s.name)).toEqual(["WEEK 1", "WEEK 3"]);
+    expect(trend.notSailed).toBe(1);
+  });
+
   it("counts a sailing set to Departed by hand, whatever its date", () => {
     expect(serviceTrend([sailing(1, { departureDate: null, stage: "departed" }), sailing(2, { departureDate: "2026-12-20", stage: "arrived" })], TODAY).sailings).toHaveLength(2);
     expect(serviceTrend([sailing(1, { departureDate: "2026-12-20", stage: "closed" })], TODAY).sailings).toEqual([]);
@@ -124,10 +134,31 @@ describe("a service's trend (Council Outlay 14, B5)", () => {
 
   it("chooses the eight sailings before their money is worked out", () => {
     const all = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, departureDate: `2026-0${Math.ceil((i + 1) / 4)}-0${(i % 4) + 1}`, stage: "open", createdAt: new Date(2026, 0, i + 1) }));
-    expect(trendSailings([...all, { id: 99, departureDate: "2026-12-20", stage: "open", createdAt: new Date() }], TODAY).map((s) => s.id)).toEqual([5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(trendSailings([...all, { id: 99, departureDate: "2026-12-20", stage: "open", createdAt: new Date() }], TODAY).chosen.map((s) => s.id)).toEqual([5, 6, 7, 8, 9, 10, 11, 12]);
+  });
+
+  // Review money minor 6: a box that never sailed was dropped after the last eight were picked, so the trend showed and
+  // averaged seven while eight had sailed.
+  it("leaves a box that never sailed out before it picks the last eight, so eight show when eight sailed", () => {
+    const withShipments = (n: number, shipments: number) => {
+      const s = sailing(n);
+      return { ...s, earnings: { ...s.earnings, totals: { ...s.earnings.totals, shipments } } as SailingEarnings };
+    };
+    // WEEK 9 passed its date with nothing in it, never Departed.
+    const all = Array.from({ length: 10 }, (_, i) => withShipments(i + 1, i + 1 === 9 ? 0 : 3));
+    const trend = serviceTrend(all, TODAY);
+    expect(trend.sailings.map((s) => s.name)).toEqual(["WEEK 2", "WEEK 3", "WEEK 4", "WEEK 5", "WEEK 6", "WEEK 7", "WEEK 8", "WEEK 10"]);
+    expect(trend.notSailed).toBe(1);
+    // Picked on counts read before any money: the same eight, and the one left out counted.
+    const picked = trendSailings(all, TODAY, (s) => s.earnings.totals.shipments);
+    expect(picked.chosen.map((s) => s.name)).toEqual(["WEEK 2", "WEEK 3", "WEEK 4", "WEEK 5", "WEEK 6", "WEEK 7", "WEEK 8", "WEEK 10"]);
+    expect(picked.notSailed).toBe(1);
+    // A box older than the eight is not counted as left out of them; one counted when they were picked is added.
+    expect(trendSailings(Array.from({ length: 10 }, (_, i) => withShipments(i + 1, i + 1 === 1 ? 0 : 3)), TODAY, (s) => s.earnings.totals.shipments).notSailed).toBe(0);
+    expect(serviceTrend(picked.chosen, TODAY, picked.notSailed).notSailed).toBe(1);
   });
 
   it("is empty for a service whose sailings are all still to come", () => {
-    expect(serviceTrend([sailing(60, { departureDate: "2026-12-20" })], TODAY)).toEqual({ sailings: [], averageFillPct: null, averageProfitEur: null, profitKnown: 0, belowBreakEven: 0, breakEvenKnown: 0 });
+    expect(serviceTrend([sailing(60, { departureDate: "2026-12-20" })], TODAY)).toEqual({ sailings: [], averageFillPct: null, averageProfitEur: null, profitKnown: 0, belowBreakEven: 0, breakEvenKnown: 0, notSailed: 0 });
   });
 });

@@ -17,6 +17,13 @@ export const ENOUGH_SAILINGS = 8;
 /** A sailing has left: by its stage, or by a departure date before today. As the trend reads it. */
 export const sailingHasLeft = (s: { stage: string; departureDate: string | null }, today: string): boolean => stageHasLeft(s.stage) || (s.departureDate !== null && s.departureDate < today);
 
+/**
+ * A box that most likely never sailed (Test Council S2-07): no shipment counted on it, and its stage
+ * never set to Departed - a blank sailing whose vessel was cancelled and whose shipments were all
+ * rolled on, kept with its box costs. A box that did sail empty is set to Departed, and counts.
+ */
+export const boxNeverSailed = (stage: string, countedShipments: number): boolean => !stageHasLeft(stage) && countedShipments === 0;
+
 /** "2026-11" for a YYYY-MM-DD day. */
 export const monthOf = (day: string): string => day.slice(0, 7);
 
@@ -76,6 +83,8 @@ export interface ServiceMonths {
   enough: boolean;
   /** Sailings that left by their stage with no departure date: in no month. */
   noDate: number;
+  /** Sailings of the months shown that most likely never sailed (boxNeverSailed): in no month and not counted as left (Test Council S2-07). */
+  notSailed: number;
 }
 
 const round = (v: number, decimals: number) => Math.round(v * 10 ** decimals) / 10 ** decimals;
@@ -88,11 +97,15 @@ export function knownProfitEur(sailingId: string, earnings: SailingEarnings): nu
 
 /**
  * The service's months. `sailings` are those chosen by monthSailings, with their money; `left` is
- * every sailing of the service, to count how many have left and how many have no date.
+ * every sailing of the service, to count how many have left and how many have no date. A box that
+ * most likely never sailed is in no month - not a box sailed at a loss of its box costs - and is
+ * not counted as left (Test Council S2-07); only those of the months shown are read to tell.
  */
 export function serviceMonths(sailings: readonly MonthSailing[], left: readonly { stage: string; departureDate: string | null }[], today: string): ServiceMonths {
+  const notSailed = sailings.filter((s) => boxNeverSailed(s.stage, s.earnings.totals.shipments)).length;
   const byMonth = new Map<string, MonthSailing[]>();
   for (const s of sailings) {
+    if (boxNeverSailed(s.stage, s.earnings.totals.shipments)) continue;
     if (!s.departureDate) continue;
     const month = monthOf(s.departureDate);
     byMonth.set(month, [...(byMonth.get(month) ?? []), s]);
@@ -123,5 +136,6 @@ export function serviceMonths(sailings: readonly MonthSailing[], left: readonly 
       };
     });
   const hasLeft = left.filter((s) => sailingHasLeft(s, today));
-  return { months, sailingsLeft: hasLeft.length, enough: hasLeft.length >= ENOUGH_SAILINGS, noDate: hasLeft.filter((s) => s.departureDate === null).length };
+  const sailingsLeft = Math.max(0, hasLeft.length - notSailed);
+  return { months, sailingsLeft, enough: sailingsLeft >= ENOUGH_SAILINGS, noDate: hasLeft.filter((s) => s.departureDate === null).length, notSailed };
 }

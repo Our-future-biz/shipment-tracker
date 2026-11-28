@@ -54,6 +54,12 @@ export const coLoadingServiceTable = pgTable(
     tenantIndex("co_loading_service", table),
     // One live service of a name per company, whatever the case: the search and the tiles go by name.
     uniqueIndex("co_loading_service_name_unique").on(table.companyId, sql`lower(${table.name})`).where(sql`deleted_at IS NULL`),
+    // One open service per Service Name and kind of freight (Owl Council 2, M2), held by the database too, so two
+    // people opening the same lane at the same second cannot both get in (Test Council S1-13). Sea LCL and Sea FCL
+    // are one kind of freight, as lib/coLoadingService laneKey reads them.
+    uniqueIndex("co_loading_service_one_open_lane")
+      .on(table.companyId, sql`lower(trim(${table.serviceName}))`, sql`(CASE WHEN ${table.mode} IN ('sea_lcl', 'sea_fcl') THEN 'sea' ELSE ${table.mode} END)`)
+      .where(sql`closed_at IS NULL AND deleted_at IS NULL`),
     check("co_loading_service_direction_check", sql`${table.direction} IN ('import', 'export')`),
     check("co_loading_service_mode_check", sql`${table.mode} IN ('sea_lcl', 'sea_fcl', 'air', 'rail', 'road')`),
   ],

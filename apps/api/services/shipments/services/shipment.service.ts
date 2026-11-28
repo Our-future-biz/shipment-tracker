@@ -260,6 +260,14 @@ export interface ReleaseExtras {
    * Weight and Volume) back over theirs. Left out, the containers are saved as sent.
    */
   expectedContainers?: ContainerLine[];
+  /**
+   * A container row this write takes away gives its cargo items and dimensions to the shipment (no
+   * container) instead of taking them with it (ON DELETE CASCADE): the app's own take-off of a box's
+   * containers - a Co-Loading roll, a removal, Short-shipped or Departed taking a house off the box's
+   * Master Job - never deletes the house's cargo lines (Review R1-M3). Internal only: the PATCH
+   * controller picks its extras by name.
+   */
+  keepCargoOfRemovedContainers?: boolean;
 }
 
 // The most open jobs of a customer one answer lists (Accounts Receivable's work not yet invoiced).
@@ -851,8 +859,8 @@ class ShipmentService {
   // Write the shipment's detail rows in `tx`, a transaction that holds the shipment's write
   // turn (shipmentRepository.writeTurn): a failed write leaves them as they were, and two
   // writes never interleave. Containers first — cargo lines are validated against the
-  // resulting container ids.
-  private async writeDetailRows(tx: Tx, shipmentId: string, companyId: string, rows: DetailRows): Promise<void> {
+  // resulting container ids. `keepCargoOfRemoved`: see ReleaseExtras keepCargoOfRemovedContainers.
+  private async writeDetailRows(tx: Tx, shipmentId: string, companyId: string, rows: DetailRows, keepCargoOfRemoved = false): Promise<void> {
     const { containers, cargoItems, cargoDimensions, commercialInvoices } = rows;
     let removedOnly: string | undefined;
     let renamed = new Map<string, string>();
@@ -860,14 +868,20 @@ class ShipmentService {
       // With one container all cargo belongs to it, so it is the shipment's cargo: removing
       // or replacing that only container keeps the lines (they move to the new container, or
       // become shipment-level with none left). With two or more, a removed container's own
-      // cargo goes with it (ON DELETE CASCADE). Whether the sync removes it is decided by the
-      // same matching the sync itself does.
+      // cargo goes with it (ON DELETE CASCADE) - unless the write keeps it: then the cargo of
+      // every row the sync removes becomes shipment-level first (Review R1-M3). Whether the sync
+      // removes a row is decided by the same matching the sync itself does.
       const before = (await containerRepository.listByShipmentId(shipmentId, companyId, tx)).map((c) => c.id);
+      const claimed = new Set(matchContainerRows(before, containers).flatMap((m) => (m.id ? [m.id] : [])));
       const only = before.length === 1 ? before[0] : undefined;
-      if (only && !matchContainerRows(before, containers).some((m) => m.id === only)) {
+      if (only && !claimed.has(only)) {
         removedOnly = only;
         await cargoItemRepository.detachFromContainers(shipmentId, companyId, [only], tx);
         await cargoDimensionRepository.detachFromContainers(shipmentId, companyId, [only], tx);
+      } else if (keepCargoOfRemoved && before.some((id) => !claimed.has(id))) {
+        const removed = before.filter((id) => !claimed.has(id));
+        await cargoItemRepository.detachFromContainers(shipmentId, companyId, removed, tx);
+        await cargoDimensionRepository.detachFromContainers(shipmentId, companyId, removed, tx);
       }
       renamed = await containerRepository.syncForShipment(shipmentId, companyId, containers, tx);
     }
@@ -1790,7 +1804,7 @@ class ShipmentService {
       }
       if (hasDetailRows(rows)) {
         const listsBefore = await this.detailRowLists(tx, id, companyId);
-        await this.writeDetailRows(tx, id, companyId, rows);
+        await this.writeDetailRows(tx, id, companyId, rows, extras.keepCargoOfRemovedContainers === true);
         for (const change of detailRowChanges(listsBefore, await this.detailRowLists(tx, id, companyId))) {
           await audit(change.field, change.oldValue, change.newValue);
         }

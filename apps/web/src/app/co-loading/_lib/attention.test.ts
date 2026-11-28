@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byCutoff, freeWords, sailingAttention, serviceAttention, waterAttention } from "./attention";
+import { byCutoff, freeWords, linkScreeningWarning, sailingAttention, serviceAttention, shipmentScreeningMark, shipmentScreeningMarks, waterAttention } from "./attention";
 
 const TODAY = "2026-11-24";
 const meter = (pct: number, state: "room" | "nearly_full" | "over" | "beyond" = "room") => ({ pct, state });
@@ -105,8 +105,61 @@ describe("the parties' sanctions screening on a sailing (Owl Council 2, C9)", ()
     expect(texts(sailingAttention({ ...gone, stage: "open" }, TODAY))).toEqual(["Departure date passed, still open", "2 parties matched in screening"]);
   });
 
-  it("marks nothing when all are screened, or when the screening could not be read", () => {
+  it("marks nothing when all are screened, or while the screening is not known yet", () => {
     expect(sailingAttention({ cutoffDate: null, departureDate: "2026-12-10", screening: { unscreened: 0, hits: 0 } }, TODAY)).toEqual([]);
     expect(sailingAttention({ cutoffDate: null, departureDate: "2026-12-10", screening: null }, TODAY)).toEqual([]);
+  });
+
+  it("says the screening could not be read wherever a match would show, with a match known all the same (Test Council S2-15)", () => {
+    const unread = { unscreened: 0, hits: 0, read: false };
+    expect(sailingAttention({ cutoffDate: null, departureDate: "2026-12-10", screening: unread }, TODAY)).toEqual([{ key: "screening-unread", tone: "amber", text: "Screening could not be read" }]);
+    // On a sailing that has left, on one whose date passed, and on the water: where a match is kept, so is this.
+    const gone = { cutoffDate: null, departureDate: "2026-11-20", stage: "departed", screening: { ...unread, hits: 1 } };
+    expect(texts(sailingAttention(gone, TODAY))).toEqual(["1 party matched in screening", "Screening could not be read"]);
+    expect(texts(waterAttention(gone))).toEqual(["1 party matched in screening", "Screening could not be read"]);
+    expect(texts(sailingAttention({ ...gone, stage: "open" }, TODAY))).toEqual(["Departure date passed, still open", "1 party matched in screening", "Screening could not be read"]);
+  });
+});
+
+describe("a shipment's screening where people decide (Test Council S2-Q2)", () => {
+  const party = (name: string, state: string, more = {}) => ({ name, customerId: "c1" as string | null, roles: ["Customer"], state, ...more });
+  const matched = { parties: [party("Acme s.r.o.", "match"), party("Ningbo Tools", "none", { customerId: null, roles: ["Shipper"] })], hits: 1, unscreened: 1 };
+
+  it("is red beside a shipment carrying a party that matched, naming it", () => {
+    expect(shipmentScreeningMark(matched)).toEqual({ tone: "red", text: "Screening match", detail: "Acme s.r.o. (Customer): Match" });
+    expect(shipmentScreeningMark({ parties: [party("Beta", "possible_match")], hits: 1, unscreened: 0 })).toMatchObject({ tone: "red", text: "Possible match" });
+  });
+
+  it("is amber for parties not screened, a name typed by hand said as such, and nothing when all are clear or not known yet", () => {
+    expect(shipmentScreeningMark({ parties: [party("Ningbo Tools", "none", { customerId: null, roles: ["Shipper"] }), party("Old Friend", "due")], hits: 0, unscreened: 2 })).toEqual({
+      tone: "amber",
+      text: "2 parties not screened",
+      detail: "Ningbo Tools (Shipper, typed by hand): Not screened; Old Friend (Customer): Screening due again",
+    });
+    expect(shipmentScreeningMark({ parties: [party("Acme", "clear")], hits: 0, unscreened: 0 })).toBeNull();
+    expect(shipmentScreeningMark(undefined)).toBeNull();
+  });
+
+  it("warns in Link shipments of the ticked shipments with a match, or that the screening could not be read", () => {
+    expect(linkScreeningWarning([{ jobNumber: "CZLCL1", screening: matched }, { jobNumber: "CZLCL2", screening: { parties: [], hits: 0, unscreened: 0 } }], true)).toEqual({
+      tone: "red",
+      text: "CZLCL1 carries a party that matched in sanctions screening (Acme s.r.o.). One listed party holds the whole box - have it looked at before the cargo goes in.",
+    });
+    expect(linkScreeningWarning([{ jobNumber: "CZLCL1", screening: matched }, { jobNumber: "CZLCL3", screening: matched }], true)?.text).toMatch(/^CZLCL1, CZLCL3 carry parties that matched in sanctions screening \(Acme s\.r\.o\.\)\./);
+    expect(linkScreeningWarning([{ jobNumber: "CZLCL2" }], false)).toMatchObject({ tone: "amber", text: expect.stringContaining("could not be read") });
+    expect(linkScreeningWarning([], false)).toBeNull();
+    expect(linkScreeningWarning([{ jobNumber: "CZLCL2", screening: { parties: [], hits: 0, unscreened: 0 } }], true)).toBeNull();
+  });
+
+  it("keeps a match known for a name typed by hand red on the shipment's page while the Customer Database cannot be read, beside 'not read' (Review 2, minor 8)", () => {
+    // Not read: the API answers only the matches recorded for typed names, with nothing counted as not screened.
+    const unread = { parties: [party("Ningbo Tools Co", "match", { customerId: null, roles: ["Shipper"] })], hits: 1, unscreened: 0 };
+    expect(shipmentScreeningMarks(unread, false)).toEqual({ known: { tone: "red", text: "Screening match", detail: "Ningbo Tools Co (Shipper, typed by hand): Match" }, notRead: true });
+    // Not read and nothing known: only "not read" - never "all clear".
+    expect(shipmentScreeningMarks({ parties: [], hits: 0, unscreened: 0 }, false)).toEqual({ known: null, notRead: true });
+    expect(shipmentScreeningMarks(null, false)).toEqual({ known: null, notRead: true });
+    // Read: the mark as before, and no "not read".
+    expect(shipmentScreeningMarks(matched, true)).toEqual({ known: shipmentScreeningMark(matched), notRead: false });
+    expect(shipmentScreeningMarks({ parties: [party("Acme", "clear")], hits: 0, unscreened: 0 }, true)).toEqual({ known: null, notRead: false });
   });
 });

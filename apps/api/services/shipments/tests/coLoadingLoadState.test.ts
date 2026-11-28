@@ -5,7 +5,8 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import { boxUtilization } from "../lib/boxUtilization";
 import { changeEntry, linkEntries } from "../lib/coLoadingLog";
-import { isLoadState, LOAD_STATE_LABEL, LOAD_STATES, loadStateChange, loadStateChangeWords, loadStateOf, marksLoadedOnLeaving, notMarked, removalReasonRefusal, stageMoveRefusal } from "../lib/coLoadingLoadState";
+import { isLoadState, linkMarkRefusal, LOAD_STATE_LABEL, LOAD_STATES, loadMarkRefusal, loadStateChange, loadStateChangeWords, loadStateOf, marksLoadedOnLeaving, notMarked, removalReasonRefusal, screeningGoAheadNote, stageMoveRefusal } from "../lib/coLoadingLoadState";
+import { stageChange } from "../lib/coLoadingSailing";
 import { sailedRows, type NoticeLink } from "../lib/coLoadingNotices";
 
 // What really sailed (Owl Council 2, L1, C11): the mark each shipment carries in its box, and the
@@ -84,6 +85,53 @@ describe("setting a sailing's stage", () => {
     expect(marksLoadedOnLeaving("open", "closed", true)).toBe(false);
     expect(marksLoadedOnLeaving("departed", "arrived", true)).toBe(false);
   });
+
+  it("marks as loaded only as many as the dialog showed: one linked meanwhile is not marked unseen (Test Council S1-12)", () => {
+    expect(stageMoveRefusal("closed", "departed", { ...user, unmarked: 3, markLoaded: true, unmarkedSeen: 2 })).toEqual({
+      refused: "3 shipments are not marked Loaded or Short-shipped now, not 2 as the dialog showed: a shipment was linked or marked meanwhile. Nothing was set: read the list again.",
+    });
+    expect(stageMoveRefusal("closed", "departed", { ...user, unmarked: 2, markLoaded: true, unmarkedSeen: 2 })).toBeNull();
+    // An older screen that says no count is judged as before.
+    expect(stageMoveRefusal("closed", "departed", { ...user, unmarked: 3, markLoaded: true })).toBeNull();
+  });
+});
+
+describe("a screening match aboard (Test Council S2-Q2 (b))", () => {
+  const user = { unmarked: 0, markLoaded: false, isManager: false, screeningHits: 1 };
+
+  it("holds back closing for cargo and leaving to a manager, who says why", () => {
+    expect(stageMoveRefusal("open", "closed", user)).toEqual({ denied: "A party on this sailing matched in sanctions screening: only a manager sets it to Closed for cargo, with the reason." });
+    expect(stageMoveRefusal("closed", "departed", { ...user, screeningHits: 2 })).toEqual({ denied: "2 parties on this sailing matched in sanctions screening: only a manager sets it to Departed, with the reason." });
+    expect(stageMoveRefusal("open", "arrived", user)).toMatchObject({ denied: expect.stringContaining("only a manager sets it to Arrived") });
+    expect(stageMoveRefusal("closed", "departed", { ...user, isManager: true })).toEqual({ refused: "A party on this sailing matched in sanctions screening: say why it goes ahead to Departed." });
+    expect(stageMoveRefusal("closed", "departed", { ...user, isManager: true, screeningReason: "x".repeat(301) })).toEqual({ refused: "Keep the reason to 300 characters." });
+    expect(stageMoveRefusal("closed", "departed", { ...user, isManager: true, screeningReason: "Cleared by compliance" })).toBeNull();
+  });
+
+  it("does not hold back anything else, nor a sailing with no match", () => {
+    expect(stageMoveRefusal("closed", "open", user)).toBeNull();
+    expect(stageMoveRefusal("departed", "arrived", user)).toBeNull();
+    expect(stageMoveRefusal("open", "closed", { ...user, screeningHits: 0 })).toBeNull();
+  });
+
+  it("keeps the manager's reason in the sailing's record of the stage", () => {
+    expect(stageChange("closed", "departed", screeningGoAheadNote(" Cleared by compliance "))).toEqual({
+      change: { kind: "stage", oldAmount: null, newAmount: null, oldNote: "Closed for cargo", newNote: "Departed · screening match aboard, confirmed: Cleared by compliance" },
+    });
+    expect(stageChange("closed", "departed")).toMatchObject({ change: { newNote: "Departed" } });
+  });
+});
+
+describe("a shipment's mark once its sailing has left (Test Council S1-06)", () => {
+  it("moves between Loaded and Short-shipped for anyone, and back to Booked or In hub for managers only", () => {
+    expect(loadMarkRefusal("departed", "booked", false)).toBe("This sailing is set to Departed: a shipment on it was Loaded or Short-shipped. Only managers and admins set one back to Booked.");
+    expect(loadMarkRefusal("arrived", "in_hub", false)).toContain("set one back to In hub");
+    expect(loadMarkRefusal("departed", "short_shipped", false)).toBeNull();
+    expect(loadMarkRefusal("departed", "loaded", false)).toBeNull();
+    expect(loadMarkRefusal("departed", "booked", true)).toBeNull();
+    // Before it has left, every mark is anyone's.
+    expect(loadMarkRefusal("closed", "booked", false)).toBeNull();
+  });
 });
 
 describe("taking a shipment off a sailing", () => {
@@ -114,5 +162,16 @@ describe("the customers to tell that their cargo sailed", () => {
       link({ shipmentId: "e", jobNumber: "CZLCL5", loadState: "loaded", status: "Cancelled Shipment" }),
     ];
     expect(sailedRows(links, [], "Cancelled Shipment").map((r) => r.jobNumber)).toEqual(["CZLCL1"]);
+  });
+});
+
+describe("a link to a sailing that has left (Review R1-m5)", () => {
+  it("asks whether the shipments sailed on it: Loaded or Short-shipped, never Booked for ever", () => {
+    for (const stage of ["departed", "arrived", "devanned"]) expect(linkMarkRefusal(stage, undefined)).toBe("This sailing has left: say whether these shipments sailed on it.");
+    expect(linkMarkRefusal("departed", "loaded")).toBeNull();
+    expect(linkMarkRefusal("departed", "short_shipped")).toBeNull();
+    // One still to come takes them as Booked, as before.
+    expect(linkMarkRefusal("open", undefined)).toBeNull();
+    expect(linkMarkRefusal("closed", undefined)).toBeNull();
   });
 });

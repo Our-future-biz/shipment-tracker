@@ -1,30 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Button, Input, Radio } from "antd";
-import { AppModal } from "@/components/AppModal";
+import { useState } from "react";
 import { Pill } from "@/components/Pill";
 import { SectionCard } from "@/components/SectionCard";
 import { useCustomer } from "@/hooks/useCustomers";
 import { useScreening } from "@/hooks/useScreening";
-import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { businessDateTime, businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN, BTN_SM, HINT, LABEL_TEXT, LINK } from "@/styles/ui";
-import {
-  SCREENING_LISTS_DEFAULT,
-  SCREENING_LISTS_MAX,
-  SCREENING_NOTE_MAX,
-  SCREENING_RESULT_LABEL,
-  SCREENING_RESULTS,
-  SCREENING_STATE_LABEL,
-  SCREENING_STATE_TONE,
-  screeningProblem,
-  screeningState,
-  screeningValidUntil,
-  type ScreeningResult,
-} from "../../_lib/screening";
+import { RecordScreeningModal } from "../../_components/RecordScreeningModal";
+import { SCREENING_RESULT_LABEL, SCREENING_STATE_LABEL, SCREENING_STATE_TONE, screeningState, screeningValidUntil } from "../../_lib/screening";
 
 const SHOWN = 3;
 
@@ -35,7 +21,8 @@ const SHOWN = 3;
 // that matched is set back to clear by a manager only, with the reason.
 export function CustomerScreeningCard({ customer }: { customer: interfaces.CustomerItem }) {
   const { canClearScreening: isManager } = useCustomer(customer.id);
-  const { history, historyLoading, historyError } = useScreening(customer.id);
+  const { history, historyLoading, historyError, record, saving } = useScreening(customer.id);
+  const message = useMessages();
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
   const last = customer.screening ?? null;
@@ -64,6 +51,8 @@ export function CustomerScreeningCard({ customer }: { customer: interfaces.Custo
               {SCREENING_RESULT_LABEL[last.result]} against {last.lists || "lists not named"}
             </div>
             {last.note && <div className="mt-0.5 [overflow-wrap:anywhere]">{last.note}</div>}
+            {/* Renamed, or given another VAT number or country, since (Test Council S2-14, Review money minor 11): the screening was of the old details. */}
+            {last.changedSince && <div className="mt-0.5 text-amber-700">The company&apos;s name, VAT number or country was changed after this screening: screen it again.</div>}
             <div className="text-[11px] text-slate-400">
               {last.by || "—"} · {businessDateTime(last.at)}
               {until && ` · counts until ${formatDate(until)}`}
@@ -95,109 +84,20 @@ export function CustomerScreeningCard({ customer }: { customer: interfaces.Custo
           </div>
         )}
       </div>
-      <ScreeningModal open={open} onClose={() => setOpen(false)} customer={customer} isManager={isManager} />
+      <RecordScreeningModal
+        open={open}
+        onClose={() => setOpen(false)}
+        title={`Record a screening of ${customer.companyName}`}
+        subtitle="The app checks no list: record what you found when you checked the company. It is kept with your name and the time."
+        current={customer.screening?.result ?? ""}
+        isManager={isManager}
+        initialLists={customer.screening?.lists}
+        saving={saving}
+        onRecord={async (params) => {
+          await record(params);
+          message.success(`Screening of ${customer.companyName} recorded`);
+        }}
+      />
     </SectionCard>
-  );
-}
-
-function ScreeningModal({ open, onClose, customer, isManager }: { open: boolean; onClose: () => void; customer: interfaces.CustomerItem; isManager: boolean }) {
-  const { record, saving } = useScreening(customer.id, { historyEnabled: false });
-  const message = useMessages();
-  const current = customer.screening?.result ?? "";
-  const [result, setResult] = useState<ScreeningResult>("clear");
-  const [lists, setLists] = useState(SCREENING_LISTS_DEFAULT);
-  const [note, setNote] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    setResult("clear");
-    // The lists of the last screening, or the usual ones.
-    setLists(customer.screening?.lists || SCREENING_LISTS_DEFAULT);
-    setNote("");
-    setError(null);
-  }, [open, customer.screening?.lists]);
-  const wasHit = current === "match" || current === "possible_match";
-
-  const save = async () => {
-    const problem = screeningProblem({ result, lists, note }, current, isManager);
-    if (problem) return setError(problem);
-    try {
-      await record({ result, lists: lists.trim(), note: note.trim() || undefined });
-      message.success(`Screening of ${customer.companyName} recorded`);
-      onClose();
-    } catch (err) {
-      setError(apiErrorMessage(err));
-    }
-  };
-
-  return (
-    <AppModal
-      open={open}
-      onClose={saving ? () => undefined : onClose}
-      title={`Record a screening of ${customer.companyName}`}
-      subtitle="The app checks no list: record what you found when you checked the company. It is kept with your name and the time."
-      footer={
-        <div className="flex justify-end gap-2">
-          <Button onClick={onClose} disabled={saving}>
-            Cancel
-          </Button>
-          <Button type="primary" loading={saving} onClick={save}>
-            Record
-          </Button>
-        </div>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1.5">
-          <span className={LABEL_TEXT}>What it found</span>
-          <Radio.Group
-            aria-label="What the screening found"
-            value={result}
-            onChange={(e) => {
-              setResult(e.target.value);
-              setError(null);
-            }}
-            options={SCREENING_RESULTS.map((r) => ({ value: r, label: SCREENING_RESULT_LABEL[r], disabled: r === "clear" && wasHit && !isManager }))}
-          />
-        </label>
-        {wasHit && (
-          <p className={`${HINT} m-0`}>
-            Its last screening found {current === "match" ? "a match" : "a possible match"}.{" "}
-            {isManager ? "Setting it back to clear needs the reason." : "Only a manager sets it back to clear."}
-          </p>
-        )}
-        <label className="flex flex-col gap-1.5">
-          <span className={LABEL_TEXT}>Lists checked</span>
-          <Input
-            aria-label="Lists checked"
-            maxLength={SCREENING_LISTS_MAX}
-            value={lists}
-            onChange={(e) => {
-              setLists(e.target.value);
-              setError(null);
-            }}
-          />
-        </label>
-        <label className="flex flex-col gap-1.5">
-          <span className={LABEL_TEXT}>Note{result !== "clear" || wasHit ? "" : " (if any)"}</span>
-          <Input.TextArea
-            aria-label="Screening note"
-            rows={2}
-            maxLength={SCREENING_NOTE_MAX}
-            placeholder={result === "clear" ? (wasHit ? "Why it is clear after all, e.g. a different company of the same name" : "e.g. Checked on the EU Sanctions Map") : "Who or what matched, and on which list"}
-            value={note}
-            onChange={(e) => {
-              setNote(e.target.value);
-              setError(null);
-            }}
-          />
-        </label>
-        {error && (
-          <p className="m-0 text-[13px] text-red-600" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
-    </AppModal>
   );
 }

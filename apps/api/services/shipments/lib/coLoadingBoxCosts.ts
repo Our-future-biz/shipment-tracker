@@ -71,6 +71,20 @@ export function boxCostChanges<T extends BoxCostLineInput>(stored: readonly BoxC
 }
 
 /**
+ * The lines "Confirm as they are" writes the person's name on (Test Council S2-05): those sent as
+ * they are stored - nothing to record as a change - that have an amount nobody set yet: a service's
+ * default, written when the sailing was made (updatedById null). A line changed now is confirmed by
+ * its change, and a line not set has nothing to confirm.
+ */
+export function boxCostsToConfirm<T extends BoxCostLineInput>(stored: readonly (BoxCostLineInput & { updatedById: string | null })[], next: readonly T[]): T[] {
+  const changed = new Set(boxCostChanges(stored, next).map((c) => c.next.kind));
+  return next.filter((line) => {
+    const old = stored.find((s) => s.kind === line.kind);
+    return !changed.has(line.kind) && !!old && old.amount !== null && old.updatedById === null;
+  });
+}
+
+/**
  * Whether a container's costs changed since the dialog read them (Council Review 7, K12): `expected`
  * is what the dialog showed, `stored` what is there now. The name of who changed the first line that
  * differs, "" when not recorded; null when nothing changed, and the save may go on. A kind with no

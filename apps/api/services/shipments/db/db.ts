@@ -31,6 +31,8 @@ import * as coLoadingSailingShipmentSchema from "../schemas/coLoadingSailingShip
 import * as coLoadingBoxCostSchema from "../schemas/coLoadingBoxCost.schema";
 import * as coLoadingSailingCheckSchema from "../schemas/coLoadingSailingCheck.schema";
 import * as coLoadingSettingSchema from "../schemas/coLoadingSetting.schema";
+import * as coLoadingPartyScreeningSchema from "../schemas/coLoadingPartyScreening.schema";
+import * as coLoadingInvoicesInSchema from "../schemas/coLoadingInvoicesIn.schema";
 
 export const DB = new SQLDatabase("shipments", {
   migrations: { path: "migrations", source: "drizzle" },
@@ -70,6 +72,8 @@ export const db = drizzle(pool, {
     ...coLoadingBoxCostSchema,
     ...coLoadingSailingCheckSchema,
     ...coLoadingSettingSchema,
+    ...coLoadingPartyScreeningSchema,
+    ...coLoadingInvoicesInSchema,
   },
 });
 

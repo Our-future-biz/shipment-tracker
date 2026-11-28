@@ -16,8 +16,14 @@ export interface LoadListShipment {
   cargoDescription?: string | null;
   deliveryAddress?: string | null;
   hsCode?: string | null;
-  /** The sale's Incoterm ("FOB"): prepaid or collect is read from it (freightTermsOf). */
+  /**
+   * The sale's Incoterm ("FOB"): prepaid or collect is read from it (freightTermsOf) - an import's
+   * Incoterms Origin, an export's Incoterms Destination, as Customs reads it (saleIncotermOf).
+   */
   incotermOrigin?: string | null;
+  incotermDestination?: string | null;
+  /** "Import" or "Export": which of the two Incoterms is the sale's. */
+  tradeDirection?: string | null;
 }
 
 export interface LoadListRow {
@@ -51,6 +57,12 @@ export interface LoadList {
   cancelled: number;
   /** The shipments marked Short-shipped (Owl Council 2, L1), by job number: left behind, so left off the list, and named under it. */
   shortShipped: string[];
+  /**
+   * A manifest's shipments on the sailing's Master Job - on this container of it - that are not linked to
+   * the sailing, by job number (Test Council S2-06): this list does not know their cargo, so they are not
+   * on it, but they are named under it, never left off unsaid. [] on a load list.
+   */
+  notLinked: string[];
   madeOn: string;
 }
 
@@ -73,15 +85,27 @@ export function freightTermsOf(incoterm: string | null | undefined): string {
   return "";
 }
 
-/** What a house's manifest line still lacks; [] when it is ready. */
-export function manifestMissing(r: Pick<LoadListRow, "houseBol" | "shipper" | "consignee" | "cargo" | "hsCode" | "freight" | "colli" | "packages" | "weightKg">): string[] {
+/**
+ * Which of a shipment's two Incoterms is the sale's, as Customs reads it (Test Council S2-Q5; the
+ * Customs screen's customsIncoterm): an import's Incoterms Origin, an export's Incoterms Destination;
+ * a shipment with no direction, whichever is filled in. `field` names it, for what a line lacks.
+ */
+export function saleIncotermOf(s: Pick<LoadListShipment, "tradeDirection" | "incotermOrigin" | "incotermDestination">): { incoterm: string; field: string } {
+  const direction = (s.tradeDirection ?? "").trim().toLowerCase();
+  if (direction === "import") return { incoterm: s.incotermOrigin ?? "", field: "Incoterms Origin" };
+  if (direction === "export") return { incoterm: s.incotermDestination ?? "", field: "Incoterms Destination" };
+  return { incoterm: s.incotermOrigin || s.incotermDestination || "", field: "Incoterm" };
+}
+
+/** What a house's manifest line still lacks; [] when it is ready. `freightField` names the Incoterm prepaid / collect is read from. */
+export function manifestMissing(r: Pick<LoadListRow, "houseBol" | "shipper" | "consignee" | "cargo" | "hsCode" | "freight" | "colli" | "packages" | "weightKg">, freightField = "Incoterm"): string[] {
   const out: string[] = [];
   if (!r.houseBol) out.push("House B/L");
   if (!r.shipper) out.push("Shipper");
   if (!r.consignee) out.push("Consignee");
   if (!r.cargo) out.push("Cargo description");
   if (!r.hsCode) out.push("HS code");
-  if (!r.freight) out.push("Prepaid / collect (Incoterm)");
+  if (!r.freight) out.push(`Prepaid / collect (${freightField})`);
   if (!(r.colli > 0)) out.push("Colli");
   if (!r.packages) out.push("Packages");
   if (!(r.weightKg > 0)) out.push("Weight");
@@ -120,6 +144,8 @@ export function loadListOf(
   const leftBehind = counted.filter((r) => r.loadState === "short_shipped");
   const rows: LoadListRow[] = counted.filter((r) => r.loadState !== "short_shipped").map((r, i) => {
     const s = byId.get(r.shipmentId);
+    // Prepaid or collect from the sale's own Incoterm, by direction (Test Council S2-Q5).
+    const sale = saleIncotermOf(s ?? {});
     const line = {
       no: i + 1,
       jobNumber: r.jobNumber,
@@ -132,11 +158,11 @@ export function loadListOf(
       volumeCbm: r.volumeCbm,
       cargo: text(s?.cargoDescription),
       hsCode: text(s?.hsCode),
-      freight: freightTermsOf(s?.incotermOrigin),
+      freight: freightTermsOf(sale.incoterm),
       marks: loadListMarks(r),
       delivery: text(s?.deliveryAddress),
     };
-    return { ...line, missing: manifestMissing(line) };
+    return { ...line, missing: manifestMissing(line, sale.field) };
   });
   const sum = (pick: (r: LoadListRow) => number, decimals: number) => Math.round(rows.reduce((t, r) => t + pick(r), 0) * 10 ** decimals) / 10 ** decimals;
   const name = [sailing.vessel, sailing.voyage].filter(Boolean).join(" ");
@@ -156,6 +182,7 @@ export function loadListOf(
     totals: { shipments: rows.length, colli: sum((r) => r.colli, 0), weightKg: sum((r) => r.weightKg, 1), volumeCbm: sum((r) => r.volumeCbm, 3) },
     cancelled: boxRows.length - counted.length,
     shortShipped: leftBehind.map((r) => r.jobNumber),
+    notLinked: [],
     madeOn: formatDate(madeOn),
   };
 }
@@ -175,8 +202,13 @@ export function loadListCells(list: LoadList): string[][] {
     ["", `Total: ${list.totals.shipments} ${list.totals.shipments === 1 ? "shipment" : "shipments"}`, "", "", "", String(list.totals.colli), "", String(list.totals.weightKg), String(list.totals.volumeCbm), "", "", ""],
     ...(list.cancelled > 0 ? [["", `${list.cancelled} cancelled, not on the list`]] : []),
     ...(list.shortShipped.length > 0 ? [["", `Short-shipped, not on the list: ${list.shortShipped.join(", ")}`]] : []),
+    ...(list.notLinked.length > 0 ? [["", notLinkedWords(list.notLinked)]] : []),
   ];
 }
+
+/** What a manifest says under it of the Master Job's shipments not linked to the sailing (Test Council S2-06). */
+export const notLinkedWords = (jobNumbers: readonly string[]): string =>
+  `On the Master Job but not linked to this sailing, so not on the list: ${jobNumbers.join(", ")}. Link ${jobNumbers.length === 1 ? "it" : "them"} to the sailing, or take ${jobNumbers.length === 1 ? "it" : "them"} off the Master Job.`;
 
 /** The file name of a sailing's load list, without its ending: letters, digits, spaces, dashes and underscores only. */
 export const loadListFileName = (title: string): string =>
@@ -187,19 +219,31 @@ export const loadListFileName = (title: string): string =>
     .replace(/\s+/g, " ")
     .trim() || "Load list";
 
+/**
+ * Why the manifest cannot be made yet, or null (Test Council S2-13): it is one list per container of
+ * the sailing's Master Job, so it waits for the Master Job's read - made before that answered, or
+ * when it failed, it printed "Master job: none linked" with no container or seal.
+ */
+export const manifestNotReady = (masterJob: { answered: boolean; failed: boolean }): string | null =>
+  masterJob.answered ? null : masterJob.failed ? "the sailing's Master Job could not be read" : "reading the sailing's Master Job…";
+
 /** A sailing's Master Job as the manifest reads it: its Master B/L, booking and containers with the shipments on each. */
 export interface ManifestMasterJob {
   mczNumber: string;
   masterBolNumber: string;
   bookingNumber: string;
   containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[] }[];
+  /** Its shipments by job number, the sailing's own or not (Test Council S2-06); left out by an API from before it. */
+  houses?: readonly { shipmentId: string; jobNumber: string }[];
 }
 
 /**
  * The manifest of a sailing (Owl Council 2, L12 / C8): one list per container of its Master Job, the
  * container's number and seal and the Master B/L and booking among its facts; the shipments on no
  * container of the Master Job are a last list of their own, so nobody is left off. Without a Master
- * Job the sailing's one load list, titled a manifest, says so in its facts.
+ * Job the sailing's one load list, titled a manifest, says so in its facts. A shipment on the Master
+ * Job that is not linked to the sailing has no cargo on its lists, so each list names those of its
+ * container under it (Test Council S2-06) - the ones on no container on the last list.
  */
 export function manifestsOf(
   sailing: Parameters<typeof loadListOf>[0],
@@ -211,12 +255,20 @@ export function manifestsOf(
   formatDate: (day: string) => string = (d) => d,
 ): LoadList[] {
   const name = [sailing.vessel, sailing.voyage].filter(Boolean).join(" ");
-  const of = (rows: readonly BoxRow[], title: string, facts: [string, string][]) => {
+  // The Master Job's shipments that are not linked to the sailing - cancelled or not, a linked one is on its lists - by job number.
+  const linked = new Set(boxRows.map((r) => r.shipmentId));
+  const notLinked = (masterJob?.houses ?? []).filter((h) => !linked.has(h.shipmentId));
+  const jobsOf = (pick: (shipmentId: string) => boolean) =>
+    notLinked
+      .filter((h) => pick(h.shipmentId))
+      .map((h) => h.jobNumber)
+      .sort((a, b) => a.localeCompare(b));
+  const of = (rows: readonly BoxRow[], title: string, facts: [string, string][], unlinked: string[]): LoadList => {
     const list = loadListOf(sailing, serviceName, shipments, rows, madeOn, formatDate);
-    return { ...list, title, facts: [...list.facts.filter(([label]) => label !== "Containers"), ...facts] };
+    return { ...list, title, facts: [...list.facts.filter(([label]) => label !== "Containers"), ...facts], notLinked: unlinked };
   };
   if (!masterJob || masterJob.containers.length === 0) {
-    return [of(boxRows, `Manifest ${name}`, [["Master job", masterJob?.mczNumber || "none linked"], ["Master B/L", masterJob?.masterBolNumber || "—"], ["Booking", masterJob?.bookingNumber || "—"], ["Container", "—"]])];
+    return [of(boxRows, `Manifest ${name}`, [["Master job", masterJob?.mczNumber || "none linked"], ["Master B/L", masterJob?.masterBolNumber || "—"], ["Booking", masterJob?.bookingNumber || "—"], ["Container", "—"]], jobsOf(() => true))];
   }
   const placed = new Set(masterJob.containers.flatMap((c) => c.shipmentIds));
   const lists = masterJob.containers.map((c) =>
@@ -229,11 +281,15 @@ export function manifestsOf(
         ["Master B/L", masterJob.masterBolNumber || "—"],
         ["Booking", masterJob.bookingNumber || "—"],
       ],
+      jobsOf((id) => c.shipmentIds.includes(id)),
     ),
   );
   const rest = boxRows.filter((r) => !placed.has(r.shipmentId));
-  if (rest.some((r) => r.counted)) {
-    lists.push(of(rest, `Manifest ${name} — not on a container yet`, [["Container", "not on a container of the master job"], ["Seal", "—"], ["Master B/L", masterJob.masterBolNumber || "—"], ["Booking", masterJob.bookingNumber || "—"]]));
+  const restNotLinked = jobsOf((id) => !placed.has(id));
+  if (rest.some((r) => r.counted) || restNotLinked.length > 0) {
+    lists.push(
+      of(rest, `Manifest ${name} — not on a container yet`, [["Container", "not on a container of the master job"], ["Seal", "—"], ["Master B/L", masterJob.masterBolNumber || "—"], ["Booking", masterJob.bookingNumber || "—"]], restNotLinked),
+    );
   }
   return lists;
 }

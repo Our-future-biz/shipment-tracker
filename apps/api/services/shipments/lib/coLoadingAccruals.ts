@@ -1,34 +1,104 @@
 // The month-end accrual list (Owl Council 2, F10): the list finance needs on the third day of a month.
-// The company's Co-Loading sailings that departed in the month, of every service, whose box costs are
-// estimated and not (or not all) booked yet - the carrier's invoice is booked on the Master Job and
-// split to the houses, or on the houses' own Costs - and those with no box costs at all, whose cost
-// nobody has estimated. A sailing booked in full needs nothing and is only counted. Managers only,
-// as every figure of Earnings. The app books nothing: it lists. Pure.
+// The company's Co-Loading sailings of every service whose tax date falls in the month, and what of
+// each box is still to accrue. Managers only, as every figure of Earnings. The app books nothing: it
+// lists. Pure.
+//
+// - Which month (Test Council S2-Q1, the owner's answer (b) with (c)): a box's tax date, as the app
+//   dates a job (fx lib/jobRates) - an import box by its arrival (the actual one once its shipments
+//   carry it, else their estimated one, else the one worked out from the service's transit days), an
+//   export box by its departure (the actual one once its shipments carry it, else the sailing's
+//   departure date, which "Departed" sets to the day it left). The list says which it went by. A
+//   sailing that left with no departure date and no date on its shipments goes by the day it was set
+//   to Departed, else its cut-off date (Review 2 money M3); only with neither by the running month.
+// - What is invoiced, and what is to accrue, cost by cost: lib/coLoadingBooked, the rule Earnings
+//   follows too (S2-01, S2-04). A difference of an invoiced cost from its estimate is only shown -
+//   unless its invoices are far below the estimate (Review money M1): what it is short by is to accrue.
+// - Each currency as it is booked (S2-Q4), with CZK at the estimate's rates beside.
+// - Earlier months (Review money M3, the owner's "yes"): a box still not invoiced in full stays on
+//   every later month's list until it is - in a group of its own, judged as things stand today - so a
+//   month's accruals can be reversed and booked again whole. The list looks back LOOK_BACK_MONTHS.
 
-import type { EarningsAmount, SailingEarnings } from "../interfaces/interfaces";
-import { stageHasLeft } from "./coLoadingSailing";
+import type { BoxCostBooking, BoxCostKind, EarningsAmount, InvoicesInTick, MoneyIn, SailingEarnings } from "../interfaces/interfaces";
+import { businessDay } from "../../../lib/businessDate";
+import { byCurrency } from "./coLoadingBooked";
+import { boxNeverSailed } from "./coLoadingMonths";
+import { SAILING_STAGE_LABEL, stageHasLeft } from "./coLoadingSailing";
 
 /**
- * - nothing_booked: box costs estimated, nothing of the box booked on its shipments yet: accrue the estimate.
- * - part_booked: booked, less than the estimate: accrue the rest.
- * - no_costs: no box cost estimated at all: somebody must say what the box costs.
- * - not_read: what is booked could not be read (Invoicing did not answer): not judged.
+ * - nothing_booked: nothing of the box is invoiced: accrue the estimate.
+ * - part_booked: part of the box is invoiced (or on Accounts Payable's Expected list), or a cost's invoices are far below
+ *   its estimate (Review money M1): accrue the rest. Never counted as invoiced in full.
+ * - incomplete: nothing left to accrue of what is estimated, but a box cost is not set: what it costs is not known (Test Council S2-18).
+ * - to_check: nothing of the box costs to accrue by the list's rule, but a person must look (Review 2 money): its Master
+ *   Job carries extras with no invoice yet, accrued nowhere in the app (minor 3); a cost's invoices could not be set
+ *   against its estimate for want of a rate, so it may be short (minor 2); or a cost is invoiced in full only with a line
+ *   on a shipment's own Costs, which may be entered twice (minor 1). Never counted as invoiced in full.
+ * - no_costs: no box cost estimated, and nothing on its Master Job or its shipments: somebody must say what the box costs.
+ * - not_read: what is invoiced could not be read (Invoicing did not answer, or whose Master Job it is): not judged.
+ * - not_sailed: nothing is on it and its stage was never set to Departed: most likely it never sailed; nothing is accrued (S2-07).
+ * - differs: invoiced in full at another figure than estimated, or a cost a manager ticked "All invoices are in" (Review 2
+ *   money M2): nothing to accrue, the difference is shown for the record (S2-04).
  */
-export type AccrualGroup = "nothing_booked" | "part_booked" | "no_costs" | "not_read";
-export const ACCRUAL_GROUP_ORDER: readonly AccrualGroup[] = ["nothing_booked", "part_booked", "no_costs", "not_read"];
+export type AccrualGroup = "nothing_booked" | "part_booked" | "incomplete" | "to_check" | "no_costs" | "not_read" | "not_sailed" | "differs";
+export const ACCRUAL_GROUP_ORDER: readonly AccrualGroup[] = ["nothing_booked", "part_booked", "incomplete", "to_check", "no_costs", "not_read", "not_sailed", "differs"];
 
-/** A booked figure within this of the estimate is the estimate: rounding, not a cost left to book. */
-const BOOKED_IN_FULL_CZK = 1;
+/**
+ * What a box's accrual day is: its actual arrival, its estimated one, the one from the transit days, its actual
+ * departure, or the sailing's departure date. A sailing that left with no departure date and no date on its shipments
+ * either (Review money minor 8, Review 2 money M3): "stage", the day it was set to Departed by its record of changes;
+ * else "cutoff", its cut-off date; else "none", listed in the running month.
+ */
+export type AccrualBasis = "arrival" | "eta" | "transit" | "atd" | "departure" | "stage" | "cutoff" | "none";
+
+/** The day that puts a box into a month's accruals, and what that day is. */
+export interface AccrualDay {
+  date: string;
+  basis: AccrualBasis;
+}
+
+/** A difference of a cost's invoices from its estimate smaller than this, in CZK, is rounding. */
+const DIFFERS_CZK = 1;
+
+/** How far before and after a month a departure can lie for its box's tax date to fall in it: an import's voyage, a vessel that left late or early. */
+const WINDOW_BEFORE_DAYS = 120;
+const WINDOW_AFTER_DAYS = 45;
+
+/**
+ * How many months before a month its list looks back for boxes still open (Review money M3): their departures are read
+ * and judged with the month's, so the read is bounded. Sailings older than that are counted, never dropped silently.
+ */
+export const LOOK_BACK_MONTHS = 24;
+
+/** At most this many earlier sailings are read for a month's list, the newest first (Review money M3). */
+export const EARLIER_READ_LIMIT = 2000;
+
+/** The groups a box of an earlier month is carried in: still something to accrue, or a person must look (Review money M3). */
+const CARRIED_GROUPS: readonly AccrualGroup[] = ["nothing_booked", "part_booked", "incomplete", "to_check"];
 
 export interface AccrualSailing {
   sailingId: string;
   serviceId: string;
   serviceName: string;
   name: string;
-  departureDate: string;
+  /** The sailing's own departure date; null when it has none. */
+  departureDate: string | null;
   stage: string;
   containers: number;
+  /** Its service's: "import" or "export". */
+  direction: string;
+  /** The day that put it into the month. */
+  day: AccrualDay;
+  /** Its earnings with what of its box is invoiced (`booked`). */
   earnings: SailingEarnings;
+}
+
+/** One currency of a row: the estimate, what is invoiced, what Accounts Payable's Expected list accrues already, and what is to accrue. */
+export interface AccrualAmount {
+  currency: string;
+  estimate: number;
+  booked: number;
+  onExpected: number;
+  toAccrue: number;
 }
 
 export interface AccrualRow {
@@ -36,24 +106,87 @@ export interface AccrualRow {
   serviceId: string;
   serviceName: string;
   name: string;
-  departureDate: string;
+  departureDate: string | null;
   stage: string;
   containers: number;
+  /** "import" | "export" */
+  direction: string;
+  /**
+   * The day that put it into the month, and what that day is (Test Council S2-Q1): with "stage" the day it was set to
+   * Departed, with "cutoff" its cut-off date (Review 2 money M3), with "none" the day the running month is read to.
+   */
+  accrualDate: string;
+  accrualBasis: AccrualBasis;
   group: AccrualGroup;
   /** The box costs estimated on it, at its departure day's ČNB rates; null while none is set. */
   estimate: EarningsAmount | null;
   /** Costs of it still without an amount (a container's ocean freight, …), once any is set: the estimate is short by them. */
   costsNotSet: number;
-  /** Currencies of the estimate with no rate: their amounts are left out of it. */
+  /** Currencies with no rate: their amounts are left out of the CZK figures (the currency figures still say them). */
   missingCurrencies: string[];
+  /** The ČNB rates could not be read at all just then (not a currency with no rate): every amount not in CZK is unvalued (Review 2 money minor 2). */
+  ratesNotRead: boolean;
   /** The estimate's rates may still move (no fixing for the day yet). */
   ratesProvisional: boolean;
-  /** What its shipments' Costs carry for the box so far: their own freight and local charges and the Master Job's shares. null when not read. */
+  /** What the carrier's and agents' invoices come to of the box's costs, at the estimate's rates; null when not read. */
   booked: EarningsAmount | null;
-  /** The estimate less what is booked: in CZK, and in EUR where both have one; null where it cannot be said. */
+  /** The shipments' own estimates of the box's costs, which Accounts Payable's Expected list accrues: taken off what is to accrue here. null when not read. */
+  onExpected: EarningsAmount | null;
+  /** What is to accrue, in CZK and EUR at the estimate's rates; null where nothing is judged. */
   toAccrue: EarningsAmount | null;
-  /** Its departure date has passed and its stage was never moved on to Departed. */
+  /** Each currency of it (Test Council S2-Q4). */
+  amounts: AccrualAmount[];
+  /** The invoiced costs' difference from their estimate, at the estimate's rates: price, never accrued; null when there is none to say. */
+  variance: EarningsAmount | null;
+  /**
+   * How each box cost stands: invoiced, partly, not yet, not set - whether it is accrued at the Master Job's estimate for
+   * want of one on the sailing, and whether its invoices are far below its estimate (`short`, by `shortBy`; Review money
+   * M1): a Master Job's lines name no container and a cost may have several suppliers, so one container's invoice, or one
+   * supplier's, may be all that is in. Such a cost is partly invoiced: what it is short by is to accrue. `ownInvoiced`: a
+   * house's invoiced own lines that count toward its invoices (Review 2 money minor 1); `unvalued`: its invoices could not
+   * be set against its estimate for want of a rate (Review 2 money minor 2). `booked`: what its invoices come to, in each
+   * currency - what a manager's "All invoices are in" is ticked with, and `invoicesIn` that tick (Review 2 money M2).
+   */
+  costs: {
+    kind: BoxCostKind;
+    state: BoxCostBooking["state"];
+    accruedAtMasterJob: boolean;
+    short: boolean;
+    shortBy: MoneyIn[];
+    ownInvoiced: MoneyIn[];
+    unvalued: boolean;
+    booked: MoneyIn[];
+    invoicesIn?: InvoicesInTick;
+  }[];
+  /** The shipments' own Costs carry lines of a cost the Master Job is invoiced for: maybe entered twice. */
+  alsoOwn: MoneyIn[];
+  /**
+   * The Master Job's extras (demurrage, storage, …) with no invoice yet: no part of the box costs, outside every figure
+   * above, and accrued nowhere in the app - Accounts Payable's Expected list holds no Master Job's lines (Review money
+   * minor 3). A box invoiced in full that has some is listed to be checked (Review 2 money minor 3).
+   */
+  extrasNotInvoiced: MoneyIn[];
+  /**
+   * The sailing has no Master Job of its own, and the one its shipments are on is not read for it, and why (Review money
+   * minor 1); "not_read": whose Master Job it is could not be read just then (that read failing, per sailing); null otherwise.
+   */
+  masterJobLeftOut: "other_sailing" | "not_all" | "not_read" | null;
+  /** Its stage was never moved on to Departed. */
   stageBehind: boolean;
+  /**
+   * Set on a box of an earlier month still open (Review money M3): the month of its tax date (YYYY-MM). Its `group` is
+   * how it stands today, judged as its own month's row is. Left out on the month's own boxes.
+   */
+  fromMonth?: string;
+}
+
+/** The boxes of earlier months a month's list looks at (Review money M3), and how far back it looked. */
+export interface EarlierSailings {
+  /** The first day looked back to (YYYY-MM-DD). */
+  from: string;
+  sailings: readonly AccrualSailing[];
+  /** Sailings with a departure before `from`: not looked at. */
+  olderNotLookedAt: number;
 }
 
 export interface MonthAccruals {
@@ -61,18 +194,30 @@ export interface MonthAccruals {
   month: string;
   from: string;
   to: string;
-  /** The month is not over: departures still to come in it are not on the list. */
+  /** The month is not over: boxes whose day is still to come in it are not on the list. */
   monthOpen: boolean;
-  /** Every sailing that departed in it. */
+  /** Every sailing whose box's day is in it. */
   sailings: number;
-  /** Of them, those whose box is booked in full: nothing to accrue. */
+  /** Of them, those whose box is invoiced in full (at its estimate or not): nothing to accrue, and nothing to check (Review 2 money minor 3). */
   bookedInFull: number;
   rows: AccrualRow[];
-  /** What the rows' accruals come to, in CZK. */
+  /** What the rows' accruals come to, in CZK at their estimates' rates. */
   toAccrueCzk: number;
+  /** And in each currency (Test Council S2-Q4). */
+  toAccrueByCurrency: MoneyIn[];
+  /**
+   * The boxes of earlier months still open (Review money M3, the owner's "yes"), as things stand today: they are the rows
+   * with `fromMonth`, after the month's own. `from`: the first day the list looked back to; `boxes`: how many are listed,
+   * and what they accrue; `notJudged`: earlier boxes whose invoices could not be read just now, so not judged;
+   * `olderNotLookedAt`: sailings with a departure before `from`, not looked at. The month's own figures above leave them out.
+   */
+  earlier: { from: string; boxes: number; toAccrueCzk: number; toAccrueByCurrency: MoneyIn[]; notJudged: number; olderNotLookedAt: number };
+  /** The month's own boxes and those of earlier months together (Review money M3). */
+  totalToAccrueCzk: number;
+  totalToAccrueByCurrency: MoneyIn[];
 }
 
-const round2 = (v: number) => Math.round(v * 100) / 100;
+const round2 = (v: number) => Math.round(v * 100) / 100 || 0;
 
 /** The days of a month (YYYY-MM) read for its accruals, or what is wrong with it. One that has not begun is refused; the running one is read to today. */
 export function accrualDays(month: string, today: string): { from: string; to: string; monthOpen: boolean } | { error: string } {
@@ -90,25 +235,160 @@ export function lastMonth(today: string): string {
   return new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
 }
 
-const plus = (a: EarningsAmount, b: EarningsAmount): EarningsAmount => ({ czk: round2(a.czk + b.czk), eur: a.eur === null || b.eur === null ? null : round2(a.eur + b.eur) });
-const minus = (a: EarningsAmount, b: EarningsAmount): EarningsAmount => ({ czk: round2(a.czk - b.czk), eur: a.eur === null || b.eur === null ? null : round2(a.eur - b.eur) });
+const addDays = (day: string, n: number): string => {
+  const [y, m, d] = [Number(day.slice(0, 4)), Number(day.slice(5, 7)), Number(day.slice(8, 10))];
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+};
 
-/** One sailing's place on the list, or null when its box is booked in full. */
+/** The first day a month's list looks back to for boxes still open (Review money M3): the first of the month LOOK_BACK_MONTHS before it. */
+export function lookBackFrom(month: string): string {
+  const [y, m] = [Number(month.slice(0, 4)), Number(month.slice(5, 7))];
+  return new Date(Date.UTC(y, m - 1 - LOOK_BACK_MONTHS, 1)).toISOString().slice(0, 10);
+}
+
+/** The day after `day` (YYYY-MM-DD). */
+export const dayAfter = (day: string): string => addDays(day, 1);
+
+/** The departures read to find a month's boxes: their tax date is then worked out one by one (accrualDayOf). */
+export function accrualWindow(days: { from: string; to: string }): { from: string; to: string } {
+  return { from: addDays(days.from, -WINDOW_BEFORE_DAYS), to: addDays(days.to, WINDOW_AFTER_DAYS) };
+}
+
+/** The most frequent of these days - one mistyped on one shipment does not move the box - the earliest of those as frequent; null for none. */
+function commonest(days: readonly (string | null)[]): string | null {
+  const counts = new Map<string, number>();
+  for (const d of days) if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) counts.set(d, (counts.get(d) ?? 0) + 1);
+  return [...counts.entries()].sort(([a, n], [b, m]) => m - n || a.localeCompare(b))[0]?.[0] ?? null;
+}
+
+/**
+ * The day that puts a box into a month's accruals (Test Council S2-Q1): its tax date. `shipments` are
+ * its counted shipments with their dates (the Master Job copies its own to them), `etaFromTransit` its
+ * arrival worked out from the service's transit days. An actual date after `today` is no actual date
+ * yet. Null when there is no date at all.
+ */
+export function accrualDayOf(
+  direction: string,
+  sailing: { departureDate: string | null },
+  shipments: readonly { actualArrival: string | null; estimatedArrival: string | null; actualDeparture: string | null }[],
+  etaFromTransit: string | null,
+  today: string,
+): AccrualDay | null {
+  const actual = (d: string | null) => (d && d <= today ? d : null);
+  const departure = sailing.departureDate ? ({ date: sailing.departureDate, basis: "departure" } as const) : null;
+  const atd = commonest(shipments.map((s) => actual(s.actualDeparture)));
+  if ((direction || "").trim().toLowerCase() === "export") return atd ? { date: atd, basis: "atd" } : departure;
+  const ata = commonest(shipments.map((s) => actual(s.actualArrival)));
+  if (ata) return { date: ata, basis: "arrival" };
+  const eta = commonest(shipments.map((s) => s.estimatedArrival));
+  if (eta) return { date: eta, basis: "eta" };
+  if (etaFromTransit) return { date: etaFromTransit, basis: "transit" };
+  // No arrival known at all: by its departure, said so on the list, rather than on no month's list - a sailing set to
+  // Departed with no departure date by the day its shipments left, which "Departed" wrote on them (Review money minor 8).
+  return departure ?? (atd ? { date: atd, basis: "atd" } : null);
+}
+
+/** The words a stage change writes for the stages that have left (lib/coLoadingSailing stageChange). */
+const LEFT_LABELS: readonly string[] = (["departed", "arrived", "devanned"] as const).map((stage) => SAILING_STAGE_LABEL[stage]);
+
+/**
+ * The day a sailing was set to leave, by its record of changes (Review 2 money M3): the newest "stage"
+ * change from a stage that had not left (Open, Closed for cargo) to one that has (Departed, Arrived,
+ * Devanned) - its new note may carry " · " and a reason - as a day in Prague; null for none. A sailing
+ * set back and set to leave again goes by the last time it left.
+ */
+export function daySetToLeave(changes: readonly { kind: string; oldNote: string; newNote: string; changedAt: Date }[]): string | null {
+  const left = (note: string) => LEFT_LABELS.includes((note.split(" · ")[0] ?? "").trim());
+  const last = changes.filter((c) => c.kind === "stage" && !left(c.oldNote) && left(c.newNote)).sort((a, b) => b.changedAt.getTime() - a.changedAt.getTime())[0];
+  return last ? businessDay(last.changedAt) : null;
+}
+
+const isDay = (d: string | null | undefined): d is string => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d);
+
+/**
+ * The day that puts a sailing's box on `month`'s list (`days`, accrualDays), or null when it is not
+ * on it: its tax date (accrualDayOf). A sailing that left with no departure date - set to Departed
+ * before "Departed" asked for the day (Test Council S2-08, Review money minor 8) - and with no date on
+ * its shipments either goes by the day it was set to Departed (`setToLeave`, daySetToLeave), else by
+ * its cut-off date: so it lands in one month like any other box, the month being closed among them
+ * (Review 2 money M3). Only with neither is it listed in the running month, said so ("none"). Never on
+ * no month's list; a day still to come dates nothing yet.
+ */
+export function accrualDayIn(
+  month: string,
+  days: { from: string; to: string },
+  direction: string,
+  sailing: { departureDate: string | null; stage: string; cutoffDate?: string | null },
+  shipments: readonly { actualArrival: string | null; estimatedArrival: string | null; actualDeparture: string | null }[],
+  etaFromTransit: string | null,
+  today: string,
+  setToLeave: string | null = null,
+): AccrualDay | null {
+  const undated = (): AccrualDay | null => {
+    if (isDay(setToLeave) && setToLeave <= today) return { date: setToLeave, basis: "stage" };
+    if (isDay(sailing.cutoffDate) && sailing.cutoffDate <= today) return { date: sailing.cutoffDate, basis: "cutoff" };
+    return month === today.slice(0, 7) ? { date: today, basis: "none" } : null;
+  };
+  const on = accrualDayOf(direction, sailing, shipments, etaFromTransit, today) ?? (sailing.departureDate === null && stageHasLeft(sailing.stage) ? undated() : null);
+  return on && on.date >= days.from && on.date <= days.to ? on : null;
+}
+
+/** Each currency's figures of a row, the currencies in order. */
+function amountsOf(costs: readonly BoxCostBooking[]): AccrualAmount[] {
+  const out = new Map<string, AccrualAmount>();
+  const add = (field: Exclude<keyof AccrualAmount, "currency">, list: readonly MoneyIn[]) => {
+    for (const m of list) {
+      const a = out.get(m.currency) ?? { currency: m.currency, estimate: 0, booked: 0, onExpected: 0, toAccrue: 0 };
+      a[field] = round2(a[field] + m.amount);
+      out.set(m.currency, a);
+    }
+  };
+  for (const c of costs) {
+    add("estimate", c.estimate);
+    add("booked", c.booked);
+    add("onExpected", c.onExpected);
+    add("toAccrue", c.toAccrue);
+  }
+  return [...out.values()].sort((a, b) => a.currency.localeCompare(b.currency));
+}
+
+/**
+ * One sailing's place on the list, or null when its box is invoiced in full at its estimate with nothing for a person
+ * to check: no Master Job extras waiting for an invoice, no cost unvalued, none invoiced only with a house's own line,
+ * and none a manager ticked "All invoices are in".
+ */
 export function accrualRow(s: AccrualSailing): AccrualRow | null {
   const e = s.earnings;
-  const estimate = e.boxCosts.set ? e.boxCosts.total : null;
-  const booked = e.moneyKnown ? plus(e.totals.ownBox, e.totals.masterJob) : null;
+  const b = e.booked ?? null;
+  const read = e.moneyKnown && !!b && b.read;
+  const costs = read ? b.costs : [];
+  const toAccrue = costs.some((c) => c.toAccrue.some((m) => m.amount > 0));
+  // Review money M1: a cost invoiced far below its estimate is not invoiced in full, though Accounts Payable's Expected
+  // list may accrue all that is left of it: the box needs a look until the last invoice is in.
+  const short = costs.some((c) => c.shortBy.length > 0);
+  const notSet = costs.some((c) => c.notSet.length > 0 || c.state === "not_set");
+  // Review 2 money: nothing of the box costs is to accrue by the rule, yet a person must look - the Master Job's extras
+  // with no invoice are accrued nowhere in the app (minor 3); a cost that could not be valued may be short (minor 2); a
+  // cost invoiced in full only with a house's own line may be entered twice (minor 1). Such a box is never dropped.
+  const toCheck = (read && b.extras.estimated.length > 0) || costs.some((c) => c.unvalued || c.ownInvoiced.length > 0);
+  // Review 2 money M2: a cost a manager ticked "All invoices are in" counts as invoiced in full (lib/coLoadingBooked). With
+  // nothing else of the box open it is listed for the record, its difference shown, so the tick is seen and can be undone.
+  const ticked = costs.some((c) => c.invoicesIn && !c.invoicesIn.lapsed);
+  const variance = read ? b.totals.variance : null;
   let group: AccrualGroup;
-  let toAccrue: EarningsAmount | null = null;
-  if (!estimate) group = "no_costs";
-  else if (!booked) group = "not_read";
-  else if (booked.czk <= 0) {
-    group = "nothing_booked";
-    toAccrue = estimate;
-  } else if (booked.czk < estimate.czk - BOOKED_IN_FULL_CZK) {
-    group = "part_booked";
-    toAccrue = minus(estimate, booked);
-  } else return null;
+  // Nothing on it and never set to Departed (Test Council S2-07): a box that most likely never sailed - its vessel
+  // cancelled, every shipment rolled - and kept its box costs. Listed apart, nothing accrued.
+  if (boxNeverSailed(s.stage, e.totals.shipments)) group = "not_sailed";
+  else if (!read) group = "not_read";
+  else if (!e.boxCosts.set && costs.every((c) => c.source === "none")) group = "no_costs";
+  else if (toAccrue || short) group = costs.some((c) => c.state === "invoiced" || c.state === "part" || c.onExpected.length > 0) ? "part_booked" : "nothing_booked";
+  // A cost not set is accrued nowhere: the box stays on the list, whatever is invoiced (Test Council S2-18).
+  else if (notSet) group = "incomplete";
+  else if (toCheck) group = "to_check";
+  else if ((variance && Math.abs(variance.czk) >= DIFFERS_CZK) || ticked) group = "differs";
+  else return null;
+  // A box that did not sail, or that nobody costed, has nothing worked out to accrue: not 0, nothing.
+  const judged = read && group !== "not_sailed" && group !== "no_costs";
   return {
     sailingId: s.sailingId,
     serviceId: s.serviceId,
@@ -117,27 +397,79 @@ export function accrualRow(s: AccrualSailing): AccrualRow | null {
     departureDate: s.departureDate,
     stage: s.stage,
     containers: s.containers,
+    direction: s.direction,
+    accrualDate: s.day.date,
+    accrualBasis: s.day.basis,
     group,
-    estimate,
+    estimate: e.boxCosts.set ? e.boxCosts.total : null,
     costsNotSet: e.boxCosts.notSet.length,
-    missingCurrencies: e.boxCosts.missingCurrencies,
+    missingCurrencies: [...new Set([...e.boxCosts.missingCurrencies, ...(read ? b.missingCurrencies : [])])].sort(),
+    ratesNotRead: e.boxCosts.ratesNotRead,
     ratesProvisional: e.boxCosts.set && e.boxCosts.rateProvisional,
-    booked,
-    toAccrue,
+    booked: read ? b.totals.booked : null,
+    onExpected: read ? b.totals.onExpected : null,
+    toAccrue: judged ? b!.totals.toAccrue : null,
+    amounts: judged ? amountsOf(costs) : amountsOf(costs).map((a) => ({ ...a, toAccrue: 0 })),
+    variance: variance && Math.abs(variance.czk) >= DIFFERS_CZK ? variance : null,
+    costs: costs.map((c) => ({
+      kind: c.kind,
+      state: c.state,
+      accruedAtMasterJob: c.accruedAtMasterJob,
+      short: c.shortBy.length > 0,
+      shortBy: c.shortBy,
+      ownInvoiced: c.ownInvoiced,
+      unvalued: c.unvalued,
+      booked: c.booked,
+      ...(c.invoicesIn ? { invoicesIn: c.invoicesIn } : {}),
+    })),
+    alsoOwn: read ? byCurrency(costs.flatMap((c) => c.alsoOwn)) : [],
+    extrasNotInvoiced: read ? b.extras.estimated : [],
+    masterJobLeftOut: b?.masterJobLeftOut ?? null,
     stageBehind: !stageHasLeft(s.stage),
   };
 }
 
-/** The month's list: by group as ACCRUAL_GROUP_ORDER reads, then by departure and name. */
-export function monthAccruals(month: string, days: { from: string; to: string; monthOpen: boolean }, sailings: readonly AccrualSailing[]): MonthAccruals {
+const czkOf = (rows: readonly AccrualRow[]) => round2(rows.reduce((sum, r) => sum + (r.toAccrue?.czk ?? 0), 0));
+const byCurrencyOf = (rows: readonly AccrualRow[]) => byCurrency(rows.flatMap((r) => r.amounts.map((a) => ({ currency: a.currency, amount: a.toAccrue })))).filter((m) => m.amount !== 0);
+
+/**
+ * The month's list: by group as ACCRUAL_GROUP_ORDER reads, then by the day that put each box in it, and name. Then the
+ * boxes of earlier months still open (Review money M3, the owner's "yes"), the oldest first: each judged as its own
+ * month's row is, today, and carried while there is still something to accrue or a person must look. One invoiced in
+ * full - or with every open cost ticked "All invoices are in" - leaves the later lists; so does one that most likely
+ * never sailed, or that nobody costed. One whose invoices could not be read is counted, not listed.
+ */
+export function monthAccruals(
+  month: string,
+  days: { from: string; to: string; monthOpen: boolean },
+  sailings: readonly AccrualSailing[],
+  earlier: EarlierSailings = { from: days.from, sailings: [], olderNotLookedAt: 0 },
+): MonthAccruals {
   const rows = sailings.flatMap((s) => accrualRow(s) ?? []);
-  rows.sort((a, b) => ACCRUAL_GROUP_ORDER.indexOf(a.group) - ACCRUAL_GROUP_ORDER.indexOf(b.group) || a.departureDate.localeCompare(b.departureDate) || a.name.localeCompare(b.name));
+  rows.sort((a, b) => ACCRUAL_GROUP_ORDER.indexOf(a.group) - ACCRUAL_GROUP_ORDER.indexOf(b.group) || a.accrualDate.localeCompare(b.accrualDate) || a.name.localeCompare(b.name));
+  const judgedEarlier = earlier.sailings.flatMap((s) => accrualRow(s) ?? []);
+  const carried = judgedEarlier
+    .filter((r) => CARRIED_GROUPS.includes(r.group))
+    .map((r) => ({ ...r, fromMonth: r.accrualDate.slice(0, 7) }))
+    .sort((a, b) => a.accrualDate.localeCompare(b.accrualDate) || ACCRUAL_GROUP_ORDER.indexOf(a.group) - ACCRUAL_GROUP_ORDER.indexOf(b.group) || a.name.localeCompare(b.name));
+  const all = [...rows, ...carried];
   return {
     month,
     ...days,
     sailings: sailings.length,
-    bookedInFull: sailings.length - rows.length,
-    rows,
-    toAccrueCzk: round2(rows.reduce((sum, r) => sum + (r.toAccrue?.czk ?? 0), 0)),
+    bookedInFull: sailings.length - rows.filter((r) => r.group !== "differs").length,
+    rows: all,
+    toAccrueCzk: czkOf(rows),
+    toAccrueByCurrency: byCurrencyOf(rows),
+    earlier: {
+      from: earlier.from,
+      boxes: carried.length,
+      toAccrueCzk: czkOf(carried),
+      toAccrueByCurrency: byCurrencyOf(carried),
+      notJudged: judgedEarlier.filter((r) => r.group === "not_read").length,
+      olderNotLookedAt: earlier.olderNotLookedAt,
+    },
+    totalToAccrueCzk: czkOf(all),
+    totalToAccrueByCurrency: byCurrencyOf(all),
   };
 }

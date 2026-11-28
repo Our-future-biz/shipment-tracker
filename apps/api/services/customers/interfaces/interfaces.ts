@@ -292,6 +292,12 @@ export interface CustomerScreening {
   by: string;
   /** When (ISO). */
   at: string;
+  /**
+   * The company was renamed, or given another VAT number or country, after this clear screening (Test
+   * Council S2-14, Review money minor 11): it was of the old details, so the company is due to be
+   * screened again. Left out otherwise.
+   */
+  changedSince?: boolean;
 }
 
 /** One screening of the company's history, newest first. */

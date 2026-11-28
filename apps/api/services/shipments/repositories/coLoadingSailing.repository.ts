@@ -8,12 +8,14 @@ import {
 } from "../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../schemas/coLoadingSailingShipment.schema";
 import { coLoadingBoxCostChangeTable as costChanges } from "../schemas/coLoadingBoxCost.schema";
+import { coLoadingServiceTable } from "../schemas/coLoadingService.schema";
 import { cargoDimensionTable as dimensions } from "../schemas/cargoDimension.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
 import { coLoadingBoxCostRepository } from "./coLoadingBoxCost.repository";
+import { coLoadingPartyScreeningRepository } from "./coLoadingPartyScreening.repository";
 import { serviceNameKey, waitingForBox } from "./shipment.repository";
 import type { BoxShipment } from "../lib/boxUtilization";
-import type { SailingDetails, SailingFacts } from "../lib/coLoadingSailing";
+import { stageHasLeft, type SailingDetails, type SailingFacts } from "../lib/coLoadingSailing";
 import type { ShipmentParties } from "../lib/coLoadingScreening";
 
 /** A change of a sailing that moves its box costs, as the record of changes keeps it (lib/coLoadingBoxCosts sailingDetailChanges). */
@@ -52,9 +54,16 @@ export type MoveJudge = (from: CoLoadingSailingRecord, to: CoLoadingSailingRecor
 /** A removal judged under the sailing's lock: the reason the links taken off keep ("" for none), or a throw to refuse. */
 export type RemovalJudge = (now: CoLoadingSailingRecord) => string;
 
-/** "Edit sailing" was saved from a form that showed the sailing as it no longer is: nothing is written. `by`: who changed it last, "" when not known. */
+/**
+ * "Edit sailing" was saved from a form that showed the sailing as it no longer is: nothing is
+ * written. `by`: who made the last change of one of the fields that differ, "" when not known;
+ * `fields`: those fields, in words ("cut-off") (Test Council S1-10).
+ */
 export class SailingChangedMeanwhile extends Error {
-  constructor(readonly by: string) {
+  constructor(
+    readonly by: string,
+    readonly fields: readonly string[] = [],
+  ) {
     super("The sailing was changed meanwhile");
   }
 }
@@ -63,6 +72,37 @@ export class SailingChangedMeanwhile extends Error {
 export type SailingShown = SailingFacts & { containerCount: number; cutoffDate: string | null; departureDate: string | null };
 
 const SHOWN_FIELDS = ["vessel", "voyage", "pol", "pod", "hub", "containerType", "containerCount", "cutoffDate", "departureDate"] as const;
+
+/** Each field the form shows: the kind its change is kept under in the sailing's record, and its name in words. */
+const SHOWN_CHANGE: Record<(typeof SHOWN_FIELDS)[number], { kind: string; words: string }> = {
+  vessel: { kind: "vessel", words: "vessel" },
+  voyage: { kind: "voyage", words: "voyage" },
+  pol: { kind: "pol", words: "Port of Loading" },
+  pod: { kind: "pod", words: "Port of Discharge" },
+  hub: { kind: "hub", words: "HUB" },
+  containerType: { kind: "container_type", words: "container type" },
+  containerCount: { kind: "containers", words: "number of containers" },
+  cutoffDate: { kind: "cutoff", words: "cut-off" },
+  departureDate: { kind: "departure", words: "departure date" },
+};
+
+/** How many days back the board keeps a slipped sailing in sight (Test Council S1-09): older ones are counted, not listed. */
+export const SLIPPED_DAYS = 60;
+
+/** The first day a slipped sailing is still listed on the board, SLIPPED_DAYS before `today` (both YYYY-MM-DD). */
+export const slippedSince = (today: string): string => new Date(Date.parse(`${today}T00:00:00Z`) - SLIPPED_DAYS * 86_400_000).toISOString().slice(0, 10);
+
+/** A shipment on a sailing as "Departed" weighs it (lib/coLoadingRoll departurePlan). */
+export interface DepartureLinkRow {
+  id: string;
+  jobNumber: string;
+  status: string;
+  loadState: string;
+  actualDeparture: string | null;
+  masterJobId: string | null;
+  personInCharge: string;
+  holidayCover: string;
+}
 
 /** The live links of a sailing whose shipments count and are not yet marked Loaded or Short-shipped (lib/coLoadingLoadState notMarked). */
 const unmarkedOf = (sailingId: string, companyId: string, cancelledStatus: string): SQL =>
@@ -130,19 +170,23 @@ class CoLoadingSailingRepository {
   /**
    * Links the shipments to the sailing, all or none, under the sailing's lock (heldLive). `judge`
    * sees the sailing as it is then and returns the note the links keep - why they still go on a
-   * sailing closed for cargo (Council Outlay 14, C3), "" on an open one - or throws to refuse:
-   * nothing is linked then. "taken" when one of them was linked meanwhile (to any sailing), which
-   * the one live link per shipment refuses; "gone" when the sailing is not found.
+   * sailing closed for cargo (Council Outlay 14, C3), "" on an open one - with, on a sailing that
+   * has left, the mark they start with (Test Council S1-07); or it throws to refuse: nothing is
+   * linked then. "taken" when one of them was linked meanwhile (to any sailing), which the one live
+   * link per shipment refuses; "gone" when the sailing is not found.
    */
-  async link(sailingId: string, shipmentIds: string[], companyId: string, by: { id: string; name: string }, judge: (now: CoLoadingSailingRecord) => string): Promise<LinkOutcome> {
+  async link(sailingId: string, shipmentIds: string[], companyId: string, by: { id: string; name: string }, judge: (now: CoLoadingSailingRecord) => string | { note: string; loadState?: string }): Promise<LinkOutcome> {
     try {
       return await db.transaction(async (tx) => {
         const [now] = await heldLive(tx, [sailingId], companyId);
         if (!now) return "gone";
-        const note = judge(now);
+        const judged = judge(now);
+        const { note, loadState } = typeof judged === "string" ? { note: judged, loadState: undefined } : judged;
+        // A mark given with the link is somebody's word about the shipment, kept as a mark set by hand is.
+        const marked = loadState ? { loadState, loadStateByName: by.name, loadStateAt: new Date() } : {};
         const rows = await tx
           .insert(links)
-          .values(shipmentIds.map((shipmentId) => ({ companyId, sailingId, shipmentId, createdById: by.id, createdByName: by.name, linkedNote: note })))
+          .values(shipmentIds.map((shipmentId) => ({ companyId, sailingId, shipmentId, createdById: by.id, createdByName: by.name, linkedNote: note, ...marked })))
           .onConflictDoNothing()
           .returning({ id: links.id });
         // Thrown to undo the transaction: that is the "none" of all or none.
@@ -161,15 +205,18 @@ class CoLoadingSailingRepository {
    * yet marked Loaded or Short-shipped (Owl Council 2, L1), and returns the change to record - null
    * for none - or throws to refuse. With `markLoaded`, those unmarked shipments are marked Loaded
    * in the same turn, by the one who sets the stage. A cancelled shipment (`cancelledStatus`) is
-   * not counted and keeps its mark. The sailing as it is now; null when it is not found.
+   * not counted and keeps its mark. `departureOnLeaving`: the day it left, which becomes its
+   * departure date in the same turn when the change makes it leave (Test Council S1-Q2 (b)) - the
+   * date moved is recorded as Edit sailing records it. `judge` also sees the whole row. The sailing
+   * as it is now; null when it is not found.
    */
   async setStageRecorded(
     id: string,
     companyId: string,
     stage: string,
     by: { id: string; name: string },
-    judge: (now: string, unmarked: number) => SailingChange | null,
-    marks: { cancelledStatus: string; markLoaded: (now: string) => boolean } = { cancelledStatus: "", markLoaded: () => false },
+    judge: (now: string, unmarked: number, row: CoLoadingSailingRecord) => SailingChange | null,
+    marks: { cancelledStatus: string; markLoaded: (now: string) => boolean; departureOnLeaving?: string } = { cancelledStatus: "", markLoaded: () => false },
   ): Promise<CoLoadingSailingRecord | null> {
     return db.transaction(async (tx) => {
       const live = and(eq(sailings.id, id), eq(sailings.companyId, companyId), isNull(sailings.deletedAt));
@@ -177,15 +224,22 @@ class CoLoadingSailingRepository {
       if (!now) return null;
       const unmarked = unmarkedOf(id, companyId, marks.cancelledStatus);
       const [open] = await tx.select({ n: count() }).from(links).where(unmarked);
-      const change = judge(now.stage, open?.n ?? 0);
+      const change = judge(now.stage, open?.n ?? 0, now);
       if (!change) return now;
       if (marks.markLoaded(now.stage)) {
         const at = new Date();
         const marked = await tx.update(links).set({ loadState: "loaded", loadStateByName: by.name, loadStateAt: at, updatedAt: at }).where(unmarked).returning({ id: links.id });
         if (marked.length > 0) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(marked.length), oldNote: "", newNote: "loaded", changedById: by.id, changedByName: by.name });
       }
-      const [row] = await tx.update(sailings).set({ stage, updatedAt: new Date() }).where(live).returning();
+      const leaving = stageHasLeft(stage) && !stageHasLeft(now.stage);
+      const departure = leaving && marks.departureOnLeaving && marks.departureOnLeaving !== now.departureDate ? marks.departureOnLeaving : null;
+      const [row] = await tx
+        .update(sailings)
+        .set({ stage, ...(departure ? { departureDate: departure } : {}), updatedAt: new Date() })
+        .where(live)
+        .returning();
       await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: change.kind, oldAmount: null, newAmount: null, oldNote: change.oldNote, newNote: change.newNote, changedById: by.id, changedByName: by.name });
+      if (departure) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "departure", oldAmount: null, newAmount: null, oldNote: now.departureDate ?? "", newNote: departure, changedById: by.id, changedByName: by.name });
       return row ?? null;
     });
   }
@@ -193,14 +247,16 @@ class CoLoadingSailingRepository {
   /**
    * Marks where these shipments stand in the sailing's box (Owl Council 2, L1), all or none, with
    * who marked them, and records it in the sailing's changes. Under the sailing's lock (heldLive),
-   * as a link is. False, with nothing written, when one of them is not on the sailing or the
+   * as a link is: `judge` sees the sailing as it is then and throws to refuse - nothing is marked
+   * (Review R1-m11). False, with nothing written, when one of them is not on the sailing or the
    * sailing is gone.
    */
-  async setLoadStates(sailingId: string, shipmentIds: string[], companyId: string, state: string, by: { id: string; name: string }): Promise<boolean> {
+  async setLoadStates(sailingId: string, shipmentIds: string[], companyId: string, state: string, by: { id: string; name: string }, judge?: (now: CoLoadingSailingRecord) => void): Promise<boolean> {
     try {
       return await db.transaction(async (tx) => {
         const [now] = await heldLive(tx, [sailingId], companyId);
         if (!now) return false;
+        judge?.(now);
         const at = new Date();
         const marked = await tx
           .update(links)
@@ -363,15 +419,18 @@ class CoLoadingSailingRepository {
       const [now] = await tx.select().from(sailings).where(live).for("update");
       if (!now) return null;
       // Saved from a form that showed the sailing as it no longer is (Owl Council 2, T6): a colleague's
-      // change - a new cut-off - is not written over unseen. Who made the last kept change is named.
-      if (expected && SHOWN_FIELDS.some((f) => now[f] !== expected[f])) {
+      // change - a new cut-off - is not written over unseen. Named: what differs, and who made the
+      // last change of one of those fields - not whoever last ticked or marked something on it
+      // (Test Council S1-10).
+      const differ = expected ? SHOWN_FIELDS.filter((f) => now[f] !== expected[f]) : [];
+      if (differ.length > 0) {
         const [last] = await tx
           .select({ by: costChanges.changedByName })
           .from(costChanges)
-          .where(and(eq(costChanges.companyId, companyId), eq(costChanges.sailingId, id), eq(costChanges.containerNo, 0)))
+          .where(and(eq(costChanges.companyId, companyId), eq(costChanges.sailingId, id), eq(costChanges.containerNo, 0), inArray(costChanges.kind, differ.map((f) => SHOWN_CHANGE[f].kind))))
           .orderBy(desc(costChanges.changedAt))
           .limit(1);
-        throw new SailingChangedMeanwhile(last?.by ?? "");
+        throw new SailingChangedMeanwhile(last?.by ?? "", differ.map((f) => SHOWN_CHANGE[f].words));
       }
       const { changes, facts } = judge(now, await coLoadingBoxCostRepository.costedContainers(id, companyId, tx));
       const [row] = await tx
@@ -445,28 +504,60 @@ class CoLoadingSailingRepository {
    * later, and not set to Departed or a later stage by hand. The soonest first, the undated ones last.
    * `withSlipped` (the board, Owl Council 2, L5): also the ones whose departure date has passed while
    * their stage still says Open or Closed for cargo - the vessel slipped, or nobody set Departed. They
-   * stay in sight until somebody moves the date or the stage; nothing new is offered onto them.
+   * stay in sight until somebody moves the date or the stage; nothing new is offered onto them. Only
+   * those of the last SLIPPED_DAYS days, read apart with a cap of their own, the latest first, so
+   * old ones never push the sailings to come out of the 200 (Test Council S1-09); the older ones are
+   * counted (slippedBeforeOfServices).
    */
   async comingOfServices(serviceIds: string[], companyId: string, today: string, withSlipped = false): Promise<CoLoadingSailingRecord[]> {
     if (serviceIds.length === 0) return [];
-    return db
+    const ofServices = and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt), inArray(sailings.stage, ["open", "closed"]));
+    const coming = db
       .select()
       .from(sailings)
-      .where(and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt), withSlipped ? undefined : or(isNull(sailings.departureDate), gte(sailings.departureDate, today)), inArray(sailings.stage, ["open", "closed"])))
+      .where(and(ofServices, or(isNull(sailings.departureDate), gte(sailings.departureDate, today))))
       .orderBy(asc(sailings.departureDate), asc(sailings.createdAt))
       .limit(200);
+    if (!withSlipped) return coming;
+    const [ahead, slipped] = await Promise.all([
+      coming,
+      db
+        .select()
+        .from(sailings)
+        .where(and(ofServices, sql`${sailings.departureDate} < ${today}`, gte(sailings.departureDate, slippedSince(today))))
+        .orderBy(desc(sailings.departureDate), desc(sailings.createdAt))
+        .limit(100),
+    ]);
+    return [...slipped, ...ahead];
+  }
+
+  /**
+   * How many sailings of each of these services slipped longer ago than the board shows (Test
+   * Council S1-09): their departure date is more than SLIPPED_DAYS days before `today` and their
+   * stage still says Open or Closed for cargo. Only services that have any.
+   */
+  async slippedBeforeOfServices(serviceIds: string[], companyId: string, today: string): Promise<{ serviceId: string; sailings: number }[]> {
+    if (serviceIds.length === 0) return [];
+    return db
+      .select({ serviceId: sailings.serviceId, sailings: count() })
+      .from(sailings)
+      .where(and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt), inArray(sailings.stage, ["open", "closed"]), sql`${sailings.departureDate} < ${slippedSince(today)}`))
+      .groupBy(sailings.serviceId);
   }
 
   /**
    * The sailings of these services on the water (Owl Council 2, L6): set to Departed or Arrived and
-   * not yet Devanned - the box has left and its work is not done. The last to leave first; at most 100.
+   * not yet Devanned - the box has left and its work is not done. An export box is unpacked abroad,
+   * not at our hub: its work here ends once it has Arrived (Test Council S1-Q3 (b)). The last to
+   * leave first; at most 100.
    */
   async onTheWaterOfServices(serviceIds: string[], companyId: string): Promise<CoLoadingSailingRecord[]> {
     if (serviceIds.length === 0) return [];
+    const exportService = sql`EXISTS (SELECT 1 FROM ${coLoadingServiceTable} WHERE ${coLoadingServiceTable.id} = ${sailings.serviceId} AND ${coLoadingServiceTable.companyId} = ${sailings.companyId} AND ${coLoadingServiceTable.direction} = 'export')`;
     return db
       .select()
       .from(sailings)
-      .where(and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt), inArray(sailings.stage, ["departed", "arrived"])))
+      .where(and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt), or(eq(sailings.stage, "departed"), and(eq(sailings.stage, "arrived"), sql`NOT ${exportService}`))))
       .orderBy(desc(sailings.departureDate), desc(sailings.createdAt))
       .limit(100);
   }
@@ -678,12 +769,12 @@ class CoLoadingSailingRepository {
 
   /**
    * The parties of these sailings' live shipments (Owl Council 2, C9): Customer, Shipper and
-   * Consignee, each with its Customer Database id where one was picked. One read whatever the
-   * number of sailings.
+   * Consignee, each with its Customer Database id where one was picked, and the screenings recorded
+   * for the names typed by hand (Test Council S2-Q3). Two reads whatever the number of sailings.
    */
   async partiesOf(sailingIds: string[], companyId: string): Promise<(ShipmentParties & { sailingId: string })[]> {
     if (sailingIds.length === 0) return [];
-    return db
+    const rows = await db
       .select({
         sailingId: links.sailingId,
         shipmentId: shipmentTable.id,
@@ -700,6 +791,9 @@ class CoLoadingSailingRepository {
       .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))
       .where(and(eq(links.companyId, companyId), inArray(links.sailingId, sailingIds), isNull(links.deletedAt), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
       .orderBy(asc(shipmentTable.jobNumber));
+    // A typed name's screening is read by the name, from any of the company's shipments (Review money M2).
+    const typed = await coLoadingPartyScreeningRepository.typedOf(rows, companyId);
+    return rows.map((r) => (typed.has(r.shipmentId) ? { ...r, typed: typed.get(r.shipmentId) } : r));
   }
 
   /**
@@ -715,7 +809,125 @@ class CoLoadingSailingRepository {
       .limit(2000);
   }
 
-  /** The sailing's live shipments with the facts a sailing shares with them: vessel, voyage, dates and ports. By job number. */
+  /**
+   * The company's sailings, of every service, whose departure date is on or after `from` and before
+   * `before` (YYYY-MM-DD), the newest first, at most `limit` (Review money M3, the owner's "yes"): the
+   * earlier months a month's accrual list looks back into for boxes still open. Newest first, so a
+   * read cut at the limit leaves out the oldest - the list then says how far back it looked.
+   */
+  async departedBefore(companyId: string, from: string, before: string, limit: number): Promise<CoLoadingSailingRecord[]> {
+    return db
+      .select()
+      .from(sailings)
+      .where(and(eq(sailings.companyId, companyId), isNull(sailings.deletedAt), gte(sailings.departureDate, from), sql`${sailings.departureDate} < ${before}`))
+      .orderBy(desc(sailings.departureDate), desc(sailings.createdAt))
+      .limit(limit);
+  }
+
+  /** How many of the company's live sailings have a departure date before `before` (Review money M3): those the accrual list does not look back to. */
+  async countDepartedBefore(companyId: string, before: string): Promise<number> {
+    const [row] = await db
+      .select({ n: count() })
+      .from(sailings)
+      .where(and(eq(sailings.companyId, companyId), isNull(sailings.deletedAt), sql`${sailings.departureDate} < ${before}`));
+    return Number(row?.n ?? 0);
+  }
+
+  /**
+   * The company's sailings, of every service, that have left with no departure date (Test Council
+   * S2-08, Review money minor 8): set to Departed before "Departed" asked for the day. No window of
+   * departures holds them, so the accrual list reads them besides (lib/coLoadingAccruals accrualDayIn).
+   */
+  async leftWithoutDate(companyId: string): Promise<CoLoadingSailingRecord[]> {
+    // The stages that have left (lib/coLoadingSailing stageHasLeft).
+    const left = ["departed", "arrived", "devanned"];
+    return db
+      .select()
+      .from(sailings)
+      .where(and(eq(sailings.companyId, companyId), isNull(sailings.deletedAt), isNull(sailings.departureDate), inArray(sailings.stage, left)))
+      .orderBy(asc(sailings.createdAt), asc(sailings.id))
+      .limit(2000);
+  }
+
+  /**
+   * The stage changes in these sailings' record of changes, the oldest first (Review 2 money M3): the
+   * day a sailing with no departure date was set to Departed dates its box (lib/coLoadingAccruals
+   * daySetToLeave). One read whatever the number of sailings.
+   */
+  async stageChangesOf(sailingIds: string[], companyId: string): Promise<{ sailingId: string; kind: string; oldNote: string; newNote: string; changedAt: Date }[]> {
+    if (sailingIds.length === 0) return [];
+    return db
+      .select({ sailingId: costChanges.sailingId, kind: costChanges.kind, oldNote: costChanges.oldNote, newNote: costChanges.newNote, changedAt: costChanges.changedAt })
+      .from(costChanges)
+      .where(and(eq(costChanges.companyId, companyId), inArray(costChanges.sailingId, sailingIds), eq(costChanges.kind, "stage")))
+      .orderBy(asc(costChanges.changedAt), asc(costChanges.id));
+  }
+
+  /**
+   * Of these Master Jobs, those that are a live sailing's own (Review money minor 1): a box with no
+   * Master Job of its own never reads another sailing's invoices as its own. One read.
+   */
+  async masterJobsOfSailings(masterJobIds: string[], companyId: string): Promise<Set<string>> {
+    if (masterJobIds.length === 0) return new Set();
+    const rows = await db
+      .select({ masterJobId: sailings.masterJobId })
+      .from(sailings)
+      .where(and(eq(sailings.companyId, companyId), inArray(sailings.masterJobId, masterJobIds), isNull(sailings.deletedAt)));
+    return new Set(rows.flatMap((r) => (r.masterJobId ? [r.masterJobId] : [])));
+  }
+
+  /**
+   * How many counted shipments each of these sailings' boxes holds - its live links to live shipments
+   * that are not cancelled - by sailing; one with none is left out (Review money minor 6). A count, no
+   * cargo and no money: the trend leaves out the boxes that never sailed before it picks its sailings.
+   */
+  async countedShipmentsOf(sailingIds: string[], companyId: string, cancelledStatus: string): Promise<Map<string, number>> {
+    if (sailingIds.length === 0) return new Map();
+    const rows = await db
+      .select({ sailingId: links.sailingId, shipments: count() })
+      .from(links)
+      .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))
+      .where(
+        and(
+          eq(links.companyId, companyId),
+          inArray(links.sailingId, sailingIds),
+          isNull(links.deletedAt),
+          eq(shipmentTable.companyId, companyId),
+          isNull(shipmentTable.deletedAt),
+          sql`${shipmentTable.status} <> ${cancelledStatus}`,
+        ),
+      )
+      .groupBy(links.sailingId);
+    return new Map(rows.map((r) => [r.sailingId, Number(r.shipments)]));
+  }
+
+  /**
+   * The sailing's live shipments as "Departed" weighs them (lib/coLoadingRoll departurePlan): each
+   * one's mark in the box, the ATD it carries, the Master Job it is in and its people, who decide
+   * whether the one setting the stage may change it. By job number.
+   */
+  async linksForDeparture(sailingId: string, companyId: string): Promise<DepartureLinkRow[]> {
+    return db
+      .select({
+        id: shipmentTable.id,
+        jobNumber: shipmentTable.jobNumber,
+        status: shipmentTable.status,
+        loadState: links.loadState,
+        actualDeparture: shipmentTable.actualDeparture,
+        masterJobId: shipmentTable.masterJobId,
+        personInCharge: shipmentTable.personInCharge,
+        holidayCover: shipmentTable.holidayCover,
+      })
+      .from(links)
+      .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))
+      .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), isNull(links.deletedAt), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
+      .orderBy(asc(shipmentTable.jobNumber));
+  }
+
+  /**
+   * The sailing's live shipments with the facts a sailing shares with them: vessel, voyage, dates
+   * and ports - and their people, whose rule a roll holds them to (Test Council S1-04). By job number.
+   */
   async shipmentFacts(sailingId: string, companyId: string) {
     return db
       .select({
@@ -730,6 +942,8 @@ class CoLoadingSailingRepository {
         actualDeparture: shipmentTable.actualDeparture,
         pol: shipmentTable.pol,
         pod: shipmentTable.pod,
+        personInCharge: shipmentTable.personInCharge,
+        holidayCover: shipmentTable.holidayCover,
       })
       .from(links)
       .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))

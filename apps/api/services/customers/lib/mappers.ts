@@ -57,10 +57,18 @@ export const toCustomerItem = (r: CustomerItemRow | CustomerRecord): CustomerIte
   supplierRatingReason: r.supplierRatingReason,
   supplierRatingBy: r.supplierRatingBy,
   supplierRatingAt: r.supplierRatingAt ? iso(r.supplierRatingAt) : null,
-  screening:
-    r.screeningResult && r.screenedAt
-      ? { result: r.screeningResult, lists: r.screeningLists, note: r.screeningNote, by: r.screenedBy, at: iso(r.screenedAt) }
-      : null,
+  // A screening whose result came off because the company was renamed or given another VAT number since
+  // (Test Council S2-14) is still the last one on record: it was clear, and it is due again.
+  screening: r.screenedAt
+    ? {
+        result: r.screeningResult || "clear",
+        lists: r.screeningLists,
+        note: r.screeningNote,
+        by: r.screenedBy,
+        at: iso(r.screenedAt),
+        ...(r.screeningResult ? {} : { changedSince: true }),
+      }
+    : null,
   supplierTerms: toSupplierTerms(r),
   approvalStatus: r.approvalStatus,
   createdAt: iso(r.createdAt),

@@ -70,7 +70,8 @@ export function TransitDaysModal({ open, onClose, service }: TransitDaysModalPro
           <label className="flex w-[200px] flex-col gap-1.5">
             <span className={LABEL_TEXT}>Days to the hub</span>
             <InputNumber aria-label="Days to the hub" min={0} max={60} precision={0} controls={false} placeholder="not known" value={hub} onChange={setHub} className="!w-full" disabled={sea === null} />
-            <span className={HINT}>Port of discharge to available at the hub</span>
+            {/* Calendar days, as every service's figure has meant; a hub day on a weekend or a holiday moves to the next working day (Test Council S2-09, Review money minor 7). */}
+            <span className={HINT}>Port of discharge to available at the hub; a weekend or holiday moves it to the next working day</span>
           </label>
         </div>
         {problem && <p className="m-0 text-[13px] text-red-600">{problem}</p>}

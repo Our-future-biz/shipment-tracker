@@ -9,6 +9,7 @@ import { checkBoxCosts, type BoxCostLineInput } from "./coLoadingBoxCosts";
 import type { BoxCostKind } from "../interfaces/interfaces";
 import { sailingProfit } from "./coLoadingEarnings";
 import { stageHasLeft } from "./coLoadingSailing";
+import { boxNeverSailed } from "./coLoadingMonths";
 
 const MAX_FLOOR = 99_999.99;
 
@@ -94,14 +95,28 @@ const average = (values: number[], decimals: number): number | null => (values.l
 /**
  * The sailings a trend looks at: the last TREND_SAILINGS that have left - by their stage, or a
  * departure date before `today` - the oldest first. Chosen before any money is worked out, so a
- * service with years of sailings reads the earnings of eight.
+ * service with years of sailings reads the earnings of eight. A box that most likely never sailed
+ * (boxNeverSailed, by `countedOf`: its counted shipments, null where not known) is left out BEFORE the
+ * eight are picked, so eight show when eight sailed (Review money minor 6); `notSailed` counts those
+ * left out on the way to them.
  */
-export function trendSailings<T extends { departureDate: string | null; stage: string; createdAt: Date }>(sailings: readonly T[], today: string): T[] {
-  return sailings
+export function trendSailings<T extends { departureDate: string | null; stage: string; createdAt: Date }>(
+  sailings: readonly T[],
+  today: string,
+  countedOf: (s: T) => number | null | undefined = () => null,
+): { chosen: T[]; notSailed: number } {
+  const left = sailings
     .filter((s) => stageHasLeft(s.stage) || (s.departureDate !== null && s.departureDate < today))
-    .sort((a, b) => (b.departureDate ?? "").localeCompare(a.departureDate ?? "") || b.createdAt.getTime() - a.createdAt.getTime())
-    .slice(0, TREND_SAILINGS)
-    .reverse();
+    .sort((a, b) => (b.departureDate ?? "").localeCompare(a.departureDate ?? "") || b.createdAt.getTime() - a.createdAt.getTime());
+  const chosen: T[] = [];
+  let notSailed = 0;
+  for (const s of left) {
+    if (chosen.length === TREND_SAILINGS) break;
+    const counted = countedOf(s);
+    if (counted != null && boxNeverSailed(s.stage, counted)) notSailed++;
+    else chosen.push(s);
+  }
+  return { chosen: chosen.reverse(), notSailed };
 }
 
 /**
@@ -111,10 +126,15 @@ export function trendSailings<T extends { departureDate: string | null; stage: s
  * sailings shows it complete (lib/coLoadingEarnings sailingProfit) - its money read, no amount left
  * out, every container's box costs set and every loaded shipment priced - and in EUR. So is whether
  * it covered its box: not judged while a container has no box costs. A profit valued at a rate that
- * may still move (provisional) counts: it is the figure the list shows, with its mark.
+ * may still move (provisional) counts: it is the figure the list shows, with its mark. `leftOut`:
+ * the boxes that never sailed left out already, as `sailings` were picked (trendSailings).
  */
-export function serviceTrend(sailings: readonly TrendInput[], today: string): ServiceTrend {
-  const rows: TrendSailing[] = trendSailings(sailings, today).map((s) => {
+export function serviceTrend(sailings: readonly TrendInput[], today: string, leftOut = 0): ServiceTrend {
+  // A box that most likely never sailed (its date passed, nothing counted in it, never set to Departed) is no loss of
+  // the service: it is left out and counted, as the month view leaves it out (Test Council S2-07) - before the last
+  // eight are picked, so eight show when eight sailed (Review money minor 6).
+  const { chosen, notSailed } = trendSailings(sailings, today, (s) => s.earnings.totals.shipments);
+  const rows: TrendSailing[] = chosen.map((s) => {
     const e = s.earnings;
     const shown = sailingProfit(s.sailingId, e);
     const known = shown.profit !== null && shown.complete && shown.boxCostsComplete && shown.revenueComplete;
@@ -137,5 +157,6 @@ export function serviceTrend(sailings: readonly TrendInput[], today: string): Se
     profitKnown: profits.length,
     belowBreakEven: judged.filter((r) => r.belowBreakEven).length,
     breakEvenKnown: judged.length,
+    notSailed: leftOut + notSailed,
   };
 }

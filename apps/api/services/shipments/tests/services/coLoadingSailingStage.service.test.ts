@@ -1,0 +1,236 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const repo = vi.hoisted(() => ({
+  get: vi.fn(),
+  setStageRecorded: vi.fn(),
+  setLoadStates: vi.fn(),
+  shipmentsToLink: vi.fn(),
+  sailingsOf: vi.fn(),
+  link: vi.fn(),
+  boxShipments: vi.fn(async (): Promise<object[]> => []),
+  rememberLinked: vi.fn(),
+  setOverNotified: vi.fn(),
+  partiesOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
+  comingOfServices: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
+  onTheWaterOfServices: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
+  slippedBeforeOfServices: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
+  waitingByKind: vi.fn(async (): Promise<object[]> => []),
+  boxShipmentsOf: vi.fn(async () => new Map()),
+}));
+const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), requireOpen: vi.fn(), planningVolumePct: vi.fn() }));
+const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn() }));
+vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
+vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
+vi.mock("~encore/clients", () => ({ fx: {}, invoicing: {}, customers }));
+vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
+vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo, SailingChangedMeanwhile: class extends Error {} }));
+vi.mock("../../repositories/coLoadingBoxCost.repository", () => ({ coLoadingBoxCostRepository: {}, BoxCostsChangedMeanwhile: class extends Error {} }));
+vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: { noticeLinksOf: vi.fn(async () => []) } }));
+vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmentCustomerNoticeRepository: { ofKind: vi.fn(async () => []) } }));
+vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: vi.fn() } }));
+vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: vi.fn(async () => []), companyUsersWithRoles: vi.fn(async () => []) }));
+vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
+vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async (companyID: string) => ({ userID: "u-system", companyID, role: "user" }) }));
+
+import { coLoadingSailingService as service } from "../../services/coLoadingSailing.service";
+
+// The rules Test Council S1 and S2 add to setting a sailing's stage, marking its shipments, linking
+// to it after it left, and its board - against stand-ins for the database and the Customer
+// Database. The repository's turn under the sailing's lock is played by the stand-in: it hands the
+// judge the sailing as it is then.
+
+const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
+const SERVICE = "11111111-1111-4111-8111-111111111111";
+const SAILING = "22222222-2222-4222-8222-222222222222";
+const ACME = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const USER = { userID: "u-user", companyID: COMPANY, role: "user" };
+const MANAGER = { userID: "u-boss", companyID: COMPANY, role: "manager" };
+const sailing = (more = {}) => ({
+  id: SAILING,
+  companyId: COMPANY,
+  serviceId: SERVICE,
+  vessel: "WEEK 51",
+  voyage: "",
+  pol: "Shanghai (CNSHA)",
+  pod: "Hamburg (DEHAM)",
+  hub: "Praha (CZPRG)",
+  containerType: "40' HC",
+  containerCount: 1,
+  cutoffDate: null as string | null,
+  departureDate: "2026-11-24" as string | null,
+  stage: "closed",
+  masterJobId: null,
+  overNotified: false,
+  createdById: null,
+  createdByName: "Jan",
+  createdAt: new Date("2026-11-20T08:00:00Z"),
+  ...more,
+});
+
+/** The stand-in's turn under the lock: the judge sees `now` with `unmarked` counted shipments not marked; what it returns is recorded. */
+const underLock = (now: ReturnType<typeof sailing>, unmarked = 0) => {
+  const seen: { change: { newNote: string } | null; marks: { departureOnLeaving?: string } | null } = { change: null, marks: null };
+  repo.setStageRecorded.mockImplementation(async (_id: string, _c: string, stage: string, _by: unknown, judge: (s: string, n: number, row: object) => { newNote: string } | null, marks: { departureOnLeaving?: string }) => {
+    seen.change = judge(now.stage, unmarked, now);
+    seen.marks = marks;
+    return { ...now, stage };
+  });
+  return seen;
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  repo.get.mockResolvedValue(sailing());
+  services.get.mockResolvedValue({ id: SERVICE, name: "Import from Shanghai", transitDays: null, hubDays: null, mode: "sea_lcl", inlandWeightKg: null });
+  services.requireOpen.mockResolvedValue({ id: SERVICE, serviceName: "ISHA", mode: "sea_lcl" });
+  customers._internalScreeningOf.mockResolvedValue({ parties: [] });
+  repo.partiesOf.mockResolvedValue([]);
+});
+
+describe("a stage change (Test Council S1-Q2, S1-12, S2-08)", () => {
+  it("leaves with the day it left, which becomes its departure date in the same turn", async () => {
+    const seen = underLock(sailing());
+    await service.setStage(SAILING, "departed", USER, { markLoaded: true, unmarkedSeen: 0, departureDate: "2026-11-25" });
+    expect(seen.marks?.departureOnLeaving).toBe("2026-11-25");
+  });
+
+  it("refuses the day with a change that does not make the sailing leave, and a sailing with no departure date leaving without one", async () => {
+    underLock(sailing({ stage: "open" }));
+    await expect(service.setStage(SAILING, "closed", USER, { departureDate: "2026-11-25" })).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("written when the sailing leaves") });
+    underLock(sailing({ departureDate: null }));
+    await expect(service.setStage(SAILING, "departed", USER, { markLoaded: true })).rejects.toMatchObject({ code: "invalid_argument", message: "This sailing has no departure date: give the day it left." });
+    // With the day it goes.
+    underLock(sailing({ departureDate: null }));
+    expect((await service.setStage(SAILING, "departed", USER, { markLoaded: true, departureDate: "2026-11-25" })).stage).toBe("departed");
+  });
+
+  it("refuses the confirmation when more shipments are unmarked than the dialog showed", async () => {
+    underLock(sailing(), 3);
+    await expect(service.setStage(SAILING, "departed", USER, { markLoaded: true, unmarkedSeen: 2, departureDate: "2026-11-25" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("not 2 as the dialog showed") });
+  });
+
+  it("clears the ATD only with a set-back of a sailing that has left", async () => {
+    underLock(sailing({ stage: "departed" }));
+    await expect(service.setStage(SAILING, "arrived", MANAGER, { clearAtd: true })).rejects.toMatchObject({ code: "invalid_argument", message: "The actual departure is cleared only when a sailing that has left is set back." });
+    underLock(sailing({ stage: "departed" }));
+    expect((await service.setStage(SAILING, "closed", MANAGER, { clearAtd: true })).stage).toBe("closed");
+  });
+});
+
+describe("a screening match aboard (Test Council S2-Q2 (b))", () => {
+  beforeEach(() => {
+    // Acme is the consignee of a shipment on the sailing, and its last screening matched.
+    repo.partiesOf.mockResolvedValue([{ sailingId: SAILING, shipmentId: "s1", jobNumber: "CZLCL1", status: "Booked [IMP]", customerId: null, customer: "", shipperId: null, shipper: "", consigneeId: ACME, consignee: "Acme" }]);
+    customers._internalScreeningOf.mockResolvedValue({ parties: [{ id: ACME, companyName: "Acme s.r.o.", result: "match", screenedAt: new Date().toISOString() }] });
+  });
+
+  it("keeps a plain user from closing it for cargo or letting it leave", async () => {
+    underLock(sailing({ stage: "open" }));
+    await expect(service.setStage(SAILING, "closed", USER)).rejects.toMatchObject({ code: "permission_denied", message: "A party on this sailing matched in sanctions screening: only a manager sets it to Closed for cargo, with the reason." });
+    underLock(sailing());
+    await expect(service.setStage(SAILING, "departed", USER, { markLoaded: true, departureDate: "2026-11-25" })).rejects.toMatchObject({ code: "permission_denied" });
+  });
+
+  it("lets a manager go ahead with the reason, which the sailing's record keeps", async () => {
+    const seen = underLock(sailing({ stage: "open" }));
+    await expect(service.setStage(SAILING, "closed", MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("say why it goes ahead") });
+    await service.setStage(SAILING, "closed", MANAGER, { screeningReason: "Cleared by compliance, ref 42" });
+    expect(seen.change?.newNote).toBe("Closed for cargo · screening match aboard, confirmed: Cleared by compliance, ref 42");
+  });
+
+  it("holds back nothing when the Customer Database cannot be read: no match is known then", async () => {
+    customers._internalScreeningOf.mockRejectedValue(new Error("customers down"));
+    underLock(sailing({ stage: "open" }));
+    expect((await service.setStage(SAILING, "closed", USER)).stage).toBe("closed");
+  });
+
+  it("still counts a match recorded for a name typed by hand while the Customer Database cannot be read (Review R1-m4)", async () => {
+    // As the card serves it then: the Database's companies unjudged, the typed name's recorded match known.
+    const screening = vi.spyOn(service, "screening").mockResolvedValue({ read: false, parties: [], unscreened: 0, hits: 1 } as unknown as Awaited<ReturnType<typeof service.screening>>);
+    try {
+      underLock(sailing({ stage: "open" }));
+      await expect(service.setStage(SAILING, "closed", USER)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("matched in sanctions screening") });
+      const seen = underLock(sailing({ stage: "open" }));
+      await service.setStage(SAILING, "closed", MANAGER, { screeningReason: "Typed shipper cleared by compliance" });
+      expect(seen.change?.newNote).toBe("Closed for cargo · screening match aboard, confirmed: Typed shipper cleared by compliance");
+    } finally {
+      screening.mockRestore();
+    }
+  });
+});
+
+describe("marking and linking once the sailing has left (Test Council S1-06, S1-07)", () => {
+  it("lets only a manager set a shipment back to Booked or In hub on a sailing that has left", async () => {
+    repo.get.mockResolvedValue(sailing({ stage: "departed" }));
+    repo.setLoadStates.mockResolvedValue(true);
+    await expect(service.setLoadStates(SAILING, ["00000000-0000-4000-8000-0000000000a1"], "booked", USER)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("Only managers and admins set one back to Booked") });
+    expect(repo.setLoadStates).not.toHaveBeenCalled();
+    expect(await service.setLoadStates(SAILING, ["00000000-0000-4000-8000-0000000000a1"], "short_shipped", USER)).toEqual({ marked: 1 });
+    expect(await service.setLoadStates(SAILING, ["00000000-0000-4000-8000-0000000000a1"], "booked", MANAGER)).toEqual({ marked: 1 });
+  });
+
+  it("judges that rule again on the stage under the sailing's lock: one set to Departed while the mark waited holds (Review R1-m11)", async () => {
+    // Read as Closed for cargo; a colleague's Departed lands before the mark gets the lock.
+    repo.get.mockResolvedValue(sailing({ stage: "closed" }));
+    const marked: string[] = [];
+    repo.setLoadStates.mockImplementation(async (_s: string, _ids: string[], _c: string, state: string, _by: unknown, judge: (now: object) => void) => {
+      judge(sailing({ stage: "departed" }));
+      marked.push(state);
+      return true;
+    });
+    await expect(service.setLoadStates(SAILING, ["00000000-0000-4000-8000-0000000000a1"], "booked", USER)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("This sailing is set to Departed") });
+    expect(marked).toEqual([]);
+    // Loaded and Short-shipped stay anyone's; Booked a manager's.
+    expect(await service.setLoadStates(SAILING, ["00000000-0000-4000-8000-0000000000a1"], "short_shipped", USER)).toEqual({ marked: 1 });
+    expect(await service.setLoadStates(SAILING, ["00000000-0000-4000-8000-0000000000a1"], "booked", MANAGER)).toEqual({ marked: 1 });
+    expect(marked).toEqual(["short_shipped", "booked"]);
+  });
+
+  it("refuses a link to a sailing that has left without the word whether they sailed on it, also when it left while the link waited (Review R1-m5)", async () => {
+    const id = "00000000-0000-4000-8000-0000000000a1";
+    repo.shipmentsToLink.mockResolvedValue([{ id, jobNumber: "CZLCL1", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "Consolidation" }]);
+    repo.sailingsOf.mockResolvedValue([]);
+    repo.get.mockResolvedValue(sailing({ stage: "departed" }));
+    await expect(service.linkShipments(SAILING, [id], USER, "Forgot to link")).rejects.toMatchObject({ code: "invalid_argument", message: "This sailing has left: say whether these shipments sailed on it." });
+    expect(repo.link).not.toHaveBeenCalled();
+    // Read as Closed for cargo, Departed by the time the link has the lock: refused there, nothing linked.
+    repo.get.mockResolvedValue(sailing({ stage: "closed" }));
+    repo.link.mockImplementation(async (_s: string, _ids: string[], _c: string, _by: unknown, judge: (n: object) => unknown) => {
+      judge(sailing({ stage: "departed" }));
+      return "linked";
+    });
+    await expect(service.linkShipments(SAILING, [id], USER, "Carrier took it late")).rejects.toMatchObject({ code: "invalid_argument", message: "This sailing has left: say whether these shipments sailed on it." });
+  });
+
+  it("links to a sailing that has left with the mark given, and to one still open as Booked", async () => {
+    const id = "00000000-0000-4000-8000-0000000000a1";
+    repo.shipmentsToLink.mockResolvedValue([{ id, jobNumber: "CZLCL1", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "Consolidation" }]);
+    repo.sailingsOf.mockResolvedValue([]);
+    const judged: unknown[] = [];
+    let now = sailing({ stage: "departed" });
+    repo.get.mockImplementation(async () => now);
+    repo.link.mockImplementation(async (_s: string, _ids: string[], _c: string, _by: unknown, judge: (n: object) => unknown) => {
+      judged.push(judge(now));
+      return "linked";
+    });
+    await service.linkShipments(SAILING, [id], USER, "Forgot to link", "loaded");
+    now = sailing({ stage: "open" });
+    await service.linkShipments(SAILING, [id], USER, undefined, "loaded");
+    expect(judged).toEqual([{ note: "Forgot to link", loadState: "loaded" }, ""]);
+    await expect(service.linkShipments(SAILING, [id], USER, "Late", "booked")).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+});
+
+describe("the board (Test Council S1-09, S1-13)", () => {
+  it("counts the sailings that slipped longer ago than it lists, and names a second open service of a lane", async () => {
+    services.list.mockResolvedValue([
+      { id: SERVICE, name: "Import from Shanghai", serviceName: "ISHA", frequency: "weekly", mode: "sea_lcl", inlandWeightKg: null, sameLaneAs: "Shanghai second box" },
+    ]);
+    repo.slippedBeforeOfServices.mockResolvedValue([{ serviceId: SERVICE, sailings: 4 }]);
+    const board = await service.board(COMPANY);
+    expect(repo.comingOfServices).toHaveBeenCalledWith([SERVICE], COMPANY, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), true);
+    expect(repo.slippedBeforeOfServices).toHaveBeenCalledWith([SERVICE], COMPANY, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
+    expect(board.slippedBefore).toEqual([{ serviceId: SERVICE, sailings: 4 }]);
+    expect(board.services).toEqual([{ id: SERVICE, name: "Import from Shanghai", frequency: "weekly", waiting: 0, sameLaneAs: "Shanghai second box" }]);
+  });
+});

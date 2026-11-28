@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Spin } from "antd";
 import { BackLink } from "@/components/BackLink";
-import { useCoLoadingSailing, useCoLoadingService, useSailingEarnings, useSailingScreening, useSailingUtilization } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingSailing, useCoLoadingService, useSailingEarnings, useSailingMasterJob, useSailingScreening, useSailingUtilization } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { businessToday, formatDate } from "@/lib/date";
@@ -80,11 +80,14 @@ export function CoLoadingSailingPage() {
   const [editing, setEditing] = useState(false);
   // The parties' sanctions screening (Owl Council 2, C9): a match or a party not screened is marked on every tab.
   const { screening } = useSailingScreening(sailing?.id ?? "");
+  // The carrier's ETA or the ATA once the sailing's Master Job carries one (Test Council S2-12): the arrival in the header.
+  const { data: masterJob } = useSailingMasterJob(sailing?.id ?? "");
+  const arrival = sailing ? arrivalWords(sailing, formatDate, masterJob?.masterJob) : "";
   // What needs a look on this sailing, on every tab (Council Outlay 14, A7). Managers also hear of a box with no costs close to departure.
   const flags =
     sailing && box
       ? sailingAttention(
-          { ...sailing, fill: fillOfBox(box), cancelled: box.notCounted, dangerous: box.rows.filter((r) => r.counted && r.dangerous).length, screening: screening?.read ? screening : null },
+          { ...sailing, fill: fillOfBox(box), cancelled: box.notCounted, dangerous: box.rows.filter((r) => r.counted && r.dangerous).length, screening: screening ?? null },
           businessToday(),
           isManager && earnings ? sailingProfitOf(sailing.id, earnings).boxCostsSet : undefined,
         )
@@ -147,10 +150,10 @@ export function CoLoadingSailingPage() {
                 <Fact label="Box utilization">{box ? <BoxFillChip fill={fillOfBox(box)} /> : text(null)}</Fact>
                 {/* One fact for the two dates, so a manager's Profit closes the second row instead of standing alone on a third. */}
                 <Fact label="Cut-off · Departure">
-                  {/* The arrival from the service's transit days (Owl Council 2, S7), under the dates: an estimate, not the carrier's ETA. */}
+                  {/* The arrival under the dates: the Master Job's ATA or carrier's ETA, else worked out from the service's transit days (Owl Council 2, S7; Test Council S2-12). */}
                   <span className="flex min-w-0 flex-col">
                     {text(`${formatDate(sailing.cutoffDate) || "—"} · ${formatDate(sailing.departureDate) || "—"}`)}
-                    {arrivalWords(sailing, formatDate) && <span className="truncate text-[12px] font-normal text-slate-500" title={arrivalWords(sailing, formatDate)}>{arrivalWords(sailing, formatDate)}</span>}
+                    {arrival && <span className="truncate text-[12px] font-normal text-slate-500" title={arrival}>{arrival}</span>}
                   </span>
                 </Fact>
                 {isManager && (

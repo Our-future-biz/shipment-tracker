@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const repo = vi.hoisted(() => ({ get: vi.fn(), boxShipments: vi.fn(), setMasterJobJudged: vi.fn(), sailingOfMasterJob: vi.fn(), clearMasterJob: vi.fn() }));
 const masterJobs = vi.hoisted(() => ({ getByIdForCompany: vi.fn(), findByMczNumber: vi.fn(), mczNumbersByIds: vi.fn() }));
 const masterJobService = vi.hoisted(() => ({ get: vi.fn(), create: vi.fn(), update: vi.fn(), linkShipments: vi.fn() }));
-const services = vi.hoisted(() => ({ requireOpen: vi.fn() }));
+const services = vi.hoisted(() => ({ requireOpen: vi.fn(), get: vi.fn() }));
 const shipments = vi.hoisted(() => ({ requireDetailsEditor: vi.fn() }));
+const logged = vi.hoisted(() => ({ warn: vi.fn() }));
+vi.mock("encore.dev/log", () => ({ default: logged }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
@@ -149,5 +151,53 @@ describe("a sailing's Master Job, read", () => {
     repo.get.mockResolvedValue(sailing({ masterJobId: "mj-1" }));
     masterJobService.get.mockRejectedValue(new Error("db down"));
     await expect(service.get(SAILING, COMPANY)).rejects.toThrow("db down");
+  });
+
+  // Test Council S2-06: the manifest names the Master Job's houses not linked to the sailing; S2-12: the
+  // sailing shows the carrier's ETA or the ATA once the Master Job carries one, with the hub day from it.
+  const houses = [
+    { id: A, jobNumber: "CZLCL1", status: "Booked [IMP]" },
+    { id: "00000000-0000-4000-8000-0000000003c3", jobNumber: "CZLCL00000320", status: "Booked [IMP]" },
+    { id: "00000000-0000-4000-8000-0000000004d4", jobNumber: "CZLCL00000330", status: "Cancelled Shipment" },
+  ];
+  const withDates = (dates: { estimatedArrival?: string | null; actualArrival?: string | null }) => ({ ...detail, masterJob: { ...detail.masterJob, ...dates }, shipments: houses });
+
+  it("gives its houses by job number, the sailing's own or not, a cancelled one left out", async () => {
+    repo.get.mockResolvedValue(sailing({ masterJobId: "mj-new" }));
+    masterJobService.get.mockResolvedValue(withDates({}));
+    const read = await service.get(SAILING, COMPANY);
+    expect(read.masterJob!.houses).toEqual([
+      { shipmentId: A, jobNumber: "CZLCL1" },
+      { shipmentId: "00000000-0000-4000-8000-0000000003c3", jobNumber: "CZLCL00000320" },
+    ]);
+    expect(read.masterJob).toMatchObject({ estimatedArrival: null, actualArrival: null, availableAtHub: null });
+    // Nothing to work a hub day out from: the service is not read.
+    expect(services.get).not.toHaveBeenCalled();
+  });
+
+  it("gives the carrier's ETA and the ATA as the Master Job holds them, and the hub day from the ATA - else the ETA - with the service's days to the hub", async () => {
+    repo.get.mockResolvedValue(sailing({ masterJobId: "mj-new" }));
+    services.get.mockResolvedValue({ id: "svc", transitDays: 18, hubDays: 3 });
+    // ETA Monday 21.12 + 3 days is Christmas Eve: the next working day, Monday 28.12.
+    masterJobService.get.mockResolvedValue(withDates({ estimatedArrival: "2026-12-21", actualArrival: null }));
+    expect((await service.get(SAILING, COMPANY)).masterJob).toMatchObject({ estimatedArrival: "2026-12-21", actualArrival: null, availableAtHub: "2026-12-28" });
+    expect(services.get).toHaveBeenCalledWith("svc", COMPANY);
+    // The ATA Thursday 17.12 + 3 is Sunday 20.12: Monday 21.12.
+    masterJobService.get.mockResolvedValue(withDates({ estimatedArrival: "2026-12-21", actualArrival: "2026-12-17" }));
+    expect((await service.get(SAILING, COMPANY)).masterJob).toMatchObject({ actualArrival: "2026-12-17", availableAtHub: "2026-12-21" });
+    // No days to the hub on the service, or the service gone: no hub day, the ETA still given.
+    services.get.mockResolvedValue({ id: "svc", transitDays: 18, hubDays: null });
+    expect((await service.get(SAILING, COMPANY)).masterJob).toMatchObject({ actualArrival: "2026-12-17", availableAtHub: null });
+    services.get.mockRejectedValue(APIError.notFound("Service not found"));
+    expect((await service.get(SAILING, COMPANY)).masterJob).toMatchObject({ actualArrival: "2026-12-17", availableAtHub: null });
+  });
+
+  it("still answers when the service cannot be read just now, with no hub day: the card and the manifest never fail for want of it (Review 2, minor 9)", async () => {
+    repo.get.mockResolvedValue(sailing({ masterJobId: "mj-new" }));
+    masterJobService.get.mockResolvedValue(withDates({ estimatedArrival: "2026-12-21", actualArrival: null }));
+    services.get.mockRejectedValue(new Error("db down"));
+    const read = await service.get(SAILING, COMPANY);
+    expect(read.masterJob).toMatchObject({ estimatedArrival: "2026-12-21", availableAtHub: null, houses: [{ shipmentId: A, jobNumber: "CZLCL1" }, expect.anything()] });
+    expect(logged.warn).toHaveBeenCalledTimes(1);
   });
 });

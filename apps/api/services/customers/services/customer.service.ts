@@ -26,6 +26,7 @@ import { isCustomerLanguage, isSupplier, SUPPLIER_ROLES } from "../interfaces/in
 import type { NewContactRecord } from "../schemas/contact.schema";
 import { iso } from "../../../lib/db/serialize";
 import { canManageSales, canManageSupplierTerms, canRateSupplier } from "../../../lib/salesPolicy";
+import { screeningLapses } from "../../../lib/screening";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { isUuid } from "../../../lib/uuid";
 import { isSalesReference } from "../../../lib/salesReference";
@@ -635,7 +636,10 @@ class CustomerService {
     if (salesOwnerUserId !== undefined) Object.assign(values, await salesOwnerOf(salesOwnerUserId));
     // What depends on the row as it is now is worked out with the row locked, after every check above: a change
     // of roles may write to Trucking first (K3), and it then runs one after the other with a save of the terms.
-    const fromCurrent = values.roles !== undefined || addRoles.length > 0 || values.currency !== undefined || values.secondaryCurrencies !== undefined;
+    // A new name or VAT number too: it is judged against the name and VAT number the last screening was of (Test
+    // Council S2-14), under the lock a screening being recorded waits for.
+    const fromCurrent =
+      values.roles !== undefined || addRoles.length > 0 || values.currency !== undefined || values.secondaryCurrencies !== undefined || values.companyName !== undefined || values.dic !== undefined;
     // Who changes the roles, for a supplier made a haulier (its terms go to Trucking with the e-mail): read
     // before the row is locked, so no other service is asked while the lock is held but Trucking itself.
     const makesHaulier = !!values.roles?.includes("haulier") || addRoles.includes("haulier");
@@ -651,6 +655,10 @@ class CustomerService {
           if (locked.currency !== undefined || locked.secondaryCurrencies !== undefined) {
             Object.assign(locked, billingCurrencies(locked.currency ?? current.currency, locked.secondaryCurrencies ?? current.secondaryCurrencies));
           }
+          // Renamed, or given another VAT number, after a clear screening (Test Council S2-14): that screening was of
+          // the old details, so its result comes off and the company is due to be screened again. Who screened it,
+          // when and against which lists stay on the company, and the screening stays in its history.
+          if (screeningLapses(current, locked)) locked.screeningResult = "";
           if (locked.roles) {
             const wasCustomer = current.roles.includes("customer");
             const isCustomer = locked.roles.includes("customer");

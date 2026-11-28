@@ -1,8 +1,11 @@
-import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import { coLoadingBoxCostChangeTable as changes, coLoadingBoxCostTable as costs, type CoLoadingBoxCostChangeRecord, type CoLoadingBoxCostRecord } from "../schemas/coLoadingBoxCost.schema";
+import { coLoadingInvoicesInTable as ticks, type CoLoadingInvoicesInRecord } from "../schemas/coLoadingInvoicesIn.schema";
 import { coLoadingSailingTable as sailings } from "../schemas/coLoadingSailing.schema";
-import { boxCostChanges, boxCostsChangedBy, type BoxCostLineInput } from "../lib/coLoadingBoxCosts";
+import type { BoxCostKind, MoneyIn } from "../interfaces/interfaces";
+import { boxCostChanges, boxCostsChangedBy, boxCostsToConfirm, type BoxCostLineInput } from "../lib/coLoadingBoxCosts";
+import { invoicesInNote } from "../lib/coLoadingInvoicesIn";
 
 /** The container's costs were changed by somebody else since the dialog read them: nothing was written. */
 export class BoxCostsChangedMeanwhile extends Error {
@@ -37,9 +40,19 @@ export const coLoadingBoxCostRepository = {
    * The sailing's row is locked first, so two saves go one after the other and each record's "old"
    * figure is the one it really replaced. With `expected` (what the dialog showed), a save over
    * costs changed meanwhile throws BoxCostsChangedMeanwhile and writes nothing. `by.id` null: the
-   * service's default costs a new sailing starts with, set by nobody (see costedContainers).
+   * service's default costs a new sailing starts with, set by nobody (see costedContainers). With
+   * `confirm` ("Confirm as they are", Test Council S2-05), a default sent as it is stored is written
+   * with the person's name too, and the record says it was confirmed (its old and new figure the same).
    */
-  async save(sailingId: string, companyId: string, containerNo: number, next: BoxCostLineInput[], expected: BoxCostLineInput[] | null, by: { id: string | null; name: string }): Promise<void> {
+  async save(
+    sailingId: string,
+    companyId: string,
+    containerNo: number,
+    next: BoxCostLineInput[],
+    expected: BoxCostLineInput[] | null,
+    by: { id: string | null; name: string },
+    confirm = false,
+  ): Promise<void> {
     await db.transaction(async (tx) => {
       await tx.select({ id: sailings.id }).from(sailings).where(and(eq(sailings.id, sailingId), eq(sailings.companyId, companyId))).for("update");
       const stored = (
@@ -47,10 +60,32 @@ export const coLoadingBoxCostRepository = {
           .select()
           .from(costs)
           .where(and(eq(costs.companyId, companyId), eq(costs.sailingId, sailingId), eq(costs.containerNo, containerNo)))
-      ).map((r) => ({ kind: r.kind, amount: r.amount === null ? null : Number(r.amount), currency: r.currency, note: r.note, updatedByName: r.updatedByName }));
+      ).map((r) => ({ kind: r.kind, amount: r.amount === null ? null : Number(r.amount), currency: r.currency, note: r.note, updatedByName: r.updatedByName, updatedById: r.updatedById }));
       const changedBy = expected ? boxCostsChangedBy(stored, expected) : null;
       if (changedBy !== null) throw new BoxCostsChangedMeanwhile(changedBy);
       const changed = boxCostChanges(stored, next);
+      // Judged before anything is written: what is confirmed is a default as it stands now, under the lock.
+      const confirmed = confirm && by.id ? boxCostsToConfirm(stored, next) : [];
+      for (const line of confirmed) {
+        await tx
+          .update(costs)
+          .set({ updatedById: by.id, updatedByName: by.name, updatedAt: sql`now()` })
+          .where(and(eq(costs.companyId, companyId), eq(costs.sailingId, sailingId), eq(costs.containerNo, containerNo), eq(costs.kind, line.kind)));
+        await tx.insert(changes).values({
+          companyId,
+          sailingId,
+          containerNo,
+          kind: line.kind,
+          oldAmount: text(line.amount),
+          oldCurrency: line.currency,
+          oldNote: line.note,
+          newAmount: text(line.amount),
+          newCurrency: line.currency,
+          newNote: line.note,
+          changedById: by.id,
+          changedByName: by.name,
+        });
+      }
       for (const { old, next } of changed) {
         await tx
           .insert(costs)
@@ -105,5 +140,61 @@ export const coLoadingBoxCostRepository = {
       .where(and(eq(changes.companyId, companyId), eq(changes.sailingId, sailingId)))
       .orderBy(desc(changes.changedAt), asc(changes.containerNo), asc(changes.kind))
       .limit(500);
+  },
+
+  // A manager's "All invoices are in" of a box cost (Review 2 money M2, the owner's answer "Yes, add the tick").
+
+  /** The live "All invoices are in" ticks of these sailings, the oldest first: one read whatever their number. */
+  async invoicesInOf(sailingIds: string[], companyId: string): Promise<CoLoadingInvoicesInRecord[]> {
+    if (sailingIds.length === 0) return [];
+    return db
+      .select()
+      .from(ticks)
+      .where(and(eq(ticks.companyId, companyId), inArray(ticks.sailingId, sailingIds), isNull(ticks.deletedAt)))
+      .orderBy(asc(ticks.confirmedAt), asc(ticks.id));
+  },
+
+  /**
+   * Ticks one box cost's "All invoices are in" with what its invoices come to (`invoiced`), or takes it
+   * back (`invoiced` null: the live tick is soft-deleted), and records it in the sailing's changes -
+   * together, under the sailing's lock, so two managers go one after the other. `judge` sees the cost's
+   * live tick as it is under the lock and throws to refuse: nothing is written then. A new tick replaces
+   * a live one (whose invoices have changed since). False when the sailing is not found.
+   */
+  async setInvoicesIn(
+    sailingId: string,
+    companyId: string,
+    kind: BoxCostKind,
+    invoiced: MoneyIn[] | null,
+    by: { id: string; name: string },
+    judge: (live: CoLoadingInvoicesInRecord | null) => void,
+  ): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      const [sailing] = await tx
+        .select({ id: sailings.id })
+        .from(sailings)
+        .where(and(eq(sailings.id, sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)))
+        .for("update");
+      if (!sailing) return false;
+      const [live] = await tx
+        .select()
+        .from(ticks)
+        .where(and(eq(ticks.companyId, companyId), eq(ticks.sailingId, sailingId), eq(ticks.costKind, kind), isNull(ticks.deletedAt)))
+        .limit(1);
+      judge(live ?? null);
+      if (live) await tx.update(ticks).set({ deletedAt: sql`now()`, updatedAt: sql`now()` }).where(and(eq(ticks.companyId, companyId), eq(ticks.id, live.id)));
+      if (invoiced) await tx.insert(ticks).values({ companyId, sailingId, costKind: kind, invoiced, confirmedById: by.id, confirmedByName: by.name });
+      await tx.insert(changes).values({
+        companyId,
+        sailingId,
+        containerNo: 0,
+        kind: "invoices_in",
+        oldNote: live ? invoicesInNote(kind, live.invoiced) : "",
+        newNote: invoiced ? invoicesInNote(kind, invoiced) : "",
+        changedById: by.id,
+        changedByName: by.name,
+      });
+      return true;
+    });
   },
 };

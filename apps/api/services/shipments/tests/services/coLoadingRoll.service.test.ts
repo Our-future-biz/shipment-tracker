@@ -1,46 +1,91 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentFacts: vi.fn(), peopleOf: vi.fn(), boxShipments: vi.fn() }));
-const sailings = vi.hoisted(() => ({ moveShipment: vi.fn(), moveShipments: vi.fn(), setStage: vi.fn() }));
+const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentFacts: vi.fn(), peopleOf: vi.fn(), linksForDeparture: vi.fn(), sailingsOf: vi.fn() }));
+const sailings = vi.hoisted(() => ({ moveShipment: vi.fn(), moveShipments: vi.fn(), setStage: vi.fn(), unlinkShipment: vi.fn(), unlinkShipments: vi.fn(), setLoadStates: vi.fn(), linkShipments: vi.fn() }));
 const shipments = vi.hoisted(() => ({ update: vi.fn() }));
-const copy = vi.hoisted(() => ({ facts: vi.fn(), copy: vi.fn() }));
 const masterJobs = vi.hoisted(() => ({ unlinkShipment: vi.fn(), update: vi.fn() }));
-const chat = vi.hoisted(() => ({ post: vi.fn(), users: vi.fn() }));
+const stored = vi.hoisted(() => ({ shipment: vi.fn(), houses: vi.fn(), masterJob: vi.fn(), masterJobContainers: vi.fn(), containers: vi.fn() }));
+const chat = vi.hoisted(() => ({ post: vi.fn(), users: vi.fn(), email: vi.fn() }));
+const serviceOf = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: chat.post } }));
-vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: chat.users }));
+vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: { getByIdForCompany: stored.shipment, findByMasterJobId: stored.houses } }));
+vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { getByIdForCompany: stored.masterJob } }));
+vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: { listByMasterJobId: stored.masterJobContainers } }));
+vi.mock("../../repositories/container.repository", () => ({ containerRepository: { listByShipmentId: stored.containers } }));
+vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: chat.users, userEmailOf: chat.email }));
 vi.mock("../../services/coLoadingSailing.service", () => ({ coLoadingSailingService: sailings }));
-vi.mock("../../services/coLoadingCopy.service", () => ({ coLoadingCopyService: copy }));
+vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: serviceOf }));
 vi.mock("../../services/masterJob.service", () => ({ masterJobService: masterJobs }));
 vi.mock("../../services/shipment.service", () => ({ shipmentService: shipments }));
 
 import { APIError } from "encore.dev/api";
-import { actualDepartureRefusal, rolledNotice } from "../../lib/coLoadingRoll";
+import { actualDepartureRefusal, atdToCheckWords, departurePlan, departureTakenBack, notSailedWords, rolledNotice, rollWrite, type DepartureHouse, type DepartureLink, type RolledShipment } from "../../lib/coLoadingRoll";
+import { CONTAINERS_CHANGED } from "../../lib/cargoLinesGuard";
 import { coLoadingDepartureService as departure, coLoadingRollService as service } from "../../services/coLoadingRoll.service";
 
 // A roll (Owl Council 2, L4, T3, S1, S2): the move is the sailing service's; what is asked with it
 // - off the old Master Job, the new sailing's dates - is best effort and said, and the shipment's
-// Person in Charge and Sales Person are told in its chat.
+// Person in Charge and Sales Person are told in its chat. Test Council S1: the roll and "Departed"
+// follow each house's own rule (S1-04), the roll writes what the new box really is and takes the old
+// box off (S1-03), and "Departed" writes no ATD to cargo that did not sail (S1-01) nor over one
+// already recorded (S1-02).
 
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
+const SERVICE = "55555555-5555-4555-8555-555555555555";
 const [FROM, TO] = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
 const [A, B] = ["00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000a2"];
 const MCZ = "33333333-3333-4333-8333-333333333333";
+// The signed-in user is the Person in Charge of A; B names nobody, so it is open to anyone.
 const USER = { userID: "u-user", companyID: COMPANY, role: "user" };
-const sailing = (id: string, vessel: string, more = {}) => ({ id, vessel, voyage: "", masterJobId: null as string | null, ...more });
-const fact = (id: string, jobNumber: string, masterJobId: string | null = null) => ({ id, jobNumber, masterJobId });
+const MANAGER = { userID: "u-boss", companyID: COMPANY, role: "manager" };
+const sailing = (id: string, vessel: string, more = {}) => ({ id, serviceId: SERVICE, vessel, voyage: "", stage: "open", departureDate: null as string | null, cutoffDate: null as string | null, masterJobId: null as string | null, ...more });
+const fact = (id: string, jobNumber: string, more = {}) => ({ id, jobNumber, status: "Booked [IMP]", masterJobId: null as string | null, actualDeparture: null as string | null, personInCharge: "", holidayCover: "", ...more });
 const both = { copyFacts: true, leaveMasterJob: true };
+// A shipment as the roll reads it after the move: off the old Master Job, with what that box gave it.
+const record = (id: string, more = {}) => ({
+  id,
+  status: "Booked [IMP]",
+  vessel: "MSC ANNA",
+  voyage: "445W",
+  shippingLine: "MSC",
+  estimatedDeparture: "2026-12-01",
+  estimatedArrival: "2026-12-19",
+  etaWarehouse: null,
+  closingDate: "2026-11-28",
+  vgmClosing: null,
+  siClosing: null,
+  amsDeadline: null,
+  isfDeadline: null,
+  actualDeparture: null as string | null,
+  actualArrival: null as string | null,
+  masterBolNumber: "MEDU1234567",
+  bookingNumber: "BK-1",
+  masterJobId: null as string | null,
+  ...more,
+});
+const line = (id: string, containerNumber: string) => ({ id, containerNumber, sealNumber: "S1", type: "40' HC", teu: "2", packages: "", packageType: "", grossWeight: "", volume: "" });
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  repo.get.mockImplementation(async (id: string) => (id === FROM ? sailing(FROM, "WEEK 51", { masterJobId: MCZ }) : id === TO ? sailing(TO, "WEEK 52") : null));
-  repo.shipmentFacts.mockResolvedValue([fact(A, "CZLCL00000001", MCZ), fact(B, "CZLCL00000002"), fact("other", "CZLCL00000009", MCZ)]);
+  // A refusal one test sets must not stay for the next.
+  vi.resetAllMocks();
+  repo.get.mockImplementation(async (id: string) =>
+    id === FROM ? sailing(FROM, "WEEK 51", { masterJobId: MCZ, departureDate: "2026-12-01", cutoffDate: "2026-11-28" }) : id === TO ? sailing(TO, "WEEK 52", { departureDate: "2026-12-08", cutoffDate: "2026-12-05" }) : null,
+  );
+  repo.shipmentFacts.mockResolvedValue([fact(A, "CZLCL00000001", { masterJobId: MCZ, personInCharge: "me@x.cz" }), fact(B, "CZLCL00000002"), fact("other", "CZLCL00000009", { masterJobId: MCZ })]);
   repo.peopleOf.mockImplementation(async (id: string) => ({ jobNumber: id === A ? "CZLCL00000001" : "CZLCL00000002", personInCharge: "pic@x.cz", holidayCover: "", salesPerson: "sales@x.cz" }));
   sailings.moveShipments.mockResolvedValue({ moved: 2 });
-  copy.facts.mockResolvedValue([{ shipmentId: A, jobNumber: "CZLCL00000001", skipped: null, changes: [], mismatches: [] }, { shipmentId: B, jobNumber: "CZLCL00000002", skipped: null, changes: [], mismatches: [] }]);
-  copy.copy.mockResolvedValue({ copied: 2, refused: [] });
+  stored.shipment.mockImplementation(async (id: string) => (id === A ? record(A) : record(B, { vessel: "", voyage: "", estimatedDeparture: null, estimatedArrival: null, closingDate: null, masterBolNumber: "", bookingNumber: "" })));
+  stored.containers.mockImplementation(async (id: string) => (id === A ? [line("c1", "MSKU1234567"), line("c2", "OWNU7654320")] : []));
+  stored.masterJob.mockResolvedValue({ id: MCZ, mczNumber: "MCZCONSOL00000030", masterBolNumber: "MEDU1234567", bookingNumber: "BK-1", estimatedArrival: "2026-12-19", estimatedDeparture: "2026-12-01", closingDate: "2026-11-28", actualDeparture: null, etaWarehouse: null });
+  stored.masterJobContainers.mockResolvedValue([{ containerNumber: "MSKU1234567", sealNumber: "S1", type: "40' HC", shipmentIds: [A] }]);
+  // No house of a Master Job is on another sailing, unless a test says so.
+  repo.sailingsOf.mockResolvedValue([]);
+  // 18 days at sea: WEEK 52 leaving 08.12 is at the port on 26.12.
+  serviceOf.get.mockResolvedValue({ transitDays: 18, hubDays: 3 });
+  chat.email.mockResolvedValue("me@x.cz");
   chat.users.mockResolvedValue([
     { id: "u-pic", email: "pic@x.cz", displayName: "Petra" },
     { id: "u-sales", email: "sales@x.cz", displayName: "Standa" },
@@ -49,17 +94,39 @@ beforeEach(() => {
 });
 
 describe("a roll with everything asked", () => {
-  it("moves by the sailing's own rules first, then takes the shipments off the old Master Job, copies the new sailing's facts and tells their people", async () => {
+  it("moves by the sailing's own rules first, then takes the shipment off the old Master Job and tells its people what really changed (S1-03)", async () => {
     const outcome = await service.move(FROM, [A, B], TO, " Box full ", both, USER);
     expect(sailings.moveShipments).toHaveBeenCalledWith(FROM, [A, B], TO, " Box full ", USER);
-    // Only the one that sat on the old sailing's Master Job leaves it.
-    expect(masterJobs.unlinkShipment.mock.calls).toEqual([[MCZ, COMPANY, A]]);
-    expect(copy.copy).toHaveBeenCalledWith(TO, [A, B], USER);
+    // Only the one that sat on the old sailing's Master Job leaves it, as the one who rolled it (its split is asked about there).
+    expect(masterJobs.unlinkShipment.mock.calls).toEqual([[MCZ, COMPANY, A, "u-user"]]);
     expect(outcome).toEqual({ moved: 2, copied: 2, leftMasterJob: 1, notes: [] });
-    expect(chat.post).toHaveBeenCalledTimes(2);
+    const [, , written] = shipments.update.mock.calls[0] as unknown as [string, string, Record<string, unknown>];
+    // The old box taken off where it is still its own; the new sailing's facts written - a week names no vessel.
+    expect(written).toMatchObject({ masterBolNumber: "", bookingNumber: "", vessel: "", voyage: "", estimatedDeparture: "2026-12-08", closingDate: "2026-12-05", estimatedArrival: "2026-12-26" });
+    expect(written.containers).toEqual([line("c2", "OWNU7654320")]);
+    // Through its own rules, as the one who rolled it; the box's container gives its cargo lines to the shipment (Review R1-M3).
+    expect(shipments.update.mock.calls[0]!.slice(3)).toEqual(["u-user", "user", undefined, undefined, { keepCargoOfRemovedContainers: true, expectedContainers: [line("c1", "MSKU1234567"), line("c2", "OWNU7654320")] }]);
     const [, first] = chat.post.mock.calls[0] as unknown as [string, { shipmentId: string; message: string; mentionedUserIds: string[]; authorId: string }];
     expect(first).toMatchObject({ shipmentId: A, authorId: "u-user", mentionedUserIds: ["u-pic", "u-sales"] });
-    expect(first.message).toBe("CZLCL00000001 was moved from Co-Loading sailing WEEK 51 to WEEK 52: Box full\nIts vessel and dates are the new sailing's. The customer is still to be told.\n@Petra @Standa");
+    expect(first.message).toBe(
+      "CZLCL00000001 was moved from Co-Loading sailing WEEK 51 to WEEK 52: Box full\n" +
+        "Written from WEEK 52: no vessel yet (WEEK 52 names none), ETD 08.12.2026, Closing Date 05.12.2026 and ETA 26.12.2026.\n" +
+        "Taken off it as the old box's: container MSKU1234567, Master B/L and booking number.\n" +
+        "The customer is still to be told.\n@Petra @Standa",
+    );
+  });
+
+  it("names a date the new sailing does not give and the shipment keeps, and counts as copied only what was written", async () => {
+    repo.get.mockImplementation(async (id: string) => (id === FROM ? sailing(FROM, "WEEK 51", { departureDate: "2026-12-01" }) : id === TO ? sailing(TO, "MSC BETA", { voyage: "12E" }) : null));
+    serviceOf.get.mockResolvedValue({ transitDays: null, hubDays: null });
+    stored.shipment.mockResolvedValue(record(B, { vessel: "MSC BETA", voyage: "12E", estimatedArrival: "2026-12-20", estimatedDeparture: "2026-12-01", closingDate: null, masterBolNumber: "", bookingNumber: "" }));
+    const outcome = await service.move(FROM, [B], TO, "Late", both, USER, true);
+    // Its ETD was the old sailing's and is cleared; its ETA of its own stays and is named: nothing of the new sailing was written.
+    expect(shipments.update.mock.calls[0]![2]).toEqual({ estimatedDeparture: null });
+    expect(outcome.copied).toBe(0);
+    const [, posted] = chat.post.mock.calls[0] as unknown as [string, { message: string }];
+    expect(posted.message).toContain("Taken off it as the old box's: ETD.");
+    expect(posted.message).toContain("Check before the customer is told: its ETA 20.12.2026 was kept: the new sailing's service has no transit days.");
   });
 
   it("moves one shipment through the single move, with its own wording of a refusal", async () => {
@@ -72,8 +139,47 @@ describe("a roll with everything asked", () => {
     sailings.moveShipments.mockRejectedValue(APIError.invalidArgument("Say why the shipment is moved."));
     await expect(service.move(FROM, [A, B], TO, "", both, USER)).rejects.toMatchObject({ code: "invalid_argument" });
     expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
-    expect(copy.copy).not.toHaveBeenCalled();
+    expect(shipments.update).not.toHaveBeenCalled();
     expect(chat.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("a roll by someone who may not change a house (S1-04, S1-Q1 (a))", () => {
+  it("is refused as a whole before anything moves, naming the house, when it would take it off its Master Job", async () => {
+    chat.email.mockResolvedValue("jana@x.cz");
+    await expect(service.move(FROM, [A, B], TO, "Box full", both, USER)).rejects.toMatchObject({
+      code: "permission_denied",
+      message: 'Only the user in Handled By or Holiday Cover, or a manager, can take CZLCL00000001 off the Master Job of WEEK 51. Nothing was moved: ask its Person in Charge or a manager, or untick "Take it off this sailing\'s Master Job" to move it without it.',
+    });
+    expect(sailings.moveShipments).not.toHaveBeenCalled();
+    expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
+  });
+
+  it("moves a house it would only give the new sailing's facts, and names the copy its own rule refuses (Review R1-m9)", async () => {
+    // A's Person in Charge is someone else; with the Master Job leave unticked, only the copy would change it.
+    chat.email.mockResolvedValue("jana@x.cz");
+    repo.shipmentFacts.mockResolvedValue([fact(A, "CZLCL00000001", { personInCharge: "me@x.cz" }), fact(B, "CZLCL00000002")]);
+    stored.shipment.mockImplementation(async (id: string) => record(id, { masterBolNumber: "", bookingNumber: "" }));
+    shipments.update.mockImplementation(async (id: string) => {
+      if (id === A) throw APIError.permissionDenied("Only the user in this shipment's Handled By or Holiday Cover, or a manager, can change its details");
+    });
+    const outcome = await service.move(FROM, [A, B], TO, "Box full", { copyFacts: true, leaveMasterJob: false }, USER);
+    expect(sailings.moveShipments).toHaveBeenCalledWith(FROM, [A, B], TO, "Box full", USER);
+    expect(outcome.moved).toBe(2);
+    expect(outcome.copied).toBe(1);
+    expect(outcome.notes).toEqual(["CZLCL00000001: the new sailing's vessel and dates were not written - Only the user in this shipment's Handled By or Holiday Cover, or a manager, can change its details"]);
+  });
+
+  it("lets a manager roll it, and anyone move it alone with both unticked", async () => {
+    chat.email.mockResolvedValue("jana@x.cz");
+    await service.move(FROM, [A, B], TO, "Box full", both, MANAGER);
+    expect(masterJobs.unlinkShipment).toHaveBeenCalledWith(MCZ, COMPANY, A, "u-boss");
+    vi.clearAllMocks();
+    chat.email.mockResolvedValue("jana@x.cz");
+    chat.users.mockResolvedValue([]);
+    await service.move(FROM, [A, B], TO, "Box full", { copyFacts: false, leaveMasterJob: false }, USER);
+    expect(sailings.moveShipments).toHaveBeenCalled();
+    expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
   });
 });
 
@@ -81,30 +187,42 @@ describe("a roll with less asked, or less done", () => {
   it("leaves the Master Job and the dates alone when not asked, says so, and warns the people in the chat", async () => {
     const outcome = await service.move(FROM, [A, B], TO, "Box full", { copyFacts: false, leaveMasterJob: false }, USER);
     expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
-    expect(copy.copy).not.toHaveBeenCalled();
+    expect(shipments.update).not.toHaveBeenCalled();
     expect(outcome).toMatchObject({ moved: 2, copied: 0, leftMasterJob: 0, notes: ["1 shipment is still on the Master Job of WEEK 51: its Master B/L and dates keep being written to it."] });
     const [, first] = chat.post.mock.calls[0] as unknown as [string, { message: string }];
-    expect(first.message).toContain("Check before the customer is told: its vessel and dates were not changed, and it is still on the Master Job of WEEK 51.");
+    // Said as what was not done: a take-off may take the old box's vessel off (Review R1-m7), so "not changed" would not hold.
+    expect(first.message).toContain("Check before the customer is told: the vessel and dates of WEEK 52 were not written to it, and it is still on the Master Job of WEEK 51.");
   });
 
   it("keeps the move when a follow-up fails, and names what was not done", async () => {
     masterJobs.unlinkShipment.mockRejectedValue(APIError.failedPrecondition("The Master Job is locked."));
-    copy.copy.mockResolvedValue({ copied: 1, refused: [{ jobNumber: "CZLCL00000002", reason: "Only its Person in Charge changes it." }] });
+    // Not taken off, it is still on the Master Job when it is read again.
+    stored.shipment.mockImplementation(async (id: string) => (id === A ? record(A, { masterJobId: MCZ }) : record(B, { masterBolNumber: "", bookingNumber: "" })));
+    shipments.update.mockRejectedValue(APIError.permissionDenied("The tax date can't change."));
     const outcome = await service.move(FROM, [A, B], TO, "Box full", both, USER);
     expect(outcome.moved).toBe(2);
+    expect(outcome.copied).toBe(0);
     expect(outcome.notes).toEqual([
       "CZLCL00000001 could not be taken off the Master Job of WEEK 51: The Master Job is locked.",
-      "CZLCL00000002: the new sailing's vessel and dates were not written - Only its Person in Charge changes it.",
+      // Still on the Master Job: its dates come from there.
+      "CZLCL00000001: its vessel and dates were left as they are - In a master job: its vessel and dates come from there.",
+      "CZLCL00000002: the new sailing's vessel and dates were not written - The tax date can't change.",
     ]);
+  });
+
+  it("names only the shipments whose people could not be told (S1-12)", async () => {
+    chat.post.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("chat down"));
+    expect((await service.move(FROM, [A, B], TO, "Box full", both, USER)).notes).toContain("The people of CZLCL00000002 could not be told in its chat: tell them yourself.");
     chat.post.mockRejectedValue(new Error("chat down"));
     expect((await service.move(FROM, [A, B], TO, "Box full", both, USER)).notes).toContain("The shipments' people could not be told in their chats: tell them yourself.");
   });
 
-  it("says when a shipment's dates are left as they are because the copy skips it", async () => {
-    copy.facts.mockResolvedValue([{ shipmentId: A, jobNumber: "CZLCL00000001", skipped: "Has departed already.", changes: [], mismatches: [] }]);
-    copy.copy.mockResolvedValue({ copied: 0, refused: [] });
-    const outcome = await service.move(FROM, [A], TO, "Box full", both, USER, true);
-    expect(outcome.notes).toContain("CZLCL00000001: its vessel and dates were left as they are - Has departed already.");
+  it("says when a shipment's dates are left as they are because it has departed", async () => {
+    repo.shipmentFacts.mockResolvedValue([fact(B, "CZLCL00000002")]);
+    stored.shipment.mockResolvedValue(record(B, { actualDeparture: "2026-11-25", masterBolNumber: "", bookingNumber: "" }));
+    const outcome = await service.move(FROM, [B], TO, "Box full", both, USER, true);
+    expect(outcome.notes).toContain("CZLCL00000002: its vessel and dates were left as they are - Has departed already.");
+    expect(shipments.update).not.toHaveBeenCalled();
   });
 });
 
@@ -114,66 +232,191 @@ describe("the line that tells a moved shipment's people", () => {
     { id: "u-sales", email: "sales@x.cz", displayName: "" },
   ];
   const shipment = { jobNumber: "CZLCL00000001", personInCharge: "pic@x.cz — Petra", salesPerson: "sales@x.cz" };
+  const none = { written: [], cleared: [], stale: [] };
 
   it("tags the Person in Charge and the Sales Person, never the one who moved it, and each once", () => {
-    expect(rolledNotice(shipment, { from: "WEEK 51", to: "WEEK 52", reason: "Box full" }, { copied: true, onOldMasterJob: false }, users, "u-pic").tagged.map((u) => u.id)).toEqual(["u-sales"]);
-    const same = rolledNotice({ ...shipment, salesPerson: "pic@x.cz" }, { from: "WEEK 51", to: "WEEK 52", reason: "Box full" }, { copied: true, onOldMasterJob: false }, users, "u-other");
+    expect(rolledNotice(shipment, { from: "WEEK 51", to: "WEEK 52", reason: "Box full" }, none, users, "u-pic").tagged.map((u) => u.id)).toEqual(["u-sales"]);
+    const same = rolledNotice({ ...shipment, salesPerson: "pic@x.cz" }, { from: "WEEK 51", to: "WEEK 52", reason: "Box full" }, none, users, "u-other");
     expect(same.tagged.map((u) => u.id)).toEqual(["u-pic"]);
     expect(same.message.endsWith("@Petra")).toBe(true);
   });
 
   it("tags nobody it does not know, and says what still shows the old sailing", () => {
-    const notice = rolledNotice({ jobNumber: "", personInCharge: "", salesPerson: "gone@x.cz" }, { from: "WEEK 51", to: "WEEK 52", reason: "Box full" }, { copied: true, onOldMasterJob: true }, users, "u-other");
+    const notice = rolledNotice({ jobNumber: "", personInCharge: "", salesPerson: "gone@x.cz" }, { from: "WEEK 51", to: "WEEK 52", reason: "Box full" }, { ...none, stale: ["it is still on the Master Job of WEEK 51"] }, users, "u-other");
     expect(notice.tagged).toEqual([]);
     expect(notice.message).toBe("This shipment was moved from Co-Loading sailing WEEK 51 to WEEK 52: Box full\nCheck before the customer is told: it is still on the Master Job of WEEK 51.");
   });
 });
 
-describe("Departed in one step, with the actual departure (Owl Council 2, L13)", () => {
-  const cargo = (id: string, jobNumber: string, more = {}) => ({ id, jobNumber, status: "Booked [IMP]", loadState: "loaded", masterJobId: null as string | null, actualDeparture: null as string | null, ...more });
+describe("what a roll writes onto one shipment (S1-03)", () => {
+  const shipment = (more: Partial<RolledShipment> = {}): RolledShipment => ({ ...record(A), containers: [], ...more }) as RolledShipment;
+  const oldBox = { sailing: { vessel: "WEEK 51", voyage: "", departureDate: "2026-12-01", cutoffDate: "2026-11-28", etaPort: "2026-12-19" }, masterJob: null };
+
+  it("writes a named vessel with its voyage, and only what changes", () => {
+    const write = rollWrite(shipment({ vessel: "MSC BETA", voyage: "12E" }), oldBox, { vessel: "MSC BETA", voyage: "12E", departureDate: "2026-12-08", cutoffDate: null, etaPort: null }, "Cancelled Shipment");
+    expect(write.data).toEqual({ estimatedDeparture: "2026-12-08", closingDate: null, estimatedArrival: null });
+    expect(write.written).toEqual(["ETD 08.12.2026"]);
+    // The old sailing's cut-off and arrival are taken off: the new sailing has none of its own yet.
+    expect(write.cleared).toEqual(["Closing Date", "ETA"]);
+  });
+
+  it("leaves a shipment in another Master Job, a cancelled one and one that has departed as they are", () => {
+    const next = { vessel: "WEEK 52", voyage: "", departureDate: "2026-12-08", cutoffDate: null, etaPort: null };
+    expect(rollWrite(shipment({ masterJobId: "x" }), oldBox, next, "Cancelled Shipment")).toMatchObject({ data: {}, skipped: "In a master job: its vessel and dates come from there." });
+    expect(rollWrite(shipment({ status: "Cancelled Shipment" }), oldBox, next, "Cancelled Shipment")).toMatchObject({ data: {}, skipped: "Cancelled." });
+    expect(rollWrite(shipment({ actualDeparture: "2026-11-30" }), oldBox, next, "Cancelled Shipment").skipped).toBe("Has departed already.");
+  });
+
+  it("takes off the old Master Job only what is still its own value", () => {
+    const write = rollWrite(shipment({ masterBolNumber: "OWN-BL", bookingNumber: "BK-1" }), { ...oldBox, masterJob: { masterBolNumber: "MEDU1234567", bookingNumber: "BK-1", containers: [] } }, null, "Cancelled Shipment");
+    expect(write.data).toEqual({ bookingNumber: "" });
+    expect(write.cleared).toEqual(["booking number"]);
+  });
+});
+
+describe("Remove from sailing and the Short-shipped mark, off the Master Job (S1-01, S2-06)", () => {
+  // What the box gave A, named in the answer (Review R1-m7): its ETD is the Master Job's too, so it goes with the rest.
+  const takenBack = "CZLCL00000001: taken off it as the box's - container MSKU1234567, ETD, Master B/L, booking number, ETA and Closing Date.";
+
+  it("takes the removed house off the sailing's Master Job and off what the box gave it, when asked", async () => {
+    sailings.unlinkShipment.mockResolvedValue(undefined);
+    const answer = await service.remove(FROM, [A], "Cargo not ready", true, USER, true);
+    expect(sailings.unlinkShipment).toHaveBeenCalledWith(FROM, A, USER, "Cargo not ready");
+    expect(masterJobs.unlinkShipment).toHaveBeenCalledWith(MCZ, COMPANY, A, "u-user");
+    expect(shipments.update.mock.calls[0]![2]).toMatchObject({ masterBolNumber: "", bookingNumber: "", estimatedArrival: null, closingDate: null, estimatedDeparture: null });
+    expect(answer).toEqual({ removed: 1, leftMasterJob: 1, notes: [takenBack] });
+  });
+
+  it("leaves the Master Job alone when unticked, and refuses before removing a house the person may not change", async () => {
+    sailings.unlinkShipments.mockResolvedValue({ removed: 2 });
+    expect(await service.remove(FROM, [A, B], "Shipper cancelled", false, USER)).toEqual({ removed: 2, leftMasterJob: 0, notes: [] });
+    expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
+    chat.email.mockResolvedValue("jana@x.cz");
+    await expect(service.remove(FROM, [A], "Short-shipped", true, USER, true)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("can take CZLCL00000001 off the Master Job of WEEK 51. Nothing was removed") });
+    expect(sailings.unlinkShipment).not.toHaveBeenCalled();
+  });
+
+  it("takes a house marked Short-shipped off the Master Job, and never one marked Loaded", async () => {
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    expect(await service.mark(FROM, [A], "short_shipped", true, USER)).toEqual({ marked: 1, leftMasterJob: 1, notes: [takenBack] });
+    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A], "short_shipped", USER);
+    expect(masterJobs.unlinkShipment).toHaveBeenCalledWith(MCZ, COMPANY, A, "u-user");
+    vi.clearAllMocks();
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    await service.mark(FROM, [A], "loaded", true, USER);
+    expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
+  });
+});
+
+describe("a shipment linked or marked Loaded after its sailing left (S1-07)", () => {
+  beforeEach(() => {
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-20" }));
+    repo.shipmentFacts.mockResolvedValue([fact(B, "CZLCL00000002"), fact(A, "CZLCL00000001", { actualDeparture: "2026-11-21" })]);
+    sailings.linkShipments.mockResolvedValue({ linked: 2 });
+  });
+
+  it("takes the day it left as its ATD when it carries none, through its own rules", async () => {
+    expect(await service.link(FROM, [A, B], USER, "Forgot to link", "loaded")).toEqual({ linked: 2, notes: [] });
+    expect(sailings.linkShipments).toHaveBeenCalledWith(FROM, [A, B], USER, "Forgot to link", "loaded");
+    expect(shipments.update.mock.calls).toEqual([[B, COMPANY, { actualDeparture: "2026-11-20" }, "u-user", "user"]]);
+  });
+
+  it("writes nothing when it is linked Short-shipped, and names a refusal", async () => {
+    await service.link(FROM, [B], USER, "Left in Shanghai", "short_shipped");
+    expect(shipments.update).not.toHaveBeenCalled();
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    shipments.update.mockRejectedValue(APIError.permissionDenied("Only its Person in Charge changes it."));
+    expect((await service.mark(FROM, [B], "loaded", false, USER)).notes).toEqual(["CZLCL00000002: the actual departure 20.11.2026 was not written - Only its Person in Charge changes it."]);
+  });
+});
+
+describe("Departed with the actual departure (Owl Council 2, L13; Test Council S1-01, S1-02, S1-04, S1-Q2)", () => {
   const OTHER_MCZ = "44444444-4444-4444-8444-444444444444";
+  const [C, D, E, F] = ["00000000-0000-4000-8000-0000000000c3", "00000000-0000-4000-8000-0000000000d4", "00000000-0000-4000-8000-0000000000e5", "00000000-0000-4000-8000-0000000000f6"];
+  const link = (id: string, jobNumber: string, more = {}) => ({ id, jobNumber, status: "Booked [IMP]", loadState: "loaded", masterJobId: null as string | null, actualDeparture: null as string | null, personInCharge: "", holidayCover: "", ...more });
+  const house = (id: string, jobNumber: string, more = {}) => ({ id, jobNumber, status: "Booked [IMP]", actualDeparture: null as string | null, personInCharge: "", holidayCover: "", masterJobId: MCZ, ...more });
+  const input = (more = {}) => ({ markLoaded: true, actualDeparture: "2026-11-25", ...more });
 
   beforeEach(() => {
     vi.useFakeTimers({ now: new Date("2026-11-26T10:00:00Z") });
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { masterJobId: MCZ, departureDate: "2026-11-24" }));
     sailings.setStage.mockResolvedValue({ id: FROM, stage: "departed" });
-    repo.boxShipments.mockResolvedValue([
-      cargo(A, "CZLCL00000001", { masterJobId: MCZ }),
-      cargo(B, "CZLCL00000002"),
-      cargo("c", "CZLCL00000003", { loadState: "short_shipped" }),
-      cargo("d", "CZLCL00000004", { status: "Cancelled Shipment" }),
-      cargo("e", "CZLCL00000005", { masterJobId: OTHER_MCZ }),
-      cargo("f", "CZLCL00000006", { actualDeparture: "2026-11-25" }),
+    repo.linksForDeparture.mockResolvedValue([
+      link(A, "CZLCL00000001", { masterJobId: MCZ }),
+      link(B, "CZLCL00000002"),
+      link(C, "CZLCL00000003", { loadState: "short_shipped" }),
+      link(D, "CZLCL00000004", { status: "Cancelled Shipment" }),
+      link(E, "CZLCL00000005", { masterJobId: OTHER_MCZ }),
+      link(F, "CZLCL00000006", { actualDeparture: "2026-11-25" }),
     ]);
+    stored.masterJob.mockResolvedValue({ id: MCZ, mczNumber: "MCZCONSOL00000030", actualDeparture: null });
+    // The Master Job holds A only.
+    stored.houses.mockResolvedValue([house(A, "CZLCL00000001")]);
   });
 
-  it("sets the stage by the sailing's own rules, then writes the day to the Master Job and to each loaded shipment in none", async () => {
-    const answer = await departure.setStage(FROM, "departed", true, "2026-11-25", USER);
-    expect(sailings.setStage).toHaveBeenCalledWith(FROM, "departed", USER, true);
-    // The Master Job carries it to its houses; the one left behind and the cancelled one get none.
-    expect(masterJobs.update.mock.calls).toEqual([[MCZ, COMPANY, { actualDeparture: "2026-11-25" }, "u-user"]]);
+  it("sets the stage by the sailing's own rules - the day it left becomes its departure date - then writes the day to the Master Job and to each loaded shipment in none", async () => {
+    const answer = await departure.setStage(FROM, "departed", input({ unmarkedSeen: 0 }), USER);
+    expect(sailings.setStage).toHaveBeenCalledWith(FROM, "departed", USER, { markLoaded: true, unmarkedSeen: 0, departureDate: "2026-11-25", screeningReason: undefined, clearAtd: false });
+    // The Master Job carries it to its houses, as the one who set it: their rule holds.
+    expect(masterJobs.update.mock.calls).toEqual([[MCZ, COMPANY, { actualDeparture: "2026-11-25" }, "u-user", { userID: "u-user", role: "user" }]]);
     expect(shipments.update.mock.calls).toEqual([[B, COMPANY, { actualDeparture: "2026-11-25" }, "u-user", "user"]]);
     // A, B, and the one that carried the day already; another Master Job's house is named.
     expect(answer).toMatchObject({ stage: "departed", atd: { written: 3, notes: ["CZLCL00000005 is in another Master Job: its actual departure comes from there."] } });
   });
 
-  it("writes nothing but the stage when no day is given", async () => {
-    expect(await departure.setStage(FROM, "departed", false, undefined, USER)).toEqual({ id: FROM, stage: "departed" });
+  it("never writes it through the Master Job onto a house that did not sail, unless that house is taken off it first (S1-01)", async () => {
+    // The short-shipped one is on the Master Job too.
+    stored.houses.mockResolvedValue([house(A, "CZLCL00000001"), house(C, "CZLCL00000003")]);
+    const kept = await departure.setStage(FROM, "departed", input(), USER);
     expect(masterJobs.update).not.toHaveBeenCalled();
-    expect(shipments.update).not.toHaveBeenCalled();
+    expect(kept.atd!.notes).toContain("The actual departure was not written to the Master Job MCZCONSOL00000030: CZLCL00000003 (short-shipped) is on it and did not sail in this box. Write the ATD on the Master Job's page once it is taken off it.");
+    vi.clearAllMocks();
+    sailings.setStage.mockResolvedValue({ id: FROM, stage: "departed" });
+    await departure.setStage(FROM, "departed", input({ leaveMasterJobIds: [C] }), USER);
+    expect(masterJobs.unlinkShipment).toHaveBeenCalledWith(MCZ, COMPANY, C, "u-user");
+    expect(masterJobs.update).toHaveBeenCalledWith(MCZ, COMPANY, { actualDeparture: "2026-11-25" }, "u-user", { userID: "u-user", role: "user" });
   });
 
-  it("refuses a day that is none, one still to come, or one with another stage, before the stage is touched", async () => {
-    await expect(departure.setStage(FROM, "departed", false, "25.11.2026", USER)).rejects.toMatchObject({ code: "invalid_argument", message: "The actual departure is not a date." });
-    await expect(departure.setStage(FROM, "departed", false, "2026-11-27", USER)).rejects.toMatchObject({ message: "The actual departure cannot be after today." });
-    await expect(departure.setStage(FROM, "arrived", false, "2026-11-25", USER)).rejects.toMatchObject({ message: "The actual departure is written when the sailing is set to Departed." });
+  it("fills only an empty ATD: one recorded that differs is named and left, unless asked to replace it (S1-02)", async () => {
+    stored.masterJob.mockResolvedValue({ id: MCZ, mczNumber: "MCZCONSOL00000030", actualDeparture: "2026-11-24" });
+    repo.linksForDeparture.mockResolvedValue([link(A, "CZLCL00000001", { masterJobId: MCZ, actualDeparture: "2026-11-24" }), link(B, "CZLCL00000002", { actualDeparture: "2026-11-23" })]);
+    const left = await departure.setStage(FROM, "departed", input(), USER);
+    expect(masterJobs.update).not.toHaveBeenCalled();
+    expect(shipments.update).not.toHaveBeenCalled();
+    expect(left.atd!.notes).toEqual([
+      'The Master Job MCZCONSOL00000030 carries the actual departure 24.11.2026: left as it is. To put 25.11.2026 over it, write it on the Master Job\'s page, or a manager sets the sailing back and sets Departed again with "Replace" ticked.',
+      "CZLCL00000002 carries the actual departure 23.11.2026: left as it is.",
+    ]);
+    await departure.setStage(FROM, "departed", input({ replaceAtd: true }), USER);
+    expect(masterJobs.update).toHaveBeenCalledWith(MCZ, COMPANY, { actualDeparture: "2026-11-25" }, "u-user", expect.anything());
+    expect(shipments.update).toHaveBeenCalledWith(B, COMPANY, { actualDeparture: "2026-11-25" }, "u-user", "user");
+  });
+
+  it("is refused before the stage is touched when the person may not change a house it would write to (S1-04)", async () => {
+    stored.houses.mockResolvedValue([house(A, "CZLCL00000001", { personInCharge: "pic@x.cz" })]);
+    await expect(departure.setStage(FROM, "departed", input(), USER)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("can change CZLCL00000001") });
     expect(sailings.setStage).not.toHaveBeenCalled();
-    expect(actualDepartureRefusal("departed", "2026-11-26", "2026-11-26")).toBeNull();
+    // The stage alone is the sailing's, not the house's.
+    expect(await departure.setStage(FROM, "departed", input({ writeAtd: false }), USER)).toEqual({ id: FROM, stage: "departed" });
+    expect(masterJobs.update).not.toHaveBeenCalled();
+    // A manager writes it.
+    await departure.setStage(FROM, "departed", input(), MANAGER);
+    expect(masterJobs.update).toHaveBeenCalled();
+  });
+
+  it("refuses a day that is none, one still to come, or one with a stage the sailing does not leave by, before the stage is touched", async () => {
+    await expect(departure.setStage(FROM, "departed", input({ actualDeparture: "25.11.2026" }), USER)).rejects.toMatchObject({ code: "invalid_argument", message: "The actual departure is not a date." });
+    await expect(departure.setStage(FROM, "departed", input({ actualDeparture: "2026-11-27" }), USER)).rejects.toMatchObject({ message: "The actual departure cannot be after today." });
+    await expect(departure.setStage(FROM, "closed", input(), USER)).rejects.toMatchObject({ message: "The actual departure is written when the sailing leaves: set it to Departed, Arrived or Devanned." });
+    expect(sailings.setStage).not.toHaveBeenCalled();
+    // Straight from Closed to Arrived leaves too (S1-12).
+    expect(actualDepartureRefusal("arrived", "2026-11-26", "2026-11-26")).toBeNull();
   });
 
   it("keeps the stage when a write is refused, and names what was not written", async () => {
     masterJobs.update.mockRejectedValue(APIError.failedPrecondition("The Master Job is locked."));
     shipments.update.mockRejectedValue(APIError.permissionDenied("Only its Person in Charge changes it."));
-    const answer = await departure.setStage(FROM, "departed", false, "2026-11-25", USER);
+    const answer = await departure.setStage(FROM, "departed", input(), USER);
     expect(answer.stage).toBe("departed");
     expect(answer.atd).toEqual({
       written: 1,
@@ -187,7 +430,474 @@ describe("Departed in one step, with the actual departure (Owl Council 2, L13)",
 
   it("does not write when the stage itself is refused", async () => {
     sailings.setStage.mockRejectedValue(APIError.failedPrecondition("2 shipments are not marked"));
-    await expect(departure.setStage(FROM, "departed", false, "2026-11-25", USER)).rejects.toMatchObject({ code: "failed_precondition" });
+    await expect(departure.setStage(FROM, "departed", input(), USER)).rejects.toMatchObject({ code: "failed_precondition" });
     expect(masterJobs.update).not.toHaveBeenCalled();
+  });
+
+  it("clears on a manager's set-back the ATD that is still the sailing's departure date (S1-08)", async () => {
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { masterJobId: MCZ, stage: "departed", departureDate: "2026-11-25" }));
+    stored.masterJob.mockResolvedValue({ id: MCZ, mczNumber: "MCZCONSOL00000030", actualDeparture: "2026-11-25" });
+    stored.houses.mockResolvedValue([house(A, "CZLCL00000001", { actualDeparture: "2026-11-25" })]);
+    sailings.setStage.mockResolvedValue({ id: FROM, stage: "closed" });
+    const answer = await departure.setStage(FROM, "closed", { markLoaded: false, clearAtd: true }, MANAGER);
+    expect(sailings.setStage).toHaveBeenCalledWith(FROM, "closed", MANAGER, expect.objectContaining({ clearAtd: true, departureDate: undefined }));
+    expect(masterJobs.update).toHaveBeenCalledWith(MCZ, COMPANY, { actualDeparture: null }, "u-boss", { userID: "u-boss", role: "manager" });
+    // A shipment of its own that left on that day; one with another day stays.
+    expect(shipments.update.mock.calls).toEqual([[F, COMPANY, { actualDeparture: null }, "u-boss", "manager"]]);
+    expect(answer.atd).toMatchObject({ cleared: 2, notes: [] });
+  });
+
+  describe("only what the person agreed to is taken off (Review R1-M2, R1-m8)", () => {
+    // CZLCL00000320 is in the box but could not be linked to the sailing: it is on its Master Job and on no sailing.
+    const G = "00000000-0000-4000-8000-000000000320";
+
+    it("takes off only the houses sent, as the dialog showed them: one added to the Master Job since stays, and holds its ATD back", async () => {
+      stored.houses.mockResolvedValue([house(A, "CZLCL00000001"), house(C, "CZLCL00000003"), house(G, "CZLCL00000320")]);
+      const answer = await departure.setStage(FROM, "departed", input({ leaveMasterJobIds: [C] }), USER);
+      expect(masterJobs.unlinkShipment.mock.calls).toEqual([[MCZ, COMPANY, C, "u-user"]]);
+      expect(masterJobs.update).not.toHaveBeenCalled();
+      expect(answer.atd!.notes).toContain(
+        "The actual departure was not written to the Master Job MCZCONSOL00000030: CZLCL00000320 is on it and on no sailing, not said to have sailed in this box. Write the ATD on the Master Job's page once it is taken off it, or known to have sailed in this box.",
+      );
+    });
+
+    it("counts a house on no sailing that the person says sailed in this box: it takes the day through the Master Job", async () => {
+      stored.houses.mockResolvedValue([house(A, "CZLCL00000001"), house(G, "CZLCL00000320")]);
+      const answer = await departure.setStage(FROM, "departed", input({ sailedInBoxIds: [G] }), USER);
+      expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
+      expect(masterJobs.update).toHaveBeenCalledWith(MCZ, COMPANY, { actualDeparture: "2026-11-25" }, "u-user", expect.anything());
+      // A and CZLCL00000320 through the Master Job, B of its own, and the one that carried the day already.
+      expect(answer.atd!.written).toBe(4);
+    });
+
+    it("names a house linked to another sailing by that sailing, and takes it off only when sent", async () => {
+      stored.houses.mockResolvedValue([house(A, "CZLCL00000001"), house(G, "CZLCL00000320")]);
+      repo.sailingsOf.mockResolvedValue([{ shipmentId: G, sailingId: TO, serviceId: SERVICE, vessel: "WEEK 52", voyage: "" }]);
+      expect((await departure.preview(FROM, USER)).notSailed).toEqual([{ shipmentId: G, jobNumber: "CZLCL00000320", place: "other_sailing", sailing: "WEEK 52" }]);
+      const kept = await departure.setStage(FROM, "departed", input(), USER);
+      expect(kept.atd!.notes).toContain("The actual departure was not written to the Master Job MCZCONSOL00000030: CZLCL00000320 (on WEEK 52) is on it and did not sail in this box. Write the ATD on the Master Job's page once it is taken off it.");
+      await departure.setStage(FROM, "departed", input({ leaveMasterJobIds: [G] }), USER);
+      expect(masterJobs.unlinkShipment).toHaveBeenCalledWith(MCZ, COMPANY, G, "u-user");
+    });
+
+    it("leaves a cancelled house on the Master Job: it holds nothing back, is not taken off, and the Master Job's save holds it to its rule", async () => {
+      stored.houses.mockResolvedValue([house(A, "CZLCL00000001"), house(D, "CZLCL00000004", { status: "Cancelled Shipment" })]);
+      expect((await departure.preview(FROM, USER)).notSailed).toEqual([]);
+      const answer = await departure.setStage(FROM, "departed", input({ leaveMasterJobIds: [D] }), USER);
+      expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
+      expect(masterJobs.update).toHaveBeenCalled();
+      expect(answer.atd!.written).toBe(3);
+      // The save writes the cancelled house too: one the person may not change refuses it, before the stage is touched -
+      // named as cancelled, with how it comes off the Master Job (second review, Minor 4).
+      vi.clearAllMocks();
+      stored.houses.mockResolvedValue([house(A, "CZLCL00000001"), house(D, "CZLCL00000004", { status: "Cancelled Shipment", personInCharge: "pic@x.cz" })]);
+      const refused = departure.setStage(FROM, "departed", input(), USER);
+      await expect(refused).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("can change CZLCL00000004 (cancelled, still on the Master Job), which the actual departure") });
+      await expect(refused).rejects.toMatchObject({ message: expect.stringContaining("A cancelled one is taken off on the Master Job's page, or by its Person in Charge.") });
+      expect(sailings.setStage).not.toHaveBeenCalled();
+      expect((await departure.preview(FROM, USER, { actualDeparture: "2026-11-25", markLoaded: true })).cancelledOnMasterJob).toEqual(["CZLCL00000004"]);
+    });
+  });
+
+  it("leaves the Master Job unwritten while a house on it carries another ATD and it has none of its own, unless replaced - as the dialog said (Review R1-m1)", async () => {
+    // Rolled from WEEK 51 onto this sailing's Master Job, it kept the 20.11.2026 it had.
+    stored.houses.mockResolvedValue([house(A, "CZLCL00000001", { actualDeparture: "2026-11-20" }), house(C, "CZLCL00000003")]);
+    repo.linksForDeparture.mockResolvedValue([link(A, "CZLCL00000001", { masterJobId: MCZ, actualDeparture: "2026-11-20" }), link(C, "CZLCL00000003", { masterJobId: MCZ })]);
+    const preview = await departure.preview(FROM, USER, { actualDeparture: "2026-11-25", markLoaded: true });
+    expect(preview.differing).toEqual([{ what: "CZLCL00000001", actualDeparture: "2026-11-20", onMasterJob: true }]);
+    const left = await departure.setStage(FROM, "departed", input(), USER);
+    expect(masterJobs.update).not.toHaveBeenCalled();
+    expect(left.atd!.notes).toEqual(['The actual departure was not written to the Master Job MCZCONSOL00000030: CZLCL00000001 20.11.2026 on it carries another actual departure, left as it is. To put 25.11.2026 over it, write it on the Master Job\'s page, or a manager sets the sailing back and sets Departed again with "Replace" ticked.']);
+    await departure.setStage(FROM, "departed", input({ replaceAtd: true }), USER);
+    expect(masterJobs.update).toHaveBeenCalledWith(MCZ, COMPANY, { actualDeparture: "2026-11-25" }, "u-user", expect.anything());
+  });
+
+  it("warns in the dialog only of the shipments the step would really change for the day asked (Review R1-m10)", async () => {
+    // A is someone else's; B and F are open to anyone. The Master Job carries the day already: nothing is written to A.
+    stored.masterJob.mockResolvedValue({ id: MCZ, mczNumber: "MCZCONSOL00000030", actualDeparture: "2026-11-25" });
+    stored.houses.mockResolvedValue([house(A, "CZLCL00000001", { personInCharge: "pic@x.cz", actualDeparture: "2026-11-25" })]);
+    expect((await departure.preview(FROM, USER, { actualDeparture: "2026-11-25" })).notYours).toEqual([]);
+    // Another day: the Master Job's differs and is written only with Replace - then A is touched.
+    expect((await departure.preview(FROM, USER, { actualDeparture: "2026-11-24" })).notYours).toEqual([]);
+    expect((await departure.preview(FROM, USER, { actualDeparture: "2026-11-24", replaceAtd: true })).notYours).toEqual(["CZLCL00000001"]);
+    // A manager may change every one.
+    expect((await departure.preview(FROM, MANAGER, { actualDeparture: "2026-11-24", replaceAtd: true })).notYours).toEqual([]);
+  });
+
+  it("takes the departure the box gave a house it takes off, with its vessel and dates, and names them (Review R1-M1, R1-m7)", async () => {
+    // The import desk typed the ATD on the Master Job from the pre-alert: the short-shipped house got it at once.
+    stored.masterJob.mockResolvedValue({ id: MCZ, mczNumber: "MCZCONSOL00000030", actualDeparture: "2026-11-25", vessel: "MSC ANNA", voyage: "445W", estimatedDeparture: "2026-12-01", shippingLine: "MSC" });
+    stored.houses.mockResolvedValue([house(A, "CZLCL00000001", { actualDeparture: "2026-11-25" }), house(C, "CZLCL00000003", { actualDeparture: "2026-11-25" })]);
+    stored.shipment.mockResolvedValue(record(C, { actualDeparture: "2026-11-25", masterBolNumber: "", bookingNumber: "", estimatedArrival: null, closingDate: null }));
+    stored.containers.mockResolvedValue([]);
+    const answer = await departure.setStage(FROM, "departed", input({ leaveMasterJobIds: [C] }), USER);
+    expect(masterJobs.unlinkShipment).toHaveBeenCalledWith(MCZ, COMPANY, C, "u-user");
+    const [first, second] = shipments.update.mock.calls as unknown as [string, string, Record<string, unknown>][];
+    // Its departure first, in an update of its own; then the box's sailing.
+    expect(first!.slice(0, 3)).toEqual([C, COMPANY, { actualDeparture: null }]);
+    expect(second!.slice(0, 3)).toEqual([C, COMPANY, { vessel: "", voyage: "", estimatedDeparture: null, shippingLine: "" }]);
+    expect(answer.atd!.notes).toContain("CZLCL00000003: taken off it as the box's - ATD 25.11.2026, vessel, voyage, ETD and shipping line.");
+  });
+});
+
+describe("what Departed writes, worked out before it writes", () => {
+  const house = (id: string, more: Partial<DepartureHouse> = {}): DepartureHouse => ({ id, jobNumber: id.toUpperCase(), status: "Booked [IMP]", actualDeparture: null, personInCharge: "", holidayCover: "", masterJobId: "mj", ...more });
+  const on = (id: string, loadState: string, more: Partial<DepartureLink> = {}): DepartureLink => ({ ...house(id), loadState, ...more });
+  const base = { day: "2026-11-25", masterJob: { id: "mj", mczNumber: "MCZCONSOL00000030", actualDeparture: null }, markLoaded: false, replace: false, cancelledStatus: "Cancelled Shipment" };
+
+  it("counts what is confirmed as loaded, and blocks the Master Job while a house that did not sail is on it", () => {
+    const plan = departurePlan({ ...base, houses: [house("a"), house("b"), house("x")], links: [on("a", "loaded"), on("b", "booked")] });
+    expect(plan.notSailed.map((h) => [h.id, h.place])).toEqual([["b", "unmarked"], ["x", "off_sailing"]]);
+    expect(plan.masterJob).toBe("blocked");
+    const confirmed = departurePlan({ ...base, markLoaded: true, leaveMasterJobIds: ["x"], houses: [house("a"), house("b"), house("x")], links: [on("a", "loaded"), on("b", "booked")] });
+    expect(confirmed.notSailed.map((h) => h.id)).toEqual(["x"]);
+    expect(confirmed.leaving.map((h) => h.id)).toEqual(["x"]);
+    expect(confirmed.masterJob).toBe("write");
+    expect(confirmed.touched.map((h) => h.id)).toEqual(["a", "b", "x"]);
+  });
+
+  it("writes no Master Job that has no loaded house, and none at all for a sailing without one", () => {
+    expect(departurePlan({ ...base, houses: [house("x")], links: [on("a", "loaded", { masterJobId: null })] }).masterJob).toBe("none");
+    const own = departurePlan({ ...base, masterJob: null, houses: [], links: [on("a", "loaded", { masterJobId: null }), on("b", "loaded", { masterJobId: null, actualDeparture: "2026-11-25" })] });
+    expect(own.own.map((o) => o.step)).toEqual(["write", "same"]);
+    expect(own.touched.map((h) => h.id)).toEqual(["a"]);
+  });
+
+  it("tells a house on another sailing from one on none, and takes off only those agreed to (Review R1-M2)", () => {
+    const houses = [house("a"), house("s"), house("w"), house("n"), house("late")];
+    const links = [on("a", "loaded"), on("s", "short_shipped")];
+    const asked = { ...base, houses, links, elsewhere: new Map([["w", "WEEK 52"]]) };
+    const plan = departurePlan({ ...asked, leaveMasterJobIds: ["s", "w"], sailedInBoxIds: ["n"] });
+    expect(plan.notSailed.map((h) => [h.id, h.place, h.sailing])).toEqual([
+      ["s", "short_shipped", undefined],
+      ["w", "other_sailing", "WEEK 52"],
+      ["n", "off_sailing", undefined],
+      ["late", "off_sailing", undefined],
+    ]);
+    expect(plan.saidSailed.map((h) => h.id)).toEqual(["n"]);
+    expect(plan.leaving.map((h) => h.id)).toEqual(["s", "w"]);
+    // One nobody was asked about stays, and holds the Master Job's ATD back.
+    expect(plan.staying.map((h) => h.id)).toEqual(["late"]);
+    expect(plan.masterJob).toBe("blocked");
+    const answered = departurePlan({ ...asked, leaveMasterJobIds: ["s", "w", "late"], sailedInBoxIds: ["n"] });
+    expect(answered.masterJob).toBe("write");
+    expect(answered.throughMasterJob.map((h) => h.id)).toEqual(["a", "n"]);
+    // Only one on no sailing can be said to have sailed in the box: a short-shipped one stays short-shipped.
+    expect(departurePlan({ ...asked, sailedInBoxIds: ["s"] }).saidSailed).toEqual([]);
+    expect(notSailedWords({ place: "other_sailing", sailing: "WEEK 52" })).toBe("on WEEK 52");
+    expect(notSailedWords({ place: "off_sailing" })).toBe("on no sailing");
+  });
+
+  it("holds a cancelled house to nothing but the Master Job's own save, which writes it (Review R1-m8, R1-M2)", () => {
+    const plan = departurePlan({ ...base, houses: [house("a"), house("c", { status: "Cancelled Shipment" })], links: [on("a", "loaded")] });
+    expect(plan.notSailed).toEqual([]);
+    expect(plan.masterJob).toBe("write");
+    expect(plan.touched.map((h) => h.id)).toEqual(["a", "c"]);
+    // Not written to the Master Job: only the houses taken off and the shipments of its own are touched.
+    const same = departurePlan({ ...base, masterJob: { ...base.masterJob, actualDeparture: "2026-11-25" }, houses: [house("a"), house("c", { status: "Cancelled Shipment" })], links: [on("a", "loaded")] });
+    expect(same.masterJob).toBe("same");
+    expect(same.touched).toEqual([]);
+  });
+
+  it("names a house's own ATD on a Master Job that has none: it differs, and is written over only with Replace (Review R1-m1)", () => {
+    const houses = [house("a", { actualDeparture: "2026-11-20" }), house("b")];
+    const links = [on("a", "loaded", { actualDeparture: "2026-11-20" }), on("b", "loaded"), on("own", "loaded", { masterJobId: null, actualDeparture: "2026-11-23" })];
+    const plan = departurePlan({ ...base, houses, links });
+    expect(plan.masterJob).toBe("differs");
+    expect(plan.otherDays.map((h) => h.id)).toEqual(["a"]);
+    expect(plan.differing).toEqual([
+      { what: "A", actualDeparture: "2026-11-20", onMasterJob: true },
+      { what: "OWN", actualDeparture: "2026-11-23", onMasterJob: false },
+    ]);
+    // Still named with Replace ticked, so the dialog keeps offering it as ticked.
+    const replaced = departurePlan({ ...base, houses, links, replace: true });
+    expect(replaced.masterJob).toBe("write");
+    expect(replaced.differing).toHaveLength(2);
+    // The Master Job's own ATD decides once it has one.
+    expect(departurePlan({ ...base, masterJob: { ...base.masterJob, actualDeparture: "2026-11-24" }, houses, links }).differing[0]).toEqual({ what: "Master Job MCZCONSOL00000030", actualDeparture: "2026-11-24", onMasterJob: true });
+  });
+});
+
+describe("what the box gave a shipment that did not sail, of its departure (Review R1-M1)", () => {
+  const shipment = (more = {}) => ({ status: "Booked [IMP]", masterJobId: null as string | null, actualDeparture: "2026-11-20" as string | null, actualArrival: null as string | null, ...more });
+
+  it("takes back the ATD and ATA that came with the Master Job it left, never a day of its own", () => {
+    expect(departureTakenBack(shipment({ actualArrival: "2026-12-15" }), { actualDeparture: "2026-11-20", actualArrival: "2026-12-15" }, null, "Cancelled Shipment")).toEqual({ data: { actualDeparture: null, actualArrival: null }, cleared: ["ATD 20.11.2026", "ATA 15.12.2026"], toCheck: null });
+    expect(departureTakenBack(shipment({ actualDeparture: "2026-11-19" }), { actualDeparture: "2026-11-20" }, null, "Cancelled Shipment")).toEqual({ data: {}, cleared: [], toCheck: null });
+    expect(departureTakenBack(shipment({ status: "Cancelled Shipment" }), { actualDeparture: "2026-11-20" }, null, "Cancelled Shipment").cleared).toEqual([]);
+  });
+
+  it("takes back the day a sailing that has left went from one in no Master Job: its departure date, or its Master Job's ATD", () => {
+    expect(departureTakenBack(shipment(), null, { departureDate: "2026-11-20", masterJobAtd: null }, "Cancelled Shipment").cleared).toEqual(["ATD 20.11.2026"]);
+    expect(departureTakenBack(shipment(), null, { departureDate: "2026-11-18", masterJobAtd: "2026-11-20" }, "Cancelled Shipment").cleared).toEqual(["ATD 20.11.2026"]);
+    // Still in a Master Job, its ATD comes from there; a day of its own stays.
+    expect(departureTakenBack(shipment({ masterJobId: "mj" }), null, { departureDate: "2026-11-20", masterJobAtd: null }, "Cancelled Shipment").cleared).toEqual([]);
+    expect(departureTakenBack(shipment({ actualDeparture: "2026-11-22" }), null, { departureDate: "2026-11-20", masterJobAtd: "2026-11-20" }, "Cancelled Shipment").cleared).toEqual([]);
+  });
+});
+
+describe("a house that did not sail gives back what the box gave it, its departure too (Review R1-M1, R1-m7)", () => {
+  // WEEK 51 left on 20.11.2026 through Master Job MCZCONSOL00000030, which carries that ATD and has given it to its houses.
+  const LEFT = { stage: "departed", masterJobId: MCZ, departureDate: "2026-11-20", cutoffDate: "2026-11-15" };
+  const MASTER_JOB = { id: MCZ, mczNumber: "MCZCONSOL00000030", masterBolNumber: "MEDU1234567", bookingNumber: "BK-1", estimatedArrival: "2026-12-19", estimatedDeparture: "2026-11-20", closingDate: "2026-11-15", actualDeparture: "2026-11-20", vessel: "MSC ANNA", voyage: "445W", shippingLine: "MSC" };
+  // The shipments and their container rows as stored: each write of the stand-in lands on them, as the database would.
+  const store = new Map<string, ReturnType<typeof record>>();
+  const boxes = new Map<string, ReturnType<typeof line>[]>();
+  const leftBehind = () => record(A, { masterJobId: MCZ, estimatedDeparture: "2026-11-20", closingDate: "2026-11-15", actualDeparture: "2026-11-20" });
+  const saved = (id: string, data: Record<string, unknown>) => {
+    const { containers, ...rest } = data;
+    if (containers) boxes.set(id, containers as ReturnType<typeof line>[]);
+    store.set(id, { ...store.get(id)!, ...rest });
+  };
+
+  beforeEach(() => {
+    store.clear();
+    boxes.clear();
+    store.set(A, leftBehind());
+    boxes.set(A, [line("c1", "MSKU1234567")]);
+    repo.get.mockImplementation(async (id: string) => (id === FROM ? sailing(FROM, "WEEK 51", LEFT) : id === TO ? sailing(TO, "WEEK 52", { departureDate: "2026-12-08", cutoffDate: "2026-12-05" }) : null));
+    repo.shipmentFacts.mockImplementation(async () => [...store.values()].map((s) => fact(s.id, s.id === A ? "CZLCL00000301" : "CZLCL00000302", { masterJobId: s.masterJobId, actualDeparture: s.actualDeparture, personInCharge: "me@x.cz" })));
+    repo.peopleOf.mockResolvedValue({ jobNumber: "CZLCL00000301", personInCharge: "pic@x.cz", holidayCover: "", salesPerson: "sales@x.cz" });
+    stored.shipment.mockImplementation(async (id: string) => store.get(id) ?? null);
+    stored.masterJob.mockResolvedValue(MASTER_JOB);
+    stored.masterJobContainers.mockResolvedValue([{ containerNumber: "MSKU1234567", sealNumber: "S1", type: "40' HC", shipmentIds: [A] }]);
+    stored.containers.mockImplementation(async (id: string) => boxes.get(id) ?? []);
+    masterJobs.unlinkShipment.mockImplementation(async (_mj: string, _c: string, id: string) => void store.set(id, { ...store.get(id)!, masterJobId: null }));
+    shipments.update.mockImplementation(async (id: string, _c: string, data: Record<string, unknown>) => saved(id, data));
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    sailings.unlinkShipment.mockResolvedValue(undefined);
+  });
+
+  it("found left behind after Departed: marked Short-shipped with the tick, then rolled - its ATD is gone and the new sailing's facts are written (council scenario 32)", async () => {
+    const marked = await service.mark(FROM, [A], "short_shipped", true, USER);
+    expect(masterJobs.unlinkShipment).toHaveBeenCalledWith(MCZ, COMPANY, A, "u-user");
+    // Its departure first, in an update of its own, through its own rules.
+    expect(shipments.update.mock.calls[0]).toEqual([A, COMPANY, { actualDeparture: null }, "u-user", "user"]);
+    expect(marked.notes).toEqual(["CZLCL00000301: taken off it as the box's - ATD 20.11.2026, container MSKU1234567, vessel, voyage, ETD, shipping line, Master B/L, booking number, ETA and Closing Date."]);
+    expect(store.get(A)).toMatchObject({ actualDeparture: null, vessel: "", voyage: "", shippingLine: "", estimatedDeparture: null, masterBolNumber: "", masterJobId: null });
+
+    // On the next sailing it is no "Has departed already": the roll writes WEEK 52's facts.
+    const rolled = await service.move(FROM, [A], TO, "Left behind in Shanghai", both, USER, true);
+    expect(rolled).toMatchObject({ moved: 1, copied: 1 });
+    expect(rolled.notes).toEqual([]);
+    expect(store.get(A)).toMatchObject({ actualDeparture: null, estimatedDeparture: "2026-12-08", closingDate: "2026-12-05", estimatedArrival: "2026-12-26" });
+  });
+
+  it("rolled straight off the Master Job, gives back the box's ATD first, then takes the new sailing's facts, and its chat says so", async () => {
+    const rolled = await service.move(FROM, [A], TO, "Left behind in Shanghai", both, USER, true);
+    expect(shipments.update.mock.calls[0]).toEqual([A, COMPANY, { actualDeparture: null }, "u-user", "user"]);
+    expect(rolled).toMatchObject({ moved: 1, copied: 1, leftMasterJob: 1 });
+    expect(rolled.notes).toEqual(["CZLCL00000301: its ATD 20.11.2026 was taken off - it did not sail in WEEK 51."]);
+    expect(store.get(A)).toMatchObject({ actualDeparture: null, estimatedDeparture: "2026-12-08", estimatedArrival: "2026-12-26" });
+    const [, posted] = chat.post.mock.calls[0] as unknown as [string, { message: string }];
+    // The box's shipping line too: the new sailing names none (second review, Minor 6).
+    expect(posted.message).toContain("Taken off it as the old box's: ATD 20.11.2026, container MSKU1234567, shipping line, Master B/L and booking number.");
+  });
+
+  it("in no Master Job, Loaded at Departed and found left behind later: marked Short-shipped, removed or rolled off, it gives back the day the sailing left", async () => {
+    // Its own ATD, written by Departed: the sailing's departure date.
+    store.set(A, record(A, { actualDeparture: "2026-11-20", masterBolNumber: "", bookingNumber: "" }));
+    // Another with a day of its own, which stays - named as one to check (second review, Minor 1).
+    store.set(B, record(B, { actualDeparture: "2026-11-22", masterBolNumber: "", bookingNumber: "" }));
+    const marked = await service.mark(FROM, [A, B], "short_shipped", true, USER);
+    expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
+    expect(shipments.update.mock.calls).toEqual([[A, COMPANY, { actualDeparture: null }, "u-user", "user"]]);
+    expect(marked.notes).toEqual([
+      "CZLCL00000301: taken off it as the box's - ATD 20.11.2026.",
+      "CZLCL00000302: its ATD 22.11.2026 was left as it is - it is not the departure date of WEEK 51 (20.11.2026): check it.",
+    ]);
+
+    store.set(A, record(A, { actualDeparture: "2026-11-20", masterBolNumber: "", bookingNumber: "" }));
+    shipments.update.mockClear();
+    expect((await service.remove(FROM, [A], "Short-shipped", true, USER, true)).notes).toEqual(["CZLCL00000301: taken off it as the box's - ATD 20.11.2026."]);
+    expect(shipments.update.mock.calls).toEqual([[A, COMPANY, { actualDeparture: null }, "u-user", "user"]]);
+
+    store.set(A, record(A, { actualDeparture: "2026-11-20", masterBolNumber: "", bookingNumber: "" }));
+    const rolled = await service.move(FROM, [A], TO, "Left behind", both, USER, true);
+    expect(rolled).toMatchObject({ copied: 1, notes: ["CZLCL00000301: its ATD 20.11.2026 was taken off - it did not sail in WEEK 51."] });
+    expect(store.get(A)).toMatchObject({ actualDeparture: null, estimatedDeparture: "2026-12-08" });
+  });
+
+  it("an invoiced export house keeps its ATD, named in the refusal's own words, and gives back all the rest", async () => {
+    const LOCKED = "The tax date (ATA / ATD, or a road job's delivery) and the trade direction can't change once the job is invoiced — credit the invoice first";
+    shipments.update.mockImplementation(async (id: string, _c: string, data: Record<string, unknown>) => {
+      if ("actualDeparture" in data) throw APIError.failedPrecondition(LOCKED);
+      saved(id, data);
+    });
+    const removed = await service.remove(FROM, [A], "Short-shipped", true, USER, true);
+    expect(removed.leftMasterJob).toBe(1);
+    expect(removed.notes).toEqual([
+      `CZLCL00000301: its ATD 20.11.2026 was not taken off - ${LOCKED}`,
+      "CZLCL00000301: taken off it as the box's - container MSKU1234567, vessel, voyage, ETD, shipping line, Master B/L, booking number, ETA and Closing Date.",
+    ]);
+    expect(store.get(A)).toMatchObject({ actualDeparture: "2026-11-20", vessel: "", masterBolNumber: "", estimatedArrival: null });
+
+    // Rolled, it keeps the old vessel and dates it departed with, and its chat says what to check.
+    store.set(A, leftBehind());
+    boxes.set(A, [line("c1", "MSKU1234567")]);
+    chat.post.mockClear();
+    const rolled = await service.move(FROM, [A], TO, "Left behind", both, USER, true);
+    expect(rolled.notes).toEqual([`CZLCL00000301: its ATD 20.11.2026 was not taken off - ${LOCKED}`, "CZLCL00000301: its vessel and dates were left as they are - Has departed already."]);
+    const [, posted] = chat.post.mock.calls[0] as unknown as [string, { message: string }];
+    expect(posted.message).toContain("Check before the customer is told: the vessel and dates of WEEK 52 were not written to it, and its ATD 20.11.2026 of WEEK 51 is still on it.");
+  });
+
+  it("gives back the ATA too where it came with the Master Job", async () => {
+    stored.masterJob.mockResolvedValue({ ...MASTER_JOB, actualArrival: "2026-12-15" });
+    store.set(A, { ...leftBehind(), actualArrival: "2026-12-15" });
+    await service.remove(FROM, [A], "Short-shipped", true, USER, true);
+    expect(shipments.update.mock.calls[0]).toEqual([A, COMPANY, { actualDeparture: null, actualArrival: null }, "u-user", "user"]);
+  });
+});
+
+describe("a take-off's write keeps the house's cargo lines (Review R1-M3)", () => {
+  it("asks the shipment's update to keep the cargo of a container it takes off, and only when it sends containers", async () => {
+    sailings.unlinkShipment.mockResolvedValue(undefined);
+    await service.remove(FROM, [A], "Cargo not ready", true, USER, true);
+    expect(shipments.update.mock.calls[0]![2]).toHaveProperty("containers");
+    // With the containers it was made from: a colleague's change of them meanwhile refuses it (second review, Minor 7).
+    expect(shipments.update.mock.calls[0]![7]).toEqual({ keepCargoOfRemovedContainers: true, expectedContainers: [line("c1", "MSKU1234567"), line("c2", "OWNU7654320")] });
+    // B has no container of the old box: its write sends none.
+    vi.clearAllMocks();
+    repo.get.mockImplementation(async (id: string) => (id === FROM ? sailing(FROM, "WEEK 51", { departureDate: "2026-12-01" }) : sailing(TO, "WEEK 52", { departureDate: "2026-12-08", cutoffDate: "2026-12-05" })));
+    repo.shipmentFacts.mockResolvedValue([fact(B, "CZLCL00000002")]);
+    stored.shipment.mockResolvedValue(record(B, { masterBolNumber: "", bookingNumber: "" }));
+    stored.containers.mockResolvedValue([]);
+    serviceOf.get.mockResolvedValue({ transitDays: 18, hubDays: 3 });
+    chat.users.mockResolvedValue([]);
+    await service.move(FROM, [B], TO, "Box full", both, USER, true);
+    expect(shipments.update.mock.calls[0]![2]).not.toHaveProperty("containers");
+    expect(shipments.update.mock.calls[0]![7]).toEqual({ keepCargoOfRemovedContainers: false });
+  });
+});
+
+describe("a shipment linked late takes the day its sailing's Master Job left (Review R1-m5)", () => {
+  it("writes the Master Job's ATD when it carries one, the sailing's departure date only without", async () => {
+    // Set to Departed before Departed set the date: the departure date is still the planned day.
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-18", masterJobId: MCZ }));
+    repo.shipmentFacts.mockResolvedValue([fact(B, "CZLCL00000002")]);
+    sailings.linkShipments.mockResolvedValue({ linked: 1 });
+    stored.masterJob.mockResolvedValue({ id: MCZ, mczNumber: "MCZCONSOL00000030", actualDeparture: "2026-11-20" });
+    await service.link(FROM, [B], USER, "Forgot to link", "loaded");
+    expect(shipments.update.mock.calls).toEqual([[B, COMPANY, { actualDeparture: "2026-11-20" }, "u-user", "user"]]);
+    stored.masterJob.mockResolvedValue({ id: MCZ, mczNumber: "MCZCONSOL00000030", actualDeparture: null });
+    shipments.update.mockClear();
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    await service.mark(FROM, [B], "loaded", false, USER);
+    expect(shipments.update.mock.calls).toEqual([[B, COMPANY, { actualDeparture: "2026-11-18" }, "u-user", "user"]]);
+  });
+});
+
+describe("an ATD that stays though the shipment did not sail in the box, named as one to check (second review, Minor 1)", () => {
+  const shipment = (more = {}) => ({ status: "Booked [IMP]", masterJobId: null as string | null, actualDeparture: "2026-11-20" as string | null, actualArrival: null as string | null, ...more });
+
+  it("is the ATD of a shipment in no Master Job that is neither the day the sailing left nor its Master Job's", () => {
+    // A pilot sailing set to Departed before Departed set its departure date: the planned 18.11, the day typed 20.11.
+    expect(departureTakenBack(shipment(), null, { departureDate: "2026-11-18", masterJobAtd: null }, "Cancelled Shipment")).toEqual({ data: {}, cleared: [], toCheck: "2026-11-20" });
+    // Taken back, or still in a Master Job, or cancelled, or with no ATD: nothing to check.
+    expect(departureTakenBack(shipment(), null, { departureDate: "2026-11-20", masterJobAtd: null }, "Cancelled Shipment").toCheck).toBeNull();
+    expect(departureTakenBack(shipment({ masterJobId: "mj" }), null, { departureDate: "2026-11-18", masterJobAtd: null }, "Cancelled Shipment").toCheck).toBeNull();
+    expect(departureTakenBack(shipment({ status: "Cancelled Shipment" }), null, { departureDate: "2026-11-18", masterJobAtd: null }, "Cancelled Shipment").toCheck).toBeNull();
+    expect(departureTakenBack(shipment({ actualDeparture: null }), null, { departureDate: "2026-11-18", masterJobAtd: null }, "Cancelled Shipment").toCheck).toBeNull();
+    // Not marked, removed or rolled off a sailing that has left: nothing is weighed.
+    expect(departureTakenBack(shipment(), { actualDeparture: "2026-11-19" }, null, "Cancelled Shipment").toCheck).toBeNull();
+  });
+
+  it("says why in words", () => {
+    expect(atdToCheckWords("CZLCL00000305", "WEEK 51", "2026-11-20", { departureDate: "2026-11-18", masterJobAtd: null })).toBe("CZLCL00000305: its ATD 20.11.2026 was left as it is - it is not the departure date of WEEK 51 (18.11.2026): check it.");
+    expect(atdToCheckWords("CZLCL00000305", "WEEK 51", "2026-11-20", { departureDate: "2026-11-18", masterJobAtd: "2026-11-19" })).toBe(
+      "CZLCL00000305: its ATD 20.11.2026 was left as it is - it is neither the departure date of WEEK 51 (18.11.2026) nor the ATD of its Master Job (19.11.2026): check it.",
+    );
+    expect(atdToCheckWords("CZLCL00000305", "WEEK 51", "2026-11-20", { departureDate: null, masterJobAtd: null })).toBe("CZLCL00000305: its ATD 20.11.2026 was left as it is - WEEK 51 has no departure date to tell it by: check it.");
+  });
+
+  it("is named when a shipment is marked Short-shipped on, removed from or rolled off a pilot sailing, and nothing is written over it", async () => {
+    // WEEK 51 was set to Departed before this fix: its departure date is still the planned day, and it has no Master Job.
+    repo.get.mockImplementation(async (id: string) => (id === FROM ? sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-18" }) : id === TO ? sailing(TO, "WEEK 52", { departureDate: "2026-12-08", cutoffDate: "2026-12-05" }) : null));
+    repo.shipmentFacts.mockResolvedValue([fact(B, "CZLCL00000002", { actualDeparture: "2026-11-20" })]);
+    stored.shipment.mockResolvedValue(record(B, { actualDeparture: "2026-11-20", masterBolNumber: "", bookingNumber: "" }));
+    stored.containers.mockResolvedValue([]);
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    sailings.unlinkShipment.mockResolvedValue(undefined);
+    const words = "CZLCL00000002: its ATD 20.11.2026 was left as it is - it is not the departure date of WEEK 51 (18.11.2026): check it.";
+    expect((await service.mark(FROM, [B], "short_shipped", true, USER)).notes).toEqual([words]);
+    expect((await service.remove(FROM, [B], "Short-shipped", true, USER, true)).notes).toEqual([words]);
+    expect(shipments.update).not.toHaveBeenCalled();
+    const rolled = await service.move(FROM, [B], TO, "Left behind", both, USER, true);
+    expect(rolled.notes).toEqual([words, "CZLCL00000002: its vessel and dates were left as they are - Has departed already."]);
+    const [, posted] = chat.post.mock.calls[0] as unknown as [string, { message: string }];
+    expect(posted.message).toContain("Check before the customer is told: the vessel and dates of WEEK 52 were not written to it, and its ATD 20.11.2026 is still on it.");
+  });
+});
+
+describe("a roll with the new sailing's facts takes the old box's shipping line off too (second review, Minor 6)", () => {
+  const shipment = (more: Partial<RolledShipment> = {}): RolledShipment => ({ ...record(A), containers: [], ...more }) as RolledShipment;
+  const old = { sailing: { vessel: "WEEK 51", voyage: "", departureDate: "2026-12-01", cutoffDate: null, etaPort: null }, masterJob: { shippingLine: "MSC", containers: [] } };
+  const next = { vessel: "WEEK 52", voyage: "", departureDate: "2026-12-08", cutoffDate: null, etaPort: null };
+
+  it("where it is still the old Master Job's: the new sailing names none to write", () => {
+    const write = rollWrite(shipment(), old, next, "Cancelled Shipment");
+    expect(write.data).toMatchObject({ shippingLine: "" });
+    expect(write.cleared).toContain("shipping line");
+    // A line of its own stays.
+    expect(rollWrite(shipment({ shippingLine: "MAERSK" }), old, next, "Cancelled Shipment").data).not.toHaveProperty("shippingLine");
+  });
+});
+
+describe("a colleague's change of a house's containers while it is taken off (second review, Minor 7)", () => {
+  it("refuses that house's write, named, and deletes nothing: the take-off stands", async () => {
+    sailings.unlinkShipment.mockResolvedValue(undefined);
+    shipments.update.mockRejectedValue(APIError.aborted(CONTAINERS_CHANGED));
+    const answer = await service.remove(FROM, [A], "Cargo not ready", true, USER, true);
+    expect(masterJobs.unlinkShipment).toHaveBeenCalledWith(MCZ, COMPANY, A, "u-user");
+    // The write was sent with the containers it was made from: the shipment's own turn compares them and refuses.
+    expect(shipments.update.mock.calls[0]![7]).toMatchObject({ expectedContainers: [line("c1", "MSKU1234567"), line("c2", "OWNU7654320")] });
+    expect(answer).toEqual({ removed: 1, leftMasterJob: 1, notes: ["CZLCL00000001: its containers were changed meanwhile, so what the old box gave it was not taken off - check its containers, Master B/L and dates yourself."] });
+  });
+});
+
+describe("a read that fails after the action is saved (second review, Minor 8)", () => {
+  it("keeps a mark and a removal and says what was not done, never a raw error", async () => {
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    stored.masterJob.mockRejectedValue(new Error("connection reset"));
+    const marked = await service.mark(FROM, [A], "short_shipped", true, USER);
+    expect(marked).toMatchObject({ marked: 1, leftMasterJob: 1 });
+    expect(marked.notes[0]).toBe("The Master Job of WEEK 51 could not be read: what it gave CZLCL00000001 was not taken off it - check it yourself.");
+    stored.masterJob.mockResolvedValue({ id: MCZ, mczNumber: "MCZCONSOL00000030", actualDeparture: null });
+    stored.shipment.mockRejectedValue(new Error("connection reset"));
+    sailings.unlinkShipment.mockResolvedValue(undefined);
+    expect(await service.remove(FROM, [A], "Cargo not ready", true, USER, true)).toEqual({
+      removed: 1,
+      leftMasterJob: 1,
+      notes: ["CZLCL00000001: it could not be read, so what the old box gave it was not taken off - check it yourself."],
+    });
+    stored.shipment.mockResolvedValue(record(A));
+    stored.containers.mockRejectedValue(new Error("connection reset"));
+    expect((await service.remove(FROM, [A], "Cargo not ready", true, USER, true)).notes).toEqual(["CZLCL00000001: it could not be read, so what the old box gave it was not taken off - check it yourself."]);
+  });
+
+  it("keeps a move when the new sailing cannot be read after it, and says nothing else was done", async () => {
+    repo.get.mockImplementation(async (id: string) => {
+      if (id === TO) throw new Error("connection reset");
+      return sailing(FROM, "WEEK 51", { masterJobId: MCZ, departureDate: "2026-12-01" });
+    });
+    const outcome = await service.move(FROM, [A, B], TO, "Box full", both, USER);
+    expect(sailings.moveShipments).toHaveBeenCalled();
+    expect(outcome).toEqual({ moved: 2, copied: 0, leftMasterJob: 0, notes: ["The shipments were moved, but the new sailing could not be read: nothing else was done - no vessel or dates written, none taken off the old Master Job, nobody told in the chat. Do it yourself."] });
+    expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
+  });
+
+  it("keeps a late link and a Loaded mark when what gives them their departure cannot be read", async () => {
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-18", masterJobId: MCZ }));
+    sailings.linkShipments.mockResolvedValue({ linked: 1 });
+    repo.shipmentFacts.mockRejectedValue(new Error("connection reset"));
+    expect(await service.link(FROM, [B], USER, "Forgot to link", "loaded")).toEqual({ linked: 1, notes: ["The shipments were linked, but they could not be read again: their actual departure was not written - set it on them yourself."] });
+    repo.shipmentFacts.mockResolvedValue([fact(B, "CZLCL00000002")]);
+    stored.masterJob.mockRejectedValue(new Error("connection reset"));
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    expect((await service.mark(FROM, [B], "loaded", false, USER)).notes).toEqual([
+      "The Master Job of WEEK 51 could not be read, so the day it left is not known: no actual departure was written to CZLCL00000002 - set it on it yourself.",
+    ]);
+    expect(shipments.update).not.toHaveBeenCalled();
   });
 });

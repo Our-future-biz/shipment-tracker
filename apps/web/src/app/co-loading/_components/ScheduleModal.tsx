@@ -1,22 +1,26 @@
 "use client";
 
-import { Button } from "antd";
+import { Button, Spin } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { useCoLoadingSailings } from "@/hooks/useCoLoadingServices";
+import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { HINT, TD, TH } from "@/styles/ui";
-import { scheduleFileName, scheduleOf, scheduleText } from "../_lib/schedule";
+import { scheduleFileName, scheduleOf, scheduleText, scheduleView } from "../_lib/schedule";
 import { downloadSchedulePdf } from "../_lib/schedulePdf";
 
 // "Schedule to send" (Owl Council 2, S11; the owner's answer: dates only): the service's next six
 // sailings a customer can still book - cut-off, departure, ETA, available at the hub. No room, no
-// money. Copied as text into an e-mail, or downloaded as a PDF; nothing is sent from here.
+// money. Copied as text into an e-mail, or downloaded as a PDF; nothing is sent from here. While the
+// sailings are read it says so, and a read that failed is said with "Try again" (Test Council S2-10):
+// "No sailing is open for booking" only once the list is known.
 export function ScheduleModal({ open, onClose, service }: { open: boolean; onClose: () => void; service: { id: string; name: string; transitDays: number | null } }) {
   const message = useMessages();
-  const { sailings } = useCoLoadingSailings(open ? service.id : "");
+  const { sailings, isLoading, isError, error, refetch } = useCoLoadingSailings(open ? service.id : "");
   const today = businessToday();
   const schedule = scheduleOf(service.name, sailings ?? [], today, formatDate);
+  const view = scheduleView({ isLoading, isError }, schedule);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(scheduleText(schedule));
@@ -44,7 +48,19 @@ export function ScheduleModal({ open, onClose, service }: { open: boolean; onClo
       }
     >
       {schedule.route && <p className="m-0 mb-2 text-[13px] text-slate-700">{schedule.route}</p>}
-      {schedule.rows.length === 0 ? (
+      {view === "loading" ? (
+        <div className="flex items-center gap-2 py-2" role="status">
+          <Spin size="small" />
+          <span className={HINT}>Reading the service&apos;s sailings…</span>
+        </div>
+      ) : view === "failed" ? (
+        <div className="flex flex-wrap items-center gap-2" role="alert">
+          <p className="m-0 text-[13px] text-red-600">The service&apos;s sailings could not be read - {apiErrorMessage(error)}. Nothing is known of what is open for booking.</p>
+          <Button size="small" onClick={() => void refetch()}>
+            Try again
+          </Button>
+        </div>
+      ) : view === "empty" ? (
         <p className={`${HINT} m-0`}>No sailing is open for booking: open, with a departure date from today and its cut-off not passed.</p>
       ) : (
         <table className="w-full border-collapse">

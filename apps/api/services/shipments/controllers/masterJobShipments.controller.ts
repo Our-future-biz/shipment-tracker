@@ -38,6 +38,7 @@ export const masterJobShipmentUnlink = api(
   async (req: MasterJobShipmentUnlinkRequest): Promise<MasterJobShipmentsResponse> => {
     const auth = getAuthData()!;
     await shipmentService.requireDetailsEditor(req.shipmentId, auth);
-    return masterJobService.unlinkShipment(req.masterJobId, auth.companyID, req.shipmentId);
+    // As the one who takes it off: the line asking to process the master job's split again is theirs (Test Council S1-Q4).
+    return masterJobService.unlinkShipment(req.masterJobId, auth.companyID, req.shipmentId, auth.userID);
   },
 );

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import type { interfaces } from "@/lib/api/client";
-import { afterSailingLogWrite, CO_LOADING_KEY, invalidateAfterSailingLinks, sailingKey, shipmentSailingKind } from "./useCoLoadingServices";
+import { afterSailingLogWrite, afterStageRefused, CO_LOADING_KEY, invalidateAfterSailingLinks, sailingKey, shipmentSailingKind } from "./useCoLoadingServices";
 import { afterCustomerNotice } from "./useShipmentTracking";
 import { invalidateAfterMasterJobLink } from "./useShipments";
 
@@ -62,6 +62,16 @@ describe("what is read of a sailing (Council Outlay 14)", () => {
     void invalidateAfterMasterJobLink(qc);
     expect(stale(sailingKey("s1", "master-job"))).toBe(true);
     expect(stale([...CO_LOADING_KEY, "board"])).toBe(false);
+  });
+
+  it("a stage change refused reads again the box, its marks and Departed's preview, so the next try sees the count as it is (Review R1-m3)", () => {
+    const preview = [...sailingKey("s1", "departure"), { actualDeparture: "2026-11-25" }];
+    const { qc, stale } = holding([sailingKey("s1", "utilization"), sailingKey("s1", "departure"), preview, sailingKey("s2", "utilization")]);
+    void afterStageRefused(qc, "s1");
+    expect(stale(sailingKey("s1", "utilization"))).toBe(true);
+    expect(stale(sailingKey("s1", "departure"))).toBe(true);
+    expect(stale(preview)).toBe(true);
+    expect(stale(sailingKey("s2", "utilization"))).toBe(false);
   });
 
   it("knows a shipment's kind for its sailing's read the same on the header and in a dialog of the page", () => {

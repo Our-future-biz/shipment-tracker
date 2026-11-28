@@ -2355,6 +2355,12 @@ export interface CoLoadingServiceItem {
   transitDays: number | null;
   /** Days from the arrival at the port until the cargo is available at the hub; null while not known. */
   hubDays: number | null;
+  /**
+   * On the list of services only: another open service that takes the same Service Name's shipments
+   * by the same kind of freight - two made before the lane rule, or at the same moment - by its name
+   * (Test Council S1-13). Left out when there is none.
+   */
+  sameLaneAs?: string;
 }
 
 /** A service's money settings, for managers (Council Outlay 14, B4). */
@@ -2397,6 +2403,8 @@ export interface ServiceTrend {
   profitKnown: number;
   belowBreakEven: number;
   breakEvenKnown: number;
+  /** Sailings that most likely never sailed (nothing counted in them, never Departed): left out of the trend (Test Council S2-07). */
+  notSailed: number;
 }
 
 /** The company's Co-Loading Concept settings. */
@@ -2454,6 +2462,20 @@ export interface SailingMasterJob {
     containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[] }[];
     /** How many shipments are in it, the sailing's own or not. */
     shipmentCount: number;
+    /**
+     * Its shipments by job number, the sailing's own or not, cancelled ones left out: the manifest
+     * names those not linked to the sailing, never leaves them off unsaid (Test Council S2-06).
+     */
+    houses: { shipmentId: string; jobNumber: string }[];
+    /**
+     * The box's arrival at the port of discharge as the Master Job holds it (Test Council S2-12): the
+     * carrier's ETA and the ATA; null when not known. `availableAtHub`: the hub day from the ATA, else
+     * that ETA, with the service's days to the hub (lib/coLoadingSettings hubDayOf); null when either
+     * is not known.
+     */
+    estimatedArrival: string | null;
+    actualArrival: string | null;
+    availableAtHub: string | null;
   } | null;
   /** The sailing's shipments (cancelled ones left out), by job number: "on" its Master Job, in an"other", or in "none". */
   shipments: { shipmentId: string; jobNumber: string; customer: string; place: "on" | "other" | "none" }[];
@@ -2534,9 +2556,10 @@ export interface CoLoadingSailingItem {
   fill?: BoxFill;
   /**
    * On the answer of a stage change to Departed that carried an Actual Departure (Owl Council 2,
-   * L13): how many shipments carry it now, and what was not written, each a sentence.
+   * L13): how many shipments carry it now, and what was not written, each a sentence. On a
+   * manager's set-back that cleared it (Test Council S1-08): `cleared`, the shipments it was taken off.
    */
-  atd?: { written: number; notes: string[] };
+  atd?: { written: number; cleared?: number; notes: string[] };
 }
 
 /** A sailing as a shipment's page shows it: with its service's name and how full its box is. */
@@ -2574,9 +2597,11 @@ export interface CoLoadingBoardSailing extends ShipmentSailingItem {
   shortShipped?: number;
   /**
    * On the board only (Owl Council 2, C9): its parties not screened for sanctions (never, or not
-   * within the year), and those whose screening matched. Left out when it could not be read.
+   * within the year), and those whose screening matched. `read: false` when the Customer Database
+   * could not be read (Test Council S2-15): then only the matches recorded for names typed by hand are
+   * counted, and the board says the screening could not be read; `read` is left out when it was read.
    */
-  screening?: { unscreened: number; hits: number };
+  screening?: { unscreened: number; hits: number; read?: boolean };
 }
 
 /** A service on the board: what waits for a box, and how often it sails. */
@@ -2587,18 +2612,62 @@ export interface CoLoadingBoardService {
   frequency: string;
   /** Its shipments on no sailing yet: not cancelled, of the kind its box is for. */
   waiting: number;
+  /** Another open service that takes the same shipments, by its name (Test Council S1-13); left out when there is none. */
+  sameLaneAs?: string;
 }
 
 /** The board: every open service's sailings still to come, and each service's waiting shipments. */
 export interface CoLoadingBoard {
-  /** No departure date yet, or one of today or later; the soonest departure first, the undated last. */
+  /**
+   * No departure date yet, or one of today or later; the soonest departure first, the undated last.
+   * With them the slipped ones: a departure date in the last 60 days passed while the stage still
+   * says Open or Closed for cargo (Test Council S1-09).
+   */
   sailings: CoLoadingBoardSailing[];
   /**
    * The sailings on the water (Owl Council 2, L6): set to Departed or Arrived, not yet Devanned -
-   * the last to leave first, at most 100. Most of an import box's work comes after it has left.
+   * the last to leave first, at most 100. Most of an import box's work comes after it has left. An
+   * export box leaves the list once it has Arrived (Test Council S1-Q3).
    */
   onTheWater: CoLoadingBoardSailing[];
   services: CoLoadingBoardService[];
+  /**
+   * The services with sailings whose departure date passed more than 60 days ago while their stage
+   * still says Open or Closed for cargo: counted, not listed (Test Council S1-09). Left out by an
+   * older API.
+   */
+  slippedBefore?: { serviceId: string; sailings: number }[];
+}
+
+/**
+ * What "Departed" would write, for its dialog (Test Council S1-01, S1-02, S1-04): the sailing's
+ * Master Job and the ATD it carries, its houses that did not sail on it, the ATDs its shipments
+ * already carry, and the shipments the person may not change. No money.
+ */
+export interface SailingDeparture {
+  /** The sailing's Master Job; null when it has none. */
+  masterJob: { mczNumber: string; actualDeparture: string | null } | null;
+  /**
+   * The Master Job's houses not marked Loaded on this sailing, whatever the dialog answered for them:
+   * "short_shipped", "unmarked" (Booked or In hub: Loaded too once the rest is confirmed as loaded),
+   * "other_sailing" (linked to another live sailing, named in `sailing`) or "off_sailing" (on no
+   * sailing: whether it sailed in this box is asked). A cancelled house is none of them (Review
+   * R1-M2, R1-m8). Through the Master Job they would get its ATD.
+   */
+  notSailed: { shipmentId: string; jobNumber: string; place: string; sailing?: string }[];
+  /** The counted shipments on the sailing that carry an ATD already, by job number. */
+  recorded: { shipmentId: string; jobNumber: string; actualDeparture: string }[];
+  /**
+   * The ATDs recorded that differ from the day asked, which are written over only with replaceAtd:
+   * the Master Job's, or - while it has none - those of its houses that stay on it, and those of
+   * the loaded shipments in no Master Job. `onMasterJob`: replacing it is the Master Job's own write,
+   * so unticked, none of its houses takes the day (Review R1-m1).
+   */
+  differing?: { what: string; actualDeparture: string; onMasterJob: boolean }[];
+  /** The job numbers of the shipments the step would change for the day, ticks and answers asked whose details the person may not change: writing the ATD is refused for them (Review R1-m10). */
+  notYours: string[];
+  /** The Master Job's cancelled houses: counted nowhere, but on it, so its save writes them - the dialog names them as cancelled (second review, Minor 4). */
+  cancelledOnMasterJob?: string[];
 }
 
 /** One thing of Co-Loading Concept the main search found: a service, or a sailing. */
@@ -2845,8 +2914,10 @@ export interface EarningsRow {
   /** Its own freight and local-charge buying lines, and a master job's shares: NOT counted, the box covers them. */
   ownBox: EarningsAmount;
   masterJob: EarningsAmount;
-  /** Its selling that passes a master job's cost on: NOT counted in `selling` (Owl Council 2, F2). */
+  /** Its selling that passes a Master Job's extra on (demurrage, storage, ...): counted in `selling` only by what it earns over the extra's cost (Owl Council 2, F2; Test Council S2-02). */
   passedOn?: EarningsAmount;
+  /** What the Master Job's extras it passes on cost: taken off `passedOn` in `selling`. Left out by an older answer. */
+  passedOnCost?: EarningsAmount;
   /** Its share of the box costs by W/M, and what it earns after it; null while no box cost is set or it has no share. */
   boxShare: EarningsAmount | null;
   profit: EarningsAmount | null;
@@ -2890,8 +2961,13 @@ export interface SailingEarnings {
      */
     ownBox: EarningsAmount;
     masterJob: EarningsAmount;
-    /** Selling that passes a master job's cost on at cost (demurrage): left out of `selling`, as its cost is left out too (Owl Council 2, F2). */
+    /**
+     * Selling that passes a Master Job's extra on (demurrage, detention, storage, waiting, an inspection,
+     * customs - what the box estimate never includes): counted in `selling` only by what it earns over
+     * the extra's cost, `passedOnCost` (Owl Council 2, F2; Test Council S2-02).
+     */
     passedOn: EarningsAmount;
+    passedOnCost?: EarningsAmount;
     /** The box costs, and the profit after them; null while no box cost is set. */
     boxCosts: EarningsAmount | null;
     profit: EarningsAmount | null;
@@ -2904,6 +2980,18 @@ export interface SailingEarnings {
    * nobody has confirmed them for this sailing (Owl Council 2, F9). Left out where it is not read.
    */
   unconfirmedContainers?: number[];
+  /**
+   * Each of those costs by itself (Test Council S2-05): a container's cost a person changed is
+   * confirmed, its other defaults are not until someone confirms them ("Confirm as they are").
+   * Left out where it is not read.
+   */
+  unconfirmedLines?: { containerNo: number; kind: BoxCostKind }[];
+  /**
+   * What of the box is invoiced, cost by cost, beside its estimate (Test Council S2-01, S2-03, S2-04):
+   * the one rule the month-end accrual list follows too (lib/coLoadingBooked). Left out where it is
+   * not read (the list of sailings, the trend, the month view).
+   */
+  booked?: BoxBooked;
   /** The box costs are set but no shipment has a W/M to share them by: the total carries them, no row does. */
   boxUnshared: boolean;
   /**
@@ -2994,6 +3082,133 @@ export interface SailingBoxCosts {
   ignoredContainers: number[];
 }
 
+/** An amount in its own currency. */
+export interface MoneyIn {
+  currency: string;
+  amount: number;
+}
+
+/**
+ * A Co-Loading box's buying lines as Invoicing sums them (Test Council S2-01): of the sailing's Master
+ * Job, or of its shipments' own Costs; by the box cost they stand for ("extra": what the box estimate
+ * never includes - demurrage, detention, storage, waiting, an inspection, customs), by whether the
+ * supplier's invoice is in (a real cost filled in, or the line on a supplier invoice) and by currency.
+ */
+export interface BoxBookingLine {
+  kind: BoxCostKind | "extra";
+  booked: boolean;
+  currency: string;
+  amount: number;
+}
+
+/** How one box cost of a sailing - its Origin Costs, Ocean Freight or Destination Costs, every container's together - stands against its invoices. */
+export interface BoxCostBooking {
+  kind: BoxCostKind;
+  /**
+   * Where its invoices are read: the sailing's Master Job once that has a line of it, else the
+   * shipments' own Costs; "none" while neither has one. The Master Job's own lines, never the houses'
+   * shares of them: a share follows its line only when the split is processed again, and never on a
+   * house already invoiced to its customer.
+   */
+  source: "master_job" | "own" | "none";
+  /**
+   * - invoiced: its invoices are in: nothing is accrued; a difference from the estimate is a variance.
+   * - part: some of its lines on the Master Job are invoiced, others are still estimates there: those are to accrue.
+   *   Or its invoices are in, far below its estimate (`shortBy`, Review money M1): what it is short by is to accrue.
+   * - not_invoiced: none of it is invoiced: its estimate is to accrue.
+   * - not_set: no estimate on the sailing, and nothing of it on the Master Job or the shipments' own Costs.
+   */
+  state: "invoiced" | "part" | "not_invoiced" | "not_set";
+  /** The sailing's estimate of it, by currency; empty while not set. */
+  estimate: MoneyIn[];
+  /** The containers with no estimate of it. */
+  notSet: number[];
+  /** What its invoices come to, by currency - with a house's own invoiced lines that count toward them (`ownInvoiced`). */
+  booked: MoneyIn[];
+  /** Its lines on the Master Job still without an invoice: estimates only. */
+  estimatedOnMasterJob: MoneyIn[];
+  /** Its lines on the shipments' own Costs with an estimate only: Accounts Payable's Expected list accrues them. */
+  onExpected: MoneyIn[];
+  /**
+   * What is to accrue of it, by currency: its estimate while nothing of it is invoiced - the Master
+   * Job's estimates where the sailing has none - or the Master Job's lines not invoiced yet, or what its
+   * invoices are short of its estimate by (`shortBy`); less what Accounts Payable's Expected list
+   * accrues of it already (`onExpected`, valued at the estimate's rates).
+   */
+  toAccrue: MoneyIn[];
+  /** Its `toAccrue` comes from the Master Job's estimates: the sailing has no estimate of it. */
+  accruedAtMasterJob: boolean;
+  /** The estimate and what is invoiced, in CZK and EUR at the estimate's rates (the departure day's); null for none, or while an amount has no rate. */
+  estimateValue: EarningsAmount | null;
+  bookedValue: EarningsAmount | null;
+  /** Invoiced, and every container estimated: what is invoiced less the estimate, at the estimate's rates - a price difference, never accrued; null otherwise. */
+  variance: EarningsAmount | null;
+  /**
+   * Its invoices are in and come to far less than its estimate - more than a quarter less, or on a box of several
+   * containers less by three quarters of its smallest container's estimate or more (Review money M1): one container's
+   * invoice, or one supplier's, may be all that is in. What it is short by - in the estimate's currency where the
+   * estimate and the invoices are all in that one, else in CZK at the estimate's rates - is to accrue, until the last
+   * invoice is in. Empty otherwise.
+   */
+  shortBy: MoneyIn[];
+  /**
+   * Its invoiced lines on a counted shipment's own Costs that count toward what is invoiced of it, in `booked` (Review 2
+   * money minor 1): the Master Job's invoices alone are far below the estimate, and its last invoice may be booked on a
+   * house - so it is not accrued again. Named, as it may also be entered twice. Empty otherwise.
+   */
+  ownInvoiced: MoneyIn[];
+  /**
+   * Its invoices are in but could not be set against its estimate - an amount in a currency with no rate, or no rates read
+   * (Review 2 money minor 2): it may still be short. Nothing of it is accrued, and the box stays on the list to be checked.
+   */
+  unvalued: boolean;
+  /** Lines of it on the shipments' own Costs while the Master Job is where it is invoiced: maybe entered twice. */
+  alsoOwn: MoneyIn[];
+  /**
+   * A manager's "All invoices are in" of it (Review 2 money M2): who, when (ISO) and what its invoices came to then. While
+   * it holds, it counts as invoiced in full and nothing of it is accrued; `lapsed`: its invoices have changed since, so it
+   * is judged again. Left out while it is not ticked.
+   */
+  invoicesIn?: InvoicesInTick;
+}
+
+/** A manager's "All invoices are in" of a box cost (Review 2 money M2): who, when (ISO), what its invoices came to then, and whether they have changed since (`lapsed`). Named, so the accrual list's answer can name it too: Encore reads no `X | undefined` type (such as `BoxCostBooking["invoicesIn"]`) in an answer. */
+export interface InvoicesInTick {
+  byName: string;
+  at: string;
+  invoiced: MoneyIn[];
+  lapsed: boolean;
+}
+
+/** What of a sailing's box is invoiced, cost by cost, beside its estimate (lib/coLoadingBooked). */
+export interface BoxBooked {
+  /** False when it could not be read (Invoicing did not answer): nothing is judged then. */
+  read: boolean;
+  /** The Master Job whose lines are read: the sailing's own, else the one all its shipments are in; null for none. */
+  masterJobId: string | null;
+  /**
+   * The sailing has no Master Job of its own and the one its shipments are on is not read (Review money minor 1):
+   * it is another live sailing's own, or not every counted shipment is on it - so the box is read with none. "not_read":
+   * whether it is another sailing's could not be read, so the box is not judged (`read` false): that read failing costs only the boxes that need it.
+   * null otherwise.
+   */
+  masterJobLeftOut: "other_sailing" | "not_all" | "not_read" | null;
+  costs: BoxCostBooking[];
+  /** The Master Job's extras (demurrage, detention, storage, waiting, inspection, customs): no part of the box costs, left out of every figure above. Invoiced, and estimates only. */
+  extras: { booked: MoneyIn[]; estimated: MoneyIn[] };
+  /** The costs' figures together, in CZK and EUR at the estimate's rates; an amount with no rate is left out of them and its currency named. */
+  totals: {
+    estimate: EarningsAmount;
+    booked: EarningsAmount;
+    onExpected: EarningsAmount;
+    toAccrue: EarningsAmount;
+    alsoOwn: EarningsAmount;
+    /** The invoiced costs' variances together; null while none can be said. */
+    variance: EarningsAmount | null;
+  };
+  missingCurrencies: string[];
+}
+
 /** One kept change of a box cost. */
 export interface BoxCostChange {
   id: string;
@@ -3002,8 +3217,10 @@ export interface BoxCostChange {
   /**
    * A box cost, or a change of the sailing itself: "containers" (old and new number in the amounts), "departure" and
    * "cutoff" (old and new date in the notes), "vessel", "voyage", "pol", "pod", "hub", "container_type" (old and new words in the notes).
+   * "invoices_in": a manager's "All invoices are in" of a box cost ticked (the cost and its invoices in the new note) or
+   * taken back (in the old note) (Review 2 money M2).
    */
-  kind: BoxCostKind | "containers" | "departure" | "cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job";
+  kind: BoxCostKind | "containers" | "departure" | "cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in";
   oldAmount: number | null;
   oldCurrency: string;
   oldNote: string;

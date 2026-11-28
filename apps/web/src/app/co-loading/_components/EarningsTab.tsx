@@ -33,6 +33,7 @@ import { floorWords,
   marginWords,
   profitRemarks,
   sailingProfitOf,
+  type BoxCostKind,
   type EarningsAmount,
   type EarningsCheck,
   type EarningsNote,
@@ -98,13 +99,27 @@ function BoxCostChanges({ sailingId, several }: { sailingId: string; several: bo
  * Costs one under the other, its total, and the total of the sailing. "Set costs" opens a
  * container's dialog.
  */
-function BoxCosts({ sailingId, containerType, box, closed }: { sailingId: string; containerType: string; box: SailingBoxCosts; closed: boolean }) {
+function BoxCosts({
+  sailingId,
+  containerType,
+  box,
+  closed,
+  unconfirmed,
+}: {
+  sailingId: string;
+  containerType: string;
+  box: SailingBoxCosts;
+  closed: boolean;
+  /** The costs that are still the service's defaults, nobody has confirmed (Test Council S2-05). */
+  unconfirmed: { containerNo: number; kind: BoxCostKind }[];
+}) {
   // The rate sentence is what makes a profit provisional: amber while it is.
   const provisional = box.set && box.rateProvisional && box.containers.some((c) => c.lines.some((l) => l.amount !== null && l.currency !== "CZK"));
   const [editing, setEditing] = useState<number | null>(null);
   const several = box.containers.length > 1;
   const rate = boxRateWords(box, formatDate, closed);
   const edited = box.containers.find((c) => c.containerNo === editing) ?? null;
+  const isDefault = (containerNo: number, kind: BoxCostKind) => unconfirmed.some((u) => u.containerNo === containerNo && u.kind === kind);
   return (
     <SectionCard title="Box costs" bodyClassName="p-0" extra={<span className={HINT}>estimates, per container</span>}>
       {/* Nothing set yet: say what to do, so a first-time user is led to it. */}
@@ -135,7 +150,16 @@ function BoxCosts({ sailingId, containerType, box, closed }: { sailingId: string
                       <div className="mt-0.5 text-[12px] font-normal text-slate-500 tabular-nums">{box.set ? amountWords(c.total).main : ""}</div>
                     </td>
                   )}
-                  <td className={`${TD} ${several ? "" : "!pl-4"}`}>{BOX_COST_LABEL[line.kind]}</td>
+                  <td className={`${TD} ${several ? "" : "!pl-4"}`}>
+                    {BOX_COST_LABEL[line.kind]}
+                    {isDefault(c.containerNo, line.kind) && (
+                      <span className="ml-1.5">
+                        <Pill tone="slate" title="The service's default: nobody has confirmed it for this sailing.">
+                          default
+                        </Pill>
+                      </span>
+                    )}
+                  </td>
                   <td className={`${TD} text-right tabular-nums whitespace-nowrap ${line.amount === null ? "text-slate-400" : ""}`}>{boxCostWords(line.amount, line.currency)}</td>
                   <td className={`${TD} text-right tabular-nums whitespace-nowrap max-sm:hidden`}>
                     {line.amount === null ? EMPTY_CELL : line.czk === null ? <Pill tone="red">No rate</Pill> : amountWords({ czk: line.czk, eur: box.eurRate ? line.czk / box.eurRate : null }).main}
@@ -176,7 +200,17 @@ function BoxCosts({ sailingId, containerType, box, closed }: { sailingId: string
       </div>
       {rate && <p className={`m-0 border-t border-slate-100 px-4 py-3 ${provisional ? "text-[13px] text-amber-700" : HINT}`}>{rate}</p>}
       <BoxCostChanges sailingId={sailingId} several={several} />
-      {edited && <BoxCostsModal open onClose={() => setEditing(null)} sailingId={sailingId} container={edited} containerType={containerType} several={several} />}
+      {edited && (
+        <BoxCostsModal
+          open
+          onClose={() => setEditing(null)}
+          sailingId={sailingId}
+          container={edited}
+          containerType={containerType}
+          several={several}
+          unconfirmed={unconfirmed.filter((u) => u.containerNo === edited.containerNo).map((u) => u.kind)}
+        />
+      )}
     </SectionCard>
   );
 }
@@ -386,7 +420,7 @@ export function EarningsTab({ sailingId, containerType, closed, onOpenShipments 
       )}
 
       <div ref={boxCard}>
-        <BoxCosts sailingId={sailingId} containerType={containerType} box={earnings.boxCosts} closed={closed} />
+        <BoxCosts sailingId={sailingId} containerType={containerType} box={earnings.boxCosts} closed={closed} unconfirmed={earnings.unconfirmedLines ?? []} />
       </div>
 
       <SectionCard title="Earnings by shipment" bodyClassName="p-0" extra={linked > 0 ? <CountChip count={linked} /> : undefined}>
@@ -517,7 +551,9 @@ export function EarningsTab({ sailingId, containerType, closed, onOpenShipments 
           Every figure is the shipment&apos;s own, from its Costs Breakdown: selling lines ticked &quot;Invoice&quot;, and its buying lines - inland delivery (collection, haulage, on-carriage and
           delivery charges) and its other costs, at the real cost once filled in, the estimate until then. Amounts are valued at each shipment&apos;s own ČNB rate. The box costs are estimates
           set on this sailing only: they are added up and shared over the loaded shipments by W/M, to the cent, so a half-empty box shows as a lower profit. Nothing of them is written into a
-          shipment&apos;s Costs Breakdown, so this profit differs from Job Profit. Where EUR and CZK disagree, the EUR figure decides profit or loss.
+          shipment&apos;s Costs Breakdown, so this profit differs from Job Profit. Where EUR and CZK disagree, the EUR figure decides profit or loss. Selling copied from a Master Job&apos;s
+          share counts in full - the box costs stand for that cost - except selling that passes on an extra the box costs do not include (demurrage, detention, storage, waiting, an
+          inspection, customs): that counts by what it earns over the extra&apos;s cost.
         </p>
       </details>
     </div>

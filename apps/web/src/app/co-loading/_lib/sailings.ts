@@ -188,6 +188,50 @@ export function sailingEditOf(
   return { containerCount: form.containerCount, cutoffDate: form.cutoffDate, departureDate: form.departureDate, ...Object.fromEntries(facts.map((k) => [k, form[k].trim()])) };
 }
 
+/** The fields "Edit sailing" shows, with their names in words. */
+const EDIT_FIELDS = [
+  ["vessel", "Vessel"],
+  ["voyage", "Voyage"],
+  ["pol", "Port of Loading"],
+  ["pod", "Port of Discharge"],
+  ["hub", "HUB"],
+  ["containerType", "Container type"],
+  ["containerCount", "Containers"],
+  ["cutoffDate", "Cut-off"],
+  ["departureDate", "Departure date"],
+] as const;
+type EditField = (typeof EDIT_FIELDS)[number][0];
+type EditValues = Record<EditField, string | number | null>;
+
+/**
+ * "Edit sailing" refused because a colleague changed the sailing meanwhile, and the sailing read
+ * again (Test Council S1-10): the form takes the colleague's value of each field the person had not
+ * touched - so saving again does not put the old value back over theirs - and keeps what the person
+ * typed. `changed`: the fields the colleague changed, with the new value, to show; `shown`: the
+ * sailing as it is now, what the next save is judged against.
+ */
+export function rebaseEdit<F extends EditValues, S extends EditValues>(form: F, shown: S, now: S): { form: F; shown: S; changed: { field: EditField; label: string; now: string | null }[] } {
+  const next = { ...form };
+  const changed: { field: EditField; label: string; now: string | null }[] = [];
+  const same = (a: unknown, b: unknown) => (a ?? "") === (b ?? "");
+  for (const [field, label] of EDIT_FIELDS) {
+    if (same(shown[field], now[field])) continue;
+    changed.push({ field, label, now: now[field] === null || now[field] === "" ? null : String(now[field]) });
+    if (same(form[field], shown[field])) (next as EditValues)[field] = now[field] ?? (typeof form[field] === "string" ? "" : null);
+  }
+  return { form: next, shown: now, changed };
+}
+
+/**
+ * Once the sailing has left, its departure date is the day it left: only managers and admins move
+ * it (Test Council S1-Q2 (b)); before that anyone does, as the vessel slips. The server judges the same.
+ */
+export const mayMoveDeparture = (s: { stage?: string | null }, isManager: boolean): boolean => isManager || !stageHasLeft(s);
+
+/** The board's count of the sailings that slipped longer ago than it lists (Test Council S1-09), in words; "" for none. */
+export const slippedBeforeWords = (n: number): string =>
+  n <= 0 ? "" : `${n === 1 ? "1 older sailing is" : `${n} older sailings are`} still Open or Closed for cargo with a departure date more than 60 days ago: set ${n === 1 ? "it" : "them"} to Departed, or correct the date, on the service's page.`;
+
 /** A sailing's own page, under its service's: /co-loading/<service>/sailings/<sailing>. */
 export const sailingHref = (s: { id: string; serviceId: string }) =>
   `/co-loading/${s.serviceId}/sailings/${s.id}`;
@@ -214,16 +258,38 @@ export const sailingTabOf = (asked: string | null, manager = true): SailingTab =
 
 // ---- arrival (Owl Council 2, S7) ----------------------------------------------------------------
 // A sailing's estimated arrival at the port of discharge and the day its cargo is available at the
-// hub, from its departure and its service's transit days. An estimate, not the carrier's ETA.
+// hub, from its departure and its service's transit days. An estimate, not the carrier's ETA - until
+// the sailing's Master Job carries the carrier's ETA or the ATA (Test Council S2-12).
 
-/** "ETA 12.12.2026 · at hub 15.12.2026"; "" when no arrival is known. `fmt` writes a date. */
-export function arrivalWords(s: { etaPort?: string | null; availableAtHub?: string | null }, fmt: (d: string) => string): string {
-  if (!s.etaPort) return "";
-  return `ETA ${fmt(s.etaPort)}${s.availableAtHub ? ` · at hub ${fmt(s.availableAtHub)}` : ""}`;
+/** The box's arrival as the sailing's Master Job holds it: the carrier's ETA, the ATA, and the hub day from them. */
+export interface MasterJobArrival {
+  estimatedArrival?: string | null;
+  actualArrival?: string | null;
+  availableAtHub?: string | null;
 }
 
-/** "18 days at sea · 3 to the hub"; "" when not set. */
+/**
+ * The sailing's arrival in words; "" when none is known. `fmt` writes a date. Once the sailing's
+ * Master Job carries the ATA or the carrier's ETA, that is the arrival: "ATA 14.12.2026 · at hub
+ * 17.12.2026", "carrier's ETA 14.12.2026 · …". Without it, the arrival is worked out from the departure
+ * date and the service's transit days: "planned ETA 12.12.2026 · at hub 15.12.2026" before the sailing
+ * leaves; once it has left, "… (estimated from its departure date)" - for a sailing that left before
+ * "Departed" wrote the day it left, that date is still the planned one (Test Council S2-12).
+ */
+export function arrivalWords(s: { etaPort?: string | null; availableAtHub?: string | null; stage?: string | null }, fmt: (d: string) => string, masterJob?: MasterJobArrival | null): string {
+  const atHub = (day: string | null | undefined) => (day ? ` · at hub ${fmt(day)}` : "");
+  if (masterJob?.actualArrival) return `ATA ${fmt(masterJob.actualArrival)}${atHub(masterJob.availableAtHub)}`;
+  if (masterJob?.estimatedArrival) return `carrier's ETA ${fmt(masterJob.estimatedArrival)}${atHub(masterJob.availableAtHub)}`;
+  if (!s.etaPort) return "";
+  const words = `ETA ${fmt(s.etaPort)}${atHub(s.availableAtHub)}`;
+  return s.stage && stageHasLeft(s) ? `${words} (estimated from its departure date)` : `planned ${words}`;
+}
+
+/**
+ * "18 days at sea · 3 days to the hub"; "" when not set. Both in calendar days, as they are typed: a
+ * hub day on a weekend or a holiday moves to the next working day (Test Council S2-09, Review money minor 7).
+ */
 export function transitWords(t: { transitDays: number | null; hubDays: number | null }): string {
   if (t.transitDays === null) return "";
-  return `${t.transitDays} day${t.transitDays === 1 ? "" : "s"} at sea${t.hubDays !== null ? ` · ${t.hubDays} to the hub` : ""}`;
+  return `${t.transitDays} day${t.transitDays === 1 ? "" : "s"} at sea${t.hubDays !== null ? ` · ${t.hubDays} day${t.hubDays === 1 ? "" : "s"} to the hub` : ""}`;
 }

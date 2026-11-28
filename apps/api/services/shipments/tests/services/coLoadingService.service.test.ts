@@ -91,6 +91,19 @@ describe("one open service per Service Name and kind of freight (Owl Council 2, 
     expect(repo.create).toHaveBeenCalledTimes(3);
   });
 
+  it("names the lane when another service opened on it at the same moment, which the database's rule stopped (Test Council S1-13)", async () => {
+    // Create: no service of the name, but the insert was stopped - the lane was taken a moment ago.
+    repo.list.mockResolvedValueOnce([]).mockResolvedValueOnce([row({ id: OTHER, name: "Shanghai second box" })]);
+    repo.create.mockResolvedValue(null);
+    repo.byName.mockResolvedValue(null);
+    await expect(service.create(second, MANAGER)).rejects.toMatchObject({ code: "already_exists", message: expect.stringContaining('"Shanghai second box" is open and already takes the ISHA shipments') });
+    // Reopen: the update is stopped by the index.
+    repo.get.mockResolvedValue(row({ closedAt: new Date() }));
+    repo.list.mockResolvedValueOnce([row({ closedAt: new Date() })]).mockResolvedValueOnce([row({ closedAt: new Date() }), row({ id: OTHER, name: "Shanghai second box" })]);
+    repo.setClosed.mockRejectedValueOnce(Object.assign(new Error("duplicate key"), { code: "23505" }));
+    await expect(service.reopen(SERVICE, COMPANY)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining('"Shanghai second box" is open') });
+  });
+
   it("refuses to reopen a service whose lane another open one took meanwhile, and reopens it when it is the only one", async () => {
     repo.get.mockResolvedValue(row({ closedAt: new Date() }));
     repo.list.mockResolvedValue([row({ closedAt: new Date() }), row({ id: OTHER, name: "Shanghai second box" })]);
@@ -101,6 +114,21 @@ describe("one open service per Service Name and kind of freight (Owl Council 2, 
     repo.setClosed.mockResolvedValue(row());
     await service.reopen(SERVICE, COMPANY);
     expect(repo.setClosed).toHaveBeenCalledWith(SERVICE, COMPANY, null);
+  });
+
+  it("names, on the list, the other open service of a lane that two already share - made before the rule or at the same moment (Test Council S1-13)", async () => {
+    const SECOND = "33333333-3333-4333-8333-333333333333";
+    const THIRD = "44444444-4444-4444-8444-444444444444";
+    repo.list.mockResolvedValue([row(), row({ id: SECOND, name: "Shanghai second box", mode: "sea_fcl" }), row({ id: THIRD, name: "Old Shanghai", closedAt: new Date() })]);
+    const listed = await service.list(COMPANY, "manager");
+    expect(listed.map((s) => [s.name, s.sameLaneAs])).toEqual([
+      ["Import from Shanghai", "Shanghai second box"],
+      ["Shanghai second box", "Import from Shanghai"],
+      // A closed one takes nothing new: no clash.
+      ["Old Shanghai", undefined],
+    ]);
+    repo.list.mockResolvedValue([row(), row({ id: SECOND, name: "Domestic box", serviceName: "Domestic" })]);
+    expect((await service.list(COMPANY, "user")).every((s) => !("sameLaneAs" in s))).toBe(true);
   });
 });
 

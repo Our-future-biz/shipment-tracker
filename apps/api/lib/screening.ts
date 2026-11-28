@@ -36,15 +36,73 @@ export const SCREENING_STATE_ORDER: readonly ScreeningState[] = ["match", "possi
 const dayOf = (at: string | Date): string => (typeof at === "string" ? at : at.toISOString()).slice(0, 10);
 const daysBetween = (from: string, to: string): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 
-/** The state of a party from its last screening (null for none); `today` is YYYY-MM-DD. A result the rules do not know reads as none. */
+/**
+ * The state of a party from its last screening (null for none); `today` is YYYY-MM-DD. A result the
+ * rules do not know reads as none. A screening on record whose result was taken off ("") is due
+ * again: the company was renamed, or given another VAT number or country, after a clear screening,
+ * so the check on record was of the old details (Test Council S2-14, screeningLapses; the country:
+ * Review money minor 11).
+ */
 export function screeningState(last: { result: string; screenedAt: string | Date | null } | null | undefined, today: string): ScreeningState {
-  if (!last || !last.screenedAt || !isScreeningResult(last.result)) return "none";
+  if (!last || !last.screenedAt) return "none";
+  if (last.result === "") return "due";
+  if (!isScreeningResult(last.result)) return "none";
   if (last.result !== "clear") return last.result;
   return daysBetween(dayOf(last.screenedAt), today) > SCREENING_VALID_DAYS ? "due" : "clear";
 }
 
-/** A match or a possible match: somebody must look before the cargo goes. */
-export const isScreeningHit = (state: ScreeningState): boolean => state === "match" || state === "possible_match";
+/**
+ * A screening on record whose result was taken off: due again because the company's name, VAT number
+ * or country changed after it was clear (Test Council S2-14), not because it is over a year old - so
+ * the reason given can say which (Review money minor 14).
+ */
+export const screeningChangedSince = (last: { result: string; screenedAt: string | Date | null } | null | undefined): boolean => !!last && !!last.screenedAt && last.result === "";
+
+/**
+ * How a party's name typed by hand is found again (Test Council S2-Q3): trimmed, spaces as one, lower
+ * case. A screening of a name follows that name to every shipment that types it, and a company of the
+ * Customer Database whose name reads the same is that name too (Review money M2). The key is stored
+ * with each screening (co_loading_party_screening.name_key): never change how it is made.
+ */
+export const screeningNameKey = (name: string): string => name.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+
+/**
+ * A company's country as a screening reads it: the code, upper case; a blank one is CZ, as the
+ * Customer Database reads it (customers lib/registerNumber registerCountry).
+ */
+export const screeningCountry = (country: string): string => country.trim().toUpperCase() || "CZ";
+
+// A company's name as a screening reads it: case, accents, spaces and punctuation are not a new name.
+const screenedName = (name: string) =>
+  name
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[\s.,;:'"()\-–—]+/g, "");
+const screenedVat = (vat: string) => vat.replace(/[\s.\-]+/g, "").toUpperCase();
+
+/**
+ * Whether this change of a company makes its clear screening due again (Test Council S2-14): a
+ * screening is of the company's name and VAT number as they were then, so a new name, or another VAT
+ * number in place of the one it had, is a company nobody has screened. A VAT number added where there
+ * was none is the same company. A match or a possible match stays as it is: nobody has cleared it.
+ * A new country comes with the Registered address, and is judged where that is written, by the same
+ * rule (customers customerAddress.repository writeSeat, Review money minor 11). The IČO is never
+ * changed once a company is in the Customer Database.
+ */
+export function screeningLapses(current: { screeningResult: string; companyName: string; dic: string }, change: { companyName?: string; dic?: string }): boolean {
+  if (current.screeningResult !== "clear") return false;
+  const renamed = change.companyName !== undefined && screenedName(change.companyName) !== screenedName(current.companyName);
+  const was = screenedVat(current.dic);
+  const vatChanged = change.dic !== undefined && was !== "" && screenedVat(change.dic) !== "" && screenedVat(change.dic) !== was;
+  return renamed || vatChanged;
+}
+
+/**
+ * A match or a possible match: somebody must look before the cargo goes. Any state a reader keeps of
+ * its own may be asked (Trucking's "unread" or "changed"): only these two are a hit.
+ */
+export const isScreeningHit = (state: ScreeningState | (string & {})): boolean => state === "match" || state === "possible_match";
 /** Not screened, or not within the year. */
 export const isUnscreened = (state: ScreeningState): boolean => state === "none" || state === "due";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bookableSailings, scheduleFileName, scheduleOf, scheduleText } from "./schedule";
+import { bookableSailings, scheduleFileName, scheduleOf, scheduleText, scheduleView } from "./schedule";
 import { buildSchedulePdf } from "./schedulePdf";
 import { arrivalWords, transitWords } from "./sailings";
 
@@ -59,11 +59,32 @@ describe("the schedule", () => {
     expect(buildSchedulePdf(s).getNumberOfPages()).toBe(1);
   });
 
+  it("says the sailings are being read, or could not be read, never 'no sailing open' before it knows (Test Council S2-10)", () => {
+    const none = scheduleOf("X", [], today, fmt);
+    expect(scheduleView({ isLoading: true, isError: false }, none)).toBe("loading");
+    expect(scheduleView({ isLoading: false, isError: true }, none)).toBe("failed");
+    expect(scheduleView({ isLoading: false, isError: false }, none)).toBe("empty");
+    const some = scheduleOf("X", [sailing("WEEK 50", "2026-12-10")], today, fmt);
+    expect(scheduleView({ isLoading: false, isError: false }, some)).toBe("rows");
+    // A list read before stays while it is read again, or when the new read fails.
+    expect(scheduleView({ isLoading: false, isError: true }, some)).toBe("rows");
+  });
+
+  it("keeps Czech letters in the PDF's file name, without their accents, as the load list does (Test Council S2-11)", () => {
+    expect(scheduleFileName("Import ze Šanghaje", "2026-11-27")).toBe("Import_ze_Sanghaje_schedule_2026-11-27");
+    expect(scheduleFileName("Žďár – Ningbo (týdně)", "2026-11-27")).toBe("Zdar_Ningbo_tydne_schedule_2026-11-27");
+    // A name with no letters left gives no stray underscore.
+    expect(scheduleFileName("✈︎", "2026-11-27")).toBe("schedule_2026-11-27");
+  });
+
   it("says the arrival and the transit in words", () => {
-    expect(arrivalWords({ etaPort: "2026-12-21", availableAtHub: "2026-12-24" }, fmt)).toBe("ETA 21.12.2026 · at hub 24.12.2026");
-    expect(arrivalWords({ etaPort: "2026-12-21", availableAtHub: null }, fmt)).toBe("ETA 21.12.2026");
+    // Worked out from a sailing to come: planned (Test Council S2-12).
+    expect(arrivalWords({ etaPort: "2026-12-21", availableAtHub: "2026-12-28" }, fmt)).toBe("planned ETA 21.12.2026 · at hub 28.12.2026");
+    expect(arrivalWords({ etaPort: "2026-12-21", availableAtHub: null }, fmt)).toBe("planned ETA 21.12.2026");
     expect(arrivalWords({}, fmt)).toBe("");
-    expect(transitWords({ transitDays: 18, hubDays: 3 })).toBe("18 days at sea · 3 to the hub");
+    // The days to the hub are calendar days again, as every service's figure means (Review money minor 7).
+    expect(transitWords({ transitDays: 18, hubDays: 3 })).toBe("18 days at sea · 3 days to the hub");
+    expect(transitWords({ transitDays: 18, hubDays: 1 })).toBe("18 days at sea · 1 day to the hub");
     expect(transitWords({ transitDays: 1, hubDays: null })).toBe("1 day at sea");
     expect(transitWords({ transitDays: null, hubDays: null })).toBe("");
   });

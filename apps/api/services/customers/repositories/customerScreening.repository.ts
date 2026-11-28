@@ -69,6 +69,15 @@ class CustomerScreeningRepository extends TenantRepository<typeof customerScreen
       .from(customerTable)
       .where(and(eq(customerTable.companyId, companyId), inArray(customerTable.id, ids), isNull(customerTable.deletedAt)));
   }
+
+  /** The company's live customers whose last screening found a match or a possible match (Review money M2): few, read in one go. */
+  async matchedOf(companyId: string): Promise<{ id: string; companyName: string; screeningResult: string; screenedAt: Date | null }[]> {
+    const hits: ScreeningResult[] = ["match", "possible_match"];
+    return this.db
+      .select({ id: customerTable.id, companyName: customerTable.companyName, screeningResult: customerTable.screeningResult, screenedAt: customerTable.screenedAt })
+      .from(customerTable)
+      .where(and(eq(customerTable.companyId, companyId), inArray(customerTable.screeningResult, hits), isNull(customerTable.deletedAt)));
+  }
 }
 
 export const customerScreeningRepository = new CustomerScreeningRepository();

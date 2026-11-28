@@ -2300,6 +2300,32 @@ describe("removing the only container", () => {
   });
 });
 
+describe("containers the app's own take-off removes (Review R1-M3)", () => {
+  const A = "0b8e1d2c-0000-4000-8000-00000000000a";
+  const B = "0b8e1d2c-0000-4000-8000-00000000000b";
+  const C = "0b8e1d2c-0000-4000-8000-00000000000c";
+  const box = (id: string, containerNumber: string) => ({ id, containerNumber, sealNumber: "", type: "40' HC", teu: "2", packages: "", packageType: "", grossWeight: "", volume: "" });
+  beforeEach(() => {
+    stored.set(SHIPMENT, row());
+    // A house on two of the box's containers, its cargo lines on the first, and a container of its own.
+    vi.mocked(containerRepository.listByShipmentId).mockResolvedValue([box(A, "MSKU1234567"), box(B, "TGHU7654321"), box(C, "OWNU7654320")] as never);
+  });
+
+  it("give their cargo lines to the shipment, never take them with them, when the write keeps them", async () => {
+    await shipmentService.update(SHIPMENT, COMPANY, { containers: [box(C, "OWNU7654320")] } as never, USER, undefined, undefined, undefined, { keepCargoOfRemovedContainers: true });
+    expect(cargoItemRepository.detachFromContainers).toHaveBeenCalledWith(SHIPMENT, COMPANY, [A, B], TX);
+    expect(cargoDimensionRepository.detachFromContainers).toHaveBeenCalledWith(SHIPMENT, COMPANY, [A, B], TX);
+    // Before the sync removes the rows: the database would else take the lines with them.
+    expect(vi.mocked(cargoItemRepository.detachFromContainers).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(containerRepository.syncForShipment).mock.invocationCallOrder[0]!);
+  });
+
+  it("take their own cargo with them on any other write, as a removed one of several always did", async () => {
+    await shipmentService.update(SHIPMENT, COMPANY, { containers: [box(C, "OWNU7654320")] } as never, USER);
+    expect(cargoItemRepository.detachFromContainers).not.toHaveBeenCalled();
+    expect(cargoDimensionRepository.detachFromContainers).not.toHaveBeenCalled();
+  });
+});
+
 describe("the detail rows of one write", () => {
   const update = (data: Record<string, unknown>) => shipmentService.update(SHIPMENT, COMPANY, data as never, USER);
   const A = "0b8e1d2c-0000-4000-8000-00000000000a";

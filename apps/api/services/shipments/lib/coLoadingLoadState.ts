@@ -25,22 +25,71 @@ export const REMOVAL_REASON_MAX = 300;
 const stageWords = (stage: string) => (isSailingStage(stage) ? SAILING_STAGE_LABEL[stage] : stage);
 const shipments = (n: number) => (n === 1 ? "1 shipment is" : `${n} shipments are`);
 
+/** The sailing leaves with this change: from Open or Closed for cargo to Departed or a later stage. */
+export const isLeaving = (now: string, next: string): boolean => stageHasLeft(next) && !stageHasLeft(now);
+
+/** The most a manager's reason to go ahead with a screening match aboard may hold. */
+export const SCREENING_REASON_MAX = 300;
+
+/** What the sailing's record keeps of a manager's go-ahead with a screening match aboard (Test Council S2-Q2). */
+export const screeningGoAheadNote = (reason: string): string => `screening match aboard, confirmed: ${reason.trim()}`;
+
 /**
  * Why a sailing's stage cannot be set to `next` by this person now, or null when it can.
  * - Leaving (to Departed or a later stage, from Open or Closed for cargo): every counted shipment
  *   must be marked Loaded or Short-shipped first, or the caller says "mark the rest as loaded"
- *   (`markLoaded`) - so "sailed" is somebody's word about each one, never a guess about all.
+ *   (`markLoaded`) - so "sailed" is somebody's word about each one, never a guess about all. When
+ *   the dialog says how many it confirmed (`unmarkedSeen`), only that many: a shipment a colleague
+ *   linked or marked after it opened is not marked Loaded unseen (Test Council S1-12).
  * - Back to an earlier stage once it has left: managers and admins only. What customers were told,
  *   and the sailing's Earnings, rest on it having left.
+ * - Closed for cargo, or leaving, while a party aboard matched in sanctions screening
+ *   (`screeningHits`, as the sailing's screening card counts them): a manager's step, with the
+ *   reason (`screeningReason`) kept in the sailing's record (Test Council S2-Q2 (b)).
  * `unmarked`: its counted shipments still Booked or In hub.
  */
-export function stageMoveRefusal(now: string, next: SailingStage, context: { unmarked: number; markLoaded: boolean; isManager: boolean }): { denied: string } | { refused: string } | null {
+export function stageMoveRefusal(
+  now: string,
+  next: SailingStage,
+  context: { unmarked: number; markLoaded: boolean; isManager: boolean; unmarkedSeen?: number; screeningHits?: number; screeningReason?: string },
+): { denied: string } | { refused: string } | null {
   if (next === now) return null;
   const back = isSailingStage(now) && SAILING_STAGES.indexOf(next) < SAILING_STAGES.indexOf(now);
   if (stageHasLeft(now) && back && !context.isManager) return { denied: `This sailing is set to ${stageWords(now)}: only managers and admins set it back.` };
-  if (stageHasLeft(next) && !stageHasLeft(now) && context.unmarked > 0 && !context.markLoaded)
+  const leaving = isLeaving(now, next);
+  if (leaving && context.unmarked > 0 && !context.markLoaded)
     return { refused: `${shipments(context.unmarked)} not marked Loaded or Short-shipped yet. Mark what was left behind as Short-shipped, then set the stage and confirm that the rest was loaded.` };
+  if (leaving && context.markLoaded && context.unmarkedSeen !== undefined && context.unmarkedSeen !== context.unmarked)
+    return { refused: `${shipments(context.unmarked)} not marked Loaded or Short-shipped now, not ${context.unmarkedSeen} as the dialog showed: a shipment was linked or marked meanwhile. Nothing was set: read the list again.` };
+  const goesAhead = leaving || (now === "open" && next === "closed");
+  if (goesAhead && (context.screeningHits ?? 0) > 0) {
+    const party = context.screeningHits === 1 ? "A party on this sailing matched" : `${context.screeningHits} parties on this sailing matched`;
+    if (!context.isManager) return { denied: `${party} in sanctions screening: only a manager sets it to ${stageWords(next)}, with the reason.` };
+    const reason = (context.screeningReason ?? "").trim();
+    if (!reason) return { refused: `${party} in sanctions screening: say why it goes ahead to ${stageWords(next)}.` };
+    if (reason.length > SCREENING_REASON_MAX) return { refused: `Keep the reason to ${SCREENING_REASON_MAX} characters.` };
+  }
   return null;
+}
+
+/**
+ * Why this person may not give shipments this mark now, or null when they may (Test Council S1-06).
+ * Once the sailing has left, its marks are what customers were told on: anyone moves a shipment
+ * between Loaded and Short-shipped, but only managers and admins set one back to Booked or In hub.
+ */
+export function loadMarkRefusal(stage: string, state: LoadState, isManager: boolean): string | null {
+  if (!stageHasLeft(stage) || isManager || !notMarked(state)) return null;
+  return `This sailing is set to ${stageWords(stage)}: a shipment on it was Loaded or Short-shipped. Only managers and admins set one back to ${LOAD_STATE_LABEL[state]}.`;
+}
+
+/**
+ * Why shipments cannot be linked to a sailing at this stage without a mark, or null (Review R1-m5):
+ * one that has left takes them only with the word whether they sailed on it - Loaded or
+ * Short-shipped - or a shipment linked late would stay Booked for ever: off "Sailed", its customer
+ * never told and its departure never written.
+ */
+export function linkMarkRefusal(stage: string, loadState: string | undefined): string | null {
+  return stageHasLeft(stage) && !loadState ? "This sailing has left: say whether these shipments sailed on it." : null;
 }
 
 /** Whether this change of stage also marks the unmarked shipments as loaded: only on leaving, and only when asked. */

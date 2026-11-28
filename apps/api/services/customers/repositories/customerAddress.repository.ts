@@ -1,4 +1,5 @@
-import { and, arrayContains, eq, asc, isNull, ne, or } from "drizzle-orm";
+import { and, arrayContains, eq, asc, isNull, ne, or, sql } from "drizzle-orm";
+import { screeningCountry } from "../../../lib/screening";
 import { ADDRESS_TYPES, type AddressType } from "../interfaces/interfaces";
 import { TenantRepository, type InsertForCompany } from "../../../lib/db/repository";
 import { db } from "../db/db";
@@ -15,6 +16,15 @@ const isSeat = (types: readonly string[] | undefined) => !!types?.includes("Regi
 // A live address that is (also) the customer's seat.
 const seatAddress = () => arrayContains(customerAddressTable.types, ["Registered"]);
 
+// A seat in another country after a clear screening (Test Council S2-14, Review money minor 11): the
+// screening was of the company in its old country, so its result comes off and it is due to be
+// screened again, as after a new name or VAT number (lib/screening screeningLapses). Who screened it,
+// when and against which lists stay, and so does its history. Worked out in the write itself, on the
+// row as it is then (a screening being recorded locks the row, so the two take turns); the countries
+// are compared as a screening reads them (lib/screening screeningCountry).
+const lapsedInAnotherCountry = (country: string) =>
+  sql<string>`case when ${customerTable.screeningResult} = 'clear' and coalesce(nullif(upper(btrim(${customerTable.country})), ''), 'CZ') <> ${screeningCountry(country)} then '' else ${customerTable.screeningResult} end`;
+
 // The customer's seat columns written again from its live Registered address (or emptied without
 // one). Only when they differ, so a write that changes nothing about the seat leaves the customer be.
 async function writeSeat(tx: Tx, companyId: string, customerId: string, values: SeatColumns): Promise<boolean> {
@@ -22,7 +32,7 @@ async function writeSeat(tx: Tx, companyId: string, customerId: string, values: 
   if (values.country !== undefined) differs.push(ne(customerTable.country, values.country));
   const rows = await tx
     .update(customerTable)
-    .set({ ...values, updatedAt: new Date() })
+    .set({ ...values, ...(values.country !== undefined ? { screeningResult: lapsedInAnotherCountry(values.country) } : {}), updatedAt: new Date() })
     .where(and(eq(customerTable.id, customerId), eq(customerTable.companyId, companyId), isNull(customerTable.deletedAt), or(...differs)))
     .returning({ id: customerTable.id });
   return rows.length > 0;

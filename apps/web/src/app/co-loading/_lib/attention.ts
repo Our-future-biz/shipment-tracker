@@ -32,8 +32,11 @@ export interface AttentionSailing {
   notTold?: number;
   /** Counted shipments marked Short-shipped that are still on it. */
   shortShipped?: number;
-  /** Its parties not screened for sanctions (never, or not within the year), and those that matched (Owl Council 2, C9); left out when not read. */
-  screening?: { unscreened: number; hits: number } | null;
+  /**
+   * Its parties not screened for sanctions (never, or not within the year), and those that matched (Owl Council 2, C9).
+   * `read: false` when the Customer Database could not be read (Test Council S2-15); null or left out while not known.
+   */
+  screening?: { unscreened: number; hits: number; read?: boolean } | null;
 }
 
 /** The mark for customers nobody has told yet (Owl Council 2, S2); none when all were told, or the count was not read. */
@@ -41,14 +44,83 @@ const notToldFlag = (s: AttentionSailing): AttentionFlag[] => ((s.notTold ?? 0) 
 
 /**
  * A party whose screening matched (Owl Council 2, C9): red on every sailing, coming or gone - one
- * listed party holds the whole box.
+ * listed party holds the whole box. Where the Customer Database could not be read, the same places
+ * say so (Test Council S2-15): no mark there is no "no match", so a match is never silently hidden.
  */
-const screeningHitFlag = (s: AttentionSailing): AttentionFlag[] =>
-  (s.screening?.hits ?? 0) > 0 ? [{ key: "screening-hit", tone: "red", text: `${many(s.screening!.hits, "party", "parties")} matched in screening` }] : [];
+const screeningHitFlag = (s: AttentionSailing): AttentionFlag[] => [
+  ...((s.screening?.hits ?? 0) > 0 ? [{ key: "screening-hit", tone: "red" as const, text: `${many(s.screening!.hits, "party", "parties")} matched in screening` }] : []),
+  ...(s.screening?.read === false ? [{ key: "screening-unread", tone: "amber" as const, text: "Screening could not be read" }] : []),
+];
 
 /** Parties nobody has screened, or not within the year: amber, on a sailing still to leave. */
 const unscreenedFlag = (s: AttentionSailing): AttentionFlag[] =>
   (s.screening?.unscreened ?? 0) > 0 ? [{ key: "screening", tone: "amber", text: `${many(s.screening!.unscreened, "party", "parties")} not screened` }] : [];
+
+/** A shipment's parties' screening as the server judges it (Test Council S2-Q2). */
+export interface ShipmentScreening {
+  parties: { name: string; customerId: string | null; roles: string[]; state: string }[];
+  unscreened: number;
+  hits: number;
+}
+
+/** A screening mark beside a shipment: a few words, a tone, and the parties it is about. */
+export interface ScreeningMark {
+  tone: "red" | "amber";
+  text: string;
+  /** "Acme s.r.o. (Customer): Match; Ningbo Tools (Shipper, typed by hand): Not screened" */
+  detail: string;
+}
+
+const STATE_WORDS: Record<string, string> = { match: "Match", possible_match: "Possible match", none: "Not screened", due: "Screening due again", clear: "Screened, clear" };
+const partyWords = (p: ShipmentScreening["parties"][number]) => `${p.name} (${[...p.roles, ...(p.customerId ? [] : ["typed by hand"])].join(", ")}): ${STATE_WORDS[p.state] ?? p.state}`;
+const isHitState = (state: string) => state === "match" || state === "possible_match";
+
+/**
+ * The screening mark beside a shipment where people decide (Test Council S2-Q2): before it is linked
+ * to a sailing, and on its own page. Red for a party that matched, amber for one not screened (never,
+ * or not within the year); null when every party is screened and clear, or while it is not known.
+ */
+export function shipmentScreeningMark(s: ShipmentScreening | null | undefined): ScreeningMark | null {
+  if (!s) return null;
+  if (s.hits > 0) {
+    const hits = s.parties.filter((p) => isHitState(p.state));
+    return { tone: "red", text: hits.some((p) => p.state === "match") ? "Screening match" : "Possible match", detail: hits.map(partyWords).join("; ") };
+  }
+  if (s.unscreened > 0) {
+    const open = s.parties.filter((p) => p.state === "none" || p.state === "due");
+    return { tone: "amber", text: open.length === 1 ? "1 party not screened" : `${open.length} parties not screened`, detail: open.map(partyWords).join("; ") };
+  }
+  return null;
+}
+
+/**
+ * The screening marks beside a shipment on its own page (Test Council S2-Q2). When the Customer
+ * Database could not be read, the match known all the same - recorded for a name typed by hand -
+ * stays red beside the amber "not read", as Link shipments shows it: "not read" alone would hide it
+ * (Review 2, minor 8). `read` is the answer's; a failed read knows nothing and says only "not read".
+ */
+export function shipmentScreeningMarks(s: ShipmentScreening | null | undefined, read: boolean): { known: ScreeningMark | null; notRead: boolean } {
+  return { known: shipmentScreeningMark(s && !read ? { ...s, unscreened: 0 } : s), notRead: !read };
+}
+
+/**
+ * What Link shipments says of the ticked shipments' screening (Test Council S2-Q2): the ones carrying
+ * a party that matched, by job number and party - a warning, the decision is the user's - or that the
+ * screening could not be read, so no mark is no "all clear". Null when there is nothing to say.
+ */
+export function linkScreeningWarning(ticked: readonly { jobNumber: string; screening?: ShipmentScreening | null }[], read: boolean): { tone: "red" | "amber"; text: string } | null {
+  const hit = ticked.filter((t) => (t.screening?.hits ?? 0) > 0);
+  if (hit.length > 0) {
+    const names = [...new Set(hit.flatMap((t) => t.screening!.parties.filter((p) => isHitState(p.state)).map((p) => p.name)))];
+    const jobs = hit.map((t) => t.jobNumber).join(", ");
+    return {
+      tone: "red",
+      text: `${hit.length === 1 ? `${jobs} carries a party` : `${jobs} carry parties`} that matched in sanctions screening (${names.join(", ")}). One listed party holds the whole box - have it looked at before the cargo goes in.`,
+    };
+  }
+  if (!read && ticked.length > 0) return { tone: "amber", text: "The parties' sanctions screening could not be read from the Customer Database: a match would not show here." };
+  return null;
+}
 
 /**
  * The marks of a sailing on the water (Owl Council 2, L6) - set to Departed or Arrived, not yet

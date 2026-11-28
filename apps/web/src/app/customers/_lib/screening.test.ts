@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { screeningProblem, screeningState, screeningValidUntil } from "./screening";
+import { initialScreeningResult, screeningProblem, screeningState, screeningValidUntil } from "./screening";
 
 // The web twin of the server's screening rules (Owl Council 2, C9).
 
@@ -18,6 +18,21 @@ describe("a company's screening on the web", () => {
     expect(screeningValidUntil({ result: "clear", at: "2026-01-05T09:00:00Z" })).toBe("2027-01-05");
     expect(screeningValidUntil({ result: "possible_match", at: "2026-01-05T09:00:00Z" })).toBeNull();
     expect(screeningValidUntil(null)).toBeNull();
+  });
+
+  it("reads a clear screening of a company renamed or given another VAT number since as due again, with no 'counts until' (Test Council S2-14)", () => {
+    const changed = { result: "clear", at: "2026-11-02T09:00:00Z", changedSince: true };
+    expect(screeningState(changed, today)).toBe("due");
+    expect(screeningValidUntil(changed)).toBeNull();
+  });
+
+  it("opens the dialog on nothing after a match or a possible match, and on Clear otherwise (Test Council S2-16)", () => {
+    expect(initialScreeningResult("match")).toBeNull();
+    expect(initialScreeningResult("possible_match")).toBeNull();
+    expect(initialScreeningResult("clear")).toBe("clear");
+    expect(initialScreeningResult("")).toBe("clear");
+    // Nothing picked is refused in the server's words, before anything is sent.
+    expect(screeningProblem({ result: "", lists: "EU", note: "" }, "match", false)).toContain("what the screening found");
   });
 
   it("says what the server would refuse before it is sent", () => {

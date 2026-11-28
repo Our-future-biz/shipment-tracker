@@ -30,8 +30,13 @@ interface MoveShipmentModalProps {
 // the reason typed. This sailing's "Taken off" list keeps where it went and why. A move by itself
 // changes only the box: two ticks, on by default, also write the new sailing's vessel and dates to
 // the shipment and take it off this sailing's Master Job (Owl Council 2, L4) - else the customer's
-// tracking link keeps showing the old sailing. The shipment's Person in Charge and Sales Person are
-// told in its chat either way.
+// tracking link keeps showing the old sailing. Since Test Council S1-03 the first writes the ETA too
+// and leaves no old vessel under a week-named sailing, and the second takes the old box's container,
+// Master B/L, booking and dates off it - its departure too, for a shipment that did not sail in the
+// box (Review R1-M1). Taking it off the Master Job is its Person in Charge's, Holiday Cover's or a
+// manager's to ask for (S1-04): the server refuses the move otherwise, naming the shipments. The new
+// sailing's facts are written through each shipment's own rules: one the person may not change is
+// moved and named (Review R1-m9). Its Person in Charge and Sales Person are told in its chat either way.
 export function MoveShipmentModal({ open, onClose, sailing, shipment, several, initialTo, onMove, moving }: MoveShipmentModalProps) {
   const { sailings, isLoading } = useCoLoadingSailings(sailing.serviceId);
   // Cargo is rolled forward, never onto a sailing that has left: only those still to come are offered, the soonest first (Council Outlay 14, A2).
@@ -116,13 +121,13 @@ export function MoveShipmentModal({ open, onClose, sailing, shipment, several, i
             </label>
             <div className="flex flex-col gap-1.5">
               <Checkbox checked={options.copyFacts} onChange={(e) => setOptions((o) => ({ ...o, copyFacts: e.target.checked }))}>
-                Write the new sailing&apos;s vessel, voyage, departure and cut-off to {several && several > 1 ? "the shipments" : "the shipment"}
+                Write the new sailing&apos;s vessel, voyage, departure, cut-off and ETA to {several && several > 1 ? "the shipments" : "the shipment"}
               </Checkbox>
               <Checkbox checked={options.leaveMasterJob} onChange={(e) => setOptions((o) => ({ ...o, leaveMasterJob: e.target.checked }))}>
-                Take {several && several > 1 ? "them" : "it"} off this sailing&apos;s Master Job, if {several && several > 1 ? "they are" : "it is"} on it
+                Take {several && several > 1 ? "them" : "it"} off this sailing&apos;s Master Job, if {several && several > 1 ? "they are" : "it is"} on it, with the old box&apos;s container, Master B/L, booking and dates - and its departure (ATD), as {several && several > 1 ? "they" : "it"} did not sail in it
               </Checkbox>
               <span className={HINT}>
-                Without these the shipment keeps the old vessel and dates, and the customer&apos;s tracking link keeps showing them. Its Person in Charge and Sales Person are told in its chat either way; the customer is told by you.
+                Without these the shipment keeps the old vessel and dates, and the customer&apos;s tracking link keeps showing them. A sailing named by its week gives no vessel yet: the old one is taken off. Off a sailing that has left, the day it left is taken back as the ATD. Only its Handled By, its Holiday Cover or a manager takes a shipment off the Master Job; the new vessel and dates are written where you may change the shipment, and one you may not is moved and named. Its Person in Charge and Sales Person are told in its chat what changed and what to check; the customer is told by you.
               </span>
             </div>
           </>

@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
+vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
+const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn() }));
+vi.mock("~encore/clients", () => ({ customers }));
 import { screeningIssues, screeningStop } from "../lib/haulierScreening";
 import { screeningReasons } from "../lib/consignmentRules";
+import { screeningsOf } from "../services/screeningRead";
 
 // Sanctions screening of hauliers and customers (Owl Council 3, C7).
 describe("a haulier's sanctions screening", () => {
@@ -30,5 +34,36 @@ describe("a haulier's sanctions screening", () => {
     ]);
     expect(screeningReasons({ customer: "clear", haulier: "unread", haulierName: "Bravo" })).toEqual([]);
     expect(screeningReasons(undefined)).toEqual([]);
+  });
+
+  // Review money minor 14: a haulier renamed, or given another VAT number or country, after a clear
+  // screening is due again - and says why, not "over a year old".
+  it("says a haulier changed since its clear screening was changed, still a warning under the code for due again", () => {
+    const [issue] = screeningIssues("changed");
+    expect(issue).toEqual({ code: "screening_due", severity: "warn", message: "Its name, VAT number or country changed after its sanctions screening: screen it again in the Customer Database" });
+    expect(issue!.message).not.toMatch(/year/);
+    expect(screeningStop("changed", "Bravo")).toBeNull();
+    expect(screeningReasons({ customer: "changed", haulier: "due", haulierName: "Bravo" })).toEqual([
+      "Customer: its name, VAT number or country changed after its sanctions screening",
+      "Bravo: its sanctions screening is over a year old",
+    ]);
+  });
+
+  it("reads a screening whose clear result was taken off as changed, and one over a year old as due", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-27T10:00:00Z"));
+    customers._internalScreeningOf.mockResolvedValue({
+      parties: [
+        { id: "h-renamed", companyName: "Bravo Trans", result: "", screenedAt: "2026-11-02T08:00:00.000Z" },
+        { id: "h-old", companyName: "Charlie Cargo", result: "clear", screenedAt: "2025-10-01T08:00:00.000Z" },
+        { id: "h-clear", companyName: "Delta Log", result: "clear", screenedAt: "2026-10-01T08:00:00.000Z" },
+      ],
+    });
+    try {
+      const read = await screeningsOf(["h-renamed", "h-old", "h-clear", "h-unknown"]);
+      expect(Object.fromEntries(read)).toEqual({ "h-renamed": "changed", "h-old": "due", "h-clear": "clear", "h-unknown": "none" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

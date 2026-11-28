@@ -1,24 +1,56 @@
 // The month-end accrual list on the web (Owl Council 2, F10): its groups in words, the default month,
 // the months to pick from and the CSV finance takes away. The server lists; this only words it. Pure.
+// Every currency is said as it is booked (Test Council S2-Q4), with CZK at the estimate's rates beside;
+// each box is in the month of its tax date, and the list says which day it went by (S2-Q1).
 
 import type { interfaces } from "@/lib/api/client";
+import { formatDate } from "@/lib/date";
+import { fmtMoney } from "@/lib/money";
 
 export type AccrualRow = interfaces.MonthAccruals["rows"][number];
 export type AccrualGroup = AccrualRow["group"];
+export type AccrualAmount = AccrualRow["amounts"][number];
+
+/** The groups in the order the list shows them: what is to accrue first, what is only for the record last. */
+export const ACCRUAL_GROUPS: readonly AccrualGroup[] = ["nothing_booked", "part_booked", "incomplete", "to_check", "no_costs", "not_read", "not_sailed", "differs"];
 
 export const ACCRUAL_GROUP_LABEL: Record<AccrualGroup, string> = {
-  nothing_booked: "Estimated, nothing booked",
-  part_booked: "Booked less than estimated",
+  nothing_booked: "Estimated, nothing invoiced",
+  part_booked: "Partly invoiced",
+  incomplete: "Estimate incomplete",
+  // Review 2 money minors 1, 2, 3: nothing to accrue by the list's rule, but a person must look - never "for the record".
+  to_check: "Invoiced, to check",
   no_costs: "No box costs",
-  not_read: "Booked could not be read",
+  not_read: "Invoices could not be read",
+  not_sailed: "Did it sail?",
+  differs: "Invoiced in full, differs from the estimate",
 };
 
 export const ACCRUAL_GROUP_HINT: Record<AccrualGroup, string> = {
-  nothing_booked: "Accrue the estimate: the carrier's invoice is not on the Master Job or the shipments yet.",
-  part_booked: "Accrue the rest: part of the box is booked.",
+  nothing_booked: "Accrue the estimate: no invoice for the box is on its Master Job or its shipments yet.",
+  part_booked:
+    "Accrue the rest: part of the box is invoiced, a cost's invoices are far below its estimate, or part is on Accounts Payable's Expected list. Where no other invoice of a cost will come, tick \"All invoices are in\" on it: nothing more of it is accrued.",
+  incomplete: "What is estimated is invoiced, but a box cost is not set, so what the box costs is not known. Set it, or type 0 where there is none.",
+  to_check:
+    "Nothing of the box costs is accrued here, but each needs a person - the remarks say why. Master Job extras with no invoice yet are accrued nowhere in the app: accrue them by hand where they belong to the month. A cost whose invoices could not be set against its estimate, for want of an exchange rate, may still be short. A cost invoiced in full only with a line on a shipment's own Costs may be entered twice.",
   no_costs: "Nobody has estimated what the box costs: ask for its box costs before the month is closed.",
-  not_read: "What is booked could not be read: open the sailing's Earnings to try again.",
+  not_read: "What is invoiced could not be read: open the sailing's Earnings to try again.",
+  not_sailed: "Nothing is on it and it was never set to Departed, so most likely it did not sail: nothing is accrued. Set it to Departed if it did.",
+  differs:
+    "Nothing to accrue: the invoices are in, or a manager ticked that all of a cost's invoices are in. The difference from the estimate, of price or of exchange rate, is shown for the record and is never accrued.",
 };
+
+/**
+ * The boxes of earlier months still open (Review money M3, the owner's "yes"): a group of their own after the month's,
+ * each with its month and how it stands today.
+ */
+export const EARLIER_LABEL = "Earlier months, still open";
+export const EARLIER_HINT =
+  "Boxes of earlier months that are still not invoiced in full, or that still need a look, as they stand today: what is still to come of them is accrued again this month. Each says the month it is from and how it stands.";
+
+/** The rows of the month's own boxes, and those of earlier months still open (Review money M3): the latter carry `fromMonth`. */
+export const ownRows = (list: Pick<interfaces.MonthAccruals, "rows">): AccrualRow[] => list.rows.filter((r) => !r.fromMonth);
+export const earlierRows = (list: Pick<interfaces.MonthAccruals, "rows">): AccrualRow[] => list.rows.filter((r) => !!r.fromMonth);
 
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
@@ -37,38 +69,251 @@ export function monthChoices(today: string): string[] {
   return Array.from({ length: 12 }, (_, i) => new Date(Date.UTC(y, m - 1 - i, 1)).toISOString().slice(0, 7));
 }
 
-const czk = (a: { czk: number } | null) => (a === null ? "" : a.czk.toFixed(2));
-const eur = (a: { eur: number | null } | null) => (a === null || a.eur === null ? "" : a.eur.toFixed(2));
+const BASIS_WORDS: Record<AccrualRow["accrualBasis"], string> = {
+  arrival: "arrival",
+  eta: "estimated arrival",
+  transit: "arrival from the transit days",
+  atd: "departure",
+  departure: "planned departure",
+  // A sailing that left with no departure date, its shipments carrying no date either (Review 2 money M3): the day it was
+  // set to Departed, else its cut-off, else - nothing to date it by (Review money minor 8) - the running month.
+  stage: "set to Departed",
+  cutoff: "cut-off",
+  none: "no date known",
+};
 
-/** What else a row says, in words: costs not set, a currency left out, a rate that may move, a stage not moved on. */
-export function accrualRemarks(row: AccrualRow): string[] {
+/** What the day that put a box into the month is: "arrival", "estimated arrival", …; an import box with no arrival known says so. */
+export function accrualBasisWords(row: Pick<AccrualRow, "accrualBasis" | "direction">): string {
+  // An API from before the tax-date rule (Test Council S2-Q1) sends no basis: the list read departures then.
+  if (!row.accrualBasis) return "departure";
+  // An import that left with no departure date goes by the day its shipments left (Review money minor 8): no arrival known either.
+  if ((row.accrualBasis === "departure" || row.accrualBasis === "atd") && row.direction !== "export") return "departure: no arrival known";
+  return BASIS_WORDS[row.accrualBasis];
+}
+
+export const BOX_COST_WORDS: Record<AccrualRow["costs"][number]["kind"], string> = { origin: "Origin Costs", ocean: "Ocean Freight", destination: "Destination Costs" };
+
+type AccrualCost = AccrualRow["costs"][number];
+
+/**
+ * What the list offers a manager on one box cost (Review 2 money M2, the owner's answer "Yes, add the tick"), as the
+ * server judges it (api lib/coLoadingInvoicesIn): "All invoices are in" on a cost with an invoice and something still to
+ * accrue - short of its estimate, or estimates still on its Master Job - or one whose tick lapsed; "Undo" on a ticked one.
+ */
+export function invoicesInOffer(cost: AccrualCost): { tick: boolean; undo: boolean } {
+  const ticked = cost.invoicesIn;
+  return { tick: (!ticked || ticked.lapsed) && cost.state === "part" && (cost.booked ?? []).length > 0, undo: !!ticked };
+}
+
+/** A ticked cost on the list: "All invoices are in · Jana Nová · 27.11.2026". */
+export const invoicesInTickedWords = (ticked: NonNullable<AccrualCost["invoicesIn"]>): string => `All invoices are in · ${ticked.byName || "a manager"} · ${formatDate(ticked.at)}`;
+
+/** What is asked before the tick: nothing more of the cost is accrued for the sailing, its difference stays shown. */
+export const invoicesInConfirmWords = (kind: AccrualCost["kind"], sailingName: string): string =>
+  `Nothing more of ${BOX_COST_WORDS[kind]} is accrued for ${sailingName || "this sailing"}. The difference from its estimate stays shown.`;
+
+/** A cost's tick as the list's remarks and the CSV say it: holding, or lapsed since its invoices changed. */
+function invoicesInRemark(cost: AccrualCost): string {
+  const ticked = cost.invoicesIn;
+  if (!ticked) return "";
+  const [label, by, day] = [BOX_COST_WORDS[cost.kind], ticked.byName || "a manager", formatDate(ticked.at)];
+  return ticked.lapsed ? `The invoices of ${label} changed since ${by} ticked All invoices are in on ${day}: tick it again if they are all in` : `${label}: All invoices in (${by}, ${day})`;
+}
+
+const moneyList = (list: readonly interfaces.MoneyIn[]) => list.map((m) => fmtMoney(m.amount, m.currency, true)).join(" + ");
+
+/** A field of a row in each currency it has, as the list prints it: "1,850.00 USD + 9,000.00 CZK"; "" for none. */
+export function currencyWords(row: Pick<AccrualRow, "amounts">, field: keyof Omit<AccrualAmount, "currency">): string {
+  return moneyList((row.amounts ?? []).filter((a) => a[field] !== 0).map((a) => ({ currency: a.currency, amount: a[field] })));
+}
+
+/** What the list's accruals come to in each currency; "" for none. */
+export const toAccrueWords = (list: Pick<interfaces.MonthAccruals, "toAccrueByCurrency">): string => moneyList(list.toAccrueByCurrency ?? []);
+
+/**
+ * How many of the month's own boxes need a look: every row but those invoiced in full for the record - a box to check
+ * among them (Review 2 money minor 3). The earlier months' are counted apart (Review money M3).
+ */
+export const needLookCount = (list: Pick<interfaces.MonthAccruals, "rows">): number => ownRows(list).filter((r) => r.group !== "differs").length;
+
+/** An amount in each currency with CZK beside: "1,850.00 USD + 9,000.00 CZK (46,000.00 CZK)"; the CZK alone with no currency figure. */
+const withCzk = (list: readonly interfaces.MoneyIn[], czk: number) => (list.length > 0 ? `${moneyList(list)} (${fmtMoney(czk, "CZK", true)})` : fmtMoney(czk, "CZK", true));
+
+const boxes = (n: number) => (n === 1 ? "1 box" : `${n} boxes`);
+
+/**
+ * What the list accrues, for the headline: the month's own boxes, and with boxes of earlier months still open both apart
+ * and their sum (Review money M3) - "To accrue: X for November 2026 boxes + Y for 2 boxes of earlier months = Z."
+ */
+export function toAccrueHeadline(list: Pick<interfaces.MonthAccruals, "month" | "toAccrueCzk" | "toAccrueByCurrency"> & Partial<Pick<interfaces.MonthAccruals, "earlier" | "totalToAccrueCzk" | "totalToAccrueByCurrency">>): string {
+  const own = withCzk(list.toAccrueByCurrency ?? [], list.toAccrueCzk);
+  const earlier = list.earlier;
+  if (!earlier || earlier.boxes === 0) return `To accrue: ${own}.`;
+  return `To accrue: ${own} for ${monthWords(list.month)} boxes + ${withCzk(earlier.toAccrueByCurrency ?? [], earlier.toAccrueCzk)} for ${boxes(earlier.boxes)} of earlier months = ${withCzk(
+    list.totalToAccrueByCurrency ?? [],
+    list.totalToAccrueCzk ?? list.toAccrueCzk + earlier.toAccrueCzk,
+  )}.`;
+}
+
+/**
+ * What the list could not look at among the earlier months (Review money M3), in sentences; none when it looked at all:
+ * boxes whose invoices could not be read just now, and sailings older than it looks back to - counted, never dropped.
+ */
+export function earlierNotes(list: Partial<Pick<interfaces.MonthAccruals, "earlier">>): string[] {
+  const earlier = list.earlier;
+  if (!earlier) return [];
   return [
-    row.costsNotSet > 0 ? `${row.costsNotSet === 1 ? "1 cost" : `${row.costsNotSet} costs`} not set` : "",
-    row.missingCurrencies.length > 0 ? `${row.missingCurrencies.join(", ")} left out: no rate` : "",
-    row.ratesProvisional ? "rate may still move" : "",
-    row.stageBehind ? "stage still not Departed" : "",
+    earlier.notJudged > 0 ? `${boxes(earlier.notJudged)} of earlier months could not be judged: ${earlier.notJudged === 1 ? "its" : "their"} invoices could not be read just now. Open the list again in a moment.` : "",
+    earlier.olderNotLookedAt > 0
+      ? `${earlier.olderNotLookedAt === 1 ? "1 sailing" : `${earlier.olderNotLookedAt} sailings`} with a departure before ${formatDate(earlier.from)} ${earlier.olderNotLookedAt === 1 ? "is" : "are"} older than the list looks back and ${earlier.olderNotLookedAt === 1 ? "is" : "are"} not looked at: open ${earlier.olderNotLookedAt === 1 ? "its" : "their"} Earnings if one is still not invoiced in full.`
+      : "",
   ].filter(Boolean);
 }
 
-/** The list as CSV cells: a header, then a line a sailing. Amounts with two decimals, a point for the decimals. */
-export function accrualCells(list: interfaces.MonthAccruals): string[][] {
+/** A box of an earlier month as the list says where it is from (Review money M3): "from October 2026 · Partly invoiced". */
+export const fromMonthWords = (row: Pick<AccrualRow, "fromMonth" | "group">): string => (row.fromMonth ? `from ${monthWords(row.fromMonth)} · ${ACCRUAL_GROUP_LABEL[row.group] ?? row.group}` : "");
+
+/**
+ * A money cell of the list: each currency as booked, with CZK at the estimate's rates under it where that says more;
+ * null for a dash. With no figure in a currency - the invoices could not be read, or an older API - the CZK figure
+ * given is shown, never 0.00 (Review money minor 2).
+ */
+export function moneyCell(inCurrencies: string, value: { czk: number } | null): { main: string; under: string | null } | null {
+  if (!inCurrencies) return value === null ? null : { main: fmtMoney(value.czk, "CZK", true), under: null };
+  return { main: inCurrencies, under: value !== null && !/^[\d,.-]+ CZK$/.test(inCurrencies) ? fmtMoney(value.czk, "CZK", true) : null };
+}
+
+/** The Master Job's extras with no invoice yet of a row, in each currency; "" for none. */
+export const extrasWords = (row: Pick<AccrualRow, "extrasNotInvoiced">): string => moneyList(row.extrasNotInvoiced ?? []);
+
+/**
+ * The Master Job's extras still only estimated on the list (Review money minor 3): no box costs, outside every total
+ * above, and accrued nowhere in the app - neither here nor on Accounts Payable's Expected list, which holds no Master
+ * Job's lines. A sentence for the top of the list; "" when there are none.
+ */
+export function extrasTotalWords(list: Pick<interfaces.MonthAccruals, "rows">): string {
+  const rows = list.rows.filter((r) => (r.extrasNotInvoiced ?? []).length > 0);
+  if (rows.length === 0) return "";
+  const sums = new Map<string, number>();
+  for (const r of rows) for (const m of r.extrasNotInvoiced) sums.set(m.currency, (sums.get(m.currency) ?? 0) + m.amount);
+  const total = moneyList([...sums.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([currency, amount]) => ({ currency, amount })));
+  return `Master Job extras with no invoice yet (demurrage, storage, …): ${total} on ${rows.length === 1 ? "1 box" : `${rows.length} boxes`}. They are no box costs and are outside the figures above: they are accrued nowhere in the app, so accrue them by hand where they belong to the month.`;
+}
+
+/** What else a row says, in words: how each box cost stands, costs not set, a currency left out, a rate that may move, a stage not moved on, freight maybe entered twice, extras not invoiced. */
+export function accrualRemarks(row: AccrualRow): string[] {
+  const costs = row.costs ?? [];
+  // Review money M1: a cost invoiced far below its estimate - one container's invoice, or one supplier's, may be all that
+  // is in - is partly invoiced, and what it is short by is accrued. Said by itself, with that figure.
+  const shortBy = (c: AccrualRow["costs"][number]) => c.shortBy ?? [];
+  const named = (state: AccrualRow["costs"][number]["state"]) =>
+    costs
+      .filter((c) => c.state === state && shortBy(c).length === 0)
+      .map((c) => BOX_COST_WORDS[c.kind])
+      .join(", ");
+  const atMasterJob = costs.filter((c) => c.accruedAtMasterJob).map((c) => BOX_COST_WORDS[c.kind]);
+  const judged = row.group !== "not_read" && row.group !== "not_sailed" && row.group !== "no_costs";
   return [
-    ["Month", "Group", "Service", "Sailing", "Departure", "Containers", "Estimate CZK", "Estimate EUR", "Booked CZK", "Booked EUR", "To accrue CZK", "To accrue EUR", "Remarks"],
-    ...list.rows.map((r) => [
-      list.month,
-      ACCRUAL_GROUP_LABEL[r.group],
-      r.serviceName,
-      r.name,
-      r.departureDate,
-      String(r.containers),
-      czk(r.estimate),
-      eur(r.estimate),
-      czk(r.booked),
-      eur(r.booked),
-      czk(r.toAccrue),
-      eur(r.toAccrue),
-      accrualRemarks(r).join("; "),
-    ]),
+    // Set to Departed before "Departed" asked for the day (Review money minor 8): its month and its rates wait for it.
+    !row.departureDate ? "no departure date: set it on the sailing" : "",
+    // Review money minor 1: the Master Job its shipments are on is not read for this box - it is another sailing's, or
+    // not all of them are on it - so none is.
+    row.masterJobLeftOut === "other_sailing" ? "no Master Job of its own: its shipments are on another sailing's, whose invoices are not read for this box" : "",
+    row.masterJobLeftOut === "not_all" ? "no Master Job of its own, and its shipments are not all on one: no Master Job's invoices are read for this box" : "",
+    // Whose Master Job its shipments are on could not be read just then (Review money minor 1's read failing): not judged.
+    row.masterJobLeftOut === "not_read" ? "its Master Job could not be read: open the list again in a moment" : "",
+    judged && named("invoiced") ? `invoiced: ${named("invoiced")}` : "",
+    judged && named("part") ? `partly invoiced: ${named("part")}` : "",
+    ...(judged ? costs.filter((c) => shortBy(c).length > 0).map((c) => `${BOX_COST_WORDS[c.kind]} invoiced ${moneyList(shortBy(c))} below the estimate: check the last invoice is in`) : []),
+    // Review 2 money minor 1: a house's invoiced line counts toward the cost's invoices - the one the Master Job lacks, or
+    // the same invoice entered twice.
+    ...(judged ? costs.filter((c) => (c.ownInvoiced ?? []).length > 0).map((c) => `${BOX_COST_WORDS[c.kind]}: ${moneyList(c.ownInvoiced)} of its invoices is on the shipments' own Costs - check it is not entered twice`) : []),
+    // Review 2 money minor 2: invoices not set against their estimate for want of a rate - it may still be short.
+    ...(judged
+      ? costs
+          .filter((c) => c.unvalued)
+          .map((c) => `${BOX_COST_WORDS[c.kind]}: not set against its estimate - ${row.ratesNotRead ? "the exchange rates could not be read just now, open the list again" : "no exchange rate"}: it may still be short`)
+      : []),
+    // Review 2 money M2: a manager's "All invoices are in" of a cost - who and when - or that its invoices changed since.
+    ...(judged ? costs.map(invoicesInRemark) : []),
+    atMasterJob.length > 0 ? `${atMasterJob.join(", ")} not set on the sailing: accrued at the Master Job's estimate` : "",
+    row.costsNotSet > 0 ? `${row.costsNotSet === 1 ? "1 cost" : `${row.costsNotSet} costs`} not set` : "",
+    row.missingCurrencies.length > 0 ? `${row.missingCurrencies.join(", ")} left out of CZK: no rate` : "",
+    row.ratesProvisional ? "rate may still move" : "",
+    row.stageBehind ? "stage still not Departed" : "",
+    (row.alsoOwn ?? []).length > 0 ? `also on the shipments' own Costs: ${moneyList(row.alsoOwn)} - check it is not entered twice` : "",
+    // Review money minor 3: no box cost, and on no list that accrues: Accounts Payable's Expected list holds no Master Job's lines.
+    (row.extrasNotInvoiced ?? []).length > 0 ? `Master Job extras not invoiced (demurrage, storage, …): ${moneyList(row.extrasNotInvoiced)} - no box costs, outside the box's total and accrued nowhere in the app` : "",
+  ].filter(Boolean);
+}
+
+const fixed = (v: number) => v.toFixed(2);
+const czk = (a: { czk: number } | null) => (a === null ? "" : a.czk.toFixed(2));
+
+/**
+ * The list as CSV cells: a header, then a line for each sailing and currency (Test Council S2-Q4), so
+ * an accrual is booked in its own currency; a sailing with no amount gets one line with no currency.
+ * The Master Job's extras with no invoice yet have a column of their own, outside the box's figures
+ * (Review money minor 3), with a line for their currency where the box has none in it. The sailing's
+ * own figures in CZK, its difference from the estimate and its remarks stand on its first line only,
+ * so a column adds up. Amounts with two decimals, a point for the decimals.
+ */
+export function accrualCells(list: interfaces.MonthAccruals): string[][] {
+  const head = [
+    "Month",
+    "Group",
+    "Service",
+    "Sailing",
+    "Direction",
+    "Accrued by",
+    "Date",
+    // Review money M3: the month of the box's tax date - an earlier month's for a box still open, carried on.
+    "Box's month",
+    "Containers",
+    "Currency",
+    "Estimate",
+    "Invoiced",
+    "On AP's Expected",
+    "To accrue",
+    "Master Job extras, accrued nowhere",
+    "Sailing to accrue CZK",
+    "Sailing difference CZK",
+    "Remarks",
+  ];
+  return [
+    head,
+    ...list.rows.flatMap((r) => {
+      const extras = r.extrasNotInvoiced ?? [];
+      const currencies = [...new Set([...(r.amounts ?? []).map((a) => a.currency), ...extras.map((m) => m.currency)])].sort((a, b) => a.localeCompare(b));
+      const lines: ({ a: AccrualAmount; extra: number } | null)[] =
+        currencies.length > 0
+          ? currencies.map((currency) => ({
+              a: (r.amounts ?? []).find((a) => a.currency === currency) ?? { currency, estimate: 0, booked: 0, onExpected: 0, toAccrue: 0 },
+              extra: extras.filter((m) => m.currency === currency).reduce((sum, m) => sum + m.amount, 0),
+            }))
+          : [null];
+      return lines.map((line, i) => [
+        list.month,
+        r.fromMonth ? `${EARLIER_LABEL}: ${ACCRUAL_GROUP_LABEL[r.group] ?? r.group}` : (ACCRUAL_GROUP_LABEL[r.group] ?? r.group),
+        r.serviceName,
+        r.name,
+        r.direction ?? "",
+        accrualBasisWords(r),
+        // A box with no date at all is listed in the running month (Review money minor 8): no day to give.
+        r.accrualBasis === "none" ? "" : (r.accrualDate ?? r.departureDate ?? ""),
+        r.fromMonth ?? list.month,
+        String(r.containers),
+        line?.a.currency ?? "",
+        line ? fixed(line.a.estimate) : "",
+        line ? fixed(line.a.booked) : "",
+        line ? fixed(line.a.onExpected) : "",
+        line ? fixed(line.a.toAccrue) : "",
+        line ? fixed(line.extra) : "",
+        i === 0 ? czk(r.toAccrue) : "",
+        i === 0 ? czk(r.variance ?? null) : "",
+        i === 0 ? accrualRemarks(r).join("; ") : "",
+      ]);
+    }),
   ];
 }
 

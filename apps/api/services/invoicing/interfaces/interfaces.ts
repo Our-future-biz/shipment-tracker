@@ -2053,12 +2053,48 @@ export interface CoLoadingMoneyJob {
   estimatedDeparture: string | null;
   actualArrival: string | null;
   actualDeparture: string | null;
+  /**
+   * The direction of the service of the sailing it is on ("import" | "export"): at which end of the route a local line
+   * of the box is, so its own box lines are sorted as the sailing's Master Job's are (Review money minor 15). Its own
+   * trade direction where left out. Its rates still follow its own trade direction.
+   */
+  boxDirection?: string;
+}
+
+/**
+ * A Co-Loading box's buying lines summed (Test Council S2-01): by the box cost they stand for - Origin
+ * Costs, Ocean Freight, Destination Costs, or an "extra" the box estimate never includes (demurrage,
+ * detention, storage, waiting, an inspection, customs) - by whether the supplier's invoice is in, and by
+ * currency (lib/coLoadingMoney boxKindOf).
+ */
+export interface CoLoadingBoxLine {
+  kind: "origin" | "ocean" | "destination" | "extra";
+  /** The supplier's invoice is in: a real cost is filled in, or the line is on a supplier invoice. Else it is an estimate only. */
+  booked: boolean;
+  currency: string;
+  /** In that currency: the real cost once filled in, else the estimate. */
+  amount: number;
+}
+
+/** A Co-Loading sailing's Master Job whose cost lines its box's booking reads, with what says at which end a local line is: its service's direction and mode. */
+export interface CoLoadingMasterJobAsked {
+  masterJobId: string;
+  /** "import" | "export" */
+  direction: string;
+  /** sea_lcl | sea_fcl | air | rail | road */
+  mode: string;
+}
+
+/** A Master Job's cost lines as a Co-Loading box's booking reads them (lib/coLoadingMoney masterJobBoxLines). */
+export interface CoLoadingMasterJobLines {
+  masterJobId: string;
+  lines: CoLoadingBoxLine[];
 }
 
 /** One shipment's money as a Co-Loading sailing's Earnings tab reads it (lib/coLoadingMoney), in CZK at its own rates. */
 export interface CoLoadingMoneyItem {
   shipmentId: string;
-  /** Its selling rows ticked "Invoice". */
+  /** Its selling rows ticked "Invoice"; a row that passes a Master Job's extra on counts by what it earns over the extra's cost (Test Council S2-02). */
   sellingCzk: number;
   /** Of that, the rows an open invoice was made from. */
   invoicedCzk: number;
@@ -2070,8 +2106,12 @@ export interface CoLoadingMoneyItem {
   ownBoxCzk: number;
   /** Its shares of a master job's costs: NOT counted in Earnings either. */
   masterJobCzk: number;
-  /** Its selling rows that pass a master job's cost on (sold at cost, or copied from a share): NOT counted in selling, as their cost is not counted either. */
+  /** Its selling rows that pass a Master Job's extra on (sold at cost, or copied from a share of an extra): counted in sellingCzk only by what they earn over that cost. */
   passedOnCzk: number;
+  /** What the Master Job's shares they pass on cost: taken off them in sellingCzk. */
+  passedOnCostCzk: number;
+  /** Its own buying lines of the box's kinds (those in ownBoxCzk), summed by kind, by whether their invoice is in and by currency (Test Council S2-01). */
+  ownBoxLines: CoLoadingBoxLine[];
   /** How many selling rows with a value are ticked "Invoice", and how many are not ticked. */
   sellingLines: number;
   untickedLines: number;

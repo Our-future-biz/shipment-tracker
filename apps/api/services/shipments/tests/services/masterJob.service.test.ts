@@ -5,10 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => ({
   customers: { customerGet: vi.fn() },
-  invoicing: { _internalMasterJobShipmentLeft: vi.fn() },
+  // The master job's split as Invoicing has it, read after a house left it (Test Council S1-Q4).
+  invoicing: { _internalMasterJobShipmentLeft: vi.fn(), invoicingMasterJobCosts: vi.fn() },
   // Which houses' warehouse work is in Warehouse Concept (Owl Council 2, L9); none unless a test says so.
   warehouseConcept: { _internalSwitchedJobs: vi.fn() },
 }));
+// The line asking to process the split again goes into the leaving house's chat.
+vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: vi.fn() } }));
+vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async (companyID: string) => ({ userID: "u-system", companyID, role: "user" }) }));
 vi.mock("encore.dev/log", () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock("../../repositories/cargoDimension.repository", () => ({ cargoDimensionRepository: { listByShipmentIds: vi.fn(async () => []) } }));
 vi.mock("../../repositories/cargoItem.repository", () => ({ cargoItemRepository: { listByShipmentIds: vi.fn(async () => []) } }));
@@ -24,11 +28,14 @@ vi.mock("../../services/shipment.service", () => ({ shipmentService: { update: v
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: vi.fn(), userEmailOf: vi.fn() }));
 
 import { customers, invoicing, warehouseConcept } from "~encore/clients";
+import { shipmentCommentRepository } from "../../repositories/shipmentComment.repository";
+import { resplitNotice } from "../../lib/masterJobResplit";
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import { companyUsers, userEmailOf } from "../../../../lib/companyUsers";
 import { masterJobRepository } from "../../repositories/masterJob.repository";
 import { shipmentRepository } from "../../repositories/shipment.repository";
 import { containerRepository } from "../../repositories/container.repository";
+import { masterJobContainerRepository } from "../../repositories/masterJobContainer.repository";
 import { masterJobHouseKindsRepository } from "../../repositories/masterJobHouseKinds.repository";
 import { MASTER_JOB_PEOPLE_REFUSAL, masterJobService } from "../../services/masterJob.service";
 import { shipmentService } from "../../services/shipment.service";
@@ -488,7 +495,28 @@ describe("attaching a shipment to a master job", () => {
     (containerRepository as unknown as Record<string, unknown>).listByShipmentId = vi.fn(async () => []);
     service.update = vi.fn();
     await (masterJobService as unknown as { syncShipment: (id: string, c: string, u: string) => Promise<void> }).syncShipment(S, COMPANY, USER);
-    expect(service.update).toHaveBeenCalledWith(S, COMPANY, expect.objectContaining({ etaWarehouse: "2026-11-24" }), USER, undefined, "master_job");
+    // No container list is sent, so no cargo is asked to stay either.
+    expect(service.update).toHaveBeenCalledWith(S, COMPANY, expect.objectContaining({ etaWarehouse: "2026-11-24" }), USER, undefined, "master_job", undefined, { keepCargoOfRemovedContainers: false });
+  });
+
+  it("keeps a house's cargo lines when the Master Job takes a container off it (Review 2, the R1-M3 harm by this path)", async () => {
+    shipments.getByIdForCompany = vi.fn(async () => ({ id: S, masterJobId: NEW }));
+    repository.getByIdForCompany.mockResolvedValue(record({ id: NEW, loadType: "Consolidation" }) as never);
+    // The house holds two of the Master Job's containers; the Master Job now assigns it only the first.
+    const row = (id: string, containerNumber: string) => ({ id, containerNumber, sealNumber: "", type: "40' HC", teu: "2", packages: "", packageType: "", grossWeight: "", volume: "" });
+    (containerRepository as unknown as Record<string, unknown>).listByShipmentId = vi.fn(async () => [row("c1", "MSKU1234565"), row("c2", "TGHU7654329")]);
+    const containers = masterJobContainerRepository as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    const before = containers.listByMasterJobId;
+    containers.listByMasterJobId = vi.fn(async () => [
+      { containerNumber: "MSKU1234565", sealNumber: "", type: "40' HC", shipmentIds: [S] },
+      { containerNumber: "TGHU7654329", sealNumber: "", type: "40' HC", shipmentIds: [] },
+    ]);
+    service.update = vi.fn();
+    await (masterJobService as unknown as { syncShipment: (id: string, c: string, u: string) => Promise<void> }).syncShipment(S, COMPANY, USER);
+    containers.listByMasterJobId = before;
+    const call = service.update.mock.calls[0]!;
+    expect((call[2] as { containers: { containerNumber: string }[] }).containers.map((c) => c.containerNumber)).toEqual(["MSKU1234565"]);
+    expect(call[7]).toEqual({ keepCargoOfRemovedContainers: true });
   });
 });
 
@@ -541,6 +569,64 @@ describe("linking several shipments to a master job at once", () => {
     expect(service.linkMasterJob).toHaveBeenCalledTimes(2);
     // They left their old master job, so it gives up their share of its costs.
     expect(leftShare).toHaveBeenCalledWith({ masterJobId: OLD });
+  });
+});
+
+describe("a house leaving a master job whose costs were split (Test Council S1-Q4 (b))", () => {
+  const S = "00000000-0000-0000-0000-0000000000s1";
+  const OLD = "00000000-0000-0000-0000-0000000000m0";
+  const shipments = shipmentRepository as unknown as Record<string, ReturnType<typeof vi.fn>>;
+  const service = shipmentService as unknown as Record<string, ReturnType<typeof vi.fn>>;
+  const split = (written: number, inSync: boolean) => ({ split: { written, inSync, sellingOnInvoices: 0, billedKept: [] } });
+  const post = vi.mocked(shipmentCommentRepository.createForCompany);
+
+  beforeEach(() => {
+    shipments.getByIdForCompany = vi.fn(async () => ({ id: S, jobNumber: "CZLCL00000299", masterJobId: OLD }));
+    service.unlinkMasterJob = vi.fn(async () => ({ id: S, masterJobId: null }));
+    vi.spyOn(masterJobService as never, "unassignFromContainers" as never).mockResolvedValue(undefined as never);
+    repository.getByIdForCompany.mockResolvedValue(record({ id: OLD, mczNumber: "MCZCONSOL00000030", personInCharge: "petra@cto.cz", holidayCover: "" }) as never);
+    vi.mocked(companyUsers).mockResolvedValue([{ id: "u-petra", email: "petra@cto.cz", displayName: "Petra" }]);
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("asks the master job's Handled By to process the split again, in the chat of the house that left, as the one who took it off", async () => {
+    vi.mocked(invoicing.invoicingMasterJobCosts).mockResolvedValue(split(3, false) as never);
+    await masterJobService.detachShipment(S, COMPANY, USER);
+    // Its share is taken off first: what the split still holds is read after that.
+    expect(invoicing._internalMasterJobShipmentLeft).toHaveBeenCalledWith({ masterJobId: OLD });
+    expect(invoicing.invoicingMasterJobCosts).toHaveBeenCalledWith({ masterJobId: OLD });
+    expect(post).toHaveBeenCalledWith(COMPANY, {
+      shipmentId: S,
+      authorId: USER,
+      message: expect.stringContaining("CZLCL00000299 left Master Job MCZCONSOL00000030, whose costs were split into shares."),
+      mentionedUserIds: ["u-petra"],
+    });
+  });
+
+  it("says nothing when the costs were never split, or the split still holds without it", async () => {
+    vi.mocked(invoicing.invoicingMasterJobCosts).mockResolvedValue(split(0, false) as never);
+    await masterJobService.detachShipment(S, COMPANY, USER);
+    vi.mocked(invoicing.invoicingMasterJobCosts).mockResolvedValue(split(4, true) as never);
+    await masterJobService.detachShipment(S, COMPANY, USER);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("takes the house off all the same when the split cannot be read, and writes as the company when no person is named", async () => {
+    vi.mocked(invoicing.invoicingMasterJobCosts).mockRejectedValue(new Error("invoicing down"));
+    await masterJobService.detachShipment(S, COMPANY);
+    expect(service.unlinkMasterJob).toHaveBeenCalledWith(S, COMPANY);
+    expect(post).not.toHaveBeenCalled();
+    vi.mocked(invoicing.invoicingMasterJobCosts).mockResolvedValue(split(2, false) as never);
+    await masterJobService.detachShipment(S, COMPANY);
+    expect(post).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ authorId: "u-system" }));
+  });
+
+  it("tags the master job's people, never the one who took the house off", () => {
+    const users = [{ id: "u-petra", email: "petra@cto.cz", displayName: "Petra" }, { id: "u-eva", email: "eva@cto.cz", displayName: "" }];
+    const notice = resplitNotice({ jobNumber: "CZLCL00000299" }, { mczNumber: "MCZCONSOL00000030", personInCharge: "petra@cto.cz", holidayCover: "eva@cto.cz — Eva" }, users, "u-petra");
+    expect(notice.tagged.map((u) => u.id)).toEqual(["u-eva"]);
+    expect(notice.message.split("\n")[1]).toBe("Process the split again on MCZCONSOL00000030's Costs Breakdown.");
   });
 });
 

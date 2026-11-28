@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isScreeningHit, isUnscreened, screeningRefusal, screeningState, SCREENING_STATE_ORDER } from "../screening";
+import { isScreeningHit, isUnscreened, screeningChangedSince, screeningCountry, screeningLapses, screeningNameKey, screeningRefusal, screeningState, SCREENING_STATE_ORDER } from "../screening";
 
 // Sanctions screening of a party (Owl Council 2, C9): the app keeps the word of who checked.
 
@@ -25,11 +25,64 @@ describe("where a party stands", () => {
     expect(screeningState({ result: "ok", screenedAt: "2026-11-20T00:00:00Z" }, today)).toBe("none");
   });
 
+  it("is due again within the year once the clear result was taken off by a rename or another VAT number (Test Council S2-14)", () => {
+    expect(screeningState({ result: "", screenedAt: "2026-11-02T09:00:00Z" }, today)).toBe("due");
+  });
+
   it("is read the most pressing first: a match, a possible match, not screened, due, clear", () => {
     expect(SCREENING_STATE_ORDER).toEqual(["match", "possible_match", "none", "due", "clear"]);
     expect(["match", "possible_match"].every((s) => isScreeningHit(s as never))).toBe(true);
     expect(["none", "due"].every((s) => isUnscreened(s as never))).toBe(true);
     expect(isScreeningHit("clear") || isUnscreened("clear")).toBe(false);
+  });
+});
+
+describe("a change of a company that makes its clear screening due again (Test Council S2-14)", () => {
+  const clear = { screeningResult: "clear", companyName: "ABC Trading Ltd", dic: "CZ12345678" };
+
+  it("is a new name or another VAT number in place of the one it had", () => {
+    expect(screeningLapses(clear, { companyName: "XYZ Holding Ltd" })).toBe(true);
+    expect(screeningLapses(clear, { dic: "CZ87654321" })).toBe(true);
+    expect(screeningLapses(clear, { companyName: "ABC Trading Ltd", dic: "SK2020123456" })).toBe(true);
+  });
+
+  it("is not the same name written another way, a VAT number added or the same one sent again", () => {
+    expect(screeningLapses(clear, { companyName: "  abc trading ltd. " })).toBe(false);
+    expect(screeningLapses({ ...clear, companyName: "Novák s.r.o." }, { companyName: "Novak s. r. o." })).toBe(false);
+    expect(screeningLapses(clear, { dic: "CZ 1234 5678" })).toBe(false);
+    expect(screeningLapses({ ...clear, dic: "" }, { dic: "CZ12345678" })).toBe(false);
+    expect(screeningLapses(clear, {})).toBe(false);
+  });
+
+  it("leaves a match, a possible match and a company never screened as they are", () => {
+    for (const screeningResult of ["match", "possible_match", ""]) expect(screeningLapses({ ...clear, screeningResult }, { companyName: "XYZ Holding Ltd" })).toBe(false);
+  });
+
+  it("tells a screening due again for a change of the company from one due for its age (Review money minor 14)", () => {
+    expect(screeningChangedSince({ result: "", screenedAt: "2026-11-02T09:00:00Z" })).toBe(true);
+    expect(screeningChangedSince({ result: "clear", screenedAt: "2024-01-01T09:00:00Z" })).toBe(false);
+    expect(screeningChangedSince({ result: "", screenedAt: null })).toBe(false);
+    expect(screeningChangedSince(null)).toBe(false);
+  });
+
+  it("reads a country by its code, a blank one as CZ, as the Customer Database does (Review money minor 11)", () => {
+    expect(screeningCountry(" de ")).toBe("DE");
+    expect(screeningCountry("")).toBe("CZ");
+    expect(screeningCountry("CZ")).toBe(screeningCountry(" "));
+  });
+});
+
+describe("a name typed by hand, as a screening finds it again (Test Council S2-Q3, Review money M2)", () => {
+  it("is trimmed, its spaces as one and in lower case - nothing else: a name written another way is another name", () => {
+    expect(screeningNameKey("  Ningbo   Tools Co., LTD. ")).toBe("ningbo tools co., ltd.");
+    expect(screeningNameKey("Ningbo Tools")).toBe("ningbo tools");
+    expect(screeningNameKey("Ningbo Tools Co Ltd")).not.toBe(screeningNameKey("Ningbo Tools Co., Ltd."));
+  });
+
+  it("is a hit only for a match or a possible match, whatever else a reader keeps", () => {
+    expect(isScreeningHit("changed")).toBe(false);
+    expect(isScreeningHit("unread")).toBe(false);
+    expect(isScreeningHit("match")).toBe(true);
   });
 });
 

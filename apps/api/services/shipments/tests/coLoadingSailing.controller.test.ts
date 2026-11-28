@@ -4,13 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // user comes from a stubbed getAuthData. The role check itself (lib/rbac requireRole) is the real one.
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const who = vi.hoisted(() => ({ role: "user" }));
-const roll = vi.hoisted(() => ({ move: vi.fn() }));
-const service = vi.hoisted(() => ({ earnings: vi.fn(), profits: vi.fn(), saveBoxCosts: vi.fn(), boxCostChanges: vi.fn(), utilization: vi.fn(), page: vi.fn(), list: vi.fn(), setDetails: vi.fn(), linkShipments: vi.fn() }));
+const roll = vi.hoisted(() => ({ move: vi.fn(), link: vi.fn(), remove: vi.fn(), mark: vi.fn() }));
+const departure = vi.hoisted(() => ({ setStage: vi.fn(), preview: vi.fn() }));
+const service = vi.hoisted(() => ({ earnings: vi.fn(), profits: vi.fn(), saveBoxCosts: vi.fn(), setInvoicesIn: vi.fn(), boxCostChanges: vi.fn(), utilization: vi.fn(), page: vi.fn(), list: vi.fn(), setDetails: vi.fn(), linkShipments: vi.fn() }));
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: COMPANY, role: who.role }) }));
 // The copy to shipments goes through the shipment service, which needs the database: a stand-in keeps this file to the controller.
 vi.mock("../services/coLoadingCopy.service", () => ({ coLoadingCopyService: { facts: vi.fn(), copy: vi.fn() } }));
-vi.mock("../services/coLoadingRoll.service", () => ({ coLoadingRollService: roll, coLoadingDepartureService: { setStage: vi.fn() } }));
+vi.mock("../services/coLoadingRoll.service", () => ({ coLoadingRollService: roll, coLoadingDepartureService: departure }));
 // The checklist, note and history read the database: a stand-in, as for the copy.
 vi.mock("../services/coLoadingMasterJob.service", () => ({ coLoadingMasterJobService: { get: vi.fn(), create: vi.fn(), link: vi.fn(), unlink: vi.fn(), putOn: vi.fn() } }));
 vi.mock("../services/coLoadingNotices.service", () => ({ coLoadingNoticesService: { list: vi.fn(), record: vi.fn() } }));
@@ -31,6 +32,8 @@ const MANAGERS_ONLY: [keyof typeof controller, keyof typeof service, Record<stri
   ["coLoadingSailingEarnings", "earnings", {}],
   ["coLoadingSailingProfits", "profits", {}],
   ["coLoadingSailingBoxCostsSave", "saveBoxCosts", { containerNo: 1, lines }],
+  // A manager's "All invoices are in" of a box cost (Review 2 money M2).
+  ["coLoadingSailingInvoicesIn", "setInvoicesIn", { kind: "ocean", confirmed: true, invoiced: [{ currency: "USD", amount: 1300 }] }],
   ["coLoadingSailingBoxCostChanges", "boxCostChanges", {}],
 ];
 
@@ -69,7 +72,19 @@ describe("a sailing's money, asked for over the API", () => {
   it("saves box costs as the caller, with what the dialog showed", async () => {
     who.role = "manager";
     await call("coLoadingSailingBoxCostsSave", { containerNo: 1, lines, expected: lines });
-    expect(service.saveBoxCosts).toHaveBeenCalledWith("s1", 1, lines, lines, expect.objectContaining({ userID: "u1", companyID: COMPANY, role: "manager" }));
+    expect(service.saveBoxCosts).toHaveBeenCalledWith("s1", 1, lines, lines, expect.objectContaining({ userID: "u1", companyID: COMPANY, role: "manager" }), false);
+  });
+
+  it("ticks \"All invoices are in\" as the caller, with the cost and the invoices the person saw (Review 2 money M2)", async () => {
+    who.role = "manager";
+    await call("coLoadingSailingInvoicesIn", { kind: "ocean", confirmed: false, invoiced: [{ currency: "USD", amount: 1300 }] });
+    expect(service.setInvoicesIn).toHaveBeenCalledWith("s1", "ocean", false, [{ currency: "USD", amount: 1300 }], expect.objectContaining({ userID: "u1", companyID: COMPANY, role: "manager" }));
+  });
+
+  it("hands \"Confirm as they are\" on only when asked for (Test Council S2-05)", async () => {
+    who.role = "manager";
+    await call("coLoadingSailingBoxCostsSave", { containerNo: 1, lines, expected: lines, confirm: true });
+    expect(service.saveBoxCosts).toHaveBeenLastCalledWith("s1", 1, lines, lines, expect.objectContaining({ userID: "u1" }), true);
   });
 
   it("lets everyone read what carries no money: the sailing, its list and its box utilization", async () => {
@@ -86,7 +101,33 @@ describe("a sailing's money, asked for over the API", () => {
     who.role = "user";
     const shipmentIds = Array.from({ length: 250 }, (_, i) => `id-${i}`);
     await call("coLoadingSailingLinkShipments", { shipmentIds });
-    expect(service.linkShipments).toHaveBeenCalledWith("s1", shipmentIds, expect.objectContaining({ companyID: COMPANY }), undefined);
+    // Through the roll's link: one linked Loaded to a sailing that has left takes the day it left (Test Council S1-07).
+    expect(roll.link).toHaveBeenCalledWith("s1", shipmentIds, expect.objectContaining({ companyID: COMPANY }), undefined, undefined);
+    await call("coLoadingSailingLinkShipments", { shipmentIds: ["a"], reason: "Forgot to link", loadState: "loaded" });
+    expect(roll.link).toHaveBeenLastCalledWith("s1", ["a"], expect.anything(), "Forgot to link", "loaded");
+  });
+
+  it("hands a stage change on with all it carries, and a removal or a mark with the Master Job tick (Test Council S1)", async () => {
+    who.role = "user";
+    // The houses to take off and those said to have sailed, as the dialog showed them (Review R1-M2).
+    await call("coLoadingSailingStage", { stage: "departed", markLoaded: true, unmarked: 2, actualDeparture: "2026-11-25", leaveMasterJobIds: ["h1"], sailedInBoxIds: ["h2"], screeningReason: "Cleared by compliance" });
+    expect(departure.setStage).toHaveBeenCalledWith(
+      "s1",
+      "departed",
+      { markLoaded: true, unmarkedSeen: 2, actualDeparture: "2026-11-25", writeAtd: undefined, replaceAtd: undefined, leaveMasterJobIds: ["h1"], sailedInBoxIds: ["h2"], clearAtd: undefined, screeningReason: "Cleared by compliance" },
+      expect.objectContaining({ userID: "u1", companyID: COMPANY, role: "user" }),
+    );
+    await call("coLoadingSailingUnlinkShipment", { shipmentId: "a", reason: "Cargo not ready", leaveMasterJob: true });
+    expect(roll.remove).toHaveBeenLastCalledWith("s1", ["a"], "Cargo not ready", true, expect.anything(), true);
+    await call("coLoadingSailingUnlinkShipments", { shipmentIds: ["a", "b"], reason: "Shipper cancelled" });
+    expect(roll.remove).toHaveBeenLastCalledWith("s1", ["a", "b"], "Shipper cancelled", false, expect.anything());
+    await call("coLoadingSailingLoadStates", { shipmentIds: ["a"], state: "short_shipped", leaveMasterJob: true });
+    expect(roll.mark).toHaveBeenLastCalledWith("s1", ["a"], "short_shipped", true, expect.objectContaining({ role: "user" }));
+    await call("coLoadingSailingDeparture");
+    expect(departure.preview).toHaveBeenCalledWith("s1", expect.objectContaining({ companyID: COMPANY }), { actualDeparture: undefined, markLoaded: undefined, replaceAtd: undefined, leaveMasterJobIds: undefined, sailedInBoxIds: undefined });
+    // What Departed would write for the day, ticks and answers the dialog holds (Review R1-m10).
+    await call("coLoadingSailingDeparture", { actualDeparture: "2026-11-25", markLoaded: true, replaceAtd: true, leaveMasterJobIds: ["h1"], sailedInBoxIds: ["h2"] });
+    expect(departure.preview).toHaveBeenLastCalledWith("s1", expect.anything(), { actualDeparture: "2026-11-25", markLoaded: true, replaceAtd: true, leaveMasterJobIds: ["h1"], sailedInBoxIds: ["h2"] });
   });
 
   it("hands the hand-over note on with the note the screen showed, and none when the request leaves it out", async () => {

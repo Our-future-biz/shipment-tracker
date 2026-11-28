@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
-import { boxOverNotice } from "../lib/coLoadingBoxOverNotice";
+import { boxOverNotice, dangerousSinceLinkedNotice } from "../lib/coLoadingBoxOverNotice";
 import { boxIsOver, overStep, overWords, sinceLinked, sinceLinkedWords } from "../lib/coLoadingCargoChange";
 
 describe("cargo changed since linked (Council Outlay 14, C4)", () => {
@@ -55,5 +55,30 @@ describe("cargo changed since linked (Council Outlay 14, C4)", () => {
     const own = boxOverNotice(shipment, { name: "WEEK 51", createdById: "u-pic" }, users, over, { ...cargo, change: null }, "u-pic");
     expect(own.tagged.map((u) => u.id)).toEqual(["u-cover"]);
     expect(own.message).toContain("counts 4,750 kg · 6.4 cbm in the box.");
+  });
+});
+
+describe("dangerous goods declared after linking, worded by where the sailing stands (Test Council S1-11)", () => {
+  const users = [
+    { id: "u-pic", email: "pic@x.cz", displayName: "Jana Nová" },
+    { id: "u-maker", email: "maker@x.cz", displayName: "Petr Malý" },
+  ];
+  const managers = [{ id: "u-boss", email: "boss@x.cz", displayName: "Eva Šéfová" }];
+  const shipment = { jobNumber: "CZLCL1", personInCharge: "pic@x.cz", holidayCover: "" };
+  const notice = (stage: string) => dangerousSinceLinkedNotice(shipment, { name: "WEEK 51", createdById: "u-maker", stage }, users, ["UN 1263 · class 3"], "u-other", managers);
+
+  it("asks for the check before closing while the sailing is open, and before stuffing once it is closed", () => {
+    expect(notice("open").message.split("\n")[1]).toBe("Check that the box and the service take it, and that its dangerous goods declaration is in hand, before the sailing is closed for cargo.");
+    expect(notice("closed").message.split("\n")[1]).toBe("The sailing is closed for cargo: check that the box and the service take it, and that its dangerous goods declaration is in hand, before the box is stuffed.");
+    // The managers are not told while there is still time.
+    expect(notice("closed").tagged.map((u) => u.id)).toEqual(["u-pic", "u-maker"]);
+  });
+
+  it("says the box sailed with it, and tags the managers too, once it has left", () => {
+    for (const stage of ["departed", "arrived", "devanned"]) {
+      const left = notice(stage);
+      expect(left.message.split("\n")[1]).toBe("The box has sailed with dangerous goods it was not declared with: tell the carrier and the manager now.");
+      expect(left.tagged.map((u) => u.id)).toEqual(["u-pic", "u-maker", "u-boss"]);
+    }
   });
 });

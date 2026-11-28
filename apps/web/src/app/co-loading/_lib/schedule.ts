@@ -67,6 +67,19 @@ export function scheduleOf(serviceName: string, sailings: readonly ScheduleSaili
 
 export const SCHEDULE_NOTE = "Planned dates; they may change with the carrier. The cut-off is the day the cargo must be at our warehouse.";
 
+/**
+ * What "Schedule to send" shows (Test Council S2-10): the sailings while they are still being read
+ * are "loading", a read that failed is "failed" - never "no sailing is open for booking", which a
+ * salesperson could pass on to a customer - and only a read list with nothing bookable is "empty".
+ * Sailings already read stay shown while they are read again.
+ */
+export function scheduleView(read: { isLoading: boolean; isError: boolean }, schedule: Schedule): "loading" | "failed" | "empty" | "rows" {
+  if (schedule.rows.length > 0) return "rows";
+  if (read.isLoading) return "loading";
+  if (read.isError) return "failed";
+  return "empty";
+}
+
 /** The schedule as plain text, for an e-mail. */
 export function scheduleText(s: Schedule): string {
   const lines = [s.title, ...(s.route ? [s.route] : []), `As of ${s.madeOn}`, ""];
@@ -76,5 +89,16 @@ export function scheduleText(s: Schedule): string {
   return lines.join("\n");
 }
 
-/** "Import_from_Shanghai_schedule_2026-11-26" */
-export const scheduleFileName = (serviceName: string, today: string) => `${serviceName.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "")}_schedule_${today}`;
+/**
+ * "Import_from_Shanghai_schedule_2026-11-26". Czech letters lose their accents first, as the load
+ * list's file name does (Test Council S2-11): "Import ze Šanghaje" is "Import_ze_Sanghaje_...", not
+ * "Import_ze_anghaje_...".
+ */
+export const scheduleFileName = (serviceName: string, today: string) => {
+  const name = serviceName
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^A-Za-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return [name, "schedule", today].filter(Boolean).join("_");
+};

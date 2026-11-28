@@ -3,7 +3,7 @@ import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { mainSearchInput } from "../../../lib/mainSearch";
 import { requireRole } from "../../../lib/rbac";
-import type { BoxCostChange, BoxUtilization, CoLoadingBoard, CoLoadingSailingItem, SearchCoLoadingItem, SearchMasterJobsRequest, SailingEarnings, SailingLog, SailingMasterJob, SailingMoveResult, SailingProfit, SailingCopyResult, SailingCustomerNotices, SailingPlanCargo, SailingRemovedShipment, SailingShipmentFacts, ShipmentSailing } from "../interfaces/interfaces";
+import type { BoxCostChange, BoxUtilization, CoLoadingBoard, CoLoadingSailingItem, SearchCoLoadingItem, SearchMasterJobsRequest, SailingDeparture, SailingEarnings, SailingLog, SailingMasterJob, SailingMoveResult, SailingProfit, SailingCopyResult, SailingCustomerNotices, SailingPlanCargo, SailingRemovedShipment, SailingShipmentFacts, ShipmentSailing } from "../interfaces/interfaces";
 import { coLoadingDepartureService, coLoadingRollService } from "../services/coLoadingRoll.service";
 import { coLoadingCopyService } from "../services/coLoadingCopy.service";
 import { coLoadingLogService } from "../services/coLoadingLog.service";
@@ -11,6 +11,7 @@ import { coLoadingMasterJobService } from "../services/coLoadingMasterJob.servic
 import { coLoadingNoticesService } from "../services/coLoadingNotices.service";
 import { coLoadingSailingService as service } from "../services/coLoadingSailing.service";
 import type { MonthAccruals } from "../lib/coLoadingAccruals";
+import type { BoxCostBooking } from "../interfaces/interfaces";
 import type { SailingScreening } from "../lib/coLoadingScreening";
 
 // A Co-Loading Concept service's sailings (lib/coLoadingSailing), for everyone in the company.
@@ -48,8 +49,9 @@ export const coLoadingSailingScreening = api(
   },
 );
 
-// The month-end accrual list (Owl Council 2, F10): the month's departed sailings of every service with
-// box costs estimated and not booked in full, and those with no box costs at all. Managers only.
+// The month-end accrual list (Owl Council 2, F10): the sailings of every service whose box's tax date is
+// in the month - an import box by its arrival, an export box by its departure (Test Council S2-Q1) - with
+// what of each box is still to accrue, cost by cost and currency by currency. Managers only.
 export const coLoadingAccruals = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/accruals" },
   async ({ month }: { month: string & MaxLen<7> }): Promise<MonthAccruals> => {
@@ -82,13 +84,15 @@ interface BoxCostsRequest {
   lines: { kind: string; amount: number | null; currency: string; note: string }[] & MaxLen<3>;
   /** The three costs as the dialog showed them when it opened: a save over costs changed since then is refused. */
   expected?: { kind: string; amount: number | null; currency: string; note: string }[] & MaxLen<3>;
+  /** "Confirm as they are" (Test Council S2-05): a service's default sent unchanged is written with the person's name too. */
+  confirm?: boolean;
 }
 
 // Sets one container's box costs: estimates, for managers and admins, also on a closed service (D14, D17).
 export const coLoadingSailingBoxCostsSave = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id/box-costs" },
-  async ({ id, containerNo, lines, expected }: BoxCostsRequest): Promise<void> => {
-    await service.saveBoxCosts(id, containerNo, lines, expected ?? null, requireRole("superadmin", "admin", "manager"));
+  async ({ id, containerNo, lines, expected, confirm }: BoxCostsRequest): Promise<void> => {
+    await service.saveBoxCosts(id, containerNo, lines, expected ?? null, requireRole("superadmin", "admin", "manager"), confirm === true);
   },
 );
 
@@ -97,6 +101,25 @@ export const coLoadingSailingBoxCostChanges = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/sailings/:id/box-cost-changes" },
   async ({ id }: { id: string }): Promise<{ data: BoxCostChange[] }> => {
     return { data: await service.boxCostChanges(id, requireRole("superadmin", "admin", "manager").companyID) };
+  },
+);
+
+interface InvoicesInRequest {
+  id: string;
+  /** The box cost: "origin", "ocean" or "destination". */
+  kind: string & MaxLen<20>;
+  /** True ticks "All invoices are in"; false takes it back. */
+  confirmed: boolean;
+  /** What the cost's invoices came to as the person saw them, in each currency: a tick over invoices changed since is refused. */
+  invoiced: { currency: string & MaxLen<3>; amount: number }[] & MaxLen<20>;
+}
+
+// A manager's "All invoices are in" of one box cost (Review 2 money M2, the owner's answer "Yes, add the tick"): nothing
+// more of it is accrued while its invoices stay as they are. Managers and admins, as every figure of the money.
+export const coLoadingSailingInvoicesIn = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/invoices-in" },
+  async ({ id, kind, confirmed, invoiced }: InvoicesInRequest): Promise<BoxCostBooking> => {
+    return service.setInvoicesIn(id, kind, confirmed, invoiced, requireRole("superadmin", "admin", "manager"));
   },
 );
 
@@ -114,14 +137,17 @@ interface CoLoadingSailingLinkRequest {
   shipmentIds: string[] & MaxLen<200>;
   /** Why they still go on a sailing that is closed for cargo or at a later stage; asked only then */
   reason?: string & MaxLen<300>;
+  /** On a sailing that has left, needed: the mark they start with, "loaded" or "short_shipped"; a Loaded one takes the day it left as its ATD (Review R1-m5). On one still to come, they start Booked */
+  loadState?: string & MaxLen<20>;
 }
 
 // Links shipments to the sailing (its box), all or none: the service's own (its Service Name), each on
-// no sailing yet. Refused while the service is closed; a sailing closed for cargo takes them with a reason.
+// no sailing yet. Refused while the service is closed; a sailing closed for cargo takes them with a reason,
+// and one that has left only with their mark (Test Council S1-07, Review R1-m5). `notes`: what could not be written with it.
 export const coLoadingSailingLinkShipments = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/shipments" },
-  async ({ id, shipmentIds, reason }: CoLoadingSailingLinkRequest): Promise<{ linked: number }> => {
-    return service.linkShipments(id, shipmentIds, getAuthData()!, reason);
+  async ({ id, shipmentIds, reason, loadState }: CoLoadingSailingLinkRequest): Promise<{ linked: number; notes: string[] }> => {
+    return coLoadingRollService.link(id, shipmentIds, getAuthData()!, reason, loadState);
   },
 );
 
@@ -130,18 +156,57 @@ interface CoLoadingSailingStageRequest {
   stage: string & MaxLen<20>;
   /** On setting it to Departed or a later stage: mark the shipments not yet marked Loaded or Short-shipped as Loaded, in the same turn */
   markLoaded?: boolean;
-  /** With "departed": the day it left, YYYY-MM-DD, not after today - written to the sailing's Master Job and its loaded shipments (the answer's `atd` says how that went) */
+  /** With markLoaded: how many shipments the dialog showed as not marked - a different count now is refused (Test Council S1-12) */
+  unmarked?: number;
+  /** On leaving (Departed, Arrived or Devanned from Open or Closed for cargo): the day it left, YYYY-MM-DD, not after today. The sailing's departure date becomes it; unless writeAtd is false it is written to the sailing's Master Job and its loaded shipments (the answer's `atd` says how that went) */
   actualDeparture?: string & MaxLen<10>;
+  /** With actualDeparture: false keeps it off the Master Job and the shipments; left out, it is written */
+  writeAtd?: boolean;
+  /** With actualDeparture: write it over an ATD already recorded that differs; left out, theirs stays and is named (Test Council S1-02) */
+  replaceAtd?: boolean;
+  /** With actualDeparture: the houses of the Master Job that did not sail in the box to take off it first, as the dialog showed them; any other stays, and while one does the Master Job's ATD is not written (Test Council S1-01, Review R1-M2) */
+  leaveMasterJobIds?: string[] & MaxLen<200>;
+  /** With actualDeparture: the houses of the Master Job on no sailing that sailed in this box, as the caller says: they get the ATD through the Master Job (Review R1-M2) */
+  sailedInBoxIds?: string[] & MaxLen<200>;
+  /** On a manager's set-back of a sailing that has left: clear the ATD where it is still its departure date (Test Council S1-08) */
+  clearAtd?: boolean;
+  /** A manager's reason to close it for cargo or let it leave while a party aboard matched in sanctions screening, kept in its record (Test Council S2-Q2) */
+  screeningReason?: string & MaxLen<300>;
 }
 
 // Sets the sailing's stage by hand (Council Outlay 14, C3): open, closed (for cargo), departed, arrived or devanned.
 // Refused while the service is closed. The change is kept in the sailing's record of changes. It leaves only once every
 // counted shipment is marked Loaded or Short-shipped (markLoaded marks the rest); once it has left, only managers and
-// admins set it back (Owl Council 2, L1, C11).
+// admins set it back (Owl Council 2, L1, C11). With a screening match aboard, closing it or letting it leave is a
+// manager's step with a reason (Test Council S2-Q2).
 export const coLoadingSailingStage = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id/stage" },
-  async ({ id, stage, markLoaded, actualDeparture }: CoLoadingSailingStageRequest): Promise<CoLoadingSailingItem> => {
-    return coLoadingDepartureService.setStage(id, stage, markLoaded === true, actualDeparture, getAuthData()!);
+  async ({ id, stage, markLoaded, unmarked, actualDeparture, writeAtd, replaceAtd, leaveMasterJobIds, sailedInBoxIds, clearAtd, screeningReason }: CoLoadingSailingStageRequest): Promise<CoLoadingSailingItem> => {
+    return coLoadingDepartureService.setStage(id, stage, { markLoaded: markLoaded === true, unmarkedSeen: unmarked, actualDeparture, writeAtd, replaceAtd, leaveMasterJobIds, sailedInBoxIds, clearAtd, screeningReason }, getAuthData()!);
+  },
+);
+
+interface CoLoadingSailingDepartureRequest {
+  id: string;
+  /** The day the dialog holds, YYYY-MM-DD; left out, none */
+  actualDeparture?: string;
+  /** The rest is to be confirmed as loaded, as the stage change would say */
+  markLoaded?: boolean;
+  /** "Replace" is ticked */
+  replaceAtd?: boolean;
+  /** The houses the dialog would take off the Master Job first */
+  leaveMasterJobIds?: string[];
+  /** The houses on no sailing the dialog says sailed in this box */
+  sailedInBoxIds?: string[];
+}
+
+// What "Departed" would write, for its dialog (Test Council S1-01, S1-02, S1-04): the Master Job's ATD, its houses that did
+// not sail, the ATDs already recorded, those that differ from the day and the shipments the caller may not change - for the
+// day, ticks and answers the dialog holds, as the stage change would weigh them (Review R1-m10). For everyone; nothing is written.
+export const coLoadingSailingDeparture = api(
+  { expose: true, auth: true, method: "GET", path: "/co-loading/sailings/:id/departure" },
+  async ({ id, actualDeparture, markLoaded, replaceAtd, leaveMasterJobIds, sailedInBoxIds }: CoLoadingSailingDepartureRequest): Promise<SailingDeparture> => {
+    return coLoadingDepartureService.preview(id, getAuthData()!, { actualDeparture, markLoaded, replaceAtd, leaveMasterJobIds, sailedInBoxIds });
   },
 );
 
@@ -151,21 +216,25 @@ interface CoLoadingSailingLoadStatesRequest {
   shipmentIds: string[] & MaxLen<200>;
   /** "booked", "in_hub", "loaded" or "short_shipped" */
   state: string & MaxLen<20>;
+  /** With "short_shipped": also take them off the sailing's Master Job, where they are on it (Test Council S1-01) */
+  leaveMasterJob?: boolean;
 }
 
 // Marks where these shipments stand in the sailing's box, all or none (Owl Council 2, L1). Anyone; refused while the service is closed.
+// Once it has left, Booked and In hub are a manager's (Test Council S1-06).
 export const coLoadingSailingLoadStates = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id/load-states" },
-  async ({ id, shipmentIds, state }: CoLoadingSailingLoadStatesRequest): Promise<{ marked: number }> => {
-    return service.setLoadStates(id, shipmentIds, state, getAuthData()!);
+  async ({ id, shipmentIds, state, leaveMasterJob }: CoLoadingSailingLoadStatesRequest): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> => {
+    return coLoadingRollService.mark(id, shipmentIds, state, leaveMasterJob === true, getAuthData()!);
   },
 );
 
-// Takes a shipment off the sailing. Refused while the service is closed; once the sailing is no longer Open, the reason is asked (Owl Council 2, C11).
+// Takes a shipment off the sailing - with leaveMasterJob, off its Master Job too (Test Council S1-01, S2-06). Refused while
+// the service is closed; once the sailing is no longer Open, the reason is asked (Owl Council 2, C11).
 export const coLoadingSailingUnlinkShipment = api(
   { expose: true, auth: true, method: "DELETE", path: "/co-loading/sailings/:id/shipments/:shipmentId" },
-  async ({ id, shipmentId, reason }: { id: string; shipmentId: string; reason?: string & MaxLen<300> }): Promise<void> => {
-    await service.unlinkShipment(id, shipmentId, getAuthData()!, reason);
+  async ({ id, shipmentId, reason, leaveMasterJob }: { id: string; shipmentId: string; reason?: string & MaxLen<300>; leaveMasterJob?: boolean }): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> => {
+    return coLoadingRollService.remove(id, [shipmentId], reason, leaveMasterJob === true, getAuthData()!, true);
   },
 );
 
@@ -275,12 +344,13 @@ export const coLoadingSailingMoveShipments = api(
   },
 );
 
-// Takes several shipments off the sailing, all or none (Council Outlay 14, A9). Refused while the service is closed; once
-// the sailing is no longer Open, the reason is asked (Owl Council 2, C11).
+// Takes several shipments off the sailing, all or none (Council Outlay 14, A9) - with leaveMasterJob, off its Master Job
+// too (Test Council S1-01, S2-06). Refused while the service is closed; once the sailing is no longer Open, the reason is
+// asked (Owl Council 2, C11).
 export const coLoadingSailingUnlinkShipments = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/remove-shipments" },
-  async ({ id, shipmentIds, reason }: { id: string; shipmentIds: string[] & MaxLen<200>; reason?: string & MaxLen<300> }): Promise<{ removed: number }> => {
-    return service.unlinkShipments(id, shipmentIds, getAuthData()!, reason);
+  async ({ id, shipmentIds, reason, leaveMasterJob }: { id: string; shipmentIds: string[] & MaxLen<200>; reason?: string & MaxLen<300>; leaveMasterJob?: boolean }): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> => {
+    return coLoadingRollService.remove(id, shipmentIds, reason, leaveMasterJob === true, getAuthData()!);
   },
 );
 

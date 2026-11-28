@@ -540,6 +540,8 @@ const SCREENING_WORDS: Partial<Record<ScreeningRead, string>> = {
   possible_match: "its sanctions screening found a possible match",
   none: "not screened against the sanctions lists",
   due: "its sanctions screening is over a year old",
+  // Renamed, or another VAT number or country, after a clear screening (Review money minor 14).
+  changed: "its name, VAT number or country changed after its sanctions screening",
 };
 
 /** What Needs attention says of the screening before the pick-up; nothing when clear or not read. */

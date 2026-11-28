@@ -4,6 +4,10 @@ import { CONTAINER_TYPES } from "@/lib/cargo";
 import { SAILING_CONTAINER_TYPES } from "../../../../../api/services/shipments/lib/coLoadingSailing";
 import { sailingAttention } from "./attention";
 import {
+  arrivalWords,
+  mayMoveDeparture,
+  rebaseEdit,
+  slippedBeforeWords,
   linkNeedsReason,
   SAILING_STAGES,
   stageBehind,
@@ -294,5 +298,57 @@ describe("a sailing's stage (Council Outlay 14, C3)", () => {
     expect(statusBeforeDeparture("All Done - Waiting To Be Shipped [IMP]")).toBe(true);
     expect(statusBeforeDeparture("Pre-Alert Sent [EXP]")).toBe(false);
     expect(statusBeforeDeparture(null)).toBe(false);
+  });
+});
+
+describe("Test Council S1/S2 on a sailing's own words", () => {
+  const fmt = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
+
+  it("says what a box's arrival is read from: planned, estimated from its departure date, or the Master Job's ETA or ATA (S2-12, Review money minor 10)", () => {
+    // Gone without the carrier's word: estimated from its departure date - for a sailing that left before
+    // "Departed" wrote the day it left, that is still the planned day, so not "from the day it left".
+    expect(arrivalWords({ etaPort: "2026-12-21", availableAtHub: "2026-12-28", stage: "departed" }, fmt)).toBe("ETA 21.12.2026 · at hub 28.12.2026 (estimated from its departure date)");
+    expect(arrivalWords({ etaPort: "2026-12-21", availableAtHub: "2026-12-28", stage: "departed" }, fmt, { estimatedArrival: null, actualArrival: null, availableAtHub: null })).toBe(
+      "ETA 21.12.2026 · at hub 28.12.2026 (estimated from its departure date)",
+    );
+    // Before it leaves: the planned ETA.
+    expect(arrivalWords({ etaPort: "2026-12-21", availableAtHub: null, stage: "closed" }, fmt)).toBe("planned ETA 21.12.2026");
+    // Once the Master Job carries the carrier's ETA, that is shown - before leaving too - with the hub day from it.
+    const carrier = { estimatedArrival: "2026-12-23", actualArrival: null, availableAtHub: "2026-12-28" };
+    expect(arrivalWords({ etaPort: "2026-12-21", availableAtHub: "2026-12-28", stage: "departed" }, fmt, carrier)).toBe("carrier's ETA 23.12.2026 · at hub 28.12.2026");
+    expect(arrivalWords({ etaPort: "2026-12-21", availableAtHub: null, stage: "closed" }, fmt, carrier)).toBe("carrier's ETA 23.12.2026 · at hub 28.12.2026");
+    // The ATA, once there, before the ETA.
+    expect(arrivalWords({ etaPort: "2026-12-21", availableAtHub: "2026-12-28", stage: "arrived" }, fmt, { estimatedArrival: "2026-12-23", actualArrival: "2026-12-22", availableAtHub: null })).toBe("ATA 22.12.2026");
+    // An older API's Master Job, with neither field: worked out as before.
+    expect(arrivalWords({ etaPort: "2026-12-21", availableAtHub: null, stage: "open" }, fmt, {})).toBe("planned ETA 21.12.2026");
+  });
+
+  it("lets anyone move the departure date until the sailing has left, then a manager only (S1-Q2)", () => {
+    expect(mayMoveDeparture({ stage: "closed" }, false)).toBe(true);
+    expect(mayMoveDeparture({ stage: "departed" }, false)).toBe(false);
+    expect(mayMoveDeparture({ stage: "arrived" }, true)).toBe(true);
+  });
+
+  it("counts the older slipped sailings in words (S1-09)", () => {
+    expect(slippedBeforeWords(0)).toBe("");
+    expect(slippedBeforeWords(1)).toBe("1 older sailing is still Open or Closed for cargo with a departure date more than 60 days ago: set it to Departed, or correct the date, on the service's page.");
+    expect(slippedBeforeWords(3)).toContain("3 older sailings are");
+  });
+
+  it("takes a colleague's change into Edit sailing where nothing was typed, keeps what was, and names it (S1-10)", () => {
+    const shown = { vessel: "WEEK 51", voyage: "", pol: "A", pod: "B", hub: "C", containerType: "40' HC", containerCount: 1, cutoffDate: "2026-12-01", departureDate: null as string | null };
+    const now = { ...shown, cutoffDate: "2026-12-03", departureDate: "2026-12-08" };
+    // The person typed a new vessel and voyage, and left the dates alone.
+    const form = { ...shown, vessel: "MSC ANNA", voyage: "445W", cutoffDate: "2026-12-01", departureDate: "" };
+    const rebased = rebaseEdit(form, shown, now);
+    expect(rebased.form).toEqual({ ...form, cutoffDate: "2026-12-03", departureDate: "2026-12-08" });
+    expect(rebased.shown).toBe(now);
+    expect(rebased.changed).toEqual([
+      { field: "cutoffDate", label: "Cut-off", now: "2026-12-03" },
+      { field: "departureDate", label: "Departure date", now: "2026-12-08" },
+    ]);
+    // A field both changed keeps what this person typed: the next save puts it over theirs, which they now see.
+    expect(rebaseEdit({ ...form, cutoffDate: "2026-12-02" }, shown, now).form.cutoffDate).toBe("2026-12-02");
+    expect(rebaseEdit(form, shown, shown).changed).toEqual([]);
   });
 });

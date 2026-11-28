@@ -2,6 +2,7 @@
 // is tested without React. The server works the figures out (api lib/coLoadingEarnings); this says them.
 
 import type { interfaces } from "@/lib/api/client";
+import { formatDate } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
 import { LOAD_STATE_LABEL, loadStateOf } from "./loadState";
 
@@ -52,16 +53,23 @@ export function earningsChecks(e: SailingEarnings): EarningsCheck[] {
   if (notes.unticked > 0) out.push(note(`${shipments(notes.unticked)} ${has(notes.unticked)} selling lines not ticked "Invoice": those lines are not counted.`));
   if (notes.ownBox > 0)
     out.push(note(`${shipments(notes.ownBox)} ${has(notes.ownBox)} freight, fuel or terminal handling as buying costs of ${notes.ownBox === 1 ? "its" : "their"} own. They are not counted here: the box costs cover them.`));
-  // A master job's cost sold on at cost is left out on both sides (Owl Council 2, F2): counted alone, its selling read as profit.
-  if (e.totals.passedOn.czk !== 0)
-    out.push(note(`Selling of ${amountWords(e.totals.passedOn).main} passes a Master Job's costs on to the shipments. It is left out of the revenue here, as those costs are left out too.`));
-  // The box costs are estimates typed here; what is on the shipments' own Costs for this box says how far they hold (F1).
+  // Selling that passes a Master Job's extra on counts by what it earns over the extra's cost (Owl Council 2, F2; Test
+  // Council S2-02). Read with a guard (S2-17): a web deployed a moment before its API gets no such total, and says nothing.
+  const passedOn = e.totals.passedOn;
+  if (passedOn && passedOn.czk !== 0) {
+    const cost = e.totals.passedOnCost;
+    out.push(
+      note(
+        `Selling of ${amountWords(passedOn).main} passes a Master Job's extras on to the shipments: demurrage, detention, storage and the like, which the box costs do not include. It counts in the revenue only by what it earns over ${cost ? `their cost of ${amountWords(cost).main}` : "their cost"}.`,
+      ),
+    );
+  }
+  // The box costs are estimates typed here; what is invoiced for this box says how far they hold (F1; Test Council S2-03).
   const meets = estimateMeetsBooked(e);
   if (meets) out.push(meets.far ? wrong(meets.text) : note(meets.text));
-  // Costs nobody typed for this sailing: the service's defaults, written when the sailing was made (F9).
-  const unconfirmed = e.unconfirmedContainers ?? [];
-  if (unconfirmed.length > 0)
-    out.push(note(`The box costs${e.boxCosts.containers.length > 1 ? ` of container ${unconfirmed.join(", ")}` : ""} are the service's defaults: nobody has confirmed them for this sailing. Save them once they are checked.`));
+  // Costs nobody typed for this sailing: the service's defaults, written when the sailing was made (F9), each by itself (S2-05).
+  const unconfirmed = unconfirmedWords(e);
+  if (unconfirmed) out.push(note(unconfirmed));
   if (notes.odd > 0) out.push(wrong(`${shipments(notes.odd)} ${notes.odd === 1 ? "is" : "are"} not what this box is for. Take ${notes.odd === 1 ? "it" : "them"} off the sailing: ${notes.odd === 1 ? "it takes" : "they take"} a share of the box costs meanwhile.`));
   if (notes.cargoImplausible > 0) out.push(wrong(`${shipments(notes.cargoImplausible)} ${has(notes.cargoImplausible)} cargo figures that cannot be right, so the shares of the box costs are not to be trusted until they are corrected.`));
   if (notes.cargoGap > 0) out.push(wrong(`${shipments(notes.cargoGap)} ${has(notes.cargoGap)} a weight or a volume missing: ${notes.cargoGap === 1 ? "its share" : "their shares"} of the box costs may be too low, and the others' too high.`));
@@ -201,6 +209,8 @@ export function changeWords(c: BoxCostChange, severalContainers: boolean, format
   if (c.kind === "note") return c.newNote ? "Hand-over note changed" : "Hand-over note cleared";
   if (c.kind === "master_job") return `Master Job: ${c.oldNote || "none"} → ${c.newNote || "none"}`;
   if (c.kind === "check") return c.newNote ? `Ticked: ${c.newNote}` : `Unticked: ${c.oldNote}`;
+  // A manager's "All invoices are in" of a box cost (Review 2 money M2): the cost and its invoices are in the notes.
+  if (c.kind === "invoices_in") return c.newNote ? `"All invoices are in" ticked${c.oldNote ? " again" : ""} - ${c.newNote}` : `"All invoices are in" taken back - ${c.oldNote}`;
   // Shipments marked in the box (Owl Council 2, L1): how many in the amount, the mark in the note.
   if ((c.kind as string) === "load_state") return `${c.newAmount === 1 ? "1 shipment" : `${c.newAmount ?? 0} shipments`} marked ${LOAD_STATE_LABEL[loadStateOf({ loadState: c.newNote })]}`;
   // The sailing's own facts (Edit sailing): old and new words.
@@ -211,7 +221,8 @@ export function changeWords(c: BoxCostChange, severalContainers: boolean, format
   const amountChanged = c.oldAmount !== c.newAmount || (c.newAmount !== null && c.oldCurrency !== c.newCurrency);
   if (amountChanged) parts.push(`${boxCostWords(c.oldAmount, c.oldCurrency)} → ${boxCostWords(c.newAmount, c.newCurrency)}`);
   if (c.oldNote !== c.newNote) parts.push(c.newNote ? `note "${c.newNote}"` : "note removed");
-  return `${what}: ${parts.join(", ") || "saved with no change"}`;
+  // Old and new the same: a service's default confirmed as it was ("Confirm as they are", Test Council S2-05).
+  return `${what}: ${parts.join(", ") || `${boxCostWords(c.newAmount, c.newCurrency)} confirmed as it was`}`;
 }
 
 /** A mark on a shipment's row: a few words, with the whole sentence to hover. */
@@ -295,9 +306,12 @@ export function floorWords(e: Pick<SailingEarnings, "minEarningPerWm" | "belowFl
 export const trendArrow = (now: number | null, before: number | null | undefined): "up" | "down" | "same" | null => (now === null || before == null ? null : now > before ? "up" : now < before ? "down" : "same");
 
 /** A service's trend in one sentence: "Last 8 sailings: average fill 62%, average profit 1,240.00 EUR, 2 below break-even." */
-export function trendWords(t: { sailings: readonly unknown[]; averageFillPct: number | null; averageProfitEur: number | null; profitKnown: number; belowBreakEven: number; breakEvenKnown: number }): string {
+export function trendWords(t: { sailings: readonly unknown[]; averageFillPct: number | null; averageProfitEur: number | null; profitKnown: number; belowBreakEven: number; breakEvenKnown: number; notSailed?: number }): string {
   const n = t.sailings.length;
-  if (n === 0) return "No sailing of this service has left yet.";
+  // Boxes that most likely never sailed are left out of the trend, and said (Test Council S2-07); an older API sends none.
+  const notSailed = t.notSailed ?? 0;
+  const leftOut = notSailed > 0 ? ` ${notSailed === 1 ? "1 sailing that most likely never sailed is" : `${notSailed} sailings that most likely never sailed are`} left out.` : "";
+  if (n === 0) return `No sailing of this service has left yet.${leftOut}`;
   const eur = (v: number) => fmtMoney(v, "EUR", true);
   const of =(known: number) => (known < n ? ` (of ${known} known)` : "");
   return [
@@ -307,7 +321,7 @@ export function trendWords(t: { sailings: readonly unknown[]; averageFillPct: nu
       t.averageProfitEur === null ? "profit not known" : `average profit ${eur(t.averageProfitEur)}${of(t.profitKnown)}`,
       t.breakEvenKnown === 0 ? "break-even not known" : `${t.belowBreakEven} below break-even${of(t.breakEvenKnown)}`,
     ].join(", "),
-  ].join(" ") + ".";
+  ].join(" ") + `.${leftOut}`;
 }
 
 /**
@@ -324,33 +338,134 @@ export function departureMovedSinceCosts(changes: readonly BoxCostChange[]): { b
   return moved ? { by: moved.changedByName, at: moved.changedAt, from: moved.oldNote, to: moved.newNote } : null;
 }
 
-/** The share of the estimate by which what is booked may differ before it is said to be far off. */
+/**
+ * The box costs that are still the service's defaults, in a sentence (Owl Council 2, F9), each by
+ * itself (Test Council S2-05): a person's change of one cost confirms that one, not its container's
+ * others. Null when there is none, or none is known (an older answer gives the containers alone).
+ */
+export function unconfirmedWords(e: Pick<SailingEarnings, "unconfirmedLines" | "unconfirmedContainers" | "boxCosts">): string | null {
+  const several = e.boxCosts.containers.length > 1;
+  const lines = e.unconfirmedLines;
+  if (lines && lines.length > 0) {
+    const named = lines.map((l) => `${BOX_COST_LABEL[l.kind]}${several ? ` of container ${l.containerNo}` : ""}`);
+    const one = named.length === 1;
+    return `${named.join(", ")} ${one ? "is the service's default" : "are the service's defaults"}: nobody has confirmed ${one ? "it" : "them"} for this sailing. Check ${one ? "it" : "them"} in Change costs and press "Confirm as they are", or change ${one ? "it" : "them"}.`;
+  }
+  const containers = lines ? [] : (e.unconfirmedContainers ?? []);
+  if (containers.length === 0) return null;
+  return `The box costs${several ? ` of container ${containers.join(", ")}` : ""} are the service's defaults: nobody has confirmed them for this sailing. Save them once they are checked.`;
+}
+
+/** The share of the estimate by which what is invoiced may differ before it is said to be far off. */
 export const BOOKED_FAR_SHARE = 0.1;
 
 /**
- * The estimate beside what is booked (Owl Council 2, F1). The box costs on Earnings are estimates
- * typed on the sailing; the carrier's or co-loader's invoice is booked elsewhere - on a Master Job,
- * shared to its houses, or as freight and local charges on the shipments' own Costs - and is left
- * out of the profit so nothing counts twice. Here the two are set side by side, from what is read
- * anyway: nothing new to type. `far`: what is booked is more than the estimate by over a tenth of
- * it, in the figures shown as the main ones - the profit is then too high. Less than the estimate
- * is said and never "far": an invoice may still be to come. Null while no box cost is set.
+ * A box cost's "All invoices are in" in words (Review 2 money M2, the owner's answer "Yes, add the tick"), or "" while it
+ * is not ticked: "Ocean Freight: all invoices are in (Jana Nová, 27.11.2026): 550.00 USD under the estimate, not
+ * accrued." - the difference in the estimate's currency where its invoices are all in it, else in the main figure. A tick
+ * whose invoices changed since is said to have lapsed.
  */
-export function estimateMeetsBooked(e: Pick<SailingEarnings, "totals">): { text: string; far: boolean } | null {
+export function invoicesInWords(c: interfaces.BoxCostBooking): string {
+  const ticked = c.invoicesIn;
+  if (!ticked) return "";
+  const [label, by, day] = [BOX_COST_LABEL[c.kind], ticked.byName || "a manager", formatDate(ticked.at)];
+  if (ticked.lapsed) return `The invoices of ${label} changed since ${by} ticked All invoices are in on ${day}: tick it again if they are all in.`;
+  const one = c.estimate.length === 1 && c.booked.length > 0 && c.booked.every((m) => m.currency === c.estimate[0]!.currency) ? c.estimate[0]!.currency : null;
+  const diff = one ? Math.round((c.booked.reduce((s, m) => s + m.amount, 0) - c.estimate[0]!.amount) * 100) / 100 : c.variance ? lead(c.variance) : null;
+  const inWords = (v: number) => (one ? fmtMoney(v, one, true) : c.variance && c.variance.eur !== null ? fmtMoney(v, "EUR", true) : fmtMoney(v, "CZK", true));
+  const against = diff === null ? "" : diff === 0 ? ": at the estimate" : diff < 0 ? `: ${inWords(-diff)} under the estimate, not accrued` : `: ${inWords(diff)} over the estimate`;
+  return `${label}: all invoices are in (${by}, ${day})${against}.`;
+}
+
+const amounts = (list: readonly interfaces.MoneyIn[]) => list.map((m) => fmtMoney(m.amount, m.currency, true)).join(" + ");
+const kindsWords = (costs: readonly interfaces.BoxCostBooking[]) => costs.map((c) => BOX_COST_LABEL[c.kind]).join(", ");
+
+/**
+ * The estimate beside what is invoiced (Owl Council 2, F1), by the rule of the month-end accrual list
+ * (Test Council S2-01, S2-03): the box costs on Earnings are estimates typed on the sailing; the
+ * carrier's or co-loader's invoice is read from the sailing's Master Job's own lines - an estimate typed
+ * there is no invoice, and its extras (demurrage, storage, …) are no box cost - or from the shipments'
+ * own Costs for a cost the Master Job has no line of. Each box cost is set against its own estimate, at
+ * the estimate's rates. `far`: a cost invoiced in full comes to more than its estimate by over a tenth
+ * of it - or a cost estimated at 0 is invoiced - so the profit is too high; judged cost by cost (Review
+ * money minor 5). Less is said and never "far". A cost whose invoices are far below its estimate is
+ * not invoiced in full (Review money M1): the last invoice may be still to come, and it is said so.
+ * The shipments' own lines beside a cost on the Master Job are said apart: maybe entered twice. Null
+ * while no box cost is set, and while the answer has no such reading (an older API).
+ */
+export function estimateMeetsBooked(e: Pick<SailingEarnings, "totals" | "booked">): { text: string; far: boolean } | null {
   const estimated = e.totals.boxCosts;
-  if (!estimated) return null;
-  const booked: EarningsAmount = {
-    czk: e.totals.ownBox.czk + e.totals.masterJob.czk,
-    eur: e.totals.ownBox.eur === null || e.totals.masterJob.eur === null ? null : e.totals.ownBox.eur + e.totals.masterJob.eur,
-  };
-  if (booked.czk === 0) return { text: `The box costs (${amountWords(estimated).main}) are estimates typed here. Nothing is on the shipments' own Costs or a Master Job for this box yet, so no invoice has been set against them.`, far: false };
-  // In one currency: EUR where both have it, else CZK.
-  const [est, got, currency] = estimated.eur !== null && booked.eur !== null ? [estimated.eur, booked.eur, "EUR"] : [estimated.czk, booked.czk, "CZK"];
+  const b = e.booked;
+  if (!estimated || !b) return null;
+  const asked = `Box costs estimated here: ${amountWords(estimated).main}.`;
+  // Whose Master Job its shipments are on could not be read (Review money minor 1's read failing): not judged, said so.
+  if (!b.read && b.masterJobLeftOut === "not_read") return { text: `${asked} Its Master Job could not be read just now, so the estimate is not set against what is invoiced. Try again in a moment.`, far: false };
+  if (!b.read) return { text: `${asked} What is invoiced for this box could not be read just now, so the estimate is not set against it.`, far: false };
+  // Review money minor 1: the Master Job its shipments are on is not read for this box - another sailing's own, or one
+  // not all of them are on - so none is. Said first: every word after it is read without that Master Job.
+  const leftOut =
+    b.masterJobLeftOut === "other_sailing"
+      ? " This sailing has no Master Job of its own, and its shipments are on another sailing's: that one's invoices are not read for this box. Give the sailing its own Master Job on Linked shipments, or take the shipments off the other one."
+      : b.masterJobLeftOut === "not_all"
+        ? " This sailing has no Master Job of its own, and its shipments are not all on one: no Master Job's invoices are read for this box. Link the box's Master Job to the sailing on Linked shipments."
+        : "";
+  const head = `${asked}${leftOut}`;
+  const invoiced = b.costs.filter((c) => c.state === "invoiced");
+  // Review money M1: a cost whose invoices are far below its estimate is not invoiced in full - one container's invoice,
+  // or one supplier's, may be all that is in - and the month-end list accrues what it is short by. Said with the figures.
+  const shortBy = (c: interfaces.BoxCostBooking) => c.shortBy ?? [];
+  const short = b.costs.filter((c) => c.state === "part" && shortBy(c).length > 0);
+  const part = b.costs.filter((c) => c.state === "part" && shortBy(c).length === 0);
+  const twice = b.totals.alsoOwn.czk !== 0 ? ` Also on the shipments' own Costs for this box: ${amountWords(b.totals.alsoOwn).main}. Check it is not entered twice.` : "";
+  if (invoiced.length === 0 && part.length === 0 && short.length === 0) {
+    const onMasterJob = b.costs.some((c) => c.estimatedOnMasterJob.length > 0);
+    const text = onMasterJob
+      ? `${head} Its Master Job carries estimates for this box too, no invoice yet.`
+      : `${head} No invoice for this box is on its Master Job or the shipments' own Costs yet.`;
+    return { text: `${text}${twice}`, far: false };
+  }
+  // The costs invoiced in full against their own estimates, in one currency: EUR where every figure has one, else CZK.
+  const judged = invoiced.filter((c) => c.estimateValue && c.bookedValue && c.variance);
+  const inEur = judged.every((c) => c.estimateValue!.eur !== null && c.bookedValue!.eur !== null);
+  const pick = (a: EarningsAmount) => (inEur ? a.eur! : a.czk);
+  const currency = inEur ? "EUR" : "CZK";
+  const est = judged.reduce((s, c) => s + pick(c.estimateValue!), 0);
+  const got = judged.reduce((s, c) => s + pick(c.bookedValue!), 0);
   const diff = Math.round((got - est) * 100) / 100;
-  const far = est > 0 && diff > est * BOOKED_FAR_SHARE;
-  const words = diff === 0 ? "the same" : diff > 0 ? `${fmtMoney(diff, currency, true)} more than estimated` : `${fmtMoney(-diff, currency, true)} less than estimated so far`;
-  return {
-    text: `Box costs estimated here: ${fmtMoney(est, currency, true)}. On the shipments' own Costs for this box (own freight and Master Job shares): ${fmtMoney(got, currency, true)} - ${words}.${far ? " Check the estimate: the profit above is too high by that much." : ""}`,
-    far,
-  };
+  // Review money minor 5: judged cost by cost, each against its own estimate - in the sum, a cost estimated at 0 and
+  // invoiced hid among the others, and two costs off in opposite directions cancelled out. A cost estimated at 0 and
+  // invoiced is as far off as can be (S2-03, case 4).
+  const overBy = (c: interfaces.BoxCostBooking) => Math.round((pick(c.bookedValue!) - pick(c.estimateValue!)) * 100) / 100;
+  const over = judged.filter((c) => {
+    const estimate = pick(c.estimateValue!);
+    return (estimate > 0 && overBy(c) > estimate * BOOKED_FAR_SHARE) || (estimate === 0 && overBy(c) > 0);
+  });
+  const far = over.length > 0;
+  const parts: string[] = [];
+  if (judged.length > 0) {
+    const words = diff === 0 ? "the same" : diff > 0 ? `${fmtMoney(diff, currency, true)} more than estimated` : `${fmtMoney(-diff, currency, true)} less than estimated`;
+    parts.push(`Invoiced in full: ${kindsWords(judged)} - ${fmtMoney(got, currency, true)} against ${fmtMoney(est, currency, true)} estimated, ${words}.`);
+  }
+  // Review 2 money minor 2: a cost not set against its estimate for want of an exchange rate may still be short: said apart.
+  const unvalued = invoiced.filter((c) => !judged.includes(c) && c.unvalued);
+  const notJudged = invoiced.filter((c) => !judged.includes(c) && !c.unvalued);
+  if (notJudged.length > 0) parts.push(`Invoiced, not set against an estimate (a container without one, or a currency with no rate): ${kindsWords(notJudged)} - ${notJudged.map((c) => amounts(c.booked)).join(", ")}.`);
+  if (unvalued.length > 0)
+    parts.push(`Invoiced, not set against its estimate for want of an exchange rate: ${kindsWords(unvalued)} - ${unvalued.map((c) => amounts(c.booked)).join(", ")}. It may still be short: try again once the rates can be read.`);
+  for (const c of short)
+    parts.push(`${BOX_COST_LABEL[c.kind]} invoiced ${amounts(shortBy(c))} below the estimate - ${amounts(c.booked)} against ${amounts(c.estimate)}: check the last invoice is in. Until it is, the rest is to accrue.`);
+  // Review 2 money minor 1: a house's invoiced line counts toward a cost the Master Job's invoices fall short of - the
+  // invoice it lacks, or the same one entered twice.
+  for (const c of b.costs.filter((c) => (c.ownInvoiced ?? []).length > 0))
+    parts.push(`Of ${BOX_COST_LABEL[c.kind]}'s invoices, ${amounts(c.ownInvoiced)} is on the shipments' own Costs: check it is not entered twice.`);
+  // Review 2 money M2: a manager's "All invoices are in" of a cost, in words only - the tick is on the month-end list.
+  for (const c of b.costs) {
+    const words = invoicesInWords(c);
+    if (words) parts.push(words);
+  }
+  if (part.length > 0) parts.push(`Partly invoiced: ${kindsWords(part)}.`);
+  const open = b.costs.filter((c) => c.state === "not_invoiced");
+  if (open.length > 0) parts.push(`Not invoiced yet: ${kindsWords(open)}.`);
+  const overWords = over.map((c) => `${BOX_COST_LABEL[c.kind]} by ${fmtMoney(overBy(c), currency, true)}`).join(", ");
+  return { text: `${head} ${parts.join(" ")}${far ? ` Invoiced well over the estimate: ${overWords}. Check the estimate: the profit above is too high by that much.` : ""}${twice}`, far };
 }

@@ -10,9 +10,9 @@
 // (decision D11): the rest of the shipment, and of the sailing, is still shown. A 0 needs no rate.
 
 import { chargeGroup, toChargeCode } from "../../../lib/chargeCodes";
-import type { CoLoadingMoneyItem } from "../interfaces/interfaces";
+import type { CoLoadingBoxLine, CoLoadingMoneyItem } from "../interfaces/interfaces";
 import { qtyOrOne, toNumber } from "./invoiceCalc";
-import { countedCost, type CzkRates } from "./jobCostTotals";
+import { countedCost, realCounts, type CzkRates } from "./jobCostTotals";
 
 /**
  * The charge codes that are inland delivery (decision D2): moving the cargo over land at
@@ -74,6 +74,131 @@ export const BOX_COVERED_CODES: readonly string[] = [
 const ROAD_CODES: readonly string[] = ["road_freight", "road_fuel", "road_toll"];
 
 /**
+ * What a Co-Loading box estimate never stands for (Test Council S2-02): the extras a Master Job may
+ * carry and pass on to its houses - container demurrage, detention and storage, truck waiting, an
+ * inspection - and customs work of any kind. A Master Job's line of one of them is no part of the
+ * box's costs: it is left out of what is invoiced against the box costs (S2-01, S2-03), and selling
+ * that passes it on counts by what it earns over its cost. An explicit list, not BOX_COVERED_CODES:
+ * that list is for a shipment's own lines, and a co-loading Master Job's Destination Costs also carry
+ * the port-to-hub haulage, the delivery order fee and documents, under codes of their own.
+ */
+export const BOX_EXTRA_CODES: readonly string[] = [
+  "container_demurrage",
+  "demurrage",
+  "container_detention",
+  "container_storage",
+  "cfs_storage",
+  "storage",
+  "bb_terminal_storage",
+  "rail_storage",
+  "air_storage",
+  "truck_waiting",
+  "waiting_time",
+  "inspection",
+  "container_repair",
+];
+
+/** Whether a category is an extra the box estimate never stands for: one of BOX_EXTRA_CODES, or customs work. */
+export function isBoxExtra(category: string): boolean {
+  const code = codeOf(category);
+  return BOX_EXTRA_CODES.includes(code) || chargeGroup(code) === "customs";
+}
+
+/** The main carriage and its fuel: the box's Ocean Freight, whatever the mode. */
+const MAIN_CARRIAGE_CODES: readonly string[] = ["ocean_freight", "fcl_baf", "lcl_fuel", "bb_bunker", "air_freight", "air_fuel", "air_security", "rail_freight", "rail_wagon", "freight"];
+/** The work at the port or place of loading, and the carriage to it. */
+const AT_ORIGIN_CODES: readonly string[] = ["fcl_thc_origin", "cfs_origin", "thc_origin", "rail_thc_origin", "air_export_handling", "bb_pre_carriage", "rail_pre_carriage", "pickup", "loading_stevedoring"];
+/** The work at the port or place of discharge, and the carriage from it; a delivery order is always the discharge end's. */
+const AT_DESTINATION_CODES: readonly string[] = [
+  "fcl_thc_destination",
+  "cfs_destination",
+  "thc_destination",
+  "rail_thc_destination",
+  "air_import_handling",
+  "bb_on_carriage",
+  "rail_on_carriage",
+  "delivery",
+  "discharge_stevedoring",
+  "fcl_delivery_order",
+  "lcl_delivery_order",
+];
+
+/**
+ * The box cost a buying line of a Co-Loading box stands for (Test Council S2-01, S2-04): its Origin
+ * Costs, Ocean Freight or Destination Costs - or "extra", what the box estimate never includes. Road
+ * freight is the main carriage of a road service, and of any other the trunk haul between the port
+ * and the hub. Everything else - that haulage, the delivery order, documents, terminal handling, a
+ * code the catalogue does not know - is the box's local work at our end of the route: an import
+ * box's at destination, an export box's at origin. `direction` is "import" or "export" (a blank one
+ * counts as import, as the job rates read it), `mode` the service's (sea_lcl, road, ...).
+ */
+export function boxKindOf(category: string, direction: string, mode = ""): CoLoadingBoxLine["kind"] {
+  if (isBoxExtra(category)) return "extra";
+  const code = codeOf(category);
+  if (MAIN_CARRIAGE_CODES.includes(code) || (mode === "road" && ROAD_CODES.includes(code))) return "ocean";
+  if (AT_ORIGIN_CODES.includes(code)) return "origin";
+  if (AT_DESTINATION_CODES.includes(code)) return "destination";
+  return (direction || "").trim().toLowerCase() === "export" ? "origin" : "destination";
+}
+
+/** A buying line as a box's booking reads it: what it stands for, whether its supplier invoice is in, and what it counts at. */
+interface BoxLineEntry {
+  kind: CoLoadingBoxLine["kind"];
+  booked: boolean;
+  currency: string;
+  amount: number;
+}
+
+/** Lines summed by kind, by whether they are booked, and by currency, to the cent; in that order. */
+function sumBoxLines(entries: readonly BoxLineEntry[]): CoLoadingBoxLine[] {
+  const out = new Map<string, CoLoadingBoxLine>();
+  for (const e of entries) {
+    const key = `${e.kind} ${e.booked} ${e.currency}`;
+    const sum = out.get(key);
+    if (sum) sum.amount += e.amount;
+    else out.set(key, { ...e });
+  }
+  return [...out.values()]
+    .map((l) => ({ ...l, amount: Math.round(l.amount * 100) / 100 }))
+    .sort((a, b) => a.kind.localeCompare(b.kind) || Number(b.booked) - Number(a.booked) || a.currency.localeCompare(b.currency));
+}
+
+/**
+ * A buying line's place in a box's booking, or null when it says nothing: booked once its real cost
+ * is filled in or it is on a supplier invoice (the supplier's invoice is in), at what it counts at
+ * (countedCost); an estimate of 0, or none, is left out - an invoice of 0 is an invoice.
+ */
+function boxLineEntry(row: BoxLineRow, kind: CoLoadingBoxLine["kind"]): BoxLineEntry | null {
+  const booked = realCounts(row) || !!row.supplierInvoiceId;
+  const { amount, currency } = countedCost(row);
+  if (!booked && !amount) return null;
+  return { kind, booked, currency, amount };
+}
+
+/** A buying line as a box's booking reads it: a Master Job's cost line, or a shipment's own. */
+export interface BoxLineRow {
+  category: string;
+  estQty: string | null;
+  estAmount: string | null;
+  estCurrency: string;
+  realQty: string | null;
+  realAmount: string | null;
+  realCurrency: string;
+  /** The supplier invoice it is billed on (Accounts Payable); null for an estimate. */
+  supplierInvoiceId?: string | null;
+}
+
+/**
+ * A Co-Loading sailing's Master Job's cost lines as its box's booking reads them (Test Council
+ * S2-01): the Master Job's own lines - not the houses' shares, which follow them only when the split
+ * is processed again, and never on a house already billed - by the box cost each stands for, whether
+ * its supplier invoice is in, and currency. `direction` and `mode` are the sailing's service's.
+ */
+export function masterJobBoxLines(lines: readonly BoxLineRow[], direction: string, mode: string): CoLoadingBoxLine[] {
+  return sumBoxLines(lines.flatMap((l) => boxLineEntry(l, boxKindOf(l.category, direction, mode)) ?? []));
+}
+
+/**
  * The code of a category, in any letter case: "OCEAN_FREIGHT" and "Inland_Collection" are the codes
  * they spell (the catalogue's own reading matches a code in lower case only). Text that is no code
  * and no label stays as typed.
@@ -100,6 +225,8 @@ export interface MoneyBuyRow {
   realCurrency: string;
   sourceTruckingRef: string | null;
   sourceMasterJobRef: string | null;
+  /** The supplier invoice it is billed on (Accounts Payable): its invoice is in. Left out where it is not known. */
+  supplierInvoiceId?: string | null;
 }
 
 export interface MoneySellRow {
@@ -137,9 +264,16 @@ function rateOf(currency: string, rates: CzkRates): number | null {
 
 /**
  * One shipment's money for Earnings, in CZK at the rates given (its own, as Costs Breakdown shows
- * it). `invoicedSellIds` are its selling rows an open invoice was made from.
+ * it). `invoicedSellIds` are its selling rows an open invoice was made from. `direction` is its trade
+ * direction, which says at which end of the route a local line of the box is (boxKindOf).
  */
-export function coLoadingMoney(buying: readonly MoneyBuyRow[], selling: readonly MoneySellRow[], rates: CzkRates, invoicedSellIds: ReadonlySet<string>): Omit<CoLoadingMoneyItem, "shipmentId"> {
+export function coLoadingMoney(
+  buying: readonly MoneyBuyRow[],
+  selling: readonly MoneySellRow[],
+  rates: CzkRates,
+  invoicedSellIds: ReadonlySet<string>,
+  direction = "",
+): Omit<CoLoadingMoneyItem, "shipmentId"> {
   const missing = new Set<string>();
   const czk = (value: number, currency: string): number | null => {
     const rate = rateOf(currency || "CZK", rates);
@@ -153,6 +287,7 @@ export function coLoadingMoney(buying: readonly MoneyBuyRow[], selling: readonly
   const baskets: Record<CostBasket, number> = { inland: 0, other: 0, box: 0, master_job: 0 };
   let unrecognisedLines = 0;
   let handRoadLines = 0;
+  const ownBox: BoxLineEntry[] = [];
   for (const r of buying) {
     const { amount, currency } = countedCost(r);
     const value = czk(amount, currency);
@@ -162,18 +297,41 @@ export function coLoadingMoney(buying: readonly MoneyBuyRow[], selling: readonly
     if (basket === "other" && chargeGroup(codeOf(r.category)) === null && amount) unrecognisedLines++;
     if (!r.sourceTruckingRef && !r.sourceMasterJobRef && ROAD_CODES.includes(codeOf(r.category)) && amount) handRoadLines++;
     if (value !== null) baskets[basket] += value;
+    // Its own lines of the box's kinds, by the box cost each stands for and whether its invoice is in (Test Council
+    // S2-01): the sailing sets them beside its box costs, and an estimate among them is on Accounts Payable's Expected list.
+    const entry = basket === "box" ? boxLineEntry(r, boxKindOf(r.category, direction)) : null;
+    if (entry) ownBox.push(entry);
   }
 
-  // A master job's cost sold on to the shipment (Owl Council 2, F2): its buying share is the box's cost,
-  // counted there and left out here - so its selling is left out too. Counted alone, 800 EUR of
-  // demurrage passed on at cost read as 800 EUR of profit. Such a selling row is the one written with
-  // a sold-at-cost share (it names the master job's line), or one copied from a master job's share.
-  const masterJobBuyIds = new Set(buying.filter((r) => r.sourceMasterJobRef && r.id).map((r) => r.id!));
-  const passedOn = (r: MoneySellRow) => !!r.sourceMasterJobRef || (!!r.sourceBuyId && masterJobBuyIds.has(r.sourceBuyId));
+  // Selling that passes a Master Job's extra on to the shipment (Owl Council 2, F2; Test Council S2-02):
+  // what the box estimate never stands for - demurrage, detention, storage, waiting, an inspection,
+  // customs (isBoxExtra). Such a row is the one written with a sold-at-cost share (it names the master
+  // job's line), or one copied from a share of an extra. Its buying share is left out with every master
+  // job share, so the row counts by what it earns over that share's cost: 800 EUR of demurrage passed on
+  // at cost earns nothing, raised to 1,000 EUR it earns 200, approved down to 600 it loses 200. Every
+  // other copy of a share - ocean freight, THC, CFS, the delivery order - is freight selling and counts
+  // in full: the box estimate stands for its cost.
+  const shareOf = (r: MoneySellRow): MoneyBuyRow | null => {
+    if (r.sourceMasterJobRef) return buying.find((b) => b.sourceMasterJobRef === r.sourceMasterJobRef) ?? null;
+    return r.sourceBuyId ? (buying.find((b) => b.id === r.sourceBuyId && !!b.sourceMasterJobRef) ?? null) : null;
+  };
+  const passedOn = (r: MoneySellRow): { share: MoneyBuyRow | null } | null => {
+    const share = shareOf(r);
+    return r.sourceMasterJobRef || (share && isBoxExtra(share.category)) ? { share } : null;
+  };
+  // A share's cost is taken off once: two rows passing one share on would take it off twice.
+  const costTaken = new Set<MoneyBuyRow>();
+  const costOf = (share: MoneyBuyRow | null): number | null => {
+    if (!share || costTaken.has(share)) return 0;
+    costTaken.add(share);
+    const { amount, currency } = countedCost(share);
+    return amount ? czk(amount, currency) : 0;
+  };
 
   let sellingCzk = 0;
   let invoicedCzk = 0;
   let passedOnCzk = 0;
+  let passedOnCostCzk = 0;
   let sellingLines = 0;
   let untickedLines = 0;
   for (const r of selling) {
@@ -183,8 +341,16 @@ export function coLoadingMoney(buying: readonly MoneyBuyRow[], selling: readonly
       untickedLines++;
       continue;
     }
-    if (passedOn(r)) {
-      passedOnCzk += czk(amount, r.currency || "CZK") ?? 0;
+    const passed = passedOn(r);
+    if (passed) {
+      const value = czk(amount, r.currency || "CZK");
+      const cost = costOf(passed.share);
+      // A currency with no rate on either side: named, and the row left out.
+      if (value === null || cost === null) continue;
+      passedOnCzk += value;
+      passedOnCostCzk += cost;
+      sellingCzk += value - cost;
+      if (invoicedSellIds.has(r.id)) invoicedCzk += value - cost;
       continue;
     }
     sellingLines++;
@@ -202,6 +368,8 @@ export function coLoadingMoney(buying: readonly MoneyBuyRow[], selling: readonly
     ownBoxCzk: round2(baskets.box),
     masterJobCzk: round2(baskets.master_job),
     passedOnCzk: round2(passedOnCzk),
+    passedOnCostCzk: round2(passedOnCostCzk),
+    ownBoxLines: sumBoxLines(ownBox),
     sellingLines,
     untickedLines,
     unrecognisedLines,

@@ -90,7 +90,8 @@ class CoLoadingServiceRepository {
     const [row] = await db
       .insert(services)
       .values(values)
-      // The one unique index besides the id is the live name per company (co_loading_service_name_unique).
+      // The unique indexes besides the id: the live name per company (co_loading_service_name_unique) and one open
+      // service per lane (co_loading_service_one_open_lane, Test Council S1-13). The service tells which one stopped it.
       .onConflictDoNothing()
       .returning();
     return row ?? null;

@@ -7,11 +7,14 @@ import type { interfaces } from "@/lib/api/client";
 export const ENOUGH_SAILINGS = 8;
 
 /** The line above the months: how many sailings have left, and whether that is enough to judge the service by. */
-export function monthsWords(view: Pick<interfaces.ServiceMonths, "sailingsLeft" | "enough" | "noDate">): string {
+export function monthsWords(view: Pick<interfaces.ServiceMonths, "sailingsLeft" | "enough" | "noDate"> & Partial<Pick<interfaces.ServiceMonths, "notSailed">>): string {
   const left = view.sailingsLeft === 1 ? "1 sailing has left" : `${view.sailingsLeft} sailings have left`;
   const noDate = view.noDate > 0 ? ` ${view.noDate === 1 ? "1 of them has" : `${view.noDate} of them have`} no departure date and stand${view.noDate === 1 ? "s" : ""} in no month.` : "";
-  if (view.enough) return `${left} so far.${noDate}`;
-  return `Only ${left} so far: too few to judge the service by. Read these months once ${ENOUGH_SAILINGS} have left.${noDate}`;
+  // A box with nothing on it, never set to Departed, most likely never sailed (Test Council S2-07): left out, not a loss.
+  const notSailed = view.notSailed ?? 0;
+  const blank = notSailed > 0 ? ` ${notSailed === 1 ? "1 sailing" : `${notSailed} sailings`} with nothing on ${notSailed === 1 ? "it" : "them"}, never set to Departed, ${notSailed === 1 ? "is" : "are"} left out: most likely ${notSailed === 1 ? "it" : "they"} did not sail.` : "";
+  if (view.enough) return `${left} so far.${noDate}${blank}`;
+  return `Only ${left} so far: too few to judge the service by. Read these months once ${ENOUGH_SAILINGS} have left.${noDate}${blank}`;
 }
 
 /** Customers told of those to tell: "7 of 8", "all 8", "—" with none to tell. */

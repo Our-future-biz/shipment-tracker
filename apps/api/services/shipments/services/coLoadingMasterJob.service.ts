@@ -1,7 +1,9 @@
 import { APIError, ErrCode } from "encore.dev/api";
+import log from "encore.dev/log";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import type { SailingMasterJob } from "../interfaces/interfaces";
 import { factsForMasterJob, masterJobRows, putOnRefusal } from "../lib/coLoadingMasterJob";
+import { hubDayOf } from "../lib/coLoadingSettings";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { userNameOf } from "../lib/userName";
 import { coLoadingSailingRepository as repo } from "../repositories/coLoadingSailing.repository";
@@ -46,6 +48,20 @@ class CoLoadingMasterJobService {
           throw err;
         })
       : null;
+    // Once the carrier's ETA or the ATA is on the Master Job, the sailing shows it, the hub day worked out
+    // from it as from a planned ETA (Test Council S2-12). A service gone since, or one that cannot be read
+    // just now, gives no hub day: the Master Job card and the manifest never fail for want of it (Review 2,
+    // minor 9).
+    const arrival = detail ? (detail.masterJob.actualArrival ?? detail.masterJob.estimatedArrival ?? null) : null;
+    const hubDays = arrival
+      ? await coLoadingServiceService.get(sailing.serviceId, companyId).then(
+          (s) => s.hubDays,
+          (err: unknown) => {
+            if (!(err instanceof APIError && err.code === ErrCode.NotFound)) log.warn(err, "Co-Loading: the service's days to the hub could not be read for the Master Job's arrival", { sailingId: sailing.id });
+            return null;
+          },
+        )
+      : null;
     return {
       masterJob: detail && {
         id: detail.masterJob.id,
@@ -62,6 +78,11 @@ class CoLoadingMasterJobService {
         // With the houses on each: the manifest is one list per container (Owl Council 2, L12 / C8).
         containers: detail.containers.map((c) => ({ containerNumber: c.containerNumber, sealNumber: c.sealNumber, type: c.type, shipmentIds: [...c.shipmentIds] })),
         shipmentCount: detail.shipments.length,
+        // Its houses by job number: the manifest names those not linked to the sailing (Test Council S2-06).
+        houses: detail.shipments.filter((h) => h.status !== CANCELLED_STATUS).map((h) => ({ shipmentId: h.id, jobNumber: h.jobNumber })),
+        estimatedArrival: detail.masterJob.estimatedArrival ?? null,
+        actualArrival: detail.masterJob.actualArrival ?? null,
+        availableAtHub: arrival && typeof hubDays === "number" ? hubDayOf(arrival, hubDays) : null,
       },
       shipments: masterJobRows(shipments, detail ? detail.masterJob.id : null),
     };

@@ -1,6 +1,6 @@
 import { jsPDF } from "jspdf";
 import { fontFile } from "@/lib/pdfFonts";
-import { LOAD_LIST_COLUMNS, loadListFileName, type LoadList, type LoadListRow } from "./loadList";
+import { LOAD_LIST_COLUMNS, loadListFileName, notLinkedWords, type LoadList, type LoadListRow } from "./loadList";
 
 // A sailing's load list as a PDF (Council Outlay 14, A8): A4 landscape, the sailing's facts on top,
 // one row per shipment with the headings repeated on every page, the totals, and room to sign. Made
@@ -152,6 +152,13 @@ export function buildLoadListPdf(lists: LoadList | readonly LoadList[], fonts?: 
   if (list.shortShipped.length > 0) {
     font("normal", 7.5, MUTED);
     const lines = doc.splitTextToSize(clean(`Short-shipped, not on this list: ${list.shortShipped.join(", ")}.`), PAGE_W - 2 * MARGIN) as string[];
+    doc.text(lines, MARGIN, y + 5);
+    y += 2 + 4 * lines.length;
+  }
+  // On the Master Job but not linked to the sailing: named, never left off unsaid (Test Council S2-06).
+  if (list.notLinked.length > 0) {
+    font("normal", 7.5, MUTED);
+    const lines = doc.splitTextToSize(clean(notLinkedWords(list.notLinked)), PAGE_W - 2 * MARGIN) as string[];
     doc.text(lines, MARGIN, y + 5);
     y += 2 + 4 * lines.length;
   }

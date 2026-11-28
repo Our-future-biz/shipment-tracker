@@ -12,7 +12,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN, BTN_PRIMARY, CARD, HINT, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
-import { canManageServices, closedLine, searchServices, tileLine, tilesInOrder, trialNotice } from "../_lib/services";
+import { canManageServices, closedLine, sameLaneWords, searchServices, tileLine, tilesInOrder, trialNotice } from "../_lib/services";
 import { byCutoff, sailingAttention, serviceAttention } from "../_lib/attention";
 import { cutoffWords, sailingTitle } from "../_lib/sailings";
 import { AttentionChips } from "./AttentionChips";
@@ -156,6 +156,8 @@ export function CoLoadingOverview() {
                   <span className={`block ${HINT} mt-1`}>{tileLine(s)}</span>
                   {s.note && <span className={`block ${HINT} mt-0.5`}>{s.note}</span>}
                   {s.closedAt && <span className={`block ${HINT} mt-0.5`}>{closedLine(s, formatDate)} · hidden from users</span>}
+                  {/* Two open services of one lane (Test Council S1-13): a manager closes one. */}
+                  {!s.closedAt && sameLaneWords(s) && <span className="mt-0.5 block text-[12px] font-medium text-red-600">{sameLaneWords(s)}</span>}
                   {/* What is next on the service: its soonest sailing by cut-off, and what needs a look (Council Outlay 14, A6 and A7). */}
                   {!s.closedAt &&
                     board &&
