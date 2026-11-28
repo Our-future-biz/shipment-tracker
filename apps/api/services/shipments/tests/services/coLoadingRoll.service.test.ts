@@ -7,6 +7,9 @@ const masterJobs = vi.hoisted(() => ({ unlinkShipment: vi.fn(), update: vi.fn() 
 const stored = vi.hoisted(() => ({ shipment: vi.fn(), houses: vi.fn(), masterJob: vi.fn(), masterJobContainers: vi.fn(), containers: vi.fn() }));
 const chat = vi.hoisted(() => ({ post: vi.fn(), users: vi.fn(), email: vi.fn() }));
 const serviceOf = vi.hoisted(() => ({ get: vi.fn() }));
+// What the warehouse says of the shipments (Test Council S5-05, S5-06): nothing, unless a test says so - as for a company not switched.
+const hub = vi.hoisted(() => ({ facts: vi.fn() }));
+vi.mock("../../services/coLoadingWarehouseFacts", () => ({ warehouseFactsOf: hub.facts }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
@@ -71,6 +74,7 @@ const line = (id: string, containerNumber: string) => ({ id, containerNumber, se
 beforeEach(() => {
   // A refusal one test sets must not stay for the next.
   vi.resetAllMocks();
+  hub.facts.mockResolvedValue(new Map());
   repo.get.mockImplementation(async (id: string) =>
     id === FROM ? sailing(FROM, "WEEK 51", { masterJobId: MCZ, departureDate: "2026-12-01", cutoffDate: "2026-11-28" }) : id === TO ? sailing(TO, "WEEK 52", { departureDate: "2026-12-08", cutoffDate: "2026-12-05" }) : null,
   );
@@ -327,6 +331,84 @@ describe("a shipment linked or marked Loaded after its sailing left (S1-07)", ()
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
     shipments.update.mockRejectedValue(APIError.permissionDenied("Only its Person in Charge changes it."));
     expect((await service.mark(FROM, [B], "loaded", false, USER)).notes).toEqual(["CZLCL00000002: the actual departure 20.11.2026 was not written - Only its Person in Charge changes it."]);
+  });
+});
+
+describe("a house the warehouse has in a box, or kept behind (Test Council S5-05, S5-06)", () => {
+  const inBox = (id: string, stuffed: boolean) => [id, { shipmentId: id, ref: "WCZ2026112601", box: { number: "MSCU6119027", stuffed }, stillAtHub: true }] as const;
+
+  it("refuses the roll of a house stuffed in a box at the hub before anything moves, naming the box", async () => {
+    hub.facts.mockResolvedValue(new Map([inBox(A, true)]));
+    await expect(service.move(FROM, [A, B], TO, "late clearance", both, MANAGER)).rejects.toThrow(/CZLCL00000001 is stuffed in container MSCU6119027 at the warehouse.*Nothing was moved/);
+    expect(hub.facts).toHaveBeenCalledWith([A, B]);
+    expect(sailings.moveShipments).not.toHaveBeenCalled();
+    expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
+  });
+
+  it("moves a house only planned into a box, and tells the person to have it taken off the stuffing plan", async () => {
+    hub.facts.mockResolvedValue(new Map([inBox(B, false)]));
+    const outcome = await service.move(FROM, [A, B], TO, "box full", both, USER);
+    expect(sailings.moveShipments).toHaveBeenCalled();
+    expect(outcome.notes).toEqual(["CZLCL00000002 is still on the stuffing plan of container MSCU6119027 at the warehouse: tell the warehouse to take it off the plan, or the crew stuffs it from it."]);
+  });
+
+  it("refuses Remove from sailing for a stuffed house, and removes a planned one with the note", async () => {
+    hub.facts.mockResolvedValue(new Map([inBox(A, true)]));
+    await expect(service.remove(FROM, [A], "customer's request", true, MANAGER)).rejects.toThrow(/stuffed in container MSCU6119027.*Nothing was removed/);
+    expect(sailings.unlinkShipments).not.toHaveBeenCalled();
+    hub.facts.mockResolvedValue(new Map([inBox(B, false)]));
+    sailings.unlinkShipments.mockResolvedValue({ removed: 1 });
+    const answer = await service.remove(FROM, [B], "customer's request", false, USER);
+    expect(answer.removed).toBe(1);
+    expect(answer.notes).toEqual([expect.stringContaining("CZLCL00000002 is still on the stuffing plan of container MSCU6119027")]);
+  });
+
+  it("changes nothing where the warehouse knows none of them (a company not switched): no extra read, the same answer", async () => {
+    sailings.unlinkShipments.mockResolvedValue({ removed: 1 });
+    expect(await service.remove(FROM, [B], undefined, false, USER)).toEqual({ removed: 1, leftMasterJob: 0, notes: [] });
+    expect(repo.shipmentFacts).not.toHaveBeenCalled();
+  });
+
+  it('refuses "Departed - the rest was loaded" while an unmarked house is still in the warehouse, before the stage is touched', async () => {
+    const link = (id: string, jobNumber: string, loadState: string) => ({ id, jobNumber, status: "Booked [IMP]", loadState, masterJobId: null, actualDeparture: null, personInCharge: "", holidayCover: "" });
+    repo.linksForDeparture.mockResolvedValue([link(A, "CZLCL00000301", "in_hub"), link(B, "CZLCL00000302", "loaded")]);
+    hub.facts.mockResolvedValue(new Map([[A, { shipmentId: A, ref: "WCZ2026112601", box: null, stillAtHub: true }]]));
+    await expect(departure.setStage(FROM, "departed", { markLoaded: true, writeAtd: false }, MANAGER)).rejects.toThrow(/CZLCL00000301 \(WCZ2026112601\) is still in the warehouse: it was not loaded in the box\. Nothing was set: mark it Short-shipped/);
+    // Only the shipments the step itself would mark Loaded are asked about.
+    expect(hub.facts).toHaveBeenCalledWith([A]);
+    expect(sailings.setStage).not.toHaveBeenCalled();
+  });
+
+  // Review 5, M2: the desk ticks every house and marks it Loaded, then sets Departed - the warehouse was never asked.
+  it("refuses a Loaded mark given by hand for a house the warehouse still has, before anything is marked", async () => {
+    hub.facts.mockResolvedValue(new Map([[A, { shipmentId: A, ref: "WCZ2026112601", box: null, stillAtHub: true }]]));
+    await expect(service.mark(FROM, [A, B], "loaded", false, MANAGER)).rejects.toThrow(/CZLCL00000001 \(WCZ2026112601\) is still in the warehouse: it was not loaded in the box\. Nothing was marked: mark it Short-shipped or roll it to the next sailing - or, if it did leave in the box, have the warehouse stamp the box's gate-out - then mark it again\./);
+    expect(hub.facts).toHaveBeenCalledWith([A, B]);
+    expect(sailings.setLoadStates).not.toHaveBeenCalled();
+    // Short-shipped is what the refusal asks for: never held, the warehouse not asked.
+    hub.facts.mockClear();
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    await service.mark(FROM, [A], "short_shipped", false, MANAGER);
+    expect(hub.facts).not.toHaveBeenCalled();
+  });
+
+  it("marks Loaded as before where the warehouse knows nothing of them (a company not switched)", async () => {
+    sailings.setLoadStates.mockResolvedValue({ marked: 2 });
+    expect(await service.mark(FROM, [A, B], "loaded", false, USER)).toMatchObject({ marked: 2, leftMasterJob: 0 });
+    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A, B], "loaded", USER);
+  });
+
+  it("sets Departed once the house kept behind is marked Short-shipped, and when nothing is marked by the step", async () => {
+    const link = (id: string, jobNumber: string, loadState: string) => ({ id, jobNumber, status: "Booked [IMP]", loadState, masterJobId: null, actualDeparture: null, personInCharge: "", holidayCover: "" });
+    repo.linksForDeparture.mockResolvedValue([link(A, "CZLCL00000301", "short_shipped"), link(B, "CZLCL00000302", "in_hub")]);
+    hub.facts.mockImplementation(async (ids: string[]) => new Map(ids.includes(A) ? [[A, { shipmentId: A, ref: "WCZ2026112601", box: null, stillAtHub: true }]] : []));
+    sailings.setStage.mockResolvedValue({ id: FROM, stage: "departed" });
+    await departure.setStage(FROM, "departed", { markLoaded: true, writeAtd: false }, MANAGER);
+    expect(sailings.setStage).toHaveBeenCalledTimes(1);
+    // Without "the rest was loaded" the warehouse is not asked: the sailing's own rule holds the unmarked ones.
+    hub.facts.mockClear();
+    await departure.setStage(FROM, "departed", { markLoaded: false, writeAtd: false }, MANAGER);
+    expect(hub.facts).not.toHaveBeenCalled();
   });
 });
 

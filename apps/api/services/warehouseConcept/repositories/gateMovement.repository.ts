@@ -99,6 +99,19 @@ class GateMovementRepository {
     return rows.map(toRow);
   }
 
+  /**
+   * How many live records still hold or expect cargo (not released, not gone in a container), by
+   * their status: what the switch-over card shows before the company's switch is changed.
+   */
+  async openCountsByStatus(companyId: string): Promise<{ status: string; n: number }[]> {
+    const t = gateMovementTable;
+    return db
+      .select({ status: t.status, n: sql<number>`count(*)::int` })
+      .from(t)
+      .where(and(liveRow(companyId), isNull(t.impRelease), isNull(t.leftAt)))
+      .groupBy(t.status);
+  }
+
   /** The company's records, archived ones too, whose history holds an event of `kind` (the month's waiver list reads them). */
   async withEventKind(companyId: string, kind: string): Promise<GateMovementRow[]> {
     const t = gateMovementTable;
@@ -113,10 +126,24 @@ class GateMovementRepository {
    * also for the phone's check every few seconds): those whose cargo has not left - not released, not
    * gone in a container - and those changed since `since`. Newest first, as listAll.
    */
-  async listLive(companyId: string, since: Date): Promise<GateMovementRow[]> {
+  /*
+   * Two kinds of record whose cargo "has not left" never would (Test Council S3-14), so they stayed in the list -
+   * and in every phone and dock read - until a manager archived them:
+   *   - a refused truck's record, not changed since `since`;
+   *   - a record still Expected with no stamp or receipt at all, not changed since `neverCameBefore`, whose ETA
+   *     and closing day are not still to come (cargo that never came).
+   * They are left out of the live list; "Show older", the positions list, the top search and the record's own
+   * page still have them, and any change (a stamp, an edit, the shipment's status) brings one back.
+   */
+  async listLive(companyId: string, since: Date, letGo?: { neverCameBefore: Date; today: string }): Promise<GateMovementRow[]> {
     const t = gateMovementTable;
+    // Without `letGo` every record whose cargo has not left is read, as before (the catch-up's held list).
+    const gone = letGo
+      ? sql`((${t.status} = 'Refused') OR (${t.status} = 'Expected' AND NOT ${hasStampSql} AND ${t.loadInDate} = '' AND ${t.updatedAt} < ${letGo.neverCameBefore.toISOString()}::timestamptz
+          AND NOT (${t.eta} >= ${letGo.today} OR ${t.etaWarehouse} >= ${letGo.today} OR ${t.closingDate} >= ${letGo.today})))`
+      : sql`false`;
     const rows = await this.select()
-      .where(and(liveRow(companyId), or(and(isNull(t.impRelease), isNull(t.leftAt)), gte(t.updatedAt, since))))
+      .where(and(liveRow(companyId), or(and(isNull(t.impRelease), isNull(t.leftAt), sql`NOT ${gone}`), gte(t.updatedAt, since))))
       .orderBy(desc(t.createdAt));
     return rows.map(toRow);
   }
@@ -159,8 +186,9 @@ class GateMovementRepository {
 
   /**
    * The records whose "Storage settled" line may still go back to Pending (storageSettled.ts):
-   * live outbound or Domestic cargo not released or left, the line OK, never set back before. The
-   * storage clock and a tick by hand are judged on these by the caller.
+   * live outbound or Domestic cargo not released or left, the line OK, and either never set back
+   * before or ticked by a person since - such a line goes back again when its days grow beyond what
+   * was settled (Test Council S4-Q2). The storage clock and the tick are judged on these by the caller.
    */
   async storageReopenCandidates(companyId: string): Promise<GateMovementRow[]> {
     const t = gateMovementTable;
@@ -171,7 +199,7 @@ class GateMovementRepository {
         isNull(t.leftAt),
         sql`(${t.visit} = ${"výdej"} OR ${t.handling} = ${DOMESTIC})`,
         sql`${t.releaseGates} @> ${JSON.stringify([{ g: STORAGE_SETTLED_GATE, s: "OK" }])}::jsonb`,
-        sql`NOT (${t.events} @> ${JSON.stringify([{ kind: STORAGE_REOPENED_EVENT }])}::jsonb)`,
+        sql`(NOT (${t.events} @> ${JSON.stringify([{ kind: STORAGE_REOPENED_EVENT }])}::jsonb) OR ${t.events} @> ${JSON.stringify([{ kind: "releaseGate" }])}::jsonb)`,
       ),
     );
     return rows.map(toRow);

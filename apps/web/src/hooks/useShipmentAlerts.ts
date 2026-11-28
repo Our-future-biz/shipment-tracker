@@ -131,8 +131,18 @@ export const useShipmentAlerts = (shipmentId: string) => {
   };
 };
 
-/** The remeasurement the customer has to hear of: the newest one whose figures differ; null when there is none. */
-export const remeasureToTell = (informed: readonly RemeasureInformed[]): RemeasureInformed | null => remeasureAlerts(informed)[0] ?? null;
+/**
+ * The remeasurement the customer has to hear of: the newest Inform Operations, when its figures
+ * differ; null when there is none, or the newest one is within tolerance. It took the newest entry
+ * that differs (Test Council S4-10): measured again and found within tolerance, Costs Breakdown and
+ * Issue invoice kept warning of the older difference.
+ */
+export function remeasureToTell(informed: readonly RemeasureInformed[]): RemeasureInformed | null {
+  // An entry whose verdict is "unknown" says nothing either way: it must not hide an older difference
+  // the customer was never told of (review of fix step 4).
+  const newest = informed.filter((i) => i.verdict === "differs" || i.verdict === "matches").sort((a, b) => b.informedAt.localeCompare(a.informedAt))[0];
+  return newest && newest.verdict === "differs" ? newest : null;
+}
 
 /**
  * The warehouse's remeasurements of a shipment and "Customer told" (Owl Council 2, S5): invoicing

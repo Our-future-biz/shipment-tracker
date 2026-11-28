@@ -10,7 +10,7 @@ vi.mock("~encore/clients", async () => ({
   shipments: { shipmentUpdate: vi.fn(async () => ({})), shipmentGet: vi.fn((await import("./shipmentFakes")).getShipment) },
   invoicing: {
     ...(await import("./shipmentFakes")).invoicingFake,
-    _internalWarehouseChargeList: vi.fn(async () => ({ lines: lines.list })),
+    _internalWarehouseChargeList: vi.fn(async () => ({ lines: lines.list, others: [] as { sellingId: string; category: string; description: string; amount: number; currency: string }[] })),
     _internalWarehouseChargeAccept: lines.accept,
   },
   auth: (await import("./authFake")).authFake([]),
@@ -21,6 +21,7 @@ import { warehouseImportService } from "../services/warehouseImport.service";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { gateMovementService } from "../services/gateMovement.service";
 import { addDays, pragueDate } from "../services/storage";
+import { warehouseSwitchService } from "../services/warehouseSwitch.service";
 
 const ID = "27e6061e-7274-4e4b-9807-f0d254018d38";
 const event = (kind: string) => ({ kind, label: kind, at: "2026-11-20T09:00:00.000Z", by: "Eva" });
@@ -107,10 +108,12 @@ describe("charges to bill of a job (database)", () => {
     });
   });
 
-  // An outbound position of a shipment, received 12 days ago: 5 days over its 7 free.
-  async function stored() {
+  // An outbound position of a shipment, received 12 days ago: 5 days over its 7 free. Its company works
+  // in Warehouse Concept (Test Council S4-16: before that, nothing is added to a job's Selling from here).
+  async function stored({ switched = true } = {}) {
     const c = randomUUID();
     const shipmentId = randomUUID();
+    if (switched) await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     const [r] = await warehouseImportService.importShipments(c, user, [shipmentId]);
     const id = r!.movementId!;
     await gateMovementRepository.update(id, c, { loadInDate: addDays(pragueDate(new Date()), -11), measureCbm: 10, weightKg: 1000, status: "In Warehouse" });
@@ -140,6 +143,91 @@ describe("charges to bill of a job (database)", () => {
     await chargesToBillService.accept(c, user, shipmentId, id, "survey", 350);
     expect(lines.accept).toHaveBeenLastCalledWith(expect.objectContaining({ ref: `warehouse:${id}:survey`, qty: 1, unitPrice: 350 }));
     expect(lines.accept).toHaveBeenCalledTimes(1);
+  });
+
+  // Test Council S4-16: a company still on the live Warehouse holds prototype or carry-over records; "Add to
+  // Selling" wrote a real selling line from them.
+  it("is read-only for a company that does not work in Warehouse Concept yet", async () => {
+    const { c, shipmentId, id } = await stored({ switched: false });
+    expect(await chargesToBillService.forShipment(c, shipmentId)).toMatchObject({ switched: false, positions: [{ charges: [{ key: "storage" }] }] });
+    const refused = { code: "failed_precondition", message: expect.stringMatching(/still the live one/) };
+    await expect(chargesToBillService.accept(c, user, shipmentId, id, "storage")).rejects.toMatchObject(refused);
+    await expect(chargesToBillService.dismiss(c, user, shipmentId, id, "storage", { how: "billed", reason: "typed by hand" })).rejects.toMatchObject(refused);
+    expect(lines.accept).not.toHaveBeenCalled();
+    // A cut-over day still to come is "not yet" too.
+    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept", cutoverDay: addDays(pragueDate(new Date()), 3) });
+    await expect(chargesToBillService.accept(c, user, shipmentId, id, "storage")).rejects.toMatchObject(refused);
+  });
+
+  // Test Council S4-05: the job's Selling already held the charge another way, and the card could only add it.
+  it("shows what the job's Selling holds of the same charge code, and a proposal can be set aside and proposed again", async () => {
+    const { c, shipmentId, id } = await stored();
+    const { invoicing } = await import("~encore/clients");
+    const others = [{ sellingId: randomUUID(), category: "cfs_storage", description: "Storage Oct (live warehouse)", amount: 900, currency: "CZK" }];
+    vi.mocked(invoicing._internalWarehouseChargeList).mockImplementation(async () => ({ lines: lines.list, others }));
+    try {
+      const before = await chargesToBillService.forShipment(c, shipmentId);
+      expect(before).toMatchObject({ switched: true, positions: [{ charges: [{ key: "storage", sameCode: [{ description: "Storage Oct (live warehouse)", amount: 900 }], dismissed: null }] }] });
+
+      await expect(chargesToBillService.dismiss(c, user, shipmentId, id, "storage", { how: "billed", reason: "x" })).rejects.toMatchObject({ code: "invalid_argument" });
+      await expect(chargesToBillService.dismiss(c, user, randomUUID(), id, "storage", { how: "billed", reason: "typed by hand" })).rejects.toMatchObject({ code: "not_found" });
+      const set = await chargesToBillService.dismiss(c, user, shipmentId, id, "storage", { how: "billed", reason: "typed by hand for the live period" });
+      expect(set.positions[0]!.charges[0]).toMatchObject({ key: "storage", accepted: null, dismissed: { how: "billed", reason: "typed by hand for the live period" } });
+      expect((await gateMovementService.get(id, c)).events.at(-1)).toMatchObject({ kind: "chargeDismissed", label: "Charge to bill set aside: Storage — already billed", detail: "typed by hand for the live period" });
+      expect(lines.accept).not.toHaveBeenCalled();
+
+      const again = await chargesToBillService.dismiss(c, user, shipmentId, id, "storage", { again: true });
+      expect(again.positions[0]!.charges[0]).toMatchObject({ key: "storage", dismissed: null });
+      // Asked twice: nothing more is written.
+      const events = (await gateMovementService.get(id, c)).events.length;
+      await chargesToBillService.dismiss(c, user, shipmentId, id, "storage", { again: true });
+      expect((await gateMovementService.get(id, c)).events).toHaveLength(events);
+
+      // A charge that is on the job's Selling is not set aside: its line is changed or deleted there.
+      await chargesToBillService.accept(c, user, shipmentId, id, "storage");
+      await expect(chargesToBillService.dismiss(c, user, shipmentId, id, "storage", { how: "not_chargeable", reason: "goodwill for the delay" }, "manager")).rejects.toMatchObject({ code: "failed_precondition" });
+    } finally {
+      vi.mocked(invoicing._internalWarehouseChargeList).mockImplementation(async () => ({ lines: lines.list, others: [] }));
+    }
+  });
+
+  // Review of fix step 4, B-M3: storage set aside as "already billed" came back the next day in full.
+  it("storage set aside and grown: the row keeps the set-aside, and Add bills only the days since", async () => {
+    const { c, shipmentId, id } = await stored();
+    await chargesToBillService.dismiss(c, user, shipmentId, id, "storage", { how: "billed", reason: "typed by hand for the live period" });
+    // One more day in the warehouse: six chargeable days.
+    await gateMovementRepository.update(id, c, { loadInDate: addDays(pragueDate(new Date()), -12) });
+    const grown = await chargesToBillService.forShipment(c, shipmentId);
+    expect(grown.positions[0]!.charges[0]).toMatchObject({ key: "storage", qty: 6, dismissed: null, setAsideBefore: { how: "billed", reason: "typed by hand for the live period", days: 5, moreDays: 1, moreAmountCzk: 220 } });
+    await chargesToBillService.accept(c, user, shipmentId, id, "storage");
+    expect(lines.accept).toHaveBeenLastCalledWith(expect.objectContaining({ ref: `warehouse:${id}:storage`, qty: 1, unitPrice: 220, description: expect.stringMatching(/the 1 day since 5 were set aside$/) }));
+    const after = await chargesToBillService.forShipment(c, shipmentId);
+    expect(after.positions[0]!.charges[0]).toMatchObject({ accepted: { qty: 1, amount: 220 }, differsByCzk: null });
+  });
+
+  it("every day of it is added only when asked for", async () => {
+    const { c, shipmentId, id } = await stored();
+    await chargesToBillService.dismiss(c, user, shipmentId, id, "storage", { how: "billed", reason: "typed by hand for the live period" });
+    await gateMovementRepository.update(id, c, { loadInDate: addDays(pragueDate(new Date()), -12) });
+    await chargesToBillService.accept(c, user, shipmentId, id, "storage", undefined, { allDays: true });
+    expect(lines.accept).toHaveBeenLastCalledWith(expect.objectContaining({ qty: 6, unitPrice: 220 }));
+  });
+
+  // Review minors 5 and 9.
+  it("\"not chargeable\" on priced storage is a manager's, and Invoicing not answering is said in our words", async () => {
+    const { c, shipmentId, id } = await stored();
+    await expect(chargesToBillService.dismiss(c, user, shipmentId, id, "storage", { how: "not_chargeable", reason: "goodwill for the delay" }, "user")).rejects.toMatchObject({
+      code: "permission_denied",
+      message: expect.stringMatching(/only a manager sets a priced charge aside/),
+    });
+    const { invoicing } = await import("~encore/clients");
+    vi.mocked(invoicing._internalWarehouseChargeList).mockRejectedValueOnce(new Error("down"));
+    await expect(chargesToBillService.dismiss(c, user, shipmentId, id, "storage", { how: "not_chargeable", reason: "goodwill for the delay" }, "manager")).rejects.toMatchObject({
+      code: "unavailable",
+      message: "Invoicing could not be asked what is on the job already — try again in a moment",
+    });
+    const done = await chargesToBillService.dismiss(c, user, shipmentId, id, "storage", { how: "not_chargeable", reason: "goodwill for the delay" }, "manager");
+    expect(done.positions[0]!.charges[0]).toMatchObject({ dismissed: { how: "not_chargeable" } });
   });
 
   it("offers nothing to add when Invoicing cannot be asked", async () => {

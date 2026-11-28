@@ -99,7 +99,7 @@ class CustomerLinkService {
     if (!opened) throw APIError.notFound(LINK_INVALID);
     const { link, shipment } = opened;
     const { companyId, shipmentId } = link;
-    const [events, customsStatus, containers, our, shown, pickupReady, pods] = await Promise.all([
+    const [events, customsStatus, containers, our, shown, warehouse, pods] = await Promise.all([
       shipmentTrackingEventRepository.listByShipmentId(shipmentId, companyId, TRACKING_EVENTS_LIMIT),
       shipmentService.customsStatusOf(shipment, companyId),
       containerRepository.listByShipmentId(shipmentId, companyId),
@@ -107,7 +107,9 @@ class CustomerLinkService {
       // The pieces and weight as the job page shows them (the cargo lines' totals win over typed values). Read
       // with no login of the company's: its Booked Dimensions are never filled from here (review of system-23).
       shipmentService.getById(shipmentId, companyId, { fillBookedDimensions: false }),
-      // "Ready for pick-up" from the warehouse (Owl Council 2, S9): only a company working in Warehouse Concept live.
+      // "Ready for pick-up" from the warehouse (Owl Council 2, S9): only a company working in Warehouse Concept live,
+      // only once the release's prepayment stop is clear and the shipment says the customer collects (Test Council
+      // S5-01, S5-02); else only that the cargo is in our warehouse.
       pickupReadyOf(shipmentId, companyId),
       // The PODs we stand behind (Owl Council 3, S5): checked by our team, not voided, not replaced.
       customerPodsOf(shipmentId, companyId),
@@ -117,7 +119,7 @@ class CustomerLinkService {
     // Knowing it was opened isn't worth failing the customer's page for.
     await shipmentCustomerLinkRepository.touchOpened(link.id, now).catch((err: unknown) => log.warn(err, "customer link: could not note the opening", { shipmentId }));
     const cargo = { pcs: shown?.pcs ?? shipment.pcs, typeOfPackages: shown?.typeOfPackages ?? shipment.typeOfPackages, totalGrossWeightKg: shown?.totalGrossWeightKg ?? "" };
-    return publicStatusOf({ ...shipment, ...cargo }, milestones, containers.map((c) => c.containerNumber).filter(Boolean), our, now, pickupReady, pods);
+    return publicStatusOf({ ...shipment, ...cargo }, milestones, containers.map((c) => c.containerNumber).filter(Boolean), our, now, warehouse.pickupReady, pods, warehouse.inWarehouse);
   }
 }
 

@@ -164,6 +164,12 @@ export interface WarehouseContainerItem extends WarehouseContainerFields {
   customs: ContainerCustomsItem;
   /** What an export box may not leave without, in words (C5, C13); [] when nothing is missing or it is an import box. */
   gateOutIssues: string[];
+  /**
+   * Houses planned or stuffed in an export box that are no longer on the box's sailing or on its
+   * Master Job's line (Test Council S5-05: rolled or taken off in Co-Loading since), in words; []
+   * when none, or when Co-Loading could not be asked. The stuffed ones hold the close and the gate-out.
+   */
+  sailingIssues: string[];
   /** The Co-Loading sailings its houses are booked on, each once (read-only, through the shipment); none when no house is on a sailing. */
   sailings: { sailingId: string; serviceId: string; name: string }[];
   totals: WarehouseContainerTotals;
@@ -232,6 +238,11 @@ export interface WarehouseContainerInput {
   voyage?: string;
   /** After the gate-out a new plate is sent to the shipments of the positions that left in it. */
   plate?: string;
+  /**
+   * Why the seal on the papers of an import container is changed once it is gated in or its customs step
+   * is recorded: a manager's change, kept in the container's history (Test Council S5-03).
+   */
+  sealChangeReason?: string;
 }
 
 // ---------- Dock slots ----------
@@ -496,6 +507,17 @@ export interface ContainerMasterJob {
   mczNumber: string;
   /** The Master Job's container line of this number: the houses on it and its seal; null when it lists no such container or could not be read. */
   line: { shipmentIds: string[]; sealNumber: string } | null;
+  /**
+   * The houses (shipment ids) on the Master Job's OTHER container lines (Test Council S5-07): one
+   * Master B/L over two boxes - the picker never offers the other box's houses as this box's. [] when
+   * it has no other line or could not be read.
+   */
+  otherLineShipmentIds: string[];
+  /**
+   * The vessel, voyage and booking as the Master Job holds them now (Test Council S5-10: the box kept
+   * them as they were on the day it was made); null when the Master Job could not be read.
+   */
+  now: { vessel: string; voyage: string; bookingNumber: string } | null;
 }
 
 /** The VGM of an export container, worked out from its stuffed houses (Owl Council 2, C13 / W7). */
@@ -523,6 +545,11 @@ export interface ContainerCustomsItem {
   sealArrived: string;
   /** The seal on the door is not the one on the papers. */
   sealDiffers: boolean;
+  /**
+   * The seal on the papers the door seal is judged against (Test Council S5-03): as it stood when the
+   * customs step was recorded, once it is; the container's own seal before.
+   */
+  sealOnPapers: string;
   /** Who said customs let us unload, how and when; null until recorded. */
   unload: { at: string; by: string; how: string; label: string; note: string } | null;
 }

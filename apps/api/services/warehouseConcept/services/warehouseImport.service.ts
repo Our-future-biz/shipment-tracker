@@ -18,7 +18,7 @@ import type {
   WarehouseImportResult,
 } from "../interfaces/gate.interfaces";
 import { CUSTOMS_CLEARED, CUSTOMS_MODES, CUSTOMS_STATUSES, customsLine, isCustomsStatus } from "./customs";
-import { cleanMrn, validMrn } from "./overrideCustoms";
+import { cleanMrn, copiedMrnFollows, MRN_FROM_SHIPMENT } from "./overrideCustoms";
 import { BL_GATE, blFollowsShipment, blLineDiffers, blLineFromShipment } from "./releaseLines";
 import { DEFAULT_CHECKLIST, defaultReleaseGates, gateMovementService, isDomestic, normalizeLegs, visitOfHandling } from "./gateMovement.service";
 import { PICKUP_PIN_GATE } from "./pickupPin";
@@ -91,6 +91,12 @@ export function gateFieldsFromShipment(s: ShipmentMappingInput): {
   const customsStatus = isCustomsStatus(s.customsStatus) ? s.customsStatus : CUSTOMS_STATUSES[0]!;
   return { handling, visit: handling === "Import" ? "výdej" : "příjem", operationType, customsMode, customsStatus };
 }
+
+/**
+ * "Refresh from shipment" finds another customs procedure on the shipment than the record holds (Test Council
+ * S3-Q2): reported, never copied. Domestic cargo has no customs procedure to compare.
+ */
+export const procedureDiffers = (m: { handling: string; customsMode: string }, shipmentMode: string): boolean => !isDomestic(m.handling) && shipmentMode !== m.customsMode;
 
 // The shipment's data copied onto its gate record (and again by "Refresh from shipment").
 export function copiedFields(s: Partial<Shipment>) {
@@ -326,9 +332,10 @@ class WarehouseImportService {
   // Copies the shipment's data onto its gate record again (any user, logged with what changed,
   // old → new). Once the record has a stamp, cargo figures, container and seal the gate may have
   // corrected are filled only while blank; differing ones are kept and reported (`differs`).
-  // Operation type and customs mode are mapped again only while the record has no stamp; a new
-  // operation type rebuilds the release gates, keeping the ticks of lines that stay and the
-  // Pick-up PIN line. The customs status follows the shipment until the release.
+  // The operation type is mapped again only while the record has no stamp; a new operation type
+  // rebuilds the release gates, keeping the ticks of lines that stay and the Pick-up PIN line. The
+  // customs procedure is not copied again (Test Council S3-Q2): a manager changes it on the record.
+  // The customs status follows the shipment until the release.
   async refreshFromShipment(id: string, companyId: string, userId: string) {
     const m = await gateMovementRepository.findById(id, companyId);
     if (!m) throw APIError.notFound("Gate movement not found");
@@ -370,12 +377,12 @@ class WarehouseImportService {
       details.push(`customs status: ${shown(m.customsStatus)} → ${shown(shipment.customsStatus)}`);
     }
     let gates: GateReleaseLine[] = m.releaseGates;
+    // The customs procedure is never copied again (Test Council S3-Q2, answer (b)): on a linked record it is a
+    // manager's to change, with a reason (Owl Council 2, C1) - but anybody may edit it in Shipments, and Refresh
+    // (any user) then put T1 on the record, where a first departure MRN passes the Customs line. A procedure that
+    // differs from the shipment's is kept and said, as the gate's own figures are.
+    if (procedureDiffers(m, mapped.customsMode)) differs.push(`customs procedure: gate ${shown(m.customsMode)}, shipment ${shown(mapped.customsMode)} (a manager changes it here, with a reason)`);
     if (!hasStamp(m)) {
-      if (mapped.customsMode !== m.customsMode) {
-        changes.customsMode = mapped.customsMode;
-        names.push("customs mode");
-        details.push(`customs mode: ${shown(m.customsMode)} → ${shown(mapped.customsMode)}`);
-      }
       if (mapped.operationType !== m.operationType) {
         changes.operationType = mapped.operationType;
         names.push(`operation type ${mapped.operationType} (release gates rebuilt)`);
@@ -405,11 +412,12 @@ class WarehouseImportService {
         details.push(`B/L line: ${line.note}`);
       }
     }
-    if (!m.impRelease && m.visit === "výdej" && !cleanMrn(m.departureMrn) && customsStatus === CUSTOMS_CLEARED && validMrn(shipment.mrn)) {
+    // An earlier copy follows a corrected MRN; one recorded at the gate is kept (Test Council S3-03).
+    if (!m.impRelease && m.visit === "výdej" && copiedMrnFollows(m, shipment.mrn) && customsStatus === CUSTOMS_CLEARED) {
       changes.departureMrn = cleanMrn(shipment.mrn);
-      changes.departureMrnBy = "Shipments";
+      changes.departureMrnBy = MRN_FROM_SHIPMENT;
       names.push("release MRN");
-      details.push(`release MRN: — → ${changes.departureMrn}`);
+      details.push(`release MRN: ${cleanMrn(m.departureMrn) || "—"} → ${changes.departureMrn}`);
     }
     if (gates !== m.releaseGates) changes.releaseGates = gates;
 

@@ -10,6 +10,7 @@ import { useFilePreview, type PreviewSource } from "@/hooks/useFilePreview";
 import { PreviewButton } from "@/components/PreviewButton";
 import { useAuth, useCanDeleteAnyChatMessage } from "@/lib/auth/AuthContext";
 import { useUsers } from "@/hooks/useUsers";
+import { offeredUsers } from "@/lib/people";
 import { useToast } from "@/lib/toast";
 import { fileToBase64, formatFileSize } from "@/lib/files";
 import { shipmentAttachmentsKey } from "@/hooks/useShipmentAttachments";
@@ -288,7 +289,8 @@ export const ChatThread = ({ source }: { source: ChatSource }) => {
   }, [comments.length]);
 
   const colleagues = useMemo<Colleague[]>(
-    () => users.filter((u) => u.id !== user?.id).map((u) => ({ id: u.id, name: u.displayName || u.email })),
+    // A warehouse account is not offered for a tag: it can never open the chat (Test Council S4-Q4).
+    () => offeredUsers(users).filter((u) => u.id !== user?.id).map((u) => ({ id: u.id, name: u.displayName || u.email })),
     [users, user?.id],
   );
 

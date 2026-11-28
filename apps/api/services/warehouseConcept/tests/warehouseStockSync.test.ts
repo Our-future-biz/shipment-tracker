@@ -91,8 +91,15 @@ describe("stock line from the gate", () => {
     expect(stamp).toMatchObject({ detail: "7 of 8 colli counted · Damaged packaging · at b-02-1" });
     const [line] = await linesOf(c, id);
     expect(line).toMatchObject({ pieces: 7, location: "B-02-1", status: "Available" });
-    // Voided and stamped again with no count: the declared colli, as before.
-    await gateAdminService.voidStamp(id, c, user, "manager", "expReceipt", "counted the wrong pallet");
+    // Test Council S3-Q1 (b): the shortage opened its Short exception by itself (it was only offered on the phone),
+    // so the cargo is on hold - not stuffed - until it is settled; the damage is still asked about.
+    expect(res.notice).toMatch(/Short 1 colli against the expected 8 — a Short exception is open: the cargo is on hold until it is resolved/);
+    expect(res.movement.openExceptions).toBe(1);
+    expect(res.movement.exceptions[0]).toMatchObject({ type: "Short", pieces: 1, status: "open", note: "Short at the WH receipt: 7 of 8 colli counted" });
+    // Voided and stamped again with no count: the declared colli, as before - and the receipt's own Short goes with it.
+    const voided = await gateAdminService.voidStamp(id, c, user, "manager", "expReceipt", "counted the wrong pallet");
+    expect(voided.movement.openExceptions).toBe(0);
+    expect(voided.movement.exceptions[0]).toMatchObject({ status: "resolved", resolutionNote: "WH receipt voided: counted the wrong pallet" });
     await gateMovementService.stamp(id, c, user, "expReceipt");
     const open = (await linesOf(c, id)).filter((l) => !l.closedAt);
     expect(open).toEqual([expect.objectContaining({ pieces: 8 })]);
@@ -128,7 +135,9 @@ describe("stripping tally", () => {
     const c = randomUUID();
     const [r] = await warehouseImportService.importShipments(c, user, [randomUUID()]);
     const id = r!.movementId!;
-    await gateMovementRepository.update(id, c, { colli: 10, weightKg: 1000 });
+    // A house of 9 colli (Test Council S3-05: the test ticked a house of 10 Received with 9 counted, which the
+    // server now refuses - that is Short): 9 of 9 first, 10 (one over) after the void.
+    await gateMovementRepository.update(id, c, { colli: 9, weightKg: 1000 });
     const box = await records.createContainer(c, { number: "MSKU 611 902-7", equipment: "40' HC", direction: "Unloading" }, user);
     await containerService.addPositions(box.id, c, user, [id]);
     await containerService.stamp(box.id, c, user, "user", "gateIn");

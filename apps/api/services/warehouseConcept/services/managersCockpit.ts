@@ -385,7 +385,10 @@ export function containerSignals(c: Container, now: Date, today = pragueDate(now
   if (c.kind === "export" && (c.status === "Planning" || c.status === "Stuffing") && c.totals.overCapacity) {
     const t = c.totals;
     const over = [(t.fillCbmPct ?? 0) > 100 ? `${Math.round(t.fillCbmPct!)} % cbm` : "", (t.fillKgPct ?? 0) > 100 ? `${Math.round(t.fillKgPct!)} % kg` : ""].filter(Boolean);
-    out.push(attention(`Over capacity: ${over.join(" · ")}`, 520));
+    // "Over capacity" only past the weight or the inside volume (Test Council S5-08): a box past its planned fill -
+    // 85 % of the inside volume - still takes cargo, and calling that "over capacity" taught people to ignore it.
+    const pastTheBox = (t.fillKgPct ?? 0) > 100 || t.insideCbm == null || t.cbm > t.insideCbm;
+    out.push(attention(`${pastTheBox ? "Over capacity" : `Over the planned fill (${t.planningPct} % of the inside volume)`}: ${over.join(" · ")}`, 520));
   }
   return out;
 }

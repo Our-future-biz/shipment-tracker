@@ -5,6 +5,7 @@ import { gateMovementRepository, hasStamp, hasStampSql } from "../repositories/g
 import { gateMovementTable, type GateTransportLeg, type NewGateMovementRecord } from "../schemas/gateMovement.schema";
 import { gateDecisions, type ShipmentChanges } from "../../../lib/shipmentPush";
 import { userName } from "./users";
+import { PLATE_FROM_SHIPMENT_EVENT } from "./releaseProof";
 
 const t = gateMovementTable;
 const shown = (v: string) => v || "—";
@@ -49,7 +50,10 @@ class ShipmentChangesService {
       if (!details.length) continue;
       by ??= await userName(userId);
       const event = { kind: "refreshedFromShipment", label: `From shipment: ${details.map((x) => x.split(":")[0]).join(", ")}`, at: new Date().toISOString(), by, detail: details.join("; ") };
-      const row = await gateMovementRepository.conditionalUpdate(m.id, companyId, { ...set, updatedBy: by }, [event], and(...guards));
+      // A plate taken from the shipment is an announced truck at the WH release (Test Council S5-Q2 (b)): marked by
+      // a line of its own, so the release can tell it from one typed at the gate.
+      const plateEvent = set.plate ? [{ kind: PLATE_FROM_SHIPMENT_EVENT, label: `Plate from shipment: ${set.plate}`, at: event.at, by: "Shipments", detail: set.plate }] : [];
+      const row = await gateMovementRepository.conditionalUpdate(m.id, companyId, { ...set, updatedBy: by }, [...plateEvent, event], and(...guards));
       if (!row) kept.push(`${name}: changed at the gate meanwhile`);
     }
     if (kept.length) log.info("warehouse: a shipment's change was not taken by its gate records", { shipmentId, kept });

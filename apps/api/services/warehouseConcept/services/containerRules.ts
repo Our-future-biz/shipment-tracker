@@ -74,6 +74,19 @@ export function shortCountRefusal(pieces: number | null, expected: number): stri
   return null;
 }
 
+/**
+ * Why a house cannot be ticked Received with this count, or null (Test Council S3-05: only the screens asked for
+ * the count - an older phone build, a tally queued before the deploy or a direct call ticked a house Received
+ * with 8 of 10 colli and no Short exception, with no count at all, or with none). Received is the whole house,
+ * counted: fewer is Short, none is Not arrived. More than expected is taken (an Over exception is offered).
+ */
+export function receivedCountRefusal(pieces: number | null, expected: number): string | null {
+  if (pieces === null) return "Enter the colli counted first — a house is ticked Received with its count";
+  if (pieces === 0) return "0 colli counted is not Received — mark the house Not arrived";
+  if (expected > 0 && pieces < expected) return `${pieces} of ${expected} colli counted is short — use Short (the house is received with what came)`;
+  return null;
+}
+
 /** The count a tally stands for, to set two counts of one house side by side: what was counted, else all of it (Received) or none. */
 export const tallyCount = (outcome: string, pieces: number | null | undefined, expected: number): number => pieces ?? (outcome === "received" ? expected : 0);
 
@@ -84,6 +97,38 @@ export const tallyCount = (outcome: string, pieces: number | null | undefined, e
  */
 export const secondCountDiffers = (first: { outcome: string; pieces: number | null }, second: { outcome: string; pieces: number | null }, expected: number): boolean =>
   first.outcome !== second.outcome || tallyCount(first.outcome, first.pieces, expected) !== tallyCount(second.outcome, second.pieces, expected);
+
+/**
+ * The exception a second, different count of a house opens, or null (Test Council S3-06: every difference was
+ * filed as a new "Short" - on top of the first tally's own Short for the same colli, and also when the second
+ * count was the higher one):
+ *   - fewer than the first count: Short, for the colli the second counter did not find;
+ *   - more than the first count and more than the expected colli: Over, for what is above the expected;
+ *   - more than the first count but within the expected: none - the colli in question are the ones the first
+ *     tally's own Short exception already holds the cargo for. Both counts stay in the history either way.
+ */
+export function secondCountException(
+  first: { outcome: string; pieces: number | null },
+  second: { outcome: string; pieces: number | null },
+  expected: number,
+): { type: "Short" | "Over"; pieces: number } | null {
+  const a = tallyCount(first.outcome, first.pieces, expected);
+  const b = tallyCount(second.outcome, second.pieces, expected);
+  if (b < a) return { type: "Short", pieces: a - b };
+  const over = b - Math.max(a, expected);
+  return over > 0 ? { type: "Over", pieces: over } : null;
+}
+
+/**
+ * The exception a tally opened by itself (its Short for the missing colli), among the open ones of the house:
+ * found at this container's tally, Short, and made at the moment of the tick. A voided tally takes back that
+ * one only (Test Council S3-07: the void also lifted a Damaged hold recorded at the tally, and a second count's
+ * dispute - holds nobody had decided). A tally with no time kept (older rows) takes back its Shorts.
+ */
+export const openedByTally = (
+  e: { type: string; source: string; container: string; createdAt: Date },
+  tally: { container: string; tickedAt: Date | null },
+): boolean => e.source === "tally" && e.container === tally.container && e.type === "Short" && (!tally.tickedAt || e.createdAt.getTime() === tally.tickedAt.getTime());
 
 export type ContainerStatus = "Expected" | "Arrived" | "Stripping" | "Stripped" | "Planning" | "Stuffing" | "Closed" | "Gone out";
 

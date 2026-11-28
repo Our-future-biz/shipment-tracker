@@ -5,6 +5,7 @@ import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { shipmentCommentRepository } from "../repositories/shipmentComment.repository";
 import { resplitNeeded, resplitNotice } from "../lib/masterJobResplit";
 import { SWITCHED_JOB } from "../lib/warehouseFence";
+import { receivedDayFence } from "../lib/masterJobReceived";
 import { isUuid } from "../../../lib/uuid";
 import { masterJobRepository } from "../repositories/masterJob.repository";
 import { masterJobContainerRepository } from "../repositories/masterJobContainer.repository";
@@ -381,7 +382,9 @@ class MasterJobService {
     // own gate (Owl Council 2, L9: one received day copied onto every house would mark a house the
     // tally found "not arrived" as received). The day is refused here for such a house, never copied.
     const switched = "warehouseReceivedDate" in synced ? await switchedHouses(houses.map((h) => h.id)) : new Set<string>();
-    const fenced = houses.filter((h) => switched.has(h.id) && (h.warehouseReceivedDate ?? "") !== ((synced.warehouseReceivedDate as string | null) ?? ""));
+    // Emptying the Master Job's day goes through - it is what this refusal tells the user to do - and is not
+    // written onto the switched houses: each keeps the day its own gate set (Test Council S5-11).
+    const { fenced, keep } = "warehouseReceivedDate" in synced ? receivedDayFence(houses, switched, synced.warehouseReceivedDate as string | null) : { fenced: [], keep: new Set<string>() };
     if (fenced.length) throw APIError.failedPrecondition(`${fenced.map((h) => h.jobNumber).join(", ")}: ${SWITCHED_JOB}. Leave Warehouse Received empty on the master job.`);
 
     // The Load Type names the reference (lib/masterJobNumber), in the same write. It locks once
@@ -392,7 +395,11 @@ class MasterJobService {
     if (houses.length > 0) {
       for (const house of houses) {
         // The synced keys are shipment columns; blanks clear them (null on a date).
-        await shipmentService.update(house.id, companyId, synced as ShipmentUpdateData, userId, undefined, "master_job");
+        // (A switched house is left out of a clear of Warehouse Received: its own gate's day stays - S5-11.)
+        const { warehouseReceivedDate: _own, ...rest } = synced as Record<string, unknown>;
+        const forHouse = keep.has(house.id) ? rest : synced;
+        if (Object.keys(forHouse).length === 0) continue;
+        await shipmentService.update(house.id, companyId, forHouse as ShipmentUpdateData, userId, undefined, "master_job");
       }
     }
     return this.itemOf(row, companyId);

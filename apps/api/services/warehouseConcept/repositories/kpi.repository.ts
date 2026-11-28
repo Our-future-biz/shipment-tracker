@@ -50,7 +50,7 @@ class KpiRepository {
   reweighs(companyId: string) {
     return (
       db
-        .select({ movementId: rw.movementId, weighedKg: rw.weighedKg, declaredKg: rw.declaredKg, weighedAt: rw.weighedAt })
+        .select({ movementId: rw.movementId, weighedKg: rw.weighedKg, declaredKg: rw.declaredKg, weighedAt: rw.weighedAt, flagged: rw.flagged })
         .from(rw)
         .where(and(eq(rw.companyId, companyId), isNull(rw.deletedAt)))
     );

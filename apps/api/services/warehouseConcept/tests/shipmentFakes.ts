@@ -139,3 +139,26 @@ export const customersFake = {
     customers: ids.map((id) => ({ id, paymentTerms: String(customerTermsOf.get(id.replace(/^customer-of-/, "")) ?? "") })),
   }),
 };
+
+/**
+ * Shipments' side of a voided stamp's day taken back (Test Council S3-04, shipments controllers/
+ * _internalWarehouseDayTakeBack) as the tests' mocked shipments answer it: the day is emptied only while the
+ * shipment holds exactly the day asked for. A test says what a shipment holds (`shipmentDayNow`, by
+ * "<shipmentId>:received" / "<shipmentId>:released"); a shipment nobody set holds the day asked for.
+ * `takeBackCalls`: what the gate asked. Used from the vi.mock("~encore/clients") factories.
+ */
+export const shipmentDayNow = new Map<string, string>();
+export const takeBackCalls: { shipmentId: string; which: string; day: string }[] = [];
+/** Days a person typed in Shipments (by "<shipmentId>:received" / "<shipmentId>:released"): never emptied, though they be the day asked for. */
+export const typedInShipments = new Set<string>();
+export const takeBackFake = {
+  _internalWarehouseDayTakeBack: async ({ shipmentId, which, day }: { shipmentId: string; which: string; day: string; since?: string }) => {
+    takeBackCalls.push({ shipmentId, which, day });
+    const key = `${shipmentId}:${which}`;
+    const holds = shipmentDayNow.get(key) ?? day;
+    if (holds !== day) return { takenBack: false, holds };
+    if (typedInShipments.has(key)) return { takenBack: false, holds, typed: true };
+    shipmentDayNow.set(key, "");
+    return { takenBack: true, holds: "" };
+  },
+};

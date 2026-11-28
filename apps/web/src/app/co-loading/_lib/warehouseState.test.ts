@@ -26,6 +26,29 @@ describe("the Warehouse column of Linked shipments", () => {
   });
 });
 
+// Test Council S5-05, S5-01, S5-02: what the column says of a house in a box, and of "ready".
+describe("a house in a box at the hub, and cargo ready by the lines", () => {
+  const when = () => "20.11.2026 10:00";
+  it("says the box a house is stuffed or planned in - it showed only Received, so a roll left it there unseen", () => {
+    expect(warehouseStateWords(state({ box: { number: "MSCU6119027", stuffed: true } }))).toBe("Stuffed in MSCU6119027");
+    expect(warehouseStateWords(state({ box: { number: "MSCU6119027", stuffed: false } }))).toBe("Planned in MSCU6119027");
+    expect(warehouseStateHint(state({ box: { number: "MSCU6119027", stuffed: true } }), when)).toContain("stuffed in container MSCU6119027 - it leaves in that box: take it out there before it is rolled or taken off the sailing");
+    // Once it left with the box it is simply released.
+    expect(warehouseStateWords(state({ state: "released", box: null }))).toBe("Released");
+  });
+
+  it("does not call cargo ready for pick-up where the payment was not asked, and says who collects", () => {
+    expect(warehouseStateWords(state({ state: "ready", payment: "not_asked" }))).toBe("Received · payment not checked");
+    expect(warehouseStateWords(state({ state: "ready", payment: "clear" }))).toBe("Ready for pick-up");
+    // An answer of an older server, without the payment: as before.
+    expect(warehouseStateWords(state({ state: "ready" }))).toBe("Ready for pick-up");
+    const hint = warehouseStateHint(state({ state: "ready", payment: "not_asked", collection: "us" }), when);
+    expect(hint).toContain("whether a prepayment job is paid is checked on the warehouse record and at the release");
+    expect(hint).toContain("we deliver it");
+    expect(warehouseStateHint(state({ state: "received", waitingFor: ["Payment (on prepayment and not paid)"] }), when)).toContain("waiting for Payment (on prepayment and not paid) before pick-up");
+  });
+});
+
 // Owl Council 2, F4 / F7: what the warehouse measured beside what was declared, and storage past free time.
 describe("the measured figures and storage in the Warehouse column", () => {
   const measured = (over = {}) => ({ weighedKg: 1062, weighedVariancePct: 0.062, weighedFlagged: true, remeasured: { colli: 10, kg: 1000, cbm: 4.8 }, ...over });

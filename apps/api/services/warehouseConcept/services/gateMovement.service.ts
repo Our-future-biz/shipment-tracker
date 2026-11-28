@@ -17,11 +17,12 @@ import type { GateDockSlot, GateExceptionItem, GateMovementInput, GateMovementIt
 import { EXCEPTION_GATE, exceptionHold, noOpenExceptionSql } from "./osd";
 import { DEFAULT_FREE_DAYS, isIsoDate, movementStorage, pragueDate, pragueDayStart, storageNote, type StorageInfo } from "./storage";
 import { reopenStorageLine } from "./storageSettled.service";
+import { isStorageGrewNote, STORAGE_SETTLED_GATE } from "./storageSettled";
 import { remeasureTotals, type RemeasureTotals } from "./remeasure";
 import { warehouseSectionTable } from "../schemas/warehouseSection.schema";
 import { CUSTOMS_CLEARED, CUSTOMS_FROM_SHIPMENT, CUSTOMS_STATUSES, customsLine, setCustomsLineSql } from "./customs";
 import { deliverDue, shipmentUpdateState } from "./shipmentOutbox.service";
-import { dueForListFollow, FOLLOW_LIST_LIMIT, FOLLOW_ON_GET_MS, FOLLOW_ON_LIST_MS, followCustoms } from "./shipmentFollow.service";
+import { dueForListFollow, FOLLOW_ALL_HELD_LIST, FOLLOW_LIST_LIMIT, FOLLOW_ON_GET_MS, FOLLOW_ON_LIST_MS, followAll, followCustoms, type FollowAllResult } from "./shipmentFollow.service";
 import { userName } from "./users";
 import {
   gateOverrideEvent,
@@ -41,6 +42,7 @@ import {
 import { ownerFromRequest } from "./shipmentOwner";
 import { companyUsers } from "../../../lib/companyUsers";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
+import { shipmentReader } from "./shipmentReader";
 import { pickupPinKey } from "./pinKey";
 import { inputMessage } from "./inputError";
 import { assertShipmentExists } from "../../../lib/shipmentRefs";
@@ -50,34 +52,71 @@ import { acceptRecordedAt, checkRequestId, latest, offlineDetail, pragueHhmm, ty
 import { dockSlotsOf } from "./dockSlots";
 import { deliverGateEvents, enqueueGateEvents } from "./gateEvents.service";
 import { arrivesOnPickupRun, gateInIsArrival, gateInLabel, stampDeparts } from "./gateEvents";
-import { protectTripLegs, tripFiguresOf } from "./tripSource";
+import { fromTrip, protectTripLegs, tripFiguresOf } from "./tripSource";
 import {
   cleanMrn,
   customsChangeRefusal,
   customsHolds,
+  CUSTOMS_GATE,
   HELD_BY_CUSTOMS,
+  linkedCreateCustomsRefusal,
   MRN_BLANKS,
   MRN_FORMAT_SQL,
   mrnFormatRefusal,
   NO_MRN_MODES,
   releaseGatesFor,
+  MRN_FROM_SHIPMENT,
+  MRN_FROM_SHIPMENT_LIKE,
+  transitPassesCustoms,
   TRANSIT_MODES,
   type OverrideEvent,
   type TransitInputs,
 } from "./overrideCustoms";
-import { pickupWaitingFor } from "./pickupReady";
-import { announcedPlates, handoverOf, handoverRefusal, handoverWords, liveOverrideRequest, overrideStep, twoPersonLinesOf, type HandoverInput } from "./releaseProof";
+import { pickupCollection, pickupWaitingFor, withPayment, type PickupPayment } from "./pickupReady";
+import { pickupPayment } from "./pickupPayment.service";
+import { dangerousChange, dangerousNoticePayload, dangerousToTell, DG_NOTICE_STAMP } from "./gateDangerous";
+import { announcedPlates, notedPlates, handoverOf, handoverRefusal, handoverWords, liveOverrideRequest, overrideStep, twoPersonLinesOf, type HandoverInput } from "./releaseProof";
 import { checkChangeProblem, legChangeProblem, mergeLegChange, TRIP_LEG_READ_ONLY, type GateCheckChange, type GateLegChange } from "./gateLegChange";
 import { reweighRepository } from "../repositories/reweigh.repository";
 import type { WarehouseReweighRecord } from "../schemas/warehouseReweigh.schema";
 import { mayReweigh, needsReweigh, REWEIGH_FIRST, reweighOkSql } from "./reweigh";
 import { positionLifecycle } from "./lifecycle";
-import { countedText, exportReceiptFacts, RECEIPT_FIRST, RECEIPT_STAMP, receiptDateMoveRefusal, receiptMissing, receiptSuggestions, suggestionsNotice, tallyFirst, tallyMissing, type ReceiptFacts } from "./positionReceipt";
+import { countedText, exportReceiptFacts, exportReceiptShort, RECEIPT_SHORT_NOTE, RECEIPT_FIRST, RECEIPT_STAMP, receiptDateMoveRefusal, receiptMissing, receiptSuggestions, suggestionsNotice, tallyFirst, tallyMissing, type ReceiptFacts } from "./positionReceipt";
 import { correctionNeeded } from "./correction";
 import { checkEditEvents, customsEditEvents, legEditEvents } from "./gateEditEvents";
-import { BL_FROM_SHIPMENT, BL_GATE, blFollowsShipment } from "./releaseLines";
+import { BL_FROM_SHIPMENT, BL_GATE, blFollowsShipment, ownerChangeEvent, ownerChangeRefusal } from "./releaseLines";
 import { evidenceLocked, evidenceLockRefusal, SURVEY_REPLACED_EVENT } from "./evidenceLock";
-import { isSettlementNote, isSettledGate, settlementLabel, settlementNote, settlementOf, waiverEvent, type Settlement, type SettlementInput } from "./lineSettlement";
+import {
+  backToPendingLabel,
+  isSettlementNote,
+  isSettledGate,
+  isWaiverNote,
+  settlementLabel,
+  settlementNote,
+  settlementOf,
+  waiverEvent,
+  waiverTakeBackDenied,
+  waivedStanding,
+  waiverTakenBackDetail,
+  typedReferenceRefusal,
+  storageLineShortRefusal,
+  WAIVER_EVENT,
+  type SettledTickEvent,
+  type Settlement,
+  type SettlementInput,
+} from "./lineSettlement";
+import { jobSellingLineCount, pickedSellingLine } from "./settledLine";
+import { chargeRef, storageDaysSetAside } from "./chargesToBill";
+
+/** A waiver stands on this line of the record: made since a person last set the line back to Pending (an amount of 0 counts). */
+const waivedOnLine = (events: readonly GateEvent[], gate: string): boolean => {
+  let stands = false;
+  for (const e of events as readonly (GateEvent & { gate?: string })[]) {
+    if (e.kind === "releaseGate" && e.label === backToPendingLabel(gate)) stands = false;
+    else if (e.kind === WAIVER_EVENT && e.gate === gate) stands = true;
+  }
+  return stands;
+};
 import { syncStockForMovement, syncStockForMovements } from "./warehouseStockSync";
 import { houseBlocksRelease, houseContexts, houseReleaseOkSql, isExportContainer, lockHouse, looseReceivedOkSql, positionContainer, releaseHousesForArchive, tallyRequired, type HouseCtx } from "./houses";
 import {
@@ -236,7 +275,9 @@ export function needsAttention(
   // Domestic cargo has no customs: only a blocked release counts.
   if (isDomestic(m.handling)) return !isArmed(m);
   const noMrn = !m.mrn.trim() || m.mrn === "—";
-  return !isArmed(m) || (m.customsStatus !== CUSTOMS_CLEARED && noMrn);
+  // Cargo leaving under its onward transit document has its Customs line passed: it waits for no arrival MRN
+  // (Test Council S3-10: such a T1 house was flagged for good).
+  return !isArmed(m) || (m.customsStatus !== CUSTOMS_CLEARED && noMrn && !transitPassesCustoms(m));
 }
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
@@ -263,7 +304,15 @@ export interface MovementExtras {
   house?: HouseCtx | null;
   /** Latest first. */
   reweighs?: WarehouseReweighRecord[];
+  /** The release's prepayment stop as a plain user would meet it (Test Council S5-01); asked for one record, never for a list. */
+  payment?: PickupPayment | null;
+  /** A list item: the driver's signature picture is left out (S5-18) - it is read with the single record. */
+  list?: boolean;
 }
+
+/** A Trucking trip is planned to take the cargo: the record's OUT leg, or a pick-up row, is the trip's (S5-02). */
+const takenByTrip = (m: Pick<GateMovementRow, "transportLegs">, pickup?: PickupData): boolean =>
+  (m.transportLegs ?? []).some((l) => l.leg === "OUT" && fromTrip(l)) || (pickup?.rows ?? []).some((r) => fromTrip(r));
 
 // What the gate shows of the shipment's pick-up: status, tries and the haulier rows to compare
 // with the truck. Never the PIN itself, so the check at the gate is a real check.
@@ -299,7 +348,9 @@ export const exceptionItem = (e: WarehouseExceptionRecord): GateExceptionItem =>
 // gates keep their own note, and the line stays a manual tick).
 const withStorageNote = (gates: GateMovementRow["releaseGates"], storage: StorageInfo) =>
   // A line settled by a person keeps what they said (invoiced on ... / waived ...), before the clock.
-  gates.map((g) => (g.g === "Storage settled" ? { ...g, note: isSettlementNote(g.note) ? `${g.note} · ${storageNote(storage)}` : storageNote(storage) } : g));
+  // So does a line the clock set back because the days grew (review B-M4): "storage grew to 23 chargeable days —
+  // 9 settled (invoiced: FV2026001)" stays in front, so what is already settled is seen where the rest is ticked.
+  gates.map((g) => (g.g === "Storage settled" ? { ...g, note: isSettlementNote(g.note) || isStorageGrewNote(g.note) ? `${g.note} · ${storageNote(storage)}` : storageNote(storage) } : g));
 
 // `pickup` is the shipment's pick-up section; it is read only for linked outbound rows, whose
 // PIN state then comes from it instead of the gate row's own PIN. `outbox` are the record's
@@ -316,6 +367,7 @@ function toItem(
 ): GateMovementItem {
   const { pinHash, companyId: _companyId, deletedAt, releaseStatus: _releaseStatus, shipmentCheckedAt, receivedAt, leftAt, handover, overrideRequest, ...rest } = m;
   const pick = isLinkedOutbound(m) ? pickupInfo(pickup ?? readPickup(null)) : null;
+  const liveRequest = liveOverrideRequest(overrideRequest, now);
   const storage = movementStorage(m, now);
   const house = extras.house ?? null;
   const reweighs = (extras.reweighs ?? []).map(reweighItem);
@@ -356,9 +408,17 @@ function toItem(
     pinLocked: pick ? pick.locked : m.pinTries >= MAX_PIN_TRIES,
     pickup: pick,
     armed,
-    pickupWaitingFor: pickupWaitingFor(m),
-    handover: handover ?? null,
-    overrideRequest: overrideRequest ? { by: overrideRequest.by, at: overrideRequest.at, reason: overrideRequest.reason, lines: overrideRequest.lines } : null,
+    // With the money as the release would judge it, where it was asked (S5-01).
+    pickupWaitingFor: withPayment(pickupWaitingFor(m), extras.payment ?? null),
+    // Who collects (S5-02): said on the shipment's Pick-up section, or by a Trucking trip; null with no shipment to say it on.
+    pickupCollection: m.shipmentId ? pickupCollection(pickup?.collection, takenByTrip(m, pickup)) : null,
+    // The trucks announced for the pick-up, as the WH release will compare them (S5-Q2 (b)): the screens ask the
+    // reason by this list, record by record (S5-17), not by a rule of their own.
+    announcedPlates: announcedPlates(m, pickup?.rows ?? []),
+    notedPlates: notedPlates(m, announcedPlates(m, pickup?.rows ?? [])),
+    handover: handover ? { ...handover, signature: extras.list ? "" : handover.signature, signed: !!handover.signature } : null,
+    // Only while it is live (S5-19): a request gone stale is no longer there to confirm - the next manager asks again.
+    overrideRequest: liveRequest ? { by: liveRequest.by, at: liveRequest.at, reason: liveRequest.reason, lines: liveRequest.lines } : null,
     needsAttention: needsAttention(m),
     gateIn: iso(m.gateIn),
     gateOut: iso(m.gateOut),
@@ -417,11 +477,15 @@ const sameTime = (a: Date | null, b: Date) => !!a && a.getTime() === b.getTime()
 // (clearedNeedsMrn; Owl Council 2, C3). MRNs are stored clean (cleanMrn), so the format is all SQL reads.
 const departureMrnOkSql = sql`${t.departureMrn} ~ ${MRN_FORMAT_SQL}`;
 const inList = (values: readonly string[]) => sql.join(values.map((x) => sql`${x}`), sql`, `);
-const transitPassesSql = sql`(${t.visit} = 'výdej' AND ${t.customsMode} IN (${inList(TRANSIT_MODES)}) AND ${departureMrnOkSql})`;
+// An MRN copied from the shipment's clearance is no onward transit document (Test Council S3-03): the twin of
+// mrnCopiedFromShipment, read from who recorded it.
+const mrnFromShipmentSql = sql`(btrim(${t.departureMrnBy}) = ${MRN_FROM_SHIPMENT} OR btrim(${t.departureMrnBy}) LIKE ${MRN_FROM_SHIPMENT_LIKE})`;
+const transitPassesSql = sql`(${t.visit} = 'výdej' AND ${t.customsMode} IN (${inList(TRANSIT_MODES)}) AND ${departureMrnOkSql} AND NOT ${mrnFromShipmentSql})`;
 const clearedNeedsMrnSql = sql`(${t.visit} = 'výdej' AND ${t.customsMode} NOT IN (${inList(NO_MRN_MODES)}) AND NOT ${departureMrnOkSql} AND EXISTS (
   SELECT 1 FROM jsonb_array_elements(${t.releaseGates}) x
   WHERE COALESCE(x->>'g', '') = 'Customs' AND COALESCE(x->>'s', '') = 'OK'))`;
-const armedSql = sql`${t.status} <> 'Refused' AND NOT ${clearedNeedsMrnSql} AND (${transitPassesSql} OR NOT EXISTS (
+/** Exported for the database tests only: the release's own check, the twin of isArmed. */
+export const armedSql = sql`${t.status} <> 'Refused' AND NOT ${clearedNeedsMrnSql} AND (${transitPassesSql} OR NOT EXISTS (
   SELECT 1 FROM jsonb_array_elements(${t.releaseGates}) x
   WHERE COALESCE(x->>'g', '') = 'Customs' AND COALESCE(x->>'s', '') <> 'OK'))
   AND (${t.overridden} OR NOT EXISTS (
@@ -433,6 +497,8 @@ const armedSql = sql`${t.status} <> 'Refused' AND NOT ${clearedNeedsMrnSql} AND 
   AND (${t.overridden} OR ${noOpenExceptionSql})`;
 /** A record whose cargo has left stays in the Gate Log's live list this many days after its last change (T4). */
 export const LIVE_LIST_DAYS = 30;
+/** A record still Expected, with no stamp at all and no ETA still to come, leaves the live list this many days after its last change (Test Council S3-14). */
+export const NEVER_CAME_DAYS = 60;
 const PICKUP_PIN_FROM_SHIPMENTS = "This movement uses the pick-up PIN from Shipments";
 
 const MRN_FIELDS = [
@@ -563,6 +629,8 @@ export interface StampOptions {
 interface ReleaseDecision {
   /** The trucks announced for the pick-up, the WH release's plate is compared with (C12); [] for other stamps. */
   announced?: string[];
+  /** The plates noted on the record by hand while none was announced (Review 5, M4); [] otherwise. */
+  noted?: string[];
   /** Let through on unpaid prepayment, by a manager's reason or an approved request: recorded with the release. */
   paymentOverride: GateReleaseOverride | null;
   /** The job's Warehouse Released set in Shipments already (Y6): said on the record, and its day not sent. */
@@ -647,7 +715,11 @@ class GateMovementService {
       ? await gateMovementRepository.listArchived(companyId)
       : opts.all
         ? await gateMovementRepository.listAll(companyId)
-        : await gateMovementRepository.listLive(companyId, new Date(Date.now() - LIVE_LIST_DAYS * 86_400_000));
+        : await gateMovementRepository.listLive(companyId, new Date(Date.now() - LIVE_LIST_DAYS * 86_400_000), {
+            // Refused trucks unchanged for 30 days and cargo that never came for 60 leave the list too (Test Council S3-14).
+            neverCameBefore: new Date(Date.now() - NEVER_CAME_DAYS * 86_400_000),
+            today: pragueDate(new Date()),
+          });
     return this.itemsFor(movements, companyId);
   }
 
@@ -686,7 +758,7 @@ class GateMovementService {
         exceptionsOf.get(m.id) ?? [],
         now,
         dockSlotsOf(slotsOf.get(m.id) ?? [], m.id),
-        { house: houses.get(m.id), reweighs: reweighsOf.get(m.id) ?? [] },
+        { house: houses.get(m.id), reweighs: reweighsOf.get(m.id) ?? [], list: true },
       ),
     );
   }
@@ -729,13 +801,53 @@ class GateMovementService {
   async followShipments(companyId: string, opts: { id?: string; force?: boolean; asService?: boolean } = {}): Promise<number> {
     // A list call reads only the records due (picked in SQL); followCustoms checks them again.
     const movements = opts.id ? [await this.load(opts.id, companyId)] : await dueForListFollow(companyId);
-    const authData = opts.asService ? await serviceActor(companyId) : undefined;
+    // A warehouse account's own read of Shipments is refused there: the gate reads for it (Test Council B2).
+    const authData = opts.asService ? await serviceActor(companyId) : await shipmentReader(companyId);
     const changed = opts.id
       ? // The record opened follows its job's number even once released (mock council S11-6).
         await followCustoms(movements, companyId, { maxAgeMs: FOLLOW_ON_GET_MS, limit: 1, force: opts.force, authData, releasedToo: true })
       : await followCustoms(movements, companyId, { maxAgeMs: FOLLOW_ON_LIST_MS, limit: FOLLOW_LIST_LIMIT, authData });
     await this.stockAfterFollow(companyId, [...changed.keys()]);
     return changed.size;
+  }
+
+  /**
+   * One record follows its shipment now (always read, as "Refresh" does), and says whether Shipments answered
+   * (Test Council S3-Q6, answer (b)): the Gate Log's bulk WH release asks this of every linked record it is about
+   * to release, and leaves out those it could not read - the release checks the Customs and B/L lines as last
+   * copied, and a status set back or a telex date removed in Shipments reached the list only with the 5-minute
+   * run. `read` is true for a record with nothing to read (not linked, or released already).
+   */
+  async followBeforeRelease(companyId: string, id: string): Promise<{ changed: number; read: boolean }> {
+    const m = await this.load(id, companyId);
+    const authData = await shipmentReader(companyId);
+    const notRead = new Set<string>();
+    const changed = await followCustoms([m], companyId, { maxAgeMs: FOLLOW_ON_GET_MS, limit: 1, force: true, authData, releasedToo: true, notRead });
+    await this.stockAfterFollow(companyId, [...changed.keys()]);
+    return { changed: changed.size, read: !notRead.has(id) };
+  }
+
+  /**
+   * A manager's catch-up of every linked open record with its shipment, and the records the Customs or the B/L
+   * line still holds after it (Test Council S3-Q4, answer (b): run once right after a deploy that changes what
+   * those lines read; the held list is what the Persons in Charge check - a release MRN, or the originals /
+   * telex release / delivery order day in Shipments).
+   */
+  async followAllNow(companyId: string): Promise<FollowAllResult & { held: { id: string; ref: string; jobNumber: string; customer: string; lines: string[] }[]; heldCount: number }> {
+    const result = await followAll(companyId, await serviceActor(companyId), (ids) => this.stockAfterFollow(companyId, ids));
+    const open = (await gateMovementRepository.listLive(companyId, new Date())).filter((m) => m.shipmentId && m.visit === "výdej" && !m.impRelease && !m.leftAt && !isDomestic(m.handling));
+    const held = open
+      .map((m) => ({
+        id: m.id,
+        ref: m.positionRef || m.gateRef,
+        jobNumber: m.jobNumber,
+        customer: m.customer,
+        lines: releaseGatesFor(m, m.releaseGates)
+          .filter((g) => (g.g === CUSTOMS_GATE || g.g === BL_GATE) && g.s !== "OK")
+          .map((g) => `${g.g}: ${g.note || g.s}`),
+      }))
+      .filter((h) => h.lines.length);
+    return { ...result, held: held.slice(0, FOLLOW_ALL_HELD_LIST), heldCount: held.length };
   }
 
   // One record, live or archived. Reads only.
@@ -749,7 +861,9 @@ class GateMovementService {
     const slots = await dockSlotRepository.listForMovements([m.id], companyId);
     const house = (await houseContexts([m.id], companyId)).get(m.id);
     const reweighs = await reweighRepository.listForMovements([m.id], companyId);
-    return toItem(m, containers, pickup, outbox, exceptions, new Date(), dockSlotsOf(slots, m.id), { house, reweighs });
+    // Cargo the lines call ready is ready only when the release's prepayment stop would let it go (Test Council S5-01).
+    const payment = m.shipmentId && pickupWaitingFor(m)?.length === 0 ? await pickupPayment({ id: m.id, shipmentId: m.shipmentId, companyId }) : null;
+    return toItem(m, containers, pickup, outbox, exceptions, new Date(), dockSlotsOf(slots, m.id), { house, reweighs, payment });
   }
 
   // Every action reads the row through here, so it always sees the Pick-up PIN line when the
@@ -775,7 +889,8 @@ class GateMovementService {
 
   // `current`: the stored record of an update (null for a new one).
   private async fields(input: GateMovementInput, companyId: string, current: Pick<GateMovementRecord, "shipmentOwner"> | null = null): Promise<Partial<NewGateMovementRecord>> {
-    const { pin, warehouseTaskId, transportLegs, subPositions, ...rest } = input;
+    // (`dangerousReason` is a word for the History, not a field of the record: Test Council S5-04.)
+    const { pin, warehouseTaskId, transportLegs, subPositions, dangerousReason: _dangerousReason, ...rest } = input;
     const out: Partial<NewGateMovementRecord> = { ...rest };
     for (const key of NOT_EDITABLE) delete (out as Record<string, unknown>)[key];
     // The Shipment Owner is picked from the company's users (stored by e-mail); the stored value
@@ -835,6 +950,14 @@ class GateMovementService {
     const task = data.warehouseTaskId ? await gateMovementRepository.findTask(data.warehouseTaskId, companyId) : null;
     const pickupPin = (data.visit ?? "příjem") === "výdej" && !!task?.shipmentId;
     if (pickupPin && rest.pin) throw APIError.invalidArgument(PICKUP_PIN_FROM_SHIPMENTS);
+    if (task?.shipmentId && !isDomestic(handling)) {
+      // A record linked to a shipment is not born with typed customs data (Test Council S3-08) ...
+      const typedCustoms = linkedCreateCustomsRefusal(rest, { customsStatus: CUSTOMS_STATUSES[0]!, customsMode: "SCP" });
+      if (typedCustoms) throw APIError.failedPrecondition(typedCustoms);
+      // ... nor with a Shipment Owner picked by whoever makes it: the owner resolves its holds (Test Council S3-02).
+      const typedOwner = data.shipmentOwner ? ownerChangeRefusal({ isManager: isManagerRole(role), linked: true, openHold: false }) : null;
+      if (typedOwner) throw APIError.permissionDenied(typedOwner);
+    }
 
     const by = await this.userName(userId);
     const events: GateEvent[] = [
@@ -869,13 +992,23 @@ class GateMovementService {
   async create(companyId: string, userId: string, input: GateMovementInput & { walkIn?: boolean }, role = "user") {
     // The storage rules are checked on the record as built (buildRecord).
     const record = await this.buildRecord(companyId, userId, input, role);
+    // A record made for a job and marked dangerous goods in the same form (Review 5, M5: the clerk sees the labels
+    // while making it): the job's people are told, as when the mark is set later. Read before the transaction.
+    const madeFor = record.dangerousGoods === true && record.warehouseTaskId ? await gateMovementRepository.findTask(record.warehouseTaskId, companyId) : null;
+    const tellShipment = dangerousToTell(null, { dangerousGoods: record.dangerousGoods ?? null, shipmentId: madeFor?.shipmentId ?? null });
     const id = await db.transaction(async (tx) => {
       const row = await gateMovementRepository.create(record, tx);
+      if (tellShipment) {
+        await shipmentOutboxRepository.enqueue(tx, [
+          { companyId, movementId: row.id, shipmentId: tellShipment, kind: "exception", stamp: DG_NOTICE_STAMP, payload: dangerousNoticePayload(madeFor?.taskId || row.gateRef, row.unNumber), actingUserId: userId, actingRole: role },
+        ]);
+      }
       // A record saved as already received (an outbound record with a typed received date and no
       // container tally) gets its stock line and bonded entry now; otherwise this does nothing.
       await syncStockForMovement(tx, companyId, row.id, { by: record.updatedBy ?? "", why: "gate record created" });
       return row.id;
     });
+    if (tellShipment) await deliverDue(id);
     return this.get(id, companyId);
   }
 
@@ -1018,6 +1151,7 @@ class GateMovementService {
       });
     }
     const editBy = patch.updatedBy ?? "";
+    let dangerousTold = false;
     await db.transaction(async (tx) => {
       // The row as stored now, under the row lock: a save landing since the load above is what this one changes.
       const [locked] = await gateMovementRepository.lockLive(tx, [id], companyId);
@@ -1039,11 +1173,43 @@ class GateMovementService {
       if (customsLineChanged && shipmentLocked && !isDomestic(patch.handling ?? before.handling)) throw APIError.failedPrecondition(CUSTOMS_FROM_SHIPMENT);
       // Judged again on the row as stored: an MRN a colleague recorded since the load is not typed over by a plain user.
       refuseCustomsChange(customsChangeRefusal(before, patch, { ...customsContext, linked: !!before.shipmentId && !isDomestic(before.handling) }));
+      // Who may change the Shipment Owner, judged on the row as stored and the holds open now (Test Council S3-02):
+      // the owner resolves an exception hold, so it is not for whoever stands at the gate to pick.
+      const ownerChanged = patch.shipmentOwner !== undefined && patch.shipmentOwner !== before.shipmentOwner;
+      if (ownerChanged && !isManagerRole(role)) {
+        const openHold = (await gateExceptionRepository.openForMovement(tx, id, companyId)).length > 0;
+        const refusal = ownerChangeRefusal({ isManager: false, linked: !!before.shipmentId, openHold });
+        if (refusal) throw APIError.permissionDenied(refusal);
+      }
       const editEvents: GateEvent[] = [
+        ...(ownerChanged ? [ownerChangeEvent(before.shipmentOwner, patch.shipmentOwner, clockAt, editBy)] : []),
         ...customsEditEvents(before, patch, clockAt, editBy, customsContext.linked ? customsChangeReason : ""),
         ...(patch.transportLegs ? legEditEvents(normalizeLegs(before.transportLegs), patch.transportLegs, clockAt, editBy) : []),
         ...(patch.checklist ? checkEditEvents(before.checklist ?? {}, DEFAULT_CHECKLIST, patch.checklist, clockAt, editBy) : []),
       ];
+      // The dangerous-goods mark (Test Council S5-04), judged on the row as stored: set at the gate it is logged and
+      // told to the shipment's people; on a linked record only a manager takes it off, with a reason.
+      const dangerous = dangerousChange(before, patch, { linked: !!before.shipmentId, isManager: isManagerRole(role), reason: input.dangerousReason ?? "", at: clockAt, by: editBy });
+      if (dangerous.refusal) throw "denied" in dangerous.refusal ? APIError.permissionDenied(dangerous.refusal.denied) : APIError.invalidArgument(dangerous.refusal.refused);
+      editEvents.push(...dangerous.events);
+      // Told to the shipment the record belongs to after this save - also when a record already marked gets its
+      // shipment link in it (Review 5, M5: a walk-in marked DG and linked the next day told nobody). Once.
+      const tellShipment = dangerousToTell(before, { dangerousGoods: patch.dangerousGoods === undefined ? before.dangerousGoods : patch.dangerousGoods, shipmentId: shipmentLocked ?? null });
+      if (tellShipment) {
+        await shipmentOutboxRepository.enqueue(tx, [
+          {
+            companyId,
+            movementId: id,
+            shipmentId: tellShipment,
+            kind: "exception",
+            stamp: DG_NOTICE_STAMP,
+            payload: dangerousNoticePayload(before.positionRef || before.gateRef, patch.unNumber ?? before.unNumber),
+            actingUserId: userId,
+            actingRole: role,
+          },
+        ]);
+        dangerousTold = true;
+      }
       if (directionChanged) {
         // First, under the row lock: still no stamp (one taken meanwhile refuses the change).
         const rebuilt = await gateMovementRepository.conditionalUpdate(
@@ -1094,7 +1260,7 @@ class GateMovementService {
         ]);
       }
     });
-    if (plateLater || (receiptDayMoved && m.shipmentId)) await deliverDue(id);
+    if (plateLater || dangerousTold || (receiptDayMoved && m.shipmentId)) await deliverDue(id);
     // Direction or task link changed: the Pick-up PIN line follows (until the release).
     if (patch.visit !== undefined || patch.warehouseTaskId !== undefined) {
       const at = new Date().toISOString();
@@ -1414,10 +1580,13 @@ class GateMovementService {
     if (blocked) throw APIError.failedPrecondition(blocked);
     // Who takes the cargo (C12): asked before the money, so a refusal of the truck says that first.
     let announced: string[] = [];
+    let noted: string[] = [];
     if (kind === "impRelease" && (opts.handover || opts.requireHandover)) {
       const section = isLinkedOutbound(m) ? await warehouseSectionRepository.findPickup(m.shipmentId!, companyId) : null;
       announced = announcedPlates(m, readPickup(section?.data).rows);
-      const refusal = handoverRefusal(opts.handover, announced);
+      // Nothing announced, but a plate noted on the record by hand: another truck than that one says why (Review 5, M4).
+      noted = notedPlates(m, announced);
+      const refusal = handoverRefusal(opts.handover, announced, noted);
       if (refusal) throw APIError.invalidArgument(refusal);
     }
     // The prepayment stop (services/releasePayment): the WH release sets the shipment's Warehouse Released, so a
@@ -1449,7 +1618,7 @@ class GateMovementService {
         if (!released) unchecked = verdictOf.unchecked ?? null;
       }
     }
-    return this.stampWritten(id, companyId, userId, kind, role, opts, m, requestId, { paymentOverride, released, unchecked, announced });
+    return this.stampWritten(id, companyId, userId, kind, role, opts, m, requestId, { paymentOverride, released, unchecked, announced, noted });
   }
 
   // The stamp's own write, once its gates and the prepayment stop let it through (stampWithOutcome). A release on
@@ -1491,10 +1660,15 @@ class GateMovementService {
       if (raced) return { movement: await this.get(id, companyId), ...raced };
       throw APIError.failedPrecondition(stampBlocked(cur, kind, await this.stampContext(cur, companyId)) ?? `${kind} could not be stamped — reload and try again`);
     }
-    if (owed.length) await deliverDue(id);
+    // (A Short opened with the receipt tells the shipment's people through the same outbox.)
+    if (owed.length || (written.shortOpened && m.shipmentId)) await deliverDue(id);
     if (published) await deliverGateEvents(id);
-    // An export receipt whose count differs, or whose condition is not Good, asks for the exception (as a tally tick does).
-    const counted = kind === "expReceipt" && opts.receipt ? suggestionsNotice(receiptSuggestions(m.colli, opts.receipt.pieces ?? null, opts.receipt.condition ?? ""), m.colli, opts.receipt.condition ?? "") : "";
+    // An export receipt whose count differs, or whose condition is not Good, asks for the exception (as a tally tick does);
+    // a Short one was opened with the receipt itself (Test Council S3-Q1), so it is told, not asked.
+    const counted =
+      kind === "expReceipt" && opts.receipt
+        ? suggestionsNotice(receiptSuggestions(m.colli, opts.receipt.pieces ?? null, opts.receipt.condition ?? ""), m.colli, opts.receipt.condition ?? "", written.shortOpened)
+        : "";
     const notice = [opts.recordedAt ? `${stampLabel(m, kind)} stamped ${pragueHhmm(at)} (recorded offline, sent ${pragueHhmm(now)})` : "", counted].filter(Boolean).join(" · ");
     return { movement: await this.get(id, companyId), outcome: "stamped", notice };
   }
@@ -1533,7 +1707,7 @@ class GateMovementService {
     opts: StampOptions,
     m: Awaited<ReturnType<GateMovementService["load"]>>,
     requestId: string | undefined,
-    { paymentOverride, released, unchecked, announced = [] }: ReleaseDecision,
+    { paymentOverride, released, unchecked, announced = [], noted = [] }: ReleaseDecision,
   ) {
     const now = new Date();
     const at = opts.recordedAt ? acceptRecordedAt(opts.recordedAt, now, { ...stampNotBefore(m, kind), requestId }) : now;
@@ -1583,9 +1757,15 @@ class GateMovementService {
           // tick under way is seen by the release check below.
           await lockHouse(tx, id, companyId);
           // Who took the cargo (C12): kept on the record, and in words on the release's own history line.
-          const handover = opts.handover ? handoverOf(opts.handover, announced, by, at) : null;
+          const handover = opts.handover ? handoverOf(opts.handover, announced, by, at, noted) : null;
           const own = evt(kind, STAMP_LABEL.impRelease, true);
           if (handover) own.detail = [own.detail, handoverWords(handover)].filter(Boolean).join(" · ");
+          // The truck that really took the cargo (Test Council S5-16): its plate goes onto the record's OUT leg - read
+          // under the lock just taken, so a leg saved meanwhile is kept; a leg a Trucking trip filled stays the trip's -
+          // and, below, to the shipment with the released day (it was sent the announced plate, or none).
+          const [cur] = handover ? await gateMovementRepository.lockLive(tx, [id], companyId) : [];
+          const legsNow = cur ? normalizeLegs(cur.transportLegs) : null;
+          const tookLegs = handover && legsNow?.some((l) => l.leg === "OUT" && !fromTrip(l) && l.plate !== handover.plate) ? legsNow.map((l) => (l.leg === "OUT" && !fromTrip(l) ? { ...l, plate: handover.plate } : l)) : null;
           row = await gateMovementRepository.conditionalUpdate(
             id,
             companyId,
@@ -1594,6 +1774,7 @@ class GateMovementService {
               status: "Released",
               gateOut: sql`COALESCE(${t.gateOut}, ${at.toISOString()}::timestamptz)`,
               ...(handover ? { handover } : {}),
+              ...(tookLegs ? { transportLegs: tookLegs, ...(cargoLeg(m) === "OUT" ? { plate: handover!.plate } : {}) } : {}),
               // An override still waiting for its second person is over once the cargo has left.
               overrideRequest: null,
             },
@@ -1641,7 +1822,23 @@ class GateMovementService {
           break;
         }
       }
-      if (!row) return { row, owed: [], published: 0 };
+      if (!row) return { row, owed: [], published: 0, shortOpened: false };
+      // An export receipt that came short opens its Short exception by itself, in the receipt's own transaction, as
+      // the stripping tally does (Test Council S3-Q1, answer (b)): the cargo is held, so it is not stuffed until the
+      // shortage is settled, and the shipment's people are told. Loaded here: the exceptions read gate records.
+      const short = kind === "expReceipt" ? exportReceiptShort(m.colli, receiptFacts?.pieces) : 0;
+      if (short > 0) {
+        const { openExceptionInTx } = await import("./gateException.service");
+        await openExceptionInTx(tx, id, companyId, by, {
+          actor: { userId, role },
+          type: "Short",
+          pieces: short,
+          note: `${RECEIPT_SHORT_NOTE}: ${receiptFacts!.pieces} of ${m.colli} colli counted`,
+          source: "manual",
+          createdAt: at,
+          detail: ["Opened by the WH receipt", offline.detail].filter(Boolean).join(" · "),
+        });
+      }
       // The warehouse-gate-stamped event (Trucking listens): what this very update stamped into the
       // gate-in / gate-out columns, written to the event outbox in this transaction and published
       // after the commit — a stamp that rolls back never publishes.
@@ -1682,7 +1879,8 @@ class GateMovementService {
         if (kind === "impRelease" && unchecked) owed.push(outboxRow(m, "override", kind, uncheckedOutboxPayload(unchecked), userId, role));
         if ((kind === "impRelease" && sameTime(row.gateOut, at)) || (kind === "gateOut" && row.visit === "výdej")) {
           // Domestic cargo leaves on its OUT leg (the line haul), not on the truck that brought it.
-          const plate = releasePlate(row);
+          // ... and of a hand-over, the truck that took the cargo (S5-16), whatever was announced.
+          const plate = (kind === "impRelease" && row.handover?.plate) || releasePlate(row);
           // Released in Shipments first (Y6): its day stays as set there; only the plate is sent. A day set there
           // after this read - while the row waits in the outbox, or before a výdej gate-out restamped after a void -
           // is kept too: the delivery reads it again before it sends the day (shipmentOutbox releasedPayloadToSend).
@@ -1695,7 +1893,7 @@ class GateMovementService {
       // The receipt opens the stock line (and bonded entry), the WH release closes them — in this
       // transaction, so a stamp and its stock line never drift apart (a replay changes nothing).
       await syncStockForMovement(tx, companyId, id, { by, at, why: stampLabel(m, kind) });
-      return { row, owed, published };
+      return { row, owed, published, shortOpened: short > 0 };
     });
     return { ...written, at, now };
   }
@@ -1853,12 +2051,39 @@ class GateMovementService {
     const line = m.releaseGates.find((x) => x.g === gate);
     if (!line) throw APIError.notFound(`No release gate "${gate}" on this movement`);
     const s: GateReleaseLine["s"] = ok ? "OK" : "Pending";
-    if (line.s === s) return this.get(id, companyId);
+    // What is waived on the line and still stands (review B-M2): also on a line the storage clock set back
+    // to Pending by itself - "back to Pending" did nothing there, so that waiver could never be taken back.
+    const waived = isSettledGate(gate) ? waivedStanding(m.events, gate) : 0;
+    const waiverStands = isSettledGate(gate) && waivedOnLine(m.events, gate);
+    // Pending already with a waiver still standing: a manager's "back to Pending" is how it is taken back.
+    if (line.s === s && !(s === "Pending" && waiverStands)) return this.get(id, companyId);
+    // A waiver is a manager's, and so is taking it back (Test Council S4-04: anybody set a waived line
+    // back to Pending and ticked it "invoiced", while the month's list still showed the waiver as given).
+    if (!ok && isSettledGate(gate) && (isWaiverNote(line.note) || waiverStands) && !isManagerRole(role)) throw APIError.permissionDenied(waiverTakeBackDenied(gate));
     const now = new Date();
     const by = await this.userName(userId);
     let settled: Settlement | null = null;
+    let settledDaysOverride: number | null = null;
+    // The chargeable days the storage clock shows now: "nothing due" is true only at none (S4-06), and
+    // the tick of "Storage settled" remembers them, so the line opens again when they grow (S4-Q2).
+    const chargeableDays = gate === STORAGE_SETTLED_GATE ? movementStorage(m, now).chargeableDays : null;
     if (ok && isSettledGate(gate)) {
-      const answer = settlementOf(gate, settle, isManagerRole(role));
+      // "Invoiced" on a selling line picked from the job's list: the server reads the line and writes its reference (S4-Q2).
+      const picked = settle?.how === "invoiced" && settle.sellingId ? await pickedSellingLine(m.shipmentId, settle.sellingId) : null;
+      // A job that has selling lines takes a picked one; a typed invoice number is a manager's (review B-M5).
+      if (settle?.how === "invoiced" && !picked) {
+        const typed = typedReferenceRefusal(gate, isManagerRole(role) ? null : await jobSellingLineCount(m.shipmentId), isManagerRole(role));
+        if (typed) throw APIError.invalidArgument(typed);
+      }
+      // The record's own storage charge settles the days it bills (with what was set aside as billed
+      // elsewhere), not whatever the clock shows today: more days than that are added or waived first.
+      if (picked && chargeableDays !== null && picked.ref === chargeRef(m.id, "storage")) {
+        settledDaysOverride = Math.round(picked.qty) + storageDaysSetAside(m.events);
+        const short = storageLineShortRefusal(settledDaysOverride, chargeableDays);
+        if (short) throw APIError.failedPrecondition(short);
+      }
+      const said = picked ? { ...settle, reference: picked.reference } : settle;
+      const answer = settlementOf(gate, said, isManagerRole(role), chargeableDays);
       if ("denied" in answer) throw APIError.permissionDenied(answer.denied);
       if ("refused" in answer) throw APIError.invalidArgument(answer.refused);
       settled = answer.settlement;
@@ -1866,7 +2091,17 @@ class GateMovementService {
     // Settled: the line says how. Back to Pending: what it said is no longer true, so it goes (History keeps it).
     const note = settled ? { note: settlementNote(settled, by) } : !ok && isSettledGate(gate) ? { note: "" } : {};
     const releaseGates = m.releaseGates.map((x) => (x.g === gate ? { ...x, s, ...note } : x));
-    const tick: GateEvent[] = [{ kind: "releaseGate", label: settled ? settlementLabel(gate, settled) : ok ? `${gate}: OK` : `${gate}: back to Pending`, at: now.toISOString(), by, ...(settled?.how === "waived" ? { detail: settled.reason } : {}) }];
+    const ticked: SettledTickEvent = {
+      kind: "releaseGate",
+      label: settled ? settlementLabel(gate, settled) : ok ? `${gate}: OK` : backToPendingLabel(gate),
+      at: now.toISOString(),
+      by,
+      ...(settled?.how === "waived" ? { detail: settled.reason } : {}),
+      // Taking back says what went with it: every waiver standing on the line (review B-M2).
+      ...(!ok && waived > 0 ? { detail: waiverTakenBackDetail(waived) } : {}),
+      ...(settled && chargeableDays !== null ? { days: settledDaysOverride ?? chargeableDays } : {}),
+    };
+    const tick: GateEvent[] = [ticked];
     if (settled?.how === "waived") tick.push(waiverEvent(gate, settled, now.toISOString(), by));
     const row = await gateMovementRepository.conditionalUpdate(
       id,

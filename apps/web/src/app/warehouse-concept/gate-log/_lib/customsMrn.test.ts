@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanMrn, customsChangeNeedsManager, hasDepartureMrn, mrnProblem, MRN_HINT, validMrn } from "./customsMrn";
+import { cleanMrn, customsChangeNeedsManager, hasDepartureMrn, mrnCheckCharOk, mrnCopiedFromShipment, mrnProblem, MRN_HINT, validMrn } from "./customsMrn";
 
 // Owl Council 2, C1: the web's copy of the server's MRN rules (api overrideCustoms.test.ts holds the same cases).
 
@@ -42,5 +42,26 @@ describe("who changes the customs procedure and a recorded MRN", () => {
     expect(hasDepartureMrn({ visit: "výdej", handling: "Import" })).toBe(true);
     expect(hasDepartureMrn({ visit: "příjem", handling: "Export" })).toBe(false);
     expect(hasDepartureMrn({ visit: "výdej", handling: "Domestic" })).toBe(false);
+  });
+});
+
+// Test Council S3-Q3 and S3-03: the same rules as the server's (overrideCustoms.test.ts holds the same values).
+describe("an MRN's check character and where a release MRN came from", () => {
+  it("shows a typo of one character; nothing that is not a well-formed MRN is judged", () => {
+    expect(mrnCheckCharOk("26CZ51000012345678")).toBe(true);
+    expect(mrnCheckCharOk(" 26cz 5100 0012 3456 78 ")).toBe(true);
+    expect(mrnCheckCharOk("26CZ51000012345679")).toBe(false);
+    expect(mrnCheckCharOk("26CZ51000012346678")).toBe(false);
+    expect(mrnCheckCharOk("25DE48510000A1B2C2")).toBe(true);
+    expect(mrnCheckCharOk("")).toBe(true);
+    expect(mrnCheckCharOk("T1 Hamburg 4411")).toBe(true);
+  });
+
+  it("knows an MRN copied from the shipment's clearance by who recorded it", () => {
+    expect(mrnCopiedFromShipment("Shipments")).toBe(true);
+    expect(mrnCopiedFromShipment(" Jana Nová (Shipments) ")).toBe(true);
+    expect(mrnCopiedFromShipment("Eva Clerk")).toBe(false);
+    expect(mrnCopiedFromShipment("")).toBe(false);
+    expect(mrnCopiedFromShipment(undefined)).toBe(false);
   });
 });

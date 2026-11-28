@@ -140,6 +140,15 @@ describe("Storage settled goes back to Pending when storage becomes chargeable (
     await gateMovementService.setReleaseGate(id, c, user, "Storage settled", true, { how: "invoiced", reference: "FV2026001" });
     expect(await reopenChargeableStorage(c)).toBe(0);
     expect(await settled(id, c)).toMatchObject({ s: "OK" });
+    // ...for the days it settled (Test Council S4-Q2): the cargo stays on, and the line goes back again.
+    const later = new Date(Date.now() + 3 * 86_400_000);
+    expect(await reopenChargeableStorage(c, later)).toBe(1);
+    // The line says what grew and what is settled already, before the storage clock's words (review B-M4).
+    expect(await settled(id, c)).toMatchObject({ s: "Pending", note: expect.stringMatching(/^storage grew to 17 chargeable days — 14 settled \(invoiced: FV2026001.*\), settle the rest before the release · day /) });
+    expect((await gateMovementService.get(id, c)).events.at(-1)).toMatchObject({ kind: "storageSettledGrew", by: "Warehouse" });
+    // Settled again at the new figure: it stands again.
+    await gateMovementService.setReleaseGate(id, c, user, "Storage settled", true, { how: "invoiced", reference: "FV2026002" });
+    expect(await reopenChargeableStorage(c)).toBe(0);
   });
 
   // The hourly run read every record of every company; now only the ones whose line can still go

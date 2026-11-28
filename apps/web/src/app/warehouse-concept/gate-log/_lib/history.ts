@@ -61,6 +61,11 @@ const BY_KIND: Record<string, HistoryCategory> = {
   shipmentUpdateDismissed: "shipment",
   shipmentUpdateCancelled: "shipment",
   shipmentMayNeedCorrecting: "shipment",
+  // Test Council S3-04: a voided stamp's day taken back on the shipment, and one the shipment kept.
+  shipmentDayTakeBack: "shipment",
+  shipmentDayKept: "shipment",
+  // Test Council S3-02: who the Shipment Owner was changed to, and by whom.
+  shipmentOwnerChanged: "shipment",
   customsFromShipment: "shipment",
   // Owl Council 2, step 6: the B/L line follows the shipment; evidence changed after the cargo left; the real release time.
   blFromShipment: "shipment",
@@ -121,3 +126,19 @@ export function isCurrentStamp(m: Pick<interfaces.GateMovementItem, StampEventKi
   const at = m[e.kind];
   return !!at && Date.parse(at) === Date.parse(e.at);
 }
+
+/**
+ * What the form of a void says about the shipment (Test Council S3-04): the gate takes back the day the stamp set
+ * there - "correct it in Shipments" could not be done once the company works in Warehouse Concept.
+ */
+export const VOID_TAKES_DAY_BACK =
+  "If this stamp already set the shipment's warehouse date, the gate takes that day back on the shipment — when the company works in Warehouse Concept. Otherwise the shipment is not changed.";
+
+/**
+ * The title of the notice a void answers with: the gate takes the day back (nothing to do), or - for what a void
+ * cannot take back - the shipment may need a look. `many`: a container's void, of several shipments.
+ */
+export const voidNoticeTitle = (notice: string, many = false): string =>
+  /take(s|n) (it )?back/.test(notice) && !/Check it in Shipments/.test(notice)
+    ? `${many ? "Shipments'" : "Shipment's"} date taken back`
+    : `${many ? "Shipments" : "Shipment"} may need correcting`;

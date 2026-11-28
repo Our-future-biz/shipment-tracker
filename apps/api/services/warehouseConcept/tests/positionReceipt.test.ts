@@ -12,13 +12,14 @@ import { warehouseImportService } from "../services/warehouseImport.service";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { pragueDate } from "../services/storage";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
+import { warehouseSwitchService } from "../services/warehouseSwitch.service";
 import { warehouseStockLineTable } from "../schemas/warehouseStock.schema";
 
 const { shipmentUpdate } = vi.hoisted(() => ({ shipmentUpdate: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({})) }));
 vi.mock("~encore/clients", async () => {
   const { getShipment } = await import("./shipmentFakes");
   return {
-    shipments: { shipmentUpdate, shipmentGet: vi.fn(getShipment) },
+    shipments: { shipmentUpdate, shipmentGet: vi.fn(getShipment), ...(await import("./shipmentFakes")).takeBackFake },
     invoicing: (await import("./shipmentFakes")).invoicingFake,
     auth: (await import("./authFake")).authFake([]),
   };
@@ -117,7 +118,10 @@ describe("receipt of loose import cargo (Q19)", () => {
     await expect(gateMovementService.stamp(id, c, user, "impRelease")).rejects.toThrow(/Not received yet — it came in container MSKU6119027/);
     // The release's own UPDATE holds it too, when the check before it is passed by a record read a moment earlier.
     const load = gateMovementRepository.findById.bind(gateMovementRepository);
-    const spy = vi.spyOn(gateMovementRepository, "findById").mockImplementationOnce(async (...args) => ({ ...(await load(...args))!, loadInDate: "2026-11-20" }));
+    // The typed day is today's, whenever the test runs: a fixed day (it was 2026-11-20) ran out of its free time a
+    // week later, the release then set "Storage settled" back to Pending on the stored record (reopenStorageLine),
+    // and the last release below was refused for that - not for what this test is about.
+    const spy = vi.spyOn(gateMovementRepository, "findById").mockImplementationOnce(async (...args) => ({ ...(await load(...args))!, loadInDate: pragueDate(new Date()) }));
     await expect(gateMovementService.stamp(id, c, user, "impRelease")).rejects.toThrow();
     spy.mockRestore();
     expect((await gateMovementService.get(id, c)).impRelease).toBeNull();
@@ -158,7 +162,9 @@ describe("receipt of loose import cargo (Q19)", () => {
     const { c, id } = await loosePosition();
     const box = await records.createContainer(c, { number: "MSKU 611 902-7", equipment: "40' HC", direction: "Unloading" }, user);
     await containerService.addPositions(box.id, c, user, [id]);
-    await expect(positionReceiptService.record(id, c, user, "user", {})).rejects.toThrow(/house of container MSKU 611 902-7/);
+    await expect(positionReceiptService.record(id, c, user, "user", { pieces: 10 })).rejects.toThrow(/house of container MSKU 611 902-7/);
+    // Test Council S3-05: a receipt with nothing counted is refused by the server too, not only by the phone.
+    await expect(positionReceiptService.record(id, c, user, "user", {})).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringMatching(/^Count the colli first/) });
   });
 
   // Review of the step 7 fixes: received by its receipt, it is no house a tally would receive again.
@@ -201,6 +207,8 @@ describe("receipt of loose import cargo (Q19)", () => {
 
   it("voids the receipt (manager): the typed date it replaced comes back", async () => {
     const { c, id } = await loosePosition();
+    // The company works in Warehouse Concept: only then does a void take its day back (review of fix step 4, Minor 2).
+    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     await gateMovementRepository.update(id, c, { loadInDate: "2026-01-02" });
     await reweighService.record(id, c, user, { weighedKg: 1000 });
     await positionReceiptService.record(id, c, user, "user", { pieces: 10 });
@@ -208,10 +216,12 @@ describe("receipt of loose import cargo (Q19)", () => {
     const res = await positionReceiptService.voidReceipt(id, c, user, "manager", "wrong position");
     expect(res.movement.receivedAt).toBeNull();
     expect(res.movement.loadInDate).toBe("2026-01-02");
-    // The receipt's received date already reached the shipment: it is not changed back, and the
-    // record says so after the void.
-    expect(res.movement.events.slice(-2).map((e) => e.kind)).toEqual(["positionReceiptVoided", "shipmentMayNeedCorrecting"]);
-    expect(res.notice).toMatch(/not changed back/);
+    // The receipt's received date already reached the shipment: the gate takes it back there itself (Test Council
+    // S3-04 - this test pinned "not changed back, correct it in Shipments", which the fence refuses on a switched job).
+    expect(res.movement.events.slice(-3).map((e) => e.kind)).toEqual(["positionReceiptVoided", "shipmentDayTakeBack", "shipmentUpdated"]);
+    expect(res.movement.events.at(-1)).toMatchObject({ label: "Shipment updated: warehouse received date taken back" });
+    expect(res.notice).toMatch(/the gate takes it back on the shipment/);
+    expect(res.movement.correctionNeeded).toBeNull();
     // Not received any more: the WH release waits for a receipt or the typed date again — here the typed date is back.
     expect(res.movement.storage).toMatchObject({ startDate: "2026-01-02", startSource: "loadInDate" });
   });
@@ -263,21 +273,29 @@ describe("receipt of loose import cargo (Q19)", () => {
   // Review of step 7: a second void looks only at the update of the receipt it voids.
   it("a second void does not warn about the update of an earlier receipt voided before", async () => {
     const { c, id } = await loosePosition();
+    // The company works in Warehouse Concept: only then does a void take its day back (review of fix step 4, Minor 2).
+    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     await reweighService.record(id, c, user, { weighedKg: 1000 });
     await positionReceiptService.record(id, c, user, "user", { pieces: 10 });
     const first = await positionReceiptService.voidReceipt(id, c, user, "manager", "wrong count");
-    expect(first.movement.events.at(-1)!.kind).toBe("shipmentMayNeedCorrecting");
+    // Its day reached the shipment and is taken back (Test Council S3-04).
+    expect(first.movement.events.slice(-2).map((e) => e.kind)).toEqual(["shipmentDayTakeBack", "shipmentUpdated"]);
     // The second receipt's update does not reach the shipment before its void.
     shipmentUpdate.mockRejectedValue(new Error("Shipments is down"));
     await positionReceiptService.record(id, c, user, "user", { pieces: 9 });
     const second = await positionReceiptService.voidReceipt(id, c, user, "manager", "wrong count again");
     expect(second.movement.events.slice(-2).map((e) => e.kind)).toEqual(["positionReceiptVoided", "shipmentUpdateCancelled"]);
     expect(second.notice).toBe("");
+    // Its update was tried and may have written its day (review, Minor 3): Shipments is asked, quietly - the day is
+    // not there (the first void emptied it), so the record gets no line for it and the row is settled.
+    expect((await outboxOf(id)).filter((r) => r.stamp === "void").map((r) => r.status).sort()).toEqual(["cancelled", "sent"]);
   });
 
   // Review of the step 7 fixes: the day a manager moved earlier (R28) reached the shipment from this receipt too.
-  it("a void warns when only the manager's move of the receipt's day reached the shipment", async () => {
+  it("a void takes the day back when only the manager's move of the receipt's day reached the shipment", async () => {
     const { c, id } = await loosePosition();
+    // The company works in Warehouse Concept: only then does a void take its day back (review of fix step 4, Minor 2).
+    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     await reweighService.record(id, c, user, { weighedKg: 1000 });
     // The receipt's own update is refused for good ...
     shipmentUpdate.mockRejectedValueOnce(APIError.notFound("Shipment not found"));
@@ -288,7 +306,9 @@ describe("receipt of loose import cargo (Q19)", () => {
     await gateMovementService.update(id, c, user, { loadInDate: earlier }, "manager", "", "came on Monday");
     expect((await outboxOf(id)).map((r) => r.status).sort()).toEqual(["failed", "sent"]);
     const res = await positionReceiptService.voidReceipt(id, c, user, "manager", "wrong position");
-    expect(res.movement.events.slice(-3).map((e) => e.kind)).toEqual(["positionReceiptVoided", "shipmentUpdateCancelled", "shipmentMayNeedCorrecting"]);
-    expect(res.notice).toMatch(/not changed back/);
+    // The moved day is the one on the shipment: that one is taken back (Test Council S3-04).
+    expect(res.movement.events.slice(-4).map((e) => e.kind)).toEqual(["positionReceiptVoided", "shipmentUpdateCancelled", "shipmentDayTakeBack", "shipmentUpdated"]);
+    expect(res.movement.events.at(-2)!.detail).toContain(`${earlier.slice(8, 10)}.${earlier.slice(5, 7)}.${earlier.slice(0, 4)} was set from this receipt`);
+    expect(res.notice).toMatch(/the gate takes it back on the shipment/);
   });
 });

@@ -12,7 +12,7 @@ import { floorReleaseStopText } from "../_lib/releaseStop";
 import { businessToday, formatDateTime } from "@/lib/date";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { HandoverModal, type HandoverInput } from "@/app/warehouse-concept/_components/HandoverModal";
-import { announcedPlatesOf } from "@/app/warehouse-concept/gate-log/_lib/releaseProof";
+import { announcedOf, announcedPlatesOf, notedOf } from "@/app/warehouse-concept/gate-log/_lib/releaseProof";
 import { KpiTile } from "@/components/KpiTile";
 import { CARD, LABEL_TEXT, LINK, PAGE_TITLE, REF } from "@/styles/ui";
 import { TERMS, directionOf } from "@/app/warehouse-concept/_lib/glossary";
@@ -476,6 +476,8 @@ export function FloorPosition({ id }: { id: string }) {
           title={confirm.label}
           description={stampConfirmText(m, confirm.kind, confirm.label)}
           announced={announcedPlatesOf([m])}
+          announcedEach={[announcedOf(m)]}
+          notedEach={[notedOf(m)]}
           releasing={busy}
           onClose={() => setConfirm(null)}
           onRelease={(handover) => doStamp(confirm, undefined, handover)}

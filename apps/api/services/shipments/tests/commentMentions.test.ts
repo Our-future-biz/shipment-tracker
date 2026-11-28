@@ -4,7 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 // is. The service is run for real against a stand-in repository.
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
-vi.mock("../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { unreadMentions: vi.fn(), createForCompany: vi.fn(), createWithHistory: vi.fn() } }));
+vi.mock("../repositories/shipmentComment.repository", () => ({
+  shipmentCommentRepository: { unreadMentions: vi.fn(), createForCompany: vi.fn(), createWithHistory: vi.fn(), createWithHistoryOnce: vi.fn() },
+}));
 vi.mock("../repositories/shipmentAttachment.repository", () => ({
   shipmentAttachmentRepository: { linkToComment: vi.fn(), listChatFilesByShipmentId: vi.fn(async () => []) },
 }));
@@ -186,26 +188,42 @@ describe("a warehouse exception told to the shipment's people", () => {
 
   it("posts the line as the one who recorded it, tags the job's people, and keeps the gate's key in the history", async () => {
     shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "me@firma.cz" } as never);
+    // Test Council S3-13: with the gate's key the line is written through the repository's "told once" write (the
+    // look for the key and the write under one lock of it), not the plain one.
     repo.createWithHistory.mockClear();
-    repo.createWithHistory.mockImplementation(async (_companyId, c, history) => {
+    repo.createWithHistoryOnce.mockClear();
+    repo.createWithHistoryOnce.mockImplementation(async (_companyId, c, history) => {
       expect(history("c9")).toEqual({ field: "warehouseExceptionTold", oldValue: "row-1", newValue: "Damaged 2 colli on WCZ2026000007" });
       return { id: "c9", ...c } as never;
     });
     expect(await commentService.postWarehouseExceptionNotice("s1", "c1", "u-gate", e, "row-1")).toBe(true);
-    expect(repo.createWithHistory).toHaveBeenCalledWith(
+    expect(repo.createWithHistoryOnce).toHaveBeenCalledWith(
       "c1",
       { shipmentId: "s1", authorId: "u-gate", message: expect.stringMatching(/^Warehouse exception: Damaged 2 colli on WCZ2026000007 — wet cartons\n/), mentionedUserIds: ["u-eva", "u-me"] },
       expect.any(Function),
+      { field: "warehouseExceptionTold", key: "row-1" },
     );
+    expect(repo.createWithHistory).not.toHaveBeenCalled();
+  });
+
+  // Test Council S3-13: two deliveries of one outbox row at the same moment both passed the look for the key.
+  it("posts nothing when another delivery of the same row wrote the line between the look and the write", async () => {
+    shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "" } as never);
+    repo.createWithHistoryOnce.mockClear();
+    repo.createWithHistoryOnce.mockResolvedValueOnce(null);
+    expect(await commentService.postWarehouseExceptionNotice("s1", "c1", "u-gate", e, "row-2")).toBe(false);
+    expect(repo.createWithHistoryOnce).toHaveBeenCalledTimes(1);
   });
 
   it("posts nothing when the same delivery comes again", async () => {
     shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "" } as never);
     vi.mocked(shipmentAuditRepository.hasValue).mockResolvedValueOnce(true);
     repo.createWithHistory.mockClear();
+    repo.createWithHistoryOnce.mockClear();
     expect(await commentService.postWarehouseExceptionNotice("s1", "c1", "u-gate", e, "row-1")).toBe(false);
     expect(shipmentAuditRepository.hasValue).toHaveBeenCalledWith("c1", "s1", "warehouseExceptionTold", "row-1");
     expect(repo.createWithHistory).not.toHaveBeenCalled();
+    expect(repo.createWithHistoryOnce).not.toHaveBeenCalled();
   });
 });
 

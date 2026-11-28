@@ -3,8 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { isSettledGate, isSettlementNote, settlementLabel, settlementNote, settlementOf, waiverEvent, waiversOf, WAIVER_EVENT } from "../services/lineSettlement";
 import { gateMovementService } from "../services/gateMovement.service";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
-import { pragueDate } from "../services/storage";
+import { addDays, pragueDate } from "../services/storage";
 import { storageLineToReopen } from "../services/storageSettled";
+import { reopenChargeableStorage } from "../services/storageSettled.service";
+import { warehouseImportService } from "../services/warehouseImport.service";
 
 // Owl Council 2, F6: "Storage settled" and "Charges" were ticks with no reason - a waiver nobody
 // approved. A tick now says invoiced (anybody, naming the invoice or the line) or waived (a manager,
@@ -83,7 +85,7 @@ describe("the month's waiver list", () => {
     expect(nov.rows[1]).toMatchObject({ movementId: "a", jobNumber: "CZ00000001", customer: "ACME", reason: "why 1240" });
     expect(nov.totalCzk).toBe(1550.5);
     expect(waiversOf(movements, "2026-10", pragueDate)).toMatchObject({ rows: [{ ref: "G2", amountCzk: 99 }], totalCzk: 99 });
-    expect(waiversOf(movements, "2026-09", pragueDate)).toEqual({ rows: [], totalCzk: 0 });
+    expect(waiversOf(movements, "2026-09", pragueDate)).toEqual({ rows: [], totalCzk: 0, standing: 0 });
   });
 });
 
@@ -122,5 +124,142 @@ describe("ticking a money line (database)", () => {
     expect(waiversOf(found, pragueDate(new Date()).slice(0, 7), pragueDate)).toMatchObject({ rows: [{ movementId: m.id, gate: "Storage settled", amountCzk: 1240, reason: "we rolled the cargo" }], totalCzk: 1240 });
     // Another company's list has none of it.
     expect(await gateMovementRepository.withEventKind(randomUUID(), WAIVER_EVENT)).toEqual([]);
+  });
+
+  // Test Council S4-04: anybody set a waived line back to Pending, and the list kept counting the waiver.
+  it("a waiver is taken back by a manager only; corrected, the month's list counts what it was corrected to", async () => {
+    const c = randomUUID();
+    const m = await outbound(c);
+    await gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", true, { how: "waived", reason: "we rolled the cargo", amountCzk: 1240 }, "manager");
+    await expect(gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", false, undefined, "user")).rejects.toMatchObject({
+      code: "permission_denied",
+      message: "Storage settled was waived by a manager — only a manager takes the waiver back",
+    });
+    await gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", false, undefined, "manager");
+    await gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", true, { how: "waived", reason: "we rolled the cargo", amountCzk: 124 }, "admin");
+    const list = waiversOf(await gateMovementRepository.withEventKind(c, WAIVER_EVENT), pragueDate(new Date()).slice(0, 7), pragueDate);
+    expect(list.rows.map((r) => [r.amountCzk, r.takenBack]).sort()).toEqual([
+      [124, false],
+      [1240, true],
+    ]);
+    expect(list).toMatchObject({ totalCzk: 124, standing: 1 });
+    // An invoiced line is anybody's to set back, as before.
+    await gateMovementService.setReleaseGate(m.id, c, user, "Charges", true, { how: "invoiced", reference: "FV2026001" });
+    expect(line(await gateMovementService.setReleaseGate(m.id, c, user, "Charges", false, undefined, "user"), "Charges")).toMatchObject({ s: "Pending" });
+  });
+
+  // Test Council S4-06 / S4-Q2: "nothing due" within free time; the tick remembers the days it settled.
+  it("Storage settled takes \"nothing due\" while no day is chargeable, and its tick keeps the chargeable days", async () => {
+    const c = randomUUID();
+    const m = await outbound(c);
+    await expect(gateMovementService.setReleaseGate(m.id, c, user, "Charges", true, { how: "nothing_due" })).rejects.toMatchObject({ code: "invalid_argument" });
+    const done = await gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", true, { how: "nothing_due" }, "user");
+    expect(line(done, "Storage settled")).toMatchObject({ s: "OK", note: expect.stringMatching(/^nothing due: within free time/) });
+    expect(done.events.at(-1)).toMatchObject({ kind: "releaseGate", label: "Storage settled: OK — nothing due (within free time)", days: 0 });
+    // Not on the waiver list: nothing was given away.
+    expect(await gateMovementRepository.withEventKind(c, WAIVER_EVENT)).toEqual([]);
+
+    // Twelve days in: five chargeable. "Nothing due" is no longer true; "invoiced" keeps the five days.
+    await gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", false);
+    await gateMovementRepository.update(m.id, c, { loadInDate: addDays(pragueDate(new Date()), -11), measureCbm: 10, weightKg: 1000, status: "In Warehouse" });
+    await expect(gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", true, { how: "nothing_due" })).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringMatching(/5 chargeable days are due/) });
+    const invoiced = await gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", true, { how: "invoiced", reference: "FV2026002" });
+    expect(invoiced.events.at(-1)).toMatchObject({ label: "Storage settled: OK — invoiced: FV2026002", days: 5 });
+    // The Charges line has no storage clock: its tick keeps no days.
+    const charges = await gateMovementService.setReleaseGate(m.id, c, user, "Charges", true, { how: "invoiced", reference: "FV2026002" });
+    expect(charges.events.at(-1)).not.toHaveProperty("days");
+  });
+
+  // Test Council S4-Q2 (b): "invoiced" names a selling line of the job, read from Invoicing.
+  it("\"invoiced\" on a selling line picked from the job's list is checked against the job", async () => {
+    const c = randomUUID();
+    const shipmentId = randomUUID();
+    const { invoicing } = await import("~encore/clients");
+    const sellingId = randomUUID();
+    const list = vi.fn(async () => ({ lines: [], others: [{ sellingId, category: "cfs_storage", description: "Storage Oct", amount: 900, currency: "CZK" }] }));
+    (invoicing as unknown as Record<string, unknown>)._internalWarehouseChargeList = list;
+    // A record without a job has no line to pick.
+    const loose = await outbound(c);
+    await expect(gateMovementService.setReleaseGate(loose.id, c, user, "Charges", true, { how: "invoiced", sellingId })).rejects.toMatchObject({ code: "failed_precondition" });
+    // A position of the job, its money lines waiting.
+    const [imported] = await warehouseImportService.importShipments(c, user, [shipmentId]);
+    const m = await gateMovementService.get(imported!.movementId!, c);
+    await gateMovementRepository.update(m.id, c, { releaseGates: m.releaseGates.map((g) => (isSettledGate(g.g) ? { ...g, s: "Pending" as const, note: "" } : g)) });
+    await expect(gateMovementService.setReleaseGate(m.id, c, user, "Charges", true, { how: "invoiced", sellingId: randomUUID() })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/not on the job any more/) });
+    const done = await gateMovementService.setReleaseGate(m.id, c, user, "Charges", true, { how: "invoiced", sellingId });
+    expect(list).toHaveBeenCalledWith({ shipmentId });
+    expect(line(done, "Charges")).toMatchObject({ s: "OK", note: expect.stringMatching(/^invoiced: Storage Oct — 900 CZK/) });
+  });
+
+  // Review of fix step 4, B-M2: after the storage clock set a waived line back, the first waiver was out of reach.
+  it("a waiver standing on a line the clock set back is taken back by a manager, and leaves the month's list", async () => {
+    const c = randomUUID();
+    const m = await outbound(c);
+    // Twelve days in: five chargeable.
+    await gateMovementRepository.update(m.id, c, { loadInDate: addDays(pragueDate(new Date()), -11), measureCbm: 10, weightKg: 1000, status: "In Warehouse" });
+    await gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", true, { how: "waived", reason: "we rolled the cargo", amountCzk: 1100 }, "manager");
+    // Three days on, the clock sets the line back: the note says what was waived.
+    expect(await reopenChargeableStorage(c, new Date(Date.now() + 3 * 86_400_000))).toBe(1);
+    const grown = await gateMovementService.get(m.id, c);
+    expect(line(grown, "Storage settled")).toMatchObject({ s: "Pending", note: expect.stringMatching(/^storage grew to 8 chargeable days — 5 settled \(waived CZK 1,100 — we rolled the cargo/) });
+    const month = pragueDate(new Date()).slice(0, 7);
+    expect(waiversOf(await gateMovementRepository.withEventKind(c, WAIVER_EVENT), month, pragueDate)).toMatchObject({ totalCzk: 1100, standing: 1 });
+    // The line is Pending already: "back to Pending" is still how the waiver is taken back - a manager's.
+    await expect(gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", false, undefined, "user")).rejects.toMatchObject({ code: "permission_denied" });
+    const back = await gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", false, undefined, "manager");
+    expect(back.events.at(-1)).toMatchObject({ kind: "releaseGate", label: "Storage settled: back to Pending", detail: "waiver of CZK 1,100 taken back" });
+    expect(waiversOf(await gateMovementRepository.withEventKind(c, WAIVER_EVENT), month, pragueDate)).toMatchObject({ totalCzk: 0, standing: 0, rows: [{ amountCzk: 1100, takenBack: true }] });
+    // Nothing stands any more: asked again, nothing is written.
+    const again = await gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", false, undefined, "manager");
+    expect(again.events).toHaveLength(back.events.length);
+  });
+
+  // Review of fix step 4, B-M5: "invoiced: ok" passed; a picked storage line settled more days than it bills.
+  it("\"invoiced\" on a job with selling lines needs a picked line, and its own storage line settles the days it bills", async () => {
+    const c = randomUUID();
+    const shipmentId = randomUUID();
+    const { invoicing } = await import("~encore/clients");
+    const [imported] = await warehouseImportService.importShipments(c, user, [shipmentId]);
+    const m = await gateMovementService.get(imported!.movementId!, c);
+    await gateMovementRepository.update(m.id, c, {
+      releaseGates: m.releaseGates.map((g) => (isSettledGate(g.g) ? { ...g, s: "Pending" as const, note: "" } : g)),
+      loadInDate: addDays(pragueDate(new Date()), -11),
+      measureCbm: 10,
+      weightKg: 1000,
+      status: "In Warehouse",
+    });
+    const sellingId = randomUUID();
+    const storageLine = (qty: number) => ({ ref: `warehouse:${m.id}:storage`, sellingId, description: "Warehouse storage", qty, unitPrice: 220, amount: qty * 220, currency: "CZK", invoice: true, addedAt: new Date().toISOString() });
+    let qty = 3;
+    (invoicing as unknown as Record<string, unknown>)._internalWarehouseChargeList = vi.fn(async () => ({ lines: [storageLine(qty)], others: [] }));
+
+    // A typed word is not taken from a user; a manager may still type an invoice made outside the job's lines.
+    await expect(gateMovementService.setReleaseGate(m.id, c, user, "Charges", true, { how: "invoiced", reference: "ok" }, "user")).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: "Charges: pick the selling line of the job it is on — a typed invoice number is taken from a manager only",
+    });
+    expect(line(await gateMovementService.setReleaseGate(m.id, c, user, "Charges", true, { how: "invoiced", reference: "FV2026009" }, "manager"), "Charges")).toMatchObject({ s: "OK" });
+
+    // The storage line bills 3 days, the clock shows 5: the tick is refused, saying so.
+    await expect(gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", true, { how: "invoiced", sellingId }, "user")).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: expect.stringMatching(/the storage line covers 3 chargeable days, the clock shows 5 — add the 2 days since/),
+    });
+    // Changed to all five days: taken, and the tick remembers the line's days.
+    qty = 5;
+    const done = await gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", true, { how: "invoiced", sellingId }, "user");
+    expect(line(done, "Storage settled")).toMatchObject({ s: "OK", note: expect.stringMatching(/^invoiced: Warehouse storage — 1,100 CZK/) });
+    expect(done.events.at(-1)).toMatchObject({ kind: "releaseGate", days: 5 });
+
+    // Invoicing not answering: a picked line is refused in our words; a typed number is taken as before.
+    (invoicing as unknown as Record<string, unknown>)._internalWarehouseChargeList = vi.fn(async () => {
+      throw new Error("down");
+    });
+    await gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", false);
+    await expect(gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", true, { how: "invoiced", sellingId }, "user")).rejects.toMatchObject({
+      code: "unavailable",
+      message: "Invoicing could not be asked which lines the job has — try again in a moment",
+    });
+    expect(line(await gateMovementService.setReleaseGate(m.id, c, user, "Storage settled", true, { how: "invoiced", reference: "FV2026010" }, "user"), "Storage settled")).toMatchObject({ s: "OK" });
   });
 });

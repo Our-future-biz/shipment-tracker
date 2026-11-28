@@ -54,3 +54,44 @@ describe("a bulk WH release in the Gate Log", () => {
     );
   });
 });
+
+// Test Council S3-Q6, answer (b): the bulk release checked customs and the B/L line as last copied from Shipments.
+describe("a bulk WH release reads each shipment again first", () => {
+  it("leaves out the rows whose shipment could not be read, and never stamps them", async () => {
+    const stamped: string[] = [];
+    const read: Record<string, boolean | Error> = { A: true, B: false, C: new Error("offline"), D: true };
+    const bulk = skippingPaymentStops(
+      "impRelease",
+      async (row: string) => {
+        stamped.push(row);
+        if (row === "D") throw refusal("Release gates are NOT armed");
+      },
+      async (row) => {
+        const answer = read[row]!;
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+    );
+    expect(bulk.split(await runAll(["A", "B", "C", "D"], bulk.run))).toEqual({
+      done: ["A"],
+      // Read, and what Shipments now says holds it: the release itself refuses, as before.
+      failed: [{ row: "D", reason: "Release gates are NOT armed" }],
+      skipped: ["B", "C"],
+    });
+    expect(stamped).toEqual(["A", "D"]);
+    expect(bulk.whyOf("B")).toBe("shipmentNotRead");
+    expect(skippedText(["WCZ1"], (r) => r, () => "shipmentNotRead")).toBe(
+      "WCZ1: the shipment could not be read just now, so customs and the B/L were not checked again - try again in a moment, or open the job",
+    );
+  });
+
+  it("asks nothing before any other stamp", async () => {
+    let asked = 0;
+    const bulk = skippingPaymentStops("gateIn", async () => undefined, async () => {
+      asked++;
+      return false;
+    });
+    expect(bulk.split(await runAll(["A"], bulk.run))).toEqual({ done: ["A"], failed: [], skipped: [] });
+    expect(asked).toBe(0);
+  });
+});

@@ -2,7 +2,8 @@ import log from "encore.dev/log";
 import { sql } from "drizzle-orm";
 import { gateMovementRepository, type GateMovementRow } from "../repositories/gateMovement.repository";
 import { gateMovementTable } from "../schemas/gateMovement.schema";
-import { reopenedGates, storageLineToReopen, STORAGE_REOPENED_EVENT } from "./storageSettled";
+import { reopenedGates, storageGrewLabel, storageGrewNote, storageReopening, STORAGE_GREW_EVENT, STORAGE_REOPENED_EVENT, STORAGE_SETTLED_GATE } from "./storageSettled";
+import { isSettlementNote } from "./lineSettlement";
 
 // Sets "Storage settled" back to Pending on outbound cargo whose storage became chargeable
 // (storageSettled.ts says when). Runs on a clock for every company, and on the one record right
@@ -15,13 +16,21 @@ export const STORAGE_SETTLED_EVERY_MS = 60 * 60_000;
 
 /** Reopens the line of one record if it is due; true when it changed. */
 export async function reopenStorageLine(m: GateMovementRow, now = new Date()): Promise<boolean> {
-  if (!storageLineToReopen(m, now)) return false;
+  const why = storageReopening(m, now);
+  if (!why) return false;
+  // Grown past what a person settled (Test Council S4-Q2): said so on the line, and it may happen again.
+  const event = why.grown
+    ? { kind: STORAGE_GREW_EVENT, label: storageGrewLabel(why.settled, why.days), at: now.toISOString(), by: "Warehouse" }
+    : { kind: STORAGE_REOPENED_EVENT, label: "Storage settled back to Pending — storage became chargeable", at: now.toISOString(), by: "Warehouse" };
+  // What the line said when it was settled goes into the note (review B-M4), cut so the line stays readable.
+  const before = m.releaseGates.find((g) => g.g === STORAGE_SETTLED_GATE)?.note ?? "";
+  const said = isSettlementNote(before) ? (before.length > 120 ? `${before.slice(0, 119)}…` : before) : "";
   // Only on the gates as they were read and before the release: a tick meanwhile wins.
   const row = await gateMovementRepository.conditionalUpdate(
     m.id,
     m.companyId,
-    { releaseGates: reopenedGates(m.releaseGates) },
-    [{ kind: STORAGE_REOPENED_EVENT, label: "Storage settled back to Pending — storage became chargeable", at: now.toISOString(), by: "Warehouse" }],
+    { releaseGates: why.grown ? reopenedGates(m.releaseGates, storageGrewNote(why.settled, why.days, said)) : reopenedGates(m.releaseGates) },
+    [event],
     sql`${t.releaseGates} = ${JSON.stringify(m.releaseGates)}::jsonb AND ${t.impRelease} IS NULL`,
   );
   return !!row;

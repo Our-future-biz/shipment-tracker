@@ -1,5 +1,55 @@
 import { describe, expect, it } from "vitest";
-import { secondCountDiffers, shortCountRefusal, tallyCount, tallyReceives } from "./containerRules";
+import { openedByTally, receivedCountRefusal, secondCountDiffers, secondCountException, shortCountRefusal, tallyCount, tallyReceives } from "./containerRules";
+
+// Test Council S3-05 / S3-06 / S3-07: the count of a Received tick is asked by the server too; a second count's
+// difference is a Short, an Over or nothing new; a voided tally takes back only the Short it opened.
+describe("the tally's count and its exceptions (Test Council S3-05, S3-06, S3-07)", () => {
+  it("Received is the whole house, counted: fewer is Short, none is Not arrived, not counted is refused", () => {
+    expect(receivedCountRefusal(10, 10)).toBeNull();
+    expect(receivedCountRefusal(12, 10)).toBeNull();
+    expect(receivedCountRefusal(8, 10)).toBe("8 of 10 colli counted is short — use Short (the house is received with what came)");
+    expect(receivedCountRefusal(null, 10)).toMatch(/^Enter the colli counted first/);
+    expect(receivedCountRefusal(0, 10)).toMatch(/Not arrived/);
+    // The expected colli are not known: any count above none is taken, none is still not Received.
+    expect(receivedCountRefusal(3, 0)).toBeNull();
+    expect(receivedCountRefusal(0, 0)).toMatch(/Not arrived/);
+  });
+
+  it("a second count lower than the first opens a Short for the difference", () => {
+    expect(secondCountException({ outcome: "received", pieces: 10 }, { outcome: "short", pieces: 8 }, 10)).toEqual({ type: "Short", pieces: 2 });
+    expect(secondCountException({ outcome: "received", pieces: null }, { outcome: "not_arrived", pieces: null }, 10)).toEqual({ type: "Short", pieces: 10 });
+    expect(secondCountException({ outcome: "short", pieces: 8 }, { outcome: "short", pieces: 6 }, 10)).toEqual({ type: "Short", pieces: 2 });
+  });
+
+  it("a second count back up to the expected opens nothing: the first tally's own Short holds those colli", () => {
+    expect(secondCountException({ outcome: "short", pieces: 8 }, { outcome: "received", pieces: 10 }, 10)).toBeNull();
+    expect(secondCountException({ outcome: "short", pieces: 6 }, { outcome: "short", pieces: 8 }, 10)).toBeNull();
+    expect(secondCountException({ outcome: "not_arrived", pieces: null }, { outcome: "received", pieces: 10 }, 10)).toBeNull();
+    expect(secondCountException({ outcome: "received", pieces: 10 }, { outcome: "received", pieces: 10 }, 10)).toBeNull();
+  });
+
+  it("a second count above the expected is an Over, never a Short", () => {
+    expect(secondCountException({ outcome: "received", pieces: 10 }, { outcome: "received", pieces: 12 }, 10)).toEqual({ type: "Over", pieces: 2 });
+    expect(secondCountException({ outcome: "short", pieces: 8 }, { outcome: "received", pieces: 12 }, 10)).toEqual({ type: "Over", pieces: 2 });
+    // Expected colli not known: more than the first count is over it.
+    expect(secondCountException({ outcome: "received", pieces: 4 }, { outcome: "received", pieces: 6 }, 0)).toEqual({ type: "Over", pieces: 2 });
+  });
+
+  it("a voided tally takes back the Short it opened - not a Damaged hold or a count dispute filed at the same tally", () => {
+    const tickedAt = new Date("2026-11-27T08:15:00.000Z");
+    const tally = { container: "MSKU 611 902-7", tickedAt };
+    const own = { type: "Short", source: "tally", container: "MSKU 611 902-7", createdAt: new Date(tickedAt) };
+    expect(openedByTally(own, tally)).toBe(true);
+    expect(openedByTally({ ...own, type: "Damaged", createdAt: new Date("2026-11-27T08:16:10.000Z") }, tally)).toBe(false);
+    // A second count's dispute: a Short of the same tally, opened later.
+    expect(openedByTally({ ...own, createdAt: new Date("2026-11-27T09:40:00.000Z") }, tally)).toBe(false);
+    expect(openedByTally({ ...own, source: "manual" }, tally)).toBe(false);
+    expect(openedByTally({ ...own, container: "CAIU 900 000-1" }, tally)).toBe(false);
+    // An older tally with no time kept takes back its Shorts, never a Damaged.
+    expect(openedByTally(own, { ...tally, tickedAt: null })).toBe(true);
+    expect(openedByTally({ ...own, type: "Damaged" }, { ...tally, tickedAt: null })).toBe(false);
+  });
+});
 import { exportReceiptFacts, exportReceiptOf, ZERO_PIECES } from "./positionReceipt";
 import { mayReweigh, needsReweigh } from "./reweigh";
 

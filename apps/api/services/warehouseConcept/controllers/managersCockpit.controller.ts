@@ -24,7 +24,10 @@ interface WarehouseWaiversResponse {
   /** YYYY-MM */
   month: string;
   rows: WaiverRow[];
+  /** The total of the waivers still standing (one taken back is listed, not counted: Test Council S4-04). */
   totalCzk: number;
+  /** How many of the rows still stand. */
+  standing: number;
 }
 
 // The month's waiver list (Owl Council 2, F6): every "Storage settled" or "Charges" line a manager

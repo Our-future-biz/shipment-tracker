@@ -19,13 +19,17 @@ import {
   CONTAINER_STATUS_TONE,
   KIND_LABEL,
   containerKind,
+  closeIssuesOf,
   containerStampBlocked,
   containerStampWrites,
+  liveSailingFacts,
+  overFill,
 } from "@/app/warehouse-concept/_lib/containerPlan";
 import { Badge, errorMessage, isManager, nf } from "@/app/warehouse-concept/gate-log/_lib/gate";
 import { btnDefault, btnPrimary } from "@/app/warehouse-concept/gate-log/_components/job/fields";
 import { ReasonModal } from "@/app/warehouse-concept/gate-log/_components/job/ReleaseGatesPanel";
 import { Card } from "../tabs/shared";
+import { voidNoticeTitle } from "@/app/warehouse-concept/gate-log/_lib/history";
 import { ContainerFormModal, type ContainerFormMode } from "./containerForm";
 import { FillBar } from "./FillBar";
 import { StuffingPlan } from "./StuffingPlan";
@@ -83,6 +87,7 @@ export function ContainerDetail({ id }: { id: string }) {
   }
 
   const kind = containerKind(c.direction);
+  const live = liveSailingFacts(c);
   const steps = SEQUENCE[kind].map((k) => ({ kind: k, label: CONTAINER_STAMP_LABEL[k], at: c[COLUMN[k]], blocked: containerStampBlocked(c, k) }));
   const lastDone = [...steps].reverse().find((s) => s.at);
   const by = (k: ContainerStampKind) => [...c.events].reverse().find((e) => e.kind === k)?.by ?? "";
@@ -122,8 +127,9 @@ export function ContainerDetail({ id }: { id: string }) {
                 <span>
                   Type <span className="font-semibold text-slate-900">{c.equipment || "—"}</span>
                 </span>
+                {/* An import box's seal is the one on the papers (Test Council S5-03): named so, never taken for the door's. */}
                 <span>
-                  Seal <span className={`${REF} font-semibold text-slate-900`}>{c.seal || "—"}</span>
+                  {kind === "import" ? "Seal on the papers" : "Seal"} <span className={`${REF} font-semibold text-slate-900`}>{c.seal || "—"}</span>
                 </span>
                 {/* The Master Job the box is (Owl Council 2, L7 / W9), and whether its seal went back. */}
                 <MasterJobLine c={c} api={api} />
@@ -141,14 +147,18 @@ export function ContainerDetail({ id }: { id: string }) {
                     ))}
                   </span>
                 )}
-                {(c.vessel || c.voyage) && (
+                {/* A box made from a Master Job shows the vessel, voyage and booking as the Master Job holds them now
+                    (Test Council S5-10: it kept them as they were on the day it was made), and says what it was made with. */}
+                {(live.vessel || live.voyage) && (
                   <span>
-                    Vessel <span className="font-semibold text-slate-900">{[c.vessel, c.voyage].filter(Boolean).join(" / ")}</span>
+                    Vessel <span className="font-semibold text-slate-900">{[live.vessel, live.voyage].filter(Boolean).join(" / ")}</span>
+                    {live.changed.vessel && <span className="ml-1 text-amber-700">(made with {[c.vessel, c.voyage].filter(Boolean).join(" / ") || "none"})</span>}
                   </span>
                 )}
-                {(c.bookingNumber || c.mblNumber) && (
+                {(live.bookingNumber || c.mblNumber) && (
                   <span>
-                    Booking / MBL <span className={`${REF} font-semibold text-slate-900`}>{[c.bookingNumber, c.mblNumber].filter(Boolean).join(" / ")}</span>
+                    Booking / MBL <span className={`${REF} font-semibold text-slate-900`}>{[live.bookingNumber, c.mblNumber].filter(Boolean).join(" / ")}</span>
+                    {live.changed.booking && <span className="ml-1 text-amber-700">(booking was {c.bookingNumber || "none"})</span>}
                   </span>
                 )}
                 {c.plate && (
@@ -200,7 +210,6 @@ export function ContainerDetail({ id }: { id: string }) {
                 items: [
                   { key: "register", label: "Edit details…", onClick: () => setForm("register") },
                   { key: "schedule", label: "Schedule…", onClick: () => setForm("schedule") },
-                  { key: "vgm", label: "Container VGM…", onClick: () => setForm("vgm") },
                   { type: "divider" },
                   { key: "delete", danger: true, label: "Delete…", onClick: () => setDeleting(true) },
                 ],
@@ -228,6 +237,24 @@ export function ContainerDetail({ id }: { id: string }) {
         <Totals c={c} />
         {/* Import: the customs step before stripping (C7). Export: the VGM from the houses (C13 / W7) and what the box may not leave without (C5). */}
         {kind === "import" && <CustomsStepCard c={c} api={api} manager={manager} />}
+        {/* A house rolled or taken off in Co-Loading after it was planned or stuffed here (Test Council S5-05). */}
+        {kind === "export" && !c.gateOutAt && (c.sailingIssues ?? []).length > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            message={`${c.sailingIssues!.length === 1 ? "A house is" : `${c.sailingIssues!.length} houses are`} no longer on this box's sailing`}
+            description={
+              <>
+                <ul className="m-0 pl-4">
+                  {c.sailingIssues!.map((issue) => (
+                    <li key={issue}>{issue}</li>
+                  ))}
+                </ul>
+                <p className="m-0 mt-1">Take a planned house off the plan. A stuffed one holds the close and the gate-out: take it out of the box, or a manager says why it goes anyway.</p>
+              </>
+            }
+          />
+        )}
         {kind === "export" ? <StuffingPlan c={c} api={api} /> : <StrippingTally c={c} api={api} manager={manager} />}
         {kind === "export" && <VgmCard c={c} api={api} />}
         {kind === "export" && c.closedAt && !c.gateOutAt && <GateOutIssues issues={c.gateOutIssues} manager={manager} />}
@@ -260,7 +287,7 @@ export function ContainerDetail({ id }: { id: string }) {
           try {
             const res = await api.voidStamp.mutateAsync({ kind: voiding!, reason });
             toast.success(`${CONTAINER_STAMP_LABEL[voiding!]} voided — logged on the container`);
-            if (res.notice) toast.notify({ type: "warning", title: "Shipments may need correcting", description: res.notice });
+            if (res.notice) toast.notify({ type: "warning", title: voidNoticeTitle(res.notice, true), description: res.notice });
           } catch (e) {
             toast.error(errorMessage(e, "Failed to void the stamp"));
             throw e;
@@ -268,7 +295,7 @@ export function ContainerDetail({ id }: { id: string }) {
         }}
       >
         {voiding === "gateOut" && kind === "export" && (
-          <p className="text-xs text-amber-700 mt-0">The houses that left with it come back into the warehouse. Their shipments are not changed back — correct them in Shipments if needed.</p>
+          <p className="text-xs text-amber-700 mt-0">The houses that left with it come back into the warehouse. The released date this gate-out set on their shipments is taken back by the gate (when the company works in Warehouse Concept).</p>
         )}
       </ReasonModal>
 
@@ -360,26 +387,27 @@ function SealPlateModal({
   const close = kind === "close";
   const exportOut = kind === "gateOut" && containerKind(c.direction) === "export";
   // What the export box may not leave without (Owl Council 2, C5 / C13): a manager lets it go with a reason.
-  const issues = exportOut ? c.gateOutIssues : [];
+  // The close is held the same way by a stuffed house that is no longer on the box's sailing (Test Council S5-05).
+  const issues = exportOut ? c.gateOutIssues : close ? closeIssuesOf(c) : [];
   const held = issues.length > 0 && (!manager || reason.trim().length < 5);
   return (
     <Modal
       open
       title={`${CONTAINER_STAMP_LABEL[kind]} — ${c.number}`}
-      okText={issues.length && manager ? "Let it leave anyway" : CONTAINER_STAMP_LABEL[kind]}
+      okText={issues.length && manager ? (close ? "Close it anyway" : "Let it leave anyway") : CONTAINER_STAMP_LABEL[kind]}
       okButtonProps={{ disabled: (close && !value.trim()) || held, danger: exportOut }}
       confirmLoading={saving}
       onCancel={onClose}
-      onOk={() => onSubmit(close ? { seal: value.trim() } : { plate: value.trim(), ...(issues.length ? { overrideReason: reason.trim() } : {}) })}
+      onOk={() => onSubmit(close ? { seal: value.trim(), ...(issues.length ? { overrideReason: reason.trim() } : {}) } : { plate: value.trim(), ...(issues.length ? { overrideReason: reason.trim() } : {}) })}
       destroyOnHidden
     >
       {issues.length > 0 && (
         <div className="mb-3">
-          <GateOutIssues issues={issues} manager={manager} />
+          <GateOutIssues issues={issues} manager={manager} what={close ? "close" : "leave"} />
           {manager && (
             <label className="mt-2 flex flex-col gap-1">
-              <span className={LABEL_TEXT}>Why it leaves anyway (required)</span>
-              <Input.TextArea aria-label="Why the container leaves anyway" autoSize={{ minRows: 2, maxRows: 4 }} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+              <span className={LABEL_TEXT}>{close ? "Why it is closed anyway (required)" : "Why it leaves anyway (required)"}</span>
+              <Input.TextArea aria-label={close ? "Why the container is closed anyway" : "Why the container leaves anyway"} autoSize={{ minRows: 2, maxRows: 4 }} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
             </label>
           )}
         </div>
@@ -395,7 +423,8 @@ function SealPlateModal({
 
 function Totals({ c }: { c: WarehouseContainer }) {
   const t = c.totals;
-  const tile = (label: string, value: string, sub?: string) => <KpiTile label={label} value={value} hint={sub} />;
+  const over = overFill(t, t, c.equipment);
+  const tile =(label: string, value: string, sub?: string) => <KpiTile label={label} value={value} hint={sub} />;
   return (
     <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
       {tile("Houses", String(c.positions.length))}
@@ -406,7 +435,8 @@ function Totals({ c }: { c: WarehouseContainer }) {
       <div className={`${KPI_TILE_CLASS} col-span-2 md:col-span-1`}>
         <div className={`${LABEL_TEXT} mb-2`}>{TERMS.capacity}</div>
         <FillBar totals={t} />
-        {t.overCapacity && <div className="mt-1 text-[11px] font-semibold text-red-600">Over capacity — check before stuffing</div>}
+        {/* Red only past the weight or the inside volume; past the planned fill it is amber and says what still fits (Test Council S5-08). */}
+        {over && <div className={`mt-1 text-[11px] font-semibold ${over.level === "over" ? "text-red-600" : "text-amber-700"}`}>{over.text}</div>}
       </div>
     </div>
   );

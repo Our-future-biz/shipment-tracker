@@ -21,6 +21,12 @@ export interface ShipmentWarehouseState {
     remeasured: { colli: number; kg: number; cbm: number } | null;
   };
   storage?: { chargeableDays: number; estimatedCzk: number } | null;
+  /** The export container at the hub the cargo is planned or stuffed in, while it has not gone out (Test Council S5-05). */
+  box?: { number: string; stuffed: boolean } | null;
+  /** Ready by the release lines: whether the prepayment stop was asked - "not_asked" on this list (S5-01). */
+  payment?: string;
+  /** Who collects the cargo: customer | us | unknown (S5-02). */
+  collection?: string;
 }
 
 export const WAREHOUSE_STATE_LABEL: Record<WarehouseState, string> = {
@@ -42,9 +48,17 @@ export const WAREHOUSE_STATE_TONE: Record<WarehouseState, "slate" | "amber" | "g
 
 export const isWarehouseState = (s: string): s is WarehouseState => Object.hasOwn(WAREHOUSE_STATE_LABEL, s);
 
-/** The mark's words: "Short · 2 colli" for a counted shortage, else the state. */
-export function warehouseStateWords(s: Pick<ShipmentWarehouseState, "state" | "shortColli">): string {
+/**
+ * The mark's words: "Short · 2 colli" for a counted shortage, else the state - and, of cargo still in:
+ * - "Stuffed in MSCU6119027" / "Planned in MSCU6119027" for a house in an export box at the hub (Test
+ *   Council S5-05: a stuffed house showed only "Received", so a roll left it in the old box unseen);
+ * - "Received · payment not checked" where the release lines are clear but this list did not ask the
+ *   prepayment stop (S5-01: "Ready for pick-up" was said over an unpaid prepayment job).
+ */
+export function warehouseStateWords(s: Pick<ShipmentWarehouseState, "state" | "shortColli"> & Pick<Partial<ShipmentWarehouseState>, "box" | "payment">): string {
   if (!isWarehouseState(s.state)) return s.state;
+  if (s.box && s.state !== "released" && s.state !== "expected") return `${s.box.stuffed ? "Stuffed" : "Planned"} in ${s.box.number}`;
+  if (s.state === "ready" && s.payment === "not_asked") return "Received · payment not checked";
   return s.state === "short" && s.shortColli > 0 ? `Short · ${s.shortColli} colli` : WAREHOUSE_STATE_LABEL[s.state];
 }
 
@@ -54,7 +68,14 @@ export function warehouseStateHint(s: ShipmentWarehouseState, when: (iso: string
   const more = s.more > 0 ? ` · ${s.more} more warehouse record${s.more === 1 ? "" : "s"} of this shipment` : "";
   // Received and not ready yet: what the pick-up waits for (Owl Council 2, S9).
   const waiting = s.state === "received" && (s.waitingFor ?? []).length > 0 ? ` · waiting for ${s.waitingFor!.join(", ")} before pick-up` : "";
-  return `Warehouse position ${s.ref}: ${warehouseStateWords(s).toLowerCase()}${since}${waiting}${more}. Read from the warehouse; nothing is changed from here.`;
+  // In a box at the hub (S5-05): a roll or a removal is refused while it is stuffed there.
+  const box = s.box && s.state !== "released" ? ` · ${s.box.stuffed ? "stuffed in" : "on the stuffing plan of"} container ${s.box.number}${s.box.stuffed ? " - it leaves in that box: take it out there before it is rolled or taken off the sailing" : ""}` : "";
+  // Every release line is clear; the money is asked when the record is opened and at the release (S5-01), and who collects is said on the shipment (S5-02).
+  const pickup =
+    s.state === "ready"
+      ? ` · every release line is clear${s.payment === "not_asked" ? "; whether a prepayment job is paid is checked on the warehouse record and at the release" : ""}${s.collection === "us" ? "; we deliver it" : s.collection === "unknown" ? "; nobody said yet who collects it" : ""}`
+      : "";
+  return `Warehouse position ${s.ref}: ${warehouseStateWords(s).toLowerCase()}${since}${waiting}${box}${pickup}${more}. Read from the warehouse; nothing is changed from here.`;
 }
 
 // ---- what the warehouse measured, beside what was declared (Owl Council 2, F4) --------------------

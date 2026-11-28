@@ -52,8 +52,8 @@ class ShipmentAuditRepository {
   }
 
   /** Whether the shipment's history has a line of `field` whose old value is `oldValue` (a key another service wrote it with). */
-  async hasValue(companyId: string, shipmentId: string, field: string, oldValue: string): Promise<boolean> {
-    const [row] = await db
+  async hasValue(companyId: string, shipmentId: string, field: string, oldValue: string, tx: Tx | typeof db = db): Promise<boolean> {
+    const [row] = await tx
       .select({ id: shipmentAuditTable.id })
       .from(shipmentAuditTable)
       .where(and(eq(shipmentAuditTable.companyId, companyId), eq(shipmentAuditTable.shipmentId, shipmentId), eq(shipmentAuditTable.field, field), eq(shipmentAuditTable.oldValue, oldValue)))

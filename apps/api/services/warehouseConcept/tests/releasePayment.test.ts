@@ -258,9 +258,14 @@ describe("what a voided stamp left on the shipment", () => {
       detail: "its warehouse released date was set from this stamp and is not changed back — correct it in Shipments if needed",
       notice: "The shipment is not changed back — its warehouse released date was (or is being) set from this stamp. Check it in Shipments and correct it if needed.",
     });
-    expect(mayNeedCorrectingDetail(what, { dateSet: false, sending: true, notes: [] })?.detail).toBe(
-      "its warehouse released date was being sent from this stamp at the moment of the void and is not changed back — check it in Shipments",
+    // A company that works in Warehouse Concept: the day is taken back when it lands. Any other: nothing is changed (review of fix step 4, Minor 2).
+    expect(mayNeedCorrectingDetail(what, { dateSet: false, sending: true, takesBack: true, notes: [] })?.detail).toBe(
+      "its warehouse released date was being sent from this stamp at the moment of the void — if it reaches the shipment, the gate takes it back",
     );
+    expect(mayNeedCorrectingDetail(what, { dateSet: false, sending: true, notes: [] })).toEqual({
+      detail: "its warehouse released date was being sent from this stamp at the moment of the void and is not changed back — check it in Shipments",
+      notice: "The shipment is not changed back — its warehouse released date was (or is being) set from this stamp. Check it in Shipments and correct it if needed.",
+    });
     expect(mayNeedCorrectingDetail(what, { dateSet: false, sending: false, notes: [] })).toBeNull();
   });
 
@@ -272,7 +277,7 @@ describe("what a voided stamp left on the shipment", () => {
     expect(both.notice).toMatch(/, and the release on prepayment recorded from this stamp \(reason: Paid in cash at the gate\) stays in its history/);
     // The override alone reached the shipment (its day was cancelled): still said.
     expect(mayNeedCorrectingDetail(what, { dateSet: false, sending: false, notes: [override] })?.detail).toBe(
-      "the release on prepayment recorded from this stamp (reason: Paid in cash at the gate) stays in its history and on its Tracking tab — correct it in Shipments if needed",
+      "the release on prepayment recorded from this stamp (reason: Paid in cash at the gate) stays in its history and on its Tracking tab — the void does not take that back",
     );
   });
 
@@ -400,17 +405,38 @@ describe("a prepayment customer's job with nothing priced", () => {
     }
   });
 
-  it("goes out as before when its customer is not on prepayment, or the terms cannot be read", async () => {
+  // Test Council S3-09, as the review of fix step 4 asked it (Minor 1; this test first pinned "as before", then
+  // "goes out marked as not checked"): terms that cannot be read hold the release as when Invoicing cannot be asked.
+  it("goes out as before when its customer is not on prepayment; when the terms cannot be read a user is refused and a manager's reason lets it through, recorded as not checked", async () => {
     releaseChecks.set("job-f8-terms", nothing);
     customerTermsOf.set("job-f8-terms", "30 days");
     releaseChecks.set("job-f8-unknown", nothing);
     try {
       await expect(gateReleaseVerdict("job-f8-terms", "user", undefined)).resolves.toEqual({ check: nothing, verdict: { override: null } });
-      await expect(gateReleaseVerdict("job-f8-unknown", "user", undefined)).resolves.toMatchObject({ verdict: { override: null } });
+      const refusedUser = { refusal: "Whether the job is paid could not be checked: try again in a moment. A manager can release it with a reason" };
+      await expect(gateReleaseVerdict("job-f8-unknown", "user", undefined)).resolves.toEqual({ check: nothing, verdict: refusedUser });
+      // A warehouse account (the hand's phone) is a plain user here.
+      await expect(gateReleaseVerdict("job-f8-unknown", "warehouse", "Paid, says the driver")).resolves.toEqual({ check: nothing, verdict: refusedUser });
+      // The Customer Database not answering at all: the same.
+      customerTermsOf.set("job-f8-unknown", new Error("customers unavailable"));
+      await expect(gateReleaseVerdict("job-f8-unknown", "user", undefined)).resolves.toEqual({ check: nothing, verdict: refusedUser });
+      await expect(gateReleaseVerdict("job-f8-unknown", "manager", "ok")).resolves.toMatchObject({ verdict: { refusal: expect.stringMatching(/give a reason \(at least 3 characters\)$/) } });
+      // A manager's reason lets it through, recorded as a release whose payment was not checked, with the reason.
+      const let_out = await gateReleaseVerdict("job-f8-unknown", "manager", "Customer confirmed by phone");
+      expect(let_out.verdict).toEqual({ override: { reason: "Customer confirmed by phone", invoices: [], checked: false } });
+      expect(gateOverrideEvent((let_out.verdict as { override: GateReleaseOverride }).override, "2026-11-28T08:00:00.000Z", "Max").label).toBe(
+        "WH release on prepayment (payment not checked) - reason: Customer confirmed by phone",
+      );
+      // A job with no customer has no terms to read: as before, nothing to say.
+      jobsWithNoCustomer.add("job-f8-unknown");
+      customerTermsOf.delete("job-f8-unknown");
+      await expect(gateReleaseVerdict("job-f8-unknown", "user", undefined)).resolves.toEqual({ check: nothing, verdict: { override: null } });
     } finally {
       releaseChecks.delete("job-f8-terms");
       customerTermsOf.delete("job-f8-terms");
       releaseChecks.delete("job-f8-unknown");
+      customerTermsOf.delete("job-f8-unknown");
+      jobsWithNoCustomer.delete("job-f8-unknown");
     }
   });
 

@@ -97,6 +97,48 @@ export function planTotals(capacity: PlanCapacity, houses: Figures[]): PlanTotal
   };
 }
 
+/**
+ * A box past what it is planned to take, in words (Test Council S5-08). The volume a box is planned
+ * to is a share of its inside volume (85 %): past that share more cargo still fits, and "Over the
+ * capacity" in red made stuffers stop early - or learn to ignore the red. So:
+ * - "over": past the weight, or past the inside volume - red;
+ * - "planned": past the planned fill only - amber, with what still fits.
+ * null when it is within the plan. `inside`: the inside volume and the planning share of the box's type.
+ */
+export function overFill(t: Pick<PlanTotals, "cbm" | "kg" | "capacityCbm" | "capacityKg" | "overCapacity">, inside: { insideCbm?: number | null; planningPct?: number | null }, equipment = ""): { level: "over" | "planned"; text: string } | null {
+  if (!t.overCapacity) return null;
+  const pastKg = !!t.capacityKg && t.kg > t.capacityKg;
+  const insideCbm = inside.insideCbm ?? null;
+  if (pastKg || insideCbm == null || t.cbm > insideCbm) return { level: "over", text: `Over the capacity of a ${equipment || "container of this type"} — check before stuffing.` };
+  const left = round(insideCbm - t.cbm, 1);
+  const share = inside.planningPct ? `${inside.planningPct} % of ${insideCbm.toLocaleString("en-US", { maximumFractionDigits: 1 })} cbm` : "the planning share";
+  return { level: "planned", text: `Over the planned fill (${share}) — ${left.toLocaleString("en-US", { maximumFractionDigits: 1 })} cbm still fit inside.` };
+}
+
+/**
+ * What holds the close of an export box (Test Council S5-05): its stuffed houses that are no longer on
+ * the box's sailing or its Master Job's line - of the sailing issues, those the gate-out is held by too
+ * (a house only planned is named on the page, and holds nothing).
+ */
+export const closeIssuesOf = (c: Pick<Container, "gateOutIssues"> & { sailingIssues?: string[] }): string[] => (c.sailingIssues ?? []).filter((i) => c.gateOutIssues.includes(i));
+
+/**
+ * The vessel, voyage and booking a container shows (Test Council S5-10): for a box made from a Master
+ * Job, as the Master Job holds them now - with whether that is another vessel or booking than the box
+ * was made with; otherwise, and while the Master Job cannot be read, the box's own.
+ */
+export function liveSailingFacts(c: Pick<Container, "vessel" | "voyage" | "bookingNumber"> & { fromMasterJob?: { now?: { vessel: string; voyage: string; bookingNumber: string } | null } | null }): {
+  vessel: string;
+  voyage: string;
+  bookingNumber: string;
+  changed: { vessel: boolean; booking: boolean };
+} {
+  const now = c.fromMasterJob?.now;
+  if (!now) return { vessel: c.vessel, voyage: c.voyage, bookingNumber: c.bookingNumber, changed: { vessel: false, booking: false } };
+  const same = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
+  return { vessel: now.vessel, voyage: now.voyage, bookingNumber: now.bookingNumber, changed: { vessel: !same(now.vessel, c.vessel) || !same(now.voyage, c.voyage), booking: !same(now.bookingNumber, c.bookingNumber) } };
+}
+
 /** The fuller of volume and weight (what the fill bar shows); null without a known capacity. */
 export const fillPct = (t: Pick<PlanTotals, "fillCbmPct" | "fillKgPct">) =>
   t.fillCbmPct == null && t.fillKgPct == null ? null : Math.max(t.fillCbmPct ?? 0, t.fillKgPct ?? 0);
@@ -156,27 +198,38 @@ const sameNumber = (a: string | null | undefined, b: string | null | undefined) 
   return x !== "" && x === y;
 };
 
-/** The container as the house match reads it: its number, Master B/L, and the houses its Master Job puts on it. */
-type MatchBox = { number?: string | null; mblNumber?: string | null; fromMasterJob?: { line: { shipmentIds: string[] } | null } | null };
+/** The container as the house match reads it: its number, Master B/L, and the houses its Master Job puts on it - and on its other boxes. */
+type MatchBox = { number?: string | null; mblNumber?: string | null; fromMasterJob?: { line: { shipmentIds: string[] } | null; otherLineShipmentIds?: string[] } | null };
 
 /**
- * Why a position belongs in this container by its papers: its shipment is on the container's Master
- * Job line (Owl Council 2, L7), else its container number, else its Master B/L, is the container's;
- * null when none is.
+ * Why a position belongs in this container by its papers, or null when it does not.
+ * - Its shipment is on the container's Master Job line (Owl Council 2, L7), or its own container
+ *   number is the container's.
+ * - Test Council S5-07 (one Master B/L over two boxes: box 2's houses were ticked into box 1): a
+ *   house on another line of the box's Master Job is never this box's, and neither is a position whose
+ *   own container number names another box. The Master B/L alone counts only for a box made by hand,
+ *   and only for a position with no container number - and such a match is offered, not ticked
+ *   (matchedFirst).
  */
 export function houseMatch(c: MatchBox, m: { shipmentId?: string | null; containerNumber?: string | null; mblNumber?: string | null }): "masterJob" | "container" | "mbl" | null {
   if (m.shipmentId && c.fromMasterJob?.line?.shipmentIds.includes(m.shipmentId)) return "masterJob";
+  if (m.shipmentId && c.fromMasterJob?.otherLineShipmentIds?.includes(m.shipmentId)) return null;
   if (sameNumber(c.number, m.containerNumber)) return "container";
+  if (c.fromMasterJob || normalizeContainerNumber(m.containerNumber) !== "") return null;
   return sameNumber(c.mblNumber, m.mblNumber) ? "mbl" : null;
 }
 
 export const HOUSE_MATCH_LABEL = { masterJob: "On the master job", container: "Same container number", mbl: "Same Master B/L" } as const;
 
-/** The candidates with those that belong in the container first (the order otherwise kept), and the ids of those. */
+/**
+ * The candidates with those that belong in the container first (the order otherwise kept), and the
+ * ids of those ticked when the picker opens: a match by the Master B/L alone is listed first with its
+ * badge but left unticked (S5-07) - the Master B/L may cover more than one box.
+ */
 export function matchedFirst<M extends { id: string; shipmentId?: string | null; containerNumber?: string | null; mblNumber?: string | null }>(c: MatchBox, candidates: M[]): { rows: M[]; matching: string[] } {
   const hit = candidates.filter((m) => houseMatch(c, m) !== null);
   const ids = new Set(hit.map((m) => m.id));
-  return { rows: [...hit, ...candidates.filter((m) => !ids.has(m.id))], matching: hit.map((m) => m.id) };
+  return { rows: [...hit, ...candidates.filter((m) => !ids.has(m.id))], matching: hit.filter((m) => houseMatch(c, m) !== "mbl").map((m) => m.id) };
 }
 
 /** What names a position in the picker beside its warehouse ref: job number and House B/L, when it has them. */

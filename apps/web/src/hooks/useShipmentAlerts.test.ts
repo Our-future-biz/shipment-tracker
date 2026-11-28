@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { QueryClient } from "@tanstack/react-query";
-import { alertReadKey, markReadOptions, newAlertCount, remeasureSettled, shipmentAlerts } from "./useShipmentAlerts";
+import { alertReadKey, markReadOptions, newAlertCount, remeasureSettled, remeasureToTell, shipmentAlerts, type RemeasureInformed } from "./useShipmentAlerts";
 import type { AttachmentItem } from "@/hooks/useShipmentAttachments";
 
 vi.mock("@/lib/api", () => ({ api: { shipments: { alertMarkRead: vi.fn(async () => ({ ok: true })) } } }));
@@ -58,5 +58,24 @@ describe("newAlertCount", () => {
     expect(remeasureSettled(informed("x", { acceptedAt: "2026-11-18T11:00:00Z" }))).toBe(true);
     expect(remeasureSettled(informed("x", { nowMatches: true }))).toBe(true);
     expect(remeasureSettled(informed("x"))).toBe(false);
+  });
+});
+
+// Test Council S4-10: measured again and found within tolerance, the "customer not told" warning stayed.
+describe("the remeasurement the customer has to hear of", () => {
+  const entry = (id: string, informedAt: string, verdict: RemeasureInformed["verdict"]) => ({ id, informedAt, verdict }) as RemeasureInformed;
+
+  it("is the newest Inform Operations, when its figures differ", () => {
+    const list = [entry("old", "2026-11-20T09:00:00Z", "differs"), entry("new", "2026-11-22T09:00:00Z", "differs")];
+    expect(remeasureToTell(list)?.id).toBe("new");
+    expect(remeasureToTell([...list].reverse())?.id).toBe("new");
+  });
+
+  it("is none once a newer remeasurement is within tolerance, and none without any", () => {
+    expect(remeasureToTell([entry("old", "2026-11-20T09:00:00Z", "differs"), entry("new", "2026-11-22T09:00:00Z", "matches")])).toBeNull();
+    expect(remeasureToTell([entry("only", "2026-11-22T09:00:00Z", "unknown")])).toBeNull();
+    // A newest entry that could not be judged does not hide an older difference.
+    expect(remeasureToTell([entry("old", "2026-11-20T09:00:00Z", "differs"), entry("new", "2026-11-22T09:00:00Z", "unknown")])?.id).toBe("old");
+    expect(remeasureToTell([])).toBeNull();
   });
 });

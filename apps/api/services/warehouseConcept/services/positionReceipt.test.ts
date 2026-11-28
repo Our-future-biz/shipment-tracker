@@ -11,6 +11,9 @@ import {
   tallyFirst,
   tallyMissing,
   receiptOf,
+  exportReceiptShort,
+  openedByReceipt,
+  importReceiptPiecesRefusal,
   receiptPiecesRefusal,
   receiptSuggestions,
   suggestionsNotice,
@@ -26,6 +29,10 @@ describe("what a receipt takes (mock council R28, R29)", () => {
     expect(receiptPiecesRefusal(0)).toBe(ZERO_PIECES);
     expect(ZERO_PIECES).toMatch(/Short exception/);
     expect(receiptPiecesRefusal(null)).toBeNull();
+    // Test Council S3-05: the receipt of loose import cargo needs its count (the stock line took the expected colli).
+    expect(importReceiptPiecesRefusal(null)).toBe("Count the colli first — a receipt is recorded with the colli counted");
+    expect(importReceiptPiecesRefusal(0)).toBe(ZERO_PIECES);
+    expect(importReceiptPiecesRefusal(8)).toBeNull();
     expect(receiptPiecesRefusal(1)).toBeNull();
     expect(receiptPiecesRefusal(-1)).toMatch(/whole number from 1/);
     expect(receiptPiecesRefusal(1.5)).toMatch(/whole number from 1/);
@@ -160,5 +167,37 @@ describe("a receipt or tally tick keeps an earlier typed received day", () => {
       expect(pragueDate(pragueDayStart(d))).toBe(d);
       expect(pragueDate(new Date(pragueDayStart(d).getTime() - 1))).not.toBe(d);
     }
+  });
+});
+
+// Test Council S3-Q1, answer (b): a short export receipt opens its Short exception by itself, as the tally does.
+describe("an export receipt that came short", () => {
+  it("is short by what was not counted of the expected colli", () => {
+    expect(exportReceiptShort(10, 8)).toBe(2);
+    expect(exportReceiptShort(10, 10)).toBe(0);
+    // More than expected is an Over, still offered; no count and unknown expected colli open nothing.
+    expect(exportReceiptShort(10, 12)).toBe(0);
+    expect(exportReceiptShort(10, null)).toBe(0);
+    expect(exportReceiptShort(10, undefined)).toBe(0);
+    expect(exportReceiptShort(0, 5)).toBe(0);
+  });
+
+  it("is taken back by a void of that receipt: its own Short only", () => {
+    const stampedAt = new Date("2026-11-27T08:15:00.000Z");
+    const own = { type: "Short", note: "Short at the WH receipt: 8 of 10 colli counted", createdAt: new Date(stampedAt) };
+    expect(openedByReceipt(own, stampedAt)).toBe(true);
+    expect(openedByReceipt({ ...own, type: "Damaged" }, stampedAt)).toBe(false);
+    expect(openedByReceipt({ ...own, note: "Two pallets missing" }, stampedAt)).toBe(false);
+    // The Short of an earlier receipt, voided and stamped again since.
+    expect(openedByReceipt({ ...own, createdAt: new Date("2026-11-26T08:15:00.000Z") }, stampedAt)).toBe(false);
+  });
+
+  it("tells the Short as opened, and still asks about damage", () => {
+    const s = receiptSuggestions(10, 8, "Damaged packaging");
+    expect(suggestionsNotice(s, 10, "Damaged packaging", true)).toBe(
+      "Short 2 colli against the expected 10 — a Short exception is open: the cargo is on hold until it is resolved · Damaged packaging — record a Damaged exception?",
+    );
+    // An Over is offered as before, opened or not.
+    expect(suggestionsNotice(receiptSuggestions(10, 12, "Good"), 10, "Good", true)).toBe("Over 2 colli against the expected 10 — record an exception?");
   });
 });

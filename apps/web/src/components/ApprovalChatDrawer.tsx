@@ -7,6 +7,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { formatDateTime } from "@/lib/date";
 import { useApprovalChat } from "@/hooks/useCompanyRegistration";
 import { useUsers } from "@/hooks/useUsers";
+import { offeredUsers } from "@/lib/people";
 import { useToast } from "@/lib/toast";
 import { Pill } from "@/components/Pill";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
@@ -38,7 +39,8 @@ export function ApprovalChatDrawer({ threadId, onClose }: ApprovalChatDrawerProp
   };
 
   const inChat = new Set((chat?.people ?? []).map((p) => p.userId));
-  const addable = users.filter((u) => !inChat.has(u.id)).map((u) => ({ value: u.id, label: u.displayName || u.email }));
+  // A warehouse account is not offered: it can never open the chat (Test Council S4-Q4).
+  const addable = offeredUsers(users).filter((u) => !inChat.has(u.id)).map((u) => ({ value: u.id, label: u.displayName || u.email }));
 
   return (
     <Drawer open={!!threadId} onClose={onClose} width={480} title={chat ? `Chat · ${chat.companyName}` : "Chat"} destroyOnHidden>

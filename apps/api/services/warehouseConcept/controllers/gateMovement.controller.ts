@@ -2,6 +2,7 @@ import { api, Query } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { requireRole } from "../../../lib/rbac";
+import { readsJobAsService } from "../../../lib/warehouseFloor";
 import { gateMovementService, type StampKind } from "../services/gateMovement.service";
 import { gateFileService } from "../services/gateFile.service";
 import { gateAdminService } from "../services/gateAdmin.service";
@@ -48,14 +49,63 @@ interface GateMovementFollowRequest {
   force?: boolean;
 }
 
+interface GateMovementFollowResponse {
+  changed: number;
+  /**
+   * With `id` and `force`: whether Shipments answered for the record just now (true too when the record has
+   * nothing to read - not linked, or released). The Gate Log's bulk WH release leaves out a record it could
+   * not read (Test Council S3-Q6). Not sent otherwise.
+   */
+  read?: boolean;
+}
+
 // Linked records read their shipment's customs status and job number (and move their stock / bonded
 // entry with it). Opening a record calls this with its `id` before reading it, without `force` (the
 // 30 s max-age limits it), and the job's "Refresh" with `force` (mock test S21-117). The Gate Log list
 // does not call it: its records follow on the 5-minute run (crons/customsFollow).
 export const gateMovementFollow = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/gate/follow" },
-  async ({ id, force }: GateMovementFollowRequest): Promise<{ changed: number }> => {
-    return { changed: await gateMovementService.followShipments(getAuthData()!.companyID, { id, force: !!force }) };
+  async ({ id, force }: GateMovementFollowRequest): Promise<GateMovementFollowResponse> => {
+    const { companyID, role } = getAuthData()!;
+    if (id && force) return gateMovementService.followBeforeRelease(companyID, id);
+    // A warehouse account's own read of the job is refused by Shipments (Test Council S4-15 / X-09):
+    // its follow reads as the company's service identity, as the cron does.
+    return { changed: await gateMovementService.followShipments(companyID, { id, force: !!force, asService: readsJobAsService(role) }) };
+  },
+);
+
+interface GateFollowAllHeld {
+  id: string;
+  /** The position's WCZ reference, else the gate ref. */
+  ref: string;
+  jobNumber: string;
+  customer: string;
+  /** The lines that hold it, with their notes: "Customs: …", "B/L / release order: …". */
+  lines: string[];
+}
+
+interface GateFollowAllResponse {
+  /** Linked open records read from their shipments now. */
+  read: number;
+  /** Of those, how many changed. */
+  changed: number;
+  /** Records whose shipment did not answer: they are read again on the 5-minute run. */
+  notRead: number;
+  /** More records were due than one catch-up reads: run it again. */
+  more: boolean;
+  /** Outbound records the Customs or the B/L line still holds (at most 100 named). */
+  held: GateFollowAllHeld[];
+  /** How many are held in all. */
+  heldCount: number;
+}
+
+// Manager: every linked open record reads its shipment now, and the records Customs or the B/L line still holds
+// are listed (Test Council S3-Q4: the catch-up to run right after a deploy, instead of 25 records every 5 minutes).
+export const gateMovementFollowAll = api(
+  { expose: true, auth: true, method: "POST", path: "/warehouse-concept/gate/follow-all" },
+  async (): Promise<GateFollowAllResponse> => {
+    const { companyID } = requireRole("superadmin", "admin", "manager");
+    return gateMovementService.followAllNow(companyID);
   },
 );
 
@@ -276,8 +326,10 @@ interface GateReleaseGateRequest {
   /**
    * How "Storage settled" or "Charges" is settled when it is ticked OK (Owl Council 2, F6): invoiced
    * (anybody, with the invoice or selling line), or waived (a manager, with a reason and the amount).
+   * Test Council S4-06 / S4-Q2: "Storage settled" also takes how "nothing_due" while no chargeable day
+   * shows, and "invoiced" may name a selling line of the job by its id (`sellingId`) instead of a text.
    */
-  settle?: { how?: string; reference?: string & MaxLen<100>; reason?: string & MaxLen<500>; amountCzk?: number };
+  settle?: { how?: string; reference?: string & MaxLen<100>; reason?: string & MaxLen<500>; amountCzk?: number; sellingId?: string & MaxLen<64> };
 }
 
 // Ticks one release-gate line OK (or back to Pending); any user, logged on the movement.
@@ -455,7 +507,7 @@ interface GateReweighResponse {
 export const gateMovementReweigh = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/gate/:id/reweigh" },
   async ({ id, reweigh }: { id: string; reweigh: GateReweighInput }): Promise<GateReweighResponse> => {
-    const { companyID, userID } = getAuthData()!;
-    return reweighService.record(id, companyID, userID, reweigh);
+    const { companyID, userID, role } = getAuthData()!;
+    return reweighService.record(id, companyID, userID, reweigh, { asService: readsJobAsService(role) });
   },
 );

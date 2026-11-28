@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+import { closeRefusal, gateOutMissingFor, papersSealChange, papersSealOf, sailingIssues, sealDiffers, type HouseBooking } from "./containerSeam";
+
+// Test Council S5-03, S5-05, S5-14: the pure rules of the box's seam added in fix step 4.
+
+describe("a change of the seal on the papers of an import box (S5-03)", () => {
+  const box = { direction: "Unloading", seal: "MSC123456", gateInAt: new Date(), gateOutAt: null, customsUnloadAt: null };
+
+  // (This test pinned "no trace before the gate-in": changed for Review 5, Minor 2 - free, but the history keeps what it was.)
+  it("is free while the box is only expected - logged with what it was - and nothing for an export box", () => {
+    expect(papersSealChange({ ...box, gateInAt: null }, "MSC999999", false, undefined)).toEqual({ label: "Seal on the papers: MSC999999", detail: "was MSC123456" });
+    expect(papersSealChange({ ...box, direction: "Loading" }, "CZ0084412", false, undefined)).toBeNull();
+  });
+
+  it("is nothing when the save sends no seal, or the same one", () => {
+    expect(papersSealChange(box, undefined, false, undefined)).toBeNull();
+    expect(papersSealChange(box, " MSC123456 ", false, undefined)).toBeNull();
+  });
+
+  it("is refused to a plain user once the box is gated in - the retype that passed the check with no note", () => {
+    expect(papersSealChange(box, "MSC999999", false, "the door says so")).toEqual({ denied: expect.stringMatching(/only a manager changes it/) });
+    // ... and once the customs step is recorded, gated in or not.
+    expect(papersSealChange({ ...box, gateInAt: null, customsUnloadAt: new Date() }, "MSC999999", false, undefined)).toEqual({ denied: expect.any(String) });
+  });
+
+  it("is a manager's with a reason, and answers the history line that keeps what it was", () => {
+    expect(papersSealChange(box, "MSC999999", true, " ok ")).toEqual({ refused: expect.stringMatching(/Say why the seal on the papers is changed/) });
+    expect(papersSealChange(box, "MSC999999", true, "B/L corrected by the carrier")).toEqual({ label: "Seal on the papers changed: MSC999999", detail: "was MSC123456 · reason: B/L corrected by the carrier" });
+  });
+
+  it("leaves a gated-out box to the evidence rule", () => {
+    expect(papersSealChange({ ...box, gateOutAt: new Date() }, "MSC999999", false, undefined)).toBeNull();
+  });
+
+  it("judges the door seal by the papers seal as it stood at the customs step: a later edit cannot turn the mark green", () => {
+    // Before the step: the box's own seal.
+    expect(papersSealOf({ seal: "MSC123456", sealPapersAtUnload: "", customsUnloadAt: null })).toBe("MSC123456");
+    // After the step the seal is retyped to the door's: the copy still says they differ.
+    const after = { seal: "MSC999999", sealPapersAtUnload: "MSC123456", customsUnloadAt: new Date() };
+    expect(sealDiffers(papersSealOf(after), "MSC999999")).toBe(true);
+    expect(sealDiffers(after.seal, "MSC999999")).toBe(false);
+    // A step recorded before the copy was kept goes by the seal itself.
+    expect(papersSealOf({ seal: "MSC123456", sealPapersAtUnload: "", customsUnloadAt: new Date() })).toBe("MSC123456");
+  });
+});
+
+describe("a house no longer on the box's sailing (S5-05)", () => {
+  const W51 = { sailingId: "s51", name: "WEEK 51" };
+  const W52 = { sailingId: "s52", name: "WEEK 52" };
+  const house = (ref: string, sailing: HouseBooking["sailing"], more: Partial<HouseBooking> = {}): HouseBooking => ({ ref, shipmentId: `ship-${ref}`, stuffed: true, sailing, ...more });
+
+  it("is nothing while every house is on the box's sailing, or none is on any", () => {
+    expect(sailingIssues([house("A", W51), house("B", W51)], null)).toEqual([]);
+    expect(sailingIssues([house("A", null), house("B", null)], null)).toEqual([]);
+    expect(sailingIssues([], null)).toEqual([]);
+  });
+
+  it("names a stuffed house rolled to another sailing, and one taken off its sailing", () => {
+    expect(sailingIssues([house("A", W51), house("B", W52), house("C", W51)], null)).toEqual([{ issue: "B: stuffed here, but booked on WEEK 52 — the box sails with WEEK 51", stuffed: true }]);
+    expect(sailingIssues([house("A", W51), house("B", null), house("C", W51)], null)).toEqual([{ issue: "B: stuffed here, but on no sailing now (rolled or taken off?) — the box sails with WEEK 51", stuffed: true }]);
+  });
+
+  it("names a house only planned as planned, and does not hold the box for it", () => {
+    expect(sailingIssues([house("A", W51), house("B", W52, { stuffed: false }), house("C", W51)], null)).toEqual([{ issue: "B: planned here, but booked on WEEK 52 — the box sails with WEEK 51", stuffed: false }]);
+  });
+
+  it("singles nobody out when no sailing has most of the houses", () => {
+    const [issue] = sailingIssues([house("A", W51), house("B", W52)], null);
+    expect(issue).toEqual({ issue: "The houses are booked on different sailings: WEEK 51, WEEK 52 — check which of them this box sails with", stuffed: true });
+  });
+
+  it("names the one house on no sailing in a box of two (Review 5, Minor 3)", () => {
+    expect(sailingIssues([house("A", W51), house("B", null)], null)).toEqual([{ issue: "B: stuffed here, but on no sailing now (rolled or taken off?) — the box sails with WEEK 51", stuffed: true }]);
+  });
+
+  it("does not call a box of cargo that mostly never was in Co-Loading a box with strays", () => {
+    expect(sailingIssues([house("A", W51), house("B", null), house("C", null)], null)).toEqual([]);
+  });
+
+  it("goes by the Master Job's line too: a house taken off the line is named even while it keeps its sailing", () => {
+    expect(sailingIssues([house("A", W51), house("B", W51)], ["ship-A"], "MCZCONSOL00000030")).toEqual([{ issue: "B: stuffed here, but not on this container's line of master job MCZCONSOL00000030", stuffed: true }]);
+    // Named once: the sailing's words win.
+    expect(sailingIssues([house("A", W51), house("C", W51), house("B", W52)], ["ship-A", "ship-C"], "MCZ1")).toHaveLength(1);
+  });
+
+  it("never judges a house with no shipment", () => {
+    expect(sailingIssues([house("A", W51), { ref: "LOOSE", shipmentId: null, stuffed: true, sailing: null }], ["ship-A"])).toEqual([]);
+  });
+
+  it("holds the close for a plain user, and lets a manager close with a reason", () => {
+    expect(closeRefusal([], false, undefined)).toBeNull();
+    expect(closeRefusal(["B: stuffed here, but booked on WEEK 52"], false, "it sails")).toEqual({ denied: expect.stringMatching(/cannot be closed yet — B: stuffed here.*a manager closes it with a reason/) });
+    expect(closeRefusal(["B: stuffed here"], true, "ok")).toEqual({ refused: expect.stringMatching(/Give the reason it is closed anyway/) });
+    expect(closeRefusal(["B: stuffed here"], true, "agreed with the desk: it sails in this box")).toBeNull();
+  });
+});
+
+describe("what a manager let the box leave without, per house (S5-14)", () => {
+  const issues = ["The VGM is not sent", "WCZ1: no export MRN", "WCZ1: not cleared for export (Paperwork Verified)", "WCZ12: no export MRN"];
+  it("gives a house its own lines and the box's, never another house's", () => {
+    expect(gateOutMissingFor("WCZ1", issues)).toEqual(["The VGM is not sent", "no export MRN", "not cleared for export (Paperwork Verified)"]);
+    expect(gateOutMissingFor("WCZ12", issues)).toEqual(["The VGM is not sent", "no export MRN"]);
+    expect(gateOutMissingFor("WCZ3", ["WCZ1: no export MRN"])).toEqual([]);
+  });
+});

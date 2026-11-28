@@ -196,11 +196,46 @@ describe("positions that belong in the box by their papers", () => {
     expect(houseMatch(box, pos("e"))).toBeNull();
   });
 
-  it("come first in the picker, the rest in their order, and are the ones ticked", () => {
+  // (This test pinned a Master B/L match as ticked: changed for Test Council S5-07.)
+  it("come first in the picker, the rest in their order - ticked by the container number, only offered by the Master B/L", () => {
     const { rows, matching } = matchedFirst(box, [pos("x"), pos("m1", "", "MEDU1234567"), pos("y", "TGHU1111110"), pos("m2", "MSKU1234565")]);
     expect(rows.map((r) => r.id)).toEqual(["m1", "m2", "x", "y"]);
-    expect(matching).toEqual(["m1", "m2"]);
+    expect(matching).toEqual(["m2"]);
     expect(matchedFirst(box, [pos("x")])).toEqual({ rows: [pos("x")], matching: [] });
+  });
+
+  // Test Council S5-07: one Master B/L (MEDU1234567) over two boxes - houses 1-6 on box 1, 7-12 on box 2.
+  describe("one Master B/L over two boxes (S5-07)", () => {
+    const house = (n: number, containerNumber = "") => ({ id: `p${n}`, shipmentId: `s${n}`, containerNumber, mblNumber: "MEDU1234567" });
+    const line1 = [1, 2, 3, 4, 5, 6].map((n) => `s${n}`);
+    const line2 = [7, 8, 9, 10, 11, 12].map((n) => `s${n}`);
+    const box1 = { ...box, fromMasterJob: { line: { shipmentIds: line1 }, otherLineShipmentIds: line2 } };
+
+    it("never offers the other box's houses as this box's - whether their records carry box 2's number or none", () => {
+      // Houses 7-12 carry box 2's number ...
+      const numbered = [...[7, 8, 9, 10, 11, 12].map((n) => house(n, "TGHU1111110")), ...[1, 2, 3, 4, 5, 6].map((n) => house(n))];
+      expect(matchedFirst(box1, numbered).matching).toEqual(["p1", "p2", "p3", "p4", "p5", "p6"]);
+      expect(houseMatch(box1, house(7, "TGHU1111110"))).toBeNull();
+      // ... or none (imported before the Master Job's lines were filled): the line still decides.
+      expect(houseMatch(box1, house(7))).toBeNull();
+      expect(matchedFirst(box1, [7, 8, 1].map((n) => house(n))).rows.map((r) => r.id)).toEqual(["p1", "p7", "p8"]);
+    });
+
+    it("on a box made by hand, never matches a position whose own number names another box, and only offers one with no number", () => {
+      expect(houseMatch(box, house(7, "TGHU1111110"))).toBeNull();
+      expect(houseMatch(box, house(7))).toBe("mbl");
+      const { rows, matching } = matchedFirst(box, [house(7, "TGHU1111110"), house(8), house(1, "MSKU1234565")]);
+      // House 8 (no number, same Master B/L) is listed first with its badge, unticked; house 1 is ticked.
+      expect(rows.map((r) => r.id)).toEqual(["p8", "p1", "p7"]);
+      expect(matching).toEqual(["p1"]);
+    });
+
+    it("does not fall back to the Master B/L for a box made from a Master Job: its line decides", () => {
+      const stray = { id: "p99", shipmentId: "s99", containerNumber: "", mblNumber: "MEDU1234567" };
+      expect(houseMatch(box1, stray)).toBeNull();
+      // The Master Job could not be read (no line): nothing is guessed from the Master B/L either.
+      expect(houseMatch({ ...box, fromMasterJob: { line: null } }, stray)).toBeNull();
+    });
   });
 
   it("are named by job number and House B/L beside the warehouse ref", () => {

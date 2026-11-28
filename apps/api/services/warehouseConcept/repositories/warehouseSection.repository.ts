@@ -229,30 +229,42 @@ class WarehouseSectionRepository extends TenantRepository<typeof warehouseSectio
   // Rows a Trucking trip filled stay as stored (read-only in Shipments): the user's rows are saved
   // after them (tripSource.mergeUserPickupRows). `check` sees the merged rows before they are
   // written (and may refuse them by throwing).
-  async upsertPickupRows(shipmentId: string, companyId: string, rows: PickupRow[], check?: (merged: PickupRow[]) => void): Promise<WarehouseSectionRecord> {
+  // `collection`: who collects the cargo (Test Council S5-02), saved with the rows when the save sends it.
+  async upsertPickupRows(shipmentId: string, companyId: string, rows: PickupRow[], check?: (merged: PickupRow[]) => void, collection?: "customer" | "us" | ""): Promise<WarehouseSectionRecord> {
     return this.withPickupLock(shipmentId, companyId, (tx) =>
-      this.writePickupRows(tx, shipmentId, companyId, (stored) => {
-        const merged = mergeUserPickupRows(stored, rows);
-        check?.(merged);
-        return merged;
-      }),
+      this.writePickupRows(
+        tx,
+        shipmentId,
+        companyId,
+        (stored) => {
+          const merged = mergeUserPickupRows(stored, rows);
+          check?.(merged);
+          return merged;
+        },
+        collection,
+      ),
     );
   }
 
   // Replaces the rows with `change(stored rows)`, keeping every other key; makes the section when
   // the shipment has none yet. The caller holds the pick-up lock (lockPickup / withPickupLock).
-  async writePickupRows(tx: Tx, shipmentId: string, companyId: string, change: (stored: PickupRow[]) => PickupRow[]): Promise<WarehouseSectionRecord> {
+  // `collection` (who collects, S5-02) replaces the stored choice when given; left out, it stays.
+  async writePickupRows(tx: Tx, shipmentId: string, companyId: string, change: (stored: PickupRow[]) => PickupRow[], collection?: "customer" | "us" | ""): Promise<WarehouseSectionRecord> {
     const stored = await this.findPickup(shipmentId, companyId, tx);
     const rowsText = JSON.stringify(change(readPickup(stored?.data).rows));
+    const who = collection === undefined ? sql`'{}'::jsonb` : sql`jsonb_build_object('collection', ${collection}::text)`;
     if (stored) {
       const [updated] = await tx
         .update(s)
-        .set({ data: sql`(${dataObj} - 'rows') || jsonb_build_object('rows', ${rowsText}::text)`, version: sql`${s.version} + 1`, updatedAt: new Date() })
+        .set({ data: sql`(${dataObj} - 'rows') || jsonb_build_object('rows', ${rowsText}::text) || ${who}`, version: sql`${s.version} + 1`, updatedAt: new Date() })
         .where(pickupRow(shipmentId, companyId))
         .returning();
       if (updated) return updated;
     }
-    const [row] = await tx.insert(s).values({ companyId, shipmentId, section: PICKUP_SECTION, data: { rows: rowsText } }).returning();
+    const [row] = await tx
+      .insert(s)
+      .values({ companyId, shipmentId, section: PICKUP_SECTION, data: { rows: rowsText, ...(collection === undefined ? {} : { collection }) } })
+      .returning();
     return row!;
   }
 

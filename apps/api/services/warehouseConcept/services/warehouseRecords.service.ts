@@ -19,6 +19,7 @@ import { normalizeContainerNumber } from "../../../lib/containerNumber";
 import { containerService, houseRaceError } from "./container.service";
 import { deliverDue } from "./shipmentOutbox.service";
 import { isManager, userName } from "./users";
+import { papersSealChange } from "./containerSeam";
 import { sql } from "drizzle-orm";
 import { warehouseContainerTable } from "../schemas/warehouseRecords.schema";
 import type { GateEvent } from "../schemas/gateMovement.schema";
@@ -105,7 +106,9 @@ function containerFields(input: WarehouseContainerInput) {
   if (input.direction !== undefined && !["Loading", "Unloading"].includes(input.direction)) {
     throw APIError.invalidArgument("Direction must be Loading or Unloading");
   }
-  const out: WarehouseContainerInput = { ...input, ...(input.number !== undefined ? { number: input.number.trim().toUpperCase() } : {}) };
+  // (`sealChangeReason` is a word for the history, not a field of the container: Test Council S5-03.)
+  const { sealChangeReason: _sealChangeReason, ...columns } = input;
+  const out: WarehouseContainerInput = { ...columns, ...(input.number !== undefined ? { number: input.number.trim().toUpperCase() } : {}) };
   for (const key of ["bookingNumber", "mblNumber", "vessel", "voyage", "plate"] as const) if (out[key] !== undefined) out[key] = out[key]!.trim();
   return out;
 }
@@ -293,6 +296,17 @@ class WarehouseRecordsService {
             evidence.push({ kind: "containerEvidenceChanged", label: `${label} corrected after the gate-out: ${next || "cleared"}`, at: new Date().toISOString(), by, detail: `was ${stored[key] || "—"}` });
           }
         }
+        // The seal on the papers of an import box is what the door seal is checked against before stripping (C7).
+        // Once the box is gated in, or its customs step is recorded, only a manager changes it, with a reason, and
+        // the history keeps what it was (Test Council S5-03: a clerk "corrected" it to the seal on the door, and
+        // the check passed with no note).
+        const sealChange = papersSealChange(stored, fields.seal, isManager(role), input.sealChangeReason);
+        if (sealChange && "denied" in sealChange) throw APIError.permissionDenied(sealChange.denied);
+        if (sealChange && "refused" in sealChange) throw APIError.invalidArgument(sealChange.refused);
+        if (sealChange) evidence.push({ kind: "papersSealChanged", label: sealChange.label, at: new Date().toISOString(), by, detail: sealChange.detail });
+        // The VGM of an export box is worked out and sent on its card (C13 / W7): what the old form typed - a
+        // cargo weight, a method, "Submitted" - is no longer taken (Test Council S5-13); the tare stays.
+        if (stored.direction === "Loading") for (const key of ["cargoKg", "vgmMethod", "vgmDeclaredBy", "vgmDeclaredAt", "vgmStatus"] as const) delete fields[key];
         const relink = relinkTo !== undefined && relinkTo !== stored.movementId;
         if (relink && movement) await this.checkRegisterLink(tx, companyId, fields.direction ?? stored.direction, movement, id);
         const houses = await containerPositionRepository.listForContainers([id], companyId, tx);

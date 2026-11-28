@@ -6,18 +6,31 @@ import { releaseStopOf } from "@/lib/paymentWarnings";
 // own WH release asks a manager for the reason (GateJobView), offers a user "Ask a manager to release", and goes
 // through on an approval a manager gave.
 
-/** Why the prepayment stop held a row: not paid, or whether it is paid could not be checked. */
-export type SkipWhy = "unpaid" | "unchecked";
+/**
+ * Why a row was skipped: the prepayment stop held it (not paid, or whether it is paid could not be checked), or
+ * its shipment could not be read just before the release (Test Council S3-Q6).
+ */
+export type SkipWhy = "unpaid" | "unchecked" | "shipmentNotRead";
 
 /**
  * A bulk stamp that skips the rows the prepayment stop holds: `run` stamps one row (for the bulk runner), and
  * `split` then tells the rows done, failed with their reason, and skipped (with why each was, `whyOf`). Only the WH
  * release is ever skipped: any other refusal, of any stamp, is a failure as before.
  */
-export function skippingPaymentStops<T>(kind: string, stamp: (row: T) => Promise<unknown>) {
+/**
+ * `shipmentRead` (Test Council S3-Q6, answer (b)): asked for each row just before its WH release - the record
+ * follows its shipment now, and a row whose shipment could not be read (false, or the call failed) is skipped,
+ * not released on customs and B/L lines as they were last copied. Rows with nothing to read answer true.
+ */
+export function skippingPaymentStops<T>(kind: string, stamp: (row: T) => Promise<unknown>, shipmentRead?: (row: T) => Promise<boolean>) {
   const skipped: T[] = [];
   const why = new Map<T, SkipWhy>();
   const run = async (row: T): Promise<void> => {
+    if (kind === "impRelease" && shipmentRead && !(await shipmentRead(row).catch(() => false))) {
+      skipped.push(row);
+      why.set(row, "shipmentNotRead");
+      return;
+    }
     try {
       await stamp(row);
     } catch (err) {
@@ -38,7 +51,11 @@ export function skippingPaymentStops<T>(kind: string, stamp: (row: T) => Promise
   return { run, split, whyOf: (row: T): SkipWhy => why.get(row) ?? "unpaid" };
 }
 
-const WHY_WORDS: Record<SkipWhy, string> = { unpaid: "on prepayment and not paid", unchecked: "whether they are paid could not be checked" };
+const WHY_WORDS: Record<SkipWhy, string> = {
+  unpaid: "on prepayment and not paid",
+  unchecked: "whether they are paid could not be checked",
+  shipmentNotRead: "the shipment could not be read just now, so customs and the B/L were not checked again",
+};
 
 /**
  * The lines that name the skipped rows, by why they were held and what the one stamping can do (n29):
@@ -47,13 +64,13 @@ const WHY_WORDS: Record<SkipWhy, string> = { unpaid: "on prepayment and not paid
  */
 export function skippedText<T>(skipped: readonly T[], label: (row: T) => string, whyOf: (row: T) => SkipWhy = () => "unpaid", manager = true): string {
   const next = manager ? "open the job to release it with a reason" : "open the job to ask a manager";
-  return (["unpaid", "unchecked"] as const)
+  return (["unpaid", "unchecked", "shipmentNotRead"] as const)
     .map((why) => {
       const rows = skipped.filter((r) => whyOf(r) === why);
       if (rows.length === 0) return "";
       const names = rows.slice(0, 5).map((r) => label(r) || "—");
       if (rows.length > names.length) names.push(`… and ${rows.length - names.length} more`);
-      return `${names.join(", ")}: ${WHY_WORDS[why]} - ${next}`;
+      return `${names.join(", ")}: ${WHY_WORDS[why]} - ${why === "shipmentNotRead" ? "try again in a moment, or open the job" : next}`;
     })
     .filter(Boolean)
     .join(". ");

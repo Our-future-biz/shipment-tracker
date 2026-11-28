@@ -164,6 +164,23 @@ describe("KPIs from stamps", () => {
     expect(k.notMeasured).toMatch(/1 without a dock slot/);
   });
 
+  // Test Council S4-08: after the tolerance changed, the report judged past weighings by today's.
+  it("re-weigh variance: a weighing keeps the verdict of the day it was weighed, whatever the tolerance is now", () => {
+    const reweighs = [
+      // 4 % off, weighed while the tolerance was 5 %: within. 4 % off while it was 3 %: over.
+      { movementId: "a", weighedKg: 1040, declaredKg: 1000, weighedAt: at("2026-10-10T08:00:00Z"), flagged: false },
+      { movementId: "b", weighedKg: 1040, declaredKg: 1000, weighedAt: at("2026-10-14T08:00:00Z"), flagged: true },
+    ];
+    for (const tolerance of [0.03, 0.05, 0.1]) {
+      const k = kpi(buildKpiReport(empty({ reweighs, tolerance }), P, NOW), "reweighVariance");
+      expect(k, String(tolerance)).toMatchObject({ value: 50, n: 2 });
+    }
+    // A weighing without a stored verdict is judged by the tolerance given, as before.
+    const old = [{ movementId: "c", weighedKg: 1040, declaredKg: 1000, weighedAt: at("2026-10-10T08:00:00Z") }];
+    expect(kpi(buildKpiReport(empty({ reweighs: old, tolerance: 0.03 }), P, NOW), "reweighVariance")).toMatchObject({ value: 100, n: 1 });
+    expect(kpi(buildKpiReport(empty({ reweighs: old, tolerance: 0.05 }), P, NOW), "reweighVariance")).toMatchObject({ value: 0, n: 1 });
+  });
+
   it("re-weigh variance: latest weighing per position, over 5 % of declared", () => {
     const r = buildKpiReport(
       empty({

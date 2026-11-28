@@ -23,6 +23,21 @@ export interface WarehouseChargeLine {
   addedAt: string;
 }
 
+/**
+ * A selling line of the job that no warehouse charge made (Test Council S4-05): the quote's "CFS
+ * deconsolidation", storage typed by hand. Warehouse Concept shows it beside a proposal of the same
+ * charge code, so nobody bills the same work twice.
+ */
+export interface JobSellingLine {
+  sellingId: string;
+  /** Charge code, or text typed before the catalogue. */
+  category: string;
+  description: string;
+  /** qty × unit price */
+  amount: number;
+  currency: string;
+}
+
 const toLine = (r: { id: string; sourceWarehouseRef: string | null; description: string; qty: string | null; amount: string | null; currency: string; invoice: boolean; createdAt: Date }): WarehouseChargeLine => {
   const qty = r.qty === null ? 1 : Number(r.qty);
   const unitPrice = Number(r.amount ?? 0);
@@ -34,6 +49,23 @@ class WarehouseChargesService {
   async list(companyId: string, shipmentId: string): Promise<WarehouseChargeLine[]> {
     if (!isUuid(shipmentId)) throw APIError.invalidArgument("Not a shipment id");
     return (await sellingCostRepository.listWarehouseLines(shipmentId, companyId)).map(toLine);
+  }
+
+  /**
+   * The job's selling lines as Warehouse Concept's "charges to bill" reads them, in one read: the
+   * lines accepted from a warehouse charge, and the others (a credit note's row left out - it is no
+   * charge of its own).
+   */
+  async jobLines(companyId: string, shipmentId: string): Promise<{ lines: WarehouseChargeLine[]; others: JobSellingLine[] }> {
+    if (!isUuid(shipmentId)) throw APIError.invalidArgument("Not a shipment id");
+    const rows = await sellingCostRepository.listByShipmentId(shipmentId, companyId);
+    const others = rows
+      .filter((r) => !r.sourceWarehouseRef && !r.sourceCreditNoteId)
+      .map((r) => {
+        const qty = r.qty === null ? 1 : Number(r.qty);
+        return { sellingId: r.id, category: r.category ?? "", description: r.description, amount: Math.round(qty * Number(r.amount ?? 0) * 100) / 100, currency: r.currency };
+      });
+    return { lines: rows.filter((r) => !!r.sourceWarehouseRef).map(toLine), others };
   }
 
   /**

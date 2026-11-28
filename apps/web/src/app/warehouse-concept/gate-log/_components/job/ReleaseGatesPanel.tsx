@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Checkbox, Input, Modal, Radio } from "antd";
+import { Checkbox, Input, Modal, Radio, Select } from "antd";
 import { CheckCircleFilled, ClockCircleOutlined, CloseCircleFilled, UnlockOutlined } from "@ant-design/icons";
 import type { GateMovement, LineSettlement } from "@/hooks/useGateLog";
 import { DecimalInput } from "@/components/DecimalInput";
@@ -16,7 +16,24 @@ import { customsDue, movementCustomsClock } from "@/app/warehouse-concept/_lib/c
 import { HINT } from "@/styles/ui";
 import { PaymentNotCheckedNote, ReleasePaymentWarning, useReleaseCheckState } from "@/components/finance/ReleasePaymentWarning";
 import { overrideLogParts, overrideSummary } from "../../_lib/overrideLog";
-import { isSettledGate, REFERENCE_MAX, settlementOf, settlementProblem, waiverStartAmount, WAIVER_AMOUNT_MAX, WAIVER_REASON_MAX, type SettlementDraft } from "../../_lib/lineSettlement";
+import {
+  isSettledGate,
+  nothingDueOffered,
+  REFERENCE_MAX,
+  sellingPicks,
+  settlementOf,
+  settlementProblem,
+  typedReferenceAllowed,
+  waivedStanding,
+  waiverStands,
+  waiverStartAmount,
+  WAIVER_AMOUNT_MAX,
+  WAIVER_REASON_MAX,
+  type SellingPick,
+  type SettlementDraft,
+} from "../../_lib/lineSettlement";
+import { useChargesToBill } from "@/hooks/useChargesToBill";
+import { formatNumber } from "@/lib/number";
 import { twoPersonLinesOf } from "../../_lib/releaseProof";
 
 const isEmptyReturn = (g: string) => /empty return/i.test(g);
@@ -97,6 +114,8 @@ export function ReleaseGatesPanel({
   // customer is on prepayment or has overdue invoices. Display only - the gate keeps its own state, set by the server,
   // and the server stops the WH release of a job on prepayment that is not paid (a manager releases with a reason).
   const payment = useReleaseCheckState(m.shipmentId, !m.impRelease && m.releaseGates.some((x) => isCharges(x.g)));
+  // The job's selling lines, for "invoiced" (Test Council S4-Q2): read only while the dialog is open.
+  const { selling } = useChargesToBill(m.shipmentId, settling !== null && !!m.shipmentId);
   const toggle = (gate: string, ok: boolean) => {
     // A money line is ticked OK with how it was settled; back to Pending needs nothing.
     if (ok && isSettledGate(gate)) return setSettling(gate);
@@ -144,6 +163,20 @@ export function ReleaseGatesPanel({
                 {isPickupPin(x.g) ? " · set by the PIN check at the gate" : ""}
                 {isException(x.g) ? (x.s === "OK" ? " · follows the exceptions" : " · resolve the exception to clear") : ""}
               </div>
+              {/* A waiver still standing on a line that is Pending (the storage clock set it back): a manager takes it
+                  back here - "back to Pending" had nothing to untick (review B-M2). */}
+              {isSettledGate(x.g) && x.s === "Pending" && !m.impRelease && waiverStands(m.events ?? [], x.g) && (
+                <div className="text-[12px] text-slate-700">
+                  {waivedStanding(m.events ?? [], x.g).toLocaleString("en-GB")} CZK waived on this line still stands.{" "}
+                  {supervisor ? (
+                    <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[12px] font-semibold text-indigo-700 underline" disabled={busyGate !== null} onClick={() => toggle(x.g, false)}>
+                      Take the waiver back
+                    </button>
+                  ) : (
+                    "Only a manager takes it back."
+                  )}
+                </div>
+              )}
               {isCustoms(x.g) && customs.state !== "none" && (
                 <div
                   className={`text-[12px] break-words ${customs.state === "overdue" ? "text-red-600 font-semibold" : customsDue(customs) ? "text-amber-600 font-semibold" : "text-slate-500"}`}
@@ -192,7 +225,10 @@ export function ReleaseGatesPanel({
       <SettleLineModal
         gate={settling}
         isManager={supervisor}
-        startAmount={settling ? waiverStartAmount(settling, m.storage) : null}
+        startAmount={settling ? waiverStartAmount(settling, m.storage, waivedStanding(m.events ?? [], settling)) : null}
+        alreadyWaived={settling ? waivedStanding(m.events ?? [], settling) : 0}
+        nothingDue={settling ? nothingDueOffered(settling, m.storage) : false}
+        selling={settling ? sellingPicks(settling, selling) : []}
         onClose={() => setSettling(null)}
         onSubmit={(settle) => setReleaseGate(settling!, true, settle)}
       />
@@ -245,10 +281,15 @@ const EMPTY_SETTLEMENT: SettlementDraft = { how: "invoiced", reference: "", reas
 
 // "How is it settled?" for a money line: invoiced (anybody), or waived (a manager). The waiver's
 // amount starts from the storage estimate when the line is "Storage settled".
+// Test Council S4-06 / S4-Q2: "Storage settled" within its free time also takes "nothing due", and
+// "invoiced" offers the job's selling lines to pick from (the server checks the one picked).
 function SettleLineModal({
   gate,
   isManager,
   startAmount,
+  alreadyWaived,
+  nothingDue,
+  selling,
   onClose,
   onSubmit,
 }: {
@@ -256,6 +297,12 @@ function SettleLineModal({
   gate: string | null;
   isManager: boolean;
   startAmount: number | null;
+  /** What is waived on this line already and still stands, in CZK. */
+  alreadyWaived: number;
+  /** "Nothing due" is an answer: Storage settled, no chargeable day. */
+  nothingDue: boolean;
+  /** The job's selling lines, in the order they are offered. */
+  selling: SellingPick[];
   onClose: () => void;
   /** Rejects when the server refused: the dialog stays open with what was typed. */
   onSubmit: (settle: LineSettlement) => Promise<unknown>;
@@ -266,15 +313,18 @@ function SettleLineModal({
   const [seen, setSeen] = useState<string | null>(null);
   if (gate !== seen) {
     setSeen(gate);
-    if (gate) setDraft({ ...EMPTY_SETTLEMENT, amountCzk: startAmount });
+    // Within free time the honest answer comes first.
+    if (gate) setDraft({ ...EMPTY_SETTLEMENT, how: nothingDue ? "nothing_due" : "invoiced", amountCzk: startAmount });
   }
-  const problem = settlementProblem(draft, isManager);
+  const problem = settlementProblem(draft, isManager, selling.length);
+  // A job with selling lines takes a picked one; only a manager may still type an invoice number (review B-M5).
+  const mayType = typedReferenceAllowed(isManager, selling.length);
   const set = (patch: Partial<SettlementDraft>) => setDraft((d) => ({ ...d, ...patch }));
   return (
     <Modal
       open={gate !== null}
       title={gate ? `${gate}: how is it settled?` : ""}
-      okText={draft.how === "waived" ? "Waive" : "Mark as invoiced"}
+      okText={draft.how === "waived" ? "Waive" : draft.how === "nothing_due" ? "Mark as nothing due" : "Mark as invoiced"}
       okButtonProps={{ disabled: problem !== null }}
       confirmLoading={busy}
       onCancel={onClose}
@@ -297,21 +347,56 @@ function SettleLineModal({
         value={draft.how}
         onChange={(e) => set({ how: e.target.value })}
         options={[
+          ...(nothingDue ? [{ value: "nothing_due", label: "Nothing due" }] : []),
           { value: "invoiced", label: "Invoiced" },
           { value: "waived", label: isManager ? "Waived" : "Waived (managers only)", disabled: !isManager },
         ]}
       />
-      {draft.how === "invoiced" ? (
-        <label className="mt-3 flex flex-col gap-1.5">
-          <span className="text-[12px] font-semibold text-slate-600">Invoice number or selling line</span>
-          <Input autoFocus aria-label="Invoice number or selling line" maxLength={REFERENCE_MAX} placeholder="e.g. FV2026001234, or “Storage” on the job’s Selling" value={draft.reference} onChange={(e) => set({ reference: e.target.value })} />
-        </label>
+      {draft.how === "nothing_due" ? (
+        <p className={`${HINT} mb-0 mt-3`}>The cargo is within its free time: no storage is due. If it stays on and days become chargeable, the line goes back to Pending.</p>
+      ) : draft.how === "invoiced" ? (
+        <div className="mt-3 flex flex-col gap-3">
+          {selling.length > 0 && (
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[12px] font-semibold text-slate-600">Selling line of the job</span>
+              <Select
+                aria-label="Selling line of the job"
+                allowClear
+                placeholder="Pick the line it is on"
+                value={draft.sellingId || undefined}
+                onChange={(v) => set({ sellingId: v ?? "" })}
+                options={selling.map((l) => ({ value: l.sellingId, label: `${l.description || "Selling line"} — ${formatNumber(l.amount, l.amount % 1 ? 2 : 0, "0")} ${l.currency}` }))}
+              />
+            </label>
+          )}
+          {!draft.sellingId && mayType && (
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[12px] font-semibold text-slate-600">{selling.length > 0 ? "Or the invoice number" : "Invoice number or selling line"}</span>
+              <Input
+                autoFocus={selling.length === 0}
+                aria-label="Invoice number or selling line"
+                maxLength={REFERENCE_MAX}
+                placeholder="e.g. FV2026001234"
+                value={draft.reference}
+                onChange={(e) => set({ reference: e.target.value })}
+              />
+            </label>
+          )}
+        </div>
       ) : (
         <div className="mt-3 flex flex-col gap-3">
           <label className="flex flex-col gap-1.5">
             <span className="text-[12px] font-semibold text-slate-600">Amount waived (CZK)</span>
             <DecimalInput aria-label="Amount waived in CZK" min={0} max={WAIVER_AMOUNT_MAX} precision={2} className="!w-[180px]" placeholder="0 when nothing was due" value={draft.amountCzk} onChange={(v) => set({ amountCzk: typeof v === "number" ? v : null })} />
-            {startAmount !== null && <span className={HINT}>The storage estimate is {startAmount.toLocaleString("en-GB")} CZK.</span>}
+            {alreadyWaived > 0 ? (
+              <span className={HINT}>
+                {alreadyWaived.toLocaleString("en-GB")} CZK is already waived on this line and stays on the month&rsquo;s list: give only what is waived on top
+                {startAmount !== null ? ` (the storage estimate less that is ${startAmount.toLocaleString("en-GB")} CZK)` : ""}. To correct the earlier waiver, take it back first.
+              </span>
+            ) : (
+              startAmount !== null && <span className={HINT}>The storage estimate is {startAmount.toLocaleString("en-GB")} CZK.</span>
+            )}
+            <span className={HINT}>A waiver a manager took back no longer counts on the month&rsquo;s list.</span>
           </label>
           <label className="flex flex-col gap-1.5">
             <span className="text-[12px] font-semibold text-slate-600">Why</span>

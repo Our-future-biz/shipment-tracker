@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const warehouseConcept = vi.hoisted(() => ({ gateMovementFollow: vi.fn(), gateMovementGet: vi.fn() }));
 vi.mock("@/lib/api", () => ({ api: { warehouseConcept } }));
 
-import { followChangedRecords, readFollowed } from "./useGateLog";
+import { followAllText, followChangedRecords, readFollowed } from "./useGateLog";
 
 // Mock test S21-117: a record opened follows its shipment first (a renumbered job's number, its customs status),
 // not only on the 5-minute run or the job's Refresh - which is gone once released.
@@ -57,5 +57,23 @@ describe("followChangedRecords", () => {
     expect(followChangedRecords({ changed: 3 })).toBe(true);
     expect(followChangedRecords({ changed: 0 })).toBe(false);
     expect(followChangedRecords(undefined)).toBe(false);
+  });
+});
+
+// Test Council S3-Q4: the catch-up after a deploy says what it read and which records are still held.
+describe("followAllText", () => {
+  const held = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `m${i}`, ref: `WCZ${i}`, jobNumber: i === 0 ? "CZLCL1" : "", customer: "", lines: ["Customs: Cleared, but no release MRN recorded"] }));
+
+  it("says how many were read and that none is held", () => {
+    expect(followAllText({ read: 12, changed: 3, notRead: 0, more: false, held: [], heldCount: 0 })).toBe("12 linked records read from Shipments, 3 changed. none is held by Customs or the B/L line.");
+  });
+
+  it("names the held records with what holds them, and what could not be read", () => {
+    const text = followAllText({ read: 1, changed: 0, notRead: 2, more: true, held: held(10), heldCount: 14 });
+    expect(text).toContain("1 linked record read from Shipments, 0 changed");
+    expect(text).toContain("2 could not be read (they are read again within 5 minutes)");
+    expect(text).toContain("more are waiting — run it again");
+    expect(text).toContain("14 still held by Customs or the B/L line: WCZ0 (CZLCL1) — Customs: Cleared, but no release MRN recorded · WCZ1 — ");
+    expect(text).toContain("… and 6 more");
   });
 });

@@ -9,7 +9,7 @@ import type { useWarehouseContainer, WarehouseContainer, ContainerHouse } from "
 import { useToast } from "@/lib/toast";
 import { formatDate, formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
-import { dropHouse, HOUSE_MATCH_LABEL, houseMatch, housePapers, matchedFirst, moveHouse, planCandidates, planTotals } from "@/app/warehouse-concept/_lib/containerPlan";
+import { dropHouse, HOUSE_MATCH_LABEL, houseMatch, housePapers, matchedFirst, moveHouse, overFill, planCandidates, planTotals } from "@/app/warehouse-concept/_lib/containerPlan";
 import { stageLabel, stageTone } from "@/app/warehouse-concept/_lib/lifecycle";
 import { Badge, errorMessage, nf } from "@/app/warehouse-concept/gate-log/_lib/gate";
 import { btnPrimary } from "@/app/warehouse-concept/gate-log/_components/job/fields";
@@ -54,6 +54,9 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
     ...c.positions.map((h) => ({ pieces: h.pieces, kg: h.weightKg, cbm: h.cbm })),
     ...pickedRows.map((m) => ({ pieces: m.colli, kg: m.weightKg, cbm: m.measureCbm })),
   ]);
+
+  // Past the planned fill is amber and says what still fits; red is for the weight or the inside volume (Test Council S5-08).
+  const projectedOver = overFill(projected, c.totals, c.equipment);
 
   const stuffBlocked = !c.gateInAt ? "Stamp the container gate-in first — the container must be at the dock" : closed ? "The stuffing is closed" : null;
 
@@ -216,7 +219,8 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
         <Card title="Add positions in the warehouse" extra={`${candidates.length} available`} bodyClassName="p-0">
           <p className="m-0 px-4 pt-3 text-[11px] text-slate-500">
             Inbound positions received in the warehouse, not on hold and not in another container — by Port of Discharge, then ETD.
-            {matching.length > 0 ? ` ${matching.length} booked under this container number or Master B/L come first and are ticked.` : ""}
+            {matching.length > 0 ? ` ${matching.length} on the master job's line or booked under this container number come first and are ticked.` : ""}
+            {candidates.some((m) => houseMatch(c, m) === "mbl") ? " One with only the same Master B/L is listed with them, not ticked: that Master B/L may cover another box too." : ""}
           </p>
           {candidates.length === 0 ? (
             <div className="p-4 text-xs text-slate-400">Nothing to add right now.</div>
@@ -253,7 +257,7 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
             <div className="text-[11px] text-slate-700 tabular-nums">
               {nf(projected.pieces)} colli · {nf(projected.kg)} kg · {nf(projected.cbm, 2)} cbm
             </div>
-            {projected.overCapacity && <div className="text-[11px] font-semibold text-red-600">Over the capacity of a {c.equipment || "container of this type"} — check before stuffing.</div>}
+            {projectedOver && <div className={`text-[11px] font-semibold ${projectedOver.level === "over" ? "text-red-600" : "text-amber-700"}`}>{projectedOver.text}</div>}
             <button type="button" className={`${btnPrimary} self-start`} disabled={!picked.length || api.addPositions.isPending} onClick={add}>
               Add {picked.length || ""} to the plan
             </button>

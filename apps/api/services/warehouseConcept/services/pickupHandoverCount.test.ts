@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { pickupWaitingFor, readyForPickup, REFUSED_AT_GATE, type PickupReadyInput } from "./pickupReady";
 import { warehouseStates } from "./warehouseState";
-import { announcedPlates, handoverOf, handoverRefusal, handoverWords, liveOverrideRequest, normalizePlate, overrideStep, plateCheck, twoPersonLinesOf } from "./releaseProof";
+import { announcedPlates, notedPlates, truckCheck, handoverOf, handoverRefusal, handoverWords, liveOverrideRequest, normalizePlate, overrideStep, plateCheck, twoPersonLinesOf } from "./releaseProof";
 import { countSummary, expectedOf, inZone, lineOfScan, placesToCorrect, scanLine, scanRefusal, withScan, type CountableLine } from "./stockCount";
 
 // Owl Council 2, step 11, part 3: ready for pick-up (S9), proof of who took the cargo (C12), the stock count (W13). Pure.
@@ -75,11 +75,54 @@ const SIGNATURE = `data:image/png;base64,${"A".repeat(400)}`;
 describe("who took the cargo (C12)", () => {
   it("compares the plate with the trucks announced, letters and digits only", () => {
     expect(normalizePlate(" 1ab 23-45 ")).toBe("1AB2345");
-    const announced = announcedPlates({ plate: "", transportLegs: [{ leg: "IN", plate: "9Z9 9999" }, { leg: "OUT", plate: "1AB 2345" }] }, [{ licensePlate: "2CD-6789" }]);
+    // An OUT leg a Trucking trip filled is an announcement (this test pinned any OUT leg: changed for S5-Q2 (b)).
+    const trip = { kind: "trucking", tripRef: "LCZ2026000007" };
+    const announced = announcedPlates({ plate: "", transportLegs: [{ leg: "IN", plate: "9Z9 9999" }, { leg: "OUT", plate: "1AB 2345", source: trip }] }, [{ licensePlate: "2CD-6789" }]);
     expect(announced).toEqual(["1AB 2345", "2CD-6789"]);
     expect(plateCheck("1ab2345", announced)).toBe("matches");
     expect(plateCheck("5EF 0000", announced)).toBe("differs");
     expect(plateCheck("5EF 0000", [])).toBe("not_announced");
+  });
+
+  it("counts as announced only what was said before the truck stood at the gate (Test Council S5-Q2 (b))", () => {
+    // Typed on the record when the truck checked in - its plate and its OUT leg: no announcement, or the check compares the truck with itself.
+    expect(announcedPlates({ plate: "5EF 0000", transportLegs: [{ leg: "OUT", plate: "5EF 0000" }] })).toEqual([]);
+    // The plate taken from the shipment counts, while the record still holds it ...
+    const pushed = [{ kind: "plateFromShipment", detail: "1AB 2345" }];
+    expect(announcedPlates({ plate: "1ab2345", events: pushed })).toEqual(["1ab2345"]);
+    // ... and no more once the clerk typed another over it.
+    expect(announcedPlates({ plate: "5EF 0000", events: pushed })).toEqual([]);
+    // The newest plate from the shipment decides.
+    expect(announcedPlates({ plate: "1AB 2345", events: [...pushed, { kind: "plateFromShipment", detail: "7XY 1111" }] })).toEqual([]);
+    // The shipment's pick-up rows always count.
+    expect(announcedPlates({ plate: "5EF 0000" }, [{ licensePlate: "2CD-6789" }, { licensePlate: " " }])).toEqual(["2CD-6789"]);
+  });
+
+  // Review 5, M4: the haulier phones on Monday and the office types 1AB2345 on the record; on Tuesday 5EF0000 comes.
+  it("asks the reason of another truck than the one noted on the record, where none was announced (Review 5, M4)", () => {
+    const record = { plate: "", transportLegs: [{ leg: "OUT", plate: "1AB 2345" }] };
+    const announced = announcedPlates(record);
+    const noted = notedPlates(record, announced);
+    expect([announced, noted]).toEqual([[], ["1AB 2345"]]);
+    const input = { driver: "Jan Novák", plate: "5EF 0000", idLast: "1234", signature: SIGNATURE };
+    expect(truckCheck("5EF 0000", announced, noted)).toBe("differs");
+    expect(handoverRefusal(input, announced, noted)).toContain("5EF0000 is not the truck noted on this record (1AB2345)");
+    const kept = handoverOf({ ...input, plateReason: "Haulier sent a replacement truck" }, announced, "Eva", new Date("2026-11-26T09:00:00Z"), noted);
+    expect(kept).toMatchObject({ plateCheck: "differs", plateNoted: true, plateReason: "Haulier sent a replacement truck" });
+    expect(handoverWords(kept)).toBe("taken by Jan Novák · 5EF 0000 (not the truck noted on the record: Haulier sent a replacement truck) · ID …1234");
+    // The truck noted is the one that came: no reason, and still "no truck was announced".
+    expect(handoverRefusal({ ...input, plate: "1ab2345" }, announced, noted)).toBeNull();
+    expect(handoverOf({ ...input, plate: "1ab2345" }, announced, "Eva", new Date(), noted)).toMatchObject({ plateCheck: "not_announced", plateReason: "" });
+  });
+
+  it("asks no reason only where the record carries no plate at all, and goes by the announcement where there is one", () => {
+    const input = { driver: "Jan Novák", plate: "5EF 0000", idLast: "1234", signature: SIGNATURE };
+    expect(notedPlates({ plate: "", transportLegs: [{ leg: "OUT", plate: " " }, { leg: "IN", plate: "9Z9 9999" }] }, [])).toEqual([]);
+    expect(handoverRefusal(input, [], [])).toBeNull();
+    // A truck was announced: the plate typed on the record is not asked about.
+    expect(notedPlates({ plate: "7XY 1111" }, ["1AB 2345"])).toEqual([]);
+    // A leg a Trucking trip filled is an announcement, never a "noted" plate.
+    expect(notedPlates({ plate: "", transportLegs: [{ leg: "OUT", plate: "1AB 2345", source: { kind: "trucking" } }] }, [])).toEqual([]);
   });
 
   it("asks the driver's name, the plate, the ID's last digits and a signature", () => {

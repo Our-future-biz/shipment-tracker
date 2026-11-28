@@ -51,7 +51,8 @@ describe("warehouse sections", () => {
     sections.upsertPickupRows.mockResolvedValue({ id: "p1" });
     await warehouseService.upsertPickupRows(SHIPMENT, COMPANY, { rows: "[]" });
     expect(shipments.assertShipmentExists).not.toHaveBeenCalled();
-    expect(sections.upsertPickupRows).toHaveBeenCalledWith(SHIPMENT, COMPANY, [], expect.any(Function));
+    // The last argument is who collects (Test Council S5-02): not said here.
+    expect(sections.upsertPickupRows).toHaveBeenCalledWith(SHIPMENT, COMPANY, [], expect.any(Function), undefined);
   });
 
   it("answers a shipment id that is not a uuid without reaching the database", async () => {

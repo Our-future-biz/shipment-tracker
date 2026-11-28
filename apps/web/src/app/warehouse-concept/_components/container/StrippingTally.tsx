@@ -22,6 +22,7 @@ import { Card } from "../tabs/shared";
 import { warehouseRecordKeys } from "@/hooks/warehouseKeys";
 import { EMPTY, HINT, ICON_BTN, LINK, REF, TD, TH } from "@/styles/ui";
 import { DangerousMark } from "./DangerousMark";
+import { voidNoticeTitle } from "@/app/warehouse-concept/gate-log/_lib/history";
 
 // The stripping tally of an import container: after its gate-in each house is counted (pieces,
 // condition, location) and ticked off. Ticking a house off RECEIVES it — its "Received in
@@ -197,9 +198,12 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
                       ? "LCL cargo is re-weighed before the tick-off — re-weigh it first"
                       : d.pieces === null
                         ? "Enter the colli counted first"
-                        : h.pieces > 0 && d.pieces < h.pieces
-                          ? `${d.pieces} of ${h.pieces} colli: that is Short — use Short… (it is received with what came)`
-                          : null);
+                        : d.pieces === 0
+                          ? // The server refuses it too (Test Council S3-05): with the expected colli unknown, 0 went through here.
+                            "0 colli counted is not Received — mark the house Not arrived"
+                          : h.pieces > 0 && d.pieces < h.pieces
+                            ? `${d.pieces} of ${h.pieces} colli: that is Short — use Short… (it is received with what came)`
+                            : null);
                   return (
                     <tr key={h.id} className={`${ROW} ${done ? "bg-slate-50/60" : ""}`}>
                       <td className={TD}>
@@ -382,7 +386,7 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
       <ReasonModal
         open={!!voidFor}
         title={`Void the tally of ${voidFor?.positionRef || voidFor?.gateRef || ""}`}
-        hint="The house goes back to not tallied; a tick-off is undone (its received date set by the tally is cleared). What the tick still owed the shipment is cancelled; a shipment already updated is not changed back. Logged."
+        hint="The house goes back to not tallied; a tick-off is undone (its received date set by the tally is cleared). What the tick still owed the shipment is cancelled; a received date it already set there is taken back by the gate (when the company works in Warehouse Concept). Logged."
         okText="Void tally"
         danger
         onClose={() => setVoidFor(null)}
@@ -391,7 +395,7 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
             .mutateAsync({ movementId: voidFor!.movementId, reason })
             .then((res) => {
               toast.success("Tally voided — logged on the container and the position");
-              if (res.notice) toast.notify({ type: "warning", title: "Shipment may need correcting", description: res.notice });
+              if (res.notice) toast.notify({ type: "warning", title: voidNoticeTitle(res.notice), description: res.notice });
             })
             .catch((e) => {
               toast.error(errorMessage(e, "Failed to void the tally"));
@@ -439,7 +443,8 @@ function AddHouses({
           className={btnDefault}
           disabled={!candidates.length}
           onClick={() => {
-            // Opened with those booked under this container number or Master B/L ticked; untick what is not in the box.
+            // Opened with those on the master job's line or booked under this container number ticked; one with only the
+            // same Master B/L is offered unticked (Test Council S5-07: one Master B/L may cover two boxes).
             setPicked((p) => (p.length ? p : matching));
             setShow(true);
           }}
@@ -462,7 +467,8 @@ function AddHouses({
         >
           <p className={`${HINT} mt-0`}>
             Outbound positions not received yet and not in another container.
-            {matching.length > 0 ? ` Those booked under this container number or Master B/L come first and are ticked — untick what is not in the box.` : ""}
+            {matching.length > 0 ? ` Those on the master job's line or booked under this container number come first and are ticked — untick what is not in the box.` : ""}
+            {candidates.some((m) => houseMatch(container, m) === "mbl") ? " One with only the same Master B/L is listed with them, not ticked: that Master B/L may cover another box too." : ""}
           </p>
           <div className="max-h-[360px] overflow-y-auto">
             {candidates.map((m) => (
@@ -472,7 +478,7 @@ function AddHouses({
                   {housePapers(m) && <span className="tabular-nums"> · {housePapers(m)}</span>} · {nf(m.colli)} colli · {nf(m.weightKg)} kg
                   <DangerousMark house={m} className="ml-1.5" />
                   {houseMatch(container, m) && (
-                    <Badge tone="g" className="ml-1.5">
+                    <Badge tone={houseMatch(container, m) === "mbl" ? "a" : "g"} className="ml-1.5">
                       {HOUSE_MATCH_LABEL[houseMatch(container, m)!]}
                     </Badge>
                   )}

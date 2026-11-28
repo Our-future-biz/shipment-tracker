@@ -8,11 +8,13 @@ import { businessToday, formatDateTime } from "@/lib/date";
 import { formatNumber } from "@/lib/number";
 import { EMPTY, HINT, LINK, TD, TH } from "@/styles/ui";
 import { Card } from "../../_components/tabs/shared";
-import { monthLabel, monthOf, shiftMonth } from "../_lib/waiverMonth";
+import { monthLabel, monthOf, shiftMonth, waiverCountText } from "../_lib/waiverMonth";
 
 // The month's waivers (Owl Council 2, F6): every "Storage settled" or "Charges" line a manager
 // waived at the release - what, how much, why and who. A waiver used to be a silent tick; here it
-// is a list somebody reads at the month end.
+// is a list somebody reads at the month end. A waiver taken back - its line set back to Pending, to
+// correct the amount or because the customer pays after all - stays on the list struck through and
+// outside the count and the total (Test Council S4-04: it was counted, and a corrected one twice).
 export function WaiverList({ linked }: { /** Rows link to their gate record (not for who sees only this page). */ linked: boolean }) {
   const thisMonth = monthOf(businessToday());
   const [month, setMonth] = useState(thisMonth);
@@ -31,7 +33,7 @@ export function WaiverList({ linked }: { /** Rows link to their gate record (not
         <span className="flex items-center gap-2">
           {list && rows.length > 0 && (
             <span className="font-semibold text-slate-700">
-              {rows.length} · {money(list.totalCzk)}
+              {waiverCountText(list.standing, rows.length)} · {money(list.totalCzk)}
             </span>
           )}
           <button type="button" className={step} aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}>
@@ -66,7 +68,7 @@ export function WaiverList({ linked }: { /** Rows link to their gate record (not
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={`${r.movementId}:${r.at}:${r.gate}`}>
+                <tr key={`${r.movementId}:${r.at}:${r.gate}`} className={r.takenBack ? "text-slate-400" : undefined}>
                   <td className={`${TD} whitespace-nowrap tabular-nums`}>{formatDateTime(r.at)}</td>
                   <td className={`${TD} whitespace-nowrap`}>
                     {linked ? (
@@ -80,8 +82,16 @@ export function WaiverList({ linked }: { /** Rows link to their gate record (not
                   </td>
                   <td className={TD}>{r.customer || "—"}</td>
                   <td className={`${TD} whitespace-nowrap`}>{r.gate}</td>
-                  <td className={`${TD} text-right whitespace-nowrap tabular-nums font-semibold`}>{money(r.amountCzk)}</td>
-                  <td className={`${TD} break-words`}>{r.reason}</td>
+                  <td className={`${TD} text-right whitespace-nowrap tabular-nums font-semibold`}>{r.takenBack ? <s>{money(r.amountCzk)}</s> : money(r.amountCzk)}</td>
+                  <td className={`${TD} break-words`}>
+                    {r.reason}
+                    {r.takenBack && (
+                      <div className={HINT}>
+                        Taken back{r.takenBackBy ? ` by ${r.takenBackBy}` : ""}
+                        {r.takenBackAt ? ` · ${formatDateTime(r.takenBackAt)}` : ""} — not in the total
+                      </div>
+                    )}
+                  </td>
                   <td className={`${TD} whitespace-nowrap`}>{r.by}</td>
                 </tr>
               ))}

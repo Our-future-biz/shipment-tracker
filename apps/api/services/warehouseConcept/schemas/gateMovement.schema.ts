@@ -122,6 +122,15 @@ export interface GateHandover {
   plateReason: string;
   at: string;
   by: string;
+  /** Test Council S5-Q3: when the driver's name, ID characters and signature were erased (12 months after the release). */
+  erasedAt?: string;
+  /** "differs" against the plate noted on the record by hand, where no truck was announced (Review 5, M4). */
+  plateNoted?: boolean;
+  /**
+   * A manager's mark that this hand-over is needed for a claim (Review 5, M3): the retention leaves the
+   * driver's name, ID characters and signature until the mark is taken off.
+   */
+  keptForClaim?: { by: string; at: string; reason: string } | null;
 }
 
 /**

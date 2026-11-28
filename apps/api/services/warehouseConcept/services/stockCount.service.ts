@@ -6,7 +6,7 @@ import { stockLineRepository, zoneRepository } from "../repositories/warehouseSt
 import type { WarehouseStockCountRecord } from "../schemas/warehouseStock.schema";
 import { pragueStamp } from "./storage";
 import { userName } from "./users";
-import { countSummary, expectedOf, lineOfScan, normalizeZone, placesToCorrect, scanLine, scanRefusal, withScan, ZONE_MAX, COUNT_LINES_MAX } from "./stockCount";
+import { countSummary, expectedOf, lineOfJob, lineOfScan, linesOfCode, normalizeZone, placesToCorrect, scanLine, scanRefusal, severalLinesWords, withScan, ZONE_MAX, COUNT_LINES_MAX } from "./stockCount";
 
 /** How many counts the list shows. */
 export const COUNTS_SHOWN = 30;
@@ -59,7 +59,17 @@ class StockCountService {
     const refusal = scanRefusal(input, !!count.finishedAt);
     if (refusal) throw APIError.invalidArgument(refusal);
     if (count.lines.length >= COUNT_LINES_MAX) throw APIError.failedPrecondition(`A count keeps at most ${COUNT_LINES_MAX} scans: finish it and start another.`);
-    const line = lineOfScan(await this.lines(companyId), input.code, input.movementId && isUuid(input.movementId) ? input.movementId : null);
+    const all = await this.lines(companyId);
+    const movementId = input.movementId && isUuid(input.movementId) ? input.movementId : null;
+    let line = lineOfScan(all, input.code, movementId);
+    // A typed job number with more than one stock line on hand (Test Council S5-20): the line recorded at the place
+    // given, else the only one not counted yet - and when that cannot be told, the counter is asked for the label.
+    const byLabel = !!movementId && !!line && line.movementId === movementId;
+    const ofJob = byLabel ? [] : linesOfCode(all, input.code);
+    if (ofJob.length > 1) {
+      line = lineOfJob(ofJob, input.location, new Set(count.lines.flatMap((l) => (l.lineId ? [l.lineId] : []))));
+      if (!line) throw APIError.failedPrecondition(severalLinesWords(ofJob));
+    }
     const scanned = scanLine(count, line, { code: input.code, location: input.location }, await userName(userId), new Date());
     const row = await repo.scan(id, companyId, (lines) => withScan(lines, scanned));
     if (!row) throw APIError.failedPrecondition("This count was finished meanwhile: start a new one.");

@@ -9,19 +9,31 @@ import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
 import { addBlocked, EQUIPMENT_TYPES } from "@/app/warehouse-concept/_lib/containerPlan";
 import { RecordFormModal, type FieldDef } from "../tabs/shared";
 
-// The container's record form (Containers tab and the container page): register / details, the
-// unloading / loading schedule and the container VGM (tare + cargo). The houses are managed on the
-// container page (stuffing plan / stripping tally); a new container may take its first house here.
+// The container's record form (Containers tab and the container page): register / details and the
+// unloading / loading schedule. The houses are managed on the container page (stuffing plan /
+// stripping tally); a new container may take its first house here. The VGM of an export container is
+// worked out and sent on its VGM card - the typed VGM form that stood beside it is gone (Test Council
+// S5-13: it could say "Submitted" while the card said "Not sent" and the gate-out refused).
 
-export type ContainerFormMode = "register" | "schedule" | "vgm";
+export type ContainerFormMode = "register" | "schedule";
 
 export const CONTAINER_DIRECTIONS = [
   { value: "Unloading", label: "Unloading — import, stripped" },
   { value: "Loading", label: "Loading — export, stuffed" },
 ];
 const SCHEDULE_STATUSES = ["Scheduled", "Arrived", "Devanning", "Devanned", "Empty returned"];
-const VGM_METHODS = ["Method 1 — weighed", "Method 2 — calculated"];
-const VGM_STATUSES = ["Draft", "Submitted"];
+
+/**
+ * The words of the seal field (Test Council S5-03). On an import container it is the seal on the
+ * papers - what the seal on the door is checked against at the customs step - and says so, so nobody
+ * "corrects" it to the seal on the door. Once the container is gated in, or its customs step is
+ * recorded, changing it is a manager's, with a reason (`locked`).
+ */
+export function sealField(container: Pick<WarehouseContainer, "direction" | "gateInAt" | "gateOutAt" | "customs"> | undefined): { label: string; locked: boolean } {
+  if (!container) return { label: "Seal number (import: the seal on the papers)", locked: false };
+  if (container.direction === "Loading") return { label: "Seal number", locked: false };
+  return { label: "Seal on the papers", locked: !container.gateOutAt && (!!container.gateInAt || !!container.customs?.unload) };
+}
 
 export function ContainerFormModal({
   mode,
@@ -54,6 +66,7 @@ export function ContainerFormModal({
   );
 
   const stamped = !!container?.gateInAt;
+  const seal = sealField(container);
   const identity: FieldDef[] = [
     { name: "number", label: "Container number", type: "container", required: true, placeholder: "MSCU6119027" },
     ...(container ? [] : [{ name: "movementId", label: "First house (position)", type: "select" as const, options: positionOptions }]),
@@ -62,7 +75,9 @@ export function ContainerFormModal({
     ...identity,
     { name: "direction", label: "Loading / unloading", type: "select", options: CONTAINER_DIRECTIONS, required: true },
     { name: "equipment", label: "Equipment", type: "select", options: EQUIPMENT_TYPES },
-    { name: "seal", label: "Seal number" },
+    { name: "seal", label: seal.label },
+    // The server asks it only when the seal really changes; left empty otherwise.
+    ...(seal.locked ? [{ name: "sealChangeReason", label: "Why the seal on the papers is changed (a manager's change — the seal on the door is recorded at the customs step)" }] : []),
     { name: "bookingNumber", label: "Booking number", section: "Sailing" },
     { name: "mblNumber", label: "MBL number" },
     { name: "vessel", label: "Vessel" },
@@ -85,21 +100,12 @@ export function ContainerFormModal({
     { name: "detentionExpiry", label: "Detention expiry (the job's free time wins)", type: "date" },
     { name: "scheduleStatus", label: "Status", type: "select", options: SCHEDULE_STATUSES },
   ];
-  const vgmFields: FieldDef[] = [
-    { name: "tareKg", label: "Tare (kg)", type: "number", section: "Container VGM" },
-    { name: "cargoKg", label: `Cargo ${TERMS.weightKg.toLowerCase()}`, type: "number" },
-    { name: "vgmMethod", label: "VGM method", type: "select", options: VGM_METHODS },
-    { name: "vgmDeclaredBy", label: "Declared by" },
-    { name: "vgmDeclaredAt", label: "Declared at", type: "datetime" },
-    { name: "vgmStatus", label: "Status", type: "select", options: VGM_STATUSES },
-  ];
-  const fields =
-    mode === "register" ? (container ? registerFields : [...registerFields, ...scheduleFields]) : mode === "schedule" ? scheduleFields : vgmFields;
+  const fields = mode === "register" ? (container ? registerFields : [...registerFields, ...scheduleFields]) : scheduleFields;
 
   return (
     <RecordFormModal<interfaces.WarehouseContainerInput>
       open
-      title={container ? `Container ${container.number}` : mode === "vgm" ? "Container VGM" : "New container"}
+      title={container ? `Container ${container.number}` : "New container"}
       note={
         container
           ? stamped && mode === "register"
@@ -108,7 +114,7 @@ export function ContainerFormModal({
           : "Houses are added on the container page: the stuffing plan of an export container, the stripping tally of an import one."
       }
       fields={fields}
-      initial={container ?? { direction: "Unloading", scheduleStatus: "Scheduled", ...(mode === "vgm" ? { vgmStatus: "Draft", direction: "Loading" } : {}) }}
+      initial={container ?? { direction: "Unloading", scheduleStatus: "Scheduled" }}
       saving={saving}
       onCancel={onClose}
       onSubmit={(values) => {

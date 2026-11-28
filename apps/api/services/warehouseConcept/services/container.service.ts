@@ -34,9 +34,10 @@ import {
   directionFits,
   LEGACY_LINK,
   secondCountDiffers,
+  receivedCountRefusal,
+  secondCountException,
   shortCountRefusal,
   strippingCompletedAt,
-  tallyCount,
   tallyLinks,
   TALLY_LABEL,
   TALLY_OUTCOMES,
@@ -44,7 +45,28 @@ import {
   type TallyResult,
 } from "./containerRules";
 import { planningShareFor } from "./planningShare";
-import { containerVgm, CUSTOMS_UNLOAD_LABEL, customsUnloadRefusal, DUNNAGE_MAX_KG, exportGateOutIssues, GATE_OUT_OVERRIDE_EVENT, gateOutRefusal, isCustomsUnloadHow, sealDiffers, stripStartRefusal, TARE_MAX_KG, vgmSendRefusal, type CustomsUnloadInput } from "./containerSeam";
+import {
+  CLOSE_OVERRIDE_EVENT,
+  closeRefusal,
+  containerVgm,
+  CUSTOMS_UNLOAD_LABEL,
+  customsUnloadRefusal,
+  DUNNAGE_MAX_KG,
+  exportGateOutIssues,
+  GATE_OUT_OVERRIDE_EVENT,
+  GATE_OUT_OVERRIDE_NOTICE,
+  gateOutMissingFor,
+  gateOutRefusal,
+  isCustomsUnloadHow,
+  papersSealOf,
+  sailingIssues,
+  sealDiffers,
+  stripStartRefusal,
+  TARE_MAX_KG,
+  vgmSendRefusal,
+  type CustomsUnloadInput,
+  type HouseBooking,
+} from "./containerSeam";
 import type { MasterJobBox } from "../../shipments/services/masterJobBox.service";
 import type { ContainerMasterJob } from "../interfaces/records.interfaces";
 import { containerNumberCheck, normalizeContainerNumber } from "../../../lib/containerNumber";
@@ -55,6 +77,7 @@ import { keptReceivedDay, pragueDate, pragueDayStart } from "./storage";
 import { customsRegime } from "./warehouseStockCustoms";
 import { openExceptionInTx, resolveTallyExceptionsInTx } from "./gateException.service";
 import { deliverDue } from "./shipmentOutbox.service";
+import { voidedDayOnShipment } from "./voidTakeBack.service";
 import { isManager, userName } from "./users";
 import { syncStockForMovement } from "./warehouseStockSync";
 import { COUNT_VOIDED } from "./warehouseStockPlan";
@@ -172,8 +195,8 @@ async function sailingsFor(shipmentIds: string[]): Promise<Map<string, Container
   const ids = [...new Set(shipmentIds)];
   if (!ids.length) return new Map();
   try {
-    const { sailings } = await shipments._internalCoLoadingSailingsOf({ shipmentIds: ids });
-    return new Map(sailings.map((s) => [s.shipmentId, { sailingId: s.sailingId, serviceId: s.serviceId, name: [s.vessel, s.voyage].filter(Boolean).join(" ") }]));
+    const answers = await Promise.all(chunks(ids, SAILINGS_AT_ONCE).map((part) => shipments._internalCoLoadingSailingsOf({ shipmentIds: part })));
+    return new Map(answers.flatMap((a) => a.sailings).map((s) => [s.shipmentId, { sailingId: s.sailingId, serviceId: s.serviceId, name: [s.vessel, s.voyage].filter(Boolean).join(" ") }]));
   } catch (err) {
     log.warn(err, "the sailings of a container's houses could not be read from Co-Loading");
     return undefined;
@@ -184,16 +207,49 @@ async function sailingsFor(shipmentIds: string[]): Promise<Map<string, Container
 function masterJobOf(c: Pick<WarehouseContainerRecord, "number" | "masterJob">, id: string, boxes: ReadonlyMap<string, MasterJobBox> | undefined): ContainerMasterJob {
   const box = boxes?.get(id);
   const line = box?.containers.find((l) => normalizeContainerNumber(l.containerNumber) === normalizeContainerNumber(c.number));
-  return { id, mczNumber: box?.mczNumber ?? c.masterJob, line: line ? { shipmentIds: line.shipmentIds, sealNumber: line.sealNumber } : null };
+  return {
+    id,
+    mczNumber: box?.mczNumber ?? c.masterJob,
+    line: line ? { shipmentIds: line.shipmentIds, sealNumber: line.sealNumber } : null,
+    // The houses of the Master Job's other boxes (Test Council S5-07) and its vessel and booking as they are now (S5-10).
+    otherLineShipmentIds: box ? [...new Set(box.containers.filter((l) => l !== line).flatMap((l) => l.shipmentIds))] : [],
+    now: box ? { vessel: box.vessel, voyage: box.voyage, bookingNumber: box.bookingNumber } : null,
+  };
 }
+
+/** How the planned and stuffed houses of an export box are booked, for sailingIssues (Test Council S5-05). */
+function houseBookings(links: readonly ContainerPositionRecord[], movements: ReadonlyMap<string, GateMovementRow>, sailings: ReadonlyMap<string, ContainerSailing>): HouseBooking[] {
+  const out: HouseBooking[] = [];
+  for (const l of links) {
+    const m = movements.get(l.movementId);
+    if (!m || m.deletedAt) continue;
+    const s = m.shipmentId ? sailings.get(m.shipmentId) : undefined;
+    out.push({ ref: ref(m), shipmentId: m.shipmentId ?? null, stuffed: !!l.stuffedAt, sailing: s ? { sailingId: s.sailingId, name: s.name } : null });
+  }
+  return out;
+}
+
+/** The shipments on this container's line of its Master Job; null for a box made by hand, or when the line could not be read. */
+function lineOf(c: Pick<WarehouseContainerRecord, "number" | "masterJobId">, boxes: ReadonlyMap<string, MasterJobBox> | undefined): string[] | null {
+  const box = c.masterJobId ? boxes?.get(c.masterJobId) : undefined;
+  return box?.containers.find((l) => normalizeContainerNumber(l.containerNumber) === normalizeContainerNumber(c.number))?.shipmentIds ?? null;
+}
+
+// Master Jobs are read 50 at a call and sailings 2,000 (the calls' own limits): a list longer than
+// that used to be refused whole, on every load (Test Council S5-12).
+const MASTER_JOBS_AT_ONCE = 50;
+const SAILINGS_AT_ONCE = 2_000;
+const chunks = <T>(list: readonly T[], size: number): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
 /** The Master Jobs of these ids, as the shipments service holds them; undefined when it could not be asked. */
 async function masterJobsFor(ids: string[]): Promise<Map<string, MasterJobBox> | undefined> {
   const unique = [...new Set(ids)];
   if (!unique.length) return new Map();
   try {
-    const { masterJobs } = await shipments._internalMasterJobBoxes({ ids: unique });
-    return new Map(masterJobs.map((m) => [m.id, m]));
+    // One call after another: each reads its Master Jobs in turn, and a list is not worth fifty reads at once.
+    const out = new Map<string, MasterJobBox>();
+    for (const part of chunks(unique, MASTER_JOBS_AT_ONCE)) for (const m of (await shipments._internalMasterJobBoxes({ ids: part })).masterJobs) out.set(m.id, m);
+    return out;
   } catch (err) {
     log.warn(err, "the Master Jobs of warehouse containers could not be read");
     return undefined;
@@ -240,6 +296,7 @@ export function containerItem(
     customsUnloadBy,
     customsUnloadHow,
     customsUnloadNote,
+    sealPapersAtUnload: _sealPapersAtUnload,
     ...fields
   } = c;
   const daysOnYard = c.gatedIn ? Math.max(0, dayIndex(c.gatedOut || todayIso(now)) - dayIndex(c.gatedIn)) : null;
@@ -305,6 +362,9 @@ export function containerItem(
     stuffedRows.map((m) => ({ movementId: m.id, ref: ref(m), gateKg: m.weightKg, reweighKg: ctx.reweighs.find((r) => r.movementId === m.id)?.weighedKg ?? null })),
   );
   const stuffedFacts = stuffedRows.map((m) => ({ ref: ref(m), handling: m.handling, customsMode: m.customsMode, customsStatus: m.customsStatus, departureMrn: m.departureMrn, mrn: m.mrn }));
+  // Houses no longer on the box's sailing or its Master Job's line (Test Council S5-05), while the box is still here.
+  const bookingIssues =
+    kind === "export" && !gateOutAt && ctx.sailings ? sailingIssues(houseBookings(ctx.links, ctx.movements, ctx.sailings), lineOf(c, ctx.masterJobs), (masterJobId && ctx.masterJobs?.get(masterJobId)?.mczNumber) || c.masterJob) : [];
   return {
     ...fields,
     // How the number stands as a container number (Owl Council 2, T14): a wrong check digit is shown, not refused.
@@ -317,12 +377,15 @@ export function containerItem(
     customs: {
       t1Mrn,
       sealArrived,
-      sealDiffers: sealDiffers(c.seal, sealArrived),
+      // Judged by the papers seal as it stood at the step (Test Council S5-03): a later edit of the seal cannot turn it green.
+      sealDiffers: sealDiffers(papersSealOf(c), sealArrived),
+      sealOnPapers: papersSealOf(c),
       unload: customsUnloadAt
         ? { at: customsUnloadAt.toISOString(), by: customsUnloadBy, how: customsUnloadHow, label: isCustomsUnloadHow(customsUnloadHow) ? CUSTOMS_UNLOAD_LABEL[customsUnloadHow] : customsUnloadHow, note: customsUnloadNote }
         : null,
     },
-    gateOutIssues: kind === "export" ? exportGateOutIssues(vgm, stuffedFacts) : [],
+    gateOutIssues: kind === "export" ? [...exportGateOutIssues(vgm, stuffedFacts), ...bookingIssues.filter((x) => x.stuffed).map((x) => x.issue)] : [],
+    sailingIssues: bookingIssues.map((x) => x.issue),
     // The Co-Loading sailings its houses are booked on, each once (read-only, through the shipment).
     sailings: sailingsOfHouses(ctx.links.map((l) => ctx.movements.get(l.movementId)?.shipmentId ?? null), ctx.sailings),
     warehouseTaskId: legacy?.warehouseTaskId ?? null,
@@ -564,6 +627,20 @@ class ContainerService {
 
   // ---------- container stamps ----------
 
+  /**
+   * Where an export box's houses are booked now - their sailings and the box's Master Job - for the
+   * close and the gate-out (Test Council S5-05). Null for an import box and when Co-Loading does not
+   * answer: the warehouse's own stamp is never failed because another service could not be asked.
+   */
+  private async bookedNow(id: string, companyId: string): Promise<{ sailings: Map<string, ContainerSailing>; masterJobs: Map<string, MasterJobBox> | undefined } | null> {
+    const c = await containerRepository.findById(id, companyId);
+    if (!c || containerKind(c.direction) !== "export") return null;
+    const links = await containerPositionRepository.listForContainers([id], companyId);
+    const movements = await gateMovementRepository.findByIdsAny(links.map((l) => l.movementId), companyId);
+    const [sailings, masterJobs] = await Promise.all([sailingsFor(movements.map((m) => m.shipmentId).filter((x): x is string => !!x)), masterJobsFor(c.masterJobId ? [c.masterJobId] : [])]);
+    return sailings ? { sailings, masterJobs } : null;
+  }
+
   private stampBlocked(c: WarehouseContainerRecord, links: ContainerPositionRecord[], kind: ContainerStampKind): string | null {
     const kindOf = containerKind(c.direction);
     switch (kind) {
@@ -619,6 +696,11 @@ class ContainerService {
     const col = STAMP_COLUMN[kind];
     let at = now;
     const shipmentIds = new Set<string>();
+    // Where the box's houses are booked now (Test Council S5-05), asked before the locks are taken: Co-Loading is
+    // another service. Null when it is not asked, or could not be: the stamp then goes by its other checks alone.
+    const booked = kind === "close" || kind === "gateOut" ? await this.bookedNow(id, companyId) : null;
+    // What a manager let the box leave without (S5-14): told to each house and its shipment too.
+    let gateOutOverride: { issues: string[]; reason: string } | null = null;
     const result = await db.transaction(async (tx) => {
       const c = await this.lockContainer(tx, id, companyId);
       const mine = requestId ? c.events.find((e) => e.requestId === requestId) : undefined;
@@ -638,6 +720,24 @@ class ContainerService {
         if (customs) throw APIError.failedPrecondition(customs);
       }
       const extraEvents: GateEvent[] = [];
+      // A stuffed house that is no longer on the box's sailing, or on its Master Job's line (Test Council S5-05):
+      // rolled or taken off in Co-Loading since. It holds the close and the gate-out; a manager says why it goes anyway.
+      const offSailing =
+        booked && containerKind(c.direction) === "export"
+          ? sailingIssues(
+              houseBookings(links, new Map((await gateMovementRepository.findByIdsAny(links.map((l) => l.movementId), companyId)).map((m) => [m.id, m])), booked.sailings),
+              lineOf(c, booked.masterJobs),
+              (c.masterJobId && booked.masterJobs?.get(c.masterJobId)?.mczNumber) || c.masterJob,
+            )
+              .filter((x) => x.stuffed)
+              .map((x) => x.issue)
+          : [];
+      if (kind === "close" && offSailing.length) {
+        const refusal = closeRefusal(offSailing, isManager(role), overrideReason);
+        if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
+        if (refusal) throw APIError.failedPrecondition(refusal.refused);
+        extraEvents.push({ kind: CLOSE_OVERRIDE_EVENT, label: `Closed with: ${offSailing.join("; ")}`.slice(0, 500), at: now.toISOString(), by, detail: overrideReason });
+      }
       if (kind === "gateOut" && containerKind(c.direction) === "export") {
         // Cargo put on hold after it was stuffed does not leave: checked under the positions' locks
         // (after the container's), as the stuffed mark and the WH release check it.
@@ -666,14 +766,20 @@ class ContainerService {
           c,
           stuffed.map((m) => ({ movementId: m.id, ref: ref(m), gateKg: m.weightKg, reweighKg: reweighs.find((r) => r.movementId === m.id)?.weighedKg ?? null })),
         );
-        const issues = exportGateOutIssues(
-          vgm,
-          stuffed.map((m) => ({ ref: ref(m), handling: m.handling, customsMode: m.customsMode, customsStatus: m.customsStatus, departureMrn: m.departureMrn, mrn: m.mrn })),
-        );
+        const issues = [
+          ...exportGateOutIssues(
+            vgm,
+            stuffed.map((m) => ({ ref: ref(m), handling: m.handling, customsMode: m.customsMode, customsStatus: m.customsStatus, departureMrn: m.departureMrn, mrn: m.mrn })),
+          ),
+          ...offSailing,
+        ];
         const refusal = gateOutRefusal(issues, isManager(role), overrideReason);
         if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
         if (refusal) throw APIError.failedPrecondition(refusal.refused);
-        if (issues.length) extraEvents.push({ kind: GATE_OUT_OVERRIDE_EVENT, label: `Gate-out with what was missing: ${issues.join("; ")}`.slice(0, 500), at: now.toISOString(), by, detail: overrideReason });
+        if (issues.length) {
+          extraEvents.push({ kind: GATE_OUT_OVERRIDE_EVENT, label: `Gate-out with what was missing: ${issues.join("; ")}`.slice(0, 500), at: now.toISOString(), by, detail: overrideReason });
+          gateOutOverride = { issues, reason: overrideReason };
+        }
       }
       if (opts.recordedAt) at = acceptRecordedAt(opts.recordedAt, now, { requestId, ...(kind === "strippingStart" ? { notBefore: c.gateInAt, after: "the container gate-in" } : {}) });
       const evt: GateEvent = {
@@ -699,7 +805,7 @@ class ContainerService {
       const row = await containerRepository.conditionalUpdate(tx, id, companyId, set, [evt, ...extraEvents], sql`${columnSql} IS NULL`);
       if (!row) throw APIError.aborted("The container changed meanwhile — reload and try again");
       if (kind === "gateOut" && containerKind(c.direction) === "export") {
-        await this.releaseStuffed(tx, row, links, companyId, userId, role, by, at, shipmentIds);
+        await this.releaseStuffed(tx, row, links, companyId, userId, role, by, at, shipmentIds, gateOutOverride);
       }
       return { outcome: "done" as const, notice: opts.recordedAt ? `${STAMP_LABEL[kind]} stamped ${pragueHhmm(at)} (recorded offline, sent ${pragueHhmm(now)})` : "" };
     });
@@ -755,22 +861,31 @@ class ContainerService {
   async recordCustomsUnload(id: string, companyId: string, userId: string, input: CustomsUnloadInput): Promise<WarehouseContainerItem> {
     const by = await userName(userId);
     const at = new Date();
+    // A box made from a Master Job: the seal on the papers is its line's, as the desk holds it now (Test Council
+    // S5-03: the box compared against the copy taken the day it was made). Read before the lock; when the Master
+    // Job cannot be read, or its line names no seal, the box's own copy counts.
+    const before = await containerRepository.findById(id, companyId);
+    const lineSeal = before?.masterJobId ? (masterJobOf(before, before.masterJobId, await masterJobsFor([before.masterJobId])).line?.sealNumber ?? "").trim() : "";
     await db.transaction(async (tx) => {
       const c = await this.lockContainer(tx, id, companyId);
       if (c.customsUnloadAt) throw APIError.failedPrecondition(`The customs step was recorded ${pragueHhmm(c.customsUnloadAt)} by ${c.customsUnloadBy || "someone"} — a manager can clear it before the stripping starts`);
-      const checked = customsUnloadRefusal(c, input);
+      const papers = lineSeal || c.seal;
+      const checked = customsUnloadRefusal({ ...c, seal: papers }, input);
       if ("refused" in checked) throw APIError.invalidArgument(checked.refused);
       const v = checked.values;
-      const differs = sealDiffers(c.seal, v.sealArrived);
+      const differs = sealDiffers(papers, v.sealArrived);
       await containerRepository.conditionalUpdate(
         tx,
         id,
         companyId,
-        { customsUnloadAt: at, customsUnloadBy: by, customsUnloadHow: v.how, customsUnloadNote: v.note, sealArrived: v.sealArrived, t1Mrn: v.t1Mrn },
+        // The papers seal is kept as it stood now: the "Seal differs" mark is judged by this copy from here on.
+        { customsUnloadAt: at, customsUnloadBy: by, customsUnloadHow: v.how, customsUnloadNote: v.note, sealArrived: v.sealArrived, t1Mrn: v.t1Mrn, sealPapersAtUnload: papers, ...(papers !== c.seal ? { seal: papers } : {}) },
         [
+          ...(papers !== c.seal ? [{ kind: "papersSealChanged", label: `Seal on the papers from the master job: ${papers}`, at: at.toISOString(), by: "Shipments", detail: `was ${c.seal || "—"}` }] : []),
           {
             kind: "customsUnload",
-            label: `${CUSTOMS_UNLOAD_LABEL[v.how]} — seal as arrived ${v.sealArrived}${differs ? ` (papers: ${c.seal})` : ""}${v.t1Mrn ? ` · T1 ${v.t1Mrn}` : ""}`.slice(0, 500),
+            // The papers seal is always named, the same or not: the line is the record of what was compared.
+            label: `${CUSTOMS_UNLOAD_LABEL[v.how]} — seal as arrived ${v.sealArrived} (papers: ${papers || "none"}${differs ? ", differs" : ""})${v.t1Mrn ? ` · T1 ${v.t1Mrn}` : ""}`.slice(0, 500),
             at: at.toISOString(),
             by,
             ...(v.note ? { detail: v.note } : {}),
@@ -795,7 +910,7 @@ class ContainerService {
         tx,
         id,
         companyId,
-        { customsUnloadAt: null, customsUnloadBy: "", customsUnloadHow: "", customsUnloadNote: "" },
+        { customsUnloadAt: null, customsUnloadBy: "", customsUnloadHow: "", customsUnloadNote: "", sealPapersAtUnload: "" },
         [{ kind: "customsUnloadVoided", label: `Customs step cleared (was: ${c.customsUnloadBy}, ${pragueHhmm(c.customsUnloadAt)})`, at: new Date().toISOString(), by, detail: why }],
       );
     });
@@ -871,6 +986,7 @@ class ContainerService {
     by: string,
     at: Date,
     shipmentIds: Set<string>,
+    override: { issues: string[]; reason: string } | null = null,
   ) {
     const stuffed = links.filter((l) => l.stuffedAt);
     const notLoaded = links.filter((l) => !l.stuffedAt);
@@ -895,7 +1011,16 @@ class ContainerService {
       // The stock line closes (Load) and a bonded entry is discharged, in this transaction.
       await syncStockForMovement(tx, companyId, m.id, { by, at, why: `left in container ${c.number}` });
       left.push(ref(m));
+      // Let out by a manager with something missing (Test Council S5-14): the reason stayed on the box only. What
+      // concerns this house - its own lines, and the box's (the VGM) - goes onto its record and to its shipment's people.
+      const missing = override ? gateOutMissingFor(ref(m), override.issues) : [];
+      if (override && missing.length) {
+        await gateMovementRepository.appendEvents(m.id, companyId, [{ kind: GATE_OUT_OVERRIDE_EVENT, label: `Left in container ${c.number} on a manager's word, with what was missing: ${missing.join("; ")}`.slice(0, 500), at: at.toISOString(), by, detail: override.reason }], tx);
+      }
       if (m.shipmentId) {
+        if (override && missing.length) {
+          owed.push(outboxRow(m, "exception", CONTAINER_GATE_OUT_STAMP, { type: GATE_OUT_OVERRIDE_NOTICE, pieces: "0", note: `${missing.join("; ")} — reason: ${override.reason}`.slice(0, 1000), container: c.number, ref: ref(m), held: "false" }, userId, role));
+        }
         owed.push(outboxRow(m, "released", CONTAINER_GATE_OUT_STAMP, { warehouseReleasedDate: date, ...(c.plate ? { plateNumber: c.plate } : {}) }, userId, role));
         shipmentIds.add(m.shipmentId);
       }
@@ -1070,6 +1195,11 @@ class ContainerService {
         const refusal = shortCountRefusal(pieces, m.colli);
         if (refusal) throw APIError.invalidArgument(refusal);
       }
+      // Received is the whole house, counted - asked here too, not only by the screens (Test Council S3-05).
+      if (outcome === "received") {
+        const refusal = receivedCountRefusal(pieces, m.colli);
+        if (refusal) throw APIError.invalidArgument(refusal);
+      }
       if (outcome !== "not_arrived") {
         if (m.receivedAt || m.impRelease) throw APIError.failedPrecondition(`${ref(m)} is already received`);
         // LCL cargo is re-weighed before it is ticked off (checked under the position's lock).
@@ -1215,12 +1345,14 @@ class ContainerService {
     const atIso = second.at.toISOString();
     // The same second count sent again (a retry from the phone) is kept once.
     if (second.requestId && m.events.some((e) => e.kind === "tallySecondCount" && e.requestId === second.requestId)) return "Your count was kept beside it";
-    const diff = Math.abs(tallyCount(link.tallyOutcome, link.tallyPieces, m.colli) - tallyCount(second.outcome, second.pieces, m.colli));
-    if (diff > 0) {
+    // Fewer than the first count is a Short, more than the expected an Over; a count back up to the expected
+    // opens nothing - the first tally's own Short holds the cargo for those colli (Test Council S3-06).
+    const dispute = secondCountException({ outcome: link.tallyOutcome, pieces: link.tallyPieces }, second, m.colli);
+    if (dispute) {
       await openExceptionInTx(tx, m.id, m.companyId, second.by, {
         actor: second.actor,
-        type: "Short",
-        pieces: diff,
+        type: dispute.type,
+        pieces: dispute.pieces,
         note: `Two counts of this house differ — ${first}; ${now2}`.slice(0, MAX_NOTE),
         container: c.number,
         source: "tally",
@@ -1230,8 +1362,8 @@ class ContainerService {
     }
     const event = (label: string): GateEvent => ({ kind: "tallySecondCount", label, at: atIso, by: second.by, detail, ...(second.requestId ? { requestId: second.requestId } : {}) });
     await this.log(tx, c, m.companyId, [event(`Second count differs: ${ref(m)}`)], new Map([[m.id, [event(`A second count at the stripping tally of container ${c.number} differs`)]]]));
-    return diff > 0
-      ? `Your count differs (${now2}): both are kept, and a Short exception of ${diff} colli holds the cargo until it is settled`
+    return dispute
+      ? `Your count differs (${now2}): both are kept, and ${dispute.type === "Over" ? "an Over" : "a Short"} exception of ${dispute.pieces} colli holds the cargo until it is settled`
       : `Your count differs (${now2}): both are kept in the history`;
   }
 
@@ -1245,6 +1377,7 @@ class ContainerService {
     const why = needReason(reason, "void a tally");
     const by = await userName(userId);
     let notice = "";
+    let takesBackFor = "";
     await db.transaction(async (tx) => {
       const c = await this.lockContainer(tx, id, companyId);
       const link = await containerPositionRepository.findInContainer(tx, id, movementId, companyId);
@@ -1268,16 +1401,13 @@ class ContainerService {
         if (owed.some((r) => (r.status === "pending" && !inFlight(r)) || r.status === "failed")) {
           events.push({ kind: "shipmentUpdateCancelled", label: "Shipment update cancelled — the tally was voided", at, by, detail: "warehouse received date" });
         }
-        if (owed.some((r) => r.status === "sent") || owed.some(inFlight)) {
-          events.push({
-            kind: "shipmentMayNeedCorrecting",
-            label: "Shipment may need correcting",
-            at,
-            by,
-            detail: "its warehouse received date was set from this tally and is not changed back — correct it in Shipments if needed",
-          });
-          notice = "The shipment is not changed back — its warehouse received date was (or is being) set from this tally. Check it in Shipments and correct it if needed.";
-        }
+        // The day this tally wrote to the shipment is taken back by the gate itself (Test Council S3-04, voidTakeBack);
+        // one on its way at this moment is taken back when it lands (shipmentOutbox.service).
+        // (Only for a company that works in Warehouse Concept; for any other nothing changes there - review, Minor 2.)
+        const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "this tally", at, by);
+        events.push(...day.events);
+        notice = day.notice;
+        if (day.takesBack) takesBackFor = m.id;
         const row = await gateMovementRepository.conditionalUpdate(
           m.id,
           companyId,
@@ -1307,11 +1437,14 @@ class ContainerService {
         clientRequestId: null,
       });
       // A voided short / not arrived takes back the Short exception that tally opened.
-      if (link.tallyOutcome !== "received") await resolveTallyExceptionsInTx(tx, m.id, companyId, by, c.number, `Tally voided: ${why}`);
+      // Only that one: a Damaged hold recorded at the tally and a second count's dispute stay for whoever decides them (Test Council S3-07).
+      if (link.tallyOutcome !== "received") await resolveTallyExceptionsInTx(tx, m.id, companyId, by, { container: c.number, tickedAt: link.tickedAt }, `Tally voided: ${why}`);
       // A voided tick-off voids the stock line (and bonded entry); a new tick opens the same rows.
       await syncStockForMovement(tx, companyId, m.id, { by, why: `${COUNT_VOIDED.tally}: ${why}`, countVoided: received });
       await this.log(tx, c, companyId, [{ kind: "tallyVoided", label: `Tally voided: ${ref(m)}`, at, by, detail: `${why} · was ${was}` }]);
     });
+    // The day goes back at once; what fails is retried by the outbox and shown on the record.
+    if (takesBackFor) await deliverDue(takesBackFor).catch(() => undefined);
     return { container: await this.detail(id, companyId), notice };
   }
 
@@ -1325,6 +1458,8 @@ class ContainerService {
     const why = needReason(reason, "void a stamp");
     const by = await userName(userId);
     let notice = "";
+    // The shipments whose released day this void takes back (Test Council S3-04).
+    const takesBack = new Set<string>();
     await db.transaction(async (tx) => {
       const c = await this.lockContainer(tx, id, companyId);
       const col = STAMP_COLUMN[kind];
@@ -1349,6 +1484,7 @@ class ContainerService {
         // The positions that left with this gate-out (same container, same time).
         const left = await this.leftWith(tx, c, companyId);
         let mayNeedCorrecting = false;
+        let takenBack = false;
         for (const m of left) {
           const owed = m.shipmentId ? await shipmentOutboxRepository.cancelForStamps(tx, m.id, companyId, [CONTAINER_GATE_OUT_STAMP]) : [];
           const inFlight = (r: (typeof owed)[number]) => r.status === "pending" && !!r.lockedUntil && r.lockedUntil.getTime() > Date.now();
@@ -1356,16 +1492,14 @@ class ContainerService {
           if (owed.some((r) => (r.status === "pending" && !inFlight(r)) || r.status === "failed")) {
             mEvents.push({ kind: "shipmentUpdateCancelled", label: "Shipment update cancelled — the container gate-out was voided", at, by, detail: "warehouse released date" });
           }
-          if (owed.some((r) => r.status === "sent") || owed.some(inFlight)) {
-            mayNeedCorrecting = true;
-            mEvents.push({
-              kind: "shipmentMayNeedCorrecting",
-              label: "Shipment may need correcting",
-              at,
-              by,
-              detail: "its warehouse released date was set from the container gate-out and is not changed back — correct it in Shipments if needed",
-            });
-          }
+          // The day this gate-out wrote to the shipment is taken back by the gate itself (Test Council S3-04,
+          // voidTakeBack); one on its way at this moment is taken back when it lands (shipmentOutbox.service).
+          // (Only for a company that works in Warehouse Concept; for any other nothing changes there - review, Minor 2.)
+          const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "released", "the container gate-out", at, by);
+          mEvents.push(...day.events);
+          if (day.takesBack) takesBack.add(m.shipmentId!);
+          if (day.notChanged) mayNeedCorrecting = true;
+          else if (day.events.length) takenBack = true;
           const row = await gateMovementRepository.conditionalUpdate(
             m.id,
             companyId,
@@ -1378,6 +1512,11 @@ class ContainerService {
           // Back in the warehouse: the stock line (and bonded entry) open again.
           await syncStockForMovement(tx, companyId, m.id, { by, why: `gate-out of container ${c.number} voided: ${why}` });
         }
+        if (takenBack) {
+          notice = "The warehouse released date this gate-out set on the houses' shipments is taken back by the gate — nothing to correct in Shipments.";
+          events.push({ kind: "shipmentDayTakeBack", label: "Shipments' warehouse released date is taken back", at, by, detail: "the released dates this gate-out sent are emptied on the shipments, unless a shipment holds another day by now" });
+        }
+        // A company that does not work in Warehouse Concept: nothing is changed on its shipments, as before (review, Minor 2).
         if (mayNeedCorrecting) {
           notice = "Shipments already updated from this gate-out are not changed back — check their warehouse released date in Shipments.";
           events.push({ kind: "shipmentMayNeedCorrecting", label: "Shipments may need correcting", at, by, detail: "released dates already sent are not changed back" });
@@ -1387,6 +1526,8 @@ class ContainerService {
       const row = await containerRepository.conditionalUpdate(tx, id, companyId, set, events, sql`date_trunc('milliseconds', ${columnSql}) = ${value.toISOString()}::timestamptz`);
       if (!row) throw APIError.aborted("The container changed meanwhile — reload and try again");
     });
+    // The days go back at once; what fails is retried by the outbox and shown on the records.
+    if (takesBack.size) await deliverDue({ shipmentIds: [...takesBack] }).catch(() => undefined);
     return { container: await this.detail(id, companyId), notice };
   }
 

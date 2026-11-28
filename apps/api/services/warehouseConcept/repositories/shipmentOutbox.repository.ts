@@ -128,12 +128,51 @@ class ShipmentOutboxRepository extends OutboxRepository<typeof shipmentOutboxTab
     return rows.map((r) => r.day).filter(Boolean);
   }
 
+  /**
+   * The Warehouse Released days this record's own "released" rows still wait to send (pending, tried or not): a
+   * manager's real release time counts them with the days sent (Test Council S3-11 - a row waiting behind an
+   * older update of its shipment had no try yet, so the new day was never queued and the old one went out).
+   */
+  async waitingReleasedDays(companyId: string, movementId: string): Promise<string[]> {
+    const day = sql<string>`${o.payload}->>'warehouseReleasedDate'`;
+    const rows = await db
+      .selectDistinct({ day })
+      .from(o)
+      .where(and(eq(o.companyId, companyId), eq(o.movementId, movementId), eq(o.kind, "released"), eq(o.status, "pending"), isNull(o.deletedAt), sql`${day} IS NOT NULL`));
+    return rows.map((r) => r.day).filter(Boolean);
+  }
+
   /** A "released" row whose day Shipments kept (a day set there): marked so it never counts as the gate's day. */
   async markDayKept(id: string, companyId: string): Promise<void> {
     await db
       .update(o)
       .set({ payload: sql`${o.payload} || '{"dayKept":"true"}'::jsonb` })
       .where(and(eq(o.id, id), eq(o.companyId, companyId)));
+  }
+
+  /** Rows whose day a void takes back (Test Council S3-04, services/voidTakeBack): marked, so a later void does not take it back again. */
+  async markTakenBack(tx: Tx, ids: string[], companyId: string): Promise<void> {
+    if (!ids.length) return;
+    await tx
+      .update(o)
+      .set({ payload: sql`${o.payload} || '{"takenBack":"true"}'::jsonb` })
+      .where(and(inArray(o.id, ids), eq(o.companyId, companyId)));
+  }
+
+  /**
+   * A take-back that emptied nothing (the shipment holds another day, or a record of it stands stamped again):
+   * settled as not needed, not as sent - a row sent counts as the newer value of its kind (wholeValueKinds),
+   * and this one wrote nothing.
+   */
+  async settleNotNeeded(id: string, companyId: string, attempts: number, note: string): Promise<boolean> {
+    // Only by the delivery that still holds the row, as markSent (review, Minor 6): a second delivery of a
+    // take-back the first one already settled found the day "empty already" and wrote that over its success.
+    const rows = await db
+      .update(o)
+      .set({ status: "cancelled", lockedUntil: null, lastError: note, updatedAt: new Date() })
+      .where(and(eq(o.id, id), eq(o.companyId, companyId), eq(o.attempts, attempts), eq(o.status, "pending")))
+      .returning({ id: o.id });
+    return rows.length > 0;
   }
 
   async openForMovements(movementIds: string[], companyId: string) {

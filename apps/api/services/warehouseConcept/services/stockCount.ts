@@ -67,6 +67,31 @@ export function lineOfScan(lines: readonly CountableLine[], code: string, moveme
   return (c && onHand.find((l) => l.job.trim().toUpperCase() === c)) || null;
 }
 
+// ---- a job with more than one stock line (Test Council S5-20) ----
+// A job that came in two deliveries has two stock lines. A typed job number always meant the first:
+// the second scan replaced the first, one line was listed missing and the other moved to the wrong place.
+
+/** The lines on hand a typed code may stand for: every line on hand of that job. */
+export function linesOfCode(lines: readonly CountableLine[], code: string): CountableLine[] {
+  const c = code.trim().toUpperCase();
+  return c ? lines.filter((l) => lineOnHand(l) && l.job.trim().toUpperCase() === c) : [];
+}
+
+/**
+ * Of several lines of one job, the one a typed job number means: the one recorded at the place given;
+ * else the only one this count has not scanned yet. Null when it cannot be told - the counter is asked.
+ */
+export function lineOfJob(candidates: readonly CountableLine[], location: string, scannedLineIds: ReadonlySet<string>): CountableLine | null {
+  const here = candidates.filter((l) => normalizeLocation(l.location) === normalizeLocation(location));
+  if (here.length === 1) return here[0]!;
+  const left = candidates.filter((l) => !scannedLineIds.has(l.id));
+  return left.length === 1 ? left[0]! : null;
+}
+
+/** What the counter is told when a typed job number could be several lines. */
+export const severalLinesWords = (candidates: readonly CountableLine[]): string =>
+  `${candidates[0]?.job.trim() ?? "This job"} has ${candidates.length} stock lines on hand (${candidates.map((l) => l.location.trim() || "no place").join(", ")}): scan the label of the one you count, or type the job number at the place the line is recorded in.`;
+
 /** Why this scan cannot be kept, or null. */
 export function scanRefusal(input: { code?: string | null; location?: string | null }, finished: boolean): string | null {
   if (finished) return "This count is finished: start a new one.";
@@ -127,6 +152,53 @@ export function countSummary(count: { expected: readonly StockCountExpected[]; l
     unknown: of("unknown"),
     missing: count.expected.filter((e) => !scanned.has(e.lineId)),
   };
+}
+
+// ---- missing after a finished count (Test Council S5-Q5, answer (c)) ----
+// A line a finished count did not find was only listed on that count: it stayed on hand, releasable,
+// and nobody was asked to look. Managers now get the list - each line a finished count missed that is
+// still on hand and that no later count found - to find it or to confirm it gone. Nothing is held yet
+// (answer (b), a "Missing" exception, waits until a few counts show how often a scan is simply missed).
+
+/** A stock line a finished count did not find, for the managers' list. */
+export interface MissingAfterCount {
+  lineId: string;
+  movementId: string | null;
+  job: string;
+  customer: string;
+  pieces: number;
+  /** Where the line is recorded now. */
+  location: string;
+  /** The count that missed it: its zone ("" = every location), when it was finished and by whom. */
+  countId: string;
+  zone: string;
+  finishedAt: string;
+  finishedBy: string;
+}
+
+/**
+ * The lines still missing: for each finished count, newest first, what it expected and never scanned -
+ * left out once the line is no longer on hand, or a count finished later scanned it. A line missed by
+ * several counts is listed once, by the newest.
+ */
+export function missingAfterCounts(
+  counts: readonly { id: string; zone: string; finishedAt: Date | null; finishedBy: string; expected: readonly StockCountExpected[]; lines: readonly StockCountLine[] }[],
+  onHand: readonly CountableLine[],
+): MissingAfterCount[] {
+  const finished = counts.filter((c): c is (typeof counts)[number] & { finishedAt: Date } => !!c.finishedAt).sort((a, b) => b.finishedAt.getTime() - a.finishedAt.getTime());
+  const here = new Map(onHand.filter(lineOnHand).map((l) => [l.id, l]));
+  const foundLater = new Set<string>();
+  const out = new Map<string, MissingAfterCount>();
+  for (const c of finished) {
+    for (const e of countSummary(c).missing) {
+      const line = here.get(e.lineId);
+      if (!line || foundLater.has(e.lineId) || out.has(e.lineId)) continue;
+      out.set(e.lineId, { lineId: e.lineId, movementId: line.movementId, job: line.job, customer: line.customer, pieces: line.pieces, location: line.location.trim(), countId: c.id, zone: c.zone, finishedAt: c.finishedAt.toISOString(), finishedBy: c.finishedBy });
+    }
+    // What this count scanned was found at its time: an older count's "missing" of the same line is over.
+    for (const l of c.lines) if (l.lineId) foundLater.add(l.lineId);
+  }
+  return [...out.values()];
 }
 
 /** The places a finished count writes: each line found away from its recorded place - moved within the zone, or found extra. */

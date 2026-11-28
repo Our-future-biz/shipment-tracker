@@ -12,7 +12,7 @@ import { Badge, errorMessage } from "@/app/warehouse-concept/gate-log/_lib/gate"
 import { btnDefault, btnPrimary } from "@/app/warehouse-concept/gate-log/_components/job/fields";
 import { ReasonModal } from "@/app/warehouse-concept/gate-log/_components/job/ReleaseGatesPanel";
 import { MRN_PLACEHOLDER } from "@/app/warehouse-concept/gate-log/_lib/customsMrn";
-import { CUSTOMS_UNLOAD_HOWS, CUSTOMS_UNLOAD_LABEL, customsUnloadProblem, kgWords, sealDiffers, type CustomsUnloadDraft } from "@/app/warehouse-concept/_lib/containerSeam";
+import { CUSTOMS_UNLOAD_HOWS, CUSTOMS_UNLOAD_LABEL, customsUnloadProblem, kgWords, papersSealNow, sealDiffers, type CustomsUnloadDraft } from "@/app/warehouse-concept/_lib/containerSeam";
 import { Card } from "../tabs/shared";
 
 // Where the box meets the warehouse (Owl Council 2, step 10): the customs step before an import box
@@ -26,8 +26,11 @@ const EMPTY_UNLOAD: CustomsUnloadDraft = { how: "", t1Mrn: "", sealArrived: "", 
 /** "How did customs let us unload this box?" - on the container page and in floor mode. */
 export function CustomsUnloadModal({ c, open, saving, onClose, onSubmit }: { c: WarehouseContainer; open: boolean; saving: boolean; onClose: () => void; onSubmit: (d: CustomsUnloadDraft) => Promise<unknown> }) {
   const [d, setD] = useState<CustomsUnloadDraft>(EMPTY_UNLOAD);
-  const problem = customsUnloadProblem(d, c.seal);
-  const differs = sealDiffers(c.seal, d.sealArrived);
+  // The seal on the papers is never shown here (Test Council S5-03): the clerk types what is on the door, and it is
+  // compared after - against the master job's line as it is now, for a box made from one.
+  const papers = papersSealNow(c);
+  const problem = customsUnloadProblem(d, papers);
+  const differs = sealDiffers(papers, d.sealArrived);
   const set = (patch: Partial<CustomsUnloadDraft>) => setD((x) => ({ ...x, ...patch }));
   return (
     <Modal
@@ -58,8 +61,8 @@ export function CustomsUnloadModal({ c, open, saving, onClose, onSubmit }: { c: 
       </Radio.Group>
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="flex flex-col gap-1">
-          <span className={LABEL_TEXT}>Seal on the door</span>
-          <Input aria-label="Seal as it arrived on the door" maxLength={50} className="tabular-nums" placeholder={c.seal ? `papers: ${c.seal}` : 'or "none"'} value={d.sealArrived} onChange={(e) => set({ sealArrived: e.target.value })} />
+          <span className={LABEL_TEXT}>Seal on the door (read it off the door)</span>
+          <Input aria-label="Seal as it arrived on the door" maxLength={50} className="tabular-nums" placeholder={'or "none" when it came unsealed'} value={d.sealArrived} onChange={(e) => set({ sealArrived: e.target.value })} />
         </label>
         <label className="flex flex-col gap-1">
           <span className={LABEL_TEXT}>T1 MRN (when it came under a T1)</span>
@@ -68,7 +71,7 @@ export function CustomsUnloadModal({ c, open, saving, onClose, onSubmit }: { c: 
       </div>
       {differs && (
         <p className="mb-0 mt-2 text-[13px] font-semibold text-red-600">
-          The seal on the door is not the one on the papers ({c.seal}). Tell customs before anything is unloaded.
+          The seal on the door is not the one on the papers. Check the door again, then tell customs before anything is unloaded.
         </p>
       )}
       <label className="mt-3 flex flex-col gap-1">
@@ -101,7 +104,8 @@ export function CustomsStepCard({ c, api, manager }: { c: WarehouseContainer; ap
           <div className="mt-1 flex flex-wrap gap-x-4 text-slate-700">
             <span>
               Seal on the door <span className={`${REF} font-semibold`}>{c.customs.sealArrived}</span>
-              {c.seal ? <span className={HINT}> · papers {c.seal}</span> : null}
+              {/* The papers seal as it stood when the step was recorded: a later edit does not change what was compared. */}
+              {(c.customs.sealOnPapers ?? c.seal) ? <span className={HINT}> · papers {c.customs.sealOnPapers ?? c.seal}</span> : null}
             </span>
             {c.customs.t1Mrn && (
               <span>
@@ -118,7 +122,7 @@ export function CustomsStepCard({ c, api, manager }: { c: WarehouseContainer; ap
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-[13px] text-slate-700">Who let us unload, the T1 it came under, and the seal as it arrived on the door against the seal on the papers{c.seal ? ` (${c.seal})` : ""}.</span>
+          <span className="text-[13px] text-slate-700">Who let us unload, the T1 it came under, and the seal as it arrived on the door — it is compared with the seal on the papers once it is typed.</span>
           <button type="button" className={btnPrimary} disabled={!!c.gateOutAt} onClick={() => setOpen(true)}>
             Record the customs step…
           </button>
@@ -232,17 +236,18 @@ export function VgmCard({ c, api }: { c: WarehouseContainer; api: Api }) {
 }
 
 /** What the export box may not leave without (the gate-out dialog and the container page). */
-export function GateOutIssues({ issues, manager }: { issues: string[]; manager: boolean }) {
+export function GateOutIssues({ issues, manager, what = "leave" }: { issues: string[]; manager: boolean; /** The close is held the same way by a stuffed house off the box's sailing (Test Council S5-05). */ what?: "leave" | "close" }) {
   if (!issues.length) return null;
+  const go = what === "close" ? "close it" : "let it go";
   return (
     <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800">
-      <div className="font-semibold">Not ready to leave:</div>
+      <div className="font-semibold">{what === "close" ? "Not ready to close:" : "Not ready to leave:"}</div>
       <ul className="m-0 mt-1 list-disc pl-5">
         {issues.map((i) => (
           <li key={i}>{i}</li>
         ))}
       </ul>
-      <div className="mt-1 text-[12px]">{manager ? "You can let it go anyway with a reason, kept in its history." : "A manager can let it go anyway with a reason."}</div>
+      <div className="mt-1 text-[12px]">{manager ? `You can ${go} anyway with a reason, kept in its history.` : `A manager can ${go} anyway with a reason.`}</div>
     </div>
   );
 }
@@ -261,6 +266,12 @@ export function MasterJobLine({ c, api }: { c: WarehouseContainer; api: Api }) {
       </Link>
       {!mj.line && <Badge tone="a" title="The master job no longer lists this container, or could not be read">not on the master job</Badge>}
       {c.closedAt && c.seal && c.masterSealSent === c.seal.trim() && <span className={HINT}>· seal sent back</span>}
+      {/* The seal on the Master Job now is another than the box's (Test Council S5-10): changed there since it was copied or sent. */}
+      {mj.line && mj.line.sealNumber.trim() && sealDiffers(mj.line.sealNumber, c.seal) && (
+        <Badge tone="a" title={c.direction === "Loading" ? "The master job's line names another seal than the one recorded at the close" : "The master job's line names another seal than this container's papers seal — the customs step compares the door with the master job's"}>
+          master job now says seal {mj.line.sealNumber.trim()}
+        </Badge>
+      )}
       {sealOwed && (
         <button
           type="button"

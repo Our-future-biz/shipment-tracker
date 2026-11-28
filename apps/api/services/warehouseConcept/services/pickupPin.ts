@@ -74,7 +74,18 @@ export type PickupData = {
   pinCreatedAt: string;
   pinCreatedBy: string;
   rows: PickupRow[];
+  /** Who takes the cargo from the warehouse (Test Council S5-02): the customer, we deliver it, or "" while not said. */
+  collection: "customer" | "us" | "";
 };
+
+/** The choice of who collects as a pick-up save may send it; undefined when it sends none (the stored one stays). */
+export function pickupCollectionFromInput(data: unknown): "customer" | "us" | "" | undefined | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return undefined;
+  const v = (data as Record<string, unknown>).collection;
+  if (v === undefined) return undefined;
+  // Null: sent, but not one of the three.
+  return v === "customer" || v === "us" || v === "" ? v : null;
+}
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
@@ -118,6 +129,7 @@ export function readPickup(data: unknown): PickupData {
     pinCreatedAt: str(d.pinCreatedAt),
     pinCreatedBy: str(d.pinCreatedBy),
     rows: parsePickupRows(d.rows),
+    collection: d.collection === "customer" || d.collection === "us" ? d.collection : "",
   };
 }
 

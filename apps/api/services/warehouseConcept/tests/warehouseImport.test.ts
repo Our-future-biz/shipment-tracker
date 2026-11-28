@@ -123,11 +123,15 @@ describe("refresh from shipment", () => {
     await gateMovementService.setReleaseGate(id, c, user, "Charges", false);
 
     shipmentData.set(s, { customer: "New Customer", loadType: "Full Load", freightMode: "Sea Freight", customsProcedure: "T1", customsStatus: "Customs Cleared/Released", mrn: "26CZ51000012345678" });
-    const { movement, changed } = await warehouseImportService.refreshFromShipment(id, c, user);
+    const { movement, changed, differs } = await warehouseImportService.refreshFromShipment(id, c, user);
     // (Cleared with the declaration's MRN on the shipment: the record takes it as its release MRN, Owl Council 2, C3.)
-    expect(changed).toEqual(expect.arrayContaining(["customer", "load type", "freight mode", "customs status", "customs mode", "release MRN"]));
+    expect(changed).toEqual(expect.arrayContaining(["customer", "load type", "freight mode", "customs status", "release MRN"]));
     expect(movement.departureMrn).toBe("26CZ51000012345678");
-    expect(movement).toMatchObject({ customer: "New Customer", operationType: "FCL stripping", customsMode: "T1", customsStatus: "Customs Cleared/Released" });
+    // Test Council S3-Q2 (b) - this test pinned Refresh copying the procedure: the shipment's T1 is not put on the
+    // record by a Refresh (any user's); it is kept, said, and a manager's to change with a reason.
+    expect(changed).not.toContain("customs mode");
+    expect(differs).toEqual(["customs procedure: gate SCP, shipment T1 (a manager changes it here, with a reason)"]);
+    expect(movement).toMatchObject({ customer: "New Customer", operationType: "FCL stripping", customsMode: "SCP", customsStatus: "Customs Cleared/Released" });
     expect(movement.releaseGates.find((g) => g.g === "Customs")).toMatchObject({ s: "OK" });
     // The Pick-up PIN line is kept, the FCL lines are new.
     expect(movement.releaseGates.map((g) => g.g)).toEqual(expect.arrayContaining(["Delivery order + PIN from carrier", "Interchange signed", "Pick-up PIN verified"]));

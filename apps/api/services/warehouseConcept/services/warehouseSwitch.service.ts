@@ -3,8 +3,10 @@ import { businessDay } from "../../../lib/businessDate";
 import { warehouseSwitchRepository } from "../repositories/warehouseSwitch.repository";
 import { warehouseTaskRepository } from "../repositories/warehouseTask.repository";
 import type { SwitchEvent } from "../schemas/warehouseSwitch.schema";
-import { LIVE_SWITCH, switchRefusal, warehouseSwitched, type WarehouseSwitch } from "./switchOver";
+import { LIVE_SWITCH, switchPositions, switchRefusal, warehouseSwitched, type SwitchPositions, type WarehouseSwitch } from "./switchOver";
 import { userName } from "./users";
+import { gateMovementRepository } from "../repositories/gateMovement.repository";
+import { switchOffRefusal } from "../../../lib/switchOff";
 
 /** A company's switch as the screens read it. */
 export interface WarehouseSwitchItem extends WarehouseSwitch {
@@ -14,6 +16,8 @@ export interface WarehouseSwitchItem extends WarehouseSwitch {
   updatedAt: string | null;
   /** Its changes, newest first. */
   events: SwitchEvent[];
+  /** The company's positions that still hold or expect cargo: shown before the switch is changed. */
+  positions: SwitchPositions;
 }
 
 // The switch is asked on every call to the module (its guard), so it is kept for a short while per
@@ -46,6 +50,7 @@ class WarehouseSwitchService {
       updatedBy: row?.updatedBy ?? "",
       updatedAt: row ? row.updatedAt.toISOString() : null,
       events: [...(row?.events ?? [])].reverse(),
+      positions: switchPositions(await gateMovementRepository.openCountsByStatus(companyId)),
     };
   }
 
@@ -57,6 +62,21 @@ class WarehouseSwitchService {
     if (refusal) throw APIError.invalidArgument(refusal);
     const note = (input.note ?? "").trim();
     if (note.length > 500) throw APIError.invalidArgument("The note is too long (at most 500 characters)");
+    // Back to Live with the company set to the Concept: it takes a reason (Test Council X-Q1 c / S4-13) -
+    // positions holding stock close to its people, and what phones still hold can no longer be sent.
+    const stored = await warehouseSwitchRepository.find(companyId);
+    const offRefusal = switchOffRefusal(stored?.mode === "concept", values.mode === "live", note, "the company goes back to the live Warehouse");
+    if (offRefusal) throw APIError.invalidArgument(offRefusal);
+    // A cut-over day moved from a day that has come to one still to come closes the module and lifts the
+    // fence exactly as "back to Live" does, until that day (review of fix step 4): it takes a reason too.
+    const today = businessDay(new Date());
+    const laterRefusal = switchOffRefusal(
+      !!stored && warehouseSwitched({ mode: stored.mode, cutoverDay: stored.cutoverDay }, today),
+      values.mode === "concept" && !warehouseSwitched({ mode: "concept", cutoverDay: values.cutoverDay }, today),
+      note,
+      "the cut-over day moves to a day still to come (until then the company is back in the live Warehouse)",
+    );
+    if (laterRefusal) throw APIError.invalidArgument(laterRefusal);
     const by = await userName(userId);
     const mode = values.mode as "live" | "concept";
     // Back to Live has no day to wait for.

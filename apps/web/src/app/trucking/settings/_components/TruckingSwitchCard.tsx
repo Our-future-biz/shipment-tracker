@@ -78,7 +78,7 @@ export function TruckingSwitchCard() {
   const dirty =
     mode !== current.mode ||
     (mode === "on" && (cutoverDay !== current.cutoverDay || !sameSet(pilot, current.pilot.map((p) => p.id)) || !sameSet(financeOnPilot(finance, pilot), current.finance.map((p) => p.id))));
-  const warning = switchSaveWarning(current, { mode, cutoverDay, pilot, everyone });
+  const warning = switchSaveWarning(current, { mode, cutoverDay, pilot, everyone, note });
   const gone = current.pilot.filter((p) => p.gone);
   const financeNow = financeLine(current);
 
@@ -98,7 +98,8 @@ export function TruckingSwitchCard() {
         Superadmins always get in, to set up the pilot hauliers, the customers&apos; prices and the service levels before the day. Name everyone who books, prices road quotes or looks after
         hauliers, and the finance people: {FINANCE_WORK} are Trucking pages, open to pilot people only. Accounts Payable (it shows the haulier invoices, and acts on none) and
         the haulier role in the Customer Database follow the company, not the list. A job opened before the cut-over day finishes the old way. Switching off
-        closes Trucking to the company&apos;s people again; nothing recorded is lost, and the pilot people and the cut-over day are kept for switching on again.
+        closes Trucking to the company&apos;s people again; nothing recorded is lost, and the pilot people and the cut-over day are kept for switching on again. A change takes effect
+        within 30 seconds; open screens follow within 5 minutes, or when they are looked at again.
       </p>
       {superadmin ? (
         <div className="flex items-end gap-3 flex-wrap">

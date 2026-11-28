@@ -1,0 +1,176 @@
+import type { GateEvent } from "../schemas/gateMovement.schema";
+import type { NewShipmentOutboxRecord, ShipmentOutboxRecord } from "../schemas/shipmentOutbox.schema";
+
+// A voided stamp takes back the day it wrote to the shipment (Test Council S3-04). A void used to leave the
+// day there and say "correct it in Shipments" - but on a job whose warehouse work is in Warehouse Concept
+// Shipments refuses every person's change of Warehouse Received / Released (its fence), so the shipment
+// showed cargo received or released that was not, for good when the stamp was on the wrong job.
+// Now the void queues the correction itself, through the gate's shipment outbox like the day was sent:
+//   - only for a company that works in Warehouse Concept: for any other the shipment's days are a
+//     person's to set in Shipments, and a void changes nothing there (review of fix step 4, Minor 2);
+//   - only a day this stamp's own update wrote (a row sent, or tried and then cancelled or failed -
+//     it may have written; not one whose day Shipments kept);
+//   - sent as the manager who voided, to Shipments' own endpoint for it, which empties the day only
+//     while the shipment still holds exactly that day AND its history shows the gate's delivery wrote
+//     it since the stamp (`since`) - a day another stamp set meanwhile, or one a person typed, stays;
+//   - while a record of the shipment stands received / released again (stamped anew, or another
+//     position of the same shipment) nothing is emptied: the day on the shipment is a standing
+//     stamp's. A released day that is still the voided one is then set to the standing release's.
+// The row reuses the kinds "received" / "released" (no new kind, no migration) and is told apart by its
+// payload (`takeBack`: the day) and its stamp ("void", which no later void cancels). Pure.
+
+export type TakeBackKind = "received" | "released";
+
+/** The stamp of a take-back row: none of the gate's stamps, so a later void never cancels it. */
+export const TAKE_BACK_STAMP = "void";
+
+const DAY_KEY = { received: "warehouseReceivedDate", released: "warehouseReleasedDate" } as const;
+const WHAT = { received: "warehouse received date", released: "warehouse released date" } as const;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+type Row = Pick<ShipmentOutboxRecord, "kind" | "payload">;
+
+/** A row that takes a day back, not one that sets it. */
+export const isTakeBackRow = (row: Row): boolean => (row.kind === "received" || row.kind === "released") && DAY.test(row.payload.takeBack ?? "");
+
+/** The day a take-back row takes back, and which. */
+export const takeBackOf = (row: Row): { which: TakeBackKind; day: string } => ({ which: row.kind as TakeBackKind, day: row.payload.takeBack ?? "" });
+
+/** What a take-back row sends, in words (the record's "Shipment updated: …" / "Shipment not updated: …" lines). */
+export const takeBackWhat = (row: Row): string => `${WHAT[row.kind as TakeBackKind]} taken back`;
+
+/**
+ * The day a row set on the shipment when it was sent; null for a row that set none (a plate alone, a day
+ * Shipments kept, a take-back) and for one an earlier void already took back (`takenBack`).
+ */
+export function dayWritten(row: Row): { which: TakeBackKind; day: string } | null {
+  if (row.kind !== "received" && row.kind !== "released") return null;
+  if (isTakeBackRow(row) || row.payload.dayKept === "true" || row.payload.takenBack === "true") return null;
+  const day = (row.payload[DAY_KEY[row.kind]] ?? "").trim().slice(0, 10);
+  return DAY.test(day) ? { which: row.kind, day } : null;
+}
+
+/**
+ * The day a voided stamp's rows left on the shipment: the latest of its rows that were sent and set a day. Null
+ * when none did (nothing reached the shipment, or only a plate).
+ */
+export function dayToTakeBack(
+  owed: (Row & Pick<ShipmentOutboxRecord, "id" | "status" | "createdAt"> & Partial<Pick<ShipmentOutboxRecord, "attempts" | "lockedUntil">>)[],
+  now = new Date(),
+): TakeBack | null {
+  // Being sent at this very moment: taken back when it lands (shipmentOutbox.service), not here.
+  const inFlight = (r: (typeof owed)[number]) => r.status === "pending" && !!r.lockedUntil && r.lockedUntil.getTime() > now.getTime();
+  // Sent - or tried and not settled as sent (waiting for another try, failed, cancelled by an earlier void): Shipments
+  // may have written the day while its answer was lost, as sentReleasedDays counts it (review, Minor 3). Shipments
+  // then decides: it empties only a day its history shows the gate wrote.
+  const wrote = owed
+    .filter((r) => dayWritten(r) && !inFlight(r) && (r.status === "sent" || (r.attempts ?? 0) > 0))
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  const sent = wrote.filter((r) => r.status === "sent");
+  const last = sent.at(-1) ?? wrote.at(-1);
+  const written = last ? dayWritten(last) : null;
+  if (!written) return null;
+  return { ...written, rowIds: wrote.map((r) => r.id), since: wrote[0]!.createdAt.toISOString(), ...(sent.length ? {} : { maybe: true }) };
+}
+
+/** What a void takes back: the day, the rows that wrote it, since when, and whether it is only maybe on the shipment. */
+export interface TakeBack {
+  which: TakeBackKind;
+  day: string;
+  rowIds: string[];
+  /** When the first of those rows was queued: Shipments empties only a day written since then. */
+  since: string;
+  /** No row was settled as sent: the day may never have reached the shipment, so finding none is not worth a line. */
+  maybe?: boolean;
+}
+
+/** The outbox row that takes the day back, sent as the one who voided. */
+export function takeBackRow(
+  m: { companyId: string; id: string; shipmentId: string },
+  take: { which: TakeBackKind; day: string; since?: string; maybe?: boolean },
+  actor: { userId: string; role: string },
+): NewShipmentOutboxRecord {
+  const payload = { takeBack: take.day, ...(take.since ? { since: take.since } : {}), ...(take.maybe ? { maybe: "true" } : {}) };
+  return { companyId: m.companyId, movementId: m.id, shipmentId: m.shipmentId, kind: take.which, stamp: TAKE_BACK_STAMP, payload, actingUserId: actor.userId, actingRole: actor.role };
+}
+
+/** The day a standing record's own stamp gave the shipment's Warehouse Released: the day (Prague) of its WH release, or of the container it left in. */
+export function standingReleasedDay(m: { impRelease?: Date | null; leftAt?: Date | null }, dayOf: (d: Date) => string): string {
+  const at = m.impRelease ?? m.leftAt ?? null;
+  return at ? dayOf(at) : "";
+}
+
+/** What a record's stamps say now: its cargo stands received (a receipt, a tally, an inbound gate-in) / released (the WH release, gone in a container). */
+export function stampStands(
+  which: TakeBackKind,
+  m: { visit?: string | null; gateIn?: Date | null; receivedAt?: Date | null; impRelease?: Date | null; leftAt?: Date | null },
+): boolean {
+  return which === "released" ? !!(m.impRelease || m.leftAt) : !!(m.receivedAt || (m.visit !== "výdej" && m.gateIn));
+}
+
+const dmy = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`;
+
+/** The record's History line of a void that queues the take-back, and what the manager is told. */
+export function takeBackQueued(take: { which: TakeBackKind; day: string }, from: string, at: string, by: string): { event: GateEvent; notice: string } {
+  const what = WHAT[take.which];
+  return {
+    event: {
+      kind: "shipmentDayTakeBack",
+      label: `Shipment's ${what} is taken back`,
+      at,
+      by,
+      detail: `${dmy(take.day)} was set from ${from} — the gate empties it on the shipment, unless the shipment holds another day by now`,
+    },
+    notice: `The shipment's ${what} (${dmy(take.day)}) was set from ${from}: the gate takes it back on the shipment — nothing to correct in Shipments.`,
+  };
+}
+
+/** How a take-back ended, for the record's History. */
+export type TakeBackResult =
+  | { takenBack: true }
+  | { takenBack: false; holds: string; typed?: boolean }
+  /** `setTo`: the shipment still held the voided day, and now holds the standing release's own. */
+  | { takenBack: false; stands: string; setTo?: string };
+
+export function takeBackSettledEvent(take: { which: TakeBackKind; day: string }, result: TakeBackResult, at: string): GateEvent {
+  const what = WHAT[take.which];
+  if (result.takenBack) return { kind: "shipmentUpdated", label: `Shipment updated: ${what} taken back`, at, by: "Shipments", detail: `was ${dmy(take.day)} · emptied` };
+  const why =
+    "stands" in result
+      ? result.setTo
+        ? `${result.stands} — the shipment now holds its day, ${dmy(result.setTo)}, not the voided stamp's ${dmy(take.day)}`
+        : `${result.stands} — its day stays on the shipment`
+      : result.typed
+        ? `the shipment's ${dmy(result.holds)} was set in Shipments, not by this stamp — a void leaves it`
+        : result.holds
+          ? `the shipment holds ${dmy(result.holds)} now, not the voided stamp's ${dmy(take.day)}`
+          : `the shipment's ${what} is empty already`;
+  return { kind: "shipmentDayKept", label: `Shipment's ${what} not taken back`, at, by: "Shipments", detail: why };
+}
+
+/**
+ * A take-back that emptied nothing and is not worth a History line (review, Minors 3 and 6): the day was only maybe
+ * on the shipment (its row was never settled as sent) and the shipment does not hold it.
+ */
+export const quietTakeBack = (row: Row, result: TakeBackResult): boolean => row.payload.maybe === "true" && !result.takenBack && "holds" in result && !result.typed;
+
+/**
+ * What a void leaves on the record when the company does not work in Warehouse Concept (review, Minor 2): the
+ * shipment's days are a person's there, so the void changes nothing and says so, as it did before fix step 4.
+ */
+export function notChangedBack(which: TakeBackKind, from: string, at: string, by: string): { event: GateEvent; notice: string } {
+  const what = WHAT[which];
+  return {
+    event: { kind: "shipmentMayNeedCorrecting", label: "Shipment may need correcting", at, by, detail: `its ${what} was set from ${from} and is not changed back — correct it in Shipments if needed` },
+    notice: `The shipment is not changed back — its ${what} was (or is being) set from ${from}. Check it in Shipments and correct it if needed.`,
+  };
+}
+
+/** A day on its way at the moment of a void, for a company that works in Warehouse Concept: taken back when it lands. */
+export function takenBackWhenItLands(which: TakeBackKind, from: string, at: string, by: string): { event: GateEvent; notice: string } {
+  const what = WHAT[which];
+  return {
+    event: { kind: "shipmentDayTakeBack", label: `Shipment's ${what} is taken back`, at, by, detail: `it was being sent from ${from} at the moment of the void — if it reaches the shipment, the gate takes it back` },
+    notice: `The shipment's ${what} was being sent from ${from} at the moment of the void — if it reaches the shipment, the gate takes it back.`,
+  };
+}

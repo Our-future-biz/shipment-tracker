@@ -4,6 +4,7 @@ import { gateMovementService } from "../services/gateMovement.service";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { warehouseImportService } from "../services/warehouseImport.service";
 import { gatePeopleService } from "../services/gatePeople.service";
+import { gateExceptionService } from "../services/gateException.service";
 import { warehouseService } from "../services/warehouse.service";
 import { warehouseTaskRepository } from "../repositories/warehouseTask.repository";
 import { normalizedOwner, OLD_WALK_IN_OWNER, ownerFromRequest } from "../services/shipmentOwner";
@@ -102,6 +103,67 @@ describe("shipment owner on gate records", () => {
     shipmentData.set(shipmentId, { personInCharge: "petr.svoboda@example.cz" });
     const { movement } = await warehouseImportService.refreshFromShipment(r!.movementId!, c, user);
     expect(movement.shipmentOwner).toBe("petr.svoboda@example.cz");
+  });
+});
+
+// Test Council S3-02: the Shipment Owner resolves the record's exception holds (W4), yet anybody at the gate could
+// pick himself as owner, with no History line, and lift a damage hold.
+describe("who changes the Shipment Owner", () => {
+  const clerk = USERS[1]!; // Petr Svoboda, at the gate
+
+  it("on a record linked to a shipment only a manager does, and the change is in the History", async () => {
+    const c = company();
+    const shipmentId = randomUUID();
+    shipmentData.set(shipmentId, { personInCharge: "lukas.novak@example.cz" });
+    const [r] = await warehouseImportService.importShipments(c, user, [shipmentId]);
+    const id = r!.movementId!;
+    await gateExceptionService.create(id, c, clerk.id, { type: "Damaged", pieces: 3, note: "forks through the carton", source: "manual" });
+    const held = await gateMovementService.get(id, c);
+    // The clerk is not the owner: he does not resolve the hold ...
+    await expect(gateExceptionService.resolve(id, held.exceptions[0]!.id, c, clerk.id, "looks fine", "user")).rejects.toMatchObject({ code: "permission_denied" });
+    // ... and no longer makes himself the owner to do it.
+    await expect(gateMovementService.update(id, c, clerk.id, { shipmentOwner: clerk.email }, "user")).rejects.toMatchObject({
+      code: "permission_denied",
+      message: expect.stringMatching(/^The Shipment Owner of a record with an open exception hold is changed by a manager/),
+    });
+    expect((await gateMovementService.get(id, c)).shipmentOwner).toBe("lukas.novak@example.cz");
+    await expect(gateExceptionService.resolve(id, held.exceptions[0]!.id, c, clerk.id, "looks fine", "user")).rejects.toMatchObject({ code: "permission_denied" });
+    // The owner sent back as it is, with another field, is no change.
+    await expect(gateMovementService.update(id, c, clerk.id, { shipmentOwner: "lukas.novak@example.cz", commodity: "Tyres" }, "user")).resolves.toMatchObject({ commodity: "Tyres" });
+    // A manager changes it, and the History says from whom to whom, and who did it.
+    const changed = await gateMovementService.update(id, c, user, { shipmentOwner: clerk.email }, "manager");
+    expect(changed.shipmentOwner).toBe(clerk.email);
+    expect(changed.events.find((e) => e.kind === "shipmentOwnerChanged")).toMatchObject({ label: `Shipment Owner: ${clerk.email}`, detail: "was lukas.novak@example.cz", by: "Lukáš Novák" });
+    // Named by a manager, the clerk now resolves the hold - and the History shows how he came to be the owner.
+    const resolved = await gateExceptionService.resolve(id, held.exceptions[0]!.id, c, clerk.id, "repacked, customer agreed", "user");
+    expect(resolved.openExceptions).toBe(0);
+  });
+
+  it("on a linked record with no hold open it is a manager's too; a new linked record is not made with an owner picked by its maker", async () => {
+    const c = company();
+    const [r] = await warehouseImportService.importShipments(c, user, [randomUUID()]);
+    await expect(gateMovementService.update(r!.movementId!, c, clerk.id, { shipmentOwner: clerk.email }, "user")).rejects.toMatchObject({
+      code: "permission_denied",
+      message: expect.stringMatching(/^The Shipment Owner of a record linked to a shipment is changed by a manager/),
+    });
+    await expect(gateMovementService.create(c, clerk.id, { warehouseTaskId: r!.taskId!, visit: "výdej", shipmentOwner: clerk.email }, "user")).rejects.toMatchObject({ code: "permission_denied" });
+    // Test Council S3-08: nor with typed customs data - a typed "cleared", T1 and departure MRN made it born with its Customs line passed.
+    await expect(
+      gateMovementService.create(c, clerk.id, { warehouseTaskId: r!.taskId!, visit: "výdej", customsStatus: "Customs Cleared/Released", customsMode: "T1", departureMrn: "26CZ51000012345678" }, "user"),
+    ).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/^A record linked to a shipment is not created with a typed customs status, customs procedure, release \/ departure MRN/) });
+    // A second record of the position with nothing typed is made as before.
+    const second = await gateMovementService.create(c, clerk.id, { warehouseTaskId: r!.taskId!, visit: "výdej" }, "user");
+    expect(second).toMatchObject({ customsMode: "SCP", shipmentOwner: "" });
+  });
+
+  it("on a record of its own anybody picks the owner, logged - but for a manager while an exception hold is open", async () => {
+    const c = company();
+    const m = await gateMovementService.create(c, clerk.id, { gateRef: "WCZ2026112810" });
+    const named = await gateMovementService.update(m.id, c, clerk.id, { shipmentOwner: "lukas.novak@example.cz" }, "user");
+    expect(named.events.at(-1)).toMatchObject({ kind: "shipmentOwnerChanged", label: "Shipment Owner: lukas.novak@example.cz", detail: "was nobody", by: "Petr Svoboda" });
+    await gateExceptionService.create(m.id, c, clerk.id, { type: "Short", pieces: 1, note: "one carton missing", source: "manual" });
+    await expect(gateMovementService.update(m.id, c, clerk.id, { shipmentOwner: clerk.email }, "user")).rejects.toMatchObject({ code: "permission_denied", message: expect.stringMatching(/open exception hold/) });
+    await expect(gateMovementService.update(m.id, c, user, { shipmentOwner: clerk.email }, "manager")).resolves.toMatchObject({ shipmentOwner: clerk.email });
   });
 });
 

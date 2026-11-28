@@ -4,7 +4,7 @@ import { assertShipmentExists } from "../../../lib/shipmentRefs";
 import { warehouseTaskRepository } from "../repositories/warehouseTask.repository";
 import { warehouseSectionRepository } from "../repositories/warehouseSection.repository";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
-import { MAX_PICKUP_ROWS, PICKUP_SECTION, pickupRowsFromInput, stripPickupSecrets } from "./pickupPin";
+import { MAX_PICKUP_ROWS, PICKUP_SECTION, pickupCollectionFromInput, pickupRowsFromInput, stripPickupSecrets } from "./pickupPin";
 import { userName } from "./users";
 import { reweighRepository } from "../repositories/reweigh.repository";
 import { kgText, needsReweigh } from "./reweigh";
@@ -449,14 +449,23 @@ class WarehouseService {
     if (!rows) {
       throw APIError.invalidArgument(`Pick-up rows must be a list of up to ${MAX_PICKUP_ROWS} rows with haulier, license plate and driver as text`);
     }
+    // Who collects the cargo (Test Council S5-02): saved with the rows when the save sends it.
+    const collection = pickupCollectionFromInput(data);
+    if (collection === null) throw APIError.invalidArgument("Who collects the cargo must be the customer, us, or not set");
     // The shipment's first pick-up save: the shipment must exist in the caller's company.
     if (!(await warehouseSectionRepository.findPickup(shipmentId, companyId))) await assertShipmentExists(shipmentId);
     // The limit counts the rows as stored: the user's rows after the ones Trucking trips filled.
-    return warehouseSectionRepository.upsertPickupRows(shipmentId, companyId, rows, (merged) => {
-      if (merged.length > MAX_PICKUP_ROWS) {
-        throw APIError.invalidArgument(`At most ${MAX_PICKUP_ROWS} pick-up rows in all — ${merged.length - rows.length} of them are filled by Trucking trips`);
-      }
-    });
+    return warehouseSectionRepository.upsertPickupRows(
+      shipmentId,
+      companyId,
+      rows,
+      (merged) => {
+        if (merged.length > MAX_PICKUP_ROWS) {
+          throw APIError.invalidArgument(`At most ${MAX_PICKUP_ROWS} pick-up rows in all — ${merged.length - rows.length} of them are filled by Trucking trips`);
+        }
+      },
+      collection,
+    );
   }
 
   // A shipment deleted in Shipments (the shipmentDeleted subscription; runs as the system and is

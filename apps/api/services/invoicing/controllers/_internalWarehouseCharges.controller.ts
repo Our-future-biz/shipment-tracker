@@ -1,6 +1,6 @@
 import { api } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
-import { warehouseChargesService, type WarehouseChargeLine } from "../services/warehouseCharges.service";
+import { warehouseChargesService, type JobSellingLine, type WarehouseChargeLine } from "../services/warehouseCharges.service";
 
 /**
  * Internal API of Warehouse Concept (Owl Council 2, F5): which warehouse charges a job's Selling
@@ -8,8 +8,10 @@ import { warehouseChargesService, type WarehouseChargeLine } from "../services/w
  */
 export const _internalWarehouseChargeList = api(
   { expose: false, auth: true, method: "GET", path: "/internal/invoicing/warehouse-charges/:shipmentId" },
-  async ({ shipmentId }: { shipmentId: string }): Promise<{ lines: WarehouseChargeLine[] }> => {
-    return { lines: await warehouseChargesService.list(getAuthData()!.companyID, shipmentId) };
+  // `others`: the job's selling lines no warehouse charge made (Test Council S4-05), so a proposal
+  // of the same charge code is shown beside what the job bills already.
+  async ({ shipmentId }: { shipmentId: string }): Promise<{ lines: WarehouseChargeLine[]; others: JobSellingLine[] }> => {
+    return warehouseChargesService.jobLines(getAuthData()!.companyID, shipmentId);
   },
 );
 

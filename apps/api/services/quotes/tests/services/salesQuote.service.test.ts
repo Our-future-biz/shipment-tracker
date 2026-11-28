@@ -12,7 +12,7 @@ vi.mock("~encore/clients", () => ({
   fx: { fxRatesOn: vi.fn() },
   loadingPlanner: { _internalPlansMoveQuote: vi.fn() },
   shipments: { _internalShipmentsNamingQuote: vi.fn(), _internalShipmentsMoveQuote: vi.fn(), _internalQuoteReferencesByJob: vi.fn(), _internalCoLoadingNextSailings: vi.fn() },
-  trucking: { _internalTruckingRate: vi.fn(), _internalTruckingMarginFloor: vi.fn(), _internalTruckingNamingQuote: vi.fn() },
+  trucking: { _internalTruckingRate: vi.fn(), _internalTruckingMarginFloor: vi.fn(), _internalTruckingNamingQuote: vi.fn(), _internalTruckingSwitchState: vi.fn() },
 }));
 vi.mock("../../topics", () => ({ quoteRenamed: { publish: vi.fn() } }));
 vi.mock("../../services/quoteEvents.service", () => ({ deliverQuoteEvents: vi.fn(async () => ({ sent: 1, retry: 0, failed: 0 })) }));
@@ -75,6 +75,7 @@ const nextSailings = vi.mocked(shipments._internalCoLoadingNextSailings);
 const truckingRate = vi.mocked(trucking._internalTruckingRate);
 const marginFloor = vi.mocked(trucking._internalTruckingMarginFloor);
 const namingConsignments = vi.mocked(trucking._internalTruckingNamingQuote);
+const truckingSwitch = vi.mocked(trucking._internalTruckingSwitchState);
 const customerActivate = vi.mocked(customers.customerActivate);
 const customerRefs = vi.mocked(customers._internalCustomerRefs);
 
@@ -1884,6 +1885,8 @@ describe("road transport", () => {
     // Today's ČNB sheet and ROE %, the rates the editor prices with too.
     fxRatesOn.mockResolvedValue(sheet([{ currency: "EUR", rate: 25 }]));
     truckingRate.mockResolvedValue({ request: {} as never, ratedAt: NOW.toISOString(), results: [levelResult()] });
+    // The one pricing works in Trucking (on the company's pilot), unless a test says otherwise.
+    truckingSwitch.mockResolvedValue({ allowed: true, open: true, mode: "on", cutoverDay: "", everOn: true });
     // The row after a write, document keys and all, as the statement leaves it.
     repository.writeLifecycle.mockImplementation(async (_tx, row, write) => {
       const data = { ...(row.data as Record<string, unknown>), ...write.document };
@@ -1896,6 +1899,17 @@ describe("road transport", () => {
     salesQuoteService.roadPrice(actor, REF, { road: ROAD, serviceLevel: "D1", haulierCustomerId: null, expectedDataVersion: 3, ...over });
 
   describe("roadPrice", () => {
+    // Test Council X-06: only the web hid the drawer from people off the pilot list.
+    it("is refused for somebody who does not work in Trucking, before anything is rated", async () => {
+      stored = roadQuote([], []);
+      truckingSwitch.mockResolvedValue({ allowed: false, open: true, mode: "on", cutoverDay: "", everOn: true });
+      await expect(price()).rejects.toMatchObject({ code: "permission_denied", message: "Trucking Concept is not open to your account." });
+      truckingSwitch.mockResolvedValue({ allowed: false, open: false, mode: "off", cutoverDay: "", everOn: false });
+      await expect(price()).rejects.toMatchObject({ code: "permission_denied" });
+      expect(truckingRate).not.toHaveBeenCalled();
+      expect(repository.writeLifecycle).not.toHaveBeenCalled();
+    });
+
     it("rates the one level for the quote's customer with buy prices, picking up today when no date is given", async () => {
       stored = roadQuote([], []);
       await price();

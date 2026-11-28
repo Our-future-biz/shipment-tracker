@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { carriedReceivedDay, importRefusal, LIVE_SWITCH, switchRefusal, warehouseConceptCallRefusal, warehouseSwitched } from "./switchOver";
+import { carriedReceivedDay, importRefusal, LIVE_SWITCH, switchRefusal, warehouseConceptCallRefusal, warehouseSwitched, switchPositions } from "./switchOver";
 
 // Owl Council 2, step 8 (M6 / T2 / T5): the switch-over's rules. Pure; the switch itself, the guard
 // and the import are tested with the database (tests/switchOver.test.ts).
@@ -58,5 +58,19 @@ describe("bringing a shipment in", () => {
     expect(carriedReceivedDay({ warehouseReceivedDate: "10.11.2026" })).toBe("");
     expect(carriedReceivedDay({ warehouseReceivedDate: null })).toBe("");
     expect(carriedReceivedDay({})).toBe("");
+  });
+});
+
+// Test Council S4-03 / S4-13 / X-Q1: the switch card shows what is open before the switch is changed.
+describe("the positions a change of the switch is about", () => {
+  it("are counted from the open records by status", () => {
+    expect(switchPositions([])).toEqual({ open: 0, inStock: 0, expected: 0 });
+    expect(
+      switchPositions([
+        { status: "In Warehouse", n: 62 },
+        { status: "Expected", n: 18 },
+        { status: "Refused", n: 1 },
+      ]),
+    ).toEqual({ open: 81, inStock: 62, expected: 18 });
   });
 });

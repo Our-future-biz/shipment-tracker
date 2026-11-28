@@ -13,8 +13,10 @@ import { houseContexts, tallyRequired } from "./houses";
 import { acceptRecordedAt, checkRequestId, offlineDetail, pragueHhmm } from "./offline";
 import { kgText, MAX_REWEIGH_KG, pctText, reweighVariance, toleranceText } from "./reweigh";
 import { settingsService } from "./settings.service";
+import { shipmentReader } from "./shipmentReader";
 import { userName } from "./users";
 import { isUniqueViolation } from "../../../lib/db/errors";
+import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 
 // Re-weighing of a position on receipt (LCL cargo: what the warehouse calls "VGM"). Any user may
 // record one, at the gate or from a phone (offline queue: `recordedAt`, `clientRequestId`); it is
@@ -32,12 +34,17 @@ const t = gateMovementTable;
 
 // The declared gross weight: the shipment's total weight when it answers in time, else the gate
 // figures (what the position was recorded with).
-async function declaredWeight(m: GateMovementRow): Promise<{ kg: number | null; source: string }> {
+// `asService`: the caller is a warehouse account, which Shipments refuses (Test Council S4-15 / X-09:
+// the read failed quietly and the weighing was compared with the gate record's own, maybe stale,
+// copy) - the shipment is read as the company's service identity, as the customs follow cron reads it.
+async function declaredWeight(m: GateMovementRow, asService = false): Promise<{ kg: number | null; source: string }> {
   if (m.shipmentId) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      // A warehouse account's own read of Shipments is refused there: the gate reads for it (Test Council B2).
+      const authData = asService ? await serviceActor(m.companyId) : await shipmentReader(m.companyId);
       const shipment = await Promise.race([
-        shipments.shipmentGet({ shipmentId: m.shipmentId }).then((r) => r.shipment),
+        shipments.shipmentGet({ shipmentId: m.shipmentId }, authData ? { authData } : undefined).then((r) => r.shipment),
         new Promise<null>((resolve) => {
           timer = setTimeout(() => resolve(null), DECLARED_BUDGET_MS);
         }),
@@ -59,6 +66,7 @@ class ReweighService {
     companyId: string,
     userId: string,
     input: GateReweighInput,
+    opts: { asService?: boolean } = {},
   ): Promise<{ movement: GateMovementItem; outcome: ReweighOutcome; notice: string }> {
     const kg = input?.weighedKg;
     if (typeof kg !== "number" || !Number.isFinite(kg) || kg <= 0 || kg > MAX_REWEIGH_KG) {
@@ -98,7 +106,7 @@ class ReweighService {
     for (const f of fileIds) {
       if (!UUID.test(f) || !(await gateFileRepository.findById(f, id, companyId))) throw APIError.invalidArgument("A photo does not belong to this gate record");
     }
-    const declared = await declaredWeight(m);
+    const declared = await declaredWeight(m, !!opts.asService);
     // The company's tolerance (a warehouse setting; 5 % when never set).
     const tolerance = await settingsService.tolerance(companyId);
     const v = reweighVariance(weighedKg, declared.kg, tolerance);

@@ -10,7 +10,7 @@ import { gateKeys, invalidateAfterGateEvent, warehouseRecordKeys, sectionKeys } 
 export { gateKeys, invalidateAfterGateEvent } from "./warehouseKeys";
 
 /** How a money line of the release gates is settled ("Storage settled", "Charges"): invoiced, or waived by a manager. */
-export type LineSettlement = { how: "invoiced"; reference: string } | { how: "waived"; reason: string; amountCzk: number };
+export type LineSettlement = { how: "invoiced"; reference: string } | { how: "invoiced"; sellingId: string } | { how: "waived"; reason: string; amountCzk: number } | { how: "nothing_due" };
 
 export type GateMovement = interfaces.GateMovementItem;
 export type GateStampKind = "gateIn" | "gateOut" | "impRelease" | "expDraft" | "expReceipt";
@@ -378,6 +378,34 @@ export const useCreateGateException = () => {
     onSuccess: () => invalidateAfterGateEvent(queryClient),
   });
 };
+
+/**
+ * Manager: every linked open record reads its shipment now; answers the records Customs or the B/L line still
+ * holds (Test Council S3-Q4: the catch-up after a deploy).
+ */
+export const useFollowAllShipments = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.warehouseConcept.gateMovementFollowAll(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: gateKeys.all });
+      void invalidateAfterGateEvent(queryClient);
+    },
+  });
+};
+
+/** What the catch-up found, in words for its notice. */
+export function followAllText(r: controllers.GateFollowAllResponse): string {
+  const parts = [`${r.read} linked ${r.read === 1 ? "record" : "records"} read from Shipments, ${r.changed} changed`];
+  if (r.notRead) parts.push(`${r.notRead} could not be read (they are read again within 5 minutes)`);
+  if (r.more) parts.push("more are waiting — run it again");
+  if (r.heldCount) {
+    const named = r.held.slice(0, 8).map((h) => `${h.ref}${h.jobNumber ? ` (${h.jobNumber})` : ""} — ${h.lines.join("; ")}`);
+    if (r.heldCount > named.length) named.push(`… and ${r.heldCount - named.length} more (the Need attention filter lists them)`);
+    parts.push(`${r.heldCount} still held by Customs or the B/L line: ${named.join(" · ")}`);
+  } else parts.push("none is held by Customs or the B/L line");
+  return `${parts.join(". ")}.`;
+}
 
 /** Manager: gate records for positions of shipments that have none, read from their shipments. */
 export const useRepairMissingGate = () => {

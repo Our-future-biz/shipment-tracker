@@ -84,7 +84,7 @@ export const AppShell = ({ children }: AppShellProps) => {
 
   const shell = () => {
     // The stored session could not be checked: kept, with a retry, on the login page as on any other.
-    if (serverUnreachable) return <ServerUnreachable onRetry={retrySession} />;
+    if (serverUnreachable) return <ServerUnreachable onRetry={retrySession} onSignOut={logout} />;
 
     // Public paths: render content directly (login page)
     if (isPublicPath) {
@@ -134,6 +134,9 @@ export const AppShell = ({ children }: AppShellProps) => {
           </div>
         );
       }
+      // The switch could not be read and no answer is kept (a first load): that is not "not switched on yet" -
+      // the phone says the server could not be reached, with Retry and Sign out (review of fix step 4, S4-11).
+      if (warehouse.unknown) return <ServerUnreachable onRetry={warehouse.retry} onSignOut={logout} />;
       if (!warehouse.allowed) return <WarehouseHandWaiting onSignOut={logout} />;
       if (!warehouseHandPath(pathname)) {
         return (

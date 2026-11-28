@@ -5,6 +5,7 @@ import { isUuid } from "../../../lib/uuid";
 import { truckingSwitchRepository } from "../repositories/truckingSwitch.repository";
 import type { TruckingSwitchEvent } from "../schemas/truckingSwitch.schema";
 import { EVERYONE_NOT_CHOSEN, MAX_PILOT_PEOPLE, OFF_SWITCH, PILOT_ROLES, everSwitchedOn, onPilot, switchRefusal, switchToSave, truckingCallRefusal, truckingOpen, type TruckingSwitch } from "../lib/switchOver";
+import { switchOffRefusal } from "../../../lib/switchOff";
 import { userName } from "../lib/users";
 
 /** A pilot person as the switch card shows them. */
@@ -135,6 +136,10 @@ class TruckingSwitchService {
     // Off is a pause: the desk and the cut-over day are kept for the next On. On "from now" is kept as today, so the
     // jobs opened before it are known; a day once set stays until another is given (switchToSave).
     const stored = await truckingSwitchRepository.find(companyId);
+    // Off with the company set to work in Trucking takes a reason (Test Council X-Q1 c): open consignments and
+    // trips then belong to nobody but superadmins, while haulier links and the portal keep working.
+    const offRefusal = switchOffRefusal(stored?.mode === "on", mode === "off", note, "Trucking is switched off");
+    if (offRefusal) throw APIError.invalidArgument(offRefusal);
     const { cutoverDay, pilotUserIds, financeUserIds } = switchToSave(
       stored ? { cutoverDay: stored.cutoverDay, pilotUserIds: stored.pilotUserIds, financeUserIds: stored.financeUserIds ?? [] } : null,
       { mode, cutoverDay: values.cutoverDay, pilotUserIds: ids, financeUserIds: financeIds },

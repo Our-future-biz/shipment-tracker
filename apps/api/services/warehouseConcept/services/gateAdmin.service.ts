@@ -14,12 +14,15 @@ import type { Tx } from "../repositories/warehouseSection.repository";
 import { syncStockForMovement } from "./warehouseStockSync";
 import { dockSlotRepository } from "../repositories/warehouseRecords.repository";
 import { gateExceptionRepository } from "../repositories/gateException.repository";
+import { resolveReceiptShortInTx } from "./gateException.service";
 import { deliverGateEvents, enqueueGateEvents } from "./gateEvents.service";
 import { gateInLabel, publishedSteps, voidedSteps } from "./gateEvents";
 import type { GateMovementRecord, GateTransportLeg } from "../schemas/gateMovement.schema";
 import { CORRECTION_DISMISSED_EVENT, FLOOR_WRITE_LOST_EVENT, correctionNeeded } from "./correction";
 import { mayNeedCorrectingDetail } from "./voidNotice";
-import { RELEASE_TIME_EVENT, releaseTimeRefusal } from "./releaseTime";
+import { takeBackQueued } from "./voidTakeBack";
+import { queueTakeBack, takesDaysBack } from "./voidTakeBack.service";
+import { RELEASE_TIME_EVENT, releaseDayGoesToShipment, releaseTimeRefusal } from "./releaseTime";
 import { pragueDate } from "./storage";
 
 // Manager actions on gate records — voiding a wrong stamp, archiving a stamped record and
@@ -185,6 +188,8 @@ class GateAdminService {
     let mayNeedCorrecting = false;
     let notice = "";
     let published = 0;
+    let takesBack = false;
+    const switched = !!m.shipmentId && (await takesDaysBack(companyId));
     await db.transaction(async (tx) => {
       // Again under the locks (container, then position): a stuffed mark under way is seen.
       if (kind === "gateIn" || kind === "expDraft" || kind === "expReceipt") {
@@ -202,7 +207,9 @@ class GateAdminService {
       // Its date reached the shipment: a date row sent - not one whose day Shipments kept (a day set there stayed and
       // only the plate went, shipmentOutbox markDayKept), nor a plate alone. Only then is the day the gate's to name
       // (review: else the record bids a day set in Shipments be corrected); a plate that went alone is named as such.
-      const sent = owed.some((r) => (r.kind === "received" || r.kind === "released") && r.status === "sent" && r.payload.dayKept !== "true");
+      // (Nor a row an earlier void of this step already took back - review, Minor 7: a second void read it as
+      // sent and bid the day be corrected in Shipments.)
+      const sent = owed.some((r) => (r.kind === "received" || r.kind === "released") && r.status === "sent" && r.payload.dayKept !== "true" && r.payload.takenBack !== "true");
       const sending = !sent && owed.some(inFlight);
       const plateOnly = !sent && !sending && owed.some((r) => r.status === "sent" && (r.kind === "plate" || (r.kind === "released" && !!r.payload.plateNumber)));
       // Stamps from before the outbox wrote to the shipment directly: no row, but it was sent.
@@ -210,15 +217,36 @@ class GateAdminService {
       if (cancelled.length) {
         events.push({ kind: "shipmentUpdateCancelled", label: "Shipment update cancelled — the stamp was voided", at, by, detail: what });
       }
+      // The day this stamp wrote to the shipment is taken back by the gate itself (Test Council S3-04: "correct it
+      // in Shipments" is refused there for every person once the company is switched) - voidTakeBack.
+      // Only for a company that works in Warehouse Concept: for any other the void changes nothing on the shipment
+      // and says so, as before (review, Minor 2).
+      const take = await queueTakeBack(tx, m, owed, { userId, role }, switched);
+      if (take) takesBack = true;
+      // A day only maybe on the shipment (its row was tried, never settled as sent) is asked for quietly.
+      if (take && !take.maybe) {
+        const queued = takeBackQueued(take, "this stamp", at, by);
+        events.push(queued.event);
+        mayNeedCorrecting = true;
+        notice = queued.notice;
+      }
       const correcting = mayNeedCorrectingDetail(plateOnly ? "plate number" : what, {
-        dateSet: sent || plateOnly || legacy,
+        dateSet: (sent && !take) || plateOnly || legacy,
         sending,
+        takesBack: switched,
         notes: sentNotes.map((r) => r.payload),
       });
       if (correcting) {
         mayNeedCorrecting = true;
-        notice = correcting.notice;
-        events.push({ kind: "shipmentMayNeedCorrecting", label: "Shipment may need correcting", at, by, detail: correcting.detail });
+        notice = take && !take.maybe ? `${notice} ${correcting.notice}` : correcting.notice;
+        // A day only on its way is taken back when it lands (shipmentOutbox.service): nothing is left for a person
+        // to correct, so the record gets no "may need correcting" with its Dismiss.
+        const onlyOnItsWay = switched && sending && !plateOnly && !legacy && !sentNotes.length;
+        events.push(
+          onlyOnItsWay
+            ? { kind: "shipmentDayTakeBack", label: `Shipment's ${what} is taken back`, at, by, detail: correcting.detail }
+            : { kind: "shipmentMayNeedCorrecting", label: "Shipment may need correcting", at, by, detail: correcting.detail },
+        );
       }
       const set: Record<string, unknown> = { status, updatedBy: by };
       for (const c of cleared) set[c] = null;
@@ -254,10 +282,14 @@ class GateAdminService {
         },
         role,
       );
+      // The Short a WH receipt opened by itself goes with the receipt (Test Council S3-Q1); other exceptions stay.
+      if (kind === "expReceipt" && m.expReceipt) await resolveReceiptShortInTx(tx, id, companyId, by, m.expReceipt, `WH receipt voided: ${why}`);
       // Stock on Hand / Bonded Register follow the gate record (a voided receipt voids the line).
       await syncStockForMovement(tx, companyId, id, { by, why: `${stampLabel(m, kind)} voided: ${why}` });
     });
     if (published) await deliverGateEvents(id);
+    // The day goes back at once; what fails is retried by the outbox and shown on the record.
+    if (takesBack) await deliverDue(id).catch(() => undefined);
     return {
       movement: await gateMovementService.get(id, companyId),
       notice: mayNeedCorrecting ? notice : "",
@@ -480,7 +512,14 @@ class GateAdminService {
     const withGateOut = sameTime(m.gateOut, was);
     const dayChanged = pragueDate(wanted) !== pragueDate(was);
     // The shipment got the stamp's day (unless Shipments released the job first: then no day of the gate's was sent).
-    const tellShipment = dayChanged && !!m.shipmentId && (await shipmentOutboxRepository.sentReleasedDays(companyId, m.id, m.shipmentId)).includes(pragueDate(was));
+    // Also while the release's own update still waits to be sent (behind an older update of the shipment, Shipments
+    // down): the new day is queued after it and is the one that stays (Test Council S3-11).
+    const tellShipment =
+      !!m.shipmentId &&
+      releaseDayGoesToShipment(dayChanged, pragueDate(was), [
+        ...(await shipmentOutboxRepository.sentReleasedDays(companyId, m.id, m.shipmentId)),
+        ...(await shipmentOutboxRepository.waitingReleasedDays(companyId, m.id)),
+      ]);
     await db.transaction(async (tx) => {
       const row = await gateMovementRepository.conditionalUpdate(
         id,

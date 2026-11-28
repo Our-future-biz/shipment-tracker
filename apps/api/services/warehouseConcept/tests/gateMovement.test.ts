@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { defaultReleaseGates, gateMovementService, isArmed, needsAttention } from "../services/gateMovement.service";
+import { warehouseSwitchService } from "../services/warehouseSwitch.service";
 import { warehouseTaskRepository } from "../repositories/warehouseTask.repository";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { warehouseImportService } from "../services/warehouseImport.service";
@@ -32,7 +33,13 @@ import { pragueDate } from "../services/storage";
 vi.mock("~encore/clients", async () => {
   const { getShipment, releasePassFakes } = await import("./shipmentFakes");
   return {
-    shipments: { shipmentUpdate: vi.fn(async () => ({})), shipmentGet: vi.fn(getShipment), ...releasePassFakes, ...(await import("./shipmentFakes")).shipmentBasicsFake },
+    shipments: {
+      shipmentUpdate: vi.fn(async () => ({})),
+      shipmentGet: vi.fn(getShipment),
+      ...releasePassFakes,
+      ...(await import("./shipmentFakes")).shipmentBasicsFake,
+      ...(await import("./shipmentFakes")).takeBackFake,
+    },
     invoicing: (await import("./shipmentFakes")).invoicingFake,
     customers: (await import("./shipmentFakes")).customersFake,
     auth: (await import("./authFake")).authFake([]),
@@ -98,6 +105,12 @@ describe("release gates", () => {
     expect(needsAttention({ ...base, visit: "výdej", overridden: true, mrn: "26CZ00000000000001", releaseGates: customsOk })).toBe(true);
     expect(needsAttention({ ...base, visit: "výdej", overridden: true, mrn: "26CZ00000000000001", departureMrn: "26CZ51000012345678", releaseGates: customsOk })).toBe(false);
     expect(needsAttention({ ...base, visit: "výdej", overridden: true, customsStatus: "Customs Cleared/Released", departureMrn: "26CZ51000012345678", releaseGates: customsOk })).toBe(false);
+    // Test Council S3-10: a T1 house leaving under its onward T1 (Customs line passed by the departure MRN) was
+    // still flagged for want of an arrival MRN; one whose release MRN is only a copy from Shipments still is.
+    const othersOk = gates.map((g) => (g.g === "Customs" ? g : { ...g, s: "OK" as const }));
+    const onward = { ...base, visit: "výdej" as const, customsMode: "T1", departureMrn: "26CZ51000012345678", releaseGates: othersOk };
+    expect(needsAttention({ ...onward, departureMrnBy: "Eva Clerk" })).toBe(false);
+    expect(needsAttention({ ...onward, departureMrnBy: "Jana Nová (Shipments)" })).toBe(true);
     // Released or gone out: nothing left to attend to.
     expect(needsAttention({ ...base, visit: "výdej", gateOut: new Date() })).toBe(false);
     expect(needsAttention({ ...base, visit: "výdej", impRelease: new Date() })).toBe(false);
@@ -379,7 +392,7 @@ describe("gate movement flow", () => {
     try {
       await gateMovementService.stamp(m.id, c, user, "impRelease", "manager", { paymentOverrideReason: "Paid in cash at the gate" });
       const day = (await shipmentOutboxRepository.forMovement(m.id, c)).find((r) => r.kind === "released")!.payload.warehouseReleasedDate!;
-      // The shipment now holds the gate's day, and a void does not take it back.
+      // The shipment now holds the gate's day (the void's take-back of it has not landed in this test's Shipments).
       releasedInShipmentsOf.set(shipmentId, { date: day, by: "clerk@firma.cz" });
       await gateAdminService.voidStamp(m.id, c, user, "manager", "impRelease", "Wrong pallet");
       await expect(shipmentOutboxRepository.sentReleasedDays(c, m.id, shipmentId)).resolves.toEqual([day]);
@@ -521,6 +534,8 @@ describe("gate movement flow", () => {
 
   it("names the override recorded on the shipment when a release on prepayment is voided", async () => {
     const c = company();
+    // The company works in Warehouse Concept: only then does a void take its day back (review of fix step 4, Minor 2).
+    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     const shipmentId = randomUUID();
     const m = await linkedOutbound(c, shipmentId);
     releaseChecks.set(shipmentId, { prepaymentUnpaid: true, unpaid: [{ number: "FV2026001", leftToPay: 1200, currency: "EUR" }] });
@@ -528,7 +543,10 @@ describe("gate movement flow", () => {
       await gateMovementService.stamp(m.id, c, user, "impRelease", "manager", { paymentOverrideReason: "Paid in cash at the gate" });
       const { notice, movement } = await gateAdminService.voidStamp(m.id, c, user, "manager", "impRelease", "Wrong pallet");
       expect(notice).toMatch(/the release on prepayment recorded from this stamp \(reason: Paid in cash at the gate\) stays in its history/);
-      expect(movement.events.find((e) => e.kind === "shipmentMayNeedCorrecting")?.detail).toMatch(/^its warehouse released date was set from this stamp .*; the release on prepayment recorded/);
+      // Test Council S3-04 (this line pinned "its warehouse released date ... is not changed back"): the day is
+      // taken back by the gate; what stays to be named is the override in the shipment's history.
+      expect(movement.events.find((e) => e.kind === "shipmentDayTakeBack")?.detail).toMatch(/ was set from this stamp — the gate empties it on the shipment/);
+      expect(movement.events.find((e) => e.kind === "shipmentMayNeedCorrecting")?.detail).toMatch(/^the release on prepayment recorded from this stamp \(reason: Paid in cash at the gate\) stays in its history/);
     } finally {
       releaseChecks.delete(shipmentId);
     }
@@ -920,6 +938,33 @@ describe("the Gate Log's live list", () => {
     expect(await refs({ all: true })).toEqual([open.gateRef, recent.gateRef, old.gateRef, oldOpen.gateRef].sort());
     // The old record is still opened by its id (the top search finds it by its reference).
     expect((await gateMovementService.get(old.id, c)).gateRef).toBe(old.gateRef);
+  });
+
+  // Test Council S3-14: records whose cargo "has not left" because it never will stayed in the list for good.
+  it("lets go of a refused truck after 30 days and of cargo that never came after 60, and keeps what is still to come", async () => {
+    const c = company();
+    const make = (gateRef: string, extra: Record<string, unknown> = {}) => gateMovementService.create(c, user, { gateRef, visit: "výdej", handling: "Import", ...extra });
+    const touched = (id: string, days: number, set = sql``) =>
+      db.execute(sql`UPDATE warehouse_gate_movement SET updated_at = ${new Date(Date.now() - days * 86_400_000).toISOString()}::timestamptz ${set} WHERE id = ${id}`);
+    const refusedOld = await make("WCZ2026112801");
+    const refusedNew = await make("WCZ2026112802");
+    const neverCame = await make("WCZ2026112803");
+    const quiet = await make("WCZ2026112804");
+    const toCome = await make("WCZ2026112805");
+    const inStock = await make("WCZ2026112806");
+    await touched(refusedOld.id, 31, sql`, status = 'Refused'`);
+    await touched(refusedNew.id, 5, sql`, status = 'Refused'`);
+    await touched(neverCame.id, 61);
+    // Not touched for 45 days: its cargo may still come.
+    await touched(quiet.id, 45);
+    // Not touched for 61 days, but its ETA at the warehouse is still to come.
+    await touched(toCome.id, 61, sql`, eta_warehouse = '2099-01-01'`);
+    // Not touched for 61 days, but received: the cargo is here.
+    await touched(inStock.id, 61, sql`, received_at = now() - interval '61 days', status = 'In Warehouse'`);
+    const refs = async (opts?: { all?: boolean }) => (await gateMovementService.list(c, opts)).map((m) => m.gateRef).sort();
+    expect(await refs()).toEqual([refusedNew.gateRef, quiet.gateRef, toCome.gateRef, inStock.gateRef].sort());
+    // "Show older" still has every one of them.
+    expect(await refs({ all: true })).toHaveLength(6);
   });
 });
 

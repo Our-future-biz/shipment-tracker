@@ -14,13 +14,14 @@ import { checkRequestId, pragueHhmm } from "./offline";
 import { needsReweighSql } from "./reweigh";
 import { keptReceivedDay, pragueDate, pragueDayStart } from "./storage";
 import { deliverDue } from "./shipmentOutbox.service";
+import { voidedDayOnShipment } from "./voidTakeBack.service";
 import { isManager, userName } from "./users";
 import { syncStockForMovement } from "./warehouseStockSync";
 import { COUNT_VOIDED } from "./warehouseStockPlan";
 import {
   countedText,
   lastReceiptEvent,
-  receiptPiecesRefusal,
+  importReceiptPiecesRefusal,
   RECEIPT_EVENT,
   RECEIPT_STAMP,
   RECEIPT_VOIDED_EVENT,
@@ -78,8 +79,8 @@ class PositionReceiptService {
     input: PositionReceiptInput,
   ): Promise<{ movement: GateMovementItem; outcome: ReceiptOutcome; notice: string; suggestExceptions: ReceiptSuggestion[] }> {
     const pieces = input?.pieces ?? null;
-    // 0 pieces is refused: cargo that did not come is a Short exception (R29).
-    const piecesRefused = receiptPiecesRefusal(pieces);
+    // 0 pieces is refused: cargo that did not come is a Short exception (R29). Not counted is no receipt either (Test Council S3-05).
+    const piecesRefused = importReceiptPiecesRefusal(pieces);
     if (piecesRefused) throw APIError.invalidArgument(piecesRefused);
     const condition = text(input?.condition, 200, "The condition");
     const location = text(input?.location, 100, "The location");
@@ -169,6 +170,7 @@ class PositionReceiptService {
     if (why.length > MAX_REASON) throw APIError.invalidArgument(`The reason is too long (at most ${MAX_REASON} characters)`);
     const by = await userName(userId);
     let notice = "";
+    let takesBack = false;
     await db.transaction(async (tx) => {
       const [m] = await gateMovementRepository.lockLive(tx, [id], companyId);
       if (!m) throw APIError.notFound("Gate movement not found");
@@ -192,16 +194,13 @@ class PositionReceiptService {
       if (owed.some((r) => (r.status === "pending" && !inFlight(r)) || r.status === "failed")) {
         events.push({ kind: "shipmentUpdateCancelled", label: "Shipment update cancelled — the receipt was voided", at, by, detail: "warehouse received date" });
       }
-      if (owed.some((r) => r.status === "sent") || owed.some(inFlight)) {
-        events.push({
-          kind: "shipmentMayNeedCorrecting",
-          label: "Shipment may need correcting",
-          at,
-          by,
-          detail: "its warehouse received date was set from this receipt and is not changed back — correct it in Shipments if needed",
-        });
-        notice = "The shipment is not changed back — its warehouse received date was (or is being) set from this receipt. Check it in Shipments and correct it if needed.";
-      }
+      // The day this receipt wrote to the shipment is taken back by the gate itself (Test Council S3-04, voidTakeBack);
+      // one on its way at this moment is taken back when it lands (shipmentOutbox.service).
+      // (Only for a company that works in Warehouse Concept; for any other nothing changes there - review, Minor 2.)
+      const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "this receipt", at, by);
+      events.push(...day.events);
+      notice = day.notice;
+      takesBack = day.takesBack;
       const row = await gateMovementRepository.conditionalUpdate(
         m.id,
         companyId,
@@ -219,6 +218,8 @@ class PositionReceiptService {
       // The typed date it gave back may still receive the position; else the stock line is voided.
       await syncStockForMovement(tx, companyId, m.id, { by, why: `${COUNT_VOIDED.receipt}: ${why}`, countVoided: true });
     });
+    // The day goes back at once; what fails is retried by the outbox and shown on the record.
+    if (takesBack) await deliverDue(id).catch(() => undefined);
     return { movement: await gateMovementService.get(id, companyId), notice };
   }
 }

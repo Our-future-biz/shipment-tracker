@@ -25,8 +25,12 @@ import { AwayDialog } from "./AwayDialog";
 // The role marks in the app's badge tones: the administrators in indigo, managers amber, users grey.
 const ROLE_TONE: Record<string, Tone> = { superadmin: "i", admin: "i", manager: "a", user: "", warehouse: "b" };
 // What each role is, said under the role field (a warehouse account sees nothing but floor mode).
+// Test Council S4-Q1: the hint said "no jobs, prices or customers" while the server let the role do all
+// a plain user may in Warehouse Concept, and the floor shows the cargo's job and customer. The server
+// now holds the role to floor mode's own calls (api lib/warehouseFloor); the hint says what is true.
 const ROLE_HINT: Record<string, string> = {
-  warehouse: "A warehouse hand's account: the warehouse's floor mode on a phone only, once the company works in Warehouse Concept. It sees no jobs, prices or customers, and cannot be picked as a manager.",
+  warehouse:
+    "A warehouse hand's account: the warehouse's floor mode on a phone only, once the company works in Warehouse Concept — stamps, receipts, tallies, re-weighs, exceptions, photos, the PIN check and the stock count. It sees the job number and customer of the cargo it handles, but no prices, invoices or money lines and nothing else of the app. It cannot be picked as a manager, a Person in Charge or a cover.",
 };
 
 // The roles a user may report to: the server's MANAGES (apps/api/services/auth/services/auth.service.ts),

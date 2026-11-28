@@ -246,8 +246,14 @@ class WarehouseService {
   async ensureForShipments(companyId: string, shipmentIds: string[], now = new Date()): Promise<WarehouseRef[]> {
     const prefix = `WHCZ${pragueYear(now)}`;
     const out: WarehouseRef[] = [];
+    // A job whose warehouse work is in Warehouse Concept gets no new reference here (Test Council
+    // S4-14): "Receive into Stock" gave it a live WHCZ number - one of the year's series - before its
+    // date write was refused. It is left out of the answer; the move's own write is then refused with
+    // the fence's sentence, job by job. A reference it already has is answered as before.
+    const switched = await this.switchedAmong([...new Set(shipmentIds)]);
     for (const shipmentId of new Set(shipmentIds)) {
       const existing = await warehouseTaskRepository.findForShipment(companyId, shipmentId);
+      if (!existing && switched.has(shipmentId)) continue;
       if (!existing) await assertShipmentExists(shipmentId);
       const task = existing ?? (await warehouseTaskRepository.ensureForShipment(companyId, shipmentId, prefix));
       out.push({ shipmentId, reference: task.taskId });
@@ -262,12 +268,18 @@ class WarehouseService {
   }
 
   async create(companyId: string, taskId: string, shipmentId?: string): Promise<WarehouseTaskItem> {
+    // No live task for a job whose warehouse work is in Warehouse Concept (Test Council S4-14), as its sections.
+    if (shipmentId) await this.assertNotSwitched(shipmentId);
     if (shipmentId) await assertShipmentExists(shipmentId);
     return toTaskItem(await warehouseTaskRepository.createForCompany(companyId, { taskId, shipmentId: shipmentId ?? null }));
   }
 
   async update(id: string, companyId: string, patch: WarehouseTaskPatch): Promise<WarehouseTaskItem> {
-    const task = await warehouseTaskRepository.updateForCompany(id, companyId, taskChanges(patch));
+    const changes = taskChanges(patch);
+    // The live task of a switched job is read-only too (Test Council S4-14): its status, notes and due date.
+    const current = await warehouseTaskRepository.getByIdForCompany(id, companyId);
+    if (current?.shipmentId) await this.assertNotSwitched(current.shipmentId);
+    const task = await warehouseTaskRepository.updateForCompany(id, companyId, changes);
     if (!task) throw APIError.notFound("Warehouse task not found");
     return toTaskItem(task);
   }
@@ -322,6 +334,33 @@ class WarehouseService {
     if (switched) throw APIError.failedPrecondition(SWITCHED_JOB);
   }
 
+  /** The jobs among these whose warehouse work is in Warehouse Concept; none when it can't be asked (as before the switch). */
+  private async switchedAmong(shipmentIds: string[]): Promise<Set<string>> {
+    if (!shipmentIds.length) return new Set();
+    try {
+      return new Set((await warehouseConcept._internalSwitchedJobs({ shipmentIds })).shipmentIds);
+    } catch (err) {
+      log.warn(err, "warehouse: which jobs work in Warehouse Concept could not be asked; answered as none");
+      return new Set();
+    }
+  }
+
+  /**
+   * Which of the listed jobs are positions in Warehouse Concept, for the banner on this Warehouse's
+   * pages once the company is switched (Test Council S4-Q3 c): the others are still received and
+   * released here, and are to be brought in. An error when it can't be asked - the banner then says so.
+   */
+  async switchedJobs(shipmentIds: string[]): Promise<string[]> {
+    const ids = [...new Set(shipmentIds)];
+    if (!ids.length) return [];
+    try {
+      return (await warehouseConcept._internalSwitchedJobs({ shipmentIds: ids })).shipmentIds;
+    } catch (err) {
+      log.warn(err, "warehouse: which jobs work in Warehouse Concept could not be asked for the banner");
+      throw APIError.unavailable("Warehouse Concept could not be asked which jobs it holds — try again in a moment");
+    }
+  }
+
   /** The caller's company's switch between this Warehouse and Warehouse Concept, for the screens ("live" when it can't be asked). */
   async mode(): Promise<{ mode: string; cutoverDay: string; switched: boolean }> {
     try {
@@ -329,6 +368,22 @@ class WarehouseService {
     } catch (err) {
       log.warn(err, "warehouse: the company's warehouse switch could not be read; answered as live");
       return { mode: "live", cutoverDay: "", switched: false };
+    }
+  }
+
+  /**
+   * The switch as the screens ask it (GET /warehouse-mode). When it can't be read this answers an
+   * error, not "live" (Test Council S4-11): a brief failure - a restart of Warehouse Concept - read
+   * as "live" sent a switched company's people off the Concept pages they were typing on, and told
+   * the warehouse phones "not switched on yet". The web keeps the last answer it has while the read
+   * fails; with none it shows the live Warehouse, as before.
+   */
+  async modeForScreens(): Promise<{ mode: string; cutoverDay: string; switched: boolean }> {
+    try {
+      return await warehouseConcept._internalWarehouseSwitchState();
+    } catch (err) {
+      log.warn(err, "warehouse: the company's warehouse switch could not be read for the screens");
+      throw APIError.unavailable("The company's warehouse switch could not be read — try again in a moment");
     }
   }
 

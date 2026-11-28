@@ -110,8 +110,13 @@ describe("the switch", () => {
       { id: EVA, name: "Eva", gone: false, finance: true },
     ]);
     expect(item.finance).toEqual([{ id: EVA, name: "Eva", gone: false, finance: true }]);
+    // Off with the company set to On takes a reason (Test Council X-Q1 c): work may be open there.
+    await expect(truckingSwitchService.set("c1", "u0", "superadmin", { mode: "off", pilotUserIds: [], financeUserIds: [] })).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: "Say why Trucking is switched off (at least 5 characters) — the reason is kept with the change",
+    });
     // Off keeps the finance people with the desk, for the next On (Test Council S13-02; it dropped them before).
-    await truckingSwitchService.set("c1", "u0", "superadmin", { mode: "off", pilotUserIds: [], financeUserIds: [] });
+    await truckingSwitchService.set("c1", "u0", "superadmin", { mode: "off", pilotUserIds: [], financeUserIds: [], note: "Pilot paused over the holidays" });
     expect(repo.set).toHaveBeenLastCalledWith("c1", { mode: "off", cutoverDay: "2027-01-11", pilotUserIds: [JANA, EVA], financeUserIds: [EVA] }, "Lukas Slavik", expect.objectContaining({ mode: "off" }));
   });
 

@@ -25,6 +25,44 @@ export const mrnProblem = (mrn: string): string => {
   return v === "" || MRN_FORMAT.test(v) ? "" : MRN_HINT;
 };
 
+// The MRN's check character (Test Council S3-Q3; the server's mrnCheckCharOk, api warehouseConcept
+// services/overrideCustoms.ts): the last character is a check digit over the 17 before it (ISO 6346 - a digit
+// counts as itself, a letter from A = 10 skipping every multiple of 11, each weighted by 2 to the power of its
+// place; the sum modulo 11, 10 counts as 0). Shown as a hint only, never a refusal, until the customs desk
+// confirms every issuing system computes it so.
+const mrnCharValue = (ch: string): number => {
+  const code = ch.charCodeAt(0);
+  if (code >= 48 && code <= 57) return code - 48;
+  let v = 10;
+  for (let c = 65; c < code; c++) {
+    v++;
+    if (v % 11 === 0) v++;
+  }
+  return v;
+};
+
+/** A well-formed MRN whose last character is its check character; an empty or malformed one is not judged here (true). */
+export const mrnCheckCharOk = (mrn: string | null | undefined): boolean => {
+  const v = cleanMrn(mrn);
+  if (!MRN_FORMAT.test(v)) return true;
+  let sum = 0;
+  for (let i = 0; i < 17; i++) sum += mrnCharValue(v[i]!) * 2 ** i;
+  return String((sum % 11) % 10) === v[17];
+};
+
+export const MRN_CHECK_CHAR_HINT = "The last character does not match this MRN's check character — check the number for a typo";
+
+/**
+ * A release / departure MRN copied from the shipment's clearance (Test Council S3-03; the server's
+ * mrnCopiedFromShipment): signed "Shipments" or "<who cleared it> (Shipments)". It names cleared cargo's release,
+ * but it is no onward transit document - it does not pass the Customs line of T1 cargo that is not cleared.
+ */
+export const mrnCopiedFromShipment = (by: string | null | undefined): boolean => {
+  const v = (by ?? "").trim();
+  return v === "Shipments" || v.endsWith(" (Shipments)");
+};
+export const COPIED_MRN_NO_TRANSIT = "Copied from the shipment's clearance: it is no onward transit document — for cargo leaving under a T1 a manager records that T1's MRN here";
+
 export interface CustomsPatch {
   customsMode?: string;
   mrn?: string;

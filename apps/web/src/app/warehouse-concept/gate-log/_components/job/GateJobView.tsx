@@ -31,11 +31,12 @@ import { ShipmentManagementTab } from "./ShipmentManagementTab";
 import { customsHeld, ReasonModal } from "./ReleaseGatesPanel";
 import { saveQueue, type GateFieldChange } from "../../_lib/transportLegs";
 import { HistoryTab } from "./HistoryTab";
+import { VOID_TAKES_DAY_BACK, voidNoticeTitle } from "../../_lib/history";
 import { ReweighModal } from "./ReweighSection";
 import { lastReceipt } from "@/app/warehouse-concept/_lib/tallyCondition";
 import { LifecycleStrip } from "@/app/warehouse-concept/_components/LifecycleStrip";
 import { HandoverModal, type HandoverInput } from "@/app/warehouse-concept/_components/HandoverModal";
-import { announcedPlatesOf } from "../../_lib/releaseProof";
+import { announcedOf, announcedPlatesOf, notedOf } from "../../_lib/releaseProof";
 import { Badge } from "@/components/Badge";
 import { CARD, EMPTY, HINT, ICON_BTN_GHOST, LABEL_TEXT, LINK, PAGE_TITLE, REF } from "@/styles/ui";
 import { BackLink } from "@/components/BackLink";
@@ -365,7 +366,7 @@ export function GateJobView({ id }: { id: string }) {
     try {
       const res = await voidStamp.mutateAsync({ kind: step.kind, reason });
       toast.success(`${step.label} voided — logged on the movement`);
-      if (res.notice) toast.notify({ type: "warning", title: "Shipment may need correcting", description: res.notice });
+      if (res.notice) toast.notify({ type: "warning", title: voidNoticeTitle(res.notice), description: res.notice });
     } catch (e) {
       toast.error(errorMessage(e, "Failed to void the stamp"));
       throw e;
@@ -388,7 +389,7 @@ export function GateJobView({ id }: { id: string }) {
     try {
       const res = await voidReceipt.mutateAsync(reason);
       toast.success("Receipt voided — logged on the movement");
-      if (res.notice) toast.notify({ type: "warning", title: "Shipment may need correcting", description: res.notice });
+      if (res.notice) toast.notify({ type: "warning", title: voidNoticeTitle(res.notice), description: res.notice });
     } catch (e) {
       toast.error(errorMessage(e, "Failed to void the receipt"));
       // Rethrown so the dialog stays open with the reason typed (ReasonModal).
@@ -755,6 +756,9 @@ export function GateJobView({ id }: { id: string }) {
           title={confirmStamp.label}
           description={`${stampConfirmText(m, confirmStamp.kind, confirmStamp.label)} Who takes the cargo is kept on the record with the release.`}
           announced={announcedPlatesOf([m])}
+          // Another truck than the one noted on the record says why, also where none was announced (Review 5, M4).
+          announcedEach={[announcedOf(m)]}
+          notedEach={[notedOf(m)]}
           releasing={stamp.isPending}
           onClose={() => setConfirmStamp(null)}
           onRelease={(handover) => releaseTo(confirmStamp.label, handover)}
@@ -835,9 +839,7 @@ export function GateJobView({ id }: { id: string }) {
         {voidStep && voidsGateOutToo(m, voidStep.kind) && (
           <p className="text-xs text-amber-700 mt-0">The {TERMS.gateOut} stamped with it is voided too.</p>
         )}
-        {m.shipmentId && (
-          <p className="text-xs text-amber-700 mt-0">The shipment is not changed back — correct it in Shipments if needed.</p>
-        )}
+        {m.shipmentId && <p className="text-xs text-amber-700 mt-0">{VOID_TAKES_DAY_BACK}</p>}
       </ReasonModal>
       <ReasonModal
         open={dialog === "archive"}
@@ -866,7 +868,7 @@ export function GateJobView({ id }: { id: string }) {
         onClose={() => setDialog(null)}
         onSubmit={doVoidReceipt}
       >
-        {m.shipmentId && <p className="text-xs text-amber-700 mt-0">The shipment is not changed back — correct it in Shipments if needed.</p>}
+        {m.shipmentId && <p className="text-xs text-amber-700 mt-0">{VOID_TAKES_DAY_BACK}</p>}
       </ReasonModal>
       <ReasonModal
         open={dialog === "restore"}

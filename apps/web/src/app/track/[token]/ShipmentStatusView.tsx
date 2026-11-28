@@ -146,6 +146,18 @@ export function ShipmentStatusView({ token }: { token: string }) {
             </p>
           </div>
         )}
+        {/* In our warehouse, with no call to collect it (Test Council S5-01, S5-02): said where we deliver the cargo
+            ourselves, where nobody said yet who collects it, and while the release still waits - never the reasons. */}
+        {!status.pickupReady && status.inWarehouse && (
+          <div role="status" className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-slate-900">
+            <p className="m-0 text-[15px] font-semibold">
+              <Bi text={TEXT.inWarehouse} />
+            </p>
+            <p className="m-0 mt-1 text-[13px] text-slate-700">
+              <Bi text={TEXT.inWarehouseHint} />
+            </p>
+          </div>
+        )}
 
         {LEG_TITLES.map((leg) => {
           const rows = status.milestones.filter((m) => m.leg === leg.key);

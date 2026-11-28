@@ -227,11 +227,12 @@ class CommentService {
     const key = idempotencyKey.trim();
     if (key && (await shipmentAuditRepository.hasValue(companyId, shipmentId, WAREHOUSE_EXCEPTION_TOLD, key))) return false;
     const notice = warehouseExceptionNotice(shipment, await companyUsers(), e, authorId);
-    await shipmentCommentRepository.createWithHistory(
-      companyId,
-      { shipmentId, authorId, message: notice.message, mentionedUserIds: notice.tagged.map((u) => u.id) },
-      () => ({ field: WAREHOUSE_EXCEPTION_TOLD, oldValue: key || null, newValue: `${e.type} ${e.pieces} colli${e.ref ? ` on ${e.ref}` : ""}` }),
-    );
+    const comment = { shipmentId, authorId, message: notice.message, mentionedUserIds: notice.tagged.map((u) => u.id) };
+    const history = () => ({ field: WAREHOUSE_EXCEPTION_TOLD, oldValue: key || null, newValue: `${e.type}${e.pieces ? ` ${e.pieces} colli` : ""}${e.ref ? ` on ${e.ref}` : ""}` });
+    // With a key, looked for again and written under one lock of it: two deliveries of the same row at the same
+    // moment post one line (Test Council S3-13). The look above only spares the work of an ordinary repeat.
+    if (key) return !!(await shipmentCommentRepository.createWithHistoryOnce(companyId, comment, history, { field: WAREHOUSE_EXCEPTION_TOLD, key }));
+    await shipmentCommentRepository.createWithHistory(companyId, comment, history);
     return true;
   }
 

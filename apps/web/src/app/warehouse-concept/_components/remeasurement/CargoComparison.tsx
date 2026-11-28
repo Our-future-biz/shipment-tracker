@@ -10,7 +10,10 @@ import { nf } from "../../gate-log/_lib/gate";
 import { declaredTotals, linesTotals, parseLines, pctText, reweighVariance, variance, wm, type CargoTotals, type RemeasureLine } from "../../_lib/cargoCompare";
 import { toleranceText, useWarehouseTolerance } from "@/hooks/useWarehouseSettings";
 import { PrinterOutlined } from "@ant-design/icons";
-import { proofSheetHtml, proofSheetReady } from "../../_lib/proofSheet";
+import { declaredAsTold, proofSheetHtml, proofSheetReady } from "../../_lib/proofSheet";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { remeasureInformedKey } from "@/lib/informOperations";
 import { Card } from "../tabs/shared";
 import { sentHistory } from "./NotesAndSent";
 import { Badge } from "@/components/Badge";
@@ -117,6 +120,14 @@ export function CargoComparison({
               ? "The gate figures already match the remeasurement"
               : null;
 
+  // What the shipment declared when the warehouse informed Operations (Test Council S4-09): the proof
+  // sheet's "Declared" column, so the evidence stays once the job is amended. The Alerts tab's own list.
+  const shipmentId = shipment?.id ?? "";
+  const informedList = useQuery({
+    queryKey: remeasureInformedKey(shipmentId),
+    queryFn: async () => (await api.shipments.alertRemeasureInformed(shipmentId)).informed,
+    enabled: !!shipmentId,
+  });
   // The proof sheet prints what is saved - the figures Operations and the customer are told.
   const savedLines = parseLines(data.remeasure_rows);
   const canPrintProof = proofSheetReady(savedLines, reweighed);
@@ -130,6 +141,10 @@ export function CargoComparison({
         customer: m?.customer ?? "",
         containerNumber: m?.containerNumber ?? "",
         declared,
+        declaredAsTold: (() => {
+          const told = declaredAsTold(informedList.data ?? []);
+          return told ? { totals: told.totals, toldAt: formatDateTime(told.toldAt) } : null;
+        })(),
         gate: hasAny(gate) ? gate : null,
         measured: savedRemeasured,
         lines: savedLines,

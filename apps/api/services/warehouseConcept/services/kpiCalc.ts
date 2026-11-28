@@ -72,6 +72,8 @@ export interface KpiReweigh {
   weighedKg: number;
   declaredKg: number | null;
   weighedAt: Date;
+  /** Over the tolerance of the day it was weighed, as stored with the weighing; left out = judged by the tolerance given. */
+  flagged?: boolean | null;
 }
 
 export interface KpiException {
@@ -409,7 +411,9 @@ function reweighKpi(reweighs: KpiReweigh[], inPeriod: (day: string) => boolean, 
   }
   const inP = [...latest.values()].filter((r) => inPeriod(pragueDate(r.weighedAt)));
   const withDeclared = inP.filter((r) => r.declaredKg && r.declaredKg > 0);
-  const flagged = withDeclared.filter((r) => reweighVariance(r.weighedKg, r.declaredKg, tolerance).flagged).length;
+  // The flag stored when it was weighed counts (Test Council S4-08): Settings promises "what was recorded
+  // before keeps the tolerance of its day", but the report judged October's weighings by today's tolerance.
+  const flagged = withDeclared.filter((r) => (typeof r.flagged === "boolean" ? r.flagged : reweighVariance(r.weighedKg, r.declaredKg, tolerance).flagged)).length;
   const n = withDeclared.length;
   return {
     key: "reweighVariance",
@@ -417,7 +421,7 @@ function reweighKpi(reweighs: KpiReweigh[], inPeriod: (day: string) => boolean, 
     value: n ? round((flagged / n) * 100) : null,
     unit: "%",
     n,
-    measured: `Share of positions whose latest re-weigh in the period is more than ${toleranceText(tolerance)} off the declared gross weight (either way).`,
+    measured: `Share of positions whose latest re-weigh in the period was over the tolerance of the day it was weighed, off the declared gross weight either way (the tolerance is ${toleranceText(tolerance)} now).`,
     notMeasured: [n ? "" : "No re-weigh with a declared weight in this period", inP.length - n ? `${inP.length - n} weighed without a declared weight are not counted` : ""].filter(Boolean).join(" · "),
     breakdown: [part("Over tolerance", flagged, "positions", n, 0), part("Weighed", inP.length, "positions", inP.length, 0)],
   };

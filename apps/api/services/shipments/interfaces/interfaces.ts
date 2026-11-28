@@ -1654,8 +1654,13 @@ export interface PublicShipmentStatus {
   ourPhone: string;
   ourEmail: string;
   milestones: PublicMilestone[];
-  /** The cargo is ready for pick-up in our warehouse (Owl Council 2, S9): in, every release line clear but the driver's PIN. */
+  /**
+   * The cargo is ready for pick-up in our warehouse (Owl Council 2, S9): in, every release line clear but the driver's PIN,
+   * the release's prepayment stop clear, and the shipment says the customer collects it (Test Council S5-01, S5-02).
+   */
   pickupReady: boolean;
+  /** The cargo is in our warehouse and the page does not ask the customer to collect it (Test Council S5-01, S5-02). */
+  inWarehouse: boolean;
   /**
    * The proofs of delivery the customer may download (Owl Council 3, S5): PODs of our road deliveries, checked by
    * our team, not voided or replaced. Downloaded at /public/shipment-status/<token>/pods/<id>.

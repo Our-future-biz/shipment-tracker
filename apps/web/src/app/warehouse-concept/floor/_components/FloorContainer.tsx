@@ -331,7 +331,7 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
                     ))}
                   </div>
                   <Input value={d.location} placeholder="Location (zone / rack)" maxLength={100} onChange={(e) => set(h, { location: e.target.value })} className="!h-12 !text-[16px]" />
-                  <button type="button" className={bigPrimary} disabled={busy || needsWeigh || d.pieces === null || (h.pieces > 0 && d.pieces < h.pieces)} onClick={() => send(h, "received")}>
+                  <button type="button" className={bigPrimary} disabled={busy || needsWeigh || d.pieces === null || d.pieces === 0 || (h.pieces > 0 && d.pieces < h.pieces)} onClick={() => send(h, "received")}>
                     Tick received
                   </button>
                   <Input.TextArea

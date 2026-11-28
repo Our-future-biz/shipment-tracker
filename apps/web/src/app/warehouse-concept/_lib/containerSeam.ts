@@ -37,9 +37,17 @@ export function customsUnloadProblem(d: CustomsUnloadDraft, paperSeal: string): 
     const p = mrnProblem(t1);
     if (p) return p;
   }
-  if (sealDiffers(paperSeal, d.sealArrived) && d.note.trim().length < UNLOAD_NOTE_MIN) return `The seal on the door is not the one on the papers (${paperSeal}) — say what customs said about it.`;
+  // The papers seal is not named (Test Council S5-03: the door seal is asked blind - a seal shown beside the field invites copying it).
+  if (sealDiffers(paperSeal, d.sealArrived) && d.note.trim().length < UNLOAD_NOTE_MIN) return "The seal on the door is not the one on the papers — say what customs said about it.";
   return null;
 }
+
+/**
+ * The seal on the papers the door seal will be judged against when the customs step is recorded (S5-03):
+ * for a box made from a Master Job, its line's seal as the desk holds it now, when it names one; else the
+ * container's own. The server reads the same (container.service recordCustomsUnload).
+ */
+export const papersSealNow = (c: { seal: string; fromMasterJob?: { line: { sealNumber: string } | null } | null }): string => c.fromMasterJob?.line?.sealNumber?.trim() || c.seal;
 
 /** "1,062 kg" */
 export const kgWords = (kg: number | null | undefined) => (kg === null || kg === undefined ? "—" : `${kg.toLocaleString("en-GB", { maximumFractionDigits: 1 })} kg`);

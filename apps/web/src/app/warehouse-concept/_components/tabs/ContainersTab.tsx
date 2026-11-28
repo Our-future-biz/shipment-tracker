@@ -157,13 +157,15 @@ export function ContainersTab() {
     },
     { key: "carrier", title: "Carrier", width: 130, defaultVisible: false, text: (c) => c.carrier, render: (_, c) => dim(c.carrier) },
     {
+      // The VGM as it was sent from the container's VGM card (Test Council S5-13: the column showed the tare plus a
+      // typed cargo weight, another figure than the one sent).
       key: "vgm",
-      title: "Container VGM",
-      width: 120,
+      title: "VGM sent",
+      width: 130,
       align: "right",
       defaultVisible: false,
-      text: (c) => String(c.vgmKg ?? ""),
-      render: (_, c) => dim(c.vgmKg != null ? `${nf(c.vgmKg)} kg` : ""),
+      text: (c) => (c.vgm.sent ? String(c.vgm.sent.kg) : ""),
+      render: (_, c) => (c.vgm.sent ? c.vgm.sentDiffers ? <Badge tone="r" title="The box weighs another figure now — send the VGM again">{nf(c.vgm.sent.kg)} kg · changed</Badge> : dim(`${nf(c.vgm.sent.kg)} kg`) : dim("")),
     },
     { key: "plate", title: TERMS.plate, width: 110, defaultVisible: false, text: (c) => c.plate, render: (_, c) => dim(c.plate) },
     { key: "note", title: "Note", width: 220, defaultVisible: false, text: (c) => c.note, render: (_, c) => dim(c.note) },

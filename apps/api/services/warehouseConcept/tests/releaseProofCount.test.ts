@@ -9,6 +9,9 @@ import { stockCountService } from "../services/stockCount.service";
 import { warehouseStockService } from "../services/warehouseStock.service";
 import { warehouseStockLineTable, warehouseStockMovementTable } from "../schemas/warehouseStock.schema";
 import { pragueDate } from "../services/storage";
+import { eraseOldHandovers, keepHandover } from "../services/handoverRetention.service";
+import { gateMovementTable, type GateHandover } from "../schemas/gateMovement.schema";
+import { warehouseExceptionTable } from "../schemas/warehouseException.schema";
 
 // Owl Council 2, step 11, part 3, against the warehouse database: who took the cargo at the WH
 // release and the two-person override (C12), ready for pick-up on the record (S9), the stock count (W13).
@@ -29,10 +32,15 @@ const allOk = (gates: ReturnType<typeof defaultReleaseGates>) => gates.map((g) =
 const SIGNATURE = `data:image/png;base64,${"A".repeat(400)}`;
 const HANDOVER = { driver: "Jan Novák", plate: "1AB 2345", idLast: "1234", signature: SIGNATURE };
 
-/** A loose import record, received today, every release line clear: ready for pick-up. Its plate is the announced truck. */
-async function readyRecord(c: string) {
+/**
+ * A loose import record, received today, every release line clear: ready for pick-up. Its plate is the announced
+ * truck - taken from the shipment (Test Council S5-Q2 (b): a plate only typed on the record at the gate is no
+ * announcement; `typedAtGate` makes such a record).
+ */
+async function readyRecord(c: string, typedAtGate = false) {
   const m = await gateMovementService.create(c, eva, { gateRef: `WCZ${Date.now()}-1`, visit: "výdej", handling: "Import", customsMode: "T1", mrn: "26CZ00000000000001", plate: "1AB 2345", loadInDate: pragueDate(new Date()) });
-  await gateMovementRepository.update(m.id, c, { releaseGates: allOk(m.releaseGates), departureMrn: "26CZ51000012345678", receivedAt: new Date() });
+  const fromShipment = { kind: "plateFromShipment", label: "Plate from shipment: 1AB 2345", at: new Date().toISOString(), by: "Shipments", detail: "1AB 2345" };
+  await gateMovementRepository.update(m.id, c, { releaseGates: allOk(m.releaseGates), departureMrn: "26CZ51000012345678", receivedAt: new Date(), ...(typedAtGate ? {} : { events: [...m.events, fromShipment] }) });
   return gateMovementService.get(m.id, c);
 }
 
@@ -66,6 +74,68 @@ describe("who took the cargo (C12)", () => {
     const m = await readyRecord(c);
     const released = await gateMovementService.stamp(m.id, c, eva, "impRelease", "user", { requireHandover: true, handover: { ...HANDOVER, plate: "5EF 0000", plateReason: "Replacement truck, haulier confirmed" } });
     expect(released.handover).toMatchObject({ plateCheck: "differs", plateReason: "Replacement truck, haulier confirmed" });
+    // S5-16: the truck that took the cargo is on the record's OUT leg and its plate, not the announced one.
+    expect(released.plate).toBe("5EF 0000");
+    expect(released.transportLegs.find((l) => l.leg === "OUT")?.plate).toBe("5EF 0000");
+  });
+
+  it("does not take a plate typed on the record at the gate for an announced truck (Test Council S5-Q2 (b))", async () => {
+    const c = company();
+    const m = await readyRecord(c, true);
+    expect(m.announcedPlates).toEqual([]);
+    expect((await readyRecord(c)).announcedPlates).toEqual(["1AB 2345"]);
+    // Review 5, M4: nothing was announced, but the record notes 1AB 2345 - another truck says why.
+    expect(m.notedPlates).toEqual(["1AB 2345"]);
+    await expect(gateMovementService.stamp(m.id, c, eva, "impRelease", "user", { requireHandover: true, handover: { ...HANDOVER, plate: "5EF 0000" } })).rejects.toThrow(/5EF0000 is not the truck noted on this record \(1AB2345\)/);
+    const released = await gateMovementService.stamp(m.id, c, eva, "impRelease", "user", { requireHandover: true, handover: { ...HANDOVER, plate: "5EF 0000", plateReason: "Replacement truck, haulier confirmed" } });
+    expect(released.handover).toMatchObject({ plate: "5EF 0000", plateCheck: "differs", plateNoted: true, plateReason: "Replacement truck, haulier confirmed", signed: true });
+    // The truck noted is the one that came: no reason, and the record says that none was announced.
+    const same = await readyRecord(c, true);
+    const out = await gateMovementService.stamp(same.id, c, eva, "impRelease", "user", { requireHandover: true, handover: HANDOVER });
+    expect(out.handover).toMatchObject({ plateCheck: "not_announced", plateReason: "" });
+  });
+
+  // Review 5, M3: the retention must not erase a release proof a claim may need.
+  it("keeps a hand-over a manager marked for a claim past its 12 months, and erases it once the mark is taken off", async () => {
+    const c = company();
+    const m = await readyRecord(c);
+    const released = await gateMovementService.stamp(m.id, c, eva, "impRelease", "user", { requireHandover: true, handover: HANDOVER });
+    // Released 13 months ago.
+    const longAgo = new Date(Date.now() - 400 * 86_400_000).toISOString();
+    await db.update(gateMovementTable).set({ handover: { ...(released.handover as never as GateHandover), signature: SIGNATURE, at: longAgo } }).where(eq(gateMovementTable.id, m.id));
+    await expect(keepHandover(m.id, c, eva, "user", true, "Consignee disputes who took it")).rejects.toMatchObject({ code: "permission_denied" });
+    await keepHandover(m.id, c, petr, "manager", true, "Consignee disputes who took it");
+    await eraseOldHandovers();
+    const kept = await gateMovementService.get(m.id, c);
+    expect(kept.handover).toMatchObject({ driver: "Jan Novák", idLast: "1234", signature: SIGNATURE, keptForClaim: { reason: "Consignee disputes who took it" } });
+    expect(kept.events.at(-1)).toMatchObject({ kind: "handoverKept", detail: "Consignee disputes who took it" });
+    await keepHandover(m.id, c, petr, "manager", false, "Claim settled 12.11.");
+    await eraseOldHandovers();
+    const erased = await gateMovementService.get(m.id, c);
+    expect(erased.handover).toMatchObject({ driver: "", idLast: "", signature: "", signed: false, plate: "1AB 2345", at: longAgo });
+    expect(erased.handover?.erasedAt).toBeTruthy();
+    expect(erased.handover?.keptForClaim ?? null).toBeNull();
+    expect(erased.events.find((e) => e.kind === "impRelease")?.detail).toBe("taken by (removed) · 1AB 2345 · ID (removed)");
+  });
+
+  it("does not erase while the record has an exception open, or one resolved in the last 12 months (Review 5, M3)", async () => {
+    const c = company();
+    const m = await readyRecord(c);
+    const released = await gateMovementService.stamp(m.id, c, eva, "impRelease", "user", { requireHandover: true, handover: HANDOVER });
+    const longAgo = new Date(Date.now() - 400 * 86_400_000).toISOString();
+    await db.update(gateMovementTable).set({ handover: { ...(released.handover as never as GateHandover), signature: SIGNATURE, at: longAgo } }).where(eq(gateMovementTable.id, m.id));
+    await db.insert(warehouseExceptionTable).values({ companyId: c, movementId: m.id, type: "Damaged", pieces: 1, status: "resolved", resolvedAt: new Date() } as never);
+    await eraseOldHandovers();
+    expect((await gateMovementService.get(m.id, c)).handover).toMatchObject({ driver: "Jan Novák", signature: SIGNATURE });
+  });
+
+  it("leaves the signature picture out of the lists, and keeps it with the single record (Test Council S5-18)", async () => {
+    const c = company();
+    const m = await readyRecord(c);
+    await gateMovementService.stamp(m.id, c, eva, "impRelease", "user", { requireHandover: true, handover: HANDOVER });
+    const listed = (await gateMovementService.list(c)).find((x) => x.id === m.id);
+    expect(listed?.handover).toMatchObject({ driver: "Jan Novák", signature: "", signed: true });
+    expect((await gateMovementService.get(m.id, c)).handover?.signature).toBe(SIGNATURE);
   });
 
   it("needs a second person to override an open B/L line: one asks, another confirms, the log names both", async () => {

@@ -28,6 +28,13 @@ export function exceptionNotice(
 /** The shipment's history field of a warehouse exception told to its people; its value carries the gate's key. */
 export const WAREHOUSE_EXCEPTION_TOLD = "warehouseExceptionTold";
 
+/** The `type` of the warehouse's notice of dangerous goods found at the gate (the warehouse sends the same word). */
+export const DANGEROUS_GOODS_NOTICE = "Dangerous goods";
+/** ... and of an export box a manager let out with something missing (the warehouse sends the same word). */
+export const GATE_OUT_OVERRIDE_NOTICE = "Gate-out override";
+/** The notices that count no colli. */
+export const isWordNotice = (type: string): boolean => type === DANGEROUS_GOODS_NOTICE || type === GATE_OUT_OVERRIDE_NOTICE;
+
 export interface WarehouseExceptionFacts {
   /** Damaged | Short | Over */
   type: string;
@@ -57,6 +64,24 @@ export function warehouseExceptionNotice(
   for (const field of [shipment.personInCharge, shipment.holidayCover, shipment.salesPerson ?? ""]) {
     const user = userByEmail(personOf(field), [...users]);
     if (user && user.id !== authorId && !tagged.includes(user)) tagged.push(user);
+  }
+  // Dangerous goods found at the gate on cargo the shipment does not declare so (Test Council S5-04).
+  if (e.type === DANGEROUS_GOODS_NOTICE) {
+    const lines = [
+      `Warehouse: dangerous goods marked at the gate${e.ref ? ` on ${e.ref}` : ""}${e.note.trim() ? ` — ${e.note.trim()}` : ""}`,
+      "If the shipment does not say so yet: check with the shipper, mark the shipment and its cargo lines, and tell the carrier before the box is booked or closed.",
+    ];
+    if (tagged.length) lines.push(tagged.map((u) => `@${u.displayName || u.email}`).join(" "));
+    return { message: lines.join("\n"), tagged };
+  }
+  // An export box a manager let out with something missing (Test Council S5-14): the reason stayed on the box only.
+  if (e.type === GATE_OUT_OVERRIDE_NOTICE) {
+    const lines = [
+      `Warehouse: container ${e.container || "(no number)"} left on a manager's word with something missing${e.ref ? ` for ${e.ref}` : ""}${e.note.trim() ? ` — ${e.note.trim()}` : ""}`,
+      "Put it right with customs and the carrier before the vessel's cut-off.",
+    ];
+    if (tagged.length) lines.push(tagged.map((u) => `@${u.displayName || u.email}`).join(" "));
+    return { message: lines.join("\n"), tagged };
   }
   const what = `${e.type} ${e.pieces} colli`;
   const where = [e.ref ? `on ${e.ref}` : "", e.container ? `container ${e.container}` : ""].filter(Boolean).join(", ");

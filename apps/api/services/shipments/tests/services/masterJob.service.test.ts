@@ -295,6 +295,27 @@ describe("a save that writes onto the houses", () => {
     expect(shipmentService.update).toHaveBeenCalledTimes(4);
   });
 
+  // Test Council S5-11: the refusal says "leave Warehouse Received empty on the master job", and emptying it was refused too.
+  it("lets the master job's Warehouse Received be emptied, and leaves a switched house's own day as its gate set it", async () => {
+    const today = businessDay(new Date());
+    vi.mocked(shipmentRepository.findByMasterJobId).mockResolvedValue([
+      { ...house("CZ1", "a@x.cz"), warehouseReceivedDate: addDays(today, -2), warehouseReleasedDate: null },
+      { ...house("CZ2", "b@x.cz"), warehouseReceivedDate: addDays(today, -1), warehouseReleasedDate: null },
+    ] as never);
+    vi.mocked(warehouseConcept._internalSwitchedJobs).mockResolvedValue({ shipmentIds: ["CZ2"] } as never);
+    await save({ warehouseReceivedDate: "" }, { userID: USER, role: "manager" });
+    expect(repository.updateForCompany).toHaveBeenCalledTimes(1);
+    // The house not switched is cleared with the master job; the switched one is not written at all.
+    expect(vi.mocked(shipmentService.update).mock.calls.map((c) => [c[0], c[2]])).toEqual([["CZ1", { warehouseReceivedDate: null }]]);
+    // With another field in the same save, the switched house takes that field only.
+    vi.mocked(shipmentService.update).mockClear();
+    await save({ warehouseReceivedDate: "", hub: "Prague (CZPRG)" }, { userID: USER, role: "manager" });
+    expect(vi.mocked(shipmentService.update).mock.calls.map((c) => [c[0], Object.keys(c[2] as object).sort()])).toEqual([
+      ["CZ1", ["hub", "warehouseReceivedDate"]],
+      ["CZ2", ["hub"]],
+    ]);
+  });
+
   it("checks every house on its own, before a caller writes anything", async () => {
     await expect(masterJobService.assertMayChangeEveryHouse(JOB, COMPANY, user)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("CZ2") });
     vi.mocked(shipmentRepository.findByMasterJobId).mockClear();

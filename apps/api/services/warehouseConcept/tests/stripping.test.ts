@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "../db/db";
 import { gateMovementService } from "../services/gateMovement.service";
 import { containerService } from "../services/container.service";
+import { warehouseSwitchService } from "../services/warehouseSwitch.service";
 import { reweighService } from "../services/reweigh.service";
 import { warehouseRecordsService as records } from "../services/warehouseRecords.service";
 import { warehouseImportService } from "../services/warehouseImport.service";
@@ -21,7 +22,7 @@ const { shipmentUpdate, exceptionNotice } = vi.hoisted(() => ({
 vi.mock("~encore/clients", async () => {
   const { getShipment } = await import("./shipmentFakes");
   return {
-    shipments: { shipmentUpdate, shipmentGet: vi.fn(getShipment), _internalWarehouseExceptionNotice: exceptionNotice },
+    shipments: { shipmentUpdate, shipmentGet: vi.fn(getShipment), _internalWarehouseExceptionNotice: exceptionNotice, ...(await import("./shipmentFakes")).takeBackFake },
     invoicing: (await import("./shipmentFakes")).invoicingFake,
     auth: (await import("./authFake")).authFake([]),
   };
@@ -104,8 +105,8 @@ describe("import stripping tally", () => {
     await reweighService.record(h.id, c, user, { weighedKg: 1000 });
     const req = { clientRequestId: randomUUID() };
     const [a, b] = await Promise.all([
-      containerService.tally(box.id, c, user, "user", h.id, { outcome: "received" }, req),
-      containerService.tally(box.id, c, user, "user", h.id, { outcome: "received" }, req),
+      containerService.tally(box.id, c, user, "user", h.id, { outcome: "received", pieces: 10 }, req),
+      containerService.tally(box.id, c, user, "user", h.id, { outcome: "received", pieces: 10 }, req),
     ]);
     expect([a.outcome, b.outcome].sort()).toEqual(["already_done", "done"]);
     // A second clerk who says the same is answered, and nothing more is written.
@@ -199,7 +200,7 @@ describe("import stripping tally", () => {
     await containerService.stamp(box.id, c, user, "user", "gateIn");
     await letUnload(box.id, c, user);
     await reweighService.record(h.id, c, user, { weighedKg: 1000 });
-    await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received" });
+    await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received", pieces: 10 });
     const released = await gateMovementService.stamp(h.id, c, user, "impRelease");
     expect(released.lifecycle.stage).toBe("left");
     expect(released.storage.stopped).toBe(true);
@@ -212,7 +213,7 @@ describe("import stripping tally", () => {
     await letUnload(box.id, c, user);
     await reweighService.record(h.id, c, user, { weighedKg: 1000 });
     shipmentUpdate.mockRejectedValueOnce(new Error("down"));
-    await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received" });
+    await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received", pieces: 10 });
     await expect(containerService.voidTally(box.id, c, user, "user", h.id, "wrong house")).rejects.toThrow(/manager/);
     await expect(containerService.voidTally(box.id, c, user, "manager", h.id, " ")).rejects.toThrow(/reason/);
     const res = await containerService.voidTally(box.id, c, user, "manager", h.id, "wrong house");
@@ -243,16 +244,24 @@ describe("import stripping tally", () => {
     expect((await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received", pieces: 10 })).outcome).toBe("done");
   });
 
-  it("logs that the shipment may need correcting when a voided tick already reached it", async () => {
+  // Test Council S3-04: this test pinned "not changed back" - the gate now takes the day back on the shipment.
+  it("takes the received day back on the shipment when a voided tick already reached it", async () => {
     const { c, box, houses } = await importContainer(1);
+    // The company works in Warehouse Concept: only then does a void take its day back (review of fix step 4, Minor 2).
+    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     const h = houses[0]!;
     await containerService.stamp(box.id, c, user, "user", "gateIn");
     await letUnload(box.id, c, user);
     await reweighService.record(h.id, c, user, { weighedKg: 1000 });
-    await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received" });
+    await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received", pieces: 10 });
     const res = await containerService.voidTally(box.id, c, user, "manager", h.id, "wrong house");
-    expect(res.notice).toMatch(/not changed back/);
-    expect((await gateMovementService.get(h.id, c)).events.at(-1)).toMatchObject({ kind: "shipmentMayNeedCorrecting" });
+    expect(res.notice).toMatch(/was set from this tally: the gate takes it back on the shipment/);
+    const after = await gateMovementService.get(h.id, c);
+    expect(after.events.slice(-2).map((e) => e.kind)).toEqual(["shipmentDayTakeBack", "shipmentUpdated"]);
+    expect(after.events.at(-1)).toMatchObject({ label: "Shipment updated: warehouse received date taken back" });
+    expect(after.correctionNeeded).toBeNull();
+    const { takeBackCalls } = await import("./shipmentFakes");
+    expect(takeBackCalls.filter((x) => x.shipmentId === h.shipmentId)).toEqual([{ shipmentId: h.shipmentId, which: "received", day: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }]);
   });
 
   // Review of step 7: a tick never moves a typed received day later (storage given away, a manager's call).
@@ -263,7 +272,7 @@ describe("import stripping tally", () => {
     await containerService.stamp(box.id, c, user, "user", "gateIn");
     await letUnload(box.id, c, user);
     await reweighService.record(h.id, c, user, { weighedKg: 1000 });
-    await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received" });
+    await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received", pieces: 10 });
     const ticked = await gateMovementService.get(h.id, c);
     expect(ticked).toMatchObject({ loadInDate: "2026-10-01", receivedAt: "2026-09-30T22:00:00.000Z" });
     expect(ticked.storage).toMatchObject({ startDate: "2026-10-01", startSource: "tally" });

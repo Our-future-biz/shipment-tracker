@@ -54,11 +54,20 @@ describe("the switch card before a save that would surprise (Test Council S13-02
     expect(switchSaveWarning({ mode: "off", cutoverDay: "" }, { mode: "on", cutoverDay: "", pilot: ["u1"], everyone: false })).toBeNull();
   });
 
-  it("warns, without holding, when the cut-over day moves later; says nothing for Off or an earlier day", () => {
+  it("warns, without holding, when the cut-over day moves later; says nothing for an earlier day", () => {
     const later = switchSaveWarning(current, { mode: "on", cutoverDay: "2027-01-20", pilot: ["u1"], everyone: false });
     expect(later).toMatchObject({ blocks: false, text: expect.stringContaining("from 11.01.2027 to 20.01.2027") });
     expect(switchSaveWarning(current, { mode: "on", cutoverDay: "2027-01-04", pilot: ["u1"], everyone: false })).toBeNull();
-    expect(switchSaveWarning(current, { mode: "off", cutoverDay: "", pilot: [], everyone: false })).toBeNull();
+  });
+
+  // Test Council X-Q1 (c): Off saved at once and said nothing of the work in flight (this case pinned "says nothing for Off").
+  it("Off with the company set to On says what happens to the open work, and holds until a reason is given", () => {
+    const off = { mode: "off", cutoverDay: "", pilot: [], everyone: false };
+    expect(switchSaveWarning(current, off)).toMatchObject({ blocks: true, text: expect.stringContaining("Open consignments and trips stay as they are") });
+    expect(switchSaveWarning(current, { ...off, note: " no " })).toMatchObject({ blocks: true });
+    expect(switchSaveWarning(current, { ...off, note: "Pilot paused over the holidays" })).toMatchObject({ blocks: false, text: expect.stringContaining("haulier links and the portal keep working") });
+    // Off saved again over Off: nothing is in flight to speak of.
+    expect(switchSaveWarning({ mode: "off", cutoverDay: "2027-01-11" }, off)).toBeNull();
   });
 });
 

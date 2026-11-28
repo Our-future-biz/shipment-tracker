@@ -1,6 +1,7 @@
 import { APIError, middleware } from "encore.dev/api";
 import { Service } from "encore.dev/service";
 import { getAuthData } from "~encore/auth";
+import { warehouseFloorRefusal } from "../../lib/warehouseFloor";
 import { warehouseConceptCallRefusal } from "./services/switchOver";
 import { warehouseSwitchService } from "./services/warehouseSwitch.service";
 
@@ -26,6 +27,12 @@ export default new Service("warehouseConcept", {
       const switched = !!auth && auth.role !== "superadmin" ? await warehouseSwitchService.switched(auth.companyID) : false;
       const refusal = warehouseConceptCallRefusal(auth?.role, switched);
       if (refusal) throw APIError.permissionDenied(refusal);
+      // A warehouse account (the hand's phone) reaches only what floor mode calls, never the money
+      // lines, the registers or the supplier e-mails (Test Council S4-Q1; lib/warehouseFloor). Asked
+      // only for that role: every other role goes on exactly as before.
+      const meta = req.requestMeta;
+      const floorRefusal = warehouseFloorRefusal(auth?.role, meta?.type === "api-call" ? meta.api.endpoint : undefined);
+      if (floorRefusal) throw APIError.permissionDenied(floorRefusal);
       return next(req);
     }),
   ],

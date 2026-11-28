@@ -37,5 +37,21 @@ export const WAREHOUSE_MANAGERS_PATH = "/warehouse-concept/managers";
 /** Whether `user` opens that page without seeing the rest of the concept module: an admin or a manager. */
 export const isWarehouseManagerOnly = (user: ConceptUser | null | undefined): boolean => user?.role === "admin" || user?.role === "manager";
 
+/**
+ * How the warehouse managers' page shows for `user` (Test Council X-03). The "admins and managers get
+ * two tabs, no Cockpit, plain text" rule was made for a company that is not switched - nobody but a
+ * superadmin worked in the Concept then. It was asked by role alone, so a switched company's own
+ * managers lost the Cockpit and the month's Waivers list on the very day their warehouse moved there.
+ * `conceptOpen`: the user sees Warehouse Concept (a superadmin, or the company is switched).
+ * - `cockpit`: the Cockpit tab with the Waivers list - for who the server lets read it (superadmins,
+ *   admins and managers), once the Concept is open to them. A plain user of a switched company got
+ *   the tab and then "Could not load the warehouse".
+ * - `linked`: what leads into the module is a link, not plain text.
+ */
+export const warehouseManagersView = (user: ConceptUser | null | undefined, conceptOpen: boolean): { cockpit: boolean; linked: boolean } => ({
+  cockpit: conceptOpen && (canSeeConcepts(user) || isWarehouseManagerOnly(user)),
+  linked: conceptOpen,
+});
+
 /** The path prefixes of the concept modules' own pages. */
 export const CONCEPT_PATHS = ["/warehouse-concept", "/trucking"] as const;

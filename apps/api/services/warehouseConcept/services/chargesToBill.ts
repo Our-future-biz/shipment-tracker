@@ -1,5 +1,6 @@
 import type { GateEvent } from "../schemas/gateMovement.schema";
 import { STORAGE_CZK_PER_WM, STORAGE_MIN_CZK } from "./storage";
+import { toChargeCode } from "../../../lib/chargeCodes";
 
 // "Charges to bill" (Owl Council 2, F5): no chargeable warehouse work reached an invoice line -
 // storage was display only, and stripping, stuffing, re-weighing, labels and surveys were billed by
@@ -52,6 +53,21 @@ const times = (n: number) => (n === 1 ? "once" : `${n} times`);
 const count = (events: readonly GateEvent[], kind: string, voided?: string) => Math.max(0, events.filter((e) => e.kind === kind).length - (voided ? events.filter((e) => e.kind === voided).length : 0));
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/**
+ * The house stands as received at its stripping tally. Read in the order things happened (Test
+ * Council S4-07): ticks minus voids lost the charge of a house first ticked "Not arrived" - a
+ * void of that tick, which received nothing, cancelled the later "Received" (1 - 1 = 0).
+ */
+export function strippedAtTally(events: readonly GateEvent[]): boolean {
+  let received = false;
+  for (const e of events) {
+    if (e.kind === "tallyReceived") received = true;
+    // A void takes back the tick standing at that moment, whatever it said; "Not arrived" received nothing.
+    else if (e.kind === "tallyVoided" || e.kind === "tallyNotArrived") received = false;
+  }
+  return received;
+}
+
 /** What the warehouse did on this gate record that may be charged, the priced line first. */
 export function chargesToBill(m: ChargeSource): ChargeProposal[] {
   const out: ChargeProposal[] = [];
@@ -74,7 +90,7 @@ export function chargesToBill(m: ChargeSource): ChargeProposal[] {
   const untariffed = (key: ChargeKey, label: string, category: string, qty: number, unit: string, what: string, basis: string) =>
     line(key, { label, category, description: `${what} ${m.ref}`, qty, unit, unitPriceCzk: null, amountCzk: null, basis });
   // Stripped out of a container at the tally; a tally taken back is no work done.
-  if (count(m.events, "tallyReceived", "tallyVoided") > 0) untariffed("stripping", "Stripping", "cfs_destination", 1, "position", "Stripping / deconsolidation", "Ticked received at the stripping tally");
+  if (strippedAtTally(m.events)) untariffed("stripping", "Stripping", "cfs_destination", 1, "position", "Stripping / deconsolidation", "Ticked received at the stripping tally");
   // Stuffed into a container; taken out again is no work to charge.
   if (count(m.events, "leftInContainer", "leftInContainerVoided") > 0) untariffed("stuffing", "Stuffing", "cfs_origin", 1, "position", "Stuffing / consolidation", "Left in a container");
   const reweighs = count(m.events, "reweighed");
@@ -95,6 +111,24 @@ export function acceptedPrice(p: ChargeProposal, given: number | null | undefine
   return { unitPriceCzk: round2(given) };
 }
 
+/** A selling line the job holds already under the proposal's charge code - not one this card added. */
+export interface ChargeSameCode {
+  sellingId: string;
+  description: string;
+  /** qty × unit price */
+  amount: number;
+  currency: string;
+}
+
+/** A proposal taken off the "to add" count by a person: billed another way, or not chargeable. */
+export interface ChargeDismissal {
+  /** billed | not_chargeable */
+  how: string;
+  reason: string;
+  by: string;
+  at: string;
+}
+
 /** A proposal with the selling line it was accepted as (null = still to accept). */
 export interface ChargeToBill extends ChargeProposal {
   accepted: { sellingId: string; qty: number; unitPrice: number; amount: number; currency: string; addedAt: string } | null;
@@ -103,12 +137,183 @@ export interface ChargeToBill extends ChargeProposal {
    * the line, in CZK; null when it agrees, has no tariff, or the line is in another currency.
    */
   differsByCzk: number | null;
+  /**
+   * The job's other selling lines of the same charge code (Test Council S4-05): the quote's "CFS
+   * deconsolidation", storage typed by hand. Shown beside the proposal, which then is not counted
+   * as "to add" - it may be billed there already.
+   */
+  sameCode: ChargeSameCode[];
+  /** Set aside by a person as billed already or not chargeable; null when it is still proposed. */
+  dismissed: ChargeDismissal | null;
+  /**
+   * Storage only: days of it were set aside before and the cargo stayed on (review B-M3). The row
+   * keeps who set them aside and why, and "Add" bills only the days since - never the same days twice.
+   */
+  setAsideBefore: ChargeSetAsideBefore | null;
 }
 
-export function withAccepted(p: ChargeProposal, line: { sellingId: string; qty: number; unitPrice: number; amount: number; currency: string; addedAt: string } | undefined): ChargeToBill {
-  if (!line) return { ...p, accepted: null, differsByCzk: null };
-  const diff = p.amountCzk !== null && line.currency === "CZK" ? round2(p.amountCzk - line.amount) : null;
-  return { ...p, accepted: line, differsByCzk: diff !== null && Math.abs(diff) >= 0.01 ? diff : null };
+/** A storage set-aside the days have grown beyond. */
+export interface ChargeSetAsideBefore {
+  /** billed | not_chargeable */
+  how: string;
+  reason: string;
+  by: string;
+  at: string;
+  /** The chargeable days that were set aside. */
+  days: number;
+  /** The days since: what "Add" bills. */
+  moreDays: number;
+  /** moreDays × the tariff, in CZK; null without a tariff. */
+  moreAmountCzk: number | null;
+}
+
+export function withAccepted(
+  p: ChargeProposal,
+  line: { sellingId: string; qty: number; unitPrice: number; amount: number; currency: string; addedAt: string } | undefined,
+  job: { events?: readonly GateEvent[]; others?: readonly JobSellingLine[] } = {},
+): ChargeToBill {
+  const events = job.events ?? [];
+  const seen = { sameCode: sameCodeLines(p, job.others ?? []), dismissed: line ? null : dismissalOf(events, p), setAsideBefore: line ? null : setAsideBefore(events, p) };
+  if (!line) return { ...p, accepted: null, differsByCzk: null, ...seen };
+  // A line added for the days beyond a set-aside is measured against those days, not the whole storage.
+  const aside = p.key === "storage" ? storageDaysSetAside(events) : 0;
+  const expected = p.amountCzk === null ? null : aside > 0 && p.unitPriceCzk !== null && line.qty <= p.qty - aside ? round2((p.qty - aside) * p.unitPriceCzk) : p.amountCzk;
+  const diff = expected !== null && line.currency === "CZK" ? round2(expected - line.amount) : null;
+  return { ...p, accepted: line, differsByCzk: diff !== null && Math.abs(diff) >= 0.01 ? diff : null, ...seen };
 }
 
 export const CHARGE_ACCEPTED_EVENT = "chargeAccepted";
+
+// ---------- What the job's Selling holds already, and proposals set aside (Test Council S4-05) ----------
+// The card proposed what the job's Selling already held - the quote's "Destination CFS handling /
+// deconsolidation", storage typed by hand for the live period - and its only button was "Add to
+// Selling": the job was billed twice, or carried "1 to add" for good.
+
+/** A selling line of the job that no warehouse charge made. */
+export interface JobSellingLine {
+  sellingId: string;
+  /** Charge code, or text typed before the catalogue. */
+  category: string;
+  description: string;
+  amount: number;
+  currency: string;
+}
+
+/**
+ * A selling line of the job as the release gates' "invoiced" pick-list offers it (Test Council S4-Q2):
+ * the lines accepted from a warehouse charge first, then the job's other lines.
+ */
+export interface JobSellingPick {
+  sellingId: string;
+  description: string;
+  amount: number;
+  currency: string;
+  /** The warehouse charge it was accepted from (storage, stripping, …); "" for the job's other lines. */
+  charge: string;
+}
+
+/** The job's other selling lines under the proposal's charge code. */
+export const sameCodeLines = (p: Pick<ChargeProposal, "category">, others: readonly JobSellingLine[]): ChargeSameCode[] => {
+  const code = toChargeCode(p.category);
+  return others.filter((o) => toChargeCode(o.category ?? "") === code).map((o) => ({ sellingId: o.sellingId, description: o.description, amount: o.amount, currency: o.currency }));
+};
+
+export const CHARGE_DISMISSED_EVENT = "chargeDismissed";
+export const CHARGE_PROPOSED_AGAIN_EVENT = "chargeProposedAgain";
+export const DISMISS_REASON_MIN = 5;
+export const DISMISS_REASON_MAX = 500;
+export const DISMISS_HOWS: readonly string[] = ["billed", "not_chargeable"];
+const DISMISS_WORDS: Record<string, string> = { billed: "already billed", not_chargeable: "not chargeable" };
+export const dismissWords = (how: string): string => DISMISS_WORDS[how] ?? how;
+
+/** A dismissal as the record's History keeps it: which charge, how, and at what quantity (storage: the days then). */
+export type ChargeDismissedEvent = GateEvent & { charge?: string; how?: string; qty?: number };
+
+/** Why a proposal is not set aside, or null. */
+export function dismissRefusal(input: { how?: string | null; reason?: string | null }): string | null {
+  if (!DISMISS_HOWS.includes((input.how ?? "").trim())) return "Say why it is not added: already billed, or not chargeable";
+  const reason = (input.reason ?? "").trim();
+  if (reason.length < DISMISS_REASON_MIN) return `Say where it is billed, or why it is not charged (at least ${DISMISS_REASON_MIN} characters)`;
+  if (reason.length > DISMISS_REASON_MAX) return `Keep the reason to ${DISMISS_REASON_MAX} characters`;
+  return null;
+}
+
+export const dismissedEvent = (p: Pick<ChargeProposal, "key" | "label" | "qty">, how: string, reason: string, at: string, by: string): ChargeDismissedEvent => ({
+  kind: CHARGE_DISMISSED_EVENT,
+  label: `Charge to bill set aside: ${p.label} — ${dismissWords(how)}`,
+  at,
+  by,
+  detail: reason.trim(),
+  charge: p.key,
+  how,
+  qty: p.qty,
+});
+
+export const proposedAgainEvent = (p: Pick<ChargeProposal, "key" | "label">, at: string, by: string): ChargeDismissedEvent => ({
+  kind: CHARGE_PROPOSED_AGAIN_EVENT,
+  label: `Charge to bill proposed again: ${p.label}`,
+  at,
+  by,
+  charge: p.key,
+});
+
+/**
+ * How the proposal stands set aside, or null: the last word of the record's History counts. Storage
+ * comes back by itself once its chargeable days grow beyond what was set aside - those days were
+ * never looked at.
+ */
+export function dismissalOf(events: readonly GateEvent[], p: Pick<ChargeProposal, "key" | "qty">): ChargeDismissal | null {
+  const last = lastSetAside(events, p.key);
+  if (!last) return null;
+  if (p.key === "storage" && p.qty > (last.qty ?? 0)) return null;
+  return { how: last.how ?? "", reason: last.detail ?? "", by: last.by, at: last.at };
+}
+
+/** The charge's last set-aside that was not taken back ("proposed again"), whether the days grew since or not. */
+function lastSetAside(events: readonly GateEvent[], key: string): ChargeDismissedEvent | null {
+  let last: ChargeDismissedEvent | null = null;
+  for (const e of events as readonly ChargeDismissedEvent[]) {
+    if (e.charge !== key) continue;
+    if (e.kind === CHARGE_DISMISSED_EVENT) last = e;
+    else if (e.kind === CHARGE_PROPOSED_AGAIN_EVENT) last = null;
+  }
+  return last;
+}
+
+/** The chargeable days of storage set aside on the record and not proposed again; 0 when none. */
+export const storageDaysSetAside = (events: readonly GateEvent[]): number => Math.max(0, lastSetAside(events, "storage")?.qty ?? 0);
+
+/**
+ * Review B-M3: storage set aside as "already billed" at 12 days came back the next morning as 13
+ * days to add, in full, with no trace of the set-aside - one click billed 12 days twice. The
+ * set-aside the days grew beyond stays on the row, and what is offered is the days since.
+ */
+export function setAsideBefore(events: readonly GateEvent[], p: Pick<ChargeProposal, "key" | "qty" | "unitPriceCzk">): ChargeSetAsideBefore | null {
+  if (p.key !== "storage") return null;
+  const last = lastSetAside(events, "storage");
+  const days = Math.max(0, last?.qty ?? 0);
+  if (!last || p.qty <= days) return null;
+  const moreDays = p.qty - days;
+  return { how: last.how ?? "", reason: last.detail ?? "", by: last.by, at: last.at, days, moreDays, moreAmountCzk: p.unitPriceCzk === null ? null : round2(moreDays * p.unitPriceCzk) };
+}
+
+/**
+ * The proposal as it is added to Selling: for storage with days set aside before, only the days
+ * since (said in the line's text) - unless `allDays` asks for every chargeable day.
+ */
+export function proposalToAdd(p: ChargeProposal, events: readonly GateEvent[], allDays = false): ChargeProposal {
+  const before = allDays ? null : setAsideBefore(events, p);
+  if (!before) return p;
+  const text = `${p.description} — the ${before.moreDays} day${before.moreDays === 1 ? "" : "s"} since ${before.days} were set aside`;
+  return { ...p, qty: before.moreDays, amountCzk: before.moreAmountCzk, description: text.length > 500 ? text.slice(0, 500) : text };
+}
+
+/**
+ * Why a set-aside is not this person's to make, or null (review minor 5): "not chargeable" on a charge
+ * the tariff prices gives that money away - a manager's, as a waiver is.
+ */
+export const dismissDenied = (p: Pick<ChargeProposal, "label" | "amountCzk">, how: string, isManager: boolean): string | null =>
+  how === "not_chargeable" && (p.amountCzk ?? 0) > 0 && !isManager ? `${p.label}: only a manager sets a priced charge aside as not chargeable — or say where it is billed already` : null;
+
+/** Still for somebody to decide: not on Selling, not set aside, and nothing of its charge code on the job already. */
+export const chargeToAdd = (c: Pick<ChargeToBill, "accepted" | "dismissed" | "sameCode">): boolean => !c.accepted && !c.dismissed && c.sameCode.length === 0;

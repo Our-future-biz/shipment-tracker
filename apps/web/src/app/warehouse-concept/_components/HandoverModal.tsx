@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Button, Input } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { handoverProblem, ID_LAST_MAX, plateCheck, startPlate, type HandoverForm } from "../gate-log/_lib/releaseProof";
+import { handoverProblem, ID_LAST_MAX, plateCheck, plateCheckEach, startPlate, type HandoverForm } from "../gate-log/_lib/releaseProof";
 import { SignaturePad } from "./SignaturePad";
 
 export type HandoverInput = { driver: string; plate: string; idLast: string; signature: string; plateReason?: string };
@@ -19,6 +19,8 @@ export function HandoverModal({
   title,
   description,
   announced,
+  announcedEach,
+  notedEach,
   releasing,
   onClose,
   onRelease,
@@ -28,6 +30,14 @@ export function HandoverModal({
   description: string;
   /** The trucks announced for the pick-up (announcedPlatesOf). */
   announced: string[];
+  /**
+   * A release of several records to one driver: the trucks announced for each (Test Council S5-17). The
+   * plate is then compared record by record, as the server compares it - a truck announced for one of
+   * them is not thereby announced for the others.
+   */
+  announcedEach?: string[][];
+  /** The plates noted by hand on each record while none was announced for it (Review 5, M4): another truck says why. */
+  notedEach?: string[][];
   releasing: boolean;
   onClose: () => void;
   onRelease: (handover: HandoverInput) => Promise<unknown>;
@@ -47,10 +57,12 @@ export function HandoverModal({
     setForm((f) => ({ ...f, ...patch }));
     setError(null);
   };
-  const differs = plateCheck(form.plate, announced) === "differs";
+  const several = (announcedEach?.length ?? 0) > 1;
+  const differs = (announcedEach ? plateCheckEach(form.plate, announcedEach, notedEach) : plateCheck(form.plate, announced)) === "differs";
+  const noted = [...new Set((notedEach ?? []).flat())];
 
   const release = async () => {
-    const problem = handoverProblem(form, announced);
+    const problem = handoverProblem(form, announced, announcedEach, notedEach);
     if (problem) return setError(problem);
     try {
       await onRelease({
@@ -99,9 +111,15 @@ export function HandoverModal({
         </div>
         <span className={HINT}>
           {announced.length === 0
-            ? "No truck was announced for this pick-up: the plate is kept as typed."
+            ? noted.length === 0
+              ? "No truck was announced for this pick-up: the plate is kept as typed."
+              : differs
+                ? `No truck was announced, and this is not the truck noted on the record (${noted.join(", ")}).`
+                : `No truck was announced; the record notes ${noted.join(", ")}.`
             : differs
-              ? `Not the truck announced (${announced.join(", ")}).`
+              ? several
+                ? `Not the truck announced for every selected record (announced: ${announced.join(", ")}).`
+                : `Not the truck announced (${announced.join(", ")}).`
               : `Announced: ${announced.join(", ")}.`}
         </span>
         {differs && (

@@ -39,6 +39,7 @@ import {
 } from "../../_lib/gate";
 import { ReasonModal, ReleaseGatesPanel, releaseState } from "./ReleaseGatesPanel";
 import { PickupCard } from "./PickupCard";
+import { DangerousField } from "./DangerousField";
 import { PickupPinCheck } from "./PickupPinCheck";
 import { ExceptionsPanel } from "./ExceptionsPanel";
 import { StorageLine } from "@/app/warehouse-concept/_lib/storageText";
@@ -48,8 +49,8 @@ import { positionRemeasurementHref } from "@/app/warehouse-concept/_components/r
 import { ReweighSection, kgText } from "./ReweighSection";
 import { ChargesToBillCard } from "@/components/finance/ChargesToBillCard";
 import { CUSTOMS_FROM_SHIPMENT, customsFromShipment, isLooseImport, MIN_REASON, reweighMissing, type PinCheckResult } from "../../_lib/steps";
-import { CUSTOMS_MANAGER_ONLY, CUSTOMS_REASON_MIN, MRN_PLACEHOLDER, cleanMrn, customsChangeNeedsManager, hasDepartureMrn, mrnProblem, type CustomsPatch } from "../../_lib/customsMrn";
-import { shipmentOwnerHint, shipmentOwnerOf } from "../../_lib/owner";
+import { COPIED_MRN_NO_TRANSIT, CUSTOMS_MANAGER_ONLY, CUSTOMS_REASON_MIN, MRN_CHECK_CHAR_HINT, MRN_PLACEHOLDER, cleanMrn, customsChangeNeedsManager, hasDepartureMrn, mrnCheckCharOk, mrnCopiedFromShipment, mrnProblem, type CustomsPatch } from "../../_lib/customsMrn";
+import { ownerChangeNeedsManager, ownerManagerHint, shipmentOwnerHint, shipmentOwnerOf } from "../../_lib/owner";
 import { legStamp, nextCheck, settledChecks, type GateFieldChange, type GateLegChange } from "../../_lib/transportLegs";
 import {
   btnInline,
@@ -323,12 +324,7 @@ export function OverviewTab({
                   </div>
                 </FieldRow>
                 <FieldRow label="Shipment Owner">
-                  <InlineUser
-                    label="Shipment Owner"
-                    value={shipmentOwnerOf(m.shipmentOwner)}
-                    placeholder={shipmentOwnerHint(m)}
-                    onSave={(v) => save({ shipmentOwner: v })}
-                  />
+                  <ShipmentOwnerField m={m} save={save} />
                 </FieldRow>
                 <FieldRow label="Customer Contact">
                   <InlineText
@@ -404,12 +400,8 @@ export function OverviewTab({
                   </span>
                 </FieldRow>
                 <FieldRow label="IMO / DG">
-                  <YesNo
-                    label="IMO / DG"
-                    value={m.dangerousGoods}
-                    neg="yes"
-                    onSave={(v) => save({ dangerousGoods: v })}
-                  />
+                  {/* Taking the mark off a record linked to a shipment is a manager's, with a reason (Test Council S5-04). */}
+                  <DangerousField m={m} save={save} />
                 </FieldRow>
                 {m.dangerousGoods && (
                   <FieldRow label="UN Number">
@@ -733,6 +725,21 @@ export const RECEIVED_DATE_ID = "received-in-warehouse";
 /** The typed date's hint on loose LCL cargo not re-weighed (owner's answer R26: the desk's date stays the escape). */
 export const TYPED_DATE_SKIPS_REWEIGH = "Loose LCL cargo is normally re-weighed first, then received on the phone — this date receives it without the re-weigh.";
 
+// The Shipment Owner resolves the record's exception holds: on a linked record, or while a hold is open, only a
+// manager changes it (Test Council S3-02); everybody else reads it.
+function ShipmentOwnerField({ m, save }: { m: GateMovement; save: Save }) {
+  const { user } = useAuth();
+  if (!isManager(user) && ownerChangeNeedsManager(m)) {
+    return (
+      <div className="flex flex-col gap-0.5 min-w-0">
+        <span className="break-words">{shipmentOwnerOf(m.shipmentOwner) || <span className={EMPTY}>—</span>}</span>
+        <span className={HINT}>{ownerManagerHint(m)}</span>
+      </div>
+    );
+  }
+  return <InlineUser label="Shipment Owner" value={shipmentOwnerOf(m.shipmentOwner)} placeholder={shipmentOwnerHint(m)} onSave={(v) => save({ shipmentOwner: v })} />;
+}
+
 function StorageSection({ m, save }: { m: GateMovement; save: Save }) {
   const { user } = useAuth();
   const manager = isManager(user);
@@ -838,6 +845,8 @@ function CustomsDocuments({ m, save }: { m: GateMovement; save: Save }) {
         ) : (
           <InlineText key={`mrn-${shown}`} value={m.mrn} mono placeholder={MRN_PLACEHOLDER} check={mrnProblem} onSave={(v) => change({ mrn: cleanMrn(v) })} />
         )}
+        {/* A hint only, nothing is held for it (Test Council S3-Q3). */}
+        {!mrnCheckCharOk(m.mrn) && <span className="block text-[11px] text-amber-700">{MRN_CHECK_CHAR_HINT}</span>}
       </FieldRow>
       {two && (
         <FieldRow label="Release / departure MRN">
@@ -854,6 +863,9 @@ function CustomsDocuments({ m, save }: { m: GateMovement; save: Save }) {
                 onSave={(v) => change({ departureMrn: cleanMrn(v) })}
               />
             )}
+            {!mrnCheckCharOk(m.departureMrn) && <span className="text-[11px] text-amber-700">{MRN_CHECK_CHAR_HINT}</span>}
+            {/* Copied from the shipment's clearance, it passes no Customs line as a transit document (Test Council S3-03). */}
+            {!!m.departureMrn && m.customsMode === "T1" && mrnCopiedFromShipment(m.departureMrnBy) && <span className="text-[11px] text-amber-700">{COPIED_MRN_NO_TRANSIT}</span>}
             <span className={HINT}>
               {m.departureMrn
                 ? `The document the goods leave under${m.departureMrnBy ? ` · recorded by ${m.departureMrnBy}` : ""}`

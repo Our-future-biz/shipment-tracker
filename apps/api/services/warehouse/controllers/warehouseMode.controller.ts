@@ -1,4 +1,5 @@
 import { api } from "encore.dev/api";
+import type { MaxLen } from "encore.dev/validate";
 import { warehouseService } from "../services/warehouse.service";
 
 interface WarehouseModeResponse {
@@ -15,5 +16,20 @@ interface WarehouseModeResponse {
 // own endpoints are closed to who the module is not open to.
 export const warehouseMode = api(
   { expose: true, auth: true, method: "GET", path: "/warehouse-mode" },
-  async (): Promise<WarehouseModeResponse> => warehouseService.mode(),
+  async (): Promise<WarehouseModeResponse> => warehouseService.modeForScreens(),
+);
+
+interface WarehouseSwitchedJobsRequest {
+  /** The jobs a Warehouse page lists. */
+  shipmentIds: string[] & MaxLen<1000>;
+}
+
+// Which of the jobs a Warehouse page lists are positions in Warehouse Concept (Test Council S4-Q3,
+// answer c): once the company is switched, the page says which jobs are still worked here because
+// nobody brought them in. Empty for a company that is not switched.
+export const warehouseSwitchedJobs = api(
+  { expose: true, auth: true, method: "POST", path: "/warehouse/switched-jobs" },
+  async ({ shipmentIds }: WarehouseSwitchedJobsRequest): Promise<{ shipmentIds: string[] }> => {
+    return { shipmentIds: await warehouseService.switchedJobs(shipmentIds ?? []) };
+  },
 );

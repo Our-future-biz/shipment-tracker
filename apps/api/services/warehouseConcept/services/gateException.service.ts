@@ -11,6 +11,8 @@ import type { Tx } from "../repositories/warehouseSection.repository";
 import type { GateExceptionInput } from "../interfaces/gate.interfaces";
 import { gateMovementService } from "./gateMovement.service";
 import { EXCEPTION_GATE, EXCEPTION_TYPES, openExceptionsNote, setExceptionLineSql } from "./osd";
+import { openedByTally } from "./containerRules";
+import { openedByReceipt } from "./positionReceipt";
 import { isManager, userName } from "./users";
 import { holdResolveRefusal } from "./releaseLines";
 import { userRefs } from "../../../lib/userNames";
@@ -159,14 +161,33 @@ export async function openExceptionInTx(tx: Tx, id: string, companyId: string, b
 }
 
 /**
- * Resolves, in the caller's transaction, the Short exceptions a stripping tally of `container`
- * opened on the record — when that tally is voided, the shortage it recorded no longer stands.
+ * Resolves, in the caller's transaction, the Short exception the stripping tally (of `tally.container`, ticked
+ * at `tally.tickedAt`) opened on the record — when that tally is voided, the shortage it recorded no longer stands.
  * Returns how many were resolved.
  */
-export async function resolveTallyExceptionsInTx(tx: Tx, id: string, companyId: string, by: string, container: string, note: string) {
+export async function resolveTallyExceptionsInTx(tx: Tx, id: string, companyId: string, by: string, tally: { container: string; tickedAt: Date | null }, note: string) {
   const m = await lockMovement(tx, id, companyId);
   if (!m) return 0;
-  const open = (await gateExceptionRepository.openForMovement(tx, id, companyId)).filter((e) => e.source === "tally" && e.container === container);
+  // The Short the voided tally opened itself - not a Damaged hold or a count dispute filed at the same tally (Test Council S3-07).
+  const open = (await gateExceptionRepository.openForMovement(tx, id, companyId)).filter((e) => openedByTally(e, tally));
+  const events: GateEvent[] = [];
+  for (const e of open) {
+    const row = await gateExceptionRepository.resolve(tx, e.id, id, companyId, by, note);
+    if (row) events.push({ kind: "exceptionResolved", label: `Exception resolved: ${row.type} ${row.pieces} colli`, at: new Date().toISOString(), by, detail: note });
+  }
+  if (events.length) await syncLine(tx, id, companyId, !!m.impRelease, events, by);
+  return events.length;
+}
+
+/**
+ * Resolves, in the caller's transaction, the Short exception the WH receipt stamped at `stampedAt` opened by
+ * itself (Test Council S3-Q1) — when that receipt is voided, the shortage it recorded no longer stands. Any
+ * other exception of the record (a Damaged one recorded after the receipt) stays. Returns how many were resolved.
+ */
+export async function resolveReceiptShortInTx(tx: Tx, id: string, companyId: string, by: string, stampedAt: Date, note: string) {
+  const m = await lockMovement(tx, id, companyId);
+  if (!m) return 0;
+  const open = (await gateExceptionRepository.openForMovement(tx, id, companyId)).filter((e) => openedByReceipt(e, stampedAt));
   const events: GateEvent[] = [];
   for (const e of open) {
     const row = await gateExceptionRepository.resolve(tx, e.id, id, companyId, by, note);

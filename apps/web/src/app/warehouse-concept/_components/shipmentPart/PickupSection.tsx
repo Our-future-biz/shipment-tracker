@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Input, Button, Popconfirm, Space } from "antd";
+import { Input, Button, Popconfirm, Select, Space } from "antd";
 import { DeleteOutlined } from "@ant-design/icons";
 import type { Messages } from "@/lib/toast";
 import { useGeneratePickupPin, useWarehouseSection } from "@/hooks/useWarehouseConceptSection";
@@ -27,7 +27,18 @@ interface PickupSectionData {
   pinCreatedAt?: string;
   pinCreatedBy?: string;
   rows?: string;
+  /** Who collects the cargo from the warehouse (Test Council S5-02): "customer", "us" or "" while not said. */
+  collection?: string;
 }
+
+// Who takes the cargo from the warehouse (Test Council S5-02). "Ready for pick-up" asked the customer for
+// a haulier and a plate also where we deliver ourselves: the customer's tracking link now says so only
+// when this says the customer collects. A Trucking trip planned for the cargo says "we deliver" by itself.
+const COLLECTION_OPTIONS = [
+  { value: "", label: "Not said yet" },
+  { value: "customer", label: "The customer collects (own haulier)" },
+  { value: "us", label: "We deliver it" },
+];
 
 // Same as the server: the PIN locks after this many wrong tries at the warehouse gate.
 const MAX_PIN_TRIES = 3;
@@ -111,6 +122,19 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
       messageApi.error("Failed to save");
     }
   };
+  // Who collects is saved at once, with the rows as they stand on the page (the save takes both).
+  const collection = section.collection === "customer" || section.collection === "us" ? section.collection : "";
+  const byTrip = tripRows.length > 0;
+  const saveCollection = async (value: string) => {
+    try {
+      await save({ rows: JSON.stringify(rows), collection: value });
+      setDraft(null);
+      setSavedAt(new Date());
+      messageApi.success(value === "customer" ? "Saved — the customer's tracking link says \"Ready for pick-up\" once the cargo is ready" : "Saved");
+    } catch (e) {
+      messageApi.error(e instanceof APIError ? e.message : "Failed to save");
+    }
+  };
 
   return (
     <div>
@@ -156,6 +180,28 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
             {section.pinCreatedBy ? ` · ${section.pinCreatedBy}` : ""}
           </div>
         )}
+      </div>
+
+      <div className="mb-5">
+        <div className={`${LABEL_TEXT} mb-2`}>Who collects the cargo</div>
+        <Select
+          aria-label="Who collects the cargo"
+          size="small"
+          className="!w-[280px]"
+          value={byTrip ? "us" : collection}
+          options={COLLECTION_OPTIONS}
+          disabled={readOnly || byTrip || isSaving}
+          onChange={(value) => void saveCollection(value)}
+        />
+        <div className="text-[11px] text-slate-500 mt-1">
+          {byTrip
+            ? "A Trucking trip is planned for this cargo: we deliver it. The customer is not asked to collect."
+            : collection === "customer"
+              ? "Once the cargo is ready, the customer's tracking link says \"Ready for pick-up\" and asks for the day, the haulier and the plate."
+              : collection === "us"
+                ? "The customer's tracking link says only that the cargo is in our warehouse."
+                : "Until this is said, the customer's tracking link says only that the cargo is in our warehouse — never \"Ready for pick-up\"."}
+        </div>
       </div>
 
       <div className="flex justify-between mb-2">

@@ -106,3 +106,10 @@ export function refreshedDangerous(now: { dangerousGoods: boolean | null; unNumb
   const unNumber = d.unNumber || now.unNumber;
   return now.dangerousGoods === true && unNumber === now.unNumber ? null : { dangerousGoods: true, unNumber };
 }
+
+/**
+ * A release / export MRN the customs follow copied from the shipment (Test Council S5-15): its "by" is
+ * "Shipments", or "<who cleared> (Shipments)" (shipmentFollow clearedBy). Such an MRN follows the
+ * shipment's when the declaration is lodged again; one a person typed at the gate does not.
+ */
+export const mrnFromShipment = (by: string | null | undefined): boolean => /(^|\()Shipments\)?$/.test((by ?? "").trim());

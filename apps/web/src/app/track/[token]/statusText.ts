@@ -144,6 +144,9 @@ export const TEXT = {
     cs: "Řidič se při výdeji prokáže dokladem totožnosti a podepíše převzetí. Den vyzvednutí, dopravce a SPZ nám prosím dejte vědět předem.",
     en: "The driver shows an ID document and signs for the cargo at the release. Please tell us the day of the pick-up, the haulier and the plate beforehand.",
   },
+  // Test Council S5-01, S5-02: in our warehouse, with no call to send a truck.
+  inWarehouse: { cs: "Zboží je v našem skladu.", en: "Your cargo is in our warehouse." },
+  inWarehouseHint: { cs: "O dalším postupu vás budeme informovat.", en: "We will let you know the next step." },
   // Owl Council 3, S5: the proofs of delivery of our road deliveries.
   pods: { cs: "Doklady o doručení (POD)", en: "Proof of delivery (POD)" },
   podDelivered: { cs: "Doručeno", en: "Delivered" },

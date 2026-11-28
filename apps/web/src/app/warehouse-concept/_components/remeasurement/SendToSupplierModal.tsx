@@ -16,9 +16,33 @@ import { mailtoLink, MAILTO_LINK_TARGET } from "@/lib/mailto";
 /** The note a hand-sent message is recorded with (Mark as sent), before the user's own note. */
 export const SENT_BY_HAND = "Sent by hand (copied / own mail program)";
 
-/** A mail program takes a link of about 2,000 characters: a longer text is cut, and the full one is copied instead. */
+/**
+ * A mail program takes a link of about 2,000 characters: a longer text is cut, and the full one is copied instead.
+ * Counted as the link carries it (Test Council S3-12): in a link a space is 3 characters, a line break 6 and a
+ * letter with a háček or čárka 6, so a Czech message cut at 1,500 letters made a link several times too long -
+ * and the mail program opened cut, empty or not at all.
+ */
 export const MAILTO_BODY_MAX = 1500;
-export const mailBody = (text: string) => (text.length > MAILTO_BODY_MAX ? `${text.slice(0, MAILTO_BODY_MAX)}\n\n[… the text is longer: use Copy and paste it]` : text);
+const CUT_NOTE = "\n\n[… the text is longer: use Copy and paste it]";
+// What one character takes in the link (mailtoLink: percent-encoded, a line break as CRLF).
+const linkCost = (ch: string): number => {
+  if (ch === "\n") return 6;
+  try {
+    return encodeURIComponent(ch).length;
+  } catch {
+    return 9; // half of a broken pair: counted as the longest character
+  }
+};
+export function mailBody(text: string): string {
+  let used = 0;
+  let kept = "";
+  for (const ch of text.replace(/\r\n|\r/g, "\n")) {
+    used += linkCost(ch);
+    if (used > MAILTO_BODY_MAX) return `${kept}${CUT_NOTE}`;
+    kept += ch;
+  }
+  return text;
+}
 
 // "Send VGM / survey / remeasurement": shows who gets it, the subject, the text and the files, then
 // e-mails it. Only when the provider took it is it recorded as sent; a failure is shown here in red

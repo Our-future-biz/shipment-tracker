@@ -80,6 +80,10 @@ export const warehouseContainerTable = pgTable(
     // arrived on the door (against the seal on the papers), and who said customs let us unload - how and when.
     t1Mrn: text("t1_mrn").notNull().default(""),
     sealArrived: text("seal_arrived").notNull().default(""),
+    // The seal on the papers as it stood when the customs step was recorded (Test Council S5-03): the "Seal
+    // differs" mark is judged by this copy, so a later edit of `seal` cannot turn it green. "" before the step,
+    // and for a step recorded before the column existed (the seal itself counts then).
+    sealPapersAtUnload: text("seal_papers_at_unload").notNull().default(""),
     customsUnloadAt: timestamp("customs_unload_at", { withTimezone: true }),
     customsUnloadBy: text("customs_unload_by").notNull().default(""),
     customsUnloadHow: text("customs_unload_how").notNull().default(""),

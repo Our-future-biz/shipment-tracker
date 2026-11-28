@@ -71,6 +71,36 @@ export const mrnFormatRefusal = (label: string, mrn: string | null | undefined):
   return v === "" || MRN_FORMAT.test(v) ? null : `${label}: ${MRN_FORMAT_HINT}`;
 };
 
+// The MRN's check character (Test Council S3-Q3). The last character of an EU MRN is a check digit over the 17
+// before it, by the rule of ISO 6346 (the container number's): a digit counts as itself, a letter from A = 10
+// upwards skipping every multiple of 11, each weighted by 2 to the power of its place; the sum modulo 11, and
+// 10 counts as 0. A one-character typo then shows. NOT yet a refusal: whether every issuing system computes
+// it this way is the customs desk's to confirm (the council's own caveat), so a mismatch is only shown as a
+// hint beside the field (web gate-log/_lib/customsMrn.ts, the same rule) and nothing is held for it.
+const mrnCharValue = (ch: string): number => {
+  const code = ch.charCodeAt(0);
+  if (code >= 48 && code <= 57) return code - 48;
+  let v = 10;
+  for (let c = 65; c < code; c++) {
+    v++;
+    if (v % 11 === 0) v++;
+  }
+  return v;
+};
+
+/** The check character the first 17 characters of an MRN ask for. */
+export const mrnCheckCharacter = (first17: string): string => {
+  let sum = 0;
+  for (let i = 0; i < 17; i++) sum += mrnCharValue(first17[i] ?? "0") * 2 ** i;
+  return String((sum % 11) % 10);
+};
+
+/** A well-formed MRN whose last character is its check character; an empty or malformed one is not judged here (true). */
+export const mrnCheckCharOk = (mrn: string | null | undefined): boolean => {
+  const v = cleanMrn(mrn);
+  return !MRN_FORMAT.test(v) || mrnCheckCharacter(v.slice(0, 17)) === v[17];
+};
+
 /** What the release reads besides the gates to apply the customs rules. */
 export interface TransitInputs {
   visit?: string | null;
@@ -92,7 +122,34 @@ export interface TransitInputs {
  * (Q18 (b)), and without the MRN the Customs line holds as before.
  */
 export const transitPassesCustoms = (m: TransitInputs): boolean =>
-  m.visit === "výdej" && TRANSIT_MODES.includes(m.customsMode ?? "") && validMrn(m.departureMrn);
+  m.visit === "výdej" && TRANSIT_MODES.includes(m.customsMode ?? "") && validMrn(m.departureMrn) && !mrnCopiedFromShipment(m.departureMrnBy);
+
+/**
+ * Where a release / departure MRN came from, read from who recorded it (Test Council S3-03): the customs
+ * follow and "Refresh from shipment" copy the declaration's MRN of a shipment that is cleared and sign it
+ * "Shipments" or "<who cleared it> (Shipments)"; an MRN typed at the gate is signed with that person's name.
+ * A copied MRN is the number of the declaration that released the goods - it names cleared cargo's release,
+ * but it is no onward transit document: when the shipment falls back from cleared (a clearance entered on
+ * the wrong job, a declaration cancelled) it stayed on the record and passed the Customs line of T1 cargo
+ * as "T1 transit". Only an MRN recorded at the gate passes a Customs line that is not OK.
+ */
+export const MRN_FROM_SHIPMENT = "Shipments";
+export const mrnCopiedFromShipment = (by: string | null | undefined): boolean => {
+  const v = (by ?? "").trim();
+  return v === MRN_FROM_SHIPMENT || v.endsWith(` (${MRN_FROM_SHIPMENT})`);
+};
+/**
+ * The record takes the shipment's MRN as its release / departure MRN: none is recorded here yet, or the one
+ * here is an earlier copy and the shipment now holds another (a declaration made again). An MRN recorded at
+ * the gate is kept. Asked only while the shipment is cleared.
+ */
+export const copiedMrnFollows = (m: { departureMrn?: string | null; departureMrnBy?: string | null }, shipmentMrn: string | null | undefined): boolean => {
+  if (!validMrn(shipmentMrn)) return false;
+  const here = cleanMrn(m.departureMrn);
+  return !here || (mrnCopiedFromShipment(m.departureMrnBy) && here !== cleanMrn(shipmentMrn));
+};
+/** The SQL twin's pattern of a copy signed with a name: "<name> (Shipments)". */
+export const MRN_FROM_SHIPMENT_LIKE = `% (${MRN_FROM_SHIPMENT})`;
 
 /**
  * Outbound cargo whose customs status says cleared, with no MRN of the declaration that released
@@ -153,6 +210,22 @@ export function customsChangeRefusal(
   if (!context.isManager) return { denied: `This position is linked to a shipment — only a manager changes its ${what} (with a reason)` };
   if (context.reason.trim().length < CUSTOMS_REASON_MIN) return { refused: `Give a reason for changing the ${what} of a position linked to a shipment` };
   return null;
+}
+
+/**
+ * Why a new record linked to a shipment is not made with typed customs data, or null (Test Council S3-08): the
+ * rules above are asked when a record is saved, and a record created with a typed "cleared", T1 and a departure
+ * MRN was born with its Customs line passed. A linked record takes its status from the shipment (the follow)
+ * and starts on the default procedure; a manager changes the procedure, and the MRNs are recorded on the record.
+ */
+export function linkedCreateCustomsRefusal(input: { customsStatus?: string; customsMode?: string; mrn?: string; departureMrn?: string }, defaults: { customsStatus: string; customsMode: string }): string | null {
+  const typed: string[] = [];
+  if (input.customsStatus !== undefined && input.customsStatus !== defaults.customsStatus) typed.push("customs status");
+  if (input.customsMode !== undefined && input.customsMode !== defaults.customsMode) typed.push("customs procedure");
+  if (cleanMrn(input.mrn)) typed.push("MRN");
+  if (cleanMrn(input.departureMrn)) typed.push("release / departure MRN");
+  if (!typed.length) return null;
+  return `A record linked to a shipment is not created with a typed ${typed.join(", ")} — its customs status follows the shipment, and the procedure and MRNs are recorded on the record once it exists`;
 }
 
 /**

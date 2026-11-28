@@ -553,6 +553,9 @@ function refuseDelete(actor: Actor, quote: SalesQuoteRecord, at: Date, replaces:
   throw permission.blockedBy === "role" ? APIError.permissionDenied(permission.reason) : APIError.failedPrecondition(permission.reason);
 }
 
+/** What Trucking's own guard answers a person it does not let in (trucking lib/switchOver NOT_OPEN: services share words through copies, never one service's lib in another). */
+export const TRUCKING_NOT_OPEN = "Trucking Concept is not open to your account.";
+
 class SalesQuoteService {
   // What every read of sales quotes starts with: quotes written by code from before the server
   // owned the lifecycle get their columns, and owner texts nobody compared with the users yet
@@ -940,6 +943,12 @@ class SalesQuoteService {
       if (PRICING_CLOSED.includes(quote.status)) throw APIError.failedPrecondition("A quote that was sent cannot be priced again - revise it");
     };
     expectPriceable(stored);
+
+    // Held to Trucking's company switch here too (Test Council X-06): only the web hid the price drawer
+    // from people off the pilot list, while this endpoint priced from Trucking's tariffs for anybody
+    // signed in. A superadmin passes, as in Trucking itself.
+    const access = await trucking._internalTruckingSwitchState({});
+    if (!access.allowed) throw APIError.permissionDenied(TRUCKING_NOT_OPEN);
 
     const at = new Date();
     // Trucking's internal rating: its public one is open to Trucking Concept's users only (Owl Council 3, T1).

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { db } from "../db/db";
 import { gateMovementService } from "../services/gateMovement.service";
 import { reweighService } from "../services/reweigh.service";
@@ -11,12 +11,13 @@ import { pragueDate } from "../services/storage";
 import { containerService } from "../services/container.service";
 import { gateFileService } from "../services/gateFile.service";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
+import { warehouseSwitchService } from "../services/warehouseSwitch.service";
 
 const { shipmentUpdate } = vi.hoisted(() => ({ shipmentUpdate: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({})) }));
 vi.mock("~encore/clients", async () => {
   const { getShipment } = await import("./shipmentFakes");
   return {
-    shipments: { shipmentUpdate, shipmentGet: vi.fn(getShipment) },
+    shipments: { shipmentUpdate, shipmentGet: vi.fn(getShipment), ...(await import("./shipmentFakes")).takeBackFake },
     invoicing: (await import("./shipmentFakes")).invoicingFake,
     auth: (await import("./authFake")).authFake([]),
   };
@@ -150,8 +151,12 @@ describe("voiding a stamp", () => {
     expect((await gateAdminService.voidStamp(m.id, c, user, "manager", "impRelease", "released by mistake")).movement.status).toBe("In Warehouse");
   });
 
-  it("voids the WH release with its gate-out and logs that the shipment may need correcting", async () => {
+  // Test Council S3-04: the void left the day on the shipment and said "correct it in Shipments" - which the fence
+  // refuses every person on a switched job. The gate takes the day back itself (this test pinned the old words).
+  it("voids the WH release with its gate-out and takes the released day back on the shipment", async () => {
     const { c, id } = await linked();
+    // The company works in Warehouse Concept: only then does a void take its day back (review of fix step 4, Minor 2).
+    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     // An override never clears Customs (Q18 (b)): the Customs line is ticked as well.
     const gates = (await gateMovementRepository.findById(id, c))!.releaseGates;
     // Loose import cargo is received before its WH release (Q19): the typed date, today.
@@ -164,10 +169,19 @@ describe("voiding a stamp", () => {
     await expect(gateAdminService.voidStamp(id, c, user, "manager", "gateIn", "wrong")).rejects.toThrow(/WH release first/);
     const res = await gateAdminService.voidStamp(id, c, user, "manager", "impRelease", "wrong truck");
     expect(res.movement).toMatchObject({ impRelease: null, gateOut: null, status: "In Warehouse" });
-    expect(res.notice).toMatch(/not changed back/);
-    expect(res.movement.events.slice(-3).map((e) => e.label)).toEqual(["WH release voided", "Gate-out voided", "Shipment may need correcting"]);
-    expect(res.movement.events.at(-3)!.detail).toMatch(/^wrong truck · was /);
-    // The shipment is not touched by the void.
+    expect(res.notice).toMatch(/the gate takes it back on the shipment — nothing to correct in Shipments/);
+    expect(res.movement.events.slice(-4).map((e) => e.label)).toEqual([
+      "WH release voided",
+      "Gate-out voided",
+      "Shipment's warehouse released date is taken back",
+      "Shipment updated: warehouse released date taken back",
+    ]);
+    expect(res.movement.events.at(-4)!.detail).toMatch(/^wrong truck · was /);
+    expect(res.movement.correctionNeeded).toBeNull();
+    expect(res.movement.shipmentUpdate).toBeNull();
+    // Asked of Shipments once, for the day the release sent, as the manager who voided - never as a plain update of the shipment.
+    const { takeBackCalls } = await import("./shipmentFakes");
+    expect(takeBackCalls.filter((x) => x.shipmentId === res.movement.shipmentId)).toEqual([{ shipmentId: res.movement.shipmentId, which: "released", day: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }]);
     expect(shipmentUpdate).toHaveBeenCalledTimes(1);
     // The release can be stamped again.
     expect((await gateMovementService.stamp(id, c, user, "impRelease")).status).toBe("Released");
@@ -260,7 +274,9 @@ describe("the real time of a WH release", () => {
 
   it("tells the shipment the new released day when the day changed, and nothing when it did not", async () => {
     const { c, id, stamped } = await released();
-    const rows = () => db.select().from(shipmentOutboxTable).where(eq(shipmentOutboxTable.movementId, id));
+    // In the order they were written (the outbox stamps each row with the clock as it is written): without an
+    // order the database is free to answer the two rows either way round.
+    const rows = () => db.select().from(shipmentOutboxTable).where(eq(shipmentOutboxTable.movementId, id)).orderBy(asc(shipmentOutboxTable.createdAt), asc(shipmentOutboxTable.id));
     const days = async () => (await rows()).filter((r) => r.kind === "released").map((r) => r.payload.warehouseReleasedDate);
     expect(await days()).toEqual([pragueDate(stamped)]);
     // Almost 24 hours earlier is the day before, whatever the hour of the stamp.

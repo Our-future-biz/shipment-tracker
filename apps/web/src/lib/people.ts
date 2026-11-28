@@ -8,7 +8,17 @@ export interface PickableUser {
   id: string;
   email: string;
   displayName: string;
+  role?: string;
 }
+
+/**
+ * The users offered where a person is picked or tagged (Test Council S4-Q4): not the warehouse
+ * hands' accounts (role "warehouse", lib/concepts). A hand picked as Person in Charge or Holiday
+ * Cover was tagged in chat and bell lines they can never open - their account works in floor mode
+ * only. They stay in the users list itself, so a stamp still shows who made it, and a hand already
+ * stored somewhere is still shown by name.
+ */
+export const offeredUsers = <U extends PickableUser>(users: readonly U[]): U[] => users.filter((u) => u.role !== "warehouse");
 
 /** The user `value` names by e-mail (any case); null for "" or anything that is not a user's e-mail. */
 export function userByEmail<U extends PickableUser>(value: string | null | undefined, users: readonly U[]): U | null {
@@ -30,9 +40,9 @@ export function userMatches(user: PickableUser, typed: string): boolean {
     .every((word) => haystack.includes(word));
 }
 
-/** The users in the order a picker lists them: by name, then e-mail (Czech order). */
+/** The users a picker lists, in its order: by name, then e-mail (Czech order). Warehouse accounts are not offered (offeredUsers). */
 export function sortedUsers<U extends PickableUser>(users: readonly U[]): U[] {
-  return [...users].sort(
+  return offeredUsers(users).sort(
     (a, b) =>
       (a.displayName || a.email).localeCompare(b.displayName || b.email, "cs", { sensitivity: "base" }) ||
       a.email.localeCompare(b.email),

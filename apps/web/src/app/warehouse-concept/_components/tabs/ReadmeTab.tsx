@@ -87,9 +87,10 @@ export function ReadmeTab() {
             </ul>
           </li>
           <li>
-            <b>Refresh from shipment</b> (Actions in the job, anyone, logged) copies the shipment&rsquo;s data onto a linked record again; the log shows each old and new value. Operation and customs mode
-            are mapped again only before the first stamp. After a stamp, colli, weight, measure, packing, container and seal the gate may have corrected are
-            only filled when blank — a different value is kept and shown as &ldquo;differs from shipment&rdquo;.
+            <b>Refresh from shipment</b> (Actions in the job, anyone, logged) copies the shipment&rsquo;s data onto a linked record again; the log shows each old and new value. The operation
+            is mapped again only before the first stamp. The customs procedure is never copied again: a manager changes it on the record, with a reason, and a procedure that differs from the
+            shipment&rsquo;s is shown as &ldquo;differs from shipment&rdquo;. After a stamp, colli, weight, measure, packing, container and seal the gate may have corrected are
+            only filled when blank — a different value is kept and shown the same way.
           </li>
           <li>The tiles above the grid filter it (open consol outbound / inbound containers, open road positions), and so does the FCL / LCL switch.</li>
           <li>
@@ -173,8 +174,9 @@ export function ReadmeTab() {
         <p>
           A wrong stamp can be <b>voided</b> by a manager: click the done step and choose &ldquo;Void this stamp…&rdquo;, with a reason. Later steps are voided
           first (the receipt before its draft, everything after the gate-in before the gate-in, an outgoing gate-out before its {TERMS.whRelease}); voiding the {TERMS.whRelease} also voids the gate-out stamped with
-          it, and that gate-out is not voided on its own. The status follows the stamps that remain, and who, when, the old stamp and the reason are logged. The shipment is not changed back — when the stamp
-          already set its warehouse date, the job logs &ldquo;Shipment may need correcting&rdquo;; correct it in Shipments.
+          it, and that gate-out is not voided on its own. The status follows the stamps that remain, and who, when, the old stamp and the reason are logged. When the stamp already set the shipment&rsquo;s
+          warehouse date, the gate takes that day back on the shipment itself (unless the shipment holds another day by now, or the day was typed in Shipments) and the job logs it; nothing is corrected by
+          hand in Shipments. While the company still works in the live Warehouse, a void changes nothing on the shipment and the job logs &ldquo;Shipment may need correcting&rdquo;.
         </p>
         <p>
           The Gate Log has the same stamps for the ticked rows, in the same order. Rows a stamp does not apply to are skipped and named in the confirmation: receipts

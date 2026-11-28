@@ -29,6 +29,9 @@ export function financeLine(s: { mode: string; finance: readonly { name: string 
 /** The finance people a save sends: those ticked who are still pilot people (everybody is one when none is named). */
 export const financeOnPilot = (finance: readonly string[], pilot: readonly string[]): string[] => (pilot.length ? finance.filter((id) => pilot.includes(id)) : [...finance]);
 
+/** Fewest characters of the reason a switch Off takes (the server's lib/switchOff). */
+export const SWITCH_OFF_REASON_MIN = 5;
+
 /** The roles that can be pilot people (the server's PILOT_ROLES). */
 export const PILOT_ROLES: readonly string[] = ["admin", "manager", "user"];
 
@@ -39,8 +42,15 @@ export const PILOT_ROLES: readonly string[] = ["admin", "manager", "user"];
  */
 export function switchSaveWarning(
   current: { mode: string; cutoverDay: string },
-  next: { mode: string; cutoverDay: string; pilot: readonly string[]; everyone: boolean },
+  next: { mode: string; cutoverDay: string; pilot: readonly string[]; everyone: boolean; note?: string },
 ): { text: string; blocks: boolean } | null {
+  // Off with the company set to On (Test Council X-Q1 c): said before it is saved, and it takes a reason.
+  if (current.mode === "on" && next.mode === "off") {
+    return {
+      text: `Switching off closes Trucking to the pilot people within 30 seconds. Open consignments and trips stay as they are, for superadmins only; haulier links and the portal keep working, and what is on its way to the jobs still arrives. Say why in the note (at least ${SWITCH_OFF_REASON_MIN} characters).`,
+      blocks: (next.note ?? "").trim().length < SWITCH_OFF_REASON_MIN,
+    };
+  }
   if (next.mode !== "on") return null;
   if (!next.pilot.length && !next.everyone) return { text: "Name the pilot people, or tick “Everyone in the company”: an empty list would open Trucking to every admin, manager and user.", blocks: true };
   if (current.cutoverDay && next.cutoverDay && next.cutoverDay > current.cutoverDay) {

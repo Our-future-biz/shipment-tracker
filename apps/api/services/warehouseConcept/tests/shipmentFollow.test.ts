@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { gateMovementService } from "../services/gateMovement.service";
+import { armedSql, gateMovementService } from "../services/gateMovement.service";
+import { eq, sql } from "drizzle-orm";
+import { gateMovementTable } from "../schemas/gateMovement.schema";
+import { pragueDate } from "../services/storage";
 import { warehouseImportService } from "../services/warehouseImport.service";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { failingShipments, shipmentData } from "./shipmentFakes";
@@ -51,10 +54,56 @@ describe("customs status follows the shipment", () => {
     expect(m).toMatchObject({ departureMrn: "26CZ51000012345678", armed: false });
     expect(customsOf(m)).toEqual({ g: "Customs", s: "OK", note: expect.stringMatching(/^released · MRN 26CZ51000012345678 · recorded by .*Shipments/) });
     expect(m.events.at(-1)).toMatchObject({ kind: "customsFromShipment", label: "Release MRN from shipment: 26CZ51000012345678", by: "Shipments" });
-    // An MRN recorded here is kept: a later one on the shipment does not write over it.
+    // Test Council S3-03: the copy follows a corrected MRN on the shipment (a declaration made again) ...
     shipmentData.set(s, { customsStatus: "Customs Cleared/Released", mrn: "26CZ51000099999999" });
+    m = (await gateMovementService.followShipments(c, { id, force: true }), await gateMovementService.get(id, c));
+    expect(m.departureMrn).toBe("26CZ51000099999999");
+    expect(m.events.at(-1)).toMatchObject({ kind: "customsFromShipment", label: "Release MRN from shipment: 26CZ51000099999999", detail: expect.stringMatching(/^was 26CZ51000012345678 · cleared by /) });
+    // ... but an MRN recorded at the gate is kept: a later one on the shipment does not write over it.
+    await gateMovementService.update(id, c, user, { departureMrn: "26CZ51000077777777" }, "manager", "", "", "The broker's onward document");
+    shipmentData.set(s, { customsStatus: "Customs Cleared/Released", mrn: "26CZ51000088888888" });
     await gateMovementService.followShipments(c, { id, force: true });
-    expect((await gateMovementService.get(id, c)).departureMrn).toBe("26CZ51000012345678");
+    expect((await gateMovementService.get(id, c)).departureMrn).toBe("26CZ51000077777777");
+  });
+
+  // Test Council S3-03: a release MRN copied from a cleared shipment stayed when the shipment fell back from
+  // cleared, and on T1 cargo the release then read it as an onward transit document and let the cargo out.
+  it("does not let an MRN copied from the shipment pass T1 cargo once the shipment is no longer cleared", async () => {
+    const c = randomUUID();
+    const s = randomUUID();
+    shipmentData.set(s, { customsStatus: "Paperwork Verified", customsProcedure: "T1" });
+    const [r] = await warehouseImportService.importShipments(c, user, [s]);
+    const id = r!.movementId!;
+    expect(await gateMovementService.get(id, c)).toMatchObject({ customsMode: "T1", visit: "výdej" });
+    // Cleared in Shipments with the declaration's MRN: copied, and the Customs line passes as cleared.
+    shipmentData.set(s, { customsStatus: "Customs Cleared/Released", customsProcedure: "T1", mrn: "26CZ51000012345678" });
+    let m = (await gateMovementService.followShipments(c, { id, force: true }), await gateMovementService.get(id, c));
+    expect(m.departureMrn).toBe("26CZ51000012345678");
+    expect(customsOf(m)).toMatchObject({ s: "OK", note: expect.stringMatching(/^released · MRN 26CZ51000012345678/) });
+    // The clearance is set back (entered on the wrong job, the declaration cancelled): the status follows, the
+    // copied MRN stays on the record - and no longer passes the line as a transit document.
+    shipmentData.set(s, { customsStatus: "Paperwork Verified", customsProcedure: "T1", mrn: "26CZ51000012345678" });
+    m = (await gateMovementService.followShipments(c, { id, force: true }), await gateMovementService.get(id, c));
+    expect(m).toMatchObject({ customsStatus: "Paperwork Verified", departureMrn: "26CZ51000012345678", armed: false });
+    expect(customsOf(m)).toMatchObject({ s: "Pending" });
+    // Every other line ticked and the cargo received: the WH release is still refused, and the release's own
+    // SQL (what the stamp's UPDATE checks) agrees with the rule the screens read.
+    const row = (await gateMovementRepository.findById(id, c))!;
+    await gateMovementRepository.update(id, c, {
+      // Received today (the typed date): within free time whenever the test runs, so "Storage settled" stays OK.
+      loadInDate: pragueDate(new Date()),
+      releaseGates: row.releaseGates.map((g) => (g.g === "Customs" ? g : { ...g, s: "OK" as const })),
+    });
+    const armedInSql = async () => (await db.select({ armed: sql<boolean>`${armedSql}` }).from(gateMovementTable).where(eq(gateMovementTable.id, id)))[0]!.armed;
+    expect(await armedInSql()).toBe(false);
+    await expect(gateMovementService.stamp(id, c, user, "impRelease", "manager")).rejects.toThrow(/NOT armed/);
+    expect((await gateMovementService.get(id, c)).impRelease).toBeNull();
+    // An onward transit MRN recorded at the gate by a manager (with a reason) passes it, as before (R27).
+    await gateMovementService.update(id, c, user, { departureMrn: "26CZ51000055555555" }, "manager", "", "", "Onward T1 opened by the broker");
+    m = await gateMovementService.get(id, c);
+    expect(customsOf(m)).toMatchObject({ s: "OK", note: expect.stringMatching(/^T1 transit — leaves under departure MRN 26CZ51000055555555/) });
+    expect(m.armed).toBe(true);
+    expect(await armedInSql()).toBe(true);
   });
 
   // Owl Council 2, W4: the gate could tick its own B/L line.
@@ -201,6 +250,27 @@ describe("customs status follows the shipment", () => {
     expect(m.customsStatus).toBe("Paperwork Verified");
     expect(m.events.some((e) => e.kind === "customsFromShipment")).toBe(false);
     failingShipments.delete(s);
+  });
+
+  // Test Council S3-Q6 (b): the Gate Log's bulk WH release reads each linked record's shipment first and leaves
+  // out one Shipments cannot answer for; what Shipments says now is on the record before the release checks it.
+  it("says whether Shipments answered when a record is read before its release", async () => {
+    const { c, s, id } = await linked();
+    shipmentData.set(s, { customsStatus: "Under Customs Clearance" });
+    await expect(gateMovementService.followBeforeRelease(c, id)).resolves.toEqual({ changed: 1, read: true });
+    expect((await gateMovementService.get(id, c)).customsStatus).toBe("Under Customs Clearance");
+    // Read again at once (no 30-second wait: every call reads), nothing new.
+    await expect(gateMovementService.followBeforeRelease(c, id)).resolves.toEqual({ changed: 0, read: true });
+    expect(shipmentGet).toHaveBeenCalledTimes(2);
+    failingShipments.set(s, new Error("shipments unavailable"));
+    try {
+      await expect(gateMovementService.followBeforeRelease(c, id)).resolves.toEqual({ changed: 0, read: false });
+    } finally {
+      failingShipments.delete(s);
+    }
+    // A record of its own has nothing to read.
+    const own = await gateMovementService.create(c, user, { gateRef: "WCZ2026112801", visit: "výdej", handling: "Import" });
+    await expect(gateMovementService.followBeforeRelease(c, own.id)).resolves.toEqual({ changed: 0, read: true });
   });
 
   it("does not let a slow Shipments hold up the list", async () => {

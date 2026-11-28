@@ -13,6 +13,12 @@ export interface ProofSheetInput {
   customer: string;
   containerNumber: string;
   declared: CargoTotals | null;
+  /**
+   * What the shipment declared when the warehouse informed Operations, and when that was (Test Council
+   * S4-09): the "Declared" column prints these, so the evidence stays after Operations amend the job.
+   * Left out when Operations were never informed: the shipment as it is now is printed, as before.
+   */
+  declaredAsTold?: { totals: CargoTotals; toldAt: string } | null;
   gate: CargoTotals | null;
   measured: CargoTotals | null;
   /** The saved measured lines. */
@@ -53,7 +59,40 @@ export function proofLineRows(lines: RemeasureLine[]): string[][] {
   });
 }
 
+/** One Inform Operations, as far as the proof sheet reads it (the newest first, as the API lists them or not). */
+export interface InformedForProof {
+  informedAt: string;
+  source: string;
+  shipment: { colli: number; weightKg: number; volumeCbm: number };
+}
+
+/**
+ * The declared figures the proof sheet prints (Test Council S4-09): those of the newest Inform
+ * Operations of Warehouse Concept - what the shipment said when the warehouse told Operations.
+ * Printed from the shipment as it is today, a job amended to the measured figures after the B/L
+ * correction showed "Declared 4.2, Measured 4.2, no difference": the evidence was gone. Null when
+ * Operations were never informed (or the entry holds no figures).
+ */
+export function declaredAsTold(informed: readonly InformedForProof[]): { totals: CargoTotals; toldAt: string } | null {
+  const newest = informed.filter((i) => i.source === "warehouseConcept").sort((a, b) => b.informedAt.localeCompare(a.informedAt))[0];
+  if (!newest) return null;
+  const totals = { pieces: newest.shipment.colli, kg: newest.shipment.weightKg, cbm: newest.shipment.volumeCbm };
+  return totals.pieces > 0 || totals.kg > 0 || totals.cbm > 0 ? { totals, toldAt: newest.informedAt } : null;
+}
+
+/** Whether the shipment's figures of today differ from those told ("now on the shipment" is then printed beside them). */
+export const declaredChanged = (told: CargoTotals, now: CargoTotals | null): boolean => !!now && (told.pieces !== now.pieces || Math.abs(told.kg - now.kg) >= 0.05 || Math.abs(told.cbm - now.cbm) >= 0.0005);
+
 export function proofSheetHtml(p: ProofSheetInput): string {
+  const told = p.declaredAsTold ?? null;
+  const declared = told ? told.totals : p.declared;
+  const nowDiffers = !!told && declaredChanged(told.totals, p.declared);
+  const nowText =
+    nowDiffers && p.declared
+      ? `<div class="hint">Declared as told to Operations on ${escapeHtml(told!.toldAt)}. Now on the shipment: ${escapeHtml(`${n(p.declared.pieces, 0)} colli · ${n(p.declared.kg, 1)} kg · ${n(p.declared.cbm, 3)} CBM`)} — changed since.</div>`
+      : told
+        ? `<div class="hint">Declared as told to Operations on ${escapeHtml(told.toldAt)}.</div>`
+        : "";
   const cells = (r: string[], tag = "td") => r.map((c) => `<${tag}>${escapeHtml(c)}</${tag}>`).join("");
   const kv = (k: string, v: string) => `<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(v || "—")}</td></tr>`;
   const rw = p.reweigh;
@@ -70,7 +109,8 @@ th{color:#64748b;font-size:11px;text-transform:uppercase}.kv th{width:220px}.num
 <div>${escapeHtml([p.jobNumber && `Job ${p.jobNumber}`, p.customer && `Customer ${p.customer}`, p.containerNumber && `Container ${p.containerNumber}`].filter(Boolean).join(" · ") || "—")}</div>
 <h2>Declared against measured</h2>
 <table class="num"><thead><tr>${cells(["", "Declared", "Received at the gate", "Measured", "Measured against declared"], "th")}</tr></thead>
-<tbody>${proofRows(p.declared, p.gate, p.measured).map((r) => `<tr>${cells(r)}</tr>`).join("")}</tbody></table>
+<tbody>${proofRows(declared, p.gate, p.measured).map((r) => `<tr>${cells(r)}</tr>`).join("")}</tbody></table>
+${nowText}
 <div class="hint">Tolerance: any colli difference, or more than ${escapeHtml(p.tolerance)} on weight / volume.</div>
 <h2>Measured lines</h2>
 ${

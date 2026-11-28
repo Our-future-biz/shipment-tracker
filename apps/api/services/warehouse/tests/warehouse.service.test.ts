@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const tasks = vi.hoisted(() => ({
+  getByIdForCompany: vi.fn(),
+  updateForCompany: vi.fn(),
+  createForCompany: vi.fn(),
   findForShipment: vi.fn(),
   ensureForShipment: vi.fn(),
   createTruck: vi.fn(),
@@ -73,6 +76,16 @@ describe("the switch-over's fence", () => {
     expect(await warehouseService.mode()).toEqual({ mode: "concept", cutoverDay: "2026-12-01", switched: true });
     concept._internalWarehouseSwitchState.mockRejectedValue(new Error("down"));
     expect(await warehouseService.mode()).toEqual({ mode: "live", cutoverDay: "", switched: false });
+  });
+
+  // Test Council S4-11: "live" for a moment sent a switched company's people off their Concept pages.
+  it("answers the screens an error, not Live, when the switch can't be read", async () => {
+    concept._internalWarehouseSwitchState.mockResolvedValue({ mode: "concept", cutoverDay: "2026-12-01", switched: true });
+    expect(await warehouseService.modeForScreens()).toEqual({ mode: "concept", cutoverDay: "2026-12-01", switched: true });
+    concept._internalWarehouseSwitchState.mockResolvedValue({ mode: "live", cutoverDay: "", switched: false });
+    expect(await warehouseService.modeForScreens()).toEqual({ mode: "live", cutoverDay: "", switched: false });
+    concept._internalWarehouseSwitchState.mockRejectedValue(new Error("down"));
+    await expect(warehouseService.modeForScreens()).rejects.toMatchObject({ code: "unavailable" });
   });
 });
 
@@ -285,6 +298,74 @@ describe("taskChanges", () => {
     expect(taskChanges({ dueDate: "" })).toEqual({ dueDate: null });
     expect(taskChanges({ dueDate: "2026-11-20", notes: undefined })).toEqual({ dueDate: "2026-11-20" });
     expect(() => taskChanges({ dueDate: "next week" })).toThrow("dueDate must be a date");
+  });
+});
+
+// Test Council S4-14: the live Warehouse was not fully read-only for a job whose warehouse work is in
+// Warehouse Concept - "Receive into Stock" gave it a new WHCZ reference before the date write was
+// refused, and its live task could be created and edited.
+describe("the fence on the live Warehouse's references and tasks", () => {
+  const refused = { code: "failed_precondition", message: "This job's warehouse work is in Warehouse Concept — its warehouse dates and details are set there" };
+
+  it("gives a switched job no new reference, and the others theirs", async () => {
+    concept._internalSwitchedJobs.mockResolvedValue({ shipmentIds: ["b"], today: "2026-12-01" });
+    tasks.findForShipment.mockResolvedValue(null);
+    tasks.ensureForShipment.mockResolvedValue({ taskId: "WHCZ2026002" });
+    const refs = await warehouseService.ensureForShipments(COMPANY, ["a", "b"], new Date("2026-12-01"));
+    expect(refs).toEqual([{ shipmentId: "a", reference: "WHCZ2026002" }]);
+    expect(tasks.ensureForShipment).toHaveBeenCalledTimes(1);
+    expect(tasks.ensureForShipment).toHaveBeenCalledWith(COMPANY, "a", "WHCZ2026");
+    expect(concept._internalSwitchedJobs).toHaveBeenCalledWith({ shipmentIds: ["a", "b"] });
+  });
+
+  it("answers the reference a switched job already has, and numbers as before when Warehouse Concept does not answer", async () => {
+    concept._internalSwitchedJobs.mockResolvedValue({ shipmentIds: ["a"], today: "2026-12-01" });
+    tasks.findForShipment.mockResolvedValue({ taskId: "WHCZ2026001" });
+    expect(await warehouseService.ensureForShipments(COMPANY, ["a"], new Date("2026-12-01"))).toEqual([{ shipmentId: "a", reference: "WHCZ2026001" }]);
+    concept._internalSwitchedJobs.mockRejectedValue(new Error("down"));
+    tasks.findForShipment.mockResolvedValue(null);
+    tasks.ensureForShipment.mockResolvedValue({ taskId: "WHCZ2026002" });
+    expect(await warehouseService.ensureForShipments(COMPANY, ["a"], new Date("2026-12-01"))).toEqual([{ shipmentId: "a", reference: "WHCZ2026002" }]);
+  });
+
+  it("refuses a new live task, and a change of the live task, of a switched job", async () => {
+    concept._internalSwitchedJobs.mockResolvedValue({ shipmentIds: [SHIPMENT], today: "2026-12-01" });
+    await expect(warehouseService.create(COMPANY, "WHCZ2026009", SHIPMENT)).rejects.toMatchObject(refused);
+    expect(tasks.createForCompany).not.toHaveBeenCalled();
+    tasks.getByIdForCompany.mockResolvedValue({ id: "t1", shipmentId: SHIPMENT });
+    await expect(warehouseService.update("t1", COMPANY, { notes: "x" })).rejects.toMatchObject(refused);
+    expect(tasks.updateForCompany).not.toHaveBeenCalled();
+  });
+
+  it("leaves every other task as it was: a job that is not switched, a truck, and when Warehouse Concept does not answer", async () => {
+    const task = { id: "t1", taskId: "WHCZ2026001", shipmentId: SHIPMENT, status: "open", notes: "x", dueDate: null, createdAt: new Date(), updatedAt: new Date() };
+    tasks.updateForCompany.mockResolvedValue(task);
+    concept._internalSwitchedJobs.mockResolvedValue({ shipmentIds: [], today: "2026-12-01" });
+    tasks.getByIdForCompany.mockResolvedValue({ id: "t1", shipmentId: SHIPMENT });
+    await warehouseService.update("t1", COMPANY, { notes: "x" });
+    // A truck (no shipment) is not asked about at all.
+    concept._internalSwitchedJobs.mockClear();
+    tasks.getByIdForCompany.mockResolvedValue({ id: "t2", shipmentId: null });
+    await warehouseService.update("t2", COMPANY, { notes: "x" });
+    expect(concept._internalSwitchedJobs).not.toHaveBeenCalled();
+    concept._internalSwitchedJobs.mockRejectedValue(new Error("down"));
+    tasks.getByIdForCompany.mockResolvedValue({ id: "t1", shipmentId: SHIPMENT });
+    await warehouseService.update("t1", COMPANY, { notes: "x" });
+    expect(tasks.updateForCompany).toHaveBeenCalledTimes(3);
+  });
+});
+
+// Test Council S4-Q3 (c): once switched, the live Warehouse's pages say which jobs were not brought in.
+describe("which listed jobs are positions in Warehouse Concept", () => {
+  it("answers them, asks nothing for an empty list, and an error when it can't be asked", async () => {
+    concept._internalSwitchedJobs.mockResolvedValue({ shipmentIds: ["b"], today: "2026-12-01" });
+    expect(await warehouseService.switchedJobs(["a", "b", "a"])).toEqual(["b"]);
+    expect(concept._internalSwitchedJobs).toHaveBeenCalledWith({ shipmentIds: ["a", "b"] });
+    concept._internalSwitchedJobs.mockClear();
+    expect(await warehouseService.switchedJobs([])).toEqual([]);
+    expect(concept._internalSwitchedJobs).not.toHaveBeenCalled();
+    concept._internalSwitchedJobs.mockRejectedValue(new Error("down"));
+    await expect(warehouseService.switchedJobs(["a"])).rejects.toMatchObject({ code: "unavailable" });
   });
 });
 

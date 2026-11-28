@@ -154,7 +154,18 @@ describe("the seam in the warehouse (database)", () => {
     await expect(containerService.recordCustomsUnload(box.id, c, user, { how: "officer", sealArrived: "MSC999999" })).rejects.toThrow(/not the one on the papers/);
     const recorded = await containerService.recordCustomsUnload(box.id, c, user, { how: "officer", sealArrived: "MSC999999", t1Mrn: MRN, note: "Officer checked it, new seal from Hamburg" });
     expect(recorded.customs).toMatchObject({ t1Mrn: MRN, sealArrived: "MSC999999", sealDiffers: true, unload: { how: "officer", label: "A customs officer let us unload", note: "Officer checked it, new seal from Hamburg" } });
-    expect(recorded.events.at(-1)).toMatchObject({ kind: "customsUnload", label: expect.stringMatching(/seal as arrived MSC999999 \(papers: MSC123456\) · T1 26CZ/) });
+    // The papers seal is always named in the line now, the same or not (Test Council S5-03).
+    expect(recorded.events.at(-1)).toMatchObject({ kind: "customsUnload", label: expect.stringMatching(/seal as arrived MSC999999 \(papers: MSC123456, differs\) · T1 26CZ/) });
+    // S5-03: once gated in, the seal on the papers is a manager's to change, with a reason - and a change after the
+    // step never turns the red "Seal differs" green: it is judged by the papers seal as it stood at the step.
+    await expect(records.updateContainer(box.id, c, { seal: "MSC999999" }, user, "user")).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(records.updateContainer(box.id, c, { seal: "MSC999999" }, user, "manager")).rejects.toThrow(/Say why the seal on the papers is changed/);
+    const retyped = await records.updateContainer(box.id, c, { seal: "MSC999999", sealChangeReason: "B/L corrected by the carrier" }, user, "manager");
+    expect(retyped.seal).toBe("MSC999999");
+    expect(retyped.customs).toMatchObject({ sealDiffers: true, sealOnPapers: "MSC123456" });
+    expect(retyped.events.at(-1)).toMatchObject({ kind: "papersSealChanged", label: "Seal on the papers changed: MSC999999", detail: "was MSC123456 · reason: B/L corrected by the carrier" });
+    // The same seal sent back with a save changes nothing and asks nothing.
+    await records.updateContainer(box.id, c, { seal: "MSC999999", note: "dock 3" }, user, "user");
     // Recorded once; a manager clears a wrong one, with a reason, before the stripping.
     await expect(containerService.recordCustomsUnload(box.id, c, user, { how: "cleared", sealArrived: "none" })).rejects.toThrow(/was recorded/);
     await expect(containerService.voidCustomsUnload(box.id, c, user, "user", "wrong box")).rejects.toMatchObject({ code: "permission_denied" });
@@ -222,7 +233,8 @@ describe("the seam in the warehouse (database)", () => {
     await expect(records.createFromMasterJob(c, user, "MCZCONSOL00000030", "TGHU1111110")).rejects.toMatchObject({ code: "not_found" });
     const box = await records.createFromMasterJob(c, user, "MCZCONSOL00000030", "MSCU 611 902-7");
     expect(box).toMatchObject({ number: "MSCU6119027", equipment: "40' HC", direction: "Loading", bookingNumber: "BKG-77", mblNumber: "MEDU1234567", vessel: "MSC ANNA", voyage: "123E", masterJob: "MCZCONSOL00000030", dischargePort: "Shanghai (CNSHA)", carrier: "MSC" });
-    expect(box.fromMasterJob).toEqual({ id: mj.id, mczNumber: "MCZCONSOL00000030", line: { shipmentIds: [s1], sealNumber: "" } });
+    // With the Master Job's other lines' houses (S5-07: none here) and its vessel and booking as they are now (S5-10).
+    expect(box.fromMasterJob).toEqual({ id: mj.id, mczNumber: "MCZCONSOL00000030", line: { shipmentIds: [s1], sealNumber: "" }, otherLineShipmentIds: [], now: { vessel: "MSC ANNA", voyage: "123E", bookingNumber: "BKG-77" } });
     expect(box.events[0]).toMatchObject({ kind: "fromMasterJob", label: "Made from master job MCZCONSOL00000030, container MSCU6119027 (1 house on it)" });
     // One box, one container: the same line again is refused while this one is in.
     expect((await records.masterJobBox(c, "MCZCONSOL00000030")).containers[0]!.inWarehouse).toBe(box.id);
@@ -251,6 +263,54 @@ describe("the seam in the warehouse (database)", () => {
     expect(boxes.sealBack).toHaveBeenCalledTimes(2);
     // The master job not answering leaves the container with its own MCZ text and no line.
     boxes.fail = true;
-    expect((await containerService.detail(box.id, c)).fromMasterJob).toEqual({ id: mj.id, mczNumber: "MCZCONSOL00000030", line: null });
+    expect((await containerService.detail(box.id, c)).fromMasterJob).toEqual({ id: mj.id, mczNumber: "MCZCONSOL00000030", line: null, otherLineShipmentIds: [], now: null });
+  });
+
+  it("reads the papers seal of an import box live from its master job's line at the customs step (Test Council S5-03)", async () => {
+    const c = randomUUID();
+    const mj = { id: randomUUID(), mczNumber: "MCZCONSOL00000031", tradeDirection: "Import", freightMode: "Sea Freight", bookingNumber: "", masterBolNumber: "MEDU7654321", vessel: "MSC ANNA", voyage: "123E", pod: "", shippingLine: "MSC", containers: [{ containerNumber: "MSCU6119027", sealNumber: "MSC123456", type: "40' HC", shipmentIds: [] as string[] }] };
+    boxes.list = [mj];
+    const box = await records.createFromMasterJob(c, user, "MCZCONSOL00000031", "MSCU6119027");
+    expect(box).toMatchObject({ direction: "Unloading", seal: "MSC123456" });
+    // The desk corrects the seal on the Master Job after the box was made: the step compares against the new one.
+    mj.containers[0]!.sealNumber = "MSC777777";
+    await expect(containerService.recordCustomsUnload(box.id, c, user, { how: "officer", sealArrived: "MSC123456" })).rejects.toThrow(/not the one on the papers \(MSC777777\)/);
+    const recorded = await containerService.recordCustomsUnload(box.id, c, user, { how: "officer", sealArrived: "MSC777777" });
+    expect(recorded).toMatchObject({ seal: "MSC777777", customs: { sealDiffers: false, sealOnPapers: "MSC777777" } });
+    expect(recorded.events.slice(-2).map((e) => e.kind)).toEqual(["papersSealChanged", "customsUnload"]);
+  });
+
+  it("holds the close and the gate-out for a stuffed house rolled to another sailing, and tells the houses of a manager's gate-out (Test Council S5-05, S5-14)", async () => {
+    const c = randomUUID();
+    const [s1, s2] = [randomUUID(), randomUUID()];
+    const imported = await warehouseImportService.importShipments(c, user, [s1, s2]);
+    const ids = [s1, s2].map((s) => imported.find((r) => r.shipmentId === s)!.movementId!);
+    for (const id of ids) {
+      await gateMovementRepository.update(id, c, { visit: "příjem", handling: "Export", operationType: "Cargo storage", colli: 1, weightKg: 100, measureCbm: 1, customsStatus: CUSTOMS_CLEARED, departureMrn: MRN });
+      await gateMovementService.stamp(id, c, user, "expDraft");
+      await gateMovementService.stamp(id, c, user, "expReceipt");
+    }
+    const box = await records.createContainer(c, { number: "TGHU 333 333-0", equipment: "20' DC", direction: "Loading" }, user);
+    await containerService.addPositions(box.id, c, user, ids);
+    await containerService.stamp(box.id, c, user, "user", "gateIn");
+    for (const id of ids) await containerService.setStuffed(box.id, c, user, id, true);
+    // Both on WEEK 51, then the second is rolled to WEEK 52 in Co-Loading.
+    const { shipments } = await import("~encore/clients");
+    const week = (shipmentId: string, n: number) => ({ shipmentId, sailingId: `00000000-0000-4000-8000-0000000000${n}`, serviceId: "svc", vessel: `WEEK ${n}`, voyage: "" });
+    vi.mocked(shipments._internalCoLoadingSailingsOf).mockResolvedValue({ sailings: [week(s1, 51), week(s2, 52)] } as never);
+    // One each: no sailing has most of the houses - the box is stopped as a whole.
+    await expect(containerService.stamp(box.id, c, user, "user", "close", { seal: "S1" })).rejects.toMatchObject({ code: "permission_denied", message: expect.stringMatching(/cannot be closed yet — The houses are booked on different sailings/) });
+    const closed = await containerService.stamp(box.id, c, user, "manager", "close", { seal: "S1", overrideReason: "both sail in this box, agreed with the desk" });
+    expect(closed.container.events.find((e) => e.kind === "closeOverride")).toMatchObject({ detail: "both sail in this box, agreed with the desk" });
+    expect(closed.container.sailingIssues).toHaveLength(1);
+    await containerService.sendVgm(box.id, c, user, { tareKg: 2300 });
+    await expect(containerService.stamp(box.id, c, user, "user", "gateOut")).rejects.toMatchObject({ code: "permission_denied", message: expect.stringMatching(/different sailings/) });
+    await containerService.stamp(box.id, c, user, "manager", "gateOut", { overrideReason: "both sail in this box, agreed with the desk" });
+    // S5-14: each house's record carries the override, with what concerns it.
+    for (const id of ids) {
+      const m = await gateMovementService.get(id, c);
+      expect(m.events.find((e) => e.kind === "gateOutOverride")).toMatchObject({ label: expect.stringMatching(/^Left in container TGHU 333 333-0 on a manager's word, with what was missing: The houses are booked on different sailings/), detail: "both sail in this box, agreed with the desk" });
+    }
+    vi.mocked(shipments._internalCoLoadingSailingsOf).mockResolvedValue({ sailings: [] } as never);
   });
 });

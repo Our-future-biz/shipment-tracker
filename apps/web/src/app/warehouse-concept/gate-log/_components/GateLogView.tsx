@@ -8,7 +8,7 @@ import { MobileOutlined, PrinterOutlined } from "@ant-design/icons";
 import { AppGrid, type AppGridColumn } from "@/components/AppGrid";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { useToast } from "@/lib/toast";
-import { useGateLog, type GateMovement, type GateStampKind, useStampMovement } from "@/hooks/useGateLog";
+import { followAllText, useFollowAllShipments, useGateLog, type GateMovement, type GateStampKind, useStampMovement } from "@/hooks/useGateLog";
 import { getCellConditionalStyle } from "@/lib/columnConfig";
 import { reportBulk, runBulk } from "@/app/warehouse-concept/_components/tabs/shared";
 import { DIRECTIONS, RELEASE_GATES_VALUES, TERMS, directionOf, releaseGatesText } from "@/app/warehouse-concept/_lib/glossary";
@@ -21,7 +21,8 @@ import { ExpectedTodayPanel } from "./ExpectedTodayPanel";
 import { ScanBox } from "./ScanBox";
 import { gateSteps } from "../_lib/steps";
 import { skippedText, skippingPaymentStops } from "../_lib/bulkStamps";
-import { announcedPlatesOf } from "../_lib/releaseProof";
+import { api } from "@/lib/api";
+import { announcedOf, announcedPlatesOf, notedOf } from "../_lib/releaseProof";
 import { HandoverModal, type HandoverInput } from "@/app/warehouse-concept/_components/HandoverModal";
 import { shipmentOwnerOf } from "../_lib/owner";
 import { OwnerCell } from "./OwnerCell";
@@ -213,6 +214,7 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
   const toast = useToast();
   const { user } = useAuth();
   const { stamp: stampMovement, refresh: refreshAfterStamps } = useStampMovement();
+  const followAll = useFollowAllShipments();
   // Show archived (?archived=1): archived records only, read-only here; managers restore them on the job.
   const [archivedParam, setArchivedParam] = useUrlParam("archived", ["0", "1"] as const, "0");
   const archived = archivedParam === "1";
@@ -247,7 +249,12 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
     setStamping(true);
     try {
       // A WH release of several records hands them all to one driver (Owl Council 2, C12).
-      const bulk = skippingPaymentStops(a.kind, (m: GateMovement) => stampMovement(m.id, { kind: a.kind, ...(handover ? { handover } : {}) }));
+      // A linked record follows its shipment first (Test Council S3-Q6): one Shipments cannot answer for is left out.
+      const bulk = skippingPaymentStops(
+        a.kind,
+        (m: GateMovement) => stampMovement(m.id, { kind: a.kind, ...(handover ? { handover } : {}) }),
+        async (m: GateMovement) => !m.shipmentId || (await api.warehouseConcept.gateMovementFollow({ id: m.id, force: true })).read !== false,
+      );
       const { skipped, ...result } = bulk.split(await runBulk(eligible(a), bulk.run));
       await refreshAfterStamps();
       setStampAction(null);
@@ -284,7 +291,7 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
   const olderSwitch = (
     <label
       className="flex items-center gap-1.5 shrink-0 text-[13px] text-slate-700 cursor-pointer"
-      title="The list shows the cargo that has not left and the records changed in the last 30 days. Switch on for every record ever made; the top search finds an old record by its warehouse reference."
+      title="The list shows the cargo that has not left and the records changed in the last 30 days. A refused truck not touched for 30 days, and cargo that never came (no stamp, nothing still to come) for 60, leave it too. Switch on for every record ever made; the top search finds an old record by its warehouse reference."
     >
       <Switch size="small" checked={older} onChange={(on) => setOlderParam(on ? "1" : "0")} />
       Show older
@@ -313,6 +320,23 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
       >
         <PrinterOutlined /> Print labels
       </button>
+      {/* The catch-up after a deploy (Test Council S3-Q4): a manager's, every linked open record at once. */}
+      {isManager(user) && (
+        <button
+          type="button"
+          disabled={followAll.isPending}
+          title="Every open record linked to a shipment reads its customs status, release MRN and B/L days from Shipments now (they follow by themselves every 5 minutes, 25 records at a time). Tells which records Customs or the B/L line still holds."
+          onClick={() =>
+            followAll
+              .mutateAsync()
+              .then((r) => toast.notify({ type: r.heldCount || r.notRead ? "warning" : "success", title: "Read from Shipments", description: followAllText(r) }))
+              .catch((e) => toast.error(e instanceof Error && e.message ? e.message : "Failed to read the shipments"))
+          }
+          className={BTN}
+        >
+          {followAll.isPending ? "Reading…" : "Read all shipments"}
+        </button>
+      )}
       {/* In the Warehouse page the module tabs carry the Floor mode button. */}
       {!embedded && (
         <Link
@@ -420,6 +444,9 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
               : ""
           } The stamp cannot be taken back and sets the linked shipment's ${stampAction.shipment} (if any).`}
           announced={announcedPlatesOf(eligible(stampAction))}
+          // Record by record (Test Council S5-17): a truck announced for one of them is not announced for the others.
+          announcedEach={eligible(stampAction).map(announcedOf)}
+          notedEach={eligible(stampAction).map(notedOf)}
           releasing={stamping}
           onClose={() => setStampAction(null)}
           onRelease={(handover) => runStamp(stampAction, handover)}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { categoryCounts, categoryOf, historyDays, isCurrentStamp } from "./history";
+import { categoryCounts, categoryOf, historyDays, isCurrentStamp, voidNoticeTitle } from "./history";
 
 const ev = (kind: string, at: string, label = kind) => ({ kind, label, at, by: "Eva" });
 
@@ -57,5 +57,21 @@ describe("current stamp", () => {
     expect(isCurrentStamp(m, { kind: "gateIn", at: "2026-10-13T08:00:00Z" })).toBe(false); // stamped again since
     expect(isCurrentStamp(m, { kind: "gateOut", at: "2026-10-14T08:00:00Z" })).toBe(false);
     expect(isCurrentStamp(m, { kind: "releaseGate", at: "2026-10-14T08:00:00Z" })).toBe(false);
+  });
+});
+
+// Test Council S3-04: a void takes the stamp's day back on the shipment; the notice no longer sends people to Shipments.
+describe("the notice of a void", () => {
+  it("is titled by what is left to do: nothing when the gate takes the day back", () => {
+    expect(voidNoticeTitle("The shipment's warehouse released date (27.11.2026) was set from this stamp: the gate takes it back on the shipment — nothing to correct in Shipments.")).toBe("Shipment's date taken back");
+    expect(voidNoticeTitle("The warehouse released date this gate-out set on the houses' shipments is taken back by the gate — nothing to correct in Shipments.", true)).toBe("Shipments' date taken back");
+    expect(voidNoticeTitle("The shipment's warehouse received date was being sent from this tally at the moment of the void — if it reaches the shipment, the gate takes it back.")).toBe("Shipment's date taken back");
+  });
+  it("still says the shipment may need correcting for what a void cannot take back", () => {
+    expect(voidNoticeTitle("The shipment is not changed back — its plate number was (or is being) set from this stamp. Check it in Shipments and correct it if needed.")).toBe("Shipment may need correcting");
+    expect(voidNoticeTitle("The void does not take this back: the release on prepayment recorded from this stamp stays in its history and on its Tracking tab.")).toBe("Shipment may need correcting");
+  });
+  it("files the new history lines under the shipment", () => {
+    for (const kind of ["shipmentDayTakeBack", "shipmentDayKept", "shipmentOwnerChanged"]) expect(categoryOf(kind)).toBe("shipment");
   });
 });

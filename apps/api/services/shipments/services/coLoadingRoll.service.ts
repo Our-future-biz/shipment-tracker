@@ -26,7 +26,7 @@ import {
   type RollWrite,
   type SailingDeparted,
 } from "../lib/coLoadingRoll";
-import { LINK_AT_ONCE_MAX, stageHasLeft } from "../lib/coLoadingSailing";
+import { isSailingStage, LINK_AT_ONCE_MAX, stageHasLeft } from "../lib/coLoadingSailing";
 import { arrivalOf } from "../lib/coLoadingSettings";
 import { CONTAINERS_CHANGED } from "../lib/cargoLinesGuard";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
@@ -42,6 +42,9 @@ import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema"
 import { coLoadingSailingService } from "./coLoadingSailing.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { masterJobService } from "./masterJob.service";
+import { keptBehindRefusal, plannedNote, stuffedRefusal, type WarehouseFact } from "../lib/coLoadingWarehouseRule";
+import { isLeaving, notMarked } from "../lib/coLoadingLoadState";
+import { warehouseFactsOf } from "./coLoadingWarehouseFacts";
 
 type Actor = { userID: string; companyID: string; role: string };
 
@@ -305,9 +308,17 @@ class CoLoadingRollService {
         `${RULE} can take ${jobsOf(refused)} off the Master Job of ${from ? nameOf(from) : "the sailing"}. Nothing was moved: ask ${one ? "its" : "their"} Person in Charge or a manager, or untick "Take ${one ? "it" : "them"} off this sailing's Master Job" to move ${one ? "it" : "them"} without it.`,
       );
     }
+    // A house stuffed in a box at the hub would leave in that box all the same (Test Council S5-05): refused before
+    // anything moves. Only for a company working in Warehouse Concept; nothing is known, and nothing changes, otherwise.
+    const hub = await warehouseFactsOf(before.map((s) => s.id));
+    const stuffed = stuffedRefusal(before, hub, "moved");
+    if (stuffed) throw APIError.failedPrecondition(stuffed);
     if (single) await coLoadingSailingService.moveShipment(sailingId, shipmentIds[0] ?? "", toSailingId, reason, actor);
     else await coLoadingSailingService.moveShipments(sailingId, shipmentIds, toSailingId, reason, actor);
     const outcome: RollOutcome = { moved: before.length || shipmentIds.length, copied: 0, leftMasterJob: 0, notes: [] };
+    // Only planned into a box at the hub, not stuffed: moved, and the person is told to have it taken off the plan (S5-05).
+    const planned = plannedNote(before, hub);
+    if (planned) outcome.notes.push(planned);
     // The move is saved: from here on a read that fails is said, never answered as a raw error (second review, Minor 8).
     let to: CoLoadingSailingRecord | null;
     try {
@@ -398,8 +409,16 @@ class CoLoadingRollService {
       const one = refused.length === 1;
       throw APIError.permissionDenied(`${RULE} can take ${jobsOf(refused)} off the Master Job of ${nameOf(from!)}. Nothing was removed: ask ${one ? "its" : "their"} Person in Charge or a manager, or untick "Take it off this sailing's Master Job" to remove ${one ? "it" : "them"} all the same.`);
     }
+    // As a roll (Test Council S5-05): a house stuffed in a box at the hub is not taken off its sailing - it would leave
+    // in the box all the same; one only planned into a box is, with a note. Asked only where the warehouse knows any of them.
+    const hub = from ? await warehouseFactsOf(shipmentIds) : new Map<string, WarehouseFact>();
+    const inBox = hub.size > 0 && from ? (await repo.shipmentFacts(from.id, actor.companyID)).filter((s) => shipmentIds.includes(s.id)) : [];
+    const stuffed = stuffedRefusal(inBox, hub, "removed");
+    if (stuffed) throw APIError.failedPrecondition(stuffed);
     const removed = single ? (await coLoadingSailingService.unlinkShipment(sailingId, shipmentIds[0] ?? "", actor, reason), 1) : (await coLoadingSailingService.unlinkShipments(sailingId, shipmentIds, actor, reason)).removed;
     const answer = { removed, leftMasterJob: 0, notes: [] as string[] };
+    const planned = plannedNote(inBox, hub);
+    if (planned) answer.notes.push(planned);
     if (from && (onMj.length > 0 || afterLeaving)) await takeBack(from, facts, onMj, afterLeaving, actor, answer);
     return answer;
   }
@@ -420,6 +439,14 @@ class CoLoadingRollService {
     if (refused.length > 0) {
       const one = refused.length === 1;
       throw APIError.permissionDenied(`${RULE} can take ${jobsOf(refused)} off the Master Job of ${nameOf(from!)}. Nothing was marked: ask ${one ? "its" : "their"} Person in Charge or a manager, or untick "Take it off this sailing's Master Job" to mark ${one ? "it" : "them"} all the same.`);
+    }
+    // A Loaded mark given by hand asks the warehouse too (Review 5, M2: ticking every house and marking it Loaded,
+    // then Departed, went round the check on "the rest was loaded"). Cargo the warehouse still has at the hub is
+    // not marked Loaded. Nothing is known - and nothing changes - for a company not working in Warehouse Concept,
+    // or when the warehouse does not answer.
+    if (state === "loaded" && asked.length > 0) {
+      const behind = keptBehindRefusal(asked, await warehouseFactsOf(asked.map((s) => s.id)), "marked");
+      if (behind) throw APIError.failedPrecondition(behind);
     }
     const { marked } = await coLoadingSailingService.setLoadStates(sailingId, shipmentIds, state, actor);
     const answer = { marked, leftMasterJob: 0, notes: [] as string[] };
@@ -609,6 +636,18 @@ class CoLoadingDepartureService {
         const named = refused.map((h) => (h.status === CANCELLED_STATUS ? `${h.jobNumber} (cancelled, still on the Master Job)` : h.jobNumber)).join(", ");
         const offIt = cancelled.length === 0 ? "" : ` ${cancelled.length === 1 ? "A cancelled one is" : "Cancelled ones are"} taken off on the Master Job's page, or by ${cancelled.length === 1 ? "its" : "their"} Person in Charge.`;
         throw APIError.permissionDenied(`${RULE} can change ${named}, which the actual departure would be written to or taken off the Master Job for. Nothing was set: untick writing the actual departure to set the stage alone, or ask their Person in Charge or a manager.${offIt}`);
+      }
+    }
+    // "The rest was loaded" is not said over cargo the warehouse still has at the hub (Test Council S5-06): asked
+    // before the stage is touched, only where the step would mark shipments Loaded, and only for a company working
+    // in Warehouse Concept. Marked Short-shipped, the step then offers to take such a house off the Master Job
+    // (leaveMasterJobIds), so the box's departure never reaches it.
+    if (input.markLoaded && isUuid(id)) {
+      const now = before ?? (await repo.get(id, actor.companyID));
+      if (now && isSailingStage(stage) && isLeaving(now.stage, stage)) {
+        const unmarked = (await repo.linksForDeparture(now.id, actor.companyID)).filter((l) => l.status !== CANCELLED_STATUS && notMarked(l.loadState));
+        const behind = keptBehindRefusal(unmarked, await warehouseFactsOf(unmarked.map((l) => l.id)));
+        if (behind) throw APIError.failedPrecondition(behind);
       }
     }
     const sailing = await coLoadingSailingService.setStage(id, stage, actor, {

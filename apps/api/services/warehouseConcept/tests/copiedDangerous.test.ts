@@ -85,4 +85,42 @@ describe("dangerous goods travel to the warehouse (database)", () => {
     ]);
     expect(withHouses.totals).toMatchObject({ capacityCbm: 64.9, insideCbm: 76.4, planningPct: 85 });
   });
+
+  // Test Council S5-04: the DGD arrives after the cargo, and nobody presses "Refresh from shipment".
+  it("follows the shipment's mark by itself (the customs follow), and takes a mark off a linked record only on a manager's reason", async () => {
+    const c = randomUUID();
+    const shipment = randomUUID();
+    shipmentData.set(shipment, { dangerous: "No" } as never);
+    const [r] = await warehouseImportService.importShipments(c, user, [shipment]);
+    const id = r!.movementId!;
+    expect(await gateMovementService.get(id, c)).toMatchObject({ dangerousGoods: false });
+    // Declared in Shipments on Wednesday: the follow turns the mark on and brings the UN number, logged.
+    shipmentData.set(shipment, { dangerous: "Yes", cargoDimensions: [{ pieces: "1", adrUn: "1263", adrClass: "3" }] } as never);
+    expect(await gateMovementService.followShipments(c, { id, force: true })).toBe(1);
+    const followed = await gateMovementService.get(id, c);
+    expect(followed).toMatchObject({ dangerousGoods: true, unNumber: "UN 1263 · class 3" });
+    expect(followed.events.find((e) => e.kind === "dangerousFromShipment")).toMatchObject({ label: "Dangerous goods from shipment: UN 1263 · class 3", by: "Shipments", detail: "was not marked" });
+    // Read again: nothing changes twice.
+    expect((await gateMovementService.get(id, c)).events.filter((e) => e.kind === "dangerousFromShipment")).toHaveLength(1);
+    // Anyone could switch the mark off, with no trace: now a manager's, with a reason, in the History.
+    await expect(gateMovementService.update(id, c, user, { dangerousGoods: false })).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(gateMovementService.update(id, c, user, { dangerousGoods: false }, "manager")).rejects.toThrow(/Say why the dangerous-goods mark is taken off/);
+    const off = await gateMovementService.update(id, c, user, { dangerousGoods: false, dangerousReason: "DGD withdrawn by the shipper" }, "manager");
+    expect(off).toMatchObject({ dangerousGoods: false, unNumber: "" });
+    expect(off.events.at(-1)).toMatchObject({ kind: "dangerousGoods", label: "Dangerous goods mark taken off", detail: "was UN 1263 · class 3 · reason: DGD withdrawn by the shipper" });
+    // The shipment still says dangerous: the next follow puts the mark back.
+    await gateMovementService.followShipments(c, { id, force: true });
+    expect(await gateMovementService.get(id, c)).toMatchObject({ dangerousGoods: true, unNumber: "UN 1263 · class 3" });
+  });
+
+  it("logs a mark the floor sets from the labels, and owes the shipment's people the word (Test Council S5-04)", async () => {
+    const c = randomUUID();
+    const shipment = randomUUID();
+    shipmentData.set(shipment, {} as never);
+    const [r] = await warehouseImportService.importShipments(c, user, [shipment]);
+    const marked = await gateMovementService.update(r!.movementId!, c, user, { dangerousGoods: true, unNumber: "UN 3480 · class 9" });
+    expect(marked.events.at(-1)).toMatchObject({ kind: "dangerousGoods", label: "Dangerous goods marked at the gate: UN 3480 · class 9" });
+    // The notice to the shipment's chat goes through the gate's outbox (here nobody answers it, so it waits).
+    expect(marked.shipmentUpdate).not.toBeNull();
+  });
 });

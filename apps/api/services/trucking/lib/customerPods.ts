@@ -26,3 +26,11 @@ export function customerPodsOf(
     return [{ sha256: pod.sha256, fileName: pod.fileName, consignmentRef: c.ref, deliveredAt: c.deliveredAt ? c.deliveredAt.toISOString() : null }];
   });
 }
+
+/**
+ * Whether a company's PODs are offered on its customers' tracking links at all (Test Council X-05):
+ * only once the company works in Trucking, or did - a pause (Off) takes no delivered job's POD away.
+ * A company never switched On holds only what was tried in the prototype, and a prototype's records
+ * never reach a customer (Warehouse Concept's "Ready for pick-up" line follows the same rule).
+ */
+export const podsOfferedToCustomers = (company: { open: boolean; everOn?: boolean }): boolean => company.open || !!company.everOn;

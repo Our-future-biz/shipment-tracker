@@ -59,6 +59,38 @@ export function customsUnloadRefusal(
   return { values: { how: input.how, t1Mrn, sealArrived, note } };
 }
 
+export const SEAL_REASON_MIN = 5;
+
+/**
+ * A change of the seal on the papers of an import container (Test Council S5-03). Free while the box
+ * is only expected; once it is gated in, or its customs step is recorded, a manager's change with a
+ * reason - answered as the history line to keep. Null when the save changes no seal, for an export box
+ * (its seal is recorded at the close) and after the gate-out (the evidence rule has it then).
+ */
+export function papersSealChange(
+  stored: { direction: string; seal: string; gateInAt: Date | string | null; gateOutAt: Date | string | null; customsUnloadAt: Date | string | null },
+  next: string | undefined,
+  isManager: boolean,
+  reason: string | undefined,
+): { denied: string } | { refused: string } | { label: string; detail: string } | null {
+  if (next === undefined || next.trim() === stored.seal.trim()) return null;
+  if (stored.direction === "Loading" || stored.gateOutAt) return null;
+  // Still only expected: anyone corrects it, but the history keeps what it was (Review 5, Minor 2: the papers seal
+  // was free and unlogged until the gate-in).
+  if (!stored.gateInAt && !stored.customsUnloadAt) return { label: `Seal on the papers: ${next.trim() || "cleared"}`, detail: `was ${stored.seal.trim() || "—"}` };
+  if (!isManager) return { denied: "The seal on the papers is what the seal on the door is checked against: once the container is gated in, only a manager changes it (with a reason). Record the seal on the door at the customs step." };
+  const why = (reason ?? "").trim();
+  if (why.length < SEAL_REASON_MIN) return { refused: `Say why the seal on the papers is changed (at least ${SEAL_REASON_MIN} characters)` };
+  return { label: `Seal on the papers changed: ${next.trim() || "cleared"}`, detail: `was ${stored.seal.trim() || "—"} · reason: ${why}` };
+}
+
+/**
+ * The seal the door seal is judged against (S5-03): the papers seal as it stood when the customs step
+ * was recorded, once it is; before the step - and for a step recorded before that copy was kept - the
+ * container's own seal.
+ */
+export const papersSealOf = (c: { seal: string; sealPapersAtUnload?: string | null; customsUnloadAt: Date | string | null }): string => (c.customsUnloadAt && (c.sealPapersAtUnload ?? "").trim() ? c.sealPapersAtUnload! : c.seal);
+
 /** Why an import container's stripping may not start yet, or null. */
 export const stripStartRefusal = (c: { direction: string; customsUnloadAt: Date | string | null }): string | null =>
   c.direction === "Loading" || c.customsUnloadAt ? null : "Record the customs step first: who let us unload, and the seal as it arrived";
@@ -158,5 +190,108 @@ export function gateOutRefusal(issues: readonly string[], isManager: boolean, re
   const list = issues.join("; ");
   if (!isManager) return { denied: `The container cannot leave yet — ${list}. A manager can let it go with a reason.` };
   if ((reason ?? "").trim().length < GATE_OUT_REASON_MIN) return { refused: `The container cannot leave yet — ${list}. Give the reason it leaves anyway (at least ${GATE_OUT_REASON_MIN} characters).` };
+  return null;
+}
+
+/** The type of the notice that tells a shipment's people its box left on a manager's word (Shipments' warehouse-exception notice knows it). */
+export const GATE_OUT_OVERRIDE_NOTICE = "Gate-out override";
+
+/**
+ * Of what the box left without, what concerns this house (Test Council S5-14): its own lines, with its
+ * reference taken off, and the box's own (the VGM, the sailings) - never another house's.
+ */
+export const gateOutMissingFor = (houseRef: string, issues: readonly string[]): string[] =>
+  issues.flatMap((i) => (i.startsWith(`${houseRef}: `) ? [i.slice(houseRef.length + 2)] : i.startsWith("The ") ? [i] : []));
+
+/** An export box a manager let out with something missing, for the managers' month list (S5-14). */
+export interface GateOutOverrideRow {
+  containerId: string;
+  number: string;
+  /** What was missing, in the gate-out's own words. */
+  missing: string;
+  reason: string;
+  by: string;
+  at: string;
+}
+
+/** The gate-out overrides of `month` (YYYY-MM, by the Prague day they were made on), newest first. */
+export function gateOutOverridesOf(
+  containers: readonly { id: string; number: string; events: readonly { kind: string; label: string; at: string; by: string; detail?: string }[] | null }[],
+  month: string,
+  dayOf: (at: Date) => string,
+): GateOutOverrideRow[] {
+  const rows: GateOutOverrideRow[] = [];
+  for (const c of containers) {
+    for (const e of c.events ?? []) {
+      if (e.kind !== GATE_OUT_OVERRIDE_EVENT || !dayOf(new Date(e.at)).startsWith(month)) continue;
+      rows.push({ containerId: c.id, number: c.number, missing: e.label.replace(/^Gate-out with what was missing: /, ""), reason: e.detail ?? "", by: e.by, at: e.at });
+    }
+  }
+  return rows.sort((a, b) => b.at.localeCompare(a.at));
+}
+
+// ---- a house no longer on the box's sailing (Test Council S5-05) ---------------------------------
+// A house rolled to another sailing, or taken off the box's Master Job, after it was planned or
+// stuffed still left in the old box: nothing told the warehouse. The box now reads its houses'
+// sailings and its Master Job's line (read-only, through the shipment) and names such a house; a
+// stuffed one holds the close and the gate-out until a manager says why it goes anyway.
+
+export interface HouseBooking {
+  ref: string;
+  shipmentId: string | null;
+  stuffed: boolean;
+  /** The Co-Loading sailing its shipment is linked to; null when on none. */
+  sailing: { sailingId: string; name: string } | null;
+}
+
+export const CLOSE_OVERRIDE_EVENT = "closeOverride";
+
+/**
+ * The houses that are no longer where the box is, in words. The box's sailing is the one most of its
+ * houses are booked on; with no single one, the sailings are named and nobody is singled out. A box
+ * made from a Master Job also goes by its line: `line` holds the shipments on it (null: made by hand,
+ * or the line could not be read). `masterJob`: its MCZ number, for the words. A house with no
+ * shipment is never judged.
+ */
+export function sailingIssues(houses: readonly HouseBooking[], line: readonly string[] | null, masterJob = ""): { issue: string; stuffed: boolean }[] {
+  const out: { issue: string; stuffed: boolean }[] = [];
+  const linked = houses.filter((h) => !!h.shipmentId);
+  const where = (h: HouseBooking) => (h.stuffed ? "stuffed here" : "planned here");
+  const counts = new Map<string, { name: string; n: number }>();
+  for (const h of linked) if (h.sailing) counts.set(h.sailing.sailingId, { name: h.sailing.name, n: (counts.get(h.sailing.sailingId)?.n ?? 0) + 1 });
+  const ranked = [...counts.entries()].sort((a, b) => b[1].n - a[1].n);
+  const named = new Set<string>();
+  if (ranked.length > 1 && ranked[0]![1].n === ranked[1]![1].n) {
+    // No sailing has most of the houses: all of them are named, the stop is the box's.
+    out.push({ issue: `The houses are booked on different sailings: ${ranked.map(([, s]) => s.name || "a sailing with no name").join(", ")} — check which of them this box sails with`, stuffed: linked.some((h) => h.stuffed && h.sailing) });
+  } else if (ranked.length > 0) {
+    const [boxId, box] = ranked[0]!;
+    const boxName = box.name || "its sailing";
+    // A house on no sailing is named only while most of the box is on one: a box of cargo that mostly never
+    // was in Co-Loading is not a Co-Loading box with strays.
+    // (At least as many: in a box of two, one on the sailing and one on none is named - Review 5, Minor 3.)
+    const strays = box.n >= linked.filter((h) => !h.sailing).length;
+    for (const h of linked) {
+      if (h.sailing?.sailingId === boxId || (!h.sailing && !strays)) continue;
+      named.add(h.ref);
+      out.push({ issue: h.sailing ? `${h.ref}: ${where(h)}, but booked on ${h.sailing.name || "another sailing"} — the box sails with ${boxName}` : `${h.ref}: ${where(h)}, but on no sailing now (rolled or taken off?) — the box sails with ${boxName}`, stuffed: h.stuffed });
+    }
+  }
+  if (line) {
+    const on = new Set(line);
+    for (const h of linked) {
+      if (named.has(h.ref) || on.has(h.shipmentId!)) continue;
+      out.push({ issue: `${h.ref}: ${where(h)}, but not on this container's line of master job ${masterJob}`.trim(), stuffed: h.stuffed });
+    }
+  }
+  return out;
+}
+
+/** Why the export box may not be closed with these issues, by this person with this reason, or null. */
+export function closeRefusal(issues: readonly string[], isManager: boolean, reason: string | undefined): { denied: string } | { refused: string } | null {
+  if (!issues.length) return null;
+  const list = issues.join("; ");
+  if (!isManager) return { denied: `The container cannot be closed yet — ${list}. Take the house out, or a manager closes it with a reason.` };
+  if ((reason ?? "").trim().length < GATE_OUT_REASON_MIN) return { refused: `The container cannot be closed yet — ${list}. Give the reason it is closed anyway (at least ${GATE_OUT_REASON_MIN} characters).` };
   return null;
 }

@@ -108,7 +108,7 @@ export const GLOSSARY: { term: string; meaning: string; replaces?: string }[] = 
   {
     term: TERMS.voidStamp,
     meaning:
-      "A manager clears a wrong stamp from its step (with a reason, logged). Later steps are voided first. The shipment is not changed back — if the stamp already set its warehouse date, correct it in Shipments.",
+      "A manager clears a wrong stamp from its step (with a reason, logged). Later steps are voided first. If the stamp already set the shipment's warehouse date, the gate takes that day back on the shipment — unless the shipment holds another day by now, or the day was typed in Shipments. For a company that does not work in Warehouse Concept yet, a void changes nothing on the shipment.",
   },
   {
     term: "Free time / storage",

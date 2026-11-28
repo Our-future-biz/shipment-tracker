@@ -1,0 +1,177 @@
+import { describe, expect, it } from "vitest";
+import { dayToTakeBack, dayWritten, isTakeBackRow, notChangedBack, quietTakeBack, stampStands, standingReleasedDay, TAKE_BACK_STAMP, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, takenBackWhenItLands } from "./voidTakeBack";
+
+// Test Council S3-04: a void left the stamp's day on the shipment and said "correct it in Shipments" - which
+// Shipments refuses every person on a job whose warehouse work is in Warehouse Concept. The gate now takes the
+// day back itself. Pure rules; the voids and the delivery are tested with the database (tests/voidTakeBack.test.ts).
+
+const at = (iso: string) => new Date(iso);
+const row = (kind: "received" | "released" | "plate", payload: Record<string, string>, status = "sent", createdAt = "2026-11-27T08:00:00Z", id = "r1") => ({
+  id,
+  kind,
+  payload,
+  status: status as "sent",
+  createdAt: at(createdAt),
+});
+
+describe("the day a voided stamp left on its shipment", () => {
+  it("is the day of its latest update that was sent", () => {
+    expect(dayToTakeBack([row("released", { warehouseReleasedDate: "2026-11-27", plateNumber: "1AB 2345" })])).toEqual({ which: "released", day: "2026-11-27", rowIds: ["r1"], since: "2026-11-27T08:00:00.000Z" });
+    // A receipt whose day a manager moved earlier (R28): the later row's day is the one on the shipment.
+    expect(
+      dayToTakeBack([
+        row("received", { warehouseReceivedDate: "2026-11-26" }, "sent", "2026-11-27T09:00:00Z", "r2"),
+        row("received", { warehouseReceivedDate: "2026-11-27" }, "sent", "2026-11-27T08:00:00Z", "r1"),
+      ]),
+    ).toEqual({ which: "received", day: "2026-11-26", rowIds: ["r1", "r2"], since: "2026-11-27T08:00:00.000Z" });
+  });
+
+  it("is none when nothing of it reached the shipment, or no day did", () => {
+    expect(dayToTakeBack([])).toBeNull();
+    // Still waiting, failed, or cancelled, and never tried: the void cancels it, nothing to take back.
+    for (const status of ["pending", "failed", "cancelled"]) expect(dayToTakeBack([row("received", { warehouseReceivedDate: "2026-11-27" }, status)]), status).toBeNull();
+    for (const status of ["pending", "failed", "cancelled"]) expect(dayToTakeBack([{ ...row("received", { warehouseReceivedDate: "2026-11-27" }, status), attempts: 0, lockedUntil: null }]), status).toBeNull();
+    // A plate alone; a day Shipments kept (a release made there stays theirs); a day an earlier void took back.
+    expect(dayToTakeBack([row("plate", { plateNumber: "1AB 2345" })])).toBeNull();
+    expect(dayToTakeBack([row("released", { warehouseReleasedDate: "2026-11-27", dayKept: "true" })])).toBeNull();
+    expect(dayToTakeBack([row("released", { warehouseReleasedDate: "2026-11-27", takenBack: "true" })])).toBeNull();
+    expect(dayWritten(row("released", { plateNumber: "1AB 2345" }))).toBeNull();
+  });
+});
+
+// Review of fix step 4, Minor 3: a row tried and then cancelled or failed may have written its day (the answer was
+// lost) - sentReleasedDays counts it as the gate's, and the void left it on the shipment for good.
+describe("a row that was tried and never settled as sent", () => {
+  const tried = (status: string, lockedUntil: Date | null = null) => ({ ...row("released", { warehouseReleasedDate: "2026-11-27" }, status), attempts: 1, lockedUntil });
+  const now = at("2026-11-27T08:10:00Z");
+
+  it("is taken back as a day that is only maybe there: Shipments decides, and finding none is not worth a line", () => {
+    for (const status of ["pending", "failed", "cancelled"]) {
+      expect(dayToTakeBack([tried(status)], now), status).toEqual({ which: "released", day: "2026-11-27", rowIds: ["r1"], since: "2026-11-27T08:00:00.000Z", maybe: true });
+    }
+    const maybe = takeBackRow({ companyId: "c1", id: "m1", shipmentId: "s1" }, dayToTakeBack([tried("failed")], now)!, { userId: "u", role: "manager" });
+    expect(maybe.payload).toEqual({ takeBack: "2026-11-27", since: "2026-11-27T08:00:00.000Z", maybe: "true" });
+    expect(quietTakeBack(maybe, { takenBack: false, holds: "" })).toBe(true);
+    expect(quietTakeBack(maybe, { takenBack: false, holds: "2026-11-28" })).toBe(true);
+    // A day that did go, one a person typed, and a record standing again are still said.
+    expect(quietTakeBack(maybe, { takenBack: true })).toBe(false);
+    expect(quietTakeBack(maybe, { takenBack: false, holds: "2026-11-27", typed: true })).toBe(false);
+    expect(quietTakeBack(maybe, { takenBack: false, stands: "WCZ1 of this shipment stands released again" })).toBe(false);
+    expect(quietTakeBack({ kind: "released", payload: { takeBack: "2026-11-27" } }, { takenBack: false, holds: "" })).toBe(false);
+  });
+
+  it("is left to its own landing while it is being sent at this moment", () => {
+    expect(dayToTakeBack([tried("pending", at("2026-11-27T08:11:00Z"))], now)).toBeNull();
+    // The claim ran out: the delivery died, and the day may be there.
+    expect(dayToTakeBack([tried("pending", at("2026-11-27T08:09:00Z"))], now)).toMatchObject({ maybe: true });
+  });
+
+  it("does not make a sent day a maybe, and counts from the first row that may have written", () => {
+    const first = { ...tried("failed"), id: "r0", createdAt: at("2026-11-27T07:00:00Z") };
+    expect(dayToTakeBack([row("released", { warehouseReleasedDate: "2026-11-27" }), first], now)).toEqual({ which: "released", day: "2026-11-27", rowIds: ["r0", "r1"], since: "2026-11-27T07:00:00.000Z" });
+  });
+});
+
+// Review of fix step 4, Minors 2, 5 and 8.
+describe("what a void may and may not do to the shipment", () => {
+  it("for a company that does not work in Warehouse Concept changes nothing, and says so as before", () => {
+    expect(notChangedBack("received", "this tally", "2026-11-28T08:00:00.000Z", "Jana")).toEqual({
+      event: { kind: "shipmentMayNeedCorrecting", label: "Shipment may need correcting", at: "2026-11-28T08:00:00.000Z", by: "Jana", detail: "its warehouse received date was set from this tally and is not changed back — correct it in Shipments if needed" },
+      notice: "The shipment is not changed back — its warehouse received date was (or is being) set from this tally. Check it in Shipments and correct it if needed.",
+    });
+  });
+
+  it("says a day on its way is taken back when it lands", () => {
+    expect(takenBackWhenItLands("released", "the container gate-out", "2026-11-28T08:00:00.000Z", "Jana").event).toMatchObject({
+      kind: "shipmentDayTakeBack",
+      detail: "it was being sent from the container gate-out at the moment of the void — if it reaches the shipment, the gate takes it back",
+    });
+  });
+
+  it("never empties a day a person typed, and says whose it is", () => {
+    expect(takeBackSettledEvent({ which: "released", day: "2026-11-27" }, { takenBack: false, holds: "2026-11-27", typed: true }, "2026-11-28T08:00:05.000Z")).toMatchObject({
+      kind: "shipmentDayKept",
+      detail: "the shipment's 27.11.2026 was set in Shipments, not by this stamp — a void leaves it",
+    });
+  });
+
+  it("with a record standing released, the shipment gets that record's own day instead of the voided one", () => {
+    const prague = (d: Date) => d.toISOString().slice(0, 10);
+    expect(standingReleasedDay({ impRelease: at("2026-11-28T09:00:00Z"), leftAt: null }, prague)).toBe("2026-11-28");
+    expect(standingReleasedDay({ impRelease: null, leftAt: at("2026-11-29T09:00:00Z") }, prague)).toBe("2026-11-29");
+    expect(standingReleasedDay({ impRelease: null, leftAt: null }, prague)).toBe("");
+    expect(takeBackSettledEvent({ which: "released", day: "2026-11-27" }, { takenBack: false, stands: "WCZ1 of this shipment stands released again", setTo: "2026-11-28" }, "2026-11-28T09:00:05.000Z").detail).toBe(
+      "WCZ1 of this shipment stands released again — the shipment now holds its day, 28.11.2026, not the voided stamp's 27.11.2026",
+    );
+  });
+});
+
+describe("the take-back row", () => {
+  const take = { which: "released" as const, day: "2026-11-27" };
+  const made = takeBackRow({ companyId: "c1", id: "m1", shipmentId: "s1" }, take, { userId: "manager-1", role: "manager" });
+
+  it("goes as the manager who voided, of the day's own kind, under a stamp no void cancels", () => {
+    expect(made).toEqual({ companyId: "c1", movementId: "m1", shipmentId: "s1", kind: "released", stamp: TAKE_BACK_STAMP, payload: { takeBack: "2026-11-27" }, actingUserId: "manager-1", actingRole: "manager" });
+    expect(["gateIn", "gateOut", "impRelease", "expDraft", "expReceipt", "tally", "receipt"]).not.toContain(TAKE_BACK_STAMP);
+  });
+
+  it("is told apart from a row that sets a day, and never counts as a day written", () => {
+    expect(isTakeBackRow(made)).toBe(true);
+    expect(takeBackOf(made)).toEqual(take);
+    expect(takeBackWhat(made)).toBe("warehouse released date taken back");
+    expect(dayWritten(made)).toBeNull();
+    expect(isTakeBackRow(row("released", { warehouseReleasedDate: "2026-11-27" }))).toBe(false);
+    expect(isTakeBackRow({ kind: "plate", payload: { takeBack: "2026-11-27" } })).toBe(false);
+    expect(isTakeBackRow({ kind: "received", payload: { takeBack: "soon" } })).toBe(false);
+  });
+});
+
+describe("a record whose stamp stands again keeps the day on the shipment", () => {
+  const none = { visit: "výdej", gateIn: null, receivedAt: null, impRelease: null, leftAt: null };
+
+  it("released: the WH release, or gone in a container", () => {
+    expect(stampStands("released", none)).toBe(false);
+    expect(stampStands("released", { ...none, impRelease: at("2026-11-27T08:00:00Z") })).toBe(true);
+    expect(stampStands("released", { ...none, leftAt: at("2026-11-27T08:00:00Z") })).toBe(true);
+    // The pick-up truck's gate-in releases nothing.
+    expect(stampStands("released", { ...none, gateIn: at("2026-11-27T08:00:00Z") })).toBe(false);
+  });
+
+  it("received: a receipt or a tally, or the gate-in of inbound cargo - not the pick-up truck's", () => {
+    expect(stampStands("received", none)).toBe(false);
+    expect(stampStands("received", { ...none, receivedAt: at("2026-11-27T08:00:00Z") })).toBe(true);
+    expect(stampStands("received", { ...none, visit: "příjem", gateIn: at("2026-11-27T08:00:00Z") })).toBe(true);
+    expect(stampStands("received", { ...none, gateIn: at("2026-11-27T08:00:00Z") })).toBe(false);
+  });
+});
+
+describe("what the record and the manager are told", () => {
+  const take = { which: "received" as const, day: "2026-11-27" };
+
+  it("at the void: the gate takes the day back - nobody is sent to Shipments", () => {
+    const { event, notice } = takeBackQueued(take, "this tally", "2026-11-28T08:00:00.000Z", "Jana Nová");
+    expect(event).toEqual({
+      kind: "shipmentDayTakeBack",
+      label: "Shipment's warehouse received date is taken back",
+      at: "2026-11-28T08:00:00.000Z",
+      by: "Jana Nová",
+      detail: "27.11.2026 was set from this tally — the gate empties it on the shipment, unless the shipment holds another day by now",
+    });
+    expect(notice).toBe("The shipment's warehouse received date (27.11.2026) was set from this tally: the gate takes it back on the shipment — nothing to correct in Shipments.");
+    expect(notice).not.toMatch(/correct it in Shipments/);
+  });
+
+  it("when it is settled: emptied, or why the day stays", () => {
+    const when = "2026-11-28T08:00:05.000Z";
+    expect(takeBackSettledEvent(take, { takenBack: true }, when)).toMatchObject({ kind: "shipmentUpdated", label: "Shipment updated: warehouse received date taken back", detail: "was 27.11.2026 · emptied" });
+    expect(takeBackSettledEvent(take, { takenBack: false, holds: "2026-11-28" }, when)).toMatchObject({
+      kind: "shipmentDayKept",
+      label: "Shipment's warehouse received date not taken back",
+      detail: "the shipment holds 28.11.2026 now, not the voided stamp's 27.11.2026",
+    });
+    expect(takeBackSettledEvent(take, { takenBack: false, holds: "" }, when).detail).toBe("the shipment's warehouse received date is empty already");
+    expect(takeBackSettledEvent(take, { takenBack: false, stands: "WCZ2026112701 of this shipment stands received again" }, when).detail).toBe(
+      "WCZ2026112701 of this shipment stands received again — its day stays on the shipment",
+    );
+  });
+});

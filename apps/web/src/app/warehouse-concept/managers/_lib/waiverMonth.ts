@@ -15,3 +15,9 @@ export function monthLabel(month: string): string {
 
 /** The month of a business day ("2026-11-26" → "2026-11"). */
 export const monthOf = (day: string): string => day.slice(0, 7);
+
+/**
+ * The list's count: the waivers still standing, and how many were taken back (Test Council S4-04:
+ * a waiver taken back or corrected stays listed, but is no money given away).
+ */
+export const waiverCountText = (standing: number, listed: number): string => (listed > standing ? `${standing} · ${listed - standing} taken back` : `${standing}`);

@@ -8,12 +8,15 @@ import { dueForListFollow } from "../services/shipmentFollow.service";
 import { eq } from "drizzle-orm";
 import { db } from "../db/db";
 import { gateMovementTable } from "../schemas/gateMovement.schema";
-import { shipmentData } from "./shipmentFakes";
+import { failingShipments, shipmentData } from "./shipmentFakes";
 
 // The customs follow on a clock (Council Outlay 5, step 2): no user calls it, so Shipments is read
 // as the company's service identity; a record whose shipment was deleted is not read again.
 
 const { shipmentGet, internalServiceUser } = vi.hoisted(() => ({ shipmentGet: vi.fn(), internalServiceUser: vi.fn(async () => ({ userId: "svc-warehouse" })) }));
+// Who is signed in on the request, for the reads a floor action makes itself ("" = nobody: the cron, the tests' own calls).
+const signedIn = vi.hoisted(() => ({ role: "" }));
+vi.mock("~encore/auth", () => ({ getAuthData: () => (signedIn.role ? { userID: "floor-user", companyID: "", role: signedIn.role } : null) }));
 vi.mock("~encore/clients", async () => ({
   shipments: { shipmentUpdate: vi.fn(async () => ({})), shipmentGet },
   invoicing: (await import("./shipmentFakes")).invoicingFake,
@@ -94,5 +97,58 @@ describe("customs follow cron", () => {
     spy.mockRestore();
     follow.mockRestore();
     expect((await gateMovementService.get(b.id, b.c)).customsStatus).toBe("Customs Cleared/Released");
+  });
+});
+
+// Test Council S3-Q4 (b): after a deploy that changes what the Customs and B/L lines read, 25 records every
+// 5 minutes left a hub an hour behind. A manager's catch-up reads every linked open record now and names the
+// records still held, for the Persons in Charge to check.
+describe("the catch-up of every linked open record", () => {
+  it("reads them all at once as the service identity, moves on past a shipment that does not answer, and lists the records still held", async () => {
+    const c = randomUUID();
+    const [cleared, noMrn, down] = [randomUUID(), randomUUID(), randomUUID()];
+    for (const s of [cleared, noMrn, down]) shipmentData.set(s, { customsStatus: "Paperwork Verified" });
+    const made = await warehouseImportService.importShipments(c, user, [cleared, noMrn, down]);
+    shipmentGet.mockClear();
+    shipmentData.set(cleared, { customsStatus: "Customs Cleared/Released", mrn: "26CZ51000012345678", telexReleaseReceivedDate: "2026-11-24" });
+    shipmentData.set(noMrn, { customsStatus: "Customs Cleared/Released" });
+    failingShipments.set(down, new Error("shipments unavailable"));
+    try {
+      const res = await gateMovementService.followAllNow(c);
+      expect(res).toMatchObject({ read: 2, changed: 2, notRead: 1, more: false, heldCount: 2 });
+      // Each shipment asked once: the one that did not answer does not keep the rounds turning.
+      expect(shipmentGet).toHaveBeenCalledTimes(3);
+      expect(shipmentGet).toHaveBeenCalledWith({ shipmentId: cleared }, { authData: { userID: "svc-warehouse", companyID: c, role: "user" } });
+      const heldOf = (movementId: string) => res.held.find((h) => h.id === movementId);
+      // Cleared with its MRN and a telex release: nothing holds it.
+      expect(heldOf(made[0]!.movementId!)).toBeUndefined();
+      // Cleared with no release MRN: the Customs line waits for it, and the B/L line for its day in Shipments.
+      expect(heldOf(made[1]!.movementId!)).toMatchObject({ ref: made[1]!.ref, lines: [expect.stringMatching(/^B\/L \/ release order: /), expect.stringMatching(/^Customs: Cleared, but no release MRN recorded/)] });
+      expect(heldOf(made[2]!.movementId!)?.lines).toHaveLength(2);
+      expect((await gateMovementService.get(made[0]!.movementId!, c)).departureMrn).toBe("26CZ51000012345678");
+    } finally {
+      failingShipments.delete(down);
+    }
+  });
+});
+
+// Test Council B2 (S3-01 / X-09): a warehouse account is refused by Shipments' exposed endpoints, so a record it
+// opened on the floor phone never followed its shipment (the refusal was only logged) until the 5-minute run.
+describe("a record opened by a warehouse account", () => {
+  it("follows its shipment read as the service identity; anybody else reads with their own access, as before", async () => {
+    const { c, s, id } = await linked();
+    shipmentData.set(s, { customsStatus: "Under Customs Clearance" });
+    signedIn.role = "warehouse";
+    try {
+      expect(await gateMovementService.followShipments(c, { id, force: true })).toBe(1);
+      expect(shipmentGet).toHaveBeenLastCalledWith({ shipmentId: s }, { authData: { userID: "svc-warehouse", companyID: c, role: "user" } });
+      expect((await gateMovementService.get(id, c)).customsStatus).toBe("Under Customs Clearance");
+      signedIn.role = "user";
+      shipmentGet.mockClear();
+      await gateMovementService.followShipments(c, { id, force: true });
+      expect(shipmentGet).toHaveBeenLastCalledWith({ shipmentId: s }, undefined);
+    } finally {
+      signedIn.role = "";
+    }
   });
 });

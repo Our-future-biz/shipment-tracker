@@ -29,6 +29,8 @@ export function useTruckingAccess(): { allowed: boolean; open: boolean; cutoverD
     enabled: !!user,
     staleTime: 60_000,
     refetchInterval: 5 * 60_000,
+    // A switch change reaches an open screen when it is looked at again, not only after minutes (Test Council X-08).
+    refetchOnWindowFocus: true,
   });
   const superadmin = user?.role === "superadmin";
   return {

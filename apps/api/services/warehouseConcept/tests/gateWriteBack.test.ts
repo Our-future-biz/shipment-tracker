@@ -12,6 +12,7 @@ import { gateMovementRepository } from "../repositories/gateMovement.repository"
 import { pragueDate } from "../services/storage";
 import { shipmentOutboxRepository } from "../repositories/shipmentOutbox.repository";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
+import { warehouseSwitchService } from "../services/warehouseSwitch.service";
 
 // The real shipments service needs an authenticated caller, so the clients are replaced here
 // and the test only checks what the gate sends back to the shipment (and as whom).
@@ -19,7 +20,7 @@ const { shipmentUpdate } = vi.hoisted(() => ({ shipmentUpdate: vi.fn(async (_req
 vi.mock("~encore/clients", async () => {
   const { getShipment } = await import("./shipmentFakes");
   return {
-    shipments: { shipmentUpdate, shipmentGet: vi.fn(getShipment) },
+    shipments: { shipmentUpdate, shipmentGet: vi.fn(getShipment), ...(await import("./shipmentFakes")).takeBackFake },
     invoicing: (await import("./shipmentFakes")).invoicingFake,
     auth: (await import("./authFake")).authFake([]),
   };
@@ -239,6 +240,8 @@ describe("shipment update outbox", () => {
 
   it("tells the manager when a stamp is voided while its update is on its way", async () => {
     const { c, row } = await inboundRow();
+    // The company works in Warehouse Concept: only then does a void take its day back (review of fix step 4, Minor 2).
+    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     shipmentUpdate.mockRejectedValueOnce(new Error("down"));
     await gateMovementService.stamp(row.id, c, user, "gateIn");
     await makeDue(row.id);
@@ -248,12 +251,24 @@ describe("shipment update outbox", () => {
       return {};
     });
     await deliverDue(row.id);
-    expect(notice).toMatch(/not changed back/);
-    expect((await outboxOf(row.id))[0]).toMatchObject({ status: "sent", lastError: "sent just before the stamp was voided" });
+    // Test Council S3-04 (this test pinned two "Shipment may need correcting" lines): the day was on its way, so
+    // the manager hears the gate takes it back if it arrives - and when it has, the gate does.
+    expect(notice).toMatch(/if it reaches the shipment, the gate takes it back/);
+    expect((await outboxOf(row.id))[0]).toMatchObject({ status: "sent", lastError: "sent just before the stamp was voided", payload: expect.objectContaining({ takenBack: "true" }) });
+    await deliverDue(row.id);
+    const rows = await outboxOf(row.id);
+    expect(rows[1]).toMatchObject({ kind: "received", stamp: "void", status: "sent", payload: { takeBack: rows[0]!.payload.warehouseReceivedDate } });
     const after = await gateMovementService.get(row.id, c);
     expect(after.gateIn).toBeNull();
-    expect(after.events.filter((e) => e.kind === "shipmentMayNeedCorrecting")).toHaveLength(2);
-    expect(after.events.some((e) => e.kind === "shipmentUpdated" || e.kind === "shipmentUpdateCancelled")).toBe(false);
+    // Nothing is left for a person to correct: no "may need correcting" with its Dismiss.
+    expect(after.events.some((e) => e.kind === "shipmentMayNeedCorrecting")).toBe(false);
+    expect(after.correctionNeeded).toBeNull();
+    expect(after.events.filter((e) => e.kind === "shipmentDayTakeBack").map((e) => e.detail)).toEqual([
+      "its warehouse received date was being sent from this stamp at the moment of the void — if it reaches the shipment, the gate takes it back",
+      expect.stringMatching(/ was set from a stamp voided while its update was on its way — the gate empties it on the shipment/),
+    ]);
+    expect(after.events.slice(-2).map((e) => e.label)).toEqual(["Shipment's warehouse received date is taken back", "Shipment updated: warehouse received date taken back"]);
+    expect(after.events.some((e) => e.kind === "shipmentUpdateCancelled")).toBe(false);
   });
 
   it("lets only the latest claim settle a row", async () => {
@@ -325,5 +340,29 @@ describe("shipment update sent as the stamping user as they are now", () => {
     await gateMovementService.stamp(row.id, c, user, "gateIn", "manager");
     expect(shipmentUpdate).toHaveBeenLastCalledWith(expect.anything(), asUser(c, "user"));
     fakeRoles.delete(user);
+  });
+
+  // Test Council B2 (= S3-01 = S4-01 = X-01): a warehouse account's stamp goes to the shipment as that hand,
+  // marked as the app's own write - the mark Shipments' warehouse-role guard lets through for this one update
+  // (lib/tests/warehouseRole.test.ts, tests/conceptGuardCall.test.ts). The hand's name stays in the shipment's history.
+  it("sends a warehouse account's received day as that hand, marked as the app's own write, and it is delivered", async () => {
+    const { fakeRoles } = await import("./authFake");
+    const { c, shipmentId, row } = await inboundRow();
+    shipmentUpdate.mockReset();
+    shipmentUpdate.mockImplementation(async () => ({}));
+    fakeRoles.set(user, "warehouse");
+    try {
+      await gateMovementService.stamp(row.id, c, user, "gateIn", "warehouse");
+      expect(shipmentUpdate).toHaveBeenCalledTimes(1);
+      expect(shipmentUpdate).toHaveBeenLastCalledWith(
+        expect.objectContaining({ shipmentId, warehouseReceivedDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }),
+        { authData: { userID: user, companyID: c, role: "warehouse", appWrite: true } },
+      );
+      const after = await gateMovementService.get(row.id, c);
+      expect(after.shipmentUpdate).toBeNull();
+      expect(after.events.at(-1)).toMatchObject({ kind: "shipmentUpdated", label: "Shipment updated: warehouse received date" });
+    } finally {
+      fakeRoles.delete(user);
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { customerPodsOf } from "../lib/customerPods";
+import { customerPodsOf, podsOfferedToCustomers } from "../lib/customerPods";
 
 // Which PODs a customer may download from the job's tracking link (Owl Council 3, S5).
 const at = new Date("2026-11-09T10:00:00Z");
@@ -22,5 +22,19 @@ describe("the PODs a customer gets", () => {
   it("each consignment of the job its own", () => {
     const out = customerPodsOf([c(), c({ id: "c2", ref: "TCZ2" })], [pod(), pod({ consignmentId: "c2", sha256: "bbb", fileName: "pod2.pdf" })]);
     expect(out.map((p) => [p.consignmentRef, p.sha256])).toEqual([["TCZ1", "aaa"], ["TCZ2", "bbb"]]);
+  });
+});
+
+// Test Council X-05: the customer's tracking page offered every checked POD without asking Trucking's switch.
+describe("whether a company's PODs reach its customers' tracking links", () => {
+  it("only once the company works in Trucking, or did: a prototype's records never reach a customer", () => {
+    expect(podsOfferedToCustomers({ open: true, everOn: true })).toBe(true);
+    // Switched Off again (a pause): a delivered job keeps its POD on the link.
+    expect(podsOfferedToCustomers({ open: false, everOn: true })).toBe(true);
+    // On, its cut-over day still to come: the rehearsal's real deliveries count.
+    expect(podsOfferedToCustomers({ open: false, everOn: true })).toBe(true);
+    // Never switched On: only what was tried in the prototype.
+    expect(podsOfferedToCustomers({ open: false, everOn: false })).toBe(false);
+    expect(podsOfferedToCustomers({ open: false })).toBe(false);
   });
 });

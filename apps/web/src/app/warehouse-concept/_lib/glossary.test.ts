@@ -45,7 +45,9 @@ describe("glossary", () => {
   it("explains the new references, archiving and voiding", () => {
     expect(GLOSSARY.find((g) => g.term === TERMS.warehouseRef)?.meaning).toMatch(/WCZ2026000001/);
     expect(GLOSSARY.find((g) => g.term === TERMS.archived)?.meaning).toMatch(/only by a manager/);
-    expect(GLOSSARY.find((g) => g.term === TERMS.voidStamp)?.meaning).toMatch(/not changed back/);
+    // Test Council S3-04: the void no longer sends people to Shipments (the fence refuses them there).
+    expect(GLOSSARY.find((g) => g.term === TERMS.voidStamp)?.meaning).toMatch(/the gate takes that day back on the shipment/);
+    expect(GLOSSARY.find((g) => g.term === TERMS.voidStamp)?.meaning).not.toMatch(/correct it in Shipments/);
   });
 
   it("explains floor mode, the offline queue and dock slots", () => {

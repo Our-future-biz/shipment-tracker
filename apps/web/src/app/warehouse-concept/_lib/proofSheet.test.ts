@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { proofLineRows, proofRows, proofSheetHtml, proofSheetReady, type ProofSheetInput } from "./proofSheet";
+import { declaredAsTold, declaredChanged, proofLineRows, proofRows, proofSheetHtml, proofSheetReady, type ProofSheetInput } from "./proofSheet";
 
 // Owl Council 2, S5: the one-page proof of a remeasurement (only the survey printed).
 
@@ -52,5 +52,45 @@ describe("the remeasurement proof sheet", () => {
     expect(proofSheetReady([line("", "", "", "", "")], null)).toBe(false);
     expect(proofSheetReady([line("2", "", "", "", "")], null)).toBe(true);
     expect(proofSheetReady([], { weighedKg: 100 })).toBe(true);
+  });
+});
+
+// Test Council S4-09: after Operations amended the shipment to the measured figures, the sheet printed
+// "Declared 4.2, Measured 4.2" - the difference the customer disputes was gone from the evidence.
+describe("the proof sheet's Declared column", () => {
+  const informed = [
+    { informedAt: "2026-11-20T09:00:00.000Z", source: "warehouseConcept", shipment: { colli: 10, weightKg: 1000, volumeCbm: 3 } },
+    { informedAt: "2026-11-22T09:00:00.000Z", source: "warehouseConcept", shipment: { colli: 10, weightKg: 1000, volumeCbm: 3.1 } },
+    { informedAt: "2026-11-25T09:00:00.000Z", source: "warehouse", shipment: { colli: 9, weightKg: 900, volumeCbm: 2 } },
+  ];
+
+  it("is what the shipment declared at the newest Inform Operations of Warehouse Concept", () => {
+    expect(declaredAsTold(informed)).toEqual({ totals: { pieces: 10, kg: 1000, cbm: 3.1 }, toldAt: "2026-11-22T09:00:00.000Z" });
+    expect(declaredAsTold([])).toBeNull();
+    expect(declaredAsTold([informed[2]!])).toBeNull();
+    expect(declaredAsTold([{ informedAt: "x", source: "warehouseConcept", shipment: { colli: 0, weightKg: 0, volumeCbm: 0 } }])).toBeNull();
+  });
+
+  it("prints those figures and the difference, with what the shipment says now beside them", () => {
+    const base = { ref: "WCZ2026000045", jobNumber: "CZ00000045", customer: "ACME", containerNumber: "", gate: null, lines: [], savedAt: "", reweigh: null, tolerance: "5 %", note: "", printedAt: "" };
+    const amended = { pieces: 10, kg: 1000, cbm: 4.2 };
+    const html = proofSheetHtml({ ...base, declared: amended, measured: amended, declaredAsTold: { totals: { pieces: 10, kg: 1000, cbm: 3 }, toldAt: "22.11.2026 10:00" } });
+    expect(html).toContain("<td>3.000</td>");
+    expect(html).toContain("+1.200 (+40.0 %)");
+    expect(html).toContain("Declared as told to Operations on 22.11.2026 10:00. Now on the shipment: 10 colli · 1,000.0 kg · 4.200 CBM — changed since.");
+    // Not amended since: said once, without "now".
+    const same = proofSheetHtml({ ...base, declared: { pieces: 10, kg: 1000, cbm: 3 }, measured: amended, declaredAsTold: { totals: { pieces: 10, kg: 1000, cbm: 3 }, toldAt: "22.11.2026 10:00" } });
+    expect(same).toContain("Declared as told to Operations on 22.11.2026 10:00.</div>");
+    expect(same).not.toContain("Now on the shipment");
+    // Operations never informed: the shipment as it is, as before.
+    const never = proofSheetHtml({ ...base, declared: amended, measured: amended });
+    expect(never).not.toContain("as told to Operations");
+    expect(never).toContain("<td>4.200</td>");
+  });
+
+  it("tells a changed figure from rounding", () => {
+    expect(declaredChanged({ pieces: 10, kg: 1000, cbm: 3 }, { pieces: 10, kg: 1000.01, cbm: 3.0001 })).toBe(false);
+    expect(declaredChanged({ pieces: 10, kg: 1000, cbm: 3 }, { pieces: 11, kg: 1000, cbm: 3 })).toBe(true);
+    expect(declaredChanged({ pieces: 10, kg: 1000, cbm: 3 }, null)).toBe(false);
   });
 });

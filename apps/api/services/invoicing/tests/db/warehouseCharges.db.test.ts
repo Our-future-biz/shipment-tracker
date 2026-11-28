@@ -44,6 +44,18 @@ describe("a warehouse charge on the job's Selling", () => {
     expect(await warehouseChargesService.accept(companyId, shipmentId, charge(movementId))).toMatchObject({ created: true });
   });
 
+  // Test Council S4-05: Warehouse Concept shows the job's other lines of a proposal's charge code beside it.
+  it("is read with the job's other selling lines: the hand-written and the quote's, each with qty × price", async () => {
+    const [companyId, shipmentId, movementId] = [randomUUID(), randomUUID(), randomUUID()];
+    await warehouseChargesService.accept(companyId, shipmentId, charge(movementId));
+    await sellingCostRepository.createLine(companyId, { shipmentId, category: "cfs_destination", description: "CFS deconsolidation", qty: "2.00", amount: "925.00", currency: "CZK" });
+    const read = await warehouseChargesService.jobLines(companyId, shipmentId);
+    expect(read.lines.map((l) => l.ref)).toEqual([`warehouse:${movementId}:storage`]);
+    expect(read.others).toEqual([{ sellingId: expect.any(String), category: "cfs_destination", description: "CFS deconsolidation", amount: 1850, currency: "CZK" }]);
+    expect(await warehouseChargesService.jobLines(randomUUID(), shipmentId)).toEqual({ lines: [], others: [] });
+    await expect(warehouseChargesService.jobLines(companyId, "nope")).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
   it("refuses what is no warehouse charge", async () => {
     await expect(warehouseChargesService.accept(randomUUID(), randomUUID(), { ...charge(randomUUID()), ref: "trucking:consignment:x" })).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(warehouseChargesService.accept(randomUUID(), "nope", charge(randomUUID()))).rejects.toMatchObject({ code: "invalid_argument" });

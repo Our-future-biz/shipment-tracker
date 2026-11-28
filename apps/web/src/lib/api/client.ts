@@ -3481,6 +3481,7 @@ export namespace shipments {
             this.coLoadingSettingsGet = this.coLoadingSettingsGet.bind(this)
             this.coLoadingSettingsSet = this.coLoadingSettingsSet.bind(this)
             this.coLoadingWarehouseStates = this.coLoadingWarehouseStates.bind(this)
+            this.coLoadingWarehouseVgm = this.coLoadingWarehouseVgm.bind(this)
             this.coLoadingSettingsChecklist = this.coLoadingSettingsChecklist.bind(this)
             this.coLoadingSettingsWaitingFrom = this.coLoadingSettingsWaitingFrom.bind(this)
             this.coLoadingServiceMoney = this.coLoadingServiceMoney.bind(this)
@@ -4281,6 +4282,16 @@ export namespace shipments {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/warehouse-states`, JSON.stringify(params))
             return await resp.json() as controllers.CoLoadingWarehouseStatesResponse
+        }
+
+        /**
+         * "VGM sent" on the sailing's Master Job card (Test Council S5-Q4 (b)): the export boxes the warehouse
+         * made from this Master Job, with the VGM as sent. READ ONLY.
+         */
+        public async coLoadingWarehouseVgm(params: { masterJobId: string }): Promise<controllers.CoLoadingWarehouseVgmResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/warehouse-vgm`, JSON.stringify(params))
+            return await resp.json() as controllers.CoLoadingWarehouseVgmResponse
         }
 
         /**
@@ -7488,6 +7499,7 @@ export namespace warehouse {
             this.warehouseInformOperations = this.warehouseInformOperations.bind(this)
             this.warehouseList = this.warehouseList.bind(this)
             this.warehouseMode = this.warehouseMode.bind(this)
+            this.warehouseSwitchedJobs = this.warehouseSwitchedJobs.bind(this)
             this.warehouseSectionGet = this.warehouseSectionGet.bind(this)
             this.warehouseSectionPatch = this.warehouseSectionPatch.bind(this)
             this.warehouseSectionUpsert = this.warehouseSectionUpsert.bind(this)
@@ -7554,6 +7566,22 @@ export namespace warehouse {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-mode`)
             return await resp.json() as controllers.WarehouseModeResponse
+        }
+
+        /**
+         * Which of the jobs a Warehouse page lists are positions in Warehouse Concept: once the company is
+         * switched, the page says which jobs are still worked here because nobody brought them in.
+         */
+        public async warehouseSwitchedJobs(params: {
+    shipmentIds: string[]
+}): Promise<{
+    shipmentIds: string[]
+}> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/switched-jobs`, JSON.stringify(params))
+            return await resp.json() as {
+    shipmentIds: string[]
+}
         }
 
         public async warehouseList(params: controllers.WarehouseListRequest): Promise<controllers.WarehouseListResponse> {
@@ -7628,6 +7656,7 @@ export namespace warehouseConcept {
             this.gateMovementDelete = this.gateMovementDelete.bind(this)
             this.gateMovementFloorWriteLost = this.gateMovementFloorWriteLost.bind(this)
             this.gateMovementFollow = this.gateMovementFollow.bind(this)
+            this.gateMovementFollowAll = this.gateMovementFollowAll.bind(this)
             this.gateMovementGet = this.gateMovementGet.bind(this)
             this.gateMovementLabelPrinted = this.gateMovementLabelPrinted.bind(this)
             this.gateMovementList = this.gateMovementList.bind(this)
@@ -7700,6 +7729,9 @@ export namespace warehouseConcept {
             this.warehouseEquipmentDelete = this.warehouseEquipmentDelete.bind(this)
             this.warehouseEquipmentList = this.warehouseEquipmentList.bind(this)
             this.warehouseEquipmentUpdate = this.warehouseEquipmentUpdate.bind(this)
+            this.warehouseMissingAfterCount = this.warehouseMissingAfterCount.bind(this)
+            this.gateHandoverKeep = this.gateHandoverKeep.bind(this)
+            this.warehouseGateOutOverrides = this.warehouseGateOutOverrides.bind(this)
             this.warehouseImport = this.warehouseImport.bind(this)
             this.warehouseKpis = this.warehouseKpis.bind(this)
             this.warehouseList = this.warehouseList.bind(this)
@@ -7707,6 +7739,7 @@ export namespace warehouseConcept {
             this.warehouseWaivers = this.warehouseWaivers.bind(this)
             this.warehouseChargesToBill = this.warehouseChargesToBill.bind(this)
             this.warehouseChargeAccept = this.warehouseChargeAccept.bind(this)
+            this.warehouseChargeDismiss = this.warehouseChargeDismiss.bind(this)
             this.warehouseSwitchGet = this.warehouseSwitchGet.bind(this)
             this.warehouseSwitchSet = this.warehouseSwitchSet.bind(this)
             this.warehouseManagersCockpit = this.warehouseManagersCockpit.bind(this)
@@ -7875,14 +7908,20 @@ export namespace warehouseConcept {
          * 30 s max-age limits it), and the job's "Refresh" with `force` (mock test S21-117). The Gate Log list
          * does not call it: its records follow on the 5-minute run (crons/customsFollow).
          */
-        public async gateMovementFollow(params: controllers.GateMovementFollowRequest): Promise<{
-    changed: number
-}> {
+        public async gateMovementFollow(params: controllers.GateMovementFollowRequest): Promise<controllers.GateMovementFollowResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/follow`, JSON.stringify(params))
-            return await resp.json() as {
-    changed: number
-}
+            return await resp.json() as controllers.GateMovementFollowResponse
+        }
+
+        /**
+         * Manager: every linked open record reads its shipment now, and the records Customs or the B/L line still holds
+         * are listed (Test Council S3-Q4: the catch-up to run right after a deploy, instead of 25 records every 5 minutes).
+         */
+        public async gateMovementFollowAll(): Promise<controllers.GateFollowAllResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/follow-all`)
+            return await resp.json() as controllers.GateFollowAllResponse
         }
 
         /**
@@ -8011,6 +8050,7 @@ export namespace warehouseConcept {
         reference?: string
         reason?: string
         amountCzk?: number
+        sellingId?: string
     }
 }): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
@@ -8646,10 +8686,27 @@ export namespace warehouseConcept {
     movementId: string
     key: string
     unitPriceCzk?: number
+    allDays?: boolean
 }): Promise<controllers.ChargesToBillResponse & { created: boolean }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/charges-to-bill/${encodeURIComponent(shipmentId)}/accept`, JSON.stringify(params))
             return await resp.json() as controllers.ChargesToBillResponse & { created: boolean }
+        }
+
+        /**
+         * A proposed charge is set aside as billed already or not chargeable - who and why are logged on the
+         * gate record - or proposed again.
+         */
+        public async warehouseChargeDismiss(shipmentId: string, params: {
+    movementId: string
+    key: string
+    how?: string
+    reason?: string
+    again?: boolean
+}): Promise<controllers.ChargesToBillResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/charges-to-bill/${encodeURIComponent(shipmentId)}/dismiss`, JSON.stringify(params))
+            return await resp.json() as controllers.ChargesToBillResponse
         }
 
         public async warehouseWaivers(params: {
@@ -8663,6 +8720,42 @@ export namespace warehouseConcept {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/managers/waivers`, undefined, {query})
             return await resp.json() as controllers.WarehouseWaiversResponse
+        }
+
+        /**
+         * "Keep for a claim" on a record's hand-over, or its end (Review 5, M3): the driver's details are not
+         * removed while the mark stands. Managers only.
+         */
+        public async gateHandoverKeep(id: string, params: { keep: boolean; reason: string }): Promise<controllers.GateMovementResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/handover-keep`, JSON.stringify(params))
+            return await resp.json() as controllers.GateMovementResponse
+        }
+
+        /**
+         * "Missing after count" (Test Council S5-Q5 (c)): the stock lines a finished count did not find that are
+         * still on hand and that no later count found. Managers only.
+         */
+        public async warehouseMissingAfterCount(): Promise<controllers.MissingAfterCountResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/managers/missing-after-count`)
+            return await resp.json() as controllers.MissingAfterCountResponse
+        }
+
+        /**
+         * The month's export boxes a manager let out with something missing (Test Council S5-14). Managers only.
+         */
+        public async warehouseGateOutOverrides(params: {
+    month?: string
+}): Promise<controllers.GateOutOverridesResponse> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                month: params.month,
+            })
+
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/managers/gate-out-overrides`, undefined, {query})
+            return await resp.json() as controllers.GateOutOverridesResponse
         }
 
         /**
@@ -10160,6 +10253,7 @@ export namespace controllers {
         /**
          * An export gate-out with something missing (the VGM not sent, a house with no export MRN or not
          * cleared - Owl Council 2, C5 / C13): a manager's reason lets the box go anyway, kept in its history.
+         * Also the close and the gate-out of a box with a stuffed house no longer on its sailing (Test Council S5-05).
          */
         overrideReason?: string
     }
@@ -11233,6 +11327,17 @@ export namespace controllers {
         force?: boolean
     }
 
+    export interface GateMovementFollowResponse {
+        changed: number
+
+        /**
+         * With `id` and `force`: whether Shipments answered for the record just now (true too when the record has
+         * nothing to read - not linked, or released). The Gate Log's bulk WH release leaves out a record it could
+         * not read (Test Council S3-Q6). Not sent otherwise.
+         */
+        read?: boolean
+    }
+
     export interface WarehouseModeResponse {
         /**
          * live | concept
@@ -11300,6 +11405,39 @@ export namespace controllers {
          * Accepted, and the storage has grown since (or the line was changed): what the tariff says now less the line, in CZK.
          */
         differsByCzk: number | null
+        /**
+         * The job's other selling lines of the same charge code: it may be billed there already.
+         */
+        sameCode: {
+            sellingId: string
+            description: string
+            amount: number
+            currency: string
+        }[]
+        /**
+         * Storage only: days of it were set aside before and the cargo stayed on; "Add" bills only the days since.
+         */
+        setAsideBefore: {
+            how: string
+            reason: string
+            by: string
+            at: string
+            days: number
+            moreDays: number
+            moreAmountCzk: number | null
+        } | null
+        /**
+         * Set aside by a person as billed already or not chargeable; null when it is still proposed.
+         */
+        dismissed: {
+            /**
+             * billed | not_chargeable
+             */
+            how: string
+            reason: string
+            by: string
+            at: string
+        } | null
     }
 
     export interface PositionCharges {
@@ -11318,6 +11456,23 @@ export namespace controllers {
          * False when Invoicing could not be asked what is accepted already: nothing can be added then.
          */
         invoicingRead: boolean
+        /**
+         * The company works in Warehouse Concept now; false = the list is read-only.
+         */
+        switched: boolean
+        /**
+         * The job's selling lines, the warehouse's own first: what an "invoiced" tick of a release line may name.
+         */
+        selling: {
+            sellingId: string
+            description: string
+            amount: number
+            currency: string
+            /**
+             * The warehouse charge it was accepted from (storage, stripping, …); "" for the job's other lines.
+             */
+            charge: string
+        }[]
     }
 
     export interface CoLoadingWarehouseStatesResponse {
@@ -11358,11 +11513,66 @@ export namespace controllers {
              * Storage past free time while the cargo is still here; null otherwise.
              */
             storage: { chargeableDays: number; estimatedCzk: number } | null
+            /**
+             * The export container at the hub the cargo is planned or stuffed in, while it has not gone out (Test Council S5-05).
+             */
+            box?: { number: string; stuffed: boolean } | null
+            /**
+             * Ready by the release lines: whether the release's prepayment stop was asked - "not_asked" on this list (S5-01).
+             */
+            payment?: string
+            /**
+             * Who collects the cargo: customer | us | unknown (S5-02).
+             */
+            collection?: string
         }[]
         /**
          * The warehouse's tolerance on weight and volume, in percent.
          */
         tolerancePct: number
+    }
+
+    export interface CoLoadingWarehouseVgmResponse {
+        /**
+         * As the Warehouse column: only for a company working in Warehouse Concept, or who sees the concept modules.
+         */
+        shown: boolean
+
+        /**
+         * The export boxes the warehouse made from this Master Job, with the VGM as sent (null while not sent).
+         */
+        boxes: { number: string; vgmSent: { kg: number; by: string; at: string } | null; gateOutAt: string | null }[]
+    }
+
+    export interface MissingAfterCountResponse {
+        rows: {
+            lineId: string
+            movementId: string | null
+            job: string
+            customer: string
+            pieces: number
+            location: string
+            countId: string
+            zone: string
+            finishedAt: string
+            finishedBy: string
+        }[]
+    }
+
+    export interface GateOutOverridesResponse {
+        /**
+         * YYYY-MM, by the Prague day the override was made on.
+         */
+        month: string
+
+        rows: {
+            containerId: string
+            number: string
+            missing: string
+            reason: string
+            by: string
+            at: string
+        }[]
     }
 
     export interface WarehouseWaiversResponse {
@@ -11381,8 +11591,21 @@ export namespace controllers {
             reason: string
             by: string
             at: string
+            /**
+             * The line was set back to Pending after this waiver: it no longer stands and is not in the total.
+             */
+            takenBack: boolean
+            takenBackBy: string
+            takenBackAt: string
         }[]
+        /**
+         * The total of the waivers still standing.
+         */
         totalCzk: number
+        /**
+         * How many of the rows still stand.
+         */
+        standing: number
     }
 
     export interface WarehouseHandoversForMe {
@@ -11418,6 +11641,11 @@ export namespace controllers {
          * Required (managers only) to change the link or direction of a position linked to a shipment.
          */
         linkChangeReason?: string
+
+        /**
+         * Required (managers only) to take the dangerous-goods mark off a record linked to a shipment (Test Council S5-04).
+         */
+        dangerousReason?: string
 
         /**
          * Required (managers only) to move earlier the "Received in warehouse" day a receipt set (R28).
@@ -11520,6 +11748,53 @@ export namespace controllers {
          * Gate-checked values (pieces, weight, measure, packing, container, seal) kept on a stamped record although the shipment differs.
          */
         differs: string[]
+    }
+
+    export interface GateFollowAllHeld {
+        id: string
+        /**
+         * The position's WCZ reference, else the gate ref.
+         */
+        ref: string
+
+        jobNumber: string
+        customer: string
+        /**
+         * The lines that hold it, with their notes: "Customs: …", "B/L / release order: …".
+         */
+        lines: string[]
+    }
+
+    export interface GateFollowAllResponse {
+        /**
+         * Linked open records read from their shipments now.
+         */
+        read: number
+
+        /**
+         * Of those, how many changed.
+         */
+        changed: number
+
+        /**
+         * Records whose shipment did not answer: they are read again on the 5-minute run.
+         */
+        notRead: number
+
+        /**
+         * More records were due than one catch-up reads: run it again.
+         */
+        more: boolean
+
+        /**
+         * Outbound records the Customs or the B/L line still holds (at most 100 named).
+         */
+        held: GateFollowAllHeld[]
+
+        /**
+         * How many are held in all.
+         */
+        heldCount: number
     }
 
     export interface GateRepairMissingResponse {
@@ -21339,8 +21614,16 @@ export namespace interfaces {
         driver: string
         plate: string
         idLast: string
-        /** data:image/png;base64,… */
+        /** data:image/png;base64,… ; "" in a list (Test Council S5-18: read with the single record). */
         signature: string
+        /** A signature is kept, also where a list leaves the picture out. */
+        signed?: boolean
+        /** The driver's name, ID characters and signature were erased, 12 months after the release (S5-Q3). */
+        erasedAt?: string
+        /** "differs" against the plate noted on the record by hand, where no truck was announced (Review 5, M4). */
+        plateNoted?: boolean
+        /** A manager keeps this hand-over for a claim (Review 5, M3): it is not erased while the mark stands. */
+        keptForClaim?: { by: string; at: string; reason: string } | null
         plateCheck: "matches" | "differs" | "not_announced"
         plateReason: string
         at: string
@@ -21525,6 +21808,21 @@ export namespace interfaces {
          * for pick-up; null when the question does not arise (not in yet, left, export).
          */
         pickupWaitingFor?: string[] | null
+
+        /**
+         * Who collects the cargo (Test Council S5-02): the customer, we deliver it, or not said yet; null with no shipment.
+         */
+        pickupCollection?: "customer" | "us" | "unknown" | null
+
+        /**
+         * The trucks announced for the pick-up, as the WH release compares the driver's plate with them (S5-Q2 (b)).
+         */
+        announcedPlates?: string[]
+
+        /**
+         * The plates noted on the record by hand while no truck was announced (Review 5, M4): another truck asks the reason.
+         */
+        notedPlates?: string[]
 
         /**
          * Who took the cargo at the WH release (C12); null before it.
@@ -26383,6 +26681,11 @@ export namespace interfaces {
          * The cargo is ready for pick-up in our warehouse (Owl Council 2, S9).
          */
         pickupReady?: boolean
+
+        /**
+         * The cargo is in our warehouse and the page does not ask the customer to collect it (Test Council S5-01, S5-02).
+         */
+        inWarehouse?: boolean
 
         /**
          * The proofs of delivery the customer may download (Owl Council 3, S5): PODs of our road deliveries, checked by
@@ -33442,6 +33745,12 @@ export namespace interfaces {
          * After the gate-out a new plate is sent to the shipments of the positions that left in it.
          */
         plate?: string
+
+        /**
+         * Why the seal on the papers of an import container is changed once it is gated in or its customs step is
+         * recorded: a manager's change, kept in the container's history (Test Council S5-03).
+         */
+        sealChangeReason?: string
     }
 
     /**
@@ -33454,6 +33763,16 @@ export namespace interfaces {
          * The Master Job's container line of this number: the houses on it and its seal; null when it lists no such container or could not be read.
          */
         line: { shipmentIds: string[]; sealNumber: string } | null
+
+        /**
+         * The houses (shipment ids) on the Master Job's other container lines (Test Council S5-07).
+         */
+        otherLineShipmentIds?: string[]
+
+        /**
+         * The vessel, voyage and booking as the Master Job holds them now (S5-10); null when it could not be read.
+         */
+        now?: { vessel: string; voyage: string; bookingNumber: string } | null
     }
 
     /**
@@ -33477,6 +33796,10 @@ export namespace interfaces {
         t1Mrn: string
         sealArrived: string
         sealDiffers: boolean
+        /**
+         * The seal on the papers the door seal is judged against (Test Council S5-03): as it stood at the customs step, once recorded.
+         */
+        sealOnPapers?: string
         unload: { at: string; by: string; how: string; label: string; note: string } | null
     }
 
@@ -33594,6 +33917,11 @@ export namespace interfaces {
          * What an export box may not leave without, in words (C5, C13); [] when nothing is missing or it is an import box.
          */
         gateOutIssues: string[]
+
+        /**
+         * Houses planned or stuffed in an export box that are no longer on its sailing or its Master Job's line (Test Council S5-05).
+         */
+        sailingIssues?: string[]
 
         /**
          * The Co-Loading sailings its houses are booked on, each once (read-only, through the shipment); none when no house is on a sailing.
@@ -34453,6 +34781,15 @@ export namespace services {
             cutoverDay: string
             note: string
         }[]
+
+        /**
+         * The company's positions that still hold or expect cargo: shown before the switch is changed.
+         */
+        positions: {
+            open: number
+            inStock: number
+            expected: number
+        }
     }
 
     export interface AnnouncementAttachmentContent {

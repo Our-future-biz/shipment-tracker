@@ -1,4 +1,4 @@
-import { pickupWaitingFor, type PickupReadyInput } from "./pickupReady";
+import { pickupWaitingFor, withPayment, type PickupCollection, type PickupPayment, type PickupReadyInput } from "./pickupReady";
 
 // Where a shipment's cargo stands in the warehouse, in one word (Owl Council 2, T14: the smallest
 // sound seam between Co-Loading and the warehouse is read-only, through the shipment). A sailing's
@@ -61,6 +61,27 @@ export interface ShipmentWarehouseState {
    * storage unbilled); null within free time, or once it has left.
    */
   storage: { chargeableDays: number; estimatedCzk: number } | null;
+  /**
+   * Who collects the cargo (Test Council S5-02): the customer, we deliver it (said on the shipment's
+   * Pick-up section, or a Trucking trip takes it), or not said yet.
+   */
+  collection: "customer" | "us" | "unknown";
+  /**
+   * The release's prepayment stop for cargo the lines call ready (Test Council S5-01): "not_asked"
+   * unless the caller asked for it (one call to Invoicing per shipment) - "ready" then stands on the
+   * lines alone. Held or unchecked, the state is "received" and `waitingFor` names the payment.
+   */
+  payment: "clear" | "held" | "unchecked" | "not_asked";
+  /**
+   * The export container at the hub this cargo is planned or stuffed in, while that container has
+   * not gone out (Test Council S5-05: a roll must not leave it there unseen); null when in none.
+   */
+  box: { number: string; stuffed: boolean } | null;
+  /**
+   * Export cargo that is at the hub and has not left it (Test Council S5-06: "it was loaded" is not
+   * said over it). False for import cargo, for cargo not arrived yet and for cargo that left.
+   */
+  stillAtHub: boolean;
 }
 
 /** What else is known of a gate record, for its shipment's line. */
@@ -68,6 +89,9 @@ export interface StateExtras {
   reweigh: { weighedKg: number; variancePct: number | null; flagged: boolean } | null;
   remeasured: { colli: number; kg: number; cbm: number } | null;
   storage: { started: boolean; stopped: boolean; chargeableDays: number; estimatedCzk: number };
+  collection?: PickupCollection;
+  payment?: PickupPayment | null;
+  box?: { number: string; stuffed: boolean } | null;
 }
 
 /** What the pick-up waits for, read from the record's release lines; null where the record carries none to read. */
@@ -105,8 +129,18 @@ export function warehouseStates(
   }
   return [...byShipment].map(([shipmentId, own]) => {
     const m = [...own].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0]!;
-    const { state, at, waitingFor } = stateOf(m, short.has(m.id));
     const x = extras.get(m.id);
+    const lines = stateOf(m, short.has(m.id));
+    // Ready by the lines, but the release's prepayment stop would hold it or could not be asked (S5-01): not ready.
+    const paid = lines.state === "ready" ? withPayment([], x?.payment ?? null)! : [];
+    const { state, at, waitingFor } = paid.length ? { ...lines, state: "received" as const, waitingFor: paid } : lines;
+    // The box and "still at the hub" are asked of EVERY live record of the shipment, not only the newest (Review 5,
+    // M1): cargo that came in two deliveries has two records - part 1 stuffed in the old box while part 2 is in none,
+    // or part 1 kept behind while part 2 left. Either part decides: a roll must see the box, Departed the cargo left behind.
+    const parts = own.map((r) => ({ r, s: stateOf(r, short.has(r.id)).state }));
+    const boxes = parts.flatMap(({ r, s }) => (s !== "released" && extras.get(r.id)?.box ? [extras.get(r.id)!.box!] : []));
+    const box = boxes.find((b) => b.stuffed) ?? boxes[0] ?? null;
+    const stillAtHub = parts.some(({ r, s }) => r.handling === "Export" && (s === "at_gate" || s === "received" || s === "short" || s === "ready"));
     const storing = x && x.storage.started && !x.storage.stopped && x.storage.chargeableDays > 0 && state !== "released";
     return {
       shipmentId,
@@ -124,6 +158,10 @@ export function warehouseStates(
         remeasured: x?.remeasured ?? null,
       },
       storage: storing ? { chargeableDays: x.storage.chargeableDays, estimatedCzk: x.storage.estimatedCzk } : null,
+      collection: x?.collection ?? "unknown",
+      payment: lines.state === "ready" ? (x?.payment ?? "not_asked") : "not_asked",
+      box,
+      stillAtHub,
     };
   });
 }

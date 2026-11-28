@@ -19,9 +19,15 @@ export interface ExportReceiptFacts {
   location: string;
 }
 
-/** The exception the count or the condition asks for after the receipt; null when neither does. */
+/**
+ * The colli the receipt came short by: the server opens the Short exception for them with the receipt itself
+ * (Test Council S3-Q1 - it was only offered here, and "Not now" skipped it). The server's exportReceiptShort.
+ */
+export const exportReceiptShort = (expected: number, pieces: number): number => (expected > 0 && pieces > 0 && pieces < expected ? expected - pieces : 0);
+
+/** The exception the count or the condition asks for after the receipt; null when neither does. A shortage is not asked: it is opened. */
 export function exportReceiptPrefill(expected: number, f: ExportReceiptFacts): ExceptionPrefill | null {
-  if (expected > 0 && f.pieces !== expected) return { type: f.pieces < expected ? "Short" : "Over", pieces: Math.abs(expected - f.pieces) };
+  if (expected > 0 && f.pieces > expected) return { type: "Over", pieces: f.pieces - expected };
   return conditionNotGood(f.condition) ? { type: "Damaged", pieces: 1 } : null;
 }
 
@@ -48,6 +54,8 @@ export function FloorExportReceipt({
   const [condition, setCondition] = useState("Good");
   const [location, setLocation] = useState("");
   const [ask, setAsk] = useState<ExceptionPrefill | null>(null);
+  // The colli the receipt just stamped came short by: its Short exception is open (the server opened it).
+  const [short, setShort] = useState(0);
   const ref = m.positionRef || m.gateRef;
   const diff = pieces !== null && m.colli > 0 && pieces !== m.colli;
 
@@ -56,8 +64,10 @@ export function FloorExportReceipt({
     const facts = { pieces, condition, location: location.trim() };
     if (!(await onStamp(facts))) return;
     const prefill = exportReceiptPrefill(m.colli, facts);
+    const missing = exportReceiptShort(m.colli, facts.pieces);
+    if (missing) setShort(missing);
     if (prefill) setAsk(prefill);
-    else onBack();
+    else if (!missing) onBack();
   };
 
   return (
@@ -71,6 +81,21 @@ export function FloorExportReceipt({
         </div>
       </FloorCard>
 
+      {short > 0 && (
+        <FloorCard title="Short — the cargo is on hold">
+          <p className="m-0 mb-3 text-[14px] text-slate-900">
+            <span className="font-semibold">Short {nf(short)} colli</span> against the expected {nf(m.colli)}.
+          </p>
+          <p className="m-0 mb-3 text-[13px] text-slate-500">
+            The cargo is received with what came. A Short exception is open: the cargo is not stuffed until it is resolved, and the job&apos;s people are told.
+          </p>
+          {!ask && (
+            <button type="button" className={bigPrimary} onClick={onBack}>
+              OK
+            </button>
+          )}
+        </FloorCard>
+      )}
       {ask ? (
         <FloorCard title="Record an exception?">
           <p className="m-0 mb-3 text-[14px] text-slate-900">
@@ -87,7 +112,7 @@ export function FloorExportReceipt({
             </button>
           </div>
         </FloorCard>
-      ) : (
+      ) : short > 0 ? null : (
         <FloorCard title="Count, check and place">
           <div className="flex flex-col gap-3">
             <CountStepper label="Colli counted" value={pieces} onChange={setPieces} />
@@ -95,7 +120,7 @@ export function FloorExportReceipt({
             {pieces === 0 && <div className="text-[13px] font-semibold text-red-600">0 colli counted is not a receipt — if the cargo did not come, record a Short exception instead</div>}
             {diff && pieces !== null && pieces > 0 && (
               <div className="text-[13px] font-semibold text-amber-700">
-                {pieces < m.colli ? "Short" : "Over"} {Math.abs(m.colli - pieces)} — an exception is offered after the receipt
+                {pieces < m.colli ? `Short ${m.colli - pieces} — a Short exception opens with the receipt and holds the cargo` : `Over ${pieces - m.colli} — an exception is offered after the receipt`}
               </div>
             )}
             <div className="flex flex-wrap gap-2" role="group" aria-label="Condition">
@@ -111,7 +136,7 @@ export function FloorExportReceipt({
         </FloorCard>
       )}
 
-      {!ask && (
+      {!ask && short === 0 && (
         <div className="fixed inset-x-0 bottom-0 z-10 border-t border-slate-200 bg-white/95 px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3">
           <div className="mx-auto max-w-[560px]">
             <button type="button" className={bigPrimary} disabled={busy || pieces === null || pieces === 0 || !!m.archivedAt} onClick={send}>

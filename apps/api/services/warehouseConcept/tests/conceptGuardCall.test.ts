@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { shipments, warehouse, warehouseConcept } from "~encore/clients";
+import { auth, shipments, warehouse, warehouseConcept } from "~encore/clients";
 
 // The guard of Warehouse Concept's exposed endpoints (encore.service.ts; Owl Council 2, C2 / T1),
 // asked through Encore itself: the call runs the service's middleware, as a call from the web does.
@@ -38,6 +38,46 @@ describe("a warehouse account outside Warehouse Concept", () => {
     const refused = { code: "permission_denied", message: expect.stringContaining("A warehouse account works in the warehouse only.") };
     await expect(shipments.shipmentList({}, hand)).rejects.toMatchObject(refused);
     await expect(warehouse.warehouseList({}, hand)).rejects.toMatchObject(refused);
+  });
+
+  // Test Council S4-02 (Blocker B3): the session is read again on every page load. The guard refused it, and the
+  // phone sat on "The server could not be reached" until its token ran out. Past the guard the endpoint checks the
+  // token itself - a made-up one is "unauthenticated", which the web answers with the login page, never a lock-out.
+  it("reaches its own session read: the guard lets GET /auth/me through to the endpoint's own token check", async () => {
+    await expect(auth.authMe({ authorization: "Bearer not-a-token" }, as("warehouse"))).rejects.toMatchObject({ code: "unauthenticated" });
+    // Exactly as for everybody else.
+    await expect(auth.authMe({ authorization: "Bearer not-a-token" }, as("user"))).rejects.toMatchObject({ code: "unauthenticated" });
+    // Nothing else of the accounts opens with it.
+    await expect(auth.userCreate({ email: "x@example.com", displayName: "X", role: "user", password: "not-used-12345" } as never, as("warehouse"))).rejects.toMatchObject({
+      code: "permission_denied",
+      message: expect.stringContaining("A warehouse account works in the warehouse only."),
+    });
+  });
+
+  // Test Council B2 (= S3-01 = S4-01 = X-01): the gate's outbox sends a stamp's day to PATCH /shipments/:id as the
+  // hand who stamped, marked as the app's own write. The guard refused it as the hand's own edit, so the day never
+  // reached the shipment. Asked here exactly as lib/outbox/shipmentUpdateAs calls it.
+  it("has the day its gate stamp owes the shipment let through as the app's own write, to the endpoint's own answer", async () => {
+    const hand = as("warehouse");
+    const shipmentId = randomUUID();
+    // No such shipment in this company: the endpoint itself answers, so the guard let the call in.
+    await expect(
+      shipments.shipmentUpdate({ shipmentId, warehouseReceivedDate: "2026-11-27" }, { authData: { ...hand.authData, appWrite: true } }),
+    ).rejects.toMatchObject({ code: "not_found", message: expect.stringContaining("Shipment not found") });
+  });
+
+  it("is still refused its own edit of a shipment, and any other call even with the app's mark", async () => {
+    const hand = as("warehouse");
+    const refused = { code: "permission_denied", message: expect.stringContaining("A warehouse account works in the warehouse only.") };
+    const shipmentId = randomUUID();
+    // The same update without the mark is the hand's own edit (no browser request can carry the mark).
+    await expect(shipments.shipmentUpdate({ shipmentId, warehouseReceivedDate: "2026-11-27" }, hand)).rejects.toMatchObject(refused);
+    await expect(shipments.shipmentUpdate({ shipmentId, customer: "Somebody else" }, hand)).rejects.toMatchObject(refused);
+    // The mark opens the one update only.
+    const marked = { authData: { ...hand.authData, appWrite: true } };
+    await expect(shipments.shipmentList({}, marked)).rejects.toMatchObject(refused);
+    await expect(shipments.shipmentGet({ shipmentId }, marked)).rejects.toMatchObject(refused);
+    await expect(warehouse.warehouseList({}, marked)).rejects.toMatchObject(refused);
   });
 
   it("still learns which warehouse its company works in", async () => {

@@ -1,4 +1,4 @@
-import type { Min } from "encore.dev/validate";
+import type { MaxLen, Min } from "encore.dev/validate";
 export type GateCheckState = "g" | "a" | "r" | "n";
 
 export interface GateChecklist {
@@ -365,14 +365,29 @@ export interface GatePositionContainer {
   tallyRequired: boolean;
 }
 
+/** A manager's "keep for a claim" mark on a hand-over (Review 5, M3). */
+export interface GateHandoverKept {
+  by: string;
+  at: string;
+  reason: string;
+}
+
 /** Who took the cargo at the WH release (Owl Council 2, C12). */
 export interface GateHandoverItem {
   driver: string;
   plate: string;
   /** The last characters of the driver's ID document. */
   idLast: string;
-  /** The driver's signature, drawn on the screen: data:image/png;base64,… */
+  /** The driver's signature, drawn on the screen: data:image/png;base64,… ; "" in a list (Test Council S5-18: read with the single record). */
   signature: string;
+  /** A signature is kept, also where a list leaves the picture out. */
+  signed: boolean;
+  /** The driver's name, ID characters and signature were erased, 12 months after the release (S5-Q3); the plate and the day stay. */
+  erasedAt?: string;
+  /** "differs" against the plate noted on the record by hand, where no truck was announced (Review 5, M4). */
+  plateNoted?: boolean;
+  /** A manager keeps this hand-over for a claim (Review 5, M3): it is not erased while the mark stands. */
+  keptForClaim?: GateHandoverKept | null;
   /** How the plate compared with the trucks announced for the pick-up. */
   plateCheck: "matches" | "differs" | "not_announced";
   /** Why a truck other than the announced one was let take the cargo; "" otherwise. */
@@ -480,6 +495,22 @@ export interface GateMovementItem {
    * cargo is ready for pick-up; null when the question does not arise (not in yet, left, export).
    */
   pickupWaitingFor: string[] | null;
+  /**
+   * Who collects the cargo (Test Council S5-02): the customer, we deliver it ourselves (said on the
+   * shipment's Pick-up section, or a Trucking trip takes it), or not said yet; null with no shipment.
+   */
+  pickupCollection: "customer" | "us" | "unknown" | null;
+  /**
+   * The trucks announced for the pick-up, as the WH release compares the driver's plate with them (Test
+   * Council S5-Q2 (b)): the shipment's pick-up rows, a Trucking trip's OUT leg and the plate taken from
+   * the shipment - not a plate typed on the record at the gate. [] when none was announced.
+   */
+  announcedPlates: string[];
+  /**
+   * The plates noted on the record by hand while no truck was announced (Review 5, M4): another truck
+   * than these is asked the reason at the WH release. [] when a truck was announced, or none is noted.
+   */
+  notedPlates: string[];
   /** Who took the cargo at the WH release (C12); null before it. */
   handover: GateHandoverItem | null;
   /** A two-person override asked for and not yet confirmed (C12); null when none is waiting. */
@@ -605,6 +636,8 @@ export interface GateMovementInput {
   commodity?: string;
   stackable?: boolean | null;
   dangerousGoods?: boolean | null;
+  /** Why the dangerous-goods mark is taken off a record linked to a shipment: a manager's, kept in the History (Test Council S5-04). */
+  dangerousReason?: string & MaxLen<500>;
   customerContactPhone?: string;
   unNumber?: string;
   jobNumber?: string;

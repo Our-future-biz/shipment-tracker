@@ -6,6 +6,7 @@ import { businessDay } from "../../../lib/businessDate";
 import { db } from "../db/db";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
 import { warehouseStockLineTable } from "../schemas/warehouseStock.schema";
+import { gateMovementTable } from "../schemas/gateMovement.schema";
 import { gateMovementService } from "../services/gateMovement.service";
 import { warehouseImportService } from "../services/warehouseImport.service";
 import { warehouseSwitchService } from "../services/warehouseSwitch.service";
@@ -67,6 +68,31 @@ describe("a company's switch between the Warehouse and Warehouse Concept", () =>
     // Another company is not touched.
     expect((await warehouseSwitchService.get(randomUUID())).mode).toBe("live");
   });
+
+  // Review of fix step 4: a cut-over day moved into the future closes the module like "back to Live".
+  it("a cut-over day moved from a day that has come to one still to come takes a reason", async () => {
+    const c = randomUUID();
+    await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: today });
+    await expect(warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: dayFrom(5) })).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: expect.stringMatching(/Say why the cut-over day moves to a day still to come/),
+    });
+    expect((await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: dayFrom(5), note: "the scanners are late" })).switched).toBe(false);
+    // Moved again while it has not come, or brought forward: nothing is asked.
+    await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: dayFrom(7) });
+    expect((await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: today })).switched).toBe(true);
+  });
+
+  // Test Council S4-03 / S4-13 / X-Q1: what is open is shown before the switch is changed.
+  it("counts the company's positions that still hold or expect cargo", async () => {
+    const c = randomUUID();
+    expect((await warehouseSwitchService.get(c)).positions).toEqual({ open: 0, inStock: 0, expected: 0 });
+    const [held, expected] = [randomUUID(), randomUUID()];
+    shipmentData.set(held, { tradeDirection: "Import", warehouseReceivedDate: "2026-11-02" } as never);
+    await warehouseImportService.importShipments(c, superadmin, [held, expected]);
+    expect((await warehouseSwitchService.get(c)).positions).toEqual({ open: 2, inStock: 1, expected: 1 });
+    expect((await warehouseSwitchService.get(randomUUID())).positions.open).toBe(0);
+  });
 });
 
 describe("the module's guard, asked through Encore", () => {
@@ -80,6 +106,15 @@ describe("the module's guard, asked through Encore", () => {
     for (const role of ["user", "manager", "admin", "warehouse"]) {
       expect(await warehouseConcept.gateMovementList({}, as(c, role)), role).toEqual({ movements: [] });
     }
+    // A warehouse account reaches only what floor mode calls (Test Council S4-Q1): not the money lines, the
+    // registers, the settings or the switch - while a user of the same company reaches them as before.
+    const floorOnly = { code: "permission_denied", message: expect.stringContaining("A warehouse account works in floor mode only.") };
+    await expect(warehouseConcept.warehouseSettingsGet(as(c, "warehouse"))).rejects.toMatchObject(floorOnly);
+    await expect(warehouseConcept.warehouseSwitchGet(as(c, "warehouse"))).rejects.toMatchObject(floorOnly);
+    await expect(warehouseConcept.warehouseBondedList(as(c, "warehouse"))).rejects.toMatchObject(floorOnly);
+    await expect(warehouseConcept.gateMovementReleaseGate({ id: randomUUID(), gate: "Charges", ok: true, settle: { how: "invoiced", reference: "FV1" } }, as(c, "warehouse"))).rejects.toMatchObject(floorOnly);
+    expect(await warehouseConcept.warehouseSettingsGet(as(c, "user"))).toBeDefined();
+    expect((await warehouseConcept.warehouseZoneList(as(c, "warehouse"))).zones).toBeDefined();
     // A role the module does not know stays out, and so does everybody of another company.
     await expect(warehouseConcept.gateMovementList({}, as(c, "guest"))).rejects.toMatchObject({ code: "permission_denied" });
     await expect(warehouseConcept.gateMovementList({}, as(randomUUID(), "warehouse"))).rejects.toMatchObject({ code: "permission_denied" });
@@ -88,7 +123,9 @@ describe("the module's guard, asked through Encore", () => {
     expect((await warehouseConcept.warehouseSwitchGet(as(c, "user"))).switch).toMatchObject({ mode: "concept", switched: true });
     await expect(warehouseConcept.warehouseSwitchSet({ mode: "live" }, as(c, "admin"))).rejects.toMatchObject({ code: "permission_denied" });
     // Switched back: closed again at once.
-    await warehouseConcept.warehouseSwitchSet({ mode: "live", note: "back" }, as(c, "superadmin"));
+    // Back to Live takes a reason (Test Council X-Q1 c): positions holding stock close to the company's people.
+    await expect(warehouseConcept.warehouseSwitchSet({ mode: "live", note: "back" }, as(c, "superadmin"))).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringMatching(/Say why the company goes back to the live Warehouse/) });
+    await warehouseConcept.warehouseSwitchSet({ mode: "live", note: "back to the old floor" }, as(c, "superadmin"));
     await expect(warehouseConcept.gateMovementList({}, as(c, "manager"))).rejects.toMatchObject({ code: "permission_denied" });
     // What the live Warehouse answers the web with, for everybody.
     expect(await warehouseConcept._internalWarehouseSwitchState(as(c, "user"))).toEqual({ mode: "live", cutoverDay: "", switched: false });
@@ -149,6 +186,98 @@ describe("bringing in a shipment the Warehouse already holds", () => {
   });
 });
 
+// Test Council S4-03: the stock is carried over before the cut-over day, while the live Warehouse still works the
+// jobs - what it received or released until the day never reached the positions.
+describe("a position brought in before the cut-over day", () => {
+  // The 5-minute follow, with the record made due again (an import counts as a read of its shipment).
+  const follow = async (c: string, id: string) => {
+    await db.update(gateMovementTable).set({ shipmentCheckedAt: null }).where(eq(gateMovementTable.id, id));
+    return gateMovementService.followShipments(c);
+  };
+
+  it("takes in what the live Warehouse received meanwhile, once the company is set to Warehouse Concept", async () => {
+    const c = randomUUID();
+    const s = randomUUID();
+    shipmentData.set(s, { tradeDirection: "Import", pcs: "6" } as never);
+    const [r] = await warehouseImportService.importShipments(c, superadmin, [s]);
+    const id = r!.movementId!;
+    // The live Warehouse receives it after the import.
+    shipmentData.set(s, { tradeDirection: "Import", pcs: "6", warehouseReceivedDate: "2026-11-28" } as never);
+    // A company still on Live: a prototype record is left as it is.
+    await follow(c, id);
+    expect(await gateMovementService.get(id, c)).toMatchObject({ status: "Expected", loadInDate: "" });
+    // Set to Concept, the day still to come: the carry-over is kept up to date.
+    await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: dayFrom(3) });
+    await follow(c, id);
+    const m = await gateMovementService.get(id, c);
+    expect(m).toMatchObject({ status: "In Warehouse", loadInDate: "2026-11-28", receivedAt: null });
+    expect(m.storage).toMatchObject({ started: true, startDate: "2026-11-28" });
+    expect(m.events.at(-1)).toMatchObject({ kind: "carriedOver", label: "Carried over from the Warehouse: received 28.11.2026", by: "Shipments" });
+    expect(await db.select().from(warehouseStockLineTable).where(eq(warehouseStockLineTable.movementId, id))).toHaveLength(1);
+    // Nothing is written back to the shipment.
+    expect(await db.select().from(shipmentOutboxTable).where(eq(shipmentOutboxTable.movementId, id))).toEqual([]);
+    expect(shipmentUpdate).not.toHaveBeenCalled();
+    // Read again: nothing more happens.
+    await follow(c, id);
+    expect((await gateMovementService.get(id, c)).events.filter((e) => e.kind === "carriedOver")).toHaveLength(1);
+  });
+
+  it("no longer shows cargo the live Warehouse released meanwhile: left on that day, its storage clock stopped", async () => {
+    const c = randomUUID();
+    const s = randomUUID();
+    shipmentData.set(s, { tradeDirection: "Import", warehouseReceivedDate: "2026-11-02" } as never);
+    const [r] = await warehouseImportService.importShipments(c, superadmin, [s]);
+    const id = r!.movementId!;
+    await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: dayFrom(3) });
+    shipmentData.set(s, { tradeDirection: "Import", warehouseReceivedDate: "2026-11-02", warehouseReleasedDate: "2026-11-20" } as never);
+    await follow(c, id);
+    const m = await gateMovementService.get(id, c);
+    expect(m).toMatchObject({ status: "Released", impRelease: pragueDayStart("2026-11-20").toISOString(), loadInDate: "2026-11-02" });
+    expect(m.storage).toMatchObject({ stopped: true, stopDate: "2026-11-20" });
+    expect(m.events.at(-1)).toMatchObject({ kind: "carriedOver", label: "Carried over from the Warehouse: released 20.11.2026 — the cargo left before the cut-over" });
+    expect(await db.select().from(shipmentOutboxTable).where(eq(shipmentOutboxTable.movementId, id))).toEqual([]);
+    expect(shipmentUpdate).not.toHaveBeenCalled();
+  });
+
+  // Review of fix step 4, B-M1: worked here, the company back to Live, released there, switched on again.
+  it("worked here, released by the live Warehouse on a later day while the company was back there: it reads as left", async () => {
+    const c = randomUUID();
+    const s = randomUUID();
+    shipmentData.set(s, { tradeDirection: "Export", loadType: "Full Load" } as never);
+    const [r] = await warehouseImportService.importShipments(c, superadmin, [s]);
+    const id = r!.movementId!;
+    await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: "" });
+    await gateMovementService.stamp(id, c, superadmin, "gateIn");
+    await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "live", note: "back to the old floor" });
+    // The live Warehouse releases it on a later day; back on Live nothing is carried.
+    shipmentData.set(s, { tradeDirection: "Export", loadType: "Full Load", warehouseReleasedDate: dayFrom(1) } as never);
+    await follow(c, id);
+    expect((await gateMovementService.get(id, c)).impRelease).toBeNull();
+    await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: "" });
+    await follow(c, id);
+    const m = await gateMovementService.get(id, c);
+    expect(m).toMatchObject({ status: "Released", impRelease: pragueDayStart(dayFrom(1)).toISOString() });
+    expect(m.events.at(-1)).toMatchObject({ kind: "carriedOver", label: expect.stringMatching(/released in the live Warehouse while the company worked there$/) });
+  });
+
+  it("leaves a position worked here alone: its own receipt stands whatever the shipment says", async () => {
+    const c = randomUUID();
+    const s = randomUUID();
+    shipmentData.set(s, { tradeDirection: "Export", loadType: "Full Load" } as never);
+    const [r] = await warehouseImportService.importShipments(c, superadmin, [s]);
+    const id = r!.movementId!;
+    await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: "" });
+    await gateMovementService.stamp(id, c, superadmin, "gateIn");
+    const stamped = await gateMovementService.get(id, c);
+    shipmentData.set(s, { tradeDirection: "Export", loadType: "Full Load", warehouseReceivedDate: "2026-11-05", warehouseReleasedDate: "2026-11-06" } as never);
+    await follow(c, id);
+    const after = await gateMovementService.get(id, c);
+    expect(after.gateIn).toBe(stamped.gateIn);
+    expect(after.impRelease).toBeNull();
+    expect(after.events.some((e) => e.kind === "carriedOver")).toBe(false);
+  });
+});
+
 describe("the fence: which jobs are closed to people in Shipments and the live Warehouse", () => {
   it("names the positions of a switched company, and none before its cut-over day or in Live", async () => {
     const c = randomUUID();
@@ -162,7 +291,7 @@ describe("the fence: which jobs are closed to people in Shipments and the live W
     expect(await ask()).toEqual([position]);
     // As Shipments asks it, for whoever is saving.
     expect((await warehouseConcept._internalSwitchedJobs({ shipmentIds: [position, other] }, as(c, "user"))).shipmentIds).toEqual([position]);
-    await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "live" });
+    await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "live", note: "trial over" });
     expect(await ask()).toEqual([]);
   });
 });

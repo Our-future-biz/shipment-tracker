@@ -96,6 +96,7 @@ export function publicStatusOf(
   now: Date,
   pickupReady = false,
   pods: readonly { id: string; fileName: string; deliveredAt: string | null }[] = [],
+  inWarehouse = false,
 ): PublicShipmentStatus {
   const states = publicStates(milestones);
   return {
@@ -129,6 +130,8 @@ export function publicStatusOf(
     })),
     // The warehouse's word that the driver can come (Owl Council 2, S9): a yes, never the reasons it waits.
     pickupReady,
+    // In our warehouse, with no call to collect it (Test Council S5-01, S5-02): never together with "ready".
+    inWarehouse: inWarehouse && !pickupReady,
     // The PODs to download (Owl Council 3, S5): the file's id, name and delivery time only.
     pods: pods.map((p) => ({ id: p.id, fileName: p.fileName, deliveredAt: p.deliveredAt })),
     asOf: now.toISOString(),

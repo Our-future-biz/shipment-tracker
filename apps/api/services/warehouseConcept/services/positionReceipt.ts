@@ -39,6 +39,15 @@ export type ReceiptEvent = GateEvent & { receipt?: ReceiptFacts; outboxId?: stri
  */
 export const ZERO_PIECES = "0 colli counted is not a receipt — if the cargo did not come, record a Short exception instead";
 
+/**
+ * A receipt of loose import cargo with nothing counted (Test Council S3-05: only the phone asked for the count;
+ * the server took "not counted", and the stock line then took the expected colli).
+ */
+export const NOT_COUNTED = "Count the colli first — a receipt is recorded with the colli counted";
+
+/** Why the receipt of loose import cargo is not recorded with these pieces, or null: counted, and more than none. */
+export const importReceiptPiecesRefusal = (pieces: number | null): string | null => (pieces === null ? NOT_COUNTED : receiptPiecesRefusal(pieces));
+
 /** Why these counted pieces are not a receipt, or null (null = not counted, the expected pieces count). */
 export function receiptPiecesRefusal(pieces: number | null): string | null {
   if (pieces === null) return null;
@@ -92,12 +101,38 @@ export function receiptSuggestions(expected: number, pieces: number | null, cond
   return out;
 }
 
-/** The toast text of the suggestions ("" when none). */
-export function suggestionsNotice(s: ReceiptSuggestion[], expected: number, condition: string): string {
+/**
+ * The toast text of the suggestions ("" when none). `shortOpened`: the Short was opened with the receipt
+ * itself (an export receipt, exportReceiptShort), so it is told, not asked.
+ */
+export function suggestionsNotice(s: ReceiptSuggestion[], expected: number, condition: string, shortOpened = false): string {
   return s
-    .map((x) => (x.type === "Damaged" ? damageNotice(condition) : `${x.type} ${x.pieces} colli against the expected ${expected} — record an exception?`))
+    .map((x) =>
+      x.type === "Damaged"
+        ? damageNotice(condition)
+        : x.type === "Short" && shortOpened
+          ? `Short ${x.pieces} colli against the expected ${expected} — a Short exception is open: the cargo is on hold until it is resolved`
+          : `${x.type} ${x.pieces} colli against the expected ${expected} — record an exception?`,
+    )
     .join(" · ");
 }
+
+/**
+ * The colli an export receipt came short by (Test Council S3-Q1, answer (b)): fewer counted than expected. The
+ * receipt then opens its Short exception by itself, as the stripping tally does for import cargo (W2) - it was
+ * only offered on the phone ("Not now" skipped it), and the box could be stuffed while the shipment, the
+ * manifest and the VGM went by the declared colli. An open exception holds the stuffing (container.service).
+ * 0 when nothing is short, or the expected colli are not known.
+ */
+/** How the note of the Short an export receipt opened begins: a void of that receipt takes the exception back by it. */
+export const RECEIPT_SHORT_NOTE = "Short at the WH receipt";
+
+/** The Short exception a WH receipt stamped at `stampedAt` opened by itself, among the record's open ones. */
+export const openedByReceipt = (e: { type: string; note: string; createdAt: Date }, stampedAt: Date): boolean =>
+  e.type === "Short" && e.note.startsWith(RECEIPT_SHORT_NOTE) && e.createdAt.getTime() === stampedAt.getTime();
+
+export const exportReceiptShort = (expected: number, pieces: number | null | undefined): number =>
+  typeof pieces === "number" && expected > 0 && pieces > 0 && pieces < expected ? expected - pieces : 0;
 
 /** The facts of the receipt that counts (the last one not voided since); null when none. */
 export function receiptOf(events: readonly GateEvent[]): ReceiptFacts | null {

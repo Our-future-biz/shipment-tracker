@@ -11,6 +11,10 @@ import { actingAuthNow, sendShipmentUpdateAs } from "../../../lib/outbox/shipmen
 import { shipments } from "~encore/clients";
 import { deliverGateEvents } from "./gateEvents.service";
 import { isReleasedMeanwhilePayload, isUncheckedPayload, overrideOfPayload, passBackOfPayload, releasedInShipmentsEvent, releasedPayloadToSend, uncheckedCauseOfPayload } from "./releasePayment";
+import { dayWritten, isTakeBackRow, quietTakeBack, stampStands, standingReleasedDay, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, type TakeBackResult } from "./voidTakeBack";
+import { takesDaysBack } from "./voidTakeBack.service";
+import { pragueDate } from "./storage";
+import { db } from "../db/db";
 
 // Delivery of the shipment updates the gate stamps owe (the outbox). Each row is sent as the
 // user who stamped (sendShipmentUpdateAs). Rows are sent right after the stamp; what fails is
@@ -37,11 +41,13 @@ export const OUTBOX_WHAT: Record<OutboxKind, string> = {
  * "passBack" row closes its approval when somebody else's WH release of the record was first.
  */
 export const outboxWhat = (row: Pick<ShipmentOutboxRecord, "kind" | "payload">): string =>
-  row.kind === "override" && isUncheckedPayload(row.payload)
-    ? UNCHECKED_WHAT
-    : row.kind === "passBack" && isReleasedMeanwhilePayload(row.payload)
-      ? CLOSED_WHAT
-      : (OUTBOX_WHAT[row.kind] ?? row.kind);
+  isTakeBackRow(row)
+    ? takeBackWhat(row)
+    : row.kind === "override" && isUncheckedPayload(row.payload)
+      ? UNCHECKED_WHAT
+      : row.kind === "passBack" && isReleasedMeanwhilePayload(row.payload)
+        ? CLOSED_WHAT
+        : (OUTBOX_WHAT[row.kind] ?? row.kind);
 const UNCHECKED_WHAT = "prepayment not checked noted";
 const CLOSED_WHAT = "approval closed, released by someone else";
 
@@ -75,12 +81,44 @@ async function sendReleased(row: ShipmentOutboxRecord, authData: Awaited<ReturnT
   if (replaces && dayNow && dayNow !== payload.warehouseReleasedDate) keptDays.set(row, { date: dayNow, by: "" });
 }
 
+// How a take-back row ended (voidTakeBack), for the line its delivery leaves on the record.
+const takeBacks = new WeakMap<ShipmentOutboxRecord, TakeBackResult>();
+
+// A voided stamp's day taken back on the shipment (Test Council S3-04, voidTakeBack): not while a record of the
+// shipment stands received / released again - the day there is then a standing stamp's - and Shipments empties
+// it only while the shipment still holds exactly the voided stamp's day. Sent as the manager who voided.
+async function sendTakeBack(row: ShipmentOutboxRecord): Promise<void> {
+  const { which, day } = takeBackOf(row);
+  const live = await gateMovementRepository.listForShipments([row.shipmentId], row.companyId);
+  // The voided stamp's own record first: stamped again, its day is the one to judge by (review, Minor 5).
+  const standing = live.find((m) => m.id === row.movementId && stampStands(which, m)) ?? live.find((m) => stampStands(which, m));
+  if (standing) {
+    const ref = standing.positionRef || standing.gateRef || "a record";
+    const stands = `${ref} of this shipment stands ${which} ${standing.id === row.movementId ? "again" : "now"}`;
+    // The shipment may still hold the voided stamp's day: a later one of two positions, or the old row landing
+    // after the new stamp's (review, Minors 5 and 8). A released day is then set to the standing release's own -
+    // only over the voided day or an empty one, checked in Shipments' write turn (warehouseReleasedReplaces).
+    const own = which === "released" ? standingReleasedDay(standing, pragueDate) : "";
+    if (own && own !== day) {
+      const after = await sendShipmentUpdateAs({ ...row, payload: { warehouseReleasedDate: own } }, [day]);
+      takeBacks.set(row, { takenBack: false, stands, ...((after.warehouseReleasedDate ?? "").trim() === own ? { setTo: own } : {}) });
+      return;
+    }
+    takeBacks.set(row, { takenBack: false, stands });
+    return;
+  }
+  const since = row.payload.since;
+  const answer = await shipments._internalWarehouseDayTakeBack({ shipmentId: row.shipmentId, which, day, ...(since ? { since } : {}) }, { authData: await actingAuthNow(row) });
+  takeBacks.set(row, answer.takenBack ? { takenBack: true } : { takenBack: false, holds: answer.holds, ...(answer.typed ? { typed: true } : {}) });
+}
+
 // A row is sent as the user who stamped. The dates and the plate are a ShipmentUpdate; the override of a WH release
 // on prepayment and an approval given back are Shipments' own calls for the gate (controllers/_internalReleasePass,
 // services/releasePayment), sent through here so they are retried as the dates are (mock test council n27). The
 // row's id goes with the override as its idempotency key: delivery is at least once, and "Send again" sends the
 // same row - Shipments records it once.
 async function sendRow(row: ShipmentOutboxRecord): Promise<void> {
+  if (isTakeBackRow(row)) return sendTakeBack(row);
   if (row.kind === "override" || row.kind === "passBack") {
     const authData = await actingAuthNow(row);
     if (row.kind === "override" && isUncheckedPayload(row.payload)) {
@@ -162,6 +200,19 @@ const handlers: OutboxHandlers<ShipmentOutboxRecord> = {
     });
   },
   async onSent(row) {
+    // A take-back: what it did is the record's line; one that emptied nothing is settled as not needed.
+    const tookBack = takeBacks.get(row);
+    if (tookBack) {
+      const event = takeBackSettledEvent(takeBackOf(row), tookBack, new Date().toISOString());
+      if (tookBack.takenBack) {
+        if ((await shipmentOutboxRepository.markSent(row.id, row.attempts)) === "pending") await gateMovementRepository.appendEvents(row.movementId, row.companyId, [event]);
+      } else {
+        // Said only by the delivery that settled it, and not at all for a day that was only maybe there.
+        const settled = await shipmentOutboxRepository.settleNotNeeded(row.id, row.companyId, row.attempts, event.detail ?? "not needed");
+        if (settled && !quietTakeBack(row, tookBack)) await gateMovementRepository.appendEvents(row.movementId, row.companyId, [event]);
+      }
+      return;
+    }
     const was = await shipmentOutboxRepository.markSent(row.id, row.attempts);
     // null: another run took the row again (this call outlived its claim) and reports it.
     const kept = keptDays.get(row);
@@ -178,16 +229,31 @@ const handlers: OutboxHandlers<ShipmentOutboxRecord> = {
         { kind: "shipmentUpdated", label: `Shipment updated: ${what(row)}`, at: new Date().toISOString(), by: "Shipments" },
       ]);
     } else if (was === "cancelled") {
-      // The stamp was voided while this update was on its way: the shipment got it anyway.
-      await gateMovementRepository.appendEvents(row.movementId, row.companyId, [
-        {
-          kind: "shipmentMayNeedCorrecting",
-          label: "Shipment may need correcting",
-          at: new Date().toISOString(),
-          by: "Shipments",
-          detail: `its ${what(row)} was set just before the stamp was voided and is not changed back — correct it in Shipments if needed`,
-        },
-      ]);
+      // The stamp was voided while this update was on its way: the shipment got it anyway. A day it set is
+      // taken back by the gate (Test Council S3-04: nobody can correct it in Shipments on a switched job), as
+      // the user the row was sent as; a plate alone stays, named as before.
+      // (Only for a company that works in Warehouse Concept - review, Minor 2.)
+      const written = (await takesDaysBack(row.companyId)) ? dayWritten(row) : null;
+      const at = new Date().toISOString();
+      if (written) {
+        await db.transaction(async (tx) => {
+          await shipmentOutboxRepository.enqueue(tx, [
+            takeBackRow({ companyId: row.companyId, id: row.movementId, shipmentId: row.shipmentId }, { ...written, since: row.createdAt.toISOString() }, { userId: row.actingUserId, role: row.actingRole }),
+          ]);
+          await shipmentOutboxRepository.markTakenBack(tx, [row.id], row.companyId);
+          await gateMovementRepository.appendEvents(row.movementId, row.companyId, [takeBackQueued(written, "a stamp voided while its update was on its way", at, "Shipments").event], tx);
+        });
+      } else {
+        await gateMovementRepository.appendEvents(row.movementId, row.companyId, [
+          {
+            kind: "shipmentMayNeedCorrecting",
+            label: "Shipment may need correcting",
+            at,
+            by: "Shipments",
+            detail: `its ${what(row)} was set just before the stamp was voided and is not changed back — correct it in Shipments if needed`,
+          },
+        ]);
+      }
     }
   },
 };

@@ -17,11 +17,13 @@ import { HealthLine } from "../../_components/tabs/ReportsTab";
 import { useWarehouseInquiries } from "@/hooks/useWarehouseInquiries";
 import { QuoteInquiries } from "./QuoteInquiries";
 import { WaiverList } from "./WaiverList";
+import { GateOutOverrides, MissingAfterCount } from "./SeamLists";
 import { shipmentsManagersHref } from "@/app/shipments/managers/_lib/cockpitAddress";
 import { useCustomsOfficeApprovals } from "@/hooks/useCustomsOfficeRequests";
 import { useDocumentChangeApprovals } from "@/hooks/useDocumentChangeRequests";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { isWarehouseManagerOnly } from "@/lib/concepts";
+import { warehouseManagersView } from "@/lib/concepts";
+import { useCanSeeWarehouseConcept } from "@/hooks/useWarehouseMode";
 import { CARD, EMPTY, HEADING, HINT, LINK, REF } from "@/styles/ui";
 
 // The warehouse managers' cockpit (Council Outlay 5, steps 1 to 3): the Positions quick filters as
@@ -258,8 +260,11 @@ export function ManagersCockpit() {
   // An admin or a manager came here for the approvals and sees nothing else of Warehouse Concept:
   // the page still opens on Approvals for them - it leads on to Shipments → Managers, where the
   // approvals are answered now - and what leads into the concept module is plain text.
-  const managerOnly = isWarehouseManagerOnly(user);
-  const linked = !managerOnly;
+  // That holds only while their company is not switched to Warehouse Concept (Test Council X-03):
+  // once it is, its managers get the Cockpit and the month's Waivers as a superadmin has them.
+  const view = warehouseManagersView(user, useCanSeeWarehouseConcept().allowed);
+  const managerOnly = !view.cockpit;
+  const linked = view.linked;
   const defaultTab: PageTab = managerOnly ? "approvals" : "cockpit";
   const asked = searchParams.get("tab");
   const tabs = managerOnly ? MANAGER_ONLY_TABS : PAGE_TABS;
@@ -376,6 +381,9 @@ export function ManagersCockpit() {
         )}
 
         <WaiverList linked={linked} />
+        {/* Test Council S5-14 and S5-Q5 (c): the boxes let out on a manager's word, and what a stock count missed. */}
+        <GateOutOverrides />
+        <MissingAfterCount linked={linked} />
           </>
         )}
       </div>

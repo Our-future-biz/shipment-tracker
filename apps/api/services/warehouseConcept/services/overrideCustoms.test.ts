@@ -3,8 +3,14 @@ import {
   CLEARED_NEEDS_MRN,
   cleanMrn,
   clearedNeedsMrn,
+  copiedMrnFollows,
+  MRN_FROM_SHIPMENT_LIKE,
+  mrnCopiedFromShipment,
+  mrnCheckCharacter,
+  mrnCheckCharOk,
   customsChangeRefusal,
   customsHolds,
+  linkedCreateCustomsRefusal,
   MRN_BLANKS,
   MRN_FORMAT_HINT,
   MRN_FORMAT_SQL,
@@ -55,6 +61,48 @@ describe("transit cargo leaves under its departure MRN", () => {
   });
 });
 
+// Test Council S3-03: the release MRN copied from a cleared shipment stayed on the record when the shipment fell
+// back from cleared, and the release read it as T1 cargo's onward transit document.
+describe("an MRN copied from the shipment's clearance is no transit document", () => {
+  it("knows a copy by who recorded it: Shipments, or the one who cleared the shipment there", () => {
+    expect(mrnCopiedFromShipment("Shipments")).toBe(true);
+    expect(mrnCopiedFromShipment(" Jana Nová (Shipments) ")).toBe(true);
+    for (const typed of ["Eva Clerk", "", null, undefined, "Shipments desk", "Jana (Shipments) Nová"]) expect(mrnCopiedFromShipment(typed), String(typed)).toBe(false);
+    // The SQL twin's pattern names the same suffix.
+    expect(MRN_FROM_SHIPMENT_LIKE).toBe("% (Shipments)");
+  });
+
+  it("does not pass a Customs line that is not OK, on T1 cargo either; typed at the gate it passes as before", () => {
+    for (const departureMrnBy of ["Shipments", "Jana Nová (Shipments)"]) {
+      const copied = { ...t1, departureMrnBy };
+      expect(transitPassesCustoms(copied)).toBe(false);
+      const read = releaseGatesFor(copied, gates);
+      expect(read[1]).toBe(gates[1]);
+      expect(customsHolds(read)).toBe(true);
+    }
+    expect(transitPassesCustoms({ ...t1, departureMrnBy: "Eva Clerk" })).toBe(true);
+    expect(transitPassesCustoms({ ...t1, departureMrnBy: "" })).toBe(true);
+  });
+
+  it("still names the release of cargo that is cleared", () => {
+    const cleared = gates.map((x) => (x.g === "Customs" ? { ...x, s: "OK" as const, note: "released" } : x));
+    const read = releaseGatesFor({ ...t1, departureMrnBy: "Jana Nová (Shipments)" }, cleared);
+    expect(read[1]).toEqual({ g: "Customs", s: "OK", note: `released · MRN ${MRN} · recorded by Jana Nová (Shipments)` });
+  });
+
+  it("is taken from the shipment while none is here, and follows a corrected one; an MRN recorded at the gate is kept", () => {
+    const other = "26CZ51000099999999";
+    expect(copiedMrnFollows({ departureMrn: "", departureMrnBy: "" }, MRN)).toBe(true);
+    expect(copiedMrnFollows({ departureMrn: " — ", departureMrnBy: "" }, MRN)).toBe(true);
+    expect(copiedMrnFollows({ departureMrn: MRN, departureMrnBy: "Jana Nová (Shipments)" }, other)).toBe(true);
+    expect(copiedMrnFollows({ departureMrn: MRN, departureMrnBy: "Shipments" }, ` ${MRN.toLowerCase()} `)).toBe(false);
+    expect(copiedMrnFollows({ departureMrn: MRN, departureMrnBy: "Eva Clerk" }, other)).toBe(false);
+    // No real MRN on the shipment: nothing to take, and a copy is not cleared.
+    expect(copiedMrnFollows({ departureMrn: "", departureMrnBy: "" }, "T1 Hamburg")).toBe(false);
+    expect(copiedMrnFollows({ departureMrn: MRN, departureMrnBy: "Shipments" }, "")).toBe(false);
+  });
+});
+
 // Owl Council 2, C3: "cleared" was a status set by hand, with no document behind it.
 describe("cleared outbound cargo needs the MRN it was released under", () => {
   const cleared = gates.map((x) => (x.g === "Customs" ? { ...x, s: "OK" as const, note: "released" } : x));
@@ -97,6 +145,26 @@ describe("an MRN's format", () => {
   });
 });
 
+// Test Council S3-Q3: only the shape was checked, so a typo of one digit passed. A hint for now, not a refusal.
+describe("an MRN's check character", () => {
+  it("is worked out over the 17 characters before it (ISO 6346: letters from A = 10, skipping multiples of 11)", () => {
+    expect(mrnCheckCharacter("26CZ5100001234567")).toBe("8");
+    expect(mrnCheckCharacter("25DE48510000A1B2C")).toBe("2");
+    expect(mrnCheckCharacter("26CZ0000000000000")).toBe("7");
+  });
+
+  it("shows a typo of one character, and judges nothing that is not a well-formed MRN", () => {
+    expect(mrnCheckCharOk(MRN)).toBe(true);
+    expect(mrnCheckCharOk(" 26cz 5100 0012 3456 78 ")).toBe(true);
+    expect(mrnCheckCharOk("26CZ51000012345679")).toBe(false);
+    expect(mrnCheckCharOk("26CZ51000012346678")).toBe(false);
+    expect(mrnCheckCharOk("26CZ00000000000000")).toBe(false);
+    // Empty, or no MRN at all: the format's own refusal speaks, not this one.
+    expect(mrnCheckCharOk("")).toBe(true);
+    expect(mrnCheckCharOk("T1 Hamburg 4411")).toBe(true);
+  });
+});
+
 describe("who changes the customs procedure and a recorded MRN of a linked record", () => {
   const before = { customsMode: "SCP", mrn: MRN, departureMrn: "" };
   const user = { linked: true, isManager: false, reason: "" };
@@ -115,6 +183,24 @@ describe("who changes the customs procedure and a recorded MRN of a linked recor
     const manager = { linked: true, isManager: true, reason: " ok " };
     expect(customsChangeRefusal(before, { customsMode: "T1" }, manager)).toEqual({ refused: expect.stringMatching(/^Give a reason for changing the customs procedure/) });
     expect(customsChangeRefusal({ ...before, departureMrn: MRN }, { customsMode: "T1", departureMrn: "" }, { ...manager, reason: "Onward T1 opened by the broker" })).toBeNull();
+  });
+});
+
+// Test Council S3-08: the create endpoint took a typed "cleared", T1 and a departure MRN for a record linked to a shipment.
+describe("a new record linked to a shipment", () => {
+  const defaults = { customsStatus: "Waiting For Commercial Paperwork", customsMode: "SCP" };
+
+  it("is not created with a typed customs status, procedure or MRN", () => {
+    expect(linkedCreateCustomsRefusal({ customsStatus: "Customs Cleared/Released", customsMode: "T1", departureMrn: MRN }, defaults)).toMatch(
+      /^A record linked to a shipment is not created with a typed customs status, customs procedure, release \/ departure MRN — /,
+    );
+    expect(linkedCreateCustomsRefusal({ mrn: ` ${MRN.toLowerCase()} ` }, defaults)).toMatch(/typed MRN — /);
+    expect(linkedCreateCustomsRefusal({ customsMode: "T1" }, defaults)).toMatch(/typed customs procedure — /);
+  });
+
+  it("is created with nothing typed, or the defaults sent back", () => {
+    expect(linkedCreateCustomsRefusal({}, defaults)).toBeNull();
+    expect(linkedCreateCustomsRefusal({ ...defaults, mrn: " — ", departureMrn: "" }, defaults)).toBeNull();
   });
 });
 

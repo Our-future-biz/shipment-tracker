@@ -202,9 +202,15 @@ export async function gateReleaseVerdict(
   const check = await gatePaymentCheck(shipmentId);
   // Owl Council 2, F8: a prepayment customer's job with nothing priced has nothing "not invoiced" or "not paid",
   // so no stop saw it and the cargo left unpaid. The gate holds it as an unpaid prepayment job (the terms are the
-  // Customer Database's; when they can't be read, or the job has no customer, the release goes as before).
-  if (check && !check.prepaymentUnpaid && check.nothingPriced && (await customerOnPrepayment(shipmentId)) === true) {
-    return { check, verdict: gateReleaseStop({ ...check, prepaymentUnpaid: true }, role, reason, "notAsked", storage) };
+  // Customer Database's; when the job has no customer, the release goes as before).
+  if (check && !check.prepaymentUnpaid && check.nothingPriced) {
+    const terms = await customerOnPrepayment(shipmentId);
+    if (terms === true) return { check, verdict: gateReleaseStop({ ...check, prepaymentUnpaid: true }, role, reason, "notAsked", storage) };
+    // The terms could not be read at this moment (Test Council S3-09; review of fix step 4, Minor 1): held as when
+    // Invoicing cannot be asked - whether this is a prepayment customer's job is not known, so a plain user (a
+    // hand's phone included) is refused, and a manager's reason lets it through, recorded as a release whose
+    // payment was not checked, with the reason. A job with no customer has no terms to read and goes as before.
+    if (terms === null) return { check, verdict: gateReleaseStop(null, role, reason, "notAsked") };
   }
   if (check) return { check, verdict: gateReleaseStop(check, role, reason), ...(check.prepaymentUninvoicedUnchecked ? { unchecked: "customerDatabase" as const } : {}) };
   const terms = await customerOnPrepayment(shipmentId);

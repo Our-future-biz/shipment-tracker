@@ -23,6 +23,29 @@ export interface BlFacts {
   originalsReceivedDate?: string | null;
   telexReleaseReceivedDate?: string | null;
   deliveryOrderDate?: string | null;
+  /** The shipment's Freight Mode, House BoL Type and Master BoL Type: what there is to wait for (blNotAwaited). */
+  freightMode?: string | null;
+  houseBolType?: string | null;
+  masterBolType?: string | null;
+}
+
+/**
+ * Cargo with no original B/L or telex release to wait for, in words - or null (Test Council S3-Q5, answers (b)
+ * and (c)): an air import has an air waybill, and a job on a sea waybill has no originals and no telex, so
+ * unless the desk recorded a "Delivery Order" day every such release needed a manager's override.
+ *   - Air freight: no B/L line to hold it.
+ *   - House BoL Type "SWB" (sea waybill): passes.
+ *   - "Direct MBL" (no house bill) on a master that is a sea waybill: passes.
+ * A house bill of its own (OBL, Telex, not said) on a waybill master still waits - that is the usual LCL
+ * consolidation, where the house bill is what releases the cargo.
+ */
+export function blNotAwaited(f: BlFacts): string | null {
+  if (/\bair\b/i.test(f.freightMode ?? "")) return "air freight — no B/L to wait for";
+  const house = (f.houseBolType ?? "").trim().toUpperCase();
+  const master = (f.masterBolType ?? "").trim().toUpperCase();
+  if (house === "SWB") return "sea waybill — no original or telex release to wait for";
+  if (house === "DIRECT MBL" && master === "SWB") return "direct master sea waybill — no original or telex release to wait for";
+  return null;
 }
 
 const dmy = (day: string) => (/^\d{4}-\d{2}-\d{2}/.test(day) ? `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}` : day);
@@ -35,7 +58,9 @@ export function blLineFromShipment(f: BlFacts): GateReleaseLine {
     f.telexReleaseReceivedDate ? `telex release ${dmy(f.telexReleaseReceivedDate)}` : "",
     f.originalsReceivedDate ? `originals received ${dmy(f.originalsReceivedDate)}` : "",
   ].filter(Boolean);
-  return parts.length ? { g: BL_GATE, s: "OK", note: `${parts.join(" · ")} (Shipments)` } : { g: BL_GATE, s: "Pending", note: BL_AWAITED };
+  if (parts.length) return { g: BL_GATE, s: "OK", note: `${parts.join(" · ")} (Shipments)` };
+  const none = blNotAwaited(f);
+  return none ? { g: BL_GATE, s: "OK", note: `${none} (Shipments)` } : { g: BL_GATE, s: "Pending", note: BL_AWAITED };
 }
 
 /**
@@ -67,4 +92,25 @@ export function holdResolveRefusal(c: { isManager: boolean; userEmail: string; s
   return owner
     ? `An exception hold is resolved by the record's Shipment Owner (${owner}) or a manager`
     : "An exception hold is resolved by the record's Shipment Owner or a manager — this record has no Shipment Owner yet";
+}
+
+// Who may change the Shipment Owner (Test Council S3-02). The Shipment Owner decides who resolves an exception hold
+// (holdResolveRefusal above), yet it was a field anybody at the gate could set, with no History
+// line: a clerk picked himself and lifted the hold. So:
+//   - on a record linked to a shipment the owner is the job's operations person (copied from the
+//     shipment's Person in Charge): a manager's to change;
+//   - while the record has an open exception hold, a manager's to change on any record (walk-ins too);
+//   - every change is logged, from whom to whom and by whom.
+
+/** Why this person cannot change the record's Shipment Owner, or null. Must match ownerChangeNeedsManager on the web (gate-log/_lib/owner.ts). */
+export function ownerChangeRefusal(c: { isManager: boolean; linked: boolean; openHold: boolean }): string | null {
+  if (c.isManager) return null;
+  if (c.openHold) return "The Shipment Owner of a record with an open exception hold is changed by a manager";
+  if (c.linked) return "The Shipment Owner of a record linked to a shipment is changed by a manager — it follows the shipment's Person in Charge (Refresh from shipment reads it now)";
+  return null;
+}
+
+/** The History line of a changed Shipment Owner. */
+export function ownerChangeEvent(from: string | null | undefined, to: string | null | undefined, at: string, by: string) {
+  return { kind: "shipmentOwnerChanged", label: `Shipment Owner: ${(to ?? "").trim() || "nobody"}`, at, by, detail: `was ${(from ?? "").trim() || "nobody"}` };
 }

@@ -45,3 +45,46 @@ export function pickupWaitingFor(m: PickupReadyInput): string[] | null {
 
 /** Ready for pick-up: in, not left, and nothing but the driver's PIN left to check. */
 export const readyForPickup = (m: PickupReadyInput): boolean => pickupWaitingFor(m)?.length === 0;
+
+// ---- Test Council S5-01: "ready" also asks the money, as the WH release does ----
+// The lines alone said "ready" for a prepayment job not paid (an LCL import starts with Charges and
+// Storage OK), and the gate then refused the truck. The record's card and the customer's page now
+// ask the release's own verdict for the shipment, as a plain user with no reason would get it.
+
+/** The name the pick-up waits under while the prepayment stop would refuse the release. */
+export const PAYMENT_WAIT = "Payment (on prepayment and not paid)";
+/** ... and while nobody could say whether the job is paid: never "ready" on an unknown. */
+export const PAYMENT_UNCHECKED_WAIT = "Payment (could not be checked)";
+
+/** How the release's prepayment stop stands for a pick-up: clear, held, or not known. */
+export type PickupPayment = "clear" | "held" | "unchecked";
+
+/**
+ * The stop's verdict for a plain user, read for the pick-up. `asked`: Invoicing answered; `unchecked`:
+ * the release would go through with part of the payment not checked.
+ */
+export function pickupPaymentOf(verdict: { refusal: string } | { override: unknown }, asked: boolean, unchecked: boolean): PickupPayment {
+  if ("refusal" in verdict) return asked ? "held" : "unchecked";
+  return unchecked || !asked ? "unchecked" : "clear";
+}
+
+/** What the pick-up waits for, with the money: only cargo the lines call ready is asked about. */
+export function withPayment(waitingFor: string[] | null, payment: PickupPayment | null): string[] | null {
+  if (!waitingFor || waitingFor.length > 0 || !payment || payment === "clear") return waitingFor;
+  return [payment === "held" ? PAYMENT_WAIT : PAYMENT_UNCHECKED_WAIT];
+}
+
+// ---- Test Council S5-02: who collects the cargo ----
+// "Ready for pick-up" asked the customer for a haulier and a plate also where we deliver the cargo
+// ourselves. The shipment's Pick-up section now says who collects; a Trucking trip on the OUT leg or
+// in the pick-up rows says "us" by itself. Until somebody says, the customer is told only that the
+// cargo is in our warehouse.
+
+/** Who takes the cargo from the warehouse: the customer (or their haulier), we deliver it, or not said. */
+export type PickupCollection = "customer" | "us" | "unknown";
+
+/** The stored choice of the Pick-up section, read safely. */
+export const collectionOf = (stored: unknown): "customer" | "us" | "" => (stored === "customer" || stored === "us" ? stored : "");
+
+/** `byTrip`: a Trucking trip is planned to take it (the OUT leg, or a pick-up row, is the trip's). */
+export const pickupCollection = (stored: unknown, byTrip: boolean): PickupCollection => (byTrip ? "us" : collectionOf(stored) || "unknown");

@@ -37,3 +37,11 @@ export function releaseTimeRefusal(c: ReleaseTimeContext): { denied: string } | 
   if (c.reason.trim().length < RELEASE_TIME_REASON_MIN) return { refused: `Give a reason (at least ${RELEASE_TIME_REASON_MIN} characters)` };
   return null;
 }
+
+/**
+ * Whether the shipment is told the new released day: the day changed, and the stamp's day is the gate's on the
+ * shipment - sent already, or still waiting to be sent (`gateDays`: both). A row waiting behind an older update of
+ * its shipment had no try yet, so the new day was not queued and the old one went out (Test Council S3-11). Not
+ * when Shipments released the job first: then no day of the gate's was sent, and none goes now.
+ */
+export const releaseDayGoesToShipment = (dayChanged: boolean, stampDay: string, gateDays: readonly string[]): boolean => dayChanged && gateDays.includes(stampDay);

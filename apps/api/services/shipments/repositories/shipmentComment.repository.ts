@@ -28,6 +28,28 @@ class ShipmentCommentRepository extends TenantRepository<typeof shipmentCommentT
     });
   }
 
+  /**
+   * The same, told once (Test Council S3-13): for a notice another service delivers at least once, keyed by the
+   * history line's old value. The look for the key and the write were two steps with nothing between them, so two
+   * deliveries of one row at the same moment (a slow call that outlived its claim while the cron took the row
+   * again) could both post. Here both happen in one transaction under a lock of that key: the second waits, finds
+   * the line, and writes nothing. Null when it was told before.
+   */
+  async createWithHistoryOnce(
+    companyId: string,
+    comment: { shipmentId: string; authorId: string; message: string; mentionedUserIds: string[] },
+    history: (commentId: string) => { field: string; oldValue: string | null; newValue: string | null },
+    once: { field: string; key: string },
+  ): Promise<ShipmentCommentRecord | null> {
+    return db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`shipments-told:${companyId}:${comment.shipmentId}:${once.field}:${once.key}`}))`);
+      if (await shipmentAuditRepository.hasValue(companyId, comment.shipmentId, once.field, once.key, tx)) return null;
+      const [row] = await tx.insert(shipmentCommentTable).values({ ...comment, companyId }).returning();
+      await shipmentAuditRepository.create({ companyId, shipmentId: comment.shipmentId, userId: comment.authorId, ...history(row!.id) }, tx);
+      return row!;
+    });
+  }
+
   async listByShipmentId(shipmentId: string, companyId: string): Promise<ShipmentCommentRecord[]> {
     return this.db
       .select()
