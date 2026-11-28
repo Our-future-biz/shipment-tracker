@@ -29,6 +29,8 @@ const CONTENT_TYPE = "application/xml; charset=windows-1250";
 const daysFrom = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 const czDay = (day: string) => `${Number(day.slice(8, 10))}. ${Number(day.slice(5, 7))}. ${day.slice(0, 4)}`;
 
+export const POHODA_EXPORT_RACE = "Another export to Pohoda took some of these documents in the same moment: no file was made. Look at the list of exports, and export again only what is still missing";
+
 /** At most this many documents not in Pohoda yet are listed in the export dialog. */
 const MAX_NOT_EXPORTED = 500;
 const dayOf = (inv: { duzp: string | null; issueDate: string }) => inv.duzp ?? inv.issueDate;
@@ -135,8 +137,12 @@ export async function exportToPohoda(actor: Actor, input: { from?: unknown; to?:
   const fileSha256 = createHash("sha256").update(bytes).digest("hex");
   const fileName = receivedFileName(from, to);
   const by = await userName(actor.userID);
-  await inTx((tx) =>
-    haulierInvoiceRepository.recordPohodaExport(
+  // The documents this file carries for the first time: each must still be "not exported" when the export is recorded
+  // (Test Council S11-14). Two exports in the same moment - two managers, or a double click - both read them as not
+  // exported and both files carried them; imported both, Pohoda had every invoice twice.
+  const firstTime = docs.filter((d) => !stored.find((s) => s.invoice.id === d.id)?.invoice.pohodaExportedAt).map((d) => d.id);
+  await inTx(async (tx) => {
+    const marked = await haulierInvoiceRepository.recordPohodaExport(
       tx,
       {
         id: exportId,
@@ -154,8 +160,10 @@ export async function exportToPohoda(actor: Actor, input: { from?: unknown; to?:
       },
       docs.map((d) => d.id),
       new Date(),
-    ),
-  );
+      firstTime,
+    );
+    if (marked < firstTime.length) throw APIError.aborted(POHODA_EXPORT_RACE);
+  });
 
   const warnings: string[] = [];
   if (!ours.ico) warnings.push("Our company has no IČO in Invoicing's company details: Pohoda asks which company the file is for");

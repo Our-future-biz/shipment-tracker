@@ -4,7 +4,7 @@ import { companyUsersWithRoles } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
 import { truckingSwitchRepository } from "../repositories/truckingSwitch.repository";
 import type { TruckingSwitchEvent } from "../schemas/truckingSwitch.schema";
-import { MAX_PILOT_PEOPLE, OFF_SWITCH, PILOT_ROLES, onPilot, switchRefusal, truckingCallRefusal, truckingOpen, type TruckingSwitch } from "../lib/switchOver";
+import { EVERYONE_NOT_CHOSEN, MAX_PILOT_PEOPLE, OFF_SWITCH, PILOT_ROLES, everSwitchedOn, onPilot, switchRefusal, switchToSave, truckingCallRefusal, truckingOpen, type TruckingSwitch } from "../lib/switchOver";
 import { userName } from "../lib/users";
 
 /** A pilot person as the switch card shows them. */
@@ -41,6 +41,12 @@ export interface TruckingAccess {
   open: boolean;
   mode: string;
   cutoverDay: string;
+  /**
+   * The company was switched On at some time (whatever its cut-over day, also when it is Off again now): what
+   * finance reads of Trucking - haulier invoices, haulier costs to expect - follows this, not `open`, so the
+   * rehearsal's orders and the unpaid invoices of a paused pilot do not drop out of Accounts Payable (Test Council S13-Q2).
+   */
+  everOn: boolean;
 }
 
 // The switch is asked on every call to the module (its guard), so it is kept for a short while per company;
@@ -54,7 +60,7 @@ class TruckingSwitchService {
     const hit = cache.get(companyId);
     if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
     const row = await truckingSwitchRepository.find(companyId);
-    const value: TruckingSwitch = row ? { mode: row.mode, cutoverDay: row.cutoverDay, pilotUserIds: row.pilotUserIds } : OFF_SWITCH;
+    const value: TruckingSwitch = row ? { mode: row.mode, cutoverDay: row.cutoverDay, pilotUserIds: row.pilotUserIds, everOn: everSwitchedOn(row) } : OFF_SWITCH;
     cache.set(companyId, { at: Date.now(), value });
     return value;
   }
@@ -70,7 +76,7 @@ class TruckingSwitchService {
   async access(auth: { userID: string; companyID: string; role: string }, now = new Date()): Promise<TruckingAccess> {
     const s = await this.of(auth.companyID);
     const open = truckingOpen(s, businessDay(now));
-    return { allowed: auth.role === "superadmin" || (open && onPilot(s, auth.userID, auth.role)), open, mode: s.mode, cutoverDay: s.cutoverDay };
+    return { allowed: auth.role === "superadmin" || (open && onPilot(s, auth.userID, auth.role)), open, mode: s.mode, cutoverDay: s.cutoverDay, everOn: open || !!s.everOn };
   }
 
   async get(companyId: string, now = new Date()): Promise<TruckingSwitchItem> {
@@ -108,7 +114,7 @@ class TruckingSwitchService {
     companyId: string,
     userId: string,
     role: string,
-    input: { mode: string; cutoverDay?: string; pilotUserIds?: string[]; financeUserIds?: string[]; note?: string },
+    input: { mode: string; cutoverDay?: string; pilotUserIds?: string[]; financeUserIds?: string[]; note?: string; everyone?: boolean },
   ): Promise<TruckingSwitchItem> {
     if (role !== "superadmin") throw APIError.permissionDenied("Only a superadmin switches a company's Trucking");
     const ids = [...new Set((input.pilotUserIds ?? []).map((v) => (v ?? "").trim().toLowerCase()).filter(Boolean))];
@@ -124,13 +130,20 @@ class TruckingSwitchService {
     const note = (input.note ?? "").trim();
     if (note.length > 500) throw APIError.invalidArgument("The note is too long (at most 500 characters)");
     const mode = values.mode as "off" | "on";
-    // Off has no day to wait for and no desk; On "from now" is kept as today, so the jobs opened before it are known.
-    const cutoverDay = mode === "on" ? values.cutoverDay || businessDay(new Date()) : "";
-    const pilotUserIds = mode === "on" ? ids : [];
-    const financeUserIds = mode === "on" ? financeIds : [];
+    // On for the whole company is a choice, never an empty list left by accident (Test Council S13-02).
+    if (mode === "on" && !ids.length && input.everyone !== true) throw APIError.invalidArgument(EVERYONE_NOT_CHOSEN);
+    // Off is a pause: the desk and the cut-over day are kept for the next On. On "from now" is kept as today, so the
+    // jobs opened before it are known; a day once set stays until another is given (switchToSave).
+    const stored = await truckingSwitchRepository.find(companyId);
+    const { cutoverDay, pilotUserIds, financeUserIds } = switchToSave(
+      stored ? { cutoverDay: stored.cutoverDay, pilotUserIds: stored.pilotUserIds, financeUserIds: stored.financeUserIds ?? [] } : null,
+      { mode, cutoverDay: values.cutoverDay, pilotUserIds: ids, financeUserIds: financeIds },
+      businessDay(new Date()),
+    );
     let names: string[] = [];
     let financeNames: string[] = [];
-    if (pilotUserIds.length || financeUserIds.length) {
+    // The people kept through an Off are not checked again: they are checked when the company is switched On.
+    if (mode === "on" && (pilotUserIds.length || financeUserIds.length)) {
       const users = await companyUsersWithRoles();
       const byId = new Map(users.map((u) => [u.id.toLowerCase(), u]));
       const strangers = [...pilotUserIds, ...financeUserIds].filter((id) => !byId.has(id) || !PILOT_ROLES.includes(byId.get(id)!.role));

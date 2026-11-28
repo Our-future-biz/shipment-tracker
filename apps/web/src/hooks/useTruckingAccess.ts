@@ -6,6 +6,16 @@ import { useAuth } from "@/lib/auth/AuthContext";
 
 export const TRUCKING_ACCESS_KEY = ["trucking-access"] as const;
 
+/** What Trucking's guard answers a person it does not let in (the server's NOT_OPEN, lib/switchOver.ts). */
+export const TRUCKING_NOT_OPEN = "Trucking Concept is not open to your account.";
+
+/**
+ * Whether a failed call says Trucking is closed to this person (Test Council S13-08): after a switch Off, or a
+ * cut-over day moved later, the menu and the open pages stayed for minutes while every action failed. The
+ * gate asks the access answer again as soon as it sees this refusal.
+ */
+export const isTruckingClosed = (err: unknown): boolean => !!err && typeof err === "object" && (err as { message?: unknown }).message === TRUCKING_NOT_OPEN;
+
 /**
  * Whether the signed-in person works in Trucking (the company switch, Owl Council 3, T6): a superadmin always; a
  * pilot person of a company a superadmin switched on, from its cut-over day. Asked once and kept a while; "no"

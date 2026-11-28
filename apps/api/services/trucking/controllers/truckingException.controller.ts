@@ -9,6 +9,7 @@ import type {
   ExceptionDecision,
   ExceptionKind,
   FailedReason,
+  NoShowChoice,
 } from "../interfaces/avizace.interfaces";
 
 interface TruckingExceptionResponse {
@@ -31,7 +32,21 @@ interface TruckingExceptionCreateRequest {
   currency: "CZK" | "EUR" | null;
   /** The LTL leg it happened on */
   legId: string | null;
+  /** A no-show: the trip of the haulier that did not come, when more than one was ordered for it (Test Council S9-04) */
+  tripId?: string | null;
 }
+
+interface TruckingNoShowTripsResponse {
+  choice: NoShowChoice;
+}
+
+// Whom "Haulier did not come" on the consignment can name - the haulier on order, or one taken off before - for the dialog (any user; Test Council S9-04).
+export const truckingNoShowTrips = api(
+  { expose: true, auth: true, method: "GET", path: "/trucking/consignments/:id/no-show-trips" },
+  async ({ id }: { id: string }): Promise<TruckingNoShowTripsResponse> => {
+    return { choice: await exceptionService.noShowChoiceOf(requireRole(), id) };
+  },
+);
 
 // Records a delivery exception (any user); it blocks the consignment's ready to bill until closed.
 export const truckingExceptionCreate = api(
@@ -59,6 +74,23 @@ export const truckingExceptionDecide = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/exceptions/:id/decide" },
   async ({ id, ...input }: TruckingExceptionDecideRequest): Promise<TruckingExceptionResponse> => {
     return { exception: await exceptionService.decide(requireRole(), id, input) };
+  },
+);
+
+interface TruckingExceptionHaulierExtraRequest {
+  id: string;
+  /** The extra as it should be, in the trip's currency; null or 0 takes it back */
+  amount: number | null;
+  /** 3 to 500 characters */
+  reason: string;
+}
+
+// Puts right or takes back the extra a decided exception pays the haulier (manager, with a reason; Test Council
+// S11-06), while the trip's haulier invoice is not approved.
+export const truckingExceptionHaulierExtra = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/exceptions/:id/haulier-extra" },
+  async ({ id, ...input }: TruckingExceptionHaulierExtraRequest): Promise<TruckingExceptionResponse> => {
+    return { exception: await exceptionService.changeHaulierExtra(requireRole(), id, input) };
   },
 );
 

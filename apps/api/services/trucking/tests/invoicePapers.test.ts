@@ -124,7 +124,11 @@ describe("the VAT register", () => {
     const cleared = { dic: "", country: "CZ" };
     const moved = { dic: "CZ12345678", country: "SK" };
     expect(stricterIdentity(cleared, CZ)).toEqual(CZ);
-    expect(stricterIdentity(moved, CZ)).toEqual(CZ);
+    // A seat moved abroad with the Czech VAT id kept is a Czech VAT payer by itself (Test Council S7-11): today's stands, and the
+    // register's rules apply to it. (This line used to expect the approved identity, when the seat alone decided.)
+    expect(stricterIdentity(moved, CZ)).toEqual(moved);
+    expect(czechVatPayer(moved)).toBe(true);
+    expect(stricterIdentity({ dic: "SK2020123456", country: "SK" }, CZ)).toEqual(CZ);
     // Nothing kept with the approval, or nothing switched off: today's stands.
     expect(stricterIdentity(cleared, null)).toEqual(cleared);
     expect(stricterIdentity(CZ, DE)).toEqual(CZ);
@@ -154,5 +158,27 @@ describe("the VAT register", () => {
     expect(paymentReasons(ok, "19-2000145399/0800", CZ, "2026-11-28")).toEqual([expect.stringMatching(/more than 7 days before the payment/)]);
     expect(paymentReasons({ ...ok, vatUnreliable: true }, "19-2000145399/0800", CZ, "2026-11-21")).toEqual([expect.stringMatching(/unreliable VAT payer/)]);
     expect(paymentReasons({ ...ok, bankAccounts: [IBAN_DE], vatCheckedAt: null }, IBAN_DE, DE, "2026-11-27")).toEqual([]);
+  });
+});
+
+// Test Council S7-11: the VAT id's prefix decides before the seat.
+describe("a company from abroad registered for Czech VAT", () => {
+  const skWithCzVat = { dic: "CZ684123456", country: "SK" };
+  const ACCOUNT = "19-2000145399/0800";
+  const ok: VatProfile = { vatUnreliable: false, bankAccountPublished: true, bankAccounts: [ACCOUNT], blocked: false, blockReason: "", vatCheckedAt: "2026-11-20" };
+
+  it("is a Czech VAT payer: the Czech account, published account and register rules apply", () => {
+    expect(czechVatPayer(skWithCzVat)).toBe(true);
+    expect(czechVatPayer({ dic: "SK2020123456", country: "CZ" })).toBe(false);
+    // A VAT id without a prefix still goes by the seat; no seat = Czech.
+    expect(czechVatPayer({ dic: "12345678", country: "SK" })).toBe(false);
+    expect(czechVatPayer({ dic: "12345678", country: "" })).toBe(true);
+    expect(invoiceBlockReasons({ ...ok, bankAccountPublished: false }, ACCOUNT, skWithCzVat)).toEqual(["The haulier's bank account is not marked as published in the VAT register"]);
+  });
+
+  it("charges Czech VAT without being held as reverse charge expected", () => {
+    expect(vatRegimeHolds(skWithCzVat, 2100, 10000)).toEqual([]);
+    expect(vatRegimeHolds(skWithCzVat, 0, 10000)).toEqual(["No VAT on a Czech VAT payer's invoice: a manager must check the VAT before the payment"]);
+    expect(vatRegimeHolds({ dic: "SK2020123456", country: "SK" }, 2100, 10000)).toEqual(["VAT is charged by a haulier from SK (reverse charge expected): a manager must approve the payment"]);
   });
 });

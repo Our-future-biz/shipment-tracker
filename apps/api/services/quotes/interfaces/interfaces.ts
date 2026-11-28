@@ -155,6 +155,8 @@ export interface QuoteRoadPricing {
   promisedDate: string | null;
   promisedTime: string | null;
   promiseNote: string;
+  /** The sell list prices fuel by the monthly index, so the booking sets it again (Test Council S12-12); absent on a quote priced before this was recorded */
+  fuelByIndex?: boolean;
   sell: { tariffId: string; tariffName: string; tariffVersionId: string; versionNo: number; currency: "CZK" | "EUR"; total: number; totalCzk: number };
   buy: {
     haulierCustomerId: string;

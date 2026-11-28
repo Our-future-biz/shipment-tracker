@@ -29,7 +29,7 @@ const NOT_PRICED_NOTICE = "internal-not-priced";
 type Charged = Pick<TruckingConsignmentRecord, "id" | "ref" | "shipmentId" | "jobNumber" | "department" | "deliveredAt" | "serviceLevel" | "chargeableKg">;
 
 /** What the Internal tariff gives a consignment: the CZK amount, or why it could not be priced. */
-interface InternalPrice {
+export interface InternalPrice {
   amount: number;
   tariffVersionId: string | null;
   chargeableKg: number | null;
@@ -65,11 +65,17 @@ class InternalBillingService {
    * POD received on an internal consignment: its charge from the Internal tariff in the month of
    * the delivery (Prague); that month closed → the current month, as an ADJUSTMENT saying so. Not
    * priced → amount 0 and "Not priced: …" (the month cannot be closed until it is reversed).
+   * `price` is worked out by the caller BEFORE its transaction (`price()` above): rating asks Holidays, the
+   * Customer Database and the ČNB rate, and none of them is called while the job's consignments are locked
+   * (Review 4, B lock minor 1; services/lockOrder.ts).
    */
-  async chargeDelivered(tx: Tx, actor: BillingActor, c: Charged, by: string, request: RateRequest | null): Promise<void> {
+  async chargeDelivered(tx: Tx, actor: BillingActor, c: Charged, by: string, price: InternalPrice): Promise<void> {
     const companyId = actor.companyID;
-    const price = await this.price(companyId, request);
     await internalRepository.lockLedger(tx, companyId);
+    // Charged once: a consignment whose delivery charge stands (one written when the POD came in, before the charge
+    // moved to our check - Test Council S6-Q3 (b)) is not charged again.
+    const standing = unreversed(await internalRepository.chargesForConsignment(companyId, c.id, tx)).filter((r) => !r.exceptionId && !r.reversesId);
+    if (standing.length) return;
     const deliveredAt = c.deliveredAt ?? new Date();
     const own = monthOf(deliveredAt);
     const closed = new Set((await internalRepository.closedMonths(companyId, [own], tx)).map((m) => m.month));

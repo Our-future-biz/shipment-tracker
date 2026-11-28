@@ -13,9 +13,9 @@ import { servedFileType } from "../../../lib/fileType";
 import { checkUpload, documentKind, type CheckedFile } from "../lib/truckingFiles";
 import { userName } from "../lib/users";
 import { requireManager } from "../lib/roles";
-import { cleanReason } from "../lib/consignmentRules";
+import { cleanPodCheck, cleanReason } from "../lib/consignmentRules";
 import { consignmentService, owed } from "./consignment.service";
-import { consignmentRepository } from "../repositories/consignment.repository";
+import { lockJob } from "./lockOrder";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
 import { deliverDue } from "./truckingOutbox.service";
 import type { Tx } from "../db/db";
@@ -109,6 +109,9 @@ export async function insertDocument(
   return row;
 }
 
+/** The file is the POD on file, or one it replaced before. */
+export const POD_SAME_FILE = "This file is the POD already on file, or one that was replaced before: choose the corrected file";
+
 class TruckingDocumentService {
   async list(actor: Actor, consignmentId: string): Promise<TruckingDocumentItem[]> {
     const { c } = await consignmentService.load(actor.companyID, consignmentId);
@@ -124,20 +127,31 @@ class TruckingDocumentService {
     const file = checkUpload(input.fileName, input.fileBase64, kind === "POD" || kind === "ADR_DOCUMENT");
     if (kind === "POD" && (await truckingDocumentRepository.hasPod(companyId, c.id))) throw APIError.failedPrecondition(POD_ON_FILE);
     const name = await userName(actor.userID);
+    let checkTakenBack = false;
     const row = await withStoredFile(companyId, c.id, file, (key) =>
       inTx(async (tx) => {
-        if (kind === "POD") await assertNoPod(tx, companyId, c.id, POD_ON_FILE);
-        return insertDocument(tx, companyId, c.id, file, key, { kind, source: "USER", userId: actor.userID || null, name });
+        if (kind !== "POD") return insertDocument(tx, companyId, c.id, file, key, { kind, source: "USER", userId: actor.userID || null, name });
+        // The POD's own lock, then the job's consignments, then the rows (services/lockOrder.ts).
+        await assertNoPod(tx, companyId, c.id, POD_ON_FILE);
+        await lockJob(tx, companyId, c.shipmentId);
+        const doc = await insertDocument(tx, companyId, c.id, file, key, { kind, source: "USER", userId: actor.userID || null, name });
+        // A file for a POD that was stamped and checked without one: the check is made again, on the file (Review 4, M1).
+        checkTakenBack = await consignmentService.podFileArrived(tx, actor, c.id, name, { fileName: file.fileName, contentType: file.contentType, sha256: file.sha256, storageKey: key });
+        return doc;
       }),
     );
+    if (checkTakenBack) await deliverDue(c.id);
     return documentItem(row);
   }
 
   /**
    * Manager, with a reason: a consignment's POD replaced by a new file (a photo or a PDF). The old
-   * one leaves the list (kept in storage and named in the event); the stamps stay as they are.
+   * one leaves the list (kept in storage and named in the event); the stamps stay as they are. The
+   * check made on the old file does not: it is cleared, unless the manager checked the new file and
+   * sends that check with it (`podCheck`; Test Council S9-Q6). The same file again, or one replaced
+   * before, is refused: the job would be left with no live POD (S9-11).
    */
-  async replacePod(actor: Actor, documentId: string, input: { fileName: unknown; fileBase64: unknown; reason: unknown }): Promise<TruckingDocumentItem> {
+  async replacePod(actor: Actor, documentId: string, input: { fileName: unknown; fileBase64: unknown; reason: unknown; podCheck?: unknown }): Promise<TruckingDocumentItem> {
     requireManager(actor.role, "replace a POD");
     const companyId = actor.companyID;
     const old = isUuid(documentId) ? await truckingDocumentRepository.find(companyId, documentId) : null;
@@ -145,13 +159,24 @@ class TruckingDocumentService {
     if (old.kind !== "POD") throw APIError.failedPrecondition("Only a POD is replaced: upload other documents as new ones");
     const reason = cleanReason(input.reason, "the reason for replacing the POD");
     const file = checkUpload(input.fileName, input.fileBase64, true);
+    const check = input.podCheck === undefined || input.podCheck === null ? null : cleanPodCheck(input.podCheck);
+    if ((await truckingDocumentRepository.podFingerprints(companyId, old.consignmentId)).includes(file.sha256)) throw APIError.failedPrecondition(POD_SAME_FILE);
     const name = await userName(actor.userID);
-    // The POD went to the job with its stamp (consignment.service stamp "pod"): the replacement follows it there.
-    const podSent = !!(await consignmentService.load(companyId, old.consignmentId)).c.podReceivedAt;
+    const loaded = (await consignmentService.load(companyId, old.consignmentId)).c;
+    // The check sent with the replacement passes what a check of its own passes (Review 4, minor 2).
+    if (check && loaded.podReceivedAt) await consignmentService.assertReplacementCheck(companyId, old.consignmentId, old, check);
+    let podSent = false;
     const row = await withStoredFile(companyId, old.consignmentId, file, (key) =>
       inTx(async (tx) => {
+        // The POD's own lock, then the job's consignments, then the rows (the one lock order, services/lockOrder.ts).
         await truckingDocumentRepository.lockPod(tx, companyId, old.consignmentId);
+        // The job after the POD's own lock, as an upload takes them: the check taken back below settles the job's Billing (Test Council S6-04).
+        const held = await lockJob(tx, companyId, loaded.shipmentId);
+        if ((await truckingDocumentRepository.podFingerprints(companyId, old.consignmentId, tx)).includes(file.sha256)) throw APIError.failedPrecondition(POD_SAME_FILE);
         if (!(await truckingDocumentRepository.retire(tx, companyId, old.id))) throw APIError.aborted("The POD was changed by someone else. Reload and try again.");
+        // The consignment as the lock left it: whether the POD is stamped (it then went to the job) is decided
+        // here, not from a copy read before - a stamp set a moment ago is seen (Test Council S9-11).
+        const c = held.find((x) => x.id === old.consignmentId) ?? null;
         const row = await truckingDocumentRepository.insert(tx, {
           companyId,
           consignmentId: old.consignmentId,
@@ -173,16 +198,20 @@ class TruckingDocumentService {
           payload: {
             changes: { pod: { before: old.fileName, after: file.fileName } },
             reason,
-            summary: `POD replaced by a manager: ${old.fileName} → ${file.fileName}`,
+            summary: `POD replaced by a manager: ${old.fileName} → ${file.fileName}${c?.podReceivedAt && check ? "; the new file was checked with it" : ""}`,
             facts: { documentId: row.id, replacedDocumentId: old.id, kind: "POD", source: "USER", sha256: file.sha256 },
           },
         });
+        // The check was made on the old file: it is taken back, and the new one is checked again (Test Council S6-04).
+        await consignmentService.podReplaced(tx, actor, old.consignmentId, name, `${old.fileName} → ${file.fileName}`);
         // A POD already handed to the job: the new file goes there too and the old one is marked replaced (T5).
-        const c = podSent ? await consignmentRepository.find(companyId, old.consignmentId, tx) : null;
         if (c?.podReceivedAt) {
+          podSent = true;
           await truckingOutboxRepository.enqueue(tx, companyId, [
             owed(actor, c, "pod", { fileName: file.fileName, contentType: file.contentType, sha256: file.sha256, storageKey: key, stampedAt: c.podReceivedAt.toISOString(), replacesSha256: old.sha256 }),
           ]);
+          // The manager checked the new file in the same step (Test Council S9-Q6): written now, after the old check was taken back above.
+          if (check) await consignmentService.checkReplacedPodInTx(tx, actor, c.id, check, name, old);
         }
         return row;
       }),

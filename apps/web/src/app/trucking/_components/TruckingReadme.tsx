@@ -329,13 +329,20 @@ export const TruckingReadme = () => (
     <Part title="Going live: the switch, the checklist and the run sheet">
       <p>
         Trucking opens to a company only when a superadmin switches it <b>On</b> in the Trucking settings, from a <b>cut-over day</b>, for the named{" "}
-        <b>pilot people</b> (nobody named = all the company&apos;s admins, managers and users). Name everyone who books, prices road quotes or looks after
-        hauliers. Accounts Payable and the haulier role in the Customer Database follow the company. A job opened before the cut-over day finishes the old
-        way: its road transport is not booked here. Superadmins always get in, to set things up before the day.
+        <b>pilot people</b> (the whole company only when “Everyone in the company” is ticked). Name everyone who books, prices road quotes or looks after
+        hauliers, and whoever enters, approves, pays or exports haulier invoices: those are Trucking&apos;s own pages. Accounts Payable and the haulier role
+        in the Customer Database follow the company. A job opened before the cut-over day finishes the old way: its road transport is not booked here.
+        Switching Off is a pause: the pilot people and the cut-over day are kept for switching On again.
       </p>
       <p>
-        <b>Ready for the go</b>, under the switch, reads what is set up for the cut-over day: red holds the go, yellow is to look at. The run sheet below is
-        done before the day, in this order:
+        <b>Until the cut-over day only superadmins get in.</b> So the superadmins do the getting ready: they set Trucking up and they book, send and check
+        the five real orders of step 5 themselves, on the real company. Two superadmins do it together, so nobody approves their own work — a haulier is
+        prepared by one and approved by the other, and so is a buy price raised or an invoice above 50,000 CZK. Finance sees the haulier costs and
+        invoices of those orders in Accounts Payable from the moment the company is switched On, also before the day.
+      </p>
+      <p>
+        <b>Ready for the go</b>, under the switch, reads what is set up for the cut-over day — the price lists and the hauliers as they will stand on that
+        day: red holds the go, yellow is to look at. The run sheet below is done before the day, in this order:
       </p>
       <ol className="mt-0 mb-2.5 list-decimal pl-5 [&_li]:mb-1.5">
         <li>
@@ -355,11 +362,20 @@ export const TruckingReadme = () => (
           and see it in Accounts Payable and the Pohoda export. The same day runs automatically in the database tests.
         </li>
         <li>
-          <b>Five real orders</b> — one real pilot haulier runs five orders through the link from a driver&apos;s phone: confirm with plate, driver and
-          phone, upload the POD, and our team checks each POD. Ready for the go counts them.
+          <b>The switch, for the day ahead</b> — a superadmin switches the company On for the cut-over day (Monday 11.01.2027) with the pilot people.
+          Nobody but superadmins gets in before that day; the switch and the pilot desk on Ready for the go turn green, and the rest of the list is
+          worked from here. From this moment a booking onto a job opened before the cut-over day is refused, for superadmins too: the orders of the next
+          step go on new jobs.
         </li>
         <li>
-          <b>The switch</b> — with nothing red left, a superadmin switches the company On for the cut-over day (Monday 11.01.2027) with the pilot people.
+          <b>Five real orders</b> — one real pilot haulier runs five orders through the link from a driver&apos;s phone: confirm with plate, driver and
+          phone, upload the POD; a superadmin books and sends them, on new jobs, and checks each POD. Ready for the go counts them. Before the go, make
+          sure no trial consignment from the prototype sits on a live customer&apos;s job: the customer&apos;s tracking link offers every POD we
+          checked.
+        </li>
+        <li>
+          <b>The go</b> — with nothing red left on Ready for the go, the cut-over day comes and the pilot people get in. Anything still red: a superadmin
+          moves the day or switches Off (a pause; nothing is lost).
         </li>
       </ol>
       <p>

@@ -36,9 +36,16 @@ export interface DifferenceInput {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** The lines above their expected cost, with by how much (cent noise ignored). */
-export function linesAbove<L extends { invoiced: number; expected: number }>(lines: L[]): { line: L; above: number }[] {
-  return lines.map((line) => ({ line, above: round2(line.invoiced - line.expected) })).filter((x) => x.above >= 0.01);
+/** A CZK line against an EUR price may be off by the haulier's rounding (haulierInvoiceRules CONVERTED_TOLERANCE_CENTS): 1 CZK. */
+const CONVERTED_ROUNDING = 1;
+
+/**
+ * The lines above their expected cost, with by how much (cent noise ignored). A converted line (it has a `rate`) within
+ * its rounding is not above (Test Council S7-16, S11-08): the match takes it as exact, so nobody is made to recharge,
+ * claim or absorb a few hellers - a recharge would put a 0.40 CZK line on the customer's job.
+ */
+export function linesAbove<L extends { invoiced: number; expected: number; rate?: number | null }>(lines: L[]): { line: L; above: number }[] {
+  return lines.map((line) => ({ line, above: round2(line.invoiced - line.expected) })).filter((x) => x.above >= 0.01 && !(x.line.rate && x.above <= CONVERTED_ROUNDING));
 }
 
 /** The decision as asked: none when nothing is above, else one of the three (a recharge with its code). */

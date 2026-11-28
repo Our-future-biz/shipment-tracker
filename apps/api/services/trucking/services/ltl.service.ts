@@ -58,6 +58,7 @@ import { assertLtlWarehouse, type GateStampedEvent } from "../lib/warehouseLink"
 import { userName } from "../lib/users";
 import { haulierService } from "./haulier.service";
 import { consignmentService, manualSnapshot, owed, snapshotOf, stampText } from "./consignment.service";
+import { lockTripCargo } from "./lockOrder";
 import { TRIP_CONFLICT, tripService } from "./trip.service";
 import { rateService } from "./rate.service";
 import { settingsService } from "./settings.service";
@@ -363,6 +364,8 @@ class LtlService {
     const by = await userName(actor.userID);
 
     const trip = await inTx(async (tx) => {
+      // The consignments its legs carry, before the trip and its number (the one lock order, services/lockOrder.ts).
+      await consignmentRepository.lockInOrder(tx, companyId, { consignmentIds: [...new Set(legs.map((l) => l.consignmentId))] });
       const ref = await consignmentRepository.allocateRef(tx, companyId, "LCZ", truckingRefYear(new Date()));
       const row = await tripRepository.insert(tx, {
         companyId,
@@ -474,7 +477,8 @@ class LtlService {
     const by = await userName(actor.userID);
 
     await inTx(async (tx) => {
-      const locked = await tripRepository.lock(tx, companyId, trip.id);
+      // The consignments on the trip and those coming onto it, then the trip (the one lock order, services/lockOrder.ts).
+      const locked = (await lockTripCargo(tx, companyId, [trip.id], { consignmentIds: [...new Set(added.legs.map((l) => l.consignmentId))] })).trips[0];
       if (!locked || locked.cancelledAt || locked.version !== trip.version) throw APIError.aborted(TRIP_CONFLICT);
       if (!tripOpenForLegs(locked.status)) throw APIError.failedPrecondition("The truck has left: the trip's legs can no longer change");
       const removed = onTrip.filter((l) => remove.includes(l.id));
@@ -541,7 +545,8 @@ class LtlService {
     await inTx(async (tx) => {
       // The haulier's invoice lock first (an invoice save takes it too), then the trip.
       await haulierInvoiceRepository.lockHaulier(tx, companyId, trip.haulierCustomerId);
-      const locked = await tripRepository.lock(tx, companyId, trip.id);
+      // Then the trip's consignments, then the trip (the one lock order, services/lockOrder.ts).
+      const locked = (await lockTripCargo(tx, companyId, [trip.id])).trips[0];
       if (!locked || locked.cancelledAt) throw APIError.aborted(TRIP_CONFLICT);
       if (!!locked.orderSentAt !== !!trip.orderSentAt) throw APIError.aborted(TRIP_CONFLICT);
       const [use] = await haulierInvoiceRepository.targetUses(companyId, [{ kind: "TRIP", id: trip.id }], undefined, tx);
@@ -618,7 +623,8 @@ class LtlService {
     const source = haulier ? "HAULIER" : "USER";
 
     await inTx(async (tx) => {
-      const locked = await tripRepository.lock(tx, companyId, trip.id);
+      // The run's consignments, then the trip (the one lock order, services/lockOrder.ts): an arrival stamps their pick-ups.
+      const locked = (await lockTripCargo(tx, companyId, [trip.id])).trips[0];
       if (!locked || locked.cancelledAt) throw APIError.aborted(TRIP_CONFLICT);
       if (departed ? locked.departedAt : locked.arrivedAt) throw APIError.alreadyExists("Already stamped");
       const values = departed ? { departedAt: time, departedBy: by } : { arrivedAt: time, arrivedBy: by };
@@ -711,6 +717,8 @@ class LtlService {
     await inTx(async (tx) => {
       // The invoice lock of the partner that had the delivery (an invoice save takes it too).
       if (leg.haulierCustomerId) await haulierInvoiceRepository.lockHaulier(tx, companyId, leg.haulierCustomerId);
+      // Then the consignment, before its legs (the one lock order, services/lockOrder.ts).
+      await consignmentRepository.lockInOrder(tx, companyId, { consignmentIds: [c.id] });
       const [use] = await haulierInvoiceRepository.targetUses(companyId, [{ kind: "PARTNER_LEG", id: leg.id }], undefined, tx);
       if (use) throw APIError.failedPrecondition(`${c.ref} partner delivery is on haulier invoice ${use.invoiceNumber}: its price can no longer change`);
       const [now] = await legRepository.findMany(companyId, [leg.id], tx);

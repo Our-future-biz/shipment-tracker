@@ -1,5 +1,5 @@
 import { APIError } from "encore.dev/api";
-import { addDays, isRealYmd } from "../../../lib/businessDate";
+import { addDays, businessDay, isRealYmd } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import { formatDay } from "./format";
 import { normaliseBankAccount } from "./bankAccount";
@@ -209,7 +209,9 @@ export function vettedProfile(p: HaulierProfile, eurRate: number | null = null):
     licenceNo: p.licenceNo ? v.licenceNo : "",
     licenceUnlimited,
     licenceValidTo: licenceUnlimited ? null : ends.reduce<string | null>((a, b) => earlierDay(a, b), ends[0] ?? null),
-    adrCapable: v.adrCapable && p.adrCapable === true,
+    // A profile taken as approved when the approval step came in kept its ADR tick with nothing behind
+    // it (Test Council S10-12): for ADR it counts once the ADR certificate is on file, or a manager approves it.
+    adrCapable: v.adrCapable && p.adrCapable === true && (!p.approval?.legacy || (p.certificates ?? []).some((x) => x.kind === "ADR")),
     preferredLanes: v.preferredLanes.map((l, i) => ({ id: `vetted-${i}`, ...l })),
   };
 }
@@ -256,7 +258,13 @@ export const NO_PROFILE_ISSUES: HaulierIssue[] = [
  * What stands in the way of using the haulier on `today` (a Prague business day, YYYY-MM-DD).
  * Block issues keep it off trips; warn issues are shown but do not.
  */
-export function haulierIssues(p: HaulierProfile, today: string): HaulierIssue[] {
+/**
+ * `registerApplies`: whether the Czech VAT register's rules apply to the haulier - false for one a manager approved
+ * as from abroad or without a Czech VAT id (Test Council S7-10). Such a haulier is not in the register: "never
+ * checked" and "account not published" were said for ever, its status stayed "warning" and Ready for the go never
+ * counted it. An account on file is still needed for anyone (S7-01).
+ */
+export function haulierIssues(p: HaulierProfile, today: string, registerApplies = true): HaulierIssue[] {
   const issues: HaulierIssue[] = [];
   const warnUntil = addDays(today, WARN_DAYS);
   if (p.blocked) issues.push(block("blocked", p.blockReason ? `Blocked: ${p.blockReason}` : "Blocked"));
@@ -280,7 +288,9 @@ export function haulierIssues(p: HaulierProfile, today: string): HaulierIssue[] 
   }
 
   if (p.vatUnreliable) issues.push(block("vat_unreliable", "Listed as an unreliable VAT payer"));
-  if (!p.vatCheckedAt) {
+  if (!registerApplies) {
+    // Not in the Czech register: nothing to check there, and no account is "published".
+  } else if (!p.vatCheckedAt) {
     issues.push(warn("vat_check_due", "The VAT register has never been checked"));
   } else if (p.vatCheckedAt < addDays(today, -WARN_DAYS)) {
     issues.push(warn("vat_check_due", `The VAT register was last checked on ${formatDay(p.vatCheckedAt)}`));
@@ -290,10 +300,28 @@ export function haulierIssues(p: HaulierProfile, today: string): HaulierIssue[] 
   // the haulier page and Plan trip warn before the trip; transport is never held up, only payment.
   if (!(p.bankAccounts ?? []).length) {
     issues.push(warn("no_bank_account", "No bank account on file — its invoices will be blocked"));
-  } else if (!p.bankAccountPublished) {
+  } else if (registerApplies && !p.bankAccountPublished) {
     issues.push(warn("no_bank_account", "The bank account is not marked as published in the VAT register — its invoices will be blocked"));
   }
   return issues;
+}
+
+/**
+ * Why a manager cannot approve a CHANGED insurance, licence or ADR yet, or null (Test Council S7-19): the certificate of
+ * what changed must have been attached since the last approval - a renewed insurance was approved on last year's
+ * certificate, because any certificate of the kind ever attached was enough. `changed`: pendingChanges' words.
+ */
+export function renewalRefusal(p: Pick<HaulierProfile, "approval" | "certificates" | "adrCapable">, changed: readonly string[]): string | null {
+  if (!p.approval) return null;
+  const since = p.approval.at;
+  const kinds: HaulierCertificateKind[] = [
+    ...(changed.includes("insurance") ? (["INSURANCE"] as const) : []),
+    ...(changed.includes("licence") ? (["LICENCE"] as const) : []),
+    ...(changed.includes("ADR") && p.adrCapable ? (["ADR"] as const) : []),
+  ];
+  const stale = kinds.filter((kind) => !p.certificates.some((c) => c.kind === kind && c.uploadedAt > since));
+  if (!stale.length) return null;
+  return `Changed since the approval of ${formatDay(businessDay(new Date(since)))}: attach the new ${stale.map((k) => CERTIFICATE_LABELS[k]).join(", ")} first — the one on file is from before the change`;
 }
 
 export function haulierStatus(issues: HaulierIssue[]): HaulierStatus {

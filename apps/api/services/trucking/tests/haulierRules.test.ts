@@ -229,3 +229,49 @@ describe("profile save checks", () => {
     expect(() => cleanProfileInput(input({ currency: raw("USD") }), ["van"], TODAY)).toThrow("The payment currency must be CZK or EUR");
   });
 });
+
+// Test Council S10-12: a profile taken as approved when the approval step came in kept its ADR tick.
+describe("ADR of a haulier approved before the approval step", () => {
+  const adr = good({ adrCapable: true });
+  const approved = { ...adr, vetted: vettedOf(adr) };
+  const certificate = { id: "c1", kind: "ADR" as const, fileName: "adr.pdf", contentType: "application/pdf", sizeBytes: 1, sha256: "", uploadedAt: "2026-11-01T10:00:00Z", uploadedBy: "Jana" };
+
+  it("counts once its ADR certificate is on file, or a manager approved it", () => {
+    const legacy = { ...approved, approval: { at: "2026-11-01T00:00:00Z", by: "Before the approval step", legacy: true }, certificates: [] };
+    expect(vettedProfile(legacy).adrCapable).toBe(false);
+    expect(vettedProfile({ ...legacy, certificates: [certificate] }).adrCapable).toBe(true);
+    expect(vettedProfile({ ...legacy, approval: { at: "2026-11-20T10:00:00Z", by: "Jana Nováková", legacy: false } }).adrCapable).toBe(true);
+  });
+});
+
+// Test Council S7-10: the Czech VAT register's warnings are for hauliers that are in it.
+describe("a haulier that is no Czech VAT payer", () => {
+  it("is not warned about a register check or a published account, and can be ready; an account on file is still needed", () => {
+    const foreign = good({ vatCheckedAt: null, bankAccountPublished: false });
+    expect(codes(foreign)).toEqual(["vat_check_due:warn", "no_bank_account:warn"]);
+    expect(haulierIssues(foreign, TODAY, false)).toEqual([]);
+    expect(haulierStatus(haulierIssues(foreign, TODAY, false))).toBe("ok");
+    expect(haulierIssues(good({ bankAccounts: [] }), TODAY, false).map((i) => i.message)).toEqual(["No bank account on file — its invoices will be blocked"]);
+    expect(haulierIssues(good({ vatUnreliable: true }), TODAY, false).map((i) => i.code)).toEqual(["vat_unreliable"]);
+  });
+});
+
+// Test Council S7-19: a renewal is approved on its new certificate.
+describe("approving a changed insurance, licence or ADR", () => {
+  const approvedOn = "2026-06-01T08:00:00.000Z";
+  const cert = (kind: "INSURANCE" | "LICENCE" | "ADR", uploadedAt: string) => ({ id: kind, kind, fileName: `${kind}.pdf`, contentType: "application/pdf", sizeBytes: 1, sha256: "", uploadedAt, uploadedBy: "Eva" });
+  const profile = (certificates: ReturnType<typeof cert>[], adrCapable = false) => ({ approval: { at: approvedOn, by: "Jana", legacy: false }, certificates, adrCapable });
+
+  it("asks for the certificate of what changed, attached since the last approval", async () => {
+    const { renewalRefusal } = await import("../lib/haulierRules");
+    const old = [cert("INSURANCE", "2026-05-20T10:00:00.000Z"), cert("LICENCE", "2026-05-20T10:00:00.000Z")];
+    expect(renewalRefusal(profile(old), ["insurance"])).toBe("Changed since the approval of 1 Jun 2026: attach the new insurance certificate first — the one on file is from before the change");
+    expect(renewalRefusal(profile([...old, cert("INSURANCE", "2026-10-01T09:00:00.000Z")]), ["insurance"])).toBeNull();
+    // Only what changed: the licence's old certificate is fine while the licence is as approved.
+    expect(renewalRefusal(profile(old), ["preferred lanes"])).toBeNull();
+    expect(renewalRefusal(profile(old, true), ["ADR"])).toContain("ADR certificate");
+    // ADR switched off needs no certificate; a first approval is approvalRefusal's.
+    expect(renewalRefusal(profile(old, false), ["ADR"])).toBeNull();
+    expect(renewalRefusal({ approval: null, certificates: [], adrCapable: false }, ["insurance"])).toBeNull();
+  });
+});

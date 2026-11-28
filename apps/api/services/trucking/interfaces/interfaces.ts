@@ -402,6 +402,18 @@ export interface TruckingHaulierResponse {
   haulier: HaulierDetail;
 }
 
+/** What "Check the VAT register now" did (Test Council S7-09): whether anything was written, and in words. */
+export interface HaulierVatCheckOutcome {
+  /** True when the register was read and the result written: the check date moved */
+  checked: boolean;
+  message: string;
+}
+
+export interface TruckingHaulierVatCheckResponse {
+  haulier: HaulierDetail;
+  check: HaulierVatCheckOutcome;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Phase 2a: tariffs and the rate engine.
 
@@ -784,6 +796,8 @@ export interface TripCover {
   unknown: boolean;
   /** A manager's release that covers these goods */
   released: CoverRelease | null;
+  /** The haulier's approved insurance ends on this day, before the planned pick-up: the cover counts as none (Test Council S10-05) */
+  insuranceEnds?: string;
 }
 
 /**
@@ -797,7 +811,14 @@ export interface OrderCopy {
   fileName: string;
   sha256: string;
   sizeBytes: number;
+  /** The fingerprint of the PDF the haulier was sent, with its PIN and link (Test Council S9-12); null for an order sent before it was kept */
+  sentSha256: string | null;
+  /** False when the documents store was down at the send: the order went out, its copy could not be kept (Test Council S9-13) */
+  kept: boolean;
 }
+
+/** Who asked for a move of the promised day (Test Council S9-Q1): the customer, us, the haulier, or a booking mistake put right. */
+export type PromiseCause = "CUSTOMER" | "US" | "HAULIER" | "CORRECTION";
 
 /** A move of a consignment's promise after the first (Owl Council 3, D11): shown with its reason, the customer told. */
 export interface PromiseChange {
@@ -811,6 +832,10 @@ export interface PromiseChange {
   /** When someone recorded that the customer was told; null = not yet */
   toldAt: string | null;
   toldBy: string | null;
+  /** Who asked for the move (Test Council S9-Q1); left out by a move before causes were kept, and by the system's own */
+  cause?: PromiseCause | null;
+  /** True when the move made a new first promise: the customer's, or a booking mistake corrected the same day */
+  resetsFirst?: boolean;
 }
 
 export type TripStatus = "DRAFT" | "ORDERED" | "CONFIRMED" | "IN_TRANSIT" | "DONE" | "CANCELLED";
@@ -902,7 +927,16 @@ export interface PriceSnapshot {
 }
 
 /** Why a notice is on a consignment. */
-export type ConsignmentNoticeCode = "PRICE_CHANGE_AFTER_INVOICE" | "HAULIER_CREDIT" | "INTERNAL_NOT_PRICED" | "RETURNED_TO_SENDER" | "DELIVERED_ACROSS_MONTHS";
+export type ConsignmentNoticeCode =
+  | "PRICE_CHANGE_AFTER_INVOICE"
+  | "HAULIER_CREDIT"
+  | "INTERNAL_NOT_PRICED"
+  | "RETURNED_TO_SENDER"
+  | "DELIVERED_ACROSS_MONTHS"
+  // Test Council S8-Q3: a trip cancelled after the haulier confirmed it - the charges are recorded, or none
+  | "CANCELLED_AFTER_CONFIRM"
+  // Test Council S6-Q5: a job taken out of Billing by a voided POD
+  | "OUT_OF_BILLING";
 
 /** Something that needs someone's look and no state shows; it stays in Needs attention until a manager clears it. */
 export interface ConsignmentNotice {
@@ -987,6 +1021,15 @@ export interface TruckingEventItem {
   summary: string;
 }
 
+/** A haulier whose trip for this booking was cancelled or swapped away (Test Council S8-12): Plan trip does not offer it first again. */
+export interface TakenOffHaulier {
+  haulierCustomerId: string;
+  /** ISO */
+  at: string;
+  /** "Trip LCZ… with HOPI cancelled (the haulier let us down): no truck" */
+  summary: string;
+}
+
 export interface ConsignmentDetail extends ConsignmentListItem {
   /** LTL: the customer brings the goods to our warehouse (no pick-up leg) */
   selfDelivered: boolean;
@@ -1023,6 +1066,8 @@ export interface ConsignmentDetail extends ConsignmentListItem {
   version: number;
   /** Newest first */
   events: TruckingEventItem[];
+  /** The hauliers taken off this booking, newest first; [] when none (Test Council S8-12) */
+  takenOff: TakenOffHaulier[];
   permissions: {
     /** Any user, before the pick-up (Owl Council 3, D7) */
     canCancel: boolean;
@@ -1171,6 +1216,10 @@ export interface PublicTransportOrder {
   vehicle: { tractorPlate: string; trailerPlate: string; driverName: string; driverPhone: string };
   /** The stop contacts are no longer shown: 14 days after the delivery, or cancelled (Owl Council 3, C9) */
   contactsHidden: boolean;
+  /** The order was changed after it was sent: no Confirm until the new order comes (Test Council S10-01) */
+  orderChanged: boolean;
+  /** When the order shown was sent (ISO): sent back with a Confirm, so one from a page opened before a re-send is refused (S8-11) */
+  sentAt: string | null;
 }
 
 /**
@@ -1273,6 +1322,13 @@ export interface PodCheckInput {
   remarkKind?: PodRemarkKind | null;
   /** With remarks: what the POD says (3 to 1,000 characters) */
   remarks?: string | null;
+  /**
+   * Why, in a few words (3 to 500 characters; Test Council S6-Q1, S6-Q2): asked when the check says Clean although the
+   * haulier said its POD has remarks, and when a manager stamps POD received without a POD file. Kept in the history.
+   */
+  reason?: string | null;
+  /** The POD file the check was made on (Test Council S6-04): refused when another file is on record by then */
+  documentId?: string | null;
 }
 
 /** The check of a consignment's POD (null until our team checked it). */
@@ -1452,11 +1508,21 @@ export interface TruckingLinksNormalizeResult {
 // ==== Shipments → Managers: Trucking's facts by job (Council Outlay 11, step 5; POST /internal/trucking/operations-facts) ====
 
 /** What Trucking judges wrong with a consignment now. */
-export type TruckingIssueKind = "no_haulier" | "haulier_not_confirmed" | "not_picked_up" | "failed_delivery" | "exception_open" | "pod_missing";
+export type TruckingIssueKind =
+  | "no_haulier"
+  | "haulier_not_confirmed"
+  | "not_picked_up"
+  // Test Council S8-02: the worklist's same-day no-show, late and "changed after sending" reach the cockpit too.
+  | "no_show"
+  | "late"
+  | "order_changed"
+  | "failed_delivery"
+  | "exception_open"
+  | "pod_missing";
 
 export interface TruckingIssue {
   kind: TruckingIssueKind;
-  /** In Trucking's words, e.g. "Pick-up within 24 h and no trip", "Delivered 3 working days ago — POD missing" */
+  /** In Trucking's words, e.g. "Pick-up today and no trip", "Delivered 3 working days ago — POD missing" */
   text: string;
   urgent: boolean;
   /** Since when it stands: an ISO time, or the day (YYYY-MM-DD) where only the day is known (a missed pick-up); null when not known */

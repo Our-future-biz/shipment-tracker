@@ -9,7 +9,19 @@ import { truckingDocumentRepository } from "../repositories/truckingDocument.rep
 import { appendEvent } from "../repositories/event.repository";
 import type { TruckingConsignmentRecord, TruckingHaulierLinkRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { FileDownload, PublicTransportOrder, Stop } from "../interfaces/interfaces";
-import { cleanConfirmDetails, cleanHaulierPodWord, consignmentStatus, POD_DELIVERED_AT_NEEDED, stampTime, tripStatus, type ConfirmDetails } from "../lib/consignmentRules";
+import {
+  cleanConfirmDetails,
+  cleanHaulierPodWord,
+  consignmentStatus,
+  earliestDelivery,
+  haulierDeliveryTime,
+  ORDER_CHANGED_HAULIER,
+  ORDER_ON_HOLD_HAULIER,
+  ORDER_SENT_AGAIN,
+  POD_DELIVERED_AT_NEEDED,
+  tripStatus,
+  type ConfirmDetails,
+} from "../lib/consignmentRules";
 import { settingsService } from "./settings.service";
 import { ltlTripStatus } from "../lib/ltlRules";
 import { factsOf } from "../lib/consignmentView";
@@ -19,9 +31,11 @@ import { deliveryStopOf, loadingText, stopWindowText, unloadByText } from "../li
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
 import { consignmentService, owed } from "./consignment.service";
+import { lockJob } from "./lockOrder";
 import { assertNoPod, insertDocument, POD_ON_FILE_HAULIER, withStoredFile } from "./truckingDocument.service";
 import { deliverDue } from "./truckingOutbox.service";
 import { transportOrderService } from "./transportOrder.service";
+import { haulierHit } from "./screeningRead";
 
 // The haulier's page (no login): the transport order without the customer's prices, Confirm /
 // Reject once, and the POD upload. The link's token is 32 random bytes; only its SHA-256 is
@@ -62,11 +76,15 @@ export function publicOrder(o: Opened, podUploaded: boolean, conditions: { versi
       pickup: stopWindowText(c.pickup, loadingText(trip.plannedPickupDate, c.pickupTime)),
       delivery: stopWindowText(deliveryStopOf(c.delivery, c), unloadByText(c)),
     },
-    load: c.load,
+    // Without what the goods are worth: the link is often passed on to the driver by SMS, and the
+    // page never showed it, but the browser received it (Test Council S10-07). The portal sends none either.
+    load: { ...c.load, goodsValue: null, goodsValueCurrency: "CZK" },
     agreedPrice: trip.buy ? { total: trip.buy.total, currency: trip.buy.currency } : null,
     status,
     podUploaded,
     linkExpiresAt: link.expiresAt.toISOString(),
+    orderChanged: !!trip.orderChangedAt && !trip.confirmedAt,
+    sentAt: trip.orderSentAt ? trip.orderSentAt.toISOString() : null,
     conditions,
     vehicle: { tractorPlate: trip.tractorPlate, trailerPlate: trip.trailerPlate, driverName: trip.driverName, driverPhone: trip.driverPhone },
   };
@@ -80,7 +98,7 @@ export function publicOrder(o: Opened, podUploaded: boolean, conditions: { versi
 export async function recordAnswer(
   tx: Tx,
   trip: TruckingTripRecord,
-  c: TruckingConsignmentRecord | null,
+  early: TruckingConsignmentRecord | null,
   action: "CONFIRM" | "REJECT",
   who: string,
   reason: string,
@@ -88,19 +106,23 @@ export async function recordAnswer(
   details: ConfirmDetails | null = null,
 ): Promise<void> {
   const companyId = trip.companyId;
-  // The job first, as a stamp in the app takes it (consignment.service stampInTx): the haulier's Confirm and a
-  // dispatcher's Confirmed stamp at the same moment then take turns - the second is refused plainly ("already
-  // answered" / "Already stamped") - instead of locking each other in opposite order (a database deadlock).
-  if (c) await consignmentRepository.forShipmentLocked(tx, companyId, c.shipmentId);
+  // Read before any lock: the service identity may ask the auth service (no call to another service under a lock).
+  const service = action === "CONFIRM" && trip.kind === "FTL" && early ? await serviceActor(companyId) : null;
+  // The job's consignments before the trip - the one lock order of Trucking (services/lockOrder.ts; Test Council
+  // S13-01, S8-13), as every stamp, "Record confirmation…" and Cancel / Swap haulier take them: the haulier's
+  // answer and one of those at the same moment take turns, and the second is refused plainly ("already answered",
+  // "already confirmed", "changed by someone else") instead of a database deadlock. The consignment is then read as
+  // the lock left it, so a pick-up stamped a moment before is not written over as Confirmed.
+  const held = early ? await lockJob(tx, companyId, early.shipmentId) : [];
+  const c = early ? (held.find((x) => x.id === early.id) ?? early) : null;
   const now = new Date();
   const confirmedStatus = trip.kind === "FTL" ? tripStatus({ ...trip, confirmedAt: now }, c) : ltlTripStatus({ ...trip, confirmedAt: now });
   // The truck and driver the haulier gives, and its acceptance of our conditions (Owl Council 3, D27).
+  // With "not known yet" only what it did give is written: what we have already is not blanked (S10-Q3).
+  const kept = <T extends Record<string, string>>(v: T): Partial<T> => (details?.vehicleLater ? (Object.fromEntries(Object.entries(v).filter(([, x]) => x)) as Partial<T>) : v);
   const given = details
     ? {
-        tractorPlate: details.tractorPlate,
-        trailerPlate: details.trailerPlate,
-        driverName: details.driverName,
-        driverPhone: details.driverPhone,
+        ...kept({ tractorPlate: details.tractorPlate, trailerPlate: details.trailerPlate, driverName: details.driverName, driverPhone: details.driverPhone }),
         conditionsAccepted: details.conditionsVersion > 0 ? { version: details.conditionsVersion, at: now.toISOString(), by: who } : null,
       }
     : {};
@@ -108,9 +130,13 @@ export async function recordAnswer(
     action === "CONFIRM"
       ? { confirmedAt: now, confirmedVia: "LINK" as const, confirmedBy: who, status: confirmedStatus, ...given }
       : { rejectedAt: now, rejectReason: reason };
-  const row = await tripRepository.update(tx, companyId, trip.id, values, { live: true, sent: true, unanswered: true });
-  if (!row) throw APIError.failedPrecondition("This transport order was already answered");
-  if (action === "CONFIRM" && trip.kind === "FTL" && c && !c.confirmedAt) {
+  // A Confirm only of the order as it was last sent (Test Council S10-01); a rejection is taken either way.
+  const row = await tripRepository.update(tx, companyId, trip.id, values, { live: true, sent: true, unanswered: true, orderUnchanged: action === "CONFIRM" });
+  if (!row) {
+    if (action === "CONFIRM" && (await tripRepository.find(companyId, trip.id, tx))?.orderChangedAt) throw APIError.failedPrecondition(ORDER_CHANGED_HAULIER);
+    throw APIError.failedPrecondition("This transport order was already answered");
+  }
+  if (action === "CONFIRM" && trip.kind === "FTL" && c && service && !c.confirmedAt) {
     await consignmentRepository.update(
       tx,
       companyId,
@@ -119,7 +145,6 @@ export async function recordAnswer(
       { stampEmpty: "confirmed", tripId: trip.id },
     );
     // The haulier's answer reaches the job as the service identity, like the POD does; with the truck's plate it gave.
-    const service = await serviceActor(companyId);
     await truckingOutboxRepository.enqueue(tx, companyId, [
       owed(service, c, "stamp", { stamp: "confirmed", at: now.toISOString() }),
       ...(details?.tractorPlate ? [owed(service, c, "plate", { plateNumber: details.tractorPlate })] : []),
@@ -138,7 +163,9 @@ export async function recordAnswer(
       // The plate is the truck's; the driver's name and phone are not written into the history (C9).
       summary:
         action === "CONFIRM"
-          ? `Transport order ${trip.ref} confirmed by the haulier${details ? `, truck ${details.tractorPlate}${details.trailerPlate ? ` / ${details.trailerPlate}` : ""}, driver given` : ""}${
+          ? `Transport order ${trip.ref} confirmed by the haulier${
+              details?.vehicleLater ? ", truck or driver not known yet" : details ? `, truck ${details.tractorPlate}${details.trailerPlate ? ` / ${details.trailerPlate}` : ""}, driver given` : ""
+            }${
               details && details.conditionsVersion > 0 ? `; our carrier conditions v${details.conditionsVersion} accepted` : ""
             }`
           : `Transport order ${trip.ref} rejected by the haulier: ${reason}`,
@@ -154,6 +181,20 @@ export interface ConfirmInput {
   driverName?: unknown;
   driverPhone?: unknown;
   acceptConditions?: unknown;
+  conditionsVersion?: unknown;
+  orderSentAt?: unknown;
+  vehicleLater?: unknown;
+}
+
+/**
+ * Why the haulier's Confirm is not taken now, before anything is written (link and portal alike):
+ * the order changed and is not sent again yet (Test Council S10-01); the page it comes from was
+ * opened before the order was sent again (S8-11); the haulier has a sanctions hit (S10-Q1).
+ */
+export async function assertConfirmable(trip: TruckingTripRecord, input: ConfirmInput, as: { userID: string; companyID: string; role: string }): Promise<void> {
+  if (trip.orderChangedAt) throw APIError.failedPrecondition(ORDER_CHANGED_HAULIER);
+  if (typeof input.orderSentAt === "string" && trip.orderSentAt && Date.parse(input.orderSentAt) !== trip.orderSentAt.getTime()) throw APIError.failedPrecondition(ORDER_SENT_AGAIN);
+  if (await haulierHit(trip.haulierCustomerId, as)) throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
 }
 
 /** Our carrier conditions to accept at Confirm (D27); null while none are set. */
@@ -206,6 +247,7 @@ class PublicOrderService {
     const who = `${name(input.name, "Give your name", 2, MAX_NAME)} (haulier)`;
     const reason = action === "REJECT" ? name(input.reason, "Give the reason for rejecting", 3, MAX_REASON) : "";
     if (trip.confirmedAt || trip.rejectedAt) throw APIError.failedPrecondition("This transport order was already answered");
+    if (action === "CONFIRM") await assertConfirmable(trip, input, await serviceActor(trip.companyId));
     const details = action === "CONFIRM" ? cleanConfirmDetails(input, (await conditionsOf(trip.companyId))?.version ?? 0) : null;
     await inTx((tx) => recordAnswer(tx, trip, c, action, who, reason, "LINK", details));
     return this.get(token);
@@ -236,6 +278,8 @@ class PublicOrderService {
     const word = cleanHaulierPodWord(input.condition, input.remarks);
     if (!o.c.deliveredAt && !input.deliveredAt) throw APIError.invalidArgument(POD_DELIVERED_AT_NEEDED);
     const companyId = trip.companyId;
+    // A haulier with a sanctions hit hands its POD to the desk; a manager puts it in (Test Council S10-Q1).
+    if (await haulierHit(trip.haulierCustomerId, await serviceActor(companyId))) throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
     if (await truckingDocumentRepository.hasPod(companyId, o.c.id)) throw APIError.failedPrecondition(POD_ON_FILE_HAULIER);
     if (!o.c.deliveredAt) {
       const refusal = await consignmentService.stampRefusalOf(o.c, trip, o.c.pickedUpAt ? "delivered" : "pickedUp", false);
@@ -244,7 +288,9 @@ class PublicOrderService {
     const file = checkUpload(input.fileName, input.fileBase64, true);
     const receiver = typeof input.receiverName === "string" ? input.receiverName.trim().slice(0, MAX_NAME) : "";
     const now = new Date();
-    const deliveredAt = stampTime(input.deliveredAt, now);
+    // Only a delivery not stamped yet takes the haulier's time; one our dispatcher stamped keeps its stamp, and the time
+    // is not even read (Test Council S6-03: a POD sent more than 7 days after the delivery was refused for it).
+    const deliveredAt = o.c.deliveredAt ? now : haulierDeliveryTime(input.deliveredAt, now, earliestDelivery(o.c.pickedUpAt, trip.plannedPickupDate, trip.orderSentAt));
     const by = `${trip.haulierName} (haulier)`;
     // What the haulier causes is sent to the job as the service identity ("Trucking (system)");
     // the haulier is named in the events.
@@ -262,7 +308,12 @@ class PublicOrderService {
         await insertDocument(tx, companyId, o.c.id, file, key, { kind: "POD", source: "HAULIER", userId: null, name: receiver ? `${by}, received by ${receiver}` : by }, word);
         // The stamps the POD proves, in order; each one guarded, each on the row the previous one left.
         let c = (await consignmentRepository.find(companyId, o.c.id, tx))!;
-        if (!c.pickedUpAt) c = await consignmentService.stampInTx(tx, actor, c, trip, "pickedUp", deliveredAt, by, "HAULIER");
+        // The POD was stamped by a manager without a file, and the haulier's file comes now: the check made without it is
+        // taken back - our team looks at the file, and at the haulier's word on it (Review 4, M1).
+        if (c.podReceivedAt) await consignmentService.podFileArrived(tx, actor, c.id, by, { fileName: file.fileName, contentType: file.contentType, sha256: file.sha256, storageKey: key });
+        // Nobody stamped the pick-up: the POD proves it, at the delivery's time - marked so, and left out of "Picked up on time" (Test Council S9-03).
+        if (!c.pickedUpAt) c = await consignmentService.stampInTx(tx, actor, c, trip, "pickedUp", deliveredAt, by, "HAULIER", undefined, "POD");
+        // A pick-up stamped by someone else in this very moment: the delivery is never before it.
         if (!c.deliveredAt) c = await consignmentService.stampInTx(tx, actor, c, trip, "delivered", deliveredAt < c.pickedUpAt! ? c.pickedUpAt! : deliveredAt, by, "HAULIER");
         if (!c.podReceivedAt) await consignmentService.stampInTx(tx, actor, c, trip, "podReceived", now, by, "HAULIER");
       }),

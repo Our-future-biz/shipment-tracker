@@ -36,6 +36,7 @@ import { useCustomsVerdictNotices, type CustomsVerdictNotice } from "@/hooks/use
 import { useTrackingBell, useTrackingMarkRead, type TrackingBellNotice } from "@/hooks/useShipmentTracking";
 import { useTruckingBell } from "@/hooks/useTruckingBell";
 import { consignmentHref, tripHref as truckingTripHref } from "@/lib/truckingLinks";
+import { truckingBellTitle } from "@/lib/truckingBell";
 import { useCoverNotesBell, useCoverNotesMarkRead, type CoverNotesNotice } from "@/hooks/useShipmentNotes";
 import { useDocumentChangeAnswers, type DocumentChangeRequestItem } from "@/hooks/useDocumentChangeRequests";
 import { HINT, ICON_BTN_GHOST, LABEL_TEXT } from "@/styles/ui";
@@ -1049,11 +1050,12 @@ export function NotificationBell() {
           <span className="flex items-center gap-2">
             {!n.read && <span role="img" aria-label="Unread" className={`shrink-0 w-2 h-2 rounded-full ${n.urgent ? "bg-red-500" : "bg-amber-500"}`} />}
             <span className={`min-w-0 flex-1 text-[13px] truncate ${n.read ? "font-medium text-slate-500" : "font-semibold text-slate-900"}`}>
-              {n.kind === "REJECTED" ? `Rejected · ${n.tripRef}` : `Not confirmed · ${n.tripRef}`}
+              {truckingBellTitle(n.kind, n.tripRef)}
             </span>
           </span>
           <span className="text-[12px] text-slate-700 line-clamp-2">{n.text}</span>
-          <span className="block text-[11px] text-slate-400 mt-0.5">{[n.haulierName, formatTime(n.at)].filter(Boolean).join(" · ")}</span>
+          {/* A contract list ending has no moment of its own: its end date is in the text (Test Council S12-07). */}
+          <span className="block text-[11px] text-slate-400 mt-0.5">{[n.haulierName, n.kind === "SELL_LIST_ENDING" ? "" : formatTime(n.at)].filter(Boolean).join(" · ")}</span>
         </button>
       ))}
       {coverShown.length > 0 && <div className={headingClass}>To-dos on shipments you now cover</div>}

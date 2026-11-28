@@ -1,12 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Alert, Button, Checkbox, Input, Modal } from "antd";
+import { Alert, Button, Checkbox, Input, Modal, Select } from "antd";
 import { apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
 import type { ConsignmentDetail, ConsignmentUpdate } from "@/hooks/useTruckingConsignments";
 import { consignmentFormProblems, fixedDayMissing, formFromDetail, toUpdateRequest, type ConsignmentForm } from "../../_lib/consignmentForm";
 import { isVersionConflict } from "../../_lib/saveConflict";
+import { PROMISE_CAUSE_HINT, PROMISE_CAUSE_OPTIONS, type PromiseCause } from "../../_lib/promise";
 import { ConsignmentFormFields } from "../../_components/ConsignmentFormFields";
 
 interface ConsignmentEditModalProps {
@@ -26,6 +27,8 @@ export const ConsignmentEditModal = ({ c, limited, onClose, onSave }: Consignmen
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [promiseReason, setPromiseReason] = useState("");
+  // Who asked for the move (Test Council S9-Q1): the customer's, or a mistake put right the same day, makes a new first promise.
+  const [promiseCause, setPromiseCause] = useState<PromiseCause | undefined>(undefined);
   // An older Express fixed date one without its agreed day saves without it; Needs attention asks for it (mock council R24).
   const dayMissing = fixedDayMissing(c);
   // The job and quote are fixed; their checks do not apply here.
@@ -47,7 +50,10 @@ export const ConsignmentEditModal = ({ c, limited, onClose, onSave }: Consignmen
     setBusy(true);
     setRefusal(null);
     try {
-      await onSave({ ...toUpdateRequest(form, c.version, reprice), ...(askReason && promiseReason.trim() ? { promiseReason: promiseReason.trim() } : {}) });
+      await onSave({
+        ...toUpdateRequest(form, c.version, reprice),
+        ...(askReason && promiseReason.trim() ? { promiseReason: promiseReason.trim(), ...(promiseCause ? { promiseCause } : {}) } : {}),
+      });
       onClose();
     } catch (e) {
       setRefusal(isVersionConflict(e) ? `${c.ref} was changed by someone else. Close this, reload and make the change again.` : `Not saved — ${apiErrorMessage(e)}.`);
@@ -89,6 +95,18 @@ export const ConsignmentEditModal = ({ c, limited, onClose, onSave }: Consignmen
               value={promiseReason}
               onChange={(e) => setPromiseReason(e.target.value)}
             />
+            <label htmlFor="promise-cause" className="mt-1 text-[13px] font-semibold text-slate-700">
+              Who asked for the move
+            </label>
+            <Select
+              id="promise-cause"
+              allowClear
+              placeholder="Choose — left empty it counts as ours"
+              value={promiseCause}
+              options={PROMISE_CAUSE_OPTIONS}
+              onChange={(v) => setPromiseCause(v)}
+            />
+            {promiseCause && <span className="text-[12px] text-slate-600">{PROMISE_CAUSE_HINT[promiseCause]}</span>}
             <span className="text-[12px] text-slate-500">
               The first promise ({c.firstPromise ? `${formatDate(c.firstPromise.date)}${c.firstPromise.time ? ` by ${c.firstPromise.time}` : ""}` : "—"}) is kept and on-time is measured against it; a move is shown with this reason and the customer is to be told.
             </span>

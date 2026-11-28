@@ -99,7 +99,7 @@ describe("Trucking's facts for the operations cockpit", () => {
       status: "Ordered",
       pickupDate: "2026-11-18",
       deliveryDate: null,
-      issues: [{ kind: "haulier_not_confirmed", text: "Ordered, not confirmed: pick-up today", urgent: true, since: "2026-11-16T10:00:00.000Z" }],
+      issues: [{ kind: "haulier_not_confirmed", text: "Ordered, not confirmed by the haulier — pick-up today", urgent: true, since: "2026-11-16T10:00:00.000Z" }],
     });
   });
 

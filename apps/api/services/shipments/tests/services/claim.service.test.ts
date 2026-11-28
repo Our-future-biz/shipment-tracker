@@ -18,6 +18,7 @@ const claims = vi.hoisted(() => ({
   byTruckingExceptions: vi.fn(),
   byTruckingCargoException: vi.fn(),
   openCargoClaimsByShipmentIds: vi.fn(),
+  openCargoClaimUnderJobLock: vi.fn(),
 }));
 const jobs = vi.hoisted(() => ({ getByIdForCompany: vi.fn() }));
 const history = vi.hoisted(() => ({ create: vi.fn() }));
@@ -574,6 +575,16 @@ describe("a damage or shortage recorded in Trucking (Owl Council 3, S5)", () => 
     expect(await claimService.truckingCargoClaim(operator, input({ cargoState: "Incomplete" }), false)).toEqual({ claimId: "open-one", opened: false });
     expect(claims.openCargoClaimsByShipmentIds).toHaveBeenCalledWith("c1", [SHIPMENT]);
     expect(claims.insertClaim).not.toHaveBeenCalled();
+  });
+
+  it("joins the cargo claim another damage of the job opened at the same moment (Test Council S12-14)", async () => {
+    // Nothing open when first looked; with the job locked, the other one's claim is there.
+    claims.openCargoClaimsByShipmentIds.mockResolvedValue([]);
+    claims.openCargoClaimUnderJobLock.mockResolvedValueOnce({ id: "opened-meanwhile" });
+    expect(await claimService.truckingCargoClaim(operator, input(), false)).toEqual({ claimId: "opened-meanwhile", opened: false });
+    expect(claims.openCargoClaimUnderJobLock).toHaveBeenCalledWith("c1", SHIPMENT, TX);
+    expect(claims.insertClaim).not.toHaveBeenCalled();
+    expect(lines()).toEqual([]);
   });
 
   it("is opened once: a send repeated finds it, even one deleted since; told before, nothing new is opened", async () => {

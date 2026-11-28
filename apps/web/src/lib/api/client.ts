@@ -6037,9 +6037,11 @@ export namespace trucking {
             this.truckingDocumentReplacePod = this.truckingDocumentReplacePod.bind(this)
             this.truckingDocumentUpload = this.truckingDocumentUpload.bind(this)
             this.truckingExceptionClaimTarget = this.truckingExceptionClaimTarget.bind(this)
+            this.truckingNoShowTrips = this.truckingNoShowTrips.bind(this)
             this.truckingExceptionClose = this.truckingExceptionClose.bind(this)
             this.truckingExceptionCreate = this.truckingExceptionCreate.bind(this)
             this.truckingExceptionDecide = this.truckingExceptionDecide.bind(this)
+            this.truckingExceptionHaulierExtra = this.truckingExceptionHaulierExtra.bind(this)
             this.truckingExceptionList = this.truckingExceptionList.bind(this)
             this.truckingExceptionPhoto = this.truckingExceptionPhoto.bind(this)
             this.truckingFuelIndexList = this.truckingFuelIndexList.bind(this)
@@ -6113,6 +6115,7 @@ export namespace trucking {
             this.truckingPohodaExportFile = this.truckingPohodaExportFile.bind(this)
             this.truckingPohodaNotExported = this.truckingPohodaNotExported.bind(this)
             this.truckingConsignmentReturn = this.truckingConsignmentReturn.bind(this)
+            this.truckingConsignmentReturnUndo = this.truckingConsignmentReturnUndo.bind(this)
             this.truckingConsignmentStopTimes = this.truckingConsignmentStopTimes.bind(this)
             this.truckingTransportOrderCopy = this.truckingTransportOrderCopy.bind(this)
             this.truckingAccess = this.truckingAccess.bind(this)
@@ -6203,13 +6206,16 @@ export namespace trucking {
             // Construct the body with only the fields which we want encoded within the body (excluding query string or header fields)
             // Test Council X-02: the plate, the driver and "conditions accepted" go with a Confirm - the server refuses one without them
             const body: Record<string, any> = {
-                acceptConditions: params.acceptConditions,
-                action:           params.action,
-                driverName:       params.driverName,
-                driverPhone:      params.driverPhone,
-                reason:           params.reason,
-                tractorPlate:     params.tractorPlate,
-                trailerPlate:     params.trailerPlate,
+                acceptConditions:  params.acceptConditions,
+                action:            params.action,
+                conditionsVersion: params.conditionsVersion,
+                driverName:        params.driverName,
+                driverPhone:       params.driverPhone,
+                orderSentAt:       params.orderSentAt,
+                reason:            params.reason,
+                tractorPlate:      params.tractorPlate,
+                trailerPlate:      params.trailerPlate,
+                vehicleLater:      params.vehicleLater,
             }
 
             // Now make the actual call to the API
@@ -6426,6 +6432,15 @@ export namespace trucking {
             return await resp.json() as controllers.TruckingConsignmentResponse
         }
 
+        /**
+         * A return to the sender recorded by mistake is taken back (manager, with the reason; Test Council S11-07).
+         */
+        public async truckingConsignmentReturnUndo(id: string, params: controllers.TruckingConsignmentReasonRequest): Promise<controllers.TruckingConsignmentResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/return-undo`, JSON.stringify(params))
+            return await resp.json() as controllers.TruckingConsignmentResponse
+        }
+
         public async truckingConsignmentCancel(id: string, params: controllers.TruckingConsignmentReasonRequest): Promise<controllers.TruckingConsignmentResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/cancel`, JSON.stringify(params))
@@ -6563,6 +6578,15 @@ export namespace trucking {
         }
 
         /**
+         * Whom "Haulier did not come" on the consignment can name - the haulier on order, or one taken off before - for the dialog (any user; Test Council S9-04).
+         */
+        public async truckingNoShowTrips(id: string): Promise<controllers.TruckingNoShowTripsResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/consignments/${encodeURIComponent(id)}/no-show-trips`)
+            return await resp.json() as controllers.TruckingNoShowTripsResponse
+        }
+
+        /**
          * Whom "claim from the haulier" on the exception would be against - shown in the Decide dialog (any user; Test Council S9-01).
          */
         public async truckingExceptionClaimTarget(id: string): Promise<controllers.TruckingExceptionClaimTargetResponse> {
@@ -6595,6 +6619,16 @@ export namespace trucking {
         public async truckingExceptionDecide(id: string, params: controllers.TruckingExceptionDecideRequest): Promise<controllers.TruckingExceptionResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/exceptions/${encodeURIComponent(id)}/decide`, JSON.stringify(params))
+            return await resp.json() as controllers.TruckingExceptionResponse
+        }
+
+        /**
+         * Puts right or takes back the extra a decided exception pays the haulier (manager, with a reason; Test Council
+         * S11-06), while the trip's haulier invoice is not approved.
+         */
+        public async truckingExceptionHaulierExtra(id: string, params: controllers.TruckingExceptionHaulierExtraRequest): Promise<controllers.TruckingExceptionResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/trucking/exceptions/${encodeURIComponent(id)}/haulier-extra`, JSON.stringify(params))
             return await resp.json() as controllers.TruckingExceptionResponse
         }
 
@@ -6650,9 +6684,9 @@ export namespace trucking {
         /**
          * Manager: reads the Czech VAT register for the haulier now (Owl Council 3, D14 (b)).
          */
-        public async truckingHaulierVatCheck(customerId: string): Promise<interfaces.TruckingHaulierResponse> {
+        public async truckingHaulierVatCheck(customerId: string): Promise<interfaces.TruckingHaulierVatCheckResponse> {
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/hauliers/${encodeURIComponent(customerId)}/vat-check`)
-            return await resp.json() as interfaces.TruckingHaulierResponse
+            return await resp.json() as interfaces.TruckingHaulierVatCheckResponse
         }
 
         public async truckingHaulierCertificateAdd(customerId: string, params: controllers.HaulierCertificateRequest): Promise<interfaces.TruckingHaulierResponse> {
@@ -12726,6 +12760,21 @@ export namespace controllers {
          */
         acceptConditions?: boolean
 
+        /**
+         * The conditions' version the page showed: a Confirm of an older one is refused (Test Council S10-04)
+         */
+        conditionsVersion?: number
+
+        /**
+         * The order's `sentAt` the page showed: a Confirm from a page opened before a re-send is refused (S8-11)
+         */
+        orderSentAt?: string
+
+        /**
+         * "Not known yet": confirmed without the truck or the driver, which are chased before the pick-up (S10-Q3)
+         */
+        vehicleLater?: boolean
+
         session?: string
     }
 
@@ -13016,6 +13065,21 @@ export namespace controllers {
          * To confirm, once we have our own carrier conditions: they are accepted
          */
         acceptConditions?: boolean
+
+        /**
+         * The conditions' version the page showed: a Confirm of an older one is refused (Test Council S10-04)
+         */
+        conditionsVersion?: number
+
+        /**
+         * The order's `sentAt` the page showed: a Confirm from a page opened before a re-send is refused (S8-11)
+         */
+        orderSentAt?: string
+
+        /**
+         * "Not known yet": confirmed without the truck or the driver, which are chased before the pick-up (S10-Q3)
+         */
+        vehicleLater?: boolean
     }
 
     export interface PublicTransportOrderPdfResponse {
@@ -15217,6 +15281,11 @@ export namespace controllers {
          * POD received: how the POD came back (required for it; Owl Council 3, R9 · C2)
          */
         podCheck?: interfaces.PodCheckInput | null
+
+        /**
+         * A manager's reason for stamping Confirmed or Picked up although the haulier's sanctions screening found a hit (Test Council S10-Q1)
+         */
+        overrideReason?: string
     }
 
     export interface TruckingConsignmentPodCheckRequest {
@@ -15230,6 +15299,17 @@ export namespace controllers {
          * With remarks: what the POD says (3 to 1,000 characters)
          */
         remarks?: string | null
+
+        /**
+         * Why, in a few words (3 to 500 characters; Test Council S6-Q1, S6-Q2): asked when the check says Clean although the
+         * haulier said its POD has remarks, and when a manager stamps POD received without a POD file. Kept in the history.
+         */
+        reason?: string | null
+
+        /**
+         * The POD file the check was made on (Test Council S6-04): refused when another file is on record by then
+         */
+        documentId?: string | null
     }
 
     export interface TruckingConsignmentUpdateRequest {
@@ -15280,6 +15360,11 @@ export namespace controllers {
          * Why the promised delivery day moves - required when it does (Owl Council 3, D11: the first promise is kept)
          */
         promiseReason?: string
+
+        /**
+         * Who asked for the move: CUSTOMER, US, HAULIER or CORRECTION (Test Council S9-Q1); nothing = it counts against us
+         */
+        promiseCause?: string
     }
 
     export interface TruckingConsignmentIdRequest {
@@ -15321,6 +15406,12 @@ export namespace controllers {
          * Why the POD is replaced (3 to 500 characters)
          */
         reason: string
+
+        /**
+         * The manager's check of the new file. Without it the check made on the old file is cleared and the POD
+         * is "to check" again (Test Council S9-Q6).
+         */
+        podCheck?: interfaces.PodCheckInput | null
     }
 
     export interface TruckingDocumentUploadRequest {
@@ -15338,6 +15429,10 @@ export namespace controllers {
 
     export interface TruckingExceptionClaimTargetResponse {
         claim: interfaces.ExceptionClaimAgainst
+    }
+
+    export interface TruckingNoShowTripsResponse {
+        choice: interfaces.NoShowChoice
     }
 
     export interface TruckingExceptionCloseRequest {
@@ -15369,6 +15464,11 @@ export namespace controllers {
          * The LTL leg it happened on
          */
         legId: string | null
+
+        /**
+         * A no-show: the trip of the haulier that did not come, when more than one was ordered for it (Test Council S9-04)
+         */
+        tripId?: string | null
     }
 
     export interface TruckingExceptionDecideRequest {
@@ -15412,6 +15512,18 @@ export namespace controllers {
 
     export interface TruckingExceptionResponse {
         exception: interfaces.DeliveryException
+    }
+
+    export interface TruckingExceptionHaulierExtraRequest {
+        /**
+         * The extra as it should be, in the trip's currency; null or 0 takes it back
+         */
+        amount: number | null
+
+        /**
+         * 3 to 500 characters
+         */
+        reason: string
     }
 
     export interface TruckingFileResponse {
@@ -15859,6 +15971,10 @@ export namespace controllers {
         language: interfaces.DocLanguageCode
         to: string[]
         note: string
+        /**
+         * The link sent before went to the wrong person: stop every earlier link of the trip (Test Council S9-Q4)
+         */
+        stopEarlierLinks?: boolean
     }
 
     export interface TruckingTransportOrderSendResponse {
@@ -15903,9 +16019,14 @@ export namespace controllers {
         cutoverDay?: string
 
         /**
-         * The pilot people (user ids); empty = every admin, manager and user of the company.
+         * The pilot people (user ids); empty = every admin, manager and user of the company - then `everyone` must say so.
          */
         pilotUserIds?: string[]
+
+        /**
+         * On with nobody named: yes, the whole company (Test Council S13-02: never an empty list left by accident).
+         */
+        everyone?: boolean
 
         /**
          * Who of them does the finance work: haulier invoices, approvals above 50,000 CZK, Mark paid, the Pohoda export (Test Council X-Q2).
@@ -15988,6 +16109,11 @@ export namespace controllers {
          * The haulier is taken off to put another one on (FTL): the consignment is planned again
          */
         swap?: boolean
+
+        /**
+         * The haulier did not come: its no-show is recorded with this cancel or swap, on this trip (cause HAULIER; Test Council S9-04)
+         */
+        noShow?: boolean
     }
 
     export interface TruckingTripCreateFtlRequest {
@@ -19272,6 +19398,15 @@ export namespace interfaces {
         late: number
     }
 
+    /**
+     * A haulier whose trip for this booking was cancelled or swapped away (Test Council S8-12): Plan trip does not offer it first again.
+     */
+    export interface TakenOffHaulier {
+        haulierCustomerId: string
+        at: string
+        summary: string
+    }
+
     export interface ConsignmentDetail {
         /**
          * LTL: the customer brings the goods to our warehouse (no pick-up leg)
@@ -19366,6 +19501,11 @@ export namespace interfaces {
          * Newest first
          */
         events: TruckingEventItem[]
+
+        /**
+         * The hauliers taken off this booking, newest first; [] when none (Test Council S8-12)
+         */
+        takenOff: TakenOffHaulier[]
 
         permissions: {
             /**
@@ -19647,7 +19787,7 @@ export namespace interfaces {
     /**
      * Why a notice is on a consignment.
      */
-    export type ConsignmentNoticeCode = "PRICE_CHANGE_AFTER_INVOICE" | "HAULIER_CREDIT" | "INTERNAL_NOT_PRICED" | "RETURNED_TO_SENDER" | "DELIVERED_ACROSS_MONTHS"
+    export type ConsignmentNoticeCode = "PRICE_CHANGE_AFTER_INVOICE" | "HAULIER_CREDIT" | "INTERNAL_NOT_PRICED" | "RETURNED_TO_SENDER" | "DELIVERED_ACROSS_MONTHS" | "CANCELLED_AFTER_CONFIRM" | "OUT_OF_BILLING"
 
     export type ConsignmentPriceInput = {
         source: "TARIFF"
@@ -20758,6 +20898,44 @@ export namespace interfaces {
     }
 
     export type ExceptionCause = "CUSTOMER" | "HAULIER" | "US" | "UNKNOWN"
+
+    /**
+     * A haulier that was ordered to come for a consignment: whom "Haulier did not come" can name (Test Council S9-04).
+     */
+    export interface NoShowTrip {
+        tripId: string
+        /**
+         * "LCZ2026000001"
+         */
+        ref: string
+
+        haulierName: string
+        /**
+         * The pick-up day its order said
+         */
+        day: string
+
+        /**
+         * True: the trip the consignment is on now. False: a haulier taken off before (swapped or cancelled)
+         */
+        live: boolean
+
+        /**
+         * When it was taken off; null for the live one
+         */
+        cancelledAt: string | null
+    }
+
+    /**
+     * Whom a no-show on the consignment can name, or why none can be recorded.
+     */
+    export interface NoShowChoice {
+        trips: NoShowTrip[]
+        /**
+         * Why none can be recorded; null when there is one to name
+         */
+        refusal: string | null
+    }
 
     /**
      * Whom a claim on the exception would be against, or why none can be raised in Trucking.
@@ -22428,22 +22606,32 @@ export namespace interfaces {
         pickupOnTimePercent: number | null
 
         /**
-         * Transport orders sent in the period that it answered (confirmed or rejected)
+         * Transport orders sent to it in the period (Test Council S9-Q2: shown as "answered x of y sent")
+         */
+        ordersSent: number
+
+        /**
+         * Of those, the orders it answered (confirmed or rejected)
          */
         ordersAnswered: number
 
         /**
-         * Of those answered, confirmed
+         * Of those sent, never answered by the pick-up day: counted as a refusal
+         */
+        ordersNoAnswer: number
+
+        /**
+         * Confirmed, of its confirmations, rejections (also one before a re-send it then confirmed) and orders never answered
          */
         acceptedPercent: number | null
 
         /**
-         * Average hours from the send to its confirmation
+         * The usual (median) hours from the send to its confirmation
          */
         hoursToConfirm: number | null
 
         /**
-         * "Haulier did not come" exceptions raised in the period
+         * Trucks that did not come in the period, while the cause stays the haulier's (one per truck)
          */
         noShows: number
 
@@ -25808,6 +25996,16 @@ export namespace interfaces {
             at: string | null
             by: string | null
         }
+        /**
+         * The order was changed after it was sent: no Confirm or Loaded until the new order comes (Test Council S10-01)
+         */
+        orderChanged: boolean
+
+        /**
+         * When the order shown was sent (ISO): sent back with a Confirm (S8-11)
+         */
+        sentAt: string | null
+
         stamps: {
             loaded: string | null
             departed: string | null
@@ -26280,6 +26478,16 @@ export namespace interfaces {
          * The stop contacts are no longer shown: 14 days after the delivery, or cancelled (Owl Council 3, C9)
          */
         contactsHidden: boolean
+
+        /**
+         * The order was changed after it was sent: no Confirm until the new order comes (Test Council S10-01)
+         */
+        orderChanged: boolean
+
+        /**
+         * When the order shown was sent (ISO): sent back with a Confirm, so one from a page opened before a re-send is refused (S8-11)
+         */
+        sentAt: string | null
     }
 
     export interface QualityMetrics {
@@ -32216,6 +32424,20 @@ export namespace interfaces {
         by: string
         reason: string
         delivery: Stop
+        /**
+         * The trip's "order changed since it was sent" mark as it was before the return (Review 4, minor 9): an undo puts it
+         * back. Null when the order was not sent; absent on a return recorded before this was kept.
+         */
+        orderBefore?: ReturnOrderMark | null
+    }
+
+    export interface ReturnOrderMark {
+        /**
+         * ISO; null = nothing was waiting to be sent again
+         */
+        changedAt: string | null
+
+        changes: string[]
     }
 
     export interface ConditionsAcceptance {
@@ -32246,6 +32468,10 @@ export namespace interfaces {
         over: boolean
         unknown: boolean
         released: CoverRelease | null
+        /**
+         * The haulier's approved insurance ends on this day, before the planned pick-up: the cover counts as none (Test Council S10-05)
+         */
+        insuranceEnds?: string
     }
 
     /**
@@ -32259,7 +32485,21 @@ export namespace interfaces {
         fileName: string
         sha256: string
         sizeBytes: number
+        /**
+         * The fingerprint of the PDF the haulier was sent, with its PIN and link (Test Council S9-12); null for an order sent before it was kept
+         */
+        sentSha256: string | null
+
+        /**
+         * False when the documents store was down at the send: the order went out, its copy could not be kept (Test Council S9-13)
+         */
+        kept: boolean
     }
+
+    /**
+     * Who asked for a move of the promised day (Test Council S9-Q1): the customer, us, the haulier, or a booking mistake put right.
+     */
+    export type PromiseCause = "CUSTOMER" | "US" | "HAULIER" | "CORRECTION"
 
     /**
      * A move of a consignment's promise after the first (Owl Council 3, D11): shown with its reason, the customer told.
@@ -32278,6 +32518,16 @@ export namespace interfaces {
         toldAt: string | null
 
         toldBy: string | null
+
+        /**
+         * Who asked for the move (Test Council S9-Q1); left out by a move before causes were kept, and by the system's own
+         */
+        cause?: PromiseCause | null
+
+        /**
+         * True when the move made a new first promise: the customer's, or a booking mistake corrected the same day
+         */
+        resetsFirst?: boolean
     }
 
     /**
@@ -32331,6 +32581,12 @@ export namespace interfaces {
 
         mode: string
         cutoverDay: string
+        /**
+         * The company was switched On at some time (whatever its cut-over day, also when it is Off again now): what
+         * finance reads of Trucking - haulier invoices, haulier costs to expect - follows this, not `open`, so the
+         * rehearsal's orders and the unpaid invoices of a paused pilot do not drop out of Accounts Payable (Test Council S13-Q2).
+         */
+        everOn: boolean
     }
 
     /**
@@ -32471,6 +32727,17 @@ export namespace interfaces {
          * With remarks: what the POD says (3 to 1,000 characters)
          */
         remarks?: string | null
+
+        /**
+         * Why, in a few words (3 to 500 characters; Test Council S6-Q1, S6-Q2): asked when the check says Clean although the
+         * haulier said its POD has remarks, and when a manager stamps POD received without a POD file. Kept in the history.
+         */
+        reason?: string | null
+
+        /**
+         * The POD file the check was made on (Test Council S6-04): refused when another file is on record by then
+         */
+        documentId?: string | null
     }
 
     /**
@@ -32499,6 +32766,23 @@ export namespace interfaces {
 
     export interface TruckingHaulierResponse {
         haulier: HaulierDetail
+    }
+
+    /**
+     * What "Check the VAT register now" did (Test Council S7-09): whether anything was written, and in words.
+     */
+    export interface HaulierVatCheckOutcome {
+        /**
+         * True when the register was read and the result written: the check date moved
+         */
+        checked: boolean
+
+        message: string
+    }
+
+    export interface TruckingHaulierVatCheckResponse {
+        haulier: HaulierDetail
+        check: HaulierVatCheckOutcome
     }
 
     export interface TruckingKpi {
@@ -35365,7 +35649,11 @@ export interface TruckingMonthEnd {
         /** The CZK total by where the haulier invoice stands, always NONE, WAITING, APPROVED (Review 3 R3A-3) */
         byState: { state: "NONE" | "WAITING" | "APPROVED"; rows: number; czk: number }[]
     }
-    podsOut: { id: string; ref: string; jobNumber: string; customerName: string; deliveredOn: string; internal: boolean }[]
+    podsOut: { id: string; ref: string; jobNumber: string; customerName: string; deliveredOn: string; internal: boolean; podIn: boolean }[]
+    /**
+     * More consignments wait than `podsOut` lists (Test Council S11-11): the list is cut, and says so
+     */
+    podsOutCut: boolean
     trend: { week: string; delivered: number; onTimePercent: number | null; sellCzk: number; costCzk: number; marginCzk: number; marginPercent: number | null }[]
 }
 

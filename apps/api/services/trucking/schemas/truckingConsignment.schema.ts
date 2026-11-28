@@ -297,6 +297,22 @@ export interface StoredOrderCopy {
   storageKey: string;
   sha256: string;
   sizeBytes: number;
+  // Kept since Test Council step 3 (all in this JSON, no column): older copies have none of them.
+  /** The fingerprint of the PDF the haulier was sent, with its PIN and link (S9-12) */
+  sentSha256?: string;
+  /** False when the documents store was down at the send: the order went out without its copy (S9-13) */
+  kept?: boolean;
+  /** What this order said: load on, unload by (and by which hour). The haulier's scorecard measures it by these (S9-02) */
+  loadOn?: string;
+  unloadBy?: string | null;
+  unloadByTime?: string | null;
+  /** The pick-up day its scorecard counts by: lib/consignmentRules measuredLoadDay (S9-Q3 (c)) */
+  measuredLoadOn?: string;
+  /** The haulier rejected this order; kept when the order is sent again, so the rejection still counts (S9-09) */
+  rejectedAt?: string;
+  rejectReason?: string;
+  /** The haulier confirmed this order, and our own change of the order then cleared it (lib/orderCopies; Review 4, B minor 4) */
+  confirmedAt?: string;
 }
 
 /** A job a trip carries (or carried) and one of its consignments (the outbox row's consignment). */

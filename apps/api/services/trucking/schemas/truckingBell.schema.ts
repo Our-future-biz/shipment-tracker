@@ -5,7 +5,8 @@ import { tenantColumns } from "../../../lib/db/defaults";
 // The Trucking bell (Owl Council 3, M7): a transport order the haulier rejected on its link, or one
 // not confirmed by 14:00 the day before the pick-up, is a bell line for the user who sent it and
 // for the managers. The lines are worked out from the trips each time; only who has seen which
-// line is kept, so a line read once stays read.
+// line and when is kept: a line read stays read until a new event of its kind (a second rejection,
+// the pick-up day itself) makes it ring again (Test Council S8-05).
 export const truckingBellSeenTable = pgTable(
   "trucking_bell_seen",
   {

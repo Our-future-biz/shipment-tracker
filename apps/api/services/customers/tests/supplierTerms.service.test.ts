@@ -402,12 +402,16 @@ describe("the VAT register read automatically (Owl Council 3, D14 (b))", () => {
       supplierBankAccounts: ["19-2000145399/0800", "2235210247/0100"],
       supplierBankAccountsConfirmation: "Published in the Czech VAT register (read automatically)",
       supplierBankAccountsConfirmedBy: "Czech VAT register",
+      // The register's own change is nobody's (Test Council S7-07): not the manager's who happened to run the check, who
+      // was then refused as "who last changed the haulier's bank accounts".
+      supplierBankAccountsChangedByUserId: null,
+      supplierBankAccountsChangedBy: "Czech VAT register",
     });
     expect(termsSet).toHaveBeenCalledWith(
       expect.objectContaining({
         customerId: C1,
         terms: expect.objectContaining({ vatUnreliable: false, bankAccounts: ["19-2000145399/0800", "2235210247/0100"] }),
-        bankAccountsChange: expect.objectContaining({ how: "Published in the Czech VAT register (read automatically)" }),
+        bankAccountsChange: expect.objectContaining({ how: "Published in the Czech VAT register (read automatically)", byUserId: null, by: "Czech VAT register" }),
       }),
     );
   });
@@ -421,6 +425,15 @@ describe("the VAT register read automatically (Owl Council 3, D14 (b))", () => {
     written = undefined;
     const [check] = await supplierTermsService.checkRegister("co", [C1], by, async () => [{ dic: "CZ12345678", status: "reliable", accounts: [], unreliableSince: null }]);
     expect(check!.result).toBe("terms_not_set");
+    expect(written).toBeUndefined();
+  });
+
+  // Review 4, minor 1: a payer the answer does not name was reported with today as the day of its check.
+  it("reports no day of a check for a payer the register's answer does not name: nothing was written", async () => {
+    current = haulier();
+    written = undefined;
+    const [check] = await supplierTermsService.checkRegister("co", [C1], by, async () => []);
+    expect(check).toMatchObject({ result: "not_found", checkedOn: null });
     expect(written).toBeUndefined();
   });
 

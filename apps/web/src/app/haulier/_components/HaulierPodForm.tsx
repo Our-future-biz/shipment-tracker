@@ -5,7 +5,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { formatFileSize } from "@/lib/files";
 import type { PublicPod } from "@/hooks/useTruckingConsignments";
 import { POD_ACCEPT, readUpload, uploadProblem } from "@/app/trucking/_lib/uploads";
-import { POD_WORD_LABELS, deliveredAtToSend, podFormProblem, type PodWord } from "../_lib/publicOrder";
+import { POD_WORD_LABELS, deliveredAtToSend, podFormProblem, pragueTimeNote, type PodWord } from "../_lib/publicOrder";
 import { PORTAL_INPUT, PORTAL_LABEL, PORTAL_PRIMARY, PORTAL_SECONDARY } from "../_lib/portalStyles";
 import { Bi } from "./Bi";
 import { PortalCard } from "./PortalCard";
@@ -81,6 +81,11 @@ export const HaulierPodForm = ({ busy, onUpload, accept = POD_ACCEPT, withCamera
             <Bi text={{ cs: "Doručeno (den a čas)", en: "Delivered at (day and time)" }} />
           </span>
           <input type="datetime-local" required className={`${PORTAL_INPUT} min-h-11`} value={deliveredAt} onChange={(e) => setDeliveredAt(e.target.value)} />
+          {at && (
+            <span className="mt-1 block text-[13px] text-slate-500">
+              <Bi text={pragueTimeNote(at)} />
+            </span>
+          )}
         </label>
       )}
       <fieldset className="mt-3 border-0 p-0">

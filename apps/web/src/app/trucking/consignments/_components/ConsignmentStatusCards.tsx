@@ -10,6 +10,7 @@ import { SectionCard } from "@/components/SectionCard";
 import { EMPTY } from "@/styles/ui";
 import { buyLabel, marginBlocks, marginText, type ActionState } from "../../_lib/consignments";
 import { promisedText } from "../../_lib/planning";
+import { promiseCauseText } from "../../_lib/promise";
 import { TERMS } from "../../_lib/glossary";
 import { formatPsc } from "../../_lib/hauliers";
 import { formatMoney, formatQty } from "../../_lib/tariffs";
@@ -77,7 +78,8 @@ export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onA
               {c.promiseChanges.map((m) => (
                 <div key={m.at} className="flex flex-wrap items-baseline gap-x-2 text-[11px] text-slate-500">
                   <span>
-                    Moved {promiseWords(m.from, m.fromTime)} → {promiseWords(m.to, m.toTime)} · {m.reason} · {m.by}
+                    Moved {promiseWords(m.from, m.fromTime)} → {promiseWords(m.to, m.toTime)} · {m.reason}
+                    {promiseCauseText(m) ? ` (${promiseCauseText(m)})` : ""} · {m.by}
                   </span>
                   {m.toldAt ? (
                     <span className="ml-auto">customer told{m.toldBy ? ` (${m.toldBy})` : ""}</span>

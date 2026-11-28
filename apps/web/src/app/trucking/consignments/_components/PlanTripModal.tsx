@@ -23,7 +23,7 @@ import { HaulierOptionLabel } from "../../_components/HaulierOptionLabel";
 import { HaulierListError } from "../../_components/HaulierListError";
 import { HaulierRatingNote } from "../../_components/HaulierRatingNote";
 import { bestFirst, needsConfirmation, notInUseOf, pickable, pickName, ratingsOf, reasonsOf } from "../../_lib/haulierRating";
-import { BLOCKED_SHOWN, blockedLeftOut, vehicleOptions, vehicleWarning, warningsOf } from "../../_lib/planTrip";
+import { BLOCKED_SHOWN, blockedLeftOut, firstOffered, takenOffBy, vehicleOptions, vehicleWarning, warningsOf } from "../../_lib/planTrip";
 
 /** The lane of a consignment as the rate engine prices it: FTL, its level, buy side only. */
 export const planRateRequest = (c: ConsignmentDetail): RateRequest => ({
@@ -40,7 +40,9 @@ export const planRateRequest = (c: ConsignmentDetail): RateRequest => ({
   extras: {
     adr: c.load.adr,
     tailLift: c.load.tailLift,
-    avizace: c.pickup.avizaceRequired || c.delivery.avizaceRequired,
+    // The delivery notice is the consignee's, as the server prices the trip (consignment.service rateRequestOf): a
+    // pick-up contact adds no surcharge, so the hauliers' prices and their order here are the ones saved (Test Council S12-09).
+    avizace: c.delivery.avizaceRequired,
     timeWindow: !!(c.pickup.windowFrom || c.pickup.windowTo || c.delivery.windowFrom || c.delivery.windowTo),
     b2c: c.load.b2c,
     nonStackable: c.load.nonStackable,
@@ -85,7 +87,11 @@ export const PlanTripModal = ({ c, onClose, onPlan }: PlanTripModalProps) => {
   const level = result?.results[0] ?? null;
   const candidates = useMemo(() => level?.buy ?? [], [level]);
   const excluded = level?.excluded ?? [];
-  const picked = choice ?? (candidates[0]?.ownerCustomerId ?? (result ? AGREED : null));
+  // The hauliers already taken off this booking are still listed, marked, but never picked for the
+  // user: a hurried OK after "Swap haulier" booked the one that had just let us down (Test Council S8-12).
+  const takenOff = useMemo(() => takenOffBy(c.takenOff ?? []), [c.takenOff]);
+  const offered = firstOffered(candidates.map((b) => b.ownerCustomerId), takenOff);
+  const picked = choice ?? (candidates.length ? offered : result ? AGREED : null);
   const agreed = picked === AGREED;
   // Picked by name: best first. The priced candidates above keep the engine's order (preferred, then cheapest).
   // "Not in use" hauliers are left out (D16), except the one already picked, which says so (as a priced one does).
@@ -155,7 +161,8 @@ export const PlanTripModal = ({ c, onClose, onPlan }: PlanTripModalProps) => {
                 <span className="text-[12px] text-slate-500">
                   {b.tariffName} {versionLabel(b)}
                 </span>
-                {i === 0 && <Badge tone="i">Suggested</Badge>}
+                {b.ownerCustomerId === offered && <Badge tone="i">Suggested</Badge>}
+                {b.ownerCustomerId && takenOff.has(b.ownerCustomerId) && <Pill tone="amber">Taken off this booking {formatDate(takenOff.get(b.ownerCustomerId)!.at.slice(0, 10))}</Pill>}
               </span>
             </Radio>
           ))}

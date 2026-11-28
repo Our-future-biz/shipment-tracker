@@ -102,6 +102,16 @@ export const daysText = (d: number | null): string => (d == null ? "—" : `${fo
 /** "3.25 CZK/kg" / "—". */
 export const perKgText = (v: number | null): string => (v == null ? "—" : `${formatQty(v)} CZK/kg`);
 
+/**
+ * "80 % · answered 5 of 6" (Test Council S9-Q2): how many of the orders sent it answered at all, so a haulier that
+ * ignores its orders does not read "100 % of 1"; "—" when nothing was sent.
+ */
+export function acceptedText(h: Pick<HaulierScore, "acceptedPercent" | "ordersAnswered" | "ordersSent">): string {
+  if (!h.ordersSent) return "—";
+  const answered = `answered ${h.ordersAnswered} of ${h.ordersSent}`;
+  return h.acceptedPercent === null ? answered : `${formatPercent(h.acceptedPercent)} · ${answered}`;
+}
+
 /** "2 · 4 500 CZK" / "—" for claims against a haulier. */
 export const claimsText = (claims: number, claimedCzk: number): string => (claims > 0 ? `${claims} · ${formatMoney(claimedCzk, "CZK")}` : "—");
 

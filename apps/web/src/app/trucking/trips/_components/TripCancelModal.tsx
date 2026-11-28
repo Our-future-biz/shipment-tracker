@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { Input, Modal, Radio } from "antd";
+import { Checkbox, Input, Modal, Radio } from "antd";
 import type { TripCancelCause, TripDetail } from "@/hooks/useTruckingConsignments";
 import { HINT } from "@/styles/ui";
 import { TERMS } from "../../_lib/glossary";
 import { TRIP_CANCEL_CAUSES, defaultCancelCause } from "../../_lib/consignments";
+import { NO_SHOW_ON_SWAP } from "../../_lib/exceptions";
 
 interface TripCancelModalProps {
   trip: TripDetail;
@@ -13,7 +14,7 @@ interface TripCancelModalProps {
   swap: boolean;
   onClose: () => void;
   /** Rejects to keep the dialog open with what was typed (the caller reports the error). */
-  onSubmit: (req: { reason: string; cause: TripCancelCause; swap: boolean }) => Promise<unknown>;
+  onSubmit: (req: { reason: string; cause: TripCancelCause; swap: boolean; noShow?: boolean }) => Promise<unknown>;
 }
 
 // Cancel a trip or swap its haulier before the pick-up (Owl Council 3, M2 · R6, D7): any dispatcher,
@@ -24,12 +25,16 @@ export const TripCancelModal = ({ trip, swap, onClose, onSubmit }: TripCancelMod
   const [busy, setBusy] = useState(false);
   const ready = !!cause && reason.trim().length >= 3;
   const sent = !!trip.transportOrder?.sentAt;
+  // The haulier did not come (Test Council S9-04): recorded with this swap or cancel, on this trip - so it can
+  // never land on the haulier that replaces it. Offered for a full truck whose order went out, with cause Haulier.
+  const [noShow, setNoShow] = useState(false);
+  const noShowOffered = trip.kind === "FTL" && sent && cause === "HAULIER";
 
   const handleOk = async () => {
     if (!cause) return;
     setBusy(true);
     try {
-      await onSubmit({ reason: reason.trim(), cause, swap });
+      await onSubmit({ reason: reason.trim(), cause, swap, ...(noShowOffered && noShow ? { noShow: true } : {}) });
       onClose();
     } catch {
       // Reported by the caller; what was typed stays for another try.
@@ -71,6 +76,14 @@ export const TripCancelModal = ({ trip, swap, onClose, onSubmit }: TripCancelMod
             ))}
           </Radio.Group>
         </div>
+        {noShowOffered && (
+          <div className="flex flex-col gap-1">
+            <Checkbox checked={noShow} onChange={(e) => setNoShow(e.target.checked)}>
+              {NO_SHOW_ON_SWAP.label}
+            </Checkbox>
+            <span className={HINT}>{NO_SHOW_ON_SWAP.hint}</span>
+          </div>
+        )}
         <Input.TextArea
           aria-label="Reason (required)"
           autoSize={{ minRows: 3, maxRows: 6 }}

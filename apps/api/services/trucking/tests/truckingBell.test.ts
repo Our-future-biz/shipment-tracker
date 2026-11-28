@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bellLines, sellListLines, sellListsEnding, type BellTrip } from "../lib/truckingBell";
+import { bellLines, sellListLines, sellListsEnding, type BellTrip, type SellListEnding } from "../lib/truckingBell";
 import { roadDay } from "../../../lib/roadWork";
 
 const SENDER = "00000000-0000-0000-0000-0000000000a1";
@@ -42,7 +42,7 @@ describe("the Trucking bell (Owl Council 3, M7)", () => {
     expect(bellLines([trip({ plannedPickupDate: "2026-10-15" })], at("2026-10-16T05:00:00Z"), sender, new Set())[0]!.text).toMatch(/pick-up Thu 15.10. passed/);
   });
 
-  it("says nothing once confirmed or cancelled, and keeps a line read once read", () => {
+  it("says nothing once confirmed or cancelled, and keeps a line read while nothing new happened", () => {
     const day = at("2026-10-16T12:00:00Z");
     expect(bellLines([trip({ confirmedAt: sent })], day, sender, new Set())).toEqual([]);
     expect(bellLines([trip({ cancelledAt: sent })], day, sender, new Set())).toEqual([]);
@@ -69,34 +69,118 @@ describe("a customer's contract list about to end (Owl Council 3, S8)", () => {
     { id: "h1", name: "Bravo buy", side: "BUY", ownerCustomerId: "h" },
   ];
   const versions = [
-    { tariffId: "t1", validFrom: "2026-01-01", validTo: "2026-12-15" },
-    { tariffId: "t2", validFrom: "2026-01-01", validTo: "2026-12-15" },
-    { tariffId: "t2", validFrom: "2026-12-16", validTo: null },
-    { tariffId: "t3", validFrom: "2026-01-01", validTo: "2027-03-31" },
-    { tariffId: "std", validFrom: "2026-01-01", validTo: "2026-12-01" },
-    { tariffId: "h1", validFrom: "2026-01-01", validTo: "2026-12-01" },
+    { id: "v1", tariffId: "t1", validFrom: "2026-01-01", validTo: "2026-12-15" },
+    { id: "v2", tariffId: "t2", validFrom: "2026-01-01", validTo: "2026-12-15" },
+    { id: "v3", tariffId: "t2", validFrom: "2026-12-16", validTo: null },
+    { id: "v4", tariffId: "t3", validFrom: "2026-01-01", validTo: "2027-03-31" },
+    { id: "v5", tariffId: "std", validFrom: "2026-01-01", validTo: "2026-12-01" },
+    { id: "v6", tariffId: "h1", validFrom: "2026-01-01", validTo: "2026-12-01" },
   ];
+  const alfa = { tariffId: "t1", versionId: "v1", name: "Alfa 2026", customerId: "c1", endsOn: "2026-12-15", daysLeft: 18, nextFrom: null };
 
   it("finds a customer's list ending within 30 days with no next version", () => {
-    expect(sellListsEnding(tariffs, versions, "2026-11-27")).toEqual([{ tariffId: "t1", name: "Alfa 2026", customerId: "c1", endsOn: "2026-12-15", daysLeft: 18 }]);
+    expect(sellListsEnding(tariffs, versions, "2026-11-27")).toEqual([alfa]);
     expect(sellListsEnding(tariffs, versions, "2026-11-01")).toEqual([]);
   });
 
   it("is a line for the customer's sales owner and the managers, opening the tariff", () => {
-    const ending = [{ tariffId: "t1", name: "Alfa 2026", customerId: "c1", customerName: "Alfa a.s.", salesOwnerUserId: "u-sales", endsOn: "2026-12-15", daysLeft: 5 }];
-    const now = new Date("2026-12-10T08:00:00Z");
-    const mine = sellListLines(ending, { userId: "u-sales", manager: false }, new Set(), now);
+    const ending = [{ ...alfa, customerName: "Alfa a.s.", salesOwnerUserId: "u-sales", daysLeft: 5 }];
+    const mine = sellListLines(ending, { userId: "u-sales", manager: false }, new Set());
     expect(mine).toEqual([
       expect.objectContaining({
-        id: "t1:SELL_LIST_ENDING",
+        // Keyed by the version that ends (Test Council S12-06); it pinned "t1:SELL_LIST_ENDING", one key per list for good.
+        id: "v1:SELL_LIST_ENDING",
         kind: "SELL_LIST_ENDING",
         href: "/trucking/tariffs/t1",
         urgent: true,
         read: false,
         text: "Alfa a.s.'s contract list Alfa 2026 ends on 15. 12. 2026 (in 5 days) with no next version: agree its new prices, or the customer is priced at Standard",
+        // The day it ends, the same on every refresh (S12-07)
+        at: "2026-12-15T00:00:00.000Z",
       }),
     ]);
-    expect(sellListLines(ending, { userId: "u-other", manager: false }, new Set(), now)).toEqual([]);
-    expect(sellListLines(ending, { userId: "u-boss", manager: true }, new Set(["t1:SELL_LIST_ENDING"]), now)[0]!.read).toBe(true);
+    expect(sellListLines(ending, { userId: "u-other", manager: false }, new Set())).toEqual([]);
+    expect(sellListLines(ending, { userId: "u-boss", manager: true }, new Set(["v1:SELL_LIST_ENDING"]))[0]!.read).toBe(true);
+  });
+
+  it("warns again at the next ending of the same list: the line read last time does not hide it (Test Council S12-06)", () => {
+    const boss = { userId: "u-boss", manager: true };
+    const named = (e: SellListEnding[]) => e.map((x) => ({ ...x, customerName: "Alfa a.s.", salesOwnerUserId: null }));
+    // 2 Dec: the first ending is read.
+    const first = sellListLines(named(sellListsEnding(tariffs, versions, "2026-12-02")), boss, new Set());
+    expect(first.map((l) => [l.id, l.read])).toEqual([["v1:SELL_LIST_ENDING", false]]);
+    const seen = new Set(first.map((l) => l.id));
+    // A new version for the first quarter of 2027 follows the day after: no line.
+    const renewed = [...versions, { id: "v7", tariffId: "t1", validFrom: "2026-12-16", validTo: "2027-03-31" }];
+    expect(sellListsEnding(tariffs, renewed, "2026-12-02").map((e) => e.tariffId)).toEqual([]);
+    // 25 Mar 2027: the same list ends again - a new, unread, urgent line.
+    const second = sellListLines(named(sellListsEnding(tariffs, renewed, "2027-03-25").filter((e) => e.tariffId === "t1")), boss, seen);
+    expect(second.map((l) => [l.id, l.read, l.urgent])).toEqual([["v7:SELL_LIST_ENDING", false, true]]);
+  });
+
+  it("warns of days left uncovered before the next version, and keeps a line whose customer could not be read (Test Council S12-08)", () => {
+    const gap = [...versions, { id: "v8", tariffId: "t1", validFrom: "2027-01-15", validTo: null }];
+    const ending = sellListsEnding(tariffs, gap, "2026-12-10");
+    expect(ending).toEqual([{ ...alfa, daysLeft: 5, nextFrom: "2027-01-15" }]);
+    const boss = { userId: "u-boss", manager: true };
+    expect(sellListLines([{ ...ending[0]!, customerName: "Alfa a.s.", salesOwnerUserId: "u-sales" }], boss, new Set())[0]!.text).toBe(
+      "Alfa a.s.'s contract list Alfa 2026 ends on 15. 12. 2026 (in 5 days) and its next version starts only on 15. 1. 2027: bring that start forward, or the customer is priced at Standard in between",
+    );
+    // The Customer Database did not give the customer: the managers still see the list, nobody is taken for its sales owner.
+    const unknown = [{ ...alfa, customerName: "", salesOwnerUserId: null }];
+    expect(sellListLines(unknown, boss, new Set())[0]!.text).toMatch(/^The contract list Alfa 2026 ends on 15\. 12\. 2026/);
+    expect(sellListLines(unknown, { userId: "u-sales", manager: false }, new Set())).toEqual([]);
+  });
+});
+
+// Test Council S8-05: a line read once never rang again - not when the pick-up day came and the line
+// turned urgent, not when the haulier rejected the order a second time.
+describe("a bell line read before a new event rings again", () => {
+  const seenAt = (id: string, when: string) => new Map([[id, new Date(when)]]);
+
+  it("a not-confirmed line read the day before is unread again on the pick-up day", () => {
+    const monday = trip();
+    // Read on Friday afternoon; still read on Sunday.
+    const read = seenAt("t1:NOT_CONFIRMED", "2026-10-16T12:30:00Z");
+    expect(bellLines([monday], at("2026-10-16T13:00:00Z"), sender, read)[0]).toMatchObject({ urgent: false, read: true });
+    expect(bellLines([monday], { ...at("2026-10-18T13:00:00Z"), workingDay: false }, sender, read)[0]).toMatchObject({ urgent: false, read: true });
+    // Monday 07:00 Prague: urgent, and it rings again.
+    expect(bellLines([monday], at("2026-10-19T05:00:00Z"), sender, read)[0]).toMatchObject({ urgent: true, read: false });
+    // Read on the day itself, it stays read.
+    expect(bellLines([monday], at("2026-10-19T08:00:00Z"), sender, seenAt("t1:NOT_CONFIRMED", "2026-10-19T05:10:00Z"))[0]).toMatchObject({ urgent: true, read: true });
+  });
+
+  it("a second rejection after the order was sent again is a new line to read", () => {
+    const first = trip({ rejectedAt: new Date("2026-10-15T09:00:00Z"), rejectReason: "No truck free" });
+    const read = seenAt("t1:REJECTED", "2026-10-15T09:30:00Z");
+    expect(bellLines([first], at("2026-10-15T10:00:00Z"), sender, read)[0]!.read).toBe(true);
+    const second = trip({ orderSentAt: new Date("2026-10-15T11:00:00Z"), rejectedAt: new Date("2026-10-16T07:00:00Z"), rejectReason: "Driver ill" });
+    expect(bellLines([second], at("2026-10-16T08:00:00Z"), sender, read)[0]).toMatchObject({ kind: "REJECTED", read: false });
+  });
+
+  it("an order sent again after it was read as not confirmed is chased anew", () => {
+    const read = seenAt("t1:NOT_CONFIRMED", "2026-10-16T12:30:00Z");
+    const resent = trip({ orderSentAt: new Date("2026-10-16T13:00:00Z") });
+    expect(bellLines([resent], at("2026-10-16T13:30:00Z"), sender, read)[0]).toMatchObject({ read: false });
+  });
+});
+
+// Review 4, C minor 4: the same line twice in one "read" request answered a raw database error.
+describe("bell lines marked as seen", () => {
+  it("are sent to the database once each, whatever the letter case of the id", async () => {
+    const { bellLinesOnce } = await import("../lib/truckingBell");
+    const id = "7B0E4D53-08A5-4E5E-9A0B-0E2F6A1F1C01";
+    expect(
+      bellLinesOnce([
+        { tripId: id, kind: "REJECTED" },
+        { tripId: id.toLowerCase(), kind: "REJECTED" },
+        { tripId: id, kind: "NOT_CONFIRMED" },
+        { tripId: id, kind: "REJECTED" },
+      ]),
+    ).toEqual([
+      { tripId: id.toLowerCase(), kind: "REJECTED" },
+      { tripId: id.toLowerCase(), kind: "NOT_CONFIRMED" },
+    ]);
+    expect(bellLinesOnce([])).toEqual([]);
   });
 });

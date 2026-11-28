@@ -42,9 +42,19 @@ export interface VatIdentity {
  */
 export function czechVatPayer(party: VatIdentity | null): boolean {
   if (!party || (!party.dic.trim() && !party.country.trim())) return true;
+  if (!party.dic.trim()) return false;
+  return vatCountry(party) === "CZ";
+}
+
+/**
+ * The country a haulier with a VAT id pays its VAT in (Test Council S7-11): the VAT id's own prefix first - a
+ * company from abroad registered for Czech VAT (CZ…) is in the Czech register and we are liable for its VAT like
+ * any Czech payer's - and the seat's country only for a VAT id without a prefix; CZ when neither says.
+ */
+export function vatCountry(party: VatIdentity): string {
   const dic = party.dic.trim().toUpperCase();
-  if (!dic) return false;
-  return (party.country.trim().toUpperCase() || dic.slice(0, 2) || "CZ").slice(0, 2) === "CZ";
+  const prefix = /^[A-Z]{2}/.test(dic) ? dic.slice(0, 2) : "";
+  return (prefix || party.country.trim().toUpperCase() || "CZ").slice(0, 2);
 }
 
 const shownIdentity = (p: VatIdentity) => {
@@ -199,6 +209,8 @@ export interface LineClaimState {
   currency: string;
   /** Of `owed`, what was above the expected cost and "claimed back from the haulier" at the approval (Test Council S11-Q1 (b)); 0 when none */
   claimedBack?: number;
+  /** What credit notes entered but not approved yet would give back on the line (Test Council S7-13): owed until a manager approves them */
+  waiting?: number;
 }
 
 /**
@@ -206,8 +218,10 @@ export interface LineClaimState {
  * haulier" (Test Council S11-Q1 (b)): the haulier owes it back, as it owes an accepted claim - Mark paid
  * warns, and the credit note for exactly it approves itself. 0 for any other decision.
  */
-export const claimedBackOnLine = (l: { invoiced: number; expected: number }, decision: { action: string } | null | undefined): number => {
+export const claimedBackOnLine = (l: { invoiced: number; expected: number; rate?: number | null }, decision: { action: string } | null | undefined): number => {
   const above = Math.round((l.invoiced - l.expected) * 100) / 100;
+  // A converted line within its rounding was never "above" (differenceDecision linesAbove; Test Council S7-16): nothing is owed back on it.
+  if (l.rate && cents(above) <= CONVERTED_TOLERANCE_CENTS) return 0;
   return decision?.action === "CLAIM" && above >= 0.01 ? above : 0;
 };
 
@@ -287,7 +301,11 @@ export function claimPayReasons(lines: LineClaimState[] | null): string[] {
     ...lines.filter((l) => l.open > 0).map((l) => `A claim of ${amountText(l.open, l.openCurrency)} on ${l.ref} is open in the job's claims file: wait for its answer before paying`),
     ...lines
       .filter((l) => l.owed > 0)
-      .map((l) => `A credit of ${amountText(l.owed, l.currency)} is owed for ${l.ref} (${owedWhy(l)}): enter the haulier's credit note, or pay the invoice less it`),
+      .map((l) =>
+        (l.waiting ?? 0) > 0
+          ? `A credit of ${amountText(l.owed, l.currency)} is owed for ${l.ref} (${owedWhy(l)}): its credit note of ${amountText(l.waiting ?? 0, l.currency)} is entered but not approved yet — a manager approves it first, or pay the invoice less the credit`
+          : `A credit of ${amountText(l.owed, l.currency)} is owed for ${l.ref} (${owedWhy(l)}): enter the haulier's credit note, or pay the invoice less it`,
+      ),
   ];
 }
 
@@ -304,29 +322,46 @@ export interface PodProof {
   podReceivedAt: Date | null;
   podCheckedAt: Date | null;
   openExceptions: number;
+  /**
+   * Set for a consignment an LTL pick-up run brought in (Test Council S6-02): its proof is our warehouse's gate-in,
+   * not a POD - `gateInAt` null while the warehouse has not gated the goods in. `openExceptions` then counts the
+   * exceptions recorded on its pick-up leg.
+   */
+  pickup?: { gateInAt: Date | null };
+  /** POD received is stamped but no POD file is on record - a manager's stamp without one (Test Council S6-Q2 (c)) */
+  noFile?: boolean;
 }
 
 /**
  * Why a line's trip or partner delivery is not proven to us yet (Owl Council 3, D12; F3 · H3 · C1): a
  * consignment's POD not in, or not checked by our team, or one of its delivery exceptions open. Like
  * the other holds, it stops the invoice approving itself; a manager may approve the payment anyway,
- * with the reason. A pick-up run or line haul has none: our warehouse's gate-in is its proof.
+ * with the reason. A pick-up run waits for our warehouse's gate-in of every consignment it carried and for the
+ * exceptions recorded on its pick-ups (Test Council S6-02); a line haul has none (it cannot leave before the gate-in).
  */
 export function podHolds(consignments: PodProof[]): string[] {
   const out: string[] = [];
   for (const c of [...consignments].sort((a, b) => a.ref.localeCompare(b.ref))) {
-    if (!c.podReceivedAt) out.push(NO_POD(c.ref));
+    // A pick-up run is proven by our warehouse's gate-in of what it carried, never by the haulier's own "Arrived" (Test Council S6-02).
+    if (c.pickup) {
+      if (!c.pickup.gateInAt) out.push(NO_GATE_IN(c.ref));
+    } else if (!c.podReceivedAt) out.push(NO_POD(c.ref));
     else if (!c.podCheckedAt) out.push(POD_UNCHECKED(c.ref));
+    // A POD stamped with no file to look at never lets the invoice approve itself (Test Council S6-Q2 (c)).
+    else if (c.noFile) out.push(NO_POD_FILE(c.ref));
     if (c.openExceptions > 0) out.push(EXCEPTION_OPEN(c.ref));
   }
-  return out;
+  // A consignment on two lines of one invoice (its pick-up run and its delivery run) says a shared reason once.
+  return [...new Set(out)];
 }
 
+const NO_GATE_IN = (ref: string) => `${ref}: our warehouse has not gated the goods in yet: a manager must approve the payment`;
+const NO_POD_FILE = (ref: string) => `${ref}: POD received was stamped without a POD file on record: a manager must approve the payment`;
 const NO_POD = (ref: string) => `${ref}: no POD is in yet: a manager must approve the payment`;
 const POD_UNCHECKED = (ref: string) => `${ref}: our team has not checked the POD yet: a manager must approve the payment`;
 const EXCEPTION_OPEN = (ref: string) => `${ref}: a delivery exception is open: a manager must approve the payment`;
 
-const POD_HOLD = /: (no POD is in yet|our team has not checked the POD yet|a delivery exception is open): a manager must approve the payment$/;
+const POD_HOLD = /: (no POD is in yet|our team has not checked the POD yet|a delivery exception is open|our warehouse has not gated the goods in yet|POD received was stamped without a POD file on record): a manager must approve the payment$/;
 
 /** Whether a hold reason is one of the POD's (podHolds): those are read again from the consignments, never trusted as saved. */
 export const isPodHold = (hold: string): boolean => POD_HOLD.test(hold);
@@ -358,6 +393,16 @@ export const POD_CHANGED = "The POD or the delivery exceptions of this invoice c
 export function podPayReasons(consignments: PodProof[], heldAtApproval: readonly string[]): string[] {
   const out: string[] = [];
   for (const c of [...consignments].sort((a, b) => a.ref.localeCompare(b.ref))) {
+    // A pick-up run's consignment: the gate-in taken back by our warehouse since the approval (Test Council S6-02).
+    if (c.pickup) {
+      if (!c.pickup.gateInAt && !heldAtApproval.includes(NO_GATE_IN(c.ref))) {
+        out.push(`${c.ref}: our warehouse took its gate-in back after the approval: wait for the gate-in before paying`);
+      }
+      if (c.openExceptions > 0 && !heldAtApproval.includes(EXCEPTION_OPEN(c.ref))) {
+        out.push(`${c.ref}: an exception on its pick-up was opened after the approval: wait for a manager's decision on it before paying`);
+      }
+      continue;
+    }
     const before = heldAtApproval.includes(NO_POD(c.ref)) ? 2 : heldAtApproval.includes(POD_UNCHECKED(c.ref)) ? 1 : 0;
     const now = !c.podReceivedAt ? 2 : !c.podCheckedAt ? 1 : 0;
     if (now > before) {
@@ -399,6 +444,75 @@ export function paperHolds(p: { hasCopy: boolean; duzp: string | null; vatPayer:
   if (p.grossCzk === null) out.push(NO_RATE);
   else if (cents(p.grossCzk) > cents(SECOND_PERSON_ABOVE_CZK)) out.push(SECOND_PERSON);
   return out;
+}
+
+/**
+ * Why an approved invoice should not be paid yet on its own papers (Test Council S6-09 (b)): one approved before the copy
+ * and the DUZP were asked for has neither on file, and nothing said so before it was paid.
+ */
+export function paperPayReasons(p: { hasCopy: boolean; duzp: string | null; vatPayer: boolean }): string[] {
+  const out: string[] = [];
+  if (!p.hasCopy) out.push("No copy of the invoice is on file: have the paper in hand before paying");
+  if (p.vatPayer && !p.duzp) out.push("No DUZP (date of taxable supply) is on file for this VAT payer's invoice: check it on the paper before paying");
+  return out;
+}
+
+/**
+ * Whether a save changes anything a person typed (Test Council S6-08): "Check again" sends the invoice back exactly as
+ * it is, and must not make whoever pressed it one of those who entered it - they may then no longer approve it, and
+ * with two managers two curious clicks left nobody to approve. A new copy, a figure, a day, the account or a line
+ * changed is an entry.
+ */
+export function sameAsSaved(
+  clean: CleanInvoice,
+  saved: { invoiceNumber: string; issueDate: string; statedDueDate: string | null; receivedOn: string | null; duzp: string | null; currency: string; totalNet: number; vatAmount: number; totalGross: number; bankAccount: string },
+  lines: { targetKind: string; targetId: string; invoiced: number; note: string }[],
+): boolean {
+  const header =
+    clean.invoiceNumber === saved.invoiceNumber &&
+    clean.issueDate === saved.issueDate &&
+    (clean.dueDate ?? null) === (saved.statedDueDate ?? null) &&
+    (saved.receivedOn === null || clean.receivedOn === saved.receivedOn) &&
+    (clean.duzp ?? null) === (saved.duzp ?? null) &&
+    clean.currency === saved.currency &&
+    cents(clean.totalNet) === cents(saved.totalNet) &&
+    cents(clean.vatAmount) === cents(saved.vatAmount) &&
+    cents(clean.totalGross) === cents(saved.totalGross) &&
+    clean.bankAccount === saved.bankAccount;
+  if (!header || clean.lines.length !== lines.length) return false;
+  const savedOf = new Map(lines.map((l) => [`${l.targetKind}:${l.targetId}`, l]));
+  return clean.lines.every((l) => {
+    const s = savedOf.get(`${l.targetKind}:${l.targetId}`);
+    return !!s && cents(s.invoiced) === cents(l.invoiced) && (s.note ?? "") === l.note;
+  });
+}
+
+/**
+ * The hold of an invoice whose amounts were changed after it was first saved (Review 4, M2). Entry is blind (Test Council
+ * S6-Q4 (b)), but once saved the page shows what we expect and the difference: a user could then "correct" 18,900 to the
+ * expected 18,000, and the exact match approved itself with the copy on file saying 18,900. A day, the DUZP, the number
+ * or the account put right may still approve itself; an amount may not. Kept on the invoice through later saves.
+ */
+export const AMOUNTS_CORRECTED = "The amounts were corrected after the invoice was first saved: a manager must approve the payment, against the copy";
+
+/**
+ * Whether a save changes an amount of an invoice already saved with its lines (Review 4, M2): a line's amount, the
+ * lines themselves, or the net, VAT or gross total. An invoice saved without lines yet (a draft) has shown nothing to
+ * match: its first amounts are an entry, not a correction.
+ */
+export function amountsChanged(
+  clean: Pick<CleanInvoice, "totalNet" | "vatAmount" | "totalGross" | "lines">,
+  saved: { totalNet: number; vatAmount: number; totalGross: number },
+  lines: { targetKind: string; targetId: string; invoiced: number }[],
+): boolean {
+  if (!lines.length) return false;
+  if (cents(clean.totalNet) !== cents(saved.totalNet) || cents(clean.vatAmount) !== cents(saved.vatAmount) || cents(clean.totalGross) !== cents(saved.totalGross)) return true;
+  if (clean.lines.length !== lines.length) return true;
+  const savedOf = new Map(lines.map((l) => [`${l.targetKind}:${l.targetId}`, l.invoiced]));
+  return clean.lines.some((l) => {
+    const was = savedOf.get(`${l.targetKind}:${l.targetId}`);
+    return was === undefined || cents(was) !== cents(l.invoiced);
+  });
 }
 
 /** Why a manager may not approve the payment yet: the copy, and a VAT payer's DUZP (F7); null when it may. */
@@ -449,7 +563,8 @@ export function vatRegimeHolds(party: HaulierVatParty | null, vatAmount: number,
   if (!party) return ["The haulier's VAT details could not be read: a manager must check the VAT before the payment"];
   const vat = cents(vatAmount);
   const dic = party.dic.trim().toUpperCase();
-  const country = (party.country.trim().toUpperCase() || dic.slice(0, 2) || "CZ").slice(0, 2);
+  // By the VAT id's prefix first: a company from abroad with a Czech VAT id charges Czech VAT (Test Council S7-11).
+  const country = vatCountry(party);
   if (!dic) return vat !== 0 ? ["VAT is charged but the haulier has no VAT id: a manager must approve the payment"] : [];
   if (country === "CZ") {
     if (vat === 0) return ["No VAT on a Czech VAT payer's invoice: a manager must check the VAT before the payment"];
@@ -571,6 +686,9 @@ const money = (v: unknown, what: string): number => {
   return fromCents(cents(v));
 };
 
+/** How far (in cents) a printed gross total may be off net + VAT: a total rounded to whole crowns, or to the cent in EUR (Test Council S6-06). */
+export const GROSS_ROUNDING_CENTS: Record<"CZK" | "EUR", number> = { CZK: 50, EUR: 1 };
+
 export interface CleanInvoice {
   invoiceNumber: string;
   invoiceNumberKey: string;
@@ -608,7 +726,9 @@ export function cleanInvoiceInput(input: Omit<HaulierInvoiceInput, "haulierCusto
   const totalNet = money(input.totalNet, "The net total");
   const vatAmount = money(input.vatAmount, "The VAT amount");
   const totalGross = money(input.totalGross, "The gross total");
-  if (cents(totalNet) + cents(vatAmount) !== cents(totalGross)) {
+  // As printed: a Czech invoice's total is often rounded to whole crowns ("zaokrouhlení"), so the gross may be off the
+  // net plus VAT by the rounding and no more (Test Council S6-06). The three figures are kept as the paper has them.
+  if (Math.abs(cents(totalGross) - cents(totalNet) - cents(vatAmount)) > GROSS_ROUNDING_CENTS[input.currency]) {
     throw bad(`The gross total ${totalGross.toFixed(2)} is not the net total plus VAT (${fromCents(cents(totalNet) + cents(vatAmount)).toFixed(2)})`);
   }
   const lines = raw.map((l, i): HaulierInvoiceLineInput => {

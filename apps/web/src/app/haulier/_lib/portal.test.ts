@@ -89,3 +89,18 @@ describe("portal users (app side)", () => {
     expect(portalUserProblem({ name: "Jan", email: "jan@haulier.cz" })).toBeNull();
   });
 });
+
+describe("Loaded waits for the Confirm, and for the new order after a change (Test Council S10-15, S10-01)", () => {
+  const at = () => "08:30";
+  const stamps = { loaded: null, departed: null, arrived: null };
+  const awaiting = { confirmation: { status: "AWAITING" as const, at: null, by: null }, stamps };
+  const confirmed = { confirmation: { status: "CONFIRMED" as const, at: "2026-10-14T09:00:00Z", by: "Eva" }, stamps };
+
+  it("says why Loaded is not offered", () => {
+    expect(stampProblem(awaiting, "LOADED", at)?.en).toBe("Confirm the order first.");
+    expect(stampProblem(confirmed, "LOADED", at)).toBeNull();
+    expect(stampProblem({ ...confirmed, orderChanged: true }, "LOADED", at)?.en).toMatch(/This order was changed/);
+    // Departed and Arrived keep their own rules.
+    expect(stampProblem(awaiting, "DEPARTED", at)).toBeNull();
+  });
+});

@@ -78,7 +78,20 @@ export function tripCancelState(trip: Pick<TripDetail, "status" | "kind">): Acti
 /** The cause the dialog starts with: the haulier's, when it turned the transport order down. */
 export const defaultCancelCause = (trip: Pick<TripDetail, "transportOrder">): TripCancelCause | null => (trip.transportOrder?.rejectedAt ? "HAULIER" : null);
 
-export const OWN_MARGIN_TEXT = "You booked it or planned its trip: another manager approves it (nobody approves their own margin)";
+export const OWN_MARGIN_TEXT = "You booked it, planned its trip or last changed its price: another manager approves it (nobody approves their own margin)";
+
+/**
+ * Why nothing moves a changed order on (Test Council S10-01): the new send runs the ADR, cover and
+ * screening checks on the order as it now reads, and the haulier confirms that one.
+ */
+export const ORDER_CHANGED_TEXT = "Changed after it was sent — record it as sent again first";
+
+/**
+ * The haulier's sanctions hit as Needs attention says it ("Bravo Trans: its sanctions screening found
+ * a match"), or null: Picked up is then a manager's stamp, with the reason (Test Council S10-Q1).
+ */
+export const haulierHitText = (needsAttention: readonly string[]): string | null =>
+  needsAttention.find((r) => !r.startsWith("Customer:") && /: its sanctions screening found a (possible )?match$/.test(r)) ?? null;
 
 /** The main road of a consignment, in order; Cancelled is a side state shown apart. */
 export const CONSIGNMENT_FLOW: Exclude<ConsignmentStatus, "CANCELLED">[] = [
@@ -296,7 +309,7 @@ export interface ConsignmentActions {
   voidConfirmation: boolean;
 }
 
-type ActionTrip = Pick<TripDetail, "status" | "haulierStatus" | "haulierIssues" | "transportOrder"> | null;
+type ActionTrip = (Pick<TripDetail, "status" | "haulierStatus" | "haulierIssues" | "transportOrder"> & Partial<Pick<TripDetail, "orderChanged">>) | null;
 
 /** What a consignment allows now, by its status, trip, margin and the user's permissions (from the server). */
 export function consignmentActions(
@@ -321,12 +334,15 @@ export function consignmentActions(
   };
   const order = orderState();
 
+  // A sent order that changed waits for its new send: no confirmation, no pick-up (Test Council S10-01).
+  const orderChanged = liveTrip && !!trip.orderChanged;
+
   let recordConfirmation = no(RECORD_ORDER_FIRST);
-  if (c.status === "ORDERED") recordConfirmation = yes;
+  if (c.status === "ORDERED") recordConfirmation = orderChanged ? no(ORDER_CHANGED_TEXT) : yes;
   else if (rank >= statusRank("CONFIRMED")) recordConfirmation = no("Already confirmed");
 
   let pickedUpState = no(RECORD_ORDER_FIRST);
-  if (c.status === "ORDERED" || c.status === "CONFIRMED") pickedUpState = yes;
+  if (c.status === "ORDERED" || c.status === "CONFIRMED") pickedUpState = orderChanged ? no(ORDER_CHANGED_TEXT) : yes;
   else if (pickedUp) pickedUpState = no("Already stamped");
 
   let delivered = no("Stamp Picked up first");

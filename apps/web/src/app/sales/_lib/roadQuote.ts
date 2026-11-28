@@ -57,6 +57,27 @@ export function roadInputDefaults(data: SalesQuoteData): QuoteRoadInput {
   };
 }
 
+/** What of a customer's site the Road transport card reads. */
+type RoadSite = { id: string; tailLiftNeeded?: boolean; avizaceName?: string; avizacePhone?: string };
+
+/**
+ * The road input with a site picked for one end (`postcode` as the card shows it): a site marked "Tail lift
+ * needed" ticks the tail lift, and a delivery site with someone to call before arrival ticks the delivery
+ * notice - as the Trucking booking form does from the same site (Test Council S12-15). The quote was sent
+ * without the surcharge, and its booking was then refused for an extra "the quote does not include". Only the
+ * delivery site ticks the notice: a pick-up contact costs nothing. Ticked when the site is picked, never
+ * unticked - the seller may still take it off. No site (cleared): the end keeps its postcode and the extras.
+ */
+export function roadWithSite(road: QuoteRoadInput, end: "from" | "to", site: RoadSite | undefined, postcode: string): QuoteRoadInput {
+  if (!site) return end === "from" ? { ...road, fromSiteId: null } : { ...road, toSiteId: null };
+  const extras = {
+    ...road.extras,
+    tailLift: road.extras.tailLift || !!site.tailLiftNeeded,
+    avizace: road.extras.avizace || (end === "to" && (!!site.avizaceName || !!site.avizacePhone)),
+  };
+  return end === "from" ? { ...road, fromSiteId: site.id, fromPostcode: postcode, extras } : { ...road, toSiteId: site.id, toPostcode: postcode, extras };
+}
+
 /** A Czech postcode as typed ("110 00", "11000") as its 5 digits; null when it is not one. */
 export function pscOf(typed: string): string | null {
   const compact = typed.replace(/\s/g, "");

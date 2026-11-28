@@ -247,11 +247,12 @@ async function confirmedOrder(w: World, haulierId: string) {
   const booked = await consignmentService.create(w.dispatcher, booking(w, pickupDate));
   const { trip } = await tripService.createFtl(w.dispatcher, { consignmentId: booked.id, haulierCustomerId: haulierId, vehicleTypeCode: null, price: agreedBuy });
   const sent = await transportOrderService.send(w.dispatcher, trip.id, { pickupPin: null, language: "both", to: [], note: "" });
-  await publicOrderService.respond(sent.haulierLink!.split("/").pop()!, confirmOnLink);
+  const token = sent.haulierLink!.split("/").pop()!;
+  await publicOrderService.respond(token, confirmOnLink);
   const row = await consignmentRow(booked.id);
   expect(row).toMatchObject({ status: "CONFIRMED" });
   expect(row.confirmedAt).not.toBeNull();
-  return { id: booked.id, tripId: trip.id, pickupDate, row };
+  return { id: booked.id, tripId: trip.id, pickupDate, row, token };
 }
 
 // ---- the edits --------------------------------------------------------------------------------------
@@ -280,7 +281,7 @@ describe("an edit of a consignment whose order the haulier confirmed (Test Counc
     expect(await updatesOf(id)).toHaveLength(0);
   });
 
-  it("a new delivery reference is saved as a change of the unloading place only - the loading place and the load are not named", async () => {
+  it("a new delivery reference is saved as a change of the unloading details only - the loading place and the load are not named", async () => {
     const w = world();
     const { id, tripId, pickupDate, row } = await confirmedOrder(w, await approvedHaulier(w));
 
@@ -291,8 +292,9 @@ describe("an edit of a consignment whose order the haulier confirmed (Test Counc
     const updates = await updatesOf(id);
     expect(updates).toHaveLength(1);
     expect(Object.keys(updates[0]!.payload.changes as object)).toEqual(["delivery"]);
-    // The order prints the reference: it is to be sent again for the unloading place, and for nothing else
-    expect((await tripRow(tripId)).orderChanges).toEqual(["unloading place"]);
+    // The order prints the reference: it is to be sent again for the unloading details (Test Council S8-07:
+    // not "unloading place", which reads like a new address), and for nothing else
+    expect((await tripRow(tripId)).orderChanges).toEqual(["unloading details"]);
   });
 
   it("after the pick-up the notes and references are saved; the load is still refused", async () => {
@@ -313,5 +315,38 @@ describe("an edit of a consignment whose order the haulier confirmed (Test Counc
     await expect(
       consignmentService.update(w.dispatcher, id, edit(pickupDate, noted.version, { delivery: delivery({ notes: "Gate 4, call 30 minutes ahead", reference: "PO-9" }), load: cargo({ weightKg: 9500 }) })),
     ).rejects.toMatchObject({ code: "failed_precondition", message: "After the pick-up only notes and references can change" });
+  });
+});
+
+// Test Council S10-01 · S10-14 (fix step 3): a change after the order went out. The cover is read from
+// the haulier's stored profile here (2,000,000 CZK approved), which the unit tests stand in for.
+describe("a sent order that changes is not confirmed or loaded until it goes out again", () => {
+  it("a goods value within the haulier's cover is no change of the order; one above it holds the order at the new send", async () => {
+    const w = world();
+    const { id, tripId, pickupDate, row, token } = await confirmedOrder(w, await approvedHaulier(w));
+
+    // 400,000 → 500,000 CZK: within the cover, the haulier's confirmation stands.
+    await consignmentService.update(w.dispatcher, id, edit(pickupDate, row.version, { load: { ...cargo(), goodsValue: 500_000 } }));
+    const valued = await consignmentRow(id);
+    expect(valued.load.goodsValue).toBe(500_000);
+    expect(valued.status).toBe("CONFIRMED");
+    expect((await tripRow(tripId)).orderChangedAt).toBeNull();
+
+    // 3,000,000 CZK: above the cover - the order is to go out again, and nothing moves it on until then.
+    await consignmentService.update(w.dispatcher, id, edit(pickupDate, valued.version, { load: { ...cargo(), goodsValue: 3_000_000 } }));
+    const trip = await tripRow(tripId);
+    expect(trip.orderChanges).toEqual(["goods value above the haulier's cover"]);
+    expect(trip.confirmedAt).toBeNull();
+    expect((await consignmentRow(id)).status).toBe("ORDERED");
+    await expect(publicOrderService.respond(token, confirmOnLink)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("This order was changed") });
+    await expect(consignmentService.stamp(w.dispatcher, id, "pickedUp", null)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("record it as sent again first") });
+    await expect(consignmentService.stamp(w.manager, id, "confirmed", null)).rejects.toMatchObject({ code: "failed_precondition" });
+    await expect(transportOrderService.confirm(w.dispatcher, tripId, "Called")).rejects.toMatchObject({ code: "failed_precondition" });
+    // The new send runs the cover check the first one could not: held until a manager releases it.
+    await expect(transportOrderService.send(w.dispatcher, tripId, { pickupPin: null, language: "both", to: [], note: "" })).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: expect.stringContaining("worth more than"),
+    });
+    expect((await consignmentRow(id)).pickedUpAt).toBeNull();
   });
 });

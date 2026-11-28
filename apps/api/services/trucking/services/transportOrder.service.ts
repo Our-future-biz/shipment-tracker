@@ -20,11 +20,13 @@ import {
   cleanRecipients,
   consignmentStatus,
   fillOrderText,
+  ORDER_CHANGED_SEND_FIRST,
+  measuredLoadDay,
   transportOrderRefusal,
   tripStatus,
 } from "../lib/consignmentRules";
 import { factsOf, moneyOf } from "../lib/consignmentView";
-import { cmrDoc, EMPTY_PARTY, platesText, transportOrderDoc, type OrderTerms } from "../lib/truckingDocs";
+import { cmrDoc, EMPTY_PARTY, platesText, printedUnloadBy, transportOrderDoc, type OrderTerms } from "../lib/truckingDocs";
 import { asQuoteCompanyDetails, haulierParty, ourCompanyParty, type IssuerProfile, type QuoteCompanyDetails } from "../lib/truckingParties";
 import { haulierLinkUrl, linkExpiry, newToken } from "../lib/haulierToken";
 import { formatDay } from "../lib/format";
@@ -42,11 +44,13 @@ import { truckingDocumentRepository } from "../repositories/truckingDocument.rep
 import { vettedProfile } from "../lib/haulierRules";
 import { safetyAdviserNamed } from "../lib/settingsRules";
 import { coverRefusal } from "../lib/cover";
-import { SCREENING_UNREAD } from "../lib/haulierScreening";
+import { SCREENING_UNREAD, screeningStop } from "../lib/haulierScreening";
+import { haulierHit, hitWords, screeningsOf } from "./screeningRead";
 import { tripCoverOf } from "./cover.service";
 import { portalRepository } from "../repositories/portal.repository";
 import { haulierService } from "./haulier.service";
 import { consignmentService, owed } from "./consignment.service";
+import { lockJob, lockTripCargo } from "./lockOrder";
 import { tripService } from "./trip.service";
 import { deliverDue } from "./truckingOutbox.service";
 import { settingsService } from "./settings.service";
@@ -67,6 +71,11 @@ export interface TransportOrderPrintInput {
 export interface TransportOrderSendInput extends TransportOrderPrintInput {
   to: string[];
   note: string;
+  /**
+   * The link sent before went to the wrong person: stop every earlier link of the trip, so only the new one
+   * works (Test Council S9-Q4). Off by default - the driver usually holds the earlier link and keeps it (T9).
+   */
+  stopEarlierLinks?: boolean;
 }
 
 /** What Record as sent answers; haulierLink: the new link, given this once (null: an LTL trip has none). */
@@ -114,29 +123,76 @@ export async function ourCompany(as?: CallAs): Promise<DocParty> {
   return profile || quote ? ourCompanyParty(profile, quote) : EMPTY_PARTY;
 }
 
-/** Whether the haulier has a live portal user: it then answers in the portal, and its orders carry no link (D27). */
+/**
+ * Whether the haulier has a portal user who can log in: it then answers in the portal, and its orders
+ * carry no link (D27). One who never used the invitation has no password and cannot (Test Council
+ * S10-08: adding such a user took the link off every later order, and the haulier could neither
+ * confirm nor upload a POD).
+ */
 async function hasPortalUsers(companyId: string, haulierCustomerId: string): Promise<boolean> {
-  return (await portalRepository.usersOf(companyId, haulierCustomerId)).some((u) => u.status === "ACTIVE");
+  return (await portalRepository.usersOf(companyId, haulierCustomerId)).some((u) => u.status === "ACTIVE" && !!u.passwordHash);
 }
 
 /** What the order's terms say: our conditions' version once set, and the portal for a haulier that works there (D27). */
 async function orderTermsOf(trip: Pick<TruckingTripRecord, "companyId" | "haulierCustomerId">): Promise<OrderTerms> {
   const [{ carrierConditions }, portal] = await Promise.all([settingsService.get(trip.companyId), hasPortalUsers(trip.companyId, trip.haulierCustomerId)]);
-  return { conditionsVersion: carrierConditions.text ? carrierConditions.version : 0, portal };
+  // The version and its text from one read, so the pages printed are the version the first term names (Test Council S10-03).
+  return { conditionsVersion: carrierConditions.text ? carrierConditions.version : 0, conditionsText: carrierConditions.text ?? "", portal };
 }
 
 /**
  * Keeps a copy of a transport order as sent (Owl Council 3, T8): the PDF without the pick-up PIN
  * and the haulier's link, in the trucking-documents bucket, with its SHA-256 fingerprint.
  */
-async function storeOrderCopy(trip: Pick<TruckingTripRecord, "id" | "ref" | "orderCopies">, bytes: Uint8Array, by: string, at: Date): Promise<StoredOrderCopy> {
+/**
+ * `said`: what this order tells the haulier - load on, unload by - and the bytes it was sent as. They are kept
+ * with the copy: the haulier's scorecard measures it by what its own order said (Test Council S9-02), and the
+ * fingerprint of the PDF it received is the one that can be compared with the file it holds (S9-12).
+ * While the documents store is down the order still goes out: the copy is marked "not kept" (S9-13) - a truck
+ * not ordered costs more than a copy not filed.
+ */
+async function storeOrderCopy(
+  trip: Pick<TruckingTripRecord, "id" | "ref" | "orderCopies">,
+  bytes: Uint8Array,
+  by: string,
+  at: Date,
+  said: { sentBytes: Uint8Array; loadOn: string; measuredLoadOn: string; unloadBy?: string | null; unloadByTime?: string | null },
+): Promise<StoredOrderCopy> {
   const { truckingDocumentBucket } = await import("../storage/documentBucket");
   const id = randomUUID();
   const body = Buffer.from(bytes);
   const storageKey = `transport-orders/${trip.id}/${id}.pdf`;
-  await truckingDocumentBucket.upload(storageKey, body, { contentType: "application/pdf" });
+  let kept = true;
+  try {
+    await truckingDocumentBucket.upload(storageKey, body, { contentType: "application/pdf" });
+  } catch (err) {
+    kept = false;
+    log.warn(err, "trucking: the copy of a transport order could not be kept (the order is sent without it)", { tripId: trip.id });
+  }
   const n = (trip.orderCopies ?? []).length + 1;
-  return { id, at: at.toISOString(), by, fileName: `${trip.ref}-sent-${n}.pdf`, storageKey, sha256: createHash("sha256").update(body).digest("hex"), sizeBytes: body.length };
+  const sha = (b: Uint8Array) => createHash("sha256").update(Buffer.from(b)).digest("hex");
+  return {
+    id,
+    at: at.toISOString(),
+    by,
+    fileName: `${trip.ref}-sent-${n}.pdf`,
+    storageKey,
+    sha256: sha(body),
+    sizeBytes: body.length,
+    sentSha256: sha(said.sentBytes),
+    ...(kept ? {} : { kept: false }),
+    loadOn: said.loadOn,
+    measuredLoadOn: said.measuredLoadOn,
+    ...(said.unloadBy !== undefined ? { unloadBy: said.unloadBy, unloadByTime: said.unloadByTime ?? null } : {}),
+  };
+}
+
+/** The copies kept so far, the last one marked with the haulier's rejection when it rejected that order (Test Council S9-09: a re-send must not wipe it from the scorecard). */
+function copiesWithAnswer(trip: Pick<TruckingTripRecord, "orderCopies" | "rejectedAt" | "rejectReason" | "confirmedAt">): StoredOrderCopy[] {
+  const copies = [...(trip.orderCopies ?? [])];
+  const last = copies.at(-1);
+  if (last && trip.rejectedAt && !trip.confirmedAt && !last.rejectedAt) copies[copies.length - 1] = { ...last, rejectedAt: trip.rejectedAt.toISOString(), rejectReason: trip.rejectReason ?? "" };
+  return copies;
 }
 
 /** Runs the send; a send that does not go through takes its stored copy back. */
@@ -144,6 +200,7 @@ async function withCopy<T>(copy: StoredOrderCopy, run: () => Promise<T>): Promis
   try {
     return await run();
   } catch (err) {
+    if (copy.kept === false) throw err;
     const { truckingDocumentBucket } = await import("../storage/documentBucket");
     await truckingDocumentBucket.remove(copy.storageKey).catch((e: unknown) => log.warn(e, "trucking: an order copy of a send that failed was not removed", { storageKey: copy.storageKey }));
     throw err;
@@ -234,6 +291,10 @@ class TransportOrderService {
     if (cover) throw APIError.failedPrecondition(cover);
     // No order goes to a haulier whose sanctions screening cannot be read now (a match blocks it above) (C7).
     if (haulier.detail.issues.some((i) => i.code === "screening_unread")) throw APIError.failedPrecondition(`${trip.haulierName}: ${SCREENING_UNREAD}`);
+    // Nor for a customer its screening found since the booking: carrying for a sanctioned party is the
+    // breach itself, not only billing it (Test Council S10-Q1; the booking refuses one found before).
+    const customer = screeningStop((await screeningsOf([c.customerId])).get(c.customerId), c.customerName || "The customer");
+    if (customer) throw APIError.failedPrecondition(customer);
     return { trip, c, settings, haulier };
   }
 
@@ -319,10 +380,21 @@ class TransportOrderService {
     const by = await userName(actor.userID);
     const now = new Date();
     // A copy of the order as sent, without the PIN and the link, kept with its fingerprint (T8).
-    const copy = await storeOrderCopy(trip, await this.build(trip, c, lang, null, null, haulier, settings.vehicleTypes, our), by, now);
+    const copy = await storeOrderCopy(trip, await this.build(trip, c, lang, null, null, haulier, settings.vehicleTypes, our), by, now, {
+      sentBytes: bytes,
+      loadOn: trip.plannedPickupDate,
+      measuredLoadOn: measuredLoadDay((trip.orderCopies ?? []).at(-1), trip.plannedPickupDate, c.promiseChanges),
+      // What the order printed at the delivery stop: its window's end when it prints one, else the promise (Review 4, B-1).
+      ...printedUnloadBy(c.delivery, c),
+    });
+    const stopEarlier = input.stopEarlierLinks === true;
     const sentRow = await withCopy(copy, () => inTx(async (tx) => {
+      // The job's consignments before the trip (the one lock order, services/lockOrder.ts): the first send moves the consignment to Ordered.
+      await lockJob(tx, companyId, c.shipmentId);
       const locked = await tripRepository.lock(tx, companyId, trip.id);
       if (!locked || locked.cancelledAt || locked.version !== trip.version) throw APIError.aborted("The trip was changed by someone else. Reload and try again.");
+      // The earlier link went to the wrong person: it stops here, before the new one is made (Test Council S9-Q4).
+      if (stopEarlier) await tripRepository.revokeLinks(tx, companyId, trip.id);
       if (link) await tripRepository.renewLink(tx, companyId, trip.id, hash, expiresAt);
       const sent = { ...locked, orderSentAt: now, rejectedAt: null };
       const row = await tripRepository.update(
@@ -343,7 +415,7 @@ class TransportOrderService {
           // Sent again after a change: the haulier confirms the order as it now reads (R5 · S2).
           orderChangedAt: null,
           orderChanges: [],
-          orderCopies: [...(locked.orderCopies ?? []), copy],
+          orderCopies: [...copiesWithAnswer(locked), copy],
           status: tripStatus(sent, c),
         },
         { live: true, version: trip.version },
@@ -360,8 +432,10 @@ class TransportOrderService {
         byName: by,
         payload: {
           changes: {},
-          summary: `Transport order ${trip.ref} ${mailing ? "sent" : "marked as sent (recorded only)"}${to.length ? ` to ${to.join(", ")}` : ""}${pin ? " (PIN printed)" : ""}`,
-          facts: { recordedOnly: !mailing, to, pinPrinted: !!pin, language: lang, note, ...(link ? { linkExpiresAt: expiresAt.toISOString() } : { portal: true }) },
+          summary: `Transport order ${trip.ref} ${mailing ? "sent" : "marked as sent (recorded only)"}${to.length ? ` to ${to.join(", ")}` : ""}${pin ? " (PIN printed)" : ""}${
+            stopEarlier ? "; the links sent before were stopped" : ""
+          }${copy.kept === false ? "; its copy could not be kept (the documents store did not answer)" : ""}`,
+          facts: { recordedOnly: !mailing, to, pinPrinted: !!pin, language: lang, note, ...(link ? { linkExpiresAt: expiresAt.toISOString() } : { portal: true }), ...(stopEarlier ? { earlierLinksStopped: true } : {}) },
         },
       });
       return row;
@@ -414,6 +488,7 @@ class TransportOrderService {
     const trip = await tripService.load(actor.companyID, tripId);
     const copy = (trip.orderCopies ?? []).find((x) => x.id === copyId);
     if (!copy) throw APIError.notFound("No such copy of the order");
+    if (copy.kept === false) throw APIError.notFound("This order's copy could not be kept: the documents store did not answer when it was sent");
     const { truckingDocumentBucket } = await import("../storage/documentBucket");
     const bytes = await truckingDocumentBucket.download(copy.storageKey);
     return pdfFile(copy.fileName, bytes);
@@ -426,11 +501,28 @@ class TransportOrderService {
     if (trip.cancelledAt) throw APIError.failedPrecondition("The trip is cancelled");
     if (!trip.orderSentAt) throw APIError.failedPrecondition("Send the transport order first");
     if (trip.confirmedAt) throw APIError.alreadyExists("The transport order is already confirmed");
-    const c = await consignmentRepository.findByTrip(companyId, trip.id);
+    // A changed order is confirmed only once it went out again: that send runs the ADR, cover and
+    // screening checks on the order as it now reads (Test Council S10-01).
+    if (trip.orderChangedAt) throw APIError.failedPrecondition(ORDER_CHANGED_SEND_FIRST);
+    // A sanctions hit found since the send (S10-Q1): no confirmation is recorded; the goods are loaded
+    // only on a manager's Picked up stamp, with the reason.
+    const hit = await haulierHit(trip.haulierCustomerId);
+    if (hit) {
+      throw APIError.failedPrecondition(
+        `${trip.haulierName}: its sanctions screening found ${hitWords(hit)} — no confirmation is recorded until a manager clears it in the Customer Database`,
+      );
+    }
+    const onTrip = await consignmentRepository.findByTrip(companyId, trip.id);
     const text = typeof note === "string" ? note.trim().slice(0, 1000) : "";
     const by = await userName(actor.userID);
     const now = new Date();
     await inTx(async (tx) => {
+      // The job's consignments before the trip, as the haulier's Confirm on its link takes them (the one lock
+      // order, services/lockOrder.ts; Test Council S13-01): the two at the same moment take turns and the second
+      // is told "already confirmed". The statuses are worked out from the consignment as the lock left it, so a
+      // pick-up stamped a moment before is not written over as Confirmed.
+      const held = onTrip ? await lockJob(tx, companyId, onTrip.shipmentId) : [];
+      const c = onTrip ? (held.find((x) => x.id === onTrip.id) ?? onTrip) : null;
       const row = await tripRepository.update(
         tx,
         companyId,
@@ -441,9 +533,12 @@ class TransportOrderService {
           confirmedBy: by,
           status: trip.kind === "FTL" ? tripStatus({ ...trip, confirmedAt: now }, c) : ltlTripStatus({ ...trip, confirmedAt: now }),
         },
-        { live: true, sent: true, unconfirmed: true },
+        { live: true, sent: true, unconfirmed: true, orderUnchanged: true },
       );
-      if (!row) throw APIError.alreadyExists("The transport order is already confirmed");
+      if (!row) {
+        if ((await tripRepository.find(companyId, trip.id, tx))?.orderChangedAt) throw APIError.failedPrecondition(ORDER_CHANGED_SEND_FIRST);
+        throw APIError.alreadyExists("The transport order is already confirmed");
+      }
       if (c && !c.confirmedAt && !c.cancelledAt) {
         await consignmentRepository.update(
           tx,
@@ -629,9 +724,15 @@ class TransportOrderService {
     const by = await userName(actor.userID);
     const now = new Date();
     // A copy of the order as sent, without the PIN, kept with its fingerprint (T8).
-    const copy = await storeOrderCopy(trip, pin ? await this.buildLtl(trip, docLegs, lang, null, haulier, settings, our) : Buffer.from(file.fileBase64, "base64"), by, now);
+    const sentBytes = Buffer.from(file.fileBase64, "base64");
+    const copy = await storeOrderCopy(trip, pin ? await this.buildLtl(trip, docLegs, lang, null, haulier, settings, our) : sentBytes, by, now, {
+      sentBytes,
+      loadOn: trip.plannedPickupDate,
+      measuredLoadOn: measuredLoadDay((trip.orderCopies ?? []).at(-1), trip.plannedPickupDate, []),
+    });
     const sentRow = await withCopy(copy, () => inTx(async (tx) => {
-      const locked = await tripRepository.lock(tx, companyId, trip.id);
+      // The run's consignments, then the trip (the one lock order, services/lockOrder.ts).
+      const locked = (await lockTripCargo(tx, companyId, [trip.id])).trips[0];
       if (!locked || locked.cancelledAt || locked.version !== trip.version) throw APIError.aborted("The trip was changed by someone else. Reload and try again.");
       const values = {
         orderSentAt: now,
@@ -644,7 +745,7 @@ class TransportOrderService {
         ourCompanyName: our.name,
         orderChangedAt: null,
         orderChanges: [],
-        orderCopies: [...(locked.orderCopies ?? []), copy],
+        orderCopies: [...copiesWithAnswer(locked), copy],
         rejectedAt: null,
         rejectReason: null,
       };

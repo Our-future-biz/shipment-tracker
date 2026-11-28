@@ -24,8 +24,9 @@ import type {
 
 /**
  * Whether the caller sees a haulier's Trucking invoices and Trucking's rows in Expected (C-1, D17): a superadmin
- * always; the company's admins, managers and users once a superadmin has switched the company on to Trucking and its
- * cut-over day has come (Owl Council 3, T6) - finance follows the company, not the pilot desk.
+ * always; the company's admins, managers and users once a superadmin has switched the company on to Trucking
+ * (Owl Council 3, T6; whatever the cut-over day, and after a switch Off: Test Council S13-Q2, see truckingOpen.ts) -
+ * finance follows the company, not the pilot desk.
  */
 export const seesTruckingConcept = (role: string, truckingOpen = false): boolean => role === "superadmin" || (truckingOpen && ["admin", "manager", "user"].includes(role));
 

@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // the one answer, and the POD upload with its stamps and what it owes the job.
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
-vi.mock("~encore/clients", () => ({ customers: {}, shipments: {}, quotes: {}, holidays: {} }));
+vi.mock("~encore/clients", () => ({
+  // Every haulier screened and clear unless a test says otherwise (Test Council S10-Q1).
+  customers: { _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })), },
+  shipments: {},
+  quotes: {},
+  holidays: {},
+}));
 vi.mock("../db/db", async () => (await import("./truckingFakes")).dbModule);
 vi.mock("../../../lib/outbox/serviceIdentity", async () => (await import("./truckingFakes")).serviceIdentityModule);
 vi.mock("../repositories/consignment.repository", async (orig) => ({
@@ -27,7 +33,7 @@ vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: haulie
 
 import { publicOrderService, LINK_INVALID } from "../services/publicOrder.service";
 import { consignmentService } from "../services/consignment.service";
-import { shipments } from "~encore/clients";
+import { customers, shipments } from "~encore/clients";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
@@ -35,7 +41,7 @@ import { truckingDocumentBucket } from "../storage/documentBucket";
 import { newToken } from "../lib/haulierToken";
 import { HAULIER_BLOCKED_LINK } from "../lib/portalRules";
 import { COMPANY, CUSTOMER, HAULIER, SERVICE_USER, SHIPMENT, TX, eventsOf, load, outboxOf, resetStore, stop, store, settings } from "./truckingFakes";
-import { CONDITIONS_NOT_ACCEPTED } from "../lib/consignmentRules";
+import { CONDITIONS_CHANGED, CONDITIONS_NOT_ACCEPTED, ORDER_CHANGED_HAULIER, ORDER_ON_HOLD_HAULIER, ORDER_SENT_AGAIN } from "../lib/consignmentRules";
 
 const SENDER = "00000000-0000-0000-0000-000000000003";
 const PDF = Buffer.from("%PDF-1.7\n%…").toString("base64");
@@ -111,6 +117,14 @@ describe("the link", () => {
     expect(order.pickup).not.toHaveProperty("id");
     expect(order.pickup).not.toHaveProperty("siteId");
     expect(JSON.stringify(order)).not.toContain("12000");
+  });
+
+  it("never hands the goods value to whoever holds the link (Test Council S10-07)", async () => {
+    const { token, c } = await ordered();
+    Object.assign(store.consignments.find((x) => x.id === c.id)!.load, { goodsValue: 3_000_000, goodsValueCurrency: "EUR" });
+    const order = await publicOrderService.get(token);
+    expect(order.load).toMatchObject({ goodsValue: null, goodsValueCurrency: "CZK", weightKg: 5000 });
+    expect(JSON.stringify(order)).not.toContain("3000000");
   });
 
   it("words the windows in Prague time, as the transport order prints them, whatever the haulier's phone is set to", async () => {
@@ -189,6 +203,81 @@ describe("confirm or reject, once", () => {
     void c;
   });
 
+  const truck = { tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" };
+  const confirm = (over: Record<string, unknown> = {}) => ({ action: "CONFIRM", name: "Eva", reason: "", ...truck, ...over });
+
+  it("an order changed after it was sent is not confirmed on the old link: the haulier waits for the new order (Test Council S10-01)", async () => {
+    const { token, c } = await ordered();
+    // The dispatcher turned the load to ADR after the send: the mark an edit leaves on the trip.
+    Object.assign(store.trips[0]!, { orderChangedAt: new Date("2026-10-15T09:00:00Z"), orderChanges: ["load"] });
+    expect(await publicOrderService.get(token)).toMatchObject({ status: "AWAITING_CONFIRMATION", orderChanged: true });
+    await expect(publicOrderService.respond(token, confirm())).rejects.toMatchObject({ code: "failed_precondition", message: ORDER_CHANGED_HAULIER });
+    expect(store.trips[0]!.confirmedAt ?? null).toBeNull();
+    expect(store.consignments.find((x) => x.id === c.id)!.confirmedAt ?? null).toBeNull();
+    // Changed between the page's check and the write: the guarded update refuses it too.
+    Object.assign(store.trips[0]!, { orderChangedAt: null, orderChanges: [] });
+    const { tripRepository: repo } = await import("../repositories/trip.repository");
+    vi.mocked(repo.update).mockImplementationOnce(async () => {
+      Object.assign(store.trips[0]!, { orderChangedAt: new Date(), orderChanges: ["load"] });
+      return null;
+    });
+    await expect(publicOrderService.respond(token, confirm())).rejects.toMatchObject({ message: ORDER_CHANGED_HAULIER });
+    // A rejection of the changed order is still taken; sent again, the Confirm is.
+    Object.assign(store.trips[0]!, { orderChangedAt: null, orderChanges: [] });
+    expect((await publicOrderService.respond(token, confirm())).status).toBe("CONFIRMED");
+  });
+
+  it("a Confirm from a page opened before the order was sent again is refused (Test Council S8-11)", async () => {
+    const { token } = await ordered();
+    const page = await publicOrderService.get(token);
+    expect(page.sentAt).toBe("2026-10-14T08:00:00.000Z");
+    // Sent again at 09:30 while the haulier's page stayed open.
+    store.trips[0]!.orderSentAt = new Date("2026-10-15T09:30:00Z");
+    await expect(publicOrderService.respond(token, confirm({ orderSentAt: page.sentAt }))).rejects.toMatchObject({ code: "failed_precondition", message: ORDER_SENT_AGAIN });
+    expect((await publicOrderService.respond(token, confirm({ orderSentAt: "2026-10-15T09:30:00.000Z" }))).status).toBe("CONFIRMED");
+  });
+
+  it("the conditions accepted are the version the haulier read, never one saved meanwhile (Test Council S10-04)", async () => {
+    const { token } = await ordered();
+    const { settingsService } = await import("../services/settings.service");
+    vi.mocked(settingsService.get).mockResolvedValue({ ...settings(), carrierConditions: { text: "2. New text", version: 2, savedAt: "2026-10-15T09:05:00Z", savedBy: "Jana" } });
+    await expect(publicOrderService.respond(token, confirm({ acceptConditions: true, conditionsVersion: 1 }))).rejects.toMatchObject({ code: "invalid_argument", message: CONDITIONS_CHANGED });
+    expect(store.trips[0]!.confirmedAt ?? null).toBeNull();
+    await publicOrderService.respond(token, confirm({ acceptConditions: true, conditionsVersion: 2 }));
+    expect(store.trips[0]).toMatchObject({ conditionsAccepted: { version: 2 } });
+    vi.mocked(settingsService.get).mockResolvedValue(settings());
+  });
+
+  it("'not known yet': confirmed without the truck or the driver, what we have is kept, and the desk chases them (Test Council S10-Q3)", async () => {
+    const { token, c } = await ordered();
+    store.trips[0]!.trailerPlate = "2CD6789";
+    const order = await publicOrderService.respond(token, { action: "CONFIRM", name: "Eva", reason: "", tractorPlate: "", driverName: "", driverPhone: "", vehicleLater: true });
+    expect(order.status).toBe("CONFIRMED");
+    expect(store.trips[0]).toMatchObject({ status: "CONFIRMED", trailerPlate: "2CD6789" });
+    expect(outboxOf("plate")).toHaveLength(0);
+    expect((eventsOf("transport_order_confirmed")[0]!.payload as { summary: string }).summary).toContain("truck or driver not known yet");
+    // The day before the pick-up the worklist asks for them.
+    const d = await consignmentService.get({ userID: SENDER, companyID: COMPANY, role: "user" }, c.id);
+    expect(d.needsAttention).toContain("Confirmed without the truck or the driver: ask the haulier and fill them in on the trip — pick-up on Fri 16.10.");
+    // A driver's phone that is given is still checked.
+    const again = await ordered();
+    await expect(publicOrderService.respond(again.token, { action: "CONFIRM", name: "Eva", reason: "", tractorPlate: "", driverName: "", driverPhone: "abc", vehicleLater: true })).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
+  it("a haulier with a sanctions hit found after the send confirms nothing and uploads nothing: it is told to call (Test Council S10-Q1)", async () => {
+    const { token } = await ordered();
+    const hit = { parties: [{ id: HAULIER, companyName: "Bravo Trans", result: "possible_match", screenedAt: new Date().toISOString() }] } as never;
+    vi.mocked(customers._internalScreeningOf).mockResolvedValueOnce(hit);
+    await expect(publicOrderService.respond(token, confirm())).rejects.toMatchObject({ code: "failed_precondition", message: ORDER_ON_HOLD_HAULIER });
+    expect(store.trips[0]!.confirmedAt ?? null).toBeNull();
+    const done = await ordered({ confirmed: true });
+    vi.mocked(customers._internalScreeningOf).mockResolvedValueOnce(hit);
+    await expect(
+      publicOrderService.pod(done.token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T09:00:00Z", receiverName: "Jan", condition: "CLEAN" }),
+    ).rejects.toMatchObject({ message: ORDER_ON_HOLD_HAULIER });
+    expect(store.documents).toHaveLength(0);
+  });
+
   it("a rejection needs the name and the reason, and shows on the worklist", async () => {
     const { token } = await ordered();
     await expect(publicOrderService.respond(token, { action: "REJECT", name: "Eva", reason: "" })).rejects.toMatchObject({ code: "invalid_argument" });
@@ -252,6 +341,71 @@ describe("POD through the link", () => {
     expect(outboxOf("billing")).toEqual([expect.objectContaining({ shipmentId: SHIPMENT, actingUserId: "00000000-0000-0000-0000-0000000000f1" })]);
     expect(eventsOf("stamp_set").map((e) => (e.payload as { facts: { kind: string } }).facts.kind)).toEqual(["pickedUp", "delivered", "podReceived"]);
     expect(eventsOf("pod_checked")).toHaveLength(1);
+  });
+
+  // Review 4, M1: the reviewer's 14,000 CZK case. The CMR is lost; a manager stamps POD received without a file,
+  // "Clean". The link still shows the POD form (no file is on record), and any file the haulier sent lifted the
+  // invoice's "stamped without a POD file" hold - the invoice then approved itself with nobody looking at the file.
+  it("a file the haulier uploads for a POD our manager stamped without one takes the check back: our team looks at the file and the haulier's word (Review 4 M1)", async () => {
+    const { token, c } = await ordered({ confirmed: true });
+    const manager = { userID: "00000000-0000-0000-0000-0000000000f2", companyID: COMPANY, role: "manager" };
+    Object.assign(store.consignments.find((x) => x.id === c.id)!, { pickedUpAt: new Date("2026-10-14T10:00:00Z"), deliveredAt: new Date("2026-10-15T08:00:00Z"), status: "DELIVERED" });
+    await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN", reason: "CMR lost, the consignee confirmed by phone" });
+    const row = () => store.consignments.find((x) => x.id === c.id)!;
+    expect(row()).toMatchObject({ status: "READY_TO_BILL", podCondition: "CLEAN" });
+    expect(row().podCheckedAt).not.toBeNull();
+
+    await publicOrderService.pod(token, { fileName: "cmr.jpg", fileBase64: PDF, deliveredAt: null, receiverName: "", condition: "REMARKS", remarks: "2 pallets damaged" });
+    // The stamp stays, the check made without a file does not: "POD to check", not Ready to bill - and the haulier's
+    // invoice is held by "our team has not checked the POD yet" until someone has looked at this file.
+    expect(row()).toMatchObject({ status: "POD_RECEIVED", podCheckedAt: null, podCondition: null, readyToBillAt: null });
+    expect(row().podReceivedAt).not.toBeNull();
+    expect(eventsOf("document_replaced").map((e) => (e.payload as { summary: string }).summary)).toEqual([
+      "POD check taken back: it was made without a POD file, and a file is in now (cmr.jpg) — look at it and check the POD",
+    ]);
+    // The file goes to the job, as a POD's file does.
+    expect(outboxOf("pod").at(-1)!.payload).toMatchObject({ fileName: "cmr.jpg", stampedAt: row().podReceivedAt!.toISOString() });
+    // The haulier said "with remarks": checking it Clean asks why.
+    await expect(consignmentService.checkPod(manager, c.id, { condition: "CLEAN" })).rejects.toMatchObject({ message: expect.stringContaining("The haulier says this POD has remarks") });
+    await consignmentService.checkPod(manager, c.id, { condition: "REMARKS", remarkKind: "DAMAGE", remarks: "2 pallets damaged" });
+    expect(store.exceptions).toEqual([expect.objectContaining({ consignmentId: c.id, kind: "DAMAGE" })]);
+    expect(row().status).toBe("POD_RECEIVED");
+  });
+
+  // Test Council S6-03: the link lives 30 days after the pick-up and hauliers send PODs late, often with their invoice.
+  it("takes a POD sent 12 days after the delivery with its true delivery time, not only one of the last 7 days (S6-03)", async () => {
+    const { token, c } = await ordered({ confirmed: true });
+    vi.setSystemTime(new Date("2026-10-29T10:00:00Z"));
+    await publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-17T08:30:00Z", receiverName: "", condition: "CLEAN" });
+    const row = store.consignments.find((x) => x.id === c.id)!;
+    expect(row.deliveredAt!.toISOString()).toBe("2026-10-17T08:30:00.000Z");
+    expect(row.podReceivedAt!.toISOString()).toBe("2026-10-29T10:00:00.000Z");
+  });
+
+  it("does not read the time at all once our dispatcher stamped the delivery: an old or missing one is no reason to refuse the POD (S6-03)", async () => {
+    const { token, c } = await ordered({ confirmed: true });
+    const row = store.consignments.find((x) => x.id === c.id)!;
+    Object.assign(row, { pickedUpAt: new Date("2026-10-16T06:00:00Z"), deliveredAt: new Date("2026-10-17T08:30:00Z"), status: "DELIVERED" });
+    vi.setSystemTime(new Date("2026-10-29T10:00:00Z"));
+    // What the link page sent before the fix: the true time, 12 days back.
+    await publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-17T08:30:00Z", receiverName: "", condition: "CLEAN" });
+    expect(row.deliveredAt!.toISOString()).toBe("2026-10-17T08:30:00.000Z");
+    expect(row.podReceivedAt).not.toBeNull();
+  });
+
+  it("refuses a delivery time in the future, before the pick-up, or before the order existed - in both languages (S6-05)", async () => {
+    const { token, c } = await ordered({ confirmed: true });
+    const send = (deliveredAt: string) => publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt, receiverName: "", condition: "CLEAN" });
+    await expect(send("2026-10-15T11:00:00Z")).rejects.toMatchObject({ code: "invalid_argument", message: "The delivery time cannot be in the future / Čas doručení nemůže být v budoucnosti" });
+    // The order went out on 14.10. at 10:00 Prague time, for a pick-up on 16.10.: a truck may load a day early, never before the order.
+    await expect(send("2026-10-13T08:30:00Z")).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: "The delivery cannot be before this order was sent (14.10.2026 10:00, Prague time) / Doručení nemůže být před odesláním této objednávky (14.10.2026 10:00, čas v Praze)",
+    });
+    // With the pick-up stamped, a delivery before it is refused, no longer silently moved to it.
+    store.consignments.find((x) => x.id === c.id)!.pickedUpAt = new Date("2026-10-15T08:00:00Z");
+    await expect(send("2026-10-15T07:00:00Z")).rejects.toMatchObject({ message: expect.stringContaining("The delivery cannot be before the pick-up (15.10.2026 10:00, Prague time) / ") });
+    expect(store.documents).toEqual([]);
   });
 
   // The document's row locks the consignment, and the POD then settles the job's Billing over all
@@ -343,5 +497,45 @@ describe("POD through the link", () => {
       message: "This transport order was rejected",
     });
     expect(store.documents).toHaveLength(0);
+  });
+});
+
+// Test Council S13-01: the haulier's answer takes the job's consignments before the trip (the one lock order,
+// services/lockOrder.ts) and then works from the consignment as the lock left it.
+describe("the haulier's answer and the one lock order (Test Council S13-01)", () => {
+  const truck = { tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" };
+
+  it("takes the job's consignments before the trip", async () => {
+    const { token } = await ordered();
+    await publicOrderService.respond(token, { action: "CONFIRM", name: "Eva", reason: "", ...truck });
+    const lock = vi.mocked(consignmentRepository.forShipmentLocked).mock.invocationCallOrder[0]!;
+    expect(vi.mocked(consignmentRepository.forShipmentLocked).mock.calls[0]![2]).toBe(SHIPMENT);
+    expect(lock).toBeLessThan(vi.mocked(tripRepository.update).mock.invocationCallOrder[0]!);
+  });
+
+  it("a pick-up stamped a moment before the haulier's Confirm is not written over as Confirmed", async () => {
+    const { token } = await ordered();
+    const row = store.consignments[0]!;
+    // The consignment as the link read it before its transaction; the pick-up lands in between.
+    const stale = structuredClone(row);
+    Object.assign(row, { pickedUpAt: new Date("2026-10-15T07:00:00Z"), pickedUpBy: "Jana Nováková", status: "PICKED_UP" });
+    vi.mocked(consignmentRepository.findByTrip).mockResolvedValueOnce(stale);
+    await publicOrderService.respond(token, { action: "CONFIRM", name: "Eva", reason: "", ...truck });
+    expect(store.consignments[0]).toMatchObject({ status: "PICKED_UP", confirmedBy: "Eva (haulier)" });
+    expect(store.trips[0]).toMatchObject({ status: "IN_TRANSIT", confirmedVia: "LINK" });
+  });
+});
+
+// Test Council S9-03: the link has no "picked up" button; the POD upload stamps a missing pick-up at the delivery's
+// time, and "Picked up on time" then counted every next-day delivery as a late pick-up.
+describe("a pick-up only the POD proves (Test Council S9-03)", () => {
+  it("is marked as taken from the POD, so the scorecard can leave it out; a pick-up the desk stamped is not", async () => {
+    const { token } = await ordered({ confirmed: true });
+    await publicOrderService.pod(token, { fileName: "pod.pdf", fileBase64: PDF, deliveredAt: "2026-10-15T08:30:00Z", receiverName: "", condition: "CLEAN" });
+    const stamps = eventsOf("stamp_set").map((e) => e.payload as { summary: string; facts: { kind: string; source: string; from?: string } });
+    expect(stamps.find((s) => s.facts.kind === "pickedUp")).toMatchObject({ facts: { kind: "pickedUp", source: "HAULIER", from: "POD" }, summary: expect.stringContaining("taken from its POD") });
+    // The delivery and the POD are the haulier's own word, not derived.
+    expect(stamps.find((s) => s.facts.kind === "delivered")!.facts.from).toBeUndefined();
+    expect(stamps.find((s) => s.facts.kind === "podReceived")!.facts.from).toBeUndefined();
   });
 });

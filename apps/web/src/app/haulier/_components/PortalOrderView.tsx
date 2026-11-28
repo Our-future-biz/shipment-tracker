@@ -11,6 +11,7 @@ import { formatMoney, formatQty } from "@/app/trucking/_lib/tariffs";
 import { savePdf } from "@/app/trucking/_lib/pdfFile";
 import { HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles/ui";
 import { CONFIRMATION, ORDER_KIND, canRespond, needsActionText, orderStatusText } from "../_lib/portal";
+import { ORDER_CHANGED } from "../_lib/publicOrder";
 import { PortalSignedOutError } from "../_lib/portalClient";
 import { PORTAL_BADGE_TONE, PORTAL_SECONDARY } from "../_lib/portalStyles";
 import { Bi } from "./Bi";
@@ -96,7 +97,14 @@ export const PortalOrderView = ({ id }: PortalOrderViewProps) => {
         )}
       </header>
 
-      {canRespond(order) && <PortalRespondCard vehicle={order.vehicle} conditions={order.conditions} busy={o.isResponding} onRespond={o.respond} />}
+      {canRespond(order) && order.orderChanged && (
+        <div className="rounded-lg bg-amber-50 px-3 py-2 text-[14px] font-semibold text-amber-800">
+          <Bi text={ORDER_CHANGED} />
+        </div>
+      )}
+      {canRespond(order) && !order.orderChanged && (
+        <PortalRespondCard vehicle={order.vehicle} conditions={order.conditions} sentAt={order.sentAt} busy={o.isResponding} onRespond={o.respond} />
+      )}
 
       <PortalStampCard order={order} loadedAt={o.loadedAt} stampingKind={o.stampingKind} onStamp={o.stamp} />
 

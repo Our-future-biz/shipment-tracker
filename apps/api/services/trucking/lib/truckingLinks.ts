@@ -71,12 +71,15 @@ const lines = (ref: string, price: PriceSnapshot, vendor: { name: string; id: st
   }));
 
 /** What the customer pays for a consignment (selling side); none when it has no price. */
-export function sellCosts(consignment: { id: string; ref: string; sell: PriceSnapshot | null }): CostsPayload {
+export function sellCosts(consignment: { id: string; ref: string; sell: PriceSnapshot | null; pickup?: { country: string } | null; delivery?: { country: string } | null }): CostsPayload {
+  // A domestic lane's lines read in Czech and English (Test Council S12-Q4): a tariff price always is one (the
+  // tariffs price CZ postcodes only); an agreed price is one when both its stops are in CZ.
+  const domestic = consignment.sell?.source === "TARIFF" || (consignment.pickup?.country === "CZ" && consignment.delivery?.country === "CZ");
   return {
     sourceRef: consignmentSourceRef(consignment.id),
     buying: [],
     // What the customer's invoice prints: the lines in the customer's words, an uplift folded into the freight (S3).
-    selling: consignment.sell ? lines(consignment.ref, { ...consignment.sell, lines: customerLines(consignment.sell.lines, consignment.sell.serviceLevel) }, null) : [],
+    selling: consignment.sell ? lines(consignment.ref, { ...consignment.sell, lines: customerLines(consignment.sell.lines, consignment.sell.serviceLevel, domestic) }, null) : [],
     differenceLabel: differenceLabel(consignment.ref),
   };
 }

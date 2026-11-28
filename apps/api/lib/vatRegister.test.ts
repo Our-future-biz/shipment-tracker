@@ -67,3 +67,12 @@ describe("calling it", () => {
     await expect(readVatRegister(["CZ12345678"], (async () => new Response("", { status: 503 })) as unknown as typeof fetch)).rejects.toThrow("The VAT register answered 503");
   });
 });
+
+// Test Council S7-22: an answer the register never gave before must not read as "not found" - that cleared the unreliable flag.
+describe("a status the register does not document", () => {
+  it("leaves the payer out of the answer: nothing is written for it", () => {
+    const odd = `<statusPlatceDPH dic="22222222" nespolehlivyPlatce=""/><statusPlatceDPH dic="33333333" nespolehlivyPlatce="NEZNAMY"/><statusPlatceDPH dic="44444444"/>`;
+    expect(parseStatusResponse(answer(odd)).entries).toEqual([]);
+    expect(parseStatusResponse(answer(odd + missing)).entries).toEqual([{ dic: "CZ11111111", status: "not_found", accounts: [], unreliableSince: null }]);
+  });
+});

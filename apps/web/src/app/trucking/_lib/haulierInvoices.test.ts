@@ -5,6 +5,7 @@ import {
   approveHint,
   differenceDecisionText,
   convertedLine,
+  czechVatPayer,
   creditDraft,
   creditNoteProblems,
   creditNoteRequest,
@@ -12,8 +13,14 @@ import {
   docLabel,
   paymentState,
   differenceText,
+  BLIND_ENTRY,
+  editDraft,
+  editProblems,
+  editRequest,
+  entryHint,
   entryProblems,
   entrySummary,
+  grossRounding,
   invoiceDecisionState,
   lineDifference,
   ourDueDay,
@@ -94,7 +101,11 @@ describe("VAT-register block", () => {
     const czech = { dic: "CZ12345678", country: "CZ" };
     const cleared = { dic: "", country: "CZ" };
     expect(ruledIdentity(cleared, czech)).toEqual(czech);
-    expect(ruledIdentity({ dic: "CZ12345678", country: "SK" }, czech)).toEqual(czech);
+    // A seat moved abroad with the Czech VAT id kept is a Czech VAT payer by itself (Test Council S7-11): today's stands. (This line
+    // used to expect the approved identity, when the seat alone decided.) A Slovak VAT id switches the rules off: the approved one is read.
+    expect(ruledIdentity({ dic: "CZ12345678", country: "SK" }, czech)).toEqual({ dic: "CZ12345678", country: "SK" });
+    expect(czechVatPayer({ dic: "CZ12345678", country: "SK" })).toBe(true);
+    expect(ruledIdentity({ dic: "SK2020123456", country: "SK" }, czech)).toEqual(czech);
     expect(ruledIdentity(cleared, undefined)).toEqual(cleared);
     expect(ruledIdentity(czech, { dic: "DE1", country: "DE" })).toEqual(czech);
     // The DIČ cleared in the Customer Database: the entry screen still says the account is not published.
@@ -169,7 +180,8 @@ describe("the invoice's own papers", () => {
     expect(paperWarnings({ hasFile: true, duzp: "2026-10-09", dic: "CZ1", currency: "CZK", totalGross: 50_000 })).toEqual([]);
     expect(paperWarnings({ hasFile: false, duzp: null, dic: "CZ1", currency: "CZK", totalGross: 60_500 })).toEqual([
       "No copy attached: the payment waits, and nobody can approve it until the copy is attached",
-      "No DUZP: the payment of a VAT payer's invoice waits for it",
+      // Test Council S6-07: it used to say the payment "waits for it", as if nothing more were needed.
+      "No DUZP: nobody can approve the payment of a VAT payer's invoice until it is entered (later with Edit… on the invoice)",
       "Above 50,000 CZK: a second person approves the payment",
     ]);
     expect(paperWarnings({ hasFile: true, duzp: null, dic: "", currency: "EUR", totalGross: 99_000 })).toEqual([]);
@@ -193,8 +205,8 @@ describe("an open invoice saved again", () => {
     invoiceNumber: "FV 1",
     issueDate: "2026-10-10",
     statedDueDate: "2026-11-09",
-    receivedOn: null,
-    createdAt: "2026-10-12T09:00:00.000Z",
+    dueDate: "2026-11-11",
+    receivedOn: "2026-10-12",
     duzp: "2026-10-09",
     currency: "CZK" as const,
     totalNet: 100,
@@ -205,7 +217,12 @@ describe("an open invoice saved again", () => {
     version: 4,
   };
 
-  it("sends the printed due date, the day received (an older one's entry day) and the lines as they are, with a copy when attached", () => {
+  // Test Council S6-09 (a): this used to send an older invoice's entry day (in UTC) as the day received.
+  it("sends no day received for an older invoice, and its due date as it is", () => {
+    expect(resaveRequest({ ...inv, receivedOn: null, statedDueDate: null, dueDate: "2026-11-09" })).toMatchObject({ receivedOn: null, dueDate: "2026-11-09" });
+  });
+
+  it("sends the printed due date, the day received and the lines as they are, with a copy when attached", () => {
     expect(resaveRequest(inv)).toEqual({
       haulierCustomerId: "h",
       invoiceNumber: "FV 1",
@@ -320,5 +337,85 @@ describe("above the expected cost (Owl Council 3, F8)", () => {
     const money = (n: number, c: string) => `${n} ${c}`;
     expect(differenceDecisionText({ action: "RECHARGE", chargeCode: "waiting_time", amount: 200, currency: "CZK" }, money)).toBe("200 CZK above the expected cost recharged to the customer (Waiting time)");
     expect(differenceDecisionText({ action: "CLAIM", chargeCode: null, amount: 200, currency: "CZK" }, money)).toBe("200 CZK above the expected cost claimed back from the haulier");
+  });
+});
+
+// Test Council S6-06: a Czech invoice's total rounded to whole crowns is typed as printed.
+describe("a total rounded on the paper", () => {
+  const rounded: EntryHeader = { ...header, totalNet: 14037.5, vatAmount: 2947.88, totalGross: 16985 };
+  const lines: EntryLine[] = [{ target: target("1", 14037.5), invoiced: 14037.5, note: "" }];
+
+  it("can be saved, and the rounding is said", () => {
+    expect(entryProblems("h1", rounded, lines)).toEqual([]);
+    expect(grossRounding(rounded)).toBe(-0.38);
+    expect(grossRounding({ ...rounded, totalGross: null })).toBe(0);
+  });
+
+  it("is still refused beyond 0.50 CZK or a cent in EUR", () => {
+    expect(entryProblems("h1", { ...rounded, totalGross: 16986 }, lines)).toEqual(["Net + VAT does not give the gross total"]);
+    const eur: EntryLine[] = [{ target: target("1", 14037.5, "EUR"), invoiced: 14037.5, note: "" }];
+    expect(entryProblems("h1", { ...rounded, currency: "EUR" }, eur)).toEqual(["Net + VAT does not give the gross total"]);
+  });
+});
+
+// Test Council S6-Q4 (b): blind entry for the pilot.
+describe("blind entry", () => {
+  it("is on, and the strip never says whether the typed figures match what we expect", () => {
+    expect(BLIND_ENTRY).toBe(true);
+    const typed = entryHint({ converted: 0, exact: true }, true, true);
+    expect(typed).toBe(entryHint({ converted: 0, exact: false }, true, true));
+    expect(typed).toContain("show once it is saved");
+    expect(entryHint({ converted: 0, exact: true }, false, true)).toBe("Type each amount and the net total from the invoice");
+    // Switched off, the old words come back.
+    expect(entryHint({ converted: 0, exact: true }, true, false)).toMatch(/^Exact match/);
+    expect(entryHint({ converted: 0, exact: false }, true, false)).toMatch(/^Not an exact match/);
+  });
+});
+
+// Test Council S6-07: a typing error on an open invoice is corrected, not rejected and entered again.
+describe("correcting an open invoice", () => {
+  const saved = {
+    haulierCustomerId: "h",
+    invoiceNumber: "FV 1",
+    issueDate: "2026-10-10",
+    statedDueDate: "2026-11-09",
+    dueDate: "2026-11-11",
+    receivedOn: "2026-10-12",
+    duzp: null,
+    currency: "CZK" as const,
+    totalNet: 100,
+    vatAmount: 21,
+    totalGross: 121,
+    bankAccount: "19-2000145399/0800",
+    lines: [{ id: "l1", target: { kind: "TRIP" as const, id: "t1", ref: "LCZ1" }, expected: 100, claimed: 0, invoiced: 100, difference: 0, currency: "CZK" as const, note: "x", price: null }],
+    version: 4,
+  };
+
+  it("opens as the invoice was saved, and has nothing to save until something is changed", () => {
+    const d = editDraft(saved);
+    expect(d).toMatchObject({ invoiceNumber: "FV 1", dueDate: "2026-11-09", receivedOn: "2026-10-12", duzp: null, lines: [{ targetId: "t1", ref: "LCZ1", invoiced: 100, note: "x" }] });
+    expect(editProblems(d, saved)).toEqual(["Nothing is changed"]);
+  });
+
+  it("sends the whole invoice again with the DUZP added and a figure put right, at the version read", () => {
+    const d = { ...editDraft(saved), duzp: "2026-10-09", totalNet: 110, vatAmount: 23.1, totalGross: 133.1, lines: [{ ...editDraft(saved).lines[0]!, invoiced: 110 }] };
+    expect(editProblems(d, saved)).toEqual([]);
+    expect(editRequest(d, saved)).toMatchObject({ invoiceNumber: "FV 1", duzp: "2026-10-09", totalNet: 110, totalGross: 133.1, version: 4, lines: [{ targetKind: "TRIP", targetId: "t1", invoiced: 110, note: "x" }] });
+    expect(editProblems({ ...d, totalGross: 140 }, saved)).toEqual(["Net + VAT does not give the gross total"]);
+    expect(editProblems({ ...d, lines: [{ ...d.lines[0]!, invoiced: null }] }, saved)).toEqual(["Enter the invoiced amount of every line"]);
+  });
+
+  it("keeps Approve off while a VAT payer's DUZP is missing", () => {
+    const held = { status: "NEEDS_APPROVAL" as const, fileName: "inv.pdf", duzp: null, holdReasons: ["No DUZP (date of taxable supply) is entered: enter it - no payment is approved without it"] };
+    expect(invoiceDecisionState(held, true).approve).toMatch(/^Enter the DUZP first/);
+    expect(invoiceDecisionState({ ...held, duzp: "2026-10-09", holdReasons: [] }, true).approve).toBeNull();
+  });
+});
+
+// Test Council S7-16, S11-08: a CZK line against an EUR price within 1 CZK of rounding is not "above".
+describe("what is above the expected cost", () => {
+  it("leaves out a converted line's rounding, as the server does", () => {
+    expect(aboveExpected([{ invoiced: 25_000.4, expected: 25_000, price: { currency: "EUR", expected: 1000, rate: 25 } }])).toBe(0);
+    expect(aboveExpected([{ invoiced: 25_003, expected: 25_000, price: { currency: "EUR", expected: 1000, rate: 25 } }, { invoiced: 100.4, expected: 100, price: null }])).toBe(3.4);
   });
 });

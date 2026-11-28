@@ -7,12 +7,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({
-  customers: { customerGet: vi.fn(async () => ({ customer: null })), contactList: vi.fn(async () => ({ data: [] })), _internalHaulierList: vi.fn() },
+  customers: {
+    customerGet: vi.fn(async () => ({ customer: null })),
+    contactList: vi.fn(async () => ({ data: [] })),
+    _internalHaulierList: vi.fn(),
+    // Every haulier screened and clear unless a test says otherwise (Test Council S10-Q1).
+    _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })),
+  },
   invoicing: { invoiceProfileGet: vi.fn(async () => ({ profile: null })) },
   sales: { prefGet: vi.fn(async () => ({ value: null })) },
   shipments: {},
   quotes: {},
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
+  // A clean LTL check asks our warehouse and fails closed when it cannot be read (Test Council S6-11): nothing noted here.
+  warehouseConcept: { _internalWarehouseExceptionsForShipments: vi.fn(async () => ({ exceptions: [] })) },
 }));
 vi.mock("../db/db", async () => (await import("./truckingFakes")).dbModule);
 vi.mock("../../../lib/outbox/serviceIdentity", async () => (await import("./truckingFakes")).serviceIdentityModule);
@@ -55,6 +63,7 @@ import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/t
 import type { PortalUserRecord } from "../schemas/portal.schema";
 import { COMPANY, CUSTOMER, HAULIER, HAULIER2, SERVICE_USER, SHIPMENT, TX, USER, eventsOf, load, outboxOf, resetStore, stop, store } from "./truckingFakes";
 import { consignmentService } from "../services/consignment.service";
+import { ORDER_CHANGED_HAULIER, ORDER_ON_HOLD_HAULIER } from "../lib/consignmentRules";
 
 // Our team's check of a haulier's POD (Owl Council 3, R9 · C2): Billing waits for it.
 const CHECKER = "00000000-0000-0000-0000-0000000000f1";
@@ -341,6 +350,16 @@ describe("order views", () => {
     await expect(portalOrderService.list(eva, "everything")).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
+  it("takes a POD of a delivery not stamped yet with its true time 12 days back, and refuses one before the pick-up (S6-03, S6-05)", async () => {
+    const { trip: t, c } = await ftl({ confirmedAt: new Date("2026-10-14T09:00:00Z"), status: "CONFIRMED" });
+    await portalOrderService.stamp(eva, t.id, { kind: "LOADED", at: null });
+    vi.setSystemTime(new Date("2026-10-29T10:00:00Z"));
+    const send = (deliveredAt: string) => portalOrderService.pod(eva, t.id, c.id, { fileName: "pod.jpg", fileBase64: PDF, receiverName: "", deliveredAt, condition: "CLEAN" });
+    await expect(send("2026-10-15T09:00:00Z")).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("The delivery cannot be before the pick-up (") });
+    await send("2026-10-17T08:30:00Z");
+    expect(store.consignments.find((x) => x.id === c.id)!.deliveredAt!.toISOString()).toBe("2026-10-17T08:30:00.000Z");
+  });
+
   it("the history shows the order's own steps in our words, never an internal summary", async () => {
     const { trip: t, c } = await ftl();
     store.events.push(
@@ -460,7 +479,7 @@ describe("confirm or reject, once (trips only)", () => {
 
 describe("stamps through the trucking services' own checks", () => {
   it("FTL: Loaded is the pick-up, by the haulier; Departed / Arrived are refused with the service's own words", async () => {
-    const { trip: t, c } = await ftl();
+    const { trip: t, c } = await ftl({ confirmedAt: new Date("2026-10-14T09:00:00Z"), status: "CONFIRMED" });
     const order = await portalOrderService.stamp(eva, t.id, { kind: "LOADED", at: null });
     expect(order.stamps.loaded).toBe("2026-10-15T10:00:00.000Z");
     expect(cOf(c.id)).toMatchObject({ pickedUpBy: "Eva Malá (haulier)", status: "PICKED_UP" });
@@ -470,8 +489,40 @@ describe("stamps through the trucking services' own checks", () => {
     await expect(portalOrderService.stamp(eva, t.id, { kind: "UNLOADED", at: null })).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
-  it("FTL: Delivered before the pick-up is refused by the consignment's rules; a time in the future too", async () => {
+  it("Loaded waits for the Confirm, as the POD does: no goods leave on an order nobody confirmed (Test Council S10-15)", async () => {
     const { trip: t, c } = await ftl();
+    await expect(portalOrderService.stamp(eva, t.id, { kind: "LOADED", at: null })).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Confirm the transport order first: Loaded can be stamped once the order is confirmed.",
+    });
+    expect(cOf(c.id).pickedUpAt ?? null).toBeNull();
+  });
+
+  it("an order changed after it was sent is neither confirmed nor loaded in the portal until the new one is out (Test Council S10-01)", async () => {
+    const { trip: t, c } = await ftl();
+    Object.assign(tripOf(t.id), { orderChangedAt: new Date("2026-10-15T09:00:00Z"), orderChanges: ["load"] });
+    expect(await portalOrderService.get(eva, t.id)).toMatchObject({ orderChanged: true, sentAt: "2026-10-14T08:00:00.000Z" });
+    const confirm = { action: "CONFIRM", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" };
+    await expect(portalOrderService.respond(eva, t.id, confirm)).rejects.toMatchObject({ code: "failed_precondition", message: ORDER_CHANGED_HAULIER });
+    await expect(portalOrderService.stamp(eva, t.id, { kind: "LOADED", at: null })).rejects.toMatchObject({ message: ORDER_CHANGED_HAULIER });
+    expect(cOf(c.id)).toMatchObject({ confirmedAt: null, pickedUpAt: null });
+  });
+
+  it("a haulier with a sanctions hit found after the send confirms and loads nothing in the portal (Test Council S10-Q1)", async () => {
+    const hit = { parties: [{ id: HAULIER, companyName: "Bravo Trans", result: "match", screenedAt: new Date().toISOString() }] } as never;
+    const open = await ftl();
+    vi.mocked(customers._internalScreeningOf).mockResolvedValueOnce(hit);
+    await expect(
+      portalOrderService.respond(eva, open.trip.id, { action: "CONFIRM", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" }),
+    ).rejects.toMatchObject({ message: ORDER_ON_HOLD_HAULIER });
+    const confirmed = await ftl({ confirmedAt: new Date("2026-10-14T09:00:00Z"), status: "CONFIRMED" });
+    vi.mocked(customers._internalScreeningOf).mockResolvedValueOnce(hit);
+    await expect(portalOrderService.stamp(eva, confirmed.trip.id, { kind: "LOADED", at: null })).rejects.toMatchObject({ code: "failed_precondition", message: ORDER_ON_HOLD_HAULIER });
+    expect(cOf(confirmed.c.id).pickedUpAt ?? null).toBeNull();
+  });
+
+  it("FTL: Delivered before the pick-up is refused by the consignment's rules; a time in the future too", async () => {
+    const { trip: t, c } = await ftl({ confirmedAt: new Date("2026-10-14T09:00:00Z"), status: "CONFIRMED" });
     await expect(portalOrderService.delivered(eva, t.id, c.id, { at: null, receiverName: "" })).rejects.toMatchObject({ code: "failed_precondition", message: "Stamp the pick-up first" });
     await portalOrderService.stamp(eva, t.id, { kind: "LOADED", at: null });
     await expect(portalOrderService.delivered(eva, t.id, c.id, { at: "2026-10-16T10:00:00Z", receiverName: "" })).rejects.toMatchObject({ code: "invalid_argument" });
@@ -486,7 +537,7 @@ describe("stamps through the trucking services' own checks", () => {
   it("pick-up run: Loaded picks up every consignment of the run; Departed, then Arrived", async () => {
     const a = await ltl();
     const b = await ltl();
-    const { trip: t } = await run("PICKUP_RUN", [a, b]);
+    const { trip: t } = await run("PICKUP_RUN", [a, b], { confirmedAt: new Date("2026-10-14T09:00:00Z"), status: "CONFIRMED" });
     await expect(portalOrderService.stamp(eva, t.id, { kind: "ARRIVED", at: null })).rejects.toMatchObject({ message: "Stamp the departure first" });
     const loaded = await portalOrderService.stamp(eva, t.id, { kind: "LOADED", at: null });
     expect(loaded.stamps.loaded).toBe("2026-10-15T10:00:00.000Z");

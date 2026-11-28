@@ -53,6 +53,17 @@ class ExceptionRepository {
     return new Map(rows.map((r) => [r.consignmentId, Number(r.n)]));
   }
 
+  /** How many exceptions recorded on each of these legs are not closed (Test Council S6-02: a pick-up run's own exceptions). */
+  async openOnLegs(companyId: string, legIds: string[], reader: Tx | typeof db = db): Promise<Map<string, number>> {
+    if (!legIds.length) return new Map();
+    const rows = await reader
+      .select({ legId: e.legId, n: sql<number>`count(*)::int` })
+      .from(e)
+      .where(and(...live(companyId), inArray(e.legId, legIds), isNull(e.closedAt)))
+      .groupBy(e.legId);
+    return new Map(rows.flatMap((r) => (r.legId ? [[r.legId, Number(r.n)] as [string, number]] : [])));
+  }
+
   /** The cross-consignment list, newest first (at most 500). */
   async list(companyId: string, f: { open?: boolean; kind?: ExceptionKind; consignmentId?: string }): Promise<TruckingExceptionRecord[]> {
     const clauses: SQL[] = live(companyId);

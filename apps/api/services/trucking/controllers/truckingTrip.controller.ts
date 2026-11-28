@@ -124,13 +124,15 @@ interface TruckingTripCancelRequest {
   cause: string;
   /** The haulier is taken off to put another one on (FTL): the consignment is planned again */
   swap?: boolean;
+  /** The haulier did not come: its no-show is recorded with this cancel or swap, on this trip (cause HAULIER; Test Council S9-04) */
+  noShow?: boolean;
 }
 
 // Cancels a trip or takes its haulier off to swap it (any user, Owl Council 3, D7), refused after
 // the pick-up: the consignment goes back to BOOKED.
 export const truckingTripCancel = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/trips/:id/cancel" },
-  async ({ id, reason, cause, swap }: TruckingTripCancelRequest): Promise<TruckingTripResponse> => {
-    return { trip: await tripService.cancel(requireRole(), id, reason, cause, swap === true) };
+  async ({ id, reason, cause, swap, noShow }: TruckingTripCancelRequest): Promise<TruckingTripResponse> => {
+    return { trip: await tripService.cancel(requireRole(), id, reason, cause, swap === true, noShow === true) };
   },
 );

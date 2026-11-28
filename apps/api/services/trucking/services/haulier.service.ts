@@ -23,6 +23,7 @@ import { isUuid } from "../../../lib/uuid";
 import {
   approvalIssues,
   approvalRefusal,
+  renewalRefusal,
   bankConfirmationNote,
   CERTIFICATE_LABELS,
   LEGACY_APPROVER,
@@ -40,7 +41,7 @@ import {
   NO_PROFILE_ISSUES,
   profileChanges,
 } from "../lib/haulierRules";
-import { sameIdentity } from "../lib/haulierInvoiceRules";
+import { czechVatPayer, sameIdentity } from "../lib/haulierInvoiceRules";
 import { requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { settingsService } from "./settings.service";
@@ -196,7 +197,13 @@ function approvalOf(r: TruckingHaulierProfileRecord, lanes: StoredProfile["lanes
 /** `screening`: the haulier's sanctions screening (C7) when the caller read it; left out, nothing is said of it. */
 export function assess(profile: HaulierProfile | null, today: string, screening?: ScreeningRead): { status: HaulierStatus; issues: HaulierIssue[] } {
   const issues = [
-    ...(!profile ? NO_PROFILE_ISSUES : [...approvalIssues(profile), ...haulierIssues(profile.vetted ? vettedProfile(profile) : profile, today)]),
+    ...(!profile
+      ? NO_PROFILE_ISSUES
+      : [
+          ...approvalIssues(profile),
+          // The register's warnings only for a Czech VAT payer, by the identity a manager approved the haulier with (Test Council S7-10).
+          ...haulierIssues(profile.vetted ? vettedProfile(profile) : profile, today, !profile.vetted?.vatIdentity || czechVatPayer(profile.vetted.vatIdentity)),
+        ]),
     ...screeningIssues(screening),
   ];
   return { status: haulierStatus(issues), issues };
@@ -265,12 +272,16 @@ class HaulierService {
     };
   }
 
-  /** Every haulier of the Customer Database with its trucking status, by company name. */
-  async list(companyId: string, filter: { status?: HaulierStatus; search?: string }): Promise<HaulierListItem[]> {
+  /**
+   * Every haulier of the Customer Database with its trucking status, by company name. `asOf`: a later day to
+   * judge them for - "Ready for the go" reads them for the cut-over day, so an insurance that ends before the go
+   * shows now, not on the day the haulier is blocked from its first trip (Test Council S13-05).
+   */
+  async list(companyId: string, filter: { status?: HaulierStatus; search?: string }, asOf?: string): Promise<HaulierListItem[]> {
     const [{ hauliers }, profiles] = await Promise.all([customers._internalHaulierList({}), haulierRepository.listWithLaneCounts(companyId)]);
     const byCustomer = new Map(profiles.map((x) => [x.profile.customerId, x]));
     const screenings = await screeningsOf(hauliers.map((h) => h.id));
-    const day = today();
+    const day = asOf && asOf > today() ? asOf : today();
     const search = filter.search?.trim().toLowerCase() ?? "";
     const items = hauliers.map((h): HaulierListItem => {
       const stored = byCustomer.get(h.id);
@@ -467,6 +478,9 @@ class HaulierService {
     const cur = toProfile(stored);
     const refusal = approvalRefusal(cur);
     if (refusal) throw APIError.failedPrecondition(refusal);
+    // A changed insurance, licence or ADR is approved on its NEW certificate (Test Council S7-19).
+    const renewal = renewalRefusal(cur, pendingChanges(cur.vetted, vettedOf(cur)));
+    if (renewal) throw APIError.failedPrecondition(renewal);
     // With the VAT id and country it has in the Customer Database now (Test Council S7-03): its invoices are read by these.
     const vatIdentity = identityOf(company);
     const vetted = { ...vettedOf(cur), vatIdentity };

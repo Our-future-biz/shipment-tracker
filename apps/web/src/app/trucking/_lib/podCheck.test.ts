@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { haulierWordText, hubNotedDamage, podCheckDraft, podCheckProblem, podCheckText, podCheckToSend } from "./podCheck";
+import { haulierWordText, hubNotedDamage, podCheckDraft, podCheckProblem, podCheckText, podCheckToSend, podReasonAsked } from "./podCheck";
 
 // Our team's check of a POD (Owl Council 3, R9 · C2).
 
@@ -22,6 +22,25 @@ describe("the POD check form", () => {
   it("sends a clean check bare, and remarks trimmed with their kind", () => {
     expect(podCheckToSend({ condition: "CLEAN", remarkKind: "DAMAGE", remarks: "left over" })).toEqual({ condition: "CLEAN" });
     expect(podCheckToSend({ condition: "REMARKS", remarkKind: "SHORTAGE", remarks: " 1 pallet short " })).toEqual({ condition: "REMARKS", remarkKind: "SHORTAGE", remarks: "1 pallet short" });
+  });
+});
+
+// Test Council S6-Q1 (b), S6-Q2 (b), S6-04.
+describe("the few words why", () => {
+  it("are asked when the check says Clean over the haulier's remarks, and when there is no POD file", () => {
+    expect(podReasonAsked({ condition: "CLEAN" }, { haulierCondition: "REMARKS" })?.label).toBe("The haulier says the POD has remarks. Why is it clean?");
+    expect(podReasonAsked({ condition: "REMARKS" }, { haulierCondition: "REMARKS" })).toBeNull();
+    expect(podReasonAsked({ condition: "CLEAN" }, { haulierCondition: "CLEAN" })).toBeNull();
+    expect(podReasonAsked({ condition: null }, { noFile: true })?.label).toBe("Why is there no POD file?");
+  });
+
+  it("hold the check until given, and go out with it and the file it was made on", () => {
+    const draft = { condition: "CLEAN" as const, remarkKind: null, remarks: "" };
+    expect(podCheckProblem(draft, false, true)).toMatch(/Say why in a few words/);
+    expect(podCheckProblem({ ...draft, reason: "The receiver signed clean" }, false, true)).toBeNull();
+    expect(podCheckToSend({ ...draft, reason: " The receiver signed clean " }, { reasonAsked: true, documentId: "d1" })).toEqual({ condition: "CLEAN", reason: "The receiver signed clean", documentId: "d1" });
+    // A reason left in the box is not sent when none is asked.
+    expect(podCheckToSend({ ...draft, reason: "left over" })).toEqual({ condition: "CLEAN" });
   });
 });
 

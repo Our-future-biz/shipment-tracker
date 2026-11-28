@@ -45,6 +45,21 @@ class RetentionRepository {
       .limit(limit);
   }
 
+  /**
+   * These bookings' contacts as they are now, their rows locked until the transaction ends (Test
+   * Council S10-10: the job wrote back whole stops it had read before its transaction, so a note or
+   * a reference a colleague saved in between was lost without a word).
+   */
+  async lockContacts(tx: Tx, ids: string[]): Promise<ContactRow[]> {
+    if (!ids.length) return [];
+    return tx
+      .select({ id: c.id, companyId: c.companyId, pickup: c.pickup, delivery: c.delivery, avizace: c.avizace })
+      .from(c)
+      .where(inArray(c.id, ids))
+      .orderBy(c.id)
+      .for("update");
+  }
+
   async clearConsignment(tx: Tx, row: Pick<ContactRow, "id" | "pickup" | "delivery" | "avizace">, now: Date): Promise<void> {
     await tx
       .update(c)

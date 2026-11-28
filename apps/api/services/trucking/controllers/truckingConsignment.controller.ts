@@ -124,6 +124,8 @@ interface TruckingConsignmentUpdateRequest {
   reprice: boolean;
   /** Why the promised delivery day moves - required when it does (Owl Council 3, D11: the first promise is kept) */
   promiseReason?: string;
+  /** Who asked for the move: CUSTOMER, US, HAULIER or CORRECTION (Test Council S9-Q1); nothing = it counts against us */
+  promiseCause?: string;
 }
 
 // Edits a consignment with the version read (stale = 409). After the pick-up only notes and references.
@@ -153,6 +155,15 @@ export const truckingConsignmentReturn = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/consignments/:id/return" },
   async ({ id, reason }: TruckingConsignmentReasonRequest): Promise<TruckingConsignmentResponse> => {
     return { consignment: await consignmentService.returnToSender(requireRole(), id, reason) };
+  },
+);
+
+// A return to the sender recorded by mistake is taken back (manager, with the reason; Test Council S11-07), while the
+// goods are not delivered and no charge of the return is recorded.
+export const truckingConsignmentReturnUndo = api(
+  { expose: true, auth: true, method: "POST", path: "/trucking/consignments/:id/return-undo" },
+  async ({ id, reason }: TruckingConsignmentReasonRequest): Promise<TruckingConsignmentResponse> => {
+    return { consignment: await consignmentService.undoReturn(requireRole(), id, reason) };
   },
 );
 
@@ -203,13 +214,15 @@ interface TruckingConsignmentStampRequest {
   at: string | null;
   /** POD received: how the POD came back (required for it; Owl Council 3, R9 · C2) */
   podCheck?: PodCheckInput | null;
+  /** A manager's reason for stamping Confirmed or Picked up although the haulier's sanctions screening found a hit (Test Council S10-Q1) */
+  overrideReason?: string;
 }
 
 // Sets a stamp once (any user; POD received without a POD document: a manager). Twice → 409 "Already stamped".
 export const truckingConsignmentStamp = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/consignments/:id/stamps/:kind" },
-  async ({ id, kind, at, podCheck }: TruckingConsignmentStampRequest): Promise<TruckingConsignmentResponse> => {
-    return { consignment: await consignmentService.stamp(requireRole(), id, kind as StampKind, at ?? null, podCheck ?? undefined) };
+  async ({ id, kind, at, podCheck, overrideReason }: TruckingConsignmentStampRequest): Promise<TruckingConsignmentResponse> => {
+    return { consignment: await consignmentService.stamp(requireRole(), id, kind as StampKind, at ?? null, podCheck ?? undefined, overrideReason) };
   },
 );
 

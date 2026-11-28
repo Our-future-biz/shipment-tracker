@@ -25,3 +25,15 @@ export async function screeningsOf(ids: readonly string[], as?: CallAs): Promise
     return new Map(wanted.map((id) => [id, "unread" as const]));
   }
 }
+
+/**
+ * A sanctions hit on this haulier now, or null (Test Council S10-Q1: one found after the order went
+ * out stopped nothing - the haulier could still confirm, load and upload its POD). A screening that
+ * cannot be read is no hit here: the send, which is strict, was the moment to refuse for that.
+ */
+export async function haulierHit(haulierCustomerId: string, as?: CallAs): Promise<"match" | "possible_match" | null> {
+  const state = (await screeningsOf([haulierCustomerId], as)).get(haulierCustomerId);
+  return state === "match" || state === "possible_match" ? state : null;
+}
+
+export const hitWords = (hit: "match" | "possible_match") => (hit === "match" ? "a match" : "a possible match");

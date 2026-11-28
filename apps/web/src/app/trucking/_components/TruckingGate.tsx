@@ -3,8 +3,9 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Spin } from "antd";
+import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { useTruckingAccess } from "@/hooks/useTruckingAccess";
+import { TRUCKING_ACCESS_KEY, isTruckingClosed, useTruckingAccess } from "@/hooks/useTruckingAccess";
 import { useToast } from "@/lib/toast";
 
 // Trucking Concept's pages: for a superadmin, and for a company's pilot people once a superadmin switched the
@@ -18,6 +19,25 @@ export function TruckingGate({ children }: { children: ReactNode }) {
   const loading = authLoading || accessLoading;
   const blocked = !loading && !allowed;
   const told = useRef(false);
+  const queryClient = useQueryClient();
+
+  // A call refused with "not open to your account" (the company was switched off, or its day moved): the access
+  // answer is asked again at once, so the pages and the menu close now, not at the next timer (Test Council S13-08).
+  useEffect(() => {
+    const onError = (error: unknown) => {
+      if (isTruckingClosed(error)) void queryClient.invalidateQueries({ queryKey: TRUCKING_ACCESS_KEY });
+    };
+    const offQueries = queryClient.getQueryCache().subscribe((e) => {
+      if (e.type === "updated" && e.action.type === "error") onError(e.action.error);
+    });
+    const offMutations = queryClient.getMutationCache().subscribe((e) => {
+      if (e.type === "updated" && e.action.type === "error") onError(e.action.error);
+    });
+    return () => {
+      offQueries();
+      offMutations();
+    };
+  }, [queryClient]);
 
   useEffect(() => {
     if (!blocked || told.current) return;

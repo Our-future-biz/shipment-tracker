@@ -447,6 +447,10 @@ class ClaimService {
     const owner = (picId && users.find((u) => u.id.toLowerCase() === picId)) || (picEmail ? users.find((u) => u.email.toLowerCase() === picEmail) : undefined);
     try {
       return await shipmentClaimRepository.inTransaction(async (tx) => {
+        // Looked for once more with the job locked (Test Council S12-14): another damage of the same job recorded
+        // at the same moment may have opened the job's cargo claim since the read above - this one joins it.
+        const meanwhile = await shipmentClaimRepository.openCargoClaimUnderJobLock(actor.companyID, shipment.id, tx);
+        if (meanwhile) return { claimId: meanwhile.id, opened: false };
         const created = await shipmentClaimRepository.insertClaim(
           actor.companyID,
           {

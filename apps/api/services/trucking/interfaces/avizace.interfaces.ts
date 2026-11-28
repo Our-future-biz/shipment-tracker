@@ -84,6 +84,27 @@ export interface ExceptionClaimAgainst {
   refusal: string | null;
 }
 
+/** A haulier that was ordered to come for a consignment: whom "Haulier did not come" can name (Test Council S9-04). */
+export interface NoShowTrip {
+  tripId: string;
+  /** "LCZ2026000001" */
+  ref: string;
+  haulierName: string;
+  /** The pick-up day its order said */
+  day: string;
+  /** True: the trip the consignment is on now. False: a haulier taken off before (swapped or cancelled) */
+  live: boolean;
+  /** When it was taken off; null for the live one */
+  cancelledAt: string | null;
+}
+
+/** Whom a no-show on the consignment can name, or why none can be recorded. */
+export interface NoShowChoice {
+  trips: NoShowTrip[];
+  /** Why none can be recorded; null when there is one to name */
+  refusal: string | null;
+}
+
 /** An exception in the cross-consignment list. */
 export interface DeliveryExceptionListItem extends DeliveryException {
   consignmentRef: string;

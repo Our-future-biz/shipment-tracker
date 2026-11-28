@@ -103,6 +103,10 @@ export interface PortalOrder {
   /** Some stop contacts are no longer shown: 14 days after the delivery (Owl Council 3, C9) */
   contactsHidden: boolean;
   confirmation: { status: "AWAITING" | "CONFIRMED" | "REJECTED"; at: string | null; by: string | null };
+  /** The order was changed after it was sent: no Confirm or Loaded until the new order comes (Test Council S10-01) */
+  orderChanged: boolean;
+  /** When the order shown was sent (ISO): sent back with a Confirm (S8-11) */
+  sentAt: string | null;
   stamps: { loaded: string | null; departed: string | null; arrived: string | null };
   /** Newest first */
   history: { at: string; text: string }[];

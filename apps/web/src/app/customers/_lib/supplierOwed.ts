@@ -157,6 +157,12 @@ const invoiceItem = (i: OwedHaulierInvoiceLine): OwedItem => ({
   vat: "with",
 });
 
+/**
+ * Whether a row of "What we owe" links to where it is kept (Test Council S13-03): a shipment's cost always; a
+ * haulier invoice only for someone who works in Trucking - the others were sent to "This page is not available".
+ */
+export const owedRowLinked = (r: Pick<OwedItem, "source">, canUseTrucking: boolean): boolean => r.source !== "haulier-invoice" || canUseTrucking;
+
 // Most overdue first, then by due day (unknown last), then the oldest.
 const byUrgency = (a: OwedItem, b: OwedItem) =>
   b.overdueDays - a.overdueDays || (a.dueOn || "9999").localeCompare(b.dueOn || "9999") || a.receivedAt.localeCompare(b.receivedAt) || a.ref.localeCompare(b.ref);

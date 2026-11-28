@@ -450,6 +450,32 @@ export function drawOrderEnd(w: Writer, doc: TransportOrderDoc, L: Labeler) {
 
   // ── Signatures ──
   drawSignatures(w, signatures, L);
+
+  // ── Our carrier conditions, whole, from a new page ──
+  if (doc.conditions) drawConditions(w, doc.conditions, L);
+}
+
+/**
+ * The carrier conditions the order's first term names, as its last pages (Test Council S10-03): the
+ * haulier who confirms by phone or by mail has them in hand, the mailed PDF carries them and so does
+ * the copy we keep as evidence. The text may be 20,000 characters: it runs over as many pages as it needs.
+ */
+export function drawConditions(w: Writer, conditions: { version: number; text: string }, L: Labeler) {
+  const title = `${L("carrierConditions")} (${L("version")} ${conditions.version})`;
+  w.newPage();
+  sectionTitle(w, title, 0);
+  for (const paragraph of conditions.text.replace(/\r\n?/g, "\n").split("\n")) {
+    if (!paragraph.trim()) {
+      w.y -= 6;
+      continue;
+    }
+    for (const l of w.wrap(paragraph, 8.5, FULL - 16)) {
+      if (w.ensure(12)) sectionTitle(w, `${title} (${L("continued")})`, 0);
+      w.text(l, M + 8, w.y - 10, 8.5);
+      w.y -= 11.5;
+    }
+    w.y -= 3;
+  }
 }
 
 /** The footer lines of a transport order: our company with its IDs, then the title and number. */

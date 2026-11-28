@@ -306,6 +306,20 @@ describe("reading What we owe", () => {
       expect(unpaidInvoices).not.toHaveBeenCalled();
     });
 
+    // Test Council S13-Q2 (a): finance reads a haulier's Trucking invoices once the company was ever switched On -
+    // before its cut-over day (the rehearsal's real orders) and after a switch Off while invoices are still unpaid.
+    it("shows them to the company's people once it was ever switched On, though it is not open today (Test Council S13-Q2)", async () => {
+      truckingSwitch.mockResolvedValue({ allowed: false, open: false, mode: "off", cutoverDay: "2027-01-11", everOn: true } as never);
+      unpaidInvoices.mockResolvedValue({ invoices: [], truncated: false });
+      for (const role of ["admin", "manager", "user"]) {
+        expect((await supplierCostsService.forSupplier("company", SUPPLIER, role)).haulierInvoices.status).toBe("included");
+      }
+      // A warehouse account never, and a company never switched On as before.
+      expect((await supplierCostsService.forSupplier("company", SUPPLIER, "warehouse")).haulierInvoices.status).toBe("hidden");
+      truckingSwitch.mockResolvedValue({ allowed: false, open: false, mode: "off", cutoverDay: "", everOn: false } as never);
+      expect((await supplierCostsService.forSupplier("company", SUPPLIER, "manager")).haulierInvoices.status).toBe("hidden");
+    });
+
     it("still shows the shipment costs when Trucking cannot be read, saying so", async () => {
       unpaidInvoices.mockRejectedValue(new Error("down"));
       repo.openReceivedTotals.mockResolvedValue([received({ owed: "10", owedLines: 1 })]);

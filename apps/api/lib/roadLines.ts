@@ -58,30 +58,78 @@ const SURCHARGE_WORDS: Record<string, string> = {
   NON_STACKABLE: "Non-stackable goods",
 };
 
+// The same words in Czech (Test Council S12-Q4, answer (b)): a domestic road line reads in both languages, Czech
+// first, as the customer's tracking page does - "Silniční doprava (následující pracovní den) / Road transport
+// (next working day)" - on a Czech "FAKTURA – DAŇOVÝ DOKLAD".
+const LEVEL_WORDS_CS: Record<string, string> = {
+  D1: "následující pracovní den",
+  D2: "do 2 pracovních dnů",
+  D3: "do 3 pracovních dnů",
+  D4: "do 4 pracovních dnů",
+  EXP_SAMEDAY: "Expres, tentýž den",
+  EXP_1000: "Expres do 10:00",
+  EXP_1200: "Expres do 12:00",
+  EXP_FIXED: "Expres, pevný den",
+};
+
+const SURCHARGE_WORDS_CS: Record<string, string> = {
+  FUEL: "Palivový příplatek",
+  TOLL: "Mýtné",
+  ADR: "Nebezpečné zboží (ADR)",
+  TAIL_LIFT: "Hydraulické čelo",
+  AVIZACE: "Avizace doručení",
+  TIME_WINDOW: "Doručení v časovém okně",
+  B2C: "Doručení soukromé osobě",
+  WAITING_TIME: "Čekací doba",
+  REDELIVERY: "Druhé doručení",
+  INSURANCE: "Pojištění",
+  REMOTE_AREA: "Odlehlá oblast",
+  NON_STACKABLE: "Nestohovatelné zboží",
+};
+
 const pct = (n: number) => `${Math.round(n * 10000) / 100}`.replace(/\.0+$/, "");
 const cents = (n: number) => Math.round(n * 100) / 100;
+/** Czech first, then English; English alone when the line is not a domestic one. A Czech number has a decimal comma. */
+const both = (cs: string, en: string, bilingual: boolean) => (bilingual ? `${cs} / ${en}` : en);
+const comma = (n: string) => n.replace(".", ",");
 
-/** One line in the customer's words; `level` the service level's code. */
-export function customerLabel(line: RoadLine, level: string | null): string {
-  if (line.code === "FREIGHT") return `Road transport${level && LEVEL_WORDS[level] ? ` (${LEVEL_WORDS[level]})` : ""}`;
-  if (line.code === "DISCOUNT") return `Discount ${pct(-line.unitPrice)} %`;
+/** "Road transport (next working day)"; in both languages on a domestic lane. */
+export function freightLabel(level: string | null, bilingual = false): string {
+  const en = `Road transport${level && LEVEL_WORDS[level] ? ` (${LEVEL_WORDS[level]})` : ""}`;
+  return both(`Silniční doprava${level && LEVEL_WORDS_CS[level] ? ` (${LEVEL_WORDS_CS[level]})` : ""}`, en, bilingual);
+}
+
+/** "Fuel surcharge 12.5 %" from the percentage as text ("12.5"); in both languages on a domestic lane. */
+export const fuelLabel = (percent: string, bilingual = false): string => both(`${SURCHARGE_WORDS_CS.FUEL} ${comma(percent)} %`, `${SURCHARGE_WORDS.FUEL} ${percent} %`, bilingual);
+
+/**
+ * One line in the customer's words; `level` the service level's code. `bilingual`: Czech and English, for a
+ * domestic (CZ → CZ) lane - every line priced from the trucking tariffs is one, as they price CZ postcodes only.
+ * A line the quote already worded (its code is a charge code) keeps its text.
+ */
+export function customerLabel(line: RoadLine, level: string | null, bilingual = false): string {
+  // An agreed price is road transport to the customer: "Agreed price" is our word for how it was priced, and it
+  // printed on the customer's invoice (Test Council S12-13).
+  if (line.code === "FREIGHT" || line.code === "AGREED") return freightLabel(level, bilingual);
+  if (line.code === "DISCOUNT") return both(`Sleva ${comma(pct(-line.unitPrice))} %`, `Discount ${pct(-line.unitPrice)} %`, bilingual);
   const words = SURCHARGE_WORDS[line.code];
   if (!words) return line.label;
+  const cs = SURCHARGE_WORDS_CS[line.code] ?? words;
   // A percentage line (unit "base") says its rate; any other its words only (the engine's notes and minimums dropped).
-  return line.unit === "base" && line.unitPrice ? `${words} ${pct(line.unitPrice)} %` : words;
+  return line.unit === "base" && line.unitPrice ? both(`${cs} ${comma(pct(line.unitPrice))} %`, `${words} ${pct(line.unitPrice)} %`, bilingual) : both(cs, words, bilingual);
 }
 
 /**
  * The lines as the customer reads them: each in its words, and a customer uplift (a DISCOUNT line above 0) folded
  * into the freight line, which then reads as one amount; the total stays the same.
  */
-export function customerLines<L extends RoadLine>(lines: readonly L[], level: string | null): L[] {
+export function customerLines<L extends RoadLine>(lines: readonly L[], level: string | null, bilingual = false): L[] {
   const uplift = lines.filter((l) => l.code === "DISCOUNT" && l.amount > 0).reduce((n, l) => n + l.amount, 0);
   const freightAt = lines.findIndex((l) => l.code === "FREIGHT");
   return lines
     .filter((l) => !(uplift > 0 && freightAt >= 0 && l.code === "DISCOUNT" && l.amount > 0))
     .map((l) => {
-      const label = customerLabel(l, level);
+      const label = customerLabel(l, level, bilingual);
       if (uplift > 0 && l === lines[freightAt]) {
         const amount = cents(l.amount + uplift);
         return { ...l, label, qty: 1, unit: l.unit === "trip" ? "trip" : "shipment", unitPrice: amount, amount };

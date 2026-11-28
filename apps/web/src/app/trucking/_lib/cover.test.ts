@@ -18,3 +18,12 @@ describe("the truck's goods against the haulier's cargo cover (Owl Council 3, D2
     expect(coverText(cover({ unknown: true, goodsCzk: null }))).toMatch(/no ČNB rate yet — the order is held/);
   });
 });
+
+describe("the cover on the pick-up day (Test Council S10-05, S10-06)", () => {
+  it("says the insurance ends before the pick-up, and that a missing rate only waits", () => {
+    expect(coverText(cover({ goodsCzk: 2_000_000, limitCzk: 0, over: true, insuranceEnds: "2026-11-30" }))).toBe(
+      "Goods 2,000,000 CZK · the haulier's insurance ends 2026-11-30, before the pick-up: no cover on the day — the order is held",
+    );
+    expect(coverText(cover({ unknown: true, goodsCzk: null }))).toMatch(/the order is held, try again later$/);
+  });
+});

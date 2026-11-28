@@ -8,6 +8,7 @@ import type {
   HaulierStatus,
   MarginFloor,
   StampKind,
+  TakenOffHaulier,
   TransportOrderState,
   TripCover,
   TripDetail,
@@ -36,6 +37,8 @@ export const factsOf = (c: TruckingConsignmentRecord, trip: TruckingTripRecord |
   deliveredAt: c.deliveredAt,
   podReceivedAt: c.podReceivedAt,
   readyToBillAt: c.readyToBillAt,
+  // Test Council S10-01: a changed order moves on only once it is sent again.
+  orderChanged: !!(trip && !trip.cancelledAt && trip.orderChangedAt),
 });
 
 /**
@@ -137,6 +140,11 @@ export function listItem(
         scope: c.scope,
         pickupTime: c.pickupTime,
         pickupWindowTo: c.pickup.windowTo ?? null,
+        goodsValueMissing: (c.load.goodsValue ?? null) === null,
+        truckMissing: !!liveTrip && liveTrip.kind === "FTL" && (!liveTrip.tractorPlate || !liveTrip.driverName),
+        // A window agreed after the order last went out (the order prints the agreed window, lib/truckingDocs).
+        windowNotOnOrder:
+          !!liveTrip && liveTrip.kind === "FTL" && !!liveTrip.orderSentAt && !!c.avizace && !!(c.avizace.agreedFrom || c.avizace.agreedTo) && Date.parse(c.avizace.at) > liveTrip.orderSentAt.getTime(),
         screening,
       },
       today,
@@ -172,7 +180,7 @@ export function detail(
   trip: TruckingTripRecord | null,
   floor: MarginFloor,
   events: TruckingEventItem[],
-  viewer: { manager: boolean; userId: string | null },
+  viewer: { manager: boolean; userId: string | null; priced?: boolean; takenOff?: TakenOffHaulier[] },
   today: string,
   now: Date,
   legs: TruckingLegRecord[] = [],
@@ -184,7 +192,7 @@ export function detail(
   screening?: ScreeningFacts,
 ): ConsignmentDetail {
   const item = listItem(c, trip, floor, today, now, legs, exceptions.filter((e) => !e.closedAt).length, real, holidays, screening);
-  const own = ownMargin(viewer.userId, c, trip);
+  const own = ownMargin(viewer.userId, c, trip) || !!viewer.priced;
   const stamps: Record<StampKind, { at: string; by: string } | null> = {
     confirmed: stamp(c.confirmedAt, c.confirmedBy),
     pickedUp: stamp(c.pickedUpAt, c.pickedUpBy),
@@ -218,6 +226,7 @@ export function detail(
       : null,
     version: c.version,
     events,
+    takenOff: viewer.takenOff ?? [],
     permissions: {
       canCancel: !c.cancelledAt && !c.pickedUpAt && !c.gateInAt,
       canApproveMargin: viewer.manager && !own && !c.cancelledAt && item.belowFloor && !item.marginApproved,
@@ -325,7 +334,16 @@ export function tripDetail(
     charges: t.charges ?? null,
     // A cancelled full-truck trip, or one whose goods went back after loading (R7 · H6); the screen offers it to managers.
     canCharge: t.kind === "FTL" && (!!t.cancelledAt || consignments.some((c) => !!c.returned)),
-    orderCopies: (t.orderCopies ?? []).map((x) => ({ id: x.id, at: x.at, by: x.by, fileName: x.fileName, sha256: x.sha256, sizeBytes: x.sizeBytes })),
+    orderCopies: (t.orderCopies ?? []).map((x) => ({
+      id: x.id,
+      at: x.at,
+      by: x.by,
+      fileName: x.fileName,
+      sha256: x.sha256,
+      sizeBytes: x.sizeBytes,
+      sentSha256: x.sentSha256 ?? null,
+      kept: x.kept !== false,
+    })),
     orderChanged: t.orderChangedAt ? { at: t.orderChangedAt.toISOString(), changes: t.orderChanges ?? [] } : null,
     cancellation: t.cancelledAt ? { at: t.cancelledAt.toISOString(), by: t.cancelledBy ?? "", reason: t.cancelReason ?? "", cause: t.cancelCause ?? null } : null,
   };

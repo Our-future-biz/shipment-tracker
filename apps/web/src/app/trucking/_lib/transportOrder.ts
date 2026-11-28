@@ -1,4 +1,6 @@
 import type { TransportOrderLanguage } from "@/hooks/useTruckingConsignments";
+import { businessDateTime } from "@/lib/date";
+import { formatFileSize } from "@/lib/files";
 
 // Pure helpers of the transport-order dialogs (Print… / Record as sent…): the pick-up PIN typed by
 // the user, the language, the recipients and the words of each entry point. Tested in
@@ -86,6 +88,27 @@ export function orderRecipientsOf(contacts: readonly OrderContact[]): string {
 export const LINK_SHOWN_ONCE = "Shown once: copy it now. Record as sent again adds a new link; this one keeps working for the driver.";
 
 /**
+ * What the trip page says of one copy of an order sent: when, who, and the two fingerprints - of the PDF the
+ * haulier received, the one to compare with the file it holds (Test Council S9-12), and of the copy kept without
+ * the PIN and the link. A copy the documents store could not take says so (S9-13).
+ */
+export function orderCopyText(c: { at: string; by: string; sizeBytes: number; sha256: string; sentSha256: string | null; kept: boolean }): string {
+  const who = `${businessDateTime(c.at)}${c.by ? ` · ${c.by}` : ""}`;
+  const sent = c.sentSha256 ? ` · sent PDF SHA-256 ${c.sentSha256.slice(0, 12)}…` : "";
+  if (!c.kept) return `${who}${sent} · the documents store did not answer when it was sent`;
+  return `${who} · ${formatFileSize(c.sizeBytes)}${sent} · this copy SHA-256 ${c.sha256.slice(0, 12)}…`;
+}
+
+/**
+ * The tick on "Record as sent again" (Test Council S9-Q4): the links sent before stay live so the driver's keeps
+ * working, which also means one sent to the wrong person keeps showing the addresses, contacts and price.
+ */
+export const STOP_EARLIER_LINKS = {
+  label: "The earlier link went to the wrong person — stop it",
+  hint: "Leave empty normally: the links already sent keep working, so the driver's does. Ticked, only the new link works; send it to the driver again.",
+};
+
+/**
  * Once the server has recorded the send: the haulier's link is shown first - the server keeps only
  * its hash, so a download that fails after it must not lose it - then the PDF downloads. The send
  * stays recorded whatever the download does; false when the download failed.
@@ -166,4 +189,24 @@ export async function copyText(text: string, clipboard: Pick<Clipboard, "writeTe
   } catch {
     return false;
   }
+}
+
+/**
+ * What the trip says of our carrier conditions (Test Council S10-03): accepted on the link or in the
+ * portal, with the version; or - once conditions are set and the confirmation was recorded by one of
+ * us, by phone or mail - that they were not accepted there, so nobody takes the truck for covered by
+ * an acceptance that does not exist. "" when there is nothing to say (no conditions, not confirmed).
+ */
+export function conditionsLine(
+  trip: { conditionsAccepted: { version: number; by: string; at: string } | null; transportOrder: { confirmedAt: string | null; confirmedVia: "LINK" | "USER" | null } | null },
+  conditionsVersion: number,
+  formatAt: (iso: string) => string,
+): string {
+  const a = trip.conditionsAccepted;
+  if (a) return `Version ${a.version} accepted by ${a.by} ${formatAt(a.at)}`;
+  const order = trip.transportOrder;
+  if (conditionsVersion > 0 && order?.confirmedAt && order.confirmedVia === "USER") {
+    return "Not accepted on the link: the confirmation was recorded by a user. The conditions are printed at the end of the order the haulier holds.";
+  }
+  return "";
 }

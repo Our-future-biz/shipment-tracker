@@ -102,3 +102,18 @@ describe("an invoice above the expected cost", () => {
     });
   });
 });
+
+// Test Council S7-16, S11-08: a CZK line against an EUR price is matched within 1 CZK of rounding - it is not "above".
+describe("a converted line's rounding", () => {
+  it("is left out of the lines somebody must recharge, claim or absorb", () => {
+    const lines = [
+      { id: "a", invoiced: 25_000.4, expected: 25_000, rate: 25 },
+      { id: "b", invoiced: 25_003, expected: 25_000, rate: 25 },
+      { id: "c", invoiced: 10_000.4, expected: 10_000, rate: null },
+    ];
+    expect(linesAbove(lines)).toEqual([
+      { line: lines[1], above: 3 },
+      { line: lines[2], above: 0.4 },
+    ]);
+  });
+});

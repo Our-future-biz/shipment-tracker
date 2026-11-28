@@ -75,6 +75,12 @@ interface AppGridProps<T> {
    */
   search?: string;
   onSearchChange?: (text: string) => void;
+  /**
+   * The rows are already the server's answer to the search text: the grid shows them as they came and does not
+   * look for the text in its own columns again (Test Council S9-07: a job found by its digits, or by the haulier
+   * of an earlier leg, matched on the server and was then hidden by the grid). Column filters still apply.
+   */
+  serverSearched?: boolean;
   columns: AppGridColumn<T>[];
   rows: T[];
   rowKey: (row: T) => string;
@@ -116,6 +122,7 @@ export function AppGrid<T extends object>({
   searchPlaceholder = "Search…",
   search: searchProp,
   onSearchChange,
+  serverSearched = false,
   columns,
   rows,
   rowKey,
@@ -222,7 +229,7 @@ export function AppGrid<T extends object>({
   const activeFilters = useMemo(() => activeGridFilters(colFilters), [colFilters]);
 
   const filtered = useMemo(() => {
-    const q = search.trim();
+    const q = serverSearched ? "" : search.trim();
     return rows.filter((r) => {
       if (q && !columns.some((c) => foldIncludes(c.text(r), q))) return false;
       // A filter on a column this grid no longer has narrows nothing.
@@ -232,7 +239,7 @@ export function AppGrid<T extends object>({
         (row, key) => columnMap.get(key)?.text(row) ?? "",
       );
     });
-  }, [rows, columns, columnMap, search, activeFilters]);
+  }, [rows, columns, columnMap, search, serverSearched, activeFilters]);
 
   // Column sorting: a column with a compare `sorter` sorts the whole filtered list (not only the
   // page shown), then the list is paged.

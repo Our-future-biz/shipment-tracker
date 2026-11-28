@@ -171,7 +171,20 @@ export interface ExceptionInput {
   amount: number | null;
   currency: "CZK" | "EUR" | null;
   legId: string | null;
+  /** A no-show: the trip of the haulier that did not come, when more than one was ordered for it (Test Council S9-04) */
+  tripId?: string | null;
 }
+
+/** No haulier was ever ordered to come for the consignment. */
+export const NO_SHOW_NOBODY = "No haulier was ordered to come for this consignment: a no-show needs a transport order that was sent";
+/** The goods are loaded and no haulier was taken off before. */
+export const NO_SHOW_CAME = "The goods are picked up: the haulier came";
+/** Every haulier ordered for it has its no-show already. */
+export const NO_SHOW_RECORDED = "The haulier that did not come is already recorded for this consignment";
+
+/** "Say which haulier did not come: A (LCZ…01, taken off) or B (LCZ…02)". */
+export const noShowChoiceNeeded = (trips: { ref: string; haulierName: string; live: boolean }[]): string =>
+  `Say which haulier did not come: ${trips.map((t) => `${t.haulierName} (${t.ref}${t.live ? "" : ", taken off"})`).join(" or ")}`;
 
 const wholeOrNull = (v: unknown, what: string, min: number): number | null => {
   if (v === null || v === undefined) return null;

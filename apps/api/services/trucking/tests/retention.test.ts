@@ -70,7 +70,7 @@ describe("taking the contacts out", () => {
     expect(scrubbedPayload("transport_order_sent", { changes: {}, summary: "Sent" })).toBeNull();
   });
 
-  it("takes who was told out of the delivery notice sent to the job's timeline", () => {
+  it("takes who was told out of the text of a delivery notice (Trucking's own copy; since Test Council S10-09 the job is no longer sent the name)", () => {
     expect(scrubbedAdviceText("By phone to Eva Malá, window 7 Nov 2026, 08:00–10:00")).toBe("By phone, window 7 Nov 2026, 08:00–10:00");
     expect(scrubbedAdviceText("By e-mail to eva@alfa.cz")).toBe("By e-mail");
     expect(scrubbedAdviceText("By phone")).toBeNull();

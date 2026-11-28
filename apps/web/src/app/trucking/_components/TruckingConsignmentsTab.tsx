@@ -36,9 +36,9 @@ import { LabelsModal } from "./LabelsModal";
 import { TruckingStatusChip } from "./TruckingStatusChip";
 import { LOADING_TEXT, byNumber, byText, dash, place, pragueDate } from "../_lib/format";
 import { TERMS } from "../_lib/glossary";
+import { WORKLIST_PAGE } from "../_lib/tabs";
 
 /** Consignments per page from the server (Owl Council 3, T4); the grid pages them on screen. */
-const WORKLIST_PAGE = 500;
 
 const STATUSES = Object.keys(CONSIGNMENT_STATUS_CHIP) as ConsignmentStatus[];
 const stop = (e: React.MouseEvent) => e.stopPropagation();
@@ -258,7 +258,8 @@ export const TruckingConsignmentsTab = () => {
               <div className="mt-3 flex flex-wrap items-center gap-3 text-[13px] text-slate-600">
                 <span>
                   Showing {((paging.page - 1) * paging.pageSize + 1).toLocaleString("en-GB")}–{Math.min(paging.page * paging.pageSize, paging.total).toLocaleString("en-GB")} of{" "}
-                  {paging.total.toLocaleString("en-GB")} consignments, newest pick-up first · the tiles and chips count every one
+                  {paging.total.toLocaleString("en-GB")} consignments, newest pick-up first · the search, the tiles and the chips reach every one; the column filters,
+                  sorting and the CSV work on the page shown
                 </span>
                 <Button size="small" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
                   Newer
@@ -283,6 +284,7 @@ export const TruckingConsignmentsTab = () => {
         searchPlaceholder="Search consignment, job, customer, reference, city, haulier…"
         search={search}
         onSearchChange={setSearch}
+        serverSearched
         columns={columns}
         rows={consignments}
         rowKey={(c) => c.id}

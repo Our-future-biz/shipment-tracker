@@ -331,7 +331,8 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
                       disabled={isCheckingVat}
                       onClick={() =>
                         void checkVat()
-                          .then(() => toast.success("VAT register checked"))
+                          // What the check really did (Test Council S7-09): "checked" only when something was written.
+                          .then((res) => (res.check.checked ? toast.success(res.check.message) : toast.warning(res.check.message)))
                           .catch((e: unknown) => toast.error(`Could not check the VAT register: ${apiErrorMessage(e)}`))
                       }
                     >

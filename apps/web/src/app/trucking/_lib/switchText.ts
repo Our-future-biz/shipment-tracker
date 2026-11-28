@@ -31,3 +31,23 @@ export const financeOnPilot = (finance: readonly string[], pilot: readonly strin
 
 /** The roles that can be pilot people (the server's PILOT_ROLES). */
 export const PILOT_ROLES: readonly string[] = ["admin", "manager", "user"];
+
+/**
+ * What the switch card says before a save that would surprise (Test Council S13-02), or null: On with nobody
+ * named opens Trucking to the whole company - it has to be ticked; a cut-over day moved later turns the jobs
+ * opened since the first day into "old" jobs, which take no more consignments.
+ */
+export function switchSaveWarning(
+  current: { mode: string; cutoverDay: string },
+  next: { mode: string; cutoverDay: string; pilot: readonly string[]; everyone: boolean },
+): { text: string; blocks: boolean } | null {
+  if (next.mode !== "on") return null;
+  if (!next.pilot.length && !next.everyone) return { text: "Name the pilot people, or tick “Everyone in the company”: an empty list would open Trucking to every admin, manager and user.", blocks: true };
+  if (current.cutoverDay && next.cutoverDay && next.cutoverDay > current.cutoverDay) {
+    return {
+      text: `The cut-over day moves from ${day(current.cutoverDay)} to ${day(next.cutoverDay)}: jobs opened in between, also ones already booked in Trucking, will count as old jobs and take no more consignments.`,
+      blocks: false,
+    };
+  }
+  return null;
+}

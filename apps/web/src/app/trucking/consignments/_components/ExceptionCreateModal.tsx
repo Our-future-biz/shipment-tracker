@@ -1,11 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { Input, InputNumber, Modal, Select } from "antd";
+import { useQuery } from "@tanstack/react-query";
+import { Input, InputNumber, Modal, Radio, Select } from "antd";
+import { api } from "@/lib/api";
 import { DecimalInput } from "@/components/DecimalInput";
 import type { ExceptionCause, ExceptionCreate, ExceptionCurrency, ExceptionKind, FailedReason } from "@/hooks/useTruckingControl";
 import type { ConsignmentDetail } from "@/hooks/useTruckingConsignments";
-import { CAUSE_LABELS, EXCEPTION_KIND_LABELS, FAILED_REASON_LABELS, PIECE_KINDS, exceptionDraftProblems, waitingText } from "../../_lib/exceptions";
+import { CAUSE_LABELS, EXCEPTION_KIND_LABELS, FAILED_REASON_LABELS, PIECE_KINDS, exceptionDraftProblems, noShowState, noShowTripLabel, waitingText } from "../../_lib/exceptions";
 import { CURRENCIES } from "../../_lib/hauliers";
 import { TruckingField } from "../../_components/TruckingField";
 import { HINT } from "@/styles/ui";
@@ -37,13 +39,24 @@ export const ExceptionCreateModal = ({ c, freeMinutes, onClose, onCreate }: Exce
   const [amount, setAmount] = useState<number | null>(null);
   const [currency, setCurrency] = useState<ExceptionCurrency>("CZK");
   const [legId, setLegId] = useState<string | null>(null);
+  const [noShowTripId, setNoShowTripId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const counted = PIECE_KINDS.includes(kind);
   const waiting = kind === "WAITING_TIME";
   // The haulier did not come for the pick-up (Owl Council 3, M4 · H10): the haulier's, named from the trip.
   const noShow = kind === "NO_SHOW";
-  const problems = exceptionDraftProblems({ kind, failedReason, description, pieces, waitingMinutes });
+  // Which haulier the no-show will name, as the server will record it (Test Council S9-04): the one on order, or one
+  // taken off before - shown before the dispatcher saves, chosen when there are two.
+  const noShowQuery = useQuery({
+    queryKey: ["trucking", "no-show-trips", c.id],
+    queryFn: () => api.trucking.truckingNoShowTrips(c.id),
+    enabled: noShow,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const named = noShow ? noShowState(noShowQuery.data?.choice, noShowQuery.isError, noShowTripId) : null;
+  const problems = [...exceptionDraftProblems({ kind, failedReason, description, pieces, waitingMinutes }), ...(named && !named.allowed ? [named.text] : [])];
 
   const handleOk = async () => {
     setBusy(true);
@@ -58,6 +71,7 @@ export const ExceptionCreateModal = ({ c, freeMinutes, onClose, onCreate }: Exce
         amount,
         currency,
         legId: noShow ? null : legId,
+        ...(named?.tripId ? { tripId: named.tripId } : {}),
       });
       onClose();
     } catch {
@@ -120,10 +134,23 @@ export const ExceptionCreateModal = ({ c, freeMinutes, onClose, onCreate }: Exce
         <TruckingField label="Description">
           <Input.TextArea aria-label="Description" autoSize={{ minRows: 3, maxRows: 6 }} maxLength={1000} value={description} onChange={(e) => setDescription(e.target.value)} />
         </TruckingField>
-        {noShow && (
-          <p className={`m-0 ${HINT}`}>
-            Names the trip and haulier ordered to come, before the pick-up. To get another truck, swap the haulier on Trip &amp; haulier — this record stays with the one that did not come.
-          </p>
+        {noShow && named && (
+          <div className="flex flex-col gap-1">
+            {named.pick && (
+              <Radio.Group aria-label="Which haulier did not come" value={named.tripId} onChange={(e) => setNoShowTripId(e.target.value as string)} className="flex flex-col gap-1">
+                {(noShowQuery.data?.choice.trips ?? []).map((t) => (
+                  <Radio key={t.tripId} value={t.tripId}>
+                    <span className="text-[13px] font-medium">{noShowTripLabel(t)}</span>
+                  </Radio>
+                ))}
+              </Radio.Group>
+            )}
+            <p className={`m-0 text-[13px] ${named.allowed ? "font-medium text-slate-700" : "text-red-600"}`}>{named.text}</p>
+            <p className={`m-0 ${HINT}`}>
+              The record stays with the haulier that did not come, also when it was swapped away first. To get another truck, swap the haulier on Trip &amp; haulier — the swap can record
+              this for you.
+            </p>
+          </div>
         )}
         {kind === "FAILED_DELIVERY" && (
           <p className={`m-0 ${HINT}`}>A failed delivery puts the consignment back to Out for delivery: it then needs a redelivery or a return.</p>

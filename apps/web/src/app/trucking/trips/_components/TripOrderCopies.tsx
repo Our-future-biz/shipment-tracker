@@ -1,12 +1,11 @@
 "use client";
 
 import { api, apiErrorMessage } from "@/lib/api";
-import { businessDateTime } from "@/lib/date";
-import { formatFileSize } from "@/lib/files";
 import { useToast } from "@/lib/toast";
 import type { TripDetail } from "@/hooks/useTruckingConsignments";
 import { HINT, LINK } from "@/styles/ui";
 import { savePdf } from "../../_lib/pdfFile";
+import { orderCopyText } from "../../_lib/transportOrder";
 
 // A copy of each transport order as it was sent (Owl Council 3, T8): kept at every send without
 // the pick-up PIN and the haulier's link, with its fingerprint, so what the haulier got can be shown.
@@ -27,17 +26,21 @@ export const TripOrderCopies = ({ trip }: { trip: TripDetail }) => {
       <ul className="m-0 flex list-none flex-col gap-1 p-0">
         {[...trip.orderCopies].reverse().map((c) => (
           <li key={c.id} className="flex flex-wrap items-baseline gap-2 text-[13px]">
-            <button type="button" className={`${LINK} border-0 bg-transparent p-0 text-left font-semibold`} onClick={() => void handleDownload(c.id, c.fileName)}>
-              {c.fileName}
-            </button>
-            <span className={HINT}>
-              {businessDateTime(c.at)}
-              {c.by ? ` · ${c.by}` : ""} · {formatFileSize(c.sizeBytes)} · SHA-256 {c.sha256.slice(0, 12)}…
-            </span>
+            {c.kept ? (
+              <button type="button" className={`${LINK} border-0 bg-transparent p-0 text-left font-semibold`} onClick={() => void handleDownload(c.id, c.fileName)}>
+                {c.fileName}
+              </button>
+            ) : (
+              <span className="font-semibold text-amber-700">{c.fileName} — copy not kept</span>
+            )}
+            <span className={HINT}>{orderCopyText(c)}</span>
           </li>
         ))}
       </ul>
-      <span className={HINT}>As sent, without the pick-up PIN and the haulier&apos;s link.</span>
+      <span className={HINT}>
+        As sent, without the pick-up PIN and the haulier&apos;s link. “Sent PDF” is the fingerprint of the file the haulier received (with its PIN and link): compare it with the file it
+        holds.
+      </span>
     </div>
   );
 };

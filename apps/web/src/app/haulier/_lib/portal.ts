@@ -1,5 +1,5 @@
 import type { controllers, interfaces } from "@/lib/api/client";
-import type { BiText } from "./publicOrder";
+import { ORDER_CHANGED, type BiText } from "./publicOrder";
 import { czechPhoneProblem } from "@/lib/phone";
 
 // Pure helpers of the haulier portal (/haulier/portal): Czech and English words, the password
@@ -74,10 +74,17 @@ export function stampKinds(kind: PortalOrderItem["kind"]): PortalStampKind[] {
 const REJECTED_TEXT: BiText = { cs: "Objednávka byla odmítnuta.", en: "The order was rejected." };
 
 /** Why the stamp cannot be given now, or null. Server refusals are shown on top of these. */
-export function stampProblem(order: Pick<PortalOrder, "confirmation" | "stamps">, kind: PortalStampKind, formatAt: (iso: string) => string): BiText | null {
+export function stampProblem(
+  order: Pick<PortalOrder, "confirmation" | "stamps"> & Partial<Pick<PortalOrder, "orderChanged">>,
+  kind: PortalStampKind,
+  formatAt: (iso: string) => string,
+): BiText | null {
   if (order.confirmation.status === "REJECTED") return REJECTED_TEXT;
   const done = stampAt(order.stamps, kind);
   if (done) return { cs: `Zaznamenáno ${formatAt(done)}.`, en: `Stamped ${formatAt(done)}.` };
+  // Loaded comes after Confirm, and never on an order that changed and is not sent again (Test Council S10-15, S10-01).
+  if (kind === "LOADED" && order.orderChanged) return ORDER_CHANGED;
+  if (kind === "LOADED" && order.confirmation.status === "AWAITING") return { cs: "Nejdřív potvrďte objednávku.", en: "Confirm the order first." };
   if (kind === "ARRIVED" && !order.stamps.departed) return { cs: "Nejdřív zaznamenejte odjezd.", en: "Stamp the departure first." };
   return null;
 }

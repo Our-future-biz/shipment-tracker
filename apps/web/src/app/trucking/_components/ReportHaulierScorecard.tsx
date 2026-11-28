@@ -6,7 +6,7 @@ import { AppGrid, type AppGridColumn } from "@/components/AppGrid";
 import type { HaulierScore } from "@/hooks/useTruckingReports";
 import { HINT, LINK } from "@/styles/ui";
 import { HAULIER_STATUS_CHIP } from "../_lib/hauliers";
-import { claimsText, daysText, haulierStatusLabel, perKgText, sortHauliers } from "../_lib/reports";
+import { acceptedText, claimsText, daysText, haulierStatusLabel, perKgText, sortHauliers } from "../_lib/reports";
 import { formatMoney, formatPercent } from "../_lib/tariffs";
 import { HaulierStatusChip } from "./HaulierStatusChip";
 import { haulierHref } from "./TruckingHauliersTab";
@@ -37,12 +37,13 @@ const COLUMNS: AppGridColumn<HaulierScore>[] = [
     key: "accepted",
     title: "Accepted",
     align: "right",
-    text: (h) => (h.acceptedPercent === null ? "—" : `${formatPercent(h.acceptedPercent)} of ${h.ordersAnswered}`),
+    // "No answer by the pick-up day" counts as a refusal; the orders answered are shown of those sent (Test Council S9-Q2).
+    text: (h) => acceptedText(h),
     sorter: (a, b) => byNullable(a.acceptedPercent, b.acceptedPercent),
   },
   {
     key: "hoursToConfirm",
-    title: "Time to confirm",
+    title: "Time to confirm (usual)",
     align: "right",
     text: (h) => (h.hoursToConfirm === null ? "—" : `${h.hoursToConfirm} h`),
     sorter: (a, b) => byNullable(a.hoursToConfirm, b.hoursToConfirm),

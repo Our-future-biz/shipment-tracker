@@ -50,6 +50,12 @@ class TruckingDocumentRepository {
     return row ?? null;
   }
 
+  /** The fingerprints of every POD the consignment has or had - the one on file and those replaced before (Test Council S9-11). */
+  async podFingerprints(companyId: string, consignmentId: string, reader: Tx | typeof db = db): Promise<string[]> {
+    const rows = await reader.select({ sha256: d.sha256 }).from(d).where(and(eq(d.companyId, companyId), eq(d.consignmentId, consignmentId), eq(d.kind, "POD")));
+    return rows.map((r) => r.sha256);
+  }
+
   /** Whether the consignment has a POD document. */
   /** The consignment's POD on file; null when there is none. */
   async podOf(companyId: string, consignmentId: string, reader: Tx | typeof db = db): Promise<TruckingDocumentRecord | null> {

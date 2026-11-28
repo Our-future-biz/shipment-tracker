@@ -16,6 +16,7 @@ import {
   stopFromSite,
   toCreateRequest,
   toUpdateRequest,
+  withLoad,
   withStop,
   windowDay,
   windowTime,
@@ -73,7 +74,7 @@ describe("consignmentFormProblems", () => {
       "ADR: the UN number has 4 digits",
       "ADR: the class",
       "ADR: the proper shipping name",
-      "ADR: the tunnel code, like D/E (- for none)",
+      "ADR: the tunnel code, like D/E or C5000D (- for none)",
       "ADR: the quantity",
       "Agreed price: why the tariff is not used",
     ]);
@@ -83,6 +84,25 @@ describe("consignmentFormProblems", () => {
     const load = { ...valid().load, adr: true, adrUn: "1263", adrClass: "3", adrShippingName: "PAINT", adrTunnelCode: "(D/E)", adrQuantity: "480 l" };
     expect(consignmentFormProblems({ ...valid(), load })).toEqual([]);
     expect(consignmentFormProblems({ ...valid(), load, scope: "LTL" })).toContain("Dangerous goods (ADR) go FTL only");
+  });
+});
+
+describe("ADR after Test Council fix step 3", () => {
+  const adr = (over: Record<string, unknown> = {}) => ({ ...valid().load, adr: true, adrUn: "0336", adrClass: "1.4G", adrShippingName: "FIREWORKS", adrTunnelCode: "E", adrQuantity: "40 cartons", ...over });
+
+  it("takes the tunnel codes of class 1, as the server does (S10-16)", () => {
+    for (const code of ["B1000C", "c5000d", "(C5000D)", "B/D", "C/E", "-"]) expect(consignmentFormProblems({ ...valid(), load: adr({ adrTunnelCode: code }) })).toEqual([]);
+    expect(consignmentFormProblems({ ...valid(), load: adr({ adrTunnelCode: "A/B" }) })).toEqual(["ADR: the tunnel code, like D/E or C5000D (- for none)"]);
+  });
+
+  it("an older ADR load is saved as it stands after the pick-up; typing one detail asks for all three (S10-11)", () => {
+    const older = adr({ adrShippingName: "", adrTunnelCode: "", adrQuantity: "" });
+    expect(consignmentFormProblems({ ...valid(), load: older }, { limited: true })).toEqual([]);
+    expect(consignmentFormProblems({ ...valid(), load: older })).toHaveLength(3);
+    expect(consignmentFormProblems({ ...valid(), load: { ...older, adrQuantity: "4 drums" } }, { limited: true })).toEqual([
+      "ADR: the proper shipping name",
+      "ADR: the tunnel code, like D/E or C5000D (- for none)",
+    ]);
   });
 });
 
@@ -324,8 +344,47 @@ describe("the site's tail lift", () => {
     expect(withStop(withLift, "delivery", stopFromSite(site), [site, lift]).load.tailLift).toBe(true);
   });
 
+  it("does not tick it again when the stop is only typed in, so one taken off stays off (Test Council S12-05)", () => {
+    const picked = withStop(emptyConsignmentForm("new", TODAY), "delivery", stopFromSite(lift), [site, lift]);
+    // The consignee has a forklift that day: the dispatcher takes the tail lift off, then types a reference and a note.
+    const off = { ...picked, load: { ...picked.load, tailLift: false } };
+    const typed = withStop(off, "delivery", { ...off.delivery, reference: "CMR 123", notes: "Gate 4" }, [site, lift]);
+    expect(typed.delivery).toMatchObject({ reference: "CMR 123", notes: "Gate 4", siteId: "s2" });
+    expect(typed.load.tailLift).toBe(false);
+    // After the pick-up the load is locked: a stored consignment without a tail lift keeps it off through the edit.
+    expect(withStop(typed, "delivery", { ...typed.delivery, contactPhone: "+420 600 111 222" }, [site, lift]).load.tailLift).toBe(false);
+    // Picking the site again, or another one that needs it, ticks it.
+    const other = { ...lift, id: "s3" } as CustomerSiteItem;
+    expect(withStop(typed, "delivery", stopFromSite(other), [site, lift, other]).load.tailLift).toBe(true);
+    expect(withStop({ ...typed, delivery: { ...typed.delivery, siteId: null } }, "delivery", stopFromSite(lift), [site, lift]).load.tailLift).toBe(true);
+  });
+
   it("from a job whose delivery site needs one", () => {
     const job = { id: "sh1", jobNumber: "CZ1", customerId: "cust", customer: "ACME", deliverySiteId: "s2", deliveryPostcode: "60200", consignee: "Shop", deliveryCountry: "CZ" };
     expect(formFromShipment(job as unknown as ShipmentItem, [lift], TODAY).load.tailLift).toBe(true);
+  });
+});
+
+// A delivery to a private person is always announced: the form shows the notice the server books (Test Council S12-02).
+describe("B2C and the delivery notice", () => {
+  it("ticks the delivery's notice with B2C, and leaves it when B2C is taken off", () => {
+    const f = emptyConsignmentForm("new", TODAY);
+    expect(f.delivery.avizaceRequired).toBe(false);
+    const b2c = withLoad(f, { ...f.load, b2c: true });
+    expect(b2c.load.b2c).toBe(true);
+    expect(b2c.delivery.avizaceRequired).toBe(true);
+    expect(b2c.pickup.avizaceRequired).toBe(false);
+    expect(withLoad(b2c, { ...b2c.load, b2c: false }).delivery.avizaceRequired).toBe(true);
+    // Any other change of the load leaves the stops alone.
+    expect(withLoad(f, { ...f.load, weightKg: 500 }).delivery).toBe(f.delivery);
+  });
+
+  it("a B2C quote comes with the notice shown", () => {
+    const data = {
+      customerId: "cust",
+      road: { fromSiteId: null, fromPostcode: "602 00", toSiteId: null, toPostcode: "110 00", pickupDate: null, pickupTime: null, scope: "FTL", pieces: 1, palletPlaces: 1, ldm: 0, weightKg: 100, cbm: 0, extras: { adr: false, tailLift: false, avizace: false, timeWindow: false, b2c: true, nonStackable: false, waitingHours: 0, declaredValueCzk: null } },
+      roadPricing: { serviceLevel: "D1" },
+    } as unknown as SalesQuoteData;
+    expect(formFromQuote("QCZ1", data, [], TODAY).delivery.avizaceRequired).toBe(true);
   });
 });

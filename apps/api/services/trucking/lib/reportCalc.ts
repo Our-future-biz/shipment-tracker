@@ -29,6 +29,8 @@ export interface DeliveredGroup {
   noPromise: number;
   /** Not customer-failed, delivered (Prague day) on or before the final promised date */
   onTime: number;
+  /** The same against the promise as last agreed (Test Council S9-Q1 (c)); left out by older callers */
+  onTimeLast?: number;
   /** With any FAILED_DELIVERY exception */
   failed: number;
   avizaceNeeded: number;
@@ -252,14 +254,20 @@ export function onTimeKpi(groups: DeliveredGroup[], levelLabels: Map<string, str
     unit: "%",
     n,
     measured:
-      "Delivered consignments whose delivered date (Prague) is on or before the final promised date — on that day by the promised hour for Express by 10:00 / 12:00: FTL the date promised from the planned pick-up, LTL the date promised from the confirmed gate-in at our warehouse. Counts consignments delivered in the period.",
+      "Delivered consignments whose delivered date (Prague) is on or before the first promised date — on that day by the promised hour for Express by 10:00 / 12:00: FTL the date promised from the planned pick-up, LTL the date promised from the confirmed gate-in at our warehouse. A move the customer asked for, or a booking mistake corrected the same day, makes a new first promise; every other move counts against it. “Against the last agreed promise” below shows the same deliveries measured by the promise as it stood at the end. Counts consignments delivered in the period.",
     notMeasured: notes(
       !delivered && "No consignment delivered in this period",
       delivered > 0 && !n && "No delivered consignment had a final promised date",
       excluded > 0 && `${excluded} with a failed delivery caused by the customer are left out`,
       noPromise > 0 && `${noPromise} without a final promised date (no service level, or LTL without a confirmed gate-in) are not counted`,
     ),
-    breakdown: [part("Late", n - onTime(groups), "consignments", n, 0), ...scopeParts, ...levelParts],
+    breakdown: [
+      part("Late", n - onTime(groups), "consignments", n, 0),
+      // The second figure of Test Council S9-Q1 (c): the same deliveries by the promise as last agreed.
+      ...(groups.some((g) => g.onTimeLast !== undefined) ? [part("Against the last agreed promise", pct(sum(groups, (g) => g.onTimeLast ?? 0), n), "%", n)] : []),
+      ...scopeParts,
+      ...levelParts,
+    ],
   };
 }
 
@@ -564,8 +572,12 @@ export interface HaulierInput {
   takenOff?: { haulierId: string; n: number }[];
   /** Pick-ups of the period and how many by the order's day (M4 · H10) */
   pickups?: { haulierId: string; n: number; onTime: number }[];
-  /** Orders sent in the period: answered, confirmed, hours to confirm (M4 · H10) */
-  answers?: { haulierId: string; sent: number; confirmed: number; rejected: number; hoursToConfirm: number | null }[];
+  /**
+   * Orders sent in the period (M4 · H10): confirmed, rejected (a rejection stays counted after a re-send that was
+   * confirmed, Test Council S9-09), never answered by the pick-up day (S9-Q2), and the median hours to confirm.
+   * `answered` = the orders it answered at all (older callers leave it and `noAnswer` out).
+   */
+  answers?: { haulierId: string; sent: number; answered?: number; confirmed: number; rejected: number; noAnswer?: number; hoursToConfirm: number | null }[];
   /** "Haulier did not come" exceptions of the period (M4 · H10) */
   noShows?: { haulierId: string; n: number }[];
   holidays: readonly string[];
@@ -600,7 +612,11 @@ export function haulierScores(input: HaulierInput): HaulierScore[] {
       const claims = input.claims.filter((c) => c.haulierId === id);
       const pickups = input.pickups?.find((x) => x.haulierId === id);
       const answers = input.answers?.find((x) => x.haulierId === id);
-      const answered = answers ? answers.confirmed + answers.rejected : 0;
+      const answered = answers ? (answers.answered ?? answers.confirmed + answers.rejected) : 0;
+      // An order never answered by its pick-up day is a refusal (Test Council S9-Q2): a haulier that ignores five
+      // orders and confirms one accepted one of six, not "100 % of 1".
+      const noAnswer = answers?.noAnswer ?? 0;
+      const said = answers ? answers.confirmed + answers.rejected + noAnswer : 0;
       return {
         haulierCustomerId: id,
         name: input.names.get(id) ?? perf?.haulierName ?? cost?.haulierName ?? "Unknown haulier",
@@ -609,8 +625,10 @@ export function haulierScores(input: HaulierInput): HaulierScore[] {
         consignments: cost?.consignments ?? perf?.delivered ?? 0,
         onTimePercent: perf && perf.measured ? round(pct(perf.onTime, perf.measured)!) : null,
         pickupOnTimePercent: pickups && pickups.n ? round(pct(pickups.onTime, pickups.n)!) : null,
+        ordersSent: answers?.sent ?? 0,
         ordersAnswered: answered,
-        acceptedPercent: answers && answered ? round(pct(answers.confirmed, answered)!) : null,
+        ordersNoAnswer: noAnswer,
+        acceptedPercent: answers && said ? round(pct(answers.confirmed, said)!) : null,
         hoursToConfirm: answers?.hoursToConfirm === null || answers?.hoursToConfirm === undefined ? null : round(answers.hoursToConfirm),
         noShows: input.noShows?.find((x) => x.haulierId === id)?.n ?? 0,
         firstAttemptPercent: perf && perf.delivered ? round(pct(perf.delivered - perf.failed, perf.delivered)!) : null,

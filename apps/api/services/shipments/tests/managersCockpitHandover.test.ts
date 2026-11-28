@@ -108,12 +108,12 @@ describe("the tags", () => {
   it("are Trucking's issues in its own words, with the consignment in front: urgent as it says, of the family road", () => {
     const tags = truckingTags(
       truckingJob("id-1", [
-        consignment("TCZ00031", [issue("Ordered, not confirmed: pick-up today", true, "haulier_not_confirmed")]),
+        consignment("TCZ00031", [issue("Ordered, not confirmed by the haulier — pick-up today", true, "haulier_not_confirmed")]),
         consignment("TCZ00032", [issue("Delivered 3 working days ago — POD missing", false, "pod_missing"), issue("Damage: not decided", false, "exception_open")]),
       ]),
     );
     expect(show(tags)).toEqual([
-      "URGENT 62 road tracking · Trucking · TCZ00031: Ordered, not confirmed: pick-up today",
+      "URGENT 62 road tracking · Trucking · TCZ00031: Ordered, not confirmed by the haulier — pick-up today",
       "attention 252 road tracking · Trucking · TCZ00032: Delivered 3 working days ago — POD missing",
       "attention 252 road tracking · Trucking · TCZ00032: Damage: not decided",
     ]);

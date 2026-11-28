@@ -154,3 +154,30 @@ describe("consignment note PDF", () => {
     expect(text).not.toContain("Odesílatel(");
   });
 });
+
+// Test Council S10-03: the order said our conditions were "shown with the order" and never carried them.
+describe("our carrier conditions with the order", () => {
+  const paragraph = "Dopravce odpovídá za zásilku od převzetí do vydání příjemci. The carrier is liable for the goods from taking over until delivery. ";
+
+  it("prints the text the first term names as the order's last pages, however long", async () => {
+    const without = await pageCount(await buildTransportOrderPdf(sampleTransportOrder));
+    const short = await buildTransportOrderPdf({ ...sampleTransportOrder, conditions: { version: 3, text: `1. Úvod\n${paragraph}\n\n2. Odpovědnost\n${paragraph}` } });
+    expect(await pageCount(short)).toBe(without + 1);
+    const text = squash(await textOf(short));
+    // A section title is printed in capitals.
+    expect(text).toContain(squash("Přepravní podmínky pro dopravce / Carrier conditions (verze / version 3)".toUpperCase()));
+    expect(text).toContain(squash("2. Odpovědnost"));
+    expect(text).toContain(squash("until delivery."));
+    // The longest text the settings take (20,000 characters) runs over as many pages as it needs, to its last word.
+    const long = await buildTransportOrderPdf({ ...sampleTransportOrder, conditions: { version: 4, text: `${paragraph.repeat(150).slice(0, 19_990)} KONEC-END` } });
+    expect(await pageCount(long)).toBeGreaterThan(without + 2);
+    const longText = squash(await textOf(long));
+    expect(longText).toContain("KONEC-END");
+    expect(longText).toContain(squash("(pokračování / continued)".toUpperCase()));
+  });
+
+  it("prints nothing more while no conditions are set", async () => {
+    const plain = await buildTransportOrderPdf({ ...sampleTransportOrder, conditions: null });
+    expect(await pageCount(plain)).toBe(await pageCount(await buildTransportOrderPdf(sampleTransportOrder)));
+  });
+});

@@ -88,3 +88,14 @@ export function tabSearch(current: string, tab: TruckingTab): string {
   return params.toString();
 }
 
+
+/** How many consignments the worklist loads at a time (the server pages the rest; Owl Council 3, T4). */
+export const WORKLIST_PAGE = 500;
+
+/**
+ * What the Trucking tab's badge asks the worklist for (Test Council S9-14). The badge needs only the counts, yet
+ * it asked for the whole list beside the Consignments tab's own, paged read: two reads, two sets of 500 rows. On
+ * the Consignments tab it now asks exactly what the tab's unfiltered first page asks - one read for both; on
+ * every other tab it asks for one row with the counts.
+ */
+export const badgeListRequest = (activeTab: TruckingTab): { page: number; pageSize: number } => ({ page: 1, pageSize: activeTab === "consignments" ? WORKLIST_PAGE : 1 });

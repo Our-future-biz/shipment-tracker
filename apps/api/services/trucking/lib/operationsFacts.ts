@@ -1,11 +1,12 @@
-import { addDays, businessDay, businessMinutes } from "../../../lib/businessDate";
-import { isCzechHoliday, isWeekend, nextWorkingDay, weekday, workingDaysAfter } from "../../../lib/workingDays";
-import { formatDay } from "./format";
+import { businessDay, businessMinutes } from "../../../lib/businessDate";
+import { chaseNotConfirmed, clockText, isLate, isWorkingDay, noShowFrom, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
+import { isCzechHoliday, isWeekend, nextWorkingDay, workingDaysAfter } from "../../../lib/workingDays";
 import type { ConsignmentStatus, TruckingConsignmentFacts, TruckingIssue, TruckingShipmentFacts } from "../interfaces/interfaces";
 import type { FailedReason } from "../interfaces/avizace.interfaces";
 import type { TruckingConsignmentRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { TruckingExceptionRecord } from "../schemas/avizace.schema";
 import { exceptionLineText, podMissing } from "./avizaceRules";
+import { BEFORE_PICKUP, NOT_CONFIRMED, sendAgainText } from "./consignmentRules";
 import { ltlLegsOf } from "./ltlView";
 
 // Shipments → Managers (Council Outlay 11, step 5, D29 / D30): Trucking's own judgement of what is
@@ -13,18 +14,16 @@ import { ltlLegsOf } from "./ltlView";
 // service reads the rows and the holidays and hands them here.
 //
 // Trucking's own rules are reused where it has one:
-//  - lib/consignmentRules.ts attentionReasons: "Pick-up within 24 h and no trip" (BOOKED; "Pick-up
-//    date passed and no trip" once the day is gone),
-//    "… and the transport order is not sent" (PLANNED), "The haulier rejected the transport order",
-//    "Pick-up date passed and no pick-up stamped" (ORDERED / CONFIRMED) - same facts, same words;
-//  - lib/tripQueues.ts "Ordered, not confirmed" (ORDERED, the haulier has not confirmed);
+//  - the road worklist's day rules (apps/api/lib/roadWork.ts) with the words of the Consignments
+//    list's Needs attention (lib/consignmentRules.ts attentionReasons): no trip, order not sent,
+//    rejected, changed after sending, not confirmed, the same-day no-show, late. Test Council S8-02:
+//    this file kept an older copy of them (its own 14:00, "within 24 h", no no-show, no late, no
+//    "changed after sending"), so a manager's cockpit learned of a no-show a day after the desk did;
 //  - lib/avizaceRules.ts podMissing: delivered more than 2 working days ago, the company's holidays
 //    counted (the Consignments tab's "POD missing" chip);
 //  - an exception not closed keeps the consignment from Ready to bill (schemas/avizace.schema.ts).
 // Where Trucking has no number of its own, the step 2 contract's are used (the constants below).
 
-/** Ordered, not confirmed, pick-up tomorrow: said from this minute of the day (14:00 Prague) - the morning is the dispatcher's. */
-export const HAULIER_TOMORROW_FROM_MINUTES = 14 * 60;
 /** An exception not decided: needs attention this many hours after it was recorded… */
 export const EXCEPTION_ATTENTION_HOURS = 24;
 /** …and is URGENT from this many. A decided one not closed needs attention after the same 24 h from the decision, never urgent. */
@@ -69,21 +68,6 @@ export interface IssueClock {
 
 const HOUR_MS = 3_600_000;
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
-
-/**
- * When a pick-up counted as "soon" is, in a tag's words: "date passed" for a day before today and
- * "within 24 h" for today or tomorrow - Trucking's own words (attentionReasons; User Council T6: a
- * pick-up 36 days ago read "within 24 h"); "on Mon 23.11." for one further out, which only the
- * next working day after a weekend or a holiday reaches: on a Friday a Monday pick-up is not
- * within 24 h, and Trucking's own page, counting the calendar day after today, says nothing of it yet.
- */
-export function pickupWhen(pickupDate: string, today: string): string {
-  if (pickupDate < today) return "date passed";
-  if (pickupDate <= addDays(today, 1)) return "within 24 h";
-  return `on ${WEEKDAYS[weekday(pickupDate)]} ${pickupDate.slice(8, 10)}.${pickupDate.slice(5, 7)}.`;
-}
-
 type Consignment = Pick<
   TruckingConsignmentRecord,
   | "id"
@@ -92,7 +76,10 @@ type Consignment = Pick<
   | "scope"
   | "status"
   | "pickupDate"
+  | "pickupTime"
+  | "pickup"
   | "promisedDate"
+  | "promisedTime"
   | "tripId"
   | "confirmedAt"
   | "deliveredAt"
@@ -101,7 +88,7 @@ type Consignment = Pick<
   | "cancelledAt"
   | "createdAt"
 >;
-type Trip = Pick<TruckingTripRecord, "id" | "createdAt" | "orderSentAt" | "confirmedAt" | "rejectedAt" | "cancelledAt">;
+type Trip = Pick<TruckingTripRecord, "id" | "createdAt" | "orderSentAt" | "confirmedAt" | "rejectedAt" | "cancelledAt" | "orderChangedAt" | "orderChanges">;
 type OpenException = Pick<TruckingExceptionRecord, "consignmentId" | "kind" | "failedReason" | "decision" | "description" | "waitingMinutes" | "createdAt" | "decidedAt" | "closedAt">;
 
 /**
@@ -131,46 +118,61 @@ export function shownTrip<T extends Trip>(c: Pick<Consignment, "id" | "scope" | 
 }
 
 /**
- * No haulier, haulier not confirmed, not picked up. `trip` undefined = the trips were not read: none
- * of these is said (an LTL consignment's confirmation is its trip's). "Tomorrow" is the next working
- * day (weekends, public and the company's holidays skipped), so on a Friday a Monday pick-up counts -
- * as does one on the weekend between; Trucking's own list counts the calendar day after today, its
- * words are kept for today and tomorrow, and a later day is named (pickupWhen, m22).
- *  - BOOKED, pick-up by the next working day: "Pick-up within 24 h and no trip" (no_haulier) -
- *    "Pick-up on Mon 23.11. and no trip" on a Friday, "Pick-up date passed and no trip" after the day
- *  - PLANNED, pick-up by the next working day: "… and the transport order is not sent" (haulier_not_confirmed)
+ * No haulier, haulier not confirmed, not picked up, late - the Consignments list's Needs attention
+ * rules, word for word (attentionReasons; Test Council S8-02). `trip` undefined = the trips were not
+ * read: none of these is said (an LTL consignment's confirmation is its trip's).
+ *  - BOOKED, pick-up by the next working day (a Friday sees Monday): "Pick-up today / on Mon 23.11. /
+ *    date passed and no trip" (no_haulier)
+ *  - PLANNED, the same days: "… and the transport order is not sent" (haulier_not_confirmed)
  *  - the trip's order rejected and nothing confirmed: "The haulier rejected the transport order"
- *  - ORDERED and not confirmed: pick-up today, or later up to the next working day from 14:00 Prague:
- *    "Ordered, not confirmed: pick-up today / tomorrow / on 23 Nov 2026"
+ *  - the order changed after it was sent, before the pick-up: "Changed after the transport order was
+ *    sent (…): record it as sent again…" (order_changed)
+ *  - ORDERED and not confirmed (FTL): on the pick-up day at once, for the next working day from 14:00
+ *    Prague: "Ordered, not confirmed by the haulier — pick-up today / on Mon 23.11."
+ *  - ORDERED / CONFIRMED on the pick-up day, past the loading window's end (else the pick-up time
+ *    and two hours, else 16:00): "No pick-up stamped by 12:00 today" (no_show)
  *  - ORDERED / CONFIRMED and the pick-up day passed: "Pick-up date passed and no pick-up stamped" (not_picked_up)
- * URGENT when the pick-up day is today or passed; a missed pick-up always.
+ *  - the promised day passed, or today's Express hour, and not delivered: "Late: promised …" (late)
+ * URGENT when the pick-up day is today or passed; a no-show, a missed pick-up and a late delivery always.
  */
 export function haulierIssues(c: Consignment, trip: Trip | null | undefined, clock: IssueClock): TruckingIssue[] {
   if (trip === undefined) return [];
   const { today } = clock;
-  const nextDay = nextWorkingDay(today, clock.holidays);
-  const soon = c.pickupDate <= nextDay;
-  const due = c.pickupDate <= today;
+  const day: RoadDay = { today, nextWorkingDay: nextWorkingDay(today, clock.holidays), minutes: businessMinutes(clock.now), workingDay: isWorkingDay(today, clock.holidays) };
+  const pickup = pickupWhen(c.pickupDate, day);
+  const due = pickup === "passed" || pickup === "today";
+  const when = pickup === "passed" ? "date passed" : pickup === "today" ? "today" : `on ${weekdayDate(c.pickupDate)}`;
   const out: TruckingIssue[] = [];
-  const when = pickupWhen(c.pickupDate, today);
-  if (c.status === "BOOKED" && soon) out.push({ kind: "no_haulier", text: `Pick-up ${when} and no trip`, urgent: due, since: iso(c.createdAt) });
-  if (c.status === "PLANNED" && soon) {
+  if (c.status === "BOOKED" && pickup) out.push({ kind: "no_haulier", text: `Pick-up ${when} and no trip`, urgent: due, since: iso(c.createdAt) });
+  if (c.status === "PLANNED" && pickup) {
     out.push({ kind: "haulier_not_confirmed", text: `Pick-up ${when} and the transport order is not sent`, urgent: due, since: iso(trip?.createdAt) });
   }
   const confirmed = c.confirmedAt ?? trip?.confirmedAt ?? null;
-  if (trip?.rejectedAt && !confirmed) {
-    out.push({ kind: "haulier_not_confirmed", text: "The haulier rejected the transport order", urgent: due, since: iso(trip.rejectedAt) });
-  } else if (c.status === "ORDERED" && !confirmed) {
-    const lateEnough = businessMinutes(clock.now) >= HAULIER_TOMORROW_FROM_MINUTES;
-    if (c.pickupDate === today) {
-      out.push({ kind: "haulier_not_confirmed", text: "Ordered, not confirmed: pick-up today", urgent: true, since: iso(trip?.orderSentAt) });
-    } else if (c.pickupDate > today && c.pickupDate <= nextDay && lateEnough) {
-      const when = c.pickupDate === addDays(today, 1) ? "tomorrow" : `on ${formatDay(c.pickupDate)}`;
-      out.push({ kind: "haulier_not_confirmed", text: `Ordered, not confirmed: pick-up ${when}`, urgent: false, since: iso(trip?.orderSentAt) });
+  const rejected = !!trip?.rejectedAt && !confirmed;
+  if (rejected) out.push({ kind: "haulier_not_confirmed", text: "The haulier rejected the transport order", urgent: due, since: iso(trip?.rejectedAt) });
+  if (trip?.orderChangedAt && BEFORE_PICKUP.includes(c.status)) {
+    out.push({ kind: "order_changed", text: sendAgainText(trip.orderChanges ?? []), urgent: due, since: iso(trip.orderChangedAt) });
+  }
+  // A groupage booking is not chased as "not confirmed" (its run is; the Consignments list says the same).
+  if (c.status === "ORDERED" && !rejected && !confirmed && c.scope !== "LTL") {
+    const chase = chaseNotConfirmed(c.pickupDate, day);
+    if (chase) {
+      const on = chase === "urgent" ? "today" : `on ${weekdayDate(c.pickupDate)}`;
+      out.push({ kind: "haulier_not_confirmed", text: `${NOT_CONFIRMED} — pick-up ${on}`, urgent: chase === "urgent", since: iso(trip?.orderSentAt) });
     }
   }
-  if ((c.status === "ORDERED" || c.status === "CONFIRMED") && c.pickupDate < today) {
-    out.push({ kind: "not_picked_up", text: "Pick-up date passed and no pick-up stamped", urgent: true, since: c.pickupDate });
+  if (c.status === "ORDERED" || c.status === "CONFIRMED") {
+    if (c.pickupDate === today) {
+      const by = noShowFrom(c.pickup?.windowTo ?? null, c.pickupTime);
+      if (day.minutes >= by) out.push({ kind: "no_show", text: `No pick-up stamped by ${clockText(by)} today`, urgent: true, since: c.pickupDate });
+    } else if (c.pickupDate < today) {
+      out.push({ kind: "not_picked_up", text: "Pick-up date passed and no pick-up stamped", urgent: true, since: c.pickupDate });
+    }
+  }
+  const promisedTime = c.promisedTime ?? null;
+  if (isLate(c.promisedDate, !!c.deliveredAt, today, promisedTime, day.minutes)) {
+    const promised = c.promisedDate === today ? `today by ${promisedTime}` : `${weekdayDate(c.promisedDate!)}${promisedTime ? ` by ${promisedTime}` : ""}`;
+    out.push({ kind: "late", text: `Late: promised ${promised}, not delivered`, urgent: true, since: c.promisedDate });
   }
   return out;
 }

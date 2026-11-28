@@ -27,6 +27,8 @@ export interface TripGuard {
   unanswered?: boolean;
   /** Not confirmed yet (a rejection may be overruled by a recorded confirmation) */
   unconfirmed?: boolean;
+  /** Not changed since it was last sent (Test Council S10-01: a changed order is sent again before it is confirmed) */
+  orderUnchanged?: boolean;
 }
 
 function guardSql(g: TripGuard): SQL[] {
@@ -36,6 +38,7 @@ function guardSql(g: TripGuard): SQL[] {
   if (g.sent) out.push(isNotNull(t.orderSentAt));
   if (g.unanswered) out.push(isNull(t.confirmedAt), isNull(t.rejectedAt));
   if (g.unconfirmed) out.push(isNull(t.confirmedAt));
+  if (g.orderUnchanged) out.push(isNull(t.orderChangedAt));
   return out;
 }
 
@@ -125,6 +128,18 @@ class TripRepository {
       )
       .orderBy(desc(t.plannedPickupDate), desc(t.createdAt))
       .limit(MAX_LIST);
+  }
+
+  /**
+   * The full-truck trips a consignment was taken off (cancelled or swapped), newest first, whose order had been
+   * sent: a haulier that was ordered to come and then replaced (Test Council S9-04).
+   */
+  async takenOffFor(companyId: string, consignmentId: string): Promise<TruckingTripRecord[]> {
+    return db
+      .select()
+      .from(t)
+      .where(and(eq(t.companyId, companyId), eq(t.cancelledConsignmentId, consignmentId), isNotNull(t.cancelledAt), isNotNull(t.orderSentAt), isNull(t.deletedAt)))
+      .orderBy(desc(t.cancelledAt));
   }
 
   /** The trip row locked FOR UPDATE until the caller's transaction ends (its legs are about to change). */

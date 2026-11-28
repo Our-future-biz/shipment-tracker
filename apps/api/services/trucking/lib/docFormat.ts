@@ -66,6 +66,8 @@ const LABELS = {
   ico: ["IČO", "Reg. no."],
   dic: ["DIČ", "VAT no."],
   continued: ["pokračování", "continued"],
+  carrierConditions: ["Přepravní podmínky pro dopravce", "Carrier conditions"],
+  version: ["verze", "version"],
   cmr1: ["Odesílatel (jméno, adresa)", "Sender (name, address)"],
   cmr2: ["Příjemce (jméno, adresa)", "Consignee (name, address)"],
   cmr3: ["Místo určení (vykládky)", "Place of delivery of the goods"],

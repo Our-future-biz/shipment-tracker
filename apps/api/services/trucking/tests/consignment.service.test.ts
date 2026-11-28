@@ -35,6 +35,8 @@ vi.mock("../services/truckingOutbox.service", () => ({
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
 // The quote's tariff version and the fuel index, for the fuel line set again at booking (Owl Council 3, D23).
 vi.mock("../repositories/tariff.repository", () => ({ tariffRepository: { findVersion: vi.fn(async () => null) } }));
+// The haulier's cover against the goods value: within it unless a test says otherwise (Test Council S8-07 · S10-14).
+vi.mock("../services/cover.service", () => ({ tripCoverOf: vi.fn(async () => ({ goodsCzk: 0, limitCzk: 1_000_000, missing: 0, over: false, unknown: false, released: null })) }));
 vi.mock("../services/fuelIndex.service", () => ({ fuelIndexService: { list: vi.fn(async () => []) } }));
 
 import { customers, quotes, shipments } from "~encore/clients";
@@ -43,12 +45,15 @@ import { shipmentChangesService } from "../services/shipmentChanges.service";
 import { tripService } from "../services/trip.service";
 import { APIError } from "../../../lib/tests/encoreApi.stub";
 import { eurRate, rateService } from "../services/rate.service";
-import { consignmentRepository } from "../repositories/consignment.repository";
+import { consignmentRepository, searchClause } from "../repositories/consignment.repository";
+import { exceptionRepository } from "../repositories/exception.repository";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { recordSellingDifferences } from "../services/sellingDifference.service";
 import type { ConsignmentListItem, PricedSide, RateLevelResult, RateResponse } from "../interfaces/interfaces";
 import type { TruckingConsignmentRecord } from "../schemas/truckingConsignment.schema";
 import { COMPANY, CUSTOMER, HAULIER, SERVICE_USER, SHIPMENT, USER, eventsOf, load, manager, outboxOf, resetStore, stop, store, tripRepository, user, TX } from "./truckingFakes";
-import { OWN_MARGIN, PROMISE_REASON_NEEDED } from "../lib/consignmentRules";
+import { NO_GOODS_VALUE, ORDER_CHANGED_SEND_FIRST, OWN_MARGIN, PROMISE_REASON_NEEDED } from "../lib/consignmentRules";
+import { tripCoverOf } from "../services/cover.service";
 
 const side = (total: number, over: Partial<PricedSide> = {}): PricedSide => ({
   tariffId: "t-sell",
@@ -163,6 +168,24 @@ beforeEach(() => {
 
 afterEach(() => vi.useRealTimers());
 
+// Test Council S11-12: the job's delivery date is the last delivery's only while every consignment of it is delivered.
+describe("a consignment booked on a job Trucking has dated", () => {
+  it("takes the job's delivery date back until the new consignment is delivered too", async () => {
+    const first = await consignmentService.create(user, input());
+    Object.assign(store.consignments.find((x) => x.id === first.id)!, { pickedUpAt: new Date("2026-10-14T06:00:00Z"), deliveredAt: new Date("2026-10-15T09:00:00Z"), status: "DELIVERED" });
+    store.outbox = [];
+    await consignmentService.create(user, input());
+    expect(outboxOf("delivered").map((r) => r.payload)).toEqual([{ actualDeliveryDate: "" }]);
+  });
+
+  it("says nothing of the date while the job was not dated", async () => {
+    await consignmentService.create(user, input());
+    store.outbox = [];
+    await consignmentService.create(user, input());
+    expect(outboxOf("delivered")).toEqual([]);
+  });
+});
+
 describe("create and price sources", () => {
   it("prices from the tariff: TCZ ref, snapshot, margin estimate, event and the sell lines owed to Costs", async () => {
     const d = await consignmentService.create(user, input());
@@ -179,7 +202,11 @@ describe("create and price sources", () => {
     expect(payload.sourceRef).toBe(`trucking:consignment:${d.id}`);
     expect(payload.buying).toEqual([]);
     // In the customer's words (Owl Council 3, S3): what the invoice prints.
-    expect(payload.selling.map((l) => l.description)).toEqual(["TCZ2026000001 · Road transport (next working day)", "TCZ2026000001 · Fuel surcharge"]);
+    expect(payload.selling.map((l) => l.description)).toEqual([
+      // Czech and English on a domestic lane (Test Council S12-Q4); it pinned the English alone.
+      "TCZ2026000001 · Silniční doprava (následující pracovní den) / Road transport (next working day)",
+      "TCZ2026000001 · Palivový příplatek / Fuel surcharge",
+    ]);
     expect(rateService.rate).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ scope: "FTL", fromPostcode: "11000", toPostcode: "60200", serviceLevels: ["D1"], includeBuy: true }));
   });
 
@@ -352,8 +379,47 @@ describe("create and price sources", () => {
       });
       vi.mocked(quotes.salesQuoteGet).mockResolvedValue(withFuel as never);
       const d = await consignmentService.create(user, input({ ...asQuote, serviceLevel: null }));
-      expect(d.sell!.lines.at(-1)).toMatchObject({ label: "Fuel surcharge 8 %", amount: 1200 });
+      // Worded as the quote's lines are on a domestic lane (Test Council S12-Q4); it pinned "Fuel surcharge 8 %".
+      expect(d.sell!.lines.at(-1)).toMatchObject({ label: "Palivový příplatek 8 % / Fuel surcharge 8 %", amount: 1200 });
       expect(d.sell!.total).toBe(16200);
+    });
+
+    it("keeps a fuel line Sales changed by hand and says so in Needs attention (Test Council S12-Q1, S12-11)", async () => {
+      const { tariffRepository } = await import("../repositories/tariff.repository");
+      const { fuelIndexService } = await import("../services/fuelIndex.service");
+      vi.mocked(tariffRepository.findVersion).mockResolvedValueOnce({ input: { surcharges: [{ code: "FUEL", calc: "FUEL_INDEX", value: 0, min: null, onBasePlusSurcharges: false }], rounding: { moneyStep: 1, weightStepKg: 1 } } } as never);
+      vi.mocked(fuelIndexService.list).mockResolvedValueOnce([{ month: "2026-10", percent: 8 }] as never);
+      // An all-in price: Sales set the fuel line to 0.
+      const allIn = quote({
+        data: {
+          ...data,
+          sellingLines: [
+            { chargeCode: "road_freight", description: "Road transport", qty: 1, unit: "trip", unitPrice: 15000, amount: 15000, currency: "CZK", tariffRef: "trucking:v1:D2" },
+            { chargeCode: "road_fuel", description: "Fuel surcharge 6 %", qty: 15000, unit: "base", unitPrice: 0.06, amount: 0, currency: "CZK", tariffRef: "trucking:v1:D2" },
+          ],
+        },
+      });
+      vi.mocked(quotes.salesQuoteGet).mockResolvedValue(allIn as never);
+      const d = await consignmentService.create(user, input({ ...asQuote, serviceLevel: null }));
+      expect(d.sell!.total).toBe(15000);
+      expect(d.needsAttention).toContain("Quote price: the fuel surcharge was changed by hand on the quote and is kept as quoted, not set by the fuel index of the month of loading");
+    });
+
+    it("books a quote that left the loading metres at 0 at its price when its list charges per trip (Test Council S12-10)", async () => {
+      const { tariffRepository } = await import("../repositories/tariff.repository");
+      const perTrip = {
+        rates: [{ serviceLevel: "D2", zoneCode: "1", bandId: "b", amount: 15000, priceType: "FLAT" }],
+        bands: [{ id: "b", basis: "TRIP", fromExcl: 0, toIncl: null }],
+        factors: { kgPerLdm: 1750, kgPerCbm: 333, kgPerPalletPlace: 700 },
+        rounding: { moneyStep: 1, weightStepKg: 1 },
+        surcharges: [],
+      };
+      vi.mocked(quotes.salesQuoteGet).mockResolvedValue(withRoad({ palletPlaces: 0, ldm: 0, weightKg: 22000, cbm: 0, extras: {} }) as never);
+      const real = input({ ...asQuote, serviceLevel: null, load: load({ palletPlaces: 33, ldm: 13.6, weightKg: 22000, cbm: 80 }) });
+      // The list not found: the quoted 0 caps, as before.
+      await expect(consignmentService.create(user, real)).rejects.toMatchObject({ message: expect.stringContaining("loading metres 13.6 m (quoted 0 m)") });
+      vi.mocked(tariffRepository.findVersion).mockResolvedValueOnce({ input: perTrip } as never);
+      expect((await consignmentService.create(user, real)).sell).toMatchObject({ source: "QUOTE", total: 15000 });
     });
 
     it("carries the quote's margin approval when the margin is the same or better", async () => {
@@ -534,6 +600,26 @@ describe("stamps", () => {
     await expect(consignmentService.stamp(user, c.id, "pickedUp", null)).rejects.toMatchObject({ code: "already_exists", message: "Already stamped" });
   });
 
+  it("a sanctions hit on the haulier found after the send: only a manager stamps Confirmed or Picked up, with the reason (Test Council S10-Q1)", async () => {
+    const { c } = await seed({}, { trip: true, sent: true });
+    const hit = { parties: [{ id: HAULIER, companyName: "Bravo Trans", result: "match", screenedAt: new Date().toISOString() }] } as never;
+    vi.mocked(customers._internalScreeningOf).mockResolvedValueOnce(hit);
+    await expect(consignmentService.stamp(user, c.id, "pickedUp", null)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Bravo Trans: its sanctions screening found a match — only a manager stamps Picked up now, with the reason",
+    });
+    vi.mocked(customers._internalScreeningOf).mockResolvedValueOnce(hit);
+    await expect(consignmentService.stamp(manager, c.id, "pickedUp", null)).rejects.toMatchObject({ code: "failed_precondition" });
+    expect(row(c.id).pickedUpAt ?? null).toBeNull();
+    vi.mocked(customers._internalScreeningOf).mockResolvedValueOnce(hit);
+    const d = await consignmentService.stamp(manager, c.id, "pickedUp", null, undefined, "Same name, another company: cleared with compliance by phone");
+    expect(d.status).toBe("PICKED_UP");
+    expect(eventsOf("consignment_updated").at(-1)!.payload).toMatchObject({
+      summary: "Picked up stamped although Bravo Trans's sanctions screening found a match: Same name, another company: cleared with compliance by phone",
+      facts: { screeningOverride: "match" },
+    });
+  });
+
   it("answers Already stamped when another stamp won the race (the guarded update touched no row)", async () => {
     const { c } = await seed({}, { trip: true, sent: true });
     const stale = structuredClone(row(c.id));
@@ -586,11 +672,26 @@ describe("stamps", () => {
 
   const delivered = { pickedUpAt: new Date("2026-10-14T06:00:00Z"), deliveredAt: new Date("2026-10-14T14:00:00Z"), status: "DELIVERED" as const };
 
-  it("POD received needs a POD document - or a manager", async () => {
+  // Test Council S6-Q2 (b): this test used to let a manager stamp POD received with no file and no word why.
+  it("POD received needs a POD document - or a manager, who says why there is no file; the history says so", async () => {
     const { c } = await seed(delivered, { trip: true, sent: true });
     await expect(consignmentService.stamp(user, c.id, "podReceived", null, { condition: "CLEAN" })).rejects.toMatchObject({ code: "failed_precondition" });
-    const d = await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
+    await expect(consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" })).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: "No POD file is uploaded: say in a few words why POD received is stamped without one (3 to 500 characters)",
+    });
+    const d = await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN", reason: "Paper CMR kept in the office" });
     expect(d.stamps.podReceived).not.toBeNull();
+    const stamped = eventsOf("stamp_set").at(-1)!.payload as { summary: string; reason?: string; facts: Record<string, unknown> };
+    expect(stamped.summary).toContain("— without a POD file: Paper CMR kept in the office");
+    expect(stamped).toMatchObject({ reason: "Paper CMR kept in the office", facts: { withoutFile: true } });
+  });
+
+  it("asks no reason when the POD file is on record, and does not call it file-less", async () => {
+    const { c } = await seed(delivered, { trip: true, sent: true });
+    store.documents.push({ id: "00000000-0000-0000-0000-00000000d0c1", consignmentId: c.id, kind: "POD" } as never);
+    await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
+    expect((eventsOf("stamp_set").at(-1)!.payload as { summary: string }).summary).not.toContain("without a POD file");
   });
 
   it("hands the POD on file to the job when it is stamped", async () => {
@@ -602,7 +703,7 @@ describe("stamps", () => {
 
   it("hands over nothing when a manager stamps it with no file", async () => {
     const { c } = await seed(delivered, { trip: true, sent: true });
-    await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
+    await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN", reason: "Paper CMR kept in the office" });
     expect(outboxOf("pod")).toEqual([]);
   });
 
@@ -632,7 +733,8 @@ describe("stamps", () => {
     expect(d.status).toBe("DELIVERED");
     expect(d.stamps.podReceived).toBeNull();
     expect(row(b.c.id)).toMatchObject({ status: "POD_RECEIVED", readyToBillAt: null });
-    expect(eventsOf("stamp_voided")).toHaveLength(2);
+    // The void, the other consignment leaving ready to bill, and - the job was in Billing - the Needs attention note (Test Council S6-Q5 (b)).
+    expect(eventsOf("stamp_voided")).toHaveLength(3);
   });
 
   it("a voided stamp takes back the fact of that very stamp; set again, it is a fact of its own", async () => {
@@ -661,7 +763,7 @@ describe("stamps", () => {
       const locks = vi.mocked(consignmentRepository.forShipmentLocked).mock;
       return at >= 0 && locks.calls.some((call, i) => call[2] === SHIPMENT && locks.invocationCallOrder[i]! < writes.invocationCallOrder[at]!);
     };
-    await consignmentService.stamp(manager, a.c.id, "podReceived", null, { condition: "CLEAN" });
+    await consignmentService.stamp(manager, a.c.id, "podReceived", null, { condition: "CLEAN", reason: "Paper CMR kept in the office" });
     expect(lockedBefore((v) => !!v.podReceivedAt)).toBe(true);
     vi.clearAllMocks();
     await consignmentService.voidStamp(manager, a.c.id, "podReceived", "Wrong file");
@@ -716,6 +818,43 @@ describe("cancel and margin approval", () => {
     expect((await consignmentService.get(other, planner.c.id)).permissions).toMatchObject({ ownMargin: false });
     const d = await consignmentService.approveMargin(other, planner.c.id, "I chose this haulier");
     expect(d.marginApproved).toBe(true);
+  });
+
+  it("nor who last changed its price: a manager who lowered the agreed price does not approve the margin that caused (Test Council S8-Q1)", async () => {
+    const BOOKER = "00000000-0000-0000-0000-0000000000a7";
+    const OTHER = "00000000-0000-0000-0000-0000000000a8";
+    const { c } = await seed({ sellCzk: 9100, estBuyCzk: 9000, createdByUserId: BOOKER });
+    // The manager's own edit of the agreed price, as the history keeps it.
+    store.events.push({ id: "e-price", at: new Date("2026-10-15T09:30:00Z"), kind: "consignment_updated", consignmentId: c.id, tripId: null, byUserId: USER, byName: "Jana Nováková", payload: { changes: { sell: { before: null, after: null } }, summary: "Agreed price changed" } } as never);
+    expect((await consignmentService.get(manager, c.id)).permissions).toMatchObject({ canApproveMargin: false, ownMargin: true });
+    await expect(consignmentService.approveMargin(manager, c.id, "Fine by me")).rejects.toMatchObject({ code: "permission_denied", message: OWN_MARGIN });
+    // An edit that did not touch the price is nobody's own margin; a later price change by someone else frees the first.
+    const other = { ...manager, userID: OTHER };
+    expect((await consignmentService.get(other, c.id)).permissions).toMatchObject({ canApproveMargin: true, ownMargin: false });
+    const d = await consignmentService.approveMargin(other, c.id, "Strategic customer");
+    expect(d.marginApproved).toBe(true);
+    // The approval line names who approved and who booked (S8-Q2): the history shows two logins of one person.
+    expect(eventsOf("margin_approved").at(-1)!.payload).toMatchObject({ summary: expect.stringMatching(/approved below the floor by Jana Nováková \(booked by Jana Nováková\): Strategic customer$/) });
+  });
+
+  it("a booking cancelled after the haulier confirmed its trip asks a manager for the cancellation charges (Test Council S8-Q3)", async () => {
+    const { c, trip } = await seed({ confirmedAt: new Date("2026-10-15T09:00:00Z"), status: "CONFIRMED" }, { trip: true, sent: true });
+    Object.assign(store.trips[0]!, { confirmedAt: new Date("2026-10-15T09:00:00Z"), status: "CONFIRMED" });
+    const d = await consignmentService.cancel(user, c.id, "Customer called it off");
+    expect(d.notices).toEqual([expect.objectContaining({ key: `cancel-charges:${trip!.id}`, code: "CANCELLED_AFTER_CONFIRM" })]);
+    expect(d.needsAttention[0]).toContain("a manager records the cancellation charges on the trip");
+    // One whose haulier had not confirmed asks nothing.
+    const plain = await seed({}, { trip: true, sent: true });
+    expect((await consignmentService.cancel(user, plain.c.id, "Customer called it off")).notices).toEqual([]);
+  });
+
+  it("names the hauliers taken off the booking, so Plan trip does not offer one first again (Test Council S8-12)", async () => {
+    const { c, trip } = await seed({}, { trip: true, sent: true });
+    expect((await consignmentService.get(user, c.id)).takenOff).toEqual([]);
+    // The swap's line in the history, as the trip's cancel writes it (customerId = the haulier).
+    const summary = "Bravo Trans taken off trip LCZ2026000001 to swap the haulier (the haulier let us down): No truck on Monday";
+    store.events.push({ id: "e-swap", at: new Date("2026-10-15T09:00:00Z"), kind: "trip_cancelled", consignmentId: c.id, tripId: trip!.id, customerId: HAULIER, byUserId: USER, byName: "Jana Nováková", payload: { changes: {}, summary } } as never);
+    expect((await consignmentService.get(user, c.id)).takenOff).toEqual([{ haulierCustomerId: HAULIER, at: "2026-10-15T09:00:00.000Z", summary }]);
   });
 
   it("cancels the trip too, revokes the link and removes both sides' Trucking cost lines", async () => {
@@ -816,6 +955,87 @@ describe("update", () => {
     void trip;
   });
 
+  describe("a quote's price kept on an edit (Test Council S12-03)", () => {
+    const NUMBER = "QCZ20261010001";
+    const fromQuote = { source: "QUOTE", total: 12000, totalCzk: 12000, currency: "CZK", serviceLevel: "D1", lines: [], overrideReason: null } as never;
+    // The quote as Sales holds it: 4 pallets, 1,500 kg, next day, no extras. It has expired since the booking.
+    const sold = (road: Record<string, unknown> = {}) => ({
+      quote: {
+        quoteNumber: NUMBER,
+        customerId: CUSTOMER,
+        status: "quoted",
+        effectiveStatus: "expired",
+        validUntil: "2026-10-01",
+        roadMargin: { needsApproval: false },
+        data: {
+          road: { fromPostcode: "110 00", toPostcode: "602 00", scope: "FTL", palletPlaces: 4, ldm: 2, weightKg: 1500, cbm: 6, extras: { adr: false, tailLift: false, avizace: false, timeWindow: false, b2c: false, nonStackable: false }, ...road },
+          roadPricing: { serviceLevel: "D1", serviceLabel: "+1 working day", sell: { tariffVersionId: "v1" } },
+        },
+      },
+    });
+    const small = load({ palletPlaces: 4, ldm: 2, weightKg: 1500, cbm: 6 });
+    const booked = () => seed({ quoteNumber: NUMBER, sell: fromQuote, sellCzk: 12000, load: small });
+    const edit = (over: Record<string, unknown> = {}) => fields({ quoteNumber: NUMBER, price: { source: "QUOTE" as const }, load: small, ...over });
+    const away = 'switch the sell price to "From the tariff" and tick "Price again", or give an agreed price';
+
+    it("refuses a bigger load, a faster level or a new extra while the quote's price is kept", async () => {
+      vi.mocked(quotes.salesQuoteGet).mockResolvedValue(sold() as never);
+      const { c } = await booked();
+      await expect(consignmentService.update(user, c.id, edit({ load: load({ palletPlaces: 18, ldm: 2, weightKg: 9000, cbm: 6 }) }))).rejects.toMatchObject({
+        code: "failed_precondition",
+        message: `The load is more than Quote ${NUMBER} was priced for: pallet places 18 (quoted 4), weight 9000 kg (quoted 1500 kg) - ${away}`,
+      });
+      await expect(consignmentService.update(user, c.id, edit({ serviceLevel: "EXP_1200" }))).rejects.toMatchObject({
+        message: `Quote ${NUMBER} is priced for +1 working day: keep that level, or ${away}`,
+      });
+      await expect(consignmentService.update(user, c.id, edit({ load: { ...small, tailLift: true } }))).rejects.toMatchObject({ message: `Quote ${NUMBER} does not include a tail lift: ${away}` });
+      // Another delivery postcode is another lane.
+      await expect(consignmentService.update(user, c.id, edit({ delivery: stop({ city: "Plzeň", postcode: "301 00" }) }))).rejects.toMatchObject({
+        message: expect.stringContaining(`Quote ${NUMBER} is for 110 00 → 602 00`),
+      });
+      // Nothing was saved, and the stored price is as it was.
+      expect(row(c.id)).toMatchObject({ version: 1, sellCzk: 12000, serviceLevel: "D1" });
+      expect(row(c.id).load).toMatchObject({ palletPlaces: 4, weightKg: 1500 });
+    });
+
+    it("lets through an edit inside what the quote sold, also after the quote expired, and one that does not touch it without asking Sales", async () => {
+      vi.mocked(quotes.salesQuoteGet).mockResolvedValue(sold() as never);
+      const { c } = await booked();
+      // Notes, a contact to call at the pick-up, another pick-up day: the quote is not read.
+      await consignmentService.update(user, c.id, edit({ pickupDate: "2026-10-19", pickup: { ...stop(), notes: "Ramp 2", avizaceRequired: true } }));
+      expect(quotes.salesQuoteGet).not.toHaveBeenCalled();
+      expect(row(c.id)).toMatchObject({ pickupDate: "2026-10-19", sellCzk: 12000 });
+      // A smaller load: read again, inside the quote, saved at the quote's price although the quote has expired.
+      await consignmentService.update(user, c.id, edit({ version: 2, pickupDate: "2026-10-19", pickup: { ...stop(), notes: "Ramp 2", avizaceRequired: true }, load: { ...small, weightKg: 1200 } }));
+      expect(quotes.salesQuoteGet).toHaveBeenCalledTimes(1);
+      expect(row(c.id).load).toMatchObject({ weightKg: 1200 });
+      expect(row(c.id).sell).toMatchObject({ source: "QUOTE", total: 12000 });
+    });
+
+    it("is not asked when the edit prices again, nor for a tariff or an agreed price", async () => {
+      vi.mocked(quotes.salesQuoteGet).mockResolvedValue(sold() as never);
+      const { c } = await booked();
+      // Priced again from the tariff: the bigger load is the tariff's to price.
+      const d = await consignmentService.update(user, c.id, fields({ load: load({ palletPlaces: 18, ldm: 2, weightKg: 9000, cbm: 6 }), reprice: true }));
+      expect(d.sell).toMatchObject({ source: "TARIFF" });
+      expect(quotes.salesQuoteGet).not.toHaveBeenCalled();
+      // A tariff price that only names a quote keeps its older rule (the stored price stays).
+      const { c: other } = await seed({ quoteNumber: NUMBER });
+      await consignmentService.update(user, other.id, fields({ quoteNumber: NUMBER, load: load({ weightKg: 22000 }) }));
+      expect(quotes.salesQuoteGet).not.toHaveBeenCalled();
+    });
+
+    it("says so when the quote is gone", async () => {
+      const { APIError } = await import("encore.dev/api");
+      vi.mocked(quotes.salesQuoteGet).mockRejectedValue(APIError.notFound("quote not found"));
+      const { c } = await booked();
+      await expect(consignmentService.update(user, c.id, edit({ load: { ...small, tailLift: true } }))).rejects.toMatchObject({
+        code: "failed_precondition",
+        message: `Quote ${NUMBER}, which priced this consignment, is no longer found: ${away}`,
+      });
+    });
+  });
+
   describe("read back as Postgres stores it (Test Council S8-01)", () => {
     // A jsonb object comes back with its keys in Postgres' own order - shorter keys first, then by
     // their bytes - never the order the server wrote them in.
@@ -847,13 +1067,13 @@ describe("update", () => {
       expect(outboxOf("stamp")).toHaveLength(0);
     });
 
-    it("a new delivery reference is saved and names the unloading place only - never the loading place", async () => {
+    it("a new delivery reference is saved and names the unloading details only - never the loading place, never 'place' (S8-07)", async () => {
       const c = await sentAndConfirmed();
       await consignmentService.update(user, c.id, fields({ delivery: stop({ city: "Brno", postcode: "602 00", reference: "PO-4711" }) }));
       expect(row(c.id).delivery).toMatchObject({ reference: "PO-4711" });
       expect(Object.keys((eventsOf("consignment_updated").at(-1)!.payload as { changes: object }).changes)).toEqual(["delivery"]);
-      // The order prints the reference, so it is to be sent again - for the unloading place alone
-      expect(store.trips[0]!.orderChanges).toEqual(["unloading place"]);
+      // The order prints the reference, so it is to be sent again - named as details, not as a new address
+      expect(store.trips[0]!.orderChanges).toEqual(["unloading details"]);
     });
 
     it("after the pick-up the notes and references are saved, anything else is still refused", async () => {
@@ -866,6 +1086,82 @@ describe("update", () => {
         message: "After the pick-up only notes and references can change",
       });
     });
+  });
+
+  describe("a change after the order went out (Test Council S10-01, S8-07, S10-14)", () => {
+    const confirmedAt = new Date("2026-10-15T09:00:00Z");
+    const sentAndConfirmed = async (over: Partial<TruckingConsignmentRecord> = {}) => {
+      const { c } = await seed({ confirmedAt, confirmedBy: "Bravo dispatch", status: "CONFIRMED", promisedTime: null, ...over }, { trip: true, sent: true });
+      Object.assign(store.trips[0]!, { confirmedAt, confirmedVia: "LINK", confirmedBy: "Bravo dispatch", status: "CONFIRMED" });
+      return c;
+    };
+    const same = { delivery: stop({ city: "Brno", postcode: "602 00" }) };
+
+    it("the load turned to ADR: nothing is stamped Confirmed or Picked up until the order is sent again", async () => {
+      const c = await sentAndConfirmed();
+      const adr = load({ adr: true, adrUn: "1263", adrClass: "3", adrPackingGroup: "II", adrShippingName: "PAINT", adrTunnelCode: "D/E", adrQuantity: "22 pallets" });
+      await consignmentService.update(user, c.id, fields({ ...same, load: adr }));
+      expect(store.trips[0]).toMatchObject({ confirmedAt: null, orderChanges: ["load"] });
+      // The desk cannot get round the re-send: its checks (ADR, cover, screening) have not run on the order as it now reads.
+      await expect(consignmentService.stamp(user, c.id, "confirmed", null)).rejects.toMatchObject({ code: "failed_precondition", message: ORDER_CHANGED_SEND_FIRST });
+      await expect(consignmentService.stamp(manager, c.id, "pickedUp", null)).rejects.toMatchObject({ code: "failed_precondition", message: ORDER_CHANGED_SEND_FIRST });
+      expect(row(c.id)).toMatchObject({ confirmedAt: null, pickedUpAt: null, status: "ORDERED" });
+      // Sent again: the mark is gone and the stamps are open again.
+      Object.assign(store.trips[0]!, { orderChangedAt: null, orderChanges: [] });
+      await expect(consignmentService.stamp(user, c.id, "pickedUp", null)).resolves.toMatchObject({ status: "PICKED_UP" });
+    });
+
+    it("a goods value within the haulier's cover is no change of the order: the confirmation stands", async () => {
+      const c = await sentAndConfirmed();
+      await consignmentService.update(user, c.id, fields({ ...same, load: load({ goodsValue: 500_000 }) }));
+      expect(row(c.id).load.goodsValue).toBe(500_000);
+      expect(row(c.id)).toMatchObject({ confirmedAt, status: "CONFIRMED" });
+      expect(store.trips[0]).toMatchObject({ confirmedAt, status: "CONFIRMED" });
+      expect(store.trips[0]!.orderChangedAt ?? null).toBeNull();
+      expect(outboxOf("stamp")).toHaveLength(0);
+      expect(tripCoverOf).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ id: store.trips[0]!.id }), [expect.objectContaining({ load: expect.objectContaining({ goodsValue: 500_000 }) })]);
+    });
+
+    it("a goods value above the cover sends the order out again, where the cover hold stops it", async () => {
+      const c = await sentAndConfirmed();
+      vi.mocked(tripCoverOf).mockResolvedValueOnce({ goodsCzk: 3_000_000, limitCzk: 1_000_000, missing: 0, over: true, unknown: false, released: null });
+      const d = await consignmentService.update(user, c.id, fields({ ...same, load: load({ goodsValue: 3_000_000 }) }));
+      expect(store.trips[0]).toMatchObject({ confirmedAt: null, orderChanges: ["goods value above the haulier's cover"] });
+      expect(d.needsAttention.some((r) => r.includes("goods value above the haulier's cover"))).toBe(true);
+      await expect(consignmentService.stamp(user, c.id, "pickedUp", null)).rejects.toMatchObject({ message: ORDER_CHANGED_SEND_FIRST });
+    });
+
+    it("a new contact phone is 'unloading details', a new street 'unloading place'", async () => {
+      const c = await sentAndConfirmed();
+      await consignmentService.update(user, c.id, fields({ delivery: stop({ city: "Brno", postcode: "602 00", contactPhone: "+420 603 111 222" }) }));
+      expect(store.trips[0]!.orderChanges).toEqual(["unloading details"]);
+      await consignmentService.update(user, c.id, fields({ version: 2, delivery: stop({ city: "Brno", postcode: "602 00", contactPhone: "+420 603 111 222", street: "Nová 7" }) }));
+      expect(store.trips[0]!.orderChanges).toEqual(["unloading details", "unloading place"]);
+    });
+  });
+
+  it("Needs attention says before the send that no goods value means no cover check (Test Council S10-Q2)", async () => {
+    const { c } = await seed({}, { trip: true });
+    expect((await consignmentService.get(user, c.id)).needsAttention).toContain(NO_GOODS_VALUE);
+    const valued = await seed({ load: load({ goodsValue: 250_000 }) }, { trip: true });
+    expect((await consignmentService.get(user, valued.c.id)).needsAttention).not.toContain(NO_GOODS_VALUE);
+    // Not while it is only booked (every new booking would be on the list), nor once the order is out.
+    const booked = await seed();
+    expect((await consignmentService.get(user, booked.c.id)).needsAttention).not.toContain(NO_GOODS_VALUE);
+    const sent = await seed({}, { trip: true, sent: true });
+    expect((await consignmentService.get(user, sent.c.id)).needsAttention).not.toContain(NO_GOODS_VALUE);
+  });
+
+  it("an ADR booking made before its document fields were asked: a note is saved after the pick-up (Test Council S10-11)", async () => {
+    const older = load({ adr: true, adrUn: "1203", adrClass: "3", adrPackingGroup: "II" });
+    const { c } = await seed({ load: older, pickedUpAt: new Date(), status: "PICKED_UP" });
+    const d = await consignmentService.update(user, c.id, fields({ load: older, delivery: stop({ city: "Brno", postcode: "602 00", notes: "Gate 4" }) }));
+    expect(d.delivery.notes).toBe("Gate 4");
+    // Before its order goes out the three fields are asked as ever.
+    const fresh = await seed({ load: older });
+    await expect(consignmentService.update(user, fresh.c.id, fields({ load: older }))).rejects.toMatchObject({ message: expect.stringContaining("proper shipping name") });
+    // And typing one of them asks for all three.
+    await expect(consignmentService.update(user, c.id, fields({ version: 2, load: { ...older, adrShippingName: "PETROL" } }))).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
   it("a change before the order is sent asks nothing", async () => {
@@ -894,6 +1190,25 @@ describe("update", () => {
     expect(told.promiseChanges[0]).toMatchObject({ toldBy: "Jana Nováková" });
     expect(told.needsAttention.some((r) => r.includes("tell the customer"))).toBe(false);
     await expect(consignmentService.promiseTold(user, c.id)).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
+  // Test Council S9-Q1 (b): the edit says who asked for the move; the customer's makes a new first promise.
+  it("a move the customer asked for makes a new first promise; ours keeps the first (Test Council S9-Q1)", async () => {
+    const ours = await seed({ promisedDate: "2026-10-19", firstPromisedDate: "2026-10-19" });
+    await consignmentService.update(user, ours.c.id, fields({ pickupDate: "2026-10-30", promiseReason: "No truck", promiseCause: "US" }));
+    expect(row(ours.c.id).firstPromisedDate).toBe("2026-10-19");
+    expect(row(ours.c.id).promiseChanges![0]).toMatchObject({ cause: "US", resetsFirst: false });
+
+    const theirs = await seed({ promisedDate: "2026-10-19", firstPromisedDate: "2026-10-19" });
+    const d = await consignmentService.update(user, theirs.c.id, fields({ pickupDate: "2026-10-30", promiseReason: "Customer asked", promiseCause: "CUSTOMER" }));
+    expect(row(theirs.c.id).firstPromisedDate).toBe(row(theirs.c.id).promisedDate);
+    expect(d.firstPromise!.date).toBe(row(theirs.c.id).promisedDate);
+    expect(d.promiseChanges[0]).toMatchObject({ cause: "CUSTOMER", resetsFirst: true, reason: "Customer asked" });
+    // The customer is still to be told the new day was recorded.
+    expect(d.needsAttention.some((r) => r.includes("tell the customer"))).toBe(true);
+    await expect(consignmentService.update(user, theirs.c.id, fields({ pickupDate: "2026-11-02", version: 2, promiseReason: "x y z", promiseCause: "WEATHER" }))).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
   });
 
   it("an edit that does not move the promise asks no reason, and the first promise is kept from the first final one", async () => {
@@ -1018,6 +1333,16 @@ describe("Express fixed date: the day agreed at booking is the promised date", (
   // Stored with the agreed price the edits send, so an edit is not a new agreed price (mock test run F2).
   const seed = (over: Partial<TruckingConsignmentRecord> = {}) =>
     seedAny({ sell: { source: "MANUAL", total: 14500, totalCzk: 14500, currency: "CZK", lines: [], overrideReason: agreed.reason } as never, sellCzk: 14500, ...over });
+
+  it("the 'by' hour of the agreed day is kept as the promised hour, so it is measured (Test Council S8-10)", async () => {
+    vi.mocked(rateService.rate).mockResolvedValue(rated(14500, [9000]));
+    // "by 14:00" on the agreed day: the delivery window's end, 14:00 Prague (CEST = UTC+2).
+    const d = await consignmentService.create(user, fixed({ delivery: stop({ name: "Beta a.s.", postcode: "602 00", city: "Brno", windowTo: "2026-10-21T12:00:00Z" }) }));
+    expect(row(d.id)).toMatchObject({ promisedDate: "2026-10-21", promisedTime: "14:00", firstPromisedTime: "14:00" });
+    // A window that ends on another day is no "by" hour of the agreed day.
+    const other = await consignmentService.create(user, fixed({ delivery: stop({ name: "Beta a.s.", postcode: "602 00", city: "Brno", windowFrom: "2026-10-21T06:00:00Z", windowTo: null }) }));
+    expect(row(other.id).promisedTime ?? null).toBeNull();
+  });
 
   it("is required, a real date and not before the pick-up - refused before anything is priced or stored", async () => {
     await expect(consignmentService.create(user, fixed({ fixedDeliveryDate: null }))).rejects.toMatchObject({
@@ -1151,6 +1476,22 @@ describe("a job's change in Shipments", () => {
     expect(row(c.id).version).toBe(version);
   });
 
+  it("moves the loading window with the day, its Prague hours kept across the clock change (Test Council S8-08)", async () => {
+    // 16 Oct 08:00–12:00 Prague (CEST); a delivery window the day after.
+    const { c } = await seed(
+      {
+        pickup: { ...stop({ windowFrom: "2026-10-16T06:00:00.000Z", windowTo: "2026-10-16T10:00:00.000Z" }), postcode: "11000", id: "s1", kind: "PICKUP", actualArrival: null, actualDeparture: null },
+        delivery: { ...stop({ city: "Brno", windowFrom: "2026-10-17T06:00:00.000Z", windowTo: null }), postcode: "60200", id: "s2", kind: "DELIVERY", actualArrival: null, actualDeparture: null },
+      },
+      { trip: true },
+    );
+    await expect(shipmentChangesService.follow(user, SHIPMENT, moved)).resolves.toEqual({ kept: [] });
+    // 30 Oct is winter time (CET): 08:00–12:00 Prague is 07:00–11:00 UTC. Before, the order said
+    // "pick-up 30 Oct" on top and "16 Oct, 08:00–12:00" at the loading place.
+    expect(row(c.id).pickup).toMatchObject({ windowFrom: "2026-10-30T07:00:00.000Z", windowTo: "2026-10-30T11:00:00.000Z" });
+    expect(row(c.id).delivery).toMatchObject({ windowFrom: "2026-10-31T07:00:00.000Z", windowTo: null });
+  });
+
   it("keeps a date changed in Trucking since, and one picked up already - saying why, without failing", async () => {
     const { c } = await seed({ pickupDate: "2026-10-20" });
     const picked = await seed({ pickedUpAt: new Date(), status: "PICKED_UP" });
@@ -1237,10 +1578,73 @@ describe("list", () => {
     expect(first.counts.readyToBill).toBe(1);
     expect(await consignmentService.list(user, { view: "readyToBill" })).toMatchObject({ total: 1 });
     expect(await consignmentService.list(user, { status: "READY_TO_BILL" })).toMatchObject({ total: 1 });
-    // The billed history is never read to count the tiles: only what is still in work.
+    // The billed history is never read to count the tiles: only what is still in work - a billed consignment
+    // the desk has nothing left to do on is not (Test Council S9-05 changed this: one with a notice, a failed
+    // update to the job or an open exception is, see the next test).
     expect(vi.mocked(consignmentRepository.inWork).mock.results.length).toBeGreaterThan(0);
     const inWorkRead = await vi.mocked(consignmentRepository.inWork).mock.results.at(-1)!.value;
     expect((inWorkRead as { status: string }[]).every((x) => x.status !== "READY_TO_BILL")).toBe(true);
+  });
+
+  // Test Council S9-05: Ready to bill is Trucking's last status and exactly where the money notices land. The
+  // tiles, Needs attention and the Trucking tab's badge are counted over "in work" only, so these had left the desk.
+  it("keeps a billed consignment in Needs attention while the desk still has something to do on it (Test Council S9-05)", async () => {
+    const billed = { status: "READY_TO_BILL" as const, pickedUpAt: new Date(), deliveredAt: new Date(), podReceivedAt: new Date(), readyToBillAt: new Date() };
+    const notice = { key: "credit:1", code: "HAULIER_CREDIT" as const, text: "Credit from haulier: enter its credit note", at: new Date().toISOString() };
+    const credit = await seed({ ...billed, pickupDate: "2026-10-12", notices: [notice] });
+    const failed = await seed({ ...billed, pickupDate: "2026-10-11" });
+    store.outbox.push({ consignmentId: failed.c.id, shipmentId: failed.c.shipmentId, kind: "billing", payload: {}, companyId: COMPANY, status: "failed" });
+    const withException = await seed({ ...billed, pickupDate: "2026-10-10" });
+    await exceptionRepository.insert(TX as never, { companyId: COMPANY, consignmentId: withException.c.id, kind: "DAMAGE", pieces: 1 } as never);
+    const done = await seed({ ...billed, pickupDate: "2026-10-09" });
+
+    const all = await consignmentService.list(user, {});
+    expect(all.counts.readyToBill).toBe(4);
+    // The notice and the open exception are counted and listed; the failed update is added by the outbox (not faked here).
+    expect(all.counts.attention).toBeGreaterThanOrEqual(2);
+    expect(all.counts.openExceptions).toBe(1);
+    const attention = await consignmentService.list(user, { view: "attention" });
+    expect(attention.consignments.map((x) => x.id)).toEqual(expect.arrayContaining([credit.c.id, withException.c.id]));
+    expect(attention.consignments.map((x) => x.id)).not.toContain(done.c.id);
+    expect(attention.consignments.find((x) => x.id === credit.c.id)!.needsAttention.join(" ")).toContain("Credit from haulier");
+    // What is read as in work: the three the desk still owes something on, never the one that is simply billed.
+    const read = (await vi.mocked(consignmentRepository.inWork).mock.results.at(-1)!.value) as { id: string }[];
+    expect(read.map((x) => x.id)).toEqual(expect.arrayContaining([credit.c.id, failed.c.id, withException.c.id]));
+    expect(read.map((x) => x.id)).not.toContain(done.c.id);
+    // A cancelled consignment whose update to the job failed for good is in work too (Review 4, B minor 7).
+    const cancelled = await seed({ status: "CANCELLED", cancelledAt: new Date(), pickupDate: "2026-10-08" });
+    store.outbox.push({ consignmentId: cancelled.c.id, shipmentId: cancelled.c.shipmentId, kind: "costs", payload: {}, companyId: COMPANY, status: "failed" });
+    await consignmentService.list(user, {});
+    expect(((await vi.mocked(consignmentRepository.inWork).mock.results.at(-1)!.value) as { id: string }[]).map((x) => x.id)).toContain(cancelled.c.id);
+    // The read is told how long a pending update may wait before it counts (the outbox's own limit).
+    expect(vi.mocked(consignmentRepository.inWork).mock.calls.at(-1)![2]).toBe(10);
+  });
+
+  // Test Council S9-06: Czech users type without háčky and čárky; the search in the database was a plain ILIKE.
+  it("searches without regard to accents and case, word by word (Test Council S9-06)", async () => {
+    const plzen = await seed({ customerName: "Železárny Hrádek a.s.", delivery: { ...stop({ city: "Plzeň" }), postcode: "30100", id: "s2", kind: "DELIVERY", actualArrival: null, actualDeparture: null } as never });
+    const cb = await seed({ customerName: "Beta", delivery: { ...stop({ city: "České Budějovice" }), postcode: "37001", id: "s2", kind: "DELIVERY", actualArrival: null, actualDeparture: null } as never });
+    const found = async (search: string) => (await consignmentService.list(user, { search })).consignments.map((x) => x.id);
+    expect(await found("Plzen")).toEqual([plzen.c.id]);
+    expect(await found("PLZEŇ")).toEqual([plzen.c.id]);
+    expect(await found("zelezarny hradek")).toEqual([plzen.c.id]);
+    expect(await found("Ceske Budejovice")).toEqual([cb.c.id]);
+    // Every word has to be found: the customer of one and the city of the other match nothing.
+    expect(await found("zelezarny budejovice")).toEqual([]);
+    expect((await consignmentService.list(user, { search: "plzen" })).total).toBe(1);
+  });
+
+  it("builds the database search from the app's one accent-folding search, the job's digits as a second way to match (Test Council S9-06)", () => {
+    const rendered = new PgDialect().sqlToQuery(searchClause("Plzen cz00000272")!);
+    // Folded on both sides: the stored text by SQL, the typed words here.
+    expect(rendered.sql).toContain("normalize(");
+    expect(rendered.sql).not.toMatch(/ILIKE/i);
+    expect(rendered.params).toEqual(expect.arrayContaining(["%plzen%", "%cz00000272%", "00000272%"]));
+    // The live trips' refs and hauliers are part of the searched text.
+    expect(rendered.sql).toContain("string_agg(t.ref || ' ' || t.haulier_name, ' ')");
+    expect(searchClause("   ")).toBeNull();
+    // % and _ typed by the user are literal.
+    expect(new PgDialect().sqlToQuery(searchClause("50%_a")!).params).toContain("%50\\%\\_a%");
   });
 
   it("searches in the database: ref, customer, place, the trip's haulier", async () => {
@@ -1443,6 +1847,68 @@ describe("the POD check", () => {
     await expect(consignmentService.checkPod(user, c.id, {} as never)).rejects.toMatchObject({ code: "invalid_argument" });
     await consignmentService.checkPod(user, c.id, { condition: "CLEAN" });
     await expect(consignmentService.checkPod(user, c.id, { condition: "CLEAN" })).rejects.toMatchObject({ code: "failed_precondition", message: "The POD is already checked" });
+  });
+
+  // Test Council S6-Q1 (b): the receiver's note on the CMR is not overruled silently.
+  it("asks why when our check says Clean although the haulier said its POD has remarks, and keeps it in the history", async () => {
+    const { c } = await seed(haulierPod, { trip: true, sent: true });
+    store.documents.push({ id: "00000000-0000-0000-0000-00000000d0c2", consignmentId: c.id, kind: "POD", source: "HAULIER", haulierCondition: "REMARKS", haulierRemarks: "1 pallet wet" } as never);
+    await expect(consignmentService.checkPod(user, c.id, { condition: "CLEAN" })).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: "The haulier says this POD has remarks: say in a few words why you check it as clean (3 to 500 characters)",
+    });
+    expect(row(c.id).podCheckedAt).toBeNull();
+    await consignmentService.checkPod(user, c.id, { condition: "CLEAN", reason: "The note is the driver's own, the receiver signed clean" });
+    const checked = eventsOf("pod_checked").at(-1)!.payload as { summary: string; reason?: string };
+    expect(checked.summary).toBe(`POD checked: clean, no remarks — although the haulier says "with remarks" (1 pallet wet): The note is the driver's own, the receiver signed clean`);
+    expect(checked.reason).toBe("The note is the driver's own, the receiver signed clean");
+  });
+
+  // Review 4, minor 2: after a manager's void of the POD stamp the haulier's file, with its word, stays on record.
+  it("asks why also when POD received is stamped again Clean over the haulier's file that says with remarks", async () => {
+    const { c } = await seed(delivered, { trip: true, sent: true });
+    store.documents.push({ id: "00000000-0000-0000-0000-00000000d0c7", consignmentId: c.id, kind: "POD", source: "HAULIER", haulierCondition: "REMARKS", haulierRemarks: "1 pallet wet" } as never);
+    await expect(consignmentService.stamp(user, c.id, "podReceived", null, { condition: "CLEAN" })).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: "The haulier says this POD has remarks: say in a few words why you check it as clean (3 to 500 characters)",
+    });
+    await consignmentService.stamp(user, c.id, "podReceived", null, { condition: "CLEAN", reason: "The receiver signed clean" });
+    expect((eventsOf("pod_checked").at(-1)!.payload as { summary: string }).summary).toContain('although the haulier says "with remarks" (1 pallet wet): The receiver signed clean');
+  });
+
+  it("asks no reason when the haulier said clean, or when our check agrees there are remarks", async () => {
+    const a = await seed(haulierPod, { trip: true, sent: true });
+    store.documents.push({ id: "00000000-0000-0000-0000-00000000d0c3", consignmentId: a.c.id, kind: "POD", source: "HAULIER", haulierCondition: "CLEAN", haulierRemarks: "" } as never);
+    await expect(consignmentService.checkPod(user, a.c.id, { condition: "CLEAN" })).resolves.toMatchObject({ podCheck: { condition: "CLEAN" } });
+    const b = await seed(haulierPod);
+    store.documents.push({ id: "00000000-0000-0000-0000-00000000d0c4", consignmentId: b.c.id, kind: "POD", source: "HAULIER", haulierCondition: "REMARKS", haulierRemarks: "1 pallet wet" } as never);
+    await expect(consignmentService.checkPod(user, b.c.id, { condition: "REMARKS", remarkKind: "DAMAGE", remarks: "1 pallet wet" })).resolves.toMatchObject({ podCheck: { condition: "REMARKS" } });
+  });
+
+  // Test Council S6-04: the check is of the file the person looked at.
+  it("refuses a check made on a POD file that is no longer the one on record", async () => {
+    const { c } = await seed(haulierPod, { trip: true, sent: true });
+    store.documents.push({ id: "00000000-0000-0000-0000-00000000d0c5", consignmentId: c.id, kind: "POD", source: "HAULIER", haulierCondition: "CLEAN", haulierRemarks: "" } as never);
+    await expect(consignmentService.checkPod(user, c.id, { condition: "CLEAN", documentId: "00000000-0000-0000-0000-00000000d0c9" })).rejects.toMatchObject({
+      code: "aborted",
+      message: "The POD was replaced or uploaded again since you opened it: reload, look at the file on record and check it",
+    });
+    expect(row(c.id).podCheckedAt).toBeNull();
+    await expect(consignmentService.checkPod(user, c.id, { condition: "CLEAN", documentId: "00000000-0000-0000-0000-00000000d0c5" })).resolves.toMatchObject({ podCheck: { condition: "CLEAN" } });
+  });
+
+  // Test Council S6-Q5 (b), the part inside Trucking: the job stays in Billing in Shipments, so the desk is told.
+  it("says in Needs attention that the job was in Billing when a manager voids its POD", async () => {
+    const { c } = await seed(haulierPod, { trip: true, sent: true });
+    await consignmentService.checkPod(user, c.id, { condition: "CLEAN" });
+    expect(row(c.id).status).toBe("READY_TO_BILL");
+    const d = await consignmentService.voidStamp(manager, c.id, "podReceived", "Another delivery's CMR");
+    expect(row(c.id).notices).toEqual([expect.objectContaining({ code: "OUT_OF_BILLING", key: `out-of-billing:${c.shipmentId}` })]);
+    expect(d.needsAttention.join(" | ")).toContain("went to Billing, and the POD of");
+    // A POD voided before the job ever went to Billing says nothing.
+    const early = await seed(haulierPod);
+    await consignmentService.voidStamp(manager, early.c.id, "podReceived", "Wrong file");
+    expect(row(early.c.id).notices ?? []).toEqual([]);
   });
 
   it("a voided POD takes its check with it: the next POD is checked again", async () => {

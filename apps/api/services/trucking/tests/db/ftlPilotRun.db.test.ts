@@ -102,7 +102,7 @@ vi.mock("~encore/clients", () => others.clients);
 // The races below run several rounds each.
 vi.setConfig({ testTimeout: 30_000 });
 
-import { db } from "../../db/db";
+import { db, SAME_MOMENT } from "../../db/db";
 import {
   truckingConsignmentTable,
   truckingDocumentTable,
@@ -608,7 +608,8 @@ describe("a stamp on the haulier's link and one in the app at the same moment", 
   });
 
   /**
-   * One round of the haulier's Confirm on the link against the dispatcher's Confirmed stamp; answers how
+   * One round of the haulier's Confirm on the link against a "confirmed" stamp sent through the API (the screen's
+   * Confirmed button sends "Record confirmation…" instead: raced further down); answers how
    * the loser was refused. Exactly one confirmation stands, whoever wins, and the job is told of it once.
    */
   async function confirmRace(w: World, haulierId: string, ms: number): Promise<{ code?: string; cause?: { code?: string } }> {
@@ -639,7 +640,116 @@ describe("a stamp on the haulier's link and one in the app at the same moment", 
     for (const ms of [...STAGGER_MS, ...STAGGER_MS]) {
       const refused = await confirmRace(w, haulierId, ms);
       expect(refused.cause?.code).not.toBe(DEADLOCK);
+      expect((refused as { message?: string }).message).not.toBe(SAME_MOMENT);
       expect(["failed_precondition", "already_exists"]).toContain(refused.code);
+    }
+  });
+
+  // ---- the one lock order, through the screens' own paths (Test Council S13-01, S8-13) --------------------
+  // Every Trucking transaction takes the job's consignments first, then the trip (services/lockOrder.ts). The
+  // pairs below went trip-first on one side and job-first on the other: at the same moment Postgres killed one
+  // of them (40P01) and that person saw a database error. Now they take turns and the second is refused plainly.
+  type Refused = { code?: string; message?: string; cause?: { code?: string } };
+  const refusalOf = (r: PromiseSettledResult<unknown>): Refused | null => (r.status === "rejected" ? (r.reason as Refused) : null);
+  const never40P01 = (...results: PromiseSettledResult<unknown>[]) => {
+    for (const r of results) {
+      const refused = refusalOf(r);
+      if (!refused) continue;
+      expect(refused.cause?.code).not.toBe(DEADLOCK);
+      // inTx answers a deadlock with SAME_MOMENT (the safety net): a pass must not lean on it.
+      expect(refused.message).not.toBe(SAME_MOMENT);
+      expect(String(refused.message ?? "")).not.toMatch(/deadlock/i);
+      // "already answered" / "already confirmed" / "changed by someone else"; not_found = the link of a trip already swapped away.
+      expect(["failed_precondition", "already_exists", "aborted", "not_found"]).toContain(refused.code);
+    }
+  };
+
+  it("the haulier's Confirm on the link and the dispatcher's Record confirmation… (the Confirmed button): one confirmation stands, the other is refused plainly", async () => {
+    const w = world();
+    const haulierId = await approvedHaulier(w);
+    for (const ms of [...STAGGER_MS, ...STAGGER_MS]) {
+      const { consignmentId, tripId, token } = await ordered(w, haulierId);
+      const [link, app] = await Promise.allSettled([
+        publicOrderService.respond(token, confirmOnLink),
+        after(ms, () => transportOrderService.confirm(w.dispatcher, tripId, "Confirmed by phone")),
+      ]);
+      never40P01(link, app);
+      expect([link.status, app.status].sort()).toEqual(["fulfilled", "rejected"]);
+      expect((await tripRow(tripId)).confirmedVia).toBe(link.status === "fulfilled" ? "LINK" : "USER");
+      expect(await consignmentRow(consignmentId)).toMatchObject({ status: "CONFIRMED" });
+      expect((await eventsOf(consignmentId)).filter((x) => x.kind === "transport_order_confirmed")).toHaveLength(1);
+      expect((await outboxOf(consignmentId)).filter((x) => x.kind === "stamp")).toHaveLength(1);
+    }
+  });
+
+  for (const action of ["CONFIRM", "REJECT"] as const) {
+    it(`the haulier's ${action === "CONFIRM" ? "Confirm" : "Reject"} on the link and the dispatcher's Swap haulier: never a database deadlock, and the trip ends either answered or swapped`, async () => {
+      const w = world();
+      const haulierId = await approvedHaulier(w);
+      const answer = action === "CONFIRM" ? confirmOnLink : { action: "REJECT", name: "Peter Novák", reason: "No truck free that day" };
+      for (const ms of [...STAGGER_MS, ...STAGGER_MS]) {
+        const { consignmentId, tripId, token } = await ordered(w, haulierId);
+        const [link, swap] = await Promise.allSettled([
+          publicOrderService.respond(token, answer),
+          after(ms, () => tripService.cancel(w.dispatcher, tripId, "The haulier does not answer", "HAULIER", true)),
+        ]);
+        never40P01(link, swap);
+        // At least one goes through; the swap after the answer is turned back to reload ("changed by someone else").
+        expect([link.status, swap.status]).toContain("fulfilled");
+        const trip = await tripRow(tripId);
+        const row = await consignmentRow(consignmentId);
+        if (swap.status === "fulfilled") {
+          // Swapped: the trip is off, the consignment is back to be planned, and no confirmation was left on it.
+          expect(trip.status).toBe("CANCELLED");
+          expect(row).toMatchObject({ status: "BOOKED", tripId: null, confirmedAt: null });
+        } else {
+          expect(trip.cancelledAt).toBeNull();
+          expect(action === "CONFIRM" ? trip.confirmedAt : trip.rejectedAt).not.toBeNull();
+          expect(row.status).toBe(action === "CONFIRM" ? "CONFIRMED" : "ORDERED");
+        }
+      }
+    });
+  }
+
+  it("the dispatcher's Record confirmation… and Picked up at the same moment: never a deadlock, and a pick-up that stands is never written over as Confirmed", async () => {
+    const w = world();
+    const haulierId = await approvedHaulier(w);
+    for (const ms of [...STAGGER_MS, ...STAGGER_MS]) {
+      const { consignmentId, tripId } = await ordered(w, haulierId);
+      const [confirm, pickedUp] = await Promise.allSettled([
+        transportOrderService.confirm(w.dispatcher, tripId, "Confirmed by phone"),
+        after(ms, () => consignmentService.stamp(w.dispatcher, consignmentId, "pickedUp", null)),
+      ]);
+      never40P01(confirm, pickedUp);
+      expect(confirm.status).toBe("fulfilled");
+      const trip = await tripRow(tripId);
+      const row = await consignmentRow(consignmentId);
+      expect(trip.confirmedVia).toBe("USER");
+      expect(row.confirmedAt).not.toBeNull();
+      // The pick-up either stands (then both rows say so) or was turned back to reload.
+      if (pickedUp.status === "fulfilled") {
+        expect(row).toMatchObject({ status: "PICKED_UP" });
+        expect(row.pickedUpAt).not.toBeNull();
+        expect(trip.status).toBe("IN_TRANSIT");
+      } else {
+        expect(row).toMatchObject({ status: "CONFIRMED", pickedUpAt: null });
+        expect(trip.status).toBe("CONFIRMED");
+      }
+    }
+  });
+
+  it("the dispatcher's Cancel consignment and Swap haulier at the same moment: never a deadlock", async () => {
+    const w = world();
+    const haulierId = await approvedHaulier(w);
+    for (const ms of STAGGER_MS) {
+      const { consignmentId, tripId } = await ordered(w, haulierId);
+      const [cancel, swap] = await Promise.allSettled([
+        consignmentService.cancel(w.dispatcher, consignmentId, "The customer cancelled"),
+        after(ms, () => tripService.cancel(w.dispatcher, tripId, "No truck on Monday", "HAULIER", true)),
+      ]);
+      never40P01(cancel, swap);
+      expect([cancel.status, swap.status]).toContain("fulfilled");
+      expect((await tripRow(tripId)).status).toBe("CANCELLED");
     }
   });
 });

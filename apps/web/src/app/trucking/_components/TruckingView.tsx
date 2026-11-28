@@ -7,7 +7,7 @@ import { useHauliers, useTariffs } from "@/hooks/useTrucking";
 import { useConsignments, useTrips } from "@/hooks/useTruckingConsignments";
 import { useHaulierInvoices } from "@/hooks/useTruckingMoney";
 import { PAGE_TITLE } from "@/styles/ui";
-import { TAB_COUNT_LABELS, TAB_QUEUES, TRUCKING_TABS, haulierInvoicesWaiting, tabSearch, type TruckingTab } from "../_lib/tabs";
+import { TAB_COUNT_LABELS, TAB_QUEUES, TRUCKING_TABS, badgeListRequest, haulierInvoicesWaiting, tabSearch, type TruckingTab } from "../_lib/tabs";
 import { TruckingConsignmentsTab } from "./TruckingConsignmentsTab";
 import { TruckingHaulierInvoicesTab } from "./TruckingHaulierInvoicesTab";
 import { TruckingHauliersTab } from "./TruckingHauliersTab";
@@ -33,7 +33,7 @@ export const TruckingView = () => {
   const { tariffs, isLoading: tariffsLoading } = useTariffs();
   // Work queues count what waits: consignments that need attention, trips ordered but not confirmed
   // (counted by the server over every trip, not the newest listed).
-  const { counts: consignmentCounts } = useConsignments();
+  const { counts: consignmentCounts } = useConsignments(badgeListRequest(activeTab.key));
   const { counts: tripCounts } = useTrips();
   // Haulier invoices waiting for a manager or blocked (user council T13): the tab's own list read,
   // so the count is the one its status chips show.

@@ -30,5 +30,6 @@ export async function tripCoverOf(companyId: string, trip: TruckingTripRecord, c
     }
   }
   const vetted = profile ? vettedProfile(profile, rate) : { ...NOTHING_VETTED };
-  return tripCover(goods, { amount: vetted.insuranceLimit, currency: vetted.insuranceCurrency === "EUR" ? "EUR" : "CZK" }, rate, trip.coverRelease ?? null);
+  const ends = vetted.insuranceValidTo && vetted.insuranceValidTo < trip.plannedPickupDate ? vetted.insuranceValidTo : null;
+  return tripCover(goods, { amount: vetted.insuranceLimit, currency: vetted.insuranceCurrency === "EUR" ? "EUR" : "CZK" }, rate, trip.coverRelease ?? null, ends);
 }

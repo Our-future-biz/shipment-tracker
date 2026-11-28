@@ -2,7 +2,7 @@ import { api } from "encore.dev/api";
 import { checkHaulierVatNow } from "../services/vatRegister.service";
 import { requireRole } from "../../../lib/rbac";
 import { haulierService } from "../services/haulier.service";
-import type { FileDownload, HaulierCertificateKind, TruckingHaulierResponse } from "../interfaces/interfaces";
+import type { FileDownload, HaulierCertificateKind, TruckingHaulierResponse, TruckingHaulierVatCheckResponse } from "../interfaces/interfaces";
 
 // A haulier's approval with its certificates (Owl Council 3, D17, H5): any user prepares the profile and attaches
 // the insurance certificate, the licence (koncese) and - for ADR - the ADR certificate; a manager approves it, and
@@ -55,9 +55,10 @@ interface HaulierVatCheckRequest {
 // published accounts - written as a save of its terms in the Customer Database; answered with the haulier as it is now.
 export const truckingHaulierVatCheck = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/hauliers/:customerId/vat-check" },
-  async ({ customerId }: HaulierVatCheckRequest): Promise<TruckingHaulierResponse> => {
+  async ({ customerId }: HaulierVatCheckRequest): Promise<TruckingHaulierVatCheckResponse> => {
     const actor = requireRole("superadmin", "admin", "manager");
-    await checkHaulierVatNow(actor, customerId);
-    return { haulier: await haulierService.get(actor.companyID, customerId) };
+    // What the check did is answered with the haulier (Test Council S7-09): "checked" only when something was written.
+    const check = await checkHaulierVatNow(actor, customerId);
+    return { haulier: await haulierService.get(actor.companyID, customerId), check };
   },
 );

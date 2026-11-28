@@ -2,11 +2,11 @@
 
 import { useState } from "react";
 import dayjs from "dayjs";
-import { Alert, DatePicker, Modal, Radio } from "antd";
+import { Alert, DatePicker, Input, Modal, Radio } from "antd";
 import type { PodCheckInput, StampKind } from "@/hooks/useTruckingConsignments";
 import { addDays, businessToday } from "@/lib/date";
 import { STAMP_LABELS, stampTimeProblem } from "../../_lib/consignments";
-import { podCheckDraft, podCheckProblem, podCheckToSend } from "../../_lib/podCheck";
+import { podCheckDraft, podCheckProblem, podCheckToSend, podReasonAsked } from "../../_lib/podCheck";
 import { PodCheckFields } from "./PodCheckFields";
 
 const MEANING: Record<StampKind, string> = {
@@ -21,17 +21,22 @@ interface StampModalProps {
   kind: StampKind;
   /** A manager stamping POD received without a POD document: said in the dialog. */
   note?: string;
+  /** POD received with no POD file on record: the manager says why (Test Council S6-Q2 (b)). */
+  noPodFile?: boolean;
   /** POD received: our warehouse noted damaged or missing pieces of the job, so "Clean" is not offered. */
   hubDamage?: boolean;
+  /** Picked up: the haulier's sanctions hit as Needs attention says it - then a manager's stamp, with the reason (Test Council S10-Q1). */
+  haulierHit?: string | null;
+  manager?: boolean;
   onClose: () => void;
   /** null = now; POD received comes with its check. Rejects to keep the dialog open (the caller reports the error). */
-  onSubmit: (at: string | null, podCheck?: PodCheckInput) => Promise<unknown>;
+  onSubmit: (at: string | null, podCheck?: PodCheckInput, overrideReason?: string) => Promise<unknown>;
 }
 
 // Stamps a step of a consignment, now or at an earlier time (up to 7 days back). Stamps are final:
 // a manager may void one, with a reason, and the history keeps both. POD received also says how the
 // POD came back - clean, or with remarks, which open an exception (Owl Council 3, R9 · C2).
-export const StampModal = ({ kind, note, hubDamage = false, onClose, onSubmit }: StampModalProps) => {
+export const StampModal = ({ kind, note, noPodFile = false, hubDamage = false, haulierHit = null, manager = false, onClose, onSubmit }: StampModalProps) => {
   const [when, setWhen] = useState<"now" | "earlier">("now");
   const [at, setAt] = useState<string | null>(null);
   const [check, setCheck] = useState(() => podCheckDraft());
@@ -39,13 +44,17 @@ export const StampModal = ({ kind, note, hubDamage = false, onClose, onSubmit }:
   const pod = kind === "podReceived";
   const chosen = when === "now" ? null : at;
   const timeProblem = when === "earlier" ? (at ? stampTimeProblem(at) : "Pick the time") : null;
-  const checkProblem = pod ? podCheckProblem(check, hubDamage) : null;
+  const reasonAsked = pod ? podReasonAsked(check, { noFile: noPodFile }) : null;
+  const checkProblem = pod ? podCheckProblem(check, hubDamage, !!reasonAsked) : null;
   const label = STAMP_LABELS[kind];
+  const [override, setOverride] = useState("");
+  const hit = kind === "pickedUp" ? haulierHit : null;
+  const hitProblem = hit && (!manager || override.trim().length < 3);
 
   const handleOk = async () => {
     setBusy(true);
     try {
-      await onSubmit(chosen, pod ? podCheckToSend(check) : undefined);
+      await onSubmit(chosen, pod ? podCheckToSend(check, { reasonAsked: !!reasonAsked }) : undefined, hit ? override.trim() : undefined);
       onClose();
     } catch {
       // Reported by the caller.
@@ -59,7 +68,7 @@ export const StampModal = ({ kind, note, hubDamage = false, onClose, onSubmit }:
       open
       title={`Stamp ${label}`}
       okText={`Stamp ${label}`}
-      okButtonProps={{ disabled: !!timeProblem || !!checkProblem }}
+      okButtonProps={{ disabled: !!timeProblem || !!checkProblem || !!hitProblem }}
       confirmLoading={busy}
       onOk={handleOk}
       onCancel={onClose}
@@ -67,11 +76,22 @@ export const StampModal = ({ kind, note, hubDamage = false, onClose, onSubmit }:
     >
       <p className="mt-0 text-[13px] text-slate-600">{MEANING[kind]} Stamps are final; a manager can void one with a reason (any user the haulier&apos;s confirmation, before the pick-up), and the history keeps both.</p>
       {note && <Alert className="mb-3" type="info" showIcon message={note} />}
+      {hit && (
+        <div className="mb-3">
+          <Alert
+            type="error"
+            showIcon
+            message={`${hit}.`}
+            description={manager ? "The goods are not loaded with this haulier unless a manager says so: give the reason, it is kept in the history." : "Only a manager stamps Picked up now, with the reason."}
+          />
+          {manager && <Input.TextArea className="mt-2" aria-label="Reason for stamping it all the same" rows={2} maxLength={500} placeholder="Why the goods are loaded all the same" value={override} onChange={(e) => setOverride(e.target.value)} />}
+        </div>
+      )}
       {pod && (
         <div className="mb-4">
           <div className="mb-2 text-[13px] font-medium text-slate-700">How did the POD come back?</div>
           {hubDamage && <Alert className="mb-2" type="warning" showIcon message="Our warehouse noted damaged or missing pieces on this job: the POD is checked with remarks." />}
-          <PodCheckFields value={check} onChange={setCheck} cleanRefused={hubDamage} />
+          <PodCheckFields value={check} onChange={setCheck} cleanRefused={hubDamage} reasonAsked={reasonAsked} />
           {checkProblem && check.condition && <div className="mt-1 text-[12px] text-red-600">{checkProblem}</div>}
         </div>
       )}

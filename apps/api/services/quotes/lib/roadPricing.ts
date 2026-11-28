@@ -73,7 +73,8 @@ export function truckingLines(side: PricedSide, serviceLevel: ServiceLevelCode, 
   const tariffRef = `${TRUCKING_REF_PREFIX}${side.tariffVersionId}:${serviceLevel}`;
   // The customer's lines say what is paid for, an uplift folded into the freight; a haulier's keep the engine's notes
   // (Owl Council 3, S3). Each line under its own charge code (F8).
-  const shown = supplier ? side.lines : customerLines(side.lines, serviceLevel);
+  // The trucking tariffs price CZ postcodes only, so a quote's road lines are domestic: Czech and English (Test Council S12-Q4).
+  const shown = supplier ? side.lines : customerLines(side.lines, serviceLevel, true);
   return shown.map((line) => ({
     ...ROAD_FREIGHT,
     chargeCode: chargeCodeOf(line.code),
@@ -109,6 +110,9 @@ export function roadPricingOf(result: RateLevelResult, sell: PricedSide, buy: Pr
     promisedDate: result.promisedDate,
     promisedTime: result.promisedTime,
     promiseNote: result.promiseNote,
+    // Whether the sell list sets fuel by the monthly index (the engine names the index on such a line): only then
+    // does the booking set the fuel again, and only then does the printed quote say so (Test Council S12-12).
+    fuelByIndex: sell.lines.some((l) => l.code === "FUEL" && /index/i.test(l.label)),
     sell: {
       tariffId: sell.tariffId,
       tariffName: sell.tariffName,

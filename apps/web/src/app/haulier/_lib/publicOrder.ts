@@ -20,6 +20,15 @@ export const LINK_INVALID: BiText = { cs: "Tento odkaz již neplatí.", en: "Thi
 /** Confirm / reject is asked once, while the order waits for it. */
 export const canRespond = (o: Pick<PublicTransportOrder, "status">) => o.status === "AWAITING_CONFIRMATION";
 
+/**
+ * The order was changed after it was sent (Test Council S10-01): the haulier is not asked to confirm
+ * what our dispatcher has not sent again yet - the server refuses that Confirm - it waits for the new order.
+ */
+export const ORDER_CHANGED: BiText = {
+  cs: "Objednávka byla změněna. Vyčkejte prosím na novou objednávku – tuto zatím nepotvrzujte.",
+  en: "This order was changed. Please wait for the new order – do not confirm this one yet.",
+};
+
 /** The POD rule as the link page states it (owner decision 13). */
 export const LINK_POD_RULE: BiText = {
   cs: "POD lze nahrát až po potvrzení objednávky, a to jednou. Opravu provede dispečer.",
@@ -86,6 +95,18 @@ export function deliveredAtToSend(fieldValue: string): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+/**
+ * The delivery time as it will be recorded, said back in Prague time before it is sent (Test Council S6-05): the field
+ * is read in the phone's own time zone, so a driver whose phone runs on another zone sees at once when the time is an
+ * hour out - near midnight at a month's end that would move the delivery into the other month.
+ */
+export function pragueTimeNote(iso: string): BiText {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Prague", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(iso));
+  const of = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  const text = `${of("day")}.${of("month")}.${of("year")} ${of("hour")}:${of("minute")}`;
+  return { cs: `Zapíše se jako doručeno ${text} (čas v Praze).`, en: `It will be recorded as delivered on ${text} (Prague time).` };
+}
+
 /** What a Confirm gives (Owl Council 3, C5 · H8, D27): the truck, the trailer when there is one, the driver, and the acceptance of our conditions. */
 export interface ConfirmDraft {
   tractorPlate: string;
@@ -93,15 +114,37 @@ export interface ConfirmDraft {
   driverName: string;
   driverPhone: string;
   acceptConditions: boolean;
+  /** "Not known yet" (Test Council S10-Q3): the truck and driver follow before the pick-up */
+  vehicleLater: boolean;
 }
 
-export const confirmDraftOf = (v: { tractorPlate: string; trailerPlate: string; driverName: string; driverPhone: string }): ConfirmDraft => ({ ...v, acceptConditions: false });
+export const confirmDraftOf = (v: { tractorPlate: string; trailerPlate: string; driverName: string; driverPhone: string }): ConfirmDraft => ({ ...v, acceptConditions: false, vehicleLater: false });
 
-/** Why a Confirm cannot be sent yet, or null. */
+/** What the "not known yet" tick says: a haulier that confirms the day before often does not know its truck yet. */
+export const VEHICLE_LATER: BiText = {
+  cs: "Vozidlo a řidiče zatím neznám – sdělím je dispečerovi před nakládkou",
+  en: "Truck and driver not known yet – I will give them to the dispatcher before loading",
+};
+
+/** Why a Confirm cannot be sent yet, or null. With "not known yet" the truck and driver may stay empty; what is typed is still checked. */
 export function confirmProblem(d: ConfirmDraft, conditions: { version: number } | null): BiText | null {
-  if (!d.tractorPlate.trim()) return { cs: "Vyplňte SPZ tahače / vozidla.", en: "Enter the truck's registration plate." };
-  if (d.driverName.trim().length < 2) return { cs: "Vyplňte jméno řidiče.", en: "Enter the driver's name." };
-  if (!/^\+?[0-9 ()/-]{6,40}$/.test(d.driverPhone.trim())) return { cs: "Vyplňte telefon řidiče, např. +420 777 123 456.", en: "Enter the driver's phone, e.g. +420 777 123 456." };
+  const later = d.vehicleLater;
+  if (!d.tractorPlate.trim() && !later) return { cs: "Vyplňte SPZ tahače / vozidla.", en: "Enter the truck's registration plate." };
+  if (d.driverName.trim().length < 2 && !(later && !d.driverName.trim())) return { cs: "Vyplňte jméno řidiče.", en: "Enter the driver's name." };
+  if (!(later && !d.driverPhone.trim()) && !/^\+?[0-9 ()/-]{6,40}$/.test(d.driverPhone.trim())) {
+    return { cs: "Vyplňte telefon řidiče, např. +420 777 123 456.", en: "Enter the driver's phone, e.g. +420 777 123 456." };
+  }
   if (conditions && !d.acceptConditions) return { cs: "Potvrďte souhlas s našimi přepravními podmínkami.", en: "Accept our carrier conditions." };
   return null;
 }
+
+/**
+ * What a Confirm sends besides the truck and driver: the version of our conditions this page showed
+ * (Test Council S10-04: the server accepted whatever version was current at the click) and when the
+ * order shown was sent (S8-11: a page opened before a re-send confirmed the changed order).
+ */
+export const confirmRequest = (d: ConfirmDraft, shown: { conditions: { version: number } | null; sentAt?: string | null }) => ({
+  ...d,
+  ...(shown.conditions ? { conditionsVersion: shown.conditions.version } : {}),
+  ...(shown.sentAt ? { orderSentAt: shown.sentAt } : {}),
+});

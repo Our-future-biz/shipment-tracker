@@ -66,7 +66,12 @@ export const receivedSymVar = (invoiceNumber: string) => invoiceNumber.replace(/
 /** Why a document cannot go in the file (it is then entered in Pohoda by hand); null when it can. */
 export function receivedProblem(d: ReceivedDoc): string | null {
   if (d.currency !== "CZK" && !(d.rate && d.rate > 0)) return `there is no ČNB rate for ${d.currency} on its DUZP`;
-  if (cents(d.net) + cents(d.vat) !== cents(d.gross)) return "its net and VAT do not add up to its total";
+  // A total rounded on the paper (Test Council S6-06) is entered as printed; how its rounding is booked is the accountant's (S11-Q3).
+  if (cents(d.net) + cents(d.vat) !== cents(d.gross)) {
+    return Math.abs(cents(d.gross) - cents(d.net) - cents(d.vat)) <= 50
+      ? `its total is rounded on the paper (net + VAT ${money(d.net + d.vat)}, total ${money(d.gross)}): enter it in Pohoda by hand with its rounding`
+      : "its net and VAT do not add up to its total";
+  }
   if (d.lines.length && d.lines.reduce((n, l) => n + cents(l.net), 0) !== cents(d.net)) return "its lines do not add up to its net total";
   if (!d.partner.name.trim()) return "the haulier's name is not known";
   return null;

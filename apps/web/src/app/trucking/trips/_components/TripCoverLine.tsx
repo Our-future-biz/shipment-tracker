@@ -28,7 +28,8 @@ export const TripCoverLine = ({ trip, manager, closed, onRelease }: TripCoverLin
           Released by {c.released.by} {businessDateTime(c.released.at)}: “{c.released.reason}”
         </span>
       )}
-      {held && manager && (
+      {/* Without a rate there is nothing a release could state (Test Council S10-06: the button was offered and the release refused). */}
+      {held && manager && !c.unknown && (
         <button type="button" className={`${btnDefault} ml-auto`} onClick={onRelease}>
           Release above cover…
         </button>

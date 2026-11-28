@@ -1,5 +1,6 @@
-import { and, desc, eq, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { APIError } from "encore.dev/api";
+import type { PgColumn } from "drizzle-orm/pg-core";
 import { db, type Tx } from "../db/db";
 import {
   truckingConsignmentTable,
@@ -17,6 +18,7 @@ import { legCostParts } from "./legCost.sql";
 import { plainSalesReference } from "../../../lib/salesReference";
 import { plainSalesReferenceSql } from "../../../lib/db/salesReferenceSql";
 import { JOB_NUMBER_PATTERN, referenceSearchDigits } from "../../../lib/jobNumber";
+import { containsAllWords } from "../../../lib/db/textSearch";
 
 const c = truckingConsignmentTable;
 const MAX_LIST = 1000;
@@ -29,28 +31,34 @@ export interface WorklistFilter {
 }
 
 /**
- * The search in the database: ref, job number, customer, reference, cities, postcodes, and the
- * ref or haulier of a live trip it is on; a job number by its digits whatever its letters (CZ00000023
- * finds CZROAD00000023).
+ * The search in the database: every word typed, in the ref, job number, customer, reference, cities,
+ * postcodes, and the ref or haulier of a live trip it is on; a job number by its digits whatever its
+ * letters (CZ00000023 finds CZROAD00000023). Without regard to accents or case, by the app's one
+ * shared search (lib/db/textSearch): "Plzen" finds Plzeň, "zelezarny" finds Železárny (Test Council S9-06).
  */
-function searchClause(search: string): SQL | null {
-  const text = search.trim();
-  if (!text) return null;
-  const like = `%${text.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-  const digits = referenceSearchDigits(text);
-  return sql`(
-    ${c.ref} ILIKE ${like} OR ${c.jobNumber} ILIKE ${like} OR ${c.customerName} ILIKE ${like}
-    OR coalesce(${c.pickup}->>'reference', '') ILIKE ${like}
-    OR coalesce(${c.pickup}->>'city', '') ILIKE ${like} OR coalesce(${c.pickup}->>'postcode', '') ILIKE ${like}
-    OR coalesce(${c.delivery}->>'city', '') ILIKE ${like} OR coalesce(${c.delivery}->>'postcode', '') ILIKE ${like}
-    OR EXISTS (
-      SELECT 1 FROM trucking_trip t
-      WHERE t.company_id = ${c.companyId} AND t.deleted_at IS NULL AND t.cancelled_at IS NULL
-        AND (t.ref ILIKE ${like} OR t.haulier_name ILIKE ${like})
-        AND (t.id = ${c.tripId} OR t.id IN (SELECT l.trip_id FROM trucking_leg l WHERE l.consignment_id = ${c.id} AND l.deleted_at IS NULL))
-    )
-    ${digits ? sql`OR coalesce(substring(${c.jobNumber} from ${JOB_NUMBER_PATTERN}), '') LIKE ${`${digits}%`}` : sql``}
+export function searchClause(search: string): SQL | null {
+  // The refs and hauliers of its live trips as one text: an FTL's by the trip link, an LTL's by its legs.
+  const trips = sql`(
+    SELECT string_agg(t.ref || ' ' || t.haulier_name, ' ') FROM trucking_trip t
+    WHERE t.company_id = ${c.companyId} AND t.deleted_at IS NULL AND t.cancelled_at IS NULL
+      AND (t.id = ${c.tripId} OR t.id IN (SELECT l.trip_id FROM trucking_leg l WHERE l.consignment_id = ${c.id} AND l.deleted_at IS NULL))
   )`;
+  const text: (PgColumn | SQL)[] = [
+    c.ref,
+    c.jobNumber,
+    c.customerName,
+    sql`${c.pickup}->>'reference'`,
+    sql`${c.pickup}->>'city'`,
+    sql`${c.pickup}->>'postcode'`,
+    sql`${c.delivery}->>'city'`,
+    sql`${c.delivery}->>'postcode'`,
+    trips,
+  ];
+  const byJobDigits = (word: string) => {
+    const digits = referenceSearchDigits(word);
+    return digits ? sql`coalesce(substring(${c.jobNumber} from ${JOB_NUMBER_PATTERN}), '') LIKE ${`${digits}%`}` : undefined;
+  };
+  return containsAllWords(text, search, byJobDigits) ?? null;
 }
 
 function worklistClauses(companyId: string, filter: WorklistFilter): SQL[] {
@@ -167,18 +175,37 @@ class ConsignmentRepository {
   }
 
   /**
-   * The consignments still in work - not ready to bill, not cancelled (a cancelled one while a
-   * notice is on it) - that the filter matches, every one of them: the tiles, chips and their views
-   * are worked out over these (Owl Council 3, T4), never over a capped list.
+   * The consignments still in work that the filter matches, every one of them: the tiles, chips and
+   * their views are worked out over these (Owl Council 3, T4), never over a capped list. In work is
+   * everything not ready to bill and not cancelled - and a billed or cancelled one while the desk
+   * still has something to do on it (Test Council S9-05): a notice on it (a credit owed, a credit note
+   * to enter, an internal month not priced), an update to the job that failed or waits longer than
+   * `unsentMinutes` - a cancelled one's too: "take its costs off the job" that failed was on no Trucking
+   * list (Review 4, B minor 7) - or a billed one's open exception. Ready to bill is Trucking's last status, and
+   * exactly where those land.
    */
-  async inWork(companyId: string, filter: WorklistFilter): Promise<TruckingConsignmentRecord[]> {
+  async inWork(companyId: string, filter: WorklistFilter, unsentMinutes: number): Promise<TruckingConsignmentRecord[]> {
+    const unsent = sql`EXISTS (
+      SELECT 1 FROM trucking_outbox x
+      WHERE x.company_id = ${c.companyId} AND x.consignment_id = ${c.id} AND x.deleted_at IS NULL
+        AND (x.status = 'failed' OR (x.status = 'pending' AND x.created_at < now() - make_interval(mins => ${unsentMinutes})))
+    )`;
+    const openException = sql`EXISTS (
+      SELECT 1 FROM trucking_exception e
+      WHERE e.company_id = ${c.companyId} AND e.consignment_id = ${c.id} AND e.closed_at IS NULL AND e.deleted_at IS NULL
+    )`;
     return db
       .select()
       .from(c)
       .where(
         and(
           ...worklistClauses(companyId, filter),
-          sql`(${c.status} NOT IN ('READY_TO_BILL', 'CANCELLED') OR (${c.status} = 'CANCELLED' AND ${c.notices} <> '[]'::jsonb))`,
+          sql`(
+            ${c.status} NOT IN ('READY_TO_BILL', 'CANCELLED')
+            OR ${c.notices} <> '[]'::jsonb
+            OR (${c.status} IN ('READY_TO_BILL', 'CANCELLED') AND ${unsent})
+            OR (${c.status} = 'READY_TO_BILL' AND ${openException})
+          )`,
         ),
       )
       .orderBy(desc(c.pickupDate), desc(c.createdAt));
@@ -243,6 +270,33 @@ class ConsignmentRepository {
    */
   async forShipmentLocked(tx: Tx, companyId: string, shipmentId: string): Promise<TruckingConsignmentRecord[]> {
     return tx.select().from(c).where(and(eq(c.companyId, companyId), eq(c.shipmentId, shipmentId), isNull(c.deletedAt))).orderBy(c.id).for("update");
+  }
+
+  /**
+   * The consignments a transaction is about to work on, locked in ONE statement in id order
+   * (Test Council S13-01, S8-13; the lock order is stated in services/lockOrder.ts): every
+   * consignment of the job, the consignments named, and those carried by the trips named (an FTL
+   * trip's own, an LTL trip's by its legs). A transaction over several jobs - an LTL trip - must take
+   * them all here, in one pass: two passes would not be in id order.
+   */
+  async lockInOrder(tx: Tx, companyId: string, of: { shipmentId?: string | null; consignmentIds?: string[]; tripIds?: string[] }): Promise<TruckingConsignmentRecord[]> {
+    const which: SQL[] = [];
+    if (of.shipmentId) which.push(eq(c.shipmentId, of.shipmentId));
+    if (of.consignmentIds?.length) which.push(inArray(c.id, of.consignmentIds));
+    if (of.tripIds?.length) {
+      which.push(inArray(c.tripId, of.tripIds));
+      which.push(
+        inArray(
+          c.id,
+          tx
+            .select({ id: truckingLegTable.consignmentId })
+            .from(truckingLegTable)
+            .where(and(eq(truckingLegTable.companyId, companyId), inArray(truckingLegTable.tripId, of.tripIds), isNull(truckingLegTable.deletedAt))),
+        ),
+      );
+    }
+    if (!which.length) return [];
+    return tx.select().from(c).where(and(eq(c.companyId, companyId), isNull(c.deletedAt), or(...which))).orderBy(c.id).for("update");
   }
 
   /**

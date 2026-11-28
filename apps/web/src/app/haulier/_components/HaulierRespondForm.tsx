@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { apiErrorMessage } from "@/lib/api";
 import type { PublicRespond, PublicTransportOrder } from "@/hooks/useTruckingConsignments";
-import { confirmDraftOf, confirmProblem, respondProblem, type ConfirmDraft } from "../_lib/publicOrder";
+import { confirmDraftOf, confirmProblem, confirmRequest, respondProblem, type ConfirmDraft } from "../_lib/publicOrder";
 import { ConfirmDetailsFields } from "./ConfirmDetailsFields";
 import { PORTAL_DANGER, PORTAL_INPUT, PORTAL_LABEL, PORTAL_PRIMARY, PORTAL_SECONDARY } from "../_lib/portalStyles";
 import { Bi } from "./Bi";
@@ -11,7 +11,7 @@ import { PortalCard } from "./PortalCard";
 
 interface HaulierRespondFormProps {
   /** The truck and driver as we have them, and our conditions to accept (D27) */
-  order: Pick<PublicTransportOrder, "vehicle" | "conditions">;
+  order: Pick<PublicTransportOrder, "vehicle" | "conditions" | "sentAt">;
   busy: boolean;
   onRespond: (req: PublicRespond) => Promise<unknown>;
 }
@@ -30,7 +30,7 @@ export const HaulierRespondForm = ({ order, busy, onRespond }: HaulierRespondFor
     if (problem) return;
     setError(null);
     try {
-      await onRespond({ action, name: name.trim(), reason: reason.trim(), ...(rejecting ? {} : { ...draft }) });
+      await onRespond({ action, name: name.trim(), reason: reason.trim(), ...(rejecting ? {} : confirmRequest(draft, order)) });
     } catch (e) {
       setError(apiErrorMessage(e));
     }

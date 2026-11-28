@@ -172,4 +172,32 @@ describe("a buy-price rise (Owl Council 3, D17, H5)", () => {
     expect(priceRise(v(5, [toll]), v(5))).toEqual([expect.stringContaining("new")]);
     expect(priceRise(v(5), v(5, [toll]))).toEqual([]);
   });
+
+  // Test Council S7-20: a list with its bands or zones cut anew matched no old price, so no rise was seen.
+  it("counts bands cut anew and postcodes moved between zones as a rise the second manager looks at", async () => {
+    const { priceRise } = await import("../lib/tariffDiff");
+    const before = input();
+    // 0-100 kg becomes 0-110 kg, with dearer prices: no cell has the old key.
+    const recut = input({
+      bands: [
+        { id: "b1", basis: "KG", fromExcl: 0, toIncl: 110 },
+        { id: "b2", basis: "KG", fromExcl: 110, toIncl: null },
+      ],
+      rates: input().rates.map((r) => ({ ...r, amount: (r.amount ?? 0) * 1.2 })),
+    });
+    expect(priceRise(recut, before)).toEqual(["bands or zones cut anew: 4 prices with nothing to compare with in the list before (4 of its prices gone) — a rise cannot be ruled out"]);
+    // Brno's postcodes moved from the cheap zone 1 to zone 2: every price is as before, the customer's place is dearer.
+    const moved = input({
+      zones: [
+        { code: "1", label: "Praha", postcodeFrom: "10000", postcodeTo: "15999", remote: false },
+        { code: "2", label: "Rest", postcodeFrom: "16000", postcodeTo: "79999", remote: false },
+      ],
+    });
+    expect(priceRise(moved, before)).toEqual(["postcodes moved between zones (1, 2) — a place may now be in a dearer zone"]);
+    // Prices only added on a new zone, or only taken away, are no re-cut.
+    const added = input({ zones: [...input().zones, { code: "3", label: "SK", postcodeFrom: "80000", postcodeTo: "99999", remote: false }], rates: [...input().rates, rate({ zoneCode: "3", amount: 900 })] });
+    expect(priceRise(added, before)).toEqual([]);
+    expect(priceRise(input({ rates: input().rates.slice(0, 2) }), before)).toEqual([]);
+    expect(priceRise(before, before)).toEqual([]);
+  });
 });

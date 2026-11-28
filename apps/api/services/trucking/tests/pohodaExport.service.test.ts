@@ -15,6 +15,8 @@ const store = vi.hoisted(() => ({
   earlier: [] as unknown[],
   exports: [] as Record<string, unknown>[],
   marked: [] as string[],
+  /** Documents another export marked between this export's read and its record (Test Council S11-14) */
+  takenMeanwhile: [] as string[],
   /** The hauliers' sanctions screening by id (Test Council S10-02); none = clear */
   screenings: new Map<string, string>(),
 }));
@@ -23,9 +25,11 @@ vi.mock("../repositories/haulierInvoice.repository", () => ({
   haulierInvoiceRepository: {
     approvedForExport: vi.fn(async () => store.invoices),
     approvedNotExported: vi.fn(async (_c: string, before: string | null) => (before ? store.earlier : [...store.earlier, ...store.invoices.filter((s) => !(s as { invoice: { pohodaExportedAt: unknown } }).invoice.pohodaExportedAt)])),
-    recordPohodaExport: vi.fn(async (_tx: unknown, row: Record<string, unknown>, ids: string[]) => {
+    recordPohodaExport: vi.fn(async (_tx: unknown, row: Record<string, unknown>, ids: string[], _at: Date, firstTime: string[] = []) => {
       store.exports.push(row);
       store.marked.push(...ids);
+      // As the database answers: how many of the first-time documents were still "not exported" (Test Council S11-14).
+      return firstTime.filter((id) => !store.takenMeanwhile.includes(id)).length;
     }),
     pohodaExports: vi.fn(async () => store.exports.map((e) => ({ ...e, createdAt: new Date("2026-11-27T10:00:00Z") }))),
     pohodaExport: vi.fn(async (_c: string, id: string) => store.exports.find((e) => e.id === id) ?? null),
@@ -67,6 +71,7 @@ beforeEach(() => {
   store.earlier = [];
   store.exports = [];
   store.marked = [];
+  store.takenMeanwhile = [];
   store.screenings.clear();
 });
 
@@ -95,6 +100,19 @@ describe("exporting haulier invoices to Pohoda", () => {
     const again = await exportToPohoda(manager as never, { from: "2026-11-01", to: "2026-11-30", includeExported: true });
     expect(again.documents).toBe(1);
     expect(again.warnings).toEqual([expect.stringContaining("Exported before and in this file again: FV 118")]);
+  });
+
+  // Test Council S11-14: two managers export the same month within a second, or one double-clicks.
+  it("makes no second file when another export took the same documents in the same moment", async () => {
+    store.invoices = [invoice()];
+    store.takenMeanwhile = ["0e5c7b1a-0000-4000-8000-000000000001"];
+    await expect(exportToPohoda(manager as never, { from: "2026-11-01", to: "2026-11-30" })).rejects.toMatchObject({
+      code: "aborted",
+      message: expect.stringContaining("Another export to Pohoda took some of these documents in the same moment"),
+    });
+    // Asked for on purpose ("put in again"), the same document is carried without the guard.
+    store.invoices = [invoice({ pohodaExportedAt: new Date("2026-11-25T09:00:00Z") })];
+    await expect(exportToPohoda(manager as never, { from: "2026-11-01", to: "2026-11-30", includeExported: true })).resolves.toMatchObject({ documents: 1 });
   });
 
   // Test Council S11-04: approved on 12 November with a DUZP of 28 October, after October's file was made.

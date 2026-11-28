@@ -1,7 +1,7 @@
 import { api } from "encore.dev/api";
 import { requireRole } from "../../../lib/rbac";
 import { truckingDocumentService } from "../services/truckingDocument.service";
-import type { FileDownload, TruckingDocumentItem, TruckingDocumentKind } from "../interfaces/interfaces";
+import type { FileDownload, PodCheckInput, TruckingDocumentItem, TruckingDocumentKind } from "../interfaces/interfaces";
 
 interface TruckingDocumentListRequest {
   id: string;
@@ -61,6 +61,11 @@ interface TruckingDocumentReplacePodRequest {
   fileBase64: string;
   /** Why the POD is replaced (3 to 500 characters) */
   reason: string;
+  /**
+   * The manager's check of the new file. Without it the check made on the old file is cleared and the POD
+   * is "to check" again (Test Council S9-Q6).
+   */
+  podCheck?: PodCheckInput | null;
 }
 
 // Manager: replaces a consignment's POD (one per consignment) with the reason; the stamps stay.

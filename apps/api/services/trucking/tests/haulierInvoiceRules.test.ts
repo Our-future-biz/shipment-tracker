@@ -317,3 +317,76 @@ describe("claims and credit notes (Owl Council 3, D15, F4 · H4 · F7)", () => {
     expect(creditedLabel("FV 2026/101", many)).toBe("FV 2026/101 less 12 credit notes");
   });
 });
+
+// Test Council S6-06: a Czech invoice's total rounded to whole crowns is entered as printed.
+describe("a total rounded on the paper", () => {
+  const paper = (over: Record<string, unknown>) => ({
+    invoiceNumber: "FV 77",
+    issueDate: "2026-10-10",
+    dueDate: null,
+    duzp: "2026-10-09",
+    currency: "CZK" as const,
+    totalNet: 14037.5,
+    vatAmount: 2947.88,
+    totalGross: 16985,
+    bankAccount: ACCOUNT,
+    lines: [],
+    ...over,
+  });
+
+  it("takes a gross within the rounding of net + VAT, kept as printed", () => {
+    expect(cleanInvoiceInput(paper({}), "2026-10-12")).toMatchObject({ totalNet: 14037.5, vatAmount: 2947.88, totalGross: 16985 });
+    expect(cleanInvoiceInput(paper({ totalGross: 16985.88 }), "2026-10-12").totalGross).toBe(16985.88);
+    expect(cleanInvoiceInput(paper({ currency: "EUR", totalGross: 16985.39 }), "2026-10-12").totalGross).toBe(16985.39);
+  });
+
+  it("still refuses a gross that is off by more than the rounding: 0.50 CZK, a cent in EUR", () => {
+    expect(() => cleanInvoiceInput(paper({ totalGross: 16984.87 }), "2026-10-12")).toThrow(/is not the net total plus VAT \(16985\.38\)/);
+    expect(() => cleanInvoiceInput(paper({ totalGross: 16986 }), "2026-10-12")).toThrow(/is not the net total plus VAT/);
+    expect(() => cleanInvoiceInput(paper({ currency: "EUR", totalGross: 16985 }), "2026-10-12")).toThrow(/is not the net total plus VAT/);
+  });
+});
+
+// Test Council S6-02 and S6-Q2 (c): a pick-up run's proof is our gate-in; a POD stamped without a file holds the invoice.
+describe("the proof of a pick-up run, and a POD without a file", () => {
+  const at = new Date("2026-11-20T10:00:00Z");
+  const GATE = "TCZ1: our warehouse has not gated the goods in yet: a manager must approve the payment";
+
+  it("holds a pick-up run's consignment until our gate-in, whatever its POD says; an exception on its pick-up holds too", () => {
+    const run = (gateInAt: Date | null, openExceptions = 0): PodProof => ({ ref: "TCZ1", podReceivedAt: null, podCheckedAt: null, openExceptions, pickup: { gateInAt } });
+    expect(podHolds([run(null)])).toEqual([GATE]);
+    expect(podHolds([run(at)])).toEqual([]);
+    expect(podHolds([run(at, 1)])).toEqual(["TCZ1: a delivery exception is open: a manager must approve the payment"]);
+    expect(isPodHold(GATE)).toBe(true);
+    // Read again like a POD hold: gone once the gate-in is there, said at Mark paid when it is taken back.
+    expect(withPodHoldsNow([GATE, "Above 50,000 CZK: a second person must approve the payment"], [run(at)])).toEqual(["Above 50,000 CZK: a second person must approve the payment"]);
+    expect(podPayReasons([run(null)], [])).toEqual(["TCZ1: our warehouse took its gate-in back after the approval: wait for the gate-in before paying"]);
+    expect(podPayReasons([run(null)], [GATE])).toEqual([]);
+  });
+
+  it("holds a checked POD that has no file on record", () => {
+    const proof: PodProof = { ref: "TCZ1", podReceivedAt: at, podCheckedAt: at, openExceptions: 0, noFile: true };
+    const hold = "TCZ1: POD received was stamped without a POD file on record: a manager must approve the payment";
+    expect(podHolds([proof])).toEqual([hold]);
+    expect(isPodHold(hold)).toBe(true);
+    expect(podHolds([{ ...proof, noFile: false }])).toEqual([]);
+  });
+});
+
+// Test Council S7-13: a credit note only entered gives nothing back yet.
+describe("a credit note that waits for a manager", () => {
+  it("leaves the credit owed, and says the note is entered but not approved", () => {
+    expect(claimPayReasons([{ ref: "LCZ1", open: 0, openCurrency: "CZK", owed: 1500, currency: "CZK", waiting: 1500 }])).toEqual([
+      "A credit of 1500.00 CZK is owed for LCZ1 (a claim accepted after the approval): its credit note of 1500.00 CZK is entered but not approved yet — a manager approves it first, or pay the invoice less the credit",
+    ]);
+  });
+});
+
+// Test Council S7-16: a converted line's rounding is nothing "claimed back".
+describe("a converted line within its rounding", () => {
+  it("is not above its expected cost, whatever was decided for the other lines", () => {
+    expect(claimedBackOnLine({ invoiced: 25000.4, expected: 25000, rate: 25 }, { action: "CLAIM" })).toBe(0);
+    expect(claimedBackOnLine({ invoiced: 25002, expected: 25000, rate: 25 }, { action: "CLAIM" })).toBe(2);
+    expect(claimedBackOnLine({ invoiced: 25000.4, expected: 25000 }, { action: "CLAIM" })).toBe(0.4);
+  });
+});

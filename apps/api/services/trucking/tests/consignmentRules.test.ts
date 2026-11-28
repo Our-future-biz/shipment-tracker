@@ -3,9 +3,16 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import {
+  ADR_TUNNEL_CODES,
   agreedPriceChanged,
   attentionReasons,
+  cleanConfirmDetails,
   cleanFields,
+  cleanLoad,
+  lastPricedBy,
+  ORDER_CHANGED_SEND_FIRST,
+  orderChangeKeys,
+  orderChangesOf,
   cleanPin,
   consignmentStatus,
   formatTruckingRef,
@@ -19,6 +26,12 @@ import {
   truckingRefYear,
   voidRefusal,
   type ConsignmentFacts,
+  cleanPromiseCause,
+  measuredLoadDay,
+  promiseMove,
+  PROMISE_CAUSE_UNKNOWN,
+  PROMISE_REASON_NEEDED,
+  type PromiseState,
 } from "../lib/consignmentRules";
 import { hashToken, linkExpiry, looksLikeToken, newToken, tokenMatches } from "../lib/haulierToken";
 import { load, stop } from "./truckingFakes";
@@ -273,5 +286,177 @@ describe("agreedPriceChanged", () => {
     expect(agreedPriceChanged({ ...agreed, reason: "Agreed again" }, stored)).toBe(true);
     expect(agreedPriceChanged(agreed, { ...stored, source: "TARIFF", overrideReason: null })).toBe(true);
     expect(agreedPriceChanged(agreed, null)).toBe(true);
+  });
+});
+
+describe("Test Council fix step 3: the order and its safety checks", () => {
+  it("a changed order is neither confirmed nor picked up until it is sent again (S10-01)", () => {
+    const sent: ConsignmentFacts = { ...none, tripId: "t1", orderSentAt: t("2026-10-15T08:00:00Z") };
+    const opts = { hasPod: false, manager: true };
+    expect(stampRefusal("confirmed", sent, opts)).toBeNull();
+    expect(stampRefusal("confirmed", { ...sent, orderChanged: true }, opts)).toBe(ORDER_CHANGED_SEND_FIRST);
+    expect(stampRefusal("pickedUp", { ...sent, orderChanged: true }, opts)).toBe(ORDER_CHANGED_SEND_FIRST);
+    // The later stamps stand on the pick-up, where no order can change any more.
+    expect(stampRefusal("delivered", { ...sent, pickedUpAt: t("2026-10-16T08:00:00Z"), orderChanged: true }, opts)).toBeNull();
+  });
+
+  it("names a stop's new phone or note 'details' and leaves a goods value out of the order's changes (S8-07 · S10-14)", () => {
+    const place = { ...stop(), id: "s1", kind: "DELIVERY" };
+    const l = load();
+    expect(orderChangeKeys(["delivery"], { delivery: place }, { delivery: { ...place, contactPhone: "+420 603 111 222", notes: "Gate 4" } })).toEqual({ keys: ["deliveryDetails"], goodsValueOnly: false });
+    expect(orderChangeKeys(["pickup"], { pickup: place }, { pickup: { ...place, street: "Nová 7" } }).keys).toEqual(["pickup"]);
+    expect(orderChangeKeys(["delivery"], { delivery: place }, { delivery: { ...place, windowTo: "2026-10-16T10:00:00.000Z" } }).keys).toEqual(["delivery"]);
+    expect(orderChangeKeys(["load", "pickupDate"], { load: l }, { load: { ...l, goodsValue: 500_000, goodsValueCurrency: "EUR" } })).toEqual({ keys: ["pickupDate"], goodsValueOnly: true });
+    expect(orderChangeKeys(["load"], { load: l }, { load: { ...l, goodsValue: 500_000, weightKg: 6000 } })).toEqual({ keys: ["load"], goodsValueOnly: false });
+    // Whatever order Postgres hands the keys back in.
+    const reordered = Object.fromEntries(Object.entries(place).reverse());
+    expect(orderChangeKeys(["delivery"], { delivery: reordered }, { delivery: { ...place, reference: "PO-1" } }).keys).toEqual(["deliveryDetails"]);
+    expect(orderChangesOf(["deliveryDetails", "pickup", "goodsValue", "deliveryWindow"])).toEqual(["loading place", "unloading details", "unloading window", "goods value above the haulier's cover"]);
+  });
+
+  it("takes the ADR tunnel codes of class 1 too (S10-16)", () => {
+    const adr = (adrTunnelCode: string) => load({ adr: true, adrUn: "0336", adrClass: "1.4G", adrShippingName: "FIREWORKS", adrTunnelCode, adrQuantity: "40 cartons" });
+    for (const code of ADR_TUNNEL_CODES) expect(cleanLoad(adr(code)).adrTunnelCode).toBe(code);
+    expect(cleanLoad(adr("(c5000d)")).adrTunnelCode).toBe("C5000D");
+    expect(() => cleanLoad(adr("F"))).toThrow(/tunnel restriction code/);
+    expect(() => cleanLoad(adr("A/B"))).toThrow(/tunnel restriction code/);
+    expect(() => cleanLoad(adr(""))).toThrow(/tunnel restriction code/);
+  });
+
+  it("an older ADR load is saved as it stands only where the caller says its order is out (S10-11)", () => {
+    const older = load({ adr: true, adrUn: "1203", adrClass: "3" });
+    expect(() => cleanLoad(older)).toThrow(/proper shipping name/);
+    expect(cleanLoad(older, true)).toMatchObject({ adr: true, adrShippingName: "", adrTunnelCode: "", adrQuantity: "" });
+    expect(() => cleanLoad({ ...older, adrQuantity: "4 drums" }, true)).toThrow(/proper shipping name/);
+  });
+
+  it("a Confirm with 'not known yet' gives no truck or driver; the conditions' version must be the one read (S10-Q3, S10-04)", () => {
+    const truck = { tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" };
+    expect(() => cleanConfirmDetails({ ...truck, tractorPlate: "" }, 0)).toThrow(/registration plate/);
+    expect(cleanConfirmDetails({ vehicleLater: true }, 0)).toEqual({ tractorPlate: "", trailerPlate: "", driverName: "", driverPhone: "", conditionsVersion: 0, vehicleLater: true });
+    // Everything given after all: nothing is left to chase.
+    expect(cleanConfirmDetails({ ...truck, vehicleLater: true }, 0).vehicleLater).toBeUndefined();
+    expect(() => cleanConfirmDetails({ vehicleLater: true, driverPhone: "+420 12" }, 0)).toThrow(/Driver phone|driver's phone/);
+    expect(() => cleanConfirmDetails({ ...truck, acceptConditions: true, conditionsVersion: 1 }, 2)).toThrow(/conditions changed/);
+    expect(cleanConfirmDetails({ ...truck, acceptConditions: true, conditionsVersion: 2 }, 2).conditionsVersion).toBe(2);
+    // A page that sends no version is taken as before.
+    expect(cleanConfirmDetails({ ...truck, acceptConditions: true }, 2).conditionsVersion).toBe(2);
+  });
+
+  it("whoever last changed the sell price, or re-priced the live trip, has their own margin (S8-Q1)", () => {
+    const e = (kind: string, byUserId: string | null, changes: Record<string, unknown> = {}, tripId: string | null = null) => ({ kind, tripId, byUserId, payload: { changes } });
+    // Newest first, as the history is read.
+    const events = [e("consignment_updated", "u-notes", { delivery: {} }), e("consignment_updated", "u-price", { sell: {} }), e("consignment_updated", "u-older", { sell: {} }), e("trip_repriced", "u-buy", {}, "t1"), e("trip_repriced", "u-old-trip", {}, "t0")];
+    expect(lastPricedBy(events, "t1")).toEqual(["u-price", "u-buy"]);
+    expect(lastPricedBy(events, null)).toEqual(["u-price"]);
+    expect(lastPricedBy([e("consignment_created", "u1")], "t1")).toEqual([]);
+  });
+
+  it("on a day off the next working day's unconfirmed pick-up is chased all day, not from 14:00 (S8-06)", () => {
+    const ordered = { ...none, status: "ORDERED" as const, tripId: "trip-1", orderSentAt: t("2026-10-16T08:00:00Z"), scope: "FTL" as const, pickupDate: "2026-10-19", promisedDate: null, belowFloor: false, marginApproved: false, marginCzk: 1000, tripRejectedAt: null };
+    const line = ["Ordered, not confirmed by the haulier — pick-up on Mon 19.10."];
+    // Saturday and Sunday 09:00 Prague: before, the line went away every morning until 14:00.
+    expect(attentionReasons(ordered, "2026-10-17", t("2026-10-17T07:00:00Z"))).toEqual(line);
+    expect(attentionReasons(ordered, "2026-10-18", t("2026-10-18T07:00:00Z"))).toEqual(line);
+    // A working day keeps its morning: Friday 09:00 nothing, 14:00 the line.
+    expect(attentionReasons(ordered, "2026-10-16", t("2026-10-16T07:00:00Z"))).toEqual([]);
+    expect(attentionReasons(ordered, "2026-10-16", t("2026-10-16T12:00:00Z"))).toEqual(line);
+    // A company day off counts as one.
+    expect(attentionReasons({ ...ordered, pickupDate: "2026-10-16" }, "2026-10-15", t("2026-10-15T07:00:00Z"), ["2026-10-15"])).toEqual(["Ordered, not confirmed by the haulier — pick-up on Fri 16.10."]);
+  });
+});
+
+// Test Council S9-Q1 (b): on-time is measured against the first promise, and every move counted against us - a
+// customer's own "Thursday instead", and a pick-up date typed wrong at booking and corrected a minute later, alike.
+describe("who asked for a move of the promised day (Test Council S9-Q1)", () => {
+  const booked = new Date("2026-11-02T08:00:00Z");
+  const state = (over: Partial<PromiseState> = {}): PromiseState => ({
+    scope: "FTL",
+    promisedDate: "2026-11-04",
+    promisedTime: null,
+    firstPromisedDate: "2026-11-04",
+    firstPromisedTime: null,
+    promiseChanges: [],
+    bookedAt: booked,
+    ...over,
+  });
+  const next = { date: "2026-11-06", time: null, final: true };
+
+  it("a move with no cause, ours or the haulier's keeps the first promise: it counts", () => {
+    for (const cause of [null, "US", "HAULIER"] as const) {
+      const out = promiseMove(state(), next, "Goods not ready", "Jana", new Date("2026-11-03T09:00:00Z"), cause);
+      expect(out.firstPromisedDate).toBeUndefined();
+      expect(out.promiseChanges).toHaveLength(1);
+      expect(out.promiseChanges![0]).toMatchObject({ from: "2026-11-04", to: "2026-11-06", reason: "Goods not ready" });
+      expect(out.promiseChanges![0]!.resetsFirst ?? false).toBe(false);
+    }
+    // No cause sent: the change is stored as it always was, without the new fields.
+    expect(promiseMove(state(), next, "Goods not ready", "Jana", new Date("2026-11-03T09:00:00Z")).promiseChanges![0]).not.toHaveProperty("cause");
+  });
+
+  it("the customer's move makes a new first promise; the move stays in the list with its reason", () => {
+    const out = promiseMove(state(), next, "Customer asked for Thursday", "Jana", new Date("2026-11-03T09:00:00Z"), "CUSTOMER");
+    expect(out).toMatchObject({ firstPromisedDate: "2026-11-06", firstPromisedTime: null });
+    expect(out.promiseChanges![0]).toMatchObject({ cause: "CUSTOMER", resetsFirst: true, reason: "Customer asked for Thursday", toldAt: null });
+  });
+
+  it("a booking mistake put right the same Prague day makes a new first promise; on a later day it counts", () => {
+    const sameDay = promiseMove(state(), next, "Wrong date typed", "Jana", new Date("2026-11-02T20:30:00Z"), "CORRECTION");
+    expect(sameDay).toMatchObject({ firstPromisedDate: "2026-11-06" });
+    expect(sameDay.promiseChanges![0]).toMatchObject({ cause: "CORRECTION", resetsFirst: true });
+    // 23:30 UTC on the 2nd is already the 3rd in Prague.
+    const nextDay = promiseMove(state(), next, "Wrong date typed", "Jana", new Date("2026-11-02T23:30:00Z"), "CORRECTION");
+    expect(nextDay.firstPromisedDate).toBeUndefined();
+    expect(nextDay.promiseChanges![0]).toMatchObject({ cause: "CORRECTION", resetsFirst: false });
+  });
+
+  it("still asks for the reason, and takes only the four causes", () => {
+    expect(() => promiseMove(state(), next, "", "Jana", new Date(), "CUSTOMER")).toThrow(PROMISE_REASON_NEEDED);
+    expect(cleanPromiseCause(undefined)).toBeNull();
+    expect(cleanPromiseCause("")).toBeNull();
+    expect(cleanPromiseCause("CUSTOMER")).toBe("CUSTOMER");
+    expect(() => cleanPromiseCause("WEATHER")).toThrow(PROMISE_CAUSE_UNKNOWN);
+  });
+});
+
+// Test Council S9-Q3 (c): "we come tomorrow" at the haulier's own wish made a late pick-up "on time".
+describe("the pick-up day a haulier's order is measured by (Test Council S9-Q3)", () => {
+  const first = { at: "2026-11-02T08:00:00.000Z", loadOn: "2026-11-03", measuredLoadOn: "2026-11-03" };
+  const change = (cause?: "CUSTOMER" | "US" | "HAULIER" | "CORRECTION") =>
+    ({ at: "2026-11-02T12:00:00.000Z", by: "Jana", from: "2026-11-04", fromTime: null, to: "2026-11-05", toTime: null, reason: "x", toldAt: null, toldBy: null, ...(cause ? { cause } : {}) });
+
+  it("the first order's day; the same day again on a re-send", () => {
+    expect(measuredLoadDay(null, "2026-11-03", [])).toBe("2026-11-03");
+    expect(measuredLoadDay(first, "2026-11-03", [change("CUSTOMER")])).toBe("2026-11-03");
+  });
+
+  it("keeps the first day when the haulier asked to come later; starts anew when anyone else moved it", () => {
+    expect(measuredLoadDay(first, "2026-11-04", [change("HAULIER")])).toBe("2026-11-03");
+    expect(measuredLoadDay(first, "2026-11-04", [change("CUSTOMER")])).toBe("2026-11-04");
+    expect(measuredLoadDay(first, "2026-11-04", [change("US")])).toBe("2026-11-04");
+    expect(measuredLoadDay(first, "2026-11-04", [change()])).toBe("2026-11-04");
+    // The haulier's and the customer's moves since the last order: not only the haulier's.
+    expect(measuredLoadDay(first, "2026-11-05", [change("HAULIER"), change("CUSTOMER")])).toBe("2026-11-05");
+    // A move before the order it follows does not count.
+    expect(measuredLoadDay({ ...first, at: "2026-11-02T13:00:00.000Z" }, "2026-11-04", [change("HAULIER")])).toBe("2026-11-04");
+    // An order copy kept before these days were stored: the day this order says.
+    expect(measuredLoadDay({ at: first.at }, "2026-11-04", [change("HAULIER")])).toBe("2026-11-04");
+  });
+});
+
+// Review 4, B minor 4: an Edit after the send clears the haulier's confirmation; the scorecard then lost it.
+describe("a confirmation our own change clears is kept on the order it confirmed (Review 4, B minor 4)", () => {
+  const copyOf = (over: Record<string, unknown> = {}) => ({ id: "c1", at: "2026-11-02T08:00:00.000Z", by: "Jana", fileName: "o.pdf", storageKey: "k", sha256: "0", sizeBytes: 1, ...over });
+
+  it("marks the last order sent with the confirmation about to be cleared; nothing without a confirmation or a copy", async () => {
+    const { keepingConfirmation } = await import("../lib/orderCopies");
+    const at = new Date("2026-11-02T10:00:00Z");
+    expect(keepingConfirmation({ orderCopies: [copyOf(), copyOf({ id: "c2" })], confirmedAt: at })).toEqual({
+      orderCopies: [copyOf(), copyOf({ id: "c2", confirmedAt: "2026-11-02T10:00:00.000Z" })],
+    });
+    expect(keepingConfirmation({ orderCopies: [copyOf()], confirmedAt: null })).toEqual({});
+    expect(keepingConfirmation({ orderCopies: [], confirmedAt: at })).toEqual({});
+    // Already kept on that order: not written over.
+    expect(keepingConfirmation({ orderCopies: [copyOf({ confirmedAt: "2026-11-02T09:00:00.000Z" })], confirmedAt: at })).toEqual({});
   });
 });

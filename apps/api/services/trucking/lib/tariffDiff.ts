@@ -99,6 +99,31 @@ export function priceRise(next: TariffVersionInput, prev: TariffVersionInput | n
   const out: string[] = [];
   if (up) out.push(`${up} price${up === 1 ? "" : "s"} up${largest !== null ? ` (at most +${largest} %)` : ""}`);
   out.push(...surchargeChanges(next.surcharges, prev.surcharges).filter((c) => !c.endsWith(": removed")));
+  out.push(...recutChanges(next, prev));
+  return out;
+}
+
+/**
+ * What makes two price lists impossible to compare cell by cell (Test Council S7-20): weight bands cut anew (0-1,000 kg
+ * becomes 0-1,100 kg), zones renamed, or postcodes moved to another zone. No price then "matches" the old list, so no
+ * rise was seen and the uploader activated the new list alone. Each is said, and counts as a rise: the second manager
+ * looks at it. Prices only added on new bands or zones, or only taken away, are no re-cut.
+ */
+export function recutChanges(next: TariffVersionInput, prev: TariffVersionInput): string[] {
+  const out: string[] = [];
+  const before = cells(prev);
+  const after = cells(next);
+  const gone = [...before.keys()].filter((k) => !after.has(k)).length;
+  const fresh = [...after.keys()].filter((k) => !before.has(k)).length;
+  if (gone && fresh) {
+    out.push(`bands or zones cut anew: ${fresh} price${fresh === 1 ? "" : "s"} with nothing to compare with in the list before (${gone} of its prices gone) — a rise cannot be ruled out`);
+  }
+  const zoneOf = new Map(prev.zones.map((z) => [z.code, z]));
+  const moved = next.zones.filter((z) => {
+    const was = zoneOf.get(z.code);
+    return !!was && (was.postcodeFrom !== z.postcodeFrom || was.postcodeTo !== z.postcodeTo || was.remote !== z.remote);
+  });
+  if (moved.length) out.push(`postcodes moved between zones (${moved.map((z) => z.code).slice(0, 5).join(", ")}${moved.length > 5 ? ", …" : ""}) — a place may now be in a dearer zone`);
   return out;
 }
 

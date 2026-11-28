@@ -16,6 +16,7 @@ import {
   roadInputDefaults,
   roadInputProblems,
   roadToRateForm,
+  roadWithSite,
   sideOverridden,
   truckingVersionId,
   type RoadMargin,
@@ -149,6 +150,30 @@ describe("road input", () => {
     const form = roadToRateForm({ ...roadInputDefaults({ weight: 500 }), fromPostcode: "11000", toPostcode: "60200" }, TODAY, null);
     expect(rateFormToRoad(form)).toMatchObject({ fromPostcode: "110 00", toPostcode: "602 00", fromSiteId: null, pickupDate: TODAY, weightKg: 500 });
   });
+});
+
+describe("a site picked on the Road transport card (Test Council S12-15)", () => {
+  const road = roadInputDefaults({} as never);
+  const lift = { id: "s2", tailLiftNeeded: true, avizaceName: "Petr", avizacePhone: "" };
+
+  it("ticks the tail lift and, for the delivery site, the delivery notice, as the booking form does", () => {
+    const to = roadWithSite(road, "to", lift, "602 00");
+    expect(to).toMatchObject({ toSiteId: "s2", toPostcode: "602 00", fromSiteId: null });
+    expect(to.extras).toMatchObject({ tailLift: true, avizace: true });
+    // A pick-up contact costs nothing: only the tail lift follows a pick-up site.
+    const from = roadWithSite(road, "from", lift, "110 00");
+    expect(from).toMatchObject({ fromSiteId: "s2", fromPostcode: "110 00" });
+    expect(from.extras).toMatchObject({ tailLift: true, avizace: false });
+  });
+
+  it("ticks nothing for a plain site, never unticks, and a cleared site keeps the postcode", () => {
+    const plain = roadWithSite(road, "to", { id: "s1" }, "602 00");
+    expect(plain.extras).toEqual(road.extras);
+    const kept = roadWithSite({ ...to(), extras: { ...road.extras, tailLift: true, avizace: true } }, "to", { id: "s1" }, "301 00");
+    expect(kept.extras).toMatchObject({ tailLift: true, avizace: true });
+    expect(roadWithSite(to(), "to", undefined, "")).toMatchObject({ toSiteId: null, toPostcode: "602 00" });
+  });
+  const to = () => roadWithSite(road, "to", lift, "602 00");
 });
 
 describe("margin", () => {

@@ -79,8 +79,12 @@ function elements(xml: string, name: string): { attrs: Record<string, string>; i
 export function parseStatusResponse(xml: string): { statusCode: number; statusText: string; entries: VatRegisterEntry[] } {
   const status = elements(xml, "status")[0]?.attrs ?? {};
   const statusCode = Number(status.statusCode ?? NaN);
-  const entries = elements(xml, "statusPlatceDPH").map(({ attrs, inner }): VatRegisterEntry => {
+  const entries = elements(xml, "statusPlatceDPH").flatMap(({ attrs, inner }): VatRegisterEntry[] => {
     const flag = attrs.nespolehlivyPlatce ?? "";
+    // Only the three answers the register documents are read (Test Council S7-22). An empty or new value used to be
+    // taken as "not found", which wrote "not unreliable" and cleared the unreliable flag; now the payer is left out, as
+    // one missing from the answer: nothing is written and the last check stays as it was.
+    if (flag !== "ANO" && flag !== "NE" && flag !== "NENALEZEN") return [];
     const accounts = elements(inner, "ucet")
       // An account no longer published has an end day: it is not one to pay into.
       .filter((u) => !u.attrs.datumZverejneniUkonceni)
@@ -90,12 +94,14 @@ export function parseStatusResponse(xml: string): { statusCode: number; statusTe
         const other = elements(u.inner, "nestandardniUcet")[0]?.attrs;
         return other?.cislo ? [other.cislo.replace(/\s+/g, "")] : [];
       });
-    return {
-      dic: `CZ${attrs.dic ?? ""}`,
-      status: flag === "ANO" ? "unreliable" : flag === "NE" ? "reliable" : "not_found",
-      accounts: [...new Set(accounts)],
-      unreliableSince: flag === "ANO" ? (attrs.datumZverejneniNespolehlivosti ?? null) : null,
-    };
+    return [
+      {
+        dic: `CZ${attrs.dic ?? ""}`,
+        status: flag === "ANO" ? "unreliable" : flag === "NE" ? "reliable" : "not_found",
+        accounts: [...new Set(accounts)],
+        unreliableSince: flag === "ANO" ? (attrs.datumZverejneniNespolehlivosti ?? null) : null,
+      },
+    ];
   });
   return { statusCode, statusText: status.statusText ?? "", entries };
 }

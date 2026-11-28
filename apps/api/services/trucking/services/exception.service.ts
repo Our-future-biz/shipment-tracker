@@ -1,7 +1,7 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { customers } from "~encore/clients";
-import { inTx } from "../db/db";
+import { inTx, type Tx } from "../db/db";
 import { exceptionRepository } from "../repositories/exception.repository";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { legRepository } from "../repositories/leg.repository";
@@ -12,7 +12,7 @@ import { truckingOutboxRepository } from "../repositories/truckingOutbox.reposit
 import { appendEvent } from "../repositories/event.repository";
 import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { ClaimTargetKind, TruckingExceptionRecord } from "../schemas/avizace.schema";
-import type { DeliveryException, DeliveryExceptionListItem, ExceptionClaimAgainst, ExceptionKind } from "../interfaces/avizace.interfaces";
+import type { DeliveryException, DeliveryExceptionListItem, ExceptionClaimAgainst, ExceptionKind, NoShowChoice, NoShowTrip } from "../interfaces/avizace.interfaces";
 import type { TariffScope } from "../interfaces/interfaces";
 import type { Actor } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
@@ -26,6 +26,10 @@ import {
   exceptionLineText,
   freeMinutesFor,
   noShowClaimRefusal,
+  noShowChoiceNeeded,
+  NO_SHOW_CAME,
+  NO_SHOW_NOBODY,
+  NO_SHOW_RECORDED,
   NOTHING_TO_CLAIM,
   waitingCharge,
   type DecisionInput,
@@ -39,6 +43,7 @@ import { ltlLegsOf } from "../lib/ltlView";
 import { isManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { consignmentService, owed } from "./consignment.service";
+import { lockJob } from "./lockOrder";
 import { internalBillingService } from "./internalBilling.service";
 import { settingsService } from "./settings.service";
 import { insertDocument, storeFile } from "./truckingDocument.service";
@@ -99,61 +104,121 @@ class ExceptionService {
     if (x.kind === "FAILED_DELIVERY" && c.deliveredAt) {
       throw APIError.failedPrecondition("The delivery is stamped: a manager voids the delivery stamp first (a failed delivery is not delivered)");
     }
-    // A no-show names the trip and haulier that did not come, before the pick-up (M4 · H10).
-    const noShow = x.kind === "NO_SHOW" ? await this.noShowTrip(companyId, c) : null;
+    // A no-show names the trip and haulier that did not come (M4 · H10): the one on order, or one taken off before (Test Council S9-04).
+    const noShow = x.kind === "NO_SHOW" ? await this.noShowTrip(companyId, c, input.tripId ?? null) : null;
     let { amount, currency } = x;
     if (x.kind === "WAITING_TIME" && amount === null) {
       const priced = await this.waitingFromTariff(companyId, c, x.waitingMinutes!);
       if (priced) ({ amount, currency } = priced);
     }
     const by = await userName(actor.userID);
-    const row = await inTx(async (tx) => {
-      const created = await exceptionRepository.insert(tx, {
-        companyId,
-        consignmentId: c.id,
-        legId: x.legId,
-        kind: x.kind,
-        failedReason: x.failedReason,
-        cause: x.cause,
-        amount,
-        currency,
-        description: x.description,
-        pieces: x.pieces,
-        waitingMinutes: x.waitingMinutes,
-        tripId: noShow?.id ?? null,
-        haulierCustomerId: noShow?.haulierCustomerId ?? null,
-        createdByUserId: actor.userID || null,
-        createdBy: by,
-      });
-      await appendEvent(tx, companyId, {
-        kind: "exception_created",
-        consignmentId: c.id,
-        byUserId: actor.userID || null,
-        byName: by,
-        payload: {
-          changes: {},
-          summary: `${exceptionLineText(created)}${noShow ? ` (${noShow.haulierName}, ${noShow.ref})` : ""} recorded${amount !== null ? `, ${amount} ${currency}` : ""}${x.description ? `: ${x.description.slice(0, 200)}` : ""}`,
-          facts: { exceptionId: created.id, kind: x.kind, failedReason: x.failedReason, cause: x.cause },
-        },
-      });
-      // The job is told, with this change (S5): its chat, and a damage or shortage its claims file.
-      await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "exception_notice", exceptionNoticeOf(created, c.ref))]);
-      return created;
-    });
+    const row = await inTx((tx) => this.insertInTx(tx, actor, c, { ...x, amount, currency }, noShow, by));
     await deliverDue(c.id);
     return exceptionItem(row);
   }
 
+  // The exception's row, its line in the history and what the job is told, in the caller's transaction.
+  private async insertInTx(
+    tx: Tx,
+    actor: Pick<Actor, "userID" | "role" | "companyID">,
+    c: TruckingConsignmentRecord,
+    x: ReturnType<typeof cleanException>,
+    noShow: TruckingTripRecord | null,
+    by: string,
+  ): Promise<TruckingExceptionRecord> {
+    const companyId = actor.companyID;
+    const { amount, currency } = x;
+    const created = await exceptionRepository.insert(tx, {
+      companyId,
+      consignmentId: c.id,
+      legId: x.legId,
+      kind: x.kind,
+      failedReason: x.failedReason,
+      cause: x.cause,
+      amount,
+      currency,
+      description: x.description,
+      pieces: x.pieces,
+      waitingMinutes: x.waitingMinutes,
+      tripId: noShow?.id ?? null,
+      haulierCustomerId: noShow?.haulierCustomerId ?? null,
+      createdByUserId: actor.userID || null,
+      createdBy: by,
+    });
+    await appendEvent(tx, companyId, {
+      kind: "exception_created",
+      consignmentId: c.id,
+      byUserId: actor.userID || null,
+      byName: by,
+      payload: {
+        changes: {},
+        summary: `${exceptionLineText(created)}${noShow ? ` (${noShow.haulierName}, ${noShow.ref})` : ""} recorded${amount !== null ? `, ${amount} ${currency}` : ""}${x.description ? `: ${x.description.slice(0, 200)}` : ""}`,
+        facts: { exceptionId: created.id, kind: x.kind, failedReason: x.failedReason, cause: x.cause },
+      },
+    });
+    // The job is told, with this change (S5): its chat, and a damage or shortage its claims file.
+    await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "exception_notice", exceptionNoticeOf(created, c.ref))]);
+    return created;
+  }
+
   /**
-   * The trip a no-show is of: an FTL consignment's live trip, an LTL one's pick-up run; refused once
-   * the goods are picked up (the haulier came) or with no ordered trip to come.
+   * "The haulier did not come", recorded with the swap or cancel of its trip, in that transaction (Test Council
+   * S9-04): on the trip being taken off - the haulier that did not come - never on the one that replaces it.
+   * `c` is the consignment the trip carried; the caller checked the order was sent.
    */
-  private async noShowTrip(companyId: string, c: TruckingConsignmentRecord): Promise<TruckingTripRecord> {
-    if (c.pickedUpAt || c.gateInAt) throw APIError.failedPrecondition("The goods are picked up: the haulier came");
-    let tripId = c.tripId;
-    if (c.scope === "LTL") tripId = (await legRepository.forConsignments(companyId, [c.id])).find((l) => l.kind === "PICKUP" && l.tripId)?.tripId ?? null;
-    const trip = tripId ? (await tripRepository.findMany(companyId, [tripId]))[0] : null;
-    if (!trip || trip.cancelledAt || !trip.orderSentAt) throw APIError.failedPrecondition("No haulier was ordered to come: send the transport order first");
+  async recordNoShowInTx(tx: Tx, actor: Pick<Actor, "userID" | "role" | "companyID">, c: TruckingConsignmentRecord, trip: TruckingTripRecord, by: string, description: string): Promise<void> {
+    const x = cleanException({ kind: "NO_SHOW", failedReason: null, cause: "HAULIER", description, pieces: null, waitingMinutes: null, amount: null, currency: null, legId: null });
+    await this.insertInTx(tx, actor, c, x, trip, by);
+  }
+
+  /** Whether the trip already has a "did not come" for the consignment: one per truck (Test Council S9-08). */
+  async hasNoShow(companyId: string, consignmentId: string, tripId: string): Promise<boolean> {
+    return (await exceptionRepository.forConsignments(companyId, [consignmentId])).some((e) => e.kind === "NO_SHOW" && e.tripId === tripId);
+  }
+
+  /**
+   * The hauliers a no-show on the consignment can name (Test Council S9-04): the trip it is on, while its order
+   * is out and the goods are not loaded - an LTL one's pick-up run - and every full-truck trip it was taken
+   * off after its order was sent (the haulier that did not come is often swapped away first). One no-show per
+   * truck (S9-08): a trip that has its no-show for this consignment is not offered again.
+   */
+  async noShowChoice(companyId: string, c: TruckingConsignmentRecord): Promise<NoShowChoice> {
+    let liveId = c.tripId;
+    if (c.scope === "LTL") liveId = (await legRepository.forConsignments(companyId, [c.id])).find((l) => l.kind === "PICKUP" && l.tripId)?.tripId ?? null;
+    const [live, takenOff, exceptions] = await Promise.all([
+      liveId ? tripRepository.find(companyId, liveId) : Promise.resolve(null),
+      tripRepository.takenOffFor(companyId, c.id),
+      exceptionRepository.forConsignments(companyId, [c.id]),
+    ]);
+    const loaded = !!c.pickedUpAt || !!c.gateInAt;
+    const ordered = [...(live && !live.cancelledAt && live.orderSentAt && !loaded ? [live] : []), ...takenOff];
+    const recorded = new Set(exceptions.filter((e) => e.kind === "NO_SHOW" && e.tripId).map((e) => e.tripId));
+    const trips = ordered
+      .filter((t) => !recorded.has(t.id))
+      .map((t): NoShowTrip => ({ tripId: t.id, ref: t.ref, haulierName: t.haulierName, day: t.plannedPickupDate, live: !t.cancelledAt, cancelledAt: t.cancelledAt?.toISOString() ?? null }));
+    const refusal = trips.length ? null : ordered.length ? NO_SHOW_RECORDED : loaded ? NO_SHOW_CAME : NO_SHOW_NOBODY;
+    return { trips, refusal };
+  }
+
+  /** Any user: whom "Haulier did not come" on the consignment can name, for the dialog (Test Council S9-04). */
+  async noShowChoiceOf(actor: Actor, consignmentId: string): Promise<NoShowChoice> {
+    const { c } = await consignmentService.load(actor.companyID, consignmentId);
+    if (c.cancelledAt) return { trips: [], refusal: "The consignment is cancelled" };
+    return this.noShowChoice(actor.companyID, c);
+  }
+
+  /**
+   * The trip a no-show is of: the one named, else the only haulier it can be; refused when nobody was ordered,
+   * when the only one ordered loaded the goods (it came), or when there are two and none was named.
+   */
+  private async noShowTrip(companyId: string, c: TruckingConsignmentRecord, tripId: string | null): Promise<TruckingTripRecord> {
+    const { trips, refusal } = await this.noShowChoice(companyId, c);
+    if (refusal) throw APIError.failedPrecondition(refusal);
+    const chosen = tripId ? trips.find((t) => t.tripId === tripId) : trips.length === 1 ? trips[0] : null;
+    if (tripId && !chosen) throw APIError.failedPrecondition(NO_SHOW_RECORDED.replace("The haulier that did not come", "That haulier's no-show") + ", or it was not ordered to come for it");
+    if (!chosen) throw APIError.invalidArgument(noShowChoiceNeeded(trips));
+    const trip = await tripRepository.find(companyId, chosen.tripId);
+    if (!trip) throw APIError.failedPrecondition(NO_SHOW_NOBODY);
     return trip;
   }
 
@@ -222,6 +287,9 @@ class ExceptionService {
     const by = await userName(actor.userID);
     const text = exceptionLineText(e);
     const row = await inTx(async (tx) => {
+      // The job's consignments first (the one lock order, services/lockOrder.ts; Test Council S13-01): the decision
+      // may write the trip (the haulier's extra) and then the consignment (an internal charge, a credit notice).
+      await lockJob(tx, companyId, c.shipmentId);
       const decided = await exceptionRepository.update(
         tx,
         companyId,
@@ -255,7 +323,9 @@ class ExceptionService {
           by,
           at: new Date().toISOString(),
         };
-        const trip = await tripRepository.update(tx, companyId, extraTrip.id, { extras: [...(extraTrip.extras ?? []), extra] }, { live: true });
+        // On the trip as it was read (Test Council S11-05): two extras decided in the same moment each wrote "the old list +
+        // mine" and one was lost, while its exception still said "paid extra". The second now gets a conflict and is tried again.
+        const trip = await tripRepository.update(tx, companyId, extraTrip.id, { extras: [...(extraTrip.extras ?? []), extra] }, { live: true, version: extraTrip.version });
         if (!trip) throw APIError.aborted("The trip was changed meanwhile. Reload and try again.");
         // The job's buying row follows (a job billed internally keeps it in Trucking's ledger).
         if (!c.internal) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "costs", buyCosts(trip))]);
@@ -310,6 +380,72 @@ class ExceptionService {
         );
       }
       return decided;
+    });
+    await deliverDue(c.id);
+    return exceptionItem(row);
+  }
+
+  /**
+   * Manager, with a reason (Test Council S11-06): the extra a decided exception pays the haulier is put right or taken
+   * back (`amount` null or 0) - 10,000 typed for 1,000 used to stay on the trip's price, the job's buying estimate, the
+   * month-end accrual and the invoice's expected cost, since a decided exception cannot be decided again. Only while the
+   * trip's haulier invoice is not approved (after that the money is settled by the haulier's credit note). The job's
+   * buying row follows, as with the decision.
+   */
+  async changeHaulierExtra(actor: Actor, id: string, input: { amount?: unknown; reason?: unknown }): Promise<DeliveryException> {
+    if (!isManager(actor.role)) throw APIError.permissionDenied("Only a manager changes what the haulier is paid extra");
+    const companyId = actor.companyID;
+    const why = typeof input.reason === "string" ? input.reason.trim() : "";
+    if (why.length < 3 || why.length > 500) throw APIError.invalidArgument("Give a reason for the change (3 to 500 characters)");
+    const raw = input.amount === null || input.amount === undefined ? 0 : input.amount;
+    if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0 || raw >= 1e9) throw APIError.invalidArgument("The haulier's extra must be an amount of 0 or more");
+    const amount = Math.round(raw * 100) / 100;
+    const e = await this.load(companyId, id);
+    if (!e.haulierExtraTripId || !e.haulierExtra) throw APIError.failedPrecondition("No haulier extra is paid on this exception");
+    if (amount === e.haulierExtra) throw APIError.failedPrecondition("The haulier's extra is this amount already");
+    const trip = await tripRepository.find(companyId, e.haulierExtraTripId);
+    if (!trip || trip.cancelledAt) throw APIError.failedPrecondition("The trip the extra was added to is cancelled");
+    const approved = (await haulierInvoiceRepository.targetUses(companyId, [{ kind: "TRIP", id: trip.id }])).find((u) => u.status === "APPROVED");
+    if (approved) {
+      throw APIError.failedPrecondition(`${trip.ref} is on approved haulier invoice ${approved.invoiceNumber}: the extra can no longer change — what was paid too much comes back by the haulier's credit note`);
+    }
+    const { c } = await consignmentService.load(companyId, e.consignmentId);
+    const currency = e.haulierExtraCurrency ?? trip.buy?.currency ?? "CZK";
+    const by = await userName(actor.userID);
+    const text = exceptionLineText(e);
+    const row = await inTx(async (tx) => {
+      // The job's consignments first, as the decision that added the extra takes them (the one lock order,
+      // services/lockOrder.ts): the exception's row and then the trip are written under the job's lock.
+      await lockJob(tx, companyId, c.shipmentId);
+      const changed = await exceptionRepository.update(
+        tx,
+        companyId,
+        e.id,
+        amount > 0 ? { haulierExtra: amount } : { haulierExtra: null, haulierExtraCurrency: null, haulierExtraTripId: null },
+        { version: e.version },
+      );
+      if (!changed) throw APIError.aborted(EXCEPTION_CONFLICT);
+      const others = (trip.extras ?? []).filter((x) => x.exceptionId !== e.id);
+      const old = (trip.extras ?? []).find((x) => x.exceptionId === e.id);
+      const extras: TripExtra[] = amount > 0 && old ? [...others, { ...old, amount, by, at: new Date().toISOString() }] : others;
+      // On the trip as it was read, as the decision writes it (Test Council S11-05).
+      const saved = await tripRepository.update(tx, companyId, trip.id, { extras }, { live: true, version: trip.version });
+      if (!saved) throw APIError.aborted("The trip was changed meanwhile. Reload and try again.");
+      if (!c.internal) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "costs", buyCosts(saved))]);
+      await appendEvent(tx, companyId, {
+        kind: "exception_decided",
+        consignmentId: c.id,
+        tripId: trip.id,
+        byUserId: actor.userID || null,
+        byName: by,
+        payload: {
+          changes: { haulierExtra: { before: e.haulierExtra, after: amount > 0 ? amount : null } },
+          reason: why,
+          summary: `${text}: the haulier's extra on ${trip.ref} ${amount > 0 ? `changed from ${e.haulierExtra} to ${amount} ${currency}` : `of ${e.haulierExtra} ${currency} taken back`}: ${why}`,
+          facts: { exceptionId: e.id, haulierExtraChanged: true },
+        },
+      });
+      return changed;
     });
     await deliverDue(c.id);
     return exceptionItem(row);

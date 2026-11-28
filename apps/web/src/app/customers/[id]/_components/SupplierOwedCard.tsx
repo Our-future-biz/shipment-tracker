@@ -8,10 +8,11 @@ import { SectionCard } from "@/components/SectionCard";
 import { KPI_VALUE, LABEL_TEXT, LINK } from "@/styles/ui";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import { useSupplierCosts } from "@/hooks/useSupplierCosts";
+import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 import { chargeLabel } from "@/lib/chargeCodes";
 import { businessDayOf, formatDate } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
-import { supplierOwed, type OwedFigures, type OwedItem, type OwedTotal } from "../../_lib/supplierOwed";
+import { owedRowLinked, supplierOwed, type OwedFigures, type OwedItem, type OwedTotal } from "../../_lib/supplierOwed";
 import { EMPTY_CELL, TABLE_PAGINATION } from "../../_lib/customerTable";
 
 // The server says whether a haulier's Trucking invoices are included: only for those who see the Trucking
@@ -33,6 +34,9 @@ const dayOf = (r: OwedItem) => formatDate(r.source === "cost" ? businessDayOf(r.
 // it; nothing is netted or converted, and figures without VAT are never added to those with it.
 export function SupplierOwedCard({ customer }: SupplierOwedCardProps) {
   const { costs, isLoading, isError } = useSupplierCosts(customer.id);
+  // A haulier invoice opens in Trucking, which only its pilot people can open: everybody else sees the row without
+  // a link, as Accounts Payable shows it (Test Council S13-03).
+  const canUseTrucking = useCanUseTrucking();
   const owed = supplierOwed(costs);
   const withInvoices = owed.haulierInvoices === "included";
   // A haulier whose Trucking invoices this user does not see: what is shown is the shipment costs only (E-10).
@@ -42,11 +46,16 @@ export function SupplierOwedCard({ customer }: SupplierOwedCardProps) {
   const refColumn = {
     title: "Job",
     key: "ref",
-    render: (_: unknown, r: OwedItem) => (
-      <Link href={r.href} className={`${r.source === "cost" ? "tabular-nums" : ""} font-semibold whitespace-nowrap ${LINK}`}>
-        {r.ref}
-      </Link>
-    ),
+    render: (_: unknown, r: OwedItem) =>
+      owedRowLinked(r, canUseTrucking) ? (
+        <Link href={r.href} className={`${r.source === "cost" ? "tabular-nums" : ""} font-semibold whitespace-nowrap ${LINK}`}>
+          {r.ref}
+        </Link>
+      ) : (
+        <span className="font-semibold whitespace-nowrap" title="Kept in Trucking">
+          {r.ref}
+        </span>
+      ),
   };
   const chargeColumn = {
     title: "Charge",

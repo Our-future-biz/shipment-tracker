@@ -1,6 +1,8 @@
 import { SQLDatabase } from "encore.dev/storage/sqldb";
 import { drizzle } from "drizzle-orm/node-postgres";
+import { APIError } from "encore.dev/api";
 import { servicePool } from "../../../lib/db/pool";
+import { isDeadlock } from "../../../lib/db/errors";
 import * as truckingSettingsSchema from "../schemas/truckingSettings.schema";
 import * as truckingHaulierSchema from "../schemas/truckingHaulier.schema";
 import * as truckingEventSchema from "../schemas/truckingEvent.schema";
@@ -43,5 +45,17 @@ export const db = drizzle(pool, {
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-/** Runs `work` in one transaction (services that write several tables and their event together). */
-export const inTx = <T>(work: (tx: Tx) => Promise<T>): Promise<T> => db.transaction(work);
+/** What a person is told when Postgres broke a deadlock by rolling their change back (nothing of it was written). */
+export const SAME_MOMENT = "Changed by someone else at the same moment. Reload and try again.";
+
+/**
+ * Runs `work` in one transaction (services that write several tables and their event together).
+ * The one lock order (services/lockOrder.ts) keeps two transactions from locking each other; should a pair
+ * still do so, Postgres rolls one back (40P01) and that person gets a plain "reload and try again" instead of
+ * a database error (Test Council S13-01) - the safety net, not the fix.
+ */
+export const inTx = <T>(work: (tx: Tx) => Promise<T>): Promise<T> =>
+  db.transaction(work).catch((err: unknown) => {
+    if (isDeadlock(err)) throw APIError.aborted(SAME_MOMENT, err instanceof Error ? err : undefined);
+    throw err;
+  });

@@ -5,7 +5,7 @@ import { truckingOutboxRepository } from "../repositories/truckingOutbox.reposit
 import { exceptionRepository } from "../repositories/exception.repository";
 import { appendEvent } from "../repositories/event.repository";
 import type { TruckingOutboxKind, TruckingOutboxRecord } from "../schemas/truckingOutbox.schema";
-import { parseOutboxRow, podFactId, stampFactId } from "../lib/outboxPayload";
+import { parseOutboxRow, podFactId, stampFactId, STALE_PENDING_MINUTES } from "../lib/outboxPayload";
 import { cancelExpected, expectArrival, expectDeparture } from "../lib/warehouseLink";
 import { outboxErrorCode } from "../../../lib/outbox/outboxRetry";
 import { deliverOutboxRow, runOutboxDelivery, type OutboxHandlers } from "../../../lib/outbox/outboxDelivery";
@@ -189,7 +189,7 @@ export async function deliverDue(consignmentId?: string): Promise<{ sent: number
 }
 
 /** A pending update older than this is reported as a warning (and as needing attention). */
-export const STALE_PENDING_MINUTES = 10;
+export { STALE_PENDING_MINUTES };
 
 /**
  * Logs a warning when updates failed for good or wait longer than STALE_PENDING_MINUTES (the

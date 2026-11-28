@@ -48,6 +48,7 @@ import { TruckingTextModal } from "../../_components/TruckingTextModal";
 import { BackLink } from "@/components/BackLink";
 import { HaulierApproveModal } from "./HaulierApproveModal";
 import { HaulierCreditNoteModal } from "./HaulierCreditNoteModal";
+import { HaulierInvoiceEditModal } from "./HaulierInvoiceEditModal";
 
 const LIST_HREF = "/trucking?tab=haulierInvoices";
 const Line = ({ k, v, tone = "" }: { k: string; v: ReactNode; tone?: string }) => (
@@ -83,7 +84,7 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
   // Read for a blocked invoice (what to fix) and for an approved one (whether the haulier is now an unreliable VAT payer, K16).
   const { haulier } = useHaulier(inv?.haulierCustomerId ?? "", { enabled: inv?.status === "BLOCKED" || inv?.status === "APPROVED" });
   const [paying, setPaying] = useState(false);
-  const [dialog, setDialog] = useState<"approve" | "reject" | "pay" | "unpay" | "credit" | "byHand" | "notByHand" | null>(null);
+  const [dialog, setDialog] = useState<"approve" | "reject" | "pay" | "unpay" | "credit" | "byHand" | "notByHand" | "edit" | null>(null);
   const [paidOn, setPaidOn] = useState<Dayjs | null>(null);
   // Why it may not be paid (Owl Council 3, D14 (a), H1): the server's refusal for the day chosen, else today's.
   const [refusedReasons, setRefusedReasons] = useState<string[] | null>(null);
@@ -215,6 +216,14 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
                   }}
                 />
               </label>
+            )}
+            {/* A typing error on an open invoice is corrected here, not by a manager's Reject and a new entry (Test Council S6-07). */}
+            {!resave && !credit && (
+              <Tooltip title="Correct a figure, a day, the DUZP or the bank account typed wrong. It is checked again as a new entry is">
+                <button type="button" className={btnDefault} disabled={isUpdating} onClick={() => setDialog("edit")}>
+                  Edit…
+                </button>
+              </Tooltip>
             )}
             {!resave && inv.status !== "DRAFT" && (
               <Tooltip title="Work the invoice out again now — after a POD was checked or a hold cleared, it approves itself when nothing holds it">
@@ -525,6 +534,16 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
               },
             )
           }
+        />
+      )}
+      {dialog === "edit" && (
+        <HaulierInvoiceEditModal
+          invoice={inv}
+          onClose={() => setDialog(null)}
+          onSave={async (req) => {
+            const res = await update(req);
+            toast.success(res.invoice.status === "APPROVED" ? `${inv.invoiceNumber} corrected and approved — nothing holds it now` : `${inv.invoiceNumber} corrected`);
+          }}
         />
       )}
       {dialog === "credit" && (

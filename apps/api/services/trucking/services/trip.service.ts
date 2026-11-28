@@ -20,6 +20,8 @@ import type { Actor } from "../../../lib/rbac";
 import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import {
+  cancelChargesNotice,
+  cancelChargesNoticeKey,
   cleanCancelCause,
   cleanPrice,
   cleanReason,
@@ -45,6 +47,8 @@ import { rateService } from "./rate.service";
 import { settingsService } from "./settings.service";
 import { deliverDue } from "./truckingOutbox.service";
 import { ltlTrips } from "./ltlTrips";
+import { lockJob, lockTripCargo } from "./lockOrder";
+import { keepingConfirmation } from "../lib/orderCopies";
 import { assertCzechPhone } from "../../../lib/phone";
 import { vettedProfile } from "../lib/haulierRules";
 
@@ -217,6 +221,8 @@ class TripService {
     const suggestedName = changed ? (candidates[0]?.ownerName ?? "") : "";
 
     const trip = await inTx(async (tx) => {
+      // The job's consignments before the trip and its number (the one lock order, services/lockOrder.ts).
+      await lockJob(tx, companyId, c.shipmentId);
       const ref = await consignmentRepository.allocateRef(tx, companyId, "LCZ", truckingRefYear(new Date()));
       const row = await tripRepository.insert(tx, {
         companyId,
@@ -319,14 +325,20 @@ class TripService {
       if (before !== v) changes[k] = { before, after: v };
     }
     if (!Object.keys(changes).length) return this.get(actor, id);
-    const consignment = await consignmentRepository.findByTrip(companyId, id);
+    const onTrip = await consignmentRepository.findByTrip(companyId, id);
     const by = await userName(actor.userID);
     await inTx(async (tx) => {
+      // The consignments before the trip (the one lock order, services/lockOrder.ts; Test Council S13-01): the
+      // full truck's job, an LTL run's cargo. The consignment is then read as the lock left it - a pick-up
+      // stamped a moment ago no longer has its confirmation cleared.
+      const held = trip.kind === "FTL" ? (onTrip ? await lockJob(tx, companyId, onTrip.shipmentId) : []) : (await lockTripCargo(tx, companyId, [id])).consignments;
+      const consignment = onTrip ? (held.find((x) => x.id === onTrip.id) ?? onTrip) : null;
       // An FTL order already sent asks for another vehicle: the haulier's confirmation no longer
       // holds - it is cleared and the order is to be sent again (Owl Council 3, R5 · S2).
       const resend =
         trip.kind === "FTL" && trip.orderSentAt && consignment && !consignment.pickedUpAt ? orderChangesOf(Object.keys(changes), trip.orderChangedAt ? trip.orderChanges : []) : [];
-      const cleared = resend.length ? ({ confirmedAt: null, confirmedVia: null, confirmedBy: null, orderChangedAt: new Date(), orderChanges: resend } as const) : {};
+      // The confirmation it gave stays on the order it confirmed (lib/orderCopies; Review 4, B minor 4).
+      const cleared = resend.length ? ({ confirmedAt: null, confirmedVia: null, confirmedBy: null, orderChangedAt: new Date(), orderChanges: resend, ...keepingConfirmation(trip) } as const) : {};
       const row = await tripRepository.update(
         tx,
         companyId,
@@ -358,7 +370,7 @@ class TripService {
         await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, consignment, "plate", { plateNumber: values.tractorPlate })]);
       }
     });
-    if (consignment) await deliverDue(consignment.id);
+    if (onTrip) await deliverDue(onTrip.id);
     else if (trip.kind !== "FTL") await deliverDue();
     return this.get(actor, id);
   }
@@ -449,6 +461,8 @@ class TripService {
       consignmentRef: c.ref,
     };
     await inTx(async (tx) => {
+      // The job's consignments before the trip (the one lock order, services/lockOrder.ts): a return's notice is taken off below.
+      await lockJob(tx, companyId, c.shipmentId);
       const row = await tripRepository.update(tx, companyId, id, { charges }, { version: trip.version });
       if (!row) throw APIError.aborted(TRIP_CONFLICT);
       // The job's buying row follows the haulier's part (a job billed internally keeps it in Trucking's ledger).
@@ -456,6 +470,8 @@ class TripService {
       if (!c.internal) owes.unshift(owed(actor, c, "costs", buyCosts(row)));
       await truckingOutboxRepository.enqueue(tx, companyId, owes);
       if (kind === "RETURNED") await consignmentRepository.removeNotices(tx, companyId, c.id, [`returned:${c.id}`]);
+      // The charges of a trip cancelled after the haulier confirmed are recorded: the notice has its answer (Test Council S8-Q3).
+      else await consignmentRepository.removeNotices(tx, companyId, c.id, [cancelChargesNoticeKey(id)]);
       await appendEvent(tx, companyId, {
         kind: "trip_charges_set",
         tripId: id,
@@ -474,20 +490,36 @@ class TripService {
     return this.get(actor, id);
   }
 
-  async cancel(actor: Actor, id: string, reason: unknown, cause: unknown, swap = false): Promise<TripDetail> {
+  /**
+   * `noShow`: the haulier did not come (Test Council S9-04) - recorded with this cancel or swap, on this trip, so
+   * the no-show stays with the haulier taken off and can never land on the one that replaces it.
+   */
+  async cancel(actor: Actor, id: string, reason: unknown, cause: unknown, swap = false, noShow = false): Promise<TripDetail> {
     const why = cleanReason(reason, swap ? "a reason for the swap" : "a reason for the cancellation");
     const because = cleanCancelCause(cause);
     const companyId = actor.companyID;
     const trip = await this.load(companyId, id);
     if (trip.cancelledAt) throw APIError.failedPrecondition("The trip is already cancelled");
     if (swap && trip.kind !== "FTL") throw APIError.failedPrecondition("An LTL trip's haulier is changed by cancelling the trip: its legs go back to the planning board");
+    if (noShow && trip.kind !== "FTL") throw APIError.failedPrecondition("Record a pick-up run that did not come on its consignments (New exception: Haulier did not come)");
     if (trip.kind !== "FTL") return this.cancelLtl(actor, trip, why, because);
     const c = await consignmentRepository.findByTrip(companyId, id);
     if (c?.pickedUpAt) throw APIError.failedPrecondition("The goods are picked up: the trip can no longer be cancelled");
+    // Loaded only when a no-show is recorded: the exceptions bring the documents store with them.
+    const exceptions = noShow ? (await import("./exception.service")).exceptionService : null;
+    if (exceptions) {
+      if (because !== "HAULIER") throw APIError.invalidArgument("A haulier that did not come let us down: choose that as the cause");
+      if (!c || !trip.orderSentAt) throw APIError.failedPrecondition(`${trip.haulierName} was not ordered to come: its transport order was never sent`);
+      if (await exceptions.hasNoShow(companyId, c.id, id)) throw APIError.failedPrecondition(`${trip.haulierName} is already recorded as not having come for ${c.ref}`);
+    }
     const by = await userName(actor.userID);
     const { marginFloor } = await settingsService.get(companyId);
     await inTx(async (tx) => {
       const now = new Date();
+      // The job's consignments before the trip, as the haulier's Confirm on its link and every stamp take them
+      // (the one lock order, services/lockOrder.ts; Test Council S13-01, S8-13): a swap at the moment the haulier
+      // confirms now waits its turn and is refused plainly, instead of a database deadlock.
+      if (c) await lockJob(tx, companyId, c.shipmentId);
       const row = await tripRepository.update(
         tx,
         companyId,
@@ -525,6 +557,15 @@ class TripService {
         },
       });
       if (c) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "costs", noCosts(tripSourceRef(id)))]);
+      // The haulier taken off had confirmed: its "Haulier confirmed" leaves the job's timeline, as a
+      // voided confirmation does (Test Council S8-09: it stayed until the next haulier confirmed).
+      if (c?.confirmedAt) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "stamp", { stamp: "confirmed", at: c.confirmedAt.toISOString(), voided: true })]);
+      // And somebody is asked for the cancellation charges (S8-Q3).
+      if (c && !c.cancelledAt && trip.confirmedAt && because !== "HAULIER") {
+        await consignmentService.addNotice(tx, c, cancelChargesNotice(trip, now), { kind: "consignment_updated", summary: `Trip ${trip.ref} cancelled after the haulier confirmed: the cancellation charges are to be recorded, or none`, by });
+      }
+      // The no-show of the haulier taken off, with the same reason, in the same transaction (Test Council S9-04).
+      if (exceptions && c) await exceptions.recordNoShowInTx(tx, actor, c, row, by, why);
     });
     if (c) await deliverDue(c.id);
     return this.get(actor, id);
@@ -540,7 +581,8 @@ class TripService {
     if (trip.departedAt) throw APIError.failedPrecondition("The truck has left: the trip can no longer be cancelled");
     const by = await userName(actor.userID);
     await inTx(async (tx) => {
-      const locked = await tripRepository.lock(tx, companyId, trip.id);
+      // The run's consignments, then the trip (the one lock order, services/lockOrder.ts).
+      const locked = (await lockTripCargo(tx, companyId, [trip.id])).trips[0];
       if (!locked || locked.cancelledAt || locked.version !== trip.version || locked.departedAt) throw APIError.aborted(TRIP_CONFLICT);
       const legs = await legRepository.forTrips(companyId, [trip.id], tx);
       for (const l of legs) await legRepository.update(tx, companyId, l.id, { tripId: null, status: "OPEN", costShareCzk: null }, { tripId: trip.id });

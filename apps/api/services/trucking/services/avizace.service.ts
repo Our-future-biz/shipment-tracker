@@ -31,6 +31,11 @@ class AvizaceService {
     await inTx(async (tx) => {
       const row = await consignmentRepository.update(tx, actor.companyID, c.id, { avizace }, { version: c.version, live: true });
       if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
+      // A window agreed with the consignee is what the order prints as the unload-by: one agreed after
+      // the order went out is a change of the order - before the pick-up the haulier gets it again
+      // (Test Council S8-04: the driver held "by 2 Dec", came at 07:00 and waited for a 10:00 window).
+      const windowMoved = (avizace.agreedFrom ?? null) !== (c.avizace?.agreedFrom ?? null) || (avizace.agreedTo ?? null) !== (c.avizace?.agreedTo ?? null);
+      const sendAgain = windowMoved && (await consignmentService.orderChangedInTx(tx, actor, row, ["deliveryWindow"]));
       // The agreed window in Prague time ("7 Nov 2026, 08:00–10:00"), as the transport order prints it.
       const agreed = windowText(avizace.agreedFrom, avizace.agreedTo);
       const window = agreed ? `, window ${agreed}` : "";
@@ -42,12 +47,12 @@ class AvizaceService {
         payload: {
           changes: { avizace: { before: c.avizace, after: avizace } },
           // "Delivery notice", as the screens say it (mock test S21-094); events saved before keep their text.
-          summary: `Delivery notice given by ${avizace.channel.toLowerCase()} to ${avizace.contact}${window}`,
+          summary: `Delivery notice given by ${avizace.channel.toLowerCase()} to ${avizace.contact}${window}${sendAgain ? "; the transport order is to be sent again" : ""}`,
         },
       });
-      await truckingOutboxRepository.enqueue(tx, actor.companyID, [
-        owed(actor, c, "delivery_advice", { at: avizace.at, text: `By ${avizace.channel.toLowerCase()} to ${avizace.contact}${window}` }),
-      ]);
+      // The job's timeline is told how and for when, not whom: Trucking keeps who was told and clears it
+      // after 12 months, the job's note would keep the name for good (Test Council S10-09).
+      await truckingOutboxRepository.enqueue(tx, actor.companyID, [owed(actor, c, "delivery_advice", { at: avizace.at, text: `By ${avizace.channel.toLowerCase()}${window}` })]);
     });
     return consignmentService.get(actor, id);
   }

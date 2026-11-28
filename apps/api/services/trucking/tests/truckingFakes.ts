@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { vi } from "vitest";
 import { sameSalesReference } from "../../../lib/salesReference";
+import { foldDiacritics } from "../../../lib/db/textSearch";
 import type {
   TruckingConsignmentRecord,
   TruckingDocumentRecord,
@@ -111,6 +112,7 @@ function tripMatches(t: TruckingTripRecord, g: TripGuard): boolean {
   if (g.sent && !t.orderSentAt) return false;
   if (g.unanswered && (t.confirmedAt || t.rejectedAt)) return false;
   if (g.unconfirmed && t.confirmedAt) return false;
+  if (g.orderUnchanged && t.orderChangedAt) return false;
   return true;
 }
 
@@ -124,15 +126,26 @@ function matchesWorklist(c: TruckingConsignmentRecord, companyId: string, f: Wor
   if (c.companyId !== companyId || c.deletedAt) return false;
   if (f.status && c.status !== f.status) return false;
   if (f.shipmentId && c.shipmentId !== f.shipmentId) return false;
-  const q = (f.search ?? "").trim().toLowerCase();
-  if (!q) return true;
+  // As the repository's SQL (the shared search of lib/db/textSearch): every word typed, without accents or case.
+  const words = foldDiacritics(f.search ?? "").split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
   const trips = store.trips.filter((t) => !t.cancelledAt && (t.id === c.tripId || store.legs.some((l) => l.consignmentId === c.id && !l.deletedAt && l.tripId === t.id)));
-  const texts = [c.ref, c.jobNumber, c.customerName, c.pickup.reference ?? "", c.pickup.city, c.pickup.postcode, c.delivery.city, c.delivery.postcode, ...trips.flatMap((t) => [t.ref, t.haulierName])];
-  if (texts.some((x) => (x ?? "").toLowerCase().includes(q))) return true;
-  const digits = /^CZ(?:PROJECT|RAIL|ROAD|AIR|FCL|LCL|BB)?([0-9]+)$/.exec(q.toUpperCase())?.[1];
+  const text = foldDiacritics(
+    [c.ref, c.jobNumber, c.customerName, c.pickup.reference ?? "", c.pickup.city, c.pickup.postcode, c.delivery.city, c.delivery.postcode, ...trips.flatMap((t) => [t.ref, t.haulierName])].join(" "),
+  );
   const own = /^CZ(?:PROJECT|RAIL|ROAD|AIR|FCL|LCL|BB)?([0-9]+)$/.exec(c.jobNumber)?.[1];
-  return !!digits && !!own && own.startsWith(digits);
+  return words.every((word) => {
+    if (text.includes(word)) return true;
+    const digits = /^CZ(?:PROJECT|RAIL|ROAD|AIR|FCL|LCL|BB)?([0-9]+)$/.exec(word.toUpperCase())?.[1];
+    return !!digits && !!own && own.startsWith(digits);
+  });
 }
+
+/** What keeps a billed or cancelled consignment in work (Test Council S9-05), as the repository's SQL: a notice, a failed update to the job, an open exception. */
+const deskStillOwes = (c: TruckingConsignmentRecord): boolean =>
+  (c.notices ?? []).length > 0 ||
+  store.outbox.some((o) => o.consignmentId === c.id && o.status === "failed") ||
+  (c.status === "READY_TO_BILL" && store.exceptions.some((e) => e.consignmentId === c.id && !e.closedAt));
 
 export const consignmentRepository = {
   allocateRef: vi.fn(async (_tx: unknown, companyId: string, sequence: "TCZ" | "LCZ", year: number) => {
@@ -209,9 +222,7 @@ export const consignmentRepository = {
   // The worklist in the database (T4), as the repository's SQL does it.
   inWork: vi.fn(async (companyId: string, f: WorklistFake) =>
     byNewestPickup(
-      store.consignments.filter(
-        (c) => matchesWorklist(c, companyId, f) && ((c.status !== "READY_TO_BILL" && c.status !== "CANCELLED") || (c.status === "CANCELLED" && (c.notices ?? []).length > 0)),
-      ),
+      store.consignments.filter((c) => matchesWorklist(c, companyId, f) && ((c.status !== "READY_TO_BILL" && c.status !== "CANCELLED") || deskStillOwes(c))),
     ).map(copy),
   ),
   page: vi.fn(async (companyId: string, f: WorklistFake, offset: number, limit: number) =>
@@ -222,6 +233,16 @@ export const consignmentRepository = {
   forShipmentLocked: vi.fn(async (_tx: unknown, companyId: string, shipmentId: string) =>
     store.consignments.filter((c) => c.companyId === companyId && c.shipmentId === shipmentId).map(copy),
   ),
+  // The one-pass lock of services/lockOrder.ts: a job's, the ones named, and those on the trips (by trip link or leg), in id order.
+  lockInOrder: vi.fn(async (_tx: unknown, companyId: string, of: { shipmentId?: string | null; consignmentIds?: string[]; tripIds?: string[] }) => {
+    const trips = of.tripIds ?? [];
+    const onLegs = new Set(store.ltlLegs.filter((l) => !l.deletedAt && l.tripId && trips.includes(l.tripId)).map((l) => l.consignmentId));
+    return store.consignments
+      .filter((c) => c.companyId === companyId && !c.deletedAt)
+      .filter((c) => (!!of.shipmentId && c.shipmentId === of.shipmentId) || (of.consignmentIds ?? []).includes(c.id) || (!!c.tripId && trips.includes(c.tripId)) || onLegs.has(c.id))
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map(copy);
+  }),
   update: vi.fn(async (_tx: unknown, companyId: string, id: string, values: Partial<TruckingConsignmentRecord>, guard: ConsignmentGuard = {}) => {
     remember(values);
     const row = store.consignments.find((c) => c.companyId === companyId && c.id === id);
@@ -354,6 +375,13 @@ export const tripRepository = {
     Object.assign(live, { expiresAt, updatedAt: new Date() });
     return copy(live);
   }),
+  // The full-truck trips a consignment was taken off after their order was sent (Test Council S9-04), newest first.
+  takenOffFor: vi.fn(async (companyId: string, consignmentId: string) =>
+    store.trips
+      .filter((t) => t.companyId === companyId && t.cancelledConsignmentId === consignmentId && !!t.cancelledAt && !!t.orderSentAt)
+      .sort((a, b) => b.cancelledAt!.getTime() - a.cancelledAt!.getTime())
+      .map(copy),
+  ),
   liveLink: vi.fn(async (_companyId: string, tripId: string) => copy(store.links.filter((l) => l.tripId === tripId && !l.revokedAt).at(-1) ?? null)),
   linkByHash: vi.fn(async (hash: string) => copy(store.links.find((l) => l.tokenHash === hash) ?? null)),
 };
@@ -455,6 +483,8 @@ export const truckingDocumentRepository = {
   hasPod: vi.fn(async (_companyId: string, consignmentId: string) => store.documents.some((d) => d.consignmentId === consignmentId && d.kind === "POD" && !d.deletedAt)),
   withPod: vi.fn(async (_companyId: string, ids: string[]) => new Set(store.documents.filter((d) => ids.includes(d.consignmentId) && d.kind === "POD" && !d.deletedAt).map((d) => d.consignmentId))),
   lockPod: vi.fn(async () => undefined),
+  // Every POD the consignment has or had, replaced ones included (Test Council S9-11).
+  podFingerprints: vi.fn(async (_companyId: string, consignmentId: string) => store.documents.filter((d) => d.consignmentId === consignmentId && d.kind === "POD").map((d) => d.sha256)),
   retire: vi.fn(async (_tx: unknown, _companyId: string, id: string) => {
     const row = store.documents.find((d) => d.id === id && !d.deletedAt);
     if (!row) return null;
@@ -599,6 +629,11 @@ export const exceptionRepository = {
   openCounts: vi.fn(async (companyId: string, ids: string[]) => {
     const out = new Map<string, number>();
     for (const e of store.exceptions.filter((x) => x.companyId === companyId && ids.includes(x.consignmentId) && !x.closedAt)) out.set(e.consignmentId, (out.get(e.consignmentId) ?? 0) + 1);
+    return out;
+  }),
+  openOnLegs: vi.fn(async (companyId: string, legIds: string[]) => {
+    const out = new Map<string, number>();
+    for (const e of store.exceptions.filter((x) => x.companyId === companyId && !!x.legId && legIds.includes(x.legId) && !x.closedAt)) out.set(e.legId!, (out.get(e.legId!) ?? 0) + 1);
     return out;
   }),
   list: vi.fn(async (companyId: string, f: { open?: boolean; kind?: string; consignmentId?: string }) =>

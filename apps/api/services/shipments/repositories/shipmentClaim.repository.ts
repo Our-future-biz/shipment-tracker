@@ -211,6 +211,34 @@ class ShipmentClaimRepository extends TenantRepository<typeof shipmentClaimTable
   }
 
   /**
+   * The job's oldest open cargo claim, read with the job's row locked for the rest of `tx` (Test Council S12-14):
+   * two damages on one job recorded in Trucking at the same moment both found no open cargo claim and each
+   * opened one. The second waits here for the first to finish and then finds its claim. Null when there is none.
+   */
+  async openCargoClaimUnderJobLock(companyId: string, shipmentId: string, tx: Tx): Promise<{ id: string } | null> {
+    await tx
+      .select({ id: shipmentTable.id })
+      .from(shipmentTable)
+      .where(and(eq(shipmentTable.id, shipmentId), eq(shipmentTable.companyId, companyId)))
+      .for("update");
+    const [row] = await tx
+      .select({ id: shipmentClaimTable.id })
+      .from(shipmentClaimTable)
+      .where(
+        and(
+          eq(shipmentClaimTable.companyId, companyId),
+          eq(shipmentClaimTable.kind, "cargo"),
+          inArray(shipmentClaimTable.status, ["open", "notified", "with_insurer"]),
+          isNull(shipmentClaimTable.deletedAt),
+          eq(shipmentClaimTable.shipmentId, shipmentId),
+        ),
+      )
+      .orderBy(asc(shipmentClaimTable.createdAt), asc(shipmentClaimTable.id))
+      .limit(1);
+    return row ?? null;
+  }
+
+  /**
    * Keeps the shipment's "Claim" field in step with its claims: Yes while at least one OPEN claim
    * row (step 6: a cargo claim open, notified or with the insurer; a claim on costs open - not one
    * that ever was) has something filled in (a supplier invoice or a claimed amount among them), No

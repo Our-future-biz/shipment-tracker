@@ -107,3 +107,12 @@ describe("what keeps a document out, and the order", () => {
     expect(receivedFileName("2026-11-01", "2026-11-30")).toBe("pohoda-haulier-invoices-2026-11-01-2026-11-30.xml");
   });
 });
+
+// Test Council S6-06: a total rounded on the paper is left to the accountant's hand until S11-Q3 settles how it is booked.
+describe("a rounded total", () => {
+  it("is not written to the file, and says why", () => {
+    expect(receivedProblem(doc({ net: 14_037.5, vat: 2_947.88, gross: 16_985, lines: [] }))).toBe(
+      "its total is rounded on the paper (net + VAT 16985.38, total 16985.00): enter it in Pohoda by hand with its rounding",
+    );
+  });
+});

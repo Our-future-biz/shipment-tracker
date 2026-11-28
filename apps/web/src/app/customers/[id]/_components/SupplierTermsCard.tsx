@@ -221,7 +221,9 @@ export function SupplierTermsCard({ customer }: SupplierTermsCardProps) {
             </p>
           )}
           <p className="m-0 text-[11px] text-slate-400">
-            Checked by hand in the VAT register for now.
+            {haulier
+              ? "For a haulier, Trucking reads the Czech VAT register by itself: when an invoice is approved, before a payment is noted, once a day for hauliers we owe, and on a manager's “Check the VAT register now”."
+              : "Checked by hand in the VAT register for now."}
             {haulier
               ? " Trucking blocks paying a haulier invoice while the haulier is an unreliable VAT payer, its account is not published, or the invoice's account is not listed here (any haulier's, also one abroad or without a VAT id); a Czech VAT payer is paid only into a Czech account. Its payment is approved and paid only with a VAT register check made on or after the invoice's DUZP and within the last 7 days."
               : ""}

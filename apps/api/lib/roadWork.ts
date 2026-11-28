@@ -22,7 +22,20 @@ export interface RoadDay {
   nextWorkingDay: string;
   /** Minutes since midnight on Prague's clock */
   minutes: number;
+  /**
+   * Whether today is a working day; left out = not said, and the 14:00 rule holds on any day, as
+   * before. False (a weekend, a holiday): the next working day's pick-ups are chased all day (Test
+   * Council S8-06). Trucking says it; Shipments → Managers' own rule for jobs without Trucking does not.
+   */
+  workingDay?: boolean;
 }
+
+/** Whether `day` is a working day (no weekend, no statutory holiday, none of the company's days off). */
+export const isWorkingDay = (day: string, holidays: readonly string[] = []): boolean => {
+  const before = new Date(`${day}T12:00:00Z`);
+  before.setUTCDate(before.getUTCDate() - 1);
+  return nextWorkingDay(before.toISOString().slice(0, 10), holidays) === day;
+};
 
 export function roadDay(now: Date, holidays: readonly string[] = []): RoadDay {
   const today = businessDay(now);
@@ -47,11 +60,13 @@ export function pickupWhen(pickup: string, day: Pick<RoadDay, "today" | "nextWor
 /**
  * A pick-up the haulier has not confirmed: URGENT on its day, ATTENTION for the next working day
  * from 14:00; null otherwise. A day already passed is the "passed, not picked up" rule's, not this.
+ * On a day off the morning is nobody's: Monday's pick-up, chased on Friday afternoon, went off the
+ * list every Saturday and Sunday morning until 14:00 (Test Council S8-06) - there it is chased all day.
  */
 export function chaseNotConfirmed(pickup: string, day: RoadDay): "urgent" | "attention" | null {
   const when = pickupWhen(pickup, day);
   if (when === "today") return "urgent";
-  if (when === "next" && day.minutes >= minutesOf(HAULIER_NOT_CONFIRMED_FROM)!) return "attention";
+  if (when === "next" && (day.workingDay === false || day.minutes >= minutesOf(HAULIER_NOT_CONFIRMED_FROM)!)) return "attention";
   return null;
 }
 

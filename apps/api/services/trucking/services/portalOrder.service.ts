@@ -11,7 +11,7 @@ import type { FileDownload, LoadInput, StampKind, StopInput } from "../interface
 import type { PortalOrder, PortalOrderItem, PortalOrderKind, PortalStop } from "../interfaces/portal.interfaces";
 import type { TruckingEventPayload } from "../schemas/truckingEvent.schema";
 import { isUuid } from "../../../lib/uuid";
-import { cleanHaulierPodWord, POD_DELIVERED_AT_NEEDED, stampRefusal, stampTime } from "../lib/consignmentRules";
+import { cleanHaulierPodWord, earliestDelivery, haulierDeliveryTime, POD_DELIVERED_AT_NEEDED, stampRefusal } from "../lib/consignmentRules";
 import { factsOf } from "../lib/consignmentView";
 import { ltlStampRefusal } from "../lib/ltlRules";
 import { inStopOrder } from "../lib/ltlView";
@@ -22,8 +22,9 @@ import { cleanText } from "../lib/portalRules";
 import { actingFor, type PortalCaller } from "./portalAuth.service";
 import { consignmentService } from "./consignment.service";
 import { ltlService } from "./ltl.service";
-import { CONFIRM_BEFORE_POD, conditionsOf, recordAnswer, type ConfirmInput } from "./publicOrder.service";
-import { cleanConfirmDetails } from "../lib/consignmentRules";
+import { assertConfirmable, CONFIRM_BEFORE_POD, conditionsOf, recordAnswer, type ConfirmInput } from "./publicOrder.service";
+import { cleanConfirmDetails, ORDER_CHANGED_HAULIER, ORDER_ON_HOLD_HAULIER } from "../lib/consignmentRules";
+import { haulierHit } from "./screeningRead";
 import { settingsService } from "./settings.service";
 import { transportOrderService } from "./transportOrder.service";
 import { assertNoPod, insertDocument, POD_ON_FILE_HAULIER, withStoredFile } from "./truckingDocument.service";
@@ -207,6 +208,8 @@ async function historyOf(o: Loaded): Promise<{ at: string; text: string }[]> {
   return out.sort((a, b) => b.at.getTime() - a.at.getTime()).map((h) => ({ at: h.at.toISOString(), text: h.text }));
 }
 
+export const CONFIRM_BEFORE_LOADED = "Confirm the transport order first: Loaded can be stamped once the order is confirmed.";
+
 class PortalOrderService {
   /** The order `id` (a trip or a partner delivery leg) if it is the caller's; the same 404 for anything else. */
   async load(caller: PortalCaller, id: string): Promise<Loaded> {
@@ -323,6 +326,8 @@ class PortalOrderService {
           : t.rejectedAt
             ? { status: "REJECTED", at: iso(t.rejectedAt), by: null }
             : { status: "AWAITING", at: null, by: null },
+      orderChanged: !!t?.orderChangedAt && !t.confirmedAt,
+      sentAt: iso(t?.orderSentAt ?? null),
       stamps: { loaded: iso(loaded), departed: iso(t?.departedAt ?? null), arrived: iso(t?.arrivedAt ?? null) },
       history,
     };
@@ -338,6 +343,7 @@ class PortalOrderService {
     const reason = action === "REJECT" ? cleanText(input.reason, "Give the reason for rejecting", 3, MAX_REASON) : "";
     if (trip.confirmedAt || trip.rejectedAt) throw APIError.failedPrecondition("This transport order was already answered");
     const c = trip.kind === "FTL" ? (o.stops[0]?.c ?? null) : null;
+    if (action === "CONFIRM") await assertConfirmable(trip, input, await actingFor(caller.user));
     // A Confirm gives the truck and driver and accepts our conditions, as on the link (Owl Council 3, D27).
     const details = action === "CONFIRM" ? cleanConfirmDetails(input, (await conditionsOf(trip.companyId))?.version ?? 0) : null;
     await inTx((tx) => recordAnswer(tx, trip, c, action, caller.who, reason, "PORTAL", details));
@@ -359,6 +365,11 @@ class PortalOrderService {
     const who = { by: caller.who, source: "HAULIER" as const, manager: false };
     if (input.kind === "LOADED") {
       if (o.kind !== "FTL" && o.kind !== "PICKUP_RUN") throw APIError.failedPrecondition("Loading at our warehouse is stamped by the warehouse");
+      // An order changed after it was sent is loaded only once the new one is out and confirmed (Test Council S10-01).
+      if (trip.orderChangedAt) throw APIError.failedPrecondition(ORDER_CHANGED_HAULIER);
+      // Loaded comes after Confirm, as the POD does: before it there is no truck, no driver and no accepted
+      // conditions (Test Council S10-15; the link has no Loaded button at all).
+      if (!trip.confirmedAt) throw APIError.failedPrecondition(CONFIRM_BEFORE_LOADED);
       const open = consignmentsOf(o).filter((c) => !c.pickedUpAt);
       if (!open.length) throw APIError.alreadyExists("Already stamped");
       for (const c of open) {
@@ -410,6 +421,8 @@ class PortalOrderService {
     const o = await this.load(caller, id);
     const c = this.deliveryStop(o, consignmentId);
     if (o.trip && !o.trip.confirmedAt) throw APIError.failedPrecondition(CONFIRM_BEFORE_POD);
+    // A haulier with a sanctions hit hands its POD to the desk; a manager puts it in (Test Council S10-Q1).
+    if (o.trip && (await haulierHit(o.trip.haulierCustomerId, await actingFor(caller.user)))) throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
     // Its word on the POD and, for a delivery not stamped yet, when it was delivered (Owl Council 3, R9 · C2).
     const word = cleanHaulierPodWord(input.condition, input.remarks);
     if (!c.deliveredAt && !input.deliveredAt) throw APIError.invalidArgument(POD_DELIVERED_AT_NEEDED);
@@ -417,7 +430,11 @@ class PortalOrderService {
     if (await truckingDocumentRepository.hasPod(companyId, c.id)) throw APIError.failedPrecondition(POD_ON_FILE_HAULIER);
     const trip = o.kind === "FTL" ? o.trip : null;
     const now = new Date();
-    const deliveredAt = stampTime(input.deliveredAt ?? null, now);
+    // Only a delivery not stamped yet takes the haulier's time, back to the pick-up - an LTL one's gate-out or gate-in -
+    // rather than 7 days (Test Council S6-03, S6-05); for a stamped delivery the time is not read.
+    const deliveredAt = c.deliveredAt
+      ? now
+      : haulierDeliveryTime(input.deliveredAt, now, earliestDelivery(c.pickedUpAt ?? c.gateOutAt ?? c.gateInAt, o.trip?.plannedPickupDate ?? c.pickupDate, o.trip?.orderSentAt ?? null));
     if (!c.deliveredAt) {
       const first = trip && !c.pickedUpAt ? "pickedUp" : "delivered";
       const refusal = await consignmentService.stampRefusalOf(c, trip, first, false);
@@ -439,7 +456,10 @@ class PortalOrderService {
       await insertDocument(tx, companyId, c.id, file, key, { kind: "POD", source: "HAULIER", userId: null, name: by }, word);
       // The stamps the POD proves, in order; each one guarded, each on the row the previous one left.
       let row = (await consignmentRepository.find(companyId, c.id, tx))!;
-      if (trip && !row.pickedUpAt) row = await consignmentService.stampInTx(tx, actor, row, trip, "pickedUp", deliveredAt, by, "HAULIER");
+      // A file for a POD a manager stamped without one: the check made without it is taken back (Review 4, M1), as on the link.
+      if (row.podReceivedAt) await consignmentService.podFileArrived(tx, actor, row.id, by, { fileName: file.fileName, contentType: file.contentType, sha256: file.sha256, storageKey: key });
+      // As on the link: a pick-up only the POD proves is marked so (Test Council S9-03).
+      if (trip && !row.pickedUpAt) row = await consignmentService.stampInTx(tx, actor, row, trip, "pickedUp", deliveredAt, by, "HAULIER", undefined, "POD");
       if (!row.deliveredAt) {
         const at = row.pickedUpAt && deliveredAt < row.pickedUpAt ? row.pickedUpAt : deliveredAt;
         row = await consignmentService.stampInTx(tx, actor, row, trip, "delivered", at, by, "HAULIER");

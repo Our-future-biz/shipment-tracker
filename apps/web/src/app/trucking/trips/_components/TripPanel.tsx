@@ -23,7 +23,8 @@ import { TripVehicleForm } from "./TripVehicleForm";
 import { TripOrderCopies } from "./TripOrderCopies";
 import { TripCoverLine } from "./TripCoverLine";
 import { pragueDate } from "../../_lib/format";
-import { RECORDED_AS_SENT, recordAsSentLabel } from "../../_lib/transportOrder";
+import { RECORDED_AS_SENT, conditionsLine, recordAsSentLabel } from "../../_lib/transportOrder";
+import { useTruckingSettings } from "@/hooks/useTrucking";
 
 const Line = ({ k, v }: { k: string; v: string }) => (
   <div className="flex items-baseline gap-2 border-b border-slate-100 py-1.5 text-[13px] last:border-b-0">
@@ -66,6 +67,9 @@ interface TripPanelProps {
 // engine offered when it was planned.
 export const TripPanel = ({ trip, actions, manager = false, linkToTrip = false, onDialog }: TripPanelProps) => {
   const order = trip.transportOrder;
+  // Whether we have our own carrier conditions: a confirmation recorded by a user accepts none (Test Council S10-03).
+  const { settings } = useTruckingSettings();
+  const conditions = conditionsLine(trip, settings?.carrierConditions?.text ? settings.carrierConditions.version : 0, businessDateTime);
   const closed = trip.status === "CANCELLED" || trip.status === "DONE";
   const waiting: ActionState = { allowed: false, reason: "Loading…" };
   const print = actions?.printOrder ?? waiting;
@@ -158,9 +162,7 @@ export const TripPanel = ({ trip, actions, manager = false, linkToTrip = false, 
           <div>
             <Line k="Number" v={order?.number ?? ""} />
             <Line k="State" v={orderState} />
-            {trip.conditionsAccepted && (
-              <Line k="Our conditions" v={`Version ${trip.conditionsAccepted.version} accepted by ${trip.conditionsAccepted.by} ${businessDateTime(trip.conditionsAccepted.at)}`} />
-            )}
+            {conditions && <Line k="Our conditions" v={conditions} />}
             <Line k={RECORDED_AS_SENT} v={sent ? `${businessDateTime(order?.sentAt)}${order?.sentBy ? ` · ${order.sentBy}` : ""}${order?.recordedOnly ? " · not e-mailed" : ""}` : ""} />
             <Line k="Pick-up PIN" v={order ? (order.pinPrinted ? "Printed on the order (not kept)" : "Not printed") : ""} />
             {/* The link itself is not kept (only its hash): it is in the PDF and was shown once to copy (T8/E1). */}

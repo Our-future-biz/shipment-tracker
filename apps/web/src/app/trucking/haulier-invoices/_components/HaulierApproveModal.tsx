@@ -6,7 +6,7 @@ import { apiErrorMessage } from "@/lib/api";
 import type { HaulierInvoice } from "@/hooks/useTruckingMoney";
 import { HINT } from "@/styles/ui";
 import { TruckingField } from "../../_components/TruckingField";
-import { aboveExpected, approveHint, DIFFERENCE_ACTION_TEXT, RECHARGE_CODE_OPTIONS, type DifferenceAction } from "../../_lib/haulierInvoices";
+import { aboveExpected, approveHint, DIFFERENCE_ACTION_TEXT, RECHARGE_CODE_OPTIONS, RECHARGE_TWICE_WARNING, type DifferenceAction } from "../../_lib/haulierInvoices";
 import { formatMoney } from "../../_lib/tariffs";
 
 interface HaulierApproveModalProps {
@@ -61,6 +61,8 @@ export const HaulierApproveModal = ({ invoice, onClose, onApprove }: HaulierAppr
             <Select aria-label="Charge code" placeholder="Choose" value={chargeCode} options={RECHARGE_CODE_OPTIONS} onChange={setChargeCode} />
           </TruckingField>
         )}
+        {/* The same waiting or redelivery may be on the customer already, charged on the consignment's exception (Test Council S11-09). */}
+        {above > 0 && action === "RECHARGE" && <Alert type="warning" showIcon message={RECHARGE_TWICE_WARNING} />}
         {above > 0 && action === "CLAIM" && <p className={`m-0 ${HINT}`}>The invoice is approved as it is, and Needs attention asks for the haulier&apos;s credit note on each job.</p>}
         <TruckingField label="Reason">
           <Input.TextArea aria-label="Reason" autoSize={{ minRows: 2, maxRows: 5 }} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />

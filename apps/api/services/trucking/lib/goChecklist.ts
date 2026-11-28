@@ -31,7 +31,12 @@ export interface GoFacts {
   switch: { mode: string; cutoverDay: string; pilot: { name: string; role: string; gone: boolean; finance?: boolean }[]; finance?: { name: string; role: string; gone: boolean }[] };
   hauliers: { name: string; status: HaulierStatus; firstIssue: string; inUse: boolean }[];
   /** The customers' own FTL sell lists, and whether each has a version binding on the day */
-  contractLists: { name: string; binding: boolean }[];
+  /**
+   * `salesOwner`: the customer's sales owner and whether that person can open Trucking (Test Council S12-Q3, answer
+   * (c)): the "contract list ends" bell line goes to the sales owner, and reaches only someone on the pilot list.
+   * Absent when the customer has none or could not be read.
+   */
+  contractLists: { name: string; binding: boolean; salesOwner?: { name: string; onPilot: boolean } | null }[];
   /** A Standard FTL sell list binding on the day */
   standardSell: boolean;
   /** Haulier FTL buy lists binding on the day */
@@ -74,7 +79,14 @@ export function goChecklist(f: GoFacts): GoChecklist {
   items.push(
     s.mode === "on"
       ? item("switch", "Trucking switched on", "ok", `From ${czDay(day)}.`, SETTINGS)
-      : item("switch", "Trucking switched on", "todo", "Switch Trucking On for this company with its cut-over day (D1: Monday 11.01.2027).", SETTINGS),
+      : // The first step, not the last (Test Council S13-04): the list can only turn green once the switch is On for the day ahead.
+        item(
+          "switch",
+          "Trucking switched on",
+          "todo",
+          "Do this first: switch Trucking On for this company with its cut-over day (D1: Monday 11.01.2027). Only superadmins get in before that day, and the rest of this list is then read for it.",
+          SETTINGS,
+        ),
   );
 
   // The desk is its dispatchers and managers. A manager who also does the finance work is still one of its managers
@@ -124,14 +136,19 @@ export function goChecklist(f: GoFacts): GoChecklist {
 
   const agreed = f.contractLists.filter((c) => c.binding);
   const notAgreed = f.contractLists.filter((c) => !c.binding).map((c) => `${c.name}: no version valid ${on("today")}`);
+  // A pilot customer's sales owner who is not on the pilot list never sees the warning that the customer's list
+  // is about to end (S12-Q3 (c): put every pilot customer's sales owner on the list); the managers still do.
+  const ownerOff = f.contractLists
+    .filter((c) => c.salesOwner && !c.salesOwner.onPilot)
+    .map((c) => `${c.name}: the customer's sales owner ${c.salesOwner!.name} is not on the pilot list and will not see the "contract list ends" warning - add them with the switch`);
   items.push(
     item(
       "customers",
       "Pilot customers' prices agreed",
-      agreed.length >= PILOT_CUSTOMERS ? "ok" : agreed.length ? "warn" : "todo",
+      agreed.length >= PILOT_CUSTOMERS ? (ownerOff.length ? "warn" : "ok") : agreed.length ? "warn" : "todo",
       `${agreed.length} customer FTL price lists valid ${on("today")}. The pilot runs with 2–3 customers (D1).`,
       "/trucking/tariffs",
-      notAgreed,
+      [...notAgreed, ...ownerOff],
     ),
   );
 

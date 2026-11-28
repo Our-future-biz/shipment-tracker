@@ -185,7 +185,9 @@ function jobForm(shipment: ShipmentItem, sites: readonly CustomerSiteItem[], tod
 
 /** The order of a quote's road transport: customer, sites or postcodes, date, what is carried and the level priced. */
 export function formFromQuote(quoteNumber: string, data: SalesQuoteData, sites: readonly CustomerSiteItem[], today: string): ConsignmentForm {
-  return withSitesTailLift(quoteForm(quoteNumber, data, sites, today), sites);
+  const form = withSitesTailLift(quoteForm(quoteNumber, data, sites, today), sites);
+  // A B2C quote shows the delivery notice the server books with it (Test Council S12-02).
+  return withLoad(form, form.load);
 }
 
 function quoteForm(quoteNumber: string, data: SalesQuoteData, sites: readonly CustomerSiteItem[], today: string): ConsignmentForm {
@@ -341,6 +343,9 @@ function stopProblems(label: string, s: StopInput): string[] {
  * agreed day was asked - its edit saves while the day is still missing, as the server takes it
  * (mock council R24); a day typed is checked.
  */
+/** The tunnel restriction codes of ADR 8.6.4, as the server takes them (Test Council S10-16: B1000C and C5000D were refused). */
+export const ADR_TUNNEL_CODES: readonly string[] = ["B", "B1000C", "B/D", "B/E", "C", "C5000D", "C/D", "C/E", "D", "D/E", "E", "-"];
+
 export function consignmentFormProblems(f: ConsignmentForm, opts: { limited?: boolean; fixedDateMissingAllowed?: boolean } = {}): string[] {
   const out: string[] = [];
   if (f.source === "job" && !f.shipmentId) out.push("Pick the job");
@@ -359,9 +364,13 @@ export function consignmentFormProblems(f: ConsignmentForm, opts: { limited?: bo
   if (l.adr && !/^\d{4}$/.test(l.adrUn.trim())) out.push("ADR: the UN number has 4 digits");
   if (l.adr && !l.adrClass.trim()) out.push("ADR: the class");
   // What the ADR transport document says (Owl Council 3, C3); ADR goes FTL only (D28).
-  if (l.adr && !(l.adrShippingName ?? "").trim()) out.push("ADR: the proper shipping name");
-  if (l.adr && !/^(-|[A-E](\/[A-E])?)$/.test((l.adrTunnelCode ?? "").trim().toUpperCase().replace(/[()]/g, ""))) out.push("ADR: the tunnel code, like D/E (- for none)");
-  if (l.adr && !(l.adrQuantity ?? "").trim()) out.push("ADR: the quantity");
+  // An ADR load booked before these three were asked is saved as it stands after the pick-up, when
+  // only notes and references change (Test Council S10-11); typing one asks for all three.
+  const adrDocument = [l.adrShippingName, l.adrTunnelCode, l.adrQuantity].map((x) => (x ?? "").trim());
+  const adrAsked = l.adr && !(opts.limited && adrDocument.every((x) => !x));
+  if (adrAsked && !adrDocument[0]) out.push("ADR: the proper shipping name");
+  if (adrAsked && !ADR_TUNNEL_CODES.includes(adrDocument[1]!.toUpperCase().replace(/[()]/g, ""))) out.push("ADR: the tunnel code, like D/E or C5000D (- for none)");
+  if (adrAsked && !adrDocument[2]) out.push("ADR: the quantity");
   if (l.adr && f.scope === "LTL") out.push("Dangerous goods (ADR) go FTL only");
   if (f.priceSource === "QUOTE" && !f.quoteNumber) out.push("A price from the quote needs the quote");
   if (f.priceSource === "MANUAL") {
@@ -452,12 +461,29 @@ export function toUpdateRequest(f: ConsignmentForm, version: number, reprice: bo
 const siteNeedsTailLift = (stop: StopInput, sites: readonly CustomerSiteItem[]) => !!stop.siteId && !!sites.find((s) => s.id === stop.siteId)?.tailLiftNeeded;
 
 /**
- * The form with a stop set: a site that needs a tail lift ticks the load's tail lift (never unticks it - the
+ * The form with a stop set: picking a site that needs a tail lift ticks the load's tail lift (never unticks it - the
  * user may still take it off), so the tail-lift surcharge and the haulier's truck follow the site.
+ *
+ * Only when the stop's site itself changes (Test Council S12-05): this runs on every keystroke in a stop, and it
+ * used to tick the tail lift again whenever it was off - a tail lift the dispatcher took off came back with the
+ * next letter typed, and after the pick-up, where the load is locked, the save of a reference or a note was then
+ * refused ("only notes and references can change"). The site picker is off after the pick-up, so nothing is
+ * ticked there.
  */
 export function withStop(form: ConsignmentForm, which: "pickup" | "delivery", stop: StopInput, sites: readonly CustomerSiteItem[]): ConsignmentForm {
   const next = { ...form, [which]: stop };
-  return siteNeedsTailLift(stop, sites) && !form.load.tailLift ? { ...next, load: { ...next.load, tailLift: true } } : next;
+  const sitePicked = stop.siteId !== form[which].siteId;
+  return sitePicked && siteNeedsTailLift(stop, sites) && !form.load.tailLift ? { ...next, load: { ...next.load, tailLift: true } } : next;
+}
+
+/**
+ * The form with its load set: a delivery to a private person is always announced, so ticking B2C ticks the
+ * delivery's notice - the server books it so (consignmentRules cleanFields), and the form showed it unticked
+ * (Test Council S12-02). Unticking B2C leaves the notice as it is.
+ */
+export function withLoad(form: ConsignmentForm, load: LoadInput): ConsignmentForm {
+  const next = { ...form, load };
+  return load.b2c && !form.delivery.avizaceRequired ? { ...next, delivery: { ...form.delivery, avizaceRequired: true } } : next;
 }
 
 /** A form filled from a job or a quote, its sites' tail lift ticked. */

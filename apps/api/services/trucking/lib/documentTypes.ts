@@ -62,6 +62,8 @@ export interface TransportOrderDoc {
   pinAsGiven?: boolean; // no PIN printed: "Pick-up PIN as given by the dispatcher" (the haulier portal's copy)
   podLink: string | null; // URL for confirmation and POD upload
   terms: string[]; // numbered conditions printed at the end (SSL terms reference, liability, ADR, …)
+  /** Our carrier conditions the first term names, printed whole as the last pages (Test Council S10-03); null while none are set */
+  conditions?: { version: number; text: string } | null;
 }
 
 export interface CmrDoc {

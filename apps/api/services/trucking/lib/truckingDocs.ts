@@ -63,6 +63,27 @@ export function deliveryStopOf<S extends Pick<StopInput, "windowFrom" | "windowT
 }
 
 /**
+ * The day and the end hour the order really printed for the delivery stop - what its haulier is held to and
+ * scored by ("Delivered on time", Test Council S9-02; Review 4, B-1). The stop's window when the order prints one
+ * - the booking's own, or the one agreed with the consignee at the avizace - by its end ("3 Dec, 08:00–12:00" =
+ * by 12:00 on the 3rd; "from 08:00" = that day); only without a window the promised day and its Express hour.
+ * The promise and the window are not tied: a consignee that takes goods a day after the promise is no lateness
+ * of a haulier that unloaded inside the window its order said. Kept on the copy of each order sent.
+ */
+export function printedUnloadBy(delivery: Pick<StopInput, "windowFrom" | "windowTo">, c: UnloadFacts): { unloadBy: string | null; unloadByTime: string | null } {
+  const stop = deliveryStopOf(delivery, c);
+  if (stop.windowTo) {
+    const day = pragueDay(stop.windowTo);
+    const time = pragueTime(stop.windowTo);
+    // A window that ends at midnight ends with the day before.
+    if (time === "00:00" || time === "24:00") return { unloadBy: new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10), unloadByTime: null };
+    return { unloadBy: day, unloadByTime: time };
+  }
+  if (stop.windowFrom) return { unloadBy: pragueDay(stop.windowFrom), unloadByTime: null };
+  return { unloadBy: c.promisedDate ?? null, unloadByTime: c.promisedTime ?? null };
+}
+
+/**
  * A stop's window as printed ("21 Oct 2026, by 14:00" - its "by" time is the window's end); with
  * none, `fallback`: the loading day and time, or the unload-by (loadingText, unloadByText).
  */
@@ -142,8 +163,10 @@ export function transportOrderTerms(
     v > 0
       ? say(
           language,
-          `Objednávka se řídí našimi přepravními podmínkami pro dopravce (verze ${v}), zobrazenými u objednávky; dopravce je přijímá potvrzením objednávky.`,
-          `This order is governed by our carrier conditions (version ${v}), shown with the order; the carrier accepts them by confirming the order.`,
+          // Test Council S10-03: "shown with the order" was true only on the link's page - the PDF, the
+          // mail and the copy we keep never carried the text. It is now the order's last pages.
+          `Objednávka se řídí našimi přepravními podmínkami pro dopravce (verze ${v}), které jsou vytištěny na konci této objednávky; dopravce je přijímá potvrzením objednávky.`,
+          `This order is governed by our carrier conditions (version ${v}), printed at the end of this order; the carrier accepts them by confirming the order.`,
         )
       : say(
           language,
@@ -197,6 +220,8 @@ export function transportOrderTerms(
 export interface OrderTerms {
   /** Our carrier conditions' version; 0 or left out = none yet (the SSL terms) */
   conditionsVersion?: number;
+  /** That version's text, from the same read of the settings: printed as the order's last pages (Test Council S10-03) */
+  conditionsText?: string;
   /** The haulier works in the portal: no link on the order */
   portal?: boolean;
 }
@@ -263,6 +288,7 @@ export function transportOrderDoc(i: TransportOrderInput): TransportOrderDoc {
     pinAsGiven: !i.pickupPin && !!i.pinAsGiven,
     podLink: i.podLink,
     terms: transportOrderTerms(i.language, { adr: load.adr, paymentDays: i.paymentDays, pinPrinted: !!i.pickupPin, ...i.terms }),
+    conditions: (i.terms?.conditionsVersion ?? 0) > 0 && i.terms?.conditionsText ? { version: i.terms.conditionsVersion!, text: i.terms.conditionsText } : null,
   };
 }
 

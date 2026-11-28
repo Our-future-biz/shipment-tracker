@@ -17,7 +17,9 @@ import {
   buySource,
   marginText,
   nextStep,
+  ORDER_CHANGED_TEXT,
   OWN_MARGIN_TEXT,
+  haulierHitText,
   reasonsBesideNotices,
   stampKindsFor,
   routeText,
@@ -133,6 +135,24 @@ describe("consignmentActions", () => {
     expect(consignmentActions(consignment("PICKED_UP"), trip(), false).editLimited).toBe(true);
     expect(consignmentActions(consignment("CANCELLED"), null, false).edit.allowed).toBe(false);
     expect(consignmentActions(consignment("CANCELLED", { permissions: MANAGER }), null, false).voidStamp).toBe(false);
+  });
+});
+
+describe("Test Council fix step 3", () => {
+  it("a sent order that changed offers neither Record confirmation nor Picked up until it is sent again (S10-01)", () => {
+    const changed = { ...trip(), orderChanged: { changes: ["load"], at: "2026-11-27T10:00:00Z" } };
+    const a = consignmentActions(consignment("ORDERED"), changed, false);
+    expect(a.recordConfirmation).toEqual({ allowed: false, reason: ORDER_CHANGED_TEXT });
+    expect(a.pickedUp).toEqual({ allowed: false, reason: ORDER_CHANGED_TEXT });
+    // Recording it as sent again stays open: that is the way out.
+    expect(a.sendOrder.allowed).toBe(true);
+    const sentAgain = consignmentActions(consignment("ORDERED"), { ...trip(), orderChanged: null }, false);
+    expect(sentAgain.recordConfirmation.allowed && sentAgain.pickedUp.allowed).toBe(true);
+  });
+
+  it("finds the haulier's sanctions hit among the reasons, never the customer's (S10-Q1)", () => {
+    expect(haulierHitText(["Pick-up today and no trip", "Bravo Trans: its sanctions screening found a possible match"])).toBe("Bravo Trans: its sanctions screening found a possible match");
+    expect(haulierHitText(["Customer: its sanctions screening found a match", "Bravo Trans: not screened against the sanctions lists"])).toBeNull();
   });
 });
 

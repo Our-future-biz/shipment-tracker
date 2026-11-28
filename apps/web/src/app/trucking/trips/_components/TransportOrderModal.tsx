@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Alert, Button, Input, Modal, Radio, type InputRef } from "antd";
+import { Alert, Button, Checkbox, Input, Modal, Radio, type InputRef } from "antd";
 import { CopyOutlined } from "@ant-design/icons";
 import { apiErrorMessage } from "@/lib/api";
 import { useToast } from "@/lib/toast";
@@ -14,6 +14,7 @@ import {
   LANGUAGE_OPTIONS,
   LINK_SHOWN_ONCE,
   PIN_EXPLANATION,
+  STOP_EARLIER_LINKS,
   afterRecordedSend,
   copyText,
   invalidRecipients,
@@ -55,6 +56,8 @@ export const TransportOrderModal = ({ mode, trip, onClose, onPrint, onSend }: Tr
   // null until the user types: "To" shows the haulier's contacts as they load.
   const [toText, setToText] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  // The link sent before went to the wrong person: the server stops every earlier link of the trip (Test Council S9-Q4).
+  const [stopEarlier, setStopEarlier] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   // The haulier's link after Record as sent, kept only while the dialog is open.
@@ -92,7 +95,7 @@ export const TransportOrderModal = ({ mode, trip, onClose, onPrint, onSend }: Tr
         savePdf(res.file, orderFileName(orderNumber));
         toast.success(pinValue(pin) ? "Transport order downloaded — the PIN is printed on it, not kept" : "Transport order downloaded");
       } else {
-        const res = await onSend({ pickupPin: pinValue(pin), language, to: recipients, note: note.trim() });
+        const res = await onSend({ pickupPin: pinValue(pin), language, to: recipients, note: note.trim(), ...(resend && ftl && stopEarlier ? { stopEarlierLinks: true } : {}) });
         // Recorded from here on: the one-time link is shown before the PDF, and a failed download keeps the dialog open to say so.
         const link = res.haulierLink;
         const downloaded = afterRecordedSend(
@@ -208,6 +211,14 @@ export const TransportOrderModal = ({ mode, trip, onClose, onPrint, onSend }: Tr
             <TruckingField label="Note">
               <Input.TextArea aria-label="Note" autoSize={{ minRows: 1, maxRows: 4 }} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
             </TruckingField>
+            {resend && ftl && (
+              <div className="flex flex-col gap-1">
+                <Checkbox checked={stopEarlier} onChange={(e) => setStopEarlier(e.target.checked)}>
+                  {STOP_EARLIER_LINKS.label}
+                </Checkbox>
+                <span className="text-[12px] text-slate-500">{STOP_EARLIER_LINKS.hint}</span>
+              </div>
+            )}
           </>
         )}
         {pdfFailed && <Alert type="warning" showIcon message={pdfFailed} />}

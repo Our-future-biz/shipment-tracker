@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { blockedLeftOut, vehicleOptions, vehicleWarning, warningsOf } from "./planTrip";
+import { blockedLeftOut, firstOffered, takenOffBy, vehicleOptions, vehicleWarning, warningsOf } from "./planTrip";
 
 const issue = (code: interfaces.HaulierIssueCode, severity: "block" | "warn", message: string = code): interfaces.HaulierIssue => ({ code, severity, message });
 
@@ -70,5 +70,25 @@ describe("Plan trip: the vehicle types of the haulier picked (user council T16)"
     expect(vehicleWarning(vehicles, ["van"], "van")).toBe("");
     expect(vehicleWarning(vehicles, [], "solo_72")).toBe("");
     expect(vehicleWarning(vehicles, ["van"], null)).toBe("");
+  });
+});
+
+describe("the haulier just taken off is not offered first again (Test Council S8-12)", () => {
+  const off = takenOffBy([
+    { haulierCustomerId: "hopi", at: "2026-11-27T13:01:00Z", summary: "HOPI taken off trip LCZ1 to swap the haulier" },
+    { haulierCustomerId: "hopi", at: "2026-11-20T09:00:00Z", summary: "older" },
+  ]);
+
+  it("keeps the latest time per haulier", () => {
+    expect(off.get("hopi")!.at).toBe("2026-11-27T13:01:00Z");
+    expect(takenOffBy([]).size).toBe(0);
+  });
+
+  it("picks the engine's first candidate that was not taken off; nobody when all were", () => {
+    expect(firstOffered(["hopi", "bravo", "cs"], off)).toBe("bravo");
+    expect(firstOffered(["bravo", "hopi"], off)).toBe("bravo");
+    expect(firstOffered(["hopi"], off)).toBeNull();
+    expect(firstOffered(["hopi", "bravo"], new Map())).toBe("hopi");
+    expect(firstOffered([], off)).toBeNull();
   });
 });

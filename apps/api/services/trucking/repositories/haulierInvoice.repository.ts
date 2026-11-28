@@ -269,10 +269,23 @@ class HaulierInvoiceRepository {
     return this.withLines(companyId, invoices);
   }
 
-  /** The export and the invoices it carried, marked (no version bump: an export is no edit of the invoice). */
-  async recordPohodaExport(tx: Tx, row: typeof truckingPohodaExportTable.$inferInsert, invoiceIds: string[], at: Date): Promise<void> {
+  /**
+   * The export and the invoices it carried, marked (no version bump: an export is no edit of the invoice). `firstTime`:
+   * those of them the file carries as never exported - each is marked only while it still is (Test Council S11-14), and
+   * how many were is answered: fewer than asked means another export took some in the same moment (the caller then
+   * fails the transaction, so nothing of this export is kept). The others are in the file "again" and marked as before.
+   */
+  async recordPohodaExport(tx: Tx, row: typeof truckingPohodaExportTable.$inferInsert, invoiceIds: string[], at: Date, firstTime: string[] = []): Promise<number> {
     await tx.insert(truckingPohodaExportTable).values(row);
-    if (invoiceIds.length) await tx.update(i).set({ pohodaExportId: row.id!, pohodaExportedAt: at }).where(and(eq(i.companyId, row.companyId), inArray(i.id, invoiceIds)));
+    const again = invoiceIds.filter((id) => !firstTime.includes(id));
+    if (again.length) await tx.update(i).set({ pohodaExportId: row.id!, pohodaExportedAt: at }).where(and(eq(i.companyId, row.companyId), inArray(i.id, again)));
+    if (!firstTime.length) return 0;
+    const marked = await tx
+      .update(i)
+      .set({ pohodaExportId: row.id!, pohodaExportedAt: at })
+      .where(and(eq(i.companyId, row.companyId), inArray(i.id, firstTime), isNull(i.pohodaExportedAt)))
+      .returning({ id: i.id });
+    return marked.length;
   }
 
   /** The company's exports, newest first. */

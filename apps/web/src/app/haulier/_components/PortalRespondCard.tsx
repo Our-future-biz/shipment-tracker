@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { apiErrorMessage } from "@/lib/api";
 import { rejectProblem } from "../_lib/portal";
-import { confirmDraftOf, confirmProblem, type ConfirmDraft } from "../_lib/publicOrder";
+import { confirmDraftOf, confirmProblem, confirmRequest, type ConfirmDraft } from "../_lib/publicOrder";
 import { ConfirmDetailsFields } from "./ConfirmDetailsFields";
 import { PORTAL_DANGER, PORTAL_INPUT, PORTAL_LABEL, PORTAL_PRIMARY, PORTAL_SECONDARY } from "../_lib/portalStyles";
 import { Bi } from "./Bi";
@@ -13,12 +13,14 @@ interface PortalRespondCardProps {
   /** The truck and driver as we have them, and our conditions to accept (D27) */
   vehicle: { tractorPlate: string; trailerPlate: string; driverName: string; driverPhone: string };
   conditions: { version: number; text: string } | null;
+  /** When the order shown was sent: goes back with the Confirm (Test Council S8-11) */
+  sentAt: string | null;
   busy: boolean;
-  onRespond: (req: { action: "CONFIRM" | "REJECT"; reason: string } & Partial<ConfirmDraft>) => Promise<unknown>;
+  onRespond: (req: { action: "CONFIRM" | "REJECT"; reason: string } & Partial<ConfirmDraft> & { conditionsVersion?: number; orderSentAt?: string }) => Promise<unknown>;
 }
 
 // Confirm or reject the order, once. The signed-in portal user is who answers; a rejection needs its reason.
-export const PortalRespondCard = ({ vehicle, conditions, busy, onRespond }: PortalRespondCardProps) => {
+export const PortalRespondCard = ({ vehicle, conditions, sentAt, busy, onRespond }: PortalRespondCardProps) => {
   const [rejecting, setRejecting] = useState(false);
   const [draft, setDraft] = useState<ConfirmDraft>(() => confirmDraftOf(vehicle));
   const confirmBlock = confirmProblem(draft, conditions);
@@ -31,7 +33,7 @@ export const PortalRespondCard = ({ vehicle, conditions, busy, onRespond }: Port
     if (action === "CONFIRM" && confirmBlock) return;
     setError(null);
     try {
-      await onRespond(action === "REJECT" ? { action, reason: reason.trim() } : { action, reason: "", ...draft });
+      await onRespond(action === "REJECT" ? { action, reason: reason.trim() } : { action, reason: "", ...confirmRequest(draft, { conditions, sentAt }) });
     } catch (e) {
       setError(apiErrorMessage(e));
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ConfirmDraft } from "../_lib/publicOrder";
+import { VEHICLE_LATER, type ConfirmDraft } from "../_lib/publicOrder";
 import { PORTAL_INPUT, PORTAL_LABEL } from "../_lib/portalStyles";
 import { Bi } from "./Bi";
 
@@ -44,6 +44,12 @@ export const ConfirmDetailsFields = ({ draft, onChange, conditions }: ConfirmDet
           <input className={PORTAL_INPUT} inputMode="tel" placeholder="+420 777 123 456" value={draft.driverPhone} onChange={(e) => set("driverPhone", e.target.value)} />
         </label>
       </div>
+      <label className="flex items-start gap-2 text-[13px]">
+        <input type="checkbox" className="mt-[3px]" checked={draft.vehicleLater} onChange={(e) => set("vehicleLater", e.target.checked)} />
+        <span>
+          <Bi text={VEHICLE_LATER} />
+        </span>
+      </label>
       {conditions && (
         <div className="flex flex-col gap-2">
           <details className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[13px]">

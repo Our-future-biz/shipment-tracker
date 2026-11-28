@@ -7,7 +7,7 @@ import { useCustomerSites } from "@/hooks/useCustomerSites";
 import { useHauliers, useTruckingSettings } from "@/hooks/useTrucking";
 import type { ConsignmentScope } from "@/hooks/useTruckingConsignments";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { FIXED_LEVEL, LAST_MILE_OPTIONS, SCOPE_OPTIONS, fixedDeliveryTime, withFixedDelivery, withStop, withWindowDay, type ConsignmentForm, type PriceSource } from "../_lib/consignmentForm";
+import { FIXED_LEVEL, LAST_MILE_OPTIONS, SCOPE_OPTIONS, fixedDeliveryTime, withFixedDelivery, withLoad, withStop, withWindowDay, type ConsignmentForm, type PriceSource } from "../_lib/consignmentForm";
 import { CURRENCIES } from "../_lib/hauliers";
 import { TERMS } from "../_lib/glossary";
 import { ConsignmentLoadFields } from "./ConsignmentLoadFields";
@@ -157,7 +157,7 @@ export const ConsignmentFormFields = ({ form, onChange, limited = false }: Consi
         <ConsignmentStopFields title="Delivery" stop={form.delivery} sites={sites} limited={limited} day={fixed ? form.fixedDeliveryDate : null} onChange={(s) => onChange(withStop(form, "delivery", s, sites))} />
       </div>
 
-      <ConsignmentLoadFields load={form.load} disabled={limited} onChange={(l) => set("load", l)} />
+      <ConsignmentLoadFields load={form.load} disabled={limited} onChange={(l) => onChange(withLoad(form, l))} />
 
       <fieldset className="m-0 flex min-w-0 flex-col gap-3 rounded-xl border border-slate-200 p-3">
         <legend className={`px-1 ${LABEL_TEXT}`}>Sell price</legend>

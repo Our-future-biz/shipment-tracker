@@ -1,6 +1,6 @@
 import type { HaulierDetail } from "@/hooks/useTrucking";
 import type { HaulierCreditNoteRequest, HaulierInvoice, HaulierInvoiceLine, HaulierInvoiceStatus, InvoiceCandidate } from "@/hooks/useTruckingMoney";
-import { bankAccountProblem, isCzechAccount, isPublishedAccount } from "./bankAccounts";
+import { bankAccountProblem, isCzechAccount, isPublishedAccount, normaliseBankAccount } from "./bankAccounts";
 import type { StatusChip } from "./consignments";
 import { formatMoney } from "./tariffs";
 import { round2 } from "@/lib/money";
@@ -81,6 +81,29 @@ export function entrySummary(lines: readonly EntryLine[], header: Pick<EntryHead
   };
 }
 
+/** How far a printed gross total may be off net + VAT: the rounding of a Czech invoice's total, or a cent in EUR (the server's GROSS_ROUNDING_CENTS). */
+export const GROSS_ROUNDING: Record<EntryHeader["currency"], number> = { CZK: 0.5, EUR: 0.01 };
+
+/** What the paper's total is rounded by: gross − (net + VAT); 0 while a figure is missing. */
+export const grossRounding = (h: Pick<EntryHeader, "totalNet" | "vatAmount" | "totalGross">): number =>
+  h.totalNet == null || h.vatAmount == null || h.totalGross == null ? 0 : round2(h.totalGross - h.totalNet - h.vatAmount);
+
+/**
+ * Blind entry for the pilot (Test Council S6-Q4 (b)): while an invoice is typed, the screen does not show what we expect
+ * to pay nor the live difference - a hurried user could type the expected figure, and below 50,000 CZK such an invoice
+ * approves itself with nobody comparing the copy. Expected and the differences are shown once it is saved. Set to false
+ * to show them during entry again.
+ */
+export const BLIND_ENTRY = true;
+
+/** What the strip under the lines says while an invoice is typed. */
+export function entryHint(s: { converted: number; exact: boolean }, typedAll: boolean, blind: boolean = BLIND_ENTRY): string {
+  if (!typedAll) return "Type each amount and the net total from the invoice";
+  if (blind) return "Typed from the paper. What we expect and any difference show once it is saved: an exact match approves itself, anything else waits for a manager";
+  if (s.converted) return `${s.converted === 1 ? "A line is" : `${s.converted} lines are`} priced in EUR: matched at the ČNB rate of the DUZP when saved (within 1 CZK of rounding)`;
+  return s.exact ? "Exact match — approved by itself once saved, unless something below holds it or the haulier is blocked" : "Not an exact match — it will wait for a manager's approval with a reason";
+}
+
 /** Why an invoice cannot be saved yet, one line per problem. */
 export function entryProblems(haulierCustomerId: string | null, header: EntryHeader, lines: readonly EntryLine[]): string[] {
   const out: string[] = [];
@@ -94,7 +117,8 @@ export function entryProblems(haulierCustomerId: string | null, header: EntryHea
     out.push(`Every line must be in ${header.currency}, the invoice currency`);
   }
   if (header.totalNet == null || header.vatAmount == null || header.totalGross == null) out.push("Enter net, VAT and gross totals");
-  else if (round2(header.totalNet + header.vatAmount) !== round2(header.totalGross)) out.push("Net + VAT does not give the gross total");
+  // A total rounded on the paper (to whole crowns; a cent in EUR) is typed as printed (Test Council S6-06), as the server takes it.
+  else if (Math.abs(grossRounding(header)) > GROSS_ROUNDING[header.currency]) out.push("Net + VAT does not give the gross total");
   const bank = bankAccountProblem(header.bankAccount);
   if (bank) out.push(bank);
   return out;
@@ -116,7 +140,9 @@ export function czechVatPayer(party: VatIdentity | null | undefined): boolean {
   if (!party || (!party.dic.trim() && !party.country.trim())) return true;
   const dic = party.dic.trim().toUpperCase();
   if (!dic) return false;
-  return (party.country.trim().toUpperCase() || dic.slice(0, 2) || "CZ").slice(0, 2) === "CZ";
+  // The VAT id's own prefix first: a company from abroad registered for Czech VAT (CZ…) is a Czech VAT payer (Test Council S7-11).
+  const prefix = /^[A-Z]{2}/.test(dic) ? dic.slice(0, 2) : "";
+  return (prefix || party.country.trim().toUpperCase() || "CZ").slice(0, 2) === "CZ";
 }
 
 /**
@@ -193,10 +219,17 @@ export function approveHint(invoice: Pick<HaulierInvoice, "difference" | "curren
 }
 
 /** Who may approve or reject an invoice now, and why not. */
-export function invoiceDecisionState(invoice: Pick<HaulierInvoice, "status"> & { fileName?: string | null }, manager: boolean): { approve: string | null; reject: string | null } {
+export function invoiceDecisionState(
+  invoice: Pick<HaulierInvoice, "status"> & { fileName?: string | null; duzp?: string | null; holdReasons?: readonly string[] },
+  manager: boolean,
+): { approve: string | null; reject: string | null } {
   const notManager = "Only a manager approves or rejects a haulier invoice";
   // No payment is approved without the invoice's copy (Owl Council 3, F7): attach it first.
   if (invoice.fileName === null && invoice.status === "NEEDS_APPROVAL") return { approve: "Attach the copy of the invoice first: no payment is approved without it", reject: manager ? null : notManager };
+  // A VAT payer's invoice without its DUZP is refused by the server: said on the button, not after the click (Test Council S6-07).
+  if (invoice.status === "NEEDS_APPROVAL" && !invoice.duzp && (invoice.holdReasons ?? []).some((h) => h.startsWith("No DUZP"))) {
+    return { approve: "Enter the DUZP first (Edit…): no payment of a VAT payer's invoice is approved without it", reject: manager ? null : notManager };
+  }
   if (invoice.status === "BLOCKED") return { approve: "Blocked — fix the reasons below first; nobody can approve it until then", reject: manager ? null : notManager };
   if (invoice.status === "APPROVED" || invoice.status === "REJECTED") return { approve: "Already decided", reject: "Already decided" };
   if (invoice.status !== "NEEDS_APPROVAL") return { approve: "Nothing to approve — it matches exactly or is not matched yet", reject: manager ? null : notManager };
@@ -244,7 +277,7 @@ export const SECOND_PERSON_ABOVE_CZK = 50_000;
 export function paperWarnings(p: { hasFile: boolean; duzp: string | null; dic: string; currency: "CZK" | "EUR"; totalGross: number | null }): string[] {
   const out: string[] = [];
   if (!p.hasFile) out.push("No copy attached: the payment waits, and nobody can approve it until the copy is attached");
-  if (p.dic.trim() && !p.duzp) out.push("No DUZP: the payment of a VAT payer's invoice waits for it");
+  if (p.dic.trim() && !p.duzp) out.push("No DUZP: nobody can approve the payment of a VAT payer's invoice until it is entered (later with Edit… on the invoice)");
   if (p.currency === "CZK" && p.totalGross != null && round2(p.totalGross) > SECOND_PERSON_ABOVE_CZK) {
     out.push(`Above ${SECOND_PERSON_ABOVE_CZK.toLocaleString("en-US")} CZK: a second person approves the payment`);
   }
@@ -262,13 +295,14 @@ export function ourDueDay(receivedOn: string | null, paymentDays: number | null 
 /**
  * An open invoice saved again as it is (Owl Council 3, step 3): with its copy attached now, or to be
  * worked out again once a POD was checked - it then approves itself when nothing holds it. The due date
- * sent is the one printed on the invoice; the day received is kept (on an older invoice: the day it
- * was entered).
+ * sent is the one printed on the invoice; the day received is kept. An older invoice has no day received:
+ * none is sent and its due date - the printed one then - goes back as it is, so the save neither moves
+ * the due date nor is refused as "received before its issue date" (Test Council S6-09 (a)).
  */
 export function resaveRequest(
   inv: Pick<
     HaulierInvoice,
-    | "haulierCustomerId" | "invoiceNumber" | "issueDate" | "statedDueDate" | "receivedOn" | "createdAt" | "duzp" | "currency" | "totalNet" | "vatAmount" | "totalGross" | "bankAccount" | "lines" | "version"
+    | "haulierCustomerId" | "invoiceNumber" | "issueDate" | "statedDueDate" | "dueDate" | "receivedOn" | "duzp" | "currency" | "totalNet" | "vatAmount" | "totalGross" | "bankAccount" | "lines" | "version"
   >,
   file?: { fileName: string; fileBase64: string },
 ) {
@@ -276,8 +310,8 @@ export function resaveRequest(
     haulierCustomerId: inv.haulierCustomerId,
     invoiceNumber: inv.invoiceNumber,
     issueDate: inv.issueDate,
-    dueDate: inv.statedDueDate,
-    receivedOn: inv.receivedOn ?? inv.createdAt.slice(0, 10),
+    dueDate: inv.statedDueDate ?? (inv.receivedOn ? null : inv.dueDate),
+    receivedOn: inv.receivedOn ?? null,
     duzp: inv.duzp,
     currency: inv.currency,
     totalNet: inv.totalNet,
@@ -293,6 +327,75 @@ export function resaveRequest(
 /** Whether an open invoice can be saved again (copy attached or checked again), and why not. */
 export const resaveState = (inv: Pick<HaulierInvoice, "status">): string | null =>
   inv.status === "DRAFT" || inv.status === "NEEDS_APPROVAL" || inv.status === "BLOCKED" ? null : "Only an open invoice is saved again";
+
+// ---- correcting an open invoice (Test Council S6-07) --------------------------------------------
+
+/** An open invoice as it is corrected: the same trips, every figure, day and the account as typed again from the paper. */
+export interface EditDraft {
+  invoiceNumber: string;
+  issueDate: string | null;
+  /** As printed on the invoice */
+  dueDate: string | null;
+  receivedOn: string | null;
+  duzp: string | null;
+  totalNet: number | null;
+  vatAmount: number | null;
+  totalGross: number | null;
+  bankAccount: string;
+  lines: { targetKind: HaulierInvoiceLine["target"]["kind"]; targetId: string; ref: string; invoiced: number | null; note: string }[];
+}
+
+type Editable = Pick<
+  HaulierInvoice,
+  "haulierCustomerId" | "invoiceNumber" | "issueDate" | "statedDueDate" | "dueDate" | "receivedOn" | "duzp" | "currency" | "totalNet" | "vatAmount" | "totalGross" | "bankAccount" | "lines" | "version"
+>;
+
+/** The correction dialog as it opens: the invoice as saved. */
+export function editDraft(inv: Editable): EditDraft {
+  return {
+    invoiceNumber: inv.invoiceNumber,
+    issueDate: inv.issueDate,
+    dueDate: inv.statedDueDate ?? (inv.receivedOn ? null : inv.dueDate),
+    receivedOn: inv.receivedOn ?? null,
+    duzp: inv.duzp,
+    totalNet: inv.totalNet,
+    vatAmount: inv.vatAmount,
+    totalGross: inv.totalGross,
+    bankAccount: inv.bankAccount,
+    lines: inv.lines.map((l) => ({ targetKind: l.target.kind, targetId: l.target.id, ref: l.target.ref, invoiced: l.invoiced, note: l.note })),
+  };
+}
+
+/** Why a correction cannot be saved yet, one line per problem; "Nothing is changed" while it is the invoice as saved. */
+export function editProblems(d: EditDraft, inv: Editable): string[] {
+  const out: string[] = [];
+  if (!d.invoiceNumber.trim()) out.push("Enter the invoice number");
+  if (!d.issueDate) out.push("Enter the issue date");
+  if (d.lines.some((l) => l.invoiced == null)) out.push("Enter the invoiced amount of every line");
+  if (d.totalNet == null || d.vatAmount == null || d.totalGross == null) out.push("Enter net, VAT and gross totals");
+  else if (Math.abs(grossRounding(d)) > GROSS_ROUNDING[inv.currency]) out.push("Net + VAT does not give the gross total");
+  const bank = bankAccountProblem(d.bankAccount);
+  if (bank) out.push(bank);
+  if (!out.length && JSON.stringify(editRequest(d, inv)) === JSON.stringify(resaveRequest(inv))) out.push("Nothing is changed");
+  return out;
+}
+
+/** The corrected invoice as it is sent: the whole invoice again, with the version read. */
+export function editRequest(d: EditDraft, inv: Editable) {
+  return {
+    ...resaveRequest(inv),
+    invoiceNumber: d.invoiceNumber.trim(),
+    issueDate: d.issueDate ?? inv.issueDate,
+    dueDate: d.dueDate,
+    receivedOn: d.receivedOn,
+    duzp: d.duzp,
+    totalNet: d.totalNet ?? 0,
+    vatAmount: d.vatAmount ?? 0,
+    totalGross: d.totalGross ?? 0,
+    bankAccount: normaliseBankAccount(d.bankAccount),
+    lines: d.lines.map((l) => ({ targetKind: l.targetKind, targetId: l.targetId, invoiced: l.invoiced ?? 0, note: l.note.trim() })),
+  };
+}
 
 // ---- credit notes (Owl Council 3, F4 · H4 · F7) ------------------------------------------------
 
@@ -399,11 +502,21 @@ export const RECHARGE_CODE_OPTIONS: { value: string; label: string }[] = [
   { value: "remote_area", label: "Remote area" },
 ];
 
-/** How much the invoice's lines are above their expected cost in all (cent noise ignored). */
-export function aboveExpected(lines: readonly { invoiced: number; expected: number }[]): number {
+/**
+ * Said under "Recharge to the customer" (Test Council S11-09): the dialog knows only the amount, not whether the job's
+ * customer already pays for the same waiting or redelivery through the consignment's exception ("Charge the customer").
+ */
+export const RECHARGE_TWICE_WARNING =
+  "Look at the consignment's Exceptions and the job's Costs first: when the customer is already charged for this waiting, redelivery or extra there, a recharge bills it twice — absorb the difference, or claim it back, instead.";
+
+/**
+ * How much the invoice's lines are above their expected cost in all (cent noise ignored). A CZK line against an EUR
+ * price (it has a `price`) within 1 CZK of rounding is not above, as the server reads it (Test Council S7-16, S11-08).
+ */
+export function aboveExpected(lines: readonly { invoiced: number; expected: number; price?: unknown }[]): number {
   const sum = lines.reduce((n, l) => {
     const above = Math.round((l.invoiced - l.expected) * 100) / 100;
-    return above >= 0.01 ? n + above : n;
+    return above >= 0.01 && !(l.price && above <= 1) ? n + above : n;
   }, 0);
   return Math.round(sum * 100) / 100;
 }

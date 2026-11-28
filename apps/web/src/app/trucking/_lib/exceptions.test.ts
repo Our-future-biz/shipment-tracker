@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chargeableWaitingBlocks, claimAgainstState, closeState, decisionChoices, decisionState, exceptionChip, exceptionDraftProblems, haulierExtraProblem, isExceptionOpen, offersHaulierExtra, waitingText } from "./exceptions";
+import { chargeableWaitingBlocks, claimAgainstState, closeState, decisionChoices, decisionState, exceptionChip, exceptionDraftProblems, extraChangeProblem, haulierExtraProblem, isExceptionOpen, offersHaulierExtra, waitingText } from "./exceptions";
 
 describe("exception open / closed", () => {
   it("is open until decided and closed", () => {
@@ -93,5 +93,16 @@ describe("paying the haulier extra (Owl Council 3, R8)", () => {
     expect(offersHaulierExtra("WAITING_TIME", true, { ...trip, buy: null })).toBe(false);
     expect(haulierExtraProblem("CLAIM_HAULIER", 400)).toBe("A claim against the haulier and paying it extra do not go together");
     expect(haulierExtraProblem("CHARGE_CUSTOMER", 400)).toBeNull();
+  });
+});
+
+// Test Council S11-06: a haulier's extra typed wrong is put right or taken back, with a reason.
+describe("changing the haulier's extra", () => {
+  it("needs another amount (0 takes it back) and a reason", () => {
+    expect(extraChangeProblem(10_000, 10_000, "typo")).toBe("Type the amount the extra should be (0 takes it back)");
+    expect(extraChangeProblem(10_000, 1_000, "")).toBe("Give a reason for the change");
+    expect(extraChangeProblem(10_000, 1_000, "Typed a zero too many")).toBeNull();
+    expect(extraChangeProblem(10_000, null, "The haulier waived it")).toBeNull();
+    expect(extraChangeProblem(10_000, -5, "x y z")).toBe("The haulier's extra cannot be negative");
   });
 });

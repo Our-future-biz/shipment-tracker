@@ -1,4 +1,7 @@
+import { businessInstant } from "../../../lib/businessDate";
 import { chaseNotConfirmed, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
+
+const laterOf = (a: Date, b: Date) => (a.getTime() >= b.getTime() ? a : b);
 import type { TruckingBellNotice } from "../interfaces/interfaces";
 
 // The Trucking bell's lines (Owl Council 3, M7): worked out from the trips each time, the same
@@ -18,6 +21,20 @@ export interface BellTrip {
   cancelledAt: Date | null;
 }
 
+/**
+ * What the user has read: "tripId:kind" → when. A line is read only when it was read after the event
+ * it now tells of (Test Council S8-05: read once, it never rang again - not when the pick-up day came
+ * and the line turned urgent, not when the haulier rejected the order a second time). A plain set
+ * (an older caller) reads as "read, whenever".
+ */
+export type BellSeen = ReadonlySet<string> | ReadonlyMap<string, Date>;
+
+const readSince = (seen: BellSeen, id: string, since: Date | null): boolean => {
+  if (!(seen instanceof Map)) return seen.has(id);
+  const at = (seen as ReadonlyMap<string, Date>).get(id);
+  return !!at && (!since || at.getTime() >= since.getTime());
+};
+
 /** How long a rejection stays a bell line. */
 export const BELL_REJECTED_DAYS = 7;
 
@@ -29,7 +46,7 @@ export function bellLines(
   trips: readonly BellTrip[],
   day: RoadDay,
   viewer: { userId: string; manager: boolean },
-  seen: ReadonlySet<string>,
+  seen: BellSeen,
   consignmentOf: ReadonlyMap<string, string> = new Map(),
 ): TruckingBellNotice[] {
   const out: TruckingBellNotice[] = [];
@@ -46,7 +63,8 @@ export function bellLines(
         text: `${t.haulierName} rejected ${t.ref}${t.rejectReason ? `: “${t.rejectReason}”` : ""} — swap the haulier (pick-up ${weekdayDate(t.plannedPickupDate)})`,
         at: t.rejectedAt.toISOString(),
         urgent: true,
-        read: seen.has(id),
+        // A second rejection after a re-send is a new event.
+        read: readSince(seen, id, t.rejectedAt),
       });
       continue;
     }
@@ -63,7 +81,8 @@ export function bellLines(
       text: `${t.ref} not confirmed by ${t.haulierName} — ${pickup}`,
       at: t.orderSentAt.toISOString(),
       urgent: chase === "urgent",
-      read: seen.has(id),
+      // Read before the order last went out, or before the line turned urgent (the pick-up day began), it rings again.
+      read: readSince(seen, id, chase === "urgent" ? laterOf(t.orderSentAt, businessInstant(t.plannedPickupDate, "00:00")) : t.orderSentAt),
     });
   }
   return out.sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.pickupDate.localeCompare(b.pickupDate) || a.tripRef.localeCompare(b.tripRef));
@@ -77,17 +96,33 @@ export const SELL_LIST_WARN_DAYS = 30;
 const dayDiff = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 const czDay = (d: string) => `${Number(d.slice(8, 10))}. ${Number(d.slice(5, 7))}. ${d.slice(0, 4)}`;
 
+const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
+/** A customer's sell list about to end: the version that ends, and the next one when it leaves days uncovered. */
+export interface SellListEnding {
+  tariffId: string;
+  /** The version that ends: each ending is a bell line of its own (Test Council S12-06) */
+  versionId: string;
+  name: string;
+  customerId: string;
+  endsOn: string;
+  daysLeft: number;
+  /** The first day of the next binding version when it does not follow the day after: the days between are priced at Standard */
+  nextFrom: string | null;
+}
+
 /**
- * The customers' sell lists whose version binding today ends within 30 days with no binding version after it:
- * the customer would be priced at Standard from the day after. `versions` are the binding (activated, not
- * superseded) versions of the tariffs.
+ * The customers' sell lists whose version binding today ends within 30 days with no binding version after it, or
+ * with one that starts later than the day after (Test Council S12-08: ends 31.12, next from 15.1 - the two weeks
+ * between were priced at Standard with no warning): the customer would be priced at Standard from the day after.
+ * `versions` are the binding (activated, not superseded) versions of the tariffs.
  */
 export function sellListsEnding(
   tariffs: readonly { id: string; name: string; side: string; ownerCustomerId: string | null }[],
-  versions: readonly { tariffId: string; validFrom: string; validTo: string | null }[],
+  versions: readonly { id: string; tariffId: string; validFrom: string; validTo: string | null }[],
   today: string,
-): { tariffId: string; name: string; customerId: string; endsOn: string; daysLeft: number }[] {
-  const out: { tariffId: string; name: string; customerId: string; endsOn: string; daysLeft: number }[] = [];
+): SellListEnding[] {
+  const out: SellListEnding[] = [];
   for (const t of tariffs) {
     if (t.side !== "SELL" || !t.ownerCustomerId) continue;
     const own = versions.filter((v) => v.tariffId === t.id);
@@ -95,23 +130,33 @@ export function sellListsEnding(
     if (!now?.validTo) continue;
     const daysLeft = dayDiff(today, now.validTo);
     if (daysLeft > SELL_LIST_WARN_DAYS) continue;
-    if (own.some((v) => v.validFrom > now.validTo!)) continue;
-    out.push({ tariffId: t.id, name: t.name, customerId: t.ownerCustomerId, endsOn: now.validTo, daysLeft });
+    const next = own.filter((v) => v.validFrom > now.validTo!).sort((a, b) => a.validFrom.localeCompare(b.validFrom))[0];
+    if (next && next.validFrom === nextDay(now.validTo)) continue;
+    out.push({ tariffId: t.id, versionId: now.id, name: t.name, customerId: t.ownerCustomerId, endsOn: now.validTo, daysLeft, nextFrom: next?.validFrom ?? null });
   }
   return out;
 }
 
-/** The bell lines of the lists ending: for the customer's sales owner and the managers. */
+/**
+ * The bell lines of the lists ending: for the customer's sales owner and the managers. A customer the Customer
+ * Database could not give (`customerName` "") is still a line for the managers, without the name (S12-08).
+ */
 export function sellListLines(
-  ending: readonly { tariffId: string; name: string; customerId: string; customerName: string; salesOwnerUserId: string | null; endsOn: string; daysLeft: number }[],
+  ending: readonly (SellListEnding & { customerName: string; salesOwnerUserId: string | null })[],
   viewer: { userId: string; manager: boolean },
-  seen: ReadonlySet<string>,
-  now: Date,
+  seen: BellSeen,
 ): TruckingBellNotice[] {
   return ending
     .filter((e) => viewer.manager || (!!e.salesOwnerUserId && e.salesOwnerUserId === viewer.userId))
     .map((e) => {
-      const id = `${e.tariffId}:SELL_LIST_ENDING`;
+      // Keyed by the version that ends, not by the list (Test Council S12-06): "read" is kept per key for good,
+      // so a list renewed each year or quarter warned once in its life - the next ending came back already read.
+      const id = `${e.versionId}:SELL_LIST_ENDING`;
+      const when = e.daysLeft <= 0 ? " (today)" : ` (in ${e.daysLeft} day${e.daysLeft === 1 ? "" : "s"})`;
+      const whose = e.customerName ? `${e.customerName}'s contract list` : "The contract list";
+      const after = e.nextFrom
+        ? `and its next version starts only on ${czDay(e.nextFrom)}: bring that start forward, or the customer is priced at Standard in between`
+        : "with no next version: agree its new prices, or the customer is priced at Standard";
       return {
         id,
         kind: "SELL_LIST_ENDING" as const,
@@ -121,10 +166,19 @@ export function sellListLines(
         haulierName: e.customerName,
         pickupDate: e.endsOn,
         href: `/trucking/tariffs/${e.tariffId}`,
-        text: `${e.customerName}'s contract list ${e.name} ends on ${czDay(e.endsOn)}${e.daysLeft <= 0 ? " (today)" : ` (in ${e.daysLeft} day${e.daysLeft === 1 ? "" : "s"})`} with no next version: agree its new prices, or the customer is priced at Standard`,
-        at: now.toISOString(),
+        text: `${whose} ${e.name} ends on ${czDay(e.endsOn)}${when} ${after}`,
+        // The day it ends, not the moment the bell was read, which changed on every refresh (Test Council S12-07).
+        at: `${e.endsOn}T00:00:00.000Z`,
         urgent: e.daysLeft <= 7,
         read: seen.has(id),
       };
     });
+}
+
+/**
+ * Bell lines to mark as seen, each once, their ids in lower case as the database keeps them: the same line twice
+ * in one request - or one id typed in two letter cases - made the upsert fail as a whole (Review 4, C minor 4).
+ */
+export function bellLinesOnce<K extends string>(lines: readonly { tripId: string; kind: K }[]): { tripId: string; kind: K }[] {
+  return [...new Map(lines.map((x) => [`${x.tripId.toLowerCase()}:${x.kind}`, { tripId: x.tripId.toLowerCase(), kind: x.kind }])).values()];
 }

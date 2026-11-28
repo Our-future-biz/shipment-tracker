@@ -3,6 +3,7 @@ import {
   LINK_SHOWN_ONCE,
   PIN_EXPLANATION,
   RECORDED_AS_SENT,
+  conditionsLine,
   copyText,
   invalidRecipients,
   orderRecipientsOf,
@@ -143,5 +144,21 @@ describe("Record as sent before it is pressed", () => {
 
   it("claims nothing while the settings are still read", () => {
     expect(sendDialogText(null, 2, true)).toEqual({ banner: null, toHint: "The haulier's addresses, recorded with the order", button: "Record as sent and download PDF" });
+  });
+});
+
+describe("what the trip says of our carrier conditions (Test Council S10-03)", () => {
+  const at = () => "27.11. 09:12";
+  const byUser = { conditionsAccepted: null, transportOrder: { confirmedAt: "2026-11-27T08:12:00Z", confirmedVia: "USER" as const } };
+
+  it("says the version accepted on the link, and that a confirmation recorded by a user accepted none", () => {
+    expect(conditionsLine({ ...byUser, conditionsAccepted: { version: 2, by: "Eva (haulier)", at: "2026-11-27T08:12:00Z" } }, 2, at)).toBe("Version 2 accepted by Eva (haulier) 27.11. 09:12");
+    expect(conditionsLine(byUser, 2, at)).toMatch(/^Not accepted on the link: the confirmation was recorded by a user/);
+  });
+
+  it("says nothing while we have no conditions, or nothing is confirmed yet", () => {
+    expect(conditionsLine(byUser, 0, at)).toBe("");
+    expect(conditionsLine({ conditionsAccepted: null, transportOrder: { confirmedAt: null, confirmedVia: null } }, 2, at)).toBe("");
+    expect(conditionsLine({ conditionsAccepted: null, transportOrder: null }, 2, at)).toBe("");
   });
 });

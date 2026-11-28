@@ -7,6 +7,12 @@ import type { CancelExpectedInput, ExpectArrivalInput, ExpectDepartureInput } fr
 // kind) and read back through parseOutboxRow, which checks the stored JSON still has the shape its
 // kind needs before it is sent anywhere.
 
+/**
+ * A pending update to the job older than this many minutes is reported as a warning and as needing attention
+ * (the worklist's "in work" read counts it too, Test Council S9-05).
+ */
+export const STALE_PENDING_MINUTES = 10;
+
 /** Exactly the ShipmentUpdate fields to send (planned / plate / delivered). */
 export type ShipmentFields = Record<string, string>;
 

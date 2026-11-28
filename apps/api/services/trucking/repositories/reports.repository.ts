@@ -45,11 +45,17 @@ const pragueDay = (column: SQL) => sql`((${column} AT TIME ZONE ${TZ})::date)::t
 
 /**
  * Delivered on time: by the promised day, and on that day by the Express hour when one was promised
- * (Owl Council 3, R5 · S2: "by 10:00" delivered at 16:00 is late).
+ * (Owl Council 3, R5 · S2: "by 10:00" delivered at 16:00 is late). `day` / `time` name the columns of the
+ * promise it is measured against.
  */
-const ON_TIME = sql.raw(
-  `(delivered_day < promised OR (delivered_day = promised AND (promised_time IS NULL OR (delivered_at AT TIME ZONE '${TZ}')::time <= promised_time::time)))`,
-);
+const onTimeBy = (day: string, time: string) =>
+  sql.raw(`(delivered_day < ${day} OR (delivered_day = ${day} AND (${time} IS NULL OR (delivered_at AT TIME ZONE '${TZ}')::time <= ${time}::time)))`);
+/** Against the first promise: the department's and the customer's figure (D11). */
+const ON_TIME = onTimeBy("promised", "promised_time");
+/** Against the promise as last agreed (Test Council S9-Q1 (c)): shown beside the first. */
+const ON_TIME_LAST = onTimeBy("promised_last", "promised_last_time");
+/** Against what the haulier's own order said (Test Council S9-02). */
+const ON_TIME_OWN = onTimeBy("own_promised", "own_promised_time");
 
 /** The CTEs dc (the delivered consignments), p (their leg cost parts) and d (one row each, with cost and haulier). */
 function deliveredCtes(companyId: string, p: ReportPeriod, f: ChargeableFactors, floor: MarginFloor): SQL {
@@ -61,6 +67,11 @@ function deliveredCtes(companyId: string, p: ReportPeriod, f: ChargeableFactors,
         -- Measured against the first promise (Owl Council 3, M4 · H10, D11): a moved pick-up makes no new one.
         CASE WHEN c.scope = 'LTL' AND NOT c.promised_final THEN NULL ELSE coalesce(c.first_promised_date, c.promised_date) END AS promised,
         CASE WHEN c.first_promised_date IS NOT NULL THEN c.first_promised_time ELSE c.promised_time END AS promised_time,
+        -- The promise as it stands after every agreed move (Test Council S9-Q1 (c), S9-02).
+        CASE WHEN c.scope = 'LTL' AND NOT c.promised_final THEN NULL ELSE c.promised_date END AS promised_last, c.promised_time AS promised_last_time,
+        -- A delivery time the haulier typed with its POD counts on its scorecard once our team checked that POD (Test Council S9-Q3 (b)).
+        -- IS NOT DISTINCT FROM: a delivery with no POD source (our own stamp) must read false, not NULL, or it is measured nowhere.
+        (c.pod_source IS NOT DISTINCT FROM 'HAULIER' AND c.pod_checked_at IS NULL) AS haulier_time_unchecked,
         c.sell_czk, c.est_buy_czk,
         coalesce(nullif(c.chargeable_kg, 0), greatest(
           coalesce((c.load->>'weightKg')::numeric, 0),
@@ -70,8 +81,11 @@ function deliveredCtes(companyId: string, p: ReportPeriod, f: ChargeableFactors,
         coalesce((c.load->>'palletPlaces')::numeric, 0) AS pallets,
         (coalesce((c.delivery->>'avizaceRequired')::boolean, false) OR coalesce((c.load->>'b2c')::boolean, false)) AS avizace_needed,
         (c.avizace IS NOT NULL AND (c.avizace->>'at')::timestamptz <= c.delivered_at) AS avizace_before,
-        EXISTS (SELECT 1 FROM trucking_exception e WHERE e.consignment_id = c.id AND e.deleted_at IS NULL AND e.kind = 'FAILED_DELIVERY') AS failed,
-        EXISTS (SELECT 1 FROM trucking_exception e WHERE e.consignment_id = c.id AND e.deleted_at IS NULL AND e.kind = 'FAILED_DELIVERY' AND e.cause = 'CUSTOMER') AS customer_failed
+        -- Goods returned to the sender after loading (Test Council S11-13): the "delivered" stamp is the return's, days after
+        -- the promise. Not a first-attempt delivery, and - the consignee refused - not measured against the promise, as a
+        -- failed delivery the customer caused is not.
+        (c.returned IS NOT NULL OR EXISTS (SELECT 1 FROM trucking_exception e WHERE e.consignment_id = c.id AND e.deleted_at IS NULL AND e.kind = 'FAILED_DELIVERY')) AS failed,
+        (c.returned IS NOT NULL OR EXISTS (SELECT 1 FROM trucking_exception e WHERE e.consignment_id = c.id AND e.deleted_at IS NULL AND e.kind = 'FAILED_DELIVERY' AND e.cause = 'CUSTOMER')) AS customer_failed
       FROM trucking_consignment c
       WHERE c.company_id = ${companyId} AND c.deleted_at IS NULL AND c.cancelled_at IS NULL AND ${inPeriod(sql`c.delivered_at`, p)}
     ),
@@ -108,6 +122,9 @@ export interface ReportScope {
   floor: MarginFloor;
 }
 
+/** At most this many consignments are listed as "PODs still out" at a month-end (Test Council S11-11). */
+export const PODS_OUT_MAX = 500;
+
 class ReportsRepository {
   /** Delivered consignments per scope × service level × internal (on time, first attempt, avizace, cost, margin, sell). */
   async deliveredGroups(q: ReportScope): Promise<DeliveredGroup[]> {
@@ -117,6 +134,7 @@ class ReportsRepository {
         count(*) FILTER (WHERE customer_failed) AS customer_failed,
         count(*) FILTER (WHERE NOT customer_failed AND promised IS NULL) AS no_promise,
         count(*) FILTER (WHERE NOT customer_failed AND promised IS NOT NULL AND ${ON_TIME}) AS on_time,
+        count(*) FILTER (WHERE NOT customer_failed AND promised IS NOT NULL AND promised_last IS NOT NULL AND ${ON_TIME_LAST}) AS on_time_last,
         count(*) FILTER (WHERE failed) AS failed,
         count(*) FILTER (WHERE avizace_needed) AS avizace_needed,
         count(*) FILTER (WHERE avizace_needed AND avizace_before) AS avizace_before,
@@ -140,6 +158,7 @@ class ReportsRepository {
       customerFailed: n(r.customer_failed),
       noPromise: n(r.no_promise),
       onTime: n(r.on_time),
+      onTimeLast: n(r.on_time_last),
       failed: n(r.failed),
       avizaceNeeded: n(r.avizace_needed),
       avizaceBefore: n(r.avizace_before),
@@ -192,17 +211,24 @@ class ReportsRepository {
   /**
    * On time and first attempt of the period's delivered consignments, per delivering haulier - on its
    * own leg against its own order (Owl Council 3, M4 · H10): a delivery run's haulier by the run's
-   * day (a late line haul is not its fault), an FTL or partner delivery by the promise.
+   * day (a late line haul is not its fault); an FTL haulier by the unload-by its own order said - the
+   * one its last order printed, kept on the order's copy at each send, else the consignment's promise as
+   * it stands (a change after sending asks for the order to be sent again). Never by the customer's first
+   * promise, which its order may never have said (Test Council S9-02): a customer's later day, a rescue
+   * truck after a swap. A delivery time the haulier typed with its POD is measured once we checked
+   * that POD (Test Council S9-Q3 (b)).
    */
   async haulierPerf(q: ReportScope): Promise<HaulierPerf[]> {
     const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor)}
       , own AS (
-        SELECT d.*, t.kind AS last_trip_kind, t.planned_pickup_date AS last_trip_day
+        SELECT d.*, t.kind AS last_trip_kind, t.planned_pickup_date AS last_trip_day,
+          coalesce((t.order_copies -> -1 ->> 'unloadBy')::date, d.promised_last) AS own_promised,
+          CASE WHEN (t.order_copies -> -1 ->> 'unloadBy') IS NOT NULL THEN t.order_copies -> -1 ->> 'unloadByTime' ELSE d.promised_last_time END AS own_promised_time
         FROM d LEFT JOIN trucking_trip t ON t.id = d.last_trip_id
       )
       SELECT haulier_id::text AS haulier_id, max(haulier_name) AS haulier_name, count(*) AS delivered,
-        count(*) FILTER (WHERE NOT customer_failed AND (last_trip_kind = 'DELIVERY_RUN' OR promised IS NOT NULL)) AS measured,
-        count(*) FILTER (WHERE NOT customer_failed AND CASE WHEN last_trip_kind = 'DELIVERY_RUN' THEN delivered_day <= last_trip_day ELSE promised IS NOT NULL AND ${ON_TIME} END) AS on_time,
+        count(*) FILTER (WHERE NOT customer_failed AND NOT haulier_time_unchecked AND (last_trip_kind = 'DELIVERY_RUN' OR own_promised IS NOT NULL)) AS measured,
+        count(*) FILTER (WHERE NOT customer_failed AND NOT haulier_time_unchecked AND CASE WHEN last_trip_kind = 'DELIVERY_RUN' THEN delivered_day <= last_trip_day ELSE own_promised IS NOT NULL AND ${ON_TIME_OWN} END) AS on_time,
         count(*) FILTER (WHERE failed) AS failed
       FROM own WHERE haulier_id IS NOT NULL GROUP BY haulier_id`);
     return out.map((r) => ({
@@ -319,56 +345,102 @@ class ReportsRepository {
 
   /**
    * Pick-ups of the period per haulier of the pick-up (an FTL trip, an LTL pick-up run), and how many
-   * were picked up by the day its own order said (Owl Council 3, M4 · H10).
+   * were picked up by the day its own order said (Owl Council 3, M4 · H10): the day its order is
+   * measured by, kept on the order's copy at each send - the first day ordered, unless the customer
+   * moved it (Test Council S9-Q3 (c): "we come tomorrow" at the haulier's own wish stays late). A
+   * pick-up that only the POD upload stamped, at the delivery's time, says nothing about when the
+   * truck loaded and is left out (Test Council S9-03).
    */
   async pickupPerf(companyId: string, period: ReportPeriod): Promise<{ haulierId: string; n: number; onTime: number }[]> {
     const out = await rows(sql`
       SELECT t.haulier_customer_id::text AS haulier_id, count(*) AS n,
-        count(*) FILTER (WHERE (c.picked_up_at AT TIME ZONE ${TZ})::date <= t.planned_pickup_date) AS on_time
+        count(*) FILTER (WHERE (c.picked_up_at AT TIME ZONE ${TZ})::date <= coalesce((t.order_copies -> -1 ->> 'measuredLoadOn')::date, t.planned_pickup_date)) AS on_time
       FROM trucking_consignment c
       JOIN trucking_leg l ON l.consignment_id = c.id AND l.deleted_at IS NULL AND l.kind IN ('DIRECT', 'PICKUP') AND l.trip_id IS NOT NULL
       JOIN trucking_trip t ON t.id = l.trip_id AND t.deleted_at IS NULL AND t.cancelled_at IS NULL
       WHERE c.company_id = ${companyId} AND c.deleted_at IS NULL AND c.cancelled_at IS NULL AND ${inPeriod(sql`c.picked_up_at`, period)}
+        AND NOT EXISTS (
+          SELECT 1 FROM trucking_event ev
+          WHERE ev.company_id = c.company_id AND ev.consignment_id = c.id AND ev.kind = 'stamp_set'
+            AND ev.payload->'facts'->>'kind' = 'pickedUp' AND ev.payload->'facts'->>'from' = 'POD'
+            AND (ev.payload->'changes'->'pickedUp'->>'after')::timestamptz = c.picked_up_at
+        )
       GROUP BY 1`);
     return out.map((r) => ({ haulierId: String(r.haulier_id), n: n(r.n), onTime: n(r.on_time) }));
   }
 
   /**
-   * Transport orders sent in the period per haulier: answered (confirmed or rejected), confirmed,
-   * and the average hours from the send to the confirmation (M4 · H10).
+   * Transport orders sent in the period per haulier (M4 · H10): how many it answered, confirmed and
+   * rejected - a rejection stays counted after the order was sent again and confirmed (it is kept on
+   * the order's copy, Test Council S9-09) - how many it never answered by the pick-up day (`today`
+   * tells which days have passed; Test Council S9-Q2), and the usual hours from the send to the
+   * confirmation: the median, so one order sent on Friday evening does not carry the figure.
    */
-  async orderAnswers(companyId: string, period: ReportPeriod): Promise<{ haulierId: string; sent: number; confirmed: number; rejected: number; hoursToConfirm: number | null }[]> {
+  async orderAnswers(
+    companyId: string,
+    period: ReportPeriod,
+    today: string,
+  ): Promise<{ haulierId: string; sent: number; answered: number; confirmed: number; rejected: number; noAnswer: number; hoursToConfirm: number | null }[]> {
     const out = await rows(sql`
+      WITH o AS (
+        SELECT t.*, EXISTS (SELECT 1 FROM jsonb_array_elements(t.order_copies) x WHERE x->>'rejectedAt' IS NOT NULL) AS rejected_before,
+          -- A confirmation our own change of the order cleared stays an answer it gave (Review 4, B minor 4).
+          EXISTS (SELECT 1 FROM jsonb_array_elements(t.order_copies) x WHERE x->>'confirmedAt' IS NOT NULL) AS confirmed_before,
+          -- The truck came and loaded (a full truck's goods picked up, an LTL run departed): it is not "never answered",
+          -- whether or not anyone pressed Confirm.
+          (t.departed_at IS NOT NULL OR EXISTS (
+            SELECT 1 FROM trucking_consignment c WHERE c.company_id = t.company_id AND c.trip_id = t.id AND c.picked_up_at IS NOT NULL AND c.deleted_at IS NULL
+          )) AS came
+        FROM trucking_trip t
+        WHERE t.company_id = ${companyId} AND t.deleted_at IS NULL AND t.order_sent_at IS NOT NULL AND ${inPeriod(sql`t.order_sent_at`, period)}
+      )
       SELECT haulier_customer_id::text AS haulier_id, count(*) AS sent,
-        count(*) FILTER (WHERE confirmed_at IS NOT NULL) AS confirmed,
-        count(*) FILTER (WHERE confirmed_at IS NULL AND rejected_at IS NOT NULL) AS rejected,
-        avg(extract(epoch FROM confirmed_at - order_sent_at) / 3600) FILTER (WHERE confirmed_at IS NOT NULL AND confirmed_at >= order_sent_at) AS hours
-      FROM trucking_trip
-      WHERE company_id = ${companyId} AND deleted_at IS NULL AND order_sent_at IS NOT NULL AND ${inPeriod(sql`order_sent_at`, period)}
-      GROUP BY 1`);
+        count(*) FILTER (WHERE confirmed_at IS NOT NULL OR rejected_at IS NOT NULL OR rejected_before OR confirmed_before) AS answered,
+        count(*) FILTER (WHERE confirmed_at IS NOT NULL OR confirmed_before) AS confirmed,
+        count(*) FILTER (WHERE (confirmed_at IS NULL AND rejected_at IS NOT NULL) OR rejected_before) AS rejected,
+        count(*) FILTER (WHERE confirmed_at IS NULL AND rejected_at IS NULL AND NOT rejected_before AND NOT confirmed_before AND NOT came AND planned_pickup_date < ${today}::date
+          AND (cancelled_at IS NULL OR (cancelled_at AT TIME ZONE ${TZ})::date >= planned_pickup_date)) AS no_answer,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM confirmed_at - order_sent_at) / 3600) FILTER (WHERE confirmed_at IS NOT NULL AND confirmed_at >= order_sent_at) AS hours
+      FROM o GROUP BY 1`);
     return out.map((r) => ({
       haulierId: String(r.haulier_id),
       sent: n(r.sent),
+      answered: n(r.answered),
       confirmed: n(r.confirmed),
       rejected: n(r.rejected),
+      noAnswer: n(r.no_answer),
       hoursToConfirm: r.hours === null || r.hours === undefined ? null : Number(r.hours),
     }));
   }
 
-  /** "Haulier did not come" exceptions raised in the period, per haulier that did not come (M4 · H10). */
+  /**
+   * "Haulier did not come" raised in the period, per haulier that did not come (M4 · H10): one per truck
+   * that did not come - a pick-up run missed is one no-show, not one per consignment on it - and only
+   * while its cause stays the haulier's: a manager who decides it was ours or the customer's takes it off
+   * the haulier's record (Test Council S9-08).
+   */
   async noShows(companyId: string, period: ReportPeriod): Promise<{ haulierId: string; n: number }[]> {
     const out = await rows(sql`
-      SELECT haulier_customer_id::text AS haulier_id, count(*) AS n FROM trucking_exception
-      WHERE company_id = ${companyId} AND deleted_at IS NULL AND kind = 'NO_SHOW' AND haulier_customer_id IS NOT NULL AND ${inPeriod(sql`created_at`, period)}
+      SELECT haulier_customer_id::text AS haulier_id, count(DISTINCT coalesce(trip_id, id)) AS n FROM trucking_exception
+      WHERE company_id = ${companyId} AND deleted_at IS NULL AND kind = 'NO_SHOW' AND cause = 'HAULIER' AND haulier_customer_id IS NOT NULL
+        AND ${inPeriod(sql`created_at`, period)}
       GROUP BY 1`);
     return out.map((r) => ({ haulierId: String(r.haulier_id), n: n(r.n) }));
   }
 
-  /** Trips cancelled or swapped in the period because the haulier let us down (cause HAULIER), per haulier. */
+  /**
+   * Trips cancelled or swapped in the period because the haulier let us down (cause HAULIER), per haulier.
+   * A trip with a "did not come" on it is counted there, not here too: one event, one failure (Test Council S9-10).
+   */
   async takenOff(companyId: string, period: ReportPeriod): Promise<{ haulierId: string; n: number }[]> {
     const out = await rows(sql`
-      SELECT haulier_customer_id::text AS haulier_id, count(*) AS n FROM trucking_trip
-      WHERE company_id = ${companyId} AND deleted_at IS NULL AND cancel_cause = 'HAULIER' AND ${inPeriod(sql`cancelled_at`, period)} GROUP BY 1`);
+      SELECT t.haulier_customer_id::text AS haulier_id, count(*) AS n FROM trucking_trip t
+      WHERE t.company_id = ${companyId} AND t.deleted_at IS NULL AND t.cancel_cause = 'HAULIER' AND ${inPeriod(sql`t.cancelled_at`, period)}
+        AND NOT EXISTS (
+          SELECT 1 FROM trucking_exception e
+          WHERE e.company_id = t.company_id AND e.trip_id = t.id AND e.kind = 'NO_SHOW' AND e.cause = 'HAULIER' AND e.deleted_at IS NULL
+        )
+      GROUP BY 1`);
     return out.map((r) => ({ haulierId: String(r.haulier_id), n: n(r.n) }));
   }
 
@@ -492,16 +564,28 @@ class ReportsRepository {
     ];
   }
 
-  /** Consignments delivered by the end of `monthEnd` whose POD is not in: the job cannot be billed (internal ones keep the month open). */
-  async podsOut(companyId: string, monthEnd: string): Promise<{ id: string; ref: string; jobNumber: string; customerName: string; deliveredOn: string; internal: boolean }[]> {
+  /**
+   * Consignments delivered by the end of `monthEnd` whose POD is not in, or in and not checked by our team yet (Test
+   * Council S11-11: since the POD check both stop the job's billing): the job cannot be billed (internal ones keep the
+   * month open). At most PODS_OUT_MAX of them; one more is read so a cut list can be said.
+   */
+  async podsOut(companyId: string, monthEnd: string): Promise<{ id: string; ref: string; jobNumber: string; customerName: string; deliveredOn: string; internal: boolean; podIn: boolean }[]> {
     const out = await rows(sql`
-      SELECT c.id, c.ref, c.job_number, c.customer_name, ${pragueDay(sql`c.delivered_at`)} AS delivered_on, c.internal
+      SELECT c.id, c.ref, c.job_number, c.customer_name, ${pragueDay(sql`c.delivered_at`)} AS delivered_on, c.internal, (c.pod_received_at IS NOT NULL) AS pod_in
       FROM trucking_consignment c
       WHERE c.company_id = ${companyId} AND c.deleted_at IS NULL AND c.cancelled_at IS NULL
-        AND c.delivered_at < ${dayEnd(monthEnd)} AND c.pod_received_at IS NULL
+        AND c.delivered_at < ${dayEnd(monthEnd)} AND (c.pod_received_at IS NULL OR c.pod_checked_at IS NULL)
       ORDER BY c.delivered_at, c.ref
-      LIMIT 500`);
-    return out.map((r) => ({ id: String(r.id), ref: String(r.ref), jobNumber: String(r.job_number ?? ""), customerName: String(r.customer_name ?? ""), deliveredOn: String(r.delivered_on), internal: r.internal === true }));
+      LIMIT ${PODS_OUT_MAX + 1}`);
+    return out.map((r) => ({
+      id: String(r.id),
+      ref: String(r.ref),
+      jobNumber: String(r.job_number ?? ""),
+      customerName: String(r.customer_name ?? ""),
+      deliveredOn: String(r.delivered_on),
+      internal: r.internal === true,
+      podIn: r.pod_in === true,
+    }));
   }
 
   /** Per week (Monday, Prague) of the period: delivered, on time of those promised, sell, cost and margin in CZK. */

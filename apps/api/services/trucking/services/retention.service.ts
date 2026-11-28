@@ -38,7 +38,8 @@ export async function clearPersonalData(now: Date = new Date(), companyId: strin
     if (!rows.length) break;
     await inTx(async (tx) => {
       await retentionRepository.allowHistoryScrub(tx);
-      for (const r of rows) {
+      // Read again under a lock: what is written back is the stop as it stands now (Test Council S10-10).
+      for (const r of await retentionRepository.lockContacts(tx, rows.map((x) => x.id))) {
         await retentionRepository.clearConsignment(tx, { id: r.id, pickup: withoutContact(r.pickup), delivery: withoutContact(r.delivery), avizace: avizaceWithoutContact(r.avizace) }, now);
         of(r.companyId).consignments++;
       }
@@ -63,7 +64,9 @@ export async function clearPersonalData(now: Date = new Date(), companyId: strin
     if (!trips.length) break;
     await inTx(async (tx) => {
       await retentionRepository.allowHistoryScrub(tx);
-      for (const trip of trips) {
+      // In id order, as every transaction takes several rows of one kind (services/lockOrder.ts; Review 4, B lock
+      // minor 3). The read hands them over so; sorted here too, so the order does not hang on that read.
+      for (const trip of [...trips].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
         await retentionRepository.clearTrip(tx, trip.id, now);
         of(trip.companyId).trips++;
       }

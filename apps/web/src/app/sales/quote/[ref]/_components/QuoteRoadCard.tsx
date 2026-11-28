@@ -10,7 +10,7 @@ import { TruckingField } from "@/app/trucking/_components/TruckingField";
 import { formatPostcode as formatPsc } from "@/lib/postcode";
 import { promisedLabel, type RateForm } from "@/app/trucking/_lib/rateCalculator";
 import { formatAmount as formatMoney } from "@/lib/money";
-import { rateFormToRoad, roadToRateForm } from "../../../_lib/roadQuote";
+import { rateFormToRoad, roadToRateForm, roadWithSite } from "../../../_lib/roadQuote";
 import type { QuoteRoadInput, QuoteRoadPricing } from "../../../_lib/types";
 import { LineBlock } from "./LineBlock";
 import { MiniButton } from "./QuoteButtons";
@@ -60,8 +60,8 @@ export const QuoteRoadCard = ({ road, customerId, pricing, problems, onChange, o
 
   const pickSite = (end: "from" | "to", siteId: string | undefined) => {
     const site = sites.find((s) => s.id === siteId);
-    if (end === "from") onChange({ ...road, fromSiteId: site?.id ?? null, fromPostcode: site ? sitePostcode(site) : road.fromPostcode });
-    else onChange({ ...road, toSiteId: site?.id ?? null, toPostcode: site ? sitePostcode(site) : road.toPostcode });
+    // The site's tail lift and its contact to call come with it, as on the Trucking booking form (Test Council S12-15).
+    onChange(roadWithSite(road, end, site, site ? sitePostcode(site) : ""));
   };
 
   const siteSelect = (end: "from" | "to") => (

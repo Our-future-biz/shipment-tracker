@@ -291,7 +291,9 @@ class SupplierTermsService {
       const digits = registerDigits(r.dic!)!;
       const entry = entries.find((e) => registerDigits(e.dic) === digits);
       if (!entry) {
-        out.push({ customerId: r.id, dic: r.dic!, result: "not_found", accounts: [], checkedOn: today });
+        // Not named in the answer (or named with a status the register does not document): nothing is written, so no
+        // day of a check is reported - the button said "checked" for it (Review 4, minor 1).
+        out.push({ customerId: r.id, dic: r.dic!, result: "not_found", accounts: [], checkedOn: null });
         continue;
       }
       if (r.roles.includes("haulier") && unsetHere(r)) {
@@ -309,8 +311,11 @@ class SupplierTermsService {
           // Not found in the register (not a VAT payer): what was kept here stays; else the register's accounts.
           bankAccounts: entry.status === "not_found" ? cur.bankAccounts : accounts,
         };
+        // An account the register added is the register's change, nobody's (Test Council S7-07): stamped as the manager who
+        // happened to press "Check" or approve an invoice, that manager was then refused as "who last changed the
+        // haulier's bank accounts" and could approve none of its invoices.
         const bankChange: BankChange | null = bankAccountAdded(cur.bankAccounts, terms.bankAccounts)
-          ? { at: new Date(), byUserId: by.userId, by: by.name, how: REGISTER_CONFIRMATION, confirmedBy: REGISTER_CONFIRMED_BY }
+          ? { at: new Date(), byUserId: null, by: REGISTER_CONFIRMED_BY, how: REGISTER_CONFIRMATION, confirmedBy: REGISTER_CONFIRMED_BY }
           : null;
         if (customer.roles.includes("haulier") && cur.paymentDays !== null && cur.currency) {
           await trucking._internalHaulierTermsSet({ customerId: r.id, terms: haulierTerms(terms), bankAccountsChange: sentChange(bankChange), byName: by.name });

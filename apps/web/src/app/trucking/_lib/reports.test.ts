@@ -4,6 +4,7 @@ import { periodRange } from "@/app/warehouse-concept/_components/kpi/kpiPeriod";
 import { claimsNote,
   affectedText,
   belowFloorText,
+  acceptedText,
   claimsText,
   daysText,
   departmentLines,
@@ -58,7 +59,9 @@ const haulier = (name: string, status: interfaces.HaulierStatus, trips: number):
   claimedCzk: 0,
   takenOff: 0,
   pickupOnTimePercent: null,
+  ordersSent: 0,
   ordersAnswered: 0,
+  ordersNoAnswer: 0,
   acceptedPercent: null,
   hoursToConfirm: null,
   noShows: 0,
@@ -138,6 +141,10 @@ describe("haulier scorecard", () => {
     expect(perKgText(null)).toBe("—");
     expect(claimsText(2, 4500)).toBe("2 · 4,500 CZK");
     expect(claimsText(0, 0)).toBe("—");
+    // Test Council S9-Q2: a haulier that ignores five orders and confirms one no longer reads "100 % of 1".
+    expect(acceptedText({ acceptedPercent: 16.7, ordersAnswered: 1, ordersSent: 6 })).toMatch(/^16[.,]7\s?% · answered 1 of 6$/);
+    expect(acceptedText({ acceptedPercent: null, ordersAnswered: 0, ordersSent: 3 })).toBe("answered 0 of 3");
+    expect(acceptedText({ acceptedPercent: null, ordersAnswered: 0, ordersSent: 0 })).toBe("—");
   });
 });
 

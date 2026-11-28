@@ -114,7 +114,7 @@ describe("avizace", () => {
     expect(t.cs).toContain(c.ref);
     expect((await consignmentService.get(user, c.id)).avizaceNeeded).toBe(true);
     const d = await avizaceService.record(user, c.id, { channel: "PHONE", contact: "Eva Nováková", agreedFrom: null, agreedTo: null, note: "" });
-    expect(store.outbox.filter((o) => o.kind === "delivery_advice")).toEqual([expect.objectContaining({ payload: expect.objectContaining({ text: "By phone to Eva Nováková" }) })]);
+    expect(store.outbox.filter((o) => o.kind === "delivery_advice")).toEqual([expect.objectContaining({ payload: expect.objectContaining({ text: "By phone" }) })]);
     expect(d).toMatchObject({ avizaceNeeded: true, avizaceDone: true, avizace: { channel: "PHONE", contact: "Eva Nováková", by: "Jana Nováková" } });
     expect(eventsOf("avizace_recorded")).toHaveLength(1);
   });
@@ -122,8 +122,34 @@ describe("avizace", () => {
   it("gives the job's timeline and the history the agreed window in Prague time", async () => {
     const { c } = await seed();
     await avizaceService.record(user, c.id, { channel: "PHONE", contact: "Eva Nováková", agreedFrom: "2026-10-16T06:00:00Z", agreedTo: "2026-10-16T08:00:00Z", note: "" });
-    expect(outboxOf("delivery_advice")).toEqual([expect.objectContaining({ payload: { at: "2026-10-15T10:00:00.000Z", text: "By phone to Eva Nováková, window 16 Oct 2026, 08:00–10:00" } })]);
+    expect(outboxOf("delivery_advice")).toEqual([expect.objectContaining({ payload: { at: "2026-10-15T10:00:00.000Z", text: "By phone, window 16 Oct 2026, 08:00–10:00" } })]);
     expect(eventsOf("avizace_recorded")[0]!.payload).toMatchObject({ summary: "Delivery notice given by phone to Eva Nováková, window 16 Oct 2026, 08:00–10:00" });
+  });
+
+  it("a window agreed with the consignee after the order went out sends the order again before the pick-up (Test Council S8-04)", async () => {
+    const confirmedAt = new Date("2026-10-14T09:00:00Z");
+    const { c } = await seed({ status: "CONFIRMED", pickedUpAt: null, confirmedAt, confirmedBy: "Bravo dispatch" });
+    Object.assign(store.trips[0]!, { confirmedAt, confirmedVia: "LINK", status: "CONFIRMED" });
+    const d = await avizaceService.record(user, c.id, { channel: "PHONE", contact: "Eva Nováková", agreedFrom: "2026-10-16T08:00:00Z", agreedTo: "2026-10-16T10:00:00Z", note: "" });
+    expect(store.trips[0]).toMatchObject({ confirmedAt: null, status: "ORDERED", orderChanges: ["unloading window"] });
+    expect(d.status).toBe("ORDERED");
+    expect(d.needsAttention.some((r) => r.startsWith("Changed after the transport order was sent (unloading window)"))).toBe(true);
+    expect(outboxOf("stamp").map((r) => r.payload)).toContainEqual({ stamp: "confirmed", at: confirmedAt.toISOString(), voided: true });
+    // The same window recorded again (a second call to the consignee) changes nothing more.
+    Object.assign(store.trips[0]!, { orderChangedAt: null, orderChanges: [] });
+    await avizaceService.record(user, c.id, { channel: "SMS", contact: "Eva Nováková", agreedFrom: "2026-10-16T08:00:00Z", agreedTo: "2026-10-16T10:00:00Z", note: "" });
+    expect(store.trips[0]!.orderChangedAt ?? null).toBeNull();
+  });
+
+  it("after the pick-up the order cannot go out again: Needs attention says to tell the driver (Test Council S8-04)", async () => {
+    const { c } = await seed();
+    const d = await avizaceService.record(user, c.id, { channel: "PHONE", contact: "Eva Nováková", agreedFrom: "2026-10-16T08:00:00Z", agreedTo: "2026-10-16T10:00:00Z", note: "" });
+    expect(store.trips[0]!.orderChangedAt ?? null).toBeNull();
+    expect(d.needsAttention).toContain("Unloading window agreed after the pick-up is not on the haulier's order: tell the driver");
+    // A notice without a window says nothing of the order.
+    const plain = await seed();
+    const p = await avizaceService.record(user, plain.c.id, { channel: "PHONE", contact: "Eva Nováková", agreedFrom: null, agreedTo: null, note: "" });
+    expect(p.needsAttention.join(" ")).not.toContain("tell the driver");
   });
 
   it("an FTL trip warns while its delivery needs an avizace not recorded", async () => {
@@ -195,6 +221,68 @@ describe("exceptions", () => {
     return tripB;
   };
   const noShow = () => exception({ kind: "NO_SHOW", pieces: null, amount: null, description: "Nobody came by 12:00" });
+
+  // Test Council S9-04: when a truck does not come, getting another one first is the natural order. A no-show recorded
+  // after the swap landed on the replacement haulier's scorecard - or was refused with "send the transport order first".
+  const takenOff = (tripA: { id: string }) => Object.assign(store.trips.find((t) => t.id === tripA.id)!, { cancelledAt: new Date("2026-10-15T09:00:00Z"), cancelCause: "HAULIER", status: "CANCELLED" });
+
+  it("a no-show recorded after the swap names the haulier that was taken off, not its replacement (Test Council S9-04)", async () => {
+    const { c, trip } = await seed({ status: "ORDERED", pickedUpAt: null });
+    Object.assign(store.trips[0]!, { cancelledConsignmentId: c.id });
+    takenOff(trip!);
+    // Right after the swap the consignment has no trip: it was "No haulier was ordered to come: send the transport order first".
+    Object.assign(store.consignments.find((x) => x.id === c.id)!, { tripId: null, status: "BOOKED" });
+    expect(await exceptionService.noShowChoiceOf(user, c.id)).toEqual({
+      refusal: null,
+      trips: [{ tripId: trip!.id, ref: "LCZ2026000001", haulierName: "Bravo Trans", day: "2026-10-16", live: false, cancelledAt: "2026-10-15T09:00:00.000Z" }],
+    });
+    const e = await exceptionService.create(user, c.id, noShow());
+    expect(e).toMatchObject({ kind: "NO_SHOW", tripId: trip!.id, haulierCustomerId: HAULIER });
+    expect(eventsOf("exception_created").at(-1)!.payload).toMatchObject({ summary: expect.stringContaining("Haulier did not come (Bravo Trans, LCZ2026000001)") });
+    // One per truck (S9-08): the same no-show is not recorded twice.
+    await expect(exceptionService.create(user, c.id, noShow())).rejects.toMatchObject({ code: "failed_precondition", message: "The haulier that did not come is already recorded for this consignment" });
+  });
+
+  it("with the replacement's order out too, the dispatcher says which of the two did not come; neither is guessed (Test Council S9-04)", async () => {
+    const { c, trip } = await seed({ status: "ORDERED", pickedUpAt: null });
+    Object.assign(store.trips[0]!, { cancelledConsignmentId: c.id });
+    takenOff(trip!);
+    const tripB = await swapToB(c, trip!);
+    const choice = await exceptionService.noShowChoiceOf(user, c.id);
+    expect(choice.trips.map((t) => [t.haulierName, t.live])).toEqual([
+      ["Charlie Sped", true],
+      ["Bravo Trans", false],
+    ]);
+    await expect(exceptionService.create(user, c.id, noShow())).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: "Say which haulier did not come: Charlie Sped (LCZ2026000002) or Bravo Trans (LCZ2026000001, taken off)",
+    });
+    const e = await exceptionService.create(user, c.id, { ...noShow(), tripId: trip!.id });
+    expect(e).toMatchObject({ tripId: trip!.id, haulierCustomerId: HAULIER });
+    // A is recorded: now only B can still be named, and is taken without asking.
+    const second = await exceptionService.create(user, c.id, noShow());
+    expect(second).toMatchObject({ tripId: tripB.id, haulierCustomerId: HAULIER_B });
+    await expect(exceptionService.create(user, c.id, { ...noShow(), tripId: trip!.id })).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
+  it("once the replacement has loaded, the haulier taken off before can still be recorded; the one that loaded cannot (Test Council S9-04)", async () => {
+    const { c, trip } = await seed({ status: "ORDERED", pickedUpAt: null });
+    Object.assign(store.trips[0]!, { cancelledConsignmentId: c.id });
+    takenOff(trip!);
+    await swapToB(c, trip!);
+    Object.assign(store.consignments.find((x) => x.id === c.id)!, { pickedUpAt: new Date("2026-10-16T08:00:00Z"), status: "PICKED_UP" });
+    const e = await exceptionService.create(user, c.id, noShow());
+    expect(e).toMatchObject({ tripId: trip!.id, haulierCustomerId: HAULIER });
+  });
+
+  it("nobody ordered: says so, and no longer sends the dispatcher to send the next haulier's order first (Test Council S9-04)", async () => {
+    const { c } = await seed({ status: "PLANNED", pickedUpAt: null });
+    Object.assign(store.trips[0]!, { orderSentAt: null, status: "DRAFT" });
+    await expect(exceptionService.create(user, c.id, noShow())).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "No haulier was ordered to come for this consignment: a no-show needs a transport order that was sent",
+    });
+  });
 
   it("a claim for a no-show never goes against the replacement haulier: after the swap it is refused, and nothing is filed or held (S9-01)", async () => {
     const { c, trip } = await seed({ status: "ORDERED", pickedUpAt: null });
@@ -373,6 +461,44 @@ describe("exceptions", () => {
     expect(eventsOf("exception_decided").at(-1)!.payload).toMatchObject({ summary: expect.stringContaining("the haulier is paid 400 CZK extra on LCZ2026000001") });
   });
 
+  // Test Council S11-06: 10,000 typed for 1,000 could not be corrected or removed.
+  it("a manager puts the haulier's extra right or takes it back, with a reason, while the trip's invoice is not approved", async () => {
+    vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValue([]);
+    const { c, trip } = await seed();
+    const e = await exceptionService.create(user, c.id, exception({ kind: "WAITING_TIME", pieces: null, waitingMinutes: 95, amount: 600 }));
+    await exceptionService.decide(manager, e.id, decide("CHARGE_CUSTOMER", { haulierExtra: 10_000 }));
+    await expect(exceptionService.changeHaulierExtra(user, e.id, { amount: 1000, reason: "Typed a zero too many" })).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(exceptionService.changeHaulierExtra(manager, e.id, { amount: 1000, reason: "" })).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(exceptionService.changeHaulierExtra(manager, e.id, { amount: 10_000, reason: "The same" })).rejects.toMatchObject({ code: "failed_precondition" });
+    store.outbox = [];
+    const changed = await exceptionService.changeHaulierExtra(manager, e.id, { amount: 1000, reason: "Typed a zero too many" });
+    expect(changed.haulierExtra).toEqual({ amount: 1000, currency: "CZK" });
+    expect(store.trips[0]!.extras).toEqual([expect.objectContaining({ exceptionId: e.id, amount: 1000 })]);
+    const buying = outboxOf("costs").find((r) => (r.payload as { sourceRef: string }).sourceRef === `trucking:trip:${trip.id}`)!.payload as { buying: { chargeCode: string; amount: number }[] };
+    expect(buying.buying).toEqual([expect.objectContaining({ chargeCode: "waiting_time", amount: 1000 })]);
+    expect(eventsOf("exception_decided").at(-1)!.payload).toMatchObject({ reason: "Typed a zero too many", summary: expect.stringContaining("changed from 10000 to 1000 CZK") });
+
+    // Once the trip is on an approved haulier invoice the money is settled by a credit note.
+    vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValueOnce([{ targetKind: "TRIP", targetId: trip.id, invoiceId: "i", invoiceNumber: "FV-1", status: "APPROVED" }]);
+    await expect(exceptionService.changeHaulierExtra(manager, e.id, { amount: 500, reason: "Again" })).rejects.toMatchObject({ message: expect.stringContaining("approved haulier invoice FV-1") });
+
+    const none = await exceptionService.changeHaulierExtra(manager, e.id, { amount: null, reason: "The haulier waived it" });
+    expect(none.haulierExtra).toBeNull();
+    expect(store.trips[0]!.extras).toEqual([]);
+    await expect(exceptionService.changeHaulierExtra(manager, e.id, { amount: 100, reason: "Back again" })).rejects.toMatchObject({ message: "No haulier extra is paid on this exception" });
+  });
+
+  // Test Council S11-05: two extras decided in the same moment each wrote "the old list + mine", and one was lost.
+  it("writes an extra on the trip as it was read: one decided on a trip changed meanwhile is a conflict, never a lost extra", async () => {
+    vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValue([]);
+    const { c } = await seed();
+    const e = await exceptionService.create(user, c.id, exception({ kind: "WAITING_TIME", pieces: null, waitingMinutes: 95, amount: 600 }));
+    const { tripRepository } = await import("../repositories/trip.repository");
+    const update = vi.mocked(tripRepository.update);
+    await exceptionService.decide(manager, e.id, decide("ABSORB", { haulierExtra: 400 }));
+    expect(update.mock.calls.at(-1)![4]).toMatchObject({ live: true, version: expect.any(Number) });
+  });
+
   it("pays the haulier extra only for waiting, a redelivery, a failed delivery or other", async () => {
     const { c } = await seed();
     const e = await exceptionService.create(user, c.id, exception());
@@ -393,7 +519,7 @@ describe("exceptions", () => {
   it("an open exception keeps the job from Billing; closing the last one makes it ready to bill", async () => {
     const { c } = await seed({ deliveredAt: new Date("2026-10-15T08:00:00Z"), status: "DELIVERED" });
     const e = await exceptionService.create(user, c.id, exception());
-    const d = await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN" });
+    const d = await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN", reason: "Paper CMR kept in the office" });
     expect(d.status).toBe("POD_RECEIVED");
     expect(outboxOf("billing")).toEqual([]);
     await exceptionService.decide(manager, e.id, decide("ABSORB"));

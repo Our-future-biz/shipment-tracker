@@ -15,11 +15,14 @@ import { useInvoiceCandidates, type HaulierInvoiceCreate, type InvoiceCandidate 
 import { normaliseBankAccount } from "../../_lib/bankAccounts";
 import { CURRENCIES } from "../../_lib/hauliers";
 import {
+  BLIND_ENTRY,
   TARGET_KIND_LABELS,
   convertedLine,
   differenceText,
+  entryHint,
   entryProblems,
   entrySummary,
+  grossRounding,
   lineDifference,
   ourDueDay,
   paperWarnings,
@@ -54,9 +57,10 @@ interface HaulierInvoiceEntryModalProps {
 }
 
 // Enter a haulier's invoice: the haulier, the trips and partner deliveries it bills (ticked from
-// what is not yet on an approved invoice), the amount of each typed from the paper with its
-// difference shown live, the header (number, dates, totals, bank account) and its copy. Nothing is
-// filled in for the user: "exact match" means the paper says what we expect (Owl Council 3, H2).
+// what is not yet on an approved invoice), the amount of each typed from the paper, the header
+// (number, dates, totals, bank account) and its copy. Nothing is filled in for the user: "exact
+// match" means the paper says what we expect (Owl Council 3, H2). For the pilot the entry is blind
+// (Test Council S6-Q4 (b)): what we expect and the differences are shown only once it is saved.
 // Our due date counts the haulier's agreed days from the day we received the invoice (D12).
 export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEntryModalProps) => {
   const { hauliers } = useHauliers();
@@ -129,7 +133,8 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
     }
   };
 
-  const columns = [
+  const rounding = grossRounding(header);
+  const allColumns = [
     { key: "kind", title: "Kind", render: (_: unknown, t: InvoiceCandidate) => TARGET_KIND_LABELS[t.kind] },
     { key: "ref", title: "Trip / leg", render: (_: unknown, t: InvoiceCandidate) => <span className={`${REF} font-semibold`}>{t.ref}</span> },
     { key: "date", title: "Date", render: (_: unknown, t: InvoiceCandidate) => formatDate(t.date) },
@@ -190,6 +195,8 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
       },
     },
   ];
+  // Blind entry (Test Council S6-Q4 (b)): what we expect and the live difference are not shown while typing.
+  const columns = BLIND_ENTRY ? allColumns.filter((c) => c.key !== "expected" && c.key !== "difference") : allColumns;
 
   return (
     <Modal open title="Enter haulier invoice" okText="Save invoice" okButtonProps={{ disabled: problems.length > 0 }} confirmLoading={busy} onOk={handleOk} onCancel={onClose} destroyOnHidden width={1080}>
@@ -228,22 +235,16 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
 
         {lines.length > 0 && (
           <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-[13px]">
-            <span>
-              Expected <b>{formatMoney(summary.expected, header.currency)}</b>
-            </span>
+            {!BLIND_ENTRY && (
+              <span>
+                Expected <b>{formatMoney(summary.expected, header.currency)}</b>
+              </span>
+            )}
             <span>
               Invoiced <b>{formatMoney(summary.invoiced, header.currency)}</b>
             </span>
-            {typedAll && !summary.converted && <span className={diffClass(summary.difference)}>Difference {differenceText(summary.difference, header.currency)}</span>}
-            <span className={`ml-auto ${HINT}`}>
-              {!typedAll
-                ? "Type each amount and the net total from the invoice"
-                : summary.converted
-                  ? `${summary.converted === 1 ? "A line is" : `${summary.converted} lines are`} priced in EUR: matched at the ČNB rate of the DUZP when saved (within 1 CZK of rounding)`
-                  : summary.exact
-                    ? "Exact match — approved by itself once saved, unless something below holds it or the haulier is blocked"
-                    : "Not an exact match — it will wait for a manager's approval with a reason"}
-            </span>
+            {!BLIND_ENTRY && typedAll && !summary.converted && <span className={diffClass(summary.difference)}>Difference {differenceText(summary.difference, header.currency)}</span>}
+            <span className={`ml-auto ${HINT}`}>{entryHint(summary, typedAll)}</span>
           </div>
         )}
 
@@ -272,7 +273,7 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
           <TruckingField label="VAT">
             <DecimalInput aria-label="VAT amount" min={0} value={header.vatAmount} onChange={(v) => setH("vatAmount", v ?? null)} className="w-full" />
           </TruckingField>
-          <TruckingField label="Gross total">
+          <TruckingField label="Gross total" hint={rounding !== 0 ? `Rounded on the invoice by ${differenceText(rounding, header.currency)}` : undefined}>
             <DecimalInput aria-label="Gross total" min={0} value={effectiveHeader.totalGross} onChange={(v) => setH("totalGross", v ?? null)} className="w-full" />
           </TruckingField>
           <div className="col-span-2">

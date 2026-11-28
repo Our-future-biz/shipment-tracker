@@ -236,6 +236,8 @@ export type QuoteRoadInput = interfaces.QuoteRoadInput;
 export interface QuoteRoadPricing {
   ratedAt: string; serviceLevel: ServiceLevelCode; serviceLabel: string;
   promisedDate: string | null; promisedTime: string | null; promiseNote: string;
+  // The sell list prices fuel by the monthly index: the printed fuel clause is true (Test Council S12-12). Absent on older pricings.
+  fuelByIndex?: boolean;
   sell: { tariffId: string; tariffName: string; tariffVersionId: string; versionNo: number; currency: "CZK" | "EUR"; total: number; totalCzk: number };
   buy: { haulierCustomerId: string; haulierName: string; tariffVersionId: string; versionNo: number; currency: "CZK" | "EUR"; total: number; totalCzk: number; preferred: boolean } | null;
 }

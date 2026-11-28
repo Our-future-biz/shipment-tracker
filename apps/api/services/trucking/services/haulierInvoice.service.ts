@@ -13,6 +13,7 @@ import { tripRepository } from "../repositories/trip.repository";
 import { legRepository } from "../repositories/leg.repository";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { exceptionRepository } from "../repositories/exception.repository";
+import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
 import { truckingOutboxRepository, type TruckingOutboxInput } from "../repositories/truckingOutbox.repository";
 import { appendEvent } from "../repositories/event.repository";
 import { truckingDocumentBucket } from "../storage/documentBucket";
@@ -72,6 +73,10 @@ import {
   vatCheckRefusal,
   ourDueDate,
   paperHolds,
+  paperPayReasons,
+  sameAsSaved,
+  AMOUNTS_CORRECTED,
+  amountsChanged,
   podHolds,
   vatRegimeHolds,
   type CleanInvoice,
@@ -242,12 +247,20 @@ const NO_EXTRAS: ReadExtras = { claims: new Map(), credited: new Map(), notes: n
 /** The consignments an invoice's lines delivered, each once. */
 function proofsOfLines(proofs: Map<string, PodProof[]>, lines: Pick<TruckingHaulierInvoiceLineRecord, "targetKind" | "targetId">[]): PodProof[] {
   const byRef = new Map<string, PodProof>();
-  for (const l of lines) for (const p of proofs.get(targetKey(l.targetKind, l.targetId)) ?? []) byRef.set(p.ref, p);
+  // A consignment may be on two lines: its pick-up run (proven by the gate-in) and its delivery (by the POD) - both are kept.
+  for (const l of lines) for (const p of proofs.get(targetKey(l.targetKind, l.targetId)) ?? []) byRef.set(`${p.pickup ? "pickup" : "pod"}:${p.ref}`, p);
   return [...byRef.values()];
 }
 
-/** What the credit notes give back on each target, approved or still on their way (not rejected). */
-const givenBack = (credited: Map<string, TargetCredits>) => new Map([...credited].map(([key, c]) => [key, round2(c.approved + c.open)]));
+/**
+ * What APPROVED credit notes give back on each target. One only entered and still waiting for a manager gives nothing
+ * back yet (Test Council S7-13): it used to clear "credit owed" and "Do not pay yet" at once, the invoice was paid in
+ * full, and when the note was rejected the money was owed again on an invoice already paid.
+ */
+const givenBack = (credited: Map<string, TargetCredits>) => new Map([...credited].map(([key, c]) => [key, round2(c.approved)]));
+
+/** What credit notes entered but not approved yet would give back on each target (said beside the credit owed). */
+const waitingBack = (credited: Map<string, TargetCredits>) => new Map([...credited].map(([key, c]) => [key, round2(c.open)]));
 
 /**
  * An approved invoice's lines with their claims now: open in the job's claims file, and owed back - accepted since the
@@ -258,6 +271,8 @@ function lineClaimStates(
   claims: ReadClaims,
   credited: Map<string, number>,
   decision?: { action: string } | null,
+  /** What credit notes still waiting for approval would give back, by target (Test Council S7-13) */
+  waiting: Map<string, number> = new Map(),
 ): LineClaimState[] | null {
   if (claims === null) return null;
   return lines.map((l) => {
@@ -273,6 +288,7 @@ function lineClaimStates(
       owed: creditOwed(round2(accepted + claimedBack), l.claimed, credited.get(targetKey(l.targetKind, l.targetId)) ?? 0),
       currency: l.currency,
       claimedBack,
+      waiting: waiting.get(targetKey(l.targetKind, l.targetId)) ?? 0,
     };
   });
 }
@@ -287,7 +303,10 @@ function toInvoice({ invoice: r, lines }: StoredInvoice, profile: HaulierProfile
   const party = identityOf(r);
   const blockReasons = credit ? [] : open ? invoiceBlockReasons(profile, r.bankAccount, party) : r.blockReasons;
   const status = currentStatus(r.status, r.totalNet, lines.map(matchLineOf), blockReasons);
-  const claimStates = r.status === "APPROVED" && !credit ? lineClaimStates(lines, extras.claims, givenBack(extras.credited), r.differenceDecision) : [];
+  const claimStates = r.status === "APPROVED" && !credit ? lineClaimStates(lines, extras.claims, givenBack(extras.credited), r.differenceDecision, waitingBack(extras.credited)) : [];
+  // An invoice approved before its VAT id and country were kept (trucking migration 0019) is read by those a manager
+  // approved the haulier with, not as a Czech payer's for ever (Test Council S7-23); none kept either = the strict reading.
+  const payParty = party ? stricterIdentity(party, approvedIdentity(profile)) : approvedIdentity(profile);
   // The POD and the delivery exceptions as they are now, not as on the day the invoice was typed (Test Council S6-01).
   const proofs = credit ? [] : proofsOfLines(extras.proofs, lines);
   const savedHolds = r.holdReasons ?? [];
@@ -333,13 +352,18 @@ function toInvoice({ invoice: r, lines }: StoredInvoice, profile: HaulierProfile
     payReasons:
       r.status === "APPROVED" && !r.paidOn && !credit
         ? [
-            ...paymentReasons(profile, r.bankAccount, stricterIdentity(party, approvedIdentity(profile)), businessDay(new Date())),
+            ...paymentReasons(profile, r.bankAccount, payParty, businessDay(new Date())),
             ...claimPayReasons(claimStates),
             ...podPayReasons(proofs, savedHolds),
             ...(screened ? [screened] : []),
+            // One approved before the copy and the DUZP were asked for (Test Council S6-09 (b)).
+            ...paperPayReasons({ hasCopy: !!r.fileStorageKey, duzp: r.duzp, vatPayer: vatPayer(payParty) }),
           ]
         : [],
-    creditOwed: (claimStates ?? []).filter((c) => c.owed > 0).map((c) => ({ ref: c.ref, amount: c.owed, currency: c.currency as "CZK" | "EUR" })),
+    // What a credit note is still to be ENTERED for: a note waiting for approval is entered already, so it counts here.
+    creditOwed: (claimStates ?? [])
+      .map((c) => ({ ref: c.ref, amount: round2(c.owed - (c.waiting ?? 0)), currency: c.currency as "CZK" | "EUR" }))
+      .filter((c) => c.amount > 0),
     approval: r.approvedAt ? { byName: r.approvedBy ?? "", at: r.approvedAt.toISOString(), reason: r.approvalReason ?? "" } : null,
     differenceDecision: r.differenceDecision ?? null,
     pohodaExportedAt: r.pohodaExportedAt ? r.pohodaExportedAt.toISOString() : null,
@@ -508,7 +532,15 @@ class HaulierInvoiceService {
    * Each line's trip or partner delivery: the haulier's, done, priced in the invoice's currency - or in EUR on a CZK invoice,
    * turned into CZK at the ČNB rate of `rateDay` (Owl Council 3, F7); expected = cost − claims accepted.
    */
-  private async resolve(companyId: string, haulierId: string, currency: "CZK" | "EUR", lines: HaulierInvoiceLineInput[], rateDay: string): Promise<ResolvedLine[]> {
+  private async resolve(
+    companyId: string,
+    haulierId: string,
+    currency: "CZK" | "EUR",
+    lines: HaulierInvoiceLineInput[],
+    rateDay: string,
+    /** Read before a transaction by its caller: the claims files (Shipments) and the ČNB rate are not asked under a lock (services/lockOrder.ts) */
+    known?: { claims: Map<string, TargetClaims>; rate: number | null },
+  ): Promise<ResolvedLine[]> {
     const tripIds = lines.filter((l) => l.targetKind === "TRIP").map((l) => l.targetId);
     const legIds = lines.filter((l) => l.targetKind === "PARTNER_LEG").map((l) => l.targetId);
     const [trips, legs] = await Promise.all([tripRepository.findMany(companyId, tripIds), legRepository.findMany(companyId, legIds)]);
@@ -516,7 +548,7 @@ class HaulierInvoiceService {
     const tripOf = new Map(trips.map((t) => [t.id, t]));
     const legOf = new Map(legs.map((l) => [l.id, l]));
     const consignmentOf = new Map(consignments.map((c) => [c.id, c]));
-    const claims = await haulierClaims.claimsFor(companyId, lines.map((l) => ({ kind: l.targetKind, id: l.targetId })));
+    const claims = known?.claims ?? (await haulierClaims.claimsFor(companyId, lines.map((l) => ({ kind: l.targetKind, id: l.targetId }))));
 
     const read = lines.map((input, i) => {
       const n = i + 1;
@@ -550,7 +582,7 @@ class HaulierInvoiceService {
       if (buy.currency !== currency && !(currency === "CZK" && buy.currency === "EUR")) throw bad(`Line ${n}: ${ref} is priced in ${buy.currency}; enter it on a ${buy.currency} invoice`);
       return { input, ref, buy, repriced, proof };
     });
-    const rate = read.some((r) => r.buy.currency !== currency) ? await this.czkRate(rateDay) : null;
+    const rate = read.some((r) => r.buy.currency !== currency) ? (known?.rate ?? (await this.czkRate(rateDay))) : null;
     return read.map(({ input, ref, buy, repriced, proof }) => {
       // Only an accepted claim is taken off; an open one holds the payment (D15). Both in the price's currency.
       const accepted = round2(claims.get(input.targetId)?.accepted ?? 0);
@@ -590,8 +622,9 @@ class HaulierInvoiceService {
   /**
    * What the lines' payment waits for (Owl Council 3, D12): the POD of each consignment a line's
    * target delivered - an FTL trip's one, an LTL delivery run's, a partner delivery's - in and checked
-   * by our team, and none of their delivery exceptions open. A pick-up run or a line haul ends at our
-   * warehouse: its gate-in is the proof, and it waits for nothing here.
+   * by our team, and none of their delivery exceptions open. A pick-up run ends at our warehouse: it
+   * waits for the warehouse's gate-in of every consignment it carried, never for the haulier's own
+   * "Arrived" (Test Council S6-02). A line haul cannot leave before the gate-in and waits for nothing here.
    */
   private async proofHolds(companyId: string, resolved: ResolvedLine[]): Promise<string[]> {
     const lines = resolved.map((r) => ({ targetKind: r.input.targetKind, targetId: r.input.targetId }));
@@ -611,23 +644,46 @@ class HaulierInvoiceService {
     const [trips, partnerLegs] = await Promise.all([tripRepository.findMany(companyId, tripIds), legRepository.findMany(companyId, legIds)]);
     const ftl = trips.filter((t) => t.kind === "FTL").map((t) => t.id);
     const deliveryRuns = trips.filter((t) => t.kind === "DELIVERY_RUN").map((t) => t.id);
+    // Only a live pick-up run is read: a cancelled one is never invoiced as a run.
+    const pickupRuns = trips.filter((t) => t.kind === "PICKUP_RUN" && !t.cancelledAt).map((t) => t.id);
+    const runs = [...deliveryRuns, ...pickupRuns];
     const [ftlConsignments, runLegs] = await Promise.all([
       consignmentRepository.findByTrips(companyId, ftl),
-      deliveryRuns.length ? legRepository.forTrips(companyId, deliveryRuns) : Promise.resolve([]),
+      runs.length ? legRepository.forTrips(companyId, runs) : Promise.resolve([]),
     ]);
     const delivered = new Map<string, Set<string>>();
     const add = (key: string, consignmentId: string) => delivered.set(key, (delivered.get(key) ?? new Set<string>()).add(consignmentId));
     for (const c of ftlConsignments) if (c.tripId) add(targetKey("TRIP", c.tripId), c.id);
     for (const l of runLegs) if (l.kind === "DELIVERY" && l.tripId) add(targetKey("TRIP", l.tripId), l.consignmentId);
     for (const l of partnerLegs) add(targetKey("PARTNER_LEG", l.id), l.consignmentId);
+    // What each pick-up run brought to our warehouse (Test Council S6-02): proven by the gate-in, not by a POD.
+    const pickedUp = runLegs.filter((l) => l.kind === "PICKUP" && !!l.tripId && pickupRuns.includes(l.tripId));
     const known = new Map(ftlConsignments.map((c) => [c.id, c]));
-    const others = [...new Set([...delivered.values()].flatMap((ids) => [...ids]))].filter((id) => !known.has(id));
+    const others = [...new Set([...[...delivered.values()].flatMap((ids) => [...ids]), ...pickedUp.map((l) => l.consignmentId)])].filter((id) => !known.has(id));
     for (const c of others.length ? await consignmentRepository.findMany(companyId, others) : []) known.set(c.id, c);
     const live = [...known.values()].filter((c) => !c.cancelledAt);
     if (!live.length) return new Map();
-    const open = await exceptionRepository.openCounts(companyId, live.map((c) => c.id));
-    const proofOf = new Map(live.map((c): [string, PodProof] => [c.id, { ref: c.ref, podReceivedAt: c.podReceivedAt, podCheckedAt: c.podCheckedAt, openExceptions: open.get(c.id) ?? 0 }]));
-    return new Map([...delivered].map(([key, ids]) => [key, [...ids].flatMap((id) => proofOf.get(id) ?? [])]));
+    const [open, openOnPickups, withFile] = await Promise.all([
+      exceptionRepository.openCounts(companyId, live.map((c) => c.id)),
+      exceptionRepository.openOnLegs(companyId, pickedUp.map((l) => l.id)),
+      // Which of them have a POD file on record: a manager's stamp without one holds the invoice (Test Council S6-Q2 (c)).
+      truckingDocumentRepository.withPod(companyId, live.filter((c) => c.podReceivedAt).map((c) => c.id)),
+    ]);
+    const liveOf = new Map(live.map((c) => [c.id, c]));
+    const proofOf = new Map(
+      live.map((c): [string, PodProof] => [
+        c.id,
+        { ref: c.ref, podReceivedAt: c.podReceivedAt, podCheckedAt: c.podCheckedAt, openExceptions: open.get(c.id) ?? 0, noFile: !!c.podReceivedAt && !withFile.has(c.id) },
+      ]),
+    );
+    const out = new Map([...delivered].map(([key, ids]): [string, PodProof[]] => [key, [...ids].flatMap((id) => proofOf.get(id) ?? [])]));
+    for (const l of pickedUp) {
+      const c = liveOf.get(l.consignmentId);
+      if (!c) continue;
+      const key = targetKey("TRIP", l.tripId!);
+      out.set(key, [...(out.get(key) ?? []), { ref: c.ref, podReceivedAt: c.podReceivedAt, podCheckedAt: c.podCheckedAt, openExceptions: openOnPickups.get(l.id) ?? 0, pickup: { gateInAt: c.gateInAt } }]);
+    }
+    return out;
   }
 
   /** The jobs sharing a target's cost and its price (for the real cost on approval). */
@@ -873,6 +929,9 @@ class HaulierInvoiceService {
     const haulierId = input.haulierCustomerId;
     const { name: haulierName, party: read } = await this.haulier(haulierId);
     const clean = cleanInvoiceInput(input);
+    // The VAT register read now, as at an approval (Test Council S7-08): a haulier outside the nightly run - none of its
+    // invoices open or unpaid - had its exact match held as "last checked more than 7 days ago". Out of reach, the stored check decides.
+    await refreshHaulierVat([haulierId]);
     const profile = await this.profile(companyId, haulierId);
     // The stricter of today's VAT id and country and those a manager approved the haulier with (Test Council S7-03).
     const party = ruledParty(read, profile);
@@ -940,6 +999,16 @@ class HaulierInvoiceService {
     if (cur.invoice.kind === "CREDIT_NOTE") return this.saveCredit(actor, await this.load(companyId, cur.invoice.creditsInvoiceId!), input, cur);
     const haulierId = cur.invoice.haulierCustomerId;
     const clean = cleanInvoiceInput(input);
+    // "Check again": nothing a person typed is changed and no copy comes with it, so whoever pressed it entered nothing (Test Council S6-08).
+    const unchanged = !(input.fileName && input.fileBase64) && sameAsSaved(clean, { ...cur.invoice, statedDueDate: cur.invoice.statedDueDate ?? null, receivedOn: cur.invoice.receivedOn ?? null }, cur.lines);
+    // An invoice from before the day received was kept (trucking migration 0018), saved again without one: it stays without,
+    // and its due date stays the printed one - never the day of this save plus the agreed days (Test Council S6-09 (a)).
+    const noReceivedDay = !cur.invoice.receivedOn && !input.receivedOn;
+    // An amount changed after the first save - now, or in an earlier save of this invoice - never approves itself: the page
+    // has shown what we expect (Review 4, M2). The hold stays through "Check again" until a manager approves or rejects.
+    const corrected = amountsChanged(clean, cur.invoice, cur.lines) || (cur.invoice.holdReasons ?? []).includes(AMOUNTS_CORRECTED);
+    // The VAT register read now, as on entry and at an approval (Test Council S7-08).
+    await refreshHaulierVat([haulierId]);
     const profile = await this.profile(companyId, haulierId);
     const resolved = await this.resolve(companyId, haulierId, clean.currency, clean.lines, rateDayOf(clean));
     const read = await this.vatParty(haulierId);
@@ -954,9 +1023,15 @@ class HaulierInvoiceService {
       profile,
       clean,
       resolved,
-      [actor.userID || null, cur.invoice.createdByUserId, ...cur.invoice.enteredByUserIds],
+      [unchanged ? null : actor.userID || null, cur.invoice.createdByUserId, ...cur.invoice.enteredByUserIds],
       party,
-      [...identityHolds(read, approvedIdentity(profile)), ...(await this.proofHolds(companyId, resolved)), ...papers, ...(await screeningHolds(haulierId, cur.invoice.haulierName))],
+      [
+        ...identityHolds(read, approvedIdentity(profile)),
+        ...(await this.proofHolds(companyId, resolved)),
+        ...papers,
+        ...(await screeningHolds(haulierId, cur.invoice.haulierName)),
+        ...(corrected ? [AMOUNTS_CORRECTED] : []),
+      ],
     );
     const by = await userName(actor.userID);
     const approved = match.status === "APPROVED";
@@ -971,7 +1046,7 @@ class HaulierInvoiceService {
         const { lines: _lines, ...header } = clean;
         const row = await haulierInvoiceRepository.update(tx, companyId, cur.invoice.id, input.version, EDITABLE, {
           ...header,
-          ...dueDates(clean, profile),
+          ...(noReceivedDay ? { dueDate: clean.dueDate ?? cur.invoice.dueDate, statedDueDate: clean.dueDate ?? cur.invoice.statedDueDate ?? null, receivedOn: null } : dueDates(clean, profile)),
           ...identityValues(party),
           bankAccountPublished: published,
           status: match.status,
@@ -980,8 +1055,9 @@ class HaulierInvoiceService {
           difference: match.difference,
           ...this.autoApproval(match.status, actor),
           ...this.fileValues(file),
-          // Whoever saves it is one of those who entered it (the version read keeps two saves apart).
-          enteredByUserIds: savers(cur.invoice, actor.userID),
+          // Whoever changes it is one of those who entered it (the version read keeps two saves apart); a save that
+          // changes nothing - "Check again" - is no entry (Test Council S6-08).
+          enteredByUserIds: unchanged ? savers(cur.invoice) : savers(cur.invoice, actor.userID),
         });
         if (!row) throw APIError.aborted(INVOICE_CONFLICT);
         const lines = await haulierInvoiceRepository.replaceLines(tx, companyId, row.id, this.lineValues(resolved));
@@ -1038,6 +1114,13 @@ class HaulierInvoiceService {
       return { ...x, jobs, job: jobs.length === 1 ? jobs[0]! : null, shared: jobs.length !== 1, internal: jobs.some((j) => j.internal) };
     });
     const aboveRefs = new Map((await consignmentRepository.findMany(companyId, aboveJobs.flatMap((x) => x.jobs.map((j) => j.consignmentId)))).map((c) => [c.id, c.ref]));
+    // The jobs' claims files (Shipments) and the ČNB rate of a converted line are read here, just before the lock, and
+    // handed to the check under it: no other service is asked while the haulier's invoice lock is held (Trucking's one
+    // lock order, services/lockOrder.ts). The trips, their prices and the POD are still read under the lock; a claim
+    // decided in the moment between is caught as any claim decided after an approval is - "credit owed".
+    const lineInputs = cur.lines.map((l) => ({ targetKind: l.targetKind, targetId: l.targetId, invoiced: l.invoiced, note: l.note }));
+    const claimsRead = await haulierClaims.claimsFor(companyId, lineInputs.map((l) => ({ kind: l.targetKind, id: l.targetId })));
+    const rateRead = cur.lines.some((l) => l.rate) ? await this.czkRate(rateDayOf(cur.invoice)) : null;
     let profile: HaulierProfile | null = null;
     const owed = await inTx(async (tx) => {
       await haulierInvoiceRepository.lockHaulier(tx, companyId, haulierId);
@@ -1056,13 +1139,7 @@ class HaulierInvoiceService {
       if (actor.userID && (savers(cur.invoice).includes(actor.userID) || actor.userID === profile?.bankAccountsChangedByUserId)) {
         throw APIError.permissionDenied(FOUR_EYES);
       }
-      const now = await this.resolve(
-        companyId,
-        haulierId,
-        cur.invoice.currency,
-        cur.lines.map((l) => ({ targetKind: l.targetKind, targetId: l.targetId, invoiced: l.invoiced, note: l.note })),
-        rateDayOf(cur.invoice),
-      );
+      const now = await this.resolve(companyId, haulierId, cur.invoice.currency, lineInputs, rateDayOf(cur.invoice), { claims: claimsRead, rate: rateRead });
       if (figuresChanged(cur.lines, now)) throw APIError.failedPrecondition(FIGURES_CHANGED);
       // Held while a claim on its trips is open in the job's claims file (D15): answered there first.
       const claimsOpen = claimHolds(now.map((r) => ({ ref: r.ref, open: r.openClaims, currency: r.price?.currency ?? r.currency })));
@@ -1112,14 +1189,16 @@ class HaulierInvoiceService {
       const owed = await this.writeReal(tx, companyId, plans, cur.lines);
       // Recharged: a selling line on each customer job; claimed: a notice asks for the haulier's credit note (F8).
       const extra: TruckingOutboxInput[] = [];
-      for (const x of aboveJobs) {
+      // Consignments are written in id order (services/lockOrder.ts): the lines by their lowest consignment, the jobs of a line by id.
+      const firstJob = (x: (typeof aboveJobs)[number]) => x.jobs.map((j) => j.consignmentId).sort()[0] ?? "";
+      for (const x of [...aboveJobs].sort((a, b) => firstJob(a).localeCompare(firstJob(b)))) {
         const money = `${x.above.toFixed(2)} ${row.currency}`;
         if (difference?.action === "RECHARGE" && x.job) {
           const ref = aboveRefs.get(x.job.consignmentId) ?? x.line.targetRef;
           extra.push(owedTo(actor, x.job, "costs", rechargeCosts(x.line.id, ref, x.line.targetRef, row.invoiceNumber, x.above, row.currency, difference.chargeCode!)));
         }
         // A claim is noted on every job the line's cost is shared by (one credit note is asked for).
-        for (const job of difference?.action === "CLAIM" ? x.jobs : []) {
+        for (const job of difference?.action === "CLAIM" ? [...x.jobs].sort((a, b) => a.consignmentId.localeCompare(b.consignmentId)) : []) {
           const added = await consignmentRepository.addNotice(tx, companyId, job.consignmentId, {
             key: `difference:${x.line.id}`,
             code: "HAULIER_CREDIT",
@@ -1171,8 +1250,16 @@ class HaulierInvoiceService {
     // The VAT register read on the day paid (Owl Council 3, D14 (b)); out of reach, the manual rule decides.
     const registerRead = credit ? true : await refreshHaulierVat([cur.invoice.haulierCustomerId]);
     const extras = credit ? NO_EXTRAS : await this.readExtras(companyId, [cur]);
-    const claims = lineClaimStates(cur.lines, extras.claims, givenBack(extras.credited), cur.invoice.differenceDecision);
-    const reasons = credit ? [] : [...(await this.payStops(companyId, cur, day)), ...claimPayReasons(claims), ...podPayReasons(proofsOfLines(extras.proofs, cur.lines), cur.invoice.holdReasons ?? [])];
+    const claims = lineClaimStates(cur.lines, extras.claims, givenBack(extras.credited), cur.invoice.differenceDecision, waitingBack(extras.credited));
+    const reasons = credit
+      ? []
+      : [
+          ...(await this.payStops(companyId, cur, day)),
+          ...claimPayReasons(claims),
+          ...podPayReasons(proofsOfLines(extras.proofs, cur.lines), cur.invoice.holdReasons ?? []),
+          // One approved before the copy and the DUZP were asked for (Test Council S6-09 (b)).
+          ...paperPayReasons({ hasCopy: !!cur.invoice.fileStorageKey, duzp: cur.invoice.duzp, vatPayer: vatPayer(identityOf(cur.invoice)) }),
+        ];
     const why = reasons.length && typeof reason === "string" && reason.trim() ? cleanReason(reason, "payment") : null;
     if (reasons.length && !why) {
       throw APIError.failedPrecondition(`Before noting the payment: ${reasons.join("; ")}${registerRead ? "" : ` (${NOT_REACHED})`}. If it was paid already, note it with the reason`).withDetails({ payReasons: reasons });
@@ -1213,7 +1300,10 @@ class HaulierInvoiceService {
     const haulierId = cur.invoice.haulierCustomerId;
     const profile = await this.profile(companyId, haulierId);
     const today = await this.vatParty(haulierId).catch(() => null);
-    const party = stricterIdentity(stricterIdentity(identityOf(cur.invoice), approvedIdentity(profile)), today);
+    // One approved before its VAT id and country were kept: those a manager approved the haulier with, else today's (Test Council S7-23).
+    const saved = identityOf(cur.invoice);
+    const base = saved ? stricterIdentity(saved, approvedIdentity(profile)) : (approvedIdentity(profile) ?? today);
+    const party = stricterIdentity(base, today);
     return [...paymentReasons(profile, cur.invoice.bankAccount, party, day), ...(await screeningHolds(haulierId, cur.invoice.haulierName))];
   }
 

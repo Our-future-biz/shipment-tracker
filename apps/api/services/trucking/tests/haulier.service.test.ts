@@ -119,6 +119,21 @@ describe("haulier list and detail", () => {
     expect((await haulierService.list(C, { search: "alfa" })).map((h) => h.customerId)).toEqual([H2]);
   });
 
+  // Test Council S13-05: "Ready for the go" read the hauliers for today: one whose insurance ends before the
+  // cut-over day showed ready (the warning starts 30 days before the end) and was blocked on the day itself.
+  it("judges the hauliers for a later day when asked: an insurance that ends before the cut-over day blocks now (Test Council S13-05)", async () => {
+    repo.listWithLaneCounts.mockResolvedValue([{ profile: record({ insuranceValidTo: "2026-12-31" }), laneCount: 0 }]);
+    const bravo = (list: Awaited<ReturnType<typeof haulierService.list>>) => list.find((h) => h.customerId === H)!;
+    // Read on 15.10.2026: the policy runs for 11 more weeks - nothing to say today.
+    expect(bravo(await haulierService.list(C, {}))).toMatchObject({ status: "ok", issues: [] });
+    // For a go on 11.01.2027 it has run out.
+    const forGo = bravo(await haulierService.list(C, {}, "2027-01-11"));
+    expect(forGo.status).toBe("blocked");
+    expect(forGo.issues.some((i) => i.severity === "block")).toBe(true);
+    // A day already past never reads the hauliers better than today.
+    expect(bravo(await haulierService.list(C, {}, "2026-01-01"))).toMatchObject({ status: "ok" });
+  });
+
   it("answers 404 for a company that is not a haulier, and defaults at version 0 for one without profile", async () => {
     await expect(haulierService.get(C, "00000000-0000-0000-0000-0000000000ff")).rejects.toMatchObject({ code: "not_found" });
     await expect(haulierService.get(C, "nope")).rejects.toMatchObject({ code: "not_found" });

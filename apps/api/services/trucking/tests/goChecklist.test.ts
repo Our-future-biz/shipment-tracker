@@ -106,6 +106,17 @@ describe("ready for the go", () => {
     const f = ready({ contractLists: [{ name: "Alza FTL", binding: true }, { name: "Bosch FTL", binding: false }] });
     expect(stateOf(f, "customers")).toMatchObject({ state: "warn", lines: ["Bosch FTL: no version valid on 11.01.2027"] });
     expect(stateOf(ready({ contractLists: [] }), "customers").state).toBe("todo");
+    // A pilot customer's sales owner off the pilot list will not see "contract list ends" (Test Council S12-Q3).
+    const lists = [
+      { name: "Alza FTL", binding: true, salesOwner: { name: "Eva Malá", onPilot: false } },
+      { name: "Bosch FTL", binding: true, salesOwner: { name: "Jan Novák", onPilot: true } },
+      { name: "Ceva FTL", binding: true, salesOwner: null },
+    ];
+    expect(stateOf(ready({ contractLists: lists }), "customers")).toMatchObject({
+      state: "warn",
+      lines: ['Alza FTL: the customer\'s sales owner Eva Malá is not on the pilot list and will not see the "contract list ends" warning - add them with the switch'],
+    });
+    expect(stateOf(ready({ contractLists: lists.slice(1) }), "customers")).toMatchObject({ state: "ok", lines: [] });
     expect(stateOf(ready({ standardSell: false }), "standard").state).toBe("warn");
     expect(stateOf(ready({ buyLists: 0 }), "buy").state).toBe("warn");
     expect(stateOf(ready({ insuranceLists: ["Alza FTL"] }), "insurance")).toMatchObject({ state: "warn", lines: ["Alza FTL"] });

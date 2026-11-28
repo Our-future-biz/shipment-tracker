@@ -1,15 +1,17 @@
 import { APIError } from "encore.dev/api";
-import { businessMinutes, isRealYmd } from "../../../lib/businessDate";
+import { businessDay, businessInstant, businessMinutes, businessTime, isRealYmd } from "../../../lib/businessDate";
 import { czechPhoneProblem } from "../../../lib/phone";
-import { chaseNotConfirmed, clockText, isLate, noShowFrom, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
+import { chaseNotConfirmed, clockText, isLate, isWorkingDay, noShowFrom, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
 import type { ScreeningRead } from "./haulierScreening";
 import { nextWorkingDay } from "../../../lib/workingDays";
 import { isUuid } from "../../../lib/uuid";
 import { normaliseCzPostcode } from "./haulierRules";
 import { SERVICE_LEVEL_CODES } from "./settingsRules";
 import { roundToStep } from "./rateEngine";
+import { QUOTE_PRICE_NOTE } from "./fuelAtBooking";
 import type {
   ConsignmentFields,
+  ConsignmentNotice,
   ConsignmentPriceInput,
   ConsignmentScope,
   ConsignmentStatus,
@@ -20,6 +22,7 @@ import type {
   PriceSnapshot,
   StampKind,
   StopInput,
+  PromiseCause,
   PromiseChange,
   TripCancelCause,
   TripPriceInput,
@@ -91,6 +94,22 @@ export const TRIP_CANCEL_CAUSE_LABEL: Record<TripCancelCause, string> = {
   OTHER: "another reason",
 };
 
+/** The notice's key on the booking: one per trip, taken off when a manager records the trip's charges. */
+export const cancelChargesNoticeKey = (tripId: string) => `cancel-charges:${tripId}`;
+
+/**
+ * A trip the haulier had confirmed was cancelled (Test Council S8-Q3): a dispatcher may cancel on the
+ * pick-up morning, when the haulier will invoice a cancellation fee and the customer may owe one, and
+ * recording those is a manager's step nobody was asked to take. Not when the haulier let us down:
+ * it has nothing to charge.
+ */
+export const cancelChargesNotice = (trip: { id: string; ref: string; haulierName: string }, at: Date): ConsignmentNotice => ({
+  key: cancelChargesNoticeKey(trip.id),
+  code: "CANCELLED_AFTER_CONFIRM",
+  text: `Trip ${trip.ref} was cancelled after ${trip.haulierName} confirmed it: a manager records the cancellation charges on the trip (Charges…), or clears this when there are none`,
+  at: at.toISOString(),
+});
+
 /** Why a trip is cancelled or its haulier swapped: one of TRIP_CANCEL_CAUSES, always asked. */
 export function cleanCancelCause(v: unknown): TripCancelCause {
   if (typeof v === "string" && (TRIP_CANCEL_CAUSES as readonly string[]).includes(v)) return v as TripCancelCause;
@@ -107,7 +126,22 @@ export function voidNeedsManager(kind: StampKind): boolean {
 }
 
 export const OWN_MARGIN =
-  "You booked this consignment or planned its trip: another manager approves its margin below the floor (nobody approves their own margin)";
+  "You booked this consignment, planned its trip or last changed its price: another manager approves its margin below the floor (nobody approves their own margin)";
+
+/**
+ * Who last set the prices the margin is made of, from the history, newest first (Test Council S8-Q1):
+ * a manager who neither booked nor planned could lower the agreed sell price in Edit and then approve
+ * the below-floor margin that change caused. The last change of the sell price, and the last
+ * re-pricing of the live trip, count as "their own margin" too.
+ */
+export function lastPricedBy(
+  events: readonly { kind: string; tripId: string | null; byUserId: string | null; payload: { changes?: Record<string, unknown> } }[],
+  liveTripId: string | null,
+): string[] {
+  const sell = events.find((e) => e.kind === "consignment_updated" && !!e.payload.changes && "sell" in e.payload.changes);
+  const buy = liveTripId ? events.find((e) => e.kind === "trip_repriced" && e.tripId === liveTripId) : undefined;
+  return [sell?.byUserId, buy?.byUserId].filter((x): x is string => !!x);
+}
 
 /** True when the user booked the consignment or planned its trip: their own margin, approved by another manager. */
 export function ownMargin(userId: string | null | undefined, c: { createdByUserId: string | null }, trip: { createdByUserId: string | null } | null): boolean {
@@ -159,8 +193,20 @@ export function cleanStop(s: StopInput, label: string): StopInput {
 
 const PACKING_GROUPS = ["", "I", "II", "III"] as const;
 
-/** The load as stored; ADR needs a UN number (4 digits) and a class. */
-export function cleanLoad(l: LoadInput): LoadInput {
+/**
+ * The tunnel restriction codes of ADR 8.6.4 (Test Council S10-16: the old pattern refused B1000C and
+ * C5000D, the codes of class 1 explosives such as some fireworks); "-" for none.
+ */
+export const ADR_TUNNEL_CODES: readonly string[] = ["B", "B1000C", "B/D", "B/E", "C", "C5000D", "C/D", "C/E", "D", "D/E", "E", "-"];
+
+/**
+ * The load as stored; ADR needs a UN number (4 digits) and a class. `olderAdrAsStored`: an ADR load
+ * booked before the shipping name, tunnel code and quantity were asked (27 Nov) whose order is out
+ * already is saved as it stands - else not even a note could be saved on it after the pick-up, and
+ * its job's moved pick-up date never arrived (Test Council S10-11). Before the order goes out, and
+ * when any of the three is typed, all three are asked as ever.
+ */
+export function cleanLoad(l: LoadInput, olderAdrAsStored = false): LoadInput {
   if (!l || typeof l !== "object") throw bad("The load is required");
   const adr = l.adr === true;
   const adrUn = adr ? text(l.adrUn, "The UN number", 10).replace(/^UN\s*/i, "") : "";
@@ -173,9 +219,10 @@ export function cleanLoad(l: LoadInput): LoadInput {
   const adrShippingName = adr ? text(l.adrShippingName, "The proper shipping name", 200) : "";
   const adrTunnelCode = adr ? text(l.adrTunnelCode, "The tunnel restriction code", 10).toUpperCase().replace(/[()]/g, "") : "";
   const adrQuantity = adr ? text(l.adrQuantity, "The quantity of dangerous goods", 100) : "";
-  if (adr && !adrShippingName) throw bad("ADR goods need the proper shipping name, as the ADR transport document gives it");
-  if (adr && !/^(-|[A-E](\/[A-E])?)$/.test(adrTunnelCode)) throw bad("ADR goods need the tunnel restriction code, like D/E (or - for none)");
-  if (adr && !adrQuantity) throw bad("ADR goods need the quantity, like 4 drums, 800 l");
+  const adrDocumentAsked = adr && !(olderAdrAsStored && !adrShippingName && !adrTunnelCode && !adrQuantity);
+  if (adrDocumentAsked && !adrShippingName) throw bad("ADR goods need the proper shipping name, as the ADR transport document gives it");
+  if (adrDocumentAsked && !ADR_TUNNEL_CODES.includes(adrTunnelCode)) throw bad("ADR goods need the tunnel restriction code, like D/E or C5000D (or - for none)");
+  if (adrDocumentAsked && !adrQuantity) throw bad("ADR goods need the quantity, like 4 drums, 800 l");
   // What the goods are worth, compared with the haulier's cargo cover (Owl Council 3, D25).
   const goodsValue = l.goodsValue === null || l.goodsValue === undefined || (l.goodsValue as unknown) === "" ? null : number(l.goodsValue, "The goods value");
   const goodsValueCurrency = l.goodsValueCurrency === "EUR" ? "EUR" : "CZK";
@@ -232,7 +279,7 @@ export function agreedPriceChanged(price: ConsignmentPriceInput, stored: Pick<Pr
 }
 
 /** The consignment fields of a create or an update, checked and normalised; throws invalid_argument. */
-export function cleanFields(f: ConsignmentFields): ConsignmentFields {
+export function cleanFields(f: ConsignmentFields, olderAdrAsStored = false): ConsignmentFields {
   if (typeof f.pickupDate !== "string" || !isRealYmd(f.pickupDate)) throw bad("The pick-up date must be a date like 2026-12-31");
   const pickupTime = f.pickupTime === null || f.pickupTime === undefined || f.pickupTime === "" ? null : String(f.pickupTime).trim();
   if (pickupTime !== null && !HHMM.test(pickupTime)) throw bad("The pick-up time must be a time like 14:30");
@@ -242,7 +289,7 @@ export function cleanFields(f: ConsignmentFields): ConsignmentFields {
   const price = cleanPrice(f.price, true);
   if (price.source === "TARIFF" && !serviceLevel) throw bad("Pricing from the tariff needs a service level");
   if (price.source === "QUOTE" && !quoteNumber) throw bad("Pricing from a quote needs the quote number");
-  const load = cleanLoad(f.load);
+  const load = cleanLoad(f.load, olderAdrAsStored);
   const delivery = cleanStop(f.delivery, "delivery");
   // A B2C delivery is always announced (avizace) to the consignee.
   if (load.b2c) delivery.avizaceRequired = true;
@@ -310,7 +357,21 @@ export interface ConsignmentFacts {
   deliveredAt: Date | null;
   podReceivedAt: Date | null;
   readyToBillAt: Date | null;
+  /** The FTL order changed after it was sent and is not sent again yet (Test Council S10-01) */
+  orderChanged?: boolean;
 }
+
+/**
+ * Test Council S10-01: a sent order that was changed (the load turned ADR, a new date or place) went
+ * out again only if someone remembered - the haulier could confirm it on its old link and the desk
+ * could stamp Confirmed or Picked up, and the ADR, cover and screening checks of the send never ran
+ * on the changed order. Until it is recorded as sent again nothing moves the order on.
+ */
+export const ORDER_CHANGED_SEND_FIRST = "The transport order was changed after it was sent: record it as sent again first — the new send runs the safety checks and the haulier confirms it again";
+/** A haulier stopped for a reason of ours it is not told (a sanctions hit, Test Council S10-Q1): it calls the desk. */
+export const ORDER_ON_HOLD_HAULIER = "This order is on hold: please call our dispatcher / Objednávka je pozastavena: zavolejte prosím našemu dispečerovi";
+/** The same, as the haulier reads it on its link or in the portal (it is not told our reasons). */
+export const ORDER_CHANGED_HAULIER = "This order was changed: wait for the new order / Objednávka byla změněna: vyčkejte na novou objednávku";
 
 /** The status the stamps and the trip give a consignment (the latest step reached). */
 export function consignmentStatus(c: ConsignmentFacts): ConsignmentStatus {
@@ -340,8 +401,10 @@ export function stampRefusal(kind: StampKind, c: ConsignmentFacts, opts: { hasPo
   if (c.cancelledAt) return "The consignment is cancelled";
   switch (kind) {
     case "confirmed":
+      if (c.orderChanged) return ORDER_CHANGED_SEND_FIRST;
       return c.tripId && c.orderSentAt ? null : "Send the transport order first";
     case "pickedUp":
+      if (c.orderChanged) return ORDER_CHANGED_SEND_FIRST;
       return c.tripId && c.orderSentAt ? null : "Send the transport order before stamping the pick-up";
     case "delivered":
       return c.pickedUpAt ? null : "Stamp the pick-up first";
@@ -372,6 +435,52 @@ export function stampTime(at: string | null | undefined, now: Date): Date {
   if (t < now.getTime() - STAMP_BACKDATE_DAYS * 86_400_000) throw bad(`The stamp time can be at most ${STAMP_BACKDATE_DAYS} days back`);
   return new Date(t);
 }
+
+/**
+ * The delivery time a haulier gives with its POD for a delivery not stamped yet (Test Council S6-03, S6-05). Hauliers
+ * send PODs days later, often with their invoice, so the dispatcher's 7 days back do not apply: the time may go back to
+ * `earliest` (earliestDelivery) but never before it (it becomes the job's delivery date and the customer invoice's tax
+ * date) and never into the future. Said in both languages: the haulier's pages are Czech and English.
+ */
+export function haulierDeliveryTime(at: string | null | undefined, now: Date, earliest: EarliestDelivery): Date {
+  if (at === null || at === undefined || at === "") throw bad(POD_DELIVERED_AT_NEEDED);
+  const t = Date.parse(at);
+  if (Number.isNaN(t)) throw bad(POD_DELIVERED_AT_NEEDED);
+  if (t > now.getTime() + FUTURE_SKEW_MS) throw bad("The delivery time cannot be in the future / Čas doručení nemůže být v budoucnosti");
+  if (t < earliest.at.getTime()) {
+    const when = stampDayTime(earliest.at);
+    throw bad(
+      earliest.what === "PICKUP"
+        ? `The delivery cannot be before the pick-up (${when}, Prague time) / Doručení nemůže být před nakládkou (${when}, čas v Praze)`
+        : earliest.what === "ORDER_SENT"
+          ? `The delivery cannot be before this order was sent (${when}, Prague time) / Doručení nemůže být před odesláním této objednávky (${when}, čas v Praze)`
+          : `The delivery cannot be before the pick-up day (${when.slice(0, 10)}) / Doručení nemůže být před dnem nakládky (${when.slice(0, 10)})`,
+    );
+  }
+  return new Date(t);
+}
+
+export interface EarliestDelivery {
+  at: Date;
+  what: "PICKUP" | "PICKUP_DAY" | "ORDER_SENT";
+}
+
+/**
+ * The earliest moment a haulier's delivery time may name (Test Council S6-05): the pick-up as stamped; without one,
+ * the start of the planned pick-up day (Prague) or the moment the order was sent, whichever is earlier - a truck that
+ * loads a day early is real, a delivery before the order existed and before its pick-up day is a typing error.
+ */
+export function earliestDelivery(pickedUpAt: Date | null, pickupDay: string, orderSentAt: Date | null): EarliestDelivery {
+  if (pickedUpAt) return { at: pickedUpAt, what: "PICKUP" };
+  const dayStart = businessInstant(pickupDay, "00:00");
+  return orderSentAt && orderSentAt < dayStart ? { at: orderSentAt, what: "ORDER_SENT" } : { at: dayStart, what: "PICKUP_DAY" };
+}
+
+/** "15.10.2026 10:30" in Prague time, for a sentence a haulier reads in either language. */
+const stampDayTime = (d: Date): string => {
+  const day = businessDay(d);
+  return `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)} ${businessTime(d)}`;
+};
 
 // ---- margin --------------------------------------------------------------------------------------
 
@@ -429,7 +538,20 @@ export interface AttentionFacts extends ConsignmentFacts {
   /** "HH:MM" agreed at booking, and the loading window's end (ISO, Prague): when no pick-up is a no-show */
   pickupTime?: string | null;
   pickupWindowTo?: string | null;
+  /** No goods value on the booking: the haulier's cover is then not checked at the send (Test Council S10-Q2) */
+  goodsValueMissing?: boolean;
+  /** The trip has no truck plate or driver yet - the haulier confirmed with "not known yet", or by phone (S10-Q3) */
+  truckMissing?: boolean;
+  /** A window agreed with the consignee after the pick-up that the haulier's order does not say (S8-04) */
+  windowNotOnOrder?: boolean;
 }
+
+/** Test Council S10-Q2: the goods value stays optional, but the desk is told before the send that nothing is checked. */
+export const NO_GOODS_VALUE = "No goods value: the haulier's cargo cover is not checked — give it in Edit";
+/** Test Council S10-Q3: a Confirm with "not known yet" keeps the chase. */
+export const TRUCK_NOT_GIVEN = "Confirmed without the truck or the driver: ask the haulier and fill them in on the trip";
+/** Test Council S8-04: after the pick-up the order cannot go out again, so the driver is told. */
+export const WINDOW_NOT_ON_ORDER = "Unloading window agreed after the pick-up is not on the haulier's order: tell the driver";
 
 // ---- the first promise (Owl Council 3, M4 · H10, D11) -------------------------------------------
 
@@ -446,6 +568,18 @@ export interface PromiseState {
   firstPromisedDate: string | null;
   firstPromisedTime: string | null;
   promiseChanges: PromiseChange[];
+  /** When it was booked: a mistake corrected on that Prague day makes a new first promise (Test Council S9-Q1) */
+  bookedAt?: Date | null;
+}
+
+export const PROMISE_CAUSES: readonly PromiseCause[] = ["CUSTOMER", "US", "HAULIER", "CORRECTION"];
+export const PROMISE_CAUSE_UNKNOWN = "Say who asked for the move: the customer, us, the haulier, or a booking mistake put right";
+
+/** Who asked for the move, as sent with an edit; null when nothing was sent (the move then counts against us, as before). */
+export function cleanPromiseCause(raw: unknown): PromiseCause | null {
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (typeof raw !== "string" || !PROMISE_CAUSES.includes(raw as PromiseCause)) throw bad(PROMISE_CAUSE_UNKNOWN);
+  return raw as PromiseCause;
 }
 
 /** A stored consignment's promise as promiseMove reads it. */
@@ -456,6 +590,7 @@ export const promiseStateOf = (c: {
   firstPromisedDate?: string | null;
   firstPromisedTime?: string | null;
   promiseChanges?: PromiseChange[] | null;
+  createdAt?: Date | null;
 }): PromiseState => ({
   scope: c.scope,
   promisedDate: c.promisedDate,
@@ -463,12 +598,18 @@ export const promiseStateOf = (c: {
   firstPromisedDate: c.firstPromisedDate ?? null,
   firstPromisedTime: c.firstPromisedTime ?? null,
   promiseChanges: c.promiseChanges ?? [],
+  bookedAt: c.createdAt ?? null,
 });
 
 /**
  * What a new promise does to the kept ones: the first final promise (FTL always; LTL once the gate-in
  * made it final) is kept as the first; a later move is recorded with its reason - required - and
  * the customer is to be told. An estimate (LTL before the gate-in) keeps nothing. `{}` = nothing to write.
+ *
+ * `cause` says who asked for the move (Test Council S9-Q1 (b)). On-time is measured against the first
+ * promise (D11), so a move counts against us - except the two that are nobody's lateness: the customer
+ * asked for another day, or a booking mistake was put right on the day it was booked. Those make a new
+ * first promise; the move itself stays in the list, with its reason. No cause = as before: it counts.
  */
 export function promiseMove(
   c: PromiseState,
@@ -476,14 +617,43 @@ export function promiseMove(
   reason: string | null | undefined,
   by: string,
   at: Date,
+  cause: PromiseCause | null = null,
 ): Partial<Pick<PromiseState, "firstPromisedDate" | "firstPromisedTime" | "promiseChanges">> {
   if (!next.final || !next.date) return {};
   if (!c.firstPromisedDate) return { firstPromisedDate: next.date, firstPromisedTime: next.time };
   if (next.date === c.promisedDate && next.time === c.promisedTime) return {};
   const why = typeof reason === "string" ? reason.trim() : "";
   if (why.length < 3) throw bad(PROMISE_REASON_NEEDED);
-  const change: PromiseChange = { at: at.toISOString(), by, from: c.promisedDate, fromTime: c.promisedTime, to: next.date, toTime: next.time, reason: why.slice(0, MAX_REASON), toldAt: null, toldBy: null };
-  return { promiseChanges: [...c.promiseChanges, change] };
+  const resetsFirst = cause === "CUSTOMER" || (cause === "CORRECTION" && !!c.bookedAt && businessDay(c.bookedAt) === businessDay(at));
+  const change: PromiseChange = {
+    at: at.toISOString(),
+    by,
+    from: c.promisedDate,
+    fromTime: c.promisedTime,
+    to: next.date,
+    toTime: next.time,
+    reason: why.slice(0, MAX_REASON),
+    toldAt: null,
+    toldBy: null,
+    ...(cause ? { cause, resetsFirst } : {}),
+  };
+  return { promiseChanges: [...c.promiseChanges, change], ...(resetsFirst ? { firstPromisedDate: next.date, firstPromisedTime: next.time } : {}) };
+}
+
+/**
+ * The pick-up day a haulier's order is measured by on its scorecard ("Picked up on time"), kept on the copy
+ * of each order sent (Test Council S9-Q3 (c)): the day this order says - unless the day moved since the
+ * order before only because the haulier asked ("we come tomorrow"): then the earlier day still counts. A
+ * move anyone else asked for (the customer, us, a correction, or one with no cause kept) starts anew.
+ */
+export function measuredLoadDay(
+  previous: { at: string; loadOn?: string; measuredLoadOn?: string } | null | undefined,
+  loadOn: string,
+  changes: readonly PromiseChange[] | null | undefined,
+): string {
+  if (!previous?.measuredLoadOn || !previous.loadOn || previous.loadOn === loadOn) return previous?.measuredLoadOn ?? loadOn;
+  const since = (changes ?? []).filter((x) => x.at > previous.at);
+  return since.length > 0 && since.every((x) => x.cause === "HAULIER") ? previous.measuredLoadOn : loadOn;
 }
 
 const promiseWords = (date: string | null, time: string | null) => (date ? `${weekdayDate(date)}${time ? ` by ${time}` : ""}` : "no day");
@@ -504,26 +674,52 @@ export interface ConfirmDetails {
   driverPhone: string;
   /** The conditions' version accepted; 0 when none are set yet */
   conditionsVersion: number;
+  /** "Not known yet" (Test Council S10-Q3): confirmed without the truck or the driver; Needs attention chases them */
+  vehicleLater?: boolean;
 }
 
 export const CONDITIONS_NOT_ACCEPTED = "Accept our carrier conditions to confirm the order";
+/** Test Council S10-04: the version accepted is the one the haulier read, never a newer one saved meanwhile. */
+export const CONDITIONS_CHANGED = "Our carrier conditions changed since you opened the order: reload the page and read them again / Naše přepravní podmínky se mezitím změnily: načtěte stránku znovu a přečtěte si je";
+/** Test Council S8-11: a Confirm from a page opened before the order was sent again is of the old order. */
+export const ORDER_SENT_AGAIN = "This order was sent again since you opened it: reload the page and read it again / Objednávka byla mezitím odeslána znovu: načtěte stránku a přečtěte si ji";
 
 /**
  * What a Confirm must give (D27): the truck's plate, the driver's name and phone (the trailer's
  * plate when there is one), and - once we have our own conditions - their acceptance.
  */
-export function cleanConfirmDetails(input: { tractorPlate?: unknown; trailerPlate?: unknown; driverName?: unknown; driverPhone?: unknown; acceptConditions?: unknown }, conditionsVersion: number): ConfirmDetails {
+export function cleanConfirmDetails(
+  input: {
+    tractorPlate?: unknown;
+    trailerPlate?: unknown;
+    driverName?: unknown;
+    driverPhone?: unknown;
+    acceptConditions?: unknown;
+    /** The conditions' version the haulier's page showed (S10-04); a page that sends none is taken as it was before */
+    conditionsVersion?: unknown;
+    /** "Not known yet": the truck and driver follow (S10-Q3) */
+    vehicleLater?: unknown;
+  },
+  conditionsVersion: number,
+): ConfirmDetails {
+  // A haulier often confirms the day before, not knowing its truck or driver; made to type them it
+  // types "TBA" and the plate goes to the job's timeline (Test Council S10-Q3). With the tick, what
+  // it does give is still checked; the rest is chased before the pick-up.
+  const later = input.vehicleLater === true;
   const tractorPlate = normalisePlate(input.tractorPlate);
-  if (!tractorPlate) throw bad("Give the truck's registration plate");
+  if (!tractorPlate && !later) throw bad("Give the truck's registration plate");
   const trailerPlate = normalisePlate(input.trailerPlate);
   const driverName = typeof input.driverName === "string" ? input.driverName.trim() : "";
-  if (driverName.length < 2 || driverName.length > 100) throw bad("Give the driver's name");
+  if (driverName.length > 100 || (driverName.length < 2 && !(later && !driverName))) throw bad("Give the driver's name");
   const driverPhone = typeof input.driverPhone === "string" ? input.driverPhone.trim() : "";
-  if (!/^\+?[0-9 ()/-]{6,40}$/.test(driverPhone)) throw bad("Give the driver's phone, e.g. +420 777 123 456");
-  const czech = czechPhoneProblem(driverPhone);
-  if (czech) throw bad(`Driver phone: ${czech}`);
+  if (driverPhone || !later) {
+    if (!/^\+?[0-9 ()/-]{6,40}$/.test(driverPhone)) throw bad("Give the driver's phone, e.g. +420 777 123 456");
+    const czech = czechPhoneProblem(driverPhone);
+    if (czech) throw bad(`Driver phone: ${czech}`);
+  }
+  if (typeof input.conditionsVersion === "number" && input.conditionsVersion !== conditionsVersion) throw bad(CONDITIONS_CHANGED);
   if (conditionsVersion > 0 && input.acceptConditions !== true) throw bad(CONDITIONS_NOT_ACCEPTED);
-  return { tractorPlate, trailerPlate, driverName, driverPhone, conditionsVersion };
+  return { tractorPlate, trailerPlate, driverName, driverPhone, conditionsVersion, ...(later && (!tractorPlate || !driverName || !driverPhone) ? { vehicleLater: true } : {}) };
 }
 
 // ---- sanctions screening (Owl Council 3, C7) -----------------------------------------------------
@@ -560,13 +756,53 @@ export const ORDER_FIELD_LABEL: Record<string, string> = {
   pickupDate: "pick-up date",
   pickupTime: "pick-up time",
   pickup: "loading place",
+  // Test Council S8-07: a new phone, reference or note read "unloading place", like a new address.
+  pickupDetails: "loading details",
   delivery: "unloading place",
+  deliveryDetails: "unloading details",
+  // S8-04: a window agreed with the consignee after the order went out.
+  deliveryWindow: "unloading window",
   load: "load",
+  // S8-07 · S10-14: the order prints no goods value - a new one matters only when it is above the haulier's cover.
+  goodsValue: "goods value above the haulier's cover",
   serviceLevel: "service level",
   promisedDate: "unload-by day",
   promisedTime: "unload-by hour",
   vehicleTypeCode: "vehicle",
 };
+
+/** A stop's fields that say who to ask for and what to quote, not where and when the truck goes. */
+const STOP_DETAILS: readonly string[] = ["contactName", "contactPhone", "reference", "notes", "avizaceRequired", "siteId", "id", "kind", "actualArrival", "actualDeparture"];
+const withoutKeys = (o: object | null | undefined, keys: readonly string[]) =>
+  JSON.stringify(Object.entries(o ?? {}).filter(([k]) => !keys.includes(k)).sort(([a], [b]) => a.localeCompare(b)));
+
+/** Whether only a stop's contact, reference or notes differ: its place and window are the same. */
+export const sameStopPlace = (a: object | null | undefined, b: object | null | undefined): boolean => withoutKeys(a, STOP_DETAILS) === withoutKeys(b, STOP_DETAILS);
+
+const GOODS_VALUE: readonly string[] = ["goodsValue", "goodsValueCurrency"];
+/** A load as the order prints it: without the goods value; an older load's missing value reads as none. */
+const printedLoad = (l: object | null | undefined) =>
+  withoutKeys({ adrShippingName: "", adrTunnelCode: "", adrQuantity: "", ...Object.fromEntries(Object.entries(l ?? {}).filter(([, v]) => v !== undefined)) }, GOODS_VALUE);
+
+/**
+ * The changed fields of an edit as the haulier's order sees them (Test Council S8-07 · S10-14): a
+ * stop whose place and window stand is "details"; a load that differs in its goods value alone is
+ * no change of the order (`goodsValueOnly`: the caller checks it against the haulier's cover instead).
+ */
+export function orderChangeKeys(
+  changed: Iterable<string>,
+  before: { pickup?: object | null; delivery?: object | null; load?: object | null },
+  after: { pickup?: object | null; delivery?: object | null; load?: object | null },
+): { keys: string[]; goodsValueOnly: boolean } {
+  const keys: string[] = [];
+  let goodsValueOnly = false;
+  for (const k of changed) {
+    if (k === "pickup" || k === "delivery") keys.push(sameStopPlace(before[k], after[k]) ? `${k}Details` : k);
+    else if (k === "load" && printedLoad(before.load) === printedLoad(after.load)) goodsValueOnly = true;
+    else keys.push(k);
+  }
+  return { keys, goodsValueOnly };
+}
 
 /** The order's own fields among the changes (labels, in ORDER_FIELD_LABEL's order); [] when none. */
 export function orderChangesOf(changed: Iterable<string>, before: readonly string[] = []): string[] {
@@ -601,8 +837,9 @@ export function attentionReasons(c: AttentionFacts, today: string, now: Date, ho
   if (c.cancelledAt) return [...notices];
   const reasons: string[] = [...notices];
   // A price on a fallback matters until the job is billed.
-  if (!c.readyToBillAt) reasons.push(...(c.findings ?? []).map((f) => `Priced on a fallback: ${f}`));
-  const day: RoadDay = { today, nextWorkingDay: nextWorkingDay(today, holidays), minutes: businessMinutes(now) };
+  // A note on a quote's price as it is (a fuel line kept as Sales changed it, Test Council S12-Q1) is no fallback: shown as written.
+  if (!c.readyToBillAt) reasons.push(...(c.findings ?? []).map((f) => (f.startsWith(QUOTE_PRICE_NOTE) ? f : `Priced on a fallback: ${f}`)));
+  const day: RoadDay = { today, nextWorkingDay: nextWorkingDay(today, holidays), minutes: businessMinutes(now), workingDay: isWorkingDay(today, holidays) };
   // Today and up to the next working day (a Friday: through Monday); a day already gone says so (User Council T6).
   const pickup = pickupWhen(c.pickupDate, day);
   const when = pickup === "passed" ? "date passed" : pickup === "today" ? "today" : `on ${weekdayDate(c.pickupDate)}`;
@@ -610,6 +847,10 @@ export function attentionReasons(c: AttentionFacts, today: string, now: Date, ho
   if (c.status === "PLANNED" && pickup) reasons.push(`Pick-up ${when} and the transport order is not sent`);
   if (c.tripRejectedAt && !c.confirmedAt) reasons.push("The haulier rejected the transport order");
   if (c.orderChanges && BEFORE_PICKUP.includes(c.status)) reasons.push(sendAgainText(c.orderChanges));
+  // Said once a trip is planned and until its order goes out: the moment the cover is checked (S10-Q2).
+  if (c.goodsValueMissing && c.status === "PLANNED" && c.scope !== "LTL") reasons.push(NO_GOODS_VALUE);
+  if (c.truckMissing && c.status === "CONFIRMED" && pickup) reasons.push(`${TRUCK_NOT_GIVEN} — pick-up ${when}`);
+  if (c.windowNotOnOrder && c.pickedUpAt && !c.deliveredAt) reasons.push(WINDOW_NOT_ON_ORDER);
   const untold = promiseUntoldText(c.promiseChanges);
   if (untold) reasons.push(untold);
   reasons.push(...screeningReasons(c.screening));
@@ -660,17 +901,35 @@ export interface PodCheckValues {
   condition: PodCondition;
   remarkKind: PodRemarkKind | null;
   remarks: string;
+  /** Why clean over the haulier's "with remarks", or why without a POD file (Test Council S6-Q1, S6-Q2); "" when not given */
+  reason?: string;
+  /** The POD file the check was made on (Test Council S6-04); null when the caller did not say */
+  documentId?: string | null;
 }
+
+/** The haulier said its POD has remarks and our check says Clean (Test Council S6-Q1 (b)): the receiver's note is not overruled silently. */
+export const POD_CLEAN_REASON_NEEDED = "The haulier says this POD has remarks: say in a few words why you check it as clean (3 to 500 characters)";
+/** A manager stamps POD received with no POD file (Test Council S6-Q2 (b)). */
+export const POD_NO_FILE_REASON_NEEDED = "No POD file is uploaded: say in a few words why POD received is stamped without one (3 to 500 characters)";
+/** The POD on record is not the file the check was made on (Test Council S6-04). */
+export const POD_FILE_CHANGED = "The POD was replaced or uploaded again since you opened it: reload, look at the file on record and check it";
+
+/** Whether the check carries the few words a reason needs. */
+export const hasPodReason = (check: PodCheckValues): boolean => (check.reason ?? "").length >= MIN_REMARKS;
 
 /** The check of a POD as given: clean, or with remarks - what they are about and what the POD says. */
 export function cleanPodCheck(input: unknown): PodCheckValues {
   const p = (input && typeof input === "object" ? input : {}) as Partial<PodCheckInput>;
-  if (p.condition === "CLEAN") return { condition: "CLEAN", remarkKind: null, remarks: "" };
+  const reason = typeof p.reason === "string" ? p.reason.trim() : "";
+  if (reason.length > MAX_REASON) throw bad(`Keep the reason to ${MAX_REASON} characters`);
+  const documentId = typeof p.documentId === "string" && isUuid(p.documentId) ? p.documentId.toLowerCase() : null;
+  const said = { ...(reason ? { reason } : {}), ...(documentId ? { documentId } : {}) };
+  if (p.condition === "CLEAN") return { condition: "CLEAN", remarkKind: null, remarks: "", ...said };
   if (p.condition !== "REMARKS") throw bad("Say how the POD came back: clean, or with remarks");
   if (!REMARK_KINDS.includes(p.remarkKind as PodRemarkKind)) throw bad("Say what the remarks are about: damage, shortage or other");
   const remarks = typeof p.remarks === "string" ? p.remarks.trim() : "";
   if (remarks.length < MIN_REMARKS || remarks.length > MAX_POD_REMARKS) throw bad(`Write what the POD says (${MIN_REMARKS} to ${MAX_POD_REMARKS} characters)`);
-  return { condition: "REMARKS", remarkKind: p.remarkKind as PodRemarkKind, remarks };
+  return { condition: "REMARKS", remarkKind: p.remarkKind as PodRemarkKind, remarks, ...said };
 }
 
 /** A haulier's POD of a delivery not stamped yet says when it was delivered: the upload's own time is not it. */

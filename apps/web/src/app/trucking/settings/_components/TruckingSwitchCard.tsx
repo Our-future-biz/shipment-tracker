@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import dayjs from "dayjs";
-import { Button, DatePicker, Input, Select } from "antd";
+import { Button, Checkbox, DatePicker, Input, Select } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -13,7 +13,7 @@ import { TRUCKING_ACCESS_KEY } from "@/hooks/useTruckingAccess";
 import { Badge } from "@/components/Badge";
 import { SectionCard } from "@/components/SectionCard";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { FINANCE_WORK, PILOT_ROLES, financeLine, financeOnPilot, switchEventText, switchMeaning } from "../../_lib/switchText";
+import { FINANCE_WORK, PILOT_ROLES, financeLine, financeOnPilot, switchEventText, switchMeaning, switchSaveWarning } from "../../_lib/switchText";
 import { GO_CHECKLIST_KEY } from "./GoChecklistCard";
 
 const SWITCH_KEY = ["trucking-switch"] as const;
@@ -37,12 +37,15 @@ export function TruckingSwitchCard() {
   // Who of the pilot people does the finance work (Test Council X-Q2): those pages open to pilot people only.
   const [finance, setFinance] = useState<string[]>([]);
   const [note, setNote] = useState("");
+  // On with nobody named means the whole company: ticked on purpose, never an empty list left by accident (Test Council S13-02).
+  const [everyone, setEveryone] = useState(false);
   useEffect(() => {
     if (!current) return;
     setMode(current.mode);
     setCutoverDay(current.cutoverDay);
     setPilot(current.pilot.map((p) => p.id));
     setFinance(current.finance.map((p) => p.id));
+    setEveryone(current.mode === "on" && current.pilot.length === 0);
   }, [current]);
   const options = useMemo(
     () =>
@@ -58,6 +61,7 @@ export function TruckingSwitchCard() {
         mode,
         cutoverDay: mode === "on" ? cutoverDay : "",
         pilotUserIds: mode === "on" ? pilot : [],
+        ...(mode === "on" && !pilot.length && everyone ? { everyone: true } : {}),
         financeUserIds: mode === "on" ? financeOnPilot(finance, pilot) : [],
         note: note.trim(),
       }),
@@ -74,6 +78,7 @@ export function TruckingSwitchCard() {
   const dirty =
     mode !== current.mode ||
     (mode === "on" && (cutoverDay !== current.cutoverDay || !sameSet(pilot, current.pilot.map((p) => p.id)) || !sameSet(financeOnPilot(finance, pilot), current.finance.map((p) => p.id))));
+  const warning = switchSaveWarning(current, { mode, cutoverDay, pilot, everyone });
   const gone = current.pilot.filter((p) => p.gone);
   const financeNow = financeLine(current);
 
@@ -93,7 +98,7 @@ export function TruckingSwitchCard() {
         Superadmins always get in, to set up the pilot hauliers, the customers&apos; prices and the service levels before the day. Name everyone who books, prices road quotes or looks after
         hauliers, and the finance people: {FINANCE_WORK} are Trucking pages, open to pilot people only. Accounts Payable (it shows the haulier invoices, and acts on none) and
         the haulier role in the Customer Database follow the company, not the list. A job opened before the cut-over day finishes the old way. Switching off
-        closes Trucking to the company&apos;s people again; nothing recorded is lost.
+        closes Trucking to the company&apos;s people again; nothing recorded is lost, and the pilot people and the cut-over day are kept for switching on again.
       </p>
       {superadmin ? (
         <div className="flex items-end gap-3 flex-wrap">
@@ -118,7 +123,7 @@ export function TruckingSwitchCard() {
                   format="DD.MM.YYYY"
                   value={cutoverDay ? dayjs(cutoverDay) : null}
                   onChange={(d) => setCutoverDay(d ? d.format("YYYY-MM-DD") : "")}
-                  placeholder="From now"
+                  placeholder={current.cutoverDay ? "As it was" : "From now"}
                   aria-label="The day the company starts working in Trucking"
                 />
               </label>
@@ -130,9 +135,14 @@ export function TruckingSwitchCard() {
                   onChange={setPilot}
                   options={options}
                   optionFilterProp="label"
-                  placeholder="Nobody named = all the company's people"
+                  placeholder="Name the pilot desk"
                   aria-label="The pilot people"
                 />
+                {pilot.length === 0 && (
+                  <Checkbox checked={everyone} onChange={(e) => setEveryone(e.target.checked)}>
+                    Everyone in the company (all its admins, managers and users)
+                  </Checkbox>
+                )}
               </label>
               <label className="flex flex-col gap-1 min-w-[280px] flex-1" title={`Finance does its Trucking work on Trucking's own pages: ${FINANCE_WORK}`}>
                 <span className={LABEL_TEXT}>Finance (of the pilot people)</span>
@@ -152,9 +162,10 @@ export function TruckingSwitchCard() {
             <span className={LABEL_TEXT}>Note</span>
             <Input value={note} maxLength={500} placeholder="Why (kept with the change)" onChange={(e) => setNote(e.target.value)} />
           </label>
-          <Button type="primary" disabled={!dirty} loading={save.isPending} onClick={() => save.mutate()}>
+          <Button type="primary" disabled={!dirty || !!warning?.blocks} loading={save.isPending} onClick={() => save.mutate()}>
             Save switch
           </Button>
+          {dirty && warning && <p className="m-0 basis-full text-[13px] text-amber-700">{warning.text}</p>}
         </div>
       ) : (
         <span className={HINT}>Only a superadmin changes the switch.</span>

@@ -18,7 +18,7 @@ import { useUrlParam } from "@/hooks/useUrlParam";
 import { btnDefault, btnPrimary } from "@/components/buttons";
 import { CARD, LABEL_TEXT, LINK, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles/ui";
 import { LINK_BTN, LINK_BTN_PRIMARY } from "../../_lib/linkButtons";
-import { CONSIGNMENT_STATUS_CHIP, STAMP_LABELS, consignmentActions, consignmentLifecycle, jobCostsHref, reasonsBesideNotices, stampOf, statusRank, tripHref, type ActionState } from "../../_lib/consignments";
+import { CONSIGNMENT_STATUS_CHIP, STAMP_LABELS, consignmentActions, haulierHitText, consignmentLifecycle, jobCostsHref, reasonsBesideNotices, stampOf, statusRank, tripHref, type ActionState } from "../../_lib/consignments";
 import { isExceptionOpen, offersHaulierExtra } from "../../_lib/exceptions";
 import { consignmentInternalAmount, monthOf } from "../../_lib/internalBilling";
 import { podWait } from "../../_lib/podMissing";
@@ -53,6 +53,7 @@ import { ExceptionDecideModal } from "./ExceptionDecideModal";
 import { ExceptionPhotoModal } from "./ExceptionPhotoModal";
 import { PartnerLegModal } from "./PartnerLegModal";
 import { PlanTripModal } from "./PlanTripModal";
+import { HaulierExtraModal } from "./HaulierExtraModal";
 import { PodCheckModal } from "./PodCheckModal";
 import { StampModal } from "./StampModal";
 import { StopTimesModal } from "./StopTimesModal";
@@ -71,6 +72,7 @@ type Dialog =
   | { kind: "checkPod" }
   | { kind: "cancel" }
   | { kind: "return" }
+  | { kind: "undoReturn" }
   | { kind: "times"; stop: "PICKUP" | "DELIVERY" }
   | { kind: "approve" }
   | { kind: "clearNotice"; notice: ConsignmentDetail["notices"][number] }
@@ -104,14 +106,14 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const toast = useToast();
   const { user } = useAuth();
   const { settings } = useTruckingSettings();
-  const { consignment: c, isLoading, error, update, cancel, returnToSender, stopTimes, approveMargin, promiseTold, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
+  const { consignment: c, isLoading, error, update, cancel, returnToSender, undoReturn, stopTimes, approveMargin, promiseTold, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
   const { trip } = useTrip(c?.tripId ?? null);
   const { documents, isLoading: docsLoading, upload } = useConsignmentDocuments(consignmentId);
   const [tab, setTab] = useUrlParam<Tab>("tab", TABS, "overview");
   const [dialog, setDialog] = useState<Dialog>(null);
   const [tripDialog, setTripDialog] = useState<TripDialog>(null);
   const [avizaceTextOpen, setAvizaceTextOpen] = useState(false);
-  const { recordAvizace, createException, decideException, closeException, addPhoto } = useConsignmentControl(consignmentId);
+  const { recordAvizace, createException, decideException, changeHaulierExtra, closeException, addPhoto } = useConsignmentControl(consignmentId);
   // An internal consignment's price is its charge in the month it was delivered (Prague).
   const deliveredMonth = c?.internal ? monthOf(c.stamps.delivered?.at) : "";
   const { charges: internalCharges } = useInternalCharges(deliveredMonth || null);
@@ -148,8 +150,8 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
     if (kind === "confirmed") setTripDialog("confirm");
     else setDialog({ kind: "stamp", stamp: kind });
   };
-  const doStamp = (kind: StampKind, at: string | null, podCheck?: PodCheckInput) =>
-    stamp({ kind, at, podCheck })
+  const doStamp = (kind: StampKind, at: string | null, podCheck?: PodCheckInput, overrideReason?: string) =>
+    stamp({ kind, at, podCheck, overrideReason })
       .then(() => toast.success(`${STAMP_LABELS[kind]} stamped`))
       .catch(fail(`Could not stamp ${STAMP_LABELS[kind]}`));
   const doCheckPod = (req: PodCheckInput) =>
@@ -189,6 +191,8 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
     },
     // The goods go back to the sender after loading (Owl Council 3, R7 · H6): a full truck picked up, not delivered.
     ...(c.permissions.canReturn ? [{ key: "return", label: "Return to sender…", onClick: () => setDialog({ kind: "return" }) }] : []),
+    // A return recorded by mistake is taken back by a manager, while the goods are not delivered (Test Council S11-07).
+    ...(c.returned && !c.stamps.delivered && c.status !== "CANCELLED" && isTruckingManager(user) ? [{ key: "undoReturn", label: "Undo the return…", onClick: () => setDialog({ kind: "undoReturn" }) }] : []),
     {
       key: "cancel",
       danger: true,
@@ -385,7 +389,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
               <HeaderButton state={actions.planTrip} label="Plan trip…" primary onClick={() => setDialog({ kind: "plan" })} />
             </div>
           ))}
-        {tab === "exceptions" && <ConsignmentExceptionsTab c={c} onCreate={() => setDialog({ kind: "exceptionCreate" })} onAction={handleExceptionAction} />}
+        {tab === "exceptions" && <ConsignmentExceptionsTab c={c} manager={isTruckingManager(user)} onCreate={() => setDialog({ kind: "exceptionCreate" })} onAction={handleExceptionAction} />}
         {tab === "documents" && <ConsignmentDocumentsTab c={c} documents={documents} isLoading={docsLoading} onUpload={() => setDialog({ kind: "upload" })} />}
         {tab === "history" && (
           <section className={`${CARD} p-4`}>
@@ -420,10 +424,13 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
       {dialog?.kind === "stamp" && (
         <StampModal
           kind={dialog.stamp}
-          note={dialog.stamp === "podReceived" && !hasPod ? "No POD document is uploaded: as a manager you stamp it without one (logged)." : undefined}
+          note={dialog.stamp === "podReceived" && !hasPod ? "No POD document is uploaded: as a manager you stamp it without one, and say why (logged). The haulier's invoice then waits for a manager." : undefined}
+          noPodFile={dialog.stamp === "podReceived" && !hasPod}
           hubDamage={dialog.stamp === "podReceived" && hubDamage}
+          haulierHit={haulierHitText(c.needsAttention)}
+          manager={c.permissions.canVoidStamp}
           onClose={close}
-          onSubmit={(at, podCheck) => doStamp(dialog.stamp, at, podCheck)}
+          onSubmit={(at, podCheck, overrideReason) => doStamp(dialog.stamp, at, podCheck, overrideReason)}
         />
       )}
       {dialog?.kind === "void" && (
@@ -450,7 +457,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
         />
       )}
       {dialog?.kind === "checkPod" && (
-        <PodCheckModal consignmentRef={c.ref} jobNumber={c.jobNumber} pod={podDoc} hubDamage={hubDamage} onClose={close} onSubmit={doCheckPod} />
+        <PodCheckModal consignmentRef={c.ref} jobNumber={c.jobNumber} pod={podDoc} hubDamage={hubDamage} delivered={c.stamps.delivered ?? null} onClose={close} onSubmit={doCheckPod} />
       )}
       {dialog?.kind === "cancel" && (
         <TruckingTextModal
@@ -492,6 +499,20 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
             returnToSender(reason)
               .then(() => toast.success(`${c.ref} goes back to the sender`))
               .catch(fail("Could not record the return"))
+          }
+        />
+      )}
+      {dialog?.kind === "undoReturn" && (
+        <TruckingTextModal
+          title={`Undo the return of ${c.ref}`}
+          hint={`For a return recorded by mistake: the delivery stop is the consignee's again (${c.returned?.delivery.name ?? ""}${c.returned?.delivery.city ? `, ${c.returned.delivery.city}` : ""}). If the transport order was sent again since the return, it is to be sent once more. The reason is logged.`}
+          placeholder="Why the return is undone (required)"
+          okText="Undo the return"
+          onClose={close}
+          onSubmit={(reason) =>
+            undoReturn(reason)
+              .then(() => toast.success(`${c.ref} goes to the consignee again`))
+              .catch(fail("Could not undo the return"))
           }
         />
       )}
@@ -585,6 +606,17 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
             decideException({ id: dialog.exception.id, req })
               .then(() => toast.success("Decision saved"))
               .catch(fail("Could not save the decision"))
+          }
+        />
+      )}
+      {dialog?.kind === "exception" && dialog.action === "extra" && dialog.exception.haulierExtra && (
+        <HaulierExtraModal
+          exception={dialog.exception}
+          onClose={close}
+          onSave={(amount, reason) =>
+            changeHaulierExtra({ id: dialog.exception.id, amount, reason })
+              .then(() => toast.success(amount ? "The haulier's extra changed" : "The haulier's extra taken back"))
+              .catch(fail("Could not change the haulier's extra"))
           }
         />
       )}

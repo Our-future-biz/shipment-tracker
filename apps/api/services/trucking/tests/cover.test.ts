@@ -37,3 +37,27 @@ describe("the haulier's cargo cover", () => {
     expect(coverRefusal(tripCover([{ amount: 9_000_000, currency: "CZK" }], limit, null, release), "Bravo")).toMatch(/worth more than/);
   });
 });
+
+// Test Council S10-05 / S10-06.
+describe("the cover on the pick-up day, and without a rate", () => {
+  const limit = { amount: 3_000_000, currency: "CZK" as const };
+
+  it("an insurance that ends before the pick-up is no cover: goods with a value are held, and the refusal says why", () => {
+    const c = tripCover([{ amount: 2_000_000, currency: "CZK" }], limit, null, null, "2026-11-30");
+    expect(c).toMatchObject({ goodsCzk: 2_000_000, limitCzk: 0, over: true, insuranceEnds: "2026-11-30" });
+    expect(coverRefusal(c, "Bravo")).toBe(
+      "Bravo's cargo insurance ends on 2026-11-30, before the pick-up: the goods (2,000,000 CZK) would travel without cover — choose a haulier insured on the day, or a manager releases the order with a reason",
+    );
+    // A manager's release still lets it go, as for any load above the cover.
+    const release = { at: "2026-11-27T10:00:00Z", by: "Jana", byUserId: null, reason: "Renewal confirmed by the insurer", goodsCzk: 2_000_000, limitCzk: 0 };
+    expect(coverRefusal(tripCover([{ amount: 2_000_000, currency: "CZK" }], limit, null, release, "2026-11-30"), "Bravo")).toBeNull();
+    // An insurance that runs on the day changes nothing; no goods value, nothing to hold.
+    expect(tripCover([{ amount: 2_000_000, currency: "CZK" }], limit, null, null, null)).toMatchObject({ over: false, limitCzk: 3_000_000 });
+    expect(coverRefusal(tripCover([{ amount: null, currency: "CZK" }], limit, null, null, "2026-11-30"), "Bravo")).toBeNull();
+  });
+
+  it("without a ČNB rate it promises no release a manager cannot give", () => {
+    const text = coverRefusal(tripCover([{ amount: 50_000, currency: "EUR" }], limit, null, null), "Bravo");
+    expect(text).toBe("No ČNB rate to compare the goods value with Bravo's cargo cover: try again later");
+  });
+});

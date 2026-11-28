@@ -7,7 +7,7 @@ import { businessDateTime, formatDate } from "@/lib/date";
 import { usePublicTransportOrder } from "@/hooks/useTruckingConsignments";
 import { formatMoney, formatQty } from "@/app/trucking/_lib/tariffs";
 import { HINT, KPI_VALUE, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles/ui";
-import { LINK_INVALID, LINK_POD_RULE, PUBLIC_STATUS, canRespond, canUploadPod } from "../_lib/publicOrder";
+import { LINK_INVALID, LINK_POD_RULE, ORDER_CHANGED, PUBLIC_STATUS, canRespond, canUploadPod } from "../_lib/publicOrder";
 import { PORTAL_BADGE_TONE } from "../_lib/portalStyles";
 import { Bi } from "./Bi";
 import { HaulierPodForm } from "./HaulierPodForm";
@@ -62,9 +62,15 @@ export const HaulierOrderView = ({ token }: HaulierOrderViewProps) => {
           </Badge>
         </header>
 
-        {canRespond(order) && <HaulierRespondForm order={order} busy={isResponding} onRespond={respond} />}
+        {canRespond(order) && order.orderChanged && (
+          <div className="rounded-lg bg-amber-50 px-3 py-2 text-[14px] font-semibold text-amber-800">
+            <Bi text={ORDER_CHANGED} />
+          </div>
+        )}
+        {canRespond(order) && !order.orderChanged && <HaulierRespondForm order={order} busy={isResponding} onRespond={respond} />}
         <HaulierOrderPdf token={token} />
-        {canUploadPod(order) && <HaulierPodForm busy={isUploading} onUpload={uploadPod} />}
+        {/* A delivery our dispatcher already stamped is not asked for its time again (Test Council S6-03). */}
+        {canUploadPod(order) && <HaulierPodForm busy={isUploading} onUpload={uploadPod} deliveryTimeRequired={order.status !== "DELIVERED"} />}
         {!order.podUploaded && order.status !== "REJECTED" && (
           <p className="m-0 text-[13px] text-slate-500">
             <Bi text={LINK_POD_RULE} />

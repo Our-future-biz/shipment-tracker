@@ -60,6 +60,17 @@ export interface ReturnRecord {
   reason: string;
   /** The delivery stop as it was before the return */
   delivery: Stop;
+  /**
+   * The trip's "order changed since it was sent" mark as it was before the return (Review 4, minor 9): an undo puts it
+   * back. Null when the order was not sent; absent on a return recorded before this was kept.
+   */
+  orderBefore?: ReturnOrderMark | null;
+}
+
+export interface ReturnOrderMark {
+  /** ISO; null = nothing was waiting to be sent again */
+  changedAt: string | null;
+  changes: string[];
 }
 
 export const CHARGE_LABEL: Record<TripChargeKind, string> = {

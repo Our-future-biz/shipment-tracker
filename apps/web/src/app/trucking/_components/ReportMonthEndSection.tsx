@@ -109,10 +109,13 @@ export const ReportMonthEndSection = () => {
       {m && (
         <ReportCard title={`PODs still out by ${formatDate(m.monthEnd)}`}>
           {m.podsOut.length === 0 ? (
-            <p className={`m-0 text-[13px] ${EMPTY}`}>Every delivered consignment has its POD.</p>
+            <p className={`m-0 text-[13px] ${EMPTY}`}>Every delivered consignment has its POD, checked by our team.</p>
           ) : (
             <div className="flex flex-col gap-2">
-              <p className={`m-0 ${HINT}`}>Delivered, POD not in: the job cannot be billed{m.podsOut.some((p) => p.internal) ? ", and an internal one keeps the internal month open" : ""}.</p>
+              <p className={`m-0 ${HINT}`}>
+                Delivered, and the POD is not in or not checked by our team yet: the job cannot be billed{m.podsOut.some((p) => p.internal) ? ", and an internal one keeps the internal month open" : ""}.
+                {m.podsOutCut ? ` Only the first ${m.podsOut.length} are listed: there are more.` : ""}
+              </p>
               <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[13px]">
                 {m.podsOut.map((p) => (
                   <li key={p.id}>
@@ -120,6 +123,7 @@ export const ReportMonthEndSection = () => {
                       {p.ref}
                     </Link>{" "}
                     · {p.jobNumber} · {p.customerName} · delivered {formatDate(p.deliveredOn)}
+                    {p.podIn && <span className="ml-1 text-amber-700">· POD in, not checked</span>}
                     {p.internal && <span className={`ml-1 ${HINT}`}>(internal)</span>}
                   </li>
                 ))}

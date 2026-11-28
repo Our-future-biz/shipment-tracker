@@ -1,5 +1,5 @@
-import { and, eq, isNull, ne, sql } from "drizzle-orm";
-import { db, type Tx } from "../db/db";
+import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { db, inTx, type Tx } from "../db/db";
 import { truckingConsignmentTable, truckingTripTable } from "../schemas/truckingConsignment.schema";
 
 const c = truckingConsignmentTable;
@@ -11,10 +11,13 @@ const t = truckingTripTable;
 // The version is not bumped: a rename is no edit, so a form open meanwhile still saves.
 
 /**
- * Reads the name to write from the Customer Database, once the rename holds its turn (see
+ * Reads the name to write from the Customer Database - always outside the rename's transaction (see
  * renameCustomer). null or blank leaves the copies as they are.
  */
 export type CurrentName = () => Promise<string | null>;
+
+/** A rename writes again while the name it read is no longer the current one, at most this many times. */
+const RENAME_ROUNDS = 3;
 
 /** How many consignments (as customer) and trips (as haulier) a rename changed. */
 export interface RenameCounts {
@@ -36,40 +39,59 @@ export interface StoredName {
 class CustomerLinksRepository {
   /**
    * A change event's rename: the customer's name as read by `currentName` goes to its consignments
-   * and trips, in one transaction. Renames of one customer take turns and each reads the name only
-   * once it has its turn (the lock lasts until the transaction ends), so one that read an older
-   * name never commits after one that read the newer: a late or repeated event leaves the current name.
+   * and trips, in one transaction. The name is read from the Customer Database OUTSIDE that transaction
+   * (Review 4, B lock minor 2: no other service is called while a transaction is open, and it runs under
+   * inTx like every other, so a deadlock is answered plainly and the event is delivered again). Renames of
+   * one customer still take turns to write, and each reads the name again once it has written: when the
+   * name moved on meanwhile - a rename that read an older name wrote after one that read the newer - it
+   * writes once more. A late or repeated event so leaves the current name.
    */
   async renameCustomer(companyId: string, customerId: string, currentName: CurrentName): Promise<RenameCounts> {
-    return db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`trucking-customer-rename:${companyId}:${customerId}`}))`);
-      const name = (await currentName())?.trim();
-      // A copy is never blanked out.
-      if (!name) return { consignments: 0, trips: 0 };
-      return {
-        consignments: await this.renameConsignmentCustomer(tx, companyId, customerId, name),
-        trips: await this.renameTripHaulier(tx, companyId, customerId, name),
-      };
-    });
+    const total: RenameCounts = { consignments: 0, trips: 0 };
+    let name = (await currentName())?.trim();
+    for (let round = 0; round < RENAME_ROUNDS && name; round++) {
+      const writing = name;
+      const done = await inTx(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`trucking-customer-rename:${companyId}:${customerId}`}))`);
+        return {
+          consignments: await this.renameConsignmentCustomer(tx, companyId, customerId, writing),
+          trips: await this.renameTripHaulier(tx, companyId, customerId, writing),
+        };
+      });
+      total.consignments += done.consignments;
+      total.trips += done.trips;
+      // A copy is never blanked out: a name gone meanwhile leaves what was written.
+      const now = (await currentName())?.trim();
+      if (!now || now === writing) break;
+      name = now;
+    }
+    return total;
   }
 
   /** Writes the customer's name on its live consignments (cancelled ones too); answers how many changed. */
   async renameConsignmentCustomer(writer: Tx | typeof db, companyId: string, customerId: string, name: string): Promise<number> {
-    const rows = await writer
-      .update(c)
-      .set({ customerName: name, updatedAt: new Date() })
+    // The rows are taken in id order, as every other transaction takes consignments (the one lock order,
+    // services/lockOrder.ts; Test Council S13-01): a plain UPDATE of many rows locks them in whatever order it finds them.
+    const inOrder = writer
+      .select({ id: c.id })
+      .from(c)
       .where(and(eq(c.companyId, companyId), eq(c.customerId, customerId), isNull(c.deletedAt), ne(c.customerName, name)))
-      .returning({ id: c.id });
+      .orderBy(c.id)
+      .for("update");
+    const rows = await writer.update(c).set({ customerName: name, updatedAt: new Date() }).where(inArray(c.id, inOrder)).returning({ id: c.id });
     return rows.length;
   }
 
   /** Writes the haulier's name on its live trips (cancelled ones too); answers how many changed. */
   async renameTripHaulier(writer: Tx | typeof db, companyId: string, haulierId: string, name: string): Promise<number> {
-    const rows = await writer
-      .update(t)
-      .set({ haulierName: name, updatedAt: new Date() })
+    // In id order too, after the consignments (services/lockOrder.ts).
+    const inOrder = writer
+      .select({ id: t.id })
+      .from(t)
       .where(and(eq(t.companyId, companyId), eq(t.haulierCustomerId, haulierId), isNull(t.deletedAt), ne(t.haulierName, name)))
-      .returning({ id: t.id });
+      .orderBy(t.id)
+      .for("update");
+    const rows = await writer.update(t).set({ haulierName: name, updatedAt: new Date() }).where(inArray(t.id, inOrder)).returning({ id: t.id });
     return rows.length;
   }
 

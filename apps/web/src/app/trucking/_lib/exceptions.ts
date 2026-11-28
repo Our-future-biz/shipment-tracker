@@ -1,4 +1,4 @@
-import type { DeliveryException, ExceptionCause, ExceptionClaimAgainst, ExceptionDecision, ExceptionKind, FailedReason } from "@/hooks/useTruckingControl";
+import type { DeliveryException, ExceptionCause, ExceptionClaimAgainst, ExceptionDecision, ExceptionKind, FailedReason, NoShowChoice } from "@/hooks/useTruckingControl";
 import type { ActionState, StatusChip } from "./consignments";
 
 // Delivery exceptions: what went wrong at delivery, who bears it and whether it is settled.
@@ -82,6 +82,32 @@ export function claimAgainstState(claim: ExceptionClaimAgainst | undefined, fail
   return { text: `Claim from ${haulierName || "the haulier"} (${where})${currency ? `, in ${currency}` : ""}.`, allowed: true };
 }
 
+/**
+ * What the New exception dialog says for "Haulier did not come" (Test Council S9-04): which haulier the record will
+ * name - the one on order, or one taken off before - or why none can be recorded. With two to choose from the
+ * dispatcher picks (`chosen`); it is never guessed. `choice` undefined: not read yet.
+ */
+export function noShowState(choice: NoShowChoice | undefined, failed: boolean, chosen: string | null): { text: string; allowed: boolean; tripId: string | null; pick: boolean } {
+  if (failed) return { text: "Which haulier was ordered to come could not be read: close this dialog and try again", allowed: false, tripId: null, pick: false };
+  if (!choice) return { text: "Reading which haulier was ordered to come…", allowed: false, tripId: null, pick: false };
+  if (choice.refusal || !choice.trips.length) return { text: choice.refusal ?? "No haulier was ordered to come", allowed: false, tripId: null, pick: false };
+  const one = choice.trips.length === 1 ? choice.trips[0]! : (choice.trips.find((t) => t.tripId === chosen) ?? null);
+  if (!one) return { text: "Two hauliers were ordered for this consignment: choose the one that did not come", allowed: false, tripId: null, pick: true };
+  return { text: `Recorded against ${noShowTripLabel(one)} — it counts on its scorecard.`, allowed: true, tripId: one.tripId, pick: choice.trips.length > 1 };
+}
+
+/** "Bravo Trans (LCZ2026000001, taken off)" */
+export const noShowTripLabel = (t: NoShowChoice["trips"][number]): string => `${t.haulierName || "the haulier"} (${t.ref}${t.live ? "" : ", taken off"})`;
+
+/**
+ * The tick on Cancel trip / Swap haulier (Test Council S9-04): offered once the order went out, and only with
+ * "The haulier let us down" - it records the no-show on the trip being taken off, never on its replacement.
+ */
+export const NO_SHOW_ON_SWAP = {
+  label: "The haulier did not come",
+  hint: "Records “Haulier did not come” on this trip with the reason below — it counts on this haulier's scorecard, never on the one that replaces it.",
+};
+
 /** Whether an exception can be decided now. */
 export function decideState(e: Pick<DeliveryException, "closedAt">): ActionState {
   return e.closedAt ? no("Already closed") : yes;
@@ -134,6 +160,15 @@ export const EXTRA_KINDS: readonly string[] = ["WAITING_TIME", "REDELIVERY", "FA
 /** Whether the decision dialog offers "pay the haulier extra": a manager, a kind it fits, the consignment's full truck on a priced trip. */
 export function offersHaulierExtra(kind: string, manager: boolean, trip: { kind: string; status: string; buy: { currency: string } | null } | null): boolean {
   return manager && EXTRA_KINDS.includes(kind) && !!trip && trip.kind === "FTL" && trip.status !== "CANCELLED" && !!trip.buy;
+}
+
+/** Why a correction of the haulier's extra cannot be saved yet, or null (Test Council S11-06); 0 or empty takes the extra back. */
+export function extraChangeProblem(now: number, next: number | null, reason: string): string | null {
+  const amount = next ?? 0;
+  if (amount < 0) return "The haulier's extra cannot be negative";
+  if (Math.round(amount * 100) === Math.round(now * 100)) return "Type the amount the extra should be (0 takes it back)";
+  if (reason.trim().length < 3) return "Give a reason for the change";
+  return null;
 }
 
 /** What stops paying the haulier extra with this decision, or null. */

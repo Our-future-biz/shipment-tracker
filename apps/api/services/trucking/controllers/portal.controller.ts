@@ -138,6 +138,12 @@ interface PortalOrderRespondRequest extends PortalOrderRequest {
   driverPhone?: string;
   /** To confirm, once we have our own carrier conditions: they are accepted */
   acceptConditions?: boolean;
+  /** The conditions' version the page showed: a Confirm of an older one is refused (Test Council S10-04) */
+  conditionsVersion?: number;
+  /** The order's `sentAt` the page showed: a Confirm from a page opened before a re-send is refused (S8-11) */
+  orderSentAt?: string;
+  /** "Not known yet": confirmed without the truck or the driver, which are chased before the pick-up (S10-Q3) */
+  vehicleLater?: boolean;
 }
 
 // Confirms or rejects a trip's transport order, once.

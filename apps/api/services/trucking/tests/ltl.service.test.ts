@@ -829,6 +829,19 @@ describe("the POD check of an LTL consignment", () => {
     expect(d.podCheck).toMatchObject({ condition: "REMARKS" });
   });
 
+  // Test Council S6-11: it used to pass as "nothing noted" when the warehouse could not be read.
+  it("refuses a clean check while our warehouse cannot be read; with remarks it still goes", async () => {
+    const c = await podIn();
+    vi.mocked(warehouseConcept._internalWarehouseExceptionsForShipments).mockRejectedValue(new Error("down"));
+    await expect(consignmentService.checkPod(user, c.id, { condition: "CLEAN" })).rejects.toMatchObject({
+      code: "unavailable",
+      message: "Our warehouse could not be asked about damaged or missing pieces of this job just now: try again in a moment, or check the POD with remarks",
+    });
+    expect(cOf(c.id).podCheckedAt ?? null).toBeNull();
+    const d = await consignmentService.checkPod(user, c.id, { condition: "REMARKS", remarkKind: "OTHER", remarks: "Checked while the warehouse was offline" });
+    expect(d.podCheck).toMatchObject({ condition: "REMARKS" });
+  });
+
   it("is clean once what our warehouse noted is resolved, or when it noted only extra pieces", async () => {
     const c = await podIn();
     hubNoted("Short", "resolved");

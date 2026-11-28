@@ -71,13 +71,17 @@ export interface HaulierScore {
   onTimePercent: number | null;
   /** Of the pick-ups it did in the period (an FTL trip, a pick-up run), by the day its order said */
   pickupOnTimePercent: number | null;
-  /** Transport orders sent in the period that it answered (confirmed or rejected) */
+  /** Transport orders sent to it in the period (Test Council S9-Q2: shown as "answered x of y sent") */
+  ordersSent: number;
+  /** Of those, the orders it answered (confirmed or rejected) */
   ordersAnswered: number;
-  /** Of those answered, confirmed */
+  /** Of those sent, never answered by the pick-up day: counted as a refusal */
+  ordersNoAnswer: number;
+  /** Confirmed, of its confirmations, rejections (also one before a re-send it then confirmed) and orders never answered */
   acceptedPercent: number | null;
-  /** Average hours from the send to its confirmation */
+  /** The usual (median) hours from the send to its confirmation */
   hoursToConfirm: number | null;
-  /** "Haulier did not come" exceptions raised in the period */
+  /** Trucks that did not come in the period, while the cause stays the haulier's (one per truck) */
   noShows: number;
   firstAttemptPercent: number | null;
   /** Working days from delivered to POD received */
@@ -85,7 +89,7 @@ export interface HaulierScore {
   /** Claims (CLAIM_HAULIER exceptions) raised in the period */
   claims: number;
   claimedCzk: number;
-  /** Trips cancelled or swapped in the period because the haulier let us down (cause HAULIER, Owl Council 3, M2 · R6) */
+  /** Trips cancelled or swapped in the period because the haulier let us down (cause HAULIER, Owl Council 3, M2 · R6); a trip counted in noShows is not counted here too */
   takenOff: number;
   /** The haulier's part of the period's delivered consignments (real when invoiced and approved, else estimate) */
   costCzk: number;
@@ -176,7 +180,7 @@ export interface MonthEndAccrual {
   invoice: MonthEndInvoice | null;
 }
 
-/** A consignment delivered and its POD not in: its job cannot be billed. */
+/** A consignment delivered and its POD not in, or in and not checked by our team yet: its job cannot be billed. */
 export interface MonthEndPodOut {
   id: string;
   ref: string;
@@ -184,6 +188,8 @@ export interface MonthEndPodOut {
   customerName: string;
   deliveredOn: string;
   internal: boolean;
+  /** The POD is in and waits for our team's check (Test Council S11-11); false = no POD yet */
+  podIn: boolean;
 }
 
 /** One week of the trend (Monday, Prague). */
@@ -226,6 +232,8 @@ export interface TruckingMonthEnd {
   accruals: MonthEndAccrual[];
   accrualTotals: MonthEndTotals;
   podsOut: MonthEndPodOut[];
+  /** More consignments wait than `podsOut` lists (Test Council S11-11): the list is cut, and says so */
+  podsOutCut: boolean;
   /** The last 13 weeks to today, oldest first */
   trend: TrendWeek[];
 }

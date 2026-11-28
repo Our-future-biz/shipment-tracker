@@ -8,11 +8,13 @@ interface PodCheckFieldsProps {
   onChange: (next: PodCheckDraft) => void;
   /** Our warehouse noted damaged or missing pieces: "Clean" is not offered. */
   cleanRefused?: boolean;
+  /** A few words why are asked too (Test Council S6-Q1, S6-Q2): clean over the haulier's remarks, or no POD file. */
+  reasonAsked?: { label: string; placeholder: string } | null;
 }
 
 // How the POD came back (Owl Council 3, R9 · C2): clean, or with remarks - what they are about and
 // what the POD says. Used when a user stamps POD received and when they check the haulier's POD.
-export const PodCheckFields = ({ value, onChange, cleanRefused = false }: PodCheckFieldsProps) => (
+export const PodCheckFields = ({ value, onChange, cleanRefused = false, reasonAsked = null }: PodCheckFieldsProps) => (
   <div className="flex flex-col gap-3">
     <Radio.Group
       aria-label="How the POD came back"
@@ -44,6 +46,20 @@ export const PodCheckFields = ({ value, onChange, cleanRefused = false }: PodChe
           onChange={(e) => onChange({ ...value, remarks: e.target.value })}
         />
       </>
+    )}
+    {reasonAsked && (
+      <label className="flex flex-col gap-1">
+        <span className="text-[13px] font-medium text-slate-700">{reasonAsked.label}</span>
+        <Input.TextArea
+          aria-label={reasonAsked.label}
+          placeholder={reasonAsked.placeholder}
+          rows={2}
+          maxLength={500}
+          value={value.reason ?? ""}
+          onChange={(e) => onChange({ ...value, reason: e.target.value })}
+        />
+        <span className="text-[12px] text-slate-500">Kept in the consignment&apos;s history.</span>
+      </label>
     )}
   </div>
 );

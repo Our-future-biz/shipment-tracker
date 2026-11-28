@@ -18,7 +18,7 @@ import { truckingFileSource } from "../../_lib/fileSource";
 import { formatMoney } from "../../_lib/tariffs";
 import { TruckingStatusChip } from "../../_components/TruckingStatusChip";
 
-export type ExceptionAction = "decide" | "close" | "photo";
+export type ExceptionAction = "decide" | "close" | "photo" | "extra";
 type Photo = DeliveryException["photos"][number];
 
 // A cell of the Warehouse exceptions table: a note may run onto several lines, so the row keeps to the top.
@@ -43,11 +43,13 @@ const Fact = ({ k, v }: { k: string; v: ReactNode }) => (
 const ExceptionCard = ({
   e,
   legText,
+  canChangeExtra,
   onAction,
   onPhoto,
 }: {
   e: DeliveryException;
   legText: string | null;
+  canChangeExtra: boolean;
   onAction: (e: DeliveryException, action: ExceptionAction) => void;
   onPhoto: (p: Photo) => void;
 }) => {
@@ -77,7 +79,17 @@ const ExceptionCard = ({
         <Fact k="Cause" v={CAUSE_LABELS[e.cause]} />
         <Fact k="Decision" v={DECISION_LABELS[e.decision]} />
         {e.amount != null && <Fact k="Amount" v={formatMoney(e.amount, e.currency)} />}
-        {e.haulierExtra && <Fact k="Haulier paid extra" v={formatMoney(e.haulierExtra.amount, e.haulierExtra.currency)} />}
+        {e.haulierExtra && (
+          <span className="inline-flex items-center gap-1">
+            <Fact k="Haulier paid extra" v={formatMoney(e.haulierExtra.amount, e.haulierExtra.currency)} />
+            {/* An extra typed wrong is put right or taken back by a manager (Test Council S11-06). */}
+            {canChangeExtra && (
+              <button type="button" className={`${LINK} bg-transparent border-0 p-0 cursor-pointer`} onClick={() => onAction(e, "extra")}>
+                Change…
+              </button>
+            )}
+          </span>
+        )}
         {e.pieces != null && <Fact k="Colli" v={e.pieces} />}
         {e.waitingMinutes != null && <Fact k="Waited" v={`${e.waitingMinutes} min`} />}
         {legText && <Fact k="Leg" v={legText} />}
@@ -104,13 +116,15 @@ const ExceptionCard = ({
 
 interface ConsignmentExceptionsTabProps {
   c: ConsignmentDetail;
+  /** A manager may put right or take back a haulier's extra (Test Council S11-06). */
+  manager?: boolean;
   onCreate: () => void;
   onAction: (e: DeliveryException, action: ExceptionAction) => void;
 }
 
 // What went wrong at delivery and who bears it; the Warehouse's damage / short / over records of
 // the job are shown below, read-only (they are handled in Warehouse).
-export const ConsignmentExceptionsTab = ({ c, onCreate, onAction }: ConsignmentExceptionsTabProps) => {
+export const ConsignmentExceptionsTab = ({ c, manager = false, onCreate, onAction }: ConsignmentExceptionsTabProps) => {
   // A photo (or PDF) of an exception is kept with the consignment's documents, under the same id.
   const preview = useFilePreview();
   const showPhoto = (p: Photo) => void preview.open(truckingFileSource(p.fileName, () => fetchTruckingDocument(p.id)));
@@ -136,7 +150,7 @@ export const ConsignmentExceptionsTab = ({ c, onCreate, onAction }: ConsignmentE
       {c.exceptions.length === 0 ? (
         <div className={`${CARD} px-6 py-8 text-center text-[13px] text-slate-500`}>No exceptions on this consignment.</div>
       ) : (
-        c.exceptions.map((e) => <ExceptionCard key={e.id} e={e} legText={legText(e.legId)} onAction={onAction} onPhoto={showPhoto} />)
+        c.exceptions.map((e) => <ExceptionCard key={e.id} e={e} legText={legText(e.legId)} canChangeExtra={manager && c.status !== "CANCELLED"} onAction={onAction} onPhoto={showPhoto} />)
       )}
 
       <SectionCard

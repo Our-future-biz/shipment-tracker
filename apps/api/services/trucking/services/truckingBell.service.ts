@@ -2,7 +2,7 @@ import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import type { Actor } from "../../../lib/rbac";
 import { addDays } from "../../../lib/businessDate";
-import { roadDay } from "../../../lib/roadWork";
+import { isWorkingDay, roadDay } from "../../../lib/roadWork";
 import { isUuid } from "../../../lib/uuid";
 import type { TruckingBellNotice } from "../interfaces/interfaces";
 import { BELL_REJECTED_DAYS, bellLines, sellListLines, sellListsEnding } from "../lib/truckingBell";
@@ -30,7 +30,8 @@ class TruckingBellService {
     } catch (err) {
       log.warn("trucking: company holidays not read for the bell", { error: err instanceof Error ? err.message : String(err) });
     }
-    const day = roadDay(now, holidays);
+    // A day off chases the next working day's pick-ups all day (Test Council S8-06).
+    const day = { ...roadDay(now, holidays), workingDay: isWorkingDay(today, holidays) };
     const trips = await tripRepository.bellTrips(companyId, day.nextWorkingDay, new Date(now.getTime() - BELL_REJECTED_DAYS * 86_400_000));
     const ftl = trips.filter((t) => t.kind === "FTL").map((t) => t.id);
     const [seen, consignments] = await Promise.all([
@@ -39,7 +40,7 @@ class TruckingBellService {
     ]);
     const consignmentOf = new Map(consignments.filter((c) => c.tripId).map((c) => [c.tripId!, c.id]));
     const viewer = { userId: actor.userID, manager: isManager(actor.role) };
-    return [...bellLines(trips, day, viewer, seen, consignmentOf), ...(await this.sellListLines(companyId, viewer, day.today, now))];
+    return [...bellLines(trips, day, viewer, seen, consignmentOf), ...(await this.sellListLines(companyId, viewer, day.today))];
   }
 
   /**
@@ -47,7 +48,7 @@ class TruckingBellService {
    * customer's sales owner and the managers. The customer's name and owner come from the Customer Database;
    * out of reach, the lines are left out this time (logged).
    */
-  private async sellListLines(companyId: string, viewer: { userId: string; manager: boolean }, today: string, now: Date): Promise<TruckingBellNotice[]> {
+  private async sellListLines(companyId: string, viewer: { userId: string; manager: boolean }, today: string): Promise<TruckingBellNotice[]> {
     try {
       const tariffs = await tariffRepository.list(companyId, { side: "SELL" });
       const own = tariffs.filter((t) => t.ownerCustomerId);
@@ -55,17 +56,23 @@ class TruckingBellService {
       const versions = (await tariffRepository.versionSummaries(companyId, own.map((t) => t.id))).filter((v) => v.activatedAt && !v.supersededAt);
       const ending = sellListsEnding(own, versions, today);
       if (!ending.length) return [];
+      // One customer the Customer Database cannot give (deleted, out of reach) leaves out its own name and
+      // owner only: every other list's line still shows (Test Council S12-08).
       const customersOf = new Map<string, { name: string; owner: string | null }>();
       for (const id of [...new Set(ending.map((e) => e.customerId))]) {
-        const { customer } = await customers.customerGet({ id });
-        customersOf.set(id, { name: customer.companyName, owner: customer.salesOwnerUserId ?? null });
+        try {
+          const { customer } = await customers.customerGet({ id });
+          customersOf.set(id, { name: customer.companyName, owner: customer.salesOwnerUserId ?? null });
+        } catch (err) {
+          log.warn("trucking: a customer with a contract list ending was not read for the bell", { customerId: id, error: err instanceof Error ? err.message : String(err) });
+        }
       }
-      const seen = await truckingBellRepository.seen(companyId, viewer.userId, ending.map((e) => e.tariffId));
+      // "Read" is kept by the version that ends (Test Council S12-06).
+      const seen = await truckingBellRepository.seen(companyId, viewer.userId, ending.map((e) => e.versionId));
       return sellListLines(
         ending.map((e) => ({ ...e, customerName: customersOf.get(e.customerId)?.name ?? "", salesOwnerUserId: customersOf.get(e.customerId)?.owner ?? null })),
         viewer,
         seen,
-        now,
       );
     } catch (err) {
       log.warn("trucking: the contract lists ending were not read for the bell", { error: err instanceof Error ? err.message : String(err) });
@@ -73,7 +80,7 @@ class TruckingBellService {
     }
   }
 
-  /** The user has seen these lines ("tripId:kind"). */
+  /** The user has seen these lines ("tripId:kind"; a contract list ending: "versionId:SELL_LIST_ENDING"). */
   async markRead(actor: Actor, ids: unknown): Promise<void> {
     if (!Array.isArray(ids) || ids.length > 200) throw APIError.invalidArgument("Give the bell lines read");
     const lines = ids.map((id) => {

@@ -132,6 +132,8 @@ export function useConsignment(id: string) {
   const cancel = useMutation({ mutationFn: (reason: string) => api.trucking.truckingConsignmentCancel(id, { reason }), onSuccess: onChanged });
   // Any user: the goods go back to the sender after loading (Owl Council 3, R7 · H6).
   const returnToSender = useMutation({ mutationFn: (reason: string) => api.trucking.truckingConsignmentReturn(id, { reason }), onSuccess: onChanged });
+  // A return recorded by mistake is taken back (a manager; Test Council S11-07).
+  const undoReturn = useMutation({ mutationFn: (reason: string) => api.trucking.truckingConsignmentReturnUndo(id, { reason }), onSuccess: onChanged });
   // Any user: when the truck arrived at a stop and left it (Owl Council 3, R8).
   const stopTimes = useMutation({
     mutationFn: (req: { stop: "PICKUP" | "DELIVERY"; arrival: string | null; departure: string | null; version: number }) => api.trucking.truckingConsignmentStopTimes(id, req),
@@ -144,8 +146,8 @@ export function useConsignment(id: string) {
   const clearNotice = useMutation({ mutationFn: ({ key, reason }: { key: string; reason: string }) => api.trucking.truckingConsignmentClearNotice(id, { key, reason }), onSuccess: onChanged });
   // POD received comes with how the POD came back (Owl Council 3, R9 · C2).
   const stamp = useMutation({
-    mutationFn: ({ kind, at, podCheck }: { kind: StampKind; at: string | null; podCheck?: PodCheckInput }) =>
-      api.trucking.truckingConsignmentStamp(id, kind, { at, ...(podCheck ? { podCheck } : {}) }),
+    mutationFn: ({ kind, at, podCheck, overrideReason }: { kind: StampKind; at: string | null; podCheck?: PodCheckInput; overrideReason?: string }) =>
+      api.trucking.truckingConsignmentStamp(id, kind, { at, ...(podCheck ? { podCheck } : {}), ...(overrideReason ? { overrideReason } : {}) }),
     onSuccess: onChanged,
   });
   // Our team's check of a POD the haulier uploaded: clean, or with remarks (they open an exception).
@@ -176,6 +178,7 @@ export function useConsignment(id: string) {
     isUpdating: update.isPending,
     cancel: cancel.mutateAsync,
     returnToSender: returnToSender.mutateAsync,
+    undoReturn: undoReturn.mutateAsync,
     stopTimes: stopTimes.mutateAsync,
     approveMargin: approveMargin.mutateAsync,
     promiseTold: promiseTold.mutateAsync,
@@ -254,7 +257,7 @@ export function useTrip(id: string | null) {
   });
   // Any user, with the reason and its cause (Owl Council 3, D7); swap = the haulier is taken off to plan another one.
   const cancel = useMutation({
-    mutationFn: (req: { reason: string; cause: TripCancelCause; swap?: boolean }) => api.trucking.truckingTripCancel(id as string, req),
+    mutationFn: (req: { reason: string; cause: TripCancelCause; swap?: boolean; noShow?: boolean }) => api.trucking.truckingTripCancel(id as string, req),
     onSuccess: onChanged,
   });
   const send = useMutation({ mutationFn: (req: TransportOrderSendRequest) => api.trucking.truckingTransportOrderSend(id as string, req), onSuccess: onChanged });

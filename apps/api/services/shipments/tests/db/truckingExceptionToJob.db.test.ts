@@ -84,6 +84,21 @@ describe("an exception from Trucking on its job", () => {
     );
   });
 
+  it("two damages on one job recorded at the same moment open one cargo claim, and the other joins it (Test Council S12-14)", async () => {
+    const s = await newShipment();
+    const actor = { userID: DISPATCHER, companyID: s.companyId, role: "user" };
+    const results = await Promise.all([
+      truckingExceptionToJob(actor, req(s.id)),
+      truckingExceptionToJob(actor, req(s.id, { consignmentRef: "TCZ2026000018", kind: "SHORTAGE", label: "Shortage", pieces: 1 })),
+    ]);
+    const claims = await claimsOf(s);
+    expect(claims).toHaveLength(1);
+    expect(results.map((r) => r.claimId)).toEqual([claims[0]!.id, claims[0]!.id]);
+    // One of the two opened it; the other was added to it.
+    expect(results.map((r) => r.claimOpened).sort()).toEqual([false, true]);
+    expect(await chatOf(s)).toHaveLength(2);
+  });
+
   it("the database keeps one claim per exception", async () => {
     const s = await newShipment();
     const exceptionId = randomUUID();

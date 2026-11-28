@@ -18,6 +18,7 @@ export type ExceptionCreate = Parameters<typeof api.trucking.truckingExceptionCr
 export type ExceptionDecide = Parameters<typeof api.trucking.truckingExceptionDecide>[1];
 export type ExceptionPhoto = Parameters<typeof api.trucking.truckingExceptionPhoto>[1];
 export type ExceptionClaimAgainst = Awaited<ReturnType<typeof api.trucking.truckingExceptionClaimTarget>>["claim"];
+export type NoShowChoice = Awaited<ReturnType<typeof api.trucking.truckingNoShowTrips>>["choice"];
 export type ExceptionKind = ExceptionCreate["kind"];
 export type FailedReason = NonNullable<ExceptionCreate["failedReason"]>;
 export type ExceptionCause = NonNullable<ExceptionCreate["cause"]>;
@@ -64,6 +65,11 @@ export function useConsignmentControl(consignmentId: string) {
     mutationFn: ({ id, req }: { id: string; req: ExceptionDecide }) => api.trucking.truckingExceptionDecide(id, req),
     onSuccess: refreshConsignment,
   });
+  // The extra a decided exception pays the haulier, put right or taken back (a manager; Test Council S11-06).
+  const changeHaulierExtra = useMutation({
+    mutationFn: ({ id, amount, reason }: { id: string; amount: number | null; reason: string }) => api.trucking.truckingExceptionHaulierExtra(id, { amount, reason }),
+    onSuccess: refreshConsignment,
+  });
   const closeException = useMutation({
     mutationFn: ({ id, note }: { id: string; note: string }) => api.trucking.truckingExceptionClose(id, { note }),
     onSuccess: refreshConsignment,
@@ -77,6 +83,7 @@ export function useConsignmentControl(consignmentId: string) {
     recordAvizace: recordAvizace.mutateAsync,
     createException: createException.mutateAsync,
     decideException: decideException.mutateAsync,
+    changeHaulierExtra: changeHaulierExtra.mutateAsync,
     closeException: closeException.mutateAsync,
     addPhoto: addPhoto.mutateAsync,
   };

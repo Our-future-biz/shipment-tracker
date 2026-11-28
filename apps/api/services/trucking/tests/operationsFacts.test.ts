@@ -5,7 +5,6 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 import {
   EXCEPTION_ATTENTION_HOURS,
   EXCEPTION_URGENT_HOURS,
-  HAULIER_TOMORROW_FROM_MINUTES,
   POD_MISSING_URGENT_WORKING_DAYS,
   exceptionIssues,
   haulierIssues,
@@ -16,6 +15,7 @@ import {
   workingDaysSince,
   type IssueClock,
 } from "../lib/operationsFacts";
+import { attentionReasons } from "../lib/consignmentRules";
 import type { TruckingConsignmentRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { TruckingExceptionRecord } from "../schemas/avizace.schema";
 
@@ -37,7 +37,10 @@ const consignment = (over: Partial<TruckingConsignmentRecord> = {}) =>
     scope: "FTL",
     status: "BOOKED",
     pickupDate: TODAY,
+    pickupTime: null,
+    pickup: { windowFrom: null, windowTo: null },
     promisedDate: "2026-11-20",
+    promisedTime: null,
     tripId: null,
     confirmedAt: null,
     deliveredAt: null,
@@ -56,6 +59,8 @@ const trip = (over: Partial<TruckingTripRecord> = {}) =>
     confirmedAt: null,
     rejectedAt: null,
     cancelledAt: null,
+    orderChangedAt: null,
+    orderChanges: [],
     ...over,
   }) as TruckingTripRecord;
 
@@ -78,21 +83,24 @@ describe("no haulier and the haulier not confirmed (the Consignments list's rule
     expect(haulierIssues(consignment(), undefined, clock())).toEqual([]);
   });
 
-  it("BOOKED within 24 h: no trip, urgent on the pick-up day or after it, nothing further out", () => {
+  it("BOOKED up to the next working day: no trip, urgent on the pick-up day or after it, nothing further out", () => {
     const at = (pickupDate: string) => haulierIssues(consignment({ pickupDate }), null, clock());
-    expect(at("2026-11-19")).toEqual([{ kind: "no_haulier", text: "Pick-up within 24 h and no trip", urgent: false, since: "2026-11-10T09:00:00.000Z" }]);
-    expect(at(TODAY)[0]).toMatchObject({ kind: "no_haulier", urgent: true });
+    expect(at("2026-11-19")).toEqual([{ kind: "no_haulier", text: "Pick-up on Thu 19.11. and no trip", urgent: false, since: "2026-11-10T09:00:00.000Z" }]);
+    expect(at(TODAY)[0]).toMatchObject({ kind: "no_haulier", text: "Pick-up today and no trip", urgent: true });
     expect(at("2026-11-16")[0]).toMatchObject({ kind: "no_haulier", text: "Pick-up date passed and no trip", urgent: true });
     expect(at("2026-11-17")[0]!.text).toBe("Pick-up date passed and no trip");
     expect(at("2026-11-20")).toEqual([]);
   });
 
-  it("PLANNED within 24 h: the transport order is not sent, since the trip was made", () => {
+  it("PLANNED up to the next working day: the transport order is not sent, since the trip was made", () => {
     const t = trip();
     expect(haulierIssues(consignment({ status: "PLANNED", tripId: "t1", pickupDate: "2026-11-19" }), t, clock())).toEqual([
-      { kind: "haulier_not_confirmed", text: "Pick-up within 24 h and the transport order is not sent", urgent: false, since: "2026-11-12T09:00:00.000Z" },
+      { kind: "haulier_not_confirmed", text: "Pick-up on Thu 19.11. and the transport order is not sent", urgent: false, since: "2026-11-12T09:00:00.000Z" },
     ]);
-    expect(haulierIssues(consignment({ status: "PLANNED", tripId: "t1", pickupDate: TODAY }), t, clock())[0]!.urgent).toBe(true);
+    expect(haulierIssues(consignment({ status: "PLANNED", tripId: "t1", pickupDate: TODAY }), t, clock())[0]).toMatchObject({
+      text: "Pick-up today and the transport order is not sent",
+      urgent: true,
+    });
     // A pick-up day already gone (User Council T6).
     expect(haulierIssues(consignment({ status: "PLANNED", tripId: "t1", pickupDate: "2026-10-13" }), t, clock())[0]).toMatchObject({
       text: "Pick-up date passed and the transport order is not sent",
@@ -104,62 +112,64 @@ describe("no haulier and the haulier not confirmed (the Consignments list's rule
   it("ORDERED, not confirmed: pick-up today is urgent at any hour", () => {
     const t = trip({ orderSentAt: new Date("2026-11-16T10:00:00Z") });
     expect(haulierIssues(consignment({ status: "ORDERED", tripId: "t1" }), t, clock())).toEqual([
-      { kind: "haulier_not_confirmed", text: "Ordered, not confirmed: pick-up today", urgent: true, since: "2026-11-16T10:00:00.000Z" },
+      { kind: "haulier_not_confirmed", text: "Ordered, not confirmed by the haulier — pick-up today", urgent: true, since: "2026-11-16T10:00:00.000Z" },
     ]);
   });
 
-  it("ORDERED, not confirmed: pick-up tomorrow is said from 14:00 Prague, not urgent; later days not at all", () => {
-    expect(HAULIER_TOMORROW_FROM_MINUTES).toBe(14 * 60);
+  it("ORDERED, not confirmed: the next working day's pick-up is said from 14:00 Prague, not urgent; later days not at all", () => {
     const t = trip({ orderSentAt: new Date("2026-11-16T10:00:00Z") });
     const c = consignment({ status: "ORDERED", tripId: "t1", pickupDate: "2026-11-19" });
     expect(haulierIssues(c, t, clock(new Date("2026-11-18T12:59:00Z")))).toEqual([]);
     expect(haulierIssues(c, t, clock(new Date("2026-11-18T13:00:00Z")))).toEqual([
-      { kind: "haulier_not_confirmed", text: "Ordered, not confirmed: pick-up tomorrow", urgent: false, since: "2026-11-16T10:00:00.000Z" },
+      { kind: "haulier_not_confirmed", text: "Ordered, not confirmed by the haulier — pick-up on Thu 19.11.", urgent: false, since: "2026-11-16T10:00:00.000Z" },
     ]);
     expect(haulierIssues(consignment({ status: "ORDERED", tripId: "t1", pickupDate: "2026-11-20" }), t, clock(new Date("2026-11-18T16:00:00Z")))).toEqual([]);
   });
 
-  it("'tomorrow' is the next working day: on a Friday afternoon a Monday pick-up counts, and the weekend between", () => {
+  it("the next working day: on a Friday afternoon a Monday pick-up counts, and the weekend between", () => {
     // Fri 20 Nov 2026, 14:00 Prague.
     const friday = (holidays: string[] = []): IssueClock => ({ today: "2026-11-20", now: new Date("2026-11-20T13:00:00Z"), holidays });
     const t = trip({ orderSentAt: new Date("2026-11-19T10:00:00Z") });
-    const booked = (pickupDate: string, at = friday()) => haulierIssues(consignment({ pickupDate }), null, at);
-    const ordered = (pickupDate: string, at = friday()) => haulierIssues(consignment({ status: "ORDERED", tripId: "t1", pickupDate }), t, at);
-    // Trucking's 24 h rules keep their words for today and tomorrow; a Monday pick-up on a Friday is
-    // no "within 24 h" - its day is named (m22).
+    const far = { promisedDate: "2026-11-30" };
+    const booked = (pickupDate: string, at = friday()) => haulierIssues(consignment({ pickupDate, ...far }), null, at);
+    const ordered = (pickupDate: string, at = friday()) => haulierIssues(consignment({ status: "ORDERED", tripId: "t1", pickupDate, ...far }), t, at);
+    // The day is named, as the Consignments list names it (Test Council S8-02: the old "within 24 h" is gone).
     expect(booked("2026-11-23")).toEqual([{ kind: "no_haulier", text: "Pick-up on Mon 23.11. and no trip", urgent: false, since: "2026-11-10T09:00:00.000Z" }]);
-    expect(booked("2026-11-21")[0]).toMatchObject({ kind: "no_haulier", text: "Pick-up within 24 h and no trip", urgent: false });
+    expect(booked("2026-11-21")[0]).toMatchObject({ kind: "no_haulier", text: "Pick-up on Sat 21.11. and no trip", urgent: false });
     expect(booked("2026-11-24")).toEqual([]);
-    expect(haulierIssues(consignment({ status: "PLANNED", tripId: "t1", pickupDate: "2026-11-23" }), t, friday())[0]).toMatchObject({
+    expect(haulierIssues(consignment({ status: "PLANNED", tripId: "t1", pickupDate: "2026-11-23", ...far }), t, friday())[0]).toMatchObject({
       text: "Pick-up on Mon 23.11. and the transport order is not sent",
       urgent: false,
     });
-    expect(haulierIssues(consignment({ status: "PLANNED", tripId: "t1", pickupDate: "2026-11-21" }), t, friday())[0]!.text).toBe("Pick-up within 24 h and the transport order is not sent");
-    expect(ordered("2026-11-23")).toEqual([{ kind: "haulier_not_confirmed", text: "Ordered, not confirmed: pick-up on 23 Nov 2026", urgent: false, since: "2026-11-19T10:00:00.000Z" }]);
-    expect(ordered("2026-11-21")[0]!.text).toBe("Ordered, not confirmed: pick-up tomorrow");
+    expect(ordered("2026-11-23")).toEqual([
+      { kind: "haulier_not_confirmed", text: "Ordered, not confirmed by the haulier — pick-up on Mon 23.11.", urgent: false, since: "2026-11-19T10:00:00.000Z" },
+    ]);
+    expect(ordered("2026-11-21")[0]!.text).toBe("Ordered, not confirmed by the haulier — pick-up on Sat 21.11.");
     expect(ordered("2026-11-24")).toEqual([]);
     // Before 14:00 on the Friday, not yet.
     expect(ordered("2026-11-23", { today: "2026-11-20", now: new Date("2026-11-20T12:59:00Z"), holidays: [] })).toEqual([]);
     // A company holiday on the Monday: the next working day is the Tuesday.
     expect(booked("2026-11-24", friday(["2026-11-23"]))[0]).toMatchObject({ kind: "no_haulier", text: "Pick-up on Tue 24.11. and no trip" });
-    expect(ordered("2026-11-24", friday(["2026-11-23"]))[0]!.text).toBe("Ordered, not confirmed: pick-up on 24 Nov 2026");
+    expect(ordered("2026-11-24", friday(["2026-11-23"]))[0]!.text).toBe("Ordered, not confirmed by the haulier — pick-up on Tue 24.11.");
     // A public holiday: on Mon 16 Nov the next working day is Wed 18 (17 Nov).
     const monday: IssueClock = { today: "2026-11-16", now: new Date("2026-11-16T13:00:00Z"), holidays: [] };
     expect(haulierIssues(consignment({ pickupDate: "2026-11-18" }), null, monday)[0]).toMatchObject({ kind: "no_haulier", text: "Pick-up on Wed 18.11. and no trip", urgent: false });
-    // Today and a passed day keep Trucking's words: a passed day is no "within 24 h" (User Council T6).
-    expect(haulierIssues(consignment({ pickupDate: "2026-11-16" }), null, monday)[0]).toMatchObject({ text: "Pick-up within 24 h and no trip", urgent: true });
+    // Today and a passed day say so (User Council T6).
+    expect(haulierIssues(consignment({ pickupDate: "2026-11-16" }), null, monday)[0]).toMatchObject({ text: "Pick-up today and no trip", urgent: true });
     expect(haulierIssues(consignment({ pickupDate: "2026-11-13" }), null, monday)[0]).toMatchObject({ text: "Pick-up date passed and no trip", urgent: true });
-    expect(haulierIssues(consignment({ status: "ORDERED", tripId: "t1", pickupDate: "2026-11-18" }), t, monday)[0]!.text).toBe("Ordered, not confirmed: pick-up on 18 Nov 2026");
+    expect(haulierIssues(consignment({ status: "ORDERED", tripId: "t1", pickupDate: "2026-11-18" }), t, monday)[0]!.text).toBe("Ordered, not confirmed by the haulier — pick-up on Wed 18.11.");
   });
 
-  it("an LTL consignment is confirmed with its trip: ORDERED with the trip confirmed is fine", () => {
+  it("an LTL consignment is confirmed with its trip: ORDERED with the trip confirmed is fine, and one not confirmed is its run's to chase", () => {
     const t = trip({ orderSentAt: hoursAgo(30), confirmedAt: hoursAgo(20) });
     expect(haulierIssues(consignment({ scope: "LTL", status: "ORDERED" }), t, clock())).toEqual([]);
+    // Test Council S8-02: the cockpit chased a groupage booking the Consignments list does not.
+    expect(haulierIssues(consignment({ scope: "LTL", status: "ORDERED" }), trip({ orderSentAt: hoursAgo(30) }), clock())).toEqual([]);
   });
 
   it("a rejected order: said whatever the day, urgent on the pick-up day; no longer once confirmed", () => {
     const rejected = trip({ orderSentAt: hoursAgo(30), rejectedAt: new Date("2026-11-17T15:00:00Z") });
-    expect(haulierIssues(consignment({ status: "ORDERED", tripId: "t1", pickupDate: "2026-11-24" }), rejected, clock())).toEqual([
+    expect(haulierIssues(consignment({ status: "ORDERED", tripId: "t1", pickupDate: "2026-11-24", promisedDate: "2026-11-26" }), rejected, clock())).toEqual([
       { kind: "haulier_not_confirmed", text: "The haulier rejected the transport order", urgent: false, since: "2026-11-17T15:00:00.000Z" },
     ]);
     expect(haulierIssues(consignment({ status: "ORDERED", tripId: "t1" }), rejected, clock())).toEqual([
@@ -177,6 +187,95 @@ describe("no haulier and the haulier not confirmed (the Consignments list's rule
     expect(haulierIssues(consignment({ status: "CONFIRMED", tripId: "t1", confirmedAt: hoursAgo(50), pickupDate: "2026-11-16" }), t, clock())[0]).toMatchObject({ kind: "not_picked_up" });
     expect(haulierIssues(consignment({ status: "CONFIRMED", tripId: "t1", confirmedAt: hoursAgo(50) }), t, clock())).toEqual([]);
     expect(haulierIssues(consignment({ status: "PICKED_UP", tripId: "t1", pickupDate: "2026-11-16" }), t, clock())).toEqual([]);
+  });
+});
+
+// Test Council S8-02: the cockpit kept an older copy of the road rules, so a manager saw a no-show
+// and a missed Express hour a day after the desk, and never "changed after sending".
+describe("the worklist's same-day rules reach Shipments → Managers (Test Council S8-02)", () => {
+  const t = trip({ orderSentAt: hoursAgo(40), confirmedAt: hoursAgo(30) });
+  const confirmed = (over: Partial<TruckingConsignmentRecord> = {}) => consignment({ status: "CONFIRMED", tripId: "t1", confirmedAt: hoursAgo(30), ...over });
+  /** 13:00 Prague */
+  const afternoon = clock(new Date("2026-11-18T12:00:00Z"));
+
+  it("a no-show is said the same day: from the loading window's end, else the pick-up time and two hours, else 16:00", () => {
+    const window = { ...consignment().pickup, windowFrom: "2026-11-18T08:00", windowTo: "2026-11-18T12:00" } as TruckingConsignmentRecord["pickup"];
+    expect(haulierIssues(confirmed({ pickup: window }), t, afternoon)).toEqual([{ kind: "no_show", text: "No pick-up stamped by 12:00 today", urgent: true, since: TODAY }]);
+    expect(haulierIssues(confirmed({ pickup: window }), t, clock(new Date("2026-11-18T10:59:00Z")))).toEqual([]);
+    expect(haulierIssues(confirmed({ pickupTime: "10:30" }), t, afternoon)[0]!.text).toBe("No pick-up stamped by 12:30 today");
+    expect(haulierIssues(confirmed(), t, afternoon)).toEqual([]);
+    expect(haulierIssues(confirmed(), t, clock(new Date("2026-11-18T15:00:00Z")))[0]!.text).toBe("No pick-up stamped by 16:00 today");
+    // Picked up: nothing.
+    expect(haulierIssues(consignment({ status: "PICKED_UP", tripId: "t1", pickup: window }), t, afternoon)).toEqual([]);
+  });
+
+  it("an Express hour missed is late the same day; a promised day gone is late until delivered", () => {
+    const express = consignment({ status: "PICKED_UP", tripId: "t1", pickupDate: "2026-11-16", promisedDate: TODAY, promisedTime: "10:00" });
+    expect(haulierIssues(express, t, clock(new Date("2026-11-18T09:30:00Z")))).toEqual([
+      { kind: "late", text: "Late: promised today by 10:00, not delivered", urgent: true, since: TODAY },
+    ]);
+    expect(haulierIssues(express, t, clock(new Date("2026-11-18T08:59:00Z")))).toEqual([]);
+    const gone = consignment({ status: "PICKED_UP", tripId: "t1", pickupDate: "2026-11-12", promisedDate: "2026-11-16" });
+    expect(haulierIssues(gone, t, clock())[0]).toMatchObject({ kind: "late", text: "Late: promised Mon 16.11., not delivered", urgent: true });
+    expect(haulierIssues({ ...gone, deliveredAt: hoursAgo(3) }, t, clock())).toEqual([]);
+  });
+
+  it("an order changed after it was sent is said until it is sent again, before the pick-up only", () => {
+    const changed = trip({ orderSentAt: hoursAgo(40), orderChangedAt: hoursAgo(2), orderChanges: ["pick-up date", "load"] });
+    const c = consignment({ status: "ORDERED", tripId: "t1", pickupDate: "2026-11-24", promisedDate: "2026-11-26" });
+    expect(haulierIssues(c, changed, clock())).toEqual([
+      {
+        kind: "order_changed",
+        text: "Changed after the transport order was sent (pick-up date, load): record it as sent again — the haulier confirms it again",
+        urgent: false,
+        since: hoursAgo(2).toISOString(),
+      },
+    ]);
+    expect(haulierIssues({ ...c, status: "PICKED_UP" }, changed, clock())).toEqual([]);
+  });
+
+  it("says what the Consignments list says, word for word", () => {
+    const window = { ...consignment().pickup, windowTo: "2026-11-18T12:00" } as TruckingConsignmentRecord["pickup"];
+    const cases: [TruckingConsignmentRecord, TruckingTripRecord | null][] = [
+      [consignment(), null],
+      [consignment({ status: "PLANNED", tripId: "t1", pickupDate: "2026-11-19" }), trip()],
+      [consignment({ status: "ORDERED", tripId: "t1" }), trip({ orderSentAt: hoursAgo(20) })],
+      [consignment({ status: "ORDERED", tripId: "t1", pickupDate: "2026-11-19" }), trip({ orderSentAt: hoursAgo(20), orderChangedAt: hoursAgo(1), orderChanges: ["load"] })],
+      [confirmed({ pickup: window, promisedDate: TODAY, promisedTime: "10:00" }), t],
+      [confirmed({ pickupDate: "2026-11-13", promisedDate: "2026-11-16" }), t],
+    ];
+    for (const [c, tr] of cases) {
+      const list = attentionReasons(
+        {
+          cancelledAt: null,
+          tripId: c.tripId,
+          orderSentAt: tr?.orderSentAt ?? null,
+          confirmedAt: c.confirmedAt,
+          pickedUpAt: null,
+          deliveredAt: null,
+          podReceivedAt: null,
+          readyToBillAt: null,
+          status: c.status,
+          pickupDate: c.pickupDate,
+          promisedDate: c.promisedDate,
+          promisedTime: c.promisedTime,
+          serviceLevel: "D2",
+          belowFloor: false,
+          marginApproved: false,
+          marginCzk: 100,
+          tripRejectedAt: tr?.rejectedAt ?? null,
+          orderChanges: tr?.orderChangedAt ? tr.orderChanges : null,
+          scope: c.scope,
+          pickupTime: c.pickupTime,
+          pickupWindowTo: c.pickup.windowTo ?? null,
+        },
+        TODAY,
+        afternoon.now,
+      );
+      const cockpit = haulierIssues(c, tr, afternoon).map((i) => i.text);
+      expect(cockpit.length).toBeGreaterThan(0);
+      expect([...cockpit].sort()).toEqual([...list].sort());
+    }
   });
 });
 

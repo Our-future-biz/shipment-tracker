@@ -43,10 +43,12 @@ import type {
 } from "../interfaces/interfaces";
 import type { WarehouseExceptionItem } from "../interfaces/avizace.interfaces";
 import type { QuoteRoadPricing } from "../../quotes/interfaces/interfaces";
-import { addDays, businessDay, businessMinutes, isRealYmd } from "../../../lib/businessDate";
+import { addDays, businessDay, businessInstant, businessMinutes, businessTime, isRealYmd } from "../../../lib/businessDate";
 import { isLate } from "../../../lib/roadWork";
 import { isScreeningHit } from "../../../lib/screening";
-import { screeningsOf } from "./screeningRead";
+import { haulierHit, hitWords, screeningsOf } from "./screeningRead";
+import { coverRefusal } from "../lib/cover";
+import { tripCoverOf } from "./cover.service";
 import { promisedHourOf } from "../lib/settingsRules";
 import { nextWorkingDay } from "../../../lib/workingDays";
 import { isUuid } from "../../../lib/uuid";
@@ -55,19 +57,28 @@ import { sameSalesReference } from "../../../lib/salesReference";
 import {
   agreedPriceChanged,
   BEFORE_PICKUP,
+  cancelChargesNotice,
   cleanFields,
   cleanPodCheck,
   cleanReason,
   consignmentStatus,
   HUB_NOTED_DAMAGE,
+  lastPricedBy,
   marginOf,
+  ORDER_ON_HOLD_HAULIER,
+  orderChangeKeys,
   orderChangesOf,
   promiseIsFinal,
   promiseMove,
   promiseStateOf,
+  cleanPromiseCause,
   OWN_MARGIN,
   ownMargin,
   POD_ALREADY_CHECKED,
+  POD_CLEAN_REASON_NEEDED,
+  POD_FILE_CHANGED,
+  POD_NO_FILE_REASON_NEEDED,
+  hasPodReason,
   podCheckRefusal,
   podRemarksException,
   STAMP_KINDS,
@@ -92,20 +103,27 @@ import { cleanLtlChoice, hubPlace, LEG_SEQ, legEnds, legKindsFor, ltlPromise, lt
 import { ltlFactsOf, ltlLegsOf } from "../lib/ltlView";
 import { assertLtlWarehouse } from "../lib/warehouseLink";
 import { isPriced, promise, roundToStep, showPostcode } from "../lib/rateEngine";
+import { fuelLabel } from "../../../lib/roadLines";
 import { fuelRepriced } from "../lib/fuelAtBooking";
 import { tariffRepository } from "../repositories/tariff.repository";
 import { fuelIndexService } from "./fuelIndex.service";
 import { formatDay } from "../lib/format";
 import { LINK_DAYS_AFTER_PICKUP, linkExpiry } from "../lib/haulierToken";
-import { carriedApproval, quoteBookingRefusal, quoteRefusal, quoteSellLines, type QuoteFacts } from "../lib/quoteRules";
+import { carriedApproval, quoteBookingRefusal, quoteCoverKey, quoteLaneRefusal, quoteRefusal, quoteSellLines, type QuoteFacts } from "../lib/quoteRules";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { isManager, requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { eurRate, rateService } from "./rate.service";
 import { settingsService } from "./settings.service";
 import { addUnsentReasons, deliverDue } from "./truckingOutbox.service";
+import { STALE_PENDING_MINUTES } from "../lib/outboxPayload";
 import { ltlTrips } from "./ltlTrips";
-import { internalBillingService } from "./internalBilling.service";
+import { lockTripCargo } from "./lockOrder";
+import { internalBillingService, type InternalPrice } from "./internalBilling.service";
+import { keepingConfirmation } from "../lib/orderCopies";
+
+/** A POD check with the internal job's charge worked out before the transaction (Review 4, B lock minor 1). */
+type PricedPodCheck = PodCheckValues & { internalPrice?: InternalPrice };
 
 // Consignments: create (with a Shipments job, made when there is none), price (tariff, quote or
 // an agreed price, never recomputed silently), edit, cancel, approve a low margin, and the stamps
@@ -168,8 +186,8 @@ export function tariffRefusal(reason: string): string {
  * the consignment takes the quote's, which may be Express fixed date. The level the price gives
  * then decides (price): the day is checked for Express fixed date and ignored for the others.
  */
-function fieldsOf(input: ConsignmentFields): ConsignmentFields {
-  const f = cleanFields(input);
+function fieldsOf(input: ConsignmentFields, olderAdrAsStored = false): ConsignmentFields {
+  const f = cleanFields(input, olderAdrAsStored);
   const levelFromQuote = !f.serviceLevel && f.price.source === "QUOTE";
   return { ...f, fixedDeliveryDate: f.serviceLevel === FIXED_LEVEL || levelFromQuote ? (input.fixedDeliveryDate ?? null) : null };
 }
@@ -194,6 +212,8 @@ export interface ConsignmentUpdateInput extends ConsignmentFields {
   reprice: boolean;
   /** Why the promised delivery day moves - required when it does (Owl Council 3, D11: the first promise is kept) */
   promiseReason?: string;
+  /** Who asked for the move: CUSTOMER, US, HAULIER or CORRECTION (Test Council S9-Q1); nothing = it counts against us */
+  promiseCause?: string;
 }
 
 export interface ConsignmentListQuery {
@@ -436,7 +456,16 @@ class ConsignmentService {
       shownTrip,
       settings.marginFloor,
       events.map(eventItem),
-      { manager: isManager(actor.role), userId: actor.userID || null },
+      // Whoever last changed its price does not approve its margin either (Test Council S8-Q1).
+      {
+        manager: isManager(actor.role),
+        userId: actor.userID || null,
+        priced: !!actor.userID && lastPricedBy(events, liveShown && c.scope !== "LTL" ? liveShown.id : null).includes(actor.userID),
+        // The hauliers whose trip for this booking was cancelled, newest first (Test Council S8-12).
+        takenOff: events
+          .filter((e) => e.kind === "trip_cancelled" && !!e.customerId)
+          .map((e) => ({ haulierCustomerId: e.customerId!, at: e.at.toISOString(), summary: e.payload.summary ?? "" })),
+      },
       today(),
       new Date(),
       legs,
@@ -474,9 +503,9 @@ class ConsignmentService {
     if (q.shipmentId && !isUuid(q.shipmentId)) return { consignments: [], counts: emptyCounts(), total: 0, page, pageSize };
     const companyId = actor.companyID;
     const filter: WorklistFilter = { status: q.status, shipmentId: q.shipmentId, search: (q.search ?? "").trim().slice(0, 100) };
-    const found = await consignmentRepository.inWork(companyId, filter);
+    const found = await consignmentRepository.inWork(companyId, filter, STALE_PENDING_MINUTES);
     // Before the POD a consignment follows its job's department as Shipments has it now (C7).
-    const inWork = (await this.refreshDepartments(actor, found, { warn: false })) ? await consignmentRepository.inWork(companyId, filter) : found;
+    const inWork = (await this.refreshDepartments(actor, found, { warn: false })) ? await consignmentRepository.inWork(companyId, filter, STALE_PENDING_MINUTES) : found;
     const day = today();
     const [built, readyToBill] = await Promise.all([
       this.listItems(actor, inWork, day),
@@ -615,16 +644,19 @@ class ConsignmentService {
     }
     const refusal = quoteRefusal(quote, { customerId, fromPostcode: f.pickup.postcode, toPostcode: f.delivery.postcode, scope: scopeOf(f), today: today() });
     if (refusal) throw APIError.failedPrecondition(refusal);
+    const rp = (quote.data as { roadPricing: QuoteRoadPricing }).roadPricing;
+    const [version, months] = await Promise.all([tariffRepository.findVersion(companyId, rp.sell.tariffVersionId), fuelIndexService.list(companyId)]);
     // The quote's price covers only what it was priced for (Owl Council 3, S1, D21): its level, its load, its extras.
-    const outside = quoteBookingRefusal(quote, f);
+    // Read with the quote's price list, so a measure the quote left at 0 is no cap where it costs nothing (Test Council S12-10).
+    const outside = quoteBookingRefusal(quote, f, version?.input ?? null);
     if (outside) throw APIError.failedPrecondition(outside);
     await this.assertQuoteFree(companyId, quote.quoteNumber, exceptId);
     const quoted = quoteSellLines(quote);
     if (!quoted.ok) throw APIError.failedPrecondition(quoted.reason);
-    const rp = (quote.data as { roadPricing: QuoteRoadPricing }).roadPricing;
-    // The fuel surcharge set again by the loading month's index (Owl Council 3, D23 (b)), as the quote's clause says.
-    const [version, months] = await Promise.all([tariffRepository.findVersion(companyId, rp.sell.tariffVersionId), fuelIndexService.list(companyId)]);
-    const fuel = fuelRepriced(quoted.lines, version?.input ?? null, months, f.pickupDate);
+    // The fuel surcharge set again by the loading month's index (Owl Council 3, D23 (b)), as the quote's clause says;
+    // a fuel line Sales changed by hand stays as quoted (Test Council S12-Q1). The new line is worded as the quote's
+    // lines are: in both languages on a domestic lane (S12-Q4).
+    const fuel = fuelRepriced(quoted.lines, version?.input ?? null, months, f.pickupDate, (percent) => fuelLabel(percent, bothCz(f)));
     const sold = fuel.changed ? { ...quoted, lines: fuel.lines, total: roundToStep(fuel.lines.reduce((n, l) => n + l.amount, 0), 0.01) } : quoted;
     const level = f.serviceLevel ?? rp.serviceLevel;
     return {
@@ -641,6 +673,9 @@ class ConsignmentService {
         lines: sold.lines,
         ratedAt: rp.ratedAt,
         overrideReason: null,
+        // What the fuel at booking wants known - an older index used, none set, a fuel line kept as Sales changed
+        // it - reaches Needs attention until the job is billed (Test Council S12-11, S12-Q1).
+        ...(fuel.notes.length ? { findings: fuel.notes } : {}),
       },
       estBuyCzk: rp.buy?.totalCzk ?? null,
       serviceLevel: level,
@@ -649,6 +684,35 @@ class ConsignmentService {
       quoteNumber: quote.quoteNumber,
       quote,
     };
+  }
+
+  /**
+   * An edit that keeps a price taken from a quote (Test Council S12-03): the quote's price holds for its lane, its
+   * level, a load up to its own and the extras it sold (D21) - that was checked at the booking and on "Price
+   * again" only, so 4 pallets at next-day could be edited to 18 pallets Express with a tail lift and still read
+   * "priced from quote". When the edit changes any of those, the quote is read again and the same check runs;
+   * an edit of anything else (a date, a contact, notes) does not ask the quote. Not the quote's own state: it may
+   * have expired or been won since the booking and still stands behind its price (the checker's detail 1).
+   */
+  private async assertQuotePriceStillCovers(companyId: string, c: TruckingConsignmentRecord, f: ConsignmentFields): Promise<void> {
+    if (c.sell?.source !== "QUOTE" || !c.quoteNumber) return;
+    const lane = (x: Pick<ConsignmentFields, "pickup" | "delivery">) => ({ fromPostcode: x.pickup.postcode, toPostcode: x.delivery.postcode });
+    const stored = storedFields(c);
+    if (quoteCoverKey(f, lane(f)) === quoteCoverKey(stored, lane(stored))) return;
+    const away = `switch the sell price to "From the tariff" and tick "Price again", or give an agreed price`;
+    let quote;
+    try {
+      ({ quote } = await quotes.salesQuoteGet({ quoteNumber: c.quoteNumber }));
+    } catch (err) {
+      if (err instanceof APIError && err.code === ErrCode.NotFound) throw APIError.failedPrecondition(`Quote ${c.quoteNumber}, which priced this consignment, is no longer found: ${away}`);
+      throw err;
+    }
+    const offLane = quoteLaneRefusal(quote, { ...lane(f), scope: scopeOf(f) });
+    if (offLane) throw APIError.failedPrecondition(`${offLane} - ${away}`);
+    const versionId = (quote.data as { roadPricing?: QuoteRoadPricing } | null)?.roadPricing?.sell?.tariffVersionId;
+    const version = versionId ? await tariffRepository.findVersion(companyId, versionId) : null;
+    const outside = quoteBookingRefusal(quote, f, version?.input ?? null, "edit");
+    if (outside) throw APIError.failedPrecondition(outside);
   }
 
   /** Refuses a quote another live consignment names already, whatever either is priced by (409). */
@@ -720,7 +784,11 @@ class ConsignmentService {
     if (!job) throw APIError.notFound("Job not found");
     if (job.customerId && job.customerId !== customerId) throw APIError.failedPrecondition(`Job ${job.jobNumber} is for another customer`);
     // A job opened before the company's cut-over day finishes the old way (Owl Council 3, T6).
-    const late = jobBeforeCutoverRefusal(await truckingSwitchService.of(companyId), { jobNumber: job.jobNumber, createdDay: job.createdAt ? businessDay(new Date(job.createdAt)) : "" });
+    const late = jobBeforeCutoverRefusal(await truckingSwitchService.of(companyId), {
+      jobNumber: job.jobNumber,
+      createdDay: job.createdAt ? businessDay(new Date(job.createdAt)) : "",
+      otherDepartment: isInternalDepartment(job.department ?? "") ? (job.department ?? "") : "",
+    });
     if (late) throw APIError.failedPrecondition(late);
     return { shipmentId: job.id, jobNumber: job.jobNumber, department: job.department ?? "" };
   }
@@ -794,6 +862,9 @@ class ConsignmentService {
     // A job of another department is billed internally (no customer selling lines).
     const internal = isInternalDepartment(job.department);
     const now = new Date();
+    // The job Trucking dated by its last delivery is not delivered as a whole any more once another consignment is booked on
+    // it (Test Council S11-12): its date - the invoice's tax date - is taken back until the new one is delivered too.
+    const jobWasDated = existingJob ? !!jobDelivery(await consignmentRepository.list(companyId, { shipmentId: job.shipmentId })).date : false;
     const created = await inTx(async (tx) => {
       const ref = await consignmentRepository.allocateRef(tx, companyId, "TCZ", truckingRefYear(now));
       const row = await consignmentRepository.insert(tx, {
@@ -816,10 +887,10 @@ class ConsignmentService {
         delivery: toStop(f.delivery, "DELIVERY"),
         load: f.load,
         promisedDate: priced.promisedDate,
-        promisedTime: promisedHourOf(priced.serviceLevel),
+        promisedTime: promisedHour(priced.serviceLevel, priced.promisedDate, f.delivery),
         // The first promise kept from the booking (D11); an LTL one's once the gate-in makes it final.
         ...(promiseIsFinal(ltl ? "LTL" : "FTL", priced.serviceLevel, false, priced.promisedDate)
-          ? { firstPromisedDate: priced.promisedDate, firstPromisedTime: promisedHourOf(priced.serviceLevel) }
+          ? { firstPromisedDate: priced.promisedDate, firstPromisedTime: promisedHour(priced.serviceLevel, priced.promisedDate, f.delivery) }
           : {}),
         chargeableKg: priced.chargeableKg,
         sell: priced.sell,
@@ -845,6 +916,7 @@ class ConsignmentService {
       });
       if (ltl) await legRepository.insertMany(tx, newLegs(companyId, row, ltl, hub));
       if (!internal) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, row, "costs", sellCosts(row))]);
+      if (jobWasDated) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, row, "delivered", { actualDeliveryDate: "" })]);
       // The day agreed with the customer is known now: an existing job learns it at once (a job made
       // above was given it); the other levels tell the job when the trip is planned.
       if (existingJob && row.serviceLevel === FIXED_LEVEL && row.promisedDate) {
@@ -873,7 +945,11 @@ class ConsignmentService {
     const { c, trip } = await this.load(companyId, id);
     if (c.cancelledAt) throw APIError.failedPrecondition("The consignment is cancelled");
     if (!Number.isInteger(input.version) || input.version !== c.version) throw APIError.aborted(CONSIGNMENT_CONFLICT);
-    const f = fieldsOf({ ...input, scope: input.scope ?? c.scope });
+    // An ADR load booked before its three document fields were asked, its order out already, is saved
+    // as it stands: a note after the pick-up, the job's moved pick-up date (Test Council S10-11).
+    const orderOut = !!c.pickedUpAt || !!c.gateInAt || !!(trip && !trip.cancelledAt && trip.orderSentAt);
+    const olderAdr = orderOut && !!c.load.adr && !(c.load.adrShippingName && c.load.adrTunnelCode && c.load.adrQuantity);
+    const f = fieldsOf({ ...input, scope: input.scope ?? c.scope }, olderAdr);
     if (f.scope !== c.scope) throw APIError.failedPrecondition("FTL / LTL cannot change: cancel the consignment and book it again");
     const ltl = c.scope === "LTL" ? cleanLtlChoice(f) : null;
     const legPlan = ltl ? await this.ltlLegPlan(companyId, c, f, ltl) : null;
@@ -884,6 +960,9 @@ class ConsignmentService {
     if (c.pickedUpAt || c.gateInAt) {
       if (repriced) throw APIError.failedPrecondition("After the pick-up the price cannot change");
       if (lockedPart(f, f.price) !== lockedPart(storedFields(c), f.price)) throw APIError.failedPrecondition("After the pick-up only notes and references can change");
+    } else if (!repriced) {
+      // A quote's price kept on an edit still covers only what the quote was priced for (Test Council S12-03).
+      await this.assertQuotePriceStillCovers(companyId, c, f);
     }
     // An Express fixed date one booked before the agreed day was asked has none: its edits pass while
     // the day is still missing, and Needs attention asks for it (mock council R24, X-4). One moved to
@@ -929,7 +1008,13 @@ class ConsignmentService {
       delivery: toStop(f.delivery, "DELIVERY", c.delivery),
       load: f.load,
       promisedDate,
-      promisedTime: promisedHourOf(level),
+      // An Express fixed date's "by" hour is the delivery window's end on that day (Test Council S8-10);
+      // worked out again only when the day, the level or that window moves, so a booking made before
+      // keeps what it has until then.
+      promisedTime:
+        level === FIXED_LEVEL && level === c.serviceLevel && promisedDate === c.promisedDate && (f.delivery.windowTo ?? null) === (c.delivery.windowTo ?? null)
+          ? (c.promisedTime ?? null)
+          : promisedHour(level, promisedDate, f.delivery),
       ...(ltl ? { selfDelivered: ltl.selfDelivered, lastMile: ltl.lastMile, partnerHaulierCustomerId: ltl.partnerHaulierCustomerId } : {}),
       ...(priced ? { sell: priced.sell, sellCzk: priced.sell.totalCzk, estBuyCzk: priced.estBuyCzk, chargeableKg: priced.chargeableKg } : {}),
       belowFloor,
@@ -946,15 +1031,23 @@ class ConsignmentService {
         input.promiseReason,
         await userName(actor.userID),
         new Date(),
+        cleanPromiseCause(input.promiseCause),
       ),
     );
     const changes = changedFields(c, values);
     // An FTL order already sent that now says something else (date, place, load, level): the haulier's
     // confirmation no longer holds - it is cleared and the order is to be sent again (Owl Council 3, R5 · S2).
-    const resend =
-      liveTrip && liveTrip.kind === "FTL" && liveTrip.orderSentAt && !c.pickedUpAt
-        ? orderChangesOf([...Object.keys(changes), ...(c.promisedTime !== values.promisedTime ? ["promisedTime"] : [])], liveTrip.orderChangedAt ? liveTrip.orderChanges : [])
-        : [];
+    // A stop's new phone, reference or note is named "details", not "place"; a goods value alone is no
+    // change of the order, which prints none - it is checked against the haulier's cover instead, and
+    // only one above it sends the order out again, where the cover hold stops it (Test Council S8-07 · S10-14).
+    const sentOrder = liveTrip && liveTrip.kind === "FTL" && liveTrip.orderSentAt && !c.pickedUpAt ? liveTrip : null;
+    const orderKeys = sentOrder
+      ? orderChangeKeys([...Object.keys(changes), ...((c.promisedTime ?? null) !== (values.promisedTime ?? null) ? ["promisedTime"] : [])], c, values)
+      : null;
+    if (sentOrder && orderKeys?.goodsValueOnly && coverRefusal(await tripCoverOf(companyId, sentOrder, [{ ...c, load: f.load }]), sentOrder.haulierName)) {
+      orderKeys.keys.push("goodsValue");
+    }
+    const resend = sentOrder && orderKeys ? orderChangesOf(orderKeys.keys, sentOrder.orderChangedAt ? sentOrder.orderChanges : []) : [];
     if (resend.length && c.confirmedAt) Object.assign(values, { confirmedAt: null, confirmedBy: null, status: consignmentStatus({ ...factsOf(c, liveTrip), confirmedAt: null }) });
     // A quote the consignment names from now on is held to one consignment per quote (one priced
     // from the quote was checked with its price).
@@ -965,6 +1058,9 @@ class ConsignmentService {
     if (legPlan?.refusal && legPlan.changed) throw APIError.failedPrecondition(legPlan.refusal);
     const by = await userName(actor.userID);
     await inTx(async (tx) => {
+      // A flip of the department settles an LTL consignment's trips again: their consignments and the trips first
+      // (the one lock order, services/lockOrder.ts). Every other edit writes this consignment, then its own trip.
+      if (ltl && internal !== c.internal && !(await this.lockWithLtlTrips(tx, companyId, c, false))) throw APIError.aborted(CONSIGNMENT_CONFLICT);
       const row = await consignmentRepository.update(tx, companyId, id, values, { version: c.version, live: true });
       if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
       const owes: TruckingOutboxInput[] = [];
@@ -981,7 +1077,8 @@ class ConsignmentService {
           tx,
           companyId,
           liveTrip.id,
-          { ...cleared, orderChangedAt: new Date(), orderChanges: resend, status: tripStatus({ ...liveTrip, ...cleared }, row) },
+          // The confirmation it gave stays on the order it confirmed (lib/orderCopies; Review 4, B minor 4).
+          { ...cleared, ...keepingConfirmation(liveTrip), orderChangedAt: new Date(), orderChanges: resend, status: tripStatus({ ...liveTrip, ...cleared }, row) },
           { live: true },
         );
         // The haulier's confirmation leaves the job's timeline, as a voided one does.
@@ -1032,7 +1129,44 @@ class ConsignmentService {
    * the job told the new promise). The caller decided the consignment still holds the old date.
    */
   async followJobPickupDate(actor: Actor, c: TruckingConsignmentRecord, pickupDate: string): Promise<void> {
-    await this.update(actor, c.id, { ...storedFields(c), pickupDate, version: c.version, reprice: false, promiseReason: "The job's pick-up date moved in Shipments" });
+    // The loading window moves with the day, its hours kept, as the Edit form moves it (Test Council
+    // S8-08: the re-sent order said "pick-up 1 Dec" on top and "30 Nov, 08:00–12:00" at the loading
+    // place); a delivery window moves by as many days. An Express fixed date's stays: its day was agreed.
+    const stored = storedFields(c);
+    const days = dayDiff(c.pickupDate, pickupDate);
+    const pickup = windowMovedBy(stored.pickup, days);
+    const delivery = c.serviceLevel === FIXED_LEVEL ? stored.delivery : windowMovedBy(stored.delivery, days);
+    await this.update(actor, c.id, { ...stored, pickup, delivery, pickupDate, version: c.version, reprice: false, promiseReason: "The job's pick-up date moved in Shipments" });
+  }
+
+  /**
+   * In the caller's transaction: a sent FTL order no longer says what was agreed (Test Council S8-04:
+   * a window agreed with the consignee) - before the pick-up it is marked changed as an edit marks
+   * it: the haulier's confirmation is cleared, on the trip, the booking and the job's timeline, and
+   * the order is to be sent again. Nothing when no order is out, or after the pick-up.
+   */
+  async orderChangedInTx(tx: Tx, actor: Pick<Actor, "userID" | "role" | "companyID">, c: TruckingConsignmentRecord, keys: string[]): Promise<boolean> {
+    const companyId = actor.companyID;
+    const trip = c.tripId && c.scope !== "LTL" && !c.pickedUpAt ? await tripRepository.find(companyId, c.tripId, tx) : null;
+    if (!trip || trip.cancelledAt || trip.kind !== "FTL" || !trip.orderSentAt) return false;
+    const resend = orderChangesOf(keys, trip.orderChangedAt ? trip.orderChanges : []);
+    if (!resend.length) return false;
+    const cleared = { confirmedAt: null, confirmedVia: null, confirmedBy: null } as const;
+    let row = c;
+    if (c.confirmedAt) {
+      const updated = await consignmentRepository.update(tx, companyId, c.id, { confirmedAt: null, confirmedBy: null, status: consignmentStatus({ ...factsOf(c, trip), confirmedAt: null }) }, { tripId: trip.id, live: true });
+      if (!updated) throw APIError.aborted(CONSIGNMENT_CONFLICT);
+      row = updated;
+      await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, row, "stamp", { stamp: "confirmed", at: c.confirmedAt.toISOString(), voided: true })]);
+    }
+    await tripRepository.update(
+      tx,
+      companyId,
+      trip.id,
+      { ...cleared, ...keepingConfirmation(trip), orderChangedAt: new Date(), orderChanges: resend, status: tripStatus({ ...trip, ...cleared }, row) },
+      { live: true },
+    );
+    return true;
   }
 
   /** Any user: the customer was told of the promise's moves (Owl Council 3, D11); Needs attention stops asking. */
@@ -1055,6 +1189,19 @@ class ConsignmentService {
       });
     });
     return this.get(actor, id);
+  }
+
+  /**
+   * Steps 1 and 2 of the lock order (services/lockOrder.ts) for an LTL consignment whose trips are about to be
+   * settled again: the consignment (or its whole job) and every consignment on its legs' trips in one pass,
+   * then those trips. False when one of its legs was put on another trip between the read and the lock: the
+   * caller turns back (reload and try again) rather than lock that trip out of order.
+   */
+  private async lockWithLtlTrips(tx: Tx, companyId: string, c: TruckingConsignmentRecord, wholeJob: boolean): Promise<boolean> {
+    const tripIds = async () => [...new Set(ltlLegsOf(c.id, await legRepository.forConsignments(companyId, [c.id], tx)).map((l) => l.tripId).filter((x): x is string => !!x))];
+    const before = await tripIds();
+    await lockTripCargo(tx, companyId, before, wholeJob ? { shipmentId: c.shipmentId } : { consignmentIds: [c.id] });
+    return (await tripIds()).every((id) => before.includes(id));
   }
 
   /**
@@ -1129,6 +1276,8 @@ class ConsignmentService {
     const liveTrip = trip && !trip.cancelledAt ? trip : null;
     const system = plan.kind === "refresh" && plan.internal !== c.internal ? await serviceActor(companyId) : null;
     return inTx(async (tx) => {
+      // A flip settles an LTL consignment's trips again: their consignments and the trips first (services/lockOrder.ts).
+      if (c.scope === "LTL" && plan.kind === "refresh" && plan.internal !== c.internal && !(await this.lockWithLtlTrips(tx, companyId, c, false))) return false;
       const values: ConsignmentValues = plan.kind === "refresh" ? { department: plan.department, internal: plan.internal } : { department: plan.department };
       const row = await consignmentRepository.update(tx, companyId, c.id, values, plan.kind === "refresh" ? { version: c.version, stampEmpty: "podReceived" } : { version: c.version, live: true });
       if (!row) return false;
@@ -1262,8 +1411,12 @@ class ConsignmentService {
   ): Promise<boolean> {
     const companyId = actor.companyID;
     const now = new Date();
-    // The job first: the cancel settles the job's Billing again (see lockJob).
-    await this.lockJob(tx, companyId, c.shipmentId);
+    // The job first: the cancel settles the job's Billing again (see lockJob). An LTL consignment's trips are
+    // settled again over their other jobs' consignments: those and the trips are taken with the job (the one
+    // lock order, services/lockOrder.ts).
+    if (c.scope === "LTL") {
+      if (!(await this.lockWithLtlTrips(tx, companyId, c, true))) throw APIError.aborted(CONSIGNMENT_CONFLICT);
+    } else await this.lockJob(tx, companyId, c.shipmentId);
     const row = await consignmentRepository.update(
       tx,
       companyId,
@@ -1288,6 +1441,11 @@ class ConsignmentService {
       await tripRepository.revokeLinks(tx, companyId, trip.id);
       await consignmentRepository.retireLegs(tx, companyId, trip.id);
       owes.push(owed(actor, c, "costs", noCosts(tripSourceRef(trip.id))));
+      // A booking cancelled with a truck the haulier had confirmed: a manager records the cancellation
+      // charges on the trip, or none (Test Council S8-Q3) - the notice stays on the cancelled booking.
+      if (trip.kind === "FTL" && trip.confirmedAt) {
+        await this.addNotice(tx, c, cancelChargesNotice(trip, now), { kind: "consignment_updated", summary: `Cancelled after ${trip.haulierName} confirmed trip ${trip.ref}: the cancellation charges are to be recorded, or none`, by });
+      }
     }
     await appendEvent(tx, companyId, {
       kind: "consignment_cancelled",
@@ -1354,7 +1512,14 @@ class ConsignmentService {
     if (!trip || trip.cancelledAt) throw APIError.failedPrecondition("The consignment has no trip");
     const by = await userName(actor.userID);
     const now = new Date();
-    const returned: ReturnRecord = { at: now.toISOString(), by, reason: why, delivery: c.delivery };
+    // What the order's "changed since it was sent" mark said before the return, so an undo can put it back (Review 4, minor 9).
+    const returned: ReturnRecord = {
+      at: now.toISOString(),
+      by,
+      reason: why,
+      delivery: c.delivery,
+      orderBefore: trip.orderSentAt ? { changedAt: trip.orderChangedAt ? trip.orderChangedAt.toISOString() : null, changes: trip.orderChangedAt ? (trip.orderChanges ?? []) : [] } : null,
+    };
     await inTx(async (tx) => {
       const row = await consignmentRepository.update(tx, companyId, c.id, { delivery: returnStop(c.pickup, c.delivery), returned }, { version: c.version, live: true });
       if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
@@ -1385,6 +1550,61 @@ class ConsignmentService {
   }
 
   /**
+   * Manager, with the reason: takes back a "Return to sender" recorded by mistake (Test Council S11-07) - any user may
+   * record one, and it could not be undone: the real consignee survived only in the history, and an order sent again
+   * told the haulier to drive the goods back. While the goods are not delivered and no charge of the return is on the
+   * trip: the delivery stop is the consignee's again and the notice that asked for the return's charges goes. An order
+   * sent again since the return says the sender's address, so it is to be sent once more; one not sent since still
+   * says the consignee's, and its "send again" is left for the dispatcher to judge (it cannot be told from an earlier change).
+   */
+  async undoReturn(actor: Actor, id: string, reason: unknown): Promise<ConsignmentDetail> {
+    requireManager(actor.role, "undo a return to the sender");
+    const why = cleanReason(reason, "why the return is undone");
+    const companyId = actor.companyID;
+    const { c, trip } = await this.load(companyId, id);
+    if (c.cancelledAt) throw APIError.failedPrecondition("The consignment is cancelled");
+    if (!c.returned) throw APIError.failedPrecondition("The goods are not going back to the sender");
+    if (c.deliveredAt) throw APIError.failedPrecondition("The goods are delivered back to the sender: the return can no longer be undone");
+    if (trip?.charges?.kind === "RETURNED") {
+      throw APIError.failedPrecondition(`The return's charges are recorded on trip ${trip.ref}: the return can no longer be undone here`);
+    }
+    const by = await userName(actor.userID);
+    const now = new Date();
+    const back = c.returned.delivery;
+    await inTx(async (tx) => {
+      const row = await consignmentRepository.update(tx, companyId, c.id, { delivery: back, returned: null }, { version: c.version, live: true });
+      if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
+      // An order sent again since the return tells the haulier to unload at the sender's: it goes out once more.
+      const resent = !!trip && !trip.cancelledAt && !!trip.orderSentAt && trip.orderSentAt.toISOString() > c.returned!.at;
+      if (trip && resent) {
+        await tripRepository.update(tx, companyId, trip.id, { orderChangedAt: now, orderChanges: orderChangesOf(["delivery"], trip.orderChangedAt ? trip.orderChanges : []) }, { live: true });
+      } else if (trip && !trip.cancelledAt && c.returned!.orderBefore && trip.orderChangedAt?.toISOString() === c.returned!.at) {
+        // Not sent since the return, and nothing else changed on the order since (the mark is still the return's own): the
+        // haulier's order says the consignee's address, as it did. The "send again" mark goes back to what it was before
+        // the return - none, or an earlier change still waiting (Review 4, minor 9). A return recorded before this was kept
+        // has no `orderBefore`: its mark is left, the dispatcher sends the order once more.
+        const before = c.returned!.orderBefore;
+        await tripRepository.update(tx, companyId, trip.id, { orderChangedAt: before.changedAt ? new Date(before.changedAt) : null, orderChanges: before.changes }, { live: true });
+      }
+      await consignmentRepository.removeNotices(tx, companyId, c.id, [`returned:${c.id}`]);
+      await appendEvent(tx, companyId, {
+        kind: "consignment_returned",
+        consignmentId: c.id,
+        tripId: trip?.id ?? null,
+        byUserId: actor.userID || null,
+        byName: by,
+        payload: {
+          changes: { delivery: { before: c.delivery, after: back } },
+          reason: why,
+          summary: `Return to the sender undone: the goods go to the consignee again${resent ? "; the transport order is to be sent again" : ""}: ${why}`,
+          facts: { undone: true },
+        },
+      });
+    });
+    return this.get(actor, id);
+  }
+
+  /**
    * Manager, only while the margin is below the floor and not yet approved - and never their own:
    * not by who booked the consignment or planned its trip (Owl Council 3, M2 · R6).
    */
@@ -1394,6 +1614,9 @@ class ConsignmentService {
     const { c, trip } = await this.load(actor.companyID, id);
     if (c.cancelledAt) throw APIError.failedPrecondition("The consignment is cancelled");
     if (ownMargin(actor.userID, c, trip)) throw APIError.permissionDenied(OWN_MARGIN);
+    // Nor by whoever last changed the price the margin is made of (Test Council S8-Q1).
+    const liveTripId = trip && !trip.cancelledAt ? trip.id : null;
+    if (lastPricedBy(await listEvents(actor.companyID, { consignmentId: c.id }), liveTripId).includes(actor.userID)) throw APIError.permissionDenied(OWN_MARGIN);
     const { marginFloor } = await settingsService.get(actor.companyID);
     // LTL: judged with its legs' shares of their trips and its partner's price; real where invoiced and approved.
     const [legs, real] = await Promise.all([
@@ -1404,6 +1627,11 @@ class ConsignmentService {
     if (!m.belowFloor) throw APIError.failedPrecondition("The margin is not below the floor");
     if (m.marginApproved) throw APIError.failedPrecondition("This margin is already approved");
     const by = await userName(actor.userID);
+    // The approval line names both people (Test Council S8-Q2): one person with two logins books with
+    // one and approves with the other - the server can only compare user ids, the history shows the names.
+    const booker = c.createdByUserId ? await userName(c.createdByUserId) : "";
+    const planner = trip && !trip.cancelledAt && trip.createdByUserId && trip.createdByUserId !== c.createdByUserId ? await userName(trip.createdByUserId) : "";
+    const people = [booker ? `booked by ${booker}` : "", planner ? `trip planned by ${planner}` : ""].filter(Boolean).join(", ");
     const approval = { byUserId: actor.userID, byName: by, at: new Date().toISOString(), reason: why, marginCzk: m.marginCzk };
     await inTx(async (tx) => {
       const row = await consignmentRepository.update(tx, actor.companyID, id, { marginApproval: approval }, { version: c.version, live: true });
@@ -1416,7 +1644,7 @@ class ConsignmentService {
         payload: {
           changes: {},
           reason: why,
-          summary: `Margin ${m.marginCzk === null ? "" : money(m.marginCzk, "CZK")} approved below the floor: ${why}`,
+          summary: `Margin ${m.marginCzk === null ? "" : money(m.marginCzk, "CZK")} approved below the floor by ${by}${people ? ` (${people})` : ""}: ${why}`,
           facts: { marginCzk: m.marginCzk, marginPercent: m.marginPercent },
         },
       });
@@ -1431,19 +1659,30 @@ class ConsignmentService {
    * second stamp is refused with "Already stamped". In the lifecycle order; at = null is now, a
    * past time within 7 days is allowed.
    */
-  async stamp(actor: Actor, id: string, kind: StampKind, at: string | null, podCheck?: unknown): Promise<ConsignmentDetail> {
+  async stamp(actor: Actor, id: string, kind: StampKind, at: string | null, podCheck?: unknown, overrideReason?: unknown): Promise<ConsignmentDetail> {
     // A user who stamps POD received has the POD in front of them: they say how it came back (Owl Council 3, R9 · C2).
     const check = kind === "podReceived" ? cleanPodCheck(podCheck) : undefined;
     if (check) await this.assertCheckFits(actor.companyID, id, check);
-    await this.stampChecked(actor, id, kind, at, { by: await userName(actor.userID), source: "USER", manager: isManager(actor.role), check });
+    const override = typeof overrideReason === "string" && overrideReason.trim() ? cleanReason(overrideReason, "a reason for stamping it all the same") : undefined;
+    await this.stampChecked(actor, id, kind, at, { by: await userName(actor.userID), source: "USER", manager: isManager(actor.role), check, overrideReason: override });
     return this.get(actor, id);
+  }
+
+  /**
+   * A manager's check sent with a POD's replacement (Review 4, minor 2), refused before anything is stored as a check
+   * of its own is: Clean over the replaced file's "with remarks" from the haulier needs the reason, and on LTL our
+   * warehouse must not have damaged or missing pieces of the job open.
+   */
+  async assertReplacementCheck(companyId: string, consignmentId: string, replaced: PodWord, check: PodCheckValues): Promise<void> {
+    if (overHaulierRemarks(replaced, check) && !hasPodReason(check)) throw bad(POD_CLEAN_REASON_NEEDED);
+    await this.assertCheckFits(companyId, consignmentId, check);
   }
 
   /** LTL: a clean POD while our warehouse noted damaged or missing pieces of the job is refused. */
   private async assertCheckFits(companyId: string, id: string, check: PodCheckValues): Promise<void> {
     if (check.condition !== "CLEAN") return;
     const { c } = await this.load(companyId, id);
-    if (c.scope === "LTL" && (await hubNotedDamage(c.shipmentId))) throw APIError.failedPrecondition(HUB_NOTED_DAMAGE);
+    if (c.scope === "LTL" && (await hubNotedDamageOrRefuse(c.shipmentId))) throw APIError.failedPrecondition(HUB_NOTED_DAMAGE);
   }
 
   /**
@@ -1455,16 +1694,58 @@ class ConsignmentService {
     const check = cleanPodCheck(input);
     const companyId = actor.companyID;
     const { c } = await this.load(companyId, id);
-    const refusal = podCheckRefusal(c, check, c.scope === "LTL" && check.condition === "CLEAN" && (await hubNotedDamage(c.shipmentId)));
+    const early = podCheckRefusal(c, check, false);
+    if (early) throw APIError.failedPrecondition(early);
+    const refusal = podCheckRefusal(c, check, c.scope === "LTL" && check.condition === "CLEAN" && (await hubNotedDamageOrRefuse(c.shipmentId)));
     if (refusal) throw APIError.failedPrecondition(refusal);
+    const pod = await truckingDocumentRepository.podOf(companyId, c.id);
+    // The check is of the file the person looked at (Test Council S6-04): one replaced or uploaded again meanwhile is looked at first.
+    if (check.documentId && pod && pod.id !== check.documentId) throw APIError.aborted(POD_FILE_CHANGED);
+    // Clean over the haulier's "with remarks" needs a few words why, kept in the history (Test Council S6-Q1 (b)).
+    const overHaulier = overHaulierRemarks(pod, check);
+    if (overHaulier && !hasPodReason(check)) throw bad(POD_CLEAN_REASON_NEEDED);
     const by = await userName(actor.userID);
+    const priced = await this.withInternalPrice(c, check);
     await inTx(async (tx) => {
       await this.lockJob(tx, companyId, c.shipmentId);
-      await this.writePodCheck(tx, actor, c, check, by, { version: c.version });
+      // Read again under the job's lock: a POD replaced in this very moment is not checked unseen (S6-04).
+      const now = await truckingDocumentRepository.podOf(companyId, c.id, tx);
+      if ((pod?.id ?? null) !== (now?.id ?? null)) throw APIError.aborted(POD_FILE_CHANGED);
+      await this.writePodCheck(tx, actor, c, priced, by, { version: c.version }, overHaulier ? overHaulierNote(pod, check) : "");
       await this.settleBilling(tx, actor, c.shipmentId, c.id, by);
     });
     await deliverDue(id);
     return this.get(actor, id);
+  }
+
+  /**
+   * A checked POD replaced by another file (Test Council S9-Q6): podReplaced has taken the old file's check
+   * back in this transaction (S6-04); when the manager checked the new file and sent that check with the
+   * replacement, it is written at once, as any POD check is - with remarks it opens its exception, clean it
+   * settles the job's Billing again. In the caller's transaction, the job locked.
+   */
+  async checkReplacedPodInTx(
+    tx: Tx,
+    actor: Pick<Actor, "userID" | "role" | "companyID">,
+    consignmentId: string,
+    check: PodCheckValues,
+    by: string,
+    /** The file that was replaced: a haulier's "with remarks" on it is said in the history beside a Clean check (Review 4, minor 2) */
+    replaced?: PodWord | null,
+  ): Promise<void> {
+    const row = await consignmentRepository.find(actor.companyID, consignmentId, tx);
+    if (!row || !row.podReceivedAt || row.cancelledAt || row.podCheckedAt) return;
+    await this.writePodCheck(tx, actor, row, check, by, {}, overHaulierRemarks(replaced, check) ? overHaulierNote(replaced, check) : "");
+    await this.settleBilling(tx, actor, row.shipmentId, row.id, by);
+  }
+
+  /**
+   * A POD check with what an internal job is charged for it, worked out here - before the caller's transaction
+   * takes the job's lock (Review 4, B lock minor 1). After the POD the side is frozen, and before it the check's
+   * own write is fenced by the version read, so the consignment priced here is the one charged.
+   */
+  private async withInternalPrice(c: TruckingConsignmentRecord, check: PodCheckValues): Promise<PricedPodCheck> {
+    return c.internal ? { ...check, internalPrice: await internalBillingService.price(c.companyId, internalRateRequest(c)) } : check;
   }
 
   /**
@@ -1475,9 +1756,11 @@ class ConsignmentService {
     tx: Tx,
     actor: Pick<Actor, "userID" | "role" | "companyID">,
     c: TruckingConsignmentRecord,
-    check: PodCheckValues,
+    check: PricedPodCheck,
     by: string,
     guard: { version?: number },
+    /** Added to the history line: why clean over the haulier's word, or that there is no POD file (Test Council S6-Q1, S6-Q2) */
+    note = "",
   ): Promise<TruckingConsignmentRecord> {
     const companyId = actor.companyID;
     const row = await consignmentRepository.update(
@@ -1500,10 +1783,19 @@ class ConsignmentService {
       byName: by,
       payload: {
         changes: {},
-        summary: check.condition === "CLEAN" ? "POD checked: clean, no remarks" : `POD checked: with remarks (${check.remarkKind?.toLowerCase()}): ${check.remarks.slice(0, 200)}`,
+        summary: `${check.condition === "CLEAN" ? "POD checked: clean, no remarks" : `POD checked: with remarks (${check.remarkKind?.toLowerCase()}): ${check.remarks.slice(0, 200)}`}${note}`,
+        ...(note && check.reason ? { reason: check.reason } : {}),
         facts: { condition: check.condition, remarkKind: check.remarkKind },
       },
     });
+    // A job of another department is charged from the Internal tariff once OUR TEAM has checked the POD, as Billing
+    // waits for the check (Test Council S6-Q3 (b)): no longer on the haulier's unchecked upload.
+    // Its price was worked out before the transaction (withInternalPrice): rating calls other services, and
+    // none is called under the job's lock (Review 4, B lock minor 1). Only a check sent with a POD replacement
+    // - an API-only path - still prices here.
+    if (row.internal) {
+      await internalBillingService.chargeDelivered(tx, actor, row, by, check.internalPrice ?? (await internalBillingService.price(companyId, internalRateRequest(row))));
+    }
     if (check.condition === "REMARKS") {
       const x = podRemarksException(check);
       const created = await exceptionRepository.insert(tx, {
@@ -1548,7 +1840,7 @@ class ConsignmentService {
     id: string,
     kind: StampKind,
     at: string | null,
-    who: { by: string; source: "USER" | "HAULIER"; manager: boolean; check?: PodCheckValues },
+    who: { by: string; source: "USER" | "HAULIER"; manager: boolean; check?: PodCheckValues; overrideReason?: string },
   ): Promise<void> {
     if (!STAMP_KINDS.includes(kind)) throw bad("Unknown stamp");
     // A user's POD received comes with its check; the haulier's waits for ours (Owl Council 3, R9 · C2).
@@ -1561,9 +1853,45 @@ class ConsignmentService {
     if (facts[STAMP_COLUMNS[kind].at]) throw APIError.alreadyExists("Already stamped");
     const refusal = await this.stampRefusalOf(c, trip, kind, who.manager);
     if (refusal) throw APIError.failedPrecondition(refusal);
+    // A sanctions hit on the haulier found after the order went out (Test Council S10-Q1): the goods are
+    // not confirmed or loaded with it - by the haulier never, by us only on a manager's word with the reason.
+    const hit = (kind === "confirmed" || kind === "pickedUp") && c.scope !== "LTL" && trip && !trip.cancelledAt ? await haulierHit(trip.haulierCustomerId, actor) : null;
+    if (hit && trip) {
+      if (who.source === "HAULIER") throw APIError.failedPrecondition(ORDER_ON_HOLD_HAULIER);
+      if (!who.manager || !who.overrideReason) {
+        throw APIError.failedPrecondition(`${trip.haulierName}: its sanctions screening found ${hitWords(hit)} — only a manager stamps ${STAMP_LABEL[kind]} now, with the reason`);
+      }
+    }
+    // A manager's POD stamp with no POD file says why, and the history says "without a POD file" (Test Council S6-Q2 (b)).
+    if (kind === "podReceived" && who.source === "USER" && who.check && !hasPodReason(who.check)) {
+      const onFile = await truckingDocumentRepository.podOf(c.companyId, c.id);
+      if (!onFile) throw bad(POD_NO_FILE_REASON_NEEDED);
+      // The haulier's file with its "with remarks" stays on record after a manager's void of the stamp: stamping it again
+      // "Clean" asks why, as the check does (Review 4, minor 2; Test Council S6-Q1 (b)).
+      if (overHaulierRemarks(onFile, who.check)) throw bad(POD_CLEAN_REASON_NEEDED);
+    }
     const time = stampTime(at, new Date());
     assertAfterEarlier(kind, facts, time);
-    await inTx((tx) => this.stampInTx(tx, actor, c, trip, kind, time, who.by, who.source, who.check));
+    // A user's POD stamp is checked with it, and the check charges an internal job: priced before the lock.
+    const check = kind === "podReceived" && who.check ? await this.withInternalPrice(c, who.check) : who.check;
+    await inTx(async (tx) => {
+      await this.stampInTx(tx, actor, c, trip, kind, time, who.by, who.source, check);
+      if (hit && trip) {
+        await appendEvent(tx, actor.companyID, {
+          kind: "consignment_updated",
+          consignmentId: c.id,
+          tripId: trip.id,
+          byUserId: actor.userID || null,
+          byName: who.by,
+          payload: {
+            changes: {},
+            reason: who.overrideReason,
+            summary: `${STAMP_LABEL[kind]} stamped although ${trip.haulierName}'s sanctions screening found ${hitWords(hit)}: ${who.overrideReason}`,
+            facts: { screeningOverride: hit },
+          },
+        });
+      }
+    });
     await deliverDue(id);
   }
 
@@ -1592,6 +1920,11 @@ class ConsignmentService {
     source: "USER" | "HAULIER",
     /** POD received by a user: its check, written with the stamp (Owl Council 3, R9 · C2) */
     check?: PodCheckValues,
+    /**
+     * "POD": nobody stamped it - the haulier's POD upload proves it happened and stamps it at the delivery's
+     * time. Kept in the event so "Picked up on time" leaves it out (Test Council S9-03).
+     */
+    from?: "POD",
   ): Promise<TruckingConsignmentRecord> {
     const companyId = actor.companyID;
     // The job first: a POD settles the job's Billing over all its consignments (a no-op when the
@@ -1608,6 +1941,9 @@ class ConsignmentService {
       if (now?.[cols.at]) throw APIError.alreadyExists("Already stamped");
       throw APIError.aborted(CONSIGNMENT_CONFLICT);
     }
+    // POD received by a user with no POD file on record (a manager's): said in the history (Test Council S6-Q2 (b)).
+    const pod = kind === "podReceived" ? await truckingDocumentRepository.podOf(companyId, c.id, tx) : null;
+    const withoutFile = kind === "podReceived" && source === "USER" && !pod;
     if (trip && !trip.cancelledAt) {
       const tripValues = kind === "confirmed" && !trip.confirmedAt ? { confirmedAt: time, confirmedVia: "USER" as const, confirmedBy: by } : {};
       const status = tripStatus({ ...trip, ...tripValues }, row);
@@ -1619,7 +1955,12 @@ class ConsignmentService {
       tripId: trip?.id ?? null,
       byUserId: source === "USER" ? actor.userID || null : null,
       byName: by,
-      payload: { changes: { [kind]: { before: null, after: time.toISOString() } }, summary: `${STAMP_LABEL[kind]}: ${stampText(time)}${source === "HAULIER" ? " (by the haulier)" : ""}`, facts: { kind, source } },
+      payload: {
+        changes: { [kind]: { before: null, after: time.toISOString() } },
+        summary: `${STAMP_LABEL[kind]}: ${stampText(time)}${source === "HAULIER" ? " (by the haulier)" : ""}${from === "POD" ? ", taken from its POD: the real time is not known" : ""}${withoutFile ? ` — without a POD file${check?.reason ? `: ${check.reason}` : ""}` : ""}`,
+        ...(withoutFile && check?.reason ? { reason: check.reason } : {}),
+        facts: { kind, source, ...(from ? { from } : {}), ...(withoutFile ? { withoutFile: true } : {}) },
+      },
     });
     if (kind === "confirmed" || kind === "pickedUp") {
       await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, c, "stamp", { stamp: kind, at: time.toISOString() })]);
@@ -1630,13 +1971,11 @@ class ConsignmentService {
       if (c.scope === "LTL") await this.markDeliveryLeg(tx, companyId, c.id, true);
     }
     if (kind === "podReceived") {
-      // A job of another department is charged from the Internal tariff once the POD is in.
-      if (row.internal) await internalBillingService.chargeDelivered(tx, actor, row, by, internalRateRequest(row));
       // A user's stamp is checked with it; a haulier's POD waits for our check before Billing (Owl Council 3, R9 · C2).
-      if (check) await this.writePodCheck(tx, actor, row, check, by, {});
+      // A job of another department is charged from the Internal tariff with that check (writePodCheck; Test Council S6-Q3 (b)).
+      if (check) await this.writePodCheck(tx, actor, row, check, by, {}, overHaulierRemarks(pod, check) ? overHaulierNote(pod, check) : "");
       await this.settleBilling(tx, actor, c.shipmentId, c.id, by);
       // The job's people and its customer ask for the POD on the shipment, not in Trucking.
-      const pod = await truckingDocumentRepository.podOf(companyId, c.id, tx);
       if (pod) {
         await truckingOutboxRepository.enqueue(tx, companyId, [
           owed(actor, c, "pod", { fileName: pod.fileName, contentType: pod.contentType, sha256: pod.sha256, storageKey: pod.storageKey, stampedAt: time.toISOString() }),
@@ -1794,10 +2133,86 @@ class ConsignmentService {
     return this.get(actor, id);
   }
 
+  /**
+   * In the caller's transaction, the job locked: a checked POD was replaced by another file (Test Council S6-04). The
+   * check was made on the old file, so it is taken back - the new file waits for our check again, the job's consignments
+   * leave "ready to bill" as after a void, and an internal job's charge is reversed until the new check charges it again.
+   * Nothing when the POD was not checked yet.
+   */
+  async podReplaced(tx: Tx, actor: Pick<Actor, "userID" | "role" | "companyID">, consignmentId: string, by: string, files: string, how: "replaced" | "arrived" = "replaced"): Promise<void> {
+    const companyId = actor.companyID;
+    const c = await consignmentRepository.find(companyId, consignmentId, tx);
+    if (!c || c.cancelledAt || !c.podReceivedAt || !c.podCheckedAt) return;
+    const status = c.readyToBillAt ? "POD_RECEIVED" : c.status;
+    const row = await consignmentRepository.update(
+      tx,
+      companyId,
+      c.id,
+      { podCheckedAt: null, podCheckedBy: null, podCheckedByUserId: null, podCondition: null, podRemarks: "", readyToBillAt: null, status },
+      { stampSet: "podReceived", version: c.version, live: true },
+    );
+    if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
+    await appendEvent(tx, companyId, {
+      kind: "document_replaced",
+      consignmentId: c.id,
+      tripId: c.tripId,
+      byUserId: actor.userID || null,
+      byName: by,
+      payload: {
+        changes: {},
+        summary:
+          how === "arrived"
+            ? `POD check taken back: it was made without a POD file, and a file is in now (${files}) — look at it and check the POD`
+            : `POD check taken back: it was made on the replaced file (${files}) — check the new POD`,
+        facts: { podCheckCleared: true },
+      },
+    });
+    await this.unsettleBilling(tx, actor, c, by, how === "arrived" ? "uploaded after its check" : "replaced");
+    if (c.internal) await internalBillingService.reverseDelivered(tx, actor, c, by, how === "arrived" ? "POD file uploaded after the check: charged again once it is checked" : "POD replaced: charged again once the new POD is checked");
+  }
+
+  /**
+   * In the caller's transaction, the job locked: a POD FILE has just been stored for a consignment whose POD received
+   * was stamped before it - a manager's stamp without a file (Review 4, M1). The check given with that stamp was made
+   * on no file, so the file's arrival takes it back, whoever uploaded it (the haulier's link, the portal, a user): the
+   * file - and a haulier's "with remarks" on it - is looked at and checked by our team, the job leaves Ready to bill,
+   * and the haulier's invoice waits for that check instead of approving itself the moment any file is on record. The
+   * file also goes to the job, as a POD's file does with its stamp. False when the POD is not stamped yet (the stamp
+   * that follows handles all of it).
+   */
+  async podFileArrived(
+    tx: Tx,
+    actor: Pick<Actor, "userID" | "role" | "companyID">,
+    consignmentId: string,
+    by: string,
+    file: { fileName: string; contentType: string; sha256: string; storageKey: string },
+  ): Promise<boolean> {
+    const c = await consignmentRepository.find(actor.companyID, consignmentId, tx);
+    if (!c || c.cancelledAt || !c.podReceivedAt) return false;
+    await this.podReplaced(tx, actor, consignmentId, by, file.fileName, "arrived");
+    await truckingOutboxRepository.enqueue(tx, actor.companyID, [owed(actor, c, "pod", { ...file, stampedAt: c.podReceivedAt.toISOString() })]);
+    return true;
+  }
+
   // A POD voided: the job's consignments that were ready to bill go back to POD received. The
   // job's Shipment Status is not changed back (it may be invoiced already); the event says so.
-  private async unsettleBilling(tx: Tx, actor: Pick<Actor, "companyID">, c: TruckingConsignmentRecord, by: string): Promise<void> {
+  private async unsettleBilling(tx: Tx, actor: Pick<Actor, "companyID">, c: TruckingConsignmentRecord, by: string, how: "voided" | "replaced" | "uploaded after its check" = "voided"): Promise<void> {
     const all = await consignmentRepository.forShipmentLocked(tx, actor.companyID, c.shipmentId);
+    // The job went to Billing on this POD and stays there in Shipments: the desk is told, in Needs attention, to tell
+    // whoever invoices it - an invoice may be out already (Test Council S6-Q5 (b), the part inside Trucking).
+    if (c.readyToBillAt) {
+      await this.addNotice(
+        tx,
+        c,
+        {
+          key: `out-of-billing:${c.shipmentId}`,
+          code: "OUT_OF_BILLING",
+          text: `Job ${c.jobNumber} went to Billing, and the POD of ${c.ref} was ${how} since: the job stays in Billing in Shipments — tell whoever invoices it, an invoice may be out already`,
+          at: new Date().toISOString(),
+        },
+        { kind: "stamp_voided", summary: `Job ${c.jobNumber} was in Billing when the POD of ${c.ref} was ${how}: noted in Needs attention`, by },
+      );
+    }
     for (const x of all.filter((y) => y.readyToBillAt && y.id !== c.id && !y.cancelledAt)) {
       await consignmentRepository.update(tx, actor.companyID, x.id, { readyToBillAt: null, status: "POD_RECEIVED" }, { live: true });
       await appendEvent(tx, actor.companyID, {
@@ -1807,7 +2222,7 @@ class ConsignmentService {
         byName: by,
         payload: {
           changes: {},
-          summary: `No longer ready to bill: the POD of ${c.ref} was voided. Job ${c.jobNumber} stays in its Shipment Status — change it in Shipments if needed`,
+          summary: `No longer ready to bill: the POD of ${c.ref} was ${how}. Job ${c.jobNumber} stays in its Shipment Status — change it in Shipments if needed`,
         },
       });
     }
@@ -1845,6 +2260,30 @@ class ConsignmentService {
 }
 
 // ---- helpers ----------------------------------------------------------------------------------------
+
+/**
+ * The hour the delivery is promised by: an Express level's own (10:00, 12:00), or an Express fixed
+ * date's "by" time - the end of the delivery window when it falls on the agreed day. Printed before,
+ * it was never measured: a delivery at 17:00 against "by 14:00" counted on time (Test Council S8-10).
+ */
+function promisedHour(level: ServiceLevelCode | null | undefined, promisedDate: string | null, delivery: Pick<StopInput, "windowTo">): string | null {
+  const own = promisedHourOf(level);
+  if (own || level !== FIXED_LEVEL || !promisedDate || !delivery.windowTo) return own;
+  const end = new Date(delivery.windowTo);
+  return !Number.isNaN(end.getTime()) && businessDay(end) === promisedDate ? businessTime(end) : null;
+}
+
+const dayDiff = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+
+/** A stop with its window moved by whole days, the Prague hours kept (across a clock change too). */
+function windowMovedBy<S extends Pick<StopInput, "windowFrom" | "windowTo">>(s: S, days: number): S {
+  const moved = (v: string | null): string | null => {
+    if (!v || !days) return v;
+    const at = new Date(v);
+    return Number.isNaN(at.getTime()) ? v : businessInstant(addDays(businessDay(at), days), businessTime(at)).toISOString();
+  };
+  return { ...s, windowFrom: moved(s.windowFrom), windowTo: moved(s.windowTo) };
+}
 
 /** The consignment's fields as stored, in the shape of an input (for comparing). */
 function storedFields(c: TruckingConsignmentRecord): ConsignmentFields {
@@ -2060,7 +2499,31 @@ async function warehouseExceptionsOf(shipmentId: string): Promise<WarehouseExcep
 
 export const consignmentService = new ConsignmentService();
 
-/** LTL: whether our warehouse has an open Damaged or Short exception for the job (a clean POD does not fit it). Best effort: not read = none. */
-async function hubNotedDamage(shipmentId: string): Promise<boolean> {
-  return (await warehouseExceptionsOf(shipmentId)).some((x) => x.status === "open" && (x.kind === "Damaged" || x.kind === "Short"));
+/** A POD file's own word from the haulier, as the check reads it. */
+type PodWord = { source: string; haulierCondition: "CLEAN" | "REMARKS" | null; haulierRemarks: string };
+
+/** Our check says Clean although the haulier said the POD has remarks (Test Council S6-Q1 (b)). */
+const overHaulierRemarks = (pod: PodWord | null | undefined, check: PodCheckValues): boolean =>
+  check.condition === "CLEAN" && pod?.source === "HAULIER" && pod.haulierCondition === "REMARKS";
+
+/** What the history says of it, with the reason given. */
+const overHaulierNote = (pod: PodWord | null | undefined, check: PodCheckValues): string =>
+  ` — although the haulier says "with remarks"${pod?.haulierRemarks ? ` (${pod.haulierRemarks.slice(0, 200)})` : ""}: ${check.reason ?? ""}`;
+
+export const HUB_NOT_READ = "Our warehouse could not be asked about damaged or missing pieces of this job just now: try again in a moment, or check the POD with remarks";
+
+/**
+ * LTL: whether our warehouse has an open Damaged or Short exception for the job (a clean POD does not fit it). Fails
+ * closed (Test Council S6-11): when the warehouse cannot be read a clean check is refused, as the LTL switch refuses,
+ * rather than passed as "none noted".
+ */
+async function hubNotedDamageOrRefuse(shipmentId: string): Promise<boolean> {
+  let exceptions: WarehouseExceptionItem[];
+  try {
+    exceptions = (await warehouseConcept._internalWarehouseExceptionsForShipments({ shipmentIds: [shipmentId] })).exceptions;
+  } catch (err) {
+    log.warn("trucking: warehouse exceptions not read for a POD check", { shipmentId, error: err instanceof Error ? err.message : String(err) });
+    throw APIError.unavailable(HUB_NOT_READ);
+  }
+  return exceptions.some((x) => x.status === "open" && (x.kind === "Damaged" || x.kind === "Short"));
 }

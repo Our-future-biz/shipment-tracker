@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({
-  customers: { customerGet: vi.fn(), _internalHaulierList: vi.fn() },
+  customers: { customerGet: vi.fn(), _internalHaulierList: vi.fn(), _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })), },
   shipments: {},
   quotes: {},
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
@@ -31,10 +31,13 @@ vi.mock("../services/settings.service", async () => {
 vi.mock("../services/truckingOutbox.service", () => ({ deliverDue: vi.fn(async () => ({ sent: 0, retry: 0, failed: 0 })) }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
 vi.mock("../repositories/haulierInvoice.repository", () => ({ haulierInvoiceRepository: { targetUses: vi.fn(async () => []) } }));
+// The exceptions are loaded only when a swap records a no-show (Test Council S9-04); their own tests are exception.service.test.ts.
+vi.mock("../services/exception.service", () => ({ exceptionService: { hasNoShow: vi.fn(async () => false), recordNoShowInTx: vi.fn(async () => undefined) } }));
 
 import { NOT_KEPT } from "../lib/retention";
 import { tripService } from "../services/trip.service";
 import { consignmentService } from "../services/consignment.service";
+import { exceptionService } from "../services/exception.service";
 import { haulierInvoiceRepository } from "../repositories/haulierInvoice.repository";
 import { haulierService } from "../services/haulier.service";
 import { eurRate, rateService } from "../services/rate.service";
@@ -338,6 +341,32 @@ describe("trip update and cancel", () => {
 describe("a truck that did not run as booked (Owl Council 3, R7 · H6)", () => {
   const charges = (over: Record<string, unknown> = {}) => ({ haulier: { amount: 3500, currency: "CZK" as const }, customer: { amount: 4000, currency: "CZK" as const }, reason: "Cancelled the evening before loading", ...over });
 
+  it("a confirmed trip cancelled: the haulier's confirmation leaves the job, and a manager is asked for the cancellation charges until they are recorded (Test Council S8-09, S8-Q3)", async () => {
+    const c = await booked();
+    const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    const confirmedAt = new Date("2026-10-15T09:00:00Z");
+    Object.assign(store.trips[0]!, { orderSentAt: new Date("2026-10-15T08:00:00Z"), confirmedAt, confirmedVia: "LINK", status: "CONFIRMED" });
+    Object.assign(store.consignments.find((x) => x.id === c.id)!, { confirmedAt, confirmedBy: "Bravo dispatch", status: "CONFIRMED" });
+    await tripService.cancel(user, trip.id, "Customer called it off this morning", "CUSTOMER");
+    // The old haulier's "Haulier confirmed" is taken off the job's timeline, as a voided confirmation is.
+    expect(outboxOf("stamp").map((r) => r.payload)).toContainEqual({ stamp: "confirmed", at: confirmedAt.toISOString(), voided: true });
+    const noticed = store.consignments.find((x) => x.id === c.id)!;
+    expect(noticed.notices).toEqual([expect.objectContaining({ key: `cancel-charges:${trip.id}`, code: "CANCELLED_AFTER_CONFIRM", text: expect.stringContaining("a manager records the cancellation charges") })]);
+    // Recording the charges answers it.
+    await tripService.setCharges(manager, trip.id, { ...charges(), version: store.trips[0]!.version });
+    expect(store.consignments.find((x) => x.id === c.id)!.notices).toEqual([]);
+  });
+
+  it("no charges are asked when the haulier let us down, nor when it had not confirmed (Test Council S8-Q3)", async () => {
+    const c = await booked();
+    const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    Object.assign(store.trips[0]!, { orderSentAt: new Date("2026-10-15T08:00:00Z"), confirmedAt: new Date("2026-10-15T09:00:00Z"), status: "CONFIRMED" });
+    await tripService.cancel(user, trip.id, "No truck after all", "HAULIER", true);
+    expect(store.consignments.find((x) => x.id === c.id)!.notices ?? []).toEqual([]);
+    // A booking that was never confirmed sends no voided confirmation to the job either.
+    expect(outboxOf("stamp")).toHaveLength(0);
+  });
+
   it("a manager records a cancelled trip's charges: the haulier's charge replaces the price on the job, the customer is charged, the trip is invoiceable", async () => {
     const c = await booked();
     const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
@@ -396,6 +425,66 @@ describe("a truck that did not run as booked (Owl Council 3, R7 · H6)", () => {
   });
 });
 
+// Test Council S11-07: "Return to sender" clicked on the wrong booking could not be undone.
+describe("a return to the sender recorded by mistake", () => {
+  const returned = async () => {
+    const c = await booked();
+    const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    store.consignments[0]!.pickedUpAt = new Date();
+    store.trips[0]!.orderSentAt = new Date(Date.now() - 3_600_000);
+    const consignee = store.consignments[0]!.delivery;
+    await consignmentService.returnToSender(user, c.id, "Wrong booking clicked");
+    return { c, trip, consignee };
+  };
+
+  it("a manager undoes it with a reason: the consignee is the delivery stop again and the notice goes", async () => {
+    const { c, consignee } = await returned();
+    await expect(consignmentService.undoReturn(user, c.id, "Clicked on the wrong booking")).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(consignmentService.undoReturn(manager, c.id, "")).rejects.toMatchObject({ code: "invalid_argument" });
+    const d = await consignmentService.undoReturn(manager, c.id, "Clicked on the wrong booking");
+    expect(d.returned).toBeNull();
+    expect(d.delivery).toMatchObject({ city: consignee.city, name: consignee.name });
+    expect(d.notices).toEqual([]);
+    expect(eventsOf("consignment_returned").at(-1)!.payload).toMatchObject({ reason: "Clicked on the wrong booking", summary: expect.stringContaining("Return to the sender undone") });
+    // The order was not sent again since the return and still says the consignee's address: its "send again" mark is
+    // as it was before the return - none (Review 4, minor 9).
+    expect(store.trips[0]).toMatchObject({ orderChangedAt: null, orderChanges: [] });
+    await expect(consignmentService.undoReturn(manager, c.id, "Again")).rejects.toMatchObject({ message: "The goods are not going back to the sender" });
+  });
+
+  it("puts back a change that was already waiting to be sent before the return, and leaves the mark when something else changed since (Review 4, minor 9)", async () => {
+    const c = await booked();
+    await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    store.consignments[0]!.pickedUpAt = new Date();
+    const waiting = new Date(Date.now() - 1_800_000);
+    Object.assign(store.trips[0]!, { orderSentAt: new Date(Date.now() - 3_600_000), orderChangedAt: waiting, orderChanges: ["loading reference"] });
+    await consignmentService.returnToSender(user, c.id, "Wrong booking clicked");
+    expect(store.trips[0]!.orderChanges).toEqual(["loading reference", "unloading place"]);
+    await consignmentService.undoReturn(manager, c.id, "Clicked on the wrong booking");
+    expect(store.trips[0]).toMatchObject({ orderChangedAt: waiting, orderChanges: ["loading reference"] });
+
+    // Another change of the order after the return: the mark is no longer the return's own, and is left.
+    await consignmentService.returnToSender(user, c.id, "Again");
+    const later = new Date(Date.now() + 5_000);
+    Object.assign(store.trips[0]!, { orderChangedAt: later, orderChanges: ["loading reference", "unloading place", "plates"] });
+    await consignmentService.undoReturn(manager, c.id, "Clicked wrong again");
+    expect(store.trips[0]).toMatchObject({ orderChangedAt: later, orderChanges: ["loading reference", "unloading place", "plates"] });
+  });
+
+  it("asks for the order once more when it was sent again since the return, and is refused once the return's charges are recorded or the goods are back", async () => {
+    const first = await returned();
+    // The order went out again after the return: it tells the haulier to unload at the sender's.
+    Object.assign(store.trips[0]!, { orderSentAt: new Date(Date.now() + 60_000), orderChangedAt: null, orderChanges: [] });
+    await consignmentService.undoReturn(manager, first.c.id, "Clicked on the wrong booking");
+    expect(store.trips[0]!.orderChanges).toContain("unloading place");
+    expect(store.trips[0]!.orderChangedAt).not.toBeNull();
+
+    await consignmentService.returnToSender(user, first.c.id, "Now it really goes back");
+    await tripService.setCharges(manager, first.trip.id, { haulier: { amount: 900, currency: store.trips[0]!.buy!.currency }, customer: { amount: 4000, currency: "CZK" }, reason: "Return after the consignee refused", version: store.trips[0]!.version });
+    await expect(consignmentService.undoReturn(manager, first.c.id, "Too late")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("charges are recorded") });
+  });
+});
+
 describe("when the truck arrived and left (Owl Council 3, R8)", () => {
   it("any user records a stop's times; the history keeps them, and they are checked", async () => {
     const c = await booked();
@@ -408,5 +497,92 @@ describe("when the truck arrived and left (Owl Council 3, R8)", () => {
     expect(d.delivery).toMatchObject({ actualArrival: expect.any(String), actualDeparture: expect.any(String) });
     expect(eventsOf("stop_times_recorded").at(-1)!.payload).toMatchObject({ summary: expect.stringMatching(/^Delivery: arrived .+, left .+/) });
     await expect(consignmentService.stopTimes(user, c.id, { stop: "PICKUP", arrival: at(5), departure: null, version: 0 })).rejects.toMatchObject({ code: "aborted" });
+  });
+});
+
+// Test Council S13-01, S8-13: the one lock order of Trucking (services/lockOrder.ts) - the job's consignments, then
+// the trip. Cancel and Swap haulier took the trip first and met the haulier's Confirm on its link head-on.
+describe("the one lock order: the job's consignments before the trip (Test Council S13-01, S8-13)", () => {
+  const firstCall = (fn: unknown) => vi.mocked(fn as (...a: never[]) => unknown).mock.invocationCallOrder[0]!;
+
+  it("Plan trip, an edit of the truck, Cancel and Swap haulier take the job's consignments before they write the trip", async () => {
+    const c = await booked();
+    const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    expect(vi.mocked(consignmentRepository.forShipmentLocked).mock.calls[0]![2]).toBe(c.shipmentId);
+    expect(firstCall(consignmentRepository.forShipmentLocked)).toBeLessThan(firstCall(tripRepository.insert));
+
+    vi.clearAllMocks();
+    const edited = await tripService.update(user, trip.id, { vehicleTypeCode: null, tractorPlate: "1AB2345", trailerPlate: "", driverName: "", driverPhone: "", version: trip.version });
+    expect(firstCall(consignmentRepository.forShipmentLocked)).toBeLessThan(firstCall(tripRepository.update));
+    expect(edited.tractorPlate).toBe("1AB2345");
+
+    vi.clearAllMocks();
+    await tripService.cancel(user, trip.id, "No truck on Monday", "HAULIER", true);
+    expect(vi.mocked(consignmentRepository.forShipmentLocked).mock.calls[0]![2]).toBe(c.shipmentId);
+    expect(firstCall(consignmentRepository.forShipmentLocked)).toBeLessThan(firstCall(tripRepository.update));
+    expect(firstCall(consignmentRepository.forShipmentLocked)).toBeLessThan(firstCall(consignmentRepository.update));
+  });
+});
+
+// Test Council S9-04: the tick on the swap records the no-show on the trip being taken off, in the same transaction.
+describe("the haulier did not come, recorded with the swap (Test Council S9-04)", () => {
+  const sent = async () => {
+    const c = await booked();
+    const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    Object.assign(store.trips.find((t) => t.id === trip.id)!, { orderSentAt: new Date(), status: "ORDERED" });
+    return { c, trip };
+  };
+
+  it("records the no-show on the trip taken off, with the swap's reason, in the swap's transaction", async () => {
+    const { c, trip } = await sent();
+    vi.mocked(exceptionService.hasNoShow).mockResolvedValue(false);
+    await tripService.cancel(user, trip.id, "Nobody came by 12:00", "HAULIER", true, true);
+    expect(store.trips.find((t) => t.id === trip.id)).toMatchObject({ status: "CANCELLED", cancelCause: "HAULIER" });
+    const [tx, , consignment, onTrip, , why] = vi.mocked(exceptionService.recordNoShowInTx).mock.calls[0]!;
+    expect(tx).toBe(TX);
+    expect(consignment.id).toBe(c.id);
+    expect(onTrip.id).toBe(trip.id);
+    expect(why).toBe("Nobody came by 12:00");
+  });
+
+  it("is refused with another cause, with no order sent, or when that truck's no-show is recorded already - and then nothing is cancelled", async () => {
+    const { trip } = await sent();
+    await expect(tripService.cancel(user, trip.id, "Customer cancelled", "CUSTOMER", false, true)).rejects.toMatchObject({ code: "invalid_argument" });
+    vi.mocked(exceptionService.hasNoShow).mockResolvedValue(true);
+    await expect(tripService.cancel(user, trip.id, "Nobody came", "HAULIER", true, true)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("already recorded as not having come") });
+    vi.mocked(exceptionService.hasNoShow).mockResolvedValue(false);
+    Object.assign(store.trips.find((t) => t.id === trip.id)!, { orderSentAt: null });
+    await expect(tripService.cancel(user, trip.id, "Nobody came", "HAULIER", true, true)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("was not ordered to come") });
+    expect(store.trips.find((t) => t.id === trip.id)!.cancelledAt ?? null).toBeNull();
+    expect(vi.mocked(exceptionService.recordNoShowInTx)).not.toHaveBeenCalled();
+  });
+
+  it("a swap without the tick records nothing", async () => {
+    const { trip } = await sent();
+    await tripService.cancel(user, trip.id, "No truck on Monday", "HAULIER", true);
+    expect(vi.mocked(exceptionService.recordNoShowInTx)).not.toHaveBeenCalled();
+  });
+});
+
+// Review 4, B minor 4: the haulier confirmed, we changed the truck's details on the order, the confirmation is cleared -
+// it stays on the order it confirmed, so the scorecard still counts it.
+describe("a confirmation cleared by our own change of the order (Review 4, B minor 4)", () => {
+  it("is kept on the copy of the order the haulier confirmed", async () => {
+    const c = await booked();
+    const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    const confirmedAt = new Date("2026-10-15T09:00:00Z");
+    Object.assign(store.trips.find((t) => t.id === trip.id)!, {
+      orderSentAt: new Date("2026-10-15T08:00:00Z"),
+      confirmedAt,
+      status: "CONFIRMED",
+      orderCopies: [{ id: "copy-1", at: "2026-10-15T08:00:00.000Z", by: "Jana", fileName: "o.pdf", storageKey: "k", sha256: "0", sizeBytes: 1 }],
+    });
+    Object.assign(store.consignments.find((x) => x.id === c.id)!, { confirmedAt, status: "CONFIRMED" });
+    const { settings } = await import("./truckingFakes");
+    // Another vehicle than the order said: the order is to be sent again.
+    await tripService.update(user, trip.id, { vehicleTypeCode: settings().vehicleTypes[0]!.code, tractorPlate: "", trailerPlate: "", driverName: "", driverPhone: "", version: trip.version });
+    const row = store.trips.find((t) => t.id === trip.id)!;
+    expect(row.confirmedAt).toBeNull();
+    expect(row.orderCopies).toEqual([expect.objectContaining({ id: "copy-1", confirmedAt: "2026-10-15T09:00:00.000Z" })]);
   });
 });

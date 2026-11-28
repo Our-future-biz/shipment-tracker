@@ -59,3 +59,25 @@ export function warningsOf(hauliers: readonly Haulier[], customerId: string | nu
   if (!customerId) return [];
   return hauliers.find((h) => h.customerId === customerId)?.issues.filter((i) => i.severity === "warn") ?? [];
 }
+
+/** A haulier taken off the booking (ConsignmentDetail.takenOff): Plan trip marks it and does not pick it for the user. */
+export interface TakenOff {
+  haulierCustomerId: string;
+  at: string;
+  summary: string;
+}
+
+/** The hauliers taken off the booking by id, each with its latest time (the list comes newest first). */
+export function takenOffBy(list: readonly TakenOff[]): Map<string, TakenOff> {
+  const out = new Map<string, TakenOff>();
+  for (const x of list) if (!out.has(x.haulierCustomerId)) out.set(x.haulierCustomerId, x);
+  return out;
+}
+
+/**
+ * The candidate Plan trip picks for the user: the engine's first that was not taken off this booking
+ * (Test Council S8-12: after "Swap haulier" the first choice was the haulier just taken off); null
+ * when every one was - the user then chooses on purpose.
+ */
+export const firstOffered = (candidateIds: readonly (string | null)[], takenOff: ReadonlyMap<string, unknown>): string | null =>
+  candidateIds.find((id): id is string => !!id && !takenOff.has(id)) ?? null;

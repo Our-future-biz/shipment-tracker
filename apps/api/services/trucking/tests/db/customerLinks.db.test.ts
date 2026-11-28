@@ -99,35 +99,41 @@ describe("renaming Customer Database names kept by id", () => {
     expect((await db.select().from(t).where(eq(t.id, b.id)))[0]).toMatchObject({ haulierName: "Alfa Group", version: b.version });
   });
 
-  it("renames of one customer take turns: the next reads the name only once the one before has committed", async () => {
+  // Review 4, B lock minor 2: the name is read outside the transaction now (it pinned "the next reads the name only
+  // once the one before has committed" before). What has to hold is the outcome: a rename that read an older name
+  // and writes after one that read the newer still leaves the current name - it reads again after its write.
+  it("a rename that read an older name and writes last still leaves the name the Customer Database has now", async () => {
     const company = randomUUID();
     const customer = randomUUID();
     const row = await consignment(company, customer, "Alfa");
+    // The Customer Database's name, as both renames read it.
+    let current = "Alfa Logistics";
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
-    const reads: string[] = [];
+    let held = false;
 
+    // The first reads "Alfa Logistics" and is held before it writes.
     const first = customerLinksRepository.renameCustomer(company, customer, async () => {
-      reads.push("first");
-      await gate;
-      return "Alfa Logistics";
+      const read = current;
+      if (!held) {
+        held = true;
+        await gate;
+      }
+      return read;
     });
     await new Promise((r) => setTimeout(r, 100));
-    const second = customerLinksRepository.renameCustomer(company, customer, async () => {
-      reads.push("second");
-      return "Alfa Group";
-    });
+    // Meanwhile the customer is renamed again, and that rename runs to its end.
+    current = "Alfa Group";
+    expect(await customerLinksRepository.renameCustomer(company, customer, async () => current)).toEqual({ consignments: 1, trips: 0 });
+    expect((await db.select().from(c).where(eq(c.id, row.id)))[0]!.customerName).toBe("Alfa Group");
     // Another customer doesn't wait.
     const other = randomUUID();
     await consignment(company, other, "Delta");
     expect(await customerLinksRepository.renameCustomer(company, other, async () => "Delta Trans")).toEqual({ consignments: 1, trips: 0 });
 
-    await new Promise((r) => setTimeout(r, 200));
-    expect(reads).toEqual(["first"]);
+    // The first now writes the older name it read - and puts it right in its second round.
     release();
-    await Promise.all([first, second]);
-
-    expect(reads).toEqual(["first", "second"]);
+    expect(await first).toEqual({ consignments: 2, trips: 0 });
     expect((await db.select().from(c).where(eq(c.id, row.id)))[0]!.customerName).toBe("Alfa Group");
   });
 

@@ -114,6 +114,17 @@ describe("on time", () => {
     expect(part(k, "+2 days")).toMatchObject({ value: 100 });
   });
 
+  // Test Council S9-Q1 (c): the department's figure stays against the first promise; the same deliveries are
+  // also shown against the promise as last agreed.
+  it("shows the same deliveries against the last agreed promise beside the first (Test Council S9-Q1)", () => {
+    const k = onTimeKpi([group({ scope: "FTL", serviceLevel: "D1", delivered: 10, onTime: 6, onTimeLast: 9 })], labels);
+    expect(k).toMatchObject({ value: 60, n: 10 });
+    expect(part(k, "Against the last agreed promise")).toMatchObject({ value: 90, unit: "%", n: 10 });
+    expect(k.measured).toContain("A move the customer asked for");
+    // Groups read without the second figure (an older caller) show none.
+    expect(onTimeKpi([group({ delivered: 10, onTime: 6 })], labels).breakdown.some((b) => b.label === "Against the last agreed promise")).toBe(false);
+  });
+
   it("is null with the reason when nothing was delivered, or nothing had a final promise", () => {
     expect(onTimeKpi([], labels)).toMatchObject({ value: null, n: 0, notMeasured: "No consignment delivered in this period" });
     const none = onTimeKpi([group({ serviceLevel: "", delivered: 2, noPromise: 2 })], labels);
@@ -348,7 +359,9 @@ describe("haulier scorecard", () => {
       consignments: 5,
       onTimePercent: 66.7,
       pickupOnTimePercent: 75,
+      ordersSent: 6,
       ordersAnswered: 5,
+      ordersNoAnswer: 0,
       acceptedPercent: 80,
       hoursToConfirm: 2.3,
       noShows: 1,
@@ -373,6 +386,22 @@ describe("haulier scorecard", () => {
     expect(only.find((h) => h.haulierCustomerId === "h5")).toMatchObject({ pickupOnTimePercent: 50, onTimePercent: null, ordersAnswered: 0, acceptedPercent: null });
     // Sent, none answered: nothing to say about accepting yet.
     expect(only.find((h) => h.haulierCustomerId === "h6")).toMatchObject({ ordersAnswered: 0, acceptedPercent: null, hoursToConfirm: null, noShows: 0 });
+  });
+
+  // Test Council S9-Q2: "Accepted" counted only the orders a haulier answered, so one that ignored five and
+  // confirmed one read "100 % of 1". No answer by the pick-up day is a refusal; the orders sent are shown.
+  it("counts an order never answered by its pick-up day as a refusal, and says how many of those sent were answered (Test Council S9-Q2)", () => {
+    const [h] = haulierScores(input({ answers: [{ haulierId: "h1", sent: 6, answered: 1, confirmed: 1, rejected: 0, noAnswer: 5, hoursToConfirm: 3 }] }));
+    expect(h).toMatchObject({ ordersSent: 6, ordersAnswered: 1, ordersNoAnswer: 5, acceptedPercent: 16.7 });
+    // Sent today for tomorrow, not answered yet: nothing to say about accepting.
+    const [waiting] = haulierScores(input({ answers: [{ haulierId: "h1", sent: 2, answered: 0, confirmed: 0, rejected: 0, noAnswer: 0, hoursToConfirm: null }] }));
+    expect(waiting).toMatchObject({ ordersSent: 2, ordersAnswered: 0, ordersNoAnswer: 0, acceptedPercent: null });
+  });
+
+  // Test Council S9-09: rejected, persuaded, sent again, confirmed - the rejection stays an answer it gave.
+  it("keeps a rejection that was followed by a re-send and a confirmation: one order, answered, accepted one of two answers (Test Council S9-09)", () => {
+    const [h] = haulierScores(input({ answers: [{ haulierId: "h1", sent: 1, answered: 1, confirmed: 1, rejected: 1, noAnswer: 0, hoursToConfirm: 1 }] }));
+    expect(h).toMatchObject({ ordersSent: 1, ordersAnswered: 1, acceptedPercent: 50 });
   });
 
   it("counts the trips a haulier let us down on, even one that carried nothing else in the period (M2 · R6)", () => {

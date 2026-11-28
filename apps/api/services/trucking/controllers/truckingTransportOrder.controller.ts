@@ -41,6 +41,8 @@ interface TruckingTransportOrderSendRequest {
   language: DocLanguageCode;
   to: string[];
   note: string;
+  /** The link sent before went to the wrong person: stop every earlier link of the trip (Test Council S9-Q4) */
+  stopEarlierLinks?: boolean;
 }
 
 interface TruckingTransportOrderSendResponse {

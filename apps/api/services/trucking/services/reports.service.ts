@@ -3,7 +3,7 @@ import log from "encore.dev/log";
 import { customers } from "~encore/clients";
 import { businessDay } from "../../../lib/businessDate";
 import { czHolidays } from "../lib/czHolidays";
-import { reportsRepository, type ReportScope } from "../repositories/reports.repository";
+import { PODS_OUT_MAX, reportsRepository, type ReportScope } from "../repositories/reports.repository";
 import { rateGapRepository } from "../repositories/rateGap.repository";
 import { tariffRepository } from "../repositories/tariff.repository";
 import { haulierRepository } from "../repositories/haulier.repository";
@@ -56,7 +56,7 @@ class ReportsService {
         this.zones(companyId, today),
         r.takenOff(companyId, period),
         r.pickupPerf(companyId, period),
-        r.orderAnswers(companyId, period),
+        r.orderAnswers(companyId, period, today),
         r.noShows(companyId, period),
       ]);
 
@@ -106,7 +106,9 @@ class ReportsService {
       monthEnd: bounds.to,
       accruals: named,
       accrualTotals: accrualTotals(named),
-      podsOut,
+      // One more than the list holds is read, so a cut list is said, never taken for the whole (Test Council S11-11).
+      podsOut: podsOut.slice(0, PODS_OUT_MAX),
+      podsOutCut: podsOut.length > PODS_OUT_MAX,
       trend: weeks.map((week) => {
         const w = byWeek.get(week);
         const sell = w?.sellCzk ?? 0;

@@ -1929,8 +1929,9 @@ describe("road transport", () => {
       expect(document!.sellingLines).toEqual([
         manual(500),
         // The customer's lines in its words, each under its charge code (Owl Council 3, S3 · F8); the haulier's keep the engine's notes.
-        { type: "Road freight", chargeCode: "road_freight", description: "Road transport (next working day)", currency: "CZK", amount: 4000, qty: 1, unit: "shipment", unitPrice: 4000, tariffRef },
-        { type: "Road freight", chargeCode: "road_fuel", description: "Fuel surcharge 6.25 %", currency: "CZK", amount: 250, qty: 4000, unit: "base", unitPrice: 0.0625, tariffRef },
+        // Czech and English: the trucking tariffs price domestic lanes only (Test Council S12-Q4); it pinned the English alone.
+        { type: "Road freight", chargeCode: "road_freight", description: "Silniční doprava (následující pracovní den) / Road transport (next working day)", currency: "CZK", amount: 4000, qty: 1, unit: "shipment", unitPrice: 4000, tariffRef },
+        { type: "Road freight", chargeCode: "road_fuel", description: "Palivový příplatek 6,25 % / Fuel surcharge 6.25 %", currency: "CZK", amount: 250, qty: 4000, unit: "base", unitPrice: 0.0625, tariffRef },
       ]);
       expect(document!.buyingLines).toEqual([
         {
@@ -1965,6 +1966,8 @@ describe("road transport", () => {
         promisedDate: "2026-10-12",
         promisedTime: null,
         promiseNote: "Assumes gate-in on the pick-up day",
+        // A fixed fuel %: the booking never sets it again, so the printed quote leaves the fuel clause out (Test Council S12-12).
+        fuelByIndex: false,
         sell: { tariffId: "tariff-standard", tariffName: "Standard", tariffVersionId: "version-standard-3", versionNo: 3, currency: "CZK", total: 4250, totalCzk: 4250 },
         buy: {
           haulierCustomerId: HAULIER_A,
@@ -1981,6 +1984,19 @@ describe("road transport", () => {
       expect(entries).toEqual([
         { kind: "road_price", at: NOW.toISOString(), user: "martin@forwarder.cz", userId: U_MARTIN, comment: "Priced from tariff: Standard v3, +1 day, 4,250 CZK" },
       ]);
+    });
+
+    it("records that the sell list sets fuel by the monthly index, as the engine names it on the line (Test Council S12-12)", async () => {
+      stored = roadQuote([], []);
+      const byIndex = side({
+        lines: [
+          { code: "FREIGHT", label: "Freight 1 001 – 1 500 kg, zone 3", qty: 1, unit: "shipment", unitPrice: 4000, amount: 4000 },
+          { code: "FUEL", label: "Fuel surcharge 6.25 % (index 2026-10)", qty: 4000, unit: "base", unitPrice: 0.0625, amount: 250 },
+        ],
+      });
+      truckingRate.mockResolvedValueOnce({ request: {} as never, ratedAt: NOW.toISOString(), results: [levelResult({ sell: byIndex })] });
+      await price();
+      expect(written().document!.roadPricing).toMatchObject({ fuelByIndex: true });
     });
 
     it("buys from the haulier named, when it is a candidate", async () => {

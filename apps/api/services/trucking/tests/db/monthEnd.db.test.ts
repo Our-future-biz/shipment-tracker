@@ -133,10 +133,26 @@ describe("month-end", () => {
     const company = randomUUID();
     await consignment(company, { ...delivered("2026-11-24T10:00:00Z"), sellCzk: 12_000, estBuyCzk: 9_000 });
     await consignment(company, { ...delivered("2026-11-25T10:00:00Z"), sellCzk: 10_000, estBuyCzk: 8_000, podReceivedAt: new Date("2026-11-26T10:00:00Z") });
+    // Changed for Test Council S11-11: it pinned that a POD in but not checked by our team is no longer "out". Since the
+    // POD check it stops the job's billing just the same, so it is listed, marked "POD in"; a checked one is not.
+    await consignment(company, { ...delivered("2026-11-26T10:00:00Z"), podReceivedAt: new Date("2026-11-27T10:00:00Z"), podCheckedAt: new Date("2026-11-27T11:00:00Z") });
     const out = await reportsRepository.podsOut(company, "2026-11-30");
-    expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ deliveredOn: "2026-11-24", internal: false });
+    expect(out.map((p) => [p.deliveredOn, p.podIn])).toEqual([
+      ["2026-11-24", false],
+      ["2026-11-25", true],
+    ]);
+    expect(out[0]).toMatchObject({ internal: false });
     const weeks = await reportsRepository.weeklyTrend({ companyId: company, period: { from: "2026-11-02", to: "2026-11-29" }, factors: DEFAULT_SETTINGS.factors, floor: DEFAULT_SETTINGS.marginFloor });
-    expect(weeks).toEqual([expect.objectContaining({ week: "2026-11-23", delivered: 2, sellCzk: 22_000, costCzk: 17_000, margined: 2 })]);
+    expect(weeks).toEqual([expect.objectContaining({ week: "2026-11-23", delivered: 3, sellCzk: 22_000, costCzk: 17_000, margined: 2 })]);
+  });
+
+  // Test Council S11-13: goods returned to the sender are "delivered" days after the promise; that is no late delivery.
+  it("does not measure a return to sender against the promise", async () => {
+    const company = randomUUID();
+    const promised = { promisedDate: "2026-11-24", firstPromisedDate: "2026-11-24" };
+    await consignment(company, { ...delivered("2026-11-24T10:00:00Z"), ...promised });
+    await consignment(company, { ...delivered("2026-11-27T10:00:00Z"), ...promised, returned: { at: "2026-11-25T08:00:00Z", by: "Jana", reason: "Refused by the consignee", delivery: stopOf("DELIVERY") } as never });
+    const weeks = await reportsRepository.weeklyTrend({ companyId: company, period: { from: "2026-11-02", to: "2026-11-29" }, factors: DEFAULT_SETTINGS.factors, floor: DEFAULT_SETTINGS.marginFloor });
+    expect(weeks).toEqual([expect.objectContaining({ week: "2026-11-23", delivered: 2, promised: 1, onTime: 1 })]);
   });
 });

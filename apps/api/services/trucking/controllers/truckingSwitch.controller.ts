@@ -18,8 +18,10 @@ interface TruckingSwitchSetRequest {
   mode: string;
   /** YYYY-MM-DD (Prague day) from which the company works in Trucking; empty = from now. */
   cutoverDay?: string;
-  /** The pilot people (user ids); empty = every admin, manager and user of the company. */
+  /** The pilot people (user ids); empty = every admin, manager and user of the company - then `everyone` must say so. */
   pilotUserIds?: string[] & MaxLen<30>;
+  /** On with nobody named: yes, the whole company (Test Council S13-02: never an empty list left by accident). */
+  everyone?: boolean;
   /** Who of them does the finance work: haulier invoices, approvals above 50,000 CZK, Mark paid, the Pohoda export (Test Council X-Q2). */
   financeUserIds?: string[] & MaxLen<30>;
   /** Why, kept with the change. */
