@@ -5,26 +5,34 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("./encoreApi.stub"));
 vi.mock("~encore/auth", () => ({ getAuthData: () => null }));
 
-import { conceptCallRefusal, ROLES, seesConcepts } from "../rbac";
+import { ROLES, seesConcepts } from "../rbac";
+import { warehouseConceptCallRefusal } from "../../services/warehouseConcept/services/switchOver";
+import { NOT_OPEN, OFF_SWITCH, truckingCallRefusal } from "../../services/trucking/lib/switchOver";
 
-// Warehouse Concept on the server (Owl Council 2, C2 / T1): the menu hid the prototype, the server
-// did not. One guard in the module's encore.service.ts stands before every endpoint the web can call.
+// Warehouse Concept on the server (Owl Council 2, C2 / T1): the menu hid the module, the server
+// did not. One guard in the module's encore.service.ts stands before every endpoint the web can call,
+// and asks warehouseConceptCallRefusal (services/switchOver) with the company's switch.
 
 const MODULE = join(__dirname, "../../services/warehouseConcept");
+const WAREHOUSE_NOT_OPEN = "Warehouse Concept is not open to your account.";
 
-describe("a call to a concept module's endpoints", () => {
-  it("goes through only for who sees the concept modules: superadmins today", () => {
-    expect(conceptCallRefusal("superadmin")).toBeNull();
+describe("a call to Warehouse Concept's endpoints", () => {
+  it("goes through for a superadmin always, and for the company's own people only once it is switched", () => {
+    expect(seesConcepts("superadmin")).toBe(true);
+    expect(warehouseConceptCallRefusal("superadmin", false)).toBeNull();
     for (const role of ROLES.filter((r) => r !== "superadmin")) {
       expect(seesConcepts(role)).toBe(false);
-      expect(conceptCallRefusal(role)).toBe("Warehouse Concept is a prototype and is not open to your account.");
+      expect(warehouseConceptCallRefusal(role, false), role).toBe(WAREHOUSE_NOT_OPEN);
+      expect(warehouseConceptCallRefusal(role, true), role).toBeNull();
     }
   });
 
-  it("is refused for nobody signed in and for a role it does not know", () => {
-    expect(conceptCallRefusal(undefined)).not.toBeNull();
-    expect(conceptCallRefusal(null)).not.toBeNull();
-    expect(conceptCallRefusal("warehouse")).not.toBeNull();
+  it("is refused for nobody signed in and for a role it does not know, switched or not", () => {
+    for (const switched of [false, true]) {
+      expect(warehouseConceptCallRefusal(undefined, switched)).toBe(WAREHOUSE_NOT_OPEN);
+      expect(warehouseConceptCallRefusal(null, switched)).toBe(WAREHOUSE_NOT_OPEN);
+      expect(warehouseConceptCallRefusal("driver", switched)).toBe(WAREHOUSE_NOT_OPEN);
+    }
   });
 });
 
@@ -80,11 +88,18 @@ describe("Trucking Concept's guard", () => {
   const service = readFileSync(join(TRUCKING, "encore.service.ts"), "utf8");
   const controllers = readdirSync(join(TRUCKING, "controllers")).filter((f) => f.endsWith(".ts"));
 
-  it("is refused to everybody who does not see the concept modules, in its own words", () => {
-    expect(conceptCallRefusal("superadmin", "Trucking Concept")).toBeNull();
+  // The rule the guard asks (truckingSwitchService.callRefusal → truckingCallRefusal), in its own words; who is on
+  // a company's pilot is tested with the switch (services/trucking/tests/switchOver.test.ts).
+  it("lets a superadmin through always, and nobody else while the company's Trucking is off", () => {
+    expect(NOT_OPEN).toBe("Trucking Concept is not open to your account.");
+    expect(truckingCallRefusal("superadmin", "", OFF_SWITCH, "2026-11-29")).toBeNull();
     for (const role of [...ROLES.filter((r) => r !== "superadmin"), undefined, null]) {
-      expect(conceptCallRefusal(role, "Trucking Concept")).toBe("Trucking Concept is a prototype and is not open to your account.");
+      expect(truckingCallRefusal(role, "u1", OFF_SWITCH, "2026-11-29"), String(role)).toBe(NOT_OPEN);
     }
+    // Switched on for everybody: the company's admins, managers and users - never a warehouse account.
+    const everybody = { mode: "on" as const, cutoverDay: "", pilotUserIds: [] };
+    for (const role of ["admin", "manager", "user"]) expect(truckingCallRefusal(role, "u1", everybody, "2026-11-29"), role).toBeNull();
+    expect(truckingCallRefusal("warehouse", "u1", everybody, "2026-11-29")).toBe(NOT_OPEN);
   });
 
   // Since the company switch (Owl Council 3, T6) the rule is the module's own: a superadmin, or a company's pilot

@@ -7,8 +7,9 @@ import { getAuthData } from "~encore/auth";
 //   admin      — full control within their OWN company, including user management
 //   manager    — day-to-day operations + limited user management (standard users only)
 //   user       — operational access, no user management
-//   warehouse  — a warehouse hand: works in Warehouse Concept only, once the company is switched to it;
-//                every other service refuses the role (lib/warehouseRole). Owl Council 2, M5.
+//   warehouse  — a warehouse hand: works in Warehouse Concept's floor mode only (lib/warehouseFloor), once
+//                the company is switched to it; every other service refuses the role (lib/warehouseRole),
+//                and it is never picked as a person (lib/personPick). Owl Council 2, M5.
 export const ROLES = ["superadmin", "admin", "manager", "user", "warehouse"] as const;
 export type Role = (typeof ROLES)[number];
 
@@ -45,16 +46,10 @@ export function requireRole(...allowed: Role[]): Actor {
 }
 
 /**
- * Whether a user of this role sees the concept modules (Warehouse Concept, Trucking Concept): the
- * server twin of the web's canSeeConcepts (apps/web/src/lib/concepts.ts) - superadmins only.
+ * Whether a user of this role sees the concept modules (Warehouse Concept, Trucking Concept) whatever
+ * the company's switches: the server twin of the web's canSeeConcepts (apps/web/src/lib/concepts.ts) -
+ * superadmins only. A company's own people reach a module once a superadmin switches the company to
+ * it; each module's guard asks that (warehouseConceptCallRefusal in
+ * services/warehouseConcept/services/switchOver.ts, truckingCallRefusal in services/trucking/lib/switchOver.ts).
  */
 export const seesConcepts = (role: string | null | undefined): boolean => role === "superadmin";
-
-/**
- * Why a call to a concept module's own endpoints is refused for this role, or null when it goes
- * through (Owl Council 2, C2 / T1; Council Outlay 15, P1). The menu hides a concept module from
- * everybody who does not see it; this is the same rule on the server, asked once for every exposed
- * endpoint of the module (its encore.service.ts). An endpoint's own role check comes after it.
- */
-export const conceptCallRefusal = (role: string | null | undefined, module = "Warehouse Concept"): string | null =>
-  seesConcepts(role) ? null : `${module} is a prototype and is not open to your account.`;

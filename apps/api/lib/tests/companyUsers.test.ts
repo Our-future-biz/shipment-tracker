@@ -3,14 +3,34 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("./encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 const userLookup = vi.hoisted(() => vi.fn());
-vi.mock("~encore/clients", () => ({ auth: { userLookup } }));
+const usersList = vi.hoisted(() => vi.fn());
+vi.mock("~encore/clients", () => ({ auth: { userLookup, usersList } }));
 
-import { USER_LOOKUP_UNAVAILABLE, userEmailOf } from "../companyUsers";
+import { companyUsers, requireUserEmail, USER_LOOKUP_UNAVAILABLE, userEmailOf } from "../companyUsers";
 
 const ROOT = "11111111-1111-4111-8111-111111111111";
 
 beforeEach(() => {
   vi.clearAllMocks();
+});
+
+describe("companyUsers: the users a person is picked from", () => {
+  // Test Council S4-Q4: the list had no role, so the server could not tell a warehouse hand from anybody else.
+  it("carries each user's role, so a picked warehouse account is refused with no change in the callers", async () => {
+    usersList.mockResolvedValue({
+      users: [
+        { id: "u1", email: " Jana@Firma.cz ", displayName: "Jana", role: "user" },
+        { id: "u2", email: "karel@firma.cz", displayName: "Karel", role: "warehouse" },
+      ],
+    });
+    const users = await companyUsers();
+    expect(users).toEqual([
+      { id: "u1", email: "jana@firma.cz", displayName: "Jana", role: "user" },
+      { id: "u2", email: "karel@firma.cz", displayName: "Karel", role: "warehouse" },
+    ]);
+    expect(requireUserEmail("jana@firma.cz", "Person In Charge", users)).toBe("jana@firma.cz");
+    expect(() => requireUserEmail("karel@firma.cz", "Person In Charge", users)).toThrow(/^Person In Charge: Karel has a warehouse account/);
+  });
 });
 
 describe("userEmailOf: who did something, by e-mail", () => {

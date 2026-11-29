@@ -1,5 +1,5 @@
 import { APIError } from "encore.dev/api";
-import { truckingOpenForCaller } from "./truckingOpen";
+import { truckingSight } from "./truckingOpen";
 import log from "encore.dev/log";
 import { customers, shipments, trucking } from "~encore/clients";
 import { isUuid } from "../../../lib/uuid";
@@ -8,7 +8,6 @@ import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
 import {
   CANCELLED_STATUS,
   expectsCosts,
-  seesTruckingConcept,
   summarizeHaulierInvoices,
   supplierCostLine,
   supplierCostLists,
@@ -91,11 +90,13 @@ class SupplierCostsService {
 
   /**
    * A haulier's approved Trucking invoices not yet paid, with VAT, for a caller who sees the Trucking Concept. When
-   * Trucking cannot be read the costs are shown all the same, saying so.
+   * Trucking cannot be read - its invoices, or its switch for a caller who sees them only once the company is
+   * switched on - the costs are shown all the same, saying so.
    */
   private async haulierInvoices(supplierId: string, isHaulier: boolean, role: string, today: string): Promise<SupplierHaulierInvoices> {
     if (!isHaulier) return noHaulierInvoices("none");
-    if (role !== "superadmin" && !seesTruckingConcept(role, await truckingOpenForCaller())) return noHaulierInvoices("hidden");
+    const sight = await truckingSight(role);
+    if (sight !== "sees") return noHaulierInvoices(sight);
     try {
       const { invoices, truncated } = await trucking._internalHaulierInvoicesUnpaid({ customerId: supplierId });
       return { status: "included", ...summarizeHaulierInvoices(invoices, today, SHOWN), truncated };

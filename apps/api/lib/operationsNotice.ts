@@ -5,8 +5,9 @@ import { shipments } from "~encore/clients";
 // The warehouse's "Inform Operations" (Shipments → Warehouse in the warehouse service, a position
 // or shipment in Warehouse Concept) tells the shipment's people in its chat: the shipments service
 // posts "Cargo has been remeasured by the warehouse" as the user clicking, tagging the shipment's
-// Person in Charge and Holiday Cover. Each warehouse service calls this inside the transaction that
-// records when Operations were informed, so a notice that could not be posted records nothing.
+// Person in Charge and Holiday Cover, and its Sales Person when the figures differ. Each warehouse
+// service calls this inside the transaction that records when Operations were informed, so a notice
+// that could not be posted records nothing.
 
 export interface RemeasuredFigures {
   colli: number;

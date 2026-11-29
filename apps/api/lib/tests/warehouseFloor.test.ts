@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("./encoreApi.stub"));
@@ -44,6 +44,7 @@ describe("a warehouse account inside Warehouse Concept", () => {
       "gateFileUpload",
       "gateMovementVerifyPin",
       "stockCountScan",
+      "gateMovementCreate",
     ]) {
       expect(warehouseFloorRefusal("warehouse", name), name).toBeNull();
     }
@@ -92,5 +93,99 @@ describe("a warehouse account inside Warehouse Concept", () => {
     const service = readFileSync(join(MODULE, "encore.service.ts"), "utf8");
     expect(service).toMatch(/warehouseFloorRefusal\(auth\?\.role, meta\?\.type === "api-call" \? meta\.api\.endpoint : undefined\)/);
     expect(service.indexOf("warehouseConceptCallRefusal(auth?.role, switched)")).toBeLessThan(service.indexOf("warehouseFloorRefusal(auth?.role"));
+  });
+});
+
+// Review of Test Council system-26: floor mode's "Record a walk-in" (the scan box) was refused to a warehouse account -
+// the list was written by hand and missed an endpoint the floor's own screens call. Here the floor-mode sources are
+// read: every endpoint they call themselves, and through the hooks they use (by the members they use), is on the list.
+
+const WEB = join(__dirname, "../../../web/src");
+const FLOOR_DIR = join(WEB, "app/warehouse-concept/floor");
+const SCAN_BOX = join(WEB, "app/warehouse-concept/gate-log/_components/ScanBox.tsx");
+
+/** Every source file of floor mode (not its tests), and the scan box it opens records with. */
+function floorSources(dir = FLOOR_DIR): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) out.push(...floorSources(path));
+    else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name)) out.push(path);
+  }
+  return dir === FLOOR_DIR ? [...out, SCAN_BOX] : out;
+}
+
+/**
+ * What each hook of `@/hooks` floor mode uses calls: `calls`, what the hook reads itself; `members`, for a hook that
+ * hands out several calls, what each member the floor uses calls - a member not named here fails the test, so a new
+ * use is looked at. The endpoints named are checked against the hook's own source below.
+ */
+const FLOOR_HOOKS: Record<string, { file: string; calls: string[]; members?: Record<string, string[]> }> = {
+  useGateLog: { file: "hooks/useGateLog.ts", calls: ["gateMovementList"] },
+  useGateRowCache: { file: "hooks/useGateLog.ts", calls: [] },
+  useGateMovement: { file: "hooks/useGateLog.ts", calls: ["gateMovementFollow", "gateMovementGet"], members: { movement: [], isLoading: [], error: [], verifyPin: ["gateMovementVerifyPin"] } },
+  useStampMovement: { file: "hooks/useGateLog.ts", calls: [], members: { stamp: ["gateMovementStamp"], refresh: [] } },
+  useCreateWalkIn: { file: "hooks/useGateLog.ts", calls: ["gateMovementCreate"] },
+  useGateFiles: { file: "hooks/useGateLog.ts", calls: ["gateFileList"], members: { files: [], isLoading: [], upload: ["gateFileUpload"] } },
+  useWarehouseContainer: { file: "hooks/useWarehouseRecords.ts", calls: ["warehouseContainerGet"], members: { container: [], isLoading: [], error: [], onContainer: [], customsUnload: ["warehouseContainerCustomsUnload"], tally: ["warehouseContainerTally"], setStuffed: ["warehouseContainerSetStuffed"], stamp: ["warehouseContainerStamp"] } },
+  // `retry` reads the zones again (warehouseZoneList); create / update / remove are the office's.
+  useZones: { file: "hooks/useWarehouseRecords.ts", calls: ["warehouseZoneList"], members: { items: [], isLoading: [], isError: [], retry: [] } },
+  useStockCounts: { file: "hooks/useWarehouseRecords.ts", calls: ["stockCountList"], members: { counts: [], isLoading: [], isError: [] } },
+  useStockCount: { file: "hooks/useWarehouseRecords.ts", calls: ["stockCountGet"], members: { count: [], isLoading: [], isError: [], start: ["stockCountStart"], scan: ["stockCountScan"], finish: ["stockCountFinish"] } },
+  useListKeys: { file: "hooks/useListKeys.ts", calls: [] },
+  useUrlParam: { file: "hooks/useUrlParam.ts", calls: [] },
+};
+
+/** The hooks a source imports from `@/hooks`, and the members it uses of each (destructured, or read off a variable). */
+function hookUses(source: string): { hook: string; members: string[] }[] {
+  const hooks = [...source.matchAll(/import\s*\{([^}]*)\}\s*from\s*"@\/hooks\/[^"]+"/g)].flatMap((m) =>
+    m[1]!.split(",").map((x) => x.replace(/^\s*type\s+/, "").trim()).filter((x) => /^use[A-Z]/.test(x)),
+  );
+  return hooks.map((hook) => {
+    const call = `=\\s*${hook}(?:<[^>]*>)?\\(`;
+    const destructured = [...source.matchAll(new RegExp(`const\\s*\\{([^}]*)\\}\\s*${call}`, "g"))].flatMap((m) => m[1]!.split(",").map((x) => x.split(":")[0]!.split("=")[0]!.trim()).filter(Boolean));
+    const read = [...source.matchAll(new RegExp(`const\\s+(\\w+)\\s*${call}`, "g"))].flatMap((m) => [...source.matchAll(new RegExp(`\\b${m[1]}\\.(\\w+)`, "g"))].map((x) => x[1]!));
+    return { hook, members: [...new Set([...destructured, ...read])] };
+  });
+}
+
+describe("what floor mode itself calls", () => {
+  const sources = floorSources().map((path) => ({ path: relative(WEB, path), text: readFileSync(path, "utf8") }));
+
+  it("reads the floor's screens, the scan box among them", () => {
+    expect(sources.length).toBeGreaterThan(10);
+    expect(sources.map((s) => s.path)).toContain("app/warehouse-concept/gate-log/_components/ScanBox.tsx");
+  });
+
+  it("is on the list: every endpoint the floor calls itself", () => {
+    const called = sources.flatMap((s) => [...s.text.matchAll(/warehouseConcept\.(\w+)\(/g)].map((m) => ({ path: s.path, name: m[1]! })));
+    expect(called.length).toBeGreaterThan(5);
+    for (const { path, name } of called) expect(warehouseFloorRefusal("warehouse", name), `${path}: ${name}`).toBeNull();
+  });
+
+  it("is on the list: every endpoint behind the hooks the floor uses, by the members it uses", () => {
+    const calls = new Set<string>();
+    for (const s of sources) {
+      for (const { hook, members } of hookUses(s.text)) {
+        const known = FLOOR_HOOKS[hook];
+        expect(known, `${s.path} uses ${hook}: name what it calls in FLOOR_HOOKS`).toBeDefined();
+        for (const name of known!.calls) calls.add(name);
+        if (!known!.members) continue;
+        for (const member of members) {
+          expect(Object.keys(known!.members), `${s.path} uses ${member} of ${hook}: name what it calls in FLOOR_HOOKS`).toContain(member);
+          for (const name of known!.members[member] ?? []) calls.add(name);
+        }
+      }
+    }
+    expect(calls).toContain("gateMovementCreate");
+    for (const name of calls) expect(warehouseFloorRefusal("warehouse", name), name).toBeNull();
+  });
+
+  it("names in FLOOR_HOOKS only what each hook really calls", () => {
+    for (const [hook, { file, calls, members }] of Object.entries(FLOOR_HOOKS)) {
+      const source = readFileSync(join(WEB, file), "utf8");
+      expect(source, hook).toMatch(new RegExp(`export (const|function) ${hook}\\b`));
+      for (const name of [...calls, ...Object.values(members ?? {}).flat()]) expect(source, `${hook}: ${name}`).toMatch(new RegExp(`\\.${name}\\(`));
+    }
   });
 });

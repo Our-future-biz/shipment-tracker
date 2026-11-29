@@ -31,6 +31,9 @@ export const WAREHOUSE_FLOOR_ENDPOINTS: readonly string[] = [
   "gateMovementVerifyPin",
   // The phone tells the server it discarded a queued write.
   "gateMovementFloorWriteLost",
+  // "Record a walk-in" in floor mode's scan box: a truck with no pre-advice. Walk-ins only - the gate service
+  // refuses the role any other new record.
+  "gateMovementCreate",
   // One container: its stripping tally, stuffed marks, stamps and the customs step before stripping.
   "warehouseContainerGet",
   "warehouseContainerTally",

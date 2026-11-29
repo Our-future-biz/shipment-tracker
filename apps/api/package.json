@@ -10,7 +10,7 @@
     "lint": "eslint .",
     "test": "vitest run --passWithNoTests",
     "test:db": "WAREHOUSE_DB_TESTS=1 SHIPMENTS_DB_TESTS=1 TRUCKING_DB_TESTS=1 INVOICING_DB_TESTS=1 QUOTES_DB_TESTS=1 encore test services/warehouseConcept/tests services/warehouseConcept/services services/shipments/tests/db services/trucking/tests/db services/invoicing/tests/db services/quotes/tests/db && pnpm run test:db:urls",
-    "test:db:urls": "QUOTES_DB_URL=$(encore db conn-uri quotes --test --write) SALES_DB_URL=$(encore db conn-uri sales --test --write) vitest run services/quotes/tests/db/quoteCustomerLinks.db.test.ts services/quotes/tests/db/quoteCustomerLinksTurns.db.test.ts services/sales/tests/db",
+    "test:db:urls": "tsx scripts/test-db-urls.ts services/quotes/tests/db/quoteCustomerLinks.db.test.ts services/quotes/tests/db/quoteCustomerLinksTurns.db.test.ts services/sales/tests/db",
     "db:generate:shipments": "drizzle-kit generate --config=services/shipments/db/drizzle.config.ts",
     "db:generate:auth": "drizzle-kit generate --config=services/auth/db/drizzle.config.ts",
     "db:generate:quotes": "drizzle-kit generate --config=services/quotes/db/drizzle.config.ts",

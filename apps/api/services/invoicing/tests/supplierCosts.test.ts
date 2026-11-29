@@ -320,6 +320,25 @@ describe("reading What we owe", () => {
       expect((await supplierCostsService.forSupplier("company", SUPPLIER, "manager")).haulierInvoices.status).toBe("hidden");
     });
 
+    // A Trucking restart: its switch not read is not "never switched On" - What we owe says the haulier's Trucking
+    // invoices could not be read, rather than leaving them out as for a company that never worked in Trucking.
+    it("says its Trucking invoices could not be read when Trucking's switch cannot be read, not that they are hidden", async () => {
+      truckingSwitch.mockRejectedValue(new Error("trucking restarting"));
+      repo.openReceivedTotals.mockResolvedValue([received({ owed: "10", owedLines: 1 })]);
+      for (const role of ["admin", "manager", "user"]) {
+        const res = await supplierCostsService.forSupplier("company", SUPPLIER, role);
+        expect(res.haulierInvoices, role).toMatchObject({ status: "unavailable", owed: [], untracked: [], totals: [] });
+        expect(res.totals, role).toEqual([{ currency: "EUR", owed: 10, overdue: 0, expected: 0, untracked: 0 }]);
+      }
+      expect(unpaidInvoices).not.toHaveBeenCalled();
+      // A superadmin is not asked the switch; a warehouse account never sees them.
+      truckingSwitch.mockClear();
+      unpaidInvoices.mockResolvedValue({ invoices: [], truncated: false });
+      expect((await supplierCostsService.forSupplier("company", SUPPLIER, "superadmin")).haulierInvoices.status).toBe("included");
+      expect((await supplierCostsService.forSupplier("company", SUPPLIER, "warehouse")).haulierInvoices.status).toBe("hidden");
+      expect(truckingSwitch).not.toHaveBeenCalled();
+    });
+
     it("still shows the shipment costs when Trucking cannot be read, saying so", async () => {
       unpaidInvoices.mockRejectedValue(new Error("down"));
       repo.openReceivedTotals.mockResolvedValue([received({ owed: "10", owedLines: 1 })]);

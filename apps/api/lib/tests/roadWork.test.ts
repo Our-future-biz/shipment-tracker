@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chaseNotConfirmed, isWorkingDay, roadDay } from "../roadWork";
+import { chaseNotConfirmed, clockText, isWorkingDay, noShowFrom, roadDay } from "../roadWork";
 
 // The road worklist's day rules. Test Council S8-06: on a day off the next working day's pick-up is
 // chased all day - but only where the caller says what kind of day it is (Trucking does); a caller
@@ -22,5 +22,40 @@ describe("the not-confirmed chase on a day off", () => {
     expect(chaseNotConfirmed("2026-10-19", { ...saturday, workingDay: true })).toBeNull();
     expect(chaseNotConfirmed("2026-10-20", { ...saturday, workingDay: false })).toBeNull();
     expect(chaseNotConfirmed("2026-10-17", { ...saturday, workingDay: false })).toBe("urgent");
+  });
+});
+
+// A loading window to midnight (14:00 - 24:00 Prague on 1 Dec 2026, stored as 13:00Z - 23:00Z): its end is
+// 00:00 of the next day on the clock. Read as the clock time alone it gave 0, and Needs attention and Shipments →
+// Managers said "No pick-up stamped by 00:00 today" from the first minute of the pick-up day.
+describe("the no-show minute of a window that ends at midnight or on a later day", () => {
+  it("counts a window to midnight as ending with the pick-up day: from 23:59, not from 00:00", () => {
+    expect(noShowFrom("2026-12-01T23:00:00.000Z", null)).toBe(23 * 60 + 59);
+    expect(noShowFrom("2026-12-01T23:00:00.000Z", null, "2026-12-01")).toBe(23 * 60 + 59);
+    expect(clockText(noShowFrom("2026-12-01T23:00:00.000Z", null, "2026-12-01"))).toBe("23:59");
+    // As a wall-clock time too.
+    expect(noShowFrom("2026-12-01T24:00", null, "2026-12-01")).toBe(23 * 60 + 59);
+    expect(noShowFrom("2026-12-02T00:00", null, "2026-12-01")).toBe(23 * 60 + 59);
+  });
+
+  it("is not flagged at 00:30 on the pick-up day", () => {
+    const early = roadDay(new Date("2026-11-30T23:30:00Z"));
+    expect(early.today).toBe("2026-12-01");
+    expect(early.minutes >= noShowFrom("2026-12-01T23:00:00.000Z", null, early.today)).toBe(false);
+  });
+
+  it("counts a window that ends on a day after the pick-up day from the end of the pick-up day", () => {
+    // Loading 22:00 - 01:00 overnight: no no-show at 01:00 of the pick-up day.
+    expect(noShowFrom("2026-12-02T00:00:00.000Z", null, "2026-12-01")).toBe(23 * 60 + 59);
+    expect(noShowFrom("2026-12-05T10:00:00.000Z", null, "2026-12-01")).toBe(23 * 60 + 59);
+  });
+
+  it("keeps the window's end on the pick-up day, the pick-up time and two hours, and 16:00 as they were", () => {
+    expect(noShowFrom("2026-12-01T11:00:00.000Z", null, "2026-12-01")).toBe(12 * 60);
+    expect(noShowFrom("2026-12-01T12:00", null, "2026-12-01")).toBe(12 * 60);
+    expect(noShowFrom("12:00", null)).toBe(12 * 60);
+    expect(noShowFrom(null, "09:30", "2026-12-01")).toBe(11 * 60 + 30);
+    expect(noShowFrom(null, "23:00", "2026-12-01")).toBe(23 * 60 + 59);
+    expect(noShowFrom(null, null, "2026-12-01")).toBe(16 * 60);
   });
 });

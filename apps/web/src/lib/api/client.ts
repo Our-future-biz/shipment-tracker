@@ -3481,7 +3481,6 @@ export namespace shipments {
             this.coLoadingSettingsGet = this.coLoadingSettingsGet.bind(this)
             this.coLoadingSettingsSet = this.coLoadingSettingsSet.bind(this)
             this.coLoadingWarehouseStates = this.coLoadingWarehouseStates.bind(this)
-            this.coLoadingWarehouseVgm = this.coLoadingWarehouseVgm.bind(this)
             this.coLoadingSettingsChecklist = this.coLoadingSettingsChecklist.bind(this)
             this.coLoadingSettingsWaitingFrom = this.coLoadingSettingsWaitingFrom.bind(this)
             this.coLoadingServiceMoney = this.coLoadingServiceMoney.bind(this)
@@ -3491,7 +3490,6 @@ export namespace shipments {
             this.coLoadingServiceMonths = this.coLoadingServiceMonths.bind(this)
             this.coLoadingSailingScreening = this.coLoadingSailingScreening.bind(this)
             this.coLoadingSailingScreeningRecord = this.coLoadingSailingScreeningRecord.bind(this)
-            this.coLoadingShipmentsScreening = this.coLoadingShipmentsScreening.bind(this)
             this.coLoadingAccruals = this.coLoadingAccruals.bind(this)
             this.coLoadingSailingLog = this.coLoadingSailingLog.bind(this)
             this.coLoadingSailingNotices = this.coLoadingSailingNotices.bind(this)
@@ -4161,14 +4159,6 @@ export namespace shipments {
         }
 
         /**
-         * The sanctions screening of these shipments' parties (Test Council S2-Q2): beside Link shipments and on a shipment's page.
-         */
-        public async coLoadingShipmentsScreening(params: { shipmentIds: string[] }): Promise<interfaces.ShipmentsScreening> {
-            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/screening-of-shipments`, JSON.stringify(params))
-            return await resp.json() as interfaces.ShipmentsScreening
-        }
-
-        /**
          * The month-end accrual list (Owl Council 2, F10): a month's departed sailings with box costs not booked in full. Managers only.
          */
         public async coLoadingAccruals(params: { month: string }): Promise<interfaces.MonthAccruals> {
@@ -4282,16 +4272,6 @@ export namespace shipments {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/warehouse-states`, JSON.stringify(params))
             return await resp.json() as controllers.CoLoadingWarehouseStatesResponse
-        }
-
-        /**
-         * "VGM sent" on the sailing's Master Job card (Test Council S5-Q4 (b)): the export boxes the warehouse
-         * made from this Master Job, with the VGM as sent. READ ONLY.
-         */
-        public async coLoadingWarehouseVgm(params: { masterJobId: string }): Promise<controllers.CoLoadingWarehouseVgmResponse> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/warehouse-vgm`, JSON.stringify(params))
-            return await resp.json() as controllers.CoLoadingWarehouseVgmResponse
         }
 
         /**
@@ -6047,8 +6027,6 @@ export namespace trucking {
             this.truckingDocumentList = this.truckingDocumentList.bind(this)
             this.truckingDocumentReplacePod = this.truckingDocumentReplacePod.bind(this)
             this.truckingDocumentUpload = this.truckingDocumentUpload.bind(this)
-            this.truckingExceptionClaimTarget = this.truckingExceptionClaimTarget.bind(this)
-            this.truckingNoShowTrips = this.truckingNoShowTrips.bind(this)
             this.truckingExceptionClose = this.truckingExceptionClose.bind(this)
             this.truckingExceptionCreate = this.truckingExceptionCreate.bind(this)
             this.truckingExceptionDecide = this.truckingExceptionDecide.bind(this)
@@ -6586,24 +6564,6 @@ export namespace trucking {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/consignments/${encodeURIComponent(id)}/documents`, JSON.stringify(params))
             return await resp.json() as controllers.TruckingDocumentUploadResponse
-        }
-
-        /**
-         * Whom "Haulier did not come" on the consignment can name - the haulier on order, or one taken off before - for the dialog (any user; Test Council S9-04).
-         */
-        public async truckingNoShowTrips(id: string): Promise<controllers.TruckingNoShowTripsResponse> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/consignments/${encodeURIComponent(id)}/no-show-trips`)
-            return await resp.json() as controllers.TruckingNoShowTripsResponse
-        }
-
-        /**
-         * Whom "claim from the haulier" on the exception would be against - shown in the Decide dialog (any user; Test Council S9-01).
-         */
-        public async truckingExceptionClaimTarget(id: string): Promise<controllers.TruckingExceptionClaimTargetResponse> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/exceptions/${encodeURIComponent(id)}/claim-target`)
-            return await resp.json() as controllers.TruckingExceptionClaimTargetResponse
         }
 
         /**
@@ -7499,7 +7459,6 @@ export namespace warehouse {
             this.warehouseInformOperations = this.warehouseInformOperations.bind(this)
             this.warehouseList = this.warehouseList.bind(this)
             this.warehouseMode = this.warehouseMode.bind(this)
-            this.warehouseSwitchedJobs = this.warehouseSwitchedJobs.bind(this)
             this.warehouseSectionGet = this.warehouseSectionGet.bind(this)
             this.warehouseSectionPatch = this.warehouseSectionPatch.bind(this)
             this.warehouseSectionUpsert = this.warehouseSectionUpsert.bind(this)
@@ -7566,22 +7525,6 @@ export namespace warehouse {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-mode`)
             return await resp.json() as controllers.WarehouseModeResponse
-        }
-
-        /**
-         * Which of the jobs a Warehouse page lists are positions in Warehouse Concept: once the company is
-         * switched, the page says which jobs are still worked here because nobody brought them in.
-         */
-        public async warehouseSwitchedJobs(params: {
-    shipmentIds: string[]
-}): Promise<{
-    shipmentIds: string[]
-}> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/switched-jobs`, JSON.stringify(params))
-            return await resp.json() as {
-    shipmentIds: string[]
-}
         }
 
         public async warehouseList(params: controllers.WarehouseListRequest): Promise<controllers.WarehouseListResponse> {
@@ -7788,7 +7731,8 @@ export namespace warehouseConcept {
         }
 
         /**
-         * Resolves an open exception with a note (any user, logged). The last one resolved clears the hold.
+         * Resolves an open exception with a note (the record's Shipment Owner or a manager, logged). The last
+         * one resolved clears the hold.
          */
         public async gateExceptionResolve(id: string, exceptionId: string, params: {
     note: string
@@ -7875,6 +7819,10 @@ export namespace warehouseConcept {
             return await resp.json() as controllers.GateMovementResponse
         }
 
+        /**
+         * A gate record; `walkIn` makes an unlinked one for a truck with no pre-advice. A warehouse account
+         * (floor mode's scan box) makes walk-ins only.
+         */
         public async gateMovementCreate(params: controllers.GateMovementCreateRequest): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate`, JSON.stringify(params))
@@ -8000,6 +7948,10 @@ export namespace warehouseConcept {
             return await resp.json() as interfaces.StockCountItem
         }
 
+        /**
+         * One label scanned with the place it stands in (`code` at most 64 characters, `location` at most 100 -
+         * as the receipt and the stripping tally keep a place).
+         */
         public async stockCountScan(id: string, params: { code: string; movementId?: string | null; location: string }): Promise<interfaces.StockCountItem> {
             const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/stock-counts/${encodeURIComponent(id)}/scan`, JSON.stringify(params))
             return await resp.json() as interfaces.StockCountItem
@@ -8046,7 +7998,7 @@ export namespace warehouseConcept {
     gate: string
     ok: boolean
     settle?: {
-        how?: string
+        how?: "invoiced" | "waived" | "nothing_due"
         reference?: string
         reason?: string
         amountCzk?: number
@@ -8204,9 +8156,6 @@ export namespace warehouseConcept {
         }
 
         /**
-         * Manager: voids a wrong stamp with a reason (logged). The shipment is not changed back.
-         */
-        /**
          * Manager: sets the time the truck really left on a WH release stamped later (Owl Council 2, W11) -
          * earlier than the stamp, at most 24 hours, with a reason; logged with what it was.
          */
@@ -8219,6 +8168,11 @@ export namespace warehouseConcept {
             return await resp.json() as controllers.GateMovementResponse
         }
 
+        /**
+         * Manager: voids a wrong stamp with a reason (logged). For a company that works in Warehouse Concept the
+         * day the stamp wrote to the shipment is taken back by the gate (Test Council S3-04); for any other the
+         * shipment is not changed back, and `notice` says so.
+         */
         public async gateMovementVoidStamp(id: string, params: {
     kind: services.StampKind
     reason: string
@@ -8242,8 +8196,9 @@ export namespace warehouseConcept {
 
         /**
          * Managers make the pick-up PIN of a shipment (Shipments → Warehouse → Pick-up): six digits
-         * made on the server, shown once in this answer. A new one only once the current one is locked
-         * at the gate; logged.
+         * made on the server, shown once in this answer. A new one may be made at any time: the old one
+         * stops working at once, its tries start again and the Pick-up PIN line of the shipment's open
+         * gate records goes back to Pending (a one-manager override in force is cleared with it); logged.
          */
         public async pickupPinGenerate(shipmentId: string): Promise<controllers.PickupPinGenerateResponse> {
             // Now make the actual call to the API
@@ -8421,14 +8376,9 @@ export namespace warehouseConcept {
         }
 
         /**
-         * Container stamps, in strict order. The export gate-out releases every stuffed house (storage
-         * stops; its shipment gets the released date and the plate); the close and the gate-out need a
-         * connection (never from the offline queue).
-         */
-        /**
          * The customs step before an import box is stripped (Owl Council 2, C7).
          */
-        public async warehouseContainerCustomsUnload(id: string, params: { how: string; t1Mrn?: string; sealArrived: string; note?: string }): Promise<{ container: interfaces.WarehouseContainerItem }> {
+        public async warehouseContainerCustomsUnload(id: string, params: { how: "officer" | "authorised" | "cleared"; t1Mrn?: string; sealArrived: string; note?: string }): Promise<{ container: interfaces.WarehouseContainerItem }> {
             const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/customs-unload`, JSON.stringify(params))
             return await resp.json() as { container: interfaces.WarehouseContainerItem }
         }
@@ -8476,6 +8426,11 @@ export namespace warehouseConcept {
             return await resp.json() as { container: interfaces.WarehouseContainerItem }
         }
 
+        /**
+         * Container stamps, in strict order. The export gate-out releases every stuffed house (storage
+         * stops; its shipment gets the released date and the plate); the close and the gate-out need a
+         * connection (never from the offline queue).
+         */
         public async warehouseContainerStamp(id: string, params: controllers.ContainerStampRequest): Promise<controllers.ContainerActionResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/stamp`, JSON.stringify(params))
@@ -8650,11 +8605,6 @@ export namespace warehouseConcept {
         }
 
         /**
-         * The managers' cockpit (Warehouse Concept → Managers): what is urgent in the warehouse or may
-         * turn into an issue, counted over every record of the company. Managers only (the same roles as
-         * the supervisor override); the page polls it every minute.
-         */
-        /**
          * The bell's line for warehouse managers (Owl Council 2, T10): how many hand-overs failed for good and
          * wait for a manager to send them again. Managers only.
          */
@@ -8664,10 +8614,6 @@ export namespace warehouseConcept {
             return await resp.json() as controllers.WarehouseHandoversForMe
         }
 
-        /**
-         * The month's waiver list (Owl Council 2, F6): every "Storage settled" or "Charges" line a manager
-         * waived, with the amount, the reason and who. Managers only.
-         */
         /**
          * "Charges to bill" of a job (Owl Council 2, F5): what the warehouse did that may be charged, as
          * proposed selling lines - storage priced by the storage clock, the other work for the one
@@ -8684,7 +8630,7 @@ export namespace warehouseConcept {
          */
         public async warehouseChargeAccept(shipmentId: string, params: {
     movementId: string
-    key: string
+    key: controllers.ChargeKey
     unitPriceCzk?: number
     allDays?: boolean
 }): Promise<controllers.ChargesToBillResponse & { created: boolean }> {
@@ -8699,8 +8645,8 @@ export namespace warehouseConcept {
          */
         public async warehouseChargeDismiss(shipmentId: string, params: {
     movementId: string
-    key: string
-    how?: string
+    key: controllers.ChargeKey
+    how?: "billed" | "not_chargeable"
     reason?: string
     again?: boolean
 }): Promise<controllers.ChargesToBillResponse> {
@@ -8709,6 +8655,10 @@ export namespace warehouseConcept {
             return await resp.json() as controllers.ChargesToBillResponse
         }
 
+        /**
+         * The month's waiver list (Owl Council 2, F6): every "Storage settled" or "Charges" line a manager
+         * waived, with the amount, the reason and who. Managers only.
+         */
         public async warehouseWaivers(params: {
     month?: string
 }): Promise<controllers.WarehouseWaiversResponse> {
@@ -8785,6 +8735,11 @@ export namespace warehouseConcept {
 }
         }
 
+        /**
+         * The managers' cockpit (Warehouse Concept → Managers): what is urgent in the warehouse or may
+         * turn into an issue, counted over every record of the company. Managers only (the same roles as
+         * the supervisor override); the page polls it every minute.
+         */
         public async warehouseManagersCockpit(): Promise<{
     cockpit: interfaces.WarehouseManagersCockpit
 }> {
@@ -11372,11 +11327,13 @@ export namespace controllers {
         note?: string
     }
 
+    /**
+     * A warehouse charge a gate record may bill.
+     */
+    export type ChargeKey = "storage" | "stripping" | "stuffing" | "reweigh" | "labels" | "survey"
+
     export interface ChargeToBill {
-        /**
-         * storage | stripping | stuffing | reweigh | labels | survey
-         */
-        key: string
+        key: ChargeKey
         ref: string
         label: string
         category: string
@@ -11438,6 +11395,11 @@ export namespace controllers {
             by: string
             at: string
         } | null
+        /**
+         * On the job's Selling, but the work behind it was taken back since (a tally or a gate-out voided): nothing
+         * proposes it any more, and the line still bills - change or delete it on Costs Breakdown. Always with `accepted`.
+         */
+        withdrawn: boolean
     }
 
     export interface PositionCharges {
@@ -11478,70 +11440,18 @@ export namespace controllers {
     export interface CoLoadingWarehouseStatesResponse {
         /**
          * Whether the column is shown at all: the company works in Warehouse Concept, or the caller is who
-         * sees the concept modules.
+         * sees the concept modules. False too when the warehouse did not answer.
          */
         shown: boolean
 
         /**
          * One line per shipment that has a live gate record.
          */
-        states: {
-            shipmentId: string
-            /**
-             * expected | at_gate | received | ready (for pick-up) | short | released
-             */
-            state: string
-            /**
-             * Received: what the pick-up still waits for, by the release lines' names (Owl Council 2, S9); [] otherwise.
-             */
-            waitingFor?: string[]
-            movementId: string
-            ref: string
-            at: string | null
-            shortColli: number
-            more: number
-            /**
-             * What the warehouse measured: the latest re-weigh (and whether beyond the tolerance), the remeasured lines' totals.
-             */
-            measured: {
-                weighedKg: number | null
-                weighedVariancePct: number | null
-                weighedFlagged: boolean
-                remeasured: { colli: number; kg: number; cbm: number } | null
-            }
-            /**
-             * Storage past free time while the cargo is still here; null otherwise.
-             */
-            storage: { chargeableDays: number; estimatedCzk: number } | null
-            /**
-             * The export container at the hub the cargo is planned or stuffed in, while it has not gone out (Test Council S5-05).
-             */
-            box?: { number: string; stuffed: boolean } | null
-            /**
-             * Ready by the release lines: whether the release's prepayment stop was asked - "not_asked" on this list (S5-01).
-             */
-            payment?: string
-            /**
-             * Who collects the cargo: customer | us | unknown (S5-02).
-             */
-            collection?: string
-        }[]
+        states: interfaces.CoLoadingWarehouseState[]
         /**
          * The warehouse's tolerance on weight and volume, in percent.
          */
         tolerancePct: number
-    }
-
-    export interface CoLoadingWarehouseVgmResponse {
-        /**
-         * As the Warehouse column: only for a company working in Warehouse Concept, or who sees the concept modules.
-         */
-        shown: boolean
-
-        /**
-         * The export boxes the warehouse made from this Master Job, with the VGM as sent (null while not sent).
-         */
-        boxes: { number: string; vgmSent: { kg: number; by: string; at: string } | null; gateOutAt: string | null }[]
     }
 
     export interface MissingAfterCountResponse {
@@ -11914,7 +11824,8 @@ export namespace controllers {
     export interface GateVoidStampResponse {
         movement: interfaces.GateMovementItem
         /**
-         * Set when the shipment was already updated from the voided stamp (it is not changed back).
+         * What the void does to the day the stamp wrote to the shipment: taken back by the gate (a company that works in
+         * Warehouse Concept, Test Council S3-04), or not changed back - to correct in Shipments; "" when it wrote none.
          */
         notice: string
     }
@@ -13089,7 +13000,7 @@ export namespace controllers {
 
         receiverName: string
         /**
-         * When it was delivered, at most 7 days back: required unless the delivery is stamped already (null = not given)
+         * When it was delivered: required unless the delivery is stamped already (null = not given); never in the future, and as far back as the pick-up - its stamp (an LTL consignment's gate-out or gate-in at our warehouse), or without one the planned pick-up day or the order's send, whichever is earlier (Test Council S6-03, S6-05)
          */
         deliveredAt: string | null
 
@@ -13196,6 +13107,11 @@ export namespace controllers {
 
     export interface PositionSectionResponse {
         section: interfaces.WarehouseConceptSectionItem | null
+        /**
+         * The job section of a position of a shipment only: what the shipment declared when Warehouse Concept last informed
+         * Operations of the remeasurement - the proof sheet's "Declared as told" (Test Council S4-09). Left out otherwise.
+         */
+        declaredAsTold?: interfaces.DeclaredAsToldItem
     }
 
     export interface PrefGetResponse {
@@ -13300,7 +13216,7 @@ export namespace controllers {
         fileBase64: string
 
         /**
-         * When it was delivered, at most 7 days back: required unless the delivery is stamped already (null = not given)
+         * When it was delivered: required unless the delivery is stamped already (null = not given); never in the future, and as far back as the pick-up - its stamp, or without one the planned pick-up day or the order's send, whichever is earlier (Test Council S6-03, S6-05)
          */
         deliveredAt: string | null
 
@@ -15700,14 +15616,6 @@ export namespace controllers {
 
     export interface TruckingDocumentUploadResponse {
         document: interfaces.TruckingDocumentItem
-    }
-
-    export interface TruckingExceptionClaimTargetResponse {
-        claim: interfaces.ExceptionClaimAgainst
-    }
-
-    export interface TruckingNoShowTripsResponse {
-        choice: interfaces.NoShowChoice
     }
 
     export interface TruckingExceptionCloseRequest {
@@ -18366,6 +18274,92 @@ export namespace interfaces {
          * Dangerous goods now, and not on the day it was linked; false or left out otherwise.
          */
         dangerousSinceLinked?: boolean
+
+        /**
+         * Where its cargo stands in our own warehouse (Owl Council 2, T14): only on the sailing's own utilization read, and
+         * only while the box's `warehouseShown` is true; null when the warehouse has no live gate record of it.
+         */
+        warehouse?: CoLoadingWarehouseState | null
+    }
+
+    /**
+     * Where a shipment's cargo stands in our own warehouse, as Co-Loading reads it (warehouseConcept services/warehouseState).
+     */
+    export interface CoLoadingWarehouseState {
+        shipmentId: string
+        /**
+         * expected | at_gate | received | ready (for pick-up) | short | released
+         */
+        state: string
+        /**
+         * Received: what the pick-up still waits for, by the release lines' names (Owl Council 2, S9); [] otherwise.
+         */
+        waitingFor: string[]
+        movementId: string
+        /**
+         * The warehouse position's reference (WCZ...).
+         */
+        ref: string
+        /**
+         * When it got there; null while only expected.
+         */
+        at: string | null
+        shortColli: number
+        /**
+         * The shipment has more live gate records than this one.
+         */
+        more: number
+        /**
+         * What the warehouse measured: the latest re-weigh (and whether beyond the tolerance), the remeasured lines' totals.
+         */
+        measured: {
+            weighedKg: number | null
+            weighedVariancePct: number | null
+            weighedFlagged: boolean
+            remeasured: { colli: number; kg: number; cbm: number } | null
+        }
+        /**
+         * Storage past free time while the cargo is still here; null otherwise.
+         */
+        storage: { chargeableDays: number; estimatedCzk: number } | null
+        /**
+         * The export container at the hub the cargo is planned or stuffed in, while it has not gone out (Test Council S5-05); null when in none.
+         */
+        box: { number: string; stuffed: boolean } | null
+        /**
+         * Export cargo at the hub that has not left it (Test Council S5-06).
+         */
+        stillAtHub: boolean
+        /**
+         * Ready by the release lines: whether the release's prepayment stop was asked - "not_asked" on Co-Loading's reads (S5-01).
+         */
+        payment: string
+        /**
+         * Who collects the cargo: customer | us | unknown (S5-02).
+         */
+        collection: string
+    }
+
+    /**
+     * An export box the warehouse made from a Master Job, with the VGM as it was sent there (Test Council S5-Q4 (b)).
+     */
+    export interface WarehouseVgmBox {
+        /**
+         * The container's number as the warehouse holds it.
+         */
+        number: string
+        /**
+         * The VGM as it was sent: the gross weight, who sent it and when; null while not sent.
+         */
+        vgmSent: { kg: number; by: string; at: string } | null
+        /**
+         * Sent, and the box weighs another figure now: it is to be sent again.
+         */
+        sentDiffers: boolean
+        /**
+         * ISO; null while the box has not gone out.
+         */
+        gateOutAt: string | null
     }
 
     /**
@@ -18428,6 +18422,16 @@ export namespace interfaces {
          */
         notCounted: number
         rows: BoxUtilizationRow[]
+        /**
+         * On the sailing's own utilization read only: whether the Warehouse column is shown - the company works in Warehouse
+         * Concept, or the caller sees the concept modules - false also when the warehouse did not answer (Owl Council 2, T14).
+         * Each row's `warehouse` is set while it is true.
+         */
+        warehouseShown?: boolean
+        /**
+         * With `warehouseShown`: the warehouse's tolerance on weight and volume, in percent (5 when it could not be read).
+         */
+        tolerancePct?: number
     }
 
     /**
@@ -18463,6 +18467,12 @@ export namespace interfaces {
          * Those services' sailings still to come (no departure date, or one of today or later), the soonest first.
          */
         coming: ShipmentSailingItem[]
+
+        /**
+         * Its parties' sanctions screening, for the mark beside its sailing (Test Council S2-Q2): given where Co-Loading is
+         * for it (it is on a sailing, or a service stands for it); left out otherwise.
+         */
+        screening?: ShipmentPartiesScreening
     }
 
     /**
@@ -18948,6 +18958,12 @@ export namespace interfaces {
             estimatedArrival?: string | null
             actualArrival?: string | null
             availableAtHub?: string | null
+            /**
+             * The export boxes the warehouse made from it, with the VGM as sent there (Test Council S5-Q4 (b)): only on an export
+             * sailing's Master Job, for a company working in Warehouse Concept (or a caller who sees the concept modules); left
+             * out otherwise, and when the warehouse did not answer.
+             */
+            vgm?: { boxes: WarehouseVgmBox[] }
         } | null
         /**
          * The sailing's shipments, by job number: "on" its Master Job, in an"other", or in "none".
@@ -19817,7 +19833,13 @@ export namespace interfaces {
         /**
          * Newest first
          */
-        exceptions: DeliveryException[]
+        exceptions: ConsignmentException[]
+
+        /**
+         * Whom "Haulier did not come" on it can name - the haulier on order, or one taken off before - or why nobody
+         * (Test Council S9-04): the New exception dialog's choice
+         */
+        noShowChoice: NoShowChoice
 
         /**
          * The Warehouse's OSD exceptions of the job at our hub (LTL), read-only
@@ -19931,6 +19953,74 @@ export namespace interfaces {
         trailerPlate: string
         driverName: string
         driverPhone: string
+    }
+
+    /**
+     * An exception as the consignment's page shows it, with whom "claim from the haulier" on it would be against - by
+     * the rule its decision files the claim by (Test Council S9-01) - so the Decide dialog asks nothing more.
+     */
+    export interface ConsignmentException {
+        /**
+         * While it waits for its decision; null once decided
+         */
+        claimAgainst: ExceptionClaimAgainst | null
+
+        id: string
+        consignmentId: string
+        legId: string | null
+        kind: ExceptionKind
+        failedReason: FailedReason | null
+        cause: ExceptionCause
+        decision: ExceptionDecision
+        amount: number | null
+        currency: "CZK" | "EUR"
+        description: string
+        pieces: number | null
+        waitingMinutes: number | null
+        /**
+         * When raised from / linked to a Warehouse OSD exception
+         */
+        warehouseExceptionId: string | null
+
+        /**
+         * A no-show: the trip and the haulier that did not come (kept when the haulier is swapped)
+         */
+        tripId: string | null
+
+        haulierCustomerId: string | null
+        createdAt: string
+        /**
+         * Display name
+         */
+        createdBy: string
+
+        decidedAt: string | null
+        /**
+         * Display name
+         */
+        decidedBy: string | null
+
+        closedAt: string | null
+        photos: {
+            id: string
+            fileName: string
+        }[]
+        /**
+         * What we pay the haulier on top of its price for it (Owl Council 3, R8); null = nothing
+         */
+        haulierExtra: {
+            amount: number
+            currency: "CZK" | "EUR"
+        } | null
+
+        /**
+         * A damage or shortage on the job's claims file (Owl Council 3, S5): the cargo claim it opened there, or the
+         * job's open one it was added to (opened false); null until the job has answered, and for other exceptions.
+         */
+        jobClaim: {
+            id: string
+            opened: boolean
+        } | null
     }
 
     export interface ConsignmentListItem {
@@ -21610,6 +21700,31 @@ export namespace interfaces {
     /**
      * Who took the cargo at the WH release (Owl Council 2, C12).
      */
+    /**
+     * A two-person override waiting for its second person (Owl Council 2, C12).
+     */
+    export interface GateOverrideRequestItem {
+        /**
+         * Who asked, by name.
+         */
+        by: string
+
+        /**
+         * Who asked: the user's id.
+         */
+        byUserId: string
+
+        /**
+         * The caller asked it: they cannot confirm it (a second person does), and they may take it back - as may any
+         * manager. Worked out for each caller.
+         */
+        askedByMe: boolean
+
+        at: string
+        reason: string
+        lines: string[]
+    }
+
     export interface GateHandoverItem {
         driver: string
         plate: string
@@ -21832,7 +21947,7 @@ export namespace interfaces {
         /**
          * A two-person override asked for and not yet confirmed (C12); null when none is waiting.
          */
-        overrideRequest?: { by: string; at: string; reason: string; lines: string[] } | null
+        overrideRequest?: GateOverrideRequestItem | null
 
         needsAttention: boolean
         overridden: boolean
@@ -22157,8 +22272,16 @@ export namespace interfaces {
          */
         wm: number
 
+        /**
+         * Per day once chargeable, CZK; 0 for a warehouse account, which reads no money (Test Council S4-Q1).
+         */
         dailyCzk: number
+
+        /**
+         * The storage charge so far, CZK; 0 for a warehouse account.
+         */
         estimatedCzk: number
+
         /**
          * Not started | Within free time | Expiring (2 free days left or fewer) | Chargeable
          */
@@ -22566,6 +22689,27 @@ export namespace interfaces {
         createdAt: string
         createdBy: string
         version: number
+        /**
+         * What the reader may do with it (the API decides again on every request)
+         */
+        permissions: HaulierInvoicePermissions
+    }
+
+    /**
+     * What the reader of a haulier invoice or credit note may do with it.
+     */
+    export interface HaulierInvoicePermissions {
+        /**
+         * A manager none of the four-eyes rules stops, and the document waits for approval (NEEDS_APPROVAL or BLOCKED): Approve… is offered
+         */
+        canApprove: boolean
+
+        /**
+         * Why the reader may not approve it, the sentence the API refuses them with: not a manager, or four eyes - who entered
+         * or saved it, who last changed the haulier's bank accounts, who gave up a claim on its trips in the job's claims file.
+         * Null when none of these stops them; a block or hold of the document itself is in blockReasons / holdReasons.
+         */
+        approveRefusal: string | null
     }
 
     /**
@@ -30257,6 +30401,19 @@ export namespace interfaces {
         sailing?: { id: string; serviceId: string; name: string } | null
 
         /**
+         * On the Warehouse pages' lists only (`warehouse` in | stock | out): the job is a position in Warehouse Concept - the
+         * company is switched and the job was brought in there (Test Council S4-Q3 c: the page says which jobs were not).
+         * Left out on every other list, and when Warehouse Concept could not be asked (not known, never "not brought in").
+         */
+        inWarehouseConcept?: boolean
+
+        /**
+         * The parties' sanctions screening (Test Council S2-Q2), on the list of the shipments on no sailing only (`sailing`
+         * "none": what Link shipments offers), so the picker needs no second request. Left out on every other list.
+         */
+        screening?: ShipmentPartiesScreening
+
+        /**
          * Meta
          */
         shipmentsDate: string | null
@@ -31366,11 +31523,14 @@ export namespace interfaces {
         changedSince?: boolean
     }
 
-    /** The screening of each of these shipments' parties (Test Council S2-Q2): beside Link shipments and on a shipment's page. */
-    export interface ShipmentsScreening {
-        /** False when the Customer Database could not be read. */
+    /** A shipment's parties - its Customer, Shipper and Consignee - in sanctions screening (Test Council S2-Q2). */
+    export interface ShipmentPartiesScreening {
+        /** False when the Customer Database could not be read: no mark is then not "all clear" (matches recorded for names typed by hand still count). */
         read: boolean
-        shipments: { shipmentId: string; parties: ScreenedParty[]; unscreened: number; hits: number }[]
+        parties: ScreenedParty[]
+        /** Its parties not screened (never, or not within the year), and those whose screening matched. */
+        unscreened: number
+        hits: number
     }
 
     /**
@@ -33559,6 +33719,20 @@ export namespace interfaces {
         updatedAt: string
     }
 
+    /**
+     * What the shipment declared when Warehouse Concept last informed Operations of the remeasurement: the proof sheet's
+     * "Declared as told" (Test Council S4-09), so the evidence stays once the job is amended.
+     */
+    export interface DeclaredAsToldItem {
+        /**
+         * told: `figures` are the shipment's as they were told. none: Operations was never informed from here (or the
+         * shipment had no figures then) - the shipment's figures of today are the declared ones. unread: Shipments could not
+         * be asked - what was told is not known now, and today's figures are not to be printed as told.
+         */
+        state: "told" | "none" | "unread"
+        figures: { pieces: number; kg: number; cbm: number; toldAt: string } | null
+    }
+
     export interface WarehouseConceptSectionItem {
         id: string
         /**
@@ -33760,7 +33934,8 @@ export namespace interfaces {
         id: string
         mczNumber: string
         /**
-         * The Master Job's container line of this number: the houses on it and its seal; null when it lists no such container or could not be read.
+         * The Master Job's container line of this number: the houses on it and its seal; null when it lists no such container or could not be read -
+         * and, on the containers list, for a box that has gone out (its Master Job is read on its own page only).
          */
         line: { shipmentIds: string[]; sealNumber: string } | null
 
@@ -33770,7 +33945,7 @@ export namespace interfaces {
         otherLineShipmentIds?: string[]
 
         /**
-         * The vessel, voyage and booking as the Master Job holds them now (S5-10); null when it could not be read.
+         * The vessel, voyage and booking as the Master Job holds them now (S5-10); null when it could not be read, or was not (a gone-out box on the containers list).
          */
         now?: { vessel: string; voyage: string; bookingNumber: string } | null
     }
@@ -35968,10 +36143,15 @@ export interface TruckingMonthEnd {
         ref: string
         haulierId: string | null
         haulierName: string
+        /** Prague day delivered, or cancelled (an LTL pick-up run, line haul or delivery run: arrived) */
         doneOn: string
+        /** The booking's ref; an LTL run's: the bookings it carried, the first three and how many more */
         consignmentRef: string
+        /** Its job's number; an LTL run's: its jobs', as consignmentRef */
         jobNumber: string
+        /** "" for an LTL run of several jobs */
         shipmentId: string
+        /** Billed internally (an LTL run: every booking on it) */
         internal: boolean
         cancelled: boolean
         amount: number

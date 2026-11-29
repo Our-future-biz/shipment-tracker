@@ -70,25 +70,40 @@ export function chaseNotConfirmed(pickup: string, day: RoadDay): "urgent" | "att
   return null;
 }
 
+/** The last minute of a Prague day (23:59). */
+const LAST_MINUTE = 23 * 60 + 59;
+
 /**
  * The Prague minute from which no pick-up stamped on the pick-up day is a no-show: the end of the
- * loading window, else the pick-up time and two hours, else 16:00.
+ * loading window, else the pick-up time and two hours, else 16:00. A window that ends at midnight
+ * ends with the day before, as the printed order reads it (lib/truckingDocs printedUnloadBy), and one
+ * that ends on a day after `pickupDay` leaves the whole pick-up day: either counts from 23:59. Read
+ * as the clock time alone, a window to 24:00 (stored as 00:00 of the next day) said "no pick-up
+ * stamped by 00:00 today" from the first minute of the pick-up day.
  */
-export function noShowFrom(windowTo: string | null | undefined, pickupTime: string | null | undefined): number {
-  const end = windowTo ? windowMinutes(windowTo) : null;
-  if (end !== null) return end;
+export function noShowFrom(windowTo: string | null | undefined, pickupTime: string | null | undefined, pickupDay?: string): number {
+  const end = windowTo ? windowEnd(windowTo) : null;
+  if (end) return end.minutes === 0 || (pickupDay && end.day && end.day > pickupDay) ? LAST_MINUTE : Math.min(end.minutes, LAST_MINUTE);
   const at = pickupTime ? minutesOf(pickupTime) : null;
-  if (at !== null) return Math.min(at + NO_SHOW_AFTER_PICKUP_TIME_MINUTES, 23 * 60 + 59);
+  if (at !== null) return Math.min(at + NO_SHOW_AFTER_PICKUP_TIME_MINUTES, LAST_MINUTE);
   return minutesOf(NO_SHOW_BY_DEFAULT)!;
 }
 
-/** A window's time on Prague's clock: an instant (Z or an offset) is turned to Prague, a wall-clock "…T12:00" or "12:00" read as it is. */
-function windowMinutes(v: string): number | null {
+/**
+ * A window's end on Prague's clock, with its Prague day when it has one: an instant (Z or an offset) is
+ * turned to Prague, a wall-clock "2026-12-01T12:00" or "12:00" read as it is.
+ */
+function windowEnd(v: string): { day: string | null; minutes: number } | null {
   if (/(Z|[+-]\d\d:?\d\d)$/.test(v)) {
     const at = new Date(v);
-    return Number.isNaN(at.getTime()) ? null : businessMinutes(at);
+    return Number.isNaN(at.getTime()) ? null : { day: businessDay(at), minutes: businessMinutes(at) };
   }
-  return minutesOf(v.includes("T") ? v.slice(v.indexOf("T") + 1) : v);
+  const t = v.indexOf("T");
+  const minutes = minutesOf(t >= 0 ? v.slice(t + 1) : v);
+  if (minutes === null) return null;
+  const day = t >= 0 && /^\d{4}-\d{2}-\d{2}$/.test(v.slice(0, t)) ? v.slice(0, t) : null;
+  // "24:00" is the end of its own day, as 00:00 of the next is.
+  return minutes >= 24 * 60 ? { day, minutes: 0 } : { day, minutes };
 }
 
 /** "16:00" from minutes since midnight. */

@@ -12,6 +12,15 @@ describe("where a party stands", () => {
     expect(screeningState({ result: "clear", screenedAt: new Date("2024-01-01T00:00:00Z") }, today)).toBe("due");
   });
 
+  it("counts the year from the Prague day it was screened on: 00:30 there is still the day before in UTC", () => {
+    // 26.11.2025 00:30 in Prague (winter time, UTC+1): a year to the day by 26.11.2026.
+    expect(screeningState({ result: "clear", screenedAt: "2025-11-25T23:30:00Z" }, today)).toBe("clear");
+    expect(screeningState({ result: "clear", screenedAt: new Date("2025-11-25T23:30:00Z") }, today)).toBe("clear");
+    // 01:59 in summer time (UTC+2) is the day before in UTC too: 26.06.2025 in Prague.
+    expect(screeningState({ result: "clear", screenedAt: "2025-06-25T23:59:00Z" }, "2026-06-26")).toBe("clear");
+    expect(screeningState({ result: "clear", screenedAt: "2025-11-25T22:59:00Z" }, today)).toBe("due");
+  });
+
   it("keeps a match or a possible match whatever its age: nobody has cleared it", () => {
     expect(screeningState({ result: "match", screenedAt: "2020-01-01T00:00:00Z" }, today)).toBe("match");
     expect(screeningState({ result: "possible_match", screenedAt: "2026-11-20T00:00:00Z" }, today)).toBe("possible_match");

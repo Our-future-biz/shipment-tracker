@@ -4,6 +4,8 @@
 // carries a party not screened - or one that matched - is flagged. Pure, shared by the Customer
 // Database (which keeps the screening) and Shipments (which flags the sailing).
 
+import { businessDay } from "./businessDate";
+
 export const SCREENING_RESULTS = ["clear", "possible_match", "match"] as const;
 export type ScreeningResult = (typeof SCREENING_RESULTS)[number];
 export const isScreeningResult = (value: unknown): value is ScreeningResult => typeof value === "string" && (SCREENING_RESULTS as readonly string[]).includes(value);
@@ -33,7 +35,11 @@ export const SCREENING_STATE_LABEL: Record<ScreeningState, string> = {
 /** The order a list of parties is read in: the most pressing first. */
 export const SCREENING_STATE_ORDER: readonly ScreeningState[] = ["match", "possible_match", "none", "due", "clear"];
 
-const dayOf = (at: string | Date): string => (typeof at === "string" ? at : at.toISOString()).slice(0, 10);
+/** The Prague day a screening was made on: one made between midnight and 02:00 there is still the day before in UTC. */
+const dayOf = (at: string | Date): string => {
+  const when = typeof at === "string" ? new Date(at) : at;
+  return Number.isNaN(when.getTime()) ? String(at).slice(0, 10) : businessDay(when);
+};
 const daysBetween = (from: string, to: string): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 
 /**

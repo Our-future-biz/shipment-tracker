@@ -911,6 +911,29 @@ describe("payables (the page)", () => {
     expect((await service.payables(manager)).expected.map((e) => e.lineId)).toEqual(["e1"]);
   });
 
+  // A Trucking restart: its switch not read is not "never switched on". Read as false, the page told finance the haulier
+  // invoices are "shown here once Trucking has been switched on" for a company that works in Trucking.
+  it("says Trucking's haulier invoices are unavailable, not hidden, when Trucking's switch cannot be read, and leaves its rows out of Expected", async () => {
+    repo.expectedLines.mockResolvedValue([
+      costLine({ id: "e1", supplierInvoiceId: null, realAmount: null, invoiceNumber: "", estAmount: "150.00", estQty: "2", estCurrency: "CZK" }),
+      costLine({ id: "t1", supplierInvoiceId: null, realAmount: null, invoiceNumber: "", estAmount: "9000.00", estQty: "1", estCurrency: "CZK", sourceTruckingRef: "trucking:trip:x", vendor: "Bravo" }),
+    ]);
+    clients.truckingSwitch.mockRejectedValue(new Error("trucking restarting"));
+    const page = await service.payables(manager);
+    expect(page.haulier).toEqual({ status: "unavailable", invoices: [], truncated: false });
+    expect(page.expected.map((e) => e.lineId)).toEqual(["e1"]);
+    expect(clients.haulierInvoices).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledWith(expect.any(Error), "invoicing: Trucking's switch not read");
+
+    // A superadmin is not asked the switch: it sees them all the same.
+    clients.truckingSwitch.mockClear();
+    clients.haulierInvoices.mockResolvedValue({ invoices: [], truncated: false });
+    const root = await service.payables(superadmin);
+    expect(root.haulier.status).toBe("included");
+    expect(root.expected.map((e) => e.lineId)).toEqual(["e1", "t1"]);
+    expect(clients.truckingSwitch).not.toHaveBeenCalled();
+  });
+
   it("lists Trucking's haulier invoices for superadmins only (D17)", async () => {
     clients.haulierInvoices.mockResolvedValue({
       truncated: false,
