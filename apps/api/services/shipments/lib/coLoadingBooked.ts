@@ -223,30 +223,38 @@ export function boxBooked(
     const invoiced = lines.filter((l) => l.booked);
     const estimatedOnMasterJob = amounts(onMasterJob.filter((l) => !l.booked));
     const onExpected = amounts(mine.filter((l) => !l.booked));
+    // A counted house's invoices of a cost the Master Job holds lines of. Where the Master Job still holds an estimate
+    // of it, the invoice of that estimate may have been booked on the house (Review 2 money minor 1): it is set against
+    // what is still an estimate there, so it is not accrued a second time; `left` is what then remains of that estimate.
+    const housesInvoiced = source === "master_job" ? mine.filter((l) => l.booked) : [];
+    const estimateLeft = housesInvoiced.length > 0 && estimatedOnMasterJob.length > 0 ? netOf(estimatedOnMasterJob, amounts(housesInvoiced), rates) : null;
+    for (const c of estimateLeft?.notValued ?? []) missing.add(c);
     let state: BoxCostBooking["state"];
     let gross: MoneyIn[];
     let shortBy: MoneyIn[] = [];
     // A counted house's invoiced own lines of it that count toward what is invoiced of it (Review 2 money minor 1).
     let onHouses: BoxBookingLine[] = [];
     let unvalued = false;
-    if (invoiced.length === 0) {
+    if (invoiced.length === 0 && housesInvoiced.length === 0) {
       // Nothing of it invoiced: its estimate is to accrue - the Master Job's own where the sailing has none.
       gross = estimate.length > 0 ? estimate : estimatedOnMasterJob;
       state = gross.length > 0 || onExpected.length > 0 ? "not_invoiced" : "not_set";
-    } else if (source === "master_job" && estimatedOnMasterJob.length > 0) {
-      // Part of it invoiced on the Master Job: what is still an estimate there is to accrue, at that estimate.
+    } else if (source === "master_job" && estimatedOnMasterJob.length > 0 && (!estimateLeft || estimateLeft.left.length > 0)) {
+      // Part of it invoiced - on the Master Job, or only on a house while the Master Job holds an estimate of it: what is
+      // still an estimate there is to accrue, at that estimate, less what the houses' invoices of it come to.
       state = "part";
-      gross = estimatedOnMasterJob;
+      onHouses = housesInvoiced;
+      gross = estimateLeft ? estimateLeft.left : estimatedOnMasterJob;
     } else {
       // Its invoices are in. An invoice a little lower than the estimate leaves nothing to accrue: none will come.
       // Review money M1: one far lower may be one container's or one supplier's only - the cost is partly invoiced
       // then, and what it is short by is to accrue (less what Accounts Payable's Expected list accrues, below).
       const alone = shortfallOf(set, estimate, amounts(invoiced), rates);
       // Review 2 money minor 1: the invoice missing from the Master Job may be booked on a counted house's own Costs: its
-      // invoiced own lines of the cost then count toward what is invoiced of it, so it is not accrued a second time. Only
-      // while the Master Job's invoices alone fall short: beside a Master Job invoiced in full they stay "maybe entered
-      // twice" (Test Council S2-03).
-      onHouses = source === "master_job" && alone !== null && alone.length > 0 ? mine.filter((l) => l.booked) : [];
+      // invoiced own lines of the cost then count toward what is invoiced of it, so it is not accrued a second time. So
+      // they do where they cover what was still an estimate on the Master Job, and while the Master Job's invoices alone
+      // fall short: beside a Master Job invoiced in full they stay "maybe entered twice" (Test Council S2-03).
+      onHouses = estimateLeft || (alone !== null && alone.length > 0) ? housesInvoiced : [];
       const judged = onHouses.length > 0 ? shortfallOf(set, estimate, amounts([...invoiced, ...onHouses]), rates) : alone;
       // Review 2 money minor 2: invoices that cannot be set against the estimate - a currency with no rate, or no rates
       // read - may still be short: nothing is accrued of it, and the box stays on the list to be checked, never dropped.

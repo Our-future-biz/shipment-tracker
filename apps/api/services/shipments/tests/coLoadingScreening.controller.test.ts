@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // The Encore runtime isn't loaded under vitest: api() hands back the handler, and the signed-in user
 // comes from a stubbed getAuthData. The services are stand-ins: their rules have their own tests.
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
-const parties = vi.hoisted(() => ({ recordTyped: vi.fn(), ofShipments: vi.fn() }));
+const parties = vi.hoisted(() => ({ recordTyped: vi.fn() }));
 const sailings = vi.hoisted(() => ({ screening: vi.fn() }));
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: COMPANY, role: "user" }) }));
@@ -32,11 +32,5 @@ describe("the parties' screening over the API (Test Council S2-Q2, S2-Q3)", () =
     parties.recordTyped.mockRejectedValueOnce(Object.assign(new Error("only a manager"), { code: "permission_denied" }));
     await expect(call("coLoadingSailingScreeningRecord", { id: "s1", name: "Ningbo Tools", result: "clear", lists: "EU" })).rejects.toMatchObject({ code: "permission_denied" });
     expect(sailings.screening).not.toHaveBeenCalled();
-  });
-
-  it("reads the shipments' screening for the caller's company", async () => {
-    parties.ofShipments.mockResolvedValue({ read: true, shipments: [] });
-    await call("coLoadingShipmentsScreening", { shipmentIds: ["a", "b"] });
-    expect(parties.ofShipments).toHaveBeenCalledWith(["a", "b"], COMPANY);
   });
 });

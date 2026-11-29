@@ -27,16 +27,18 @@ export function invoicedSent(list: readonly { currency: unknown; amount: unknown
 
 /**
  * Why "All invoices are in" cannot be ticked (`confirmed`) or taken back on this cost, or null. It is
- * offered only on a cost with an invoice and something still to accrue: invoiced far below its estimate,
- * or with estimates still on its Master Job (both "part"); and on a ticked cost, to take it back. A tick
- * whose invoices changed since (lapsed) may be ticked again, or taken back.
+ * offered only on a cost with an invoice and something still to accrue - invoiced far below its estimate,
+ * or with estimates still on its Master Job (both "part") - or one invoiced partly through a house's own
+ * line (`ownInvoiced`), which stays on the list to be checked until a manager says its invoices are all
+ * in; and on a ticked cost, to take it back. A tick whose invoices changed since (lapsed) may be ticked
+ * again, or taken back.
  */
-export function invoicesInRefusal(cost: Pick<BoxCostBooking, "kind" | "state" | "booked" | "invoicesIn">, confirmed: boolean): string | null {
+export function invoicesInRefusal(cost: Pick<BoxCostBooking, "kind" | "state" | "booked" | "invoicesIn" | "ownInvoiced">, confirmed: boolean): string | null {
   const label = BOX_COST_LABEL[cost.kind];
   if (!confirmed) return cost.invoicesIn ? null : `"All invoices are in" is not ticked for ${label}: there is nothing to take back.`;
   if (cost.invoicesIn && !cost.invoicesIn.lapsed) return `"All invoices are in" is ticked already for ${label}.`;
   if (cost.booked.length === 0) return `${label} has no invoice yet: tick "All invoices are in" once its invoices are in.`;
-  if (cost.state !== "part") return `Nothing more of ${label} is accrued: there is nothing to tick.`;
+  if (cost.state !== "part" && cost.ownInvoiced.length === 0) return `Nothing more of ${label} is accrued: there is nothing to tick.`;
   return null;
 }
 

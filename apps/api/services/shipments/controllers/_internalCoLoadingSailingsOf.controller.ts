@@ -1,7 +1,7 @@
 import { api } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
-import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
+import { coLoadingSailingService } from "../services/coLoadingSailing.service";
 
 interface SailingsOfRequest {
   shipmentIds: string[] & MaxLen<2000>;
@@ -19,6 +19,6 @@ interface SailingsOfResponse {
 export const _internalCoLoadingSailingsOf = api(
   { expose: false, auth: true, method: "POST", path: "/internal/co-loading/sailings-of" },
   async ({ shipmentIds }: SailingsOfRequest): Promise<SailingsOfResponse> => {
-    return { sailings: await coLoadingSailingRepository.sailingsOf([...new Set(shipmentIds)], getAuthData()!.companyID) };
+    return { sailings: await coLoadingSailingService.linkedSailingsOf(shipmentIds, getAuthData()!.companyID) };
   },
 );

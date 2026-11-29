@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { api, isNotFound } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { isUuid } from "@/lib/uuid";
+import { invalidateAfterMasterJobLink, invalidateMasterJobViews } from "./useShipments";
 
 export type CoLoadingService = interfaces.CoLoadingServiceItem;
 export type CoLoadingServiceNew = controllers.CoLoadingServiceCreateRequest;
@@ -249,6 +250,10 @@ export function useSailingBoxCosts(id: string) {
   });
 }
 
+/** What "All invoices are in" of a sailing's box cost leaves stale: every month's accrual list, and every view of the sailing (its Earnings say it). */
+export const afterInvoicesIn = (qc: QueryClient, sailingId: string) =>
+  Promise.all([qc.invalidateQueries({ queryKey: [...LIST_KEY, "accruals"] }), qc.invalidateQueries({ queryKey: sailingKey(sailingId) })]);
+
 /**
  * A manager's "All invoices are in" of one box cost of a sailing, ticked or taken back (Review 2 money M2). Whatever the
  * answer - also "changed meanwhile: look again" - the month-end list and the sailing's views are read again.
@@ -258,8 +263,7 @@ export function useSailingInvoicesIn() {
   return useMutation({
     mutationFn: ({ sailingId, ...params }: { sailingId: string; kind: interfaces.BoxCostKind; confirmed: boolean; invoiced: { currency: string; amount: number }[] }) =>
       api.shipments.coLoadingSailingInvoicesIn(sailingId, params),
-    onSettled: (_answer, _error, { sailingId }) =>
-      Promise.all([qc.invalidateQueries({ queryKey: [...LIST_KEY, "accruals"] }), qc.invalidateQueries({ queryKey: sailingKey(sailingId) })]),
+    onSettled: (_answer, _error, { sailingId }) => afterInvoicesIn(qc, sailingId),
   });
 }
 
@@ -270,7 +274,7 @@ export function useSailingBoxCostChanges(id: string, enabled: boolean) {
     queryFn: () => api.shipments.coLoadingSailingBoxCostChanges(id),
     enabled: enabled && isUuid(id),
   });
-  return { changes: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError };
+  return { changes: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, error: query.error };
 }
 
 /** The sailing as "Edit sailing" showed it when it opened: sent with the save, so one over a colleague's change since then is refused (Owl Council 2, T6). */
@@ -358,9 +362,19 @@ export const shipmentSailingKind = (s: { serviceName?: string | null; freightMod
 const shipmentSailingKey = (shipmentId: string, kind: string) => [...LIST_KEY, "of-shipment", shipmentId, kind];
 
 /**
+ * What a link, a move or a removal from a shipment's own page leaves stale: all of Co-Loading (both boxes of a move) and
+ * the shipments lists, and the Master Jobs - a move from there always takes the shipment off the old sailing's Master
+ * Job, and a removal does when its dialog's tick says so (Test Council S1-01, S2-06).
+ */
+export const afterShipmentSailingWrite = (qc: QueryClient) => {
+  invalidateMasterJobViews(qc);
+  return Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments"] })]);
+};
+
+/**
  * A shipment's sailing, for the shipment's page, with putting it on one, moving it and taking it
  * off from there. The same calls as on the sailing's own page, so the same checks hold. After each,
- * all of Co-Loading and the shipments lists are read again.
+ * all of Co-Loading, the shipments lists and the Master Jobs are read again (afterShipmentSailingWrite).
  */
 export function useShipmentSailing(shipmentId: string, kind = "") {
   const qc = useQueryClient();
@@ -373,7 +387,7 @@ export function useShipmentSailing(shipmentId: string, kind = "") {
     refetchOnWindowFocus: true,
     retry: (failures, err) => !isNotFound(err) && failures < 1,
   });
-  const settle = () => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments"] })]);
+  const settle = () => afterShipmentSailingWrite(qc);
   const link = useMutation({ mutationFn: (input: { sailingId: string; reason?: string }) => api.shipments.coLoadingSailingLinkShipments(input.sailingId, { shipmentIds: [shipmentId], reason: input.reason }), onSuccess: settle });
   // `leaveMasterJob`: off the sailing's Master Job too (Test Council S1-01, S2-06), as Remove from sailing asks.
   const unlink = useMutation({
@@ -411,6 +425,16 @@ export function useSailingRemoved(id: string) {
 }
 
 /**
+ * A mark set by hand on a sailing's shipments (Owl Council 2, L1): the box's rows, its customers to tell and its history
+ * show it, so every view of the sailing is read again. Loaded and Short-shipped write onto the shipments too, so the
+ * shipments and the Master Jobs are read again with them: Loaded on a sailing that has left gives a shipment its ATD
+ * (Test Council S1-07); Short-shipped takes it off the Master Job when asked (S1-01) and, on a sailing that has left,
+ * takes back what the box gave one in no Master Job, its ATD too (Review R1-M1) - asked to leave the Master Job or not.
+ */
+export const afterMark = (qc: QueryClient, sailingId: string, state: string) =>
+  state === "loaded" || state === "short_shipped" ? invalidateAfterMasterJobLink(qc) : qc.invalidateQueries({ queryKey: sailingKey(sailingId) });
+
+/**
  * Linking shipments to a sailing (its box) and taking them off. The shipments lists are read again
  * after either: the sailing's Linked shipments and what Link shipments offers are both lists of them.
  */
@@ -427,14 +451,10 @@ export function useSailingShipmentLinks(sailingId: string) {
     mutationFn: (input: { shipmentId: string; reason?: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingUnlinkShipment(sailingId, input.shipmentId, { reason: input.reason, leaveMasterJob: input.leaveMasterJob }),
     onSuccess: settle,
   });
-  // Where shipments stand in the box, marked by hand (Owl Council 2, L1): the box's rows, the customers to tell and the history show it.
-  // Short-shipped with `leaveMasterJob` takes them off the Master Job too (Test Council S1-01): the shipments and the Master Jobs change then.
+  // Where shipments stand in the box, marked by hand (Owl Council 2, L1): what it leaves stale, see afterMark.
   const mark = useMutation({
     mutationFn: (input: { shipmentIds: string[]; state: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingLoadStates(sailingId, input),
-    onSuccess: (_answer, input) =>
-      input.leaveMasterJob || input.state === "loaded"
-        ? Promise.all([qc.invalidateQueries({ queryKey: sailingKey(sailingId) }), qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: ["master-jobs"] })])
-        : qc.invalidateQueries({ queryKey: sailingKey(sailingId) }),
+    onSuccess: (_answer, input) => afterMark(qc, sailingId, input.state),
   });
   // The shipment leaves this sailing for another: both boxes change, and the old Master Job when it is taken off it - all of Co-Loading is read again.
   const settleAll = () => Promise.all([qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["master-jobs"] })]);
@@ -482,13 +502,16 @@ export function useWaitingShipments(serviceName: string, enabled = true) {
   return { waiting: query.data?.data ?? [], total: query.data?.pagination.total ?? 0, isLoading: query.isLoading, isError: query.isLoadingError, error: query.error };
 }
 
+/** What Link shipments offers: a shipments list, so a link or a removal reads it again; a screening recorded too (its rows carry it). */
+const CANDIDATES_KEY = ["shipments", "sailing-picker"] as const;
+
 /**
  * What Link shipments offers: the service's own shipments (its Service Name) on no sailing yet,
- * searched on the server, the newest 100. A shipments list, so a link or a removal reads it again.
+ * searched on the server, the newest 100, each with its parties' sanctions screening (Test Council S2-Q2).
  */
 export function useSailingCandidates(serviceName: string, search: string, enabled: boolean) {
   const query = useQuery({
-    queryKey: ["shipments", "sailing-picker", serviceName, search],
+    queryKey: [...CANDIDATES_KEY, serviceName, search],
     queryFn: () => api.shipments.shipmentList({ search: search.trim() || undefined, serviceName, sailing: "none", limit: 100 }),
     enabled: enabled && !!serviceName,
   });
@@ -547,6 +570,15 @@ export function useSailingShipmentFacts(sailingId: string) {
 }
 export type SailingShipmentFacts = ReturnType<typeof useSailingShipmentFacts>["facts"][number];
 
+/**
+ * Customer notices recorded for a sailing's shipments: the sailing's list as the server gives it back. They stand on each
+ * shipment's Tracking tab too, and a "rolled" one in the customer's Communication log (Owl Council 2, S2): those are read again.
+ */
+export function afterSailingNotices(qc: QueryClient, id: string, notices: interfaces.SailingCustomerNotices) {
+  qc.setQueryData(sailingKey(id, "notices"), notices);
+  return Promise.all([qc.invalidateQueries({ queryKey: ["shipment-tracking"] }), qc.invalidateQueries({ queryKey: ["customer-notes"] })]);
+}
+
 /** A sailing's customer notices (Council Outlay 14, C6): who was told the cargo sailed or was rolled, and the recording of it for several shipments. */
 export function useSailingNotices(id: string) {
   const qc = useQueryClient();
@@ -554,11 +586,7 @@ export function useSailingNotices(id: string) {
   const query = useQuery({ queryKey: key, queryFn: () => api.shipments.coLoadingSailingNotices(id), enabled: !!id });
   const record = useMutation({
     mutationFn: (input: { kind: "sailed" | "rolled"; shipmentIds: string[]; channel: string; note?: string }) => api.shipments.coLoadingSailingNoticesRecord(id, input),
-    // The notices stand on each shipment's Tracking tab too: those are read again.
-    onSuccess: (notices) => {
-      qc.setQueryData(key, notices);
-      return qc.invalidateQueries({ queryKey: ["shipment-tracking"] });
-    },
+    onSuccess: (notices) => afterSailingNotices(qc, id, notices),
   });
   return { notices: query.data ?? null, isLoading: query.isLoading, isError: query.isError, record };
 }
@@ -597,17 +625,16 @@ export function useServiceMoney(serviceId: string, enabled: boolean) {
   return { money: query.data ?? null, isLoading: query.isLoading, isError: query.isError, save };
 }
 
-/** A service's trend (Council Outlay 14, B5), for managers: live figures, read again when the page is looked at. */
 /** Who fills the service's box, and who is missing (Owl Council 2, S12). No money: for everyone. */
 export function useServiceFillers(serviceId: string) {
   const query = useQuery({ queryKey: [...LIST_KEY, "service-fillers", serviceId], queryFn: () => api.shipments.coLoadingServiceFillers(serviceId), enabled: isUuid(serviceId), staleTime: 60_000 });
-  return { fillers: query.data ?? null, isLoading: query.isLoading, isError: query.isError };
+  return { fillers: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error };
 }
 
 /** The service month by month (Owl Council 2, M4): managers only, as its money. */
 export function useServiceMonths(serviceId: string, enabled: boolean) {
   const query = useQuery({ queryKey: [...LIST_KEY, "service-months", serviceId], queryFn: () => api.shipments.coLoadingServiceMonths(serviceId), enabled: enabled && isUuid(serviceId), staleTime: 0, refetchOnWindowFocus: true });
-  return { months: query.data ?? null, isLoading: query.isLoading, isError: query.isError };
+  return { months: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error };
 }
 
 /** The parties a sailing carries and how each stands in sanctions screening (Owl Council 2, C9). */
@@ -617,9 +644,16 @@ export function useSailingScreening(id: string) {
 }
 
 /**
+ * What a screening recorded - of a Customer Database company (useScreening), or of a name typed by hand on a sailing's
+ * card - leaves stale in Co-Loading: every mark of it under the Co-Loading key (the board, the sailings' cards and
+ * headers, the shipment page's sailing read that carries its mark), and the shipments Link shipments offers, whose rows
+ * carry their parties' screening (Test Council S2-Q2).
+ */
+export const invalidateCoLoadingScreening = (qc: QueryClient) => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: CANDIDATES_KEY })]);
+
+/**
  * Recording a screening of a party typed by hand on the sailing's card (Test Council S2-Q3). The card
- * takes the sailing's screening the answer brings; every other mark of Co-Loading - the board, the
- * header, the shipments' screening beside Link shipments and on their pages - is read again.
+ * takes the sailing's screening the answer brings; every other mark is read again (invalidateCoLoadingScreening).
  */
 export function useSailingScreeningRecord(id: string) {
   const qc = useQueryClient();
@@ -627,32 +661,9 @@ export function useSailingScreeningRecord(id: string) {
     mutationFn: (params: { name: string; result: string; lists: string; note?: string }) => api.shipments.coLoadingSailingScreeningRecord(id, params),
     onSuccess: (screening) => {
       qc.setQueryData(sailingKey(id, "screening"), screening);
-      return qc.invalidateQueries({ queryKey: LIST_KEY });
+      return invalidateCoLoadingScreening(qc);
     },
   });
-}
-
-/**
- * The sanctions screening of these shipments' parties (Test Council S2-Q2): beside the shipments Link
- * shipments offers, and on a shipment's own page. Under the Co-Loading key, so a screening recorded in
- * the Customer Database or on a sailing's card reads it again.
- */
-export function useShipmentsScreening(shipmentIds: readonly string[], enabled = true) {
-  const ids = [...new Set(shipmentIds.filter(isUuid))].sort();
-  const query = useQuery({
-    queryKey: [...LIST_KEY, "screening-of-shipments", ids.join(",")],
-    queryFn: () => api.shipments.coLoadingShipmentsScreening({ shipmentIds: ids }),
-    enabled: enabled && ids.length > 0,
-    staleTime: 0,
-    refetchOnWindowFocus: true,
-  });
-  return {
-    byShipment: new Map((query.data?.shipments ?? []).map((s) => [s.shipmentId, s])),
-    /** False when the Customer Database could not be read; true while nothing is known yet. */
-    read: query.data?.read ?? true,
-    isLoading: enabled && ids.length > 0 && query.isLoading,
-    isError: query.isError,
-  };
 }
 
 /** The month-end accrual list of a month, YYYY-MM (Owl Council 2, F10): managers only. Read while `enabled` (its dialog is open). */
@@ -661,6 +672,7 @@ export function useCoLoadingAccruals(month: string, enabled: boolean) {
   return { accruals: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error, refetch: query.refetch };
 }
 
+/** A service's trend (Council Outlay 14, B5), for managers: live figures, read again when the page is looked at. */
 export function useServiceTrend(serviceId: string, enabled: boolean) {
   const query = useQuery({ queryKey: [...LIST_KEY, "service-trend", serviceId], queryFn: () => api.shipments.coLoadingServiceTrend(serviceId), enabled: enabled && isUuid(serviceId), staleTime: 0, refetchOnWindowFocus: true });
   return { trend: query.data ?? null, isLoading: query.isLoading, isError: query.isError };

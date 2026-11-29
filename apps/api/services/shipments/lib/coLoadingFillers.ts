@@ -1,12 +1,16 @@
 // Who fills the box, and who is missing (Owl Council 2, S12): a service's customers by W/M over its
 // last eight sailings that left, and those not seen for four weeks - a call list. No money. Pure.
 
+import { boxNeverSailed } from "./coLoadingMonths";
+
 export const FILLER_SAILINGS = 8;
 export const NOT_SEEN_DAYS = 28;
 
 export interface FillerSailing {
   /** YYYY-MM-DD; the sailings counted are those that left. */
   departureDate: string;
+  /** Its stage: one never set to Departed with no counted shipment most likely never sailed (boxNeverSailed), and takes no place among the eight. Left out, it is counted. */
+  stage?: string;
   rows: readonly { customer: string; counted: boolean; freightTons: number }[];
 }
 
@@ -42,10 +46,15 @@ const minus = (ymd: string, days: number) => {
   return d.toISOString().slice(0, 10);
 };
 
-/** The last eight sailings that left (by departure, up to `today`), and who filled them. */
+/**
+ * The last eight sailings that left (by departure, up to `today`), and who filled them. A box that most likely never
+ * sailed is left out before the eight are picked, as the trend leaves it out (Test Council S2-07): eight show when
+ * eight sailed.
+ */
 export function serviceFillers(sailings: readonly FillerSailing[], today: string): ServiceFillers {
   const left = sailings
     .filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s.departureDate) && s.departureDate <= today)
+    .filter((s) => s.stage === undefined || !boxNeverSailed(s.stage, s.rows.filter((r) => r.counted).length))
     .sort((a, b) => b.departureDate.localeCompare(a.departureDate))
     .slice(0, FILLER_SAILINGS);
   const by = new Map<string, { customer: string; wm: number; shipments: number; sailings: Set<string>; last: string }>();

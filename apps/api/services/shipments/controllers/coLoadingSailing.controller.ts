@@ -32,11 +32,13 @@ export const coLoadingSailingGet = api(
   },
 );
 
-// Box utilization: how full the sailing's box is by volume and by weight, with each linked shipment's part.
+// Box utilization: how full the sailing's box is by volume and by weight, with each linked shipment's part - and,
+// for a company working in Warehouse Concept, where each one's cargo stands in our own warehouse.
 export const coLoadingSailingUtilization = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/sailings/:id/utilization" },
   async ({ id }: { id: string }): Promise<BoxUtilization> => {
-    return service.utilization(id, getAuthData()!.companyID);
+    const { companyID, role } = getAuthData()!;
+    return service.utilization(id, companyID, role);
   },
 );
 
@@ -189,15 +191,15 @@ export const coLoadingSailingStage = api(
 interface CoLoadingSailingDepartureRequest {
   id: string;
   /** The day the dialog holds, YYYY-MM-DD; left out, none */
-  actualDeparture?: string;
+  actualDeparture?: string & MaxLen<10>;
   /** The rest is to be confirmed as loaded, as the stage change would say */
   markLoaded?: boolean;
   /** "Replace" is ticked */
   replaceAtd?: boolean;
-  /** The houses the dialog would take off the Master Job first */
-  leaveMasterJobIds?: string[];
-  /** The houses on no sailing the dialog says sailed in this box */
-  sailedInBoxIds?: string[];
+  /** The houses the dialog would take off the Master Job first; at most 200, as the stage change takes */
+  leaveMasterJobIds?: string[] & MaxLen<200>;
+  /** The houses on no sailing the dialog says sailed in this box; at most 200, as the stage change takes */
+  sailedInBoxIds?: string[] & MaxLen<200>;
 }
 
 // What "Departed" would write, for its dialog (Test Council S1-01, S1-02, S1-04): the Master Job's ATD, its houses that did
@@ -497,11 +499,13 @@ export const coLoadingSailingNoticesRecord = api(
   },
 );
 
-// The sailing's Master Job (Council Outlay 14, C2): its Master B/L, containers and seals, and where each of the sailing's shipments stands beside it. For everyone.
+// The sailing's Master Job (Council Outlay 14, C2): its Master B/L, containers and seals, and where each of the sailing's shipments
+// stands beside it - with, on an export sailing of a company working in Warehouse Concept, the VGM the warehouse sent. For everyone.
 export const coLoadingSailingMasterJob = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/sailings/:id/master-job" },
   async ({ id }: { id: string }): Promise<SailingMasterJob> => {
-    return coLoadingMasterJobService.get(id, getAuthData()!.companyID);
+    const { companyID, role } = getAuthData()!;
+    return coLoadingMasterJobService.get(id, companyID, role);
   },
 );
 

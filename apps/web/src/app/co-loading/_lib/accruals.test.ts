@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
 import {
+  ACCRUALS_EXPLAINED,
+  accrualsSummary,
+  accrualTables,
+  invoicesInCosts,
+  invoicesInDoneWords,
+  invoicesInRequest,
+  MONTH_OPEN_HINT,
   ACCRUAL_GROUP_LABEL,
   ACCRUAL_GROUPS,
   accrualBasisWords,
@@ -282,12 +289,45 @@ describe("a manager's \"All invoices are in\" on the list (Review 2 money M2)", 
     expect(invoicesInOffer(ocean({ state: "invoiced", shortBy: [] }))).toEqual({ tick: false, undo: false });
   });
 
+  it("is offered too on a cost invoiced partly through a house's own Costs line, as the server takes it", () => {
+    const own = { state: "invoiced" as const, short: false, shortBy: [], ownInvoiced: [{ currency: "USD", amount: 300 }] };
+    expect(invoicesInOffer(ocean(own))).toEqual({ tick: true, undo: false });
+    // Ticked already, it is only taken back; with no invoice at all there is nothing to tick.
+    expect(invoicesInOffer(ocean({ ...own, invoicesIn: { ...TICK, lapsed: false } }))).toEqual({ tick: false, undo: true });
+    expect(invoicesInOffer(ocean({ ...own, booked: [] }))).toEqual({ tick: false, undo: false });
+  });
+
   it("says who ticked it and when, or that its invoices changed since - in the remarks and the CSV", () => {
     const ticked = row({ group: "differs", costs: [ocean({ state: "invoiced", short: false, shortBy: [], invoicesIn: { ...TICK, lapsed: false } })] });
     expect(accrualRemarks(ticked)).toContain("Ocean Freight: All invoices in (Jana Nová, 27.11.2026)");
     expect(accrualCells({ month: "2026-11", rows: [ticked] } as unknown as interfaces.MonthAccruals)[1]!.at(-1)).toContain("All invoices in (Jana Nová, 27.11.2026)");
     const lapsed = row({ costs: [ocean({ invoicesIn: { ...TICK, lapsed: true } })] });
     expect(accrualRemarks(lapsed)).toContain("The invoices of Ocean Freight changed since Jana Nová ticked All invoices are in on 27.11.2026: tick it again if they are all in");
+  });
+
+  it("offers the tick or Undo on the costs it is offered on, saying a tick that holds", () => {
+    const r = row({
+      costs: [
+        ocean(),
+        ocean({ kind: "origin", state: "invoiced", short: false, shortBy: [], invoicesIn: { ...TICK, lapsed: false } }),
+        ocean({ kind: "destination", invoicesIn: { ...TICK, lapsed: true } }),
+        ocean({ kind: "ocean", state: "not_invoiced", booked: [] }),
+      ],
+    });
+    expect(invoicesInCosts(r).map((c) => [c.cost.kind, c.offer, c.holds])).toEqual([
+      ["ocean", { tick: true, undo: false }, false],
+      ["origin", { tick: false, undo: true }, true],
+      // Lapsed: offered again, and no tick shown as holding.
+      ["destination", { tick: true, undo: true }, false],
+    ]);
+    expect(invoicesInCosts(row({ costs: [] }))).toEqual([]);
+  });
+
+  it("ticks with the invoices the list showed, and Undo takes it back", () => {
+    expect(invoicesInRequest(row({ sailingId: "s48" }), ocean(), true)).toEqual({ sailingId: "s48", kind: "ocean", confirmed: true, invoiced: [{ currency: "USD", amount: 1300 }] });
+    expect(invoicesInRequest(row({ sailingId: "s48" }), ocean({ booked: undefined as unknown as [] }), false)).toEqual({ sailingId: "s48", kind: "ocean", confirmed: false, invoiced: [] });
+    expect(invoicesInDoneWords("ocean", true)).toBe("All invoices of Ocean Freight are in: nothing more of it is accrued");
+    expect(invoicesInDoneWords("destination", false)).toBe('"All invoices are in" of Destination Costs taken back');
   });
 
   it("asks before it ticks, and shows a ticked cost with who and when", () => {
@@ -324,6 +364,36 @@ describe("the boxes of earlier months still open (Review money M3)", () => {
     // With none of earlier months, or from an API before them: as before.
     expect(toAccrueHeadline({ ...list, earlier: { ...list.earlier, boxes: 0 } })).toBe("To accrue: 9,000.00 CZK (9,000.00 CZK).");
     expect(toAccrueHeadline({ month: "2026-11", toAccrueCzk: 0, toAccrueByCurrency: [] })).toBe("To accrue: 0.00 CZK.");
+  });
+
+  it("shows the month's own boxes by group, then the earlier months' in a table of their own after them", () => {
+    const none = row({ sailingId: "s46", name: "WEEK 46", group: "nothing_booked" });
+    const tables = accrualTables({ rows: [carried, row(), none] });
+    expect(tables.map((t) => [t.group, t.label, t.rows.map((r) => r.name)])).toEqual([
+      ["nothing_booked", "Estimated, nothing invoiced", ["WEEK 46"]],
+      ["part_booked", "Partly invoiced", ["WEEK 45"]],
+      ["earlier", "Earlier months, still open", ["WEEK 40"]],
+    ]);
+    expect(tables.at(-1)!.hint).toContain("Each says the month it is from and how it stands.");
+    expect(accrualTables({ rows: [row()] }).map((t) => t.group)).toEqual(["part_booked"]);
+  });
+
+  it("heads the list with the month's boxes, the earlier months' still open and what is to accrue", () => {
+    const head = { ...list, monthOpen: false, to: "2026-11-30", sailings: 1, bookedInFull: 0 } as interfaces.MonthAccruals;
+    expect(accrualsSummary(head)).toBe(
+      "1 box in November 2026: none is invoiced in full, 1 needs a look. 1 box of earlier months is still open. To accrue: 9,000.00 CZK (9,000.00 CZK) for November 2026 boxes + 1,850.00 USD (37,000.00 CZK) for 1 box of earlier months = 9,000.00 CZK + 1,850.00 USD (46,000.00 CZK).",
+    );
+    // The running month: up to today, and nothing to accrue said with no box at all.
+    expect(accrualsSummary({ ...head, monthOpen: true, to: "2026-11-24", sailings: 2, bookedInFull: 2, rows: [row({ group: "differs" }), row({ group: "differs" }), carried] })).toBe(
+      "2 boxes in November 2026 up to 24.11.2026: 2 are invoiced in full, none needs a look. 1 box of earlier months is still open. To accrue: 9,000.00 CZK (9,000.00 CZK) for November 2026 boxes + 1,850.00 USD (37,000.00 CZK) for 1 box of earlier months = 9,000.00 CZK + 1,850.00 USD (46,000.00 CZK).",
+    );
+    expect(accrualsSummary({ ...head, monthOpen: true, sailings: 0, bookedInFull: 0, rows: [] })).toBe("No box is in November 2026 so far.");
+  });
+
+  it("explains that a box stays until it is invoiced in full or ticked, and that the list is worked out as things stand today", () => {
+    expect(ACCRUALS_EXPLAINED).toContain("A box stays on every later month's list until it is invoiced in full or its open costs are ticked \"All invoices are in\", so a month's accruals can be reversed and booked again whole.");
+    expect(ACCRUALS_EXPLAINED).toContain("The list is worked out as things stand today, not as they stood at that month's end, and looks back 24 months.");
+    expect(MONTH_OPEN_HINT).toBe("The month is not over: boxes whose day is still to come in it are not on the list yet.");
   });
 
   it("says which earlier boxes could not be judged, and how many sailings are older than it looks back - never dropped silently", () => {

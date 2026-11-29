@@ -9,6 +9,7 @@ import { KPI_GRID_CLASS, KpiTile, profitTone } from "@/components/KpiTile";
 import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useSailingBoxCostChanges, useSailingEarnings, useSailingUtilization } from "@/hooks/useCoLoadingServices";
+import { apiErrorMessage } from "@/lib/api";
 import { formatDate, formatDateTime } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
 import { boxCurrency, boxPerWmOf, earnedPerWm, sellRestOf, sellRestWords } from "../_lib/sellRest";
@@ -60,10 +61,16 @@ function Amount({ amount, known = true, negativeRed = false }: { amount: Earning
  */
 function BoxCostChanges({ sailingId, several }: { sailingId: string; several: boolean }) {
   const [open, setOpen] = useState(false);
-  const { changes, isLoading, isError } = useSailingBoxCostChanges(sailingId, true);
+  const { changes, isLoading, isError, error } = useSailingBoxCostChanges(sailingId, true);
   const moved = departureMovedSinceCosts(changes);
   return (
     <div className="border-t border-slate-100 px-4 py-3">
+      {/* Not read, nothing is known of a moved date: said, never left out as if it had not moved. */}
+      {isError && !moved && (
+        <p className="m-0 mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="alert">
+          Whether the departure date was moved after the box costs were set could not be read - {apiErrorMessage(error)}. Check the costs against the departure date.
+        </p>
+      )}
       {moved && (
         <p className="m-0 mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
           The departure date was moved{moved.by ? ` by ${moved.by}` : ""} on {formatDateTime(moved.at)}, after the box costs were set: {moved.from ? formatDate(moved.from) : "none"} → {moved.to ? formatDate(moved.to) : "none"}. The costs are valued at the new day&apos;s rates; check them.
@@ -77,7 +84,7 @@ function BoxCostChanges({ sailingId, several }: { sailingId: string; several: bo
           <p className={`${HINT} m-0 mt-2`}>Loading…</p>
         ) : isError ? (
           <p className="m-0 mt-2 text-[13px] text-red-600" role="alert">
-            The record of changes could not be read.
+            The record of changes could not be read - {apiErrorMessage(error)}.
           </p>
         ) : changes.length === 0 ? (
           <p className={`${HINT} m-0 mt-2`}>No changes yet.</p>

@@ -52,6 +52,55 @@ export const EARLIER_HINT =
 export const ownRows = (list: Pick<interfaces.MonthAccruals, "rows">): AccrualRow[] => list.rows.filter((r) => !r.fromMonth);
 export const earlierRows = (list: Pick<interfaces.MonthAccruals, "rows">): AccrualRow[] => list.rows.filter((r) => !!r.fromMonth);
 
+const boxes = (n: number) => (n === 1 ? "1 box" : `${n} boxes`);
+
+/**
+ * The list's tables in the order it shows them: the month's own boxes by group, as ACCRUAL_GROUPS orders them, and the
+ * boxes of earlier months still open in a table of their own after them (Review money M3). An empty group is left out.
+ */
+export function accrualTables(list: Pick<interfaces.MonthAccruals, "rows">): { group: AccrualGroup | "earlier"; label: string; hint: string; rows: AccrualRow[] }[] {
+  const own = ownRows(list);
+  return [
+    ...ACCRUAL_GROUPS.map((group) => ({ group, label: ACCRUAL_GROUP_LABEL[group], hint: ACCRUAL_GROUP_HINT[group], rows: own.filter((r) => r.group === group) })),
+    { group: "earlier" as const, label: EARLIER_LABEL, hint: EARLIER_HINT, rows: earlierRows(list) },
+  ].filter((t) => t.rows.length > 0);
+}
+
+/** Said while the month is not over (`monthOpen`). */
+export const MONTH_OPEN_HINT = "The month is not over: boxes whose day is still to come in it are not on the list yet.";
+
+/** How the list is made, under it: the tax date, what counts as invoiced, each box cost by itself, and how long a box stays on it. */
+export const ACCRUALS_EXPLAINED = [
+  "A box is in the month of its tax date: an import box by its arrival (the actual one once its shipments carry it, else the estimated one), an export box by its departure.",
+  "One that left with no departure date and no date on its shipments goes by the day it was set to Departed, else its cut-off date.",
+  "Invoiced is what the carrier's and agents' invoices come to: real costs on the sailing's Master Job, or on the shipments' own Costs where the Master Job has no line of that cost - an estimate is not an invoice, and the Master Job's extras (demurrage, storage, …) are not box costs: they are shown apart and accrued nowhere in the app.",
+  "Origin Costs, Ocean Freight and Destination Costs are each judged by themselves: once one is invoiced nothing of it is accrued, and a difference from its estimate is only shown - unless its invoices are far below the estimate (more than a quarter, or on a box of several containers most of one container's): then one invoice may still be to come, and what it is short by is accrued until it is in - or until a manager ticks \"All invoices are in\" on it, which holds while its invoices stay as they are.",
+  "Estimates on the shipments' own Costs are on Accounts Payable's Expected list, which accrues them: they are taken off here.",
+  "CZK at the ČNB rates of the departure day, which value the estimate.",
+  "A box stays on every later month's list until it is invoiced in full or its open costs are ticked \"All invoices are in\", so a month's accruals can be reversed and booked again whole.",
+  "The list is worked out as things stand today, not as they stood at that month's end, and looks back 24 months.",
+].join(" ");
+
+/**
+ * The list's headline: how many of the month's boxes there are (up to today while the month is open), how many are
+ * invoiced in full and how many need a look; how many of earlier months are still open (Review money M3); and what is to
+ * accrue - said only when there is a box at all.
+ */
+export function accrualsSummary(list: Pick<interfaces.MonthAccruals, "month" | "monthOpen" | "to" | "sailings" | "bookedInFull" | "rows" | "toAccrueCzk" | "toAccrueByCurrency"> & Partial<Pick<interfaces.MonthAccruals, "earlier" | "totalToAccrueCzk" | "totalToAccrueByCurrency">>): string {
+  const month = monthWords(list.month);
+  const needLook = needLookCount(list);
+  const earlier = earlierRows(list).length;
+  const full = list.bookedInFull === 0 ? "none is" : list.bookedInFull === 1 ? "1 is" : `${list.bookedInFull} are`;
+  const look = needLook === 0 ? "none needs" : needLook === 1 ? "1 needs" : `${needLook} need`;
+  return [
+    list.sailings === 0 ? `No box is in ${month}${list.monthOpen ? " so far" : ""}.` : `${boxes(list.sailings)} in ${month}${list.monthOpen ? ` up to ${formatDate(list.to)}` : ""}: ${full} invoiced in full, ${look} a look.`,
+    earlier > 0 ? `${boxes(earlier)} of earlier months ${earlier === 1 ? "is" : "are"} still open.` : "",
+    list.sailings > 0 || earlier > 0 ? toAccrueHeadline(list) : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /** "October 2026" for "2026-10". */
@@ -98,15 +147,35 @@ type AccrualCost = AccrualRow["costs"][number];
 /**
  * What the list offers a manager on one box cost (Review 2 money M2, the owner's answer "Yes, add the tick"), as the
  * server judges it (api lib/coLoadingInvoicesIn): "All invoices are in" on a cost with an invoice and something still to
- * accrue - short of its estimate, or estimates still on its Master Job - or one whose tick lapsed; "Undo" on a ticked one.
+ * accrue - short of its estimate, or estimates still on its Master Job ("part") - or one invoiced partly through a
+ * house's own Costs line (`ownInvoiced`), which stays on the list to be checked until a manager says its invoices are
+ * all in; a lapsed tick may be ticked again. "Undo" on a ticked one.
  */
 export function invoicesInOffer(cost: AccrualCost): { tick: boolean; undo: boolean } {
   const ticked = cost.invoicesIn;
-  return { tick: (!ticked || ticked.lapsed) && cost.state === "part" && (cost.booked ?? []).length > 0, undo: !!ticked };
+  const toTick = cost.state === "part" || (cost.ownInvoiced ?? []).length > 0;
+  return { tick: (!ticked || ticked.lapsed) && toTick && (cost.booked ?? []).length > 0, undo: !!ticked };
 }
 
 /** A ticked cost on the list: "All invoices are in · Jana Nová · 27.11.2026". */
 export const invoicesInTickedWords = (ticked: NonNullable<AccrualCost["invoicesIn"]>): string => `All invoices are in · ${ticked.byName || "a manager"} · ${formatDate(ticked.at)}`;
+
+/** A row's box costs that carry "All invoices are in" or its Undo, each with what is offered and whether a tick holds (one lapsed shows no tick). */
+export function invoicesInCosts(row: Pick<AccrualRow, "costs">): { cost: AccrualCost; offer: { tick: boolean; undo: boolean }; holds: boolean }[] {
+  return (row.costs ?? [])
+    .map((cost) => ({ cost, offer: invoicesInOffer(cost), holds: !!cost.invoicesIn && !cost.invoicesIn.lapsed }))
+    .filter((c) => c.offer.tick || c.offer.undo);
+}
+
+/**
+ * What a tick or its Undo sends: the cost's invoices as the list showed them, so a tick over invoices changed meanwhile
+ * is refused (the server's words say so) instead of holding for invoices nobody looked at.
+ */
+export const invoicesInRequest = (row: Pick<AccrualRow, "sailingId">, cost: AccrualCost, confirmed: boolean) => ({ sailingId: row.sailingId, kind: cost.kind, confirmed, invoiced: cost.booked ?? [] });
+
+/** What a tick or its Undo did, for the message after it. */
+export const invoicesInDoneWords = (kind: AccrualCost["kind"], confirmed: boolean): string =>
+  confirmed ? `All invoices of ${BOX_COST_WORDS[kind]} are in: nothing more of it is accrued` : `"All invoices are in" of ${BOX_COST_WORDS[kind]} taken back`;
 
 /** What is asked before the tick: nothing more of the cost is accrued for the sailing, its difference stays shown. */
 export const invoicesInConfirmWords = (kind: AccrualCost["kind"], sailingName: string): string =>
@@ -139,7 +208,6 @@ export const needLookCount = (list: Pick<interfaces.MonthAccruals, "rows">): num
 /** An amount in each currency with CZK beside: "1,850.00 USD + 9,000.00 CZK (46,000.00 CZK)"; the CZK alone with no currency figure. */
 const withCzk = (list: readonly interfaces.MoneyIn[], czk: number) => (list.length > 0 ? `${moneyList(list)} (${fmtMoney(czk, "CZK", true)})` : fmtMoney(czk, "CZK", true));
 
-const boxes = (n: number) => (n === 1 ? "1 box" : `${n} boxes`);
 
 /**
  * What the list accrues, for the headline: the month's own boxes, and with boxes of earlier months still open both apart

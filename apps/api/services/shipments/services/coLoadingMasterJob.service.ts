@@ -11,6 +11,7 @@ import { masterJobRepository } from "../repositories/masterJob.repository";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { masterJobService } from "./masterJob.service";
 import { shipmentService } from "./shipment.service";
+import { warehouseVgmOf } from "./coLoadingWarehouseFacts";
 
 type Actor = { userID: string; companyID: string; role: string };
 
@@ -38,7 +39,11 @@ class CoLoadingMasterJobService {
       .map((s) => ({ shipmentId: s.id, jobNumber: s.jobNumber, customer: s.customer, masterJobId: s.masterJobId }));
   }
 
-  async get(id: string, companyId: string): Promise<SailingMasterJob> {
+  /**
+   * The sailing's Master Job for its card and its manifest. `role`: the caller's, for what of the warehouse is shown
+   * (coLoadingWarehouseFacts warehouseShown).
+   */
+  async get(id: string, companyId: string, role = ""): Promise<SailingMasterJob> {
     const sailing = await this.sailing(id, companyId);
     const shipments = await this.shipmentsOf(sailing.id, companyId);
     // A Master Job deleted since leaves the sailing with none; any other failure is the request's.
@@ -48,20 +53,22 @@ class CoLoadingMasterJobService {
           throw err;
         })
       : null;
-    // Once the carrier's ETA or the ATA is on the Master Job, the sailing shows it, the hub day worked out
-    // from it as from a planned ETA (Test Council S2-12). A service gone since, or one that cannot be read
-    // just now, gives no hub day: the Master Job card and the manifest never fail for want of it (Review 2,
-    // minor 9).
-    const arrival = detail ? (detail.masterJob.actualArrival ?? detail.masterJob.estimatedArrival ?? null) : null;
-    const hubDays = arrival
-      ? await coLoadingServiceService.get(sailing.serviceId, companyId).then(
-          (s) => s.hubDays,
-          (err: unknown) => {
-            if (!(err instanceof APIError && err.code === ErrCode.NotFound)) log.warn(err, "Co-Loading: the service's days to the hub could not be read for the Master Job's arrival", { sailingId: sailing.id });
-            return null;
-          },
-        )
+    // The service, once there is a Master Job: its days to the hub and whether the box is an export one. A service gone
+    // since, or one that cannot be read just now, gives no hub day and no VGM line: the Master Job card and the manifest
+    // never fail for want of it (Review 2, minor 9).
+    const service = detail
+      ? await coLoadingServiceService.get(sailing.serviceId, companyId).catch((err: unknown) => {
+          if (!(err instanceof APIError && err.code === ErrCode.NotFound)) log.warn(err, "Co-Loading: the sailing's service could not be read for its Master Job card: no hub day, no VGM line", { sailingId: sailing.id });
+          return null;
+        })
       : null;
+    // Once the carrier's ETA or the ATA is on the Master Job, the sailing shows it, the hub day worked out
+    // from it as from a planned ETA (Test Council S2-12).
+    const arrival = detail ? (detail.masterJob.actualArrival ?? detail.masterJob.estimatedArrival ?? null) : null;
+    const hubDays = arrival ? (service?.hubDays ?? null) : null;
+    // "VGM sent" as the warehouse marked it on the boxes it made from the Master Job (Test Council S5-Q4 (b)), read with
+    // the card: only an export box has one, and only a company working in Warehouse Concept has real boxes there.
+    const vgm = detail && service?.direction === "export" ? await warehouseVgmOf(detail.masterJob.id, role) : null;
     return {
       masterJob: detail && {
         id: detail.masterJob.id,
@@ -83,6 +90,7 @@ class CoLoadingMasterJobService {
         estimatedArrival: detail.masterJob.estimatedArrival ?? null,
         actualArrival: detail.masterJob.actualArrival ?? null,
         availableAtHub: arrival && typeof hubDays === "number" ? hubDayOf(arrival, hubDays) : null,
+        ...(vgm?.shown ? { vgm: { boxes: vgm.boxes } } : {}),
       },
       shipments: masterJobRows(shipments, detail ? detail.masterJob.id : null),
     };
@@ -126,7 +134,7 @@ class CoLoadingMasterJobService {
     const facts = factsForMasterJob(sailing, made);
     if (Object.keys(facts).length > 0) await masterJobService.update(made.id, actor.companyID, facts, actor.userID);
     await masterJobService.linkShipments(made.id, actor.companyID, ids, actor.userID);
-    return this.get(sailing.id, actor.companyID);
+    return this.get(sailing.id, actor.companyID, actor.role);
   }
 
   /**
@@ -149,16 +157,16 @@ class CoLoadingMasterJobService {
       if (isUniqueViolation(err) && constraintOf(err) === ONE_SAILING_PER_MASTER_JOB) throw APIError.failedPrecondition(`${found.mczNumber} was made the Master Job of another sailing meanwhile: nothing was linked.`);
       throw err;
     }
-    return this.get(sailing.id, actor.companyID);
+    return this.get(sailing.id, actor.companyID, actor.role);
   }
 
   /** Takes the Master Job off the sailing. The Master Job and its shipments stay as they are. */
   async unlink(id: string, actor: Actor): Promise<SailingMasterJob> {
     const sailing = await this.open(id, actor);
-    if (!sailing.masterJobId) return this.get(sailing.id, actor.companyID);
+    if (!sailing.masterJobId) return this.get(sailing.id, actor.companyID, actor.role);
     const was = (await masterJobRepository.mczNumbersByIds([sailing.masterJobId], actor.companyID)).get(sailing.masterJobId) ?? "";
     await repo.clearMasterJob(sailing.id, actor.companyID, was, { id: actor.userID, name: await userNameOf(actor.userID) });
-    return this.get(sailing.id, actor.companyID);
+    return this.get(sailing.id, actor.companyID, actor.role);
   }
 
   /** Puts more of the sailing's shipments on its Master Job, by the Master Job's own rules, all or none checked first. */
@@ -168,7 +176,7 @@ class CoLoadingMasterJobService {
     if (!masterJob) throw APIError.failedPrecondition("This sailing has no Master Job yet.");
     const ids = await this.checkedIds(sailing.id, shipmentIds, masterJob.id, actor);
     await masterJobService.linkShipments(masterJob.id, actor.companyID, ids, actor.userID);
-    return this.get(sailing.id, actor.companyID);
+    return this.get(sailing.id, actor.companyID, actor.role);
   }
 }
 

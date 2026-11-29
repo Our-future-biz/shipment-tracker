@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import type { interfaces } from "@/lib/api/client";
-import { afterSailingLogWrite, afterStageRefused, CO_LOADING_KEY, invalidateAfterSailingLinks, sailingKey, shipmentSailingKind } from "./useCoLoadingServices";
+import { afterInvoicesIn, afterMark, invalidateCoLoadingScreening, afterSailingLogWrite, afterSailingNotices, afterShipmentSailingWrite, afterStageRefused, CO_LOADING_KEY, invalidateAfterSailingLinks, sailingKey, shipmentSailingKind } from "./useCoLoadingServices";
 import { afterCustomerNotice } from "./useShipmentTracking";
 import { invalidateAfterMasterJobLink } from "./useShipments";
 
@@ -72,6 +72,61 @@ describe("what is read of a sailing (Council Outlay 14)", () => {
     expect(stale(sailingKey("s1", "departure"))).toBe(true);
     expect(stale(preview)).toBe(true);
     expect(stale(sailingKey("s2", "utilization"))).toBe(false);
+  });
+
+  it("a Loaded or Short-shipped mark reads again the shipments and the Master Jobs it writes onto, asked to leave the Master Job or not; another mark the sailing only", () => {
+    const keys = [sailingKey("s1", "utilization"), sailingKey("s1", "notices"), ["shipments", "list"], ["master-jobs", "list"], ["master-job-tracking", "m1"]];
+    // Short-shipped on a sailing that has left takes back what the box gave a house in no Master Job, its ATD too, unasked.
+    for (const state of ["loaded", "short_shipped"]) {
+      const { qc, stale } = holding(keys);
+      void afterMark(qc, "s1", state);
+      for (const key of keys) expect(stale(key), `${state}: ${key.join("/")}`).toBe(true);
+    }
+    for (const state of ["booked", "in_hub"]) {
+      const { qc, stale } = holding(keys);
+      void afterMark(qc, "s1", state);
+      expect(stale(sailingKey("s1", "utilization"))).toBe(true);
+      expect(stale(sailingKey("s1", "notices"))).toBe(true);
+      expect(stale(["shipments", "list"])).toBe(false);
+      expect(stale(["master-jobs", "list"])).toBe(false);
+    }
+  });
+
+  it("a link, a move or a removal from a shipment's page reads again Co-Loading, the shipments and the Master Jobs it may take the shipment off", () => {
+    const keys = [sailingKey("s1", "utilization"), sailingKey("s2", "master-job"), [...CO_LOADING_KEY, "board"], ["shipments", "list"], ["master-jobs", "list"], ["master-job-tracking", "m1"]];
+    const { qc, stale } = holding(keys);
+    void afterShipmentSailingWrite(qc);
+    for (const key of keys) expect(stale(key), key.join("/")).toBe(true);
+  });
+
+  it("customer notices recorded on a sailing keep its list as saved, and read again the shipments' Tracking and the customers' Communication log", () => {
+    const { qc, stale } = holding([["shipment-tracking", "x1"], ["customer-notes", "c1"], sailingKey("s1", "log")]);
+    const notices = { sailed: [], rolled: [] } as unknown as interfaces.SailingCustomerNotices;
+    void afterSailingNotices(qc, "s1", notices);
+    expect(qc.getQueryData(sailingKey("s1", "notices"))).toBe(notices);
+    expect(stale(["shipment-tracking", "x1"])).toBe(true);
+    expect(stale(["customer-notes", "c1"])).toBe(true);
+    expect(stale(sailingKey("s1", "log"))).toBe(false);
+  });
+
+  it("\"All invoices are in\" reads again every month's accrual list and every view of the sailing, not another sailing's", () => {
+    const { qc, stale } = holding([[...CO_LOADING_KEY, "accruals", "2026-10"], [...CO_LOADING_KEY, "accruals", "2026-11"], sailingKey("s1", "earnings"), sailingKey("s2", "earnings")]);
+    void afterInvoicesIn(qc, "s1");
+    expect(stale([...CO_LOADING_KEY, "accruals", "2026-10"])).toBe(true);
+    expect(stale([...CO_LOADING_KEY, "accruals", "2026-11"])).toBe(true);
+    expect(stale(sailingKey("s1", "earnings"))).toBe(true);
+    expect(stale(sailingKey("s2", "earnings"))).toBe(false);
+  });
+
+  it("a screening recorded reads again Co-Loading's marks and the shipments Link shipments offers, whose rows carry it (Test Council S2-Q2)", () => {
+    const picker = ["shipments", "sailing-picker", "ISHA", ""];
+    const { qc, stale } = holding([[...CO_LOADING_KEY, "board"], [...CO_LOADING_KEY, "of-shipment", "x1", "ISHA||"], sailingKey("s1", "screening"), picker, ["shipments", "list"]]);
+    void invalidateCoLoadingScreening(qc);
+    expect(stale([...CO_LOADING_KEY, "board"])).toBe(true);
+    expect(stale([...CO_LOADING_KEY, "of-shipment", "x1", "ISHA||"])).toBe(true);
+    expect(stale(sailingKey("s1", "screening"))).toBe(true);
+    expect(stale(picker)).toBe(true);
+    expect(stale(["shipments", "list"])).toBe(false);
   });
 
   it("knows a shipment's kind for its sailing's read the same on the header and in a dialog of the page", () => {

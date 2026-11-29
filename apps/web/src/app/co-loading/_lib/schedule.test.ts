@@ -42,8 +42,9 @@ describe("the schedule", () => {
     expect(s).toEqual({
       title: "Import from Shanghai — sailing schedule",
       route: "Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)",
+      rowRoutes: false,
       madeOn: "26.11.2026",
-      rows: [{ sailing: "WEEK 50", cutoff: "01.12.2026", departure: "10.12.2026", eta: "21.12.2026", atHub: "24.12.2026" }],
+      rows: [{ sailing: "WEEK 50", route: "Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)", cutoff: "01.12.2026", departure: "10.12.2026", eta: "21.12.2026", atHub: "24.12.2026" }],
     });
     expect(scheduleText(s).split("\n")).toEqual([
       "Import from Shanghai — sailing schedule",
@@ -57,6 +58,23 @@ describe("the schedule", () => {
     expect(scheduleText(scheduleOf("X", [], today, fmt))).toContain("No sailing open for booking at the moment.");
     expect(scheduleFileName("Import from Shanghai", today)).toBe("Import_from_Shanghai_schedule_2026-11-26");
     expect(buildSchedulePdf(s).getNumberOfPages()).toBe(1);
+  });
+
+  it("says the route once when every sailing takes it, else on each row - never the first sailing's over the others", () => {
+    const same = scheduleOf("X", [sailing("WEEK 50", "2026-12-10"), sailing("WEEK 51", "2026-12-17")], today, fmt);
+    expect(same.route).toBe("Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)");
+    expect(same.rowRoutes).toBe(false);
+    expect(scheduleText(same)).toContain("\nWEEK 51: cut-off");
+
+    const differ = scheduleOf("X", [sailing("WEEK 50", "2026-12-10"), sailing("WEEK 51", "2026-12-17", { pod: "Rotterdam (NLRTM)" })], today, fmt);
+    expect(differ.route).toBe("");
+    expect(differ.rowRoutes).toBe(true);
+    expect(differ.rows.map((r) => r.route)).toEqual(["Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)", "Shanghai (CNSHA) → Rotterdam (NLRTM) → Praha (CZPRG)"]);
+    const lines = scheduleText(differ).split("\n");
+    expect(lines.slice(0, 2)).toEqual(["X — sailing schedule", "As of 26.11.2026"]);
+    expect(lines).toContain("WEEK 50 (Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)): cut-off 01.12.2026, departure 10.12.2026, ETA 21.12.2026, available at the hub 24.12.2026");
+    expect(lines).toContain("WEEK 51 (Shanghai (CNSHA) → Rotterdam (NLRTM) → Praha (CZPRG)): cut-off 01.12.2026, departure 17.12.2026, ETA 21.12.2026, available at the hub 24.12.2026");
+    expect(buildSchedulePdf(differ).getNumberOfPages()).toBe(1);
   });
 
   it("says the sailings are being read, or could not be read, never 'no sailing open' before it knows (Test Council S2-10)", () => {

@@ -3,7 +3,8 @@ import { fontFile } from "@/lib/pdfFonts";
 import { SCHEDULE_NOTE, type Schedule } from "./schedule";
 
 // The schedule to send as a PDF (Owl Council 2, S11): A4 upright, the service and route on top, one
-// row per sailing. Made in the browser; in a face with Czech letters when its files load.
+// row per sailing - each with its own route under it when the sailings take different ones. Made in
+// the browser; in a face with Czech letters when its files load.
 
 const PAGE_W = 210;
 const MARGIN = 15;
@@ -58,6 +59,12 @@ export function buildSchedulePdf(s: Schedule, fonts?: { regular: string; bold: s
   }
   for (const r of s.rows) {
     [r.sailing, r.cutoff, r.departure, r.eta, r.atHub].forEach((v, i) => doc.text(doc.splitTextToSize(clean(v), WIDTHS[i]! - 3)[0] ?? "", xs[i]! + 2, y + 6));
+    if (s.rowRoutes && r.route) {
+      font("normal", 7.5, MUTED);
+      doc.text(doc.splitTextToSize(clean(r.route), WIDTH - 4)[0] ?? "", MARGIN + 2, y + 10.5);
+      font("normal", 9.5);
+      y += 4;
+    }
     y += 9;
     doc.setDrawColor(LINE);
     doc.setLineWidth(0.15);

@@ -67,8 +67,8 @@ describe("the measured figures and storage in the Warehouse column", () => {
   });
 
   it("says storage past free time, or nothing", () => {
-    expect(storageWords({ storage: { chargeableDays: 9, estimatedCzk: 1980 } })).toBe("Storage 9 days past free time (est. CZK 1,980)");
-    expect(storageWords({ storage: { chargeableDays: 1, estimatedCzk: 120 } })).toBe("Storage 1 day past free time (est. CZK 120)");
+    expect(storageWords({ storage: { chargeableDays: 9, estimatedCzk: 1980 } })).toBe("Storage 9 days past free time (est. 1,980 CZK)");
+    expect(storageWords({ storage: { chargeableDays: 1, estimatedCzk: 120 } })).toBe("Storage 1 day past free time (est. 120 CZK)");
     expect(storageWords({ storage: null })).toBeNull();
   });
 });

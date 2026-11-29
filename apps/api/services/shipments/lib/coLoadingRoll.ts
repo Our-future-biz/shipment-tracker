@@ -4,6 +4,7 @@
 // Here: what the one who moves may ask for with it, what came of it in words, and the line that
 // tells the shipment's people. And "Departed": what its Actual Departure is written to. Pure.
 
+import { isRealYmd } from "../../../lib/businessDate";
 import { userByEmail, type CompanyUser } from "../../../lib/personPick";
 import type { ContainerLine } from "../interfaces/interfaces";
 import { notMarked } from "./coLoadingLoadState";
@@ -97,6 +98,8 @@ export interface RollSailing {
   departureDate: string | null;
   cutoffDate: string | null;
   etaPort: string | null;
+  /** Its service's transit days could not be read: no ETA is known, which is not the same as none worked out. */
+  transitUnread?: boolean;
 }
 
 /**
@@ -226,9 +229,14 @@ export function rollWrite(shipment: RolledShipment, old: { sailing: RollSailing;
         continue;
       }
       const mine = now.get(field);
-      if (!filled(mine)) continue;
-      if (oldOnes.some((o) => filled(o) && o === mine)) set(field, null, label, "cleared");
-      else stale.push(`its ${label} ${dayWords(mine)} was kept: ${field === "estimatedArrival" ? "the new sailing's service has no transit days" : "the new sailing has none"}`);
+      // Its service's transit days could not be read: the new ETA is not known - not "none" - and is said so.
+      const unread = field === "estimatedArrival" && next.transitUnread === true;
+      if (filled(mine) && oldOnes.some((o) => filled(o) && o === mine)) set(field, null, label, "cleared");
+      else if (filled(mine)) {
+        stale.push(`its ${label} ${dayWords(mine)} was kept: ${field !== "estimatedArrival" ? "the new sailing has none" : unread ? "the new sailing's service's transit days could not be read" : "the new sailing's service has no transit days"}`);
+        continue;
+      }
+      if (unread) stale.push("no ETA of the new sailing was written: its service's transit days could not be read");
     }
   }
 
@@ -464,13 +472,13 @@ export function notSailedWords(h: { place: NotSailedPlace; sailing?: string }): 
 
 /**
  * Why this Actual Departure cannot be written with this stage, or null: it goes with a stage the
- * sailing leaves by - Departed, Arrived or Devanned (Test Council S1-12) - is a day (YYYY-MM-DD),
- * and is not after `today`: a sailing has not left on a day still to come. Whether the change
+ * sailing leaves by - Departed, Arrived or Devanned (Test Council S1-12) - is a day that exists
+ * (YYYY-MM-DD; 31.02. is none, and would reach the database as an error), and is not after `today`: a sailing has not left on a day still to come. Whether the change
  * really makes the sailing leave is judged on it under its lock.
  */
 export function actualDepartureRefusal(stage: string, actualDeparture: string, today: string): string | null {
   if (!stageHasLeft(stage)) return "The actual departure is written when the sailing leaves: set it to Departed, Arrived or Devanned.";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(actualDeparture) || Number.isNaN(Date.parse(`${actualDeparture}T00:00:00Z`))) return "The actual departure is not a date.";
+  if (!isRealYmd(actualDeparture)) return "The actual departure is not a date.";
   if (actualDeparture > today) return "The actual departure cannot be after today.";
   return null;
 }

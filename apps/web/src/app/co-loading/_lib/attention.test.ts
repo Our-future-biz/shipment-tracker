@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byCutoff, freeWords, linkScreeningWarning, sailingAttention, serviceAttention, shipmentScreeningMark, shipmentScreeningMarks, waterAttention } from "./attention";
+import { byCutoff, freeWords, linkScreeningWarning, sailingAttention, serviceAttention, shipmentScreeningMark, shipmentScreeningMarks, tickedScreeningRead, tickedScreenings, waterAttention } from "./attention";
 
 const TODAY = "2026-11-24";
 const meter = (pct: number, state: "room" | "nearly_full" | "over" | "beyond" = "room") => ({ pct, state });
@@ -149,6 +149,27 @@ describe("a shipment's screening where people decide (Test Council S2-Q2)", () =
     expect(linkScreeningWarning([{ jobNumber: "CZLCL2" }], false)).toMatchObject({ tone: "amber", text: expect.stringContaining("could not be read") });
     expect(linkScreeningWarning([], false)).toBeNull();
     expect(linkScreeningWarning([{ jobNumber: "CZLCL2", screening: { parties: [], hits: 0, unscreened: 0 } }], true)).toBeNull();
+  });
+
+  it("judges a ticked shipment by its screening as read now, else as read when it was ticked - a tick outlives a new search", () => {
+    const clear = { parties: [], hits: 0, unscreened: 0 };
+    const kept = { s1: { jobNumber: "CZLCL1", screening: clear }, s2: { jobNumber: "CZLCL2", screening: matched } };
+    // s1 is listed by the search now, and matched since; s2 is not listed: kept as ticked; s3 was never seen.
+    expect(tickedScreenings(["s1", "s2", "s3"], new Map([["s1", matched]]), kept)).toEqual([
+      { jobNumber: "CZLCL1", screening: matched },
+      { jobNumber: "CZLCL2", screening: matched },
+      { jobNumber: "s3", screening: null },
+    ]);
+    expect(linkScreeningWarning(tickedScreenings(["s2"], new Map(), kept), true)?.tone).toBe("red");
+  });
+
+  it("knows the ticked shipments' screening only when each came with one read from the Customer Database (Test Council S2-15)", () => {
+    const clear = { parties: [], hits: 0, unscreened: 0 };
+    expect(tickedScreeningRead([{ screening: { ...clear, read: true } }, { screening: clear }])).toBe(true);
+    expect(tickedScreeningRead([{ screening: { ...clear, read: true } }, { screening: { ...clear, read: false } }])).toBe(false);
+    // Left out by the list: not known, which is not "all clear".
+    expect(tickedScreeningRead([{ screening: null }])).toBe(false);
+    expect(linkScreeningWarning([{ jobNumber: "CZLCL2", screening: { ...clear, read: false } }], tickedScreeningRead([{ screening: { ...clear, read: false } }]))?.tone).toBe("amber");
   });
 
   it("keeps a match known for a name typed by hand red on the shipment's page while the Customer Database cannot be read, beside 'not read' (Review 2, minor 8)", () => {

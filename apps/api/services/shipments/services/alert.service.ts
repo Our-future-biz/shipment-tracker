@@ -1,7 +1,7 @@
 import { APIError } from "encore.dev/api";
 import { iso } from "../../../lib/db/serialize";
 import { userEmailOf } from "../../../lib/companyUsers";
-import type { CustomsVerdictNotice, RemeasureInformedItem, RemeasureSource } from "../interfaces/interfaces";
+import type { CustomsVerdictNotice, RemeasureFigures, RemeasureInformedItem, RemeasureSource } from "../interfaces/interfaces";
 import { companyUsers } from "../../../lib/companyUsers";
 import { REMEASURE_CUSTOMER_TOLD, REMEASURE_INFORMED, chargeKindOf, differenceText, informedSource, informedTolerance, remeasureVerdict } from "../lib/remeasureNotice";
 import { judgedCharge, matchesNow, type ShownCargo } from "../lib/remeasureMatch";
@@ -105,6 +105,16 @@ class AlertService {
         nowMatches: matchesNow(shown, r.newValue, chargeNow),
       };
     });
+  }
+
+  /**
+   * The newest time `source` informed Operations of a remeasurement of the shipment, with the shipment's figures as
+   * they were then (the warehouse's proof sheet prints them as "Declared as told", Test Council S4-09); null when it
+   * never did. Read from the same list as the Alerts tab.
+   */
+  async remeasureToldLast(shipmentId: string, companyId: string, source: RemeasureSource): Promise<{ informedAt: string; shipment: RemeasureFigures } | null> {
+    const newest = (await this.remeasureInformed(shipmentId, companyId)).filter((i) => i.source === source).sort((a, b) => b.informedAt.localeCompare(a.informedAt))[0];
+    return newest ? { informedAt: newest.informedAt, shipment: newest.shipment } : null;
   }
 
   /**

@@ -84,6 +84,16 @@ describe("who fills the box (S12)", () => {
     ]);
   });
 
+  it("leaves a box that most likely never sailed out before the last eight are picked (Test Council S2-07)", () => {
+    const eight = Array.from({ length: 8 }, (_, i) => ({ departureDate: `2026-0${i + 1}-10`, stage: "departed", rows: [row(`C${i}`, 1)] }));
+    // The newest one is a blank box: never set to Departed, nothing counted on it (a cancelled shipment is not counted).
+    const blank = { departureDate: "2026-11-20", stage: "open", rows: [row("Gone", 5, false)] };
+    const got = serviceFillers([...eight, blank], today);
+    expect(got).toMatchObject({ sailings: 8, from: "2026-01-10", to: "2026-08-10" });
+    // One with cargo on it that left by its date counts, stage or not.
+    expect(serviceFillers([...eight, { ...blank, rows: [row("Alfa", 2)] }], today)).toMatchObject({ sailings: 8, from: "2026-02-10", to: "2026-11-20" });
+  });
+
   it("counts only the last eight sailings", () => {
     const many = Array.from({ length: 10 }, (_, i) => sailing(`2026-0${(i % 9) + 1}-1${i % 2}`, [row(`C${i}`, 1)]));
     expect(serviceFillers(many, today).sailings).toBe(8);

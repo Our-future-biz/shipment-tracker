@@ -21,6 +21,8 @@ export interface ScheduleSailing {
 
 export interface ScheduleRow {
   sailing: string;
+  /** Its own route: "Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)". */
+  route: string;
   cutoff: string;
   departure: string;
   eta: string;
@@ -29,8 +31,13 @@ export interface ScheduleRow {
 
 export interface Schedule {
   title: string;
-  /** "Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)", from the next sailing; "" with none. */
+  /**
+   * The route every sailing listed takes, said once on top: "Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)".
+   * "" when they differ - then each row says its own (`rowRoutes`) - or with no sailing.
+   */
   route: string;
+  /** The sailings take different routes: each row says its own, and nothing is said on top. */
+  rowRoutes: boolean;
   /** The day it was made, as the app writes dates. */
   madeOn: string;
   rows: ScheduleRow[];
@@ -48,15 +55,24 @@ export function bookableSailings<S extends ScheduleSailing>(sailings: readonly S
     .slice(0, count);
 }
 
+const routeOf = (s: ScheduleSailing): string => [s.pol, s.pod, s.hub].filter(Boolean).join(" → ");
+
+/**
+ * The schedule of a service's bookable sailings. A sailing's ports are its own (Edit sailing changes them): one route on
+ * top only when every sailing listed takes it - else each row names its own, never the first sailing's over the others.
+ */
 export function scheduleOf(serviceName: string, sailings: readonly ScheduleSailing[], today: string, fmt: (d: string) => string): Schedule {
   const next = bookableSailings(sailings, today);
-  const first = next[0];
+  const routes = next.map(routeOf);
+  const rowRoutes = new Set(routes).size > 1;
   return {
     title: `${serviceName} — sailing schedule`,
-    route: first ? [first.pol, first.pod, first.hub].filter(Boolean).join(" → ") : "",
+    route: rowRoutes ? "" : (routes[0] ?? ""),
+    rowRoutes,
     madeOn: fmt(today),
-    rows: next.map((s) => ({
+    rows: next.map((s, i) => ({
       sailing: sailingTitle(s),
+      route: routes[i] ?? "",
       cutoff: s.cutoffDate ? fmt(s.cutoffDate) : "—",
       departure: fmt(s.departureDate!),
       eta: s.etaPort ? fmt(s.etaPort) : "—",
@@ -84,7 +100,7 @@ export function scheduleView(read: { isLoading: boolean; isError: boolean }, sch
 export function scheduleText(s: Schedule): string {
   const lines = [s.title, ...(s.route ? [s.route] : []), `As of ${s.madeOn}`, ""];
   if (!s.rows.length) lines.push("No sailing open for booking at the moment.");
-  for (const r of s.rows) lines.push(`${r.sailing}: cut-off ${r.cutoff}, departure ${r.departure}, ETA ${r.eta}, available at the hub ${r.atHub}`);
+  for (const r of s.rows) lines.push(`${r.sailing}${s.rowRoutes && r.route ? ` (${r.route})` : ""}: cut-off ${r.cutoff}, departure ${r.departure}, ETA ${r.eta}, available at the hub ${r.atHub}`);
   lines.push("", SCHEDULE_NOTE);
   return lines.join("\n");
 }

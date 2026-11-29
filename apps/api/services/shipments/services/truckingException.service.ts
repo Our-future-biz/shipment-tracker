@@ -1,31 +1,9 @@
 import { APIError } from "encore.dev/api";
 import type { Actor } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
+import type { TruckingExceptionToJob, TruckingExceptionToJobResult } from "../interfaces/interfaces";
 import { claimService } from "./claim.service";
 import { commentService } from "./comment.service";
-
-/** An exception recorded on a Trucking consignment of the job (Owl Council 3, S5). */
-export interface TruckingExceptionToJob {
-  shipmentId: string;
-  exceptionId: string;
-  /** DAMAGE | SHORTAGE | OVERAGE | FAILED_DELIVERY | WAITING_TIME | REDELIVERY | NO_SHOW | OTHER */
-  kind: string;
-  /** A failed delivery's reason: REFUSED_DAMAGED (the goods were refused as damaged) opens a claim as a damage does */
-  failedReason: string | null;
-  label: string;
-  consignmentRef: string;
-  pieces: number | null;
-  note: string;
-}
-
-export interface TruckingExceptionToJobResult {
-  /** false when the job was told before (a send repeated) */
-  posted: boolean;
-  /** A damage or shortage: the job's cargo claim it opened or was added to; null for none. */
-  claimId: string | null;
-  /** true when that claim was opened by this exception, false when it is the job's open one */
-  claimOpened: boolean;
-}
 
 export const TRUCKING_EXCEPTION_KINDS = ["DAMAGE", "SHORTAGE", "OVERAGE", "FAILED_DELIVERY", "WAITING_TIME", "REDELIVERY", "NO_SHOW", "OTHER"];
 

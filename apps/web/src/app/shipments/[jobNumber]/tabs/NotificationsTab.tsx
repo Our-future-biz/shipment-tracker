@@ -7,7 +7,7 @@ import { MessageOutlined, PaperClipOutlined, RightOutlined } from "@ant-design/i
 import { apiFileUrl } from "@/lib/api";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import type { ShipmentItem } from "@/hooks/useShipments";
-import { remeasureSettled, useShipmentAlerts, type RemeasureInformed } from "@/hooks/useShipmentAlerts";
+import { customerToldWords, remeasureSettled, useShipmentAlerts, type RemeasureInformed } from "@/hooks/useShipmentAlerts";
 import { useCanSeeWarehouseConcept } from "@/hooks/useWarehouseMode";
 import { remeasurementHref } from "@/app/warehouse-concept/_components/remeasurementLinks";
 import { CountChip, SectionCard } from "@/components/SectionCard";
@@ -30,7 +30,7 @@ interface NotificationsTabProps {
 // Warehouse Concept for a remeasurement of its own.
 // Beside them, Notifications: the shipment's chat messages.
 export function NotificationsTab({ shipment, onOpen }: NotificationsTabProps) {
-  const { alerts: reviewed, remeasured, isLoading, isError } = useShipmentAlerts(shipment.id);
+  const { alerts: reviewed, remeasured, toTellId, isLoading, isError } = useShipmentAlerts(shipment.id);
   // Both kinds in one list, newest first.
   const items = [
     ...reviewed.map((doc) => ({ kind: "customs" as const, at: doc.customsReviewedAt, doc })),
@@ -52,7 +52,7 @@ export function NotificationsTab({ shipment, onOpen }: NotificationsTabProps) {
             {items.map((item) =>
               item.kind === "remeasured" ? (
                 <li key={`r-${item.r.id}`}>
-                  <RemeasuredAlert informed={item.r} shipmentId={shipment.id} onOpen={() => onOpen("cargo")} />
+                  <RemeasuredAlert informed={item.r} toTellId={toTellId} shipmentId={shipment.id} onOpen={() => onOpen("cargo")} />
                 </li>
               ) : (
                 <li key={item.doc.id}>
@@ -101,7 +101,7 @@ const OPEN_IN = "shrink-0 flex items-center gap-1.5 text-[13px] font-semibold te
 // Concept keeps its remeasured lines to itself (a prototype with its own database): Cargo Details
 // neither shows nor accepts them, so its alert leads to Warehouse Concept's Remeasurement for those
 // who see the concept modules, and for everyone else only says where the lines are.
-function RemeasuredAlert({ informed, shipmentId, onOpen }: { informed: RemeasureInformed; shipmentId: string; onOpen: () => void }) {
+function RemeasuredAlert({ informed, toTellId, shipmentId, onOpen }: { informed: RemeasureInformed; toTellId: string | null; shipmentId: string; onOpen: () => void }) {
   // A superadmin, or anybody of a company switched to Warehouse Concept (Owl Council 2, M6).
   const { allowed: canSeeConcepts } = useCanSeeWarehouseConcept();
   const fromConcept = informed.source === "warehouseConcept";
@@ -113,6 +113,8 @@ function RemeasuredAlert({ informed, shipmentId, onOpen }: { informed: Remeasure
     : informed.nowMatches
       ? `${against === "declared" ? "The shipment" : "Cargo Details"} matches it now`
       : "";
+  // Whether the customer has heard of it (Owl Council 2, S5): told from Costs Breakdown or Issue invoice, which offer the newest difference only.
+  const told = customerToldWords(informed, toTellId, formatDateTime);
   const content = (
     <>
       <span
@@ -131,12 +133,7 @@ function RemeasuredAlert({ informed, shipmentId, onOpen }: { informed: Remeasure
           {[`${against} ${figures(informed.shipment)} → ${figures(informed.remeasured)}`, informed.informedBy, formatDateTime(informed.informedAt)].filter(Boolean).join(" · ")}
         </span>
         {settledText && <span className="block text-[12px] font-medium text-emerald-700">{settledText}</span>}
-        {/* Whether the customer has heard of it (Owl Council 2, S5); told from Costs Breakdown or Issue invoice. */}
-        <span className={`block text-[12px] font-medium ${informed.customerToldAt ? "text-emerald-700" : "text-amber-700"}`}>
-          {informed.customerToldAt
-            ? `Customer told on ${formatDateTime(informed.customerToldAt)}${informed.customerToldBy ? ` by ${informed.customerToldBy}` : ""}`
-            : "Customer not told yet — the notice to copy is on Costs Breakdown"}
-        </span>
+        <span className={`block text-[12px] font-medium ${told.tone === "green" ? "text-emerald-700" : told.tone === "amber" ? "text-amber-700" : "text-slate-500"}`}>{told.text}</span>
       </span>
     </>
   );

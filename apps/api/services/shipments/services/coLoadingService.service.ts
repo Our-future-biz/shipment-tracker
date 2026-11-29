@@ -1,4 +1,5 @@
 import { APIError } from "encore.dev/api";
+import { isRealYmd } from "../../../lib/businessDate";
 import { isUniqueViolation } from "../../../lib/db/errors";
 import { isUuid } from "../../../lib/uuid";
 import type { CoLoadingServiceItem, CoLoadingSettings, ServiceMoney } from "../interfaces/interfaces";
@@ -84,7 +85,8 @@ class CoLoadingServiceService {
    * be linked by hand.
    */
   async saveWaitingFrom(waitingFrom: string | null, actor: { userID: string; companyID: string; role: string }): Promise<CoLoadingSettings> {
-    if (waitingFrom !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(waitingFrom) || Number.isNaN(Date.parse(`${waitingFrom}T00:00:00Z`)))) throw APIError.invalidArgument("The day the waiting lists count from is not a date.");
+    // A day that exists: 2026-02-31 would reach the database as an error, not this sentence.
+    if (waitingFrom !== null && !isRealYmd(waitingFrom)) throw APIError.invalidArgument("The day the waiting lists count from is not a date.");
     await coLoadingSettingRepository.saveWaitingFrom(actor.companyID, waitingFrom, actor.userID, await this.planningVolumePct(actor.companyID));
     return this.settings(actor.companyID, actor.role);
   }

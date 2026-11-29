@@ -6,7 +6,7 @@ const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const who = vi.hoisted(() => ({ role: "user" }));
 const roll = vi.hoisted(() => ({ move: vi.fn(), link: vi.fn(), remove: vi.fn(), mark: vi.fn() }));
 const departure = vi.hoisted(() => ({ setStage: vi.fn(), preview: vi.fn() }));
-const service = vi.hoisted(() => ({ earnings: vi.fn(), profits: vi.fn(), saveBoxCosts: vi.fn(), setInvoicesIn: vi.fn(), boxCostChanges: vi.fn(), utilization: vi.fn(), page: vi.fn(), list: vi.fn(), setDetails: vi.fn(), linkShipments: vi.fn() }));
+const service = vi.hoisted(() => ({ earnings: vi.fn(), profits: vi.fn(), saveBoxCosts: vi.fn(), setInvoicesIn: vi.fn(), boxCostChanges: vi.fn(), accruals: vi.fn(), utilization: vi.fn(), page: vi.fn(), list: vi.fn(), setDetails: vi.fn(), linkShipments: vi.fn() }));
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: COMPANY, role: who.role }) }));
 // The copy to shipments goes through the shipment service, which needs the database: a stand-in keeps this file to the controller.
@@ -35,6 +35,8 @@ const MANAGERS_ONLY: [keyof typeof controller, keyof typeof service, Record<stri
   // A manager's "All invoices are in" of a box cost (Review 2 money M2).
   ["coLoadingSailingInvoicesIn", "setInvoicesIn", { kind: "ocean", confirmed: true, invoiced: [{ currency: "USD", amount: 1300 }] }],
   ["coLoadingSailingBoxCostChanges", "boxCostChanges", {}],
+  // The month-end accrual list (Owl Council 2, F10).
+  ["coLoadingAccruals", "accruals", { month: "2026-11" }],
 ];
 
 describe("a sailing's money, asked for over the API", () => {
@@ -94,7 +96,7 @@ describe("a sailing's money, asked for over the API", () => {
     await call("coLoadingSailingUtilization");
     expect(service.page).toHaveBeenCalledWith("s1", COMPANY);
     expect(service.list).toHaveBeenCalledWith("s1", COMPANY);
-    expect(service.utilization).toHaveBeenCalledWith("s1", COMPANY);
+    expect(service.utilization).toHaveBeenCalledWith("s1", COMPANY, "user");
   });
 
   it("hands the shipments to link on as sent: more than 200 are refused by the request's MaxLen, never cut short here", async () => {

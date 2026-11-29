@@ -1,4 +1,5 @@
 import { APIError } from "encore.dev/api";
+import log from "encore.dev/log";
 import { isRealYmd } from "../../../lib/businessDate";
 import { companyUsers, userEmailOf } from "../../../lib/companyUsers";
 import { iso } from "../../../lib/db/serialize";
@@ -151,6 +152,7 @@ const truckingState = (r: ShipmentClaimRecord): TruckingClaimState => ({
   claimAmount: r.claimAmount === null || r.claimAmount === undefined || r.claimAmount === "" ? null : Number(r.claimAmount),
   claimCurrency: r.claimCurrency,
   deleted: !!r.deletedAt,
+  decisionByUserId: r.decisionByUserId ?? null,
 });
 
 const fact = (r: ShipmentClaimRecord): CostClaimFact => ({
@@ -358,6 +360,8 @@ class ClaimService {
     if (existing.truckingExceptionId && !isDetailsManager(actor.role) && changesClaimDecision(existing, data)) {
       throw APIError.permissionDenied(TRUCKING_CLAIM_REFUSAL);
     }
+    // Who changed it is kept: Trucking refuses that manager the approval of the haulier's full payment.
+    if (existing.truckingExceptionId && changesClaimDecision(existing, data)) data.decisionByUserId = actor.userID || null;
     const after = { ...existing, ...data } as ShipmentClaimRecord;
     if (existing.kind === "cargo") checkCargoState(after);
     // The status decides whether the stamps move.
@@ -390,7 +394,7 @@ class ClaimService {
     await liveShipment(shipmentId, actor.companyID);
     if (!isUuid(id)) throw APIError.notFound("Claim not found");
     await shipmentClaimRepository.inTransaction(async (tx) => {
-      const deleted = await shipmentClaimRepository.deleteClaim(id, shipmentId, actor.companyID, tx);
+      const deleted = await shipmentClaimRepository.deleteClaim(id, shipmentId, actor.companyID, tx, actor.userID || undefined);
       if (!deleted) throw APIError.notFound("Claim not found");
       await recordAndSync(tx, actor, shipmentId, [{ field: CLAIM_HISTORY.deleted, oldValue: claimSummary(deleted), newValue: null }]);
     });
@@ -440,8 +444,16 @@ class ClaimService {
     const [open] = await shipmentClaimRepository.openCargoClaimsByShipmentIds(actor.companyID, [shipment.id]);
     if (open) return { claimId: open.id, opened: false };
     if (told) return null;
-    // The Person in Charge by its user id, else by its e-mail (an old value may carry a name after it).
-    const users = await companyUsers().catch(() => []);
+    // The Person in Charge by its user id, else by its e-mail (an old value may carry a name after it). Read before
+    // anything is written: a claim opened while the users could not be read would stay nobody's for good, as a
+    // send repeated finds it opened and changes nothing - so nothing is opened, and Trucking sends it again.
+    let users: Awaited<ReturnType<typeof companyUsers>>;
+    try {
+      users = await companyUsers();
+    } catch (err) {
+      log.warn(err, "Trucking cargo claim: the company's users could not be read for its owner; nothing was opened", { shipmentId: shipment.id, exceptionId });
+      throw APIError.unavailable("The company's users could not be read to give the cargo claim its owner: nothing was opened. Trucking sends the exception again.");
+    }
     const picId = (shipment.personInChargeUserId ?? "").toLowerCase();
     const picEmail = shipment.personInCharge.split(" — ")[0]!.trim().toLowerCase();
     const owner = (picId && users.find((u) => u.id.toLowerCase() === picId)) || (picEmail ? users.find((u) => u.email.toLowerCase() === picEmail) : undefined);
@@ -450,6 +462,10 @@ class ClaimService {
         // Looked for once more with the job locked (Test Council S12-14): another damage of the same job recorded
         // at the same moment may have opened the job's cargo claim since the read above - this one joins it.
         const meanwhile = await shipmentClaimRepository.openCargoClaimUnderJobLock(actor.companyID, shipment.id, tx);
+        // The one opened meanwhile may be this exception's own - the same delivery sent twice at once: it opened it,
+        // and the answer says so whichever delivery comes second.
+        const mine = meanwhile ? await shipmentClaimRepository.byTruckingCargoException(actor.companyID, exceptionId, tx) : null;
+        if (mine) return { claimId: mine.id, opened: true };
         if (meanwhile) return { claimId: meanwhile.id, opened: false };
         const created = await shipmentClaimRepository.insertClaim(
           actor.companyID,
@@ -475,6 +491,15 @@ class ClaimService {
       if (!same) throw err;
       return { claimId: same.id, opened: true };
     }
+  }
+
+  /**
+   * Of these shipments, those with a claim still open, of either kind (Warehouse Concept's retention, Review 5 M3: a
+   * driver's evidence is erased for every shipment not returned here). Ids that are no ids are left out.
+   */
+  async shipmentsWithOpenClaims(companyId: string, shipmentIds: readonly string[]): Promise<string[]> {
+    const ids = [...new Set(shipmentIds.filter(isUuid))];
+    return ids.length ? shipmentClaimRepository.shipmentIdsWithOpenClaims(companyId, ids) : [];
   }
 
   /** Where the claims Trucking filed from these exceptions stand (a deleted one says so); one not filed (yet) is left out. */

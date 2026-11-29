@@ -4,6 +4,7 @@ import { boxCostsOf, type BoxCostStored, type BoxRates } from "../lib/coLoadingB
 import { boxBooked } from "../lib/coLoadingBooked";
 import { accrualDayIn, accrualDayOf, accrualRow, accrualWindow, dayAfter, daySetToLeave, lookBackFrom, monthAccruals, type AccrualSailing } from "../lib/coLoadingAccruals";
 import { boxNeverSailed, serviceMonths, type MonthSailing } from "../lib/coLoadingMonths";
+import { invoicesInRefusal } from "../lib/coLoadingInvoicesIn";
 
 // The month-end accrual list (Owl Council 2, F10) as the Test Council's fixes left it: what is invoiced is the
 // carrier's invoice on the sailing's Master Job (S2-01), each box cost is judged by itself and a difference is
@@ -190,10 +191,18 @@ describe("a box that never sailed (Test Council S2-07)", () => {
       rolled: 4,
       rolledTold: 4,
     });
-    const left = [{ stage: "open", departureDate: "2026-11-06" }, { stage: "departed", departureDate: "2026-11-13" }];
+    const left = [{ stage: "open", departureDate: "2026-11-06", countedShipments: 0 }, { stage: "departed", departureDate: "2026-11-13" }];
     const view = serviceMonths([sailed("blank", "open", 0), { ...sailed("w46", "departed", 3), departureDate: "2026-11-13" }], left, "2026-11-26");
     expect(view.months).toMatchObject([{ month: "2026-11", sailings: 1, boxes: 1, rolled: 4 }]);
     expect(view).toMatchObject({ sailingsLeft: 1, notSailed: 1 });
+  });
+
+  it("is not counted toward the eight sailings that left when it lies before the months shown either", () => {
+    // Eight left by their stage, and a blank box of two years ago left only by its date: seven real ones and the blank were "eight".
+    const departed = Array.from({ length: 7 }, (_, i) => ({ stage: "departed", departureDate: `2026-0${i + 1}-10` }));
+    const view = serviceMonths([], [...departed, { stage: "open", departureDate: "2024-10-04", countedShipments: 0 }, { stage: "open", departureDate: "2024-10-11", countedShipments: 2 }], "2026-11-26");
+    expect(view).toMatchObject({ sailingsLeft: 8, enough: true });
+    expect(serviceMonths([], [...departed, { stage: "open", departureDate: "2024-10-04", countedShipments: 0 }], "2026-11-26")).toMatchObject({ sailingsLeft: 7, enough: false });
   });
 });
 
@@ -458,5 +467,60 @@ describe("a box to check (Review 2 money minors 1, 2, 3)", () => {
     const box = boxCostsOf(1, PILOT, RATES, "2026-11-03");
     const booked = boxBooked(box, { id: null, lines: [], leftOut: "not_read" }, [], RATES);
     expect(accrualRow(sailing("WEEK 49", {}, { earnings: { moneyKnown: true, totals: { shipments: 3 }, boxCosts: box, booked } as unknown as SailingEarnings }))).toMatchObject({ group: "not_read", toAccrue: null, masterJobLeftOut: "not_read" });
+  });
+});
+
+// A supplier invoice booked on a house while the Master Job holds only an estimate of that cost was not counted: the
+// whole estimate was accrued again, and the box said "nothing booked".
+describe("a house's invoice of a cost the Master Job holds an estimate of (Review 2 money minor 1)", () => {
+  const BOX = [cost("origin", 0, "CZK"), cost("ocean", 2000, "EUR"), cost("destination", 9000, "CZK")];
+  const DESTINATION_IN = line("destination", 9000, "CZK", true);
+
+  it("counts toward what is invoiced and is set against that estimate: 1,700 EUR in, 300 EUR to accrue", () => {
+    const row = accrualRow(sailing("WEEK 47", { stored: BOX, masterJob: [line("ocean", 2000, "EUR"), DESTINATION_IN], own: [line("ocean", 1700, "EUR", true)] }))!;
+    expect(row.group).toBe("part_booked");
+    const ocean = row.costs.find((c) => c.kind === "ocean")!;
+    expect(ocean).toMatchObject({ state: "part", booked: [{ currency: "EUR", amount: 1700 }], ownInvoiced: [{ currency: "EUR", amount: 1700 }] });
+    expect(row.amounts.find((a) => a.currency === "EUR")).toEqual({ currency: "EUR", estimate: 2000, booked: 1700, onExpected: 0, toAccrue: 300 });
+    // Counted toward the invoices, so not named again as maybe entered twice.
+    expect(row.alsoOwn).toEqual([]);
+  });
+
+  it("is set against the Master Job's estimate still left when the Master Job is partly invoiced too", () => {
+    const row = accrualRow(sailing("WEEK 47", { stored: BOX, masterJob: [line("ocean", 1000, "EUR", true), line("ocean", 1000, "EUR"), DESTINATION_IN], own: [line("ocean", 700, "EUR", true)] }))!;
+    expect(row.costs.find((c) => c.kind === "ocean")).toMatchObject({ state: "part", booked: [{ currency: "EUR", amount: 1700 }] });
+    expect(row.amounts.find((a) => a.currency === "EUR")).toMatchObject({ booked: 1700, toAccrue: 300 });
+  });
+
+  it("covering all the Master Job still estimated, leaves nothing to accrue, and the box to be checked", () => {
+    const row = accrualRow(sailing("WEEK 47", { stored: BOX, masterJob: [line("ocean", 2000, "EUR"), DESTINATION_IN], own: [line("ocean", 2000, "EUR", true)] }))!;
+    expect(row).toMatchObject({ group: "to_check", toAccrue: { czk: 0, eur: 0 } });
+    expect(row.costs.find((c) => c.kind === "ocean")).toMatchObject({ state: "invoiced", booked: [{ currency: "EUR", amount: 2000 }], ownInvoiced: [{ currency: "EUR", amount: 2000 }] });
+  });
+});
+
+// A box invoiced in full partly through a house's own line was "to check" for good: carried on every later month's list
+// for 24 months, and the tick that would settle it refused as "nothing more is accrued".
+describe("a box invoiced in full partly through a house's own line, on later months' lists (Review money M3)", () => {
+  const TWO = [1, 2].flatMap((no) => [cost("origin", 0, "CZK", no), cost("ocean", 1850, "USD", no), cost("destination", 9000, "CZK", no)]);
+  const october = { day: { date: "2026-10-21", basis: "arrival" as const } };
+  const week40 = (ticks: { kind: "ocean"; invoiced: { currency: string; amount: number }[]; byName: string; at: string }[]) => {
+    const box = boxCostsOf(2, TWO, RATES, "2026-10-03");
+    const booked = boxBooked(box, { id: "mj-40", lines: [line("ocean", 1850, "USD", true), line("destination", 18000, "CZK", true)] }, [line("ocean", 1850, "USD", true)], RATES, ticks);
+    return sailing("WEEK 40", {}, { ...october, containers: 2, earnings: { moneyKnown: true, totals: { shipments: 3 }, boxCosts: box, booked } as unknown as SailingEarnings });
+  };
+  const earlier = (...sailings: AccrualSailing[]) => ({ from: "2024-11-01", sailings, olderNotLookedAt: 0 });
+
+  it("is carried to be checked until a manager ticks \"All invoices are in\" with its invoices; then it leaves the later lists", () => {
+    const open = monthAccruals("2026-11", MONTH, [], earlier(week40([])));
+    expect(open.rows).toMatchObject([{ name: "WEEK 40", group: "to_check", fromMonth: "2026-10" }]);
+    // The tick is offered on that cost: it is what settles the look.
+    const ocean = week40([]).earnings.booked!.costs.find((c) => c.kind === "ocean")!;
+    expect(ocean).toMatchObject({ state: "invoiced", booked: [{ currency: "USD", amount: 3700 }], ownInvoiced: [{ currency: "USD", amount: 1850 }] });
+    expect(invoicesInRefusal(ocean, true)).toBeNull();
+    const ticked = week40([{ kind: "ocean", invoiced: [{ currency: "USD", amount: 3700 }], byName: "Jana Nová", at: "2026-11-27T09:00:00.000Z" }]);
+    expect(monthAccruals("2026-11", MONTH, [], earlier(ticked))).toMatchObject({ rows: [], earlier: { boxes: 0 } });
+    // Its own month lists it for the record, the tick shown.
+    expect(accrualRow(ticked)).toMatchObject({ group: "differs" });
   });
 });

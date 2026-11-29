@@ -76,7 +76,11 @@ vi.mock("../../repositories/commercialInvoice.repository", () => ({
   commercialInvoiceRepository: { listByShipmentId: vi.fn(async () => []), listByShipmentIds: vi.fn(), replaceForShipment: vi.fn() },
 }));
 vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
-vi.mock("../../services/coLoadingSailing.service", () => ({ coLoadingSailingService: { shipmentDeleted: vi.fn(), cargoChanged: vi.fn(), sailingsOfShipments: vi.fn(async () => new Map()) } }));
+// The Co-Loading service a Sea LCL quote names (Owl Council 2, L2): asked only for such a quote.
+vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: { get: vi.fn() } }));
+vi.mock("../../services/coLoadingSailing.service", () => ({
+  coLoadingSailingService: { shipmentDeleted: vi.fn(), cargoChanged: vi.fn(), sailingsOfShipments: vi.fn(async () => new Map()), partiesScreeningOf: vi.fn(async () => ({ read: true, byShipment: new Map() })) },
+}));
 vi.mock("../../services/quoteLinks.service", () => ({ quoteLinksService: { syncReference: vi.fn(), markDirty: vi.fn() } }));
 vi.mock("../../services/shipmentEvents.service", () => ({ deliverShipmentEvents: vi.fn(async () => ({ sent: 1, retry: 0, failed: 0 })) }));
 vi.mock("../../repositories/shipmentReleaseOverride.repository", () => ({ shipmentReleaseOverrideRepository: { create: vi.fn() } }));
@@ -85,7 +89,7 @@ vi.mock("../../repositories/shipmentReleaseRequest.repository", () => ({ shipmen
 vi.mock("../../repositories/shipmentPushOutbox.repository", () => ({ shipmentPushOutboxRepository: { enqueue: vi.fn(), claimDue: vi.fn(), markSent: vi.fn(), markRetry: vi.fn(), markFailed: vi.fn() } }));
 
 import log from "encore.dev/log";
-import { auth, customers, holidays, invoicing, quotes, warehouse } from "~encore/clients";
+import { auth, customers, holidays, invoicing, quotes, warehouse, warehouseConcept } from "~encore/clients";
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import type { QuoteSyncResult } from "../../interfaces/interfaces";
 import { cargoDimensionRepository } from "../../repositories/cargoDimension.repository";
@@ -102,6 +106,7 @@ import { shipmentTaskRepository } from "../../repositories/shipmentTask.reposito
 import { shipmentTrackingEventRepository } from "../../repositories/shipmentTrackingEvent.repository";
 import { quoteLinksService } from "../../services/quoteLinks.service";
 import { coLoadingSailingService } from "../../services/coLoadingSailing.service";
+import { coLoadingServiceService } from "../../services/coLoadingService.service";
 import { LATE_CHARGE_IDS_KEPT_MS, shipmentService } from "../../services/shipment.service";
 import { shipmentPartiesChanged } from "../../topics";
 import { RELEASED_BEFORE_RECEIVED } from "../../lib/shipmentEditRule";
@@ -391,6 +396,30 @@ describe("create from a quote", () => {
     expect(salesQuoteGet).toHaveBeenCalledWith({ quoteNumber: `${REF}-2` });
     expect(repository.createFromQuote.mock.calls[0]![1]).toBe(`${REF}-2`);
     expect(importQuote).toHaveBeenCalledWith({ shipmentId: SHIPMENT, quoteNumber: `${REF}-2`, target: "both" });
+  });
+
+  // The Sea LCL booking was created with no Service Name whenever the screen had not read the Co-Loading services yet.
+  it("gives a booking from a Sea LCL quote the Service Name of the Co-Loading service the quote names", async () => {
+    const SERVICE_ID = "55555555-5555-4555-8555-555555555555";
+    salesQuoteGet.mockResolvedValue(quote({ data: { serviceType: "Sea LCL", coLoadingServiceId: SERVICE_ID } }));
+    vi.mocked(coLoadingServiceService.get).mockResolvedValue({ id: SERVICE_ID, serviceName: " ISHA ", closedAt: null } as never);
+    await fromQuote();
+    expect(coLoadingServiceService.get).toHaveBeenCalledWith(SERVICE_ID, COMPANY);
+    expect(repository.createFromQuote.mock.calls[0]![2]).toMatchObject({ serviceName: "ISHA" });
+    // A Service Name the request gives stays; a closed service, or one the company does not have, gives none.
+    await fromQuote({ serviceName: "ESHA" });
+    expect(repository.createFromQuote.mock.calls[1]![2]).toMatchObject({ serviceName: "ESHA" });
+    vi.mocked(coLoadingServiceService.get).mockResolvedValue({ id: SERVICE_ID, serviceName: "ISHA", closedAt: "2026-11-20T10:00:00.000Z" } as never);
+    await fromQuote();
+    expect(repository.createFromQuote.mock.calls[2]![2]).not.toHaveProperty("serviceName");
+    vi.mocked(coLoadingServiceService.get).mockRejectedValue(APIError.notFound("Service not found"));
+    await fromQuote();
+    expect(repository.createFromQuote.mock.calls[3]![2]).not.toHaveProperty("serviceName");
+    // Another kind of quote names no service: nothing is asked.
+    vi.mocked(coLoadingServiceService.get).mockClear();
+    salesQuoteGet.mockResolvedValue(quote({ data: { serviceType: "Sea FCL", coLoadingServiceId: SERVICE_ID } }));
+    await fromQuote();
+    expect(coLoadingServiceService.get).not.toHaveBeenCalled();
   });
 
   it("keeps a Sales Person the request names itself, and leaves it empty for a quote nobody owns", async () => {
@@ -2634,6 +2663,38 @@ describe("list", () => {
     expect(masterJobRepository.getByIdForCompany).not.toHaveBeenCalled();
     // A master job the query doesn't find (deleted meanwhile, another company's) names none.
     expect(data.map((s) => s.masterJobMczNumber)).toEqual(["MCZ00000007", "MCZ00000007", null, null]);
+  });
+
+  // Test Council S2-Q2: Link shipments asked the screening of its candidates in a second request per search.
+  it("carries the parties' screening on the shipments on no sailing - what Link shipments offers - and on no other list", async () => {
+    page([row({ id: "s-1" }), row({ id: "s-2" })]);
+    const hit = { read: true, parties: [], unscreened: 0, hits: 1 };
+    vi.mocked(coLoadingSailingService.partiesScreeningOf).mockResolvedValue({ read: true, byShipment: new Map([["s-1", hit]]) });
+    const { data } = await shipmentService.list(COMPANY, { ...filters, sailing: "none", serviceName: "ISHA" });
+    expect(coLoadingSailingService.partiesScreeningOf).toHaveBeenCalledWith(["s-1", "s-2"], COMPANY);
+    expect(data.map((s) => s.screening)).toEqual([hit, { read: true, parties: [], unscreened: 0, hits: 0 }]);
+    vi.mocked(coLoadingSailingService.partiesScreeningOf).mockClear();
+    const other = await shipmentService.list(COMPANY, { ...filters, sailing: "waiting", serviceName: "ISHA" });
+    expect(other.data.every((s) => !("screening" in s))).toBe(true);
+    expect(coLoadingSailingService.partiesScreeningOf).not.toHaveBeenCalled();
+  });
+
+  // Review of Test Council system-26: the Warehouse pages asked Warehouse Concept which of their jobs it holds in a
+  // second request from the browser, after the list.
+  it("carries on a Warehouse page's list which jobs are positions in Warehouse Concept - not known when it can't be asked", async () => {
+    page([row({ id: "s-1" }), row({ id: "s-2" })]);
+    const asked = vi.mocked(warehouseConcept._internalSwitchedJobs);
+    asked.mockResolvedValue({ shipmentIds: ["s-2"], today: "2026-12-01" });
+    const { data } = await shipmentService.list(COMPANY, { ...filters, warehouse: "stock" });
+    expect(asked).toHaveBeenCalledWith({ shipmentIds: ["s-1", "s-2"] });
+    expect(data.map((s) => s.inWarehouseConcept)).toEqual([false, true]);
+    asked.mockRejectedValueOnce(new Error("down"));
+    const unknown = await shipmentService.list(COMPANY, { ...filters, warehouse: "in" });
+    expect(unknown.data.map((s) => "inWarehouseConcept" in s)).toEqual([false, false]);
+    asked.mockClear();
+    const plain = await shipmentService.list(COMPANY, filters);
+    expect(plain.data.every((s) => !("inWarehouseConcept" in s))).toBe(true);
+    expect(asked).not.toHaveBeenCalled();
   });
 });
 

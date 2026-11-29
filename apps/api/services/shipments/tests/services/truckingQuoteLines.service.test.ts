@@ -2,14 +2,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The quote lines Trucking's own lines replaced, written into the job's history (Review 3, M1): one line each, as
 // the user whose change caused it, and never twice. Run against stand-ins for the two repositories.
-const audit = vi.hoisted(() => ({ rows: [] as { field: string; oldValue: string | null; newValue: string | null; userId: string }[] }));
+const audit = vi.hoisted(() => ({ rows: [] as { companyId: string; shipmentId: string; field: string; oldValue: string | null; newValue: string | null; userId: string }[] }));
 const jobs = vi.hoisted(() => ({ getByIdForCompany: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: jobs }));
+// The stand-in writes as the repository's one turn under its lock does: each line once, by its old value.
 vi.mock("../../repositories/shipmentAudit.repository", () => ({
   shipmentAuditRepository: {
-    hasValue: vi.fn(async (_c: string, _s: string, field: string, oldValue: string) => audit.rows.some((r) => r.field === field && r.oldValue === oldValue)),
-    create: vi.fn(async (row: (typeof audit.rows)[number]) => void audit.rows.push(row)),
+    createEachOnce: vi.fn(async (companyId: string, shipmentId: string, field: string, lines: { userId: string; oldValue: string; newValue: string | null }[]) => {
+      let written = 0;
+      for (const line of lines) {
+        if (audit.rows.some((r) => r.field === field && r.oldValue === line.oldValue)) continue;
+        audit.rows.push({ companyId, shipmentId, field, ...line });
+        written++;
+      }
+      return written;
+    }),
   },
 }));
 

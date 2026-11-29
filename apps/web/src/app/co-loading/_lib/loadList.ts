@@ -227,6 +227,18 @@ export const loadListFileName = (title: string): string =>
 export const manifestNotReady = (masterJob: { answered: boolean; failed: boolean }): string | null =>
   masterJob.answered ? null : masterJob.failed ? "the sailing's Master Job could not be read" : "reading the sailing's Master Job…";
 
+/** What the load list menu makes (Owl Council 2, A8, L12 / C8): the load list or the manifest, as a PDF or a CSV file. */
+export type LoadListKind = "pdf" | "csv" | "manifestPdf" | "manifestCsv";
+
+const isManifest = (kind: LoadListKind): boolean => kind === "manifestPdf" || kind === "manifestCsv";
+
+/** Why this file cannot be made yet, or null: a manifest waits for the Master Job's read (manifestNotReady), a load list for nothing. */
+export const listUnready = (kind: LoadListKind, masterJob: { answered: boolean; failed: boolean }): string | null => (isManifest(kind) ? manifestNotReady(masterJob) : null);
+
+/** A file the browser could not make, named as the one asked for: it is made in the browser, so there are no server's words to show. */
+export const listFailedWords = (kind: LoadListKind): string =>
+  `The ${isManifest(kind) ? "manifest's" : "load list's"} ${kind === "pdf" || kind === "manifestPdf" ? "PDF" : "CSV file"} could not be made. Try again.`;
+
 /** A sailing's Master Job as the manifest reads it: its Master B/L, booking and containers with the shipments on each. */
 export interface ManifestMasterJob {
   mczNumber: string;

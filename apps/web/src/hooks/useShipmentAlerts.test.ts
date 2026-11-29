@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { QueryClient } from "@tanstack/react-query";
-import { alertReadKey, markReadOptions, newAlertCount, remeasureSettled, remeasureToTell, shipmentAlerts, type RemeasureInformed } from "./useShipmentAlerts";
+import { alertReadKey, customerToldWords, markReadOptions, newAlertCount, remeasureSettled, remeasureToTell, shipmentAlerts, type RemeasureInformed } from "./useShipmentAlerts";
 import type { AttachmentItem } from "@/hooks/useShipmentAttachments";
 
 vi.mock("@/lib/api", () => ({ api: { shipments: { alertMarkRead: vi.fn(async () => ({ ok: true })) } } }));
@@ -77,5 +77,23 @@ describe("the remeasurement the customer has to hear of", () => {
     // A newest entry that could not be judged does not hide an older difference.
     expect(remeasureToTell([entry("old", "2026-11-20T09:00:00Z", "differs"), entry("new", "2026-11-22T09:00:00Z", "unknown")])?.id).toBe("old");
     expect(remeasureToTell([])).toBeNull();
+  });
+});
+
+// Review of system-26: every alert not told pointed at Costs Breakdown, which offers the notice for the newest difference only.
+describe("whether the customer heard of a remeasurement, on its alert", () => {
+  const fmt = (iso: string) => iso.slice(0, 10);
+  const entry = (id: string, told: string | null = null, by = "") => ({ id, customerToldAt: told, customerToldBy: by });
+
+  it("points at Costs Breakdown's notice only on the entry Costs Breakdown offers it for", () => {
+    expect(customerToldWords(entry("new"), "new", fmt)).toEqual({ text: "Customer not told yet — the notice to copy is on Costs Breakdown", tone: "amber" });
+    expect(customerToldWords(entry("old"), "new", fmt)).toEqual({ text: "Customer not told — a later remeasurement replaced this one", tone: "slate" });
+    // A newer remeasurement within tolerance: Costs Breakdown offers none.
+    expect(customerToldWords(entry("old"), null, fmt).text).toBe("Customer not told — a later remeasurement replaced this one");
+  });
+
+  it("says who told the customer and when, offered or not", () => {
+    expect(customerToldWords(entry("old", "2026-11-21T10:00:00Z", "Eva"), "new", fmt)).toEqual({ text: "Customer told on 2026-11-21 by Eva", tone: "green" });
+    expect(customerToldWords(entry("new", "2026-11-22T10:00:00Z"), "new", fmt).text).toBe("Customer told on 2026-11-22");
   });
 });

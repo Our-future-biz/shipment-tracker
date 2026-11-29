@@ -244,19 +244,21 @@ class CommentService {
   /**
    * An exception recorded in Trucking (Owl Council 3, S5) in the shipment's chat as the one who recorded it,
    * tagging the Person in Charge, the Holiday Cover and the Sales Person - so it shows under their bell - and a
-   * line in the shipment's history that carries the exception's id: a send repeated posts nothing more. False
-   * when it was told before.
+   * line in the shipment's history that carries the exception's id: a send repeated posts nothing more, and two
+   * deliveries at the same moment post one line - looked for again and written under one lock of the id, as the
+   * warehouse's notice is. False when it was told before.
    */
   async postTruckingExceptionNotice(shipmentId: string, companyId: string, authorId: string, e: TruckingExceptionFacts, exceptionId: string): Promise<boolean> {
     const shipment = await shipmentService.get(shipmentId, companyId);
     if (await this.truckingExceptionTold(shipmentId, companyId, exceptionId)) return false;
     const notice = truckingExceptionNotice(shipment, await companyUsers(), e, authorId);
-    await shipmentCommentRepository.createWithHistory(
+    const written = await shipmentCommentRepository.createWithHistoryOnce(
       companyId,
       { shipmentId, authorId, message: notice.message, mentionedUserIds: notice.tagged.map((u) => u.id) },
       () => ({ field: TRUCKING_EXCEPTION_TOLD, oldValue: exceptionId, newValue: `${e.label}${e.pieces ? ` ${e.pieces} colli` : ""} on ${e.consignmentRef}` }),
+      { field: TRUCKING_EXCEPTION_TOLD, key: exceptionId },
     );
-    return true;
+    return !!written;
   }
 
   /**

@@ -1,7 +1,7 @@
 import { api } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
-import type { SailingScreening, ShipmentsScreening } from "../lib/coLoadingScreening";
+import type { SailingScreening } from "../lib/coLoadingScreening";
 import { coLoadingPartyScreeningService } from "../services/coLoadingPartyScreening.service";
 import { coLoadingSailingService } from "../services/coLoadingSailing.service";
 
@@ -28,14 +28,5 @@ export const coLoadingSailingScreeningRecord = api(
     const actor = getAuthData()!;
     await coLoadingPartyScreeningService.recordTyped(id, actor.companyID, { userID: actor.userID, role: actor.role }, { name, result, lists, note });
     return coLoadingSailingService.screening(id, actor.companyID);
-  },
-);
-
-// The sanctions screening of these shipments' parties (Test Council S2-Q2): beside each shipment Link
-// shipments offers, before it goes in a box, and on a shipment's own page. For everyone: no money.
-export const coLoadingShipmentsScreening = api(
-  { expose: true, auth: true, method: "POST", path: "/co-loading/screening-of-shipments" },
-  async ({ shipmentIds }: { shipmentIds: string[] & MaxLen<200> }): Promise<ShipmentsScreening> => {
-    return coLoadingPartyScreeningService.ofShipments(shipmentIds, getAuthData()!.companyID);
   },
 );

@@ -23,8 +23,8 @@ interface RemeasureNoticeRequest {
 /**
  * Internal API of the warehouse services: their Inform Operations posts "Cargo has been remeasured
  * by the warehouse" to the shipment's chat as the user clicking, tagging the shipment's Person in
- * Charge and Holiday Cover (resolved here). Called inside the transaction that records the time,
- * so a notice that fails records nothing.
+ * Charge and Holiday Cover - and its Sales Person when the figures differ (resolved here). Called
+ * inside the transaction that records the time, so a notice that fails records nothing.
  */
 export const _internalShipmentRemeasureNotice = api(
   { expose: false, auth: true, method: "POST", path: "/internal/shipments/:shipmentId/remeasure-notice" },

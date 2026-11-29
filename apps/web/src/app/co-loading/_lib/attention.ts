@@ -56,11 +56,13 @@ const screeningHitFlag = (s: AttentionSailing): AttentionFlag[] => [
 const unscreenedFlag = (s: AttentionSailing): AttentionFlag[] =>
   (s.screening?.unscreened ?? 0) > 0 ? [{ key: "screening", tone: "amber", text: `${many(s.screening!.unscreened, "party", "parties")} not screened` }] : [];
 
-/** A shipment's parties' screening as the server judges it (Test Council S2-Q2). */
+/** A shipment's parties' screening as the server judges it (Test Council S2-Q2), carried on the read that shows the shipment. */
 export interface ShipmentScreening {
   parties: { name: string; customerId: string | null; roles: string[]; state: string }[];
   unscreened: number;
   hits: number;
+  /** False when the Customer Database could not be read: only the matches recorded for names typed by hand are known then. */
+  read?: boolean;
 }
 
 /** A screening mark beside a shipment: a few words, a tone, and the parties it is about. */
@@ -102,6 +104,22 @@ export function shipmentScreeningMark(s: ShipmentScreening | null | undefined): 
 export function shipmentScreeningMarks(s: ShipmentScreening | null | undefined, read: boolean): { known: ScreeningMark | null; notRead: boolean } {
   return { known: shipmentScreeningMark(s && !read ? { ...s, unscreened: 0 } : s), notRead: !read };
 }
+
+/**
+ * The ticked shipments as Link shipments judges their screening (Test Council S2-Q2): each by its screening as read now,
+ * else as read when it was ticked - a tick stays through a new search that no longer lists it.
+ */
+export const tickedScreenings = (
+  selected: readonly string[],
+  now: ReadonlyMap<string, ShipmentScreening>,
+  kept: Readonly<Record<string, { jobNumber: string; screening: ShipmentScreening | null }>>,
+): { jobNumber: string; screening: ShipmentScreening | null }[] => selected.map((id) => ({ jobNumber: kept[id]?.jobNumber ?? id, screening: now.get(id) ?? kept[id]?.screening ?? null }));
+
+/**
+ * Whether the ticked shipments' screening is known (Test Council S2-15): each came with one, read from the Customer
+ * Database. One left out, or not read, and no mark is no "all clear".
+ */
+export const tickedScreeningRead = (ticked: readonly { screening?: ShipmentScreening | null }[]): boolean => ticked.every((t) => !!t.screening && t.screening.read !== false);
 
 /**
  * What Link shipments says of the ticked shipments' screening (Test Council S2-Q2): the ones carrying

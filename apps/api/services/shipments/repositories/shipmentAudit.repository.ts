@@ -62,6 +62,26 @@ class ShipmentAuditRepository {
   }
 
   /**
+   * Lines of one field another service tells at least once, each kept once by its old value (the quote lines
+   * Trucking's own lines replaced). The look for each and its write happen in one transaction under a lock of the
+   * shipment's field: two deliveries at the same moment would else both find nothing and both write (as
+   * shipmentComment.repository createWithHistoryOnce). How many were written.
+   */
+  async createEachOnce(companyId: string, shipmentId: string, field: string, lines: readonly { userId: string; oldValue: string; newValue: string | null }[]): Promise<number> {
+    if (lines.length === 0) return 0;
+    return db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`shipments-history-once:${companyId}:${shipmentId}:${field}`}))`);
+      let written = 0;
+      for (const line of lines) {
+        if (await this.hasValue(companyId, shipmentId, field, line.oldValue, tx)) continue;
+        await this.create({ companyId, shipmentId, field, ...line }, tx);
+        written++;
+      }
+      return written;
+    });
+  }
+
+  /**
    * The newest change of a field on a shipment, for each ask: one row per shipment and field, all
    * asks in one query. An ask names the fields and the shipments it wants them for, so a field
    * that matters on a few shipments only (how long a waiting status has stood) is not read for

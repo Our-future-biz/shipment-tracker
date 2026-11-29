@@ -16,6 +16,9 @@ vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepos
 vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmentCustomerNoticeRepository: {} }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
 
+// Its parties' screening is the party screening service's (its own repository): a stand-in, nothing screened.
+vi.mock("../../services/coLoadingPartyScreening.service", () => ({ coLoadingPartyScreeningService: { ofShipments: vi.fn(async () => ({ read: true, shipments: [] })) } }));
+
 import { coLoadingSailingService as service } from "../../services/coLoadingSailing.service";
 
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";

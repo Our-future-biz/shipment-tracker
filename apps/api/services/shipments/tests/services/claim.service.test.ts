@@ -26,6 +26,7 @@ const shipments = vi.hoisted(() => ({ mayChangeDetails: vi.fn() }));
 const limits = vi.hoisted(() => ({ of: vi.fn() }));
 const lookup = vi.hoisted(() => ({ userEmailOf: vi.fn(), companyUsers: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
+vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("../../repositories/shipmentClaim.repository", () => ({ shipmentClaimRepository: claims }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: jobs }));
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: history }));
@@ -485,7 +486,7 @@ describe("a claim against a haulier decided in Trucking (Owl Council 3, D15)", (
       { ...costClaim, truckingExceptionId: EXCEPTION, status: "accepted", claimAmount: "900.00", claimCurrency: "CZK", deletedAt: null },
     ]);
     expect(await claimService.truckingClaimStates("c1", [EXCEPTION, EXCEPTION.toUpperCase(), "not-an-id"])).toEqual([
-      { truckingExceptionId: EXCEPTION, claimId: CLAIM, shipmentId: SHIPMENT, status: "accepted", claimAmount: 900, claimCurrency: "CZK", deleted: false },
+      { truckingExceptionId: EXCEPTION, claimId: CLAIM, shipmentId: SHIPMENT, status: "accepted", claimAmount: 900, claimCurrency: "CZK", deleted: false, decisionByUserId: null },
     ]);
     expect(claims.byTruckingExceptions).toHaveBeenCalledWith("c1", [EXCEPTION]);
     expect(await claimService.truckingClaimStates("c1", [])).toEqual([]);
@@ -520,6 +521,24 @@ describe("a claim against a haulier decided in Trucking (Owl Council 3, D15)", (
     await expect(claimService.update(manager, SHIPMENT, CLAIM, { status: "accepted", claimAmount: "900.00" })).resolves.toMatchObject({ status: "accepted", claimAmount: "900.00" });
     expect(lines()).toEqual([expect.objectContaining({ field: "claimStatus", userId: USER })]);
     await expect(claimService.update(manager, SHIPMENT, CLAIM, { status: "withdrawn" })).resolves.toMatchObject({ status: "withdrawn" });
+  });
+
+  // Review of system-26: one manager gave a claim up here and approved the haulier's full payment in Trucking alone.
+  it("keeps who changed its decision - its status or amount, or deleted it - and says so to Trucking (S7-02)", async () => {
+    claims.findClaim.mockResolvedValue(filed);
+    await claimService.update(manager, SHIPMENT, CLAIM, { claimAmount: "600.00" });
+    expect(written()).toMatchObject({ claimAmount: "600.00", decisionByUserId: USER });
+    // Its reason and notes are no decision: nobody is named for them.
+    await claimService.update(manager, SHIPMENT, CLAIM, { note: "Photos sent" });
+    expect(written()).not.toHaveProperty("decisionByUserId");
+    // Nor on a claim Trucking did not raise.
+    claims.findClaim.mockResolvedValue({ ...filed, truckingExceptionId: null });
+    await claimService.update(manager, SHIPMENT, CLAIM, { status: "withdrawn" });
+    expect(written()).not.toHaveProperty("decisionByUserId");
+    await claimService.delete(manager, SHIPMENT, CLAIM);
+    expect(claims.deleteClaim).toHaveBeenCalledWith(CLAIM, SHIPMENT, expect.anything(), expect.anything(), USER);
+    claims.byTruckingExceptions.mockResolvedValue([{ ...filed, deletedAt: new Date(), decisionByUserId: USER }]);
+    expect(await claimService.truckingClaimStates("c1", [EXCEPTION])).toEqual([expect.objectContaining({ deleted: true, decisionByUserId: USER })]);
   });
 
   it("is judged on the claim as it is under the lock: a user's save sending the old amount 'as it is' does not write over a manager's change of the same moment (Review 3)", async () => {
@@ -602,6 +621,26 @@ describe("a damage or shortage recorded in Trucking (Owl Council 3, S5)", () => 
     claims.inTransaction.mockImplementation(async (work: (tx: unknown) => Promise<unknown>) => work(TX));
     await claimService.truckingCargoClaim(operator, input(), false);
     expect(created()).toMatchObject({ ownerUserId: null, ownerName: "" });
+  });
+
+  it("the same exception delivered twice at once: the second finds the claim it opened under the job's lock, and says it opened it", async () => {
+    // Nothing known nor open when first looked; with the job locked, the first delivery's claim is there - this exception's own.
+    claims.openCargoClaimsByShipmentIds.mockResolvedValue([]);
+    claims.openCargoClaimUnderJobLock.mockResolvedValueOnce({ id: CLAIM });
+    claims.byTruckingCargoException.mockResolvedValueOnce(null).mockResolvedValueOnce(claim);
+    expect(await claimService.truckingCargoClaim(operator, input(), false)).toEqual({ claimId: CLAIM, opened: true });
+    expect(claims.byTruckingCargoException).toHaveBeenLastCalledWith("c1", EXCEPTION, TX);
+    expect(claims.insertClaim).not.toHaveBeenCalled();
+  });
+
+  it("opens nothing while the company's users cannot be read: Trucking sends it again, and the claim then gets its owner", async () => {
+    lookup.companyUsers.mockRejectedValue(new Error("auth is down"));
+    await expect(claimService.truckingCargoClaim(operator, input(), false)).rejects.toMatchObject({
+      code: "unavailable",
+      message: "The company's users could not be read to give the cargo claim its owner: nothing was opened. Trucking sends the exception again.",
+    });
+    expect(claims.inTransaction).not.toHaveBeenCalled();
+    expect(claims.insertClaim).not.toHaveBeenCalled();
   });
 
   it("is refused with a bad id or cargo state, or on a job that is gone", async () => {

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentFacts: vi.fn(), peopleOf: vi.fn(), linksForDeparture: vi.fn(), sailingsOf: vi.fn() }));
+const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentFacts: vi.fn(), peopleOf: vi.fn(), linksForDeparture: vi.fn(), sailingsOf: vi.fn(), shipmentsToLink: vi.fn() }));
 const sailings = vi.hoisted(() => ({ moveShipment: vi.fn(), moveShipments: vi.fn(), setStage: vi.fn(), unlinkShipment: vi.fn(), unlinkShipments: vi.fn(), setLoadStates: vi.fn(), linkShipments: vi.fn() }));
 const shipments = vi.hoisted(() => ({ update: vi.fn() }));
 const masterJobs = vi.hoisted(() => ({ unlinkShipment: vi.fn(), update: vi.fn() }));
@@ -25,6 +25,7 @@ vi.mock("../../services/masterJob.service", () => ({ masterJobService: masterJob
 vi.mock("../../services/shipment.service", () => ({ shipmentService: shipments }));
 
 import { APIError } from "encore.dev/api";
+import log from "encore.dev/log";
 import { actualDepartureRefusal, atdToCheckWords, departurePlan, departureTakenBack, notSailedWords, rolledNotice, rollWrite, type DepartureHouse, type DepartureLink, type RolledShipment } from "../../lib/coLoadingRoll";
 import { CONTAINERS_CHANGED } from "../../lib/cargoLinesGuard";
 import { coLoadingDepartureService as departure, coLoadingRollService as service } from "../../services/coLoadingRoll.service";
@@ -131,6 +132,17 @@ describe("a roll with everything asked", () => {
     const [, posted] = chat.post.mock.calls[0] as unknown as [string, { message: string }];
     expect(posted.message).toContain("Taken off it as the old box's: ETD.");
     expect(posted.message).toContain("Check before the customer is told: its ETA 20.12.2026 was kept: the new sailing's service has no transit days.");
+  });
+
+  it("says the service's transit days could not be read, never that it has none, when that read fails - and logs it", async () => {
+    repo.get.mockImplementation(async (id: string) => (id === FROM ? sailing(FROM, "WEEK 51", { departureDate: "2026-12-01" }) : id === TO ? sailing(TO, "MSC BETA", { voyage: "12E", departureDate: "2026-12-08" }) : null));
+    serviceOf.get.mockRejectedValue(new Error("connection reset"));
+    stored.shipment.mockResolvedValue(record(B, { vessel: "MSC BETA", voyage: "12E", estimatedArrival: "2026-12-20", estimatedDeparture: "2026-12-01", closingDate: null, masterBolNumber: "", bookingNumber: "" }));
+    await service.move(FROM, [B], TO, "Late", both, USER, true);
+    const [, posted] = chat.post.mock.calls[0] as unknown as [string, { message: string }];
+    expect(posted.message).toContain("its ETA 20.12.2026 was kept: the new sailing's service's transit days could not be read");
+    expect(posted.message).not.toContain("has no transit days");
+    expect(log.warn).toHaveBeenCalledWith(expect.any(Error), "Co-Loading roll: the service's transit days could not be read", expect.objectContaining({ serviceId: SERVICE }));
   });
 
   it("moves one shipment through the single move, with its own wording of a refusal", async () => {
@@ -392,6 +404,49 @@ describe("a house the warehouse has in a box, or kept behind (Test Council S5-05
     expect(hub.facts).not.toHaveBeenCalled();
   });
 
+  // Fix step 4 promised it: a Loaded link to a sailing that has left gives the house the box's departure all the same.
+  it("refuses a Loaded link to a sailing that has left for a house the warehouse still has, before anything is linked", async () => {
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-20" }));
+    repo.shipmentsToLink.mockResolvedValue([fact(A, "CZLCL00000001"), fact(B, "CZLCL00000002")]);
+    hub.facts.mockResolvedValue(new Map([[B, { shipmentId: B, ref: "WCZ2026112602", box: null, stillAtHub: true }]]));
+    await expect(service.link(FROM, [A, B], USER, "Forgot to link", "loaded")).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "CZLCL00000002 (WCZ2026112602) is still in the warehouse: it was not loaded in the box. Nothing was linked: link it Short-shipped, or to the next sailing - or, if it did leave in the box, have the warehouse stamp the box's gate-out - then link it again.",
+    });
+    expect(hub.facts).toHaveBeenCalledWith([A, B]);
+    expect(sailings.linkShipments).not.toHaveBeenCalled();
+    expect(shipments.update).not.toHaveBeenCalled();
+    // Linked Short-shipped, or to a sailing still to leave (the link keeps no mark then), the warehouse is not asked.
+    hub.facts.mockClear();
+    sailings.linkShipments.mockResolvedValue({ linked: 1 });
+    await service.link(FROM, [B], USER, "Left in Prague", "short_shipped");
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "open" }));
+    await service.link(FROM, [B], USER, undefined, "loaded");
+    expect(hub.facts).not.toHaveBeenCalled();
+    expect(sailings.linkShipments).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses Departed when a Master Job's house on no sailing, said to have sailed in this box, is still in the warehouse", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-26T10:00:00Z") });
+    const G = "00000000-0000-4000-8000-000000000320";
+    const link = (id: string, jobNumber: string, loadState: string) => ({ id, jobNumber, status: "Booked [IMP]", loadState, masterJobId: MCZ, actualDeparture: null, personInCharge: "", holidayCover: "" });
+    repo.linksForDeparture.mockResolvedValue([link(A, "CZLCL00000001", "loaded")]);
+    stored.masterJob.mockResolvedValue({ id: MCZ, mczNumber: "MCZCONSOL00000030", actualDeparture: null });
+    stored.houses.mockResolvedValue([
+      { id: A, jobNumber: "CZLCL00000001", status: "Booked [IMP]", actualDeparture: null, personInCharge: "", holidayCover: "", masterJobId: MCZ },
+      { id: G, jobNumber: "CZLCL00000320", status: "Booked [IMP]", actualDeparture: null, personInCharge: "", holidayCover: "", masterJobId: MCZ },
+    ]);
+    hub.facts.mockResolvedValue(new Map([[G, { shipmentId: G, ref: "WCZ2026112620", box: null, stillAtHub: true }]]));
+    await expect(departure.setStage(FROM, "departed", { markLoaded: false, actualDeparture: "2026-11-25", sailedInBoxIds: [G] }, MANAGER)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "CZLCL00000320 (WCZ2026112620) is still in the warehouse: it was not loaded in the box. Nothing was set: take it off the Master Job instead of saying it sailed in this box - or, if it did leave in the box, have the warehouse stamp the box's gate-out - then set the sailing to Departed.",
+    });
+    expect(hub.facts).toHaveBeenCalledWith([G]);
+    expect(sailings.setStage).not.toHaveBeenCalled();
+    expect(masterJobs.update).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
   it("marks Loaded as before where the warehouse knows nothing of them (a company not switched)", async () => {
     sailings.setLoadStates.mockResolvedValue({ marked: 2 });
     expect(await service.mark(FROM, [A, B], "loaded", false, USER)).toMatchObject({ marked: 2, leftMasterJob: 0 });
@@ -488,6 +543,7 @@ describe("Departed with the actual departure (Owl Council 2, L13; Test Council S
 
   it("refuses a day that is none, one still to come, or one with a stage the sailing does not leave by, before the stage is touched", async () => {
     await expect(departure.setStage(FROM, "departed", input({ actualDeparture: "25.11.2026" }), USER)).rejects.toMatchObject({ code: "invalid_argument", message: "The actual departure is not a date." });
+    await expect(departure.setStage(FROM, "departed", input({ actualDeparture: "2026-02-31" }), USER)).rejects.toMatchObject({ code: "invalid_argument", message: "The actual departure is not a date." });
     await expect(departure.setStage(FROM, "departed", input({ actualDeparture: "2026-11-27" }), USER)).rejects.toMatchObject({ message: "The actual departure cannot be after today." });
     await expect(departure.setStage(FROM, "closed", input(), USER)).rejects.toMatchObject({ message: "The actual departure is written when the sailing leaves: set it to Departed, Arrived or Devanned." });
     expect(sailings.setStage).not.toHaveBeenCalled();

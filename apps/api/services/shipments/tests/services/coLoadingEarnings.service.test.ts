@@ -90,7 +90,11 @@ vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceServ
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async (companyID: string) => ({ userID: "u-system", companyID, role: "user" }) }));
 
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
+// Its parties' screening is the party screening service's (its own repository): a stand-in, nothing screened.
+vi.mock("../../services/coLoadingPartyScreening.service", () => ({ coLoadingPartyScreeningService: { ofShipments: vi.fn(async () => ({ read: true, shipments: [] })) } }));
+
 import { coLoadingSailingService as service } from "../../services/coLoadingSailing.service";
+import { coLoadingPartyScreeningService } from "../../services/coLoadingPartyScreening.service";
 
 // The promises of a sailing's Earnings (Council Review 7, K18), against stand-ins for the database
 // and the other services: who is asked what, what a failed read looks like, who may change what,
@@ -1040,6 +1044,22 @@ describe("a shipment's place in Co-Loading (Council Outlay 14, A1)", () => {
     const place = await service.ofShipment(JOB, COMPANY);
     expect(place.on).toMatchObject({ id: SAILING, vessel: "WEEK 51", serviceLabel: "Import from Shanghai", serviceClosed: false, fill: { shipments: 1, volume: { pct: 13 }, weight: { pct: 7 } } });
     expect(JSON.stringify(place)).not.toMatch(/profit|cost/i);
+  });
+
+  // Test Council S2-Q2: the mark beside the sailing chip came from a second request of the page.
+  it("carries its parties' sanctions screening where Co-Loading is for it, and none where it is not", async () => {
+    const party = { customerId: null, name: "Alfa", roles: ["customer"], jobNumbers: ["CZLCL00000062"], state: "match", screenedAt: "2026-11-20T10:00:00.000Z" };
+    vi.mocked(coLoadingPartyScreeningService.ofShipments).mockResolvedValue({ read: true, shipments: [{ shipmentId: JOB, parties: [party] as never, unscreened: 0, hits: 1 }] });
+    expect((await service.ofShipment(JOB, COMPANY)).screening).toEqual({ read: true, parties: [party], unscreened: 0, hits: 1 });
+    expect(coLoadingPartyScreeningService.ofShipments).toHaveBeenCalledWith([JOB], COMPANY);
+    // The Customer Database not answering is said, not shown as all clear.
+    vi.mocked(coLoadingPartyScreeningService.ofShipments).mockResolvedValue({ read: false, shipments: [] });
+    expect((await service.ofShipment(JOB, COMPANY)).screening).toEqual({ read: false, parties: [], unscreened: 0, hits: 0 });
+    // Co-Loading is not for it: nothing is asked, nothing carried.
+    vi.mocked(coLoadingPartyScreeningService.ofShipments).mockClear();
+    repo.shipmentsToLink.mockResolvedValue([{ ...lcl, serviceName: "Domestic" }]);
+    expect(await service.ofShipment(JOB, COMPANY)).not.toHaveProperty("screening");
+    expect(coLoadingPartyScreeningService.ofShipments).not.toHaveBeenCalled();
   });
 
   it("still shows the sailing of a closed service, and says it is closed", async () => {

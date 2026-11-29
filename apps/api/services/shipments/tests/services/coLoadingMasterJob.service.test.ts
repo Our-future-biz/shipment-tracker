@@ -14,6 +14,9 @@ vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository:
 vi.mock("../../services/masterJob.service", () => ({ masterJobService }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
 vi.mock("../../services/shipment.service", () => ({ shipmentService: shipments }));
+// What the warehouse says of the Master Job's export boxes (Test Council S5-Q4 (b)): nothing, unless a test says so.
+const warehouse = vi.hoisted(() => ({ vgm: vi.fn() }));
+vi.mock("../../services/coLoadingWarehouseFacts", () => ({ warehouseVgmOf: warehouse.vgm }));
 
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import { coLoadingMasterJobService as service } from "../../services/coLoadingMasterJob.service";
@@ -41,6 +44,9 @@ const underLock = (now = sailing()) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // An import service with no transit days, unless a test says otherwise; the warehouse shows nothing.
+  services.get.mockResolvedValue({ id: "svc", direction: "import", transitDays: null, hubDays: null });
+  warehouse.vgm.mockResolvedValue({ shown: false, boxes: [] });
   repo.get.mockResolvedValue(sailing());
   repo.boxShipments.mockResolvedValue([cargo(A, "CZLCL1"), cargo(B, "CZLCL2")]);
   repo.sailingOfMasterJob.mockResolvedValue(null);
@@ -171,8 +177,27 @@ describe("a sailing's Master Job, read", () => {
       { shipmentId: "00000000-0000-4000-8000-0000000003c3", jobNumber: "CZLCL00000320" },
     ]);
     expect(read.masterJob).toMatchObject({ estimatedArrival: null, actualArrival: null, availableAtHub: null });
-    // Nothing to work a hub day out from: the service is not read.
-    expect(services.get).not.toHaveBeenCalled();
+    // Nothing to work a hub day out from: no hub day. The service is read once, for whether the box is an export one.
+    expect(services.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("carries the VGM the warehouse sent on an export sailing's Master Job, read with the card - never for an import one", async () => {
+    repo.get.mockResolvedValue(sailing({ masterJobId: "mj-new" }));
+    masterJobService.get.mockResolvedValue(withDates({}));
+    const box = { number: "MSCU6119027", vgmSent: { kg: 4442, by: "Eva", at: "2026-11-26T13:05:00.000Z" }, sentDiffers: true, gateOutAt: null };
+    warehouse.vgm.mockResolvedValue({ shown: true, boxes: [box] });
+    services.get.mockResolvedValue({ id: "svc", direction: "export", hubDays: null });
+    const read = await service.get(SAILING, COMPANY, "user");
+    expect(read.masterJob!.vgm).toEqual({ boxes: [box] });
+    expect(warehouse.vgm).toHaveBeenCalledWith("mj-new", "user");
+    // Not shown - a company not working in Warehouse Concept, or the warehouse did not answer: left out.
+    warehouse.vgm.mockResolvedValue({ shown: false, boxes: [] });
+    expect((await service.get(SAILING, COMPANY, "user")).masterJob).not.toHaveProperty("vgm");
+    // An import sailing's box has no VGM: the warehouse is not asked.
+    warehouse.vgm.mockClear();
+    services.get.mockResolvedValue({ id: "svc", direction: "import", hubDays: null });
+    expect((await service.get(SAILING, COMPANY, "user")).masterJob).not.toHaveProperty("vgm");
+    expect(warehouse.vgm).not.toHaveBeenCalled();
   });
 
   it("gives the carrier's ETA and the ATA as the Master Job holds them, and the hub day from the ATA - else the ETA - with the service's days to the hub", async () => {

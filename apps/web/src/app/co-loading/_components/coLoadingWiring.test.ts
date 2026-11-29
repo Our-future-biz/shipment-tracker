@@ -21,10 +21,10 @@ describe("the Co-Loading screens' wiring", () => {
     expect(source("EarningsTab.tsx")).not.toMatch(/currency=\{mainCurrency\}/);
   });
 
-  it("says a load list the browser could not make in its own words, not as the server not reached", () => {
+  it("says a load list the browser could not make in its own words (listFailedWords), not as the server not reached", () => {
     const tab = source("SailingShipmentsTab.tsx");
     const makeList = tab.slice(tab.indexOf("const makeList"), tab.indexOf("const message = useMessages()"));
-    expect(makeList).toMatch(/could not be made/);
+    expect(makeList).toMatch(/message\.error\(listFailedWords\(kind\)\)/);
     expect(makeList).not.toMatch(/apiErrorMessage/);
   });
 
@@ -57,5 +57,84 @@ describe("the Co-Loading screens' wiring", () => {
 
   it("says on the board that a sailing set to Departed leaves it too", () => {
     expect(source("SailingsBoard.tsx")).toMatch(/set to Departed/);
+  });
+});
+
+// The screens' own rules are pure helpers in _lib, tested there by what they give (loadState, accruals, screening,
+// attention, loadList, schedule, sailings) and the hooks' refreshes in useCoLoadingServices.test. This app has no
+// component tests, so what is left here is only each screen's call of the helper a past finding was about: a screen
+// that worked the rule out by itself again would not be caught otherwise.
+describe("the Co-Loading screens call the helpers their rules live in", () => {
+  it("Departed's dialog sends, previews and waits by its worked-out plan (Review R1-M2, R1-m4, R1-m10)", () => {
+    const control = source("SailingStageControl.tsx");
+    expect(control).toMatch(/const plan = departurePlan\(\{ sailing, rows, departure, today \}/);
+    expect(control).toMatch(/useSailingDeparture\(sailing\.id, leaving && !!departure && plan\.preview !== null, plan\.preview \?\? \{\}\)/);
+    expect(control).toMatch(/await send\(\{ stage: asked\.stage, \.\.\.plan\.send,/);
+    expect(control).toMatch(/departureChecks\(plan, /);
+    expect(control).toMatch(/disabled=\{leaving && setWaits\}/);
+    expect(control).toMatch(/departureMarksWords\(box \? rows : null, boxFailed\)/);
+    expect(control).toMatch(/const screeningHits = knownScreeningHits\(screening\)/);
+  });
+
+  it("Short-shipped asks about the Master Job by shortShippedAsks, also while its read has not answered (Test Council S1-01)", () => {
+    const tab = source("SailingShipmentsTab.tsx");
+    expect(tab).toMatch(/shortShippedAsks\(\{ answered: !!masterJobData, /);
+    expect(tab).toMatch(/masterJob=\{masterJobData \? \(masterJobData\.masterJob\?\.mczNumber \?\? ""\) : null\}/);
+    expect(source("ShortShippedModal.tsx")).toMatch(/shortShippedWords\(\{ several, masterJob, failed: masterJobFailed \}\)/);
+  });
+
+  it("Linked shipments makes the manifest only once the Master Job is read, and says a link's notes (Test Council S2-13, Review R1-m5)", () => {
+    const tab = source("SailingShipmentsTab.tsx");
+    expect(tab).toMatch(/const manifestUnready = manifestNotReady\(\{ answered: !!masterJobData, failed: masterJobFailed \}\)/);
+    expect(tab).toMatch(/listUnready\(kind, \{ answered: !!masterJobData, failed: masterJobFailed \}\)/);
+    expect(tab).toMatch(/say\(linkWords\(await link\.mutateAsync\(/);
+    // The screening comes with the candidates (Test Council S2-Q2), judged by each ticked one's own read.
+    expect(tab).toMatch(/const ticked = tickedScreenings\(selected, screeningOf, cargoOf\);\s*const screeningWarning = linkScreeningWarning\(ticked, tickedScreeningRead\(ticked\)\)/);
+  });
+
+  it("the hooks read again what a refused stage change and \"All invoices are in\" leave stale, whatever the answer (Review R1-m3, Review 2 money M2)", () => {
+    const hooks = readFileSync(join(__dirname, "../../../hooks/useCoLoadingServices.ts"), "utf8");
+    const stage = hooks.slice(hooks.indexOf("export function useSailingStage"), hooks.indexOf("export type SailingDepartureAsk"));
+    expect(stage).toMatch(/onError: \(\) => afterStageRefused\(qc, id\)/);
+    expect(hooks.slice(hooks.indexOf("export function useSailingInvoicesIn"))).toMatch(/onSettled: \(_answer, _error, \{ sailingId \}\) => afterInvoicesIn\(qc, sailingId\)/);
+  });
+
+  it("the month-end list shows its tables, headline and ticks by the accruals helpers, to managers only (Review money M3, Review 2 money M2)", () => {
+    const modal = source("AccrualsModal.tsx");
+    expect(modal).toMatch(/accrualTables\(accruals\)\.map/);
+    expect(modal).toMatch(/\{accrualsSummary\(accruals\)\}/);
+    expect(modal).toMatch(/\{ACCRUALS_EXPLAINED\}/);
+    expect(modal).toMatch(/const costs = invoicesInCosts\(row\)/);
+    expect(modal).toMatch(/await invoicesIn\.mutateAsync\(invoicesInRequest\(row, cost, confirmed\)\)/);
+    expect(source("CoLoadingOverview.tsx")).toMatch(/\{isManager && <AccrualsModal /);
+  });
+
+  it("a party typed by hand is screened on the sailing's card under its name, the dialog opening on its last result (Test Council S2-Q3, S2-16)", () => {
+    const card = source("SailingScreeningCard.tsx");
+    expect(card).toMatch(/await record\.mutateAsync\(typedScreeningRequest\(screeningOf, params\)\)/);
+    expect(card).toMatch(/const dialog = typedScreeningDialog\(screeningOf\)/);
+    expect(card).toMatch(/\{isTypedParty\(p\) && <TypedRecord /);
+    // The customers' dialog is not Co-Loading's: its first result is initialScreeningResult's (customers/_lib/screening, tested there).
+    const modal = readFileSync(join(__dirname, "../../customers/_components/RecordScreeningModal.tsx"), "utf8");
+    expect(modal).toMatch(/useState<ScreeningResult \| null>\(initialScreeningResult\(current\)\)/);
+    expect(modal).toMatch(/setResult\(initialScreeningResult\(current\)\)/);
+  });
+
+  it("the schedule says its reading and failed states, and the sailing's header the carrier's ETA (Test Council S2-10, S2-12)", () => {
+    expect(source("ScheduleModal.tsx")).toMatch(/const view = scheduleView\(\{ isLoading, isError \}, schedule\)/);
+    const page = source("CoLoadingSailingPage.tsx");
+    expect(page).toMatch(/const arrival = sailing \? arrivalWords\(sailing, formatDate, masterJob\?\.masterJob\) : ""/);
+  });
+
+  it("a shipment's page marks the screening its sailing read carries by shipmentScreeningMarks: not read is said, a known match stays red (Test Council S2-15, Review 2 minor 8)", () => {
+    const mark = readFileSync(join(__dirname, "../../../components/coLoading/ShipmentScreeningMark.tsx"), "utf8");
+    expect(mark).toMatch(/const \{ known, notRead \} = shipmentScreeningMarks\(screening, screening\.read !== false\)/);
+    const chip = readFileSync(join(__dirname, "../../../components/coLoading/ShipmentSailingChip.tsx"), "utf8");
+    expect(chip).toMatch(/<ShipmentScreeningMark screening=\{place\.screening\} \/>/);
+  });
+
+  it("a move refused on the shipment's page is said in that page's words (Review R1-m9)", () => {
+    const chip = readFileSync(join(__dirname, "../../../components/coLoading/ShipmentSailingChip.tsx"), "utf8");
+    expect(chip).toMatch(/setError\(chipRefusalWords\(err, shipment\.jobNumber, dialog === "move" && on \? sailingTitle\(on\) : null\)\)/);
   });
 });

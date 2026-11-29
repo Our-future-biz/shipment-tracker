@@ -1,7 +1,8 @@
 import { api } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { requireRole } from "../../../lib/rbac";
-import { truckingExceptionToJob, type TruckingExceptionToJobResult } from "../services/truckingException.service";
+import type { TruckingExceptionToJobResult } from "../interfaces/interfaces";
+import { truckingExceptionToJob } from "../services/truckingException.service";
 
 interface TruckingExceptionNoticeRequest {
   shipmentId: string;

@@ -11,20 +11,15 @@ import { businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN } from "@/styles/ui";
 import {
-  departureAsks,
-  departureDayOf,
-  departureIds,
-  differingAtds,
+  departureChecks,
+  departureMarksWords,
+  departurePlan,
   isLeaving,
   isSetBack,
   knownScreeningHits,
-  loadStateOf,
-  markCounts,
   notSailedWords,
-  notSailingWith,
-  notYoursWords,
-  offSailingAnswerFor,
   offSailingGiven,
+  offSailingWords,
   replaceWords,
   stagePick,
   unmarkedCount,
@@ -70,7 +65,7 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
   const set = useSailingStage(sailing.id);
   const message = useMessages();
   // The box's rows carry each shipment's mark; while they are not read, the server still judges.
-  const { box } = useSailingUtilization(sailing.id);
+  const { box, isLoading: boxLoading, isError: boxFailed } = useSailingUtilization(sailing.id);
   const rows = box?.rows ?? [];
   // The screening marks as the sailing's card reads them: a match known counts whatever `read` says (Review R1-m4). The server judges again.
   const { screening } = useSailingScreening(sailing.id);
@@ -94,18 +89,12 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
   const { departure, isLoading: departureLoading, isFetching: departureReading } = useSailingDeparture(sailing.id, !!asked && asked.kind !== "reason");
   const leaving = asked?.kind === "leave";
   const today = businessToday();
-  const restLoaded = context.unmarked > 0;
-  // The day it left: what is recorded already, else the planned day, else today - and what the person typed.
-  const loaded = rows.filter((r) => r.counted && loadStateOf(r) === "loaded").map((r) => r.shipmentId);
-  const day = atd || departureDayOf(sailing, departure, today, loaded);
-  const notSailing = notSailingWith(departure?.notSailed ?? [], restLoaded);
-  const asks = departureAsks(notSailing);
-  // The answer holds only for the houses it was given for: once the list is another (read again after a refused Set), it is asked again.
-  const offSailingAnswer = offSailingAnswerFor(answerGiven, asks.offSailing);
-  // Exactly the houses the dialog shows (Review R1-M2): one put on the Master Job since stays on it.
-  const ids = departureIds(asks, { writeAtd, takeOff: leaveMasterJob, offSailing: offSailingAnswer });
+  // The day it left (what is recorded already, else the planned day, else today - or what the person typed), the houses
+  // asked about and the answer that still holds for them, and what Set sends: exactly the houses the dialog shows.
+  const plan = departurePlan({ sailing, rows, departure, today }, { atd, writeAtd, replace, takeOff: leaveMasterJob, answerGiven });
+  const { day, asks, offSailing: offSailingAnswer, unanswered } = plan;
   // What the step would really change for this day and these ticks and answers, as the server weighs it (Review R1-m10).
-  const weighed = useSailingDeparture(sailing.id, leaving && writeAtd && !!departure && /^\d{4}-\d{2}-\d{2}$/.test(day), { actualDeparture: day, markLoaded: restLoaded, replaceAtd: replace, ...ids });
+  const weighed = useSailingDeparture(sailing.id, leaving && !!departure && plan.preview !== null, plan.preview ?? {});
   const pill = <Pill tone={SAILING_STAGE_TONE[stage]}>{SAILING_STAGE_LABEL[stage]}</Pill>;
   if (readOnly) return pill;
 
@@ -142,16 +131,13 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
     }
   };
 
-  // The ATDs that differ and the houses the person may not change, as the server weighs the dialog's day and choices (Review R1-m1, R1-m10).
-  const differing = weighed.departure?.differing ?? differingAtds(departure, day);
-  const notYours = isManager ? [] : (weighed.departure?.notYours ?? []);
-  // The red warning names a cancelled house still on the Master Job as such, and a house it would take off can be left on (second review, Minors 2 and 4).
-  const takenOff = [...asks.toTakeOff, ...asks.offSailing].filter((h) => ids.leaveMasterJobIds.includes(h.shipmentId)).map((h) => h.jobNumber);
-  const notYoursLine = notYoursWords(notYours, { cancelled: weighed.departure?.cancelledOnMasterJob ?? departure?.cancelledOnMasterJob ?? [], takenOff });
-  // While the ATD is to be written, the houses on no sailing are answered for first (Review R1-M2).
-  const unanswered = asks.offSailing.length > 0 && !!departure?.masterJob && offSailingAnswer === null;
-  // Set waits for what is read: the box's houses, and what the step would change (Review R1-m10).
+  // Set waits for what is read: the box's marks and houses, and what the step would change (Review R1-m10).
   const reading = departureLoading || departureReading || weighed.isFetching;
+  // The ATDs that differ, and the red warning of the houses the person may not change, as the server weighs the day and choices.
+  const { differing, notYoursLine, setWaits } = departureChecks(plan, { departure, weighed: weighed.departure, isManager, marksReading: !box && boxLoading, reading });
+  // What the box's marks are, said only once they are read.
+  const marks = departureMarksWords(box ? rows : null, boxFailed);
+  const offSailingAsk = departure?.masterJob ? offSailingWords(asks.offSailing, departure.masterJob.mczNumber) : null;
   const needsReason = screeningHits > 0 && isManager && asked?.kind !== "back";
   // On a set-back: what still carries the sailing's departure date as its ATD.
   const toClear = sailing.departureDate ? [...(departure?.masterJob?.actualDeparture === sailing.departureDate ? [`Master Job ${departure.masterJob.mczNumber}`] : []), ...(departure?.recorded ?? []).filter((r) => r.actualDeparture === sailing.departureDate).map((r) => r.jobNumber)] : [];
@@ -163,17 +149,8 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
       if (asked.kind === "leave") {
         if (!day) return setError("Give the day the sailing left.");
         if (day > today) return setError("The day it left cannot be after today.");
-        if (writeAtd && unanswered) return setError(`Say whether ${asks.offSailing.length === 1 ? "it" : "they"} sailed in this box.`);
-        await send({
-          stage: asked.stage,
-          markLoaded: restLoaded,
-          unmarked: context.unmarked,
-          actualDeparture: day,
-          writeAtd,
-          replaceAtd: writeAtd && replace,
-          ...ids,
-          screeningReason: needsReason ? reason.trim() : undefined,
-        });
+        if (unanswered) return setError(`Say whether ${asks.offSailing.length === 1 ? "it" : "they"} sailed in this box.`);
+        await send({ stage: asked.stage, ...plan.send, screeningReason: needsReason ? reason.trim() : undefined });
       } else if (asked.kind === "back") {
         await send({ stage: asked.stage, clearAtd: clearAtd && toClear.length > 0 });
       } else {
@@ -184,8 +161,6 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
       setError(apiErrorMessage(err));
     }
   };
-  const counts = markCounts(rows);
-
   return (
     <>
       <Dropdown
@@ -223,9 +198,7 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
         title={asked ? (asked.kind === "back" ? `Set the sailing back to ${SAILING_STAGE_LABEL[asked.stage]}?` : `Set the sailing to ${SAILING_STAGE_LABEL[asked.stage]}?`) : ""}
         subtitle={
           leaving
-            ? context.unmarked > 0
-              ? `${context.unmarked === 1 ? "1 shipment is" : `${context.unmarked} shipments are`} not marked Loaded or Short-shipped yet.`
-              : "Every shipment is marked Loaded or Short-shipped."
+            ? marks.subtitle
             : asked?.kind === "back"
               ? "What customers were told rests on it having left: set it back only to put a mistake right."
               : "A party on this sailing matched in sanctions screening."
@@ -235,8 +208,8 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
             <Button onClick={() => setAsked(null)} disabled={set.isPending}>
               Not yet
             </Button>
-            <Button type="primary" loading={set.isPending} disabled={leaving && writeAtd && (reading || unanswered)} onClick={confirm}>
-              {leaving && context.unmarked > 0 ? (context.unmarked === 1 ? "It was loaded: set" : `All ${context.unmarked} were loaded: set`) : "Set"} {asked ? SAILING_STAGE_LABEL[asked.stage] : ""}
+            <Button type="primary" loading={set.isPending} disabled={leaving && setWaits} onClick={confirm}>
+              {leaving && plan.unmarked > 0 ? (plan.unmarked === 1 ? "It was loaded: set" : `All ${plan.unmarked} were loaded: set`) : "Set"} {asked ? SAILING_STAGE_LABEL[asked.stage] : ""}
             </Button>
           </div>
         }
@@ -247,9 +220,7 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
               <p className="m-0">
                 The customers of the shipments marked <b>Loaded</b> are the ones to tell that their cargo sailed. Was anything left behind? Then choose <b>Not yet</b>, mark it <b>Short-shipped</b> on Linked shipments - with it off the Master Job - and set the stage again.
               </p>
-              <p className="m-0 text-slate-500">
-                Now: {counts.loaded} loaded · {counts.short_shipped} short-shipped · {context.unmarked} not marked.
-              </p>
+              {marks.now && <p className="m-0 text-slate-500">{marks.now}</p>}
               <div className="flex flex-col gap-1.5 border-t border-slate-100 pt-2">
                 <label className="flex flex-wrap items-center gap-2">
                   <span>The day it left</span>
@@ -285,20 +256,18 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
                         </Checkbox>
                       </div>
                     )}
-                    {asks.offSailing.length > 0 && departure.masterJob && (
+                    {asks.offSailing.length > 0 && offSailingAsk && (
                       <div className="flex flex-col gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-1.5">
-                        <span className="text-[12px] font-medium text-amber-800">
-                          On Master Job {departure.masterJob.mczNumber} but on no sailing: {asks.offSailing.map((h) => h.jobNumber).join(", ")}. Did {asks.offSailing.length === 1 ? "it" : "they"} sail in this box?
-                        </span>
+                        <span className="text-[12px] font-medium text-amber-800">{offSailingAsk.question}</span>
                         <Radio.Group value={offSailingAnswer} onChange={(e) => setAnswerGiven(offSailingGiven(e.target.value as OffSailingAnswer, asks.offSailing))} aria-label={`Did ${asks.offSailing.length === 1 ? "it" : "they"} sail in this box`}>
-                          <Radio value="sailed">Yes, in this box</Radio>
-                          <Radio value="take_off">No — take {asks.offSailing.length === 1 ? "it" : "them"} off the Master Job first</Radio>
-                          <Radio value="leave_on">Leave {asks.offSailing.length === 1 ? "it" : "them"} on the Master Job</Radio>
+                          {offSailingAsk.choices.map((c) => (
+                            <Radio key={c.value} value={c.value}>
+                              {c.label}
+                            </Radio>
+                          ))}
                         </Radio.Group>
-                        {offSailingAnswer === "leave_on" && (
-                          <span className="text-[12px] text-amber-800">The Master Job&apos;s ATD is then not written: none of its houses gets it. The loaded shipments in no Master Job still do.</span>
-                        )}
-                        {asks.offSailing.length > 1 && <span className="text-[12px] text-amber-800">If only some did, choose Not yet and take the others off on the Master Job&apos;s page.</span>}
+                        {offSailingAnswer === "leave_on" && <span className="text-[12px] text-amber-800">{offSailingAsk.leaveOnNote}</span>}
+                        {offSailingAsk.someOnly && <span className="text-[12px] text-amber-800">{offSailingAsk.someOnly}</span>}
                       </div>
                     )}
                     {notYoursLine && (

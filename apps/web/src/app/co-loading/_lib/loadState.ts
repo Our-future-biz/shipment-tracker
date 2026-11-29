@@ -190,6 +190,145 @@ export function departureIds(
   };
 }
 
+/** The answers Departed's dialog offers about the houses on the Master Job but on no sailing (Review R1-M2; second review, Minors 2 and 3), in words. */
+export function offSailingWords(houses: readonly { jobNumber: string }[], mczNumber: string): {
+  question: string;
+  choices: { value: OffSailingAnswer; label: string }[];
+  leaveOnNote: string;
+  someOnly: string | null;
+} {
+  const one = houses.length === 1;
+  const [it, they] = one ? ["it", "it"] : ["them", "they"];
+  return {
+    question: `On Master Job ${mczNumber} but on no sailing: ${houses.map((h) => h.jobNumber).join(", ")}. Did ${they} sail in this box?`,
+    choices: [
+      { value: "sailed", label: "Yes, in this box" },
+      { value: "take_off", label: `No — take ${it} off the Master Job first` },
+      { value: "leave_on", label: `Leave ${it} on the Master Job` },
+    ],
+    leaveOnNote: "The Master Job's ATD is then not written: none of its houses gets it. The loaded shipments in no Master Job still do.",
+    // One answer is for all of them: a part answer is given on the Master Job's page.
+    someOnly: one ? null : "If only some did, choose Not yet and take the others off on the Master Job's page.",
+  };
+}
+
+/** What the person chose in Departed's dialog (Test Council S1-01, S1-02; Review R1-M2). */
+export interface DepartureChoices {
+  /** The day typed; "" for the one the dialog offers (departureDayOf). */
+  atd: string;
+  writeAtd: boolean;
+  /** Replace the ATDs already recorded that differ from the day. */
+  replace: boolean;
+  /** "Take them off the Master Job first", for the short-shipped houses and those on another sailing. */
+  takeOff: boolean;
+  /** The answer about the houses on no sailing, kept with the houses it was given for. */
+  answerGiven: OffSailingGiven | null;
+}
+
+/** What Departed's dialog reads of what the step would write: the API's SailingDeparture. */
+export interface DepartureRead {
+  masterJob: { mczNumber: string; actualDeparture: string | null } | null;
+  notSailed: readonly { shipmentId: string; jobNumber: string; place: string; sailing?: string }[];
+  recorded: readonly { shipmentId: string; jobNumber: string; actualDeparture: string }[];
+  differing?: readonly DifferingAtd[];
+  notYours: readonly string[];
+  cancelledOnMasterJob?: readonly string[];
+}
+
+/**
+ * Departed's dialog worked out from the box's marks (`rows`), its read of what the step would write and the person's
+ * choices: the day it left, the houses it asks about with the answer that still holds for them, and what Set sends -
+ * exactly the houses the dialog shows (Review R1-M2) - with the preview it asks for the same day, ticks and houses
+ * (R1-m10). An ATD is replaced only while it is written; there is no preview while it is not, or before the day is a
+ * whole date.
+ */
+export function departurePlan(
+  read: { sailing: { departureDate?: string | null }; rows: readonly (MarkedRow & { shipmentId: string })[]; departure: DepartureRead | null; today: string },
+  choices: DepartureChoices,
+) {
+  const unmarked = unmarkedCount(read.rows);
+  // The dialog's "the rest was loaded": the unmarked ones are marked Loaded in the same step.
+  const restLoaded = unmarked > 0;
+  const loaded = read.rows.filter((r) => r.counted && loadStateOf(r) === "loaded").map((r) => r.shipmentId);
+  const day = choices.atd || departureDayOf(read.sailing, read.departure, read.today, loaded);
+  const asks = departureAsks(notSailingWith(read.departure?.notSailed ?? [], restLoaded));
+  const offSailing = offSailingAnswerFor(choices.answerGiven, asks.offSailing);
+  const ids = departureIds(asks, { writeAtd: choices.writeAtd, takeOff: choices.takeOff, offSailing });
+  const replaceAtd = choices.writeAtd && choices.replace;
+  return {
+    day,
+    unmarked,
+    restLoaded,
+    asks,
+    offSailing,
+    ids,
+    send: { markLoaded: restLoaded, unmarked, actualDeparture: day, writeAtd: choices.writeAtd, replaceAtd, ...ids },
+    preview: choices.writeAtd && /^\d{4}-\d{2}-\d{2}$/.test(day) ? { actualDeparture: day, markLoaded: restLoaded, replaceAtd, ...ids } : null,
+    // While the ATD is to be written, the houses on no sailing are answered for first (Review R1-M2).
+    unanswered: choices.writeAtd && asks.offSailing.length > 0 && !!read.departure?.masterJob && offSailing === null,
+    // The houses Set would take off the Master Job, by job number: the red warning offers to leave them on instead (second review, Minor 2).
+    takenOff: [...asks.toTakeOff, ...asks.offSailing].filter((h) => ids.leaveMasterJobIds.includes(h.shipmentId)).map((h) => h.jobNumber),
+  };
+}
+export type DeparturePlan = ReturnType<typeof departurePlan>;
+
+/**
+ * What Departed's dialog warns of, as the server weighs the day and choices (`weighed`, the preview; Review R1-m1,
+ * R1-m10): the ATDs that differ - worked out from the dialog's own read when an older API names none - and the houses
+ * the person may not change, never a manager's. Set waits while the box's marks are read, as the count it confirms is
+ * theirs; and, while the ATD is written, while the preview is read or a house on no sailing is not answered for.
+ */
+export function departureChecks(
+  plan: DeparturePlan,
+  read: { departure: DepartureRead | null; weighed: DepartureRead | null; isManager: boolean; marksReading: boolean; reading: boolean },
+): { differing: readonly DifferingAtd[]; notYoursLine: string | null; setWaits: boolean } {
+  const cancelled = read.weighed?.cancelledOnMasterJob ?? read.departure?.cancelledOnMasterJob ?? [];
+  return {
+    differing: read.weighed?.differing ?? differingAtds(read.departure, plan.day),
+    notYoursLine: read.isManager ? null : notYoursWords(read.weighed?.notYours ?? [], { cancelled, takenOff: plan.takenOff }),
+    setWaits: read.marksReading || (plan.send.writeAtd && (read.reading || plan.unanswered)),
+  };
+}
+
+/**
+ * What Departed's dialog says of the box's marks (Owl Council 2, L1; Test Council S1-12): how many are not marked yet,
+ * and the count of each - once the box is read (`rows`). Before that, or when it could not be read, nothing is known of
+ * them: never "every shipment is marked" or "0 not marked" then. The server counts them again when the stage is set.
+ */
+export function departureMarksWords(rows: readonly MarkedRow[] | null, failed: boolean): { subtitle: string; now: string | null } {
+  if (!rows) return { subtitle: failed ? "The box's marks could not be read: the server checks them when the stage is set." : "Reading the box's marks…", now: null };
+  const counts = markCounts(rows);
+  const unmarked = unmarkedCount(rows);
+  return {
+    subtitle: unmarked > 0 ? `${unmarked === 1 ? "1 shipment is" : `${unmarked} shipments are`} not marked Loaded or Short-shipped yet.` : "Every shipment is marked Loaded or Short-shipped.",
+    now: `Now: ${counts.loaded} loaded · ${counts.short_shipped} short-shipped · ${unmarked} not marked.`,
+  };
+}
+
+/**
+ * Whether marking shipments Short-shipped asks first whether to take them off the sailing's Master Job (Test Council
+ * S1-01): when one of them is on it - and while the Master Job's read has not answered, when nobody knows they are not.
+ * Marked unasked, a house on it after all would keep the box's ATD, Master B/L and dates and its share of the costs.
+ */
+export const shortShippedAsks = (masterJob: { answered: boolean; onMasterJob: boolean }): boolean => !masterJob.answered || masterJob.onMasterJob;
+
+/**
+ * What the Short-shipped dialog says (Test Council S1-01, Review R1-M1): on which Master Job they are - or, while its read
+ * has not answered (`masterJob` null), that they may be on it - and what taking them off takes back. Taking off one that
+ * was not on it changes nothing.
+ */
+export function shortShippedWords(o: { several: boolean; masterJob: string | null; failed: boolean }): { subtitle: string; tick: string; hint: string } {
+  const [it, they, its, isOn] = o.several ? ["them", "they", "their", "they are"] : ["it", "it", "its", "it is"];
+  return {
+    subtitle:
+      o.masterJob === null
+        ? `The sailing's Master Job ${o.failed ? "could not be read" : "is still being read"}: ${they} may be on it.`
+        : `${o.several ? "They are" : "It is"} on the sailing's Master Job ${o.masterJob}.`,
+    tick: `Take ${it} off this sailing's Master Job`,
+    hint: `Left behind, ${they} did not sail in this box. Taking ${it} off the Master Job takes back what the box gave ${it} - ${its} departure (ATD) too, and the box's vessel, dates, container and Master B/L where they are still the box's - and ${its} share of its costs. Unticked, the Master Job's actual departure is not written while ${isOn} on it.`,
+  };
+}
+
 /**
  * The red warning of Departed's dialog: the shipments writing the ATD would change that the person may not (Review
  * R1-m10), and the ways out. A cancelled house still on the Master Job is named as such - its save writes it - with how
@@ -227,6 +366,21 @@ export function moveWords(result: { moved: number; copied: number; leftMasterJob
   if (result.leftMasterJob > 0) parts.push(`${result.leftMasterJob} taken off the old Master Job`);
   return { done: parts.join(" · "), notes: [...result.notes] };
 }
+
+/**
+ * What a link did, for the message after it, and - `notes` - what could not be written with it (an ATD refused by its
+ * own rule, another Master Job's), each a sentence that stays to be read as a move's do (Review R1-m5).
+ */
+export const linkWords = (answer: { notes?: readonly string[] }, linked: number, toName: string): { done: string; notes: string[] } => ({
+  done: `Linked ${linked === 1 ? "1 shipment" : `${linked} shipments`} to ${toName}`,
+  notes: [...(answer.notes ?? [])],
+});
+
+/** What a mark did (Owl Council 2, L1): what was marked, how many came off the Master Job with it (Test Council S1-01), and what could not be done. */
+export const markWords = (answer: { leftMasterJob?: number; notes?: readonly string[] }, state: LoadState, what: string): { done: string; notes: string[] } => ({
+  done: `${what} marked ${LOAD_STATE_LABEL[state]}${answer.leftMasterJob ? ` · ${answer.leftMasterJob} taken off the Master Job` : ""}`,
+  notes: [...(answer.notes ?? [])],
+});
 
 /** Taking a shipment off this sailing asks for a reason: once it is closed for cargo, or has left. */
 export const removalNeedsReason = (sailing: { stage?: string | null }): boolean => stageOf(sailing) !== "open";

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SailingEarnings } from "../interfaces/interfaces";
 import { partyIdsOf, sailingScreening, type LastScreening, type ShipmentParties } from "../lib/coLoadingScreening";
 import { firstMonthShown, monthSailings, serviceMonths, type MonthSailing } from "../lib/coLoadingMonths";
-import { accrualDays, accrualRow, lastMonth, monthAccruals, type AccrualSailing } from "../lib/coLoadingAccruals";
+import { accrualDays, accrualRow, monthAccruals, type AccrualSailing } from "../lib/coLoadingAccruals";
 
 // Owl Council 2, step 11, part 2: the screening mark (C9), the month view (M4), the accrual list (F10).
 
@@ -181,8 +181,6 @@ describe("the month-end accrual list (F10)", () => {
     expect(accrualDays("2026-11", TODAY)).toEqual({ from: "2026-11-01", to: "2026-11-26", monthOpen: true });
     expect(accrualDays("2026-12", TODAY)).toEqual({ error: "That month has not begun yet." });
     expect(accrualDays("2026-13", TODAY)).toMatchObject({ error: expect.stringContaining("YYYY-MM") });
-    expect(lastMonth(TODAY)).toBe("2026-10");
-    expect(lastMonth("2026-01-03")).toBe("2025-12");
   });
 
   it("judges nothing it could not read, and lists apart a box with nothing on it that was never set to Departed (Test Council S2-07)", () => {

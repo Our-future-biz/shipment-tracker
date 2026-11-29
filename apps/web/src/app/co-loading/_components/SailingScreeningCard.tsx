@@ -11,7 +11,8 @@ import { formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { RecordScreeningModal } from "../../customers/_components/RecordScreeningModal";
-import { SCREENING_RESULT_LABEL, SCREENING_STATE_LABEL, SCREENING_STATE_TONE } from "../../customers/_lib/screening";
+import { SCREENING_STATE_LABEL, SCREENING_STATE_TONE } from "../../customers/_lib/screening";
+import { isTypedParty, typedRecordWords, typedScreeningDialog, typedScreeningRequest, unreadMatchesWords } from "../_lib/screening";
 import { canManageServices } from "../_lib/services";
 
 type Party = interfaces.ScreenedParty;
@@ -40,16 +41,13 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
     // Not read: nothing is known of the Customer Database's companies, which is not "all clear" (Test
     // Council S2-15). A match recorded here for a typed name is known all the same, and is named.
     const known = screening?.parties ?? [];
+    const matched = unreadMatchesWords(known);
     return (
       <SectionCard title="Sanctions screening" extra={known.length > 0 ? <Pill tone="red">{known.length === 1 ? "1 matched" : `${known.length} matched`}</Pill> : undefined}>
         <p className="m-0 text-[13px] text-slate-700" role="alert">
           The parties&apos; screening could not be read from the Customer Database: a party that matched there may be in this box. Try again later.
         </p>
-        {known.length > 0 && (
-          <p className="m-0 mt-1.5 text-[13px] text-red-700">
-            Matched all the same, screened as a name typed by hand: {known.map((p) => `${p.name} (${p.jobNumbers.join(", ")})`).join("; ")}.
-          </p>
-        )}
+        {matched && <p className="m-0 mt-1.5 text-[13px] text-red-700">{matched}</p>}
       </SectionCard>
     );
   }
@@ -57,6 +55,7 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
   const open = screening.parties.filter((p) => p.state !== "clear");
   const clear = screening.parties.filter((p) => p.state === "clear");
   const shown = showClear ? screening.parties : open;
+  const dialog = typedScreeningDialog(screeningOf);
 
   return (
     <SectionCard
@@ -107,7 +106,7 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
                     <Pill tone={SCREENING_STATE_TONE[p.state]}>{SCREENING_STATE_LABEL[p.state]}</Pill>
                     {p.screenedAt && <span className="ml-1.5 text-[11px] text-slate-400">{formatDate(p.screenedAt.slice(0, 10))}</span>}
                     {p.changedSince && <span className="block text-[11px] text-amber-700">Its name, VAT number or country changed since it was screened</span>}
-                    {p.customerId === null && <TypedRecord party={p} onRecord={() => setScreeningOf(p)} />}
+                    {isTypedParty(p) && <TypedRecord party={p} onRecord={() => setScreeningOf(p)} />}
                   </td>
                 </tr>
               ))}
@@ -137,15 +136,15 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
       <RecordScreeningModal
         open={screeningOf !== null}
         onClose={() => setScreeningOf(null)}
-        title={`Record a screening of ${screeningOf?.name ?? ""}`}
-        subtitle={typedScreeningSubtitle(screeningOf)}
-        current={screeningOf?.recorded?.result ?? ""}
+        title={dialog?.title ?? ""}
+        subtitle={dialog?.subtitle ?? ""}
+        current={dialog?.current ?? ""}
         isManager={isManager}
-        initialLists={screeningOf?.recorded?.lists}
+        initialLists={dialog?.lists}
         saving={record.isPending}
         onRecord={async (params) => {
           if (!screeningOf) return;
-          await record.mutateAsync({ name: screeningOf.name, ...params });
+          await record.mutateAsync(typedScreeningRequest(screeningOf, params));
           message.success(`Screening of ${screeningOf.name} recorded`);
         }}
       />
@@ -153,50 +152,20 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
   );
 }
 
-/**
- * What the dialog says of the screening of a typed party: kept with the sailing's shipments that type
- * it; a match counts wherever the name is typed (Review money M2), a clear after a match only for these
- * shipments (Review 2, R2-M1); and the company of the same name that matched when that is what it
- * stands on.
- */
-function typedScreeningSubtitle(party: Party | null): string {
-  if (!party) return "";
-  const company = party.recorded?.company;
-  const these = party.jobNumbers.length > 1 ? "these shipments" : "this shipment";
-  return [
-    `Typed by hand on ${party.jobNumbers.join(", ")}: the screening is kept with ${party.jobNumbers.length > 1 ? "each of these shipments" : "the shipment"}. A match counts wherever this name is typed by hand; a clear after a match counts for ${these} only.`,
-    company ? `${company.name} in the Customer Database reads as this name and its screening found ${party.recorded?.result === "match" ? "a match" : "a possible match"}.` : "",
-    "The app checks no list: record what you found, with your name and the time.",
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
-
-/**
- * A typed party's screening - what it found, the note, who, and on which shipment it was recorded when
- * that is not one of this sailing's (Review money M2), or the Customer Database company of the same
- * name that matched - and recording one (Test Council S2-Q3).
- */
+/** A typed party's screening - what it found, the note, who, and where it comes from (typedRecordWords) - and recording one (Test Council S2-Q3). */
 function TypedRecord({ party, onRecord }: { party: Party; onRecord: () => void }) {
-  const last = party.recorded ?? null;
-  const elsewhere = last?.recordedOn && !party.jobNumbers.includes(last.recordedOn) ? last.recordedOn : null;
+  const { company, line } = typedRecordWords(party);
   return (
     <span className="mt-0.5 block text-[11px] text-slate-500">
-      {last?.company ? (
+      {company ? (
         <span className="block [overflow-wrap:anywhere]">
-          {SCREENING_RESULT_LABEL[last.result]} in the Customer Database as{" "}
-          <Link href={`/customers/${last.company.id}`} className={LINK}>
-            {last.company.name}
+          {company.text}{" "}
+          <Link href={`/customers/${company.id}`} className={LINK}>
+            {company.name}
           </Link>
         </span>
       ) : (
-        last && (
-          <span className="block [overflow-wrap:anywhere]">
-            {SCREENING_RESULT_LABEL[last.result]} against {last.lists || "lists not named"}
-            {last.note ? ` · ${last.note}` : ""} · {last.by || "—"}
-            {elsewhere ? ` · recorded on ${elsewhere}` : ""}
-          </span>
-        )
+        line && <span className="block [overflow-wrap:anywhere]">{line}</span>
       )}
       <button type="button" onClick={onRecord} className={`cursor-pointer border-0 bg-transparent p-0 text-[12px] font-semibold ${LINK}`}>
         Record a screening

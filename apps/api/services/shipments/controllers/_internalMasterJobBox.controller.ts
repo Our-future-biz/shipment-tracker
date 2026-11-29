@@ -1,7 +1,8 @@
 import { api } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
-import { masterJobBoxService, type MasterJobBox } from "../services/masterJobBox.service";
+import type { MasterJobBox } from "../interfaces/interfaces";
+import { masterJobBoxService } from "../services/masterJobBox.service";
 
 interface MasterJobBoxesRequest {
   /** Master Jobs by id; unknown or deleted ones are left out. */

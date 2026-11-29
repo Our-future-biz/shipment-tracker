@@ -17,8 +17,10 @@ vi.mock("../../../../lib/companyUsers", async (original) => ({
 import { db } from "../../db/db";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { shipmentClaimTable } from "../../schemas/shipmentClaim.schema";
+import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
 import { shipmentCommentTable } from "../../schemas/shipmentComment.schema";
 import { truckingExceptionToJob } from "../../services/truckingException.service";
+import { QUOTE_LINE_REPLACED_FIELD, quoteLinesReplacedToJob } from "../../services/truckingQuoteLines.service";
 
 // Migration 0116 against the shipments database (Owl Council 3, S5): an exception recorded in Trucking on its
 // job - the cargo claim it opens or joins, the chat line, once per exception. Runs only under `encore test`
@@ -97,6 +99,44 @@ describe("an exception from Trucking on its job", () => {
     // One of the two opened it; the other was added to it.
     expect(results.map((r) => r.claimOpened).sort()).toEqual([false, true]);
     expect(await chatOf(s)).toHaveLength(2);
+  });
+
+  it("one exception delivered twice at the same moment posts one chat line, opens one claim, and both answers say this exception opened it", async () => {
+    const s = await newShipment();
+    const actor = { userID: DISPATCHER, companyID: s.companyId, role: "user" };
+    const damage = req(s.id);
+    const results = await Promise.all([truckingExceptionToJob(actor, damage), truckingExceptionToJob(actor, damage)]);
+    const claims = await claimsOf(s);
+    expect(claims).toHaveLength(1);
+    expect(results.map((r) => r.claimId)).toEqual([claims[0]!.id, claims[0]!.id]);
+    expect(results.map((r) => r.claimOpened)).toEqual([true, true]);
+    const chat = await chatOf(s);
+    expect(chat).toHaveLength(1);
+    // The job's people are tagged once, by the one line.
+    expect(chat[0]!.mentionedUserIds).toEqual([users.jan, users.eva]);
+    expect(results.map((r) => r.posted).sort()).toEqual([false, true]);
+    const told = await db.select().from(shipmentAuditTable).where(and(eq(shipmentAuditTable.shipmentId, s.id), eq(shipmentAuditTable.field, "truckingExceptionTold")));
+    expect(told).toHaveLength(1);
+  });
+
+  it("a waiting time delivered twice at the same moment posts one chat line", async () => {
+    const s = await newShipment();
+    const actor = { userID: DISPATCHER, companyID: s.companyId, role: "user" };
+    const waiting = req(s.id, { kind: "WAITING_TIME", label: "Waiting time 45 min", pieces: null, note: "" });
+    await Promise.all([truckingExceptionToJob(actor, waiting), truckingExceptionToJob(actor, waiting)]);
+    expect(await chatOf(s)).toHaveLength(1);
+    expect(await claimsOf(s)).toHaveLength(0);
+  });
+
+  it("the quote lines Trucking replaced, told twice at the same moment, are each one line of the job's history", async () => {
+    const s = await newShipment();
+    const actor = { userID: DISPATCHER, companyID: s.companyId, role: "user" };
+    const line = (description: string) => ({ id: randomUUID(), side: "selling" as const, quoteNumber: "QCZROAD20261128001", description, amount: 1000, currency: "CZK" });
+    const push = { shipmentId: s.id, by: "TCZ2026000012", lines: [line("Fuel surcharge 10 %"), line("Road toll")] };
+    const answers = await Promise.all([quoteLinesReplacedToJob(actor, push), quoteLinesReplacedToJob(actor, push)]);
+    expect(answers.map((a) => a.written).sort()).toEqual([0, 2]);
+    const rows = await db.select().from(shipmentAuditTable).where(and(eq(shipmentAuditTable.shipmentId, s.id), eq(shipmentAuditTable.field, QUOTE_LINE_REPLACED_FIELD)));
+    expect(rows).toHaveLength(2);
   });
 
   it("the database keeps one claim per exception", async () => {

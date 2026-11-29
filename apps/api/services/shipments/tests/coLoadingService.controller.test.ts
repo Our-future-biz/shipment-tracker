@@ -4,8 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // user comes from a stubbed getAuthData. The role check itself (lib/rbac requireRole) is the real one.
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const who = vi.hoisted(() => ({ role: "user" }));
-const services = vi.hoisted(() => ({ money: vi.fn(), saveMoney: vi.fn(), list: vi.fn(), get: vi.fn(), settings: vi.fn() }));
-const sailings = vi.hoisted(() => ({ trend: vi.fn(), setInlandWeight: vi.fn(), savePlanningPct: vi.fn() }));
+const services = vi.hoisted(() => ({ money: vi.fn(), saveMoney: vi.fn(), list: vi.fn(), get: vi.fn(), settings: vi.fn(), setTransit: vi.fn(), saveWaitingFrom: vi.fn() }));
+const sailings = vi.hoisted(() => ({ trend: vi.fn(), months: vi.fn(), setInlandWeight: vi.fn(), savePlanningPct: vi.fn() }));
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: COMPANY, role: who.role }) }));
 vi.mock("../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
@@ -27,6 +27,10 @@ const MANAGERS_ONLY: [keyof typeof controller, () => ReturnType<typeof vi.fn>, R
   ["coLoadingServiceTrend", () => sailings.trend, {}],
   ["coLoadingServiceInlandWeight", () => sailings.setInlandWeight, { inlandWeightKg: 18000 }],
   ["coLoadingSettingsSet", () => sailings.savePlanningPct, { planningVolumePct: 85 }],
+  // The month view (Owl Council 2, M4), a service's transit days (S7) and the day the waiting lists count from (L3).
+  ["coLoadingServiceMonths", () => sailings.months, {}],
+  ["coLoadingServiceTransit", () => services.setTransit, { transitDays: 18, hubDays: 3 }],
+  ["coLoadingSettingsWaitingFrom", () => services.saveWaitingFrom, { waitingFrom: "2026-12-01" }],
 ];
 
 describe("a service's money and trend, asked for over the API", () => {

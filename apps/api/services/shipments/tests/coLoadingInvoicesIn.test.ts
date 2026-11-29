@@ -8,6 +8,7 @@ const cost = (more: Partial<Parameters<typeof invoicesInRefusal>[0]> = {}): Para
   kind: "ocean",
   state: "part",
   booked: [{ currency: "USD", amount: 1850 }],
+  ownInvoiced: [],
   ...more,
 });
 const TICK = { byName: "Jana Nová", at: "2026-11-27T09:00:00.000Z", invoiced: [{ currency: "USD", amount: 1850 }] };
@@ -22,6 +23,8 @@ describe("when \"All invoices are in\" is offered", () => {
   it("is not ticked on a cost with no invoice, one invoiced in full, or one ticked already", () => {
     expect(invoicesInRefusal(cost({ booked: [], state: "not_invoiced" }), true)).toBe('Ocean Freight has no invoice yet: tick "All invoices are in" once its invoices are in.');
     expect(invoicesInRefusal(cost({ state: "invoiced" }), true)).toBe("Nothing more of Ocean Freight is accrued: there is nothing to tick.");
+    // Invoiced in full partly through a house's own line: listed to be checked, so the tick is how a manager settles it.
+    expect(invoicesInRefusal(cost({ state: "invoiced", ownInvoiced: [{ currency: "USD", amount: 350 }] }), true)).toBeNull();
     expect(invoicesInRefusal(cost({ state: "invoiced", invoicesIn: { ...TICK, lapsed: false } }), true)).toBe('"All invoices are in" is ticked already for Ocean Freight.');
   });
 

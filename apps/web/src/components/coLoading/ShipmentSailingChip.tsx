@@ -42,6 +42,13 @@ export function moveRefusalWords(err: unknown, jobNumber: string, fromSailing: s
   return apiErrorMessage(err);
 }
 
+/**
+ * A put or a move from the shipment's page refused, as its dialog says it: in the server's words - on another sailing
+ * meanwhile, the service closed, not this box's kind of shipment - but a move (`movingFrom`, the sailing it is on) in
+ * this page's words, as moveRefusalWords says them.
+ */
+export const chipRefusalWords = (err: unknown, jobNumber: string, movingFrom: string | null): string => (movingFrom === null ? apiErrorMessage(err) : moveRefusalWords(err, jobNumber, movingFrom));
+
 /** One sailing to pick, as a row: its name and service, its dates, how full it is. */
 function SailingChoice({ sailing, picked, onPick, today }: { sailing: ShipmentSailingItem; picked: boolean; onPick: () => void; today: string }) {
   const near = cutoffWords(sailing.cutoffDate, today);
@@ -130,9 +137,7 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
       }
       setDialog(null);
     } catch (err) {
-      // In the server's words: on another sailing meanwhile, the service closed, not this box's kind of shipment. A move
-      // refused for the Master Job in words of this page: the server's tell what to untick, which is not offered here.
-      setError(dialog === "move" && on ? moveRefusalWords(err, shipment.jobNumber, sailingTitle(on)) : apiErrorMessage(err));
+      setError(chipRefusalWords(err, shipment.jobNumber, dialog === "move" && on ? sailingTitle(on) : null));
     }
   };
 
@@ -175,7 +180,7 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
         </button>
       )}
       {/* Its parties' sanctions screening, where the shipment is put in a box (Test Council S2-Q2). */}
-      <ShipmentScreeningMark shipmentId={shipment.id} />
+      <ShipmentScreeningMark screening={place.screening} />
 
       <AppModal
         open={dialog === "put" || dialog === "move"}

@@ -22,8 +22,7 @@ import { QuotePicker } from "@/app/sales/_components/QuotePicker";
 import { QuoteStatusPill } from "@/app/sales/_components/QuoteStatusPill";
 import { ShipmentPicker } from "@/app/sales/quote/[ref]/_components/CopyFromModal";
 import { SHIPMENT_SOURCE_STATUSES, shipmentFromQuoteBlockedText } from "@/app/sales/_lib/shipmentLink";
-import { quoteServiceName, quoteToCreateRequest, quotePreview } from "./quoteToShipment";
-import { useCoLoadingServices } from "@/hooks/useCoLoadingServices";
+import { quoteToCreateRequest, quotePreview } from "./quoteToShipment";
 import { copiedLinks } from "@/app/shipments/_lib/parties";
 import { CreditWarning } from "@/components/finance/CreditWarning";
 import type { controllers, interfaces } from "@/lib/api/client";
@@ -152,8 +151,6 @@ export const CreateShipmentWizard = ({
   const toast = useToast();
   // The Exchange sheet converts the quote's totals where the quote stores no rate of its own.
   const exchange = useCurrentExchangeRates();
-  // A Sea LCL quote names its Co-Loading service: the booking takes that service's Service Name (Owl Council 2, L2).
-  const { services: coLoadingServices } = useCoLoadingServices();
 
   const [step, setStep] = useState<WizardStep>("ask-copy");
   const [copyMode, setCopyMode] = useState<"shipment" | "quote">("shipment");
@@ -323,7 +320,7 @@ export const CreateShipmentWizard = ({
 
     const request: controllers.ShipmentCreateRequest = {
       ...baseRequest(),
-      ...quoteToCreateRequest(selectedQuote.quoteNumber, selectedQuote.data, exchange.rates, quoteServiceName(selectedQuote.data, coLoadingServices)),
+      ...quoteToCreateRequest(selectedQuote.quoteNumber, selectedQuote.data, exchange.rates),
       allowSecondShipment: (existing && another) || undefined,
     };
 

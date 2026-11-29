@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { APIError, ErrCode } from "@/lib/api/client";
 import { formatDate } from "@/lib/date";
-import { moveRefusalWords, sailingChipWords } from "./ShipmentSailingChip";
+import { chipRefusalWords, moveRefusalWords, sailingChipWords } from "./ShipmentSailingChip";
 
 describe("the sailing in a shipment's header, in words (Council Outlay 14, A1)", () => {
   it("names the sailing, its cut-off and how full its box is", () => {
@@ -24,6 +24,12 @@ describe("a move from the shipment's page refused (Review R1-m9)", () => {
     const words = moveRefusalWords(refused, "CZLCL00000301", "WEEK 51");
     expect(words).toBe("Only its Handled By or Holiday Cover, or a manager, can take CZLCL00000301 off the Master Job of WEEK 51, which a move from here does. Nothing was moved: ask them, or move it on the sailing's own page, where it can stay on the Master Job.");
     expect(words).not.toMatch(/untick/);
+  });
+
+  it("says a move's refusal in the page's words, and a put's in the server's (Review R1-m9)", () => {
+    const refused = new APIError(403, { code: ErrCode.PermissionDenied, message: "Only managers can put a shipment on this sailing." });
+    expect(chipRefusalWords(refused, "CZLCL00000301", "WEEK 51")).toBe(moveRefusalWords(refused, "CZLCL00000301", "WEEK 51"));
+    expect(chipRefusalWords(refused, "CZLCL00000301", null)).toBe("Only managers can put a shipment on this sailing.");
   });
 
   it("says any other refusal in the server's words", () => {

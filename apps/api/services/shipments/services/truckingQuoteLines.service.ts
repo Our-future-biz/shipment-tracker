@@ -39,7 +39,7 @@ export const replacedByText = (by: string): string => `Replaced by Trucking's ow
 
 /**
  * Writes one history line per replaced quote line, as the user whose change caused the push; a line already in the
- * history (a send repeated) is left. Answers how many were written.
+ * history (a send repeated, or the same push delivered twice at once) is left. Answers how many were written.
  */
 export async function quoteLinesReplacedToJob(actor: Actor, req: { shipmentId: string; by: string; lines: ReplacedQuoteLine[] }): Promise<{ written: number }> {
   if (!isUuid(req.shipmentId)) throw APIError.invalidArgument("Not a shipment id");
@@ -48,12 +48,12 @@ export async function quoteLinesReplacedToJob(actor: Actor, req: { shipmentId: s
   if (lines.some((l) => !isUuid(l.id) || (l.side !== "selling" && l.side !== "buying"))) throw APIError.invalidArgument("Each line needs its row's id and its side");
   const shipment = await shipmentRepository.getByIdForCompany(req.shipmentId, actor.companyID);
   if (!shipment) throw APIError.notFound("Shipment not found");
-  let written = 0;
-  for (const line of lines) {
-    const was = replacedLineText(line);
-    if (await shipmentAuditRepository.hasValue(actor.companyID, shipment.id, QUOTE_LINE_REPLACED_FIELD, was)) continue;
-    await shipmentAuditRepository.create({ companyId: actor.companyID, shipmentId: shipment.id, userId: actor.userID, field: QUOTE_LINE_REPLACED_FIELD, oldValue: was, newValue: replacedByText(req.by) });
-    written++;
-  }
+  // Looked for and written under one lock: two deliveries of the same push at the same moment write each line once.
+  const written = await shipmentAuditRepository.createEachOnce(
+    actor.companyID,
+    shipment.id,
+    QUOTE_LINE_REPLACED_FIELD,
+    lines.map((line) => ({ userId: actor.userID, oldValue: replacedLineText(line), newValue: replacedByText(req.by) })),
+  );
   return { written };
 }

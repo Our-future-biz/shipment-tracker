@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoxRow } from "./boxUtilization";
-import { freightTermsOf, loadListCells, loadListFileName, loadListMarks, loadListOf, manifestCells, manifestNotReady, manifestsOf, saleIncotermOf } from "./loadList";
+import { freightTermsOf, listFailedWords, listUnready, loadListCells, loadListFileName, loadListMarks, loadListOf, manifestCells, manifestNotReady, manifestsOf, saleIncotermOf } from "./loadList";
 import { buildLoadListPdf } from "./loadListPdf";
 
 const sailing = { vessel: "MSC Anna", voyage: "445W", pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC", containerCount: 2, cutoffDate: "2026-12-03", departureDate: null };
@@ -201,5 +201,21 @@ describe("the manifest", () => {
     expect(manifestNotReady({ answered: true, failed: false })).toBeNull();
     // A Master Job read before and read again with a failure is still the one read.
     expect(manifestNotReady({ answered: true, failed: true })).toBeNull();
+  });
+
+  it("keeps only the manifest waiting for the Master Job's read; the load list is made at once (Test Council S2-13)", () => {
+    const unread = { answered: false, failed: false };
+    expect(listUnready("manifestPdf", unread)).toBe("reading the sailing's Master Job…");
+    expect(listUnready("manifestCsv", { answered: false, failed: true })).toBe("the sailing's Master Job could not be read");
+    expect(listUnready("pdf", unread)).toBeNull();
+    expect(listUnready("csv", unread)).toBeNull();
+    expect(listUnready("manifestPdf", { answered: true, failed: false })).toBeNull();
+  });
+
+  it("names the file the browser could not make as the one asked for", () => {
+    expect(listFailedWords("pdf")).toBe("The load list's PDF could not be made. Try again.");
+    expect(listFailedWords("csv")).toBe("The load list's CSV file could not be made. Try again.");
+    expect(listFailedWords("manifestPdf")).toBe("The manifest's PDF could not be made. Try again.");
+    expect(listFailedWords("manifestCsv")).toBe("The manifest's CSV file could not be made. Try again.");
   });
 });

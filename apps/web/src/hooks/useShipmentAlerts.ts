@@ -124,6 +124,8 @@ export const useShipmentAlerts = (shipmentId: string) => {
     alerts,
     /** The warehouse's remeasurements that differ from the shipment's figures, newest first. */
     remeasured,
+    /** The one of them Costs Breakdown offers the customer's notice for (remeasureToTell); null when none. */
+    toTellId: remeasureToTell(informed.data ?? [])?.id ?? null,
     newCount,
     isLoading: isLoading || informed.isLoading,
     isError: isError || informed.isError,
@@ -142,6 +144,21 @@ export function remeasureToTell(informed: readonly RemeasureInformed[]): Remeasu
   // the customer was never told of (review of fix step 4).
   const newest = informed.filter((i) => i.verdict === "differs" || i.verdict === "matches").sort((a, b) => b.informedAt.localeCompare(a.informedAt))[0];
   return newest && newest.verdict === "differs" ? newest : null;
+}
+
+/**
+ * Whether the customer has heard of a remeasurement, as its alert says (Owl Council 2, S5): told, by whom and when; not
+ * told yet, pointing at the notice to copy only on the entry Costs Breakdown offers it for (`toTellId`, remeasureToTell);
+ * any other not told is replaced by a later remeasurement (Test Council S4-10) - Costs Breakdown has no notice for it.
+ */
+export function customerToldWords(
+  i: Pick<RemeasureInformed, "id" | "customerToldAt" | "customerToldBy">,
+  toTellId: string | null,
+  fmt: (iso: string) => string,
+): { text: string; tone: "green" | "amber" | "slate" } {
+  if (i.customerToldAt) return { text: `Customer told on ${fmt(i.customerToldAt)}${i.customerToldBy ? ` by ${i.customerToldBy}` : ""}`, tone: "green" };
+  if (i.id === toTellId) return { text: "Customer not told yet — the notice to copy is on Costs Breakdown", tone: "amber" };
+  return { text: "Customer not told — a later remeasurement replaced this one", tone: "slate" };
 }
 
 /**

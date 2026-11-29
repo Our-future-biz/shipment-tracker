@@ -229,12 +229,6 @@ export function accrualDays(month: string, today: string): { from: string; to: s
   return last > today ? { from, to: today, monthOpen: true } : { from, to: last, monthOpen: false };
 }
 
-/** The month finance closes by default: the one before `today`'s. */
-export function lastMonth(today: string): string {
-  const [y, m] = [Number(today.slice(0, 4)), Number(today.slice(5, 7))];
-  return new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
-}
-
 const addDays = (day: string, n: number): string => {
   const [y, m, d] = [Number(day.slice(0, 4)), Number(day.slice(5, 7)), Number(day.slice(8, 10))];
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
@@ -369,11 +363,14 @@ export function accrualRow(s: AccrualSailing): AccrualRow | null {
   const notSet = costs.some((c) => c.notSet.length > 0 || c.state === "not_set");
   // Review 2 money: nothing of the box costs is to accrue by the rule, yet a person must look - the Master Job's extras
   // with no invoice are accrued nowhere in the app (minor 3); a cost that could not be valued may be short (minor 2); a
-  // cost invoiced in full only with a house's own line may be entered twice (minor 1). Such a box is never dropped.
-  const toCheck = (read && b.extras.estimated.length > 0) || costs.some((c) => c.unvalued || c.ownInvoiced.length > 0);
+  // cost invoiced in full only with a house's own line may be entered twice (minor 1) - until a manager, having looked,
+  // ticks "All invoices are in" with those invoices: the tick, while it holds, settles that look. Such a box is never
+  // dropped otherwise.
+  const holds = (c: BoxCostBooking) => !!c.invoicesIn && !c.invoicesIn.lapsed;
+  const toCheck = (read && b.extras.estimated.length > 0) || costs.some((c) => c.unvalued || (c.ownInvoiced.length > 0 && !holds(c)));
   // Review 2 money M2: a cost a manager ticked "All invoices are in" counts as invoiced in full (lib/coLoadingBooked). With
   // nothing else of the box open it is listed for the record, its difference shown, so the tick is seen and can be undone.
-  const ticked = costs.some((c) => c.invoicesIn && !c.invoicesIn.lapsed);
+  const ticked = costs.some(holds);
   const variance = read ? b.totals.variance : null;
   let group: AccrualGroup;
   // Nothing on it and never set to Departed (Test Council S2-07): a box that most likely never sailed - its vessel

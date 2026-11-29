@@ -76,7 +76,11 @@ export function ScheduleModal({ open, onClose, service }: { open: boolean; onClo
           <tbody>
             {schedule.rows.map((r) => (
               <tr key={`${r.sailing}-${r.departure}`}>
-                <td className={`${TD} font-semibold`}>{r.sailing}</td>
+                <td className={TD}>
+                  <span className="font-semibold">{r.sailing}</span>
+                  {/* The sailings take different routes: each says its own. */}
+                  {schedule.rowRoutes && r.route && <span className="block text-[12px] text-slate-500">{r.route}</span>}
+                </td>
                 <td className={`${TD} tabular-nums`}>{r.cutoff}</td>
                 <td className={`${TD} tabular-nums`}>{r.departure}</td>
                 <td className={`${TD} tabular-nums`}>{r.eta}</td>

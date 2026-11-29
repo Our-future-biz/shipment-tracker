@@ -52,17 +52,22 @@ export function plannedNote(houses: readonly House[], facts: ReadonlyMap<string,
 /**
  * Why cargo is not said to be loaded, or null (S5-06): a shipment whose cargo the warehouse still has
  * at the hub did not sail. Asked of "Departed - the rest was loaded" for the shipments nobody marked
- * yet (`doing` "set"), and of a Loaded mark given by hand for the shipments it names (`doing`
- * "marked"; Review 5, M2: ticking every house and marking it Loaded went round the first check).
- * Marked Short-shipped (or rolled), the Departed step then asks to take it off the Master Job, so
- * the box's departure never reaches it. The warehouse may simply not have stamped the box's gate-out
- * yet: the words say that way out too.
+ * yet (`doing` "set"), of a Loaded mark given by hand for the shipments it names (`doing` "marked";
+ * Review 5, M2: ticking every house and marking it Loaded went round the first check), of a Loaded
+ * link to a sailing that has left (`doing` "linked") and of the Master Job's houses on no sailing
+ * that Departed's dialog says sailed in this box (`doing` "said"): each would get the box's
+ * departure. Marked Short-shipped (or rolled), the Departed step then asks to take it off the Master
+ * Job, so the box's departure never reaches it. The warehouse may simply not have stamped the box's
+ * gate-out yet: the words say that way out too.
  */
-export function keptBehindRefusal(houses: readonly House[], facts: ReadonlyMap<string, WarehouseFact>, doing: "set" | "marked" = "set"): string | null {
+export function keptBehindRefusal(houses: readonly House[], facts: ReadonlyMap<string, WarehouseFact>, doing: "set" | "marked" | "linked" | "said" = "set"): string | null {
   const behind = houses.filter((h) => facts.get(h.id)?.stillAtHub);
   if (behind.length === 0) return null;
   const one = behind.length === 1;
+  const it = one ? "it" : "them";
   const named = behind.map((h) => `${h.jobNumber} (${facts.get(h.id)!.ref})`).join(", ");
-  const then = doing === "set" ? "then set the sailing to Departed" : `then mark ${one ? "it" : "them"} again`;
-  return `${named} ${one ? "is" : "are"} still in the warehouse: ${one ? "it was" : "they were"} not loaded in the box. Nothing was ${doing}: mark ${one ? "it" : "them"} Short-shipped or roll ${one ? "it" : "them"} to the next sailing - or, if ${one ? "it" : "they"} did leave in the box, have the warehouse stamp the box's gate-out - ${then}.`;
+  const wayOut =
+    doing === "linked" ? `link ${it} Short-shipped, or to the next sailing` : doing === "said" ? `take ${it} off the Master Job instead of saying ${one ? "it" : "they"} sailed in this box` : `mark ${it} Short-shipped or roll ${it} to the next sailing`;
+  const then = doing === "set" || doing === "said" ? "then set the sailing to Departed" : `then ${doing === "linked" ? "link" : "mark"} ${it} again`;
+  return `${named} ${one ? "is" : "are"} still in the warehouse: ${one ? "it was" : "they were"} not loaded in the box. Nothing was ${doing === "said" ? "set" : doing}: ${wayOut} - or, if ${one ? "it" : "they"} did leave in the box, have the warehouse stamp the box's gate-out - ${then}.`;
 }

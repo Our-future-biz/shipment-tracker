@@ -19,9 +19,11 @@ const repo = vi.hoisted(() => ({
 }));
 const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), requireOpen: vi.fn(), planningVolumePct: vi.fn() }));
 const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn() }));
+const warehouseConcept = vi.hoisted(() => ({ _internalWarehouseStates: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
-vi.mock("~encore/clients", () => ({ fx: {}, invoicing: {}, customers }));
+vi.mock("~encore/clients", () => ({ fx: {}, invoicing: {}, customers, warehouseConcept }));
+vi.mock("~encore/auth", () => ({ getAuthData: vi.fn() }));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo, SailingChangedMeanwhile: class extends Error {} }));
 vi.mock("../../repositories/coLoadingBoxCost.repository", () => ({ coLoadingBoxCostRepository: {}, BoxCostsChangedMeanwhile: class extends Error {} }));
@@ -31,6 +33,10 @@ vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommen
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: vi.fn(async () => []), companyUsersWithRoles: vi.fn(async () => []) }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async (companyID: string) => ({ userID: "u-system", companyID, role: "user" }) }));
+
+import log from "encore.dev/log";
+// Its parties' screening is the party screening service's (its own repository): a stand-in, nothing screened.
+vi.mock("../../services/coLoadingPartyScreening.service", () => ({ coLoadingPartyScreeningService: { ofShipments: vi.fn(async () => ({ read: true, shipments: [] })) } }));
 
 import { coLoadingSailingService as service } from "../../services/coLoadingSailing.service";
 
@@ -107,6 +113,31 @@ describe("a stage change (Test Council S1-Q2, S1-12, S2-08)", () => {
   it("refuses the confirmation when more shipments are unmarked than the dialog showed", async () => {
     underLock(sailing(), 3);
     await expect(service.setStage(SAILING, "departed", USER, { markLoaded: true, unmarkedSeen: 2, departureDate: "2026-11-25" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("not 2 as the dialog showed") });
+  });
+
+  it("refuses the day it left and the clearing of the ATD when the stage is already the one asked for: nothing follows a change that was not made", async () => {
+    // A colleague set it to Departed with another day first: the second Departed must not write its day over theirs.
+    underLock(sailing({ stage: "departed", departureDate: "2026-11-24" }));
+    await expect(service.setStage(SAILING, "departed", USER, { markLoaded: true, departureDate: "2026-11-25" })).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "This sailing is set to Departed already: no actual departure was written. Read the sailing again.",
+    });
+    // Clearing is a manager's set-back only (S1-08): "departed" again with clearAtd is no set-back, for anyone.
+    underLock(sailing({ stage: "departed" }));
+    await expect(service.setStage(SAILING, "departed", USER, { clearAtd: true })).rejects.toMatchObject({ code: "invalid_argument", message: "The actual departure is cleared only when a sailing that has left is set back." });
+    underLock(sailing({ stage: "closed" }));
+    await expect(service.setStage(SAILING, "closed", MANAGER, { clearAtd: true })).rejects.toMatchObject({ code: "invalid_argument" });
+    // The same stage with nothing to follow it is still no change, answered as the sailing is.
+    const seen = underLock(sailing({ stage: "departed" }));
+    expect((await service.setStage(SAILING, "departed", USER, { markLoaded: true })).stage).toBe("departed");
+    expect(seen.change).toBeNull();
+  });
+
+  it("answers the sailing with no arrival when its service's transit days cannot be read, and logs why", async () => {
+    underLock(sailing({ stage: "open" }));
+    services.get.mockRejectedValue(new Error("connection reset"));
+    expect((await service.setStage(SAILING, "closed", USER)).stage).toBe("closed");
+    expect(log.warn).toHaveBeenCalledWith(expect.any(Error), "Co-Loading: the service's transit days could not be read; the sailing is answered with no arrival", { serviceId: SERVICE });
   });
 
   it("clears the ATD only with a set-back of a sailing that has left", async () => {
@@ -232,5 +263,35 @@ describe("the board (Test Council S1-09, S1-13)", () => {
     expect(repo.slippedBeforeOfServices).toHaveBeenCalledWith([SERVICE], COMPANY, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
     expect(board.slippedBefore).toEqual([{ serviceId: SERVICE, sailings: 4 }]);
     expect(board.services).toEqual([{ id: SERVICE, name: "Import from Shanghai", frequency: "weekly", waiting: 0, sameLaneAs: "Shanghai second box" }]);
+  });
+});
+
+// The Warehouse column of Linked shipments read with the box (Owl Council 2, T14), not by a second request of the page.
+describe("the box's utilization with where each shipment stands in the warehouse", () => {
+  const [A, B] = ["00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000b2"];
+  const cargo = (id: string, jobNumber: string) => ({ id, jobNumber, customer: "Alfa", status: "Booked [IMP]", dangerous: "", outOfGauge: "", temperatureControlled: "", pcs: "1", totalWeightTons: "1", totalVolumeCbm: "2", cargoDimensions: [], freightMode: "Sea Freight", loadType: "Consolidation", tradeDirection: "Import", estimatedArrival: null, estimatedDeparture: null, actualArrival: null, actualDeparture: null, masterJobId: null });
+  const received = { shipmentId: A, state: "received", waitingFor: [], movementId: "m-1", ref: "WCZ2026112601", at: "2026-11-26T08:00:00.000Z", shortColli: 0, more: 0, measured: { weighedKg: null, weighedVariancePct: null, weighedFlagged: false, remeasured: null }, storage: null, box: null, stillAtHub: false, payment: "not_asked", collection: "unknown" };
+
+  beforeEach(() => {
+    services.planningVolumePct.mockResolvedValue(85);
+    repo.boxShipments.mockResolvedValue([cargo(A, "CZLCL00000001"), cargo(B, "CZLCL00000002")]);
+  });
+
+  it("carries each linked shipment's state, the tolerance and that the column is shown, for a company working in Warehouse Concept", async () => {
+    warehouseConcept._internalWarehouseStates.mockResolvedValue({ states: [received], switched: true, tolerancePct: 7 });
+    const box = await service.utilization(SAILING, COMPANY, "user");
+    expect(warehouseConcept._internalWarehouseStates).toHaveBeenCalledWith({ shipmentIds: expect.arrayContaining([A, B]) });
+    expect(box).toMatchObject({ warehouseShown: true, tolerancePct: 7 });
+    expect(new Map(box.rows.map((r) => [r.shipmentId, r.warehouse]))).toEqual(new Map([[A, received], [B, null]]));
+  });
+
+  it("leaves the column out, the box still answered, when the warehouse does not answer or the company is not switched", async () => {
+    warehouseConcept._internalWarehouseStates.mockRejectedValue(new Error("unavailable"));
+    const box = await service.utilization(SAILING, COMPANY, "user");
+    expect(box).toMatchObject({ warehouseShown: false, tolerancePct: 5, totals: { shipments: 2 } });
+    expect(box.rows.every((r) => !("warehouse" in r))).toBe(true);
+    expect(log.warn).toHaveBeenCalledWith(expect.any(Error), expect.stringContaining("the Warehouse column is left out"));
+    warehouseConcept._internalWarehouseStates.mockResolvedValue({ states: [received], switched: false, tolerancePct: 7 });
+    expect(await service.utilization(SAILING, COMPANY, "user")).toMatchObject({ warehouseShown: false });
   });
 });

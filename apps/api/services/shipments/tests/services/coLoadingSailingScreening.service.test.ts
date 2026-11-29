@@ -28,6 +28,9 @@ vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceServ
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async (companyID: string) => ({ userID: "u-system", companyID, role: "user" }) }));
 
 import type { TypedScreening } from "../../lib/coLoadingScreening";
+// Its parties' screening is the party screening service's (its own repository): a stand-in, nothing screened.
+vi.mock("../../services/coLoadingPartyScreening.service", () => ({ coLoadingPartyScreeningService: { ofShipments: vi.fn(async () => ({ read: true, shipments: [] })) } }));
+
 import { coLoadingSailingService as service } from "../../services/coLoadingSailing.service";
 
 // Review 2, R2-M1: a hit follows the name, a clear made after a hit counts only on the shipments it was

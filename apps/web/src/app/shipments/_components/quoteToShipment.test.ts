@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { computeCargo } from "@/app/sales/_lib/salesQuote";
 import type { interfaces } from "@/lib/api/client";
 import type { ExchangeRates } from "@/lib/exchangeRates";
-import { quoteServiceName, quoteToCreateRequest, shipmentToQuoteData } from "./quoteToShipment";
+import { quoteToCreateRequest, shipmentToQuoteData } from "./quoteToShipment";
 
 const NO_RATES = {} as ExchangeRates;
 
@@ -230,15 +230,10 @@ describe("quote → shipment Validity Status", () => {
     expect(quoteToCreateRequest("QCZ1", { validUntil: "2026-11-11" }, NO_RATES).validityStatus).toBe("Ok");
   });
 
-  it("gives the booking of a Sea LCL quote its Co-Loading service's Service Name, so it waits for a box from the start (Owl Council 2, L2)", () => {
-    const services = [{ id: "svc-1", serviceName: " ISHA " }, { id: "svc-2", serviceName: "Domestic" }];
-    const lcl = { serviceType: "Sea LCL", coLoadingServiceId: "svc-1" };
-    expect(quoteServiceName(lcl, services)).toBe("ISHA");
-    expect(quoteToCreateRequest("QCZ1", lcl, NO_RATES, quoteServiceName(lcl, services)).serviceName).toBe("ISHA");
-    // No service named, a service not among the ones read (closed), or another kind of quote: nothing is set.
-    expect(quoteServiceName({ serviceType: "Sea LCL" }, services)).toBe("");
-    expect(quoteServiceName({ serviceType: "Sea LCL", coLoadingServiceId: "svc-9" }, services)).toBe("");
-    expect(quoteServiceName({ serviceType: "Air", coLoadingServiceId: "svc-1" }, services)).toBe("");
-    expect(quoteToCreateRequest("QCZ1", lcl, NO_RATES)).not.toHaveProperty("serviceName");
+  it("leaves a Sea LCL booking's Service Name to the server, which takes it from the quote's Co-Loading service (Owl Council 2, L2)", () => {
+    // Whatever the browser has read of the services - nothing, while they load or when they fail - the server sets it at create.
+    const lcl = quoteToCreateRequest("QCZ1", { serviceType: "Sea LCL", coLoadingServiceId: "6f1c2a9e-1d2b-4c3d-9e8f-0a1b2c3d4e5f" }, NO_RATES);
+    expect(lcl).not.toHaveProperty("serviceName");
+    expect(lcl).toMatchObject({ fromQuoteNumber: "QCZ1", freightMode: "Sea Freight", loadType: "Consolidation" });
   });
 });

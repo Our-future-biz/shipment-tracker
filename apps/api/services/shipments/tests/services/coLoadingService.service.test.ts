@@ -213,7 +213,8 @@ describe("the day the waiting lists count from (Owl Council 2, L3)", () => {
   });
 
   it("refuses what is not a day: nothing is written", async () => {
-    for (const bad of ["1.12.2026", "2026-13-40", ""]) await expect(service.saveWaitingFrom(bad, MANAGER)).rejects.toMatchObject({ code: "invalid_argument", message: "The day the waiting lists count from is not a date." });
+    // 31.02. passes the pattern and Date.parse (it rolls over to March): it must not reach the database as an error.
+    for (const bad of ["1.12.2026", "2026-13-40", "", "2026-02-31", "2026-04-31"]) await expect(service.saveWaitingFrom(bad, MANAGER)).rejects.toMatchObject({ code: "invalid_argument", message: "The day the waiting lists count from is not a date." });
     expect(settings.saveWaitingFrom).not.toHaveBeenCalled();
   });
 });

@@ -2,6 +2,8 @@
 // column on a sailing's Linked shipments, from the warehouse's own gate records. The server's rule is
 // warehouseConcept/services/warehouseState.ts; this is how the column words it.
 
+import { fmtMoney } from "@/lib/money";
+
 export type WarehouseState = "expected" | "at_gate" | "received" | "ready" | "short" | "released";
 
 export interface ShipmentWarehouseState {
@@ -110,4 +112,4 @@ export function measuredLines(s: Pick<ShipmentWarehouseState, "measured">, decla
 
 /** Storage past free time while the cargo is still here (F7): billed unless we rolled it ourselves. */
 export const storageWords = (s: Pick<ShipmentWarehouseState, "storage">): string | null =>
-  s.storage ? `Storage ${s.storage.chargeableDays} day${s.storage.chargeableDays === 1 ? "" : "s"} past free time (est. CZK ${s.storage.estimatedCzk.toLocaleString("en-GB")})` : null;
+  s.storage ? `Storage ${s.storage.chargeableDays} day${s.storage.chargeableDays === 1 ? "" : "s"} past free time (est. ${fmtMoney(s.storage.estimatedCzk, "CZK")})` : null;

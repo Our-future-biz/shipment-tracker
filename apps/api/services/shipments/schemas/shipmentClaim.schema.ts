@@ -58,6 +58,10 @@ export const shipmentClaimTable = pgTable(
     // owed back on a credit note), rejected and withdrawn leave the full price.
     truckingExceptionId: uuid("trucking_exception_id"),
     haulierCustomerId: uuid("haulier_customer_id"),
+    // Of such a claim: the manager who last changed its status or amount here, or deleted it. Given up here, its full
+    // price is due - and Trucking refuses that manager the approval of the payment, so nobody both gives a claim up and
+    // releases the money alone (Test Council S7-02). Null while nobody has.
+    decisionByUserId: uuid("decision_by_user_id"),
     // A cargo claim opened on the job by a damage or shortage recorded in Trucking (Owl Council 3, S5): the
     // exception it came from - one claim each, ever (a retried send finds it). A job that already had an open
     // cargo claim keeps that one instead (the chat line says so) and nothing is written here.

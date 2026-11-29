@@ -34,22 +34,13 @@ const LOAD_TYPE: Record<string, string> = {
   "Sea LCL": "Consolidation",
 };
 
-/**
- * The Service Name a shipment made from this quote starts with (Owl Council 2, L2): that of the
- * Co-Loading service a Sea LCL quote names, so the booking stands on the service's waiting list
- * from the start instead of waiting for somebody to type it. "" when the quote names no service, or
- * one that is not among `services` (a closed one a user does not see: nothing is guessed).
- */
-export function quoteServiceName(data: Pick<SalesQuoteData, "serviceType" | "coLoadingServiceId">, services: readonly { id: string; serviceName: string }[]): string {
-  if (data.serviceType !== "Sea LCL" || !data.coLoadingServiceId) return "";
-  return services.find((s) => s.id === data.coLoadingServiceId)?.serviceName.trim() ?? "";
-}
-
 // `sheet` is the current Exchange sheet, which the quote's totals are converted with where the
-// quote stores no rate of its own. `serviceName`: the quote's Co-Loading service's (quoteServiceName).
-export function quoteToCreateRequest(quoteNumber: string, data: SalesQuoteData, sheet: ExchangeRates, serviceName = ""): Partial<controllers.ShipmentCreateRequest> {
+// quote stores no rate of its own.
+export function quoteToCreateRequest(quoteNumber: string, data: SalesQuoteData, sheet: ExchangeRates): Partial<controllers.ShipmentCreateRequest> {
   // Created from the quote: the server makes it the shipment's Sales Number and its owner the
-  // Sales Person, links the quote and marks it Won, and copies its cost lines.
+  // Sales Person, links the quote and marks it Won, and copies its cost lines. It also gives a Sea
+  // LCL booking the Service Name of the open Co-Loading service its quote names (Owl Council 2, L2),
+  // so it stands on that service's waiting list from the start: none is sent from here.
   const out: Partial<controllers.ShipmentCreateRequest> = { fromQuoteNumber: quoteNumber };
   const set = (key: keyof controllers.ShipmentCreateRequest, value: string) => {
     if (value) (out as Record<string, string>)[key] = value;
@@ -70,7 +61,6 @@ export function quoteToCreateRequest(quoteNumber: string, data: SalesQuoteData, 
   }
   set("freightMode", FREIGHT_MODE[data.serviceType ?? ""] ?? "");
   set("loadType", LOAD_TYPE[data.serviceType ?? ""] ?? "");
-  set("serviceName", serviceName);
   set("incotermOrigin", data.incoterm ?? "");
   if (data.dangerous) set("dangerous", "Yes");
 

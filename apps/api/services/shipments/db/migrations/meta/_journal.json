@@ -841,6 +841,13 @@
       "when": 1795803967487,
       "tag": "0119_co_loading_invoices_in",
       "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1795950719578,
+      "tag": "0120_trucking_claim_decision_by",
+      "breakpoints": true
     }
   ]
 }

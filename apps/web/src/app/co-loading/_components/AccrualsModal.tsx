@@ -12,33 +12,29 @@ import { fmtMoney } from "@/lib/money";
 import { useMessages } from "@/lib/toast";
 import { BTN, HINT, LABEL_TEXT, LINK, TD, TH } from "@/styles/ui";
 import {
-  ACCRUAL_GROUP_HINT,
-  ACCRUAL_GROUP_LABEL,
-  ACCRUAL_GROUPS,
+  ACCRUALS_EXPLAINED,
   BOX_COST_WORDS,
-  EARLIER_HINT,
-  EARLIER_LABEL,
+  MONTH_OPEN_HINT,
   accrualBasisWords,
   accrualCells,
   accrualFileName,
   accrualRemarks,
+  accrualsSummary,
+  accrualTables,
   currencyWords,
   earlierNotes,
-  earlierRows,
   extrasTotalWords,
   extrasWords,
   fromMonthWords,
   invoicesInConfirmWords,
-  invoicesInOffer,
+  invoicesInCosts,
+  invoicesInDoneWords,
+  invoicesInRequest,
   invoicesInTickedWords,
   lastMonth,
   moneyCell,
   monthChoices,
   monthWords,
-  needLookCount,
-  ownRows,
-  toAccrueHeadline,
-  type AccrualGroup,
   type AccrualRow,
 } from "../_lib/accruals";
 
@@ -71,10 +67,7 @@ export function AccrualsModal({ open, onClose }: { open: boolean; onClose: () =>
     if (open) setMonth(lastMonth(businessToday()));
   }, [open]);
   const { accruals, isLoading, isError, error, refetch } = useCoLoadingAccruals(month, open);
-  const needLook = accruals ? needLookCount(accruals) : 0;
   const extras = accruals ? extrasTotalWords(accruals) : "";
-  // Review money M3 (the owner's "yes"): the boxes of earlier months still open, in a group of their own after the month's.
-  const earlier = accruals ? earlierRows(accruals) : [];
 
   return (
     <AppModal
@@ -118,15 +111,7 @@ export function AccrualsModal({ open, onClose }: { open: boolean; onClose: () =>
           </p>
         ) : (
           <>
-            <p className="m-0 text-[13px] font-medium text-slate-800">
-              {accruals.sailings === 0
-                ? `No box is in ${monthWords(accruals.month)}${accruals.monthOpen ? " so far" : ""}.`
-                : `${accruals.sailings === 1 ? "1 box" : `${accruals.sailings} boxes`} in ${monthWords(accruals.month)}${accruals.monthOpen ? ` up to ${formatDate(accruals.to)}` : ""}: ${
-                    accruals.bookedInFull === 0 ? "none is" : accruals.bookedInFull === 1 ? "1 is" : `${accruals.bookedInFull} are`
-                  } invoiced in full, ${needLook === 0 ? "none needs" : needLook === 1 ? "1 needs" : `${needLook} need`} a look.`}{" "}
-              {earlier.length > 0 && `${earlier.length === 1 ? "1 box" : `${earlier.length} boxes`} of earlier months ${earlier.length === 1 ? "is" : "are"} still open. `}
-              {(accruals.sailings > 0 || earlier.length > 0) && toAccrueHeadline(accruals)}
-            </p>
+            <p className="m-0 text-[13px] font-medium text-slate-800">{accrualsSummary(accruals)}</p>
             {earlierNotes(accruals).map((note) => (
               <p key={note} className="m-0 text-[13px] text-amber-800">
                 {note}
@@ -134,41 +119,27 @@ export function AccrualsModal({ open, onClose }: { open: boolean; onClose: () =>
             ))}
             {/* Review money minor 3: the Master Job's extras with no invoice are on no list that accrues. */}
             {extras && <p className="m-0 text-[13px] text-amber-800">{extras}</p>}
-            {accruals.monthOpen && <p className={`${HINT} m-0`}>The month is not over: boxes whose day is still to come in it are not on the list yet.</p>}
-            {ACCRUAL_GROUPS.map((group) => {
-              const rows = ownRows(accruals).filter((r) => r.group === group);
-              return rows.length === 0 ? null : <AccrualGroupTable key={group} group={group} rows={rows} />;
-            })}
-            {earlier.length > 0 && <AccrualGroupTable group="earlier" rows={earlier} />}
+            {accruals.monthOpen && <p className={`${HINT} m-0`}>{MONTH_OPEN_HINT}</p>}
+            {/* The month's own boxes by group, then those of earlier months still open (Review money M3, the owner's "yes"). */}
+            {accrualTables(accruals).map((t) => (
+              <AccrualGroupTable key={t.group} label={t.label} hint={t.hint} rows={t.rows} />
+            ))}
           </>
         )}
-        <p className={`${HINT} m-0`}>
-          A box is in the month of its tax date: an import box by its arrival (the actual one once its shipments carry it, else the estimated one), an export box by its departure.
-          One that left with no departure date and no date on its shipments goes by the day it was set to Departed, else its cut-off date.
-          Invoiced is what the carrier&apos;s and agents&apos; invoices come to: real costs on the sailing&apos;s Master Job, or on the shipments&apos; own Costs where the Master Job has no
-          line of that cost - an estimate is not an invoice, and the Master Job&apos;s extras (demurrage, storage, …) are not box costs: they are shown apart and accrued nowhere in the
-          app. Origin Costs, Ocean Freight and Destination Costs are each judged by themselves: once one is invoiced nothing of it is accrued, and a difference from its estimate is
-          only shown - unless its invoices are far below the estimate (more than a quarter, or on a box of several containers most of one container&apos;s): then one invoice may
-          still be to come, and what it is short by is accrued until it is in - or until a manager ticks &quot;All invoices are in&quot; on it, which holds while its invoices stay
-          as they are. Estimates on the shipments&apos; own Costs are on Accounts Payable&apos;s Expected list, which accrues
-          them: they are taken off here. CZK at the ČNB rates of the departure day, which value the estimate.
-          A box stays on every later month&apos;s list until it is invoiced in full or its open costs are ticked &quot;All invoices are in&quot;, so a month&apos;s accruals can be
-          reversed and booked again whole. The list is worked out as things stand today, not as they stood at that month&apos;s end, and looks back 24 months.
-        </p>
+        <p className={`${HINT} m-0`}>{ACCRUALS_EXPLAINED}</p>
       </div>
     </AppModal>
   );
 }
 
-// A group of the list's rows; "earlier": the boxes of earlier months still open, each saying its month and how it stands (Review money M3).
-function AccrualGroupTable({ group, rows }: { group: AccrualGroup | "earlier"; rows: AccrualRow[] }) {
-  const label = group === "earlier" ? EARLIER_LABEL : ACCRUAL_GROUP_LABEL[group];
+// A group of the list's rows; the boxes of earlier months still open each say their month and how they stand (Review money M3).
+function AccrualGroupTable({ label, hint, rows }: { label: string; hint: string; rows: AccrualRow[] }) {
   return (
     <section aria-label={label} className="flex flex-col gap-1">
       <h4 className="m-0 text-[13px] font-semibold text-slate-900">
         {label} <span className="font-normal text-slate-500">· {rows.length}</span>
       </h4>
-      <p className={`${HINT} m-0`}>{group === "earlier" ? EARLIER_HINT : ACCRUAL_GROUP_HINT[group]}</p>
+      <p className={`${HINT} m-0`}>{hint}</p>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[1220px] border-collapse">
           <thead>
@@ -240,47 +211,42 @@ function AccrualGroupTable({ group, rows }: { group: AccrualGroup | "earlier"; r
 function InvoicesInActions({ row }: { row: AccrualRow }) {
   const invoicesIn = useSailingInvoicesIn();
   const message = useMessages();
-  const costs = (row.costs ?? []).filter((c) => invoicesInOffer(c).tick || invoicesInOffer(c).undo);
+  const costs = invoicesInCosts(row);
   if (costs.length === 0) return null;
   const run = async (cost: AccrualRow["costs"][number], confirmed: boolean) => {
-    const label = BOX_COST_WORDS[cost.kind];
     try {
-      await invoicesIn.mutateAsync({ sailingId: row.sailingId, kind: cost.kind, confirmed, invoiced: cost.booked ?? [] });
-      message.success(confirmed ? `All invoices of ${label} are in: nothing more of it is accrued` : `"All invoices are in" of ${label} taken back`);
+      await invoicesIn.mutateAsync(invoicesInRequest(row, cost, confirmed));
+      message.success(invoicesInDoneWords(cost.kind, confirmed));
     } catch (err) {
       message.error(apiErrorMessage(err));
     }
   };
   return (
     <div className="mt-1.5 flex flex-col gap-1">
-      {costs.map((cost) => {
-        const offer = invoicesInOffer(cost);
-        const holds = !!cost.invoicesIn && !cost.invoicesIn.lapsed;
-        return (
-          <div key={cost.kind} className="flex flex-wrap items-center gap-2">
-            <span className="text-slate-600">{BOX_COST_WORDS[cost.kind]}:</span>
-            {holds && <span className="text-emerald-700">{invoicesInTickedWords(cost.invoicesIn!)}</span>}
-            {offer.tick && (
-              <Popconfirm
-                title={`All invoices of ${BOX_COST_WORDS[cost.kind]} are in?`}
-                description={invoicesInConfirmWords(cost.kind, row.name)}
-                okText="All invoices are in"
-                cancelText="Not yet"
-                onConfirm={() => void run(cost, true)}
-              >
-                <button type="button" className={BTN} disabled={invoicesIn.isPending}>
-                  All invoices are in
-                </button>
-              </Popconfirm>
-            )}
-            {offer.undo && (
-              <button type="button" className={LINK} disabled={invoicesIn.isPending} onClick={() => void run(cost, false)}>
-                Undo
+      {costs.map(({ cost, offer, holds }) => (
+        <div key={cost.kind} className="flex flex-wrap items-center gap-2">
+          <span className="text-slate-600">{BOX_COST_WORDS[cost.kind]}:</span>
+          {holds && <span className="text-emerald-700">{invoicesInTickedWords(cost.invoicesIn!)}</span>}
+          {offer.tick && (
+            <Popconfirm
+              title={`All invoices of ${BOX_COST_WORDS[cost.kind]} are in?`}
+              description={invoicesInConfirmWords(cost.kind, row.name)}
+              okText="All invoices are in"
+              cancelText="Not yet"
+              onConfirm={() => void run(cost, true)}
+            >
+              <button type="button" className={BTN} disabled={invoicesIn.isPending}>
+                All invoices are in
               </button>
-            )}
-          </div>
-        );
-      })}
+            </Popconfirm>
+          )}
+          {offer.undo && (
+            <button type="button" className={LINK} disabled={invoicesIn.isPending} onClick={() => void run(cost, false)}>
+              Undo
+            </button>
+          )}
+        </div>
+      ))}
     </div>
   );
 }

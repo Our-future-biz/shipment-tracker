@@ -2,8 +2,7 @@
 
 import { Tooltip } from "antd";
 import { Pill } from "@/components/Pill";
-import { shipmentScreeningMarks } from "@/app/co-loading/_lib/attention";
-import { useShipmentsScreening } from "@/hooks/useCoLoadingServices";
+import { shipmentScreeningMarks, type ShipmentScreening } from "@/app/co-loading/_lib/attention";
 
 /** What the mark says when the screening could not be read: no mark is not "all clear". */
 export const SCREENING_NOT_READ = "The parties' sanctions screening could not be read from the Customer Database: a match would not show here.";
@@ -13,11 +12,12 @@ export const SCREENING_NOT_READ = "The parties' sanctions screening could not be
 // screened - never, or not within the year - and said when it could not be read. Nothing while it is
 // read, or when every party is screened and clear. A company is screened on its page in the Customer
 // Database; a party typed by hand on the sailing's Screening card. Only shown where Co-Loading is
-// for the shipment (ShipmentSailingChip). Not read, a match recorded for a name typed by hand is still
-// shown red beside "Screening not read" (Review 2, minor 8).
-export function ShipmentScreeningMark({ shipmentId }: { shipmentId: string }) {
-  const { byShipment, read, isError } = useShipmentsScreening([shipmentId]);
-  const { known, notRead } = shipmentScreeningMarks(isError ? null : byShipment.get(shipmentId), read && !isError);
+// for the shipment: the screening comes with the shipment's sailing read (ShipmentSailingChip), which
+// carries it only there. Not read, a match recorded for a name typed by hand is still shown red beside
+// "Screening not read" (Review 2, minor 8).
+export function ShipmentScreeningMark({ screening }: { screening: ShipmentScreening | null | undefined }) {
+  if (!screening) return null;
+  const { known, notRead } = shipmentScreeningMarks(screening, screening.read !== false);
   if (!known && !notRead) return null;
   return (
     <>

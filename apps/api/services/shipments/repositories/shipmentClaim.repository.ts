@@ -26,6 +26,7 @@ export type ClaimFields = Partial<
     | "insurerNotifiedOn"
     | "settledAmount"
     | "settledCurrency"
+    | "decisionByUserId"
   >
 >;
 
@@ -91,6 +92,21 @@ class ShipmentClaimRepository extends TenantRepository<typeof shipmentClaimTable
   async insertClaim(companyId: string, data: Omit<NewShipmentClaimRecord, "companyId">, tx: Writer = db): Promise<ShipmentClaimRecord> {
     const [row] = await tx.insert(shipmentClaimTable).values({ ...data, companyId }).returning();
     return row!;
+  }
+
+  /**
+   * Of these shipments, those with a live claim still open, of either kind - a cargo claim open, notified or with the
+   * insurer; a claim on costs open (those are its only open status): Warehouse Concept's retention keeps a driver's
+   * evidence of the job while one is (Review 5, M3). Each once; nothing is read for no ids.
+   */
+  async shipmentIdsWithOpenClaims(companyId: string, shipmentIds: readonly string[]): Promise<string[]> {
+    if (!shipmentIds.length) return [];
+    const c = shipmentClaimTable;
+    const rows = await this.db
+      .selectDistinct({ shipmentId: c.shipmentId })
+      .from(c)
+      .where(and(eq(c.companyId, companyId), isNull(c.deletedAt), inArray(c.status, ["open", "notified", "with_insurer"]), inArray(c.shipmentId, [...shipmentIds])));
+    return rows.map((r) => r.shipmentId);
   }
 
   /**
@@ -200,11 +216,19 @@ class ShipmentClaimRepository extends TenantRepository<typeof shipmentClaimTable
     return row ?? null;
   }
 
-  /** The claim deleted (soft: deleted_at set), as it was; null when there was no such live claim. */
-  async deleteClaim(id: string, shipmentId: string, companyId: string, tx: Writer = db): Promise<ShipmentClaimRecord | null> {
+  /**
+   * The claim deleted (soft: deleted_at set), as it was; null when there was no such live claim. `decisionBy`: the manager
+   * deleting it, kept on a claim raised in Trucking (its decision changed: Test Council S7-02).
+   */
+  async deleteClaim(id: string, shipmentId: string, companyId: string, tx: Writer = db, decisionBy?: string): Promise<ShipmentClaimRecord | null> {
+    const t = shipmentClaimTable;
     const [row] = await tx
-      .update(shipmentClaimTable)
-      .set({ deletedAt: new Date(), updatedAt: new Date() })
+      .update(t)
+      .set({
+        deletedAt: new Date(),
+        updatedAt: new Date(),
+        ...(decisionBy ? { decisionByUserId: sql`CASE WHEN ${t.truckingExceptionId} IS NOT NULL THEN ${decisionBy}::uuid ELSE ${t.decisionByUserId} END` } : {}),
+      })
       .where(claimOf(id, shipmentId, companyId))
       .returning();
     return row ?? null;

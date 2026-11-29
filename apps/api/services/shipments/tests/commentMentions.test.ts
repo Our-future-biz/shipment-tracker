@@ -233,25 +233,39 @@ describe("a Trucking exception told to the shipment's people", () => {
 
   it("posts the line as the one who recorded it, tags the job's people, and keeps the exception's id in the history", async () => {
     shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "" } as never);
+    // Through the "told once" write, keyed by the exception's id: two deliveries at the same moment post one line.
     repo.createWithHistory.mockClear();
-    repo.createWithHistory.mockImplementation(async (_companyId, c, history) => {
+    repo.createWithHistoryOnce.mockClear();
+    repo.createWithHistoryOnce.mockImplementation(async (_companyId, c, history) => {
       expect(history("c9")).toEqual({ field: "truckingExceptionTold", oldValue: "e-1", newValue: "Shortage 1 colli on TCZ2026000017" });
       return { id: "c9", ...c } as never;
     });
     expect(await commentService.postTruckingExceptionNotice("s1", "c1", "u-me", e, "e-1")).toBe(true);
-    expect(repo.createWithHistory).toHaveBeenCalledWith(
+    expect(repo.createWithHistoryOnce).toHaveBeenCalledWith(
       "c1",
       { shipmentId: "s1", authorId: "u-me", message: expect.stringMatching(/^Trucking exception on TCZ2026000017: Shortage, 1 colli — one pallet missing\nA cargo claim is opened/), mentionedUserIds: ["u-eva"] },
       expect.any(Function),
+      { field: "truckingExceptionTold", key: "e-1" },
     );
+    expect(repo.createWithHistory).not.toHaveBeenCalled();
+  });
+
+  it("posts nothing when another delivery of the same exception wrote the line between the look and the write", async () => {
+    shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "" } as never);
+    repo.createWithHistoryOnce.mockClear();
+    repo.createWithHistoryOnce.mockResolvedValueOnce(null);
+    expect(await commentService.postTruckingExceptionNotice("s1", "c1", "u-me", e, "e-2")).toBe(false);
+    expect(repo.createWithHistoryOnce).toHaveBeenCalledTimes(1);
   });
 
   it("posts nothing when the same exception comes again", async () => {
     shipments.get.mockResolvedValue({ id: "s1", personInCharge: "eva@firma.cz", holidayCover: "", salesPerson: "" } as never);
     vi.mocked(shipmentAuditRepository.hasValue).mockResolvedValueOnce(true);
     repo.createWithHistory.mockClear();
+    repo.createWithHistoryOnce.mockClear();
     expect(await commentService.postTruckingExceptionNotice("s1", "c1", "u-me", e, "e-1")).toBe(false);
     expect(shipmentAuditRepository.hasValue).toHaveBeenCalledWith("c1", "s1", "truckingExceptionTold", "e-1");
     expect(repo.createWithHistory).not.toHaveBeenCalled();
+    expect(repo.createWithHistoryOnce).not.toHaveBeenCalled();
   });
 });

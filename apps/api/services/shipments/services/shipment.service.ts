@@ -6,6 +6,8 @@ import { canManageSales, shipmentFromQuoteBlocked, shipmentFromQuoteRefusal, shi
 import { isSalesReference, plainSalesReference, sameSalesReference } from "../../../lib/salesReference";
 import log from "encore.dev/log";
 import { coLoadingSailingService } from "./coLoadingSailing.service";
+import { coLoadingServiceService } from "./coLoadingService.service";
+import { quoteCoLoadingServiceId } from "../lib/coLoadingService";
 import { auth, customers, invoicing, quotes, warehouse, warehouseConcept } from "~encore/clients";
 import { changesWarehouseDates, SWITCHED_JOB } from "../lib/warehouseFence";
 import { asCompany } from "../../../lib/internalCall";
@@ -415,6 +417,19 @@ async function pickupPlates(shipmentIds: string[], companyId: string): Promise<M
   }
 }
 
+// Which jobs of a Warehouse page's list are positions in Warehouse Concept (Test Council S4-Q3 c): its banner says which
+// jobs were not brought in once the company is switched - asked with the list, not by the browser after it. Null when
+// Warehouse Concept can't be asked: the list goes on, and the field is left out (not known).
+async function conceptPositions(shipmentIds: string[]): Promise<Set<string> | null> {
+  if (shipmentIds.length === 0) return new Set();
+  try {
+    return new Set((await warehouseConcept._internalSwitchedJobs({ shipmentIds })).shipmentIds);
+  } catch (err) {
+    log.warn(err, "which jobs are positions in Warehouse Concept could not be asked for a Warehouse page's list");
+    return null;
+  }
+}
+
 /** How long the jobs with a late charge, once read, serve a company's next lists: one Invoicing queue load asks up to 7. */
 export const LATE_CHARGE_IDS_KEPT_MS = 3_000;
 const lateChargeReads = new Map<string, { at: number; ids: Promise<readonly string[] | undefined> }>();
@@ -762,6 +777,19 @@ async function linkUsers(data: Record<string, unknown>, users: UsersOnce, existi
  * The contact person a quote names becomes the Customer's PIC of the shipment made from it - by
  * the contact's id when the quote keeps it - unless the request names another (or nobody).
  */
+/** The Service Name of the open Co-Loading service a Sea LCL quote names; "" for none, a closed one or one the company does not have. */
+async function quoteServiceName(quoteData: unknown, companyId: string): Promise<string> {
+  const serviceId = quoteCoLoadingServiceId(quoteData);
+  if (!serviceId) return "";
+  try {
+    const service = await coLoadingServiceService.get(serviceId, companyId);
+    return service.closedAt === null ? service.serviceName.trim() : "";
+  } catch (err) {
+    if (err instanceof APIError && err.code === ErrCode.NotFound) return "";
+    throw err;
+  }
+}
+
 function customerPicFromQuote(data: Record<string, unknown>, quoteData: unknown): void {
   const quote = (quoteData && typeof quoteData === "object" ? quoteData : {}) as Record<string, unknown>;
   const quoteName = typeof quote.customerContact === "string" ? quote.customerContact : "";
@@ -973,6 +1001,11 @@ class ShipmentService {
 
     // The Co-Loading Concept sailing each job of the page is on, read in one query (Council Outlay 14, A1).
     const sailingByShipment = await coLoadingSailingService.sailingsOfShipments(shipmentIds, companyId);
+    // The shipments on no sailing are what Link shipments offers: their parties' sanctions screening comes with them
+    // (Test Council S2-Q2), so the picker asks nothing more per search. No other list carries it.
+    const screening = filters.sailing === "none" && shipmentIds.length > 0 ? await coLoadingSailingService.partiesScreeningOf(shipmentIds, companyId) : null;
+    // A Warehouse page's list (In / Out Warehouse, Stock) says which of its jobs are positions in Warehouse Concept.
+    const inConcept = filters.warehouse ? await conceptPositions(shipmentIds) : null;
 
     const enriched = result.data.map((s) => ({
       ...toShipmentItem({
@@ -990,6 +1023,8 @@ class ShipmentService {
         lastEvent: lastEventOf(s, latestEvents.get(s.id) ?? null),
       }),
       sailing: sailingByShipment.get(s.id) ?? null,
+      ...(screening ? { screening: screening.byShipment.get(s.id) ?? { read: screening.read, parties: [], unscreened: 0, hits: 0 } } : {}),
+      ...(inConcept ? { inWarehouseConcept: inConcept.has(s.id) } : {}),
     }));
 
     return {
@@ -1358,6 +1393,14 @@ class ShipmentService {
     if (!(shipmentData.salesPerson ?? "").trim()) {
       const owner = await this.quoteOwnerEmail(quote, users);
       if (owner) shipmentData.salesPerson = owner;
+    }
+
+    // A Sea LCL quote that names a Co-Loading service books the shipment onto that service's waiting list from the start
+    // (Owl Council 2, L2): its Service Name is set here, not left to a screen that may not have read the services yet. A
+    // Service Name the request gives stays; a closed service, or one the company does not have, gives none.
+    if (!String(shipmentData.serviceName ?? "").trim()) {
+      const serviceName = await quoteServiceName(quote.data, companyId);
+      if (serviceName) shipmentData.serviceName = serviceName;
     }
 
     // The quote's package lines, booked with the shipment as the quote has them: never edited after.

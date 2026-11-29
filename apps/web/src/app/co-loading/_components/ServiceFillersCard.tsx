@@ -4,6 +4,7 @@ import { Button } from "antd";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { Pill } from "@/components/Pill";
 import { useServiceFillers } from "@/hooks/useCoLoadingServices";
+import { apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, TD, TH } from "@/styles/ui";
@@ -13,13 +14,13 @@ import { callListText } from "../_lib/fillers";
 // last eight sailings that left, and those not seen for four weeks - a call list to copy. No money.
 export function ServiceFillersCard({ serviceId, serviceName }: { serviceId: string; serviceName: string }) {
   const message = useMessages();
-  const { fillers, isLoading, isError } = useServiceFillers(serviceId);
+  const { fillers, isLoading, isError, error } = useServiceFillers(serviceId);
   if (isLoading) return null;
   if (isError || !fillers)
     return (
       <SectionCard title="Who fills the box">
         <p className="m-0 text-[13px] text-slate-700" role="alert">
-          The customers could not be read.
+          The customers could not be read - {apiErrorMessage(error)}.
         </p>
       </SectionCard>
     );

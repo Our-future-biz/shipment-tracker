@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  departureChecks,
+  departureMarksWords,
+  linkWords,
+  markWords,
+  departurePlan,
+  offSailingWords,
+  shortShippedAsks,
+  shortShippedWords,
+  type DepartureChoices,
+  type DepartureRead,
   departureAsks,
   departureDayOf,
   departureIds,
@@ -88,6 +98,13 @@ describe("what a move to another sailing did (Owl Council 2, L4)", () => {
   it("hands on what was not done, each sentence by itself", () => {
     const notes = ["CZLCL00000002: the new sailing's vessel and dates were not written - Only its Person in Charge changes it."];
     expect(moveWords({ moved: 2, copied: 1, leftMasterJob: 0, notes }, "WEEK 52").notes).toEqual(notes);
+  });
+
+  it("says a link and a mark the same way: what was done, and what was not, each sentence to be read (Review R1-m5)", () => {
+    expect(linkWords({ notes: ["CZLCL00000301: its ATD was not written."] }, 2, "WEEK 51")).toEqual({ done: "Linked 2 shipments to WEEK 51", notes: ["CZLCL00000301: its ATD was not written."] });
+    expect(linkWords({}, 1, "WEEK 51")).toEqual({ done: "Linked 1 shipment to WEEK 51", notes: [] });
+    expect(markWords({ marked: 2, leftMasterJob: 1, notes: ["n"] } as { leftMasterJob: number; notes: string[] }, "short_shipped", "2 shipments")).toEqual({ done: "2 shipments marked Short-shipped · 1 taken off the Master Job", notes: ["n"] });
+    expect(markWords({ leftMasterJob: 0 }, "loaded", "CZLCL00000301")).toEqual({ done: "CZLCL00000301 marked Loaded", notes: [] });
   });
 });
 
@@ -231,5 +248,139 @@ describe("a shipment's marks once its sailing has left (Test Council S1-06)", ()
     expect(marksAllowed({ stage: "departed" }, false)).toEqual(["loaded", "short_shipped"]);
     expect(marksAllowed({ stage: "departed" }, true)).toEqual(LOAD_STATES);
     expect(marksAllowed({ stage: "closed" }, false)).toEqual(LOAD_STATES);
+  });
+});
+
+// What Departed's dialog sends and shows, worked out without React (review of system-26: the wiring tests read its source).
+describe("Departed's dialog, worked out (Review R1-M2, R1-m2, R1-m10; Test Council S1-12)", () => {
+  const box = [
+    { shipmentId: "a", counted: true, loadState: "loaded" },
+    { shipmentId: "b", counted: true, loadState: "loaded" },
+    { shipmentId: "c", counted: true, loadState: "booked" },
+  ];
+  const read = (more: Partial<DepartureRead> = {}): DepartureRead => ({
+    masterJob: { mczNumber: "MCZ1", actualDeparture: null },
+    notSailed: [
+      { shipmentId: "s", jobNumber: "J-S", place: "short_shipped" },
+      { shipmentId: "o", jobNumber: "J-O", place: "off_sailing" },
+      { shipmentId: "u", jobNumber: "J-U", place: "unmarked" },
+    ],
+    recorded: [],
+    notYours: [],
+    ...more,
+  });
+  const choices = (more: Partial<DepartureChoices> = {}): DepartureChoices => ({ atd: "2026-11-20", writeAtd: true, replace: false, takeOff: true, answerGiven: null, ...more });
+  const plan = (departure: DepartureRead | null, more: Partial<DepartureChoices> = {}, rows = box) => departurePlan({ sailing: { departureDate: "2026-11-19" }, rows, departure, today: "2026-11-25" }, choices(more));
+
+  it("sends exactly the houses the dialog shows, and asks its preview for the same day, ticks and houses", () => {
+    const answered = plan(read(), { answerGiven: offSailingGiven("sailed", [{ shipmentId: "o" }]), replace: true });
+    // The unmarked house sails once the rest is said to be loaded: it is asked about by nobody.
+    expect(answered.asks.toTakeOff.map((h) => h.shipmentId)).toEqual(["s"]);
+    expect(answered.send).toEqual({ markLoaded: true, unmarked: 1, actualDeparture: "2026-11-20", writeAtd: true, replaceAtd: true, leaveMasterJobIds: ["s"], sailedInBoxIds: ["o"] });
+    expect(answered.preview).toEqual({ actualDeparture: "2026-11-20", markLoaded: true, replaceAtd: true, leaveMasterJobIds: ["s"], sailedInBoxIds: ["o"] });
+    // No flag that would take every house off: only the ids.
+    expect(answered.send).not.toHaveProperty("leaveMasterJob");
+    // Unticked, the short-shipped one stays on the Master Job; answered "No", the one on no sailing comes off.
+    expect(plan(read(), { takeOff: false, answerGiven: offSailingGiven("take_off", [{ shipmentId: "o" }]) }).send).toMatchObject({ leaveMasterJobIds: ["o"], sailedInBoxIds: [] });
+  });
+
+  it("replaces nothing and asks no preview while the ATD is not written, nor before the day is a whole date", () => {
+    const unwritten = plan(read(), { writeAtd: false, replace: true });
+    expect(unwritten.send).toMatchObject({ writeAtd: false, replaceAtd: false, leaveMasterJobIds: [], sailedInBoxIds: [] });
+    expect(unwritten.preview).toBeNull();
+    expect(unwritten.unanswered).toBe(false);
+    expect(plan(read(), { atd: "2026-11" }).preview).toBeNull();
+  });
+
+  it("waits for an answer about the houses on no sailing, given for exactly the houses listed now (second review, Minor 3)", () => {
+    expect(plan(read()).unanswered).toBe(true);
+    expect(plan(read(), { answerGiven: offSailingGiven("leave_on", [{ shipmentId: "o" }]) }).unanswered).toBe(false);
+    // Answered for another list: asked again, and nobody's answer is sent for the new one.
+    const stale = plan(read(), { answerGiven: offSailingGiven("sailed", [{ shipmentId: "x" }]) });
+    expect(stale.unanswered).toBe(true);
+    expect(stale.send.sailedInBoxIds).toEqual([]);
+  });
+
+  it("offers the day the loaded shipments carry, else the planned day once it has come (Review R1-m2)", () => {
+    const recorded = [
+      { shipmentId: "a", jobNumber: "J-A", actualDeparture: "2026-11-18" },
+      { shipmentId: "b", jobNumber: "J-B", actualDeparture: "2026-11-18" },
+    ];
+    expect(plan(read({ recorded }), { atd: "" }).day).toBe("2026-11-18");
+    expect(plan(read(), { atd: "" }).day).toBe("2026-11-19");
+    expect(plan(read({ recorded }), { atd: "2026-11-21" }).day).toBe("2026-11-21");
+  });
+
+  it("warns of the houses the person may not change - never a manager - and offers to leave on one it would take off", () => {
+    const p = plan(read(), { answerGiven: offSailingGiven("sailed", [{ shipmentId: "o" }]) });
+    const weighed = read({ notYours: ["J-S"] });
+    const user = departureChecks(p, { departure: read(), weighed, isManager: false, marksReading: false, reading: false });
+    expect(user.notYoursLine).toContain("Only their Handled By or Holiday Cover, or a manager, can change J-S");
+    expect(user.notYoursLine).toContain("Leave J-S on the Master Job instead");
+    expect(departureChecks(p, { departure: read(), weighed, isManager: true, marksReading: false, reading: false }).notYoursLine).toBeNull();
+  });
+
+  it("names the ATDs that differ as the preview weighs them, else as the dialog's own read shows them", () => {
+    const p = plan(read({ masterJob: { mczNumber: "MCZ1", actualDeparture: "2026-11-17" } }));
+    const own = departureChecks(p, { departure: read({ masterJob: { mczNumber: "MCZ1", actualDeparture: "2026-11-17" } }), weighed: null, isManager: false, marksReading: false, reading: false });
+    expect(own.differing).toEqual([{ what: "Master Job MCZ1", actualDeparture: "2026-11-17", onMasterJob: true }]);
+    const weighed = departureChecks(p, { departure: read(), weighed: read({ differing: [] }), isManager: false, marksReading: false, reading: false });
+    expect(weighed.differing).toEqual([]);
+  });
+
+  it("holds Set while the box's marks are read, and - writing the ATD - while the preview is read or a house is not answered for", () => {
+    const answered = plan(read(), { answerGiven: offSailingGiven("sailed", [{ shipmentId: "o" }]) });
+    const checks = (p: ReturnType<typeof plan>, more: { marksReading?: boolean; reading?: boolean } = {}) =>
+      departureChecks(p, { departure: read(), weighed: null, isManager: false, marksReading: false, reading: false, ...more }).setWaits;
+    expect(checks(answered)).toBe(false);
+    expect(checks(answered, { reading: true })).toBe(true);
+    expect(checks(answered, { marksReading: true })).toBe(true);
+    expect(checks(plan(read()))).toBe(true);
+    // The ATD not written: nothing of it is waited for, but the marks still are.
+    const unwritten = plan(read(), { writeAtd: false });
+    expect(checks(unwritten, { reading: true })).toBe(false);
+    expect(checks(unwritten, { marksReading: true })).toBe(true);
+  });
+
+  it("says the box's marks only once they are read - never 'every shipment is marked' or '0 not marked' before", () => {
+    expect(departureMarksWords(box, false)).toEqual({ subtitle: "1 shipment is not marked Loaded or Short-shipped yet.", now: "Now: 2 loaded · 0 short-shipped · 1 not marked." });
+    expect(departureMarksWords(box.slice(0, 2), false).subtitle).toBe("Every shipment is marked Loaded or Short-shipped.");
+    expect(departureMarksWords(null, false)).toEqual({ subtitle: "Reading the box's marks…", now: null });
+    expect(departureMarksWords(null, true)).toEqual({ subtitle: "The box's marks could not be read: the server checks them when the stage is set.", now: null });
+  });
+
+  it("asks about the houses on no sailing with three answers, and how to answer for some only", () => {
+    const one = offSailingWords([{ jobNumber: "J-O" }], "MCZ1");
+    expect(one.question).toBe("On Master Job MCZ1 but on no sailing: J-O. Did it sail in this box?");
+    expect(one.choices).toEqual([
+      { value: "sailed", label: "Yes, in this box" },
+      { value: "take_off", label: "No — take it off the Master Job first" },
+      { value: "leave_on", label: "Leave it on the Master Job" },
+    ]);
+    expect(one.leaveOnNote).toBe("The Master Job's ATD is then not written: none of its houses gets it. The loaded shipments in no Master Job still do.");
+    expect(one.someOnly).toBeNull();
+    const two = offSailingWords([{ jobNumber: "J-O" }, { jobNumber: "J-P" }], "MCZ1");
+    expect(two.question).toBe("On Master Job MCZ1 but on no sailing: J-O, J-P. Did they sail in this box?");
+    expect(two.choices.map((c) => c.label)).toEqual(["Yes, in this box", "No — take them off the Master Job first", "Leave them on the Master Job"]);
+    expect(two.someOnly).toBe("If only some did, choose Not yet and take the others off on the Master Job's page.");
+  });
+});
+
+describe("marking shipments Short-shipped (Test Council S1-01, Review R1-M1)", () => {
+  it("asks first whether to take them off the Master Job when one is on it - and while the Master Job's read has not answered", () => {
+    expect(shortShippedAsks({ answered: true, onMasterJob: true })).toBe(true);
+    expect(shortShippedAsks({ answered: true, onMasterJob: false })).toBe(false);
+    // Still read, or failed: nobody knows they are not on it.
+    expect(shortShippedAsks({ answered: false, onMasterJob: false })).toBe(true);
+  });
+
+  it("says on which Master Job they are, or that they may be on it while that is not known, and what taking them off takes back", () => {
+    const one = shortShippedWords({ several: false, masterJob: "MCZ1", failed: false });
+    expect(one.subtitle).toBe("It is on the sailing's Master Job MCZ1.");
+    expect(one.tick).toBe("Take it off this sailing's Master Job");
+    expect(one.hint).toContain("takes back what the box gave it - its departure (ATD) too");
+    expect(shortShippedWords({ several: true, masterJob: "MCZ1", failed: false }).subtitle).toBe("They are on the sailing's Master Job MCZ1.");
+    expect(shortShippedWords({ several: false, masterJob: null, failed: false }).subtitle).toBe("The sailing's Master Job is still being read: it may be on it.");
+    expect(shortShippedWords({ several: true, masterJob: null, failed: true })).toMatchObject({ subtitle: "The sailing's Master Job could not be read: they may be on it.", tick: "Take them off this sailing's Master Job" });
   });
 });

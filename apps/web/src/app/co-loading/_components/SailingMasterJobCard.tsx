@@ -9,7 +9,7 @@ import { useSailingMasterJob } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { formatDate, formatDateTime } from "@/lib/date";
-import { useCoLoadingWarehouseVgm, vgmSentWords } from "@/hooks/useCoLoadingWarehouseVgm";
+import { vgmBoxLine } from "../_lib/masterJobVgm";
 import { HINT, LABEL_TEXT, LINK, REF } from "@/styles/ui";
 
 const many = (n: number) => (n === 1 ? "1 shipment" : `${n} shipments`);
@@ -23,8 +23,6 @@ const closingText = (date: string | null, time: string) => (date ? `${formatDate
 // copies onto them, the tracking - is the Master Job's own doing, as on the Master Jobs page.
 export function SailingMasterJobCard({ sailingId, sailingName, closed }: { sailingId: string; sailingName: string; closed: boolean }) {
   const { data, isLoading, isError, create, link, putOn, unlink } = useSailingMasterJob(sailingId);
-  // Read only, and only where the company's warehouse works in Warehouse Concept; nothing is shown otherwise.
-  const vgm = useCoLoadingWarehouseVgm(data?.masterJob?.id);
   const message = useMessages();
   const [creating, setCreating] = useState(false);
   const [ticked, setTicked] = useState<string[]>([]);
@@ -98,13 +96,16 @@ export function SailingMasterJobCard({ sailingId, sailingName, closed }: { saili
               <span className="text-[13px] text-slate-900">
                 {closingText(masterJob.closingDate, masterJob.closingTime)} / {closingText(masterJob.vgmClosing, masterJob.vgmClosingTime)}
               </span>
-              {/* "VGM sent" as the warehouse marked it on its box (Test Council S5-Q4 (b)): beside the closing the desk watches. */}
-              {vgm.shown &&
-                vgm.boxes.map((b) => (
-                  <div key={b.number} className={`text-[12px] ${b.vgmSent ? "text-emerald-700" : "text-amber-700"}`}>
-                    <span className={REF}>{b.number}</span>: {vgmSentWords(b, formatDateTime)}
+              {/* "VGM sent" as the warehouse marked it on its box (Test Council S5-Q4 (b)): beside the closing the desk watches. Carried on the
+                  Master Job read only for an export sailing where the warehouse works in Warehouse Concept and answered; nothing otherwise. */}
+              {(masterJob.vgm?.boxes ?? []).map((b) => {
+                const line = vgmBoxLine(b, formatDateTime);
+                return (
+                  <div key={b.number} className={`text-[12px] ${line.tone === "green" ? "text-emerald-700" : "text-amber-700"}`}>
+                    <span className={REF}>{b.number}</span>: {line.text}
                   </div>
-                ))}
+                );
+              })}
             </div>
             <div>
               <div className={LABEL_TEXT}>Vessel · Voyage</div>

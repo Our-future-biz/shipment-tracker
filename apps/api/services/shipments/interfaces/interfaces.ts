@@ -1,5 +1,6 @@
 import type { MaxLen } from "encore.dev/validate";
 import type { CockpitTag } from "../../../lib/cockpit";
+import type { ScreenedParty } from "../lib/coLoadingScreening";
 
 // The detail lines' MaxLens are bounds, not format rules: the columns are text and older rows
 // were never checked, so each sits well above any real value a client echoes back.
@@ -196,6 +197,17 @@ export interface ShipmentItem extends ShipmentStep6Fields {
   lastEvent: string;
   /** On the Shipments list only: the Co-Loading Concept sailing the job is on ("WEEK 51", "MSC Anna 445W"); null when on none. */
   sailing?: { id: string; serviceId: string; name: string } | null;
+  /**
+   * On the Warehouse pages' lists only (`warehouse` in | stock | out): the job is a position in Warehouse Concept - the
+   * company is switched and the job was brought in there (Test Council S4-Q3 c: the page says which jobs were not).
+   * Left out on every other list, and when Warehouse Concept could not be asked (not known, never "not brought in").
+   */
+  inWarehouseConcept?: boolean;
+  /**
+   * The parties' sanctions screening (Test Council S2-Q2), on the list of the shipments on no sailing only (`sailing`
+   * "none": what Link shipments offers), so the picker needs no second request. Left out on every other list.
+   */
+  screening?: ShipmentPartiesScreening;
 
   // Meta
   shipmentsDate: string | null;
@@ -693,6 +705,11 @@ export interface TruckingClaimState {
   claimCurrency: string;
   /** A manager deleted it: it is no longer pressed */
   deleted: boolean;
+  /**
+   * The manager who last changed its status or amount here, or deleted it; null while nobody has (or before this was
+   * kept). Trucking refuses them the approval of the haulier's full payment once the claim is given up (Test Council S7-02).
+   */
+  decisionByUserId: string | null;
 }
 
 export interface CostClaimFact {
@@ -2483,6 +2500,12 @@ export interface SailingMasterJob {
     estimatedArrival: string | null;
     actualArrival: string | null;
     availableAtHub: string | null;
+    /**
+     * The export boxes the warehouse made from it, with the VGM as sent there (Test Council S5-Q4 (b)): only on an export
+     * sailing's Master Job, for a company working in Warehouse Concept (or a caller who sees the concept modules); left
+     * out otherwise, and when the warehouse did not answer.
+     */
+    vgm?: { boxes: WarehouseVgmBox[] };
   } | null;
   /** The sailing's shipments (cancelled ones left out), by job number: "on" its Master Job, in an"other", or in "none". */
   shipments: { shipmentId: string; jobNumber: string; customer: string; place: "on" | "other" | "none" }[];
@@ -2585,6 +2608,21 @@ export interface ShipmentSailing {
   services: { id: string; name: string }[];
   /** Those services' sailings still to come (no departure date, or one of today or later), the soonest first. */
   coming: ShipmentSailingItem[];
+  /**
+   * Its parties' sanctions screening, for the mark beside its sailing (Test Council S2-Q2): given where Co-Loading is
+   * for it (it is on a sailing, or a service stands for it); left out otherwise.
+   */
+  screening?: ShipmentPartiesScreening;
+}
+
+/** A shipment's parties - its Customer, Shipper and Consignee - in sanctions screening (Test Council S2-Q2). */
+export interface ShipmentPartiesScreening {
+  /** False when the Customer Database could not be read: no mark is then not "all clear" (matches recorded for names typed by hand still count). */
+  read: boolean;
+  parties: ScreenedParty[];
+  /** Its parties not screened (never, or not within the year), and those whose screening matched. */
+  unscreened: number;
+  hits: number;
 }
 
 /** A sailing still to come, as the board of all services shows it (Council Outlay 14, A6). No money. */
@@ -2857,6 +2895,57 @@ export interface BoxUtilizationRow {
   loadState?: "booked" | "in_hub" | "loaded" | "short_shipped";
   /** Dangerous goods now, and not on the day it was linked (Owl Council 2, C10); false or left out otherwise, and for a link from before this was remembered. */
   dangerousSinceLinked?: boolean;
+  /**
+   * Where its cargo stands in our own warehouse (Owl Council 2, T14): only on the sailing's own utilization read, and
+   * only while the box's `warehouseShown` is true; null when the warehouse has no live gate record of it.
+   */
+  warehouse?: CoLoadingWarehouseState | null;
+}
+
+/** Where a shipment's cargo stands in our own warehouse, as Co-Loading reads it (warehouseConcept services/warehouseState). */
+export interface CoLoadingWarehouseState {
+  shipmentId: string;
+  /** expected | at_gate | received | ready (for pick-up) | short | released */
+  state: string;
+  /** Received: what the pick-up still waits for, by the release lines' names (Owl Council 2, S9); [] otherwise. */
+  waitingFor: string[];
+  movementId: string;
+  /** The warehouse position's reference (WCZ...). */
+  ref: string;
+  /** When it got there; null while only expected. */
+  at: string | null;
+  shortColli: number;
+  /** The shipment has more live gate records than this one. */
+  more: number;
+  /** What the warehouse measured: the latest re-weigh (and whether beyond the tolerance), the remeasured lines' totals. */
+  measured: {
+    weighedKg: number | null;
+    weighedVariancePct: number | null;
+    weighedFlagged: boolean;
+    remeasured: { colli: number; kg: number; cbm: number } | null;
+  };
+  /** Storage past free time while the cargo is still here; null otherwise. */
+  storage: { chargeableDays: number; estimatedCzk: number } | null;
+  /** The export container at the hub the cargo is planned or stuffed in, while it has not gone out (Test Council S5-05); null when in none. */
+  box: { number: string; stuffed: boolean } | null;
+  /** Export cargo at the hub that has not left it (Test Council S5-06). */
+  stillAtHub: boolean;
+  /** Ready by the release lines: whether the release's prepayment stop was asked - "not_asked" on Co-Loading's reads (S5-01). */
+  payment: string;
+  /** Who collects the cargo: customer | us | unknown (S5-02). */
+  collection: string;
+}
+
+/** An export box the warehouse made from a Master Job, with the VGM as it was sent there (Test Council S5-Q4 (b)). */
+export interface WarehouseVgmBox {
+  /** The container's number as the warehouse holds it. */
+  number: string;
+  /** The VGM as it was sent: the gross weight, who sent it and when; null while not sent. */
+  vgmSent: { kg: number; by: string; at: string } | null;
+  /** Sent, and the box weighs another figure now: it is to be sent again. */
+  sentDiffers: boolean;
+  /** ISO; null while the box has not gone out. */
+  gateOutAt: string | null;
 }
 
 /** How full a Co-Loading Concept sailing's box is (lib/boxUtilization). */
@@ -2890,6 +2979,14 @@ export interface BoxUtilization {
   /** Linked shipments not in the totals (cancelled). */
   notCounted: number;
   rows: BoxUtilizationRow[];
+  /**
+   * On the sailing's own utilization read only: whether the Warehouse column is shown - the company works in Warehouse
+   * Concept, or the caller sees the concept modules - false also when the warehouse did not answer (Owl Council 2, T14).
+   * Each row's `warehouse` is set while it is true.
+   */
+  warehouseShown?: boolean;
+  /** With `warehouseShown`: the warehouse's tolerance on weight and volume, in percent (5 when it could not be read). */
+  tolerancePct?: number;
 }
 
 /** An amount of a sailing's earnings: in CZK, and in EUR at the shipment's own rate (null when that is not known). */
@@ -3256,4 +3353,53 @@ export interface SailingProfit {
   revenueComplete: boolean;
   /** The box costs' rate may still move. */
   provisional: boolean;
+}
+
+/** Who set a shipment's customs status to Customs Cleared/Released, for Warehouse Concept's customs follow (Owl Council 2, C3). */
+export interface CustomsClearedBy {
+  /** Their name; "" when its history does not say. */
+  name: string;
+  /** When, as an ISO time; null with no name. */
+  at: string | null;
+}
+
+/** A Master Job as a warehouse container reads it (Owl Council 2, L7 / W9): the box's one record. */
+export interface MasterJobBox {
+  id: string;
+  mczNumber: string;
+  /** Import / Export, as the Master Job holds it. */
+  tradeDirection: string;
+  freightMode: string;
+  bookingNumber: string;
+  masterBolNumber: string;
+  vessel: string;
+  voyage: string;
+  pod: string;
+  shippingLine: string;
+  /** Its containers, with the houses (shipment ids) on each. */
+  containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[] }[];
+}
+
+/** An exception recorded on a Trucking consignment of the job (Owl Council 3, S5). */
+export interface TruckingExceptionToJob {
+  shipmentId: string;
+  exceptionId: string;
+  /** DAMAGE | SHORTAGE | OVERAGE | FAILED_DELIVERY | WAITING_TIME | REDELIVERY | NO_SHOW | OTHER */
+  kind: string;
+  /** A failed delivery's reason: REFUSED_DAMAGED (the goods were refused as damaged) opens a claim as a damage does */
+  failedReason: string | null;
+  label: string;
+  consignmentRef: string;
+  pieces: number | null;
+  note: string;
+}
+
+/** What came of an exception from Trucking on its job. */
+export interface TruckingExceptionToJobResult {
+  /** false when the job was told before (a send repeated) */
+  posted: boolean;
+  /** A damage or shortage: the job's cargo claim it opened or was added to; null for none. */
+  claimId: string | null;
+  /** true when that claim was opened by this exception (a send repeated says so again), false when it is the job's open one */
+  claimOpened: boolean;
 }

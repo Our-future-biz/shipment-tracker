@@ -97,11 +97,13 @@ export function knownProfitEur(sailingId: string, earnings: SailingEarnings): nu
 
 /**
  * The service's months. `sailings` are those chosen by monthSailings, with their money; `left` is
- * every sailing of the service, to count how many have left and how many have no date. A box that
- * most likely never sailed is in no month - not a box sailed at a loss of its box costs - and is
- * not counted as left (Test Council S2-07); only those of the months shown are read to tell.
+ * every sailing of the service, to count how many have left and how many have no date - with, for one
+ * left by its date and not by its stage, its counted shipments (`countedShipments`). A box that most
+ * likely never sailed is in no month - not a box sailed at a loss of its box costs - and is not counted
+ * as left (Test Council S2-07), wherever it lies: the "eight have left" threshold and the months shown
+ * leave out the same boxes. `notSailed` counts those of the months shown.
  */
-export function serviceMonths(sailings: readonly MonthSailing[], left: readonly { stage: string; departureDate: string | null }[], today: string): ServiceMonths {
+export function serviceMonths(sailings: readonly MonthSailing[], left: readonly { stage: string; departureDate: string | null; countedShipments?: number }[], today: string): ServiceMonths {
   const notSailed = sailings.filter((s) => boxNeverSailed(s.stage, s.earnings.totals.shipments)).length;
   const byMonth = new Map<string, MonthSailing[]>();
   for (const s of sailings) {
@@ -136,6 +138,6 @@ export function serviceMonths(sailings: readonly MonthSailing[], left: readonly 
       };
     });
   const hasLeft = left.filter((s) => sailingHasLeft(s, today));
-  const sailingsLeft = Math.max(0, hasLeft.length - notSailed);
+  const sailingsLeft = hasLeft.filter((s) => s.countedShipments === undefined || !boxNeverSailed(s.stage, s.countedShipments)).length;
   return { months, sailingsLeft, enough: sailingsLeft >= ENOUGH_SAILINGS, noDate: hasLeft.filter((s) => s.departureDate === null).length, notSailed };
 }

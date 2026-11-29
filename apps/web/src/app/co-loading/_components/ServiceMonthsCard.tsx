@@ -2,6 +2,7 @@
 
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useServiceMonths } from "@/hooks/useCoLoadingServices";
+import { apiErrorMessage } from "@/lib/api";
 import { fmtMoney } from "@/lib/money";
 import { EMPTY_STATE, HINT, TD, TH } from "@/styles/ui";
 import { monthWords } from "../_lib/accruals";
@@ -12,13 +13,13 @@ import { monthsWords, toldWords } from "../_lib/months";
 // twelve months, the newest first. Live figures, as the trend's. The council's word: read it once
 // eight real sailings have left; before that the card says so above the figures.
 export function ServiceMonthsCard({ serviceId }: { serviceId: string }) {
-  const { months, isLoading, isError } = useServiceMonths(serviceId, true);
+  const { months, isLoading, isError, error } = useServiceMonths(serviceId, true);
   if (isLoading) return null;
   if (isError || !months)
     return (
       <SectionCard title="Month by month">
         <p className="m-0 text-[13px] text-slate-700" role="alert">
-          The months could not be worked out.
+          The months could not be worked out - {apiErrorMessage(error)}.
         </p>
       </SectionCard>
     );

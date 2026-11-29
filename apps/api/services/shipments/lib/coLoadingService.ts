@@ -127,3 +127,14 @@ export function sameLaneService<T extends ServiceLane & { id: string; closedAt: 
 /** What a manager is told when a second open service of a lane is refused, naming the one that has it. */
 export const sameLaneError = (taken: ServiceLane & { name: string }): string =>
   `"${taken.name}" is open and already takes the ${taken.serviceName.trim()} shipments by ${FREIGHT_OF[taken.mode]?.words ?? taken.mode}. A second open service would claim the same shipments: use that one, or close it first.`;
+
+/**
+ * The Co-Loading service a quote names, as a booking made from it is put on that service's waiting list (Owl Council 2,
+ * L2): only a Sea LCL quote's `coLoadingServiceId`, and only an id; null for any other quote.
+ */
+export function quoteCoLoadingServiceId(quoteData: unknown): string | null {
+  if (!quoteData || typeof quoteData !== "object" || Array.isArray(quoteData)) return null;
+  const q = quoteData as Record<string, unknown>;
+  const id = typeof q.coLoadingServiceId === "string" ? q.coLoadingServiceId.trim() : "";
+  return q.serviceType === "Sea LCL" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? id.toLowerCase() : null;
+}

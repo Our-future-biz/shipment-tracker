@@ -33,7 +33,7 @@ const newJob = async (days: { warehouseReceivedDate?: string; warehouseReleasedD
   const companyId = randomUUID();
   const [row] = await db.insert(shipmentTable).values({ companyId, jobNumber: `CZTB${jobs++}`, tradeDirection: "Import", freightMode: "Sea Freight", ...days }).returning();
   switched.add(row!.id);
-  return { id: row!.id, companyId };
+  return { id: row!.id, companyId, createdAt: row!.createdAt };
 };
 const jobOf = async (id: string) => (await db.select().from(shipmentTable).where(eq(shipmentTable.id, id)))[0]!;
 const historyOf = (id: string, field: string) => db.select().from(shipmentAuditTable).where(and(eq(shipmentAuditTable.shipmentId, id), eq(shipmentAuditTable.field, field)));
@@ -64,11 +64,13 @@ describe("a voided gate stamp takes its day back on the shipment", () => {
     // Typed in Shipments before the company was switched (no history line at all here): the stamp then sent the
     // same day, which changed nothing.
     const typed = await newJob({ warehouseReleasedDate: "2026-11-27" });
-    const since = new Date(Date.now() - 5_000);
+    // When the stamp's update was queued, by the database's clock - the row's own time - as the history lines' times
+    // are: the Node clock may run ahead of or behind the database's.
+    const since = typed.createdAt;
     await expect(takeBackWarehouseDay(typed.companyId, typed.id, MANAGER, "released", "2026-11-27", since)).resolves.toEqual({ takenBack: false, holds: "2026-11-27", typed: true });
     expect((await jobOf(typed.id)).warehouseReleasedDate).toBe("2026-11-27");
     // A line of its history from long before the stamp is a person's too.
-    await db.insert(shipmentAuditTable).values({ companyId: typed.companyId, shipmentId: typed.id, userId: MANAGER, field: "warehouseReleasedDate", oldValue: null, newValue: "2026-11-27", changedAt: new Date(Date.now() - 3_600_000) });
+    await db.insert(shipmentAuditTable).values({ companyId: typed.companyId, shipmentId: typed.id, userId: MANAGER, field: "warehouseReleasedDate", oldValue: null, newValue: "2026-11-27", changedAt: new Date(since.getTime() - 3_600_000) });
     await expect(takeBackWarehouseDay(typed.companyId, typed.id, MANAGER, "released", "2026-11-27", since)).resolves.toMatchObject({ takenBack: false, typed: true });
     // The gate's own write (the app's update, after the stamp was queued) leaves its line: that day is taken back.
     const gate = await newJob({});

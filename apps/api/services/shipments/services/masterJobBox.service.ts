@@ -1,62 +1,59 @@
 import { APIError } from "encore.dev/api";
 import { isUuid } from "../../../lib/uuid";
+import { seaPortText } from "../../../lib/geo/carrierPorts";
 import { masterJobRepository } from "../repositories/masterJob.repository";
+import { masterJobBoxRepository } from "../repositories/masterJobBox.repository";
 import { normalizeContainerNumber } from "../lib/cargoProjection";
+import { masterJobMode } from "../lib/masterJobKind";
+import { containersFromHouses, FULL_LOAD } from "../lib/masterJobSync";
+import type { MasterJobBox } from "../interfaces/interfaces";
 import { masterJobService } from "./masterJob.service";
 
 // The Master Job as the box's one record (Owl Council 2, L7 / W9): what a warehouse container is made
 // from - the Master Job's booking, Master B/L, vessel and its container lines with the houses on each -
 // and where the seal recorded at the warehouse's close goes back to.
 
-/** A Master Job as a warehouse container reads it. */
-export interface MasterJobBox {
-  id: string;
-  mczNumber: string;
-  /** Import / Export, as the Master Job holds it. */
-  tradeDirection: string;
-  freightMode: string;
-  bookingNumber: string;
-  masterBolNumber: string;
-  vessel: string;
-  voyage: string;
-  pod: string;
-  shippingLine: string;
-  /** Its containers, with the houses (shipment ids) on each. */
-  containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[] }[];
-}
-
 const MAX_BOXES = 50;
 
 class MasterJobBoxService {
-  /** The live Master Jobs among these ids or MCZ numbers, with their container lines; unknown ones are left out. */
+  /**
+   * The live Master Jobs among these ids or MCZ numbers, with their container lines as the Master Job's
+   * page shows them (a Full Load's from its houses' containers; another's own lines, with the houses
+   * that are still on it); unknown ones are left out. Read together: a few queries for up to 50.
+   */
   async boxes(companyId: string, q: { ids?: string[]; mczNumbers?: string[] }): Promise<MasterJobBox[]> {
     const ids = new Set((q.ids ?? []).filter(isUuid));
     for (const mcz of (q.mczNumbers ?? []).map((m) => m.trim()).filter(Boolean).slice(0, MAX_BOXES)) {
       const row = await masterJobRepository.findByMczNumber(mcz, companyId);
       if (row) ids.add(row.id);
     }
+    const asked = [...ids].slice(0, MAX_BOXES);
+    const facts = await masterJobBoxRepository.facts(companyId, asked);
+    const byId = new Map(facts.masterJobs.map((m) => [m.id, m]));
     const out: MasterJobBox[] = [];
-    for (const id of [...ids].slice(0, MAX_BOXES)) {
-      try {
-        const d = await masterJobService.get(id, companyId);
-        const m = d.masterJob;
-        out.push({
-          id: m.id,
-          mczNumber: m.mczNumber,
-          tradeDirection: m.tradeDirection ?? "",
-          freightMode: m.freightMode ?? "",
-          bookingNumber: m.bookingNumber ?? "",
-          masterBolNumber: m.masterBolNumber ?? "",
-          vessel: m.vessel ?? "",
-          voyage: m.voyage ?? "",
-          pod: m.pod ?? "",
-          shippingLine: m.shippingLine ?? "",
-          containers: d.containers.map((c) => ({ containerNumber: c.containerNumber, sealNumber: c.sealNumber, type: c.type, shipmentIds: [...c.shipmentIds] })),
-        });
-      } catch (err) {
-        if (err instanceof APIError && err.code === "not_found") continue;
-        throw err;
-      }
+    for (const id of asked) {
+      const m = byId.get(id);
+      if (!m) continue;
+      const houses = facts.houses.filter((h) => h.masterJobId === id);
+      const onMasterJob = new Set(houses.map((h) => h.id));
+      const containers =
+        m.loadType === FULL_LOAD
+          ? containersFromHouses(facts.houseContainers.filter((c) => onMasterJob.has(c.shipmentId)))
+          : facts.lines.filter((l) => l.masterJobId === id).map((l) => ({ ...l, shipmentIds: l.shipmentIds.filter((s) => onMasterJob.has(s)) }));
+      out.push({
+        id: m.id,
+        mczNumber: m.mczNumber,
+        tradeDirection: m.tradeDirection,
+        freightMode: m.freightMode,
+        bookingNumber: m.bookingNumber,
+        masterBolNumber: m.masterBolNumber,
+        vessel: m.vessel,
+        voyage: m.voyage,
+        // As the Master Job's page words it: an old carrier code's place, by the job's mode (or its houses').
+        pod: seaPortText(m.pod, m.freightMode || masterJobMode("", houses)),
+        shippingLine: m.shippingLine,
+        containers: containers.map((c) => ({ containerNumber: c.containerNumber, sealNumber: c.sealNumber, type: c.type, shipmentIds: [...c.shipmentIds] })),
+      });
     }
     return out;
   }
