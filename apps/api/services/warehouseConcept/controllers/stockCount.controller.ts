@@ -32,8 +32,8 @@ interface StockCountScanRequest {
   code: string & MaxLen<64>;
   /** The gate record the phone read the label as, when it found one. */
   movementId?: string | null;
-  /** The place it stands in: its recorded place confirmed, or the place it really is in. */
-  location: string & MaxLen<40>;
+  /** The place it stands in: its recorded place confirmed, or the place it really is in (at most 100 characters, as the receipt and the tally keep it). */
+  location: string & MaxLen<100>;
 }
 
 export const stockCountScan = api(

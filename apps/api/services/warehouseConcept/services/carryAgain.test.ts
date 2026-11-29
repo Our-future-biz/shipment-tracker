@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { carriedAgainLabel, carryAgain, lastWorkedDay, WORKED_HERE_EVENTS } from "./switchOver";
+import { carriedAgainLabel, carryAgain, lastWorkedDay, ownStampDays, withoutGateDays, WORKED_HERE_EVENTS } from "./switchOver";
 import { pragueDate } from "./storage";
 
 // Test Council S4-03: positions brought in before the cut-over day went stale - what the live
@@ -82,5 +82,45 @@ describe("a position worked here whose cargo the live Warehouse released while t
     expect(lastWorkedDay([{ kind: "tallyReceived", at: "2026-12-02T23:30:00.000Z" }, { kind: "blFromShipment", at: "2026-12-20T08:00:00.000Z" }], pragueDate)).toBe("2026-12-03");
     expect(lastWorkedDay([{ kind: "created", at: "2026-12-02T08:00:00.000Z" }], pragueDate)).toBe("");
     expect(lastWorkedDay([{ kind: "gateIn" }, { kind: "gateIn", at: "not a time" }], pragueDate)).toBe("");
+  });
+});
+
+// Review of Test Council system-26 (the reviewers' carry.mts): a split pick-up - record A released here on 10 Dec,
+// record B, received on 3 Dec, still on the floor. A's WH release wrote Warehouse Released = 10 Dec to the shipment,
+// and B took it for the live Warehouse's: Released, its storage stopped, its own WH release refused.
+describe("a day the gate itself gave the shipment, through another record of it", () => {
+  const eventsB = [
+    { kind: "created", at: "2026-12-01T08:00:00.000Z" },
+    { kind: "positionReceived", at: "2026-12-03T09:00:00.000Z" },
+  ];
+  const b = { receivedDay: "2026-12-03", events: eventsB, lastWorkedDay: lastWorkedDay(eventsB, pragueDate) };
+  const shipment = { warehouseReceivedDate: "2026-12-03", warehouseReleasedDate: "2026-12-10" };
+
+  it("is not carried into the other record: neither A's release nor A's receipt", () => {
+    // As it was: B read A's release as the live Warehouse's.
+    expect(carryAgain(b, shipment)).toEqual({ received: "", released: "2026-12-10", worked: true });
+    expect(carryAgain(b, withoutGateDays(shipment, { received: ["2026-12-03"], released: ["2026-12-10"] }))).toBeNull();
+    // A record of the second truck nobody worked yet takes neither day either.
+    const unworked = { receivedDay: "", events: [{ kind: "created" }] };
+    expect(carryAgain(unworked, shipment)).toEqual({ received: "2026-12-03", released: "2026-12-10" });
+    expect(carryAgain(unworked, withoutGateDays(shipment, { received: ["2026-12-03"], released: ["2026-12-10"] }))).toBeNull();
+  });
+
+  it("still carries a day the live Warehouse set - one the gate never gave the shipment", () => {
+    expect(carryAgain(b, withoutGateDays({ ...shipment, warehouseReleasedDate: "2026-12-12" }, { received: ["2026-12-03"], released: ["2026-12-10"] }))).toEqual({ received: "", released: "2026-12-12", worked: true });
+    expect(withoutGateDays({ warehouseReceivedDate: "2026-12-03T00:00:00Z" }, { received: ["2026-12-03"], released: [] })).toMatchObject({ warehouseReceivedDate: "" });
+  });
+
+  it("reads the days another record stands stamped on by its own stamps, never by a day carried into it", () => {
+    const at = (iso: string) => new Date(iso);
+    const released = { visit: "výdej", receivedAt: at("2026-12-03T09:00:00Z"), impRelease: at("2026-12-10T13:00:00Z"), events: [{ kind: "positionReceived" }, { kind: "impRelease" }] };
+    expect(ownStampDays(released, pragueDate)).toEqual({ received: "2026-12-03", released: "2026-12-10" });
+    // Carried over as received and as released by the live Warehouse: no stamp of its own.
+    const carried = { visit: "příjem", gateIn: at("2026-12-02T23:00:00Z"), impRelease: at("2026-12-09T23:00:00Z"), events: [{ kind: "created" }, { kind: "carriedOver" }] };
+    expect(ownStampDays(carried, pragueDate)).toEqual({ received: "", released: "" });
+    // An inbound gate-in stamped here is its receipt (the Prague day: 23:30 UTC is the next day there).
+    expect(ownStampDays({ visit: "příjem", gateIn: at("2026-12-02T23:30:00Z"), events: [{ kind: "gateIn" }] }, pragueDate)).toEqual({ received: "2026-12-03", released: "" });
+    // Gone in a container.
+    expect(ownStampDays({ visit: "příjem", leftAt: at("2026-12-05T10:00:00Z"), events: [{ kind: "leftInContainer" }] }, pragueDate).released).toBe("2026-12-05");
   });
 });

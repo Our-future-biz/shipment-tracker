@@ -9,8 +9,10 @@ export const WAREHOUSE_MODE_KEY = ["warehouse-mode"] as const;
 
 /**
  * Which warehouse the signed-in user's company works in (the switch-over, Owl Council 2, M6): the
- * live Warehouse, or Warehouse Concept from its cut-over day. Asked once and kept a while; "live"
- * while it loads or when it can't be read, so nothing of the Concept shows by mistake.
+ * live Warehouse, or Warehouse Concept from its cut-over day. Asked once and kept a while. `switched`
+ * is false while it loads or when it can't be read; `unknown` tells a failed read with no answer kept
+ * apart from "not switched", so the module's gate and the menu say "could not be read" instead of
+ * closing the module (review of system-26).
  */
 export function useWarehouseMode() {
   const { user } = useAuth();

@@ -297,6 +297,23 @@ export const CONTAINER_STAMP_LABEL: Record<interfaces.ContainerStampKind, string
 /** Container stamps the phone may record offline and send later (the close and the gate-out need the server). */
 export const QUEUEABLE_CONTAINER_STAMPS: readonly interfaces.ContainerStampKind[] = ["gateIn", "strippingStart"];
 
+/** What an import box waits for before it is stripped - the stamp and the first tally tick alike (Owl Council 2, C7). */
+export const CUSTOMS_BEFORE_STRIPPING = "Record the customs step first: who let us unload, and the seal as it arrived";
+
+/**
+ * Why the stripping tally of an import box takes no count or tick now (the server checks again), or null:
+ * before its gate-in, after its gate-out, and - until a tick or the stamp has started the stripping - while
+ * the customs step is not recorded. The first tick starts the stripping, so it waits for customs as the
+ * stamp does (the server's stripStartRefusal; review of system-26: the tally offered it, and a tick queued
+ * offline made the box look stripped).
+ */
+export function tallyBlocked(c: Pick<Container, "gateInAt" | "gateOutAt" | "strippingStartedAt"> & { customs?: Pick<Container["customs"], "unload"> }): string | null {
+  if (!c.gateInAt) return "Stamp the container gate-in first — houses are tallied when the container is stripped";
+  if (c.gateOutAt) return "The container has gone out";
+  if (!c.strippingStartedAt && !c.customs?.unload) return CUSTOMS_BEFORE_STRIPPING;
+  return null;
+}
+
 /** Why a container stamp cannot be taken now (the server checks again), or null. */
 export function containerStampBlocked(
   c: Pick<Container, "direction" | "gateInAt" | "strippingStartedAt" | "closedAt" | "gateOutAt" | "positions"> & { customs?: Pick<Container["customs"], "unload"> },
@@ -311,7 +328,7 @@ export function containerStampBlocked(
       if (!c.gateInAt) return "Stamp the container gate-in first";
       if (c.strippingStartedAt) return "Already started";
       // An import box is stripped once customs let us unload it (Owl Council 2, C7).
-      return c.customs?.unload ? null : "Record the customs step first: who let us unload, and the seal as it arrived";
+      return c.customs?.unload ? null : CUSTOMS_BEFORE_STRIPPING;
     case "close":
       if (!exp) return "Only an export container is closed after stuffing";
       if (!c.gateInAt) return "Stamp the container gate-in first";

@@ -13,8 +13,7 @@ import { Badge, VISIT_TONE } from "@/app/warehouse-concept/gate-log/_lib/gate";
 import { REF } from "@/styles/ui";
 import { CameraScan, cameraScanSupported } from "./CameraScan";
 import { bigDefault, FloorCard } from "./floorUi";
-
-const KEYBOARD_KEY = "warehouse-floor:keyboard";
+import { FLOOR_SIDE_BTN, FLOOR_SIDE_BTN_ON, useFloorKeyboard } from "../_lib/useFloorKeyboard";
 
 // Floor mode home: scan first. The box is always ready for the handheld scanner (with the phone's
 // on-screen keyboard hidden unless "Keyboard" is on), the camera can read the label where the
@@ -23,27 +22,11 @@ export function FloorHome() {
   const toast = useToast();
   const { movements, isLoading } = useGateLog();
   const open = useScanOpen("floor");
-  const [keyboard, setKeyboard] = useState(false);
+  const [keyboard, toggleKeyboard] = useFloorKeyboard();
   const [camera, setCamera] = useState(false);
   const [canCamera, setCanCamera] = useState(false);
 
-  useEffect(() => {
-    setCanCamera(cameraScanSupported());
-    try {
-      setKeyboard(localStorage.getItem(KEYBOARD_KEY) === "1");
-    } catch {
-      // No storage: keyboard stays hidden.
-    }
-  }, []);
-  const toggleKeyboard = () => {
-    const next = !keyboard;
-    setKeyboard(next);
-    try {
-      localStorage.setItem(KEYBOARD_KEY, next ? "1" : "0");
-    } catch {
-      // Not remembered; fine.
-    }
-  };
+  useEffect(() => setCanCamera(cameraScanSupported()), []);
 
   const today = pragueToday();
   const expected = useMemo(
@@ -65,8 +48,6 @@ export function FloorHome() {
     [open, movements, toast],
   );
 
-  const sideBtn = "h-14 shrink-0 rounded-xl border border-slate-300 bg-white px-3 text-[14px] font-semibold text-slate-700 hover:bg-slate-50 active:bg-slate-100 cursor-pointer";
-
   return (
     <div className="flex flex-col gap-4">
       <ScanBox
@@ -76,11 +57,11 @@ export function FloorHome() {
         scannerMode={!keyboard}
         extra={
           <>
-            <button type="button" className={`${sideBtn} ${keyboard ? "!border-indigo-500 !bg-indigo-50 !text-indigo-700" : ""}`} aria-pressed={keyboard} onClick={toggleKeyboard}>
+            <button type="button" className={`${FLOOR_SIDE_BTN} ${keyboard ? FLOOR_SIDE_BTN_ON : ""}`} aria-pressed={keyboard} onClick={toggleKeyboard}>
               Keyboard
             </button>
             {canCamera && (
-              <button type="button" className={sideBtn} aria-label="Scan with camera" onClick={() => setCamera(true)}>
+              <button type="button" className={FLOOR_SIDE_BTN} aria-label="Scan with camera" onClick={() => setCamera(true)}>
                 <CameraOutlined className="text-[20px]" />
               </button>
             )}

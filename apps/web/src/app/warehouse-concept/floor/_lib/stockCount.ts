@@ -6,6 +6,9 @@ import type { interfaces } from "@/lib/api/client";
 type Count = interfaces.StockCountItem;
 type Line = interfaces.StockCountLineItem;
 
+/** The longest place the count takes (the server's LOCATION_MAX, as long as a tally's or a receipt's location may be). */
+export const STOCK_COUNT_PLACE_MAX = 100;
+
 /** A place as compared: upper case, no blanks. */
 export const normalizeLocation = (location: string | null | undefined): string => (location ?? "").toUpperCase().replace(/\s+/g, "");
 

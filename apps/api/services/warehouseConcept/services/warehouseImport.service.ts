@@ -29,6 +29,9 @@ import { copiedCargo, copiedDangerous, importedDangerous, refreshedDangerous } f
 import { carriedReceivedDay, importRefusal } from "./switchOver";
 import { pragueDayStart } from "./storage";
 import { isUniqueViolation } from "../../../lib/db/errors";
+import { isUuid } from "../../../lib/uuid";
+import { toTaskItem } from "./warehouse.service";
+import type { WarehouseConceptTaskItem } from "../interfaces/interfaces";
 
 // Bringing shipments into the warehouse. Each shipment becomes a position (WCZ reference) and
 // its gate record in ONE transaction, so there is never a position without its gate record or
@@ -261,6 +264,21 @@ class WarehouseImportService {
       if (!task) throw err;
       return { task, created: false, movementId: await gateMovementRepository.liveIdForTask(task.id, companyId) };
     }
+  }
+
+  /**
+   * Adds one shipment to the warehouse (the "Add" of one job): read from Shipments as the caller, which
+   * answers not_found unless it is the caller's company's. Cargo the warehouse already released is not
+   * brought in (Owl Council 2, M6 / T5); one already a position keeps it. `created` false: it was in
+   * the warehouse already, and its position is answered.
+   */
+  async createForShipment(companyId: string, userId: string, shipmentId: string): Promise<{ task: WarehouseConceptTaskItem; created: boolean }> {
+    if (!isUuid(shipmentId)) throw APIError.invalidArgument("The shipment id is not valid");
+    const { shipment } = await shipments.shipmentGet({ shipmentId });
+    const refusal = importRefusal(shipment);
+    if (refusal && !(await warehouseTaskRepository.findLiveForShipment(companyId, shipment.id))) throw APIError.failedPrecondition(refusal);
+    const { task, created } = await this.importOne(companyId, await userName(userId), shipment);
+    return { task: toTaskItem(task), created };
   }
 
   // Imports shipments in one request: each is read from Shipments (a few at a time), then gets

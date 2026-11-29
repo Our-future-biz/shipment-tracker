@@ -1,6 +1,7 @@
 import log from "encore.dev/log";
 import { customers, invoicing, shipments } from "~encore/clients";
 import type { GateEvent } from "../interfaces/gate.interfaces";
+import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
 import { isManager } from "./users";
 
 // The prepayment stop at the gate (mock test council L4, 19 Nov 2026): the WH release of a job on prepayment
@@ -112,12 +113,21 @@ const UNCHECKED_WORDS: Record<UncheckedWhy, string> = {
 };
 
 /**
+ * The stop as a warehouse account is told it (review of Test Council system-26): it reads no money (Test Council
+ * S4-Q1), and the phone showed the invoices left to pay with their amounts. Held for payment, a manager decides -
+ * still in the words the screens tell a stop by (web lib/paymentWarnings releaseStopOf).
+ */
+export const HELD_FOR_PAYMENT = `${WHAT}: the job is on prepayment and not paid - it is held for payment. Ask a manager to release it.`;
+export const HELD_UNCHECKED = "Whether the job is paid could not be checked - it is held for now. Ask a manager to release it.";
+
+/**
  * Whether the WH release goes through. `check` is Invoicing's answer, null when it could not be asked; `role` the
  * stamping person's; `reason` what a manager sent. A job not on unpaid prepayment is never stopped, and a reason
  * sent with it is not recorded. `unchecked` words the refusal of a job Invoicing could not check.
  */
 export function gateReleaseStop(check: GatePaymentCheck | null, role: string, reason: string | undefined, unchecked: UncheckedWhy = "notAsked", storage = ""): GateStopVerdict {
   if (check && !check.prepaymentUnpaid) return { override: null };
+  if (role === WAREHOUSE_ROLE) return { refusal: check ? HELD_FOR_PAYMENT : HELD_UNCHECKED };
   const given = (reason ?? "").trim();
   const invoices = stopInvoices(check);
   // Nothing priced (F8): there is no invoice or amount to name, so the stop says that, and the storage run up so far.

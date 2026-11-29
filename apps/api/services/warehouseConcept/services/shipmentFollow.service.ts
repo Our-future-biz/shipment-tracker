@@ -1,17 +1,19 @@
 import { sql } from "drizzle-orm";
 import log from "encore.dev/log";
 import { shipments } from "~encore/clients";
-import { gateMovementRepository, type GateMovementRow } from "../repositories/gateMovement.repository";
+import { gateMovementRepository, overrideClearedWithLine, type GateMovementRow } from "../repositories/gateMovement.repository";
+import { shipmentOutboxRepository } from "../repositories/shipmentOutbox.repository";
 import { gateMovementTable, type GateMovementRecord } from "../schemas/gateMovement.schema";
 import { copiedDangerous, refreshedDangerous, type CopiedDangerous } from "./copiedCargo";
 import { CUSTOMS_CLEARED, customsLine, isCustomsStatus, setCustomsLineSql } from "./customs";
 import { cleanMrn, copiedMrnFollows } from "./overrideCustoms";
 import { BL_GATE, blFollowsShipment, blLineDiffers, blLineFromShipment, setBlLineSql, type BlFacts } from "./releaseLines";
+import { overrideClearedByLine } from "./releaseProof";
 import { partiesChange } from "./gateParties";
 import { gatePartiesService } from "./gateParties.service";
 import type { ServiceActor } from "../../../lib/outbox/serviceIdentity";
 import { isIsoDate, pragueDate, pragueDayStart } from "./storage";
-import { CARRIED_OVER_EVENT, carriedAgainLabel, carryAgain, lastWorkedDay } from "./switchOver";
+import { CARRIED_OVER_EVENT, carriedAgainLabel, carryAgain, lastWorkedDay, ownStampDays, withoutGateDays, type CarryAgain, type GateDays } from "./switchOver";
 import { warehouseSwitchService } from "./warehouseSwitch.service";
 
 // Customs follow: the customs status of a gate record linked to a shipment follows the
@@ -123,6 +125,44 @@ async function clearedBy(shipmentId: string, authData?: ServiceActor): Promise<s
   }
 }
 
+type ShipmentGateRead = Promise<[{ received: string[]; released: string[] }, GateMovementRow[]]>;
+
+/**
+ * The days this gate gave the shipment itself, as record `m`'s carry-over must leave them (review of Test Council
+ * system-26): what the gate's outbox wrote to it, and the days its other records stand stamped on here - a split
+ * pick-up's first truck released, the second still on the floor. Read once per shipment of one follow (`reads`).
+ */
+async function gateDaysFor(companyId: string, m: GateMovementRow, reads: Map<string, ShipmentGateRead>): Promise<GateDays> {
+  const shipmentId = m.shipmentId!;
+  let read = reads.get(shipmentId);
+  if (!read) {
+    read = Promise.all([shipmentOutboxRepository.gateDaysOf(companyId, shipmentId), gateMovementRepository.listForShipments([shipmentId], companyId)]);
+    reads.set(shipmentId, read);
+  }
+  const [outbox, records] = await read;
+  const stamped = records.filter((r) => r.id !== m.id).map((r) => ownStampDays(r, pragueDate));
+  return {
+    received: [...outbox.received, ...stamped.map((d) => d.received).filter(Boolean)],
+    released: [...outbox.released, ...stamped.map((d) => d.released).filter(Boolean)],
+  };
+}
+
+/**
+ * What record `m` still takes from its shipment (switchOver carryAgain), the gate's own days of the shipment left
+ * out; null when nothing - also when those days could not be read: nothing is carried on a guess, the next
+ * follow asks again.
+ */
+async function carryFor(companyId: string, m: GateMovementRow, receivedDay: string, f: { warehouseReceivedDate: string; warehouseReleasedDate: string }, reads: Map<string, ShipmentGateRead>): Promise<CarryAgain | null> {
+  const position = { receivedDay, events: m.events, lastWorkedDay: lastWorkedDay(m.events, pragueDate) };
+  if (!carryAgain(position, f)) return null;
+  try {
+    return carryAgain(position, withoutGateDays(f, await gateDaysFor(companyId, m, reads)));
+  } catch (err) {
+    log.warn(err, "warehouse: the gate's own days of the shipment could not be read; nothing is carried over now", { movementId: m.id, shipmentId: m.shipmentId });
+    return null;
+  }
+}
+
 /**
  * The records a list call (and the cron) reads now: the ones followCustoms would pick with the
  * list's age and limit, chosen in SQL - not every record of the company loaded to keep 25.
@@ -206,6 +246,7 @@ export async function followCustoms(
   const carriesOver = (await warehouseSwitchService.of(companyId)).mode === "concept";
   const checkedOnly: string[] = [];
   const partiesFollowed = new Set<string>();
+  const gateReads = new Map<string, ShipmentGateRead>();
   for (const m of due) {
     const f = fetched.get(m.shipmentId!);
     // `notRead` (the caller's): the records whose shipment did not answer - in time, or at all (Test Council S3-Q6).
@@ -246,10 +287,11 @@ export async function followCustoms(
     }
     // What the live Warehouse did since the position was brought in (Test Council S4-03): its received
     // day is taken in as the import takes it, and cargo it released meanwhile is no longer shown here.
+    // A day the gate gave the shipment itself - through another record of it above all - is not the live Warehouse's.
     if (f.ok && carriesOver) {
       const outbound = m.visit === "výdej";
       const receivedDay = outbound ? (isIsoDate(m.loadInDate) ? m.loadInDate : "") : m.gateIn ? pragueDate(m.gateIn) : "";
-      const carry = carryAgain({ receivedDay, events: m.events, lastWorkedDay: lastWorkedDay(m.events, pragueDate) }, f);
+      const carry = await carryFor(companyId, m, receivedDay, f, gateReads);
       if (carry) {
         const received = carry.received ? (outbound ? { loadInDate: carry.received } : { gateIn: pragueDayStart(carry.received) }) : {};
         const leftAt = carry.released ? pragueDayStart(carry.released) : null;
@@ -331,16 +373,21 @@ export async function followCustoms(
     if (f.ok && blFollowsShipment(m)) {
       const line = blLineFromShipment(f.bl);
       if (blLineDiffers(m.releaseGates.find((x) => x.g === BL_GATE), line)) {
+        const followed = { kind: "blFromShipment", label: `${BL_GATE} from shipment: ${line.s === "OK" ? "OK" : "back to Pending"}`, at: at.toISOString(), by: "Shipments", detail: line.note };
+        // Back to Pending: a one-manager override given while the line stood OK no longer covers it (review of Test
+        // Council system-26) - it is cleared and logged, as a new exception clears one.
+        const fallsBack = line.s === "OK" ? null : overrideClearedWithLine(BL_GATE, [followed], overrideClearedByLine(BL_GATE, followed.at, followed.by));
         const row = await gateMovementRepository.conditionalUpdate(
           m.id,
           companyId,
-          { releaseGates: setBlLineSql(line), shipmentCheckedAt: at },
-          [{ kind: "blFromShipment", label: `${BL_GATE} from shipment: ${line.s === "OK" ? "OK" : "back to Pending"}`, at: at.toISOString(), by: "Shipments", detail: line.note }],
+          { releaseGates: setBlLineSql(line), shipmentCheckedAt: at, ...(fallsBack ? { overridden: fallsBack.overridden } : {}) },
+          fallsBack ? fallsBack.events : [followed],
           sql`${t.impRelease} IS NULL`,
         );
         if (row) {
           changed.set(m.id, row);
           m.releaseGates = row.releaseGates;
+          m.overridden = row.overridden;
         }
       }
     }

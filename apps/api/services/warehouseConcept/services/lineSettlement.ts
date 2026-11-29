@@ -32,7 +32,7 @@ const STORAGE_GATE = "Storage settled";
 
 /** What the tick says. */
 export interface SettlementInput {
-  /** invoiced | waived | nothing_due */
+  /** invoiced | waived | nothing_due (the release-gate request takes only these); anything else is refused in words. */
   how?: string;
   /** Invoiced: the invoice number or the selling line it is on. */
   reference?: string;
@@ -246,7 +246,19 @@ export function typedReferenceRefusal(gate: string, jobLines: number | null, isM
 export function storageLineShortRefusal(coveredDays: number, clockDays: number): string | null {
   if (clockDays <= coveredDays) return null;
   const more = clockDays - coveredDays;
-  return `Storage settled: the storage line covers ${coveredDays} chargeable day${coveredDays === 1 ? "" : "s"}, the clock shows ${clockDays} — add the ${more} day${more === 1 ? "" : "s"} since on Warehouse charges to bill (or change the line) first, or a manager waives them`;
+  // The storage line is on the job's Selling already, so the card adds nothing to it (one line per charge): the line itself is changed.
+  return `Storage settled: the storage line covers ${coveredDays} chargeable day${coveredDays === 1 ? "" : "s"}, the clock shows ${clockDays} — change the line on Costs Breakdown to take in the ${more} day${more === 1 ? "" : "s"} since, or a manager waives them`;
+}
+
+/**
+ * Why a picked selling line is not taken for this record's money line, or null (review of fix step 4):
+ * a line the warehouse added for another gate record of the job bills that record's work - its storage
+ * days, its stripping - and the covered-days check reads only the record's own storage line, so it passed.
+ */
+export function otherRecordLineRefusal(gate: string, pickedRef: string, movementId: string): string | null {
+  const [, of] = /^warehouse:([0-9a-f-]{36}):/i.exec(pickedRef ?? "") ?? [];
+  if (!of || of.toLowerCase() === movementId.toLowerCase()) return null;
+  return `${gate}: that selling line bills another gate record of the job — pick this record's line, or one the job's Selling holds for it`;
 }
 
 /** A tick of a money line as History keeps it: `days` = the chargeable days "Storage settled" was settled at. */

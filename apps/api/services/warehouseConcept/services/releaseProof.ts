@@ -142,6 +142,21 @@ export function handoverWords(h: Pick<GateHandover, "driver" | "plate" | "idLast
 /** The lines whose override needs a second person: what proves the cargo is the driver's to take. */
 export const TWO_PERSON_LINES: readonly string[] = [BL_GATE, "Delivery order + PIN from carrier", PICKUP_PIN_GATE];
 
+/** The History kind of a supervisor override taken back by itself (a new exception opens one too: gateException.service). */
+export const OVERRIDE_CLEARED_EVENT = "overrideCleared";
+
+/**
+ * The History line of an override taken back because a two-person line went back to Pending (review of Test Council
+ * system-26): one manager's override, given while the B/L and the PIN were clear, then let the cargo out past a
+ * B/L set back in Shipments or a new pick-up PIN - which needs a second person.
+ */
+export const overrideClearedByLine = (line: string, at: string, by: string, how = "went back to Pending") => ({
+  kind: OVERRIDE_CLEARED_EVENT,
+  label: `Supervisor override cleared — ${line} ${how}; the release gates count again`,
+  at,
+  by,
+});
+
 /** A request older than this is stale: a new one replaces it. */
 export const OVERRIDE_REQUEST_HOURS = 24;
 

@@ -204,7 +204,9 @@ export interface GateStorageInfo {
   chargeableDays: number;
   /** Chargeable W/M from the gate figures: the larger of cbm and tonnes. */
   wm: number;
+  /** Per day once chargeable, CZK; 0 for a warehouse account, which reads no money (Test Council S4-Q1). */
   dailyCzk: number;
+  /** The storage charge so far, CZK; 0 for a warehouse account. */
   estimatedCzk: number;
   /** Not started | Within free time | Expiring (2 free days left or fewer) | Chargeable */
   state: string;
@@ -514,7 +516,7 @@ export interface GateMovementItem {
   /** Who took the cargo at the WH release (C12); null before it. */
   handover: GateHandoverItem | null;
   /** A two-person override asked for and not yet confirmed (C12); null when none is waiting. */
-  overrideRequest: { by: string; at: string; reason: string; lines: string[] } | null;
+  overrideRequest: GateOverrideRequestItem | null;
   needsAttention: boolean;
   overridden: boolean;
   refusalLog: string;
@@ -564,6 +566,22 @@ export interface GateMovementItem {
   reweighs: GateReweighItem[];
   createdAt: string;
   updatedAt: string;
+}
+
+/** A two-person override waiting for its second person (Owl Council 2, C12). */
+export interface GateOverrideRequestItem {
+  /** Who asked, by name. */
+  by: string;
+  /** Who asked: the user's id. */
+  byUserId: string;
+  /**
+   * The caller asked it: they cannot confirm it (a second person does), and they may take it back - as may any
+   * manager. Worked out for each caller.
+   */
+  askedByMe: boolean;
+  at: string;
+  reason: string;
+  lines: string[];
 }
 
 /** Stamps a manager may void. */

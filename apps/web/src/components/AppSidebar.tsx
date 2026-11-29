@@ -122,8 +122,8 @@ const NAV_ITEMS: NavItem[] = [
       { path: "/warehouse/out", label: "Out Warehouse", description: "Shipments released from the warehouse, with their truck." },
     ],
   },
-  // The concept modules are prototypes shown to superadmins only (Gate Log is a tab of Warehouse Concept).
-  // Warehouse Concept opens its own page; its Managers cockpit is a page of its own under it.
+  // Warehouse Concept: superadmins, and a company's own people once the company is switched to it (Gate Log
+  // is a tab of it). It opens its own page; its Managers cockpit is a page of its own under it.
   {
     path: "/warehouse-concept",
     label: "Warehouse Concept",
@@ -154,17 +154,25 @@ const NAV_ITEMS: NavItem[] = [
 
 /**
  * The menu's user: the role, whether their company is switched to Warehouse Concept, and whether they work in
- * Trucking (a pilot person of a company switched on) - false when not known.
+ * Trucking (a pilot person of a company switched on) - false when not known. `warehouseUnknown`: the switch
+ * could not be read and no answer is kept.
  */
-export type NavUser = { role: string; warehouseSwitched?: boolean; truckingAllowed?: boolean };
+export type NavUser = { role: string; warehouseSwitched?: boolean; warehouseUnknown?: boolean; truckingAllowed?: boolean };
+
+/**
+ * Whether the menu lists Warehouse Concept as for a switched company. A switch that could not be read counts as
+ * switched here (review of system-26): the item stays, and the module's page says the switch could not be read,
+ * with Retry - a failed read must not take the module away from a switched company's people.
+ */
+const menuSwitched = (user: NavUser | null) => !!user?.warehouseSwitched || !!user?.warehouseUnknown;
 
 /** Hide role-restricted items the user can't access. */
 export function navItemVisible(item: Pick<NavItem, "roles" | "switchedRoles" | "notWhenSwitched" | "truckingPilot">, user: NavUser | null): boolean {
-  if (item.notWhenSwitched && user?.warehouseSwitched) return false;
+  if (item.notWhenSwitched && menuSwitched(user)) return false;
   if (!item.roles) return true;
   if (user == null) return false;
   if (item.truckingPilot && user.truckingAllowed) return true;
-  return item.roles.includes(user.role) || (!!user.warehouseSwitched && !!item.switchedRoles?.includes(user.role));
+  return item.roles.includes(user.role) || (menuSwitched(user) && !!item.switchedRoles?.includes(user.role));
 }
 
 // The items `user`'s role lets them see, each still with every page under it.

@@ -367,7 +367,8 @@ describe("re-weighs and container work in the queue", () => {
   it("shows the container with its queued gate-in, ticks, stuffed marks and re-weighs", () => {
     const h = (movementId: string) =>
       ({ movementId, tallyOutcome: "", tallyPieces: null, tickedAt: null, tickedBy: "", stuffedAt: null, stuffedBy: "", reweighKg: null, reweighFlagged: false }) as unknown as interfaces.WarehouseContainerHouse;
-    const c = { id: "c1", gateInAt: null, strippingStartedAt: null, positions: [h("m7"), h("m8")] } as unknown as interfaces.WarehouseContainerItem;
+    const unload = { at: "2026-11-20T07:00:00.000Z", by: "Jana", how: "officer", label: "A customs officer let us unload", note: "" };
+    const c = { id: "c1", gateInAt: null, strippingStartedAt: null, customs: { unload }, positions: [h("m7"), h("m8")] } as unknown as interfaces.WarehouseContainerItem;
     const g = stamp("c1");
     const t = tally("m7", "c1", "short");
     const r = reweigh({ movementId: "m8" });
@@ -378,6 +379,14 @@ describe("re-weighs and container work in the queue", () => {
     expect(shown.positions[1]).toMatchObject({ reweighKg: 1234.5, stuffedAt: null });
     expect(c.positions[0]!.tallyOutcome).toBe("");
     expect(applyPendingContainer(c, [])).toBe(c);
+  });
+
+  // Review of system-26: a tick queued before the customs step made the box look stripped - the "Customs before
+  // stripping" card went, while the server refuses that tick (stripStartRefusal).
+  it("a queued tick does not start the stripping on the screen while the customs step is not recorded", () => {
+    const h = { movementId: "m7", tallyOutcome: "", tallyPieces: null, tickedAt: null, tickedBy: "" } as unknown as interfaces.WarehouseContainerHouse;
+    const c = { id: "c1", gateInAt: "2026-11-20T06:00:00.000Z", strippingStartedAt: null, customs: { unload: null }, positions: [h] } as unknown as interfaces.WarehouseContainerItem;
+    expect(applyPendingContainer(c, [tally("m7", "c1", "received")]).strippingStartedAt).toBeNull();
   });
 });
 

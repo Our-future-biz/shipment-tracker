@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { acceptedPrice, CHARGE_ACCEPTED_EVENT, chargeRef, chargesToBill, withAccepted, type ChargeSource } from "../services/chargesToBill";
 
 // Owl Council 2, F5: no chargeable warehouse work reached an invoice line. The warehouse proposes a
@@ -22,7 +22,10 @@ import { gateMovementRepository } from "../repositories/gateMovement.repository"
 import { gateMovementService } from "../services/gateMovement.service";
 import { addDays, pragueDate } from "../services/storage";
 import { warehouseSwitchService } from "../services/warehouseSwitch.service";
+import { reopenChargeableStorage } from "../services/storageSettled.service";
 
+/** 10:00 UTC of today's Prague day: 11:00 or 12:00 in Prague, far from either midnight. */
+const PINNED = new Date(`${pragueDate(new Date())}T10:00:00.000Z`);
 const ID = "27e6061e-7274-4e4b-9807-f0d254018d38";
 const event = (kind: string) => ({ kind, label: kind, at: "2026-11-20T09:00:00.000Z", by: "Eva" });
 const source = (over: Partial<ChargeSource> = {}): ChargeSource => ({
@@ -98,6 +101,15 @@ describe("what a gate record proposes to bill", () => {
 
 describe("charges to bill of a job (database)", () => {
   const user = randomUUID();
+  // The service counts the storage days by its own clock, and the received day below is set from the test's: pinned
+  // to the middle of today's Prague day, the two never fall on two sides of a midnight (review of fix step 4: 6 days, not 5).
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(PINNED);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   beforeEach(() => {
     lines.list = [];
     lines.accept.mockReset();
@@ -211,6 +223,36 @@ describe("charges to bill of a job (database)", () => {
     await gateMovementRepository.update(id, c, { loadInDate: addDays(pragueDate(new Date()), -12) });
     await chargesToBillService.accept(c, user, shipmentId, id, "storage", undefined, { allDays: true });
     expect(lines.accept).toHaveBeenLastCalledWith(expect.objectContaining({ qty: 6, unitPrice: 220 }));
+  });
+
+  // Review of fix step 4: 5 days set aside and "add all 6" left the set-aside standing; the Storage settled tick then
+  // counted 11 days settled (the line's 6 and the 5 set aside), and days 7 to 11 never opened the line again.
+  it("every day added takes the set-aside back: the tick settles the line's six days, and the next day opens the line again", async () => {
+    const { c, shipmentId, id } = await stored();
+    await chargesToBillService.dismiss(c, user, shipmentId, id, "storage", { how: "billed", reason: "typed by hand for the live period" });
+    await gateMovementRepository.update(id, c, { loadInDate: addDays(pragueDate(new Date()), -12) });
+    const added = await chargesToBillService.accept(c, user, shipmentId, id, "storage", undefined, { allDays: true });
+    expect(added.positions[0]!.charges[0]).toMatchObject({ key: "storage", qty: 6, accepted: { qty: 6 }, differsByCzk: null, dismissed: null, setAsideBefore: null });
+    const m = await gateMovementService.get(id, c);
+    expect(m.events.slice(-2)).toMatchObject([{ kind: "chargeProposedAgain", charge: "storage" }, { kind: CHARGE_ACCEPTED_EVENT }]);
+    await gateMovementRepository.update(id, c, { releaseGates: m.releaseGates.map((g) => (g.g === "Storage settled" ? { ...g, s: "Pending" as const, note: "" } : g)) });
+    const ticked = await gateMovementService.setReleaseGate(id, c, user, "Storage settled", true, { how: "invoiced", sellingId: lines.list.at(-1)!.sellingId });
+    expect(ticked.events.at(-1)).toMatchObject({ kind: "releaseGate", days: 6 });
+    expect(await reopenChargeableStorage(c, new Date(Date.now() + 86_400_000))).toBe(1);
+  });
+
+  // Review of fix step 4: a charge added to Selling dropped off the card once its work was voided, and went on billing.
+  it("keeps a line on Selling whose work was voided since on the card, withdrawn, never to add", async () => {
+    const { c, shipmentId, id } = await stored();
+    await gateMovementRepository.appendEvents(id, c, [{ kind: "tallyReceived", label: "Received at the tally", at: new Date().toISOString(), by: "Eva" }]);
+    await chargesToBillService.accept(c, user, shipmentId, id, "stripping", 1500);
+    await gateMovementRepository.appendEvents(id, c, [{ kind: "tallyVoided", label: "Tally voided", at: new Date().toISOString(), by: "Max" }]);
+    const card = await chargesToBillService.forShipment(c, shipmentId);
+    expect(card.positions[0]!.charges.map((x) => [x.key, x.withdrawn, x.accepted?.amount ?? null])).toEqual([
+      ["storage", false, null],
+      ["stripping", true, 1500],
+    ]);
+    expect(card.positions[0]!.charges[1]).toMatchObject({ ref: `warehouse:${id}:stripping`, label: "Stripping", basis: expect.stringMatching(/still bills/) });
   });
 
   // Review minors 5 and 9.

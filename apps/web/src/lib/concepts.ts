@@ -1,12 +1,13 @@
-// Warehouse Concept and Trucking Concept are prototypes shown to superadmins only (menu, pages and
-// the concept parts other screens embed). Everyone else works with the normal modules. Pure, so it
-// is tested without React.
+// Who sees the concept modules (menu, pages and the concept parts other screens embed): superadmins
+// always; a company's own people once a superadmin switched the company to Warehouse Concept
+// (canSeeWarehouseConcept) or to Trucking (its pilot people, hooks/useTruckingAccess). Everyone else
+// works with the normal modules. Pure, so it is tested without React.
 
 export interface ConceptUser {
   role: string;
 }
 
-/** Whether `user` sees the concept modules. */
+/** Whether `user` sees the concept modules without any company switch: a superadmin. */
 export const canSeeConcepts = (user: ConceptUser | null | undefined): boolean => user?.role === "superadmin";
 
 /** The roles of a company that work in Warehouse Concept once the company is switched to it (the server's SWITCHED_ROLES). */
@@ -31,7 +32,7 @@ export const warehouseHandPath = (pathname: string): boolean => pathname.replace
 export const canSeeWarehouseConcept = (user: ConceptUser | null | undefined, switched: boolean): boolean =>
   canSeeConcepts(user) || (switched && !!user && SWITCHED_ROLES.includes(user.role));
 
-/** The one page of Warehouse Concept open to more than superadmins: the warehouse managers' page. */
+/** The warehouse managers' page: the one page of Warehouse Concept that admins and managers open while their company is not switched to it. */
 export const WAREHOUSE_MANAGERS_PATH = "/warehouse-concept/managers";
 
 /** Whether `user` opens that page without seeing the rest of the concept module: an admin or a manager. */

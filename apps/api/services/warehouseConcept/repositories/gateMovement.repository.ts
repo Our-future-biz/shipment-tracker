@@ -3,9 +3,10 @@ import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
 import { gateMovementTable, type GateEvent, type GateMovementRecord, type NewGateMovementRecord } from "../schemas/gateMovement.schema";
 import { warehouseTaskTable } from "../schemas/warehouseTask.schema";
-import { dropPickupLineSql, hasPickupLineSql, linkedOutboundCond, linkedToShipmentCond, pickupPinLine, setPickupLineSql } from "../services/pickupPin";
+import { dropPickupLineSql, hasPickupLineSql, linkedOutboundCond, linkedToShipmentCond, PICKUP_PIN_GATE, pickupPinLine, setPickupLineSql } from "../services/pickupPin";
 import { DOMESTIC } from "../services/direction";
 import { STORAGE_REOPENED_EVENT, STORAGE_SETTLED_GATE } from "../services/storageSettled";
+import { overrideClearedByLine } from "../services/releaseProof";
 import type { Tx } from "./warehouseSection.repository";
 import { isUuid } from "../../../lib/uuid";
 
@@ -39,6 +40,24 @@ export const hasStampSql = sql`(${gateMovementTable.gateIn} IS NOT NULL OR ${gat
 export const hasStamp = (
   m: Pick<GateMovementRecord, "gateIn" | "gateOut" | "impRelease" | "expDraft" | "expReceipt"> & Partial<Pick<GateMovementRecord, "receivedAt" | "leftAt">>,
 ) => !!(m.gateIn || m.gateOut || m.impRelease || m.expDraft || m.expReceipt || m.receivedAt || m.leftAt);
+
+/** The stored release line `gate` is OK - in an UPDATE, as the row was before it (SET reads the old row). */
+const lineOkSql = (gate: string) => sql`${gateMovementTable.releaseGates} @> ${JSON.stringify([{ g: gate, s: "OK" }])}::jsonb`;
+
+/**
+ * What a write that sets two-person line `gate` (releaseProof TWO_PERSON_LINES) back to Pending sets beside it
+ * (review of Test Council system-26): while the line stood OK, a supervisor override in force was one manager's,
+ * given for what was known then - it would let the cargo out past a B/L set back or a new pick-up PIN, which
+ * need a second person. So it is cleared, and `cleared` is logged after `events`. A line Pending already leaves
+ * the override as it is: a second person may have confirmed it for that very line.
+ */
+export function overrideClearedWithLine(gate: string, events: GateEvent[], cleared: GateEvent): { overridden: SQL; events: SQL } {
+  const clears = sql`(${gateMovementTable.overridden} AND ${lineOkSql(gate)})`;
+  return {
+    overridden: sql`CASE WHEN ${clears} THEN false ELSE ${gateMovementTable.overridden} END`,
+    events: sql`CASE WHEN ${clears} THEN ${JSON.stringify([...events, cleared])}::jsonb ELSE ${JSON.stringify(events)}::jsonb END`,
+  };
+}
 
 const toRow = (r: { movement: GateMovementRecord; positionRef: string | null; shipmentId: string | null }): GateMovementRow => ({
   ...r.movement,
@@ -112,11 +131,16 @@ class GateMovementRepository {
       .groupBy(t.status);
   }
 
-  /** The company's records, archived ones too, whose history holds an event of `kind` (the month's waiver list reads them). */
-  async withEventKind(companyId: string, kind: string): Promise<GateMovementRow[]> {
+  /**
+   * The company's records, archived ones too, whose history holds an event of `kind` (the month's waiver
+   * list reads them). `since`: only records changed since then - every event is appended with the row's
+   * updated_at set, so a record with an event made since was changed since; the history of the others is
+   * not read.
+   */
+  async withEventKind(companyId: string, kind: string, since?: Date): Promise<GateMovementRow[]> {
     const t = gateMovementTable;
     const rows = await this.select()
-      .where(and(eq(t.companyId, companyId), sql`${t.events} @> ${JSON.stringify([{ kind }])}::jsonb`))
+      .where(and(eq(t.companyId, companyId), since ? gte(t.updatedAt, since) : undefined, sql`${t.events} @> ${JSON.stringify([{ kind }])}::jsonb`))
       .orderBy(desc(t.createdAt));
     return rows.map(toRow);
   }
@@ -479,13 +503,17 @@ class GateMovementRepository {
   // made before the line existed, or rows that became linked outbound. One idempotent UPDATE,
   // logged on each row it changes; released and deleted rows are never touched.
   // With `id`, only that row.
+  // A supervisor override in force was given without that check (a record of its own, linked since): it is
+  // cleared with it, logged, as when the line goes back to Pending (overrideClearedWithLine).
   async ensurePickupLine(companyId: string, event: GateEvent, id?: string) {
     const t = gateMovementTable;
+    const cleared = overrideClearedByLine(PICKUP_PIN_GATE, event.at, event.by, "is checked now");
     await db
       .update(t)
       .set({
         releaseGates: sql`${t.releaseGates} || jsonb_build_array(${JSON.stringify(pickupPinLine())}::jsonb)`,
-        events: sql`${t.events} || ${JSON.stringify([event])}::jsonb`,
+        overridden: false,
+        events: sql`${t.events} || CASE WHEN ${t.overridden} THEN ${JSON.stringify([event, cleared])}::jsonb ELSE ${JSON.stringify([event])}::jsonb END`,
         updatedAt: new Date(),
       })
       .where(and(liveRow(companyId), id ? byId(id) : undefined, isNull(t.impRelease), linkedOutboundCond, sql`NOT ${hasPickupLineSql}`));
@@ -504,27 +532,33 @@ class GateMovementRepository {
 
   // The row was linked to another shipment: a Pick-up PIN line verified against the old
   // shipment's PIN no longer counts, so it goes back to Pending; logged. Unreleased rows only.
+  // A one-manager override given while it was verified goes with it (overrideClearedWithLine).
   async resetPickupLine(id: string, companyId: string, shipmentId: string, note: string, event: GateEvent) {
     const t = gateMovementTable;
+    const fallsBack = overrideClearedWithLine(PICKUP_PIN_GATE, [event], overrideClearedByLine(PICKUP_PIN_GATE, event.at, event.by));
     await db
       .update(t)
       .set({
         releaseGates: setPickupLineSql(pickupPinLine(note)),
-        events: sql`${t.events} || ${JSON.stringify([event])}::jsonb`,
+        overridden: fallsBack.overridden,
+        events: sql`${t.events} || ${fallsBack.events}`,
         updatedAt: new Date(),
       })
       .where(and(byId(id), liveRow(companyId), isNull(t.impRelease), linkedOutboundCond, linkedToShipmentCond(shipmentId)));
   }
 
   // A new pick-up PIN: the Pick-up PIN line of every unreleased linked outbound row of the
-  // shipment goes back to Pending, logged. Runs inside the PIN's transaction.
+  // shipment goes back to Pending, logged. Runs inside the PIN's transaction. A one-manager override
+  // given while the old PIN stood verified goes with it (overrideClearedWithLine).
   async resetPickupLineForShipment(tx: Tx, shipmentId: string, companyId: string, note: string, event: GateEvent) {
     const t = gateMovementTable;
+    const fallsBack = overrideClearedWithLine(PICKUP_PIN_GATE, [event], overrideClearedByLine(PICKUP_PIN_GATE, event.at, event.by));
     await tx
       .update(t)
       .set({
         releaseGates: setPickupLineSql(pickupPinLine(note)),
-        events: sql`${t.events} || ${JSON.stringify([event])}::jsonb`,
+        overridden: fallsBack.overridden,
+        events: sql`${t.events} || ${fallsBack.events}`,
         updatedAt: new Date(),
       })
       .where(and(liveRow(companyId), isNull(t.impRelease), linkedOutboundCond, linkedToShipmentCond(shipmentId)));

@@ -129,6 +129,31 @@ class ShipmentOutboxRepository extends OutboxRepository<typeof shipmentOutboxTab
   }
 
   /**
+   * The Warehouse Received and Released days the gate's own stamps wrote to this shipment, of any of its gate
+   * records - counted as sentReleasedDays counts them (sent, or tried: the day may have landed while its answer
+   * was lost; not a day Shipments kept). The carry-over never reads such a day back as the live Warehouse's.
+   */
+  async gateDaysOf(companyId: string, shipmentId: string): Promise<{ received: string[]; released: string[] }> {
+    const day = sql<string>`COALESCE(${o.payload}->>'warehouseReceivedDate', ${o.payload}->>'warehouseReleasedDate')`;
+    const rows = await db
+      .selectDistinct({ kind: o.kind, day })
+      .from(o)
+      .where(
+        and(
+          eq(o.companyId, companyId),
+          eq(o.shipmentId, shipmentId),
+          inArray(o.kind, ["received", "released"]),
+          or(eq(o.status, "sent"), gt(o.attempts, 0)),
+          isNull(o.deletedAt),
+          sql`${day} IS NOT NULL`,
+          sql`${o.payload}->>'dayKept' IS NULL`,
+        ),
+      );
+    const of = (kind: string) => rows.filter((r) => r.kind === kind && r.day).map((r) => r.day.slice(0, 10));
+    return { received: of("received"), released: of("released") };
+  }
+
+  /**
    * The Warehouse Released days this record's own "released" rows still wait to send (pending, tried or not): a
    * manager's real release time counts them with the days sent (Test Council S3-11 - a row waiting behind an
    * older update of its shipment had no try yet, so the new day was never queued and the old one went out).

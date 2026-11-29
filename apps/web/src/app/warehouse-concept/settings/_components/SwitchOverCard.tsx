@@ -3,21 +3,25 @@
 import { useEffect, useState } from "react";
 import dayjs from "dayjs";
 import { Button, DatePicker, Input, Select } from "antd";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { businessToday, formatDateTime } from "@/lib/date";
+import { businessToday, formatDate, formatDateTime } from "@/lib/date";
 import { useToast } from "@/lib/toast";
-import { WAREHOUSE_MODE_KEY } from "@/hooks/useWarehouseMode";
+import { useWarehouseSwitch } from "@/hooks/useWarehouseSwitch";
 import { Badge } from "@/components/Badge";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { errorMessage } from "../../gate-log/_lib/gate";
 import { Card } from "../../_components/tabs/shared";
 
-const SWITCH_KEY = ["warehouse-concept-switch"] as const;
 const MODE_LABEL: Record<string, string> = { live: "Warehouse (live)", concept: "Warehouse Concept" };
-const day = (d: string) => (d ? dayjs(d).format("DD.MM.YYYY") : "");
+const day = (d: string) => formatDate(d);
+
+/**
+ * How the card shows: nothing while the switch loads; a switch that could not be read says so with
+ * Retry (Test Council review: shown as nothing, a superadmin could not tell it from no card at all).
+ */
+export const switchCardState = (s: { isLoading: boolean; isError: boolean; hasSwitch: boolean }): "loading" | "error" | "ready" =>
+  s.hasSwitch ? "ready" : s.isError ? "error" : "loading";
 
 /** What a switch setting means, in one sentence. */
 export function switchMeaning(s: { mode: string; cutoverDay: string; switched: boolean }): string {
@@ -56,10 +60,8 @@ export const cutoverMovesLater = (current: { switched: boolean }, mode: string, 
 export function SwitchOverCard() {
   const { user, company } = useAuth();
   const toast = useToast();
-  const queryClient = useQueryClient();
   const superadmin = user?.role === "superadmin";
-  const { data } = useQuery({ queryKey: SWITCH_KEY, queryFn: () => api.warehouseConcept.warehouseSwitchGet() });
-  const current = data?.switch;
+  const { current, isLoading, isError, retry, save } = useWarehouseSwitch();
   const [mode, setMode] = useState("live");
   const [cutoverDay, setCutoverDay] = useState("");
   const [note, setNote] = useState("");
@@ -69,16 +71,30 @@ export function SwitchOverCard() {
     setMode(current.mode);
     setCutoverDay(current.cutoverDay);
   }, [current]);
-  const save = useMutation({
-    mutationFn: () => api.warehouseConcept.warehouseSwitchSet({ mode, cutoverDay: mode === "concept" ? cutoverDay : "", note: note.trim() }),
-    onSuccess: (res) => {
-      queryClient.setQueryData(SWITCH_KEY, res);
-      void queryClient.invalidateQueries({ queryKey: WAREHOUSE_MODE_KEY });
-      setNote("");
-      toast.success("Switch saved — logged");
-    },
-    onError: (e) => toast.error(errorMessage(e, "Failed to save the switch")),
-  });
+  const submit = () =>
+    save.mutate(
+      { mode, cutoverDay: mode === "concept" ? cutoverDay : "", note: note.trim() },
+      {
+        onSuccess: () => {
+          setNote("");
+          toast.success("Switch saved — logged");
+        },
+        onError: (e) => toast.error(errorMessage(e, "Failed to save the switch")),
+      },
+    );
+  const state = switchCardState({ isLoading, isError, hasSwitch: !!current });
+  if (state === "error") {
+    return (
+      <Card title="Switch-over" extra="Which warehouse this company works in">
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-[13px] text-slate-700">
+          The switch could not be read.
+          <Button size="small" onClick={retry}>
+            Retry
+          </Button>
+        </div>
+      </Card>
+    );
+  }
   if (!current) return null;
   const dirty = mode !== current.mode || (mode === "concept" && cutoverDay !== current.cutoverDay);
   // The company the switch is of: a superadmin may be working as another one (Test Council S4-12).
@@ -111,7 +127,7 @@ export function SwitchOverCard() {
             <Select
               value={mode}
               onChange={setMode}
-              style={{ width: 200 }}
+              className="w-[200px]"
               options={[
                 { value: "live", label: MODE_LABEL.live },
                 { value: "concept", label: MODE_LABEL.concept },
@@ -152,7 +168,7 @@ export function SwitchOverCard() {
         onClose={() => setConfirming(false)}
         onConfirm={() => {
           setConfirming(false);
-          save.mutate();
+          submit();
         }}
         title={`Switch ${companyName || "this company"} ${what}?`}
         description={warning || "The change is kept in the switch’s history."}

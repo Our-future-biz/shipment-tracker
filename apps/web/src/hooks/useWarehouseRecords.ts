@@ -40,6 +40,9 @@ function useRecords<Item, Input>({ key, list, create, update, remove }: RecordAp
   return {
     items: query.data ?? [],
     isLoading: query.isLoading,
+    /** The list could not be read and none is kept: not "no records". */
+    isError: query.isLoadingError,
+    retry: () => void query.refetch(),
     create: createMut.mutateAsync,
     update: (id: string, input: Input) => updateMut.mutateAsync({ id, input }),
     remove: removeMut.mutateAsync,
@@ -165,6 +168,8 @@ export const useStockMovements = () => {
 export type ContainerHouse = interfaces.WarehouseContainerHouse;
 export type ContainerStampKind = interfaces.ContainerStampKind;
 export type ContainerTallyInput = interfaces.ContainerTallyInput;
+/** How customs let an import box be unloaded, its door seal and T1 (Owl Council 2, C7). */
+export type CustomsUnloadRequest = Parameters<typeof api.warehouseConcept.warehouseContainerCustomsUnload>[1];
 
 const CONTAINERS_KEY = warehouseRecordKeys.of("containers");
 export const containerKey = (id: string) => [...CONTAINERS_KEY, id];
@@ -222,7 +227,7 @@ export const useWarehouseContainer = (id: string | undefined) => {
   });
   // The seam (Owl Council 2, step 10): the customs step before stripping, the VGM from the houses, the seal back to the Master Job.
   const customsUnload = useMutation({
-    mutationFn: (input: { how: string; t1Mrn?: string; sealArrived: string; note?: string }) => w.warehouseContainerCustomsUnload(id!, input).then(withContainer),
+    mutationFn: (input: CustomsUnloadRequest) => w.warehouseContainerCustomsUnload(id!, input).then(withContainer),
   });
   const voidCustomsUnload = useMutation({
     mutationFn: (reason: string) => w.warehouseContainerCustomsUnloadVoid(id!, { reason }).then(withContainer),
@@ -278,13 +283,21 @@ export const useStockCount = (id: string | null) => {
     queryClient.setQueryData(warehouseRecordKeys.of(`stock-count:${count.id}`), count);
     void queryClient.invalidateQueries({ queryKey: warehouseRecordKeys.of("stock-counts") });
   };
+  // A refused scan or finish may mean the count was finished on another phone meanwhile: it is read
+  // again, so the screen shows it finished instead of offering scans the server refuses.
+  const readAgain = () => {
+    void queryClient.invalidateQueries({ queryKey: key });
+    void queryClient.invalidateQueries({ queryKey: warehouseRecordKeys.of("stock-counts") });
+  };
   const start = useMutation({ mutationFn: (zone: string) => w.stockCountStart({ zone }), onSuccess: keep });
   const scan = useMutation({
     mutationFn: (input: { code: string; movementId?: string | null; location: string }) => w.stockCountScan(id!, input),
     onSuccess: keep,
+    onError: readAgain,
   });
   const finish = useMutation({
     mutationFn: () => w.stockCountFinish(id!),
+    onError: readAgain,
     onSuccess: (count) => {
       keep(count);
       void queryClient.invalidateQueries({ queryKey: warehouseRecordKeys.of("stock-lines") });

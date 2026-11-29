@@ -25,7 +25,10 @@ import type {
   ContainerTallyInput,
   WarehouseContainerHouse,
   WarehouseContainerItem,
+  WarehouseMasterJobBox,
 } from "../interfaces/records.interfaces";
+import { isUuid } from "../../../lib/uuid";
+import { warehouseSwitchService } from "./warehouseSwitch.service";
 import { isArmed } from "./gateMovement.service";
 import {
   containerKind,
@@ -67,11 +70,11 @@ import {
   type CustomsUnloadInput,
   type HouseBooking,
 } from "./containerSeam";
-import type { MasterJobBox } from "../../shipments/services/masterJobBox.service";
+import type { MasterJobBox } from "../../shipments/interfaces/interfaces";
 import type { ContainerMasterJob } from "../interfaces/records.interfaces";
 import { containerNumberCheck, normalizeContainerNumber } from "../../../lib/containerNumber";
 import { positionLifecycle } from "./lifecycle";
-import { mayReweigh, needsReweigh, needsReweighSql } from "./reweigh";
+import { mayReweigh, needsReweigh } from "./reweigh";
 import { acceptRecordedAt, checkRequestId, offlineDetail, pragueHhmm } from "./offline";
 import { keptReceivedDay, pragueDate, pragueDayStart } from "./storage";
 import { customsRegime } from "./warehouseStockCustoms";
@@ -246,10 +249,9 @@ async function masterJobsFor(ids: string[]): Promise<Map<string, MasterJobBox> |
   const unique = [...new Set(ids)];
   if (!unique.length) return new Map();
   try {
-    // One call after another: each reads its Master Jobs in turn, and a list is not worth fifty reads at once.
-    const out = new Map<string, MasterJobBox>();
-    for (const part of chunks(unique, MASTER_JOBS_AT_ONCE)) for (const m of (await shipments._internalMasterJobBoxes({ ids: part })).masterJobs) out.set(m.id, m);
-    return out;
+    // Shipments reads each call's Master Jobs together (a few queries, however many), so the calls go at once.
+    const answers = await Promise.all(chunks(unique, MASTER_JOBS_AT_ONCE).map((part) => shipments._internalMasterJobBoxes({ ids: part })));
+    return new Map(answers.flatMap((a) => a.masterJobs).map((m) => [m.id, m]));
   } catch (err) {
     log.warn(err, "the Master Jobs of warehouse containers could not be read");
     return undefined;
@@ -422,7 +424,12 @@ function outboxRow(m: GateMovementRow, kind: NewShipmentOutboxRecord["kind"], st
 class ContainerService {
   // ---------- read ----------
 
-  async items(rows: WarehouseContainerRecord[], companyId: string, now = new Date()): Promise<WarehouseContainerItem[]> {
+  /**
+   * The containers as the screens show them. The Master Job of a box that has gone out is read only
+   * when `goneOutMasterJobs` asks for it (one container's page): the Containers tab read every Master
+   * Job ever used on each load, though only a box still here is judged against its line.
+   */
+  async items(rows: WarehouseContainerRecord[], companyId: string, now = new Date(), opts: { goneOutMasterJobs?: boolean } = {}): Promise<WarehouseContainerItem[]> {
     const links = await containerPositionRepository.listForContainers(
       rows.map((c) => c.id),
       companyId,
@@ -444,7 +451,7 @@ class ContainerService {
     const byId = new Map(movements.map((m) => [m.id, m]));
     const [sailings, masterJobs] = await Promise.all([
       sailingsFor(movements.map((m) => m.shipmentId).filter((x): x is string => !!x)),
-      masterJobsFor(rows.map((c) => c.masterJobId).filter((x): x is string => !!x)),
+      masterJobsFor(rows.filter((c) => !c.gateOutAt || opts.goneOutMasterJobs).map((c) => c.masterJobId).filter((x): x is string => !!x)),
     ]);
     // The legacy one-position link shows only a live position (as before).
     const live = new Map(movements.filter((m) => !m.deletedAt).map((m) => [m.id, m]));
@@ -472,10 +479,35 @@ class ContainerService {
     });
   }
 
+  /**
+   * The export boxes made from these Master Jobs, with the VGM as sent (Test Council S5-Q4 (b)) and
+   * whether the box weighs another figure now, worked out as the container page does: the desk's card
+   * said "VGM sent" with no word of a weight changed since. `switched`: only then are they the
+   * company's real boxes. Ids that are not uuids are left out. Read only.
+   */
+  async masterJobBoxes(companyId: string, masterJobIds: string[]): Promise<{ boxes: WarehouseMasterJobBox[]; switched: boolean }> {
+    const ids = [...new Set(masterJobIds.filter(isUuid))];
+    const switched = await warehouseSwitchService.switched(companyId);
+    if (!ids.length) return { boxes: [], switched };
+    const rows = await containerRepository.exportBoxesOfMasterJobs(companyId, ids);
+    const stuffed = (await containerPositionRepository.listForContainers(rows.map((c) => c.id), companyId)).filter((l) => l.stuffedAt);
+    const [movements, reweighs] = await Promise.all([
+      gateMovementRepository.findByIdsAny(stuffed.map((l) => l.movementId), companyId),
+      reweighRepository.listForMovements(stuffed.map((l) => l.movementId), companyId),
+    ]);
+    const live = new Map(movements.filter((m) => !m.deletedAt).map((m) => [m.id, m]));
+    const boxes = rows.map((c) => {
+      const houses = stuffed.filter((l) => l.containerId === c.id).map((l) => live.get(l.movementId)).filter((m): m is GateMovementRow => !!m);
+      const vgm = containerVgm(c, houses.map((m) => ({ movementId: m.id, ref: ref(m), gateKg: m.weightKg, reweighKg: reweighs.find((r) => r.movementId === m.id)?.weighedKg ?? null })));
+      return { masterJobId: c.masterJobId!, number: c.number, vgmSent: vgm.sent, sentDiffers: vgm.sentDiffers, gateOutAt: iso(c.gateOutAt) };
+    });
+    return { boxes, switched };
+  }
+
   async detail(id: string, companyId: string): Promise<WarehouseContainerItem> {
     const c = await containerRepository.findById(id, companyId);
     if (!c) throw APIError.notFound("Container not found");
-    return (await this.items([c], companyId))[0]!;
+    return (await this.items([c], companyId, new Date(), { goneOutMasterJobs: true }))[0]!;
   }
 
   private async lockContainer(tx: Tx, id: string, companyId: string) {
@@ -820,12 +852,22 @@ class ContainerService {
 
   /**
    * Sends the container's seal to its Master Job's container line (and so to the houses on it), as
-   * the user; logged on the container either way. Answers a notice when it could not be sent - the
-   * container page then offers to send it again. Nothing to send without a Master Job or a seal.
+   * the user; logged on the container either way. Answers a notice when it could not be sent, saying
+   * what to do: send it again from the container page when the master job could not be reached, else
+   * what Shipments' refusal asks. Nothing to send without a Master Job or a seal.
    */
   async sealToMasterJob(id: string, companyId: string, userId: string): Promise<string> {
+    return (await this.sendSeal(id, companyId, userId)).notice;
+  }
+
+  /**
+   * sealToMasterJob, with whether the master job was reached. Only a master job that could not be
+   * reached is worth sending to again as it is; Shipments refusing the seal (no such line, the master
+   * job gone, the number or seal not taken) stays so, and the notice says what to do instead.
+   */
+  private async sendSeal(id: string, companyId: string, userId: string): Promise<{ notice: string; reached: boolean }> {
     const c = await containerRepository.findById(id, companyId);
-    if (!c?.masterJobId || !c.seal.trim() || c.masterSealSent === c.seal.trim()) return "";
+    if (!c?.masterJobId || !c.seal.trim() || c.masterSealSent === c.seal.trim()) return { notice: "", reached: true };
     const by = await userName(userId);
     const at = new Date().toISOString();
     try {
@@ -833,12 +875,20 @@ class ContainerService {
       await containerRepository.conditionalUpdate(db, id, companyId, { masterSealSent: c.seal.trim() }, [
         { kind: "sealSentBack", label: `Seal ${c.seal.trim()} sent to master job ${mczNumber}`, at, by, ...(previous && previous !== c.seal.trim() ? { detail: `it held ${previous}` } : {}) },
       ]);
-      return "";
+      return { notice: "", reached: true };
     } catch (err) {
-      const why = err instanceof APIError && err.code === "failed_precondition" ? err.message : "the master job could not be reached";
+      const code = err instanceof APIError ? err.code : "";
+      // A failed_precondition is Shipments' own sentence: the master job has no such container - add it there, then send again.
+      const refusal = new Map<string, [why: string, todo: string]>([
+        ["failed_precondition", [err instanceof APIError ? err.message : "", ""]],
+        ["not_found", ["the master job is not found (it may have been deleted)", "record the seal on the houses' shipments by hand"]],
+        ["invalid_argument", ["the master job did not take this container number or seal", "type the seal on the master job's container line by hand"]],
+      ]);
+      const reached = refusal.has(code);
+      const [why, todo] = refusal.get(code) ?? ["the master job could not be reached", "send it again from the container page"];
       log.warn(err, "the seal could not be sent back to the master job", { containerId: id });
       await containerRepository.conditionalUpdate(db, id, companyId, {}, [{ kind: "sealNotSentBack", label: `Seal not sent to the master job: ${why}`.slice(0, 300), at, by }]);
-      return `The seal was not sent to the master job (${why}) — send it again from the container page.`;
+      return { notice: `The seal was not sent to the master job: ${why}${todo ? ` — ${todo}` : ""}.`, reached };
     }
   }
 
@@ -848,8 +898,9 @@ class ContainerService {
     if (!c) throw APIError.notFound("Container not found");
     if (!c.masterJobId) throw APIError.failedPrecondition("This container was not made from a master job");
     if (!c.seal.trim()) throw APIError.failedPrecondition("The container has no seal yet");
-    const notice = await this.sealToMasterJob(id, companyId, userId);
-    if (notice) throw APIError.unavailable(notice);
+    const { notice, reached } = await this.sendSeal(id, companyId, userId);
+    // "Unavailable" only when the master job could not be reached; a refusal is a precondition, and the notice says what to do.
+    if (notice) throw reached ? APIError.failedPrecondition(notice) : APIError.unavailable(notice);
     return { container: await this.detail(id, companyId), notice: "" };
   }
 
@@ -1120,9 +1171,10 @@ class ContainerService {
 
   // Tallies one house. "received" ticks it off: the house is received (its "Received in warehouse"
   // date, which starts its free time), and its shipment gets the received date and the WCZ
-  // reference through the outbox — as the inbound receipt does. LCL cargo is re-weighed first.
-  // Short / not arrived need a reason; the position is not received. A count that differs from
-  // the expected pieces is answered with a suggestion for the OS&D exception.
+  // reference through the outbox — as the inbound receipt does. A tallied house is outgoing (výdej)
+  // cargo, which is not held for a re-weigh (W6: only LCL coming in for export is). Short / not
+  // arrived need a reason; the position is not received. A count that differs from the expected
+  // pieces is answered with a suggestion for the OS&D exception.
   async tally(
     id: string,
     companyId: string,
@@ -1202,9 +1254,6 @@ class ContainerService {
       }
       if (outcome !== "not_arrived") {
         if (m.receivedAt || m.impRelease) throw APIError.failedPrecondition(`${ref(m)} is already received`);
-        // LCL cargo is re-weighed before it is ticked off (checked under the position's lock).
-        const res = await tx.execute(sql`SELECT (NOT ${needsReweighSql} OR EXISTS (SELECT 1 FROM warehouse_reweigh rw WHERE rw.movement_id = ${t.id} AND rw.deleted_at IS NULL)) AS ok FROM ${t} WHERE ${t.id} = ${m.id}`);
-        if (!(res.rows[0] as { ok?: boolean } | undefined)?.ok) throw APIError.failedPrecondition("LCL cargo is re-weighed before the tick-off — record the re-weigh first");
         // A typed "Received in warehouse" day earlier than the tick stays (as the receipt keeps it,
         // positionReceipt.service): moving it later is storage given away, a manager's call.
         const kept = keptReceivedDay(m.loadInDate, pragueDate(at));
@@ -1473,6 +1522,13 @@ class ContainerService {
         if (links.some((l) => l.stuffedAt)) throw APIError.failedPrecondition("Un-stuff the houses first");
       }
       if (kind === "strippingStart" && links.some((l) => l.tallyOutcome)) throw APIError.failedPrecondition("Void the tallies first");
+      // Back in the warehouse, the box is live again: refused while another live container holds its number
+      // (made once this one had gated out) - one box, one warehouse container (Owl Council 2, T14). The number's
+      // lock is taken after the container's, as a save of the register form takes them.
+      if (kind === "gateOut") {
+        const other = await containerRepository.otherWithNumber(tx, companyId, normalizeContainerNumber(c.number), c.id);
+        if (other) throw APIError.failedPrecondition(`Container ${other.number} is in the warehouse again as another container — gate that one out or delete it before this gate-out is voided`);
+      }
       const at = new Date().toISOString();
       const stampedBy = [...c.events].reverse().find((e) => e.kind === kind)?.by || "—";
       const events: GateEvent[] = [{ kind: "stampVoided", label: `${STAMP_LABEL[kind]} voided`, at, by, detail: `${why} · was ${pragueDate(value)} ${pragueHhmm(value)} by ${stampedBy}` }];

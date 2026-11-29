@@ -4,7 +4,7 @@ import log from "encore.dev/log";
 import { hash, verify } from "@node-rs/argon2";
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "../db/db";
-import { gateMovementRepository, hasStamp, hasStampSql, type GateMovementRow } from "../repositories/gateMovement.repository";
+import { gateMovementRepository, hasStamp, hasStampSql, overrideClearedWithLine, type GateMovementRow } from "../repositories/gateMovement.repository";
 import { containerRepository, dockSlotRepository } from "../repositories/warehouseRecords.repository";
 import { warehouseSectionRepository } from "../repositories/warehouseSection.repository";
 import { shipmentOutboxRepository } from "../repositories/shipmentOutbox.repository";
@@ -39,7 +39,7 @@ import {
   type ReleasedInShipments,
   type UncheckedCause,
 } from "./releasePayment";
-import { ownerFromRequest } from "./shipmentOwner";
+import { OLD_WALK_IN_OWNER, ownerFromRequest } from "./shipmentOwner";
 import { companyUsers } from "../../../lib/companyUsers";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { shipmentReader } from "./shipmentReader";
@@ -47,6 +47,7 @@ import { pickupPinKey } from "./pinKey";
 import { inputMessage } from "./inputError";
 import { assertShipmentExists } from "../../../lib/shipmentRefs";
 import { isUuid } from "../../../lib/uuid";
+import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
 import { receivedDateRefusal } from "../../../lib/warehouseReceivedRule";
 import { acceptRecordedAt, checkRequestId, latest, offlineDetail, pragueHhmm, type StampOutcome, type SurveyOutcome } from "./offline";
 import { dockSlotsOf } from "./dockSlots";
@@ -59,6 +60,7 @@ import {
   customsHolds,
   CUSTOMS_GATE,
   HELD_BY_CUSTOMS,
+  linkCarriesTypedRefusal,
   linkedCreateCustomsRefusal,
   MRN_BLANKS,
   MRN_FORMAT_SQL,
@@ -75,7 +77,7 @@ import {
 import { pickupCollection, pickupWaitingFor, withPayment, type PickupPayment } from "./pickupReady";
 import { pickupPayment } from "./pickupPayment.service";
 import { dangerousChange, dangerousNoticePayload, dangerousToTell, DG_NOTICE_STAMP } from "./gateDangerous";
-import { announcedPlates, notedPlates, handoverOf, handoverRefusal, handoverWords, liveOverrideRequest, overrideStep, twoPersonLinesOf, type HandoverInput } from "./releaseProof";
+import { announcedPlates, notedPlates, handoverOf, handoverRefusal, handoverWords, liveOverrideRequest, overrideClearedByLine, overrideStep, TWO_PERSON_LINES, twoPersonLinesOf, type HandoverInput } from "./releaseProof";
 import { checkChangeProblem, legChangeProblem, mergeLegChange, TRIP_LEG_READ_ONLY, type GateCheckChange, type GateLegChange } from "./gateLegChange";
 import { reweighRepository } from "../repositories/reweigh.repository";
 import type { WarehouseReweighRecord } from "../schemas/warehouseReweigh.schema";
@@ -100,6 +102,7 @@ import {
   waiverTakenBackDetail,
   typedReferenceRefusal,
   storageLineShortRefusal,
+  otherRecordLineRefusal,
   WAIVER_EVENT,
   type SettledTickEvent,
   type Settlement,
@@ -418,7 +421,8 @@ function toItem(
     notedPlates: notedPlates(m, announcedPlates(m, pickup?.rows ?? [])),
     handover: handover ? { ...handover, signature: extras.list ? "" : handover.signature, signed: !!handover.signature } : null,
     // Only while it is live (S5-19): a request gone stale is no longer there to confirm - the next manager asks again.
-    overrideRequest: liveRequest ? { by: liveRequest.by, at: liveRequest.at, reason: liveRequest.reason, lines: liveRequest.lines } : null,
+    // `askedByMe` is the caller's: set for each answer by the module's guard (encore.service, services/readerView).
+    overrideRequest: liveRequest ? { by: liveRequest.by, byUserId: liveRequest.byUserId, askedByMe: false, at: liveRequest.at, reason: liveRequest.reason, lines: liveRequest.lines } : null,
     needsAttention: needsAttention(m),
     gateIn: iso(m.gateIn),
     gateOut: iso(m.gateOut),
@@ -990,6 +994,9 @@ class GateMovementService {
   }
 
   async create(companyId: string, userId: string, input: GateMovementInput & { walkIn?: boolean }, role = "user") {
+    // A warehouse account records the truck that came with no pre-advice, from floor mode's scan box (review of
+    // Test Council system-26) - nothing else: the records of announced cargo are the office's.
+    if (role === WAREHOUSE_ROLE && !input.walkIn) throw APIError.permissionDenied("A warehouse account records walk-ins only — the office makes the other gate records");
     // The storage rules are checked on the record as built (buildRecord).
     const record = await this.buildRecord(companyId, userId, input, role);
     // A record made for a job and marked dangerous goods in the same form (Review 5, M5: the clerk sees the labels
@@ -1075,7 +1082,10 @@ class GateMovementService {
     patch.updatedBy = await this.userName(userId);
     // On a record linked to a shipment the customs procedure, and an MRN already recorded, are a
     // manager's to change, with a reason (Owl Council 2, C1): they decide whether the Customs line passes.
-    const customsContext = { linked: !!m.shipmentId && !isDomestic(m.handling), isManager: isManagerRole(role), reason: customsChangeReason };
+    // Linked as it is, or as it will be after this save (review of Test Council system-26): a T1 and its MRN
+    // typed in the very save that links a record of its own were judged as a record of its own's.
+    const linkedNow = (shipmentId: string | null | undefined, handling: string) => !!shipmentId && !isDomestic(handling);
+    const customsContext = { linked: linkedNow(m.shipmentId, m.handling) || linkedNow(shipmentAfter, patch.handling ?? m.handling), isManager: isManagerRole(role), reason: customsChangeReason };
     refuseCustomsChange(customsChangeRefusal(m, patch, customsContext));
     if (patch.departureMrn !== undefined) patch.departureMrnBy = patch.departureMrn ? patch.updatedBy : "";
     // Unlinking the position, linking it elsewhere or flipping its direction would take a
@@ -1172,13 +1182,24 @@ class GateMovementService {
       const shipmentLocked = patch.warehouseTaskId === undefined ? before.shipmentId : shipmentAfter;
       if (customsLineChanged && shipmentLocked && !isDomestic(patch.handling ?? before.handling)) throw APIError.failedPrecondition(CUSTOMS_FROM_SHIPMENT);
       // Judged again on the row as stored: an MRN a colleague recorded since the load is not typed over by a plain user.
-      refuseCustomsChange(customsChangeRefusal(before, patch, { ...customsContext, linked: !!before.shipmentId && !isDomestic(before.handling) }));
+      const linkedBefore = linkedNow(before.shipmentId, before.handling);
+      const linksNow = !linkedBefore && linkedNow(shipmentLocked, patch.handling ?? before.handling);
+      refuseCustomsChange(customsChangeRefusal(before, patch, { ...customsContext, linked: linkedBefore || linksNow }));
+      // A record of its own linked in this save carries what was typed on it while it had none (review of Test Council
+      // system-26): a procedure, a status or an owner only a manager sets on a linked record makes the link a manager's.
+      if (linksNow && !isManagerRole(role)) {
+        const owner = (patch.shipmentOwner ?? before.shipmentOwner ?? "").trim();
+        const after = { customsStatus: before.customsStatus, customsMode: patch.customsMode ?? before.customsMode };
+        const carried = linkCarriesTypedRefusal(after, owner !== "" && owner !== OLD_WALK_IN_OWNER, { customsStatus: CUSTOMS_STATUSES[0]!, customsMode: "SCP" });
+        if (carried) throw APIError.permissionDenied(carried);
+      }
       // Who may change the Shipment Owner, judged on the row as stored and the holds open now (Test Council S3-02):
-      // the owner resolves an exception hold, so it is not for whoever stands at the gate to pick.
+      // the owner resolves an exception hold, so it is not for whoever stands at the gate to pick. Linked as it will
+      // be after this save, too.
       const ownerChanged = patch.shipmentOwner !== undefined && patch.shipmentOwner !== before.shipmentOwner;
       if (ownerChanged && !isManagerRole(role)) {
         const openHold = (await gateExceptionRepository.openForMovement(tx, id, companyId)).length > 0;
-        const refusal = ownerChangeRefusal({ isManager: false, linked: !!before.shipmentId, openHold });
+        const refusal = ownerChangeRefusal({ isManager: false, linked: !!before.shipmentId || !!shipmentLocked, openHold });
         if (refusal) throw APIError.permissionDenied(refusal);
       }
       const editEvents: GateEvent[] = [
@@ -1984,12 +2005,20 @@ class GateMovementService {
     const request = liveOverrideRequest(m.overrideRequest, now);
     const step = overrideStep(twoPersonLinesOf(effective), request, userId);
     if (typeof step === "object") throw APIError.failedPrecondition(step.refused);
+    // Each step writes only on the record as it was judged (review of Test Council system-26): the release lines read -
+    // a B/L or PIN line set back meanwhile turns a one-manager override into one that needs a second person - and the
+    // request read, so a request taken back or replaced meanwhile is not confirmed, nor written over unseen.
+    const asRead = sql`${t.releaseGates} = ${JSON.stringify(m.releaseGates)}::jsonb AND ${m.overrideRequest ? sql`${t.overrideRequest} = ${JSON.stringify(m.overrideRequest)}::jsonb` : sql`${t.overrideRequest} IS NULL`}`;
+    const changedMeanwhile = async () => {
+      await this.load(id, companyId);
+      return APIError.aborted("The release lines or the override request changed meanwhile — reload and try again");
+    };
     if (step === "ask") {
       const lines = twoPersonLinesOf(effective);
       const asked: GateOverrideRequest = { byUserId: userId, by, at: now.toISOString(), reason: reason.trim(), lines };
       const event: GateEvent = { kind: "overrideAsked", label: "Override asked — a second person confirms", at: now.toISOString(), by, detail: `${lines.join(", ")} open · reason: ${reason.trim()}` };
-      const row = await gateMovementRepository.conditionalUpdate(id, companyId, { overrideRequest: asked }, [event]);
-      if (!row) throw APIError.notFound("Gate movement not found");
+      const row = await gateMovementRepository.conditionalUpdate(id, companyId, { overrideRequest: asked }, [event], asRead);
+      if (!row) throw await changedMeanwhile();
       return this.get(id, companyId);
     }
     const asker = step === "confirm" && request ? ` · asked by ${request.by || "—"} (${request.reason}) · confirmed by ${by || "—"}` : "";
@@ -2011,8 +2040,9 @@ class GateMovementService {
       companyId,
       { overridden: true, overrideLog, overrideRequest: null, status: sql`CASE WHEN ${t.status} = 'Refused' THEN 'In Warehouse' ELSE ${t.status} END` },
       [event],
+      asRead,
     );
-    if (!row) throw APIError.notFound("Gate movement not found");
+    if (!row) throw await changedMeanwhile();
     return this.get(id, companyId);
   }
 
@@ -2075,8 +2105,11 @@ class GateMovementService {
         const typed = typedReferenceRefusal(gate, isManagerRole(role) ? null : await jobSellingLineCount(m.shipmentId), isManagerRole(role));
         if (typed) throw APIError.invalidArgument(typed);
       }
+      // Not a line the warehouse added for another gate record of the job: it bills that record's work, and the days check below reads only this record's own line.
+      const elsewhere = picked ? otherRecordLineRefusal(gate, picked.ref, m.id) : null;
+      if (elsewhere) throw APIError.failedPrecondition(elsewhere);
       // The record's own storage charge settles the days it bills (with what was set aside as billed
-      // elsewhere), not whatever the clock shows today: more days than that are added or waived first.
+      // elsewhere), not whatever the clock shows today: more days than that are put on the line or waived first.
       if (picked && chargeableDays !== null && picked.ref === chargeRef(m.id, "storage")) {
         settledDaysOverride = Math.round(picked.qty) + storageDaysSetAside(m.events);
         const short = storageLineShortRefusal(settledDaysOverride, chargeableDays);
@@ -2103,11 +2136,14 @@ class GateMovementService {
     };
     const tick: GateEvent[] = [ticked];
     if (settled?.how === "waived") tick.push(waiverEvent(gate, settled, now.toISOString(), by));
+    // A two-person line set back to Pending takes a one-manager override in force with it, logged (review of Test
+    // Council system-26): it was given while that line was clear.
+    const fallsBack = !ok && TWO_PERSON_LINES.includes(gate) ? overrideClearedWithLine(gate, tick, overrideClearedByLine(gate, ticked.at, by)) : null;
     const row = await gateMovementRepository.conditionalUpdate(
       id,
       companyId,
-      { releaseGates },
-      tick,
+      { releaseGates, ...(fallsBack ? { overridden: fallsBack.overridden } : {}) },
+      fallsBack ? fallsBack.events : tick,
       sql`${t.releaseGates} = ${JSON.stringify(m.releaseGates)}::jsonb AND ${t.impRelease} IS NULL`,
     );
     if (!row) throw APIError.aborted("The release gates changed meanwhile — reload and try again");

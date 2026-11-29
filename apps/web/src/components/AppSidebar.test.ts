@@ -150,6 +150,17 @@ describe("the menu", () => {
     expect(menu("superadmin", true).map((i) => i.label)).toEqual(menu("superadmin", false).map((i) => i.label));
   });
 
+  // Review of system-26: a failed first read of the switch took Warehouse Concept out of a switched company's menu.
+  it("keeps Warehouse Concept in the menu while the switch could not be read, its page saying so", () => {
+    const unknown = (role: string) => visibleNavItems({ role, warehouseSwitched: false, warehouseUnknown: true });
+    for (const role of ["admin", "manager", "user", "warehouse"]) expect(unknown(role).map((i) => i.label), role).toContain("Warehouse Concept");
+    // The managers' page is then under it, as for a switched company - not listed twice.
+    expect(unknown("admin").map((i) => i.label)).not.toContain("Warehouse Managers");
+    expect(navGroupHolding(unknown("admin"), "/warehouse-concept/managers")).toBe("/warehouse-concept");
+    expect(navItemVisible({ roles: ["superadmin"], switchedRoles: ["user"] }, { role: "user", warehouseUnknown: true })).toBe(true);
+    expect(navItemVisible({ roles: ["admin"], notWhenSwitched: true }, { role: "admin", warehouseUnknown: true })).toBe(false);
+  });
+
   it("gives every section a page of its own: Sales, Tariffs and Finance list their pages there", () => {
     for (const path of ["/sales", "/tariffs", "/finance"]) {
       const section = navSection(path)!;

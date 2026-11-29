@@ -144,7 +144,6 @@ export function activeRecipients(s: SupplierEmailSettings, kind: SupplierKind): 
 const listText = (l: string[]) => (l.length ? l.join(", ") : "none");
 const WEEKDAY = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-/** Plain-English lines for the change log: what changed from `a` to `b`. */
 /** The share a re-weigh or a remeasurement may be off the declared figure before it is a variance, when none is set. */
 export const DEFAULT_TOLERANCE_PCT = 5;
 export const MAX_TOLERANCE_PCT = 50;
@@ -158,6 +157,7 @@ export function cleanTolerance(v: unknown): number {
 /** A stored tolerance read back (an unreadable one is the default). */
 export const readTolerance = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= MAX_TOLERANCE_PCT ? v : DEFAULT_TOLERANCE_PCT);
 
+/** Plain-English lines for the change log: what changed from `a` to `b`. */
 export function settingsChanges(
   a: { supplierEmail: SupplierEmailSettings; docks: DockSettings; tolerancePct?: number },
   b: { supplierEmail: SupplierEmailSettings; docks: DockSettings; tolerancePct?: number },

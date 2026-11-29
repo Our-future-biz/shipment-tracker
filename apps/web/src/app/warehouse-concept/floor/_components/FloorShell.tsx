@@ -12,14 +12,17 @@ import { Badge, type Tone } from "@/components/Badge";
 import { Pill } from "@/components/Pill";
 import { MODAL_TITLE, REF } from "@/styles/ui";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
+import { AppModal } from "@/components/AppModal";
 import { useFloorQueue } from "../_lib/useFloorQueue";
 import type { ItemStatus, QueueItem } from "../_lib/queue";
+import { signOutWarning } from "../_lib/signOut";
 import { bigDanger, bigDefault, bigPrimary } from "./floorUi";
 
 // Floor mode's frame on the phone. The app's sidebar and top bar are global (AppShell) and made
 // for a desk, so floor mode hides them while it is open and shows a full-screen layer of its own
 // (below antd dialogs and messages, which sit at 1000+): a 56 px header with Back, the connection and "Exit floor
-// mode", and — while writes wait — a "Waiting to send (n)" bar that opens the queue.
+// mode" (a warehouse hand: Sign out, which first says what of theirs is still to send), and — while writes
+// wait — a "Waiting to send (n)" bar that opens the queue.
 
 const STATE_TEXT: Record<ItemStatus["state"], { text: string; tone: Tone }> = {
   waiting: { text: "Waiting to send", tone: "a" },
@@ -92,9 +95,14 @@ export function FloorShell({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
   const hand = isWarehouseHand(user);
   const [sheet, setSheet] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const home = pathname.replace(/\/$/, "") === "/warehouse-concept/floor";
   const n = q.items.length;
   const waiting = q.waiting;
+  // Signing out loads the login page afresh: the hand's own writes still on the phone are said first (signOutWarning).
+  const mine = user ? q.items.filter((i) => i.userId === user.id).length : 0;
+  const warning = signOutWarning({ mine, notSaved: q.notSaved, online: q.online });
+  const handleSignOut = () => (warning ? setSigningOut(true) : logout());
 
   return (
     <div className="fixed inset-0 z-[900] flex flex-col bg-slate-50 text-slate-900">
@@ -113,7 +121,7 @@ export function FloorShell({ children }: { children: ReactNode }) {
         </Pill>
         {/* A warehouse hand has no desk pages to go back to (Owl Council 2, M5): their way out is signing out. */}
         {hand ? (
-          <button type="button" onClick={logout} aria-label="Sign out" title="Sign out" className="flex h-12 w-12 items-center justify-center text-[18px] !text-slate-500 hover:!text-slate-900 border-none bg-transparent cursor-pointer">
+          <button type="button" onClick={handleSignOut} aria-label="Sign out" title="Sign out" className="flex h-12 w-12 items-center justify-center text-[18px] !text-slate-500 hover:!text-slate-900 border-none bg-transparent cursor-pointer">
             <LogoutOutlined />
           </button>
         ) : (
@@ -171,6 +179,36 @@ export function FloorShell({ children }: { children: ReactNode }) {
           </button>
         )}
       </Drawer>
+
+      <AppModal
+        open={signingOut}
+        onClose={() => setSigningOut(false)}
+        title={warning?.title ?? "Everything is sent"}
+        size="small"
+        footer={
+          <div className="flex flex-col gap-2">
+            {warning && (
+              <button type="button" className={bigPrimary} disabled={q.sending || !q.online} onClick={q.flush}>
+                {q.sending ? "Sending…" : "Send now"}
+              </button>
+            )}
+            <button type="button" className={warning ? bigDanger : bigPrimary} onClick={logout}>
+              {warning ? "Sign out anyway" : "Sign out"}
+            </button>
+            <button type="button" className={bigDefault} onClick={() => setSigningOut(false)}>
+              Cancel
+            </button>
+          </div>
+        }
+      >
+        {warning ? (
+          <p role="alert" className={`m-0 text-[14px] ${warning.level === "lost" ? "font-semibold text-red-700" : "text-slate-700"}`}>
+            {warning.text}
+          </p>
+        ) : (
+          <p className="m-0 text-[14px] text-slate-700">Nothing made on this phone waits to be sent.</p>
+        )}
+      </AppModal>
     </div>
   );
 }

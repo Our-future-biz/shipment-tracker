@@ -45,7 +45,8 @@ export function storageHint(s: Storage): string {
   return [
     `Received ${s.startDate} (day 1${START_SOURCE[s.startSource] ?? ""})`,
     `${s.freeDays} free days, last free day ${s.lastFreeDay}`,
-    `CZK ${nf(s.dailyCzk)} a day after that (W/M ${nf(s.wm, 2)} × CZK 22, at least CZK 120)`,
+    // A warehouse account is told no money: the server sends it 0 (the rate is at least CZK 120 for anybody else).
+    s.dailyCzk > 0 ? `CZK ${nf(s.dailyCzk)} a day after that (W/M ${nf(s.wm, 2)} × CZK 22, at least CZK 120)` : "",
     s.stopped ? `Clock stopped ${s.stopDate}` : "",
   ]
     .filter(Boolean)

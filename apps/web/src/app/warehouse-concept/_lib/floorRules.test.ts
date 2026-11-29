@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { shortCountProblem, tallyReceives } from "./containerPlan";
-import { exportReceiptPrefill, exportReceiptShort } from "../floor/_components/FloorExportReceipt";
+import { exportReceiptPrefill, exportReceiptShort } from "../floor/_lib/exportReceipt";
 import { MAILTO_BODY_MAX, mailBody } from "../_components/remeasurement/SendToSupplierModal";
 
 // Owl Council 2, step 7: the web's copies of the floor's rules (the server's floorRules.test.ts holds the same cases).

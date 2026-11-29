@@ -35,6 +35,20 @@ export interface WarehouseConceptSectionItem {
   updatedAt: string;
 }
 
+/**
+ * What the shipment declared when Warehouse Concept last informed Operations of the remeasurement: the proof sheet's
+ * "Declared as told" (Test Council S4-09), so the evidence stays once the job is amended.
+ */
+export interface DeclaredAsToldItem {
+  /**
+   * told: `figures` are the shipment's as they were told. none: Operations was never informed from here (or the
+   * shipment had no figures then) - the shipment's figures of today are the declared ones. unread: Shipments could not
+   * be asked - what was told is not known now, and today's figures are not to be printed as told.
+   */
+  state: "told" | "none" | "unread";
+  figures: { pieces: number; kg: number; cbm: number; toldAt: string } | null;
+}
+
 /** Per position: what the remeasurement worklist needs from its Shipment Details. */
 export interface WarehouseSectionSummaryItem {
   taskId: string;

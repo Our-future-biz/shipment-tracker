@@ -10,6 +10,7 @@ import { formatDate, formatDateTime } from "@/lib/date";
 import { Badge } from "@/app/warehouse-concept/gate-log/_lib/gate";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
 import { CONTAINER_STATUSES, CONTAINER_STATUS_TONE, EQUIPMENT_TYPES, KIND_LABEL, containerKind, fillPct } from "@/app/warehouse-concept/_lib/containerPlan";
+import { sealShown } from "@/app/warehouse-concept/_lib/containerSeam";
 import { ContainerFormModal, type ContainerFormMode } from "../container/containerForm";
 import { FromMasterJobModal } from "../container/FromMasterJobModal";
 import { FillBar } from "../container/FillBar";
@@ -115,7 +116,8 @@ export function ContainersTab() {
       sorter: (a, b) => (fillPct(a.totals) ?? -1) - (fillPct(b.totals) ?? -1),
       render: (_, c) => <FillBar totals={c.totals} compact />,
     },
-    { key: "seal", title: "Seal", width: 120, text: (c) => c.seal, render: (_, c) => dim(c.seal) },
+    // An import box's papers seal is not listed before its customs step: the door seal is read blind there (S5-03).
+    { key: "seal", title: "Seal", width: 120, text: (c) => sealShown(c) ?? "", render: (_, c) => dim(sealShown(c) ?? "") },
     {
       key: "gateIn",
       title: TERMS.containerGateIn,

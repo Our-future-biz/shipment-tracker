@@ -185,6 +185,13 @@ describe("the stock count (W13)", () => {
     expect(scanRefusal({ code: "WCZ1", location: "A" }, true)).toContain("finished");
   });
 
+  // Review of Test Council system-26: the count refused a place over 40 characters that the receipt, the tally and
+  // the floor keep (up to 100) - a line recorded there could not be confirmed where it stands.
+  it("takes a place as long as the receipt and the tally keep one (100), not one longer", () => {
+    expect(scanRefusal({ code: "WCZ1", location: `A-${"9".repeat(98)}` }, false)).toBeNull();
+    expect(scanRefusal({ code: "WCZ1", location: `A-${"9".repeat(99)}` }, false)).toBe("Keep the place to 100 characters.");
+  });
+
   it("says found, moved, extra or unknown; a line scanned again keeps its last scan; what is missing is listed", () => {
     const count = { expected: expectedOf(lines, "A"), lines: [] as ReturnType<typeof scanLine>[] };
     const at = IN;

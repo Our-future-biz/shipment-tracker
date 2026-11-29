@@ -8,7 +8,8 @@
 import type { StockCountExpected, StockCountLine } from "../schemas/warehouseStock.schema";
 
 export const ZONE_MAX = 20;
-export const LOCATION_MAX = 40;
+/** As the receipt, the stripping tally and the floor keep a place (100): a place recorded there is never refused here. */
+export const LOCATION_MAX = 100;
 export const COUNT_LINES_MAX = 2000;
 
 /** A place as compared: upper case, no blanks ("a-04 -2" → "A-04-2"). */

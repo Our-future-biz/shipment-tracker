@@ -42,7 +42,8 @@ import { FloorPinCheck } from "./FloorPinCheck";
 import { FloorReadiness } from "./FloorReadiness";
 import { FloorReweigh } from "./FloorReweigh";
 import { FloorReceipt } from "./FloorReceipt";
-import { FloorExportReceipt, type ExportReceiptFacts } from "./FloorExportReceipt";
+import { FloorExportReceipt, FloorExportReceiptDone } from "./FloorExportReceipt";
+import { exportReceiptAfter, sentStampWords, type ExportReceiptDone, type ExportReceiptFacts } from "../_lib/exportReceipt";
 import { LifecycleChip } from "@/app/warehouse-concept/_components/LifecycleStrip";
 import { CustomsDeadlineChip } from "@/app/warehouse-concept/_lib/customsDeadline";
 import { movementCustomsClock } from "@/app/warehouse-concept/_lib/customsClock";
@@ -83,6 +84,10 @@ export function FloorPosition({ id }: { id: string }) {
   const [damagePrefill, setDamagePrefill] = useState<ExceptionPrefill | null>(null);
   const [confirm, setConfirm] = useState<GateStep | null>(null);
   const [busy, setBusy] = useState(false);
+  // The export receipt as just stamped (or kept to send): what follows it is shown from here, because
+  // the stamped row - or the queued stamp - marks the step done before the stamp's answer is back.
+  const [receiptDone, setReceiptDone] = useState<ExportReceiptDone | null>(null);
+  const [receiptSending, setReceiptSending] = useState(false);
   const { user } = useAuth();
   // A warehouse hand's account has floor mode only (Owl Council 2, M5): no links to the desk's pages.
   const hand = isWarehouseHand(user);
@@ -131,7 +136,7 @@ export function FloorPosition({ id }: { id: string }) {
     setConfirm(step);
   };
 
-  const doStamp = async (step: GateStep, receipt?: ExportReceiptFacts, handover?: HandoverInput): Promise<boolean> => {
+  const doStamp = async (step: GateStep, handover?: HandoverInput): Promise<boolean> => {
     setBusy(true);
     // A refused hand-over keeps its dialog open, with what was typed.
     let keepOpen = false;
@@ -141,8 +146,7 @@ export function FloorPosition({ id }: { id: string }) {
         try {
           const res = await stampMovement(m.id, { kind: step.kind, clientRequestId: uuid(), ...(handover ? { handover } : {}) });
           void refreshAfterStamp();
-          if (res.outcome === "stamped") toast.success(handover ? `${step.label} stamped — released to ${handover.driver}` : `${step.label} stamped`);
-          else toast.info(res.notice || `${step.label} was already stamped`);
+          for (const w of sentStampWords(step.label, res.outcome, res.notice, handover ? `${step.label} stamped — released to ${handover.driver}` : undefined)) toast[w.tone](w.text);
         } catch (e) {
           const stop = step.kind === "impRelease" ? releaseStopOf(e) : null;
           // A refusal of the hand-over itself (another truck, no signature) keeps the dialog open to correct it.
@@ -152,17 +156,15 @@ export function FloorPosition({ id }: { id: string }) {
             throw e;
           }
           // Held for payment: floor mode has no reason field - said here, with the way to the full gate job (n28).
-          if (stop) setPaymentStop(floorReleaseStopText(stop.message, isManager(user)));
+          if (stop) setPaymentStop(floorReleaseStopText(stop.message, isManager(user), hand));
           else if (q.noteNetworkError(e)) toast.warning(`${step.label} needs a connection — not stamped. Try again when back online.`);
           else toast.error(errorMessage(e, `Failed to stamp ${step.label}`));
         }
         return false;
       }
-      const res = await q.submit({ kind: "stamp", movement: m, label: step.label, payload: { kind: step.kind, ...(receipt ? { receipt } : {}) } });
-      if (res.type === "sent") {
-        if (res.outcome === "stamped") toast.success(`${step.label} stamped`);
-        else toast.info(res.notice || `${step.label} was already stamped`);
-      } else if (res.type === "queued") toast.info(`${step.label} recorded at ${hhmm(res.recordedAt)} — waiting to send`);
+      const res = await q.submit({ kind: "stamp", movement: m, label: step.label, payload: { kind: step.kind } });
+      if (res.type === "sent") for (const w of sentStampWords(step.label, res.outcome, res.notice)) toast[w.tone](w.text);
+      else if (res.type === "queued") toast.info(`${step.label} recorded at ${hhmm(res.recordedAt)} — waiting to send`);
       else toast.error(res.type === "refused" ? res.error : `Failed to stamp ${step.label}`);
       return res.type === "sent" || res.type === "queued";
     } finally {
@@ -173,7 +175,27 @@ export function FloorPosition({ id }: { id: string }) {
 
   const back = () => {
     setDamagePrefill(null);
+    setReceiptDone(null);
     setView("main");
+  };
+
+  // The WH receipt of inbound cargo, with what was counted (W5). What follows it - the Short it opened,
+  // the exception it asks for, the server's notice - is kept here from the stamp's own answer.
+  const stampReceipt = async (step: GateStep, facts: ExportReceiptFacts) => {
+    setReceiptSending(true);
+    try {
+      const res = await q.submit({ kind: "stamp", movement: m, label: step.label, payload: { kind: step.kind, receipt: facts } });
+      if (res.type === "refused" || res.type === "not_kept") return toast.error(res.type === "refused" ? res.error : `Failed to stamp ${step.label}`);
+      const sent = res.type === "sent" ? res : null;
+      if (res.type === "queued") toast.info(`${step.label} recorded at ${hhmm(res.recordedAt)} — waiting to send`);
+      else if (res.outcome !== "stamped") toast.info(res.notice || `${step.label} was already stamped — this count was not used`);
+      else toast.success(`${step.label} stamped`);
+      const done = exportReceiptAfter(m.colli, facts, sent);
+      if (done) setReceiptDone(done);
+      else back();
+    } finally {
+      setReceiptSending(false);
+    }
   };
   if (view === "survey") return <FloorSurvey m={m} onBack={back} onRecordException={() => setView("damage")} />;
   if (view === "damage") return <FloorException m={m} onBack={back} prefill={damagePrefill} />;
@@ -189,18 +211,30 @@ export function FloorPosition({ id }: { id: string }) {
   };
   if (view === "reweigh") return <FloorReweigh m={m} onBack={back} onDone={afterReweigh} />;
   if (view === "expReceipt") {
+    if (receiptDone) {
+      return (
+        <FloorExportReceiptDone
+          m={m}
+          done={receiptDone}
+          onBack={back}
+          onException={(p) => {
+            setReceiptDone(null);
+            setDamagePrefill(p);
+            setView("damage");
+          }}
+        />
+      );
+    }
     const step = steps.find((s) => s.kind === "expReceipt" && s.state === "next");
-    // Stamped meanwhile (or not due any more): back to the position.
-    if (!step) return <FloorReceiptGone onBack={back} />;
+    // Stamped meanwhile - on another phone, or by this one while its answer is on the way - or not due any more.
+    if (!step && !receiptSending) return <FloorReceiptGone onBack={back} />;
     return (
       <FloorExportReceipt
         m={m}
-        busy={busy}
+        busy={receiptSending}
         onBack={back}
-        onStamp={(facts) => doStamp(step, facts)}
-        onException={(p) => {
-          setDamagePrefill(p);
-          setView("damage");
+        onStamp={(facts) => {
+          if (step) void stampReceipt(step, facts);
         }}
       />
     );
@@ -258,12 +292,11 @@ export function FloorPosition({ id }: { id: string }) {
     <div className="flex flex-col gap-4">
       {paymentStop && (
         <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-[14px] text-amber-900">
-          {paymentStop.why}{" "}
-          {/* A warehouse hand has no gate job page: the office releases it there. */}
-          {hand ? (
-            "Ask the office to release it on the gate job."
-          ) : (
+          {paymentStop.why}
+          {/* A warehouse hand has no gate job page: the server's sentence says what to do. */}
+          {paymentStop.next && (
             <>
+              {" "}
               <Link href={`/warehouse-concept/gate-log/${m.id}`} className={LINK}>
                 {paymentStop.next}
               </Link>
@@ -480,7 +513,7 @@ export function FloorPosition({ id }: { id: string }) {
           notedEach={[notedOf(m)]}
           releasing={busy}
           onClose={() => setConfirm(null)}
-          onRelease={(handover) => doStamp(confirm, undefined, handover)}
+          onRelease={(handover) => doStamp(confirm, handover)}
         />
       )}
       {confirm && confirm.kind !== "impRelease" && (

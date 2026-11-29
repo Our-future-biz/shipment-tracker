@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { lineOfJob, linesOfCode, missingAfterCounts, severalLinesWords, type CountableLine } from "./stockCount";
-import { erasedHandover, eventsWithoutDriver, handoverDue, keepEvent, keepRefusal, mayErase, monthsBefore, withKeep } from "./handoverRetention";
+import { erasedHandover, eventsWithoutDriver, eventsWithoutOldDrivers, handoverDue, keepEvent, keepRefusal, mayErase, monthsBefore, oldDriverLine, withKeep } from "./handoverRetention";
 import { gateOutOverridesOf } from "./containerSeam";
 import { mrnFromShipment } from "./copiedCargo";
 import type { GateHandover } from "../schemas/gateMovement.schema";
@@ -81,6 +81,32 @@ describe("how long a driver's details are kept (S5-Q3 (b))", () => {
       { kind: "created", label: "Movement created", at: "2025-11-19T10:00:00.000Z", by: "Eva" },
     ];
     expect(eventsWithoutDriver(events, handover)).toEqual([{ ...events[0], detail: "taken by (removed) · 1AB 2345 · ID (removed)" }, events[1]]);
+  });
+});
+
+// Review of Test Council system-26: a voided WH release takes its hand-over off the record, so the erasing - which
+// read the driver's name from the hand-over - never reached its History line, and the name stayed for good.
+describe("the History lines of older WH releases", () => {
+  const before = new Date("2025-11-28T08:00:00.000Z");
+  const voided = { kind: "impRelease", label: "WH release", at: "2025-01-20T10:00:00.000Z", by: "Eva", detail: "taken by Jan Novák · 5EF0000 (not the announced truck: replacement truck · haulier confirmed) · ID …1234" };
+  const recent = { kind: "impRelease", label: "WH release", at: "2026-11-20T10:00:00.000Z", by: "Eva", detail: "taken by Petr Malý · 1AB2345 · ID …9876" };
+  const offline = { kind: "impRelease", label: "WH release", at: "2025-02-01T10:00:00.000Z", by: "Eva", detail: "recorded offline 10:00 · taken by Jan Novák · 1AB2345 · ID …AB12" };
+
+  it("lose the driver's name and ID characters once older than the period, read from the line itself; the plate and the reason stay", () => {
+    const events = [voided, { kind: "stampVoided", label: "WH release voided", at: "2025-01-20T11:00:00.000Z", by: "Max", detail: "wrong truck" }, offline, recent];
+    expect(eventsWithoutOldDrivers(events, before)).toEqual([
+      { ...voided, detail: "taken by (removed) · 5EF0000 (not the announced truck: replacement truck · haulier confirmed) · ID (removed)" },
+      events[1],
+      { ...offline, detail: "recorded offline 10:00 · taken by (removed) · 1AB2345 · ID (removed)" },
+      recent,
+    ]);
+  });
+
+  it("are found while they still name the driver, and not once erased", () => {
+    expect(oldDriverLine(voided, before)).toBe(true);
+    expect(oldDriverLine(recent, before)).toBe(false);
+    expect(oldDriverLine({ ...voided, detail: "taken by (removed) · 5EF0000 · ID (removed)" }, before)).toBe(false);
+    expect(oldDriverLine({ ...voided, kind: "releaseRequested" }, before)).toBe(false);
   });
 });
 

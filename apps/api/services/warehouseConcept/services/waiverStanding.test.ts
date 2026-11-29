@@ -11,6 +11,7 @@ import {
   waiversOf,
   waiverTakeBackDenied,
   storageLineShortRefusal,
+  otherRecordLineRefusal,
   typedReferenceRefusal,
   waivedStanding,
   waiverTakenBackDetail,
@@ -262,12 +263,24 @@ describe("\"invoiced\" names a selling line of the job", () => {
     expect(typedReferenceRefusal("Charges", null, false)).toBeNull();
   });
 
-  it("the record's own storage line settles the days it covers: more on the clock is refused, saying how many", () => {
-    expect(storageLineShortRefusal(9, 12)).toBe(
-      "Storage settled: the storage line covers 9 chargeable days, the clock shows 12 — add the 3 days since on Warehouse charges to bill (or change the line) first, or a manager waives them",
-    );
-    expect(storageLineShortRefusal(1, 2)).toMatch(/covers 1 chargeable day, the clock shows 2 — add the 1 day since/);
+  // (Review of fix step 4: it said to add the days on the card, which adds nothing to a line already on Selling.)
+  it("the record's own storage line settles the days it covers: more on the clock is refused, saying how many and what to change", () => {
+    expect(storageLineShortRefusal(9, 12)).toBe("Storage settled: the storage line covers 9 chargeable days, the clock shows 12 — change the line on Costs Breakdown to take in the 3 days since, or a manager waives them");
+    expect(storageLineShortRefusal(1, 2)).toMatch(/covers 1 chargeable day, the clock shows 2 — change the line on Costs Breakdown to take in the 1 day since/);
     expect(storageLineShortRefusal(12, 12)).toBeNull();
     expect(storageLineShortRefusal(13, 12)).toBeNull();
+  });
+
+  // Review of fix step 4: Storage settled was ticked "invoiced" on another gate record's storage line of the same job.
+  it("a line the warehouse added for another gate record of the job is not this record's", () => {
+    const mine = "27e6061e-7274-4e4b-9807-f0d254018d38";
+    const other = "9d1c2a40-5f6e-4b7a-8c9d-0e1f2a3b4c5d";
+    expect(otherRecordLineRefusal("Storage settled", `warehouse:${other}:storage`, mine)).toBe(
+      "Storage settled: that selling line bills another gate record of the job — pick this record's line, or one the job's Selling holds for it",
+    );
+    expect(otherRecordLineRefusal("Charges", `warehouse:${other}:stripping`, mine)).toMatch(/^Charges: that selling line bills another gate record/);
+    expect(otherRecordLineRefusal("Storage settled", `warehouse:${mine}:storage`, mine.toUpperCase())).toBeNull();
+    // A line no warehouse charge made (the quote's, one typed by hand) names no record.
+    expect(otherRecordLineRefusal("Storage settled", "", mine)).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { expectedOfScan, finishedWords, placeStart, progressWords, scanWords } from "./stockCount";
+import { expectedOfScan, finishedWords, placeStart, progressWords, scanWords, STOCK_COUNT_PLACE_MAX } from "./stockCount";
 
 // The stock count on the phone (Owl Council 2, W13).
 
@@ -31,5 +31,14 @@ describe("the stock count on the phone", () => {
     expect(finishedWords({ zone: "", placesCorrected: 0, summary })).toBe("Count of every location finished: 3 of 12 counted, nothing is missing, no place needed correcting.");
     expect(placeStart("A")).toBe("A-");
     expect(placeStart("")).toBe("");
+  });
+});
+
+// Review of system-26: the count took 40 characters while a tally or a receipt stores up to 100, so a place
+// recorded there could not be confirmed. The server takes 100 now; the screen agrees.
+describe("the longest place the count takes", () => {
+  it("is the server's (warehouseConcept services/stockCount LOCATION_MAX)", () => {
+    expect(STOCK_COUNT_PLACE_MAX).toBe(100);
+    expect("HALA2-REGAL14-VLEVO-U-VRAT-HORNI-POLICE-NAHORE".length).toBeLessThanOrEqual(STOCK_COUNT_PLACE_MAX);
   });
 });

@@ -1,4 +1,5 @@
 import { api, type Query } from "encore.dev/api";
+import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { warehouseRecordsService as svc } from "../services/warehouseRecords.service";
 import type {
@@ -46,7 +47,7 @@ export const warehouseContainerList = api(
 // container lines, each with whether a live warehouse container of that number exists.
 export const warehouseMasterJobBox = api(
   { expose: true, auth: true, method: "GET", path: "/warehouse-concept/master-job-box" },
-  async ({ mcz }: { mcz: Query<string> }): Promise<{ masterJob: MasterJobBoxItem }> => {
+  async ({ mcz }: { mcz: Query<string> & MaxLen<40> }): Promise<{ masterJob: MasterJobBoxItem }> => {
     return { masterJob: await svc.masterJobBox(company(), mcz) };
   },
 );
@@ -54,7 +55,7 @@ export const warehouseMasterJobBox = api(
 // A warehouse container made from one of a Master Job's container lines: nothing typed again.
 export const warehouseContainerFromMasterJob = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/containers/from-master-job" },
-  async ({ mczNumber, containerNumber }: { mczNumber: string; containerNumber: string }): Promise<ContainerResponse> => {
+  async ({ mczNumber, containerNumber }: { mczNumber: string & MaxLen<40>; containerNumber: string & MaxLen<50> }): Promise<ContainerResponse> => {
     return { container: await svc.createFromMasterJob(company(), getAuthData()!.userID, mczNumber, containerNumber) };
   },
 );

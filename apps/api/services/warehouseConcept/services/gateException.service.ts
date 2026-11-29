@@ -15,6 +15,7 @@ import { openedByTally } from "./containerRules";
 import { openedByReceipt } from "./positionReceipt";
 import { isManager, userName } from "./users";
 import { holdResolveRefusal } from "./releaseLines";
+import { OVERRIDE_CLEARED_EVENT } from "./releaseProof";
 import { userRefs } from "../../../lib/userNames";
 import { acceptRecordedAt, checkRequestId, offlineDetail, pragueHhmm, type ExceptionOutcome } from "./offline";
 import type { GateMovementItem } from "../interfaces/gate.interfaces";
@@ -127,7 +128,7 @@ export async function openExceptionInTx(tx: Tx, id: string, companyId: string, b
   ];
   const clearOverride = m.overridden && held;
   if (clearOverride) {
-    events.push({ kind: "overrideCleared", label: "Supervisor override cleared — a new exception was opened; the release gates count again", at, by });
+    events.push({ kind: OVERRIDE_CLEARED_EVENT, label: "Supervisor override cleared — a new exception was opened; the release gates count again", at, by });
   }
   // Told to the shipment's people (W3 / S4): damage, short and over were told to nobody - the
   // consignee's driver found out at the gate, and claim periods to carriers are short.

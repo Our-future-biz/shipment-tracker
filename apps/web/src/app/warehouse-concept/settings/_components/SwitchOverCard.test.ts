@@ -4,7 +4,7 @@ vi.mock("@/lib/api", () => ({ api: {} }));
 vi.mock("@/lib/auth/AuthContext", () => ({ useAuth: () => ({ user: null }) }));
 vi.mock("@/lib/toast", () => ({ useToast: () => ({}) }));
 
-import { cutoverMovesLater, switchMeaning, switchWarning } from "./SwitchOverCard";
+import { cutoverMovesLater, switchCardState, switchMeaning, switchWarning } from "./SwitchOverCard";
 
 // Owl Council 2, M6: what the switch card says of each setting.
 describe("what a switch setting means", () => {
@@ -56,5 +56,17 @@ describe("a cut-over day moved to a day still to come", () => {
     expect(cutoverMovesLater({ switched: true }, "concept", "", "2026-12-01")).toBe(false);
     expect(cutoverMovesLater({ switched: false }, "concept", "2026-12-10", "2026-12-01")).toBe(false);
     expect(cutoverMovesLater({ switched: true }, "live", "2026-12-10", "2026-12-01")).toBe(false);
+  });
+});
+
+// Review of system-26: a switch that could not be read showed no card at all.
+describe("how the switch card shows", () => {
+  it("waits while the switch loads, and shows it once read (also through a failed refetch)", () => {
+    expect(switchCardState({ isLoading: true, isError: false, hasSwitch: false })).toBe("loading");
+    expect(switchCardState({ isLoading: false, isError: false, hasSwitch: true })).toBe("ready");
+    expect(switchCardState({ isLoading: false, isError: true, hasSwitch: true })).toBe("ready");
+  });
+  it("says it could not be read, with Retry, when no answer is kept", () => {
+    expect(switchCardState({ isLoading: false, isError: true, hasSwitch: false })).toBe("error");
   });
 });

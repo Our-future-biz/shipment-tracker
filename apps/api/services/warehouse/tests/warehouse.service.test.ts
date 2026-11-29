@@ -355,20 +355,6 @@ describe("the fence on the live Warehouse's references and tasks", () => {
   });
 });
 
-// Test Council S4-Q3 (c): once switched, the live Warehouse's pages say which jobs were not brought in.
-describe("which listed jobs are positions in Warehouse Concept", () => {
-  it("answers them, asks nothing for an empty list, and an error when it can't be asked", async () => {
-    concept._internalSwitchedJobs.mockResolvedValue({ shipmentIds: ["b"], today: "2026-12-01" });
-    expect(await warehouseService.switchedJobs(["a", "b", "a"])).toEqual(["b"]);
-    expect(concept._internalSwitchedJobs).toHaveBeenCalledWith({ shipmentIds: ["a", "b"] });
-    concept._internalSwitchedJobs.mockClear();
-    expect(await warehouseService.switchedJobs([])).toEqual([]);
-    expect(concept._internalSwitchedJobs).not.toHaveBeenCalled();
-    concept._internalSwitchedJobs.mockRejectedValue(new Error("down"));
-    await expect(warehouseService.switchedJobs(["a"])).rejects.toMatchObject({ code: "unavailable" });
-  });
-});
-
 describe("ensureForShipments", () => {
   it("only checks shipments that don't have a reference yet", async () => {
     tasks.findForShipment.mockImplementation(async (_c: string, id: string) => (id === "a" ? { taskId: "WHCZ2026001" } : null));

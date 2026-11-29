@@ -23,6 +23,10 @@ describe("a company's switch", () => {
     expect(switchRefusal({ mode: "both", cutoverDay: "" })).toMatch(/Live or Concept/);
     expect(switchRefusal({ mode: "concept", cutoverDay: "1.12.2026" })).toMatch(/must be a date/);
     expect(switchRefusal({ mode: "concept", cutoverDay: "2026-13-40" })).toMatch(/must be a date/);
+    // A day that does not exist was taken: parsed, it rolled over into the next month (review of Test Council system-26).
+    expect(switchRefusal({ mode: "concept", cutoverDay: "2026-02-31" })).toMatch(/must be a date/);
+    expect(switchRefusal({ mode: "concept", cutoverDay: "2026-11-31" })).toMatch(/must be a date/);
+    expect(switchRefusal({ mode: "concept", cutoverDay: "2028-02-29" })).toBeNull();
   });
 });
 

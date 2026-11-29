@@ -3,7 +3,9 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Button, Input, Modal, Radio } from "antd";
-import type { useWarehouseContainer, WarehouseContainer } from "@/hooks/useWarehouseRecords";
+import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
+import { CONTAINER_STAMP_LABEL, closeIssuesOf, containerKind, containerStampWrites } from "@/app/warehouse-concept/_lib/containerPlan";
+import type { CustomsUnloadRequest, useWarehouseContainer, WarehouseContainer } from "@/hooks/useWarehouseRecords";
 import { DecimalInput } from "@/components/DecimalInput";
 import { formatDateTime } from "@/lib/date";
 import { useToast } from "@/lib/toast";
@@ -12,7 +14,7 @@ import { Badge, errorMessage } from "@/app/warehouse-concept/gate-log/_lib/gate"
 import { btnDefault, btnPrimary } from "@/app/warehouse-concept/gate-log/_components/job/fields";
 import { ReasonModal } from "@/app/warehouse-concept/gate-log/_components/job/ReleaseGatesPanel";
 import { MRN_PLACEHOLDER } from "@/app/warehouse-concept/gate-log/_lib/customsMrn";
-import { CUSTOMS_UNLOAD_HOWS, CUSTOMS_UNLOAD_LABEL, customsUnloadProblem, kgWords, papersSealNow, sealDiffers, type CustomsUnloadDraft } from "@/app/warehouse-concept/_lib/containerSeam";
+import { CUSTOMS_UNLOAD_HOWS, CUSTOMS_UNLOAD_LABEL, customsUnloadProblem, customsUnloadRequest, isCustomsUnloadHow, kgWords, papersSealNow, sealDiffers, sealShown, type CustomsUnloadDraft } from "@/app/warehouse-concept/_lib/containerSeam";
 import { Card } from "../tabs/shared";
 
 // Where the box meets the warehouse (Owl Council 2, step 10): the customs step before an import box
@@ -24,7 +26,7 @@ type Api = ReturnType<typeof useWarehouseContainer>;
 const EMPTY_UNLOAD: CustomsUnloadDraft = { how: "", t1Mrn: "", sealArrived: "", note: "" };
 
 /** "How did customs let us unload this box?" - on the container page and in floor mode. */
-export function CustomsUnloadModal({ c, open, saving, onClose, onSubmit }: { c: WarehouseContainer; open: boolean; saving: boolean; onClose: () => void; onSubmit: (d: CustomsUnloadDraft) => Promise<unknown> }) {
+export function CustomsUnloadModal({ c, open, saving, onClose, onSubmit }: { c: WarehouseContainer; open: boolean; saving: boolean; onClose: () => void; onSubmit: (req: CustomsUnloadRequest) => Promise<unknown> }) {
   const [d, setD] = useState<CustomsUnloadDraft>(EMPTY_UNLOAD);
   // The seal on the papers is never shown here (Test Council S5-03): the clerk types what is on the door, and it is
   // compared after - against the master job's line as it is now, for a box made from one.
@@ -41,8 +43,10 @@ export function CustomsUnloadModal({ c, open, saving, onClose, onSubmit }: { c: 
       confirmLoading={saving}
       onCancel={onClose}
       onOk={async () => {
+        const req = customsUnloadRequest(d);
+        if (problem || !req) return;
         try {
-          await onSubmit(d);
+          await onSubmit(req);
           setD(EMPTY_UNLOAD);
           onClose();
         } catch {
@@ -52,7 +56,15 @@ export function CustomsUnloadModal({ c, open, saving, onClose, onSubmit }: { c: 
       destroyOnHidden
     >
       <p className={`${HINT} mt-0`}>The stripping starts once this is recorded — with your name and the time, in the container&rsquo;s history.</p>
-      <Radio.Group className="flex flex-col gap-1.5" value={d.how} onChange={(e) => set({ how: e.target.value })} aria-label="How customs let us unload">
+      <Radio.Group
+        className="flex flex-col gap-1.5"
+        value={d.how}
+        onChange={(e) => {
+          const how: unknown = e.target.value;
+          if (isCustomsUnloadHow(how)) set({ how });
+        }}
+        aria-label="How customs let us unload"
+      >
         {CUSTOMS_UNLOAD_HOWS.map((h) => (
           <Radio key={h} value={h}>
             {CUSTOMS_UNLOAD_LABEL[h]}
@@ -133,9 +145,9 @@ export function CustomsStepCard({ c, api, manager }: { c: WarehouseContainer; ap
         open={open}
         saving={api.customsUnload.isPending}
         onClose={() => setOpen(false)}
-        onSubmit={(d) =>
+        onSubmit={(req) =>
           api.customsUnload
-            .mutateAsync({ how: d.how, sealArrived: d.sealArrived.trim(), ...(d.t1Mrn.trim() ? { t1Mrn: d.t1Mrn.trim() } : {}), ...(d.note.trim() ? { note: d.note.trim() } : {}) })
+            .mutateAsync(req)
             .then(() => toast.success("Customs step recorded — the stripping can start"))
             .catch((e) => {
               toast.error(errorMessage(e, "Failed to record the customs step"));
@@ -258,6 +270,8 @@ export function MasterJobLine({ c, api }: { c: WarehouseContainer; api: Api }) {
   const mj = c.fromMasterJob;
   if (!mj) return null;
   const sealOwed = !!c.closedAt && !!c.seal.trim() && c.masterSealSent !== c.seal.trim();
+  // An import box's papers seal is not named before its customs step (S5-03): neither is the master job's.
+  const seal = sealShown(c);
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2">
       Master job{" "}
@@ -267,7 +281,7 @@ export function MasterJobLine({ c, api }: { c: WarehouseContainer; api: Api }) {
       {!mj.line && <Badge tone="a" title="The master job no longer lists this container, or could not be read">not on the master job</Badge>}
       {c.closedAt && c.seal && c.masterSealSent === c.seal.trim() && <span className={HINT}>· seal sent back</span>}
       {/* The seal on the Master Job now is another than the box's (Test Council S5-10): changed there since it was copied or sent. */}
-      {mj.line && mj.line.sealNumber.trim() && sealDiffers(mj.line.sealNumber, c.seal) && (
+      {seal !== null && mj.line && mj.line.sealNumber.trim() && sealDiffers(mj.line.sealNumber, c.seal) && (
         <Badge tone="a" title={c.direction === "Loading" ? "The master job's line names another seal than the one recorded at the close" : "The master job's line names another seal than this container's papers seal — the customs step compares the door with the master job's"}>
           master job now says seal {mj.line.sealNumber.trim()}
         </Badge>
@@ -276,6 +290,8 @@ export function MasterJobLine({ c, api }: { c: WarehouseContainer; api: Api }) {
         <button
           type="button"
           className={`${btnDefault} !py-0`}
+          // A second click while the first is on its way would send the seal twice.
+          disabled={api.sealBack.isPending}
           onClick={() =>
             api.sealBack
               .mutateAsync()
@@ -283,9 +299,66 @@ export function MasterJobLine({ c, api }: { c: WarehouseContainer; api: Api }) {
               .catch((e) => toast.error(errorMessage(e, "The seal could not be sent")))
           }
         >
-          Send the seal to the master job
+          {api.sealBack.isPending ? "Sending the seal…" : "Send the seal to the master job"}
         </button>
       )}
     </span>
+  );
+}
+
+// The close takes the seal number; the gate-out the truck that takes the container away (its plate
+// goes to the shipments of an export container's stuffed houses). On the container page, and on the
+// phone of a warehouse hand, who has no container page.
+export function SealPlateModal({
+  c,
+  kind,
+  manager,
+  saving,
+  onClose,
+  onSubmit,
+}: {
+  c: WarehouseContainer;
+  kind: "close" | "gateOut";
+  manager: boolean;
+  saving: boolean;
+  onClose: () => void;
+  onSubmit: (v: { seal?: string; plate?: string; overrideReason?: string }) => void;
+}) {
+  const [value, setValue] = useState(kind === "close" ? c.seal : c.plate);
+  const [reason, setReason] = useState("");
+  const close = kind === "close";
+  const exportOut = kind === "gateOut" && containerKind(c.direction) === "export";
+  // What the export box may not leave without (Owl Council 2, C5 / C13): a manager lets it go with a reason.
+  // The close is held the same way by a stuffed house that is no longer on the box's sailing (Test Council S5-05).
+  const issues = exportOut ? c.gateOutIssues : close ? closeIssuesOf(c) : [];
+  const held = issues.length > 0 && (!manager || reason.trim().length < 5);
+  return (
+    <Modal
+      open
+      title={`${CONTAINER_STAMP_LABEL[kind]} — ${c.number}`}
+      okText={issues.length && manager ? (close ? "Close it anyway" : "Let it leave anyway") : CONTAINER_STAMP_LABEL[kind]}
+      okButtonProps={{ disabled: (close && !value.trim()) || held, danger: exportOut }}
+      confirmLoading={saving}
+      onCancel={onClose}
+      onOk={() => onSubmit(close ? { seal: value.trim(), ...(issues.length ? { overrideReason: reason.trim() } : {}) } : { plate: value.trim(), ...(issues.length ? { overrideReason: reason.trim() } : {}) })}
+      destroyOnHidden
+    >
+      {issues.length > 0 && (
+        <div className="mb-3">
+          <GateOutIssues issues={issues} manager={manager} what={close ? "close" : "leave"} />
+          {manager && (
+            <label className="mt-2 flex flex-col gap-1">
+              <span className={LABEL_TEXT}>{close ? "Why it is closed anyway (required)" : "Why it leaves anyway (required)"}</span>
+              <Input.TextArea aria-label={close ? "Why the container is closed anyway" : "Why the container leaves anyway"} autoSize={{ minRows: 2, maxRows: 4 }} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+            </label>
+          )}
+        </div>
+      )}
+      <p className={`${HINT} mt-0`}>{containerStampWrites(c, kind, close ? "" : value.trim())} The stamp needs a connection and is logged; only a manager can void it.</p>
+      <label className="flex flex-col gap-1">
+        <span className={LABEL_TEXT}>{close ? "Seal number (required)" : `Truck ${TERMS.plate.toLowerCase()} (optional)`}</span>
+        <Input autoFocus value={value} maxLength={close ? 50 : 30} className="tabular-nums" onChange={(e) => setValue(e.target.value)} />
+      </label>
+    </Modal>
   );
 }

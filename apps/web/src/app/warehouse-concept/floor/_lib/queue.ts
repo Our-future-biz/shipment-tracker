@@ -413,7 +413,8 @@ export function applyPendingContainer(c: Container, items: QueueItem[]): Contain
         tickedAt: i.recordedAt,
         tickedBy: by(i),
       });
-      if (!next.strippingStartedAt) next.strippingStartedAt = i.recordedAt;
+      // The first tick starts the stripping only once customs let the box be unloaded (the server refuses it before).
+      if (!next.strippingStartedAt && next.customs?.unload) next.strippingStartedAt = i.recordedAt;
     } else if (i.kind === "stuffed" && h) {
       Object.assign(h, { stuffedAt: i.payload.stuffed ? i.recordedAt : null, stuffedBy: i.payload.stuffed ? by(i) : "" });
     } else if (i.kind === "reweigh" && h) {

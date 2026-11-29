@@ -19,7 +19,7 @@ import { normalizeContainerNumber } from "../../../lib/containerNumber";
 import { containerService, houseRaceError } from "./container.service";
 import { deliverDue } from "./shipmentOutbox.service";
 import { isManager, userName } from "./users";
-import { papersSealChange } from "./containerSeam";
+import { directionChangeRefusal, papersSealChange } from "./containerSeam";
 import { sql } from "drizzle-orm";
 import { warehouseContainerTable } from "../schemas/warehouseRecords.schema";
 import type { GateEvent } from "../schemas/gateMovement.schema";
@@ -300,7 +300,7 @@ class WarehouseRecordsService {
         // Once the box is gated in, or its customs step is recorded, only a manager changes it, with a reason, and
         // the history keeps what it was (Test Council S5-03: a clerk "corrected" it to the seal on the door, and
         // the check passed with no note).
-        const sealChange = papersSealChange(stored, fields.seal, isManager(role), input.sealChangeReason);
+        const sealChange = papersSealChange(stored, fields.seal, isManager(role), input.sealChangeReason, fields.direction);
         if (sealChange && "denied" in sealChange) throw APIError.permissionDenied(sealChange.denied);
         if (sealChange && "refused" in sealChange) throw APIError.invalidArgument(sealChange.refused);
         if (sealChange) evidence.push({ kind: "papersSealChanged", label: sealChange.label, at: new Date().toISOString(), by, detail: sealChange.detail });
@@ -310,9 +310,10 @@ class WarehouseRecordsService {
         const relink = relinkTo !== undefined && relinkTo !== stored.movementId;
         if (relink && movement) await this.checkRegisterLink(tx, companyId, fields.direction ?? stored.direction, movement, id);
         const houses = await containerPositionRepository.listForContainers([id], companyId, tx);
-        if (fields.direction !== undefined && fields.direction !== stored.direction && houses.length) {
-          throw APIError.failedPrecondition("The direction cannot change while the container has positions — take them out first");
-        }
+        // Not once the box is gated in or its customs step is recorded: flipping an emptied import box to
+        // "Loading" and back got the papers seal changed past the check above, with no History line.
+        const turned = directionChangeRefusal(stored, fields.direction, houses.length);
+        if (turned) throw APIError.failedPrecondition(turned);
         if (relink) {
           // The old and the new position locked together, in id order after the container, as
           // every container action takes them - two relinks crossing each other never deadlock.

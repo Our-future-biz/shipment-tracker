@@ -5,7 +5,7 @@ import Link from "next/link";
 import { LeftOutlined, RightOutlined } from "@ant-design/icons";
 import { useWarehouseWaivers } from "@/hooks/useWarehouseWaivers";
 import { businessToday, formatDateTime } from "@/lib/date";
-import { formatNumber } from "@/lib/number";
+import { fmtMoney } from "@/lib/money";
 import { EMPTY, HINT, LINK, TD, TH } from "@/styles/ui";
 import { Card } from "../../_components/tabs/shared";
 import { monthLabel, monthOf, shiftMonth, waiverCountText } from "../_lib/waiverMonth";
@@ -20,8 +20,8 @@ export function WaiverList({ linked }: { /** Rows link to their gate record (not
   const [month, setMonth] = useState(thisMonth);
   const { list, isLoading, isError } = useWarehouseWaivers(month);
   const rows = list?.rows ?? [];
-  // Money as the app writes it: the currency after the amount.
-  const money = (n: number) => `${formatNumber(n, n % 1 ? 2 : 0, "0")} CZK`;
+  // Money as the app writes it (lib/money): the currency after the amount.
+  const money = (n: number) => fmtMoney(n, "CZK");
   const step =
     "inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:border-indigo-300 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-40";
 

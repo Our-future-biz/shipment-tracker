@@ -33,8 +33,9 @@ import {
   type SettlementDraft,
 } from "../../_lib/lineSettlement";
 import { useChargesToBill } from "@/hooks/useChargesToBill";
-import { formatNumber } from "@/lib/number";
+import { fmtMoney } from "@/lib/money";
 import { twoPersonLinesOf } from "../../_lib/releaseProof";
+import { overrideRequestActions } from "../../_lib/overrideRequest";
 
 const isEmptyReturn = (g: string) => /empty return/i.test(g);
 const isCharges = (g: string) => /^charges$/i.test(g);
@@ -93,6 +94,8 @@ export function ReleaseGatesPanel({
   const [dialog, setDialog] = useState<"refuse" | "override" | null>(null);
   const [settling, setSettling] = useState<string | null>(null);
   const [busyGate, setBusyGate] = useState<string | null>(null);
+  // A second tap while the request is being taken back would send it twice.
+  const [withdrawing, setWithdrawing] = useState(false);
   const state = releaseState(m);
   const canRefuse = !m.impRelease && m.status !== "Refused";
   const supervisor = isManager(user);
@@ -101,6 +104,8 @@ export function ReleaseGatesPanel({
   // An override while the B/L or the pick-up PIN line is open takes two people (C12): one asks, a second confirms.
   const twoPerson = twoPersonLinesOf(m.releaseGates);
   const request = m.overrideRequest ?? null;
+  // Who asked cannot confirm; who asked or a manager takes it back (the server's own answer: askedByMe).
+  const actions = overrideRequestActions(request, { manager: supervisor, canOverride });
   const isCustoms = isCustomsLine;
   const overrideParts = m.overridden ? overrideLogParts(m.overrideLog) : null;
   const isPickupPin = (g: string) => g === PICKUP_PIN_GATE;
@@ -167,7 +172,7 @@ export function ReleaseGatesPanel({
                   back here - "back to Pending" had nothing to untick (review B-M2). */}
               {isSettledGate(x.g) && x.s === "Pending" && !m.impRelease && waiverStands(m.events ?? [], x.g) && (
                 <div className="text-[12px] text-slate-700">
-                  {waivedStanding(m.events ?? [], x.g).toLocaleString("en-GB")} CZK waived on this line still stands.{" "}
+                  {fmtMoney(waivedStanding(m.events ?? [], x.g), "CZK")} waived on this line still stands.{" "}
                   {supervisor ? (
                     <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-[12px] font-semibold text-indigo-700 underline" disabled={busyGate !== null} onClick={() => toggle(x.g, false)}>
                       Take the waiver back
@@ -199,24 +204,35 @@ export function ReleaseGatesPanel({
           <div className="break-words">
             {request.by || "—"} · {businessDateTime(request.at)} · {request.lines.join(", ")} open · reason: {request.reason}
           </div>
-          {withdrawOverride && (
-            <button type="button" className={`${btnDefault} mt-2`} onClick={() => void withdrawOverride().catch(() => undefined)}>
-              Take the request back
+          {request.askedByMe && <div className="mt-1 font-semibold">You asked: another manager confirms it.</div>}
+          {withdrawOverride && actions.withdraw && (
+            <button
+              type="button"
+              className={`${btnDefault} mt-2`}
+              disabled={withdrawing}
+              onClick={() => {
+                setWithdrawing(true);
+                void withdrawOverride()
+                  .catch(() => undefined)
+                  .finally(() => setWithdrawing(false));
+              }}
+            >
+              {withdrawing ? "Taking it back…" : "Take the request back"}
             </button>
           )}
         </div>
       )}
 
-      {(canRefuse || canOverride) && (
+      {(canRefuse || actions.override) && (
         <div className="flex flex-wrap gap-2 mt-3">
           {canRefuse && (
             <button type="button" className={btnDanger} onClick={() => setDialog("refuse")}>
               Refuse
             </button>
           )}
-          {canOverride && (
+          {actions.override && (
             <button type="button" className={btnDefault} onClick={() => setDialog("override")}>
-              {request ? "Confirm the override" : "Supervisor override"}
+              {actions.override === "confirm" ? "Confirm the override" : "Supervisor override"}
             </button>
           )}
         </div>
@@ -365,7 +381,7 @@ function SettleLineModal({
                 placeholder="Pick the line it is on"
                 value={draft.sellingId || undefined}
                 onChange={(v) => set({ sellingId: v ?? "" })}
-                options={selling.map((l) => ({ value: l.sellingId, label: `${l.description || "Selling line"} — ${formatNumber(l.amount, l.amount % 1 ? 2 : 0, "0")} ${l.currency}` }))}
+                options={selling.map((l) => ({ value: l.sellingId, label: `${l.description || "Selling line"} — ${fmtMoney(l.amount, l.currency)}` }))}
               />
             </label>
           )}
@@ -390,11 +406,11 @@ function SettleLineModal({
             <DecimalInput aria-label="Amount waived in CZK" min={0} max={WAIVER_AMOUNT_MAX} precision={2} className="!w-[180px]" placeholder="0 when nothing was due" value={draft.amountCzk} onChange={(v) => set({ amountCzk: typeof v === "number" ? v : null })} />
             {alreadyWaived > 0 ? (
               <span className={HINT}>
-                {alreadyWaived.toLocaleString("en-GB")} CZK is already waived on this line and stays on the month&rsquo;s list: give only what is waived on top
-                {startAmount !== null ? ` (the storage estimate less that is ${startAmount.toLocaleString("en-GB")} CZK)` : ""}. To correct the earlier waiver, take it back first.
+                {fmtMoney(alreadyWaived, "CZK")} is already waived on this line and stays on the month&rsquo;s list: give only what is waived on top
+                {startAmount !== null ? ` (the storage estimate less that is ${fmtMoney(startAmount, "CZK")})` : ""}. To correct the earlier waiver, take it back first.
               </span>
             ) : (
-              startAmount !== null && <span className={HINT}>The storage estimate is {startAmount.toLocaleString("en-GB")} CZK.</span>
+              startAmount !== null && <span className={HINT}>The storage estimate is {fmtMoney(startAmount, "CZK")}.</span>
             )}
             <span className={HINT}>A waiver a manager took back no longer counts on the month&rsquo;s list.</span>
           </label>

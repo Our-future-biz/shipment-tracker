@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { warehouseConcept } from "~encore/clients";
-import { businessDay } from "../../../lib/businessDate";
+import { addDays, businessDay } from "../../../lib/businessDate";
+import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { db } from "../db/db";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
 import { warehouseStockLineTable } from "../schemas/warehouseStock.schema";
@@ -30,13 +31,22 @@ vi.mock("~encore/clients", async (original) => {
 });
 
 const superadmin = randomUUID();
-const today = businessDay(new Date());
-const dayFrom = (days: number) => businessDay(new Date(Date.now() + days * 86_400_000));
+// The clock is pinned (review of Test Council system-26): `Date.now() + n × 24 h` was still today on the October day
+// the clocks go back, and "released a day later than the last stamp" was not later. Days are counted as days.
+const NOW = new Date("2026-12-01T09:00:00Z");
+const today = businessDay(NOW);
+const dayFrom = (days: number) => addDays(today, days);
 const as = (companyID: string, role: string) => ({ authData: { userID: randomUUID(), companyID, role } });
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   warehouseSwitchService.forget();
   shipmentUpdate.mockClear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("a company's switch between the Warehouse and Warehouse Concept", () => {
@@ -129,6 +139,50 @@ describe("the module's guard, asked through Encore", () => {
     await expect(warehouseConcept.gateMovementList({}, as(c, "manager"))).rejects.toMatchObject({ code: "permission_denied" });
     // What the live Warehouse answers the web with, for everybody.
     expect(await warehouseConcept._internalWarehouseSwitchState(as(c, "user"))).toEqual({ mode: "live", cutoverDay: "", switched: false });
+  });
+});
+
+// Review of Test Council system-26: the floor's own endpoints answered a warehouse account the whole record (the
+// storage charge, the notes of the money lines), and a two-person override did not say who had asked it.
+describe("a warehouse account's new gate records", () => {
+  // Review of Test Council system-26: floor mode's "Record a walk-in" was refused - the floor's list missed it.
+  it("is a walk-in from floor mode's scan box, and nothing else", async () => {
+    const c = randomUUID();
+    await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: "" });
+    const { movement } = await warehouseConcept.gateMovementCreate({ walkIn: true, note: "blue Iveco, no papers" }, as(c, "warehouse"));
+    expect(movement).toMatchObject({ gateRef: "— walk-in", status: "Expected", note: "blue Iveco, no papers" });
+    await expect(warehouseConcept.gateMovementCreate({ gateRef: "WCZ2026120101-3" }, as(c, "warehouse"))).rejects.toMatchObject({
+      code: "permission_denied",
+      message: expect.stringMatching(/^A warehouse account records walk-ins only/),
+    });
+    expect((await warehouseConcept.gateMovementCreate({ gateRef: "WCZ2026120101-3" }, as(c, "user"))).movement.gateRef).toBe("WCZ2026120101-3");
+  });
+});
+
+describe("a gate record as the module answers its reader", () => {
+  it("carries no money for a warehouse account, and all of it for a manager", async () => {
+    const c = randomUUID();
+    await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: "" });
+    const m = await gateMovementService.create(c, superadmin, { gateRef: "WCZ2026120101-1", visit: "výdej", handling: "Import", loadInDate: dayFrom(-30), weightKg: 2000, measureCbm: 4 }, "superadmin");
+    const managers = (await warehouseConcept.gateMovementGet({ id: m.id }, as(c, "manager"))).movement;
+    expect(managers.storage.estimatedCzk).toBeGreaterThan(0);
+    expect(managers.releaseGates.find((g) => g.g === "Storage settled")?.note).toMatch(/est\. CZK/);
+    const hands = (await warehouseConcept.gateMovementGet({ id: m.id }, as(c, "warehouse"))).movement;
+    expect(hands.storage).toMatchObject({ estimatedCzk: 0, dailyCzk: 0, chargeableDays: managers.storage.chargeableDays });
+    expect(JSON.stringify(hands)).not.toMatch(/CZK/);
+    const listed = (await warehouseConcept.gateMovementList({}, as(c, "warehouse"))).movements.find((x) => x.id === m.id);
+    expect(listed?.storage.estimatedCzk).toBe(0);
+  });
+
+  it("tells the manager who asked a two-person override that it is theirs, and nobody else", async () => {
+    const c = randomUUID();
+    await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: "" });
+    const m = await gateMovementService.create(c, superadmin, { gateRef: "WCZ2026120101-2", visit: "výdej", handling: "Import" }, "superadmin");
+    const [eva, petr] = [randomUUID(), randomUUID()];
+    await gateMovementService.override(m.id, c, eva, "telex confirmed by phone");
+    const asRead = (userID: string) => warehouseConcept.gateMovementGet({ id: m.id }, { authData: { userID, companyID: c, role: "manager" } });
+    expect((await asRead(eva)).movement.overrideRequest).toMatchObject({ byUserId: eva, askedByMe: true, lines: ["B/L / release order"] });
+    expect((await asRead(petr)).movement.overrideRequest).toMatchObject({ byUserId: eva, askedByMe: false });
   });
 });
 
@@ -258,6 +312,54 @@ describe("a position brought in before the cut-over day", () => {
     const m = await gateMovementService.get(id, c);
     expect(m).toMatchObject({ status: "Released", impRelease: pragueDayStart(dayFrom(1)).toISOString() });
     expect(m.events.at(-1)).toMatchObject({ kind: "carriedOver", label: expect.stringMatching(/released in the live Warehouse while the company worked there$/) });
+  });
+
+  // Review of Test Council system-26: a split pick-up - two gate records of one shipment. Record A's own WH release
+  // wrote the shipment's Warehouse Released; the follow read it on record B, still on the floor, as the live
+  // Warehouse's: B turned Released, its storage stopped and its own WH release (PIN, hand-over, customs) was refused.
+  it("does not take another record's own WH release of the same shipment for the live Warehouse's", async () => {
+    const c = randomUUID();
+    const s = randomUUID();
+    shipmentData.set(s, { tradeDirection: "Import", pcs: "6" } as never);
+    const [r] = await warehouseImportService.importShipments(c, superadmin, [s]);
+    const a = r!.movementId!;
+    await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: "" });
+    const b = (await gateMovementService.create(c, superadmin, { warehouseTaskId: r!.taskId!, visit: "výdej" }, "superadmin")).id;
+    // Both parts received here, every release line clear (under its transit document); A leaves on the first truck.
+    for (const id of [a, b]) {
+      const m = await gateMovementService.get(id, c);
+      const ready = { receivedAt: NOW, loadInDate: today, status: "In Warehouse", customsMode: "T1" as const, departureMrn: "26CZ51000012345678", departureMrnBy: "Eva" };
+      await gateMovementRepository.update(id, c, { ...ready, releaseGates: m.releaseGates.map((g) => ({ ...g, s: "OK" as const })) });
+    }
+    await gateMovementService.stamp(a, c, superadmin, "impRelease", "superadmin");
+    const [sent] = await db.select().from(shipmentOutboxTable).where(eq(shipmentOutboxTable.movementId, a));
+    expect(sent).toMatchObject({ kind: "released", status: "sent", payload: { warehouseReleasedDate: today } });
+    // The shipment now holds A's day, as the gate wrote it.
+    shipmentData.set(s, { tradeDirection: "Import", pcs: "6", warehouseReceivedDate: today, warehouseReleasedDate: today } as never);
+    await follow(c, b);
+    const after = await gateMovementService.get(b, c);
+    expect(after).toMatchObject({ status: "In Warehouse", impRelease: null, gateOut: null });
+    expect(after.storage.stopped).toBe(false);
+    expect(after.events.some((e) => e.kind === "carriedOver")).toBe(false);
+  });
+
+  it("does not take another record's own receipt of the same shipment for the live Warehouse's", async () => {
+    const c = randomUUID();
+    const s = randomUUID();
+    shipmentData.set(s, { tradeDirection: "Export", loadType: "Full Load" } as never);
+    const [r] = await warehouseImportService.importShipments(c, superadmin, [s]);
+    const a = r!.movementId!;
+    await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: "" });
+    // The second truck of the export, not here yet.
+    const b = (await gateMovementService.create(c, superadmin, { warehouseTaskId: r!.taskId!, visit: "příjem", handling: "Export" }, "superadmin")).id;
+    await gateMovementService.stamp(a, c, superadmin, "gateIn");
+    const [sent] = await db.select().from(shipmentOutboxTable).where(eq(shipmentOutboxTable.movementId, a));
+    expect(sent).toMatchObject({ kind: "received", status: "sent", payload: { warehouseReceivedDate: today } });
+    shipmentData.set(s, { tradeDirection: "Export", loadType: "Full Load", warehouseReceivedDate: today } as never);
+    await follow(c, b);
+    const after = await gateMovementService.get(b, c);
+    expect(after).toMatchObject({ status: "Expected", gateIn: null });
+    expect(after.events.some((e) => e.kind === "carriedOver")).toBe(false);
   });
 
   it("leaves a position worked here alone: its own receipt stands whatever the shipment says", async () => {

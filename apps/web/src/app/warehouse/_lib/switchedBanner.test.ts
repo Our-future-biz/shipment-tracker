@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { notBroughtIn, switchedBannerText } from "./switchedBanner";
+import { conceptJobsOf, notBroughtIn, switchedBannerText } from "./switchedBanner";
 
 // Test Council S4-Q3 (c): after the cut-over, jobs nobody brought into Warehouse Concept were still
 // worked in the live Warehouse, and nothing said so.
@@ -30,5 +30,15 @@ describe("the banner on the live Warehouse of a switched company", () => {
     expect(switchedBannerText("", [], []).detail).toBe("Receive and release new cargo there.");
     expect(switchedBannerText("", [], []).head).toBe("This company’s warehouse works in Warehouse Concept.");
     expect(switchedBannerText("2026-12-01", jobs, null).detail).toMatch(/could not be read just now/);
+  });
+});
+
+// Review of system-26: the page read the positions with a second request from the browser, and said "could not be
+// read just now" while it loaded. The list's own rows now say it.
+describe("which listed jobs are positions in Warehouse Concept", () => {
+  it("is read from the rows, and not known when a row does not say", () => {
+    expect(conceptJobsOf([{ id: "a", inWarehouseConcept: true }, { id: "b", inWarehouseConcept: false }])).toEqual(["a"]);
+    expect(conceptJobsOf([])).toEqual([]);
+    expect(conceptJobsOf([{ id: "a", inWarehouseConcept: true }, { id: "b" }])).toBeNull();
   });
 });

@@ -1,8 +1,10 @@
 import { api } from "encore.dev/api";
+import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { requireRole } from "../../../lib/rbac";
 import { containerService } from "../services/container.service";
 import type { ContainerStampKind, ContainerTallyInput, WarehouseContainerItem } from "../interfaces/records.interfaces";
+import type { CustomsUnloadHow } from "../services/containerSeam";
 
 // One container, many positions (houses): the stuffing plan of an export container, the
 // stripping tally of an import container and the container's own stamps. Every action is logged
@@ -72,13 +74,13 @@ interface ContainerStampRequest extends OfflineFields {
   id: string;
   /** gateIn · strippingStart (import) · close (export, with the seal) · gateOut (with the truck plate, optional) */
   kind: ContainerStampKind;
-  seal?: string;
-  plate?: string;
+  seal?: string & MaxLen<50>;
+  plate?: string & MaxLen<30>;
   /**
    * An export gate-out with something missing (the VGM not sent, a house with no export MRN or not
    * cleared - Owl Council 2, C5 / C13): a manager's reason lets the box go anyway, kept in its history.
    */
-  overrideReason?: string;
+  overrideReason?: string & MaxLen<500>;
 }
 
 // Container stamps, in strict order. The export gate-out releases every stuffed house (storage
@@ -94,14 +96,13 @@ export const warehouseContainerStamp = api(
 
 interface ContainerCustomsUnloadRequest {
   id: string;
-  /** officer · authorised · cleared */
-  how: string;
+  how: CustomsUnloadHow;
   /** The T1 the box came under; "" or left out when none. */
-  t1Mrn?: string;
+  t1Mrn?: string & MaxLen<40>;
   /** The seal as it arrived on the door ("none" when it came unsealed). */
-  sealArrived: string;
+  sealArrived: string & MaxLen<50>;
   /** Needed when the seal on the door is not the one on the papers: what customs said. */
-  note?: string;
+  note?: string & MaxLen<500>;
 }
 
 // The customs step before an import box is stripped (Owl Council 2, C7): how customs let us unload,
@@ -117,7 +118,7 @@ export const warehouseContainerCustomsUnload = api(
 // A manager clears a wrong customs step, with a reason, while the stripping has not started.
 export const warehouseContainerCustomsUnloadVoid = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/containers/:id/customs-unload/void" },
-  async ({ id, reason }: { id: string; reason: string }): Promise<ContainerResponse> => {
+  async ({ id, reason }: { id: string; reason: string & MaxLen<500> }): Promise<ContainerResponse> => {
     const { companyID, userID, role } = getAuthData()!;
     return { container: await containerService.voidCustomsUnload(id, companyID, userID, role, reason) };
   },
@@ -178,8 +179,8 @@ interface ContainerTallyResponse extends ContainerActionResponse {
 }
 
 // Tallies one house at stripping. "received" ticks it off: the house is received (its free time
-// starts) and its shipment gets the received date and the WCZ reference. LCL cargo is re-weighed
-// first. Short / not arrived need a reason.
+// starts) and its shipment gets the received date and the WCZ reference. Short / not arrived need
+// a reason.
 export const warehouseContainerTally = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/containers/:id/positions/:movementId/tally" },
   async ({ id, movementId, tally, recordedAt, clientRequestId }: ContainerTallyRequest): Promise<ContainerTallyResponse> => {
@@ -192,7 +193,7 @@ export const warehouseContainerTally = api(
 // changed back; logged).
 export const warehouseContainerVoidTally = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/containers/:id/positions/:movementId/void-tally" },
-  async ({ id, movementId, reason }: { id: string; movementId: string; reason: string }): Promise<ContainerVoidResponse> => {
+  async ({ id, movementId, reason }: { id: string; movementId: string; reason: string & MaxLen<500> }): Promise<ContainerVoidResponse> => {
     const { companyID, userID, role } = requireRole("superadmin", "admin", "manager");
     return containerService.voidTally(id, companyID, userID, role, movementId, reason);
   },
@@ -202,7 +203,7 @@ export const warehouseContainerVoidTally = api(
 // brings the positions that left with it back into the warehouse.
 export const warehouseContainerVoidStamp = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/containers/:id/void-stamp" },
-  async ({ id, kind, reason }: { id: string; kind: ContainerStampKind; reason: string }): Promise<ContainerVoidResponse> => {
+  async ({ id, kind, reason }: { id: string; kind: ContainerStampKind; reason: string & MaxLen<500> }): Promise<ContainerVoidResponse> => {
     const { companyID, userID, role } = requireRole("superadmin", "admin", "manager");
     return containerService.voidStamp(id, companyID, userID, role, kind, reason);
   },

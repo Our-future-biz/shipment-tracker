@@ -345,22 +345,6 @@ class WarehouseService {
     }
   }
 
-  /**
-   * Which of the listed jobs are positions in Warehouse Concept, for the banner on this Warehouse's
-   * pages once the company is switched (Test Council S4-Q3 c): the others are still received and
-   * released here, and are to be brought in. An error when it can't be asked - the banner then says so.
-   */
-  async switchedJobs(shipmentIds: string[]): Promise<string[]> {
-    const ids = [...new Set(shipmentIds)];
-    if (!ids.length) return [];
-    try {
-      return (await warehouseConcept._internalSwitchedJobs({ shipmentIds: ids })).shipmentIds;
-    } catch (err) {
-      log.warn(err, "warehouse: which jobs work in Warehouse Concept could not be asked for the banner");
-      throw APIError.unavailable("Warehouse Concept could not be asked which jobs it holds — try again in a moment");
-    }
-  }
-
   /** The caller's company's switch between this Warehouse and Warehouse Concept, for the screens ("live" when it can't be asked). */
   async mode(): Promise<{ mode: string; cutoverDay: string; switched: boolean }> {
     try {

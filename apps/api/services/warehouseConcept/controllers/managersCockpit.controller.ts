@@ -1,13 +1,9 @@
 import { api, Query } from "encore.dev/api";
-import { gateMovementRepository } from "../repositories/gateMovement.repository";
-import { WAIVER_EVENT, waiversOf, type WaiverRow } from "../services/lineSettlement";
-import { pragueDate } from "../services/storage";
+import type { WaiverRow } from "../services/lineSettlement";
 import { requireRole } from "../../../lib/rbac";
 import type { WarehouseManagersCockpit } from "../interfaces/cockpit.interfaces";
 import { managersCockpitService } from "../services/managersCockpit.service";
-import { shipmentOutboxRepository } from "../repositories/shipmentOutbox.repository";
-import { gateEventOutboxRepository } from "../repositories/gateEventOutbox.repository";
-import { STALE_PENDING_MINUTES } from "../services/shipmentOutbox.service";
+import { managersListsService } from "../services/managersLists.service";
 
 // The managers' cockpit (Warehouse Concept → Managers): what is urgent in the warehouse or may
 // turn into an issue, counted over every record of the company. Managers only (the same roles as
@@ -36,9 +32,7 @@ export const warehouseWaivers = api(
   { expose: true, auth: true, method: "GET", path: "/warehouse-concept/managers/waivers" },
   async ({ month }: { month?: Query<string> }): Promise<WarehouseWaiversResponse> => {
     const { companyID } = requireRole("superadmin", "admin", "manager");
-    const wanted = /^\d{4}-\d{2}$/.test(month ?? "") ? (month as string) : pragueDate(new Date()).slice(0, 7);
-    const movements = await gateMovementRepository.withEventKind(companyID, WAIVER_EVENT);
-    return { month: wanted, ...waiversOf(movements, wanted, pragueDate) };
+    return managersListsService.waivers(companyID, month);
   },
 );
 
@@ -56,10 +50,6 @@ export const warehouseHandoversForMe = api(
   { expose: true, auth: true, method: "GET", path: "/warehouse-concept/managers/handovers" },
   async (): Promise<WarehouseHandoversForMe> => {
     const { companyID } = requireRole("superadmin", "admin", "manager");
-    const [shipments, trucking] = await Promise.all([
-      shipmentOutboxRepository.unsentHealth(STALE_PENDING_MINUTES, companyID),
-      gateEventOutboxRepository.unsentHealth(STALE_PENDING_MINUTES, companyID),
-    ]);
-    return { shipmentUpdatesFailed: shipments.failed, truckingFailed: trucking.failed };
+    return managersListsService.handoversForMe(companyID);
   },
 );

@@ -8,7 +8,7 @@ import { warehouseExceptionTable } from "../schemas/warehouseException.schema";
 import { warehouseTaskTable } from "../schemas/warehouseTask.schema";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { isUuid } from "../../../lib/uuid";
-import { erasedHandover, eventsWithoutDriver, HANDOVER_KEPT_MONTHS, keepEvent, keepRefusal, mayErase, monthsBefore, withKeep } from "./handoverRetention";
+import { erasedHandover, eventsWithoutDriver, eventsWithoutOldDrivers, HANDOVER_KEPT_MONTHS, keepEvent, keepRefusal, mayErase, monthsBefore, withKeep } from "./handoverRetention";
 import { userName } from "./users";
 
 const t = gateMovementTable;
@@ -43,7 +43,8 @@ async function openClaimsOf(companyId: string, shipmentIds: string[]): Promise<S
  *  - a hand-over a manager marked "keep for a claim";
  *  - a record with an exception open, or resolved in the last 12 months;
  *  - a record whose shipment has a claim open in Shipments - and one whose shipment could not be asked.
- * Safe to run again: an erased hand-over is not picked twice. Returns how many were erased.
+ * Then the History lines of older WH releases that still name their driver (eraseOldReleaseLines). Safe to run
+ * again: an erased hand-over is not picked twice. Returns how many records were erased.
  */
 export async function eraseOldHandovers(now = new Date()): Promise<number> {
   const before = monthsBefore(now, HANDOVER_KEPT_MONTHS);
@@ -96,6 +97,58 @@ export async function eraseOldHandovers(now = new Date()): Promise<number> {
     if (rows.length < PAGE) break;
   }
   if (erased) log.info("warehouse retention: drivers' details removed from old hand-overs", { erased });
+  return erased + (erased < BATCH ? await eraseOldReleaseLines(before, BATCH - erased) : 0);
+}
+
+// The holds of a record's driver's details (Review 5, M3), in SQL: a "keep for a claim" on its hand-over, an
+// exception open or resolved since `before`.
+const notHeld = (before: Date) =>
+  sql`COALESCE(${t.handover}->>'keptForClaim', '') = '' AND NOT EXISTS (SELECT 1 FROM ${ex} e WHERE e.movement_id = ${t.id} AND e.deleted_at IS NULL AND (e.status = 'open' OR e.resolved_at > ${before}))`;
+
+/**
+ * The WH release lines of History older than `before` that still name their driver (review of Test Council
+ * system-26): a voided release takes its hand-over off the record, and a release made again later puts another
+ * there - the erasing above, which reads the names from the record's hand-over, never reached those lines, and
+ * the driver's name and ID characters stayed for good. Held as a hand-over is: a "keep for a claim" on the
+ * record's hand-over, an exception open or resolved in the period, a claim open on the shipment (or Shipments not
+ * answering). At most `limit` records; returns how many were changed.
+ */
+async function eraseOldReleaseLines(before: Date, limit: number): Promise<number> {
+  const oldLine = sql`EXISTS (SELECT 1 FROM jsonb_array_elements(${t.events}) x WHERE x->>'kind' = 'impRelease' AND x->>'at' < ${before.toISOString()}
+    AND position('taken by ' in COALESCE(x->>'detail', '')) > 0 AND position('taken by (removed)' in COALESCE(x->>'detail', '')) = 0)`;
+  let erased = 0;
+  let after = "";
+  for (let page = 0; page < MAX_PAGES && erased < limit; page += 1) {
+    const rows = await db
+      .select({ id: t.id, companyId: t.companyId, events: t.events, shipmentId: wt.shipmentId })
+      .from(t)
+      .leftJoin(wt, eq(wt.id, t.warehouseTaskId))
+      .where(and(oldLine, notHeld(before), after ? sql`${t.id}::text > ${after}` : undefined))
+      .orderBy(asc(sql`${t.id}::text`))
+      .limit(PAGE);
+    if (!rows.length) break;
+    after = rows.at(-1)!.id;
+    const byCompany = new Map<string, string[]>();
+    for (const r of rows) if (r.shipmentId) byCompany.set(r.companyId, [...(byCompany.get(r.companyId) ?? []), r.shipmentId]);
+    const claims = new Map<string, Set<string> | null>();
+    for (const [companyId, ids] of byCompany) claims.set(companyId, await openClaimsOf(companyId, [...new Set(ids)]));
+    for (const r of rows) {
+      if (erased >= limit) break;
+      const open = claims.get(r.companyId);
+      // A claim open on the shipment, or Shipments not answering, keeps the driver's details (not knowing never erases).
+      if (r.shipmentId && (!open || open.has(r.shipmentId))) continue;
+      const events = eventsWithoutOldDrivers(r.events ?? [], before);
+      const done = await db
+        .update(t)
+        // `updatedAt` stays: nobody changed the record. Only while nothing was added to its History meanwhile, and still not held.
+        .set({ events })
+        .where(and(eq(t.id, r.id), eq(t.companyId, r.companyId), sql`jsonb_array_length(${t.events}) = ${(r.events ?? []).length}`, notHeld(before)))
+        .returning({ id: t.id });
+      erased += done.length;
+    }
+    if (rows.length < PAGE) break;
+  }
+  if (erased) log.info("warehouse retention: drivers' details removed from old WH release lines", { erased });
   return erased;
 }
 

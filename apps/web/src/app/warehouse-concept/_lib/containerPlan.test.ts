@@ -18,6 +18,7 @@ import {
   matchedFirst,
   planTotals,
   strippingComplete,
+  tallyBlocked,
   tallyExempt,
 } from "./containerPlan";
 
@@ -242,5 +243,27 @@ describe("positions that belong in the box by their papers", () => {
     expect(housePapers({ jobNumber: "CZLCL00000153", hblNumber: "HBL778" })).toBe("CZLCL00000153 · HBL HBL778");
     expect(housePapers({ jobNumber: " CZLCL00000153 ", hblNumber: "" })).toBe("CZLCL00000153");
     expect(housePapers({})).toBe("");
+  });
+});
+
+// Review of system-26: the tally offered the first tick before the customs step - the server refuses it
+// (stripStartRefusal), and a tick queued offline made the box look stripped.
+describe("the stripping tally waits for the customs step, as the start of stripping does", () => {
+  const unload = { at: T, by: "Jana", how: "officer", label: "A customs officer let us unload", note: "" };
+  const box = (over: Partial<Parameters<typeof tallyBlocked>[0]> = {}) => ({ gateInAt: T, gateOutAt: null, strippingStartedAt: null, customs: { unload: null }, ...over });
+
+  it("is blocked before the gate-in and after the gate-out", () => {
+    expect(tallyBlocked(box({ gateInAt: null }))).toMatch(/gate-in first/);
+    expect(tallyBlocked(box({ gateOutAt: T, strippingStartedAt: T, customs: { unload } }))).toMatch(/gone out/);
+  });
+
+  it("is blocked with the stamp's own reason until customs let the box be unloaded", () => {
+    expect(tallyBlocked(box())).toBe(containerStampBlocked({ ...box(), direction: "Unloading", closedAt: null, positions: [] }, "strippingStart"));
+    expect(tallyBlocked(box())).toMatch(/customs step first/);
+    expect(tallyBlocked(box({ customs: { unload } }))).toBeNull();
+  });
+
+  it("is open once the stripping started (an older box stripped before the customs step was asked)", () => {
+    expect(tallyBlocked(box({ strippingStartedAt: T }))).toBeNull();
   });
 });

@@ -2,6 +2,7 @@ import { APIError, middleware } from "encore.dev/api";
 import { Service } from "encore.dev/service";
 import { getAuthData } from "~encore/auth";
 import { warehouseFloorRefusal } from "../../lib/warehouseFloor";
+import { answerFor } from "./services/readerView";
 import { warehouseConceptCallRefusal } from "./services/switchOver";
 import { warehouseSwitchService } from "./services/warehouseSwitch.service";
 
@@ -33,7 +34,11 @@ export default new Service("warehouseConcept", {
       const meta = req.requestMeta;
       const floorRefusal = warehouseFloorRefusal(auth?.role, meta?.type === "api-call" ? meta.api.endpoint : undefined);
       if (floorRefusal) throw APIError.permissionDenied(floorRefusal);
-      return next(req);
+      const resp = await next(req);
+      // Every gate record in the answer as its reader reads it (services/readerView): who asked a two-person
+      // override, and - for a warehouse account - no money.
+      if (auth) resp.payload = answerFor(resp.payload, { userId: auth.userID, role: auth.role });
+      return resp;
     }),
   ],
 });

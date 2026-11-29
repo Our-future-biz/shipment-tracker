@@ -1,7 +1,8 @@
 import { api, APIError } from "encore.dev/api";
+import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { chargesToBillService, type PositionCharges } from "../services/chargesToBill.service";
-import type { JobSellingPick } from "../services/chargesToBill";
+import type { ChargeDismissHow, ChargeKey, JobSellingPick } from "../services/chargesToBill";
 import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
 
 interface ChargesToBillResponse {
@@ -32,8 +33,7 @@ interface ChargeAcceptRequest {
   shipmentId: string;
   /** The gate record the charge is of. */
   movementId: string;
-  /** storage | stripping | stuffing | reweigh | labels | survey */
-  key: string;
+  key: ChargeKey;
   /** Per unit, in CZK: needed for a charge the app has no tariff for; left out, the tariff. */
   unitPriceCzk?: number;
   /**
@@ -58,12 +58,11 @@ interface ChargeDismissRequest {
   shipmentId: string;
   /** The gate record the charge is of. */
   movementId: string;
-  /** storage | stripping | stuffing | reweigh | labels | survey */
-  key: string;
+  key: ChargeKey;
   /** billed (the job's Selling holds it another way) | not_chargeable */
-  how?: string;
-  /** Where it is billed, or why it is not charged. */
-  reason?: string;
+  how?: ChargeDismissHow;
+  /** Where it is billed, or why it is not charged (at least 5 characters). */
+  reason?: string & MaxLen<500>;
   /** True: take the setting-aside back, so the charge is proposed again. */
   again?: boolean;
 }

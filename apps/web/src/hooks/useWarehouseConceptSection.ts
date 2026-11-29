@@ -124,7 +124,8 @@ export function usePositionSection(taskId: string | null | undefined, section: s
       }
     },
     onSuccess: (res) => {
-      queryClient.setQueryData<controllers.WarehouseConceptSectionGetResponse>(key, { section: res.section });
+      // The section as saved; what the shipment declared when Operations was informed stays as read.
+      queryClient.setQueryData<controllers.PositionSectionResponse>(key, (old) => ({ ...old, section: res.section }));
       refreshOthers();
     },
   });
@@ -134,9 +135,13 @@ export function usePositionSection(taskId: string | null | undefined, section: s
   const markSent = useMutation({
     mutationFn: ({ what, note }: { what: SentWhat; note?: string }) => api.warehouseConcept.warehousePositionMarkSent(taskId!, { what, note }),
     onSuccess: (res, { what }) => {
-      queryClient.setQueryData<controllers.WarehouseConceptSectionGetResponse>(key, { section: res.section });
+      queryClient.setQueryData<controllers.PositionSectionResponse>(key, (old) => ({ ...old, section: res.section }));
       refreshOthers();
-      if (what === "inform_operations") for (const queryKey of chatQueryKeys(res.section.shipmentId)) queryClient.invalidateQueries({ queryKey });
+      if (what === "inform_operations") {
+        for (const queryKey of chatQueryKeys(res.section.shipmentId)) queryClient.invalidateQueries({ queryKey });
+        // Operations were told the shipment's figures of now: the proof sheet's "Declared as told" is read again.
+        void queryClient.invalidateQueries({ queryKey: key, exact: true });
+      }
     },
   });
 
@@ -147,6 +152,8 @@ export function usePositionSection(taskId: string | null | undefined, section: s
     version: item?.version ?? 0,
     isLoading: query.isLoading,
     isError: query.isError,
+    /** The job section of a position of a shipment: what the shipment declared when Operations was last informed. */
+    declaredAsTold: query.data?.declaredAsTold,
     saveKeys: patch.mutateAsync,
     markSent: markSent.mutateAsync,
     isSaving: patch.isPending,

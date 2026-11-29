@@ -13,13 +13,11 @@ import {
   InboxOutlined,
   SafetyCertificateOutlined,
 } from "@ant-design/icons";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { gateKeys, invalidateAfterGateEvent, type GateMovement, type LineSettlement } from "@/hooks/useGateLog";
-import { api } from "@/lib/api";
+import { useGateMovement, type GateMovement, type LineSettlement } from "@/hooks/useGateLog";
 import { useToast } from "@/lib/toast";
 import { RELEASE_TIME_REASON_MIN, releaseStampedAt, releaseTimeProblem } from "../../_lib/releaseTime";
 import type { controllers, interfaces } from "@/lib/api/client";
-import { formatDateTime } from "@/lib/date";
+import { formatDate, formatDateTime } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
 import { figureFromTrip, tripLabel } from "@/lib/tripSource";
 import { TripMarker } from "@/components/TripMarker";
@@ -45,6 +43,7 @@ import { ExceptionsPanel } from "./ExceptionsPanel";
 import { StorageLine } from "@/app/warehouse-concept/_lib/storageText";
 import { conditionAndLocation, conditionNotGood } from "@/app/warehouse-concept/_lib/tallyCondition";
 import { CONTAINER_STATUS_TONE, KIND_LABEL, TALLY_LABEL, TALLY_TONE, containerKind } from "@/app/warehouse-concept/_lib/containerPlan";
+import { houseBoxSealShown } from "@/app/warehouse-concept/_lib/containerSeam";
 import { positionRemeasurementHref } from "@/app/warehouse-concept/_components/remeasurementLinks";
 import { ReweighSection, kgText } from "./ReweighSection";
 import { ChargesToBillCard } from "@/components/finance/ChargesToBillCard";
@@ -757,7 +756,7 @@ function StorageSection({ m, save }: { m: GateMovement; save: Save }) {
         // container) by its receipt (Q19): the date follows it.
         <FieldRow label="Received in warehouse">
           <span className="text-slate-700">
-            {m.receivedAt ? `${dayjs(m.receivedAt).format("DD.MM.YYYY HH:mm")} — ` : "Not yet — "}
+            {m.receivedAt ? `${formatDateTime(m.receivedAt)} — ` : "Not yet — "}
             {m.container ? `set by the stripping tally of container ${m.container.number}` : "set by the receipt — a manager voids it, or moves it earlier"}
           </span>
           {/* A manager may move the receipt's day earlier, with a reason (R28). */}
@@ -773,20 +772,20 @@ function StorageSection({ m, save }: { m: GateMovement; save: Save }) {
         </FieldRow>
       ) : (
         <FieldRow label="Received">
-          <span className="text-slate-700">{s.startDate ? `${dayjs(s.startDate).format("DD.MM.YYYY")} — the gate-in` : "at the gate-in"}</span>
+          <span className="text-slate-700">{s.startDate ? `${formatDate(s.startDate)} — the gate-in` : "at the gate-in"}</span>
         </FieldRow>
       )}
       {m.leftAt && (
         <FieldRow label="Left">
           <span className="text-slate-700">
-            {dayjs(m.leftAt).format("DD.MM.YYYY HH:mm")} — in container {m.container?.number ?? ""} (its gate-out stopped the clock)
+            {formatDateTime(m.leftAt)} — in container {m.container?.number ?? ""} (its gate-out stopped the clock)
           </span>
         </FieldRow>
       )}
       {m.impRelease && (
         <FieldRow label={TERMS.whRelease}>
           <span className="text-slate-700">
-            {dayjs(m.impRelease).format("DD.MM.YYYY HH:mm")}
+            {formatDateTime(m.impRelease)}
             {manager && <SetRealReleaseTime m={m} />}
           </span>
         </FieldRow>
@@ -796,7 +795,7 @@ function StorageSection({ m, save }: { m: GateMovement; save: Save }) {
       </FieldRow>
       {s.started && (
         <FieldRow label="Last free day">
-          <span className="text-slate-700">{dayjs(s.lastFreeDay).format("DD.MM.YYYY")}</span>
+          <span className="text-slate-700">{formatDate(s.lastFreeDay)}</span>
         </FieldRow>
       )}
       <p className={`${HINT} mt-2 mb-0`}>
@@ -895,19 +894,14 @@ function CustomsDocuments({ m, save }: { m: GateMovement; save: Save }) {
 // earlier than the stamp, at most 24 hours, with a reason. The storage clock stops on that day and a
 // linked shipment gets the new released day.
 function SetRealReleaseTime({ m }: { m: GateMovement }) {
-  const queryClient = useQueryClient();
   const toast = useToast();
+  // The record's own hook (its row is cached by the gate job): the answer is written into it, and what the
+  // server builds from the record (the storage clock, stock, the shipment's released day) is read again.
+  const { setReleaseTime } = useGateMovement(m.id);
   const [open, setOpen] = useState(false);
   const stampedAt = releaseStampedAt(m);
   const [time, setTime] = useState(() => dayjs(m.impRelease ?? undefined).subtract(1, "hour"));
   const problem = releaseTimeProblem({ stampedAt, released: m.impRelease ?? null, wanted: time.toISOString() });
-  const set = useMutation({
-    mutationFn: (reason: string) => api.warehouseConcept.gateMovementReleaseTime(m.id, { releasedAt: time.toISOString(), reason }),
-    onSuccess: (res) => {
-      queryClient.setQueryData(gateKeys.one(res.movement.id), { movement: res.movement });
-      void invalidateAfterGateEvent(queryClient);
-    },
-  });
   return (
     <>
       <button type="button" className={`${LINK} ml-2 bg-transparent border-none p-0 cursor-pointer text-[13px]`} onClick={() => setOpen(true)}>
@@ -916,14 +910,14 @@ function SetRealReleaseTime({ m }: { m: GateMovement }) {
       <ReasonModal
         open={open}
         title="Set the real release time"
-        hint={`The truck left before the release was stamped${stampedAt ? ` (${dayjs(stampedAt).format("DD.MM.YYYY HH:mm")})` : ""}. Set when it really left: at most 24 hours before the stamp. The storage clock stops on that day and a linked shipment gets the new released day. The old time and your reason are kept in History.`}
+        hint={`The truck left before the release was stamped${stampedAt ? ` (${formatDateTime(stampedAt)})` : ""}. Set when it really left: at most 24 hours before the stamp. The storage clock stops on that day and a linked shipment gets the new released day. The old time and your reason are kept in History.`}
         okText="Set the time"
         minLength={RELEASE_TIME_REASON_MIN}
         onClose={() => setOpen(false)}
         // A refusal is rethrown, so the dialog stays open with the reason typed (ReasonModal).
         onSubmit={async (reason) => {
           if (problem) throw new Error(problem);
-          await set.mutateAsync(reason).then(
+          await setReleaseTime.mutateAsync({ releasedAt: time.toISOString(), reason }).then(
             () => toast.success("Release time set — logged on the movement"),
             (e) => {
               toast.error(errorMessage(e, "Failed to set the release time"));
@@ -1028,10 +1022,11 @@ function ContainerCard({ m }: { m: GateMovement }) {
           <Badge tone={CONTAINER_STATUS_TONE[c.status] ?? ""}>{c.status}</Badge>
         </span>
       </FieldRow>
+      {/* An import box's papers seal is not named before its stripping began: its door seal is read blind at the customs step (S5-03). */}
       {(c.equipment || c.seal) && (
         <FieldRow label="Type · seal">
           <span className="text-slate-700">
-            {c.equipment || "—"} · <span className="tabular-nums">{c.seal || "no seal yet"}</span>
+            {c.equipment || "—"} · <span className="tabular-nums">{houseBoxSealShown(c) === null ? "compared with the door at the customs step" : c.seal || "no seal yet"}</span>
           </span>
         </FieldRow>
       )}

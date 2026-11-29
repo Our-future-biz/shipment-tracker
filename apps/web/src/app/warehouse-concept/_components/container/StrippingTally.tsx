@@ -11,7 +11,7 @@ import { useToast } from "@/lib/toast";
 import { uuid } from "@/lib/uuid";
 import { formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
-import { shortCountProblem, TALLY_CONDITIONS, TALLY_LABEL, TALLY_TONE, openHouses, planCandidates, strippingComplete, tallyExempt, tallyHouses, HOUSE_MATCH_LABEL, houseMatch, housePapers, matchedFirst } from "@/app/warehouse-concept/_lib/containerPlan";
+import { shortCountProblem, TALLY_CONDITIONS, TALLY_LABEL, TALLY_TONE, openHouses, planCandidates, strippingComplete, tallyBlocked as tallyBlockedOf, tallyExempt, tallyHouses, HOUSE_MATCH_LABEL, houseMatch, housePapers, matchedFirst } from "@/app/warehouse-concept/_lib/containerPlan";
 import { stageLabel, stageTone } from "@/app/warehouse-concept/_lib/lifecycle";
 import { conditionNotGood } from "@/app/warehouse-concept/_lib/tallyCondition";
 import { Badge, errorMessage, nf } from "@/app/warehouse-concept/gate-log/_lib/gate";
@@ -27,7 +27,8 @@ import { voidNoticeTitle } from "@/app/warehouse-concept/gate-log/_lib/history";
 // The stripping tally of an import container: after its gate-in each house is counted (pieces,
 // condition, location) and ticked off. Ticking a house off RECEIVES it — its "Received in
 // warehouse" date is the day of the tick, its free time starts, and its shipment gets the
-// received date and the WCZ reference. LCL cargo is re-weighed first. A house not (fully) there is
+// received date and the WCZ reference. An import house is not held for the scale (Owl Council 2, W6):
+// it is re-weighed only when the paperwork looks wrong. A house not (fully) there is
 // marked short / not arrived with a reason; a count that differs offers the Short / Over
 // exception, and a condition other than Good the Damaged one (Q20, User Council 20 Nov: how many
 // pieces is the person's to say). Stripping is complete when every house is accounted for. A
@@ -59,7 +60,7 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
   const draftOf = (h: ContainerHouse): Draft => drafts[h.movementId] ?? { pieces: null, condition: "Good", location: "", note: "" };
   const setDraft = (h: ContainerHouse, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [h.movementId]: { ...draftOf(h), ...patch } }));
 
-  const tallyBlocked = !c.gateInAt ? "Stamp the container gate-in first — houses are tallied when the container is stripped" : gone ? "The container has gone out" : null;
+  const tallyBlocked = tallyBlockedOf(c);
   const open = openHouses(c).length;
   const tallied = tallyHouses(c).length;
   const complete = strippingComplete(c);
@@ -188,22 +189,19 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
                   const d = draftOf(h);
                   const done = !!h.tallyOutcome;
                   const ref = h.positionRef || h.gateRef;
-                  const needsWeigh = h.needsReweigh && h.reweighKg == null;
                   // Old register links and inbound cargo are not tallied (the server refuses them too).
                   const exempt = done ? null : tallyExempt(h, c.direction);
                   const inputsBlocked = tallyBlocked ?? exempt;
                   const tickBlocked =
                     inputsBlocked ??
-                    (needsWeigh
-                      ? "LCL cargo is re-weighed before the tick-off — re-weigh it first"
-                      : d.pieces === null
-                        ? "Enter the colli counted first"
-                        : d.pieces === 0
-                          ? // The server refuses it too (Test Council S3-05): with the expected colli unknown, 0 went through here.
-                            "0 colli counted is not Received — mark the house Not arrived"
-                          : h.pieces > 0 && d.pieces < h.pieces
-                            ? `${d.pieces} of ${h.pieces} colli: that is Short — use Short… (it is received with what came)`
-                            : null);
+                    (d.pieces === null
+                      ? "Enter the colli counted first"
+                      : d.pieces === 0
+                        ? // The server refuses it too (Test Council S3-05): with the expected colli unknown, 0 went through here.
+                          "0 colli counted is not Received — mark the house Not arrived"
+                        : h.pieces > 0 && d.pieces < h.pieces
+                          ? `${d.pieces} of ${h.pieces} colli: that is Short — use Short… (it is received with what came)`
+                          : null);
                   return (
                     <tr key={h.id} className={`${ROW} ${done ? "bg-slate-50/60" : ""}`}>
                       <td className={TD}>

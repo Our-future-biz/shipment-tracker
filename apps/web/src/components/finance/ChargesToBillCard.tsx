@@ -4,11 +4,25 @@ import { useState } from "react";
 import { Button, Input, Modal, Radio } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import { SectionCard } from "@/components/SectionCard";
-import { chargesSummary, useChargesToBill, type ChargeToBill, type PositionCharges } from "@/hooks/useChargesToBill";
+import {
+  chargeRowState,
+  chargesCardState,
+  chargesSummary,
+  isSetAsideHow,
+  setAsideChoice,
+  tariffNowCzk,
+  useChargesToBill,
+  type ChargeAcceptRequest,
+  type ChargeDismissRequest,
+  type ChargeToBill,
+  type PositionCharges,
+  type SetAsideHow,
+} from "@/hooks/useChargesToBill";
 import { useCanSeeWarehouseConcept } from "@/hooks/useWarehouseMode";
 import { apiErrorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDateTime } from "@/lib/date";
-import { formatNumber } from "@/lib/number";
+import { fmtMoney } from "@/lib/money";
 import { useMessages } from "@/lib/toast";
 import { HINT } from "@/styles/ui";
 
@@ -17,7 +31,8 @@ import { HINT } from "@/styles/ui";
 // may be charged: storage comes priced by the storage clock; stripping, stuffing, re-weighing,
 // labels and a survey come with what was done, and the one adding them gives the price. "Add to
 // Selling" writes an ordinary selling line on the job, ticked for the invoice - once per charge.
-// Shown only to who may open Warehouse Concept, and only when there is something to bill.
+// Shown only to who may open Warehouse Concept, and only when there is something to bill - or
+// when the charges could not be read, which it says with Retry (shown as nothing, it read as "nothing to bill").
 //
 // Test Council S4-05: the card proposed what the job's Selling already held (the quote's CFS
 // deconsolidation, storage typed by hand) and its only button was "Add to Selling". Each proposal
@@ -30,7 +45,7 @@ import { HINT } from "@/styles/ui";
 const DISMISS_REASON_MIN = 5;
 const DISMISS_WORDS: Record<string, string> = { billed: "Already billed", not_chargeable: "Not chargeable" };
 
-const czk = (n: number) => `${formatNumber(n, n % 1 ? 2 : 0, "0")} CZK`;
+const czk = (n: number) => fmtMoney(n, "CZK");
 
 export function ChargesToBillCard({
   shipmentId,
@@ -43,9 +58,24 @@ export function ChargesToBillCard({
   className?: string;
 }) {
   const { allowed } = useCanSeeWarehouseConcept();
-  const { positions, invoicingRead, switched, isError, accept, acceptingKey, dismiss, dismissingKey } = useChargesToBill(shipmentId, allowed);
+  const { positions, invoicingRead, switched, isError, hasData, retry, accept, acceptingKey, dismiss, dismissingKey } = useChargesToBill(shipmentId, allowed);
   const shown = movementId ? positions.filter((p) => p.movementId === movementId) : positions;
-  if (!allowed || !shipmentId || isError || shown.length === 0) return null;
+  const state = chargesCardState({ allowed, shipmentId, isError, hasData, shown: shown.length });
+  if (state === "hidden") return null;
+  if (state === "error") {
+    return (
+      <div className={className}>
+        <SectionCard title="Warehouse charges to bill">
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-[13px] text-slate-700">
+            The warehouse charges of this job could not be read.
+            <Button size="small" onClick={retry}>
+              Retry
+            </Button>
+          </div>
+        </SectionCard>
+      </div>
+    );
+  }
 
   return (
     <div className={className}>
@@ -95,15 +125,20 @@ function ChargeRow({
   canAdd: boolean;
   adding: boolean;
   busy: boolean;
-  accept: (req: { movementId: string; key: string; unitPriceCzk?: number; allDays?: boolean }) => Promise<unknown>;
-  dismiss: (req: { movementId: string; key: string; how?: string; reason?: string; again?: boolean }) => Promise<unknown>;
+  accept: (req: ChargeAcceptRequest) => Promise<unknown>;
+  dismiss: (req: ChargeDismissRequest) => Promise<unknown>;
 }) {
   const messageApi = useMessages();
+  const { user } = useAuth();
   const [price, setPrice] = useState<number | null>(null);
-  const [setAside, setSetAside] = useState<{ how: string; reason: string } | null>(null);
+  const [setAside, setSetAside] = useState<{ how: SetAsideHow; reason: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const untariffed = c.unitPriceCzk === null;
   const sameCode = c.sameCode ?? [];
+  // "Not chargeable" on a priced charge is a manager's (the server refuses anybody else).
+  const choice = setAsideChoice(c, user?.role);
+  const tariffNow = tariffNowCzk(c);
+  const row = chargeRowState(c);
   const onSetAside = async () => {
     if (!setAside) return;
     setSaving(true);
@@ -138,7 +173,8 @@ function ChargeRow({
         <div className="text-[13px] text-slate-700">
           {c.qty} {c.unit}
           {c.qty === 1 ? "" : "s"}
-          {c.unitPriceCzk !== null && c.amountCzk !== null ? ` × ${czk(c.unitPriceCzk)} = ${czk(c.amountCzk)}` : " — no tariff in the app: give the price"}
+          {/* A withdrawn line is no proposal: its figures are the selling line's (on the right). */}
+          {row === "withdrawn" ? "" : c.unitPriceCzk !== null && c.amountCzk !== null ? ` × ${czk(c.unitPriceCzk)} = ${czk(c.amountCzk)}` : " — no tariff in the app: give the price"}
         </div>
         <div className={`${HINT} break-words`}>{c.basis}</div>
         {c.running && !c.accepted && <div className="text-[12px] font-medium text-amber-700">The cargo is still in the warehouse: the days still grow. Added now, the line holds today’s figure.</div>}
@@ -151,12 +187,18 @@ function ChargeRow({
         {!c.accepted &&
           sameCode.map((l) => (
             <div key={l.sellingId} className="text-[12px] font-medium text-slate-700 break-words">
-              On Selling already: {l.description || c.label} {formatNumber(l.amount, l.amount % 1 ? 2 : 0, "0")} {l.currency}
+              On Selling already: {l.description || c.label} {fmtMoney(l.amount, l.currency)}
             </div>
           ))}
         {!c.accepted && !c.dismissed && sameCode.length > 0 && <div className={HINT}>Add it only if it is not what that line bills — or set it aside.</div>}
       </div>
-      {c.dismissed && !c.accepted ? (
+      {row === "withdrawn" && c.accepted ? (
+        <div className="max-w-[320px] text-right text-[13px]">
+          <div className="font-semibold text-amber-700">Withdrawn — still on the job’s Selling: {fmtMoney(c.accepted.amount, c.accepted.currency)}</div>
+          <div className={HINT}>since {formatDateTime(c.accepted.addedAt)}</div>
+          <div className="text-[12px] font-medium text-amber-700 break-words">The work was taken back since: the line still bills. Change or delete it on Costs Breakdown.</div>
+        </div>
+      ) : row === "dismissed" && c.dismissed ? (
         <div className="max-w-[320px] text-right text-[13px]">
           <div className="font-semibold text-slate-700">{DISMISS_WORDS[c.dismissed.how] ?? "Set aside"}</div>
           <div className={`${HINT} break-words`}>
@@ -168,15 +210,15 @@ function ChargeRow({
             </Button>
           )}
         </div>
-      ) : c.accepted ? (
+      ) : row === "accepted" && c.accepted ? (
         <div className="text-right text-[13px]">
           <div className="font-semibold text-emerald-700">
-            On the job’s Selling: {formatNumber(c.accepted.amount, c.accepted.amount % 1 ? 2 : 0, "0")} {c.accepted.currency}
+            On the job’s Selling: {fmtMoney(c.accepted.amount, c.accepted.currency)}
           </div>
           <div className={HINT}>since {formatDateTime(c.accepted.addedAt)}</div>
-          {c.differsByCzk !== null && (
+          {tariffNow !== null && c.differsByCzk !== null && (
             <div className="text-[12px] font-medium text-amber-700">
-              The tariff says {czk(c.amountCzk ?? 0)} now ({c.differsByCzk > 0 ? "+" : "−"}
+              The tariff says {czk(tariffNow)} now ({c.differsByCzk > 0 ? "+" : "−"}
               {czk(Math.abs(c.differsByCzk))}) — change the line on Costs Breakdown
             </div>
           )}
@@ -203,7 +245,7 @@ function ChargeRow({
               Add all {c.qty} days
             </Button>
           )}
-          <Button size="small" onClick={() => setSetAside({ how: sameCode.length > 0 ? "billed" : "not_chargeable", reason: "" })} disabled={!canAdd || busy}>
+          <Button size="small" onClick={() => setSetAside({ how: choice.defaultHow, reason: "" })} disabled={!canAdd || busy}>
             Not to add
           </Button>
         </div>
@@ -222,10 +264,13 @@ function ChargeRow({
         <Radio.Group
           aria-label="Why it is not added"
           value={setAside?.how}
-          onChange={(e) => setSetAside((d) => (d ? { ...d, how: e.target.value } : d))}
+          onChange={(e) => {
+            const how: unknown = e.target.value;
+            if (isSetAsideHow(how)) setSetAside((d) => (d ? { ...d, how } : d));
+          }}
           options={[
             { value: "billed", label: "Already billed" },
-            { value: "not_chargeable", label: "Not chargeable" },
+            { value: "not_chargeable", label: choice.notChargeable ? "Not chargeable" : "Not chargeable (managers only)", disabled: !choice.notChargeable },
           ]}
         />
         <label className="mt-3 flex flex-col gap-1.5">

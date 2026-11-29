@@ -20,6 +20,22 @@ export const isChargeKey = (k: unknown): k is ChargeKey => typeof k === "string"
 /** The reference a charge keeps on the job's selling line: one live line per reference. */
 export const chargeRef = (movementId: string, key: ChargeKey) => `warehouse:${movementId.toLowerCase()}:${key}`;
 
+/** The gate record and the charge a selling line's reference names; null for a line no warehouse charge made. */
+export function chargeOfRef(ref: string): { movementId: string; key: ChargeKey } | null {
+  const [, movementId, key] = /^warehouse:([0-9a-f-]{36}):([a-z]+)$/i.exec(ref ?? "") ?? [];
+  return movementId && isChargeKey(key) ? { movementId: movementId.toLowerCase(), key } : null;
+}
+
+/** What each charge is called, its charge code and what it is counted in. */
+const CHARGE_WORDS: Record<ChargeKey, { label: string; category: string; unit: string }> = {
+  storage: { label: "Storage", category: "cfs_storage", unit: "day" },
+  stripping: { label: "Stripping", category: "cfs_destination", unit: "position" },
+  stuffing: { label: "Stuffing", category: "cfs_origin", unit: "position" },
+  reweigh: { label: "Re-weigh", category: "handling", unit: "weighing" },
+  labels: { label: "Labels", category: "handling", unit: "print" },
+  survey: { label: "Survey", category: "handling", unit: "survey" },
+};
+
 export interface ChargeProposal {
   key: ChargeKey;
   ref: string;
@@ -76,29 +92,26 @@ export function chargesToBill(m: ChargeSource): ChargeProposal[] {
   if (s.started && s.chargeableDays > 0) {
     const until = s.stopped ? s.stopDate : "still in the warehouse";
     line("storage", {
-      label: "Storage",
-      category: "cfs_storage",
+      ...CHARGE_WORDS.storage,
       description: `Warehouse storage ${m.ref}: ${s.chargeableDays} day${s.chargeableDays === 1 ? "" : "s"} after ${s.freeDays} free`,
       qty: s.chargeableDays,
-      unit: "day",
       unitPriceCzk: s.dailyCzk,
       amountCzk: round2(s.chargeableDays * s.dailyCzk),
       basis: `In the warehouse from ${s.startDate} (${until}); ${s.wm} W/M × CZK ${STORAGE_CZK_PER_WM} a day, at least CZK ${STORAGE_MIN_CZK} a day`,
       running: !s.stopped,
     });
   }
-  const untariffed = (key: ChargeKey, label: string, category: string, qty: number, unit: string, what: string, basis: string) =>
-    line(key, { label, category, description: `${what} ${m.ref}`, qty, unit, unitPriceCzk: null, amountCzk: null, basis });
+  const untariffed = (key: ChargeKey, qty: number, what: string, basis: string) => line(key, { ...CHARGE_WORDS[key], description: `${what} ${m.ref}`, qty, unitPriceCzk: null, amountCzk: null, basis });
   // Stripped out of a container at the tally; a tally taken back is no work done.
-  if (strippedAtTally(m.events)) untariffed("stripping", "Stripping", "cfs_destination", 1, "position", "Stripping / deconsolidation", "Ticked received at the stripping tally");
+  if (strippedAtTally(m.events)) untariffed("stripping", 1, "Stripping / deconsolidation", "Ticked received at the stripping tally");
   // Stuffed into a container; taken out again is no work to charge.
-  if (count(m.events, "leftInContainer", "leftInContainerVoided") > 0) untariffed("stuffing", "Stuffing", "cfs_origin", 1, "position", "Stuffing / consolidation", "Left in a container");
+  if (count(m.events, "leftInContainer", "leftInContainerVoided") > 0) untariffed("stuffing", 1, "Stuffing / consolidation", "Left in a container");
   const reweighs = count(m.events, "reweighed");
-  if (reweighs > 0) untariffed("reweigh", "Re-weigh", "handling", reweighs, "weighing", "Re-weighing", `Re-weighed ${times(reweighs)}`);
+  if (reweighs > 0) untariffed("reweigh", reweighs, "Re-weighing", `Re-weighed ${times(reweighs)}`);
   const labels = count(m.events, "labelPrinted");
-  if (labels > 0) untariffed("labels", "Labels", "handling", labels, "print", "Labelling", `Labels printed ${times(labels)}`);
+  if (labels > 0) untariffed("labels", labels, "Labelling", `Labels printed ${times(labels)}`);
   // A survey saved many times is one survey.
-  if (count(m.events, "surveySaved") > 0) untariffed("survey", "Survey", "handling", 1, "survey", "Cargo survey with photos", "A cargo survey was saved");
+  if (count(m.events, "surveySaved") > 0) untariffed("survey", 1, "Cargo survey with photos", "A cargo survey was saved");
   return out;
 }
 
@@ -150,6 +163,12 @@ export interface ChargeToBill extends ChargeProposal {
    * keeps who set them aside and why, and "Add" bills only the days since - never the same days twice.
    */
   setAsideBefore: ChargeSetAsideBefore | null;
+  /**
+   * On the job's Selling, but the work behind it was taken back since (a tally or a gate-out voided):
+   * nothing proposes it any more, and the line still bills - change or delete it on Costs Breakdown.
+   * Always with `accepted`.
+   */
+  withdrawn: boolean;
 }
 
 /** A storage set-aside the days have grown beyond. */
@@ -173,13 +192,38 @@ export function withAccepted(
   job: { events?: readonly GateEvent[]; others?: readonly JobSellingLine[] } = {},
 ): ChargeToBill {
   const events = job.events ?? [];
-  const seen = { sameCode: sameCodeLines(p, job.others ?? []), dismissed: line ? null : dismissalOf(events, p), setAsideBefore: line ? null : setAsideBefore(events, p) };
+  const seen = { sameCode: sameCodeLines(p, job.others ?? []), dismissed: line ? null : dismissalOf(events, p), setAsideBefore: line ? null : setAsideBefore(events, p), withdrawn: false };
   if (!line) return { ...p, accepted: null, differsByCzk: null, ...seen };
   // A line added for the days beyond a set-aside is measured against those days, not the whole storage.
   const aside = p.key === "storage" ? storageDaysSetAside(events) : 0;
   const expected = p.amountCzk === null ? null : aside > 0 && p.unitPriceCzk !== null && line.qty <= p.qty - aside ? round2((p.qty - aside) * p.unitPriceCzk) : p.amountCzk;
   const diff = expected !== null && line.currency === "CZK" ? round2(expected - line.amount) : null;
   return { ...p, accepted: line, differsByCzk: diff !== null && Math.abs(diff) >= 0.01 ? diff : null, ...seen };
+}
+
+/**
+ * A line on the job's Selling whose charge nothing proposes any more (review of fix step 4: a stripping
+ * added to Selling dropped off the card once its tally was voided, and went on billing). Shown as the
+ * line it is, `withdrawn`, for someone to change or delete on Costs Breakdown; it is never "to add".
+ */
+export function withdrawnCharge(key: ChargeKey, line: { ref: string; sellingId: string; description: string; qty: number; unitPrice: number; amount: number; currency: string; addedAt: string }): ChargeToBill {
+  return {
+    key,
+    ref: line.ref,
+    ...CHARGE_WORDS[key],
+    description: line.description,
+    qty: line.qty,
+    unitPriceCzk: null,
+    amountCzk: null,
+    basis: "The work was taken back after this line was added to Selling — the line still bills",
+    running: false,
+    accepted: { sellingId: line.sellingId, qty: line.qty, unitPrice: line.unitPrice, amount: line.amount, currency: line.currency, addedAt: line.addedAt },
+    differsByCzk: null,
+    sameCode: [],
+    dismissed: null,
+    setAsideBefore: null,
+    withdrawn: true,
+  };
 }
 
 export const CHARGE_ACCEPTED_EVENT = "chargeAccepted";
@@ -222,7 +266,9 @@ export const CHARGE_DISMISSED_EVENT = "chargeDismissed";
 export const CHARGE_PROPOSED_AGAIN_EVENT = "chargeProposedAgain";
 export const DISMISS_REASON_MIN = 5;
 export const DISMISS_REASON_MAX = 500;
-export const DISMISS_HOWS: readonly string[] = ["billed", "not_chargeable"];
+/** How a proposal is set aside. Written out (not derived): the type is part of an API request, which Encore reads. */
+export type ChargeDismissHow = "billed" | "not_chargeable";
+export const DISMISS_HOWS: readonly ChargeDismissHow[] = ["billed", "not_chargeable"];
 const DISMISS_WORDS: Record<string, string> = { billed: "already billed", not_chargeable: "not chargeable" };
 export const dismissWords = (how: string): string => DISMISS_WORDS[how] ?? how;
 
@@ -231,7 +277,7 @@ export type ChargeDismissedEvent = GateEvent & { charge?: string; how?: string; 
 
 /** Why a proposal is not set aside, or null. */
 export function dismissRefusal(input: { how?: string | null; reason?: string | null }): string | null {
-  if (!DISMISS_HOWS.includes((input.how ?? "").trim())) return "Say why it is not added: already billed, or not chargeable";
+  if (!(DISMISS_HOWS as readonly string[]).includes((input.how ?? "").trim())) return "Say why it is not added: already billed, or not chargeable";
   const reason = (input.reason ?? "").trim();
   if (reason.length < DISMISS_REASON_MIN) return `Say where it is billed, or why it is not charged (at least ${DISMISS_REASON_MIN} characters)`;
   if (reason.length > DISMISS_REASON_MAX) return `Keep the reason to ${DISMISS_REASON_MAX} characters`;

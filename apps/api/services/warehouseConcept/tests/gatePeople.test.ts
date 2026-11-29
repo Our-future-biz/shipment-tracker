@@ -167,6 +167,52 @@ describe("who changes the Shipment Owner", () => {
   });
 });
 
+// Review of Test Council system-26 (the reviewers' linkLater.test.ts): a plain user gave a linked record a T1 procedure,
+// a departure MRN and a Shipment Owner of his own choosing by typing them on a record of its own and linking it - the
+// rules read the record as it was, unlinked, and its Customs line passed.
+describe("linking a record of its own to a shipment", () => {
+  const clerk = USERS[1]!;
+  const MRN = "26CZ51000012345678";
+  const ownRecord = (c: string) => gateMovementService.create(c, clerk.id, { gateRef: `WCZ${Date.now()}-9`, visit: "výdej", handling: "Import" }, "user");
+
+  it("with a T1 and its MRN typed in the same save is a manager's", async () => {
+    const c = company();
+    const [r] = await warehouseImportService.importShipments(c, user, [randomUUID()]);
+    const m = await ownRecord(c);
+    await expect(gateMovementService.update(m.id, c, clerk.id, { warehouseTaskId: r!.taskId!, customsMode: "T1", departureMrn: MRN }, "user")).rejects.toMatchObject({
+      code: "permission_denied",
+      message: expect.stringMatching(/only a manager changes its customs procedure/),
+    });
+    expect(await gateMovementService.get(m.id, c)).toMatchObject({ warehouseTaskId: null, customsMode: "SCP", departureMrn: "" });
+  });
+
+  it("carrying a T1, a status or an owner typed while it had none is a manager's - and anybody's once they are set back", async () => {
+    const c = company();
+    const [r] = await warehouseImportService.importShipments(c, user, [randomUUID()]);
+    const m = await ownRecord(c);
+    // A record of its own: the clerk types them, as before.
+    await gateMovementService.update(m.id, c, clerk.id, { customsMode: "T1", departureMrn: MRN, shipmentOwner: clerk.email }, "user");
+    await expect(gateMovementService.update(m.id, c, clerk.id, { warehouseTaskId: r!.taskId! }, "user")).rejects.toMatchObject({
+      code: "permission_denied",
+      message: expect.stringMatching(/^This record carries a typed customs procedure and Shipment Owner — only a manager links it to a shipment/),
+    });
+    const still = await gateMovementService.get(m.id, c);
+    expect(still).toMatchObject({ warehouseTaskId: null, shipmentId: null, armed: false });
+    // Set back, the clerk links it; the MRN recorded at the gate stays.
+    await gateMovementService.update(m.id, c, clerk.id, { customsMode: "SCP", shipmentOwner: "" }, "user");
+    const linked = await gateMovementService.update(m.id, c, clerk.id, { warehouseTaskId: r!.taskId! }, "user");
+    expect(linked).toMatchObject({ shipmentId: expect.any(String), customsMode: "SCP", departureMrn: MRN });
+  });
+
+  it("is a manager's own act with what the record carries", async () => {
+    const c = company();
+    const [r] = await warehouseImportService.importShipments(c, user, [randomUUID()]);
+    const m = await ownRecord(c);
+    await gateMovementService.update(m.id, c, clerk.id, { customsMode: "T1", departureMrn: MRN }, "user");
+    expect(await gateMovementService.update(m.id, c, user, { warehouseTaskId: r!.taskId! }, "manager")).toMatchObject({ shipmentId: expect.any(String), customsMode: "T1" });
+  });
+});
+
 describe("assignee of a warehouse position", () => {
   it("takes only a user of the company, by e-mail; the current value may be sent back as it is", async () => {
     const c = company();

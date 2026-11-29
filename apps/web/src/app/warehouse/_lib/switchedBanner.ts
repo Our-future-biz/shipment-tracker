@@ -16,12 +16,20 @@ export const notBroughtIn = <T extends ListedJob>(listed: readonly T[], inConcep
   return listed.filter((j) => !there.has(j.id));
 };
 
+/**
+ * The listed jobs that are positions in Warehouse Concept, read from the rows themselves: the Warehouse pages'
+ * list carries `inWarehouseConcept` on each row (no second request from the browser). Null when it is not known -
+ * a row without it means Warehouse Concept could not be asked.
+ */
+export const conceptJobsOf = (rows: readonly (ListedJob & { inWarehouseConcept?: boolean })[]): string[] | null =>
+  rows.some((r) => r.inWarehouseConcept === undefined) ? null : rows.filter((r) => r.inWarehouseConcept).map((r) => r.id);
+
 /** How many job numbers the banner names before "and N more". */
 export const BANNER_NAMES = 8;
 
 /**
- * What the banner says. `inConcept`: the listed jobs that are positions there; null while it is
- * not known (loading, or Warehouse Concept could not be asked).
+ * What the banner says. `inConcept`: the listed jobs that are positions there; null when it is not
+ * known (Warehouse Concept could not be asked). While the list loads there is no banner at all.
  */
 export function switchedBannerText(cutoverDay: string, listed: readonly ListedJob[], inConcept: readonly string[] | null): { head: string; detail: string } {
   const since = dmy(cutoverDay);

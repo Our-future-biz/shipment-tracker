@@ -10,6 +10,7 @@ import {
   mrnCheckCharOk,
   customsChangeRefusal,
   customsHolds,
+  linkCarriesTypedRefusal,
   linkedCreateCustomsRefusal,
   MRN_BLANKS,
   MRN_FORMAT_HINT,
@@ -201,6 +202,27 @@ describe("a new record linked to a shipment", () => {
   it("is created with nothing typed, or the defaults sent back", () => {
     expect(linkedCreateCustomsRefusal({}, defaults)).toBeNull();
     expect(linkedCreateCustomsRefusal({ ...defaults, mrn: " — ", departureMrn: "" }, defaults)).toBeNull();
+  });
+});
+
+// Review of Test Council system-26 (the reviewers' linkLater.test.ts): T1 and a departure MRN typed on a record of its
+// own, then linked by a plain user - the rules read the record as it was, unlinked, and the Customs line passed.
+describe("a record of its own linked to a shipment", () => {
+  const defaults = { customsStatus: "Waiting For Commercial Paperwork", customsMode: "SCP" };
+
+  it("is a manager's to link while it carries a typed procedure, status or Shipment Owner", () => {
+    expect(linkCarriesTypedRefusal({ customsStatus: defaults.customsStatus, customsMode: "T1" }, false, defaults)).toMatch(/^This record carries a typed customs procedure — only a manager links it to a shipment/);
+    expect(linkCarriesTypedRefusal({ customsStatus: "Customs Cleared/Released", customsMode: "T1" }, true, defaults)).toMatch(/typed customs status and customs procedure and Shipment Owner — /);
+    expect(linkCarriesTypedRefusal(defaults, true, defaults)).toMatch(/typed Shipment Owner — /);
+  });
+
+  it("is anybody's to link with the defaults - the MRNs a plain user records on a linked record anyway", () => {
+    expect(linkCarriesTypedRefusal(defaults, false, defaults)).toBeNull();
+  });
+
+  it("is judged as linked for the procedure in the save that links it", () => {
+    const before = { customsMode: "SCP", mrn: "", departureMrn: "" };
+    expect(customsChangeRefusal(before, { customsMode: "T1", departureMrn: MRN }, { linked: true, isManager: false, reason: "" })).toEqual({ denied: expect.stringMatching(/only a manager changes its customs procedure/) });
   });
 });
 

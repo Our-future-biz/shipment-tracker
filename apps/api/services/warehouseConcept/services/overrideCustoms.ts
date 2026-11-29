@@ -229,6 +229,25 @@ export function linkedCreateCustomsRefusal(input: { customsStatus?: string; cust
 }
 
 /**
+ * Why a plain user does not link this record of its own to a shipment, or null (review of Test Council system-26).
+ * The rules above judged a save by the record as it was: a T1 procedure (with a departure MRN it passes the
+ * Customs line), a "cleared" status or a Shipment Owner of the clerk's own choosing (the owner resolves the holds)
+ * typed while the record had no shipment, then linked, made a linked record carry what only a manager sets on one.
+ * Judged on the record as it will be after the save, such a link is a manager's. The MRNs are not asked: a plain
+ * user records them on a linked record too. `record`: the record's customs data after the save; `ownerPicked`:
+ * it names a Shipment Owner.
+ */
+export function linkCarriesTypedRefusal(record: { customsStatus: string; customsMode: string }, ownerPicked: boolean, defaults: { customsStatus: string; customsMode: string }): string | null {
+  const typed = [
+    ...(record.customsStatus !== defaults.customsStatus ? ["customs status"] : []),
+    ...(record.customsMode !== defaults.customsMode ? ["customs procedure"] : []),
+    ...(ownerPicked ? ["Shipment Owner"] : []),
+  ];
+  if (!typed.length) return null;
+  return `This record carries a typed ${typed.join(" and ")} — only a manager links it to a shipment (or set ${typed.length === 1 ? "it" : "them"} back first): on a linked record the customs status follows the shipment, and the procedure and the owner are a manager's to change`;
+}
+
+/**
  * An override event made under this rule carries `customsKept: true`, so the managers' count of
  * "overrides past Customs" keeps the old ones (made when an override still passed Customs) and
  * never counts a new one.

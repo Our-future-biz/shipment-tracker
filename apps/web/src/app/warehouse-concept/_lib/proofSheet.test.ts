@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { declaredAsTold, declaredChanged, proofLineRows, proofRows, proofSheetHtml, proofSheetReady, type ProofSheetInput } from "./proofSheet";
+import { declaredChanged, proofDeclaredAsTold, proofLineRows, proofRows, proofSheetHtml, proofSheetReady, type ProofSheetInput } from "./proofSheet";
 
 // Owl Council 2, S5: the one-page proof of a remeasurement (only the survey printed).
 
@@ -58,17 +58,20 @@ describe("the remeasurement proof sheet", () => {
 // Test Council S4-09: after Operations amended the shipment to the measured figures, the sheet printed
 // "Declared 4.2, Measured 4.2" - the difference the customer disputes was gone from the evidence.
 describe("the proof sheet's Declared column", () => {
-  const informed = [
-    { informedAt: "2026-11-20T09:00:00.000Z", source: "warehouseConcept", shipment: { colli: 10, weightKg: 1000, volumeCbm: 3 } },
-    { informedAt: "2026-11-22T09:00:00.000Z", source: "warehouseConcept", shipment: { colli: 10, weightKg: 1000, volumeCbm: 3.1 } },
-    { informedAt: "2026-11-25T09:00:00.000Z", source: "warehouse", shipment: { colli: 9, weightKg: 900, volumeCbm: 2 } },
-  ];
+  // Read on the server with the job section (review of system-26: read from the browser, a failed read printed the
+  // shipment's figures of today as the ones told).
+  it("is what the shipment declared when Operations was last informed, as the job section carries it", () => {
+    const figures = { pieces: 10, kg: 1000, cbm: 3.1, toldAt: "2026-11-22T09:00:00.000Z" };
+    expect(proofDeclaredAsTold(true, { state: "told", figures })).toEqual({ ok: true, asTold: { totals: { pieces: 10, kg: 1000, cbm: 3.1 }, toldAt: "2026-11-22T09:00:00.000Z" } });
+    // Never informed: the shipment's figures of today are the declared ones.
+    expect(proofDeclaredAsTold(true, { state: "none", figures: null })).toEqual({ ok: true, asTold: null });
+    // A stand-alone position has no shipment: nothing to read.
+    expect(proofDeclaredAsTold(false, undefined)).toEqual({ ok: true, asTold: null });
+  });
 
-  it("is what the shipment declared at the newest Inform Operations of Warehouse Concept", () => {
-    expect(declaredAsTold(informed)).toEqual({ totals: { pieces: 10, kg: 1000, cbm: 3.1 }, toldAt: "2026-11-22T09:00:00.000Z" });
-    expect(declaredAsTold([])).toBeNull();
-    expect(declaredAsTold([informed[2]!])).toBeNull();
-    expect(declaredAsTold([{ informedAt: "x", source: "warehouseConcept", shipment: { colli: 0, weightKg: 0, volumeCbm: 0 } }])).toBeNull();
+  it("is not printed while it is not known, nor when it could not be read - never today's figures as told", () => {
+    expect(proofDeclaredAsTold(true, undefined)).toMatchObject({ ok: false, why: expect.stringMatching(/still being read/) });
+    expect(proofDeclaredAsTold(true, { state: "unread", figures: null })).toMatchObject({ ok: false, why: expect.stringMatching(/could not be read just now/) });
   });
 
   it("prints those figures and the difference, with what the shipment says now beside them", () => {

@@ -189,11 +189,11 @@ export interface ContainerTallyInput {
   outcome: string;
   /** Pieces counted. */
   pieces?: number | null;
-  condition?: string;
-  location?: string;
-  note?: string;
+  condition?: string & MaxLen<200>;
+  location?: string & MaxLen<100>;
+  note?: string & MaxLen<2000>;
   /** Required for short / not arrived. */
-  reason?: string;
+  reason?: string & MaxLen<500>;
 }
 
 /** Stuff / ticks answer like stamps: what happened and a text for a toast. */
@@ -505,7 +505,11 @@ export interface SearchGateRecordsResponse {
 export interface ContainerMasterJob {
   id: string;
   mczNumber: string;
-  /** The Master Job's container line of this number: the houses on it and its seal; null when it lists no such container or could not be read. */
+  /**
+   * The Master Job's container line of this number: the houses on it and its seal; null when it lists no
+   * such container or could not be read - and, on the containers list, for a box that has gone out (its
+   * Master Job is read on its own page only).
+   */
   line: { shipmentIds: string[]; sealNumber: string } | null;
   /**
    * The houses (shipment ids) on the Master Job's OTHER container lines (Test Council S5-07): one
@@ -515,7 +519,8 @@ export interface ContainerMasterJob {
   otherLineShipmentIds: string[];
   /**
    * The vessel, voyage and booking as the Master Job holds them now (Test Council S5-10: the box kept
-   * them as they were on the day it was made); null when the Master Job could not be read.
+   * them as they were on the day it was made); null when the Master Job could not be read, or was not
+   * (a gone-out box on the containers list).
    */
   now: { vessel: string; voyage: string; bookingNumber: string } | null;
 }
@@ -567,3 +572,15 @@ export interface MasterJobBoxItem {
   containers: { containerNumber: string; sealNumber: string; type: string; houses: number; inWarehouse: string | null }[];
 }
 
+/** A warehouse export container made from a Master Job, as the desk's Master Job card reads it (Test Council S5-Q4). */
+export interface WarehouseMasterJobBox {
+  masterJobId: string;
+  /** The container's number as the warehouse holds it. */
+  number: string;
+  /** The VGM as it was sent: the gross weight, who sent it and when; null while not sent. */
+  vgmSent: { kg: number; by: string; at: string } | null;
+  /** Sent, and the box weighs another figure now (houses stuffed or taken out since, a new re-weigh, tare or dunnage changed): it is to be sent again. */
+  sentDiffers: boolean;
+  /** ISO; null while the box has not gone out. */
+  gateOutAt: string | null;
+}

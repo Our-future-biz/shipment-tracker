@@ -11,6 +11,11 @@ describe("a WH release floor mode sent that the prepayment stop refused (n28)", 
     expect(stopWhy("No sentence end")).toBe("No sentence end");
   });
 
+  it("shows a warehouse account the server's own sentence as it is, with no link to a gate job it cannot open", () => {
+    const held = "The WH release can't be stamped: it is held for payment. Ask a manager to release it.";
+    expect(floorReleaseStopText(held, false, true)).toEqual({ why: held, next: "" });
+  });
+
   it("points a manager to the reason on the full gate job, and a user to ask a manager there", () => {
     expect(floorReleaseStopText(UNPAID, true).next).toBe("Release it with a reason on the full gate job");
     expect(floorReleaseStopText(UNPAID, false).next).toBe("Ask a manager to release it on the full gate job");

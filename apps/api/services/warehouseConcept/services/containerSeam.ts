@@ -65,16 +65,19 @@ export const SEAL_REASON_MIN = 5;
  * A change of the seal on the papers of an import container (Test Council S5-03). Free while the box
  * is only expected; once it is gated in, or its customs step is recorded, a manager's change with a
  * reason - answered as the history line to keep. Null when the save changes no seal, for an export box
- * (its seal is recorded at the close) and after the gate-out (the evidence rule has it then).
+ * that stays one (its seal is recorded at the close) and after the gate-out (the evidence rule has it
+ * then). `nextDirection`: the direction the same save gives the box - a box turned into an import one
+ * is judged as one, so the seal never changes unlogged on the way.
  */
 export function papersSealChange(
   stored: { direction: string; seal: string; gateInAt: Date | string | null; gateOutAt: Date | string | null; customsUnloadAt: Date | string | null },
   next: string | undefined,
   isManager: boolean,
   reason: string | undefined,
+  nextDirection?: string,
 ): { denied: string } | { refused: string } | { label: string; detail: string } | null {
   if (next === undefined || next.trim() === stored.seal.trim()) return null;
-  if (stored.direction === "Loading" || stored.gateOutAt) return null;
+  if ((stored.direction === "Loading" && (nextDirection ?? stored.direction) === "Loading") || stored.gateOutAt) return null;
   // Still only expected: anyone corrects it, but the history keeps what it was (Review 5, Minor 2: the papers seal
   // was free and unlogged until the gate-in).
   if (!stored.gateInAt && !stored.customsUnloadAt) return { label: `Seal on the papers: ${next.trim() || "cleared"}`, detail: `was ${stored.seal.trim() || "—"}` };
@@ -82,6 +85,25 @@ export function papersSealChange(
   const why = (reason ?? "").trim();
   if (why.length < SEAL_REASON_MIN) return { refused: `Say why the seal on the papers is changed (at least ${SEAL_REASON_MIN} characters)` };
   return { label: `Seal on the papers changed: ${next.trim() || "cleared"}`, detail: `was ${stored.seal.trim() || "—"} · reason: ${why}` };
+}
+
+/**
+ * Why the save may not change the container's direction, or null. Once the box is gated in, or its
+ * customs step is recorded, it is the import or export box it was stamped as: a plain user emptied a
+ * gated-in import box, made it "Loading", changed the papers seal (an export box's is not checked),
+ * made it "Unloading" again and put the houses back - the seal changed with no History line. Before
+ * that, only while it holds no houses (they were added for its direction).
+ */
+export function directionChangeRefusal(
+  stored: { direction: string; gateInAt: Date | string | null; customsUnloadAt: Date | string | null },
+  nextDirection: string | undefined,
+  houses: number,
+): string | null {
+  if (nextDirection === undefined || nextDirection === stored.direction) return null;
+  if (stored.gateInAt) return "The container is gated in — its direction no longer changes (a manager can void the gate-in first)";
+  if (stored.customsUnloadAt) return "The customs step is recorded — the direction no longer changes (a manager can clear the step first)";
+  if (houses) return "The direction cannot change while the container has positions — take them out first";
+  return null;
 }
 
 /**

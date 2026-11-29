@@ -3,7 +3,7 @@ import { closeIssuesOf, liveSailingFacts, overFill, planTotals } from "./contain
 import { sealField } from "../_components/container/containerForm";
 import { dangerousOffNeedsReason } from "../gate-log/_components/job/DangerousField";
 import { keepWords } from "../gate-log/_components/job/HandoverKeep";
-import { vgmSentWords } from "@/hooks/useCoLoadingWarehouseVgm";
+import { vgmSentWords } from "@/app/co-loading/_lib/masterJobVgm";
 
 // Test Council, fix step 4, slice S5 - the web's words and small rules: the planned fill against the
 // capacity (S5-08), a box's vessel and booking as its Master Job holds them now (S5-10), what holds the

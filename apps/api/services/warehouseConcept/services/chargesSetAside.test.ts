@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  chargeOfRef,
+  chargeRef,
   chargesToBill,
   chargeToAdd,
   dismissalOf,
@@ -15,6 +17,7 @@ import {
   proposalToAdd,
   setAsideBefore,
   storageDaysSetAside,
+  withdrawnCharge,
 } from "./chargesToBill";
 
 // Test Council S4-05: "Warehouse charges to bill" proposed what the job's Selling already held (the
@@ -187,5 +190,27 @@ describe("storage set aside, and the cargo stays on", () => {
     expect(dismissDenied(twelve!, "billed", false)).toBeNull();
     const [reweigh] = chargesToBill(source({ events: [event("reweighed")] }));
     expect(dismissDenied(reweigh!, "not_chargeable", false)).toBeNull();
+  });
+});
+
+// Review of fix step 4: a charge added to Selling dropped off the card when its work was voided, and went on billing.
+describe("a line on Selling whose work was taken back", () => {
+  const line = { ref: chargeRef(ID, "stripping"), sellingId: "s1", description: "Stripping / deconsolidation WCZ2026000045", qty: 1, unitPrice: 1500, amount: 1500, currency: "CZK", addedAt: "2026-11-20T10:00:00.000Z" };
+
+  it("names its gate record and charge by its reference; a line no warehouse charge made names none", () => {
+    expect(chargeOfRef(line.ref)).toEqual({ movementId: ID, key: "stripping" });
+    expect(chargeOfRef(`warehouse:${ID.toUpperCase()}:storage`)).toEqual({ movementId: ID, key: "storage" });
+    expect(chargeOfRef(`warehouse:${ID}:demurrage`)).toBeNull();
+    expect(chargeOfRef("")).toBeNull();
+  });
+
+  it("stays on the card as the line it is, withdrawn - never to add - while a proposal is not", () => {
+    const shown = withdrawnCharge("stripping", line);
+    expect(shown).toMatchObject({ key: "stripping", ref: line.ref, label: "Stripping", category: "cfs_destination", unit: "position", qty: 1, unitPriceCzk: null, withdrawn: true, accepted: { sellingId: "s1", amount: 1500, currency: "CZK" } });
+    expect(chargeToAdd(shown)).toBe(false);
+    const [stripping] = chargesToBill(source({ events: [event("tallyReceived")] }));
+    expect(withAccepted(stripping!, undefined).withdrawn).toBe(false);
+    // The tally voided: nothing proposes the stripping any more.
+    expect(chargesToBill(source({ events: [event("tallyReceived"), event("tallyVoided")] }))).toEqual([]);
   });
 });

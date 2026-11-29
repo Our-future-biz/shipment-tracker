@@ -10,10 +10,7 @@ import { nf } from "../../gate-log/_lib/gate";
 import { declaredTotals, linesTotals, parseLines, pctText, reweighVariance, variance, wm, type CargoTotals, type RemeasureLine } from "../../_lib/cargoCompare";
 import { toleranceText, useWarehouseTolerance } from "@/hooks/useWarehouseSettings";
 import { PrinterOutlined } from "@ant-design/icons";
-import { declaredAsTold, proofSheetHtml, proofSheetReady } from "../../_lib/proofSheet";
-import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
-import { remeasureInformedKey } from "@/lib/informOperations";
+import { proofDeclaredAsTold, proofSheetHtml, proofSheetReady, type DeclaredAsToldRead } from "../../_lib/proofSheet";
 import { Card } from "../tabs/shared";
 import { sentHistory } from "./NotesAndSent";
 import { Badge } from "@/components/Badge";
@@ -49,6 +46,8 @@ export function CargoComparison({
   remeasurementEmailed = false,
   applyRemeasured,
   applying,
+  linked,
+  declaredAsTold,
 }: {
   m: GateMovement | undefined;
   shipment: interfaces.ShipmentItem | null;
@@ -65,6 +64,10 @@ export function CargoComparison({
   remeasurementEmailed?: boolean;
   applyRemeasured: (sectionVersion: number) => Promise<unknown>;
   applying: boolean;
+  /** The position has a shipment. */
+  linked: boolean;
+  /** What the shipment declared when Operations was last informed, with the job section; undefined while not read. */
+  declaredAsTold: DeclaredAsToldRead | undefined;
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   // The company's tolerance, as the server judges a re-weigh and Inform Operations by.
@@ -121,17 +124,14 @@ export function CargoComparison({
               : null;
 
   // What the shipment declared when the warehouse informed Operations (Test Council S4-09): the proof
-  // sheet's "Declared" column, so the evidence stays once the job is amended. The Alerts tab's own list.
-  const shipmentId = shipment?.id ?? "";
-  const informedList = useQuery({
-    queryKey: remeasureInformedKey(shipmentId),
-    queryFn: async () => (await api.shipments.alertRemeasureInformed(shipmentId)).informed,
-    enabled: !!shipmentId,
-  });
+  // sheet's "Declared" column, so the evidence stays once the job is amended. It comes with the job
+  // section; while it is not known, or could not be read, the sheet is not printed.
+  const told = proofDeclaredAsTold(linked, declaredAsTold);
   // The proof sheet prints what is saved - the figures Operations and the customer are told.
   const savedLines = parseLines(data.remeasure_rows);
-  const canPrintProof = proofSheetReady(savedLines, reweighed);
+  const canPrintProof = proofSheetReady(savedLines, reweighed) && told.ok;
   const printProof = () => {
+    if (!told.ok) return;
     const w = window.open("", "_blank", "width=860,height=900");
     if (!w) return;
     w.document.write(
@@ -141,10 +141,7 @@ export function CargoComparison({
         customer: m?.customer ?? "",
         containerNumber: m?.containerNumber ?? "",
         declared,
-        declaredAsTold: (() => {
-          const told = declaredAsTold(informedList.data ?? []);
-          return told ? { totals: told.totals, toldAt: formatDateTime(told.toldAt) } : null;
-        })(),
+        declaredAsTold: told.asTold ? { totals: told.asTold.totals, toldAt: formatDateTime(told.asTold.toldAt) } : null,
         gate: hasAny(gate) ? gate : null,
         measured: savedRemeasured,
         lines: savedLines,
@@ -172,7 +169,17 @@ export function CargoComparison({
         <span className="flex flex-wrap items-center gap-3">
           <span>{`Tolerance: any colli difference, or more than ${toleranceText(pct)} on weight / volume`}</span>
           {/* The proof for a remeasure dispute (Owl Council 2, S5): the saved lines and the re-weigh on one page. */}
-          <Tooltip title={!canPrintProof ? "Save measured lines or re-weigh first" : linesUnsaved ? "The sheet prints the saved lines — save first to print what is typed" : undefined}>
+          <Tooltip
+            title={
+              !told.ok
+                ? told.why
+                : !canPrintProof
+                  ? "Save measured lines or re-weigh first"
+                  : linesUnsaved
+                    ? "The sheet prints the saved lines — save first to print what is typed"
+                    : undefined
+            }
+          >
             <span className="inline-flex">
               <Button size="small" icon={<PrinterOutlined />} disabled={!canPrintProof} onClick={printProof}>
                 Print proof sheet

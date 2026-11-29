@@ -234,11 +234,15 @@ export const gateMovementReleaseTime = api(
 
 interface GateVoidStampResponse {
   movement: GateMovementItem;
-  /** Set when the shipment was already updated from the voided stamp (it is not changed back). */
+  /**
+   * What the void does to the day the stamp wrote to the shipment: taken back by the gate (a company that works in
+   * Warehouse Concept, Test Council S3-04), or not changed back - to correct in Shipments; "" when it wrote none.
+   */
   notice: string;
 }
 
-// Manager: voids a wrong stamp with a reason (logged). The shipment is not changed back.
+// Manager: voids a wrong stamp with a reason (logged). For a company that works in Warehouse Concept the day
+// the stamp wrote to the shipment is taken back by the gate; for any other the shipment is not changed back.
 export const gateMovementVoidStamp = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/gate/:id/void-stamp" },
   async ({ id, kind, reason }: { id: string; kind: StampKind; reason: string }): Promise<GateVoidStampResponse> => {
@@ -329,7 +333,7 @@ interface GateReleaseGateRequest {
    * Test Council S4-06 / S4-Q2: "Storage settled" also takes how "nothing_due" while no chargeable day
    * shows, and "invoiced" may name a selling line of the job by its id (`sellingId`) instead of a text.
    */
-  settle?: { how?: string; reference?: string & MaxLen<100>; reason?: string & MaxLen<500>; amountCzk?: number; sellingId?: string & MaxLen<64> };
+  settle?: { how?: "invoiced" | "waived" | "nothing_due"; reference?: string & MaxLen<100>; reason?: string & MaxLen<500>; amountCzk?: number; sellingId?: string & MaxLen<64> };
 }
 
 // Ticks one release-gate line OK (or back to Pending); any user, logged on the movement.

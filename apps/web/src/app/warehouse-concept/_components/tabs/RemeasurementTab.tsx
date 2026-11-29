@@ -156,6 +156,9 @@ function PositionPart({ task, onBack }: { task: interfaces.WarehouseConceptTaskI
         onMarkRemeasurementSent={() => (recipients.remeasurement ? setSendWhat("remeasurement") : setMarkWhat("remeasurement"))}
         remeasurementEmailed={!!recipients.remeasurement}
         applying={applyRemeasured.isPending}
+        linked={!!task.shipmentId}
+        // A job section that could not be read says nothing of what was told: not printed as if none was.
+        declaredAsTold={section.isError ? { state: "unread", figures: null } : section.declaredAsTold}
         applyRemeasured={(version) =>
           applyRemeasured
             .mutateAsync(version)

@@ -1,4 +1,5 @@
 import { APIError } from "encore.dev/api";
+import log from "encore.dev/log";
 import { settingsRepository } from "../repositories/settings.repository";
 import type { WarehouseSettingsRecord } from "../schemas/warehouseSettings.schema";
 import type { WarehouseSettingsItem } from "../interfaces/settings.interfaces";
@@ -52,11 +53,16 @@ class SettingsService {
     };
   }
 
-  /** The company's tolerance as a share (0.05 for 5 %); the default when the settings can't be read. */
+  /**
+   * The company's tolerance as a share (0.05 for 5 %). When the settings can't be read the re-weigh and the
+   * remeasurement are judged by the default, and that is logged: a company that set 2 % is otherwise judged
+   * by 5 % with no trace of why.
+   */
   async tolerance(companyId: string): Promise<number> {
     try {
       return (await this.effective(companyId)).tolerancePct / 100;
-    } catch {
+    } catch (err) {
+      log.warn(err, "warehouse: the tolerance setting could not be read; the default is used", { companyId, defaultPct: DEFAULT_TOLERANCE_PCT });
       return DEFAULT_TOLERANCE_PCT / 100;
     }
   }

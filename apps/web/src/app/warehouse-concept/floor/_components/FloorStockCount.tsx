@@ -10,12 +10,15 @@ import { useStockCount, useStockCounts, useZones } from "@/hooks/useWarehouseRec
 import { apiErrorMessage } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 import { REF } from "@/styles/ui";
-import { matchScanned } from "@/app/warehouse-concept/_lib/scanner";
+import { isEditable, matchScanned, ScanBurst } from "@/app/warehouse-concept/_lib/scanner";
+import { dialogOpen } from "@/app/warehouse-concept/_lib/useWedgeScanner";
 import { CameraScan, cameraScanSupported } from "./CameraScan";
 import { bigDefault, bigPrimary, FloorCard } from "./floorUi";
-import { expectedOfScan, finishedWords, normalizeLocation, placeStart, progressWords, SCAN_TONE, scanWords } from "../_lib/stockCount";
+import { expectedOfScan, finishedWords, normalizeLocation, placeStart, progressWords, SCAN_TONE, scanWords, STOCK_COUNT_PLACE_MAX } from "../_lib/stockCount";
+import { countScanStep, heldScanWords, nothingFocused } from "../_lib/countScan";
+import { FLOOR_SIDE_BTN, FLOOR_SIDE_BTN_ON, useFloorKeyboard } from "../_lib/useFloorKeyboard";
 
-const input = "w-full min-h-[56px] rounded-xl border border-slate-300 bg-white px-4 text-[18px] font-semibold tracking-wide text-slate-900 outline-none focus:border-indigo-500";
+const input = "w-full min-h-[56px] rounded-xl border border-slate-300 bg-white px-4 text-[16px] font-semibold tracking-wide text-slate-900 outline-none focus:border-indigo-500";
 
 /** A large back link, as floor mode's sub-screens have. */
 function BackTo({ href, label }: { href: string; label: string }) {
@@ -32,7 +35,8 @@ type Pending = { code: string; movementId: string | null; recorded: string | nul
 // The stock count on the phone (Owl Council 2, W13): pick a zone, scan each label, confirm the place
 // it stands in - or say where it really is - and finish. The count lists what is missing and what was
 // found, and finishing writes the places found onto the stock lines. A count left open is picked up
-// again from here, on this phone or another.
+// again from here, on this phone or another. While counting, the screen is its own scan box: a
+// handheld scan is the next label (countScan), never a way to open the position.
 export function FloorStockCount() {
   const router = useRouter();
   const params = useSearchParams();
@@ -43,7 +47,7 @@ export function FloorStockCount() {
 
 function PickZone({ onOpen }: { onOpen: (id: string) => void }) {
   const toast = useToast();
-  const { items: zones, isLoading } = useZones();
+  const { items: zones, isLoading, isError: zonesError, retry: retryZones } = useZones();
   const { counts } = useStockCounts();
   const { start } = useStockCount(null);
   const running = counts.filter((c) => !c.finishedAt);
@@ -73,6 +77,16 @@ function PickZone({ onOpen }: { onOpen: (id: string) => void }) {
       <FloorCard title="Count a zone">
         {isLoading ? (
           <p className="m-0 text-[14px] text-slate-500">Loading the zones…</p>
+        ) : zonesError ? (
+          // Not "no zones": "Every location" alone would invite a count of the whole warehouse.
+          <div className="flex flex-col gap-2">
+            <p className="m-0 text-[14px] font-semibold text-red-600" role="alert">
+              The zones could not be read.
+            </p>
+            <button type="button" className={bigDefault} onClick={retryZones}>
+              Retry
+            </button>
+          </div>
         ) : (
           <div className="grid grid-cols-2 gap-2">
             {zones.map((z) => (
@@ -107,6 +121,8 @@ function Counting({ id, onLeave }: { id: string; onLeave: () => void }) {
   const [confirmFinish, setConfirmFinish] = useState(false);
   const [showMissing, setShowMissing] = useState(false);
   const codeBox = useRef<HTMLInputElement>(null);
+  const [keyboard, toggleKeyboard] = useFloorKeyboard();
+  const burst = useRef(new ScanBurst());
   useEffect(() => setCanCamera(cameraScanSupported()), []);
 
   const scanned = useMemo(() => new Set((count?.lines ?? []).flatMap((l) => (l.lineId ? [l.lineId] : []))), [count]);
@@ -127,6 +143,38 @@ function Counting({ id, onLeave }: { id: string; onLeave: () => void }) {
     [count, movements],
   );
 
+  // A scan while no field has the focus (after a tap on a button): read as the next label, or said
+  // while a label still waits for its place. The listener is the screen's; what it calls is this render's.
+  const onScanKey = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  useEffect(() => {
+    onScanKey.current = (e) => {
+      const action = countScanStep(burst.current, e, { editable: isEditable(document.activeElement), dialog: dialogOpen(), pending: pending?.job ?? null });
+      if (action.kind === "read") read(action.value);
+      else if (action.kind === "held") toast.warning(heldScanWords(action));
+    };
+  });
+  const counting = !!count && !count.finishedAt;
+  useEffect(() => {
+    if (!counting) return;
+    const listener = (e: KeyboardEvent) => onScanKey.current(e);
+    document.addEventListener("keydown", listener, true);
+    return () => document.removeEventListener("keydown", listener, true);
+  }, [counting]);
+
+  // The label box has the focus whenever it is shown (after a place is saved or cancelled, after the
+  // Keyboard toggle), and takes it back after a tap elsewhere - unless a field or a dialog took it.
+  const boxShown = counting && !pending;
+  useEffect(() => {
+    if (!boxShown) return;
+    codeBox.current?.focus({ preventScroll: true });
+    const onFocusOut = () =>
+      window.setTimeout(() => {
+        if (nothingFocused(document.activeElement, document.body) && !dialogOpen()) codeBox.current?.focus({ preventScroll: true });
+      }, 150);
+    document.addEventListener("focusout", onFocusOut);
+    return () => document.removeEventListener("focusout", onFocusOut);
+  }, [boxShown, keyboard]);
+
   const save = async (location: string) => {
     if (!pending) return;
     try {
@@ -135,7 +183,6 @@ function Counting({ id, onLeave }: { id: string; onLeave: () => void }) {
       if (last) toast[last.state === "found" ? "success" : last.state === "unknown" ? "warning" : "info"](scanWords(last));
       setPending(null);
       setPlace("");
-      codeBox.current?.focus();
     } catch (err) {
       toast.error(apiErrorMessage(err));
     }
@@ -172,7 +219,7 @@ function Counting({ id, onLeave }: { id: string; onLeave: () => void }) {
         <BackTo href="/warehouse-concept/floor" label="Floor" />
         <h1 className="m-0 text-[20px] font-bold text-slate-900">{where}: count finished</h1>
         <FloorCard>
-          <p className="m-0 text-[15px] font-semibold text-slate-800">{finishedWords(count)}</p>
+          <p className="m-0 text-[16px] font-semibold text-slate-800">{finishedWords(count)}</p>
         </FloorCard>
         <FloorCard title={`Missing (${count.summary.missing.length})`}>
           {count.summary.missing.length === 0 ? (
@@ -204,7 +251,8 @@ function Counting({ id, onLeave }: { id: string; onLeave: () => void }) {
     );
 
   return (
-    <div className="flex flex-col gap-4">
+    // The screen's own scan box: the Warehouse-wide listener leaves its scans to it (useWedgeScanner).
+    <div data-scan-box className="flex flex-col gap-4">
       <BackTo href="/warehouse-concept/floor/count" label="Zones" />
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="m-0 text-[20px] font-bold text-slate-900">{where}</h1>
@@ -220,9 +268,23 @@ function Counting({ id, onLeave }: { id: string; onLeave: () => void }) {
               read(code);
             }}
           >
-            <input ref={codeBox} autoFocus aria-label="Label" className={input} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Scan or type the label" autoComplete="off" />
+            <input
+              ref={codeBox}
+              autoFocus
+              aria-label="Label"
+              className={`${input} min-w-0`}
+              // The floor's Keyboard setting: off, the phone's on-screen keyboard stays hidden (the scanner still types).
+              inputMode={keyboard ? undefined : "none"}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder="Scan or type the label"
+              autoComplete="off"
+            />
+            <button type="button" className={`${FLOOR_SIDE_BTN} ${keyboard ? FLOOR_SIDE_BTN_ON : ""}`} aria-pressed={keyboard} onClick={toggleKeyboard}>
+              Keyboard
+            </button>
             {canCamera && (
-              <button type="button" aria-label="Scan with camera" className="h-14 shrink-0 rounded-xl border border-slate-300 bg-white px-3 cursor-pointer" onClick={() => setCamera(true)}>
+              <button type="button" aria-label="Scan with camera" className={FLOOR_SIDE_BTN} onClick={() => setCamera(true)}>
                 <CameraOutlined className="text-[20px]" />
               </button>
             )}
@@ -254,7 +316,7 @@ function Counting({ id, onLeave }: { id: string; onLeave: () => void }) {
               <p className="m-0 text-[13px] text-slate-500">
                 {pending.recorded ? `Recorded at ${pending.recorded}. Scan or type the place it stands in.` : "Not expected in this zone. Scan or type the place it stands in."}
               </p>
-              <input autoFocus aria-label="Place" className={input} value={place} onChange={(e) => setPlace(e.target.value.toUpperCase())} placeholder="e.g. A-04-2" autoComplete="off" maxLength={40} />
+              <input autoFocus aria-label="Place" className={input} value={place} onChange={(e) => setPlace(e.target.value.toUpperCase())} placeholder="e.g. A-04-2" autoComplete="off" maxLength={STOCK_COUNT_PLACE_MAX} />
               <button type="submit" className={bigPrimary} disabled={scan.isPending || !normalizeLocation(place)}>
                 Save the place
               </button>

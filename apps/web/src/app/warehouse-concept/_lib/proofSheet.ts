@@ -59,25 +59,29 @@ export function proofLineRows(lines: RemeasureLine[]): string[][] {
   });
 }
 
-/** One Inform Operations, as far as the proof sheet reads it (the newest first, as the API lists them or not). */
-export interface InformedForProof {
-  informedAt: string;
-  source: string;
-  shipment: { colli: number; weightKg: number; volumeCbm: number };
+/** What the shipment declared when Warehouse Concept last informed Operations, as the position's job section carries it. */
+export interface DeclaredAsToldRead {
+  state: "told" | "none" | "unread";
+  figures: { pieces: number; kg: number; cbm: number; toldAt: string } | null;
 }
 
 /**
- * The declared figures the proof sheet prints (Test Council S4-09): those of the newest Inform
- * Operations of Warehouse Concept - what the shipment said when the warehouse told Operations.
- * Printed from the shipment as it is today, a job amended to the measured figures after the B/L
- * correction showed "Declared 4.2, Measured 4.2, no difference": the evidence was gone. Null when
- * Operations were never informed (or the entry holds no figures).
+ * The declared figures the proof sheet prints (Test Council S4-09): what the shipment said when the
+ * warehouse last told Operations - read on the server with the position's job section. Printed from the
+ * shipment as it is today, a job amended to the measured figures after the B/L correction showed
+ * "Declared 4.2, Measured 4.2, no difference": the evidence was gone. `linked`: the position has a shipment.
+ * - ok with `asTold`: those figures ("told"); null when Operations were never informed ("none") or the
+ *   position has no shipment - the shipment's figures of today are the declared ones then.
+ * - not ok: not known yet, or it could not be read ("unread") - the sheet is not printed, so today's figures
+ *   are never printed as the ones told (review of system-26: a failed browser read printed them so).
  */
-export function declaredAsTold(informed: readonly InformedForProof[]): { totals: CargoTotals; toldAt: string } | null {
-  const newest = informed.filter((i) => i.source === "warehouseConcept").sort((a, b) => b.informedAt.localeCompare(a.informedAt))[0];
-  if (!newest) return null;
-  const totals = { pieces: newest.shipment.colli, kg: newest.shipment.weightKg, cbm: newest.shipment.volumeCbm };
-  return totals.pieces > 0 || totals.kg > 0 || totals.cbm > 0 ? { totals, toldAt: newest.informedAt } : null;
+export function proofDeclaredAsTold(linked: boolean, told: DeclaredAsToldRead | undefined): { ok: true; asTold: { totals: CargoTotals; toldAt: string } | null } | { ok: false; why: string } {
+  if (!linked) return { ok: true, asTold: null };
+  if (!told) return { ok: false, why: "What the shipment declared when Operations was informed is still being read" };
+  if (told.state === "unread") return { ok: false, why: "What the shipment declared when Operations was informed could not be read just now — try again in a moment" };
+  if (told.state === "none" || !told.figures) return { ok: true, asTold: null };
+  const { toldAt, ...totals } = told.figures;
+  return { ok: true, asTold: { totals, toldAt } };
 }
 
 /** Whether the shipment's figures of today differ from those told ("now on the shipment" is then printed beside them). */

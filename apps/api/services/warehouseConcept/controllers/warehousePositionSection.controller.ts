@@ -1,7 +1,8 @@
 import { api } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { sectionItem, warehouseService, type SectionKeyChange } from "../services/warehouse.service";
-import type { WarehouseConceptSectionItem, WarehouseSectionSummaryItem } from "../interfaces/interfaces";
+import { positionSectionRead } from "../services/declaredAsTold.service";
+import type { DeclaredAsToldItem, WarehouseConceptSectionItem, WarehouseSectionSummaryItem } from "../interfaces/interfaces";
 
 // Sections of a warehouse POSITION (task) — linked to a shipment or stand-alone. By shipment,
 // /warehouse-concept/sections/:shipmentId/:section (this service) resolves to the same rows.
@@ -15,14 +16,18 @@ interface PositionSectionGetRequest {
 
 interface PositionSectionResponse {
   section: WarehouseConceptSectionItem | null;
+  /**
+   * The job section of a position of a shipment only: what the shipment declared when Warehouse Concept last informed
+   * Operations of the remeasurement - the proof sheet's "Declared as told" (Test Council S4-09). Left out otherwise.
+   */
+  declaredAsTold?: DeclaredAsToldItem;
 }
 
 // A section of a position; before its first save, the row its shipment had (if any).
 export const warehousePositionSectionGet = api(
   { expose: true, auth: true, method: "GET", path: "/warehouse-concept/positions/:taskId/sections/:section" },
   async ({ taskId, section }: PositionSectionGetRequest): Promise<PositionSectionResponse> => {
-    const row = await warehouseService.getSectionByTask(taskId, section, getAuthData()!.companyID);
-    return { section: row ? sectionItem(row) : null };
+    return positionSectionRead(taskId, section, getAuthData()!.companyID);
   },
 );
 

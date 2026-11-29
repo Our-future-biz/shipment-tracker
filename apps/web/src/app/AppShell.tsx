@@ -18,11 +18,11 @@ import { isWarehouseHand, WAREHOUSE_HAND_HOME, warehouseHandPath } from "@/lib/c
 function WarehouseHandWaiting({ onSignOut }: { onSignOut: () => void }) {
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50 px-6 text-center">
-      <h1 className="m-0 text-[18px] font-semibold text-slate-900">The warehouse is not switched on yet</h1>
+      <h1 className="m-0 text-[20px] font-semibold text-slate-900">The warehouse is not switched on yet</h1>
       <p className="m-0 max-w-[420px] text-[14px] text-slate-700">
         Your account works in the warehouse&apos;s floor mode. Your company does not work in Warehouse Concept yet — ask your manager when it starts.
       </p>
-      <button type="button" onClick={onSignOut} className="h-12 rounded-xl border border-slate-300 bg-white px-6 text-[15px] font-semibold text-slate-900 cursor-pointer">
+      <button type="button" onClick={onSignOut} className="h-12 rounded-xl border border-slate-300 bg-white px-6 text-[16px] font-semibold text-slate-900 cursor-pointer">
         Sign out
       </button>
     </main>

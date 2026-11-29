@@ -64,6 +64,43 @@ export const nextJobNumberKey = ["warehouse-concept-next-job-number"] as const;
 /** The managers' cockpit (Warehouse Concept → Managers). */
 export const managersCockpitKey = ["warehouse-concept-managers-cockpit"] as const;
 
+/** The month's waiver list (Warehouse Concept → Managers); `all` covers every month. */
+export const waiverKeys = {
+  all: [...warehouseTaskKeys.all, "waivers"] as const,
+  month: (month: string) => [...warehouseTaskKeys.all, "waivers", month] as const,
+};
+
+/** A job's "Warehouse charges to bill" (Costs Breakdown, the gate job). */
+export const chargesToBillKeys = {
+  all: [...warehouseTaskKeys.all, "charges-to-bill"] as const,
+  of: (shipmentId: string) => [...warehouseTaskKeys.all, "charges-to-bill", shipmentId] as const,
+};
+
+/** The company's switch-over (Warehouse Concept → Settings). */
+export const warehouseSwitchKey = ["warehouse-concept-switch"] as const;
+
+/** The gate's hand-overs to Shipments and Trucking that failed for good (the bell, managers). */
+export const handoversForMeKey = ["warehouse-concept-handovers-for-me"] as const;
+
+/** A Master Job's container lines, looked up to make a warehouse container from one. */
+export const masterJobBoxKey = (mcz: string) => ["warehouse-concept-master-job-box", mcz] as const;
+
+/**
+ * The lists that hold a gate record's row: the live Gate Log, the archived list and every record
+ * (GateLogView's "Show older", the positions list, a position's page).
+ */
+export const GATE_ROW_LISTS = [gateKeys.list(), gateKeys.archived(), gateKeys.everything()] as const;
+
+/**
+ * What a write to one gate record (a release line, an override, a refusal, an exception, a survey, a
+ * re-weigh, a hand-over) makes stale besides the record itself, which is written from the server's
+ * answer: the lists holding its row, and the managers' cockpit, which reads the records' release lines,
+ * overrides and exceptions.
+ */
+export function invalidateGateRow(qc: QueryClient): Promise<unknown> {
+  return Promise.all([...GATE_ROW_LISTS.map((queryKey) => qc.invalidateQueries({ queryKey, exact: true })), qc.invalidateQueries({ queryKey: managersCockpitKey })]);
+}
+
 /**
  * Everything a gate event (stamp, void, restore, archive, tally, container stamp) can change on the
  * server: the Gate Log, the stock / bonded / KPI lists built from gate events, the sections, and the

@@ -17,6 +17,7 @@ import {
   gateReleaseStop,
   gateReleaseVerdict,
   giveBackPass,
+  HELD_UNCHECKED,
   isPrepaymentTerms,
   isUncheckedPayload,
   overrideOfPayload,
@@ -415,8 +416,9 @@ describe("a prepayment customer's job with nothing priced", () => {
       await expect(gateReleaseVerdict("job-f8-terms", "user", undefined)).resolves.toEqual({ check: nothing, verdict: { override: null } });
       const refusedUser = { refusal: "Whether the job is paid could not be checked: try again in a moment. A manager can release it with a reason" };
       await expect(gateReleaseVerdict("job-f8-unknown", "user", undefined)).resolves.toEqual({ check: nothing, verdict: refusedUser });
-      // A warehouse account (the hand's phone) is a plain user here.
-      await expect(gateReleaseVerdict("job-f8-unknown", "warehouse", "Paid, says the driver")).resolves.toEqual({ check: nothing, verdict: refusedUser });
+      // A warehouse account (the hand's phone) is refused as a plain user is, in words without money or a
+      // manager's override it cannot give (releasePayment HELD_UNCHECKED).
+      await expect(gateReleaseVerdict("job-f8-unknown", "warehouse", "Paid, says the driver")).resolves.toEqual({ check: nothing, verdict: { refusal: HELD_UNCHECKED } });
       // The Customer Database not answering at all: the same.
       customerTermsOf.set("job-f8-unknown", new Error("customers unavailable"));
       await expect(gateReleaseVerdict("job-f8-unknown", "user", undefined)).resolves.toEqual({ check: nothing, verdict: refusedUser });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closeRefusal, gateOutMissingFor, papersSealChange, papersSealOf, sailingIssues, sealDiffers, type HouseBooking } from "./containerSeam";
+import { closeRefusal, directionChangeRefusal, gateOutMissingFor, papersSealChange, papersSealOf, sailingIssues, sealDiffers, type HouseBooking } from "./containerSeam";
 
 // Test Council S5-03, S5-05, S5-14: the pure rules of the box's seam added in fix step 4.
 
@@ -30,6 +30,22 @@ describe("a change of the seal on the papers of an import box (S5-03)", () => {
 
   it("leaves a gated-out box to the evidence rule", () => {
     expect(papersSealChange({ ...box, gateOutAt: new Date() }, "MSC999999", false, undefined)).toBeNull();
+  });
+
+  // Review of fix step 4: an emptied, gated-in import box flipped to "Loading" took a new papers seal with no
+  // History line, and was flipped back. The direction is fixed once gated in; a box being made an import one is judged.
+  it("cannot be got round by turning the box into an export one and back", () => {
+    expect(directionChangeRefusal(box, "Loading", 0)).toMatch(/gated in — its direction no longer changes/);
+    expect(directionChangeRefusal({ ...box, gateInAt: null, customsUnloadAt: new Date() }, "Loading", 0)).toMatch(/customs step is recorded/);
+    expect(directionChangeRefusal({ ...box, gateInAt: null }, "Loading", 2)).toMatch(/while the container has positions/);
+    expect(directionChangeRefusal({ ...box, gateInAt: null }, "Loading", 0)).toBeNull();
+    expect(directionChangeRefusal(box, "Unloading", 3)).toBeNull();
+    expect(directionChangeRefusal(box, undefined, 3)).toBeNull();
+    // An export box turned into an import one in the same save: its papers seal change is judged and logged.
+    const expected = { ...box, direction: "Loading", gateInAt: null };
+    expect(papersSealChange(expected, "MSC999999", false, undefined, "Unloading")).toEqual({ label: "Seal on the papers: MSC999999", detail: "was MSC123456" });
+    expect(papersSealChange({ ...box, direction: "Loading" }, "MSC999999", false, undefined, "Unloading")).toEqual({ denied: expect.stringMatching(/only a manager changes it/) });
+    expect(papersSealChange(expected, "MSC999999", false, undefined, "Loading")).toBeNull();
   });
 
   it("judges the door seal by the papers seal as it stood at the customs step: a later edit cannot turn the mark green", () => {

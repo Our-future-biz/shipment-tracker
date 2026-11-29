@@ -32,6 +32,11 @@ const BY_KIND: Record<string, HistoryCategory> = {
   releaseGate: "release",
   releaseRequested: "release",
   override: "release",
+  // The two-person override (Owl Council 2, C12): asked, taken back; and an override in force cleared when a line it
+  // passed went back to Pending (review of system-26).
+  overrideAsked: "release",
+  overrideWithdrawn: "release",
+  overrideCleared: "release",
   refused: "release",
   pinLocked: "release",
   pinCheckFailed: "release",

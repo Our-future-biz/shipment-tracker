@@ -5,6 +5,8 @@ import Link from "next/link";
 import { CheckCircleFilled, ClockCircleOutlined } from "@ant-design/icons";
 import { Input } from "antd";
 import { useWarehouseContainer, type ContainerHouse, type WarehouseContainer } from "@/hooks/useWarehouseRecords";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { isWarehouseHand } from "@/lib/concepts";
 import { useToast } from "@/lib/toast";
 import { formatDateTime } from "@/lib/date";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -24,24 +26,28 @@ import { shortCountProblem, tallyReceives,
   nextContainerStamp,
   openHouses,
   strippingComplete,
+  tallyBlocked,
   tallyExempt,
   tallyHouses,
 } from "@/app/warehouse-concept/_lib/containerPlan";
-import { Badge, errorMessage, hhmm, nf } from "@/app/warehouse-concept/gate-log/_lib/gate";
+import { Badge, errorMessage, hhmm, isManager, nf } from "@/app/warehouse-concept/gate-log/_lib/gate";
 import { conditionAndLocation, conditionNotGood, tallyQuestions } from "@/app/warehouse-concept/_lib/tallyCondition";
 import { exceptionViewQuery, tallyPrefill, type ExceptionPrefill } from "@/app/warehouse-concept/_lib/exceptionPrefill";
 import { useFloorQueue, type SubmitResult } from "../_lib/useFloorQueue";
 import { applyPendingContainer, pendingInContainer } from "../_lib/queue";
+import { serverStampOffer, serverStampWaits } from "../_lib/serverStamp";
 import { CountStepper, Chip, FloorCard, NeedsConnection, bigDanger, bigDefault, bigDefaultLink, bigPrimary, bigPrimaryLink } from "./floorUi";
 import { DangerousMark } from "@/app/warehouse-concept/_components/container/DangerousMark";
-import { CustomsUnloadModal } from "@/app/warehouse-concept/_components/container/ContainerSeam";
+import { CustomsUnloadModal, SealPlateModal } from "@/app/warehouse-concept/_components/container/ContainerSeam";
+import { sealNoticeWords, sealShown } from "@/app/warehouse-concept/_lib/containerSeam";
 
 // A container on the phone (scan its number): an import container's stripping tally — tick each
 // house off as it comes out (pieces counted, condition, location), or mark it short / not arrived
 // with a reason — and an export container's stuffing — mark each planned house stuffed as it goes
 // in. The container's gate-in and the start of stripping are stamped here too. All of it works
 // offline (kept on the phone with the time it was done). The close with the seal and the gate-out
-// need a connection and the desk page: they are checked against all houses when stamped.
+// need a connection: they are checked against all houses when stamped. They are stamped on the
+// container page - by a warehouse hand, who has no container page, here (review of system-26).
 // A tick whose count differs or whose condition is not Good asks "record an exception?" and leads
 // to the position's Damage / short / over screen (Q20, User Council 20 Nov); the ticked line shows
 // the condition and the location.
@@ -56,6 +62,10 @@ export function FloorContainer({ id }: { id: string }) {
   const [customsOpen, setCustomsOpen] = useState(false);
   const c = useMemo(() => (base ? applyPendingContainer(base, q.items) : undefined), [base, q.items]);
   const [confirm, setConfirm] = useState<"gateIn" | "strippingStart" | null>(null);
+  // The close or the gate-out being stamped on the phone (a warehouse hand's only way to stamp them).
+  const [sealing, setSealing] = useState<"close" | "gateOut" | null>(null);
+  const { user } = useAuth();
+  const hand = isWarehouseHand(user);
   // A second tap while the first stamp is on its way would send a second write.
   const [stamping, setStamping] = useState(false);
   const toast = useToast();
@@ -64,9 +74,11 @@ export function FloorContainer({ id }: { id: string }) {
     return <div className="py-10 text-center text-[14px] text-slate-500">{isLoading ? "Loading…" : "Container not found (or not loaded while offline)."}</div>;
   }
   const kind = containerKind(c.direction);
+  const seal = sealShown(c);
   const waiting = pendingInContainer(q.items, c.id);
   const next = nextContainerStamp(c);
   const queueable = next && QUEUEABLE_CONTAINER_STAMPS.includes(next) ? (next as "gateIn" | "strippingStart") : null;
+  const offer = serverStampOffer(c.id, hand);
 
   const report = (res: SubmitResult, what: string) => {
     if (res.type === "sent") {
@@ -76,6 +88,21 @@ export function FloorContainer({ id }: { id: string }) {
     } else if (res.type === "queued") toast.info(`${what} — recorded at ${hhmm(res.recordedAt)}, waiting to send`);
     else toast.error(res.type === "refused" ? res.error : `${what} — not kept`);
     return res.type === "sent" || res.type === "queued";
+  };
+
+  // The close and the gate-out: sent now or not at all, as on the container page.
+  const stampNow = async (k: "close" | "gateOut", extra: { seal?: string; plate?: string; overrideReason?: string }) => {
+    try {
+      const res = await containerApi.stamp.mutateAsync({ kind: k, ...extra });
+      if (res.outcome === "done") toast.success(`${CONTAINER_STAMP_LABEL[k]} stamped`);
+      else toast.info(res.notice || `${CONTAINER_STAMP_LABEL[k]} was already stamped`);
+      // The seal could not go back to the master job at the close: the server's sentence, and what to do is the office's.
+      if (res.outcome === "done" && res.notice) toast.warning(sealNoticeWords(res.notice, hand));
+      setSealing(null);
+    } catch (e) {
+      if (!q.noteNetworkError(e)) toast.error(errorMessage(e, `Failed to stamp ${CONTAINER_STAMP_LABEL[k]}`));
+      else toast.warning(`${CONTAINER_STAMP_LABEL[k]} needs a connection — not stamped. Try again when back online.`);
+    }
   };
 
   const stamp = async (k: "gateIn" | "strippingStart") => {
@@ -103,7 +130,8 @@ export function FloorContainer({ id }: { id: string }) {
         <div className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-slate-500">
           <Badge tone={kind === "export" ? "i" : "b"}>{KIND_LABEL[kind]}</Badge>
           <span>{c.equipment || "—"}</span>
-          {c.seal && <span className={REF}>seal {c.seal}</span>}
+          {/* Not an import box's papers seal before its customs step: the door seal is read blind (S5-03). */}
+          {seal && <span className={REF}>seal {seal}</span>}
           {waiting.length > 0 && <span className="font-semibold text-amber-700">{waiting.length} waiting to send</span>}
         </div>
         <div className="mt-3 grid grid-cols-3 gap-2">
@@ -120,23 +148,42 @@ export function FloorContainer({ id }: { id: string }) {
       {next && !queueable && (
         <FloorCard title={CONTAINER_STAMP_LABEL[next]}>
           <p className="m-0 text-[14px] text-slate-700">
-            {containerStampBlocked(c, next) ?? `${CONTAINER_STAMP_LABEL[next]} is stamped on the container page — it needs a connection and is checked against every house.`}
+            {containerStampBlocked(c, next) ??
+              (offer.here
+                ? `${CONTAINER_STAMP_LABEL[next]} needs a connection and is checked against every house.`
+                : `${CONTAINER_STAMP_LABEL[next]} is stamped on the container page — it needs a connection and is checked against every house.`)}
           </p>
           {!q.online && (
             <div className="mt-2">
               <NeedsConnection what={CONTAINER_STAMP_LABEL[next]} />
             </div>
           )}
-          <Link href={`/warehouse-concept/containers/${c.id}`} className={`${bigDefaultLink} mt-3`}>
-            Open the container page
-          </Link>
+          {/* Sent straight away, it would overtake the stuffed marks and ticks still on the phone - checked without them. */}
+          {offer.here && waiting.length > 0 && (
+            <p className="m-0 mt-2 text-[13px] font-semibold text-amber-700">{serverStampWaits(waiting.length)}</p>
+          )}
+          {offer.here ? (
+            <button
+              type="button"
+              className={`${bigPrimary} mt-3`}
+              disabled={!!containerStampBlocked(c, next) || !q.online || waiting.length > 0 || containerApi.stamp.isPending}
+              onClick={() => setSealing(next === "close" ? "close" : "gateOut")}
+            >
+              {CONTAINER_STAMP_LABEL[next]}
+            </button>
+          ) : (
+            <Link href={offer.href} className={`${bigDefaultLink} mt-3`}>
+              Open the container page
+            </Link>
+          )}
         </FloorCard>
       )}
 
       {/* An import box is stripped once customs let us unload it (Owl Council 2, C7): recorded here, needs a connection. */}
       {kind === "import" && queueable === "strippingStart" && !c.customs.unload && (
         <FloorCard title="Customs before stripping">
-          <p className="m-0 text-[14px] text-slate-700">Who let us unload, the T1 it came under, and the seal as it arrived on the door{c.seal ? ` (papers: ${c.seal})` : ""}.</p>
+          {/* The papers seal is not named here (S5-03): the door seal is read blind, and compared once typed. */}
+          <p className="m-0 text-[14px] text-slate-700">Who let us unload, the T1 it came under, and the seal as it arrived on the door.</p>
           {q.online ? (
             <button type="button" className={`${bigPrimary} mt-3`} onClick={() => setCustomsOpen(true)}>
               Record the customs step
@@ -151,9 +198,9 @@ export function FloorContainer({ id }: { id: string }) {
             open={customsOpen}
             saving={containerApi.customsUnload.isPending}
             onClose={() => setCustomsOpen(false)}
-            onSubmit={(d) =>
+            onSubmit={(req) =>
               containerApi.customsUnload
-                .mutateAsync({ how: d.how, sealArrived: d.sealArrived.trim(), ...(d.t1Mrn.trim() ? { t1Mrn: d.t1Mrn.trim() } : {}), ...(d.note.trim() ? { note: d.note.trim() } : {}) })
+                .mutateAsync(req)
                 .then(() => toast.success("Customs step recorded — the stripping can start"))
                 .catch((e) => {
                   toast.error(errorMessage(e, "Failed to record the customs step"));
@@ -173,6 +220,10 @@ export function FloorContainer({ id }: { id: string }) {
             </button>
           </div>
         </div>
+      )}
+
+      {sealing && (
+        <SealPlateModal c={c} kind={sealing} manager={isManager(user)} saving={containerApi.stamp.isPending} onClose={() => setSealing(null)} onSubmit={(v) => void stampNow(sealing, v)} />
       )}
 
       {confirm && (
@@ -203,7 +254,7 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
   const [busy, setBusy] = useState(false);
   // After a tick that found something: the question, with the way to the exception screen.
   const [ask, setAsk] = useState<{ movementId: string; ref: string; questions: string[]; prefill: ExceptionPrefill | null } | null>(null);
-  const blocked = !c.gateInAt ? "Stamp the container gate-in first" : c.gateOutAt ? "The container has gone out" : null;
+  const blocked = tallyBlocked(c);
 
   const draftOf = (h: ContainerHouse): Draft => drafts[h.movementId] ?? { pieces: null, condition: "Good", location: "", reason: "" };
   const set = (h: ContainerHouse, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [h.movementId]: { ...draftOf(h), ...patch } }));
@@ -259,7 +310,6 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
           const ref = h.positionRef || h.gateRef;
           const done = !!h.tallyOutcome;
           const pending = h.tickedBy.endsWith("waiting to send");
-          const needsWeigh = h.needsReweigh && h.reweighKg == null;
           const d = draftOf(h);
           // Old register links and inbound cargo are not tallied (the server refuses them too).
           const exempt = done ? null : tallyExempt(h, c.direction);
@@ -296,19 +346,13 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
                     </span>
                   )}
                   {exempt && <span className="block text-[13px] text-slate-500">Not tallied. {exempt}</span>}
-                  {!done && !exempt && needsWeigh && <span className="block text-[13px] font-semibold text-red-600">Re-weigh first (LCL)</span>}
                   {done && h.tallyOutcome === "short" && tallyReceives(h.tallyOutcome, h.tallyPieces) && <span className="block text-[13px] text-slate-500">Received with what came; the rest is a Short exception.</span>}
                 </span>
               </button>
               {open && (
                 <div className="mt-3 flex flex-col gap-3">
-                  {needsWeigh && (
-                    <Link href={`/warehouse-concept/floor/${h.movementId}?view=reweigh`} className={bigPrimaryLink}>
-                      {TERMS.reweigh} {ref}
-                    </Link>
-                  )}
                   {/* An import house is not held for the scale (W6): weighed only when the paperwork looks wrong. */}
-                  {!needsWeigh && h.mayReweigh && h.reweighKg == null && (
+                  {h.mayReweigh && h.reweighKg == null && (
                     <Link href={`/warehouse-concept/floor/${h.movementId}?view=reweigh`} className={`${LINK} text-[14px] font-semibold`}>
                       {TERMS.reweigh} {ref} — only if the paperwork looks wrong
                     </Link>
@@ -331,7 +375,7 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
                     ))}
                   </div>
                   <Input value={d.location} placeholder="Location (zone / rack)" maxLength={100} onChange={(e) => set(h, { location: e.target.value })} className="!h-12 !text-[16px]" />
-                  <button type="button" className={bigPrimary} disabled={busy || needsWeigh || d.pieces === null || d.pieces === 0 || (h.pieces > 0 && d.pieces < h.pieces)} onClick={() => send(h, "received")}>
+                  <button type="button" className={bigPrimary} disabled={busy || d.pieces === null || d.pieces === 0 || (h.pieces > 0 && d.pieces < h.pieces)} onClick={() => send(h, "received")}>
                     Tick received
                   </button>
                   <Input.TextArea
@@ -342,7 +386,7 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
                     className="!text-[16px]"
                   />
                   <div className="grid grid-cols-2 gap-2">
-                    <button type="button" className={bigDefault} disabled={busy || needsWeigh || !d.reason.trim() || !!shortCountProblem(d.pieces, h.pieces)} onClick={() => send(h, "short")}>
+                    <button type="button" className={bigDefault} disabled={busy || !d.reason.trim() || !!shortCountProblem(d.pieces, h.pieces)} onClick={() => send(h, "short")}>
                       {TERMS.short}
                     </button>
                     <button type="button" className={bigDanger} disabled={busy || !d.reason.trim()} onClick={() => send(h, "not_arrived")}>

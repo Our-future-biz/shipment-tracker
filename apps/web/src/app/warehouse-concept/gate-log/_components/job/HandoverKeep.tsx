@@ -1,10 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { GateMovement } from "@/hooks/useGateLog";
-import { gateKeys } from "@/hooks/warehouseKeys";
-import { api } from "@/lib/api";
+import { useGateMovement, type GateMovement } from "@/hooks/useGateLog";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { businessDateTime } from "@/lib/date";
 import { useToast } from "@/lib/toast";
@@ -32,15 +29,10 @@ export function keepWords(h: { erasedAt?: string; keptForClaim?: { by: string; a
 export function HandoverKeep({ m }: { m: GateMovement }) {
   const { user } = useAuth();
   const toast = useToast();
-  const queryClient = useQueryClient();
   const [asking, setAsking] = useState<"keep" | "end" | null>(null);
   const h = m.handover;
-  const save = useMutation({
-    mutationFn: (v: { keep: boolean; reason: string }) => api.warehouseConcept.gateHandoverKeep(m.id, v),
-    onSuccess: (res) => {
-      queryClient.setQueryData(gateKeys.one(res.movement.id), { movement: res.movement });
-    },
-  });
+  // The record's own hook: it writes the answer into the record and marks the lists holding its row stale.
+  const { keepHandover: save } = useGateMovement(m.id);
   if (!h) return null;
   const kept = !!h.keptForClaim;
   return (

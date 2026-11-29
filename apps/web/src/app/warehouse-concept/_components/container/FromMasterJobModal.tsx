@@ -2,10 +2,7 @@
 
 import { useState } from "react";
 import { Button, Input, Modal, Radio } from "antd";
-import { useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
-import type { interfaces } from "@/lib/api/client";
-import { warehouseRecordKeys } from "@/hooks/warehouseKeys";
+import { useMasterJobBox, type MasterJobBox } from "@/hooks/useMasterJobBox";
 import { useToast } from "@/lib/toast";
 import { HINT, LABEL_TEXT, REF } from "@/styles/ui";
 import { Badge, errorMessage } from "@/app/warehouse-concept/gate-log/_lib/gate";
@@ -17,9 +14,9 @@ import { Badge, errorMessage } from "@/app/warehouse-concept/gate-log/_lib/gate"
 // back onto the line.
 export function FromMasterJobModal({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (id: string) => void }) {
   const toast = useToast();
-  const queryClient = useQueryClient();
+  const { find: findBox, make: makeContainer } = useMasterJobBox();
   const [mcz, setMcz] = useState("");
-  const [box, setBox] = useState<interfaces.MasterJobBoxItem | null>(null);
+  const [box, setBox] = useState<MasterJobBox | null>(null);
   const [line, setLine] = useState<string | null>(null);
   const [busy, setBusy] = useState<"find" | "make" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -35,7 +32,7 @@ export function FromMasterJobModal({ open, onClose, onCreated }: { open: boolean
     setBusy("find");
     setError(null);
     try {
-      const { masterJob } = await api.warehouseConcept.warehouseMasterJobBox({ mcz: mcz.trim() });
+      const masterJob = await findBox(mcz.trim());
       setBox(masterJob);
       setLine(masterJob.containers.find((c) => !c.inWarehouse)?.containerNumber ?? null);
     } catch (e) {
@@ -49,8 +46,7 @@ export function FromMasterJobModal({ open, onClose, onCreated }: { open: boolean
     if (!box || !line) return;
     setBusy("make");
     try {
-      const { container } = await api.warehouseConcept.warehouseContainerFromMasterJob({ mczNumber: box.mczNumber, containerNumber: line });
-      await queryClient.invalidateQueries({ queryKey: warehouseRecordKeys.of("containers") });
+      const { container } = await makeContainer({ mczNumber: box.mczNumber, containerNumber: line });
       toast.success(`Container ${container.number} made from master job ${box.mczNumber}`);
       close();
       onCreated(container.id);

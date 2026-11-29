@@ -166,7 +166,7 @@ export const GLOSSARY: { term: string; meaning: string; replaces?: string }[] = 
   {
     term: TERMS.tickOff,
     meaning:
-      "Ticking a house off at the stripping tally receives it: its “Received in warehouse” date is the day of the tick (Prague time), its free time starts, and its shipment gets the warehouse received date and the WCZ reference. LCL cargo is re-weighed first. A count that differs from the expected colli offers a Short / Over exception. Only a manager can void a tick, with a reason.",
+      "Ticking a house off at the stripping tally receives it: its “Received in warehouse” date is the day of the tick (Prague time), its free time starts, and its shipment gets the warehouse received date and the WCZ reference. An import house is not held for the scale: it is re-weighed only when the paperwork looks wrong. A count that differs from the expected colli offers a Short / Over exception. Only a manager can void a tick, with a reason.",
   },
   {
     term: `${TERMS.short} / ${TERMS.notArrived}`,

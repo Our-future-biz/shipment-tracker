@@ -47,7 +47,7 @@ class StockCountRepository {
     return db.transaction(async (tx) => {
       const [cur] = await tx.select().from(sc).where(and(live(companyId), eq(sc.id, id), isNull(sc.finishedAt))).for("update");
       if (!cur) return null;
-      const [row] = await tx.update(sc).set({ lines: change(cur.lines), updatedAt: new Date() }).where(eq(sc.id, id)).returning();
+      const [row] = await tx.update(sc).set({ lines: change(cur.lines), updatedAt: new Date() }).where(and(eq(sc.id, id), eq(sc.companyId, companyId))).returning();
       return row ?? null;
     });
   }
@@ -103,7 +103,7 @@ class StockCountRepository {
       const [row] = await tx
         .update(sc)
         .set({ finishedAt: new Date(), finishedBy: by.name, placesCorrected: corrected, updatedAt: new Date() })
-        .where(eq(sc.id, id))
+        .where(and(eq(sc.id, id), eq(sc.companyId, companyId)))
         .returning();
       return row ?? null;
     });

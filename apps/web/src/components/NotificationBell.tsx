@@ -6,9 +6,8 @@ import { BellOutlined, SearchOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import { canSeeConcepts } from "@/lib/concepts";
 import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
-import { useWarehouseMode } from "@/hooks/useWarehouseMode";
+import { useWarehouseHandovers } from "@/hooks/useWarehouseHandovers";
 import { useToast } from "@/lib/toast";
 import { useNoticeboard } from "@/hooks/useNoticeboard";
 import { useFxAlerts, useInvalidateFx } from "@/hooks/useFx";
@@ -291,16 +290,9 @@ export function NotificationBell() {
   // Supplier invoices: how many wait for a manager (0 for anyone else), and the ones booked on this user's jobs (D10).
   const { toApprove: payablesToApprove, booked: payablesBooked, hasLoaded: payablesLoaded, seen: payableSeen } = useSupplierInvoiceNotices();
   // Warehouse Concept: hand-overs that failed for good and wait for a manager to send them again (Owl Council 2, T10).
-  // Asked only for who sees the concept modules; 0 for everyone else.
-  const { switched: warehouseSwitched } = useWarehouseMode();
-  const { data: handovers } = useQuery({
-    queryKey: ["warehouse-concept-handovers-for-me"],
-    queryFn: () => api.warehouseConcept.warehouseHandoversForMe(),
-    // A superadmin, and the managers of a company switched to Warehouse Concept (the endpoint is managers-only).
-    enabled: canSeeConcepts(user) || (warehouseSwitched && (user?.role === "admin" || user?.role === "manager")),
-    refetchInterval: 60_000,
-  });
-  const handoversFailed = (handovers?.shipmentUpdatesFailed ?? 0) + (handovers?.truckingFailed ?? 0);
+  // Asked only for a superadmin and the managers of a switched company; 0 for everyone else.
+  const handovers = useWarehouseHandovers();
+  const handoversFailed = handovers.shipmentUpdatesFailed + handovers.truckingFailed;
   // Trucking Concept: a transport order rejected, or not confirmed by 14:00 the day before (Owl Council 3, M7) -
   // for who sent it and the managers; asked only for who sees the concept modules.
   // Trucking's own bell lines for whoever works in Trucking (a superadmin, or a pilot person of a company switched on, T6).
@@ -861,8 +853,8 @@ export function NotificationBell() {
             </span>
             <span className="text-[12px] text-slate-700">
               {[
-                handovers?.shipmentUpdatesFailed ? `${handovers.shipmentUpdatesFailed} to Shipments` : "",
-                handovers?.truckingFailed ? `${handovers.truckingFailed} to Trucking` : "",
+                handovers.shipmentUpdatesFailed ? `${handovers.shipmentUpdatesFailed} to Shipments` : "",
+                handovers.truckingFailed ? `${handovers.truckingFailed} to Trucking` : "",
               ]
                 .filter(Boolean)
                 .join(" · ")}{" "}

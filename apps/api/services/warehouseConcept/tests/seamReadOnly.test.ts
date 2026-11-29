@@ -141,6 +141,20 @@ describe("one warehouse container per box (database)", () => {
     // Two forms at once: one container.
     const race = await Promise.allSettled([1, 2].map(() => records.createContainer(c, { number: "TGHU 111 111-0", equipment: "20' DC", direction: "Unloading" }, user)));
     expect(race.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    // Once the first has gated out its number is free - and its gate-out is not voided while the second holds it
+    // (review of fix step 4: the void brought back a second live container of the same number).
+    const gone = await records.createContainer(c, { number: "MSCU 611 902-7", equipment: "40' HC", direction: "Unloading" }, user);
+    await containerService.stamp(gone.id, c, user, "user", "gateIn");
+    await containerService.recordCustomsUnload(gone.id, c, user, { how: "cleared", sealArrived: "none" });
+    await containerService.stamp(gone.id, c, user, "user", "strippingStart");
+    await containerService.stamp(gone.id, c, user, "user", "gateOut");
+    const again = await records.createContainer(c, { number: "mscu6119027", equipment: "40' HC", direction: "Unloading" }, user);
+    await expect(containerService.voidStamp(gone.id, c, user, "manager", "gateOut", "stamped on the wrong box")).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: expect.stringMatching(/^Container mscu6119027 is in the warehouse again as another container/i),
+    });
+    await records.deleteContainer(again.id, c);
+    expect((await containerService.voidStamp(gone.id, c, user, "manager", "gateOut", "stamped on the wrong box")).container.gateOutAt).toBeNull();
   });
 
   it("shows the sailing its houses are booked on, and plans the box to the company's Co-Loading share", async () => {

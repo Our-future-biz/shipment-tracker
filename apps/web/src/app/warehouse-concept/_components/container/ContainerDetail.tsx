@@ -3,7 +3,7 @@
 import { Fragment, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Alert, Dropdown, Input, Modal, Spin, Tooltip } from "antd";
+import { Alert, Dropdown, Spin, Tooltip } from "antd";
 import { CheckCircleOutlined, DownOutlined, MobileOutlined, RightOutlined } from "@ant-design/icons";
 import { useWarehouseContainer, useWarehouseContainers, type ContainerStampKind, type WarehouseContainer } from "@/hooks/useWarehouseRecords";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -19,7 +19,6 @@ import {
   CONTAINER_STATUS_TONE,
   KIND_LABEL,
   containerKind,
-  closeIssuesOf,
   containerStampBlocked,
   containerStampWrites,
   liveSailingFacts,
@@ -35,7 +34,8 @@ import { FillBar } from "./FillBar";
 import { StuffingPlan } from "./StuffingPlan";
 import { StrippingTally } from "./StrippingTally";
 import { BackLink } from "@/components/BackLink";
-import { CustomsStepCard, GateOutIssues, MasterJobLine, VgmCard } from "./ContainerSeam";
+import { CustomsStepCard, GateOutIssues, MasterJobLine, SealPlateModal, VgmCard } from "./ContainerSeam";
+import { sealNoticeWords, sealShown } from "@/app/warehouse-concept/_lib/containerSeam";
 
 // One container and its houses — the container page. Its stamps in strict order (import:
 // gate-in → start stripping → gate-out; export: gate-in → close with the seal → gate-out), the
@@ -87,6 +87,7 @@ export function ContainerDetail({ id }: { id: string }) {
   }
 
   const kind = containerKind(c.direction);
+  const seal = sealShown(c);
   const live = liveSailingFacts(c);
   const steps = SEQUENCE[kind].map((k) => ({ kind: k, label: CONTAINER_STAMP_LABEL[k], at: c[COLUMN[k]], blocked: containerStampBlocked(c, k) }));
   const lastDone = [...steps].reverse().find((s) => s.at);
@@ -97,8 +98,8 @@ export function ContainerDetail({ id }: { id: string }) {
       const res = await api.stamp.mutateAsync({ kind: k, ...extra });
       if (res.outcome === "done") toast.success(`${CONTAINER_STAMP_LABEL[k]} stamped — logged on the container${k === "gateOut" && kind === "export" ? " and its houses" : ""}`);
       else toast.info(res.notice || `${CONTAINER_STAMP_LABEL[k]} was already stamped`);
-      // The seal could not go back to the Master Job at the close: said, and offered again in the header.
-      if (res.outcome === "done" && res.notice) toast.notify({ type: "warning", title: "Seal not sent to the master job", description: res.notice });
+      // The seal could not go back to the Master Job at the close: the server's sentence says why and what to do; it is offered again in the header.
+      if (res.outcome === "done" && res.notice) toast.warning(sealNoticeWords(res.notice, false));
       setStamping(null);
     } catch (e) {
       toast.error(errorMessage(e, `Failed to stamp ${CONTAINER_STAMP_LABEL[k]}`));
@@ -127,9 +128,11 @@ export function ContainerDetail({ id }: { id: string }) {
                 <span>
                   Type <span className="font-semibold text-slate-900">{c.equipment || "—"}</span>
                 </span>
-                {/* An import box's seal is the one on the papers (Test Council S5-03): named so, never taken for the door's. */}
+                {/* An import box's seal is the one on the papers (Test Council S5-03): named so, never taken for the door's -
+                    and not named at all before the customs step, whose door seal is read blind. */}
                 <span>
-                  {kind === "import" ? "Seal on the papers" : "Seal"} <span className={`${REF} font-semibold text-slate-900`}>{c.seal || "—"}</span>
+                  {kind === "import" ? "Seal on the papers" : "Seal"}{" "}
+                  {seal === null ? <span>— compared with the door at the customs step</span> : <span className={`${REF} font-semibold text-slate-900`}>{seal || "—"}</span>}
                 </span>
                 {/* The Master Job the box is (Owl Council 2, L7 / W9), and whether its seal went back. */}
                 <MasterJobLine c={c} api={api} />
@@ -362,62 +365,6 @@ function StampTag({ label, at, by, onVoid, voidReason }: { label: string; at: st
     >
       <span className="inline-flex">{tag}</span>
     </Dropdown>
-  );
-}
-
-// The close takes the seal number; the gate-out the truck that takes the container away (its plate
-// goes to the shipments of an export container's stuffed houses).
-function SealPlateModal({
-  c,
-  kind,
-  manager,
-  saving,
-  onClose,
-  onSubmit,
-}: {
-  c: WarehouseContainer;
-  kind: "close" | "gateOut";
-  manager: boolean;
-  saving: boolean;
-  onClose: () => void;
-  onSubmit: (v: { seal?: string; plate?: string; overrideReason?: string }) => void;
-}) {
-  const [value, setValue] = useState(kind === "close" ? c.seal : c.plate);
-  const [reason, setReason] = useState("");
-  const close = kind === "close";
-  const exportOut = kind === "gateOut" && containerKind(c.direction) === "export";
-  // What the export box may not leave without (Owl Council 2, C5 / C13): a manager lets it go with a reason.
-  // The close is held the same way by a stuffed house that is no longer on the box's sailing (Test Council S5-05).
-  const issues = exportOut ? c.gateOutIssues : close ? closeIssuesOf(c) : [];
-  const held = issues.length > 0 && (!manager || reason.trim().length < 5);
-  return (
-    <Modal
-      open
-      title={`${CONTAINER_STAMP_LABEL[kind]} — ${c.number}`}
-      okText={issues.length && manager ? (close ? "Close it anyway" : "Let it leave anyway") : CONTAINER_STAMP_LABEL[kind]}
-      okButtonProps={{ disabled: (close && !value.trim()) || held, danger: exportOut }}
-      confirmLoading={saving}
-      onCancel={onClose}
-      onOk={() => onSubmit(close ? { seal: value.trim(), ...(issues.length ? { overrideReason: reason.trim() } : {}) } : { plate: value.trim(), ...(issues.length ? { overrideReason: reason.trim() } : {}) })}
-      destroyOnHidden
-    >
-      {issues.length > 0 && (
-        <div className="mb-3">
-          <GateOutIssues issues={issues} manager={manager} what={close ? "close" : "leave"} />
-          {manager && (
-            <label className="mt-2 flex flex-col gap-1">
-              <span className={LABEL_TEXT}>{close ? "Why it is closed anyway (required)" : "Why it leaves anyway (required)"}</span>
-              <Input.TextArea aria-label={close ? "Why the container is closed anyway" : "Why the container leaves anyway"} autoSize={{ minRows: 2, maxRows: 4 }} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
-            </label>
-          )}
-        </div>
-      )}
-      <p className={`${HINT} mt-0`}>{containerStampWrites(c, kind, close ? "" : value.trim())} The stamp needs a connection and is logged; only a manager can void it.</p>
-      <label className="flex flex-col gap-1">
-        <span className={LABEL_TEXT}>{close ? "Seal number (required)" : `Truck ${TERMS.plate.toLowerCase()} (optional)`}</span>
-        <Input autoFocus value={value} maxLength={close ? 50 : 30} className="tabular-nums" onChange={(e) => setValue(e.target.value)} />
-      </label>
-    </Modal>
   );
 }
 

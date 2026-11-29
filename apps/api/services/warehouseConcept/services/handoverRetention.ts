@@ -80,6 +80,23 @@ export function mayErase(h: GateHandover | null | undefined, now: Date, shipment
 /** The hand-over without the driver's name, ID characters and signature; the plate and the day stay. */
 export const erasedHandover = (h: GateHandover, now: Date): GateHandover => ({ ...h, driver: "", idLast: "", signature: "", erasedAt: now.toISOString() });
 
+/** The words a WH release's History line names its driver by: "taken by Jan Novák · 1AB2345 · ID …1234" (releaseProof handoverWords). */
+const DRIVER_WORDS = /taken by (?!\(removed\))(.+?) · (.+) · ID …([A-Za-z0-9]+)/;
+
+/** A WH release's History line older than `before` that still names its driver. */
+export const oldDriverLine = (e: Pick<GateEvent, "kind" | "at" | "detail">, before: Date): boolean =>
+  e.kind === "impRelease" && Date.parse(e.at) < before.getTime() && DRIVER_WORDS.test(e.detail ?? "");
+
+/**
+ * The record's History without the drivers of its WH releases older than `before` (review of Test Council
+ * system-26): a voided release takes its hand-over off the record, so the erasing above - which reads the names
+ * from the record's hand-over - never found it, and the driver's name and ID characters stayed in History for good.
+ * Read from the line itself; the plate (and why another truck came) stays. A line of a later release is not touched.
+ */
+export function eventsWithoutOldDrivers(events: readonly GateEvent[], before: Date): GateEvent[] {
+  return events.map((e) => (oldDriverLine(e, before) ? { ...e, detail: e.detail!.replace(DRIVER_WORDS, `taken by ${REMOVED} · $2 · ID ${REMOVED}`) } : e));
+}
+
 /**
  * The record's History without that driver: the release's line said "taken by Jan Novák · 1AB2345 ·
  * ID …1234" (releaseProof handoverWords). The name and the ID characters go; the plate stays.

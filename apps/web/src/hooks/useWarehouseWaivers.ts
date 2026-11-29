@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { controllers } from "@/lib/api/client";
+import { waiverKeys } from "./warehouseKeys";
 
 // The month's waiver list (Owl Council 2, F6): every "Storage settled" or "Charges" line a manager
 // waived. Managers only - the server refuses anybody else.
@@ -10,7 +11,7 @@ import type { controllers } from "@/lib/api/client";
 export type WaiverList = controllers.WarehouseWaiversResponse;
 export type WaiverRow = WaiverList["rows"][number];
 
-export const waiversKey = (month: string) => ["warehouse-concept", "waivers", month] as const;
+export const waiversKey = waiverKeys.month;
 
 export function useWarehouseWaivers(month: string, enabled = true) {
   const query = useQuery({

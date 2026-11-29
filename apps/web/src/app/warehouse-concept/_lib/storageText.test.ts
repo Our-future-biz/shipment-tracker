@@ -27,3 +27,12 @@ describe("storage hover text", () => {
     expect(storageHint(running("loadInDate"))).toMatch(/^Received 2026-11-18 \(day 1\)/);
   });
 });
+
+describe("storage money for a warehouse account", () => {
+  it("is not said when the server sends none (0 for the warehouse role)", () => {
+    expect(storageHint(running("tally"))).toContain("CZK 120 a day after that");
+    const hand = { ...running("tally"), dailyCzk: 0, estimatedCzk: 0 };
+    expect(storageHint(hand)).not.toContain("CZK");
+    expect(storageHint(hand)).toContain("7 free days, last free day 2026-11-24");
+  });
+});

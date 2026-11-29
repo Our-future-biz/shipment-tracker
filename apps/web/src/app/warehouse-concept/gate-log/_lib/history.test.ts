@@ -8,6 +8,8 @@ describe("history categories", () => {
     expect(categoryOf("gateIn")).toBe("stamps");
     expect(categoryOf("stampVoided")).toBe("voids");
     expect(categoryOf("override")).toBe("release");
+    // The two-person override's lines, and an override cleared when a line it passed went back to Pending.
+    for (const kind of ["overrideAsked", "overrideWithdrawn", "overrideCleared"]) expect(categoryOf(kind), kind).toBe("release");
     expect(categoryOf("pinCheckFailed")).toBe("release");
     expect(categoryOf("pickupPinVerified")).toBe("release");
     expect(categoryOf("exceptionOpened")).toBe("exceptions");
