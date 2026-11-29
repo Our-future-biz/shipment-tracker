@@ -10,13 +10,15 @@ import { formatFileSize } from "@/lib/files";
 import type { HaulierCreditNoteRequest, HaulierInvoice } from "@/hooks/useTruckingMoney";
 import { EMPTY, HINT, REF, TD, TH } from "@/styles/ui";
 import { TruckingField } from "../../_components/TruckingField";
-import { creditDraft, creditNoteProblems, creditNoteRequest, creditSummary, type CreditDraft } from "../../_lib/haulierInvoices";
+import { creditDraft, creditNoteProblems, creditNoteRequest, creditSummary, differenceText, grossRounding, type CreditDraft } from "../../_lib/haulierInvoices";
 import { formatMoney } from "../../_lib/tariffs";
 import { readUpload, uploadProblem } from "../../_lib/uploads";
 
 interface HaulierCreditNoteModalProps {
   /** The approved invoice the credit note gives part of back */
   invoice: HaulierInvoice;
+  /** Whether the haulier is a VAT payer as the server reads the papers (papersVatPayer): its credit note then needs the DUZP */
+  vatPayer: boolean;
   onClose: () => void;
   /** Saves the credit note; rejects to keep the dialog open. */
   onCreate: (req: HaulierCreditNoteRequest) => Promise<unknown>;
@@ -30,7 +32,7 @@ const DateInput = ({ label, value, onChange }: { label: string; value: string | 
 // invoice's trips or deliveries, typed from its paper - what is owed back for claims accepted since the approval is shown
 // beside each, never filled in. A credit note that gives back exactly what is owed, with its copy, is approved by itself
 // and lowers the trips' real cost; anything else (a price put right) waits for a manager.
-export const HaulierCreditNoteModal = ({ invoice, onClose, onCreate }: HaulierCreditNoteModalProps) => {
+export const HaulierCreditNoteModal = ({ invoice, vatPayer, onClose, onCreate }: HaulierCreditNoteModalProps) => {
   const [draft, setDraft] = useState<CreditDraft>(() => creditDraft(invoice));
   const [receivedOn, setReceivedOn] = useState<string | null>(businessToday());
   const [file, setFile] = useState<File | null>(null);
@@ -41,8 +43,9 @@ export const HaulierCreditNoteModal = ({ invoice, onClose, onCreate }: HaulierCr
     setDraft((d) => ({ ...d, lines: d.lines.map((l, n) => (n === i ? { ...l, ...patch } : l)) }));
   const currency = invoice.currency;
   const fileProblem = file ? uploadProblem(file, { imagesAndPdfOnly: true }) : null;
-  const problems = [...creditNoteProblems(draft), ...(fileProblem ? [fileProblem] : [])];
+  const problems = [...creditNoteProblems(draft, { currency, vatPayer }), ...(fileProblem ? [fileProblem] : [])];
   const summary = creditSummary(draft);
+  const rounding = grossRounding(draft);
 
   const handleOk = async () => {
     if (problems.length) return;
@@ -129,7 +132,7 @@ export const HaulierCreditNoteModal = ({ invoice, onClose, onCreate }: HaulierCr
           <TruckingField label="Received on">
             <DateInput label="Received on" value={receivedOn} onChange={setReceivedOn} />
           </TruckingField>
-          <TruckingField label="DUZP" hint="A VAT payer's credit note needs it">
+          <TruckingField label="DUZP" hint={vatPayer ? "Needed: the haulier is a VAT payer" : "Date of the taxable supply"}>
             <DateInput label="DUZP" value={draft.duzp} onChange={(v) => set("duzp", v)} />
           </TruckingField>
           <TruckingField label={`Net total · ${currency}`} hint={summary.netDiffers ? "Differs from the sum of the lines" : undefined}>
@@ -138,7 +141,7 @@ export const HaulierCreditNoteModal = ({ invoice, onClose, onCreate }: HaulierCr
           <TruckingField label="VAT">
             <DecimalInput aria-label="VAT amount" min={0} value={draft.vatAmount} onChange={(v) => set("vatAmount", v ?? null)} className="w-full" />
           </TruckingField>
-          <TruckingField label="Gross total">
+          <TruckingField label="Gross total" hint={rounding !== 0 ? `Rounded on the credit note by ${differenceText(rounding, currency)}` : undefined}>
             <DecimalInput aria-label="Gross total" min={0} value={draft.totalGross} onChange={(v) => set("totalGross", v ?? null)} className="w-full" />
           </TruckingField>
           <div className="col-span-2 md:col-span-4">

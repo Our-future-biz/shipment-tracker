@@ -95,7 +95,7 @@ export interface ConsignmentGuard {
   stampEmpty?: StampKind;
   /** This stamp is set */
   stampSet?: StampKind;
-  /** Not cancelled and nothing picked up yet */
+  /** Not cancelled, nothing picked up yet and nothing at our warehouse (an LTL consignment the customer brought has no pick-up but a gate-in) */
   beforePickup?: boolean;
   /** On no trip and not cancelled */
   withoutTrip?: boolean;
@@ -112,7 +112,7 @@ function guardSql(g: ConsignmentGuard): SQL[] {
   if (g.version !== undefined) out.push(eq(c.version, g.version));
   if (g.stampEmpty) out.push(isNull(c[STAMP_COLUMNS[g.stampEmpty].at]), isNull(c.cancelledAt));
   if (g.stampSet) out.push(isNotNull(c[STAMP_COLUMNS[g.stampSet].at]));
-  if (g.beforePickup) out.push(isNull(c.cancelledAt), isNull(c.pickedUpAt));
+  if (g.beforePickup) out.push(isNull(c.cancelledAt), isNull(c.pickedUpAt), isNull(c.gateInAt));
   if (g.withoutTrip) out.push(isNull(c.tripId), isNull(c.cancelledAt));
   if (g.tripId) out.push(eq(c.tripId, g.tripId));
   if (g.live) out.push(isNull(c.cancelledAt));

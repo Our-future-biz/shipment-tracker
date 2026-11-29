@@ -3,7 +3,7 @@
 
 import type { ReturnRecord, TripCharges } from "../lib/tripCharges";
 export type { ChargeMoney, ReturnRecord, TripChargeKind, TripCharges } from "../lib/tripCharges";
-import type { AvizaceRecord, DeliveryException, WarehouseExceptionItem } from "./avizace.interfaces";
+import type { AvizaceRecord, ConsignmentException, NoShowChoice, WarehouseExceptionItem } from "./avizace.interfaces";
 
 export type ServiceLevelCode = "D1" | "D2" | "D3" | "D4" | "EXP_SAMEDAY" | "EXP_1000" | "EXP_1200" | "EXP_FIXED";
 
@@ -1085,7 +1085,12 @@ export interface ConsignmentDetail extends ConsignmentListItem {
   /** Phase 6: the avizace recorded last (null = none) */
   avizace: AvizaceRecord | null;
   /** Newest first */
-  exceptions: DeliveryException[];
+  exceptions: ConsignmentException[];
+  /**
+   * Whom "Haulier did not come" on it can name - the haulier on order, or one taken off before - or why nobody
+   * (Test Council S9-04): the New exception dialog's choice
+   */
+  noShowChoice: NoShowChoice;
   /** The Warehouse's OSD exceptions of the job at our hub (LTL), read-only */
   warehouseExceptions: WarehouseExceptionItem[];
   /** What needs a look until a manager clears it (also shown in needsAttention) */

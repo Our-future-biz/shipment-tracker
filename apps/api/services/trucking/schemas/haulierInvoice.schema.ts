@@ -112,7 +112,9 @@ export const truckingHaulierInvoiceTable = pgTable(
     check("trucking_haulier_invoice_kind_check", sql`${table.kind} IN ('INVOICE', 'CREDIT_NOTE') AND (${table.kind} = 'CREDIT_NOTE') = (${table.creditsInvoiceId} IS NOT NULL)`),
     check("trucking_haulier_invoice_status_check", sql`${table.status} IN ('DRAFT', 'MATCHED', 'NEEDS_APPROVAL', 'APPROVED', 'BLOCKED', 'REJECTED')`),
     check("trucking_haulier_invoice_currency_check", sql`${table.currency} IN ('CZK', 'EUR')`),
-    check("trucking_haulier_invoice_gross_check", sql`${table.totalGross} = ${table.totalNet} + ${table.vatAmount}`),
+    // The gross as printed: a Czech invoice's total is often rounded to whole crowns, so it may be off net + VAT by up to
+    // 50 haléř (lib/haulierInvoiceRules GROSS_ROUNDING_CENTS, which also keeps an EUR one to the cent).
+    check("trucking_haulier_invoice_gross_check", sql`abs(${table.totalGross} - ${table.totalNet} - ${table.vatAmount}) <= 0.50`),
     // Payment is never approved while blocked (ručení za DPH): an approved invoice has no block reason.
     check("trucking_haulier_invoice_approved_check", sql`${table.status} <> 'APPROVED' OR (${table.approvedAt} IS NOT NULL AND ${table.blockReasons} = '[]'::jsonb)`),
     check("trucking_haulier_invoice_rejected_check", sql`(${table.status} = 'REJECTED') = (${table.rejectedAt} IS NOT NULL)`),

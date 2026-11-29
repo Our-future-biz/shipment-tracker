@@ -1,8 +1,8 @@
 "use client";
 
-import { api, apiErrorMessage } from "@/lib/api";
+import { apiErrorMessage } from "@/lib/api";
 import { useToast } from "@/lib/toast";
-import type { TripDetail } from "@/hooks/useTruckingConsignments";
+import { fetchTransportOrderCopy, type TripDetail } from "@/hooks/useTruckingConsignments";
 import { HINT, LINK } from "@/styles/ui";
 import { savePdf } from "../../_lib/pdfFile";
 import { orderCopyText } from "../../_lib/transportOrder";
@@ -14,8 +14,7 @@ export const TripOrderCopies = ({ trip }: { trip: TripDetail }) => {
   if (!trip.orderCopies.length) return null;
   const handleDownload = async (copyId: string, fileName: string) => {
     try {
-      const { file } = await api.trucking.truckingTransportOrderCopy(trip.id, copyId);
-      savePdf(file, fileName);
+      savePdf(await fetchTransportOrderCopy(trip.id, copyId), fileName);
     } catch (e) {
       toast.error(`Could not download it: ${apiErrorMessage(e)}`);
     }

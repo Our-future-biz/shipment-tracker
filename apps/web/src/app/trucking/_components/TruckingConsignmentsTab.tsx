@@ -38,8 +38,6 @@ import { LOADING_TEXT, byNumber, byText, dash, place, pragueDate } from "../_lib
 import { TERMS } from "../_lib/glossary";
 import { WORKLIST_PAGE } from "../_lib/tabs";
 
-/** Consignments per page from the server (Owl Council 3, T4); the grid pages them on screen. */
-
 const STATUSES = Object.keys(CONSIGNMENT_STATUS_CHIP) as ConsignmentStatus[];
 const stop = (e: React.MouseEvent) => e.stopPropagation();
 

@@ -8,7 +8,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
 import { EMPTY, HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { formatMoney } from "../_lib/tariffs";
-import { accrualInvoiceText, monthOptions, percentText, stateTotals, weekLabel } from "../_lib/monthEnd";
+import { accrualCarriedText, accrualInvoiceText, accrualScopeText, monthOptions, percentText, stateTotals, weekLabel } from "../_lib/monthEnd";
 import { ReportCard } from "./ReportCard";
 
 const czk = (n: number) => formatMoney(n, "CZK");
@@ -35,9 +35,9 @@ export const ReportMonthEndSection = () => {
         {m && (
           <div className="flex flex-col gap-3">
             <p className={`m-0 ${HINT}`}>
-              Trips and partner deliveries done by {formatDate(m.monthEnd)} — delivered, or cancelled with a charge — whose haulier invoice is not in the books yet: none is in, or
-              it waits for its approval or for the export to Pohoda. At what the haulier will invoice. This is the haulier accrual: Accounts Payable → Expected lists the same
-              costs marked Trucking and leaves them out of its total.
+              {accrualScopeText(formatDate(m.monthEnd))}, whose haulier invoice is not in the books yet: none is in, or it waits for its approval or for the export to Pohoda. At
+              what the haulier will invoice. An LTL run is one row with the consignments and jobs it carried. This is the haulier accrual: Accounts Payable → Expected lists the
+              same costs marked Trucking and leaves them out of its total.
             </p>
             {m.accruals.length === 0 ? (
               <p className={`m-0 text-[13px] ${EMPTY}`}>Nothing to accrue.</p>
@@ -49,7 +49,7 @@ export const ReportMonthEndSection = () => {
                       <th className={TH}>Trip</th>
                       <th className={TH}>Haulier</th>
                       <th className={TH}>Done</th>
-                      <th className={TH}>Consignment · job</th>
+                      <th className={TH}>Consignments · jobs</th>
                       <th className={TH}>Haulier invoice</th>
                       <th className={`${TH} !text-right`}>To accrue</th>
                       <th className={`${TH} !text-right`}>CZK</th>
@@ -71,7 +71,7 @@ export const ReportMonthEndSection = () => {
                         <td className={TD}>{a.haulierName || "—"}</td>
                         <td className={`${TD} tabular-nums whitespace-nowrap`}>{formatDate(a.doneOn)}</td>
                         <td className={TD}>
-                          <span className={REF}>{a.consignmentRef}</span> · {a.jobNumber}
+                          <span className={REF}>{accrualCarriedText(a)}</span>
                           {a.internal && <span className={`ml-1 ${HINT}`}>(internal)</span>}
                         </td>
                         <td className={`${TD} whitespace-nowrap ${a.invoice ? "text-amber-700" : "text-slate-500"}`}>{accrualInvoiceText(a.invoice)}</td>

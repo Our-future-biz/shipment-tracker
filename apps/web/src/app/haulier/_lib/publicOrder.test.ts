@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DELIVERED_AT_NEEDED, PUBLIC_STATUS, canRespond, canUploadPod, deliveredAtToSend, podFormProblem, podProblem, podWordProblem, pragueTimeNote, respondProblem, confirmDraftOf, confirmRequest, confirmProblem } from "./publicOrder";
+import { DELIVERED_AT_NEEDED, PUBLIC_STATUS, canRespond, canUploadPod, deliveredAtToSend, podFormProblem, podProblem, podWordProblem, pragueTimeNote, respondProblem, confirmDraftOf, confirmRequest, confirmProblem, confirmBegun } from "./publicOrder";
 
 describe("haulier page", () => {
   it("names every status in Czech and English", () => {
@@ -99,5 +99,16 @@ describe("Test Council fix step 3: what the haulier's Confirm carries", () => {
     expect(confirmRequest(full, { conditions: { version: 2 }, sentAt: "2026-10-14T08:00:00.000Z" })).toMatchObject({ tractorPlate: "1AB2345", acceptConditions: true, conditionsVersion: 2, orderSentAt: "2026-10-14T08:00:00.000Z" });
     const plain = confirmRequest(full, { conditions: null, sentAt: null });
     expect("conditionsVersion" in plain || "orderSentAt" in plain).toBe(false);
+  });
+});
+
+describe("why Confirm is off, said once the haulier has begun", () => {
+  it("is said with \"not known yet\" ticked and the conditions not accepted", () => {
+    const empty = confirmDraftOf({ tractorPlate: "", trailerPlate: "", driverName: "", driverPhone: "" });
+    expect(confirmBegun(empty)).toBe(false);
+    const later = { ...empty, vehicleLater: true };
+    expect(confirmBegun(later)).toBe(true);
+    expect(confirmProblem(later, { version: 2 })?.en).toBe("Accept our carrier conditions.");
+    expect(confirmBegun({ ...empty, driverName: "Jan" })).toBe(true);
   });
 });

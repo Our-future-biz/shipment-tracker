@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  mobileHint,
+  mobileToSave,
   LINK_SHOWN_ONCE,
   PIN_EXPLANATION,
   RECORDED_AS_SENT,
@@ -160,5 +162,23 @@ describe("what the trip says of our carrier conditions (Test Council S10-03)", (
     expect(conditionsLine(byUser, 0, at)).toBe("");
     expect(conditionsLine({ conditionsAccepted: null, transportOrder: { confirmedAt: null, confirmedVia: null } }, 2, at)).toBe("");
     expect(conditionsLine({ conditionsAccepted: null, transportOrder: null }, 2, at)).toBe("");
+  });
+});
+
+describe("the sender's mobile on the order (Owl Council 3, M7)", () => {
+  it("saves what was typed when it is new, and nothing when it is the saved one", () => {
+    expect(mobileToSave(null, "+420 777 123 456", true)).toBeNull();
+    expect(mobileToSave("+420 777 123 456 ", "+420 777 123 456", true)).toBeNull();
+    expect(mobileToSave("+420 602 000 111", "+420 777 123 456", true)).toBe("+420 602 000 111");
+    expect(mobileToSave("", "+420 777 123 456", true)).toBe("");
+  });
+
+  it("saves a mobile typed while the saved one could not be read, never an empty box", () => {
+    expect(mobileToSave("+420 602 000 111", "", false)).toBe("+420 602 000 111");
+    expect(mobileToSave("  ", "", false)).toBeNull();
+    expect(mobileToSave(null, "", false)).toBeNull();
+    expect(mobileHint("", true)).toMatch(/could not be read just now/);
+    expect(mobileHint("", false)).toBe("Without it the haulier gets only your name and e-mail");
+    expect(mobileHint("+420 602 000 111", true)).toMatch(/^Printed with your name/);
   });
 });

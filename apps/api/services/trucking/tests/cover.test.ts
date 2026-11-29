@@ -56,6 +56,25 @@ describe("the cover on the pick-up day, and without a rate", () => {
     expect(coverRefusal(tripCover([{ amount: null, currency: "CZK" }], limit, null, null, "2026-11-30"), "Bravo")).toBeNull();
   });
 
+  it("a release given against a cover does not outlive it: the insurance ending before the pick-up, or a lower limit, holds the order again", () => {
+    // Released for goods of 4M CZK above a cover of 3M CZK (the haulier bought extra cover for the load).
+    const release = { at: "2026-11-27T10:00:00Z", by: "Jana", byUserId: null, reason: "Extra cover bought for this load", goodsCzk: 4_000_000, limitCzk: 3_000_000 };
+    const goods = [{ amount: 4_000_000, currency: "CZK" as const }];
+    expect(coverRefusal(tripCover(goods, limit, null, release), "Bravo")).toBeNull();
+    // The insurance then ends before the pick-up: a cover of nothing, never the one released against.
+    const ended = tripCover(goods, limit, null, release, "2026-11-30");
+    expect(ended).toMatchObject({ limitCzk: 0, released: null });
+    expect(coverRefusal(ended, "Bravo")).toMatch(/insurance ends on 2026-11-30/);
+    // A lower limit typed since: held again. A higher one: the release still stands.
+    expect(coverRefusal(tripCover(goods, { amount: 2_000_000, currency: "CZK" }, null, release), "Bravo")).toMatch(/worth more than/);
+    expect(coverRefusal(tripCover(goods, { amount: 3_500_000, currency: "CZK" }, null, release), "Bravo")).toBeNull();
+    // A EUR cover's CZK value moves with the ČNB rate: a day's move keeps the release, a cover cut does not.
+    const eur = { amount: 120_000, currency: "EUR" as const };
+    const eurRelease = { ...release, limitCzk: 3_000_000 };
+    expect(tripCover(goods, eur, 24.9, eurRelease).released).toEqual(eurRelease);
+    expect(tripCover(goods, { amount: 60_000, currency: "EUR" }, 25, eurRelease).released).toBeNull();
+  });
+
   it("without a ČNB rate it promises no release a manager cannot give", () => {
     const text = coverRefusal(tripCover([{ amount: 50_000, currency: "EUR" }], limit, null, null), "Bravo");
     expect(text).toBe("No ČNB rate to compare the goods value with Bravo's cargo cover: try again later");

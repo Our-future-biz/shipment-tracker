@@ -142,6 +142,26 @@ class TripRepository {
       .orderBy(desc(t.cancelledAt));
   }
 
+  /**
+   * The cancelled full trucks with charges recorded for one of these bookings (lib/tripCharges): what the haulier is paid
+   * for the cancellation and what the customer is charged count in the booking's margin, as in the Reports.
+   */
+  async chargedCancelledFor(companyId: string, consignmentIds: string[]): Promise<TruckingTripRecord[]> {
+    if (!consignmentIds.length) return [];
+    return db
+      .select()
+      .from(t)
+      .where(
+        and(
+          eq(t.companyId, companyId),
+          eq(t.kind, "FTL"),
+          isNotNull(t.cancelledAt),
+          isNull(t.deletedAt),
+          inArray(sql`${t.charges}->>'consignmentId'`, consignmentIds),
+        ),
+      );
+  }
+
   /** The trip row locked FOR UPDATE until the caller's transaction ends (its legs are about to change). */
   async lock(tx: Tx, companyId: string, id: string): Promise<TruckingTripRecord | null> {
     const [row] = await tx.select().from(t).where(and(eq(t.companyId, companyId), eq(t.id, id), isNull(t.deletedAt))).for("update");

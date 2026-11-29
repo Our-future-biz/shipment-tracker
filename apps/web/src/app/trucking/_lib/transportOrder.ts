@@ -62,6 +62,25 @@ export function parseRecipients(text: string): string[] {
 export const invalidRecipients = (list: readonly string[]) => list.filter((e) => !EMAIL.test(e));
 
 /** The file name a downloaded order is saved under when the server gives none. */
+/**
+ * The mobile to save before the order is made (Owl Council 3, M7) - the server prints the saved one - or null to save
+ * none. What was typed, when it is not the saved one; while the saved one could not be read (`loaded` false), what was
+ * typed all the same, unless the box is empty: that would wipe a mobile nobody saw.
+ */
+export function mobileToSave(typed: string | null, saved: string, loaded: boolean): string | null {
+  if (typed === null) return null;
+  const mobile = typed.trim();
+  if (!loaded) return mobile || null;
+  return mobile !== saved.trim() ? mobile : null;
+}
+
+/** What the mobile box says under it. */
+export function mobileHint(mobile: string, readFailed: boolean): string {
+  if (mobile) return "Printed with your name and e-mail as our contact, so the haulier can reach you; kept for your next orders";
+  if (readFailed) return "Your saved mobile could not be read just now: type it to have it printed and kept, or leave it empty to print the one saved before, if any";
+  return "Without it the haulier gets only your name and e-mail";
+}
+
 export const orderFileName = (orderNumber: string) => `${orderNumber || "transport-order"}.pdf`;
 
 /** The contact role of a supplier that takes the orders, as the supplier checks ask for it (supplierAttention.ts). */

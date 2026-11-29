@@ -204,6 +204,16 @@ vi.mock("../repositories/haulierInvoice.repository", () => {
         checkUnique();
         return row;
       }),
+      // As the SQL: the mark only while no export filed it, taken back only while it is the mark.
+      setPohodaByHand: vi.fn(async (_tx: unknown, _c: string, id: string, version: number, mark: { by: string; reason: string } | null) => {
+        const row = mem.invoices.find((i) => i.id === id);
+        if (!row || row.version !== version || row.status !== "APPROVED" || (mark ? !!row.pohodaExportedAt : !row.pohodaByHandBy)) return null;
+        const values = mark
+          ? { pohodaExportedAt: new Date(), pohodaExportId: null, pohodaByHandBy: mark.by, pohodaByHandReason: mark.reason }
+          : { pohodaExportedAt: null, pohodaExportId: null, pohodaByHandBy: null, pohodaByHandReason: null };
+        Object.assign(row, values, { version: row.version + 1 });
+        return row;
+      }),
       replaceLines: vi.fn(async (_tx: unknown, _c: string, invoiceId: string, lines: Record<string, unknown>[]) => {
         for (const l of linesOf(invoiceId)) Object.assign(l, { deletedAt: new Date(), live: false });
         const rows = addLines(invoiceId, lines);
@@ -260,7 +270,7 @@ vi.mock("../repositories/haulierInvoice.repository", () => {
 import { APIError } from "encore.dev/api";
 import { customers, fx, shipments } from "~encore/clients";
 import { APPROVE_NEEDS_PAPERS, COPY_NEEDED, DUZP_NEEDED } from "../lib/haulierInvoiceRules";
-import { haulierInvoiceService, TARGETS_CHANGED } from "../services/haulierInvoice.service";
+import { haulierInvoiceService, POHODA_MARK_CONFLICT, TARGETS_CHANGED } from "../services/haulierInvoice.service";
 import { haulierInvoiceRepository } from "../repositories/haulierInvoice.repository";
 import { setClaimsSource, noClaims, CLAIMS_UNREADABLE } from "../lib/haulierClaims";
 import { AMOUNTS_CORRECTED, CLAIMS_NOT_READ, FIGURES_CHANGED, FOUR_EYES } from "../lib/haulierInvoiceRules";
@@ -954,6 +964,56 @@ describe("no automatic approval after a bank-account change or a reprice (decisi
     expect(mem.invoices).toHaveLength(0);
   });
 
+  // Review of system-26: the trip's charges and extras are changed under the haulier's lock; a save and an approval read the
+  // trip again under that lock (in its transaction), so what changed in between is never matched on what was read before.
+  let restoreTrips: (() => void) | null = null;
+  afterEach(() => {
+    restoreTrips?.();
+    restoreTrips = null;
+  });
+  const underTheLock = async (change: (t: TripRow) => Record<string, unknown>) => {
+    const { tripRepository } = await import("../repositories/trip.repository");
+    const [findMany, find] = [vi.mocked(tripRepository.findMany).getMockImplementation()!, vi.mocked(tripRepository.find).getMockImplementation()!];
+    restoreTrips = () => {
+      vi.mocked(tripRepository.findMany).mockImplementation(findMany);
+      vi.mocked(tripRepository.find).mockImplementation(find);
+    };
+    const inTheTx = (reader: unknown) => (reader as { fake?: string } | undefined)?.fake === "tx";
+    vi.mocked(tripRepository.findMany).mockImplementation((async (_c: string, ids: string[], reader?: unknown) =>
+      mem.trips.filter((t) => ids.includes(t.id)).map((t) => (inTheTx(reader) && t.id === FTL ? { ...t, ...change(t) } : t))) as never);
+    vi.mocked(tripRepository.find).mockImplementation((async (_c: string, id: string, reader?: unknown) => {
+      const t = mem.trips.find((x) => x.id === id) ?? null;
+      return t && inTheTx(reader) && t.id === FTL ? { ...t, ...change(t) } : t;
+    }) as never);
+  };
+
+  it("refuses a save whose trip was cancelled meanwhile, though its cancellation charge is the price it was read with", async () => {
+    await underTheLock(() => ({
+      cancelledAt: new Date(),
+      status: "CANCELLED",
+      charges: { kind: "CANCELLED", haulier: { amount: 10000, currency: "CZK", amountCzk: 10000 }, customer: null, reason: "late", by: "J", at: "", consignmentId: "c", consignmentRef: "TCZ2026000001" },
+    }));
+    await expect(haulierInvoiceService.create(user, invoice())).rejects.toMatchObject({ code: "aborted", message: "The price of LCZ2026000001 was changed meanwhile. Reload and try again." });
+    expect(mem.invoices).toHaveLength(0);
+  });
+
+  it("refuses a save whose trip got an extra meanwhile: never approved on the price read before the haulier's lock", async () => {
+    await underTheLock(() => ({ extras: [{ exceptionId: randomUUID(), code: "WAITING_TIME", label: "Waiting time 95 min", amount: 500, currency: "CZK", by: "Jana", at: "" }] }));
+    await expect(haulierInvoiceService.create(user, invoice())).rejects.toMatchObject({ code: "aborted", message: expect.stringContaining("LCZ2026000001") });
+    expect(mem.invoices).toHaveLength(0);
+    expect(mem.outbox).toEqual([]);
+  });
+
+  it("refuses an approval whose trip's price changed after the save: the approval reads it in its own transaction, under the lock", async () => {
+    // A net total of 10,300 against 10,000 expected: it waits for a manager.
+    const held = await haulierInvoiceService.create(user, invoice({ totalNet: 10_300, vatAmount: 2_163, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 10_000, note: "" }] }));
+    expect(held.status).toBe("NEEDS_APPROVAL");
+    await underTheLock(() => ({ extras: [{ exceptionId: randomUUID(), code: "REDELIVERY", label: "Second delivery", amount: 500, currency: "CZK", by: "Jana", at: "" }] }));
+    await expect(haulierInvoiceService.approve(manager, held.id, "Fee agreed")).rejects.toMatchObject({ code: "failed_precondition", message: FIGURES_CHANGED });
+    expect(mem.invoices.find((i) => i.id === held.id)!.status).toBe("NEEDS_APPROVAL");
+    expect(mem.outbox).toEqual([]);
+  });
+
   it("removes the uploaded copy when the save is refused", async () => {
     const { truckingDocumentBucket } = await import("../storage/documentBucket");
     await haulierInvoiceService.create(user, invoice());
@@ -1212,6 +1272,42 @@ describe("claims in the job's claims file (Owl Council 3, D15)", () => {
     expect((await haulierInvoiceService.approve(manager, anew.id, "The haulier proved the damage was the shipper's: claim withdrawn")).status).toBe("APPROVED");
   });
 
+  // Review of system-26: one manager gave the claim up in the claims file and approved the full payment alone.
+  it("is never approved by the manager who gave the claim up in the claims file: another manager approves the full payment, and the page says so before the click", async () => {
+    const OTHER_MANAGER = { userID: "00000000-0000-0000-0000-000000000004", companyID: COMPANY, role: "manager" };
+    setClaimsSource({ claimsFor: async () => new Map([[FTL, { accepted: 0, open: 0, givenUp: 1500, givenUpBy: [M] }]]) });
+    const held = await haulierInvoiceService.create(user, invoice());
+    expect(held.status).toBe("NEEDS_APPROVAL");
+    const refusal = "You gave up the claim on LCZ2026000001 in the job's claims file: another manager approves its full payment";
+    expect((await haulierInvoiceService.get(manager, held.id)).permissions).toEqual({ canApprove: false, approveRefusal: refusal });
+    expect((await haulierInvoiceService.list(manager, {})).invoices.find((i) => i.id === held.id)!.permissions).toEqual({ canApprove: false, approveRefusal: refusal });
+    expect((await haulierInvoiceService.get(OTHER_MANAGER, held.id)).permissions).toEqual({ canApprove: true, approveRefusal: null });
+    await expect(haulierInvoiceService.approve(manager, held.id, "Claim withdrawn: pay in full")).rejects.toMatchObject({ code: "permission_denied", message: refusal });
+    expect(mem.invoices.find((i) => i.id === held.id)!.status).toBe("NEEDS_APPROVAL");
+    expect((await haulierInvoiceService.approve(OTHER_MANAGER, held.id, "Claim withdrawn: pay in full")).status).toBe("APPROVED");
+  });
+
+  it("says beside each invoice whether the reader may approve it, with the sentence the API would refuse them with", async () => {
+    const OTHER_MANAGER = { userID: "00000000-0000-0000-0000-000000000004", companyID: COMPANY, role: "manager" };
+    // A net total of 10,300 against 10,000 expected: it waits for a manager.
+    const held = await haulierInvoiceService.create(user, invoice({ totalNet: 10_300, vatAmount: 2_163, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 10_000, note: "" }] }));
+    expect(held.status).toBe("NEEDS_APPROVAL");
+    // Who entered it, a user, a manager who did not.
+    expect(held.permissions).toEqual({ canApprove: false, approveRefusal: "Only a manager can approve a haulier invoice" });
+    const entered = await haulierInvoiceService.create(manager, invoice({ invoiceNumber: "FV 2", totalNet: 1_200, vatAmount: 252, lines: [{ targetKind: "TRIP", targetId: LTL, invoiced: 1_200, note: "" }] }));
+    expect(entered.status).toBe("NEEDS_APPROVAL");
+    expect(entered.permissions).toEqual({ canApprove: false, approveRefusal: FOUR_EYES });
+    await expect(haulierInvoiceService.approve(manager, entered.id, "Fee agreed")).rejects.toMatchObject({ code: "permission_denied", message: FOUR_EYES });
+    expect((await haulierInvoiceService.get(manager, held.id)).permissions).toEqual({ canApprove: true, approveRefusal: null });
+    // Who last changed the haulier's bank accounts.
+    mem.profiles.set(H, profile({ bankAccountsChangedByUserId: M, bankAccountsChangedAt: new Date(Date.now() - 60 * 86_400_000) }));
+    expect((await haulierInvoiceService.get(manager, held.id)).permissions).toEqual({ canApprove: false, approveRefusal: FOUR_EYES });
+    expect((await haulierInvoiceService.get(OTHER_MANAGER, held.id)).permissions.canApprove).toBe(true);
+    // Approved: nothing is left to approve.
+    const approved = await haulierInvoiceService.approve(OTHER_MANAGER, held.id, "Fee agreed");
+    expect(approved.permissions).toEqual({ canApprove: false, approveRefusal: null });
+  });
+
   it("a claim lowered in the claims file: the invoice less what is still accepted waits for a manager too (Test Council S7-02)", async () => {
     setClaimsSource({ claimsFor: async () => new Map([[FTL, { accepted: 0.01, open: 0, givenUp: 1499.99 }]]) });
     const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 9999.99, vatAmount: 2100, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 9999.99, note: "" }] }));
@@ -1333,6 +1429,45 @@ describe("credit notes (Owl Council 3, F4 · H4 · F7)", () => {
     // The invoice owes nothing back now and lists its credit note.
     const after = await haulierInvoiceService.get(manager, inv.id);
     expect(after).toMatchObject({ creditOwed: [], payReasons: [], creditNotes: [{ id: cn.id, invoiceNumber: "DOB-7", status: "APPROVED", totalNet: 1500, currency: "CZK" }] });
+  });
+
+  // Review of system-26: "Check again" on a credit note made the manager who pressed it one of its savers.
+  it("Check again on a credit note leaves the manager free to approve it; an amount corrected after its first save never approves itself", async () => {
+    const inv = await approvedThenClaimed();
+    // 400 back against 1,500 owed: it waits for a manager.
+    const body = credit({ totalNet: 400, vatAmount: 84, totalGross: 484, lines: [{ targetKind: "TRIP" as const, targetId: FTL, invoiced: 400, note: "Toll charged twice" }] });
+    const cn = await haulierInvoiceService.createCreditNote(user, inv.id, body);
+    expect(cn.status).toBe("NEEDS_APPROVAL");
+    // What the web's "Check again" sends: the document as it is, no file.
+    const { fileName: _f, fileBase64: _b, ...asItIs } = body;
+    const resave = (over: object, version: number) =>
+      haulierInvoiceService.update(manager, cn.id, { ...asItIs, haulierCustomerId: H, dueDate: null, receivedOn: cn.receivedOn, currency: "CZK", bankAccount: inv.bankAccount, version, ...over } as never);
+    const again = await resave({}, cn.version);
+    expect(mem.invoices.find((i) => i.id === cn.id)!.enteredByUserIds).toEqual([U]);
+    expect(again.permissions).toEqual({ canApprove: true, approveRefusal: null });
+    expect((await haulierInvoiceService.approve(manager, cn.id, "Toll was charged twice")).status).toBe("APPROVED");
+
+    // Another one, its amount corrected to the exact credit owed after it was saved: held, and the corrector is a saver.
+    const second = await haulierInvoiceService.createCreditNote(user, inv.id, credit({ invoiceNumber: "DOB-8", totalNet: 1_000, vatAmount: 210, totalGross: 1_210, lines: [{ targetKind: "TRIP" as const, targetId: FTL, invoiced: 1_000, note: "" }] }));
+    expect(second.status).toBe("NEEDS_APPROVAL");
+    const corrected = await haulierInvoiceService.update(manager, second.id, {
+      invoiceNumber: "DOB-8", issueDate: "2026-10-20", duzp: "2026-10-20", totalNet: 1_100, vatAmount: 231, totalGross: 1_331,
+      lines: [{ targetKind: "TRIP" as const, targetId: FTL, invoiced: 1_100, note: "" }],
+      haulierCustomerId: H, dueDate: null, receivedOn: second.receivedOn, currency: "CZK", bankAccount: inv.bankAccount, version: second.version,
+    } as never);
+    expect(corrected).toMatchObject({ status: "NEEDS_APPROVAL", difference: 0 });
+    expect(corrected.holdReasons).toContain(AMOUNTS_CORRECTED);
+    expect(corrected.permissions).toEqual({ canApprove: false, approveRefusal: FOUR_EYES });
+  });
+
+  // The web offers Edit… on a credit note held for "Enter the DUZP first": the DUZP is added to the open note afterwards.
+  it("an open credit note is saved again with its DUZP added afterwards, and then approves itself on an exact match", async () => {
+    const inv = await approvedThenClaimed();
+    const cn = await haulierInvoiceService.createCreditNote(user, inv.id, credit({ duzp: null }));
+    expect(cn).toMatchObject({ status: "NEEDS_APPROVAL", holdReasons: [DUZP_NEEDED] });
+    const { fileName: _f, fileBase64: _b, ...rest } = credit();
+    const saved = await haulierInvoiceService.update(manager, cn.id, { ...rest, duzp: "2026-10-20", haulierCustomerId: H, dueDate: null, receivedOn: cn.receivedOn, currency: "CZK", bankAccount: inv.bankAccount, version: cn.version } as never);
+    expect(saved).toMatchObject({ status: "APPROVED", duzp: "2026-10-20", holdReasons: [] });
   });
 
   it("is entered only against an approved invoice, and gives back only on its trips, never more than the line still holds", async () => {
@@ -1632,6 +1767,23 @@ describe("Test Council fix step 2: paying the haulier", () => {
     Object.assign(mem.invoices[0]!, { pohodaExportedAt: new Date(), pohodaByHandBy: null });
     await expect(haulierInvoiceService.pohodaByHand(manager, inv.id, true, "Booked by hand")).rejects.toMatchObject({ message: "It went to Pohoda in an export already" });
     await expect(haulierInvoiceService.pohodaByHand(manager, inv.id, false, "Take it back")).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
+  // Review of system-26: an export does not give the document a new version, so the mark could write over its filing.
+  it("never marks a document an export filed in the same moment: the export's mark stays, the manager is told to look again", async () => {
+    const open = await haulierInvoiceService.create(user, invoice({ totalNet: 10_300, vatAmount: 2_163, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 10_000, note: "" }] }));
+    const inv = await haulierInvoiceService.approve(manager, open.id, "Fee agreed");
+    const exportId = randomUUID();
+    const filedAt = new Date("2026-11-02T08:00:00Z");
+    // The export files it while the manager's mark is on its way (after the mark's checks, before its write).
+    const { userName } = await import("../lib/users");
+    vi.mocked(userName).mockImplementationOnce(async () => {
+      Object.assign(mem.invoices.find((i) => i.id === inv.id)!, { pohodaExportId: exportId, pohodaExportedAt: filedAt });
+      return "Jana Nováková";
+    });
+    await expect(haulierInvoiceService.pohodaByHand(manager, inv.id, true, "Booked by hand")).rejects.toMatchObject({ code: "aborted", message: POHODA_MARK_CONFLICT });
+    expect(mem.invoices.find((i) => i.id === inv.id)).toMatchObject({ pohodaExportId: exportId, pohodaExportedAt: filedAt });
+    expect(mem.invoices.find((i) => i.id === inv.id)!.pohodaByHandBy ?? null).toBeNull();
   });
 
   it("S10-02: a sanctions hit found after the approval says Do not pay yet and stops Mark paid; a screening that cannot be read stops Mark paid only", async () => {

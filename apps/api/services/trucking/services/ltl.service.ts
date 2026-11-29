@@ -114,6 +114,12 @@ const ymd = (v: unknown, what: string): string => {
   return v;
 };
 
+/** A truck leaving our warehouse carries only goods its gate-in was stamped for (cancelled ones stay behind). */
+function assertGatedIn(consignments: TruckingConsignmentRecord[]): void {
+  const notIn = consignments.filter((c) => !c.cancelledAt && !c.gateInAt).map((c) => c.ref);
+  if (notIn.length) throw APIError.failedPrecondition(`The truck cannot leave before our warehouse stamps the gate-in of ${notIn.join(", ")}`);
+}
+
 /** The two ends a leg is rated between: our warehouse as it is set now for the hub's end. */
 function ratedEnds(l: TruckingLegRecord, hub: HubAddress): { from: string; to: string } {
   const hubPc = hubIsSet(hub) ? hub.postcode : "";
@@ -610,11 +616,10 @@ class LtlService {
     if (departed && !trip.orderSentAt) throw APIError.failedPrecondition("Send the transport order first");
     if (!departed && !trip.departedAt) throw APIError.failedPrecondition("Stamp the departure first");
     // A line haul or delivery run carries goods out of our warehouse: they must have passed its gate-in.
-    if (departed && trip.kind !== "PICKUP_RUN") {
+    const leavesWarehouse = departed && trip.kind !== "PICKUP_RUN";
+    if (leavesWarehouse) {
       const legs = await legRepository.forTrips(companyId, [trip.id]);
-      const consignments = await consignmentRepository.findMany(companyId, [...new Set(legs.map((l) => l.consignmentId))]);
-      const notIn = consignments.filter((c) => !c.cancelledAt && !c.gateInAt).map((c) => c.ref);
-      if (notIn.length) throw APIError.failedPrecondition(`The truck cannot leave before our warehouse stamps the gate-in of ${notIn.join(", ")}`);
+      assertGatedIn(await consignmentRepository.findMany(companyId, [...new Set(legs.map((l) => l.consignmentId))]));
     }
     const time = stampTime(at, new Date());
     if (!departed && trip.departedAt && time < trip.departedAt) throw bad(`The arrival cannot be before the departure (${stampText(trip.departedAt)})`);
@@ -624,9 +629,13 @@ class LtlService {
 
     await inTx(async (tx) => {
       // The run's consignments, then the trip (the one lock order, services/lockOrder.ts): an arrival stamps their pick-ups.
-      const locked = (await lockTripCargo(tx, companyId, [trip.id])).trips[0];
+      const cargo = await lockTripCargo(tx, companyId, [trip.id]);
+      const locked = cargo.trips[0];
       if (!locked || locked.cancelledAt) throw APIError.aborted(TRIP_CONFLICT);
       if (departed ? locked.departedAt : locked.arrivedAt) throw APIError.alreadyExists("Already stamped");
+      // Asked again of the consignments as the lock returns them: since the check above our warehouse may have
+      // voided a gate-in, or a leg come onto the trip.
+      if (leavesWarehouse) assertGatedIn(cargo.consignments);
       const values = departed ? { departedAt: time, departedBy: by } : { arrivedAt: time, arrivedBy: by };
       await tripRepository.update(tx, companyId, trip.id, { ...values, status: ltlTripStatus({ ...locked, ...values }) }, { live: true });
       const legs = await legRepository.forTrips(companyId, [trip.id], tx);

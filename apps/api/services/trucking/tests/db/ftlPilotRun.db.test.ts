@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, asc, eq } from "drizzle-orm";
 
 // The scripted FTL run before the Trucking pilot goes live (Owl Council 3, step 8, T7): one full-truck
@@ -102,6 +102,17 @@ vi.mock("~encore/clients", () => others.clients);
 // The races below run several rounds each.
 vi.setConfig({ testTimeout: 30_000 });
 
+// The day the run is played on, pinned (Test Council review 26, B9): the booking's day, the link's 30 days and the
+// TCZ / LCZ year were each read from the clock at another moment, so a run across midnight - or New Year's Eve -
+// failed for no fault of the code. The clock runs on from here; the database's own clock is not moved, and nothing
+// below compares the two (what the outbox has due is the database's own question).
+const RUN_AT = new Date("2026-12-02T09:00:00.000Z");
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+  vi.setSystemTime(RUN_AT);
+});
+afterAll(() => vi.useRealTimers());
+
 import { db, SAME_MOMENT } from "../../db/db";
 import {
   truckingConsignmentTable,
@@ -113,7 +124,7 @@ import {
 import { truckingEventTable } from "../../schemas/truckingEvent.schema";
 import { truckingOutboxTable } from "../../schemas/truckingOutbox.schema";
 import { truckingHaulierInvoiceLineTable, truckingHaulierInvoiceTable } from "../../schemas/haulierInvoice.schema";
-import { consignmentService, type ConsignmentCreateInput } from "../../services/consignment.service";
+import { consignmentService, type ConsignmentCreateInput, type ConsignmentUpdateInput } from "../../services/consignment.service";
 import { consignmentRepository } from "../../repositories/consignment.repository";
 import { tripService } from "../../services/trip.service";
 import { transportOrderService } from "../../services/transportOrder.service";
@@ -121,7 +132,10 @@ import { publicOrderService } from "../../services/publicOrder.service";
 import { haulierInvoiceService } from "../../services/haulierInvoice.service";
 import { haulierService } from "../../services/haulier.service";
 import { settingsService } from "../../services/settings.service";
-import { formatTruckingRef, truckingRefYear } from "../../lib/consignmentRules";
+import { exceptionService } from "../../services/exception.service";
+import { haulierInvoiceRepository } from "../../repositories/haulierInvoice.repository";
+import { formatTruckingRef, ORDER_CHANGED_SEND_FIRST, truckingRefYear } from "../../lib/consignmentRules";
+import { printedUnloadBy } from "../../lib/truckingDocs";
 import { hashToken } from "../../lib/haulierToken";
 import { addDays, businessDay } from "../../../../lib/businessDate";
 import type { Actor } from "../../../../lib/rbac";
@@ -243,6 +257,11 @@ const confirmOnLink = {
   driverPhone: "+421 905 123 456",
   acceptConditions: true,
 };
+
+/** A delivery window on `day` (Prague 09:00 - 13:00 in winter): what an edit of the unloading window sends. */
+const windowOn = (day: string) => stop({ name: "Beta Stavby a.s.", street: "Vídeňská 5", postcode: "602 00", city: "Brno", reference: "", windowFrom: `${day}T08:00:00.000Z`, windowTo: `${day}T12:00:00.000Z` });
+/** A change of the trip's truck that names no driver or plates (TripUpdateInput without the vehicle and version). */
+const noDriver = { tractorPlate: "", trailerPlate: "", driverName: "", driverPhone: "" };
 
 /** The haulier's link token, as the order prints it (only its hash is kept). */
 const tokenOf = (link: string | null) => link!.split("/").pop()!;
@@ -403,15 +422,13 @@ describe("the scripted FTL day, end to end", () => {
     expect(answer[0]).toMatchObject({ byUserId: null, byName: "Peter Novák (haulier)" });
     // The driver's name and phone stay out of the history (C9).
     expect(JSON.stringify(answer[0])).not.toContain("905 123 456");
-    // The job's timeline and plate are owed as the service identity. The link's answer does not send
-    // them at once (publicOrder.service respond has no deliverDue): they are due now and go out with the
-    // next delivery - the outbox timer, or the pick-up below.
+    // The job's timeline and plate are owed as the service identity, and sent straight after the answer, as a
+    // stamp in the app is (Test Council review 26, B5: they used to wait for the outbox timer).
     const owed = (await outboxOf(consignmentId)).slice(3);
     expect(sameTx(owed.map((x) => [x.kind, x.status, x.actingUserId]))).toEqual([
-      ["plate", "pending", others.SERVICE_USER],
-      ["stamp", "pending", others.SERVICE_USER],
+      ["plate", "sent", others.SERVICE_USER],
+      ["stamp", "sent", others.SERVICE_USER],
     ]);
-    expect(owed.every((x) => x.nextAttemptAt.getTime() <= Date.now())).toBe(true);
     expect(owed.find((x) => x.kind === "plate")!.payload).toEqual({ plateNumber: "BA123XY" });
     expect(owed.find((x) => x.kind === "stamp")!.payload).toMatchObject({ stamp: "confirmed" });
   });
@@ -751,6 +768,166 @@ describe("a stamp on the haulier's link and one in the app at the same moment", 
       expect([cancel.status, swap.status]).toContain("fulfilled");
       expect((await tripRow(tripId)).status).toBe("CANCELLED");
     }
+  });
+
+  it("the dispatcher's Confirmed stamp and a change of the truck at the same moment: never a deadlock, and never a confirmation standing on an order to be sent again", async () => {
+    const w = world();
+    const haulierId = await approvedHaulier(w);
+    for (const ms of [...STAGGER_MS, ...STAGGER_MS]) {
+      const { consignmentId, tripId } = await ordered(w, haulierId);
+      const { version } = await tripRow(tripId);
+      const [stamp, truck] = await Promise.allSettled([
+        consignmentService.stamp(w.dispatcher, consignmentId, "confirmed", null),
+        after(ms, () => tripService.update(w.dispatcher, tripId, { ...noDriver, vehicleTypeCode: "tautliner_136", version })),
+      ]);
+      never40P01(stamp, truck);
+      expect([stamp.status, truck.status]).toContain("fulfilled");
+      const trip = await tripRow(tripId);
+      if (trip.orderChangedAt) {
+        expect(trip.confirmedAt).toBeNull();
+        expect((await consignmentRow(consignmentId)).confirmedAt).toBeNull();
+      }
+    }
+  });
+});
+
+// ---- decided from the rows the lock returns (Test Council review 26, B1 · B2) --------------------------------------
+// services/lockOrder.ts: "work out the new status from the rows the lock returns, not from a copy read before the
+// transaction". Each case lets the other change commit at the one moment that matters - after this transaction read
+// its copy, before it takes its first lock - by running it to its end from inside that first lock call. On the
+// database, as only the database shows what a waiting transaction sees once it has the lock.
+
+/** Runs `other` to its commit the next time a job's consignments are locked (lockJob), then lets that lock go on. */
+function landsBeforeJobLock(other: () => Promise<unknown>) {
+  const real = consignmentRepository.forShipmentLocked.bind(consignmentRepository);
+  return vi.spyOn(consignmentRepository, "forShipmentLocked").mockImplementationOnce(async (...args) => {
+    await other();
+    return real(...args);
+  });
+}
+
+describe("decided from the rows the lock returns, not the copy read before (Test Council review 26)", () => {
+  it("an edit that commits while the transport order is checked and printed turns the send back; sent again, the order prints the edit", async () => {
+    const w = world();
+    const haulierId = await approvedHaulier(w);
+    const booked = await consignmentService.create(w.dispatcher, booking(w));
+    const { trip } = await tripService.createFtl(w.dispatcher, { consignmentId: booked.id, haulierCustomerId: haulierId, vehicleTypeCode: null, price: agreedBuy });
+    const before = await consignmentRow(booked.id);
+    const day = before.promisedDate!;
+    // What the Edit dialog sends with the unloading window given (Test Council S8-04: one agreed with the consignee).
+    const { quoteNumber, serviceLevel, pickupDate, pickupTime, pickup, load: cargo, price } = booking(w);
+    const edit: ConsignmentUpdateInput = { quoteNumber, serviceLevel, pickupDate, pickupTime, pickup, delivery: windowOn(day), load: cargo, price, version: before.version, reprice: false };
+    const spy = landsBeforeJobLock(() => consignmentService.update(w.dispatcher, booked.id, edit));
+    try {
+      await expect(transportOrderService.send(w.dispatcher, trip.id, { pickupPin: null, language: "both", to: [], note: "" })).rejects.toMatchObject({
+        code: "aborted",
+        message: "The consignment was changed by someone else. Reload and try again.",
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    const edited = await consignmentRow(booked.id);
+    expect(edited.delivery.windowTo).toBe(`${day}T12:00:00.000Z`);
+    expect(await tripRow(trip.id)).toMatchObject({ orderSentAt: null, orderCopies: [] });
+    expect((await eventsOf(booked.id)).filter((x) => x.kind === "transport_order_sent")).toEqual([]);
+    expect(await db.select().from(truckingHaulierLinkTable).where(eq(truckingHaulierLinkTable.tripId, trip.id))).toEqual([]);
+
+    // Reloaded and sent again: the order is the one the consignment now reads.
+    await transportOrderService.send(w.dispatcher, trip.id, { pickupPin: null, language: "both", to: [], note: "" });
+    expect((await tripRow(trip.id)).orderCopies.at(-1)).toMatchObject({ ...printedUnloadBy(edited.delivery, edited) });
+  });
+
+  it("a change of the truck that commits while the Confirmed stamp waits for the job: the stamp is refused, the order stays to be sent again", async () => {
+    const w = world();
+    const haulierId = await approvedHaulier(w);
+    const { consignmentId, tripId } = await ordered(w, haulierId);
+    const { version } = await tripRow(tripId);
+    const spy = landsBeforeJobLock(() => tripService.update(w.dispatcher, tripId, { ...noDriver, vehicleTypeCode: "tautliner_136", version }));
+    try {
+      await expect(consignmentService.stamp(w.dispatcher, consignmentId, "confirmed", null)).rejects.toMatchObject({ code: "failed_precondition", message: ORDER_CHANGED_SEND_FIRST });
+    } finally {
+      spy.mockRestore();
+    }
+    const trip = await tripRow(tripId);
+    expect(trip).toMatchObject({ vehicleTypeCode: "tautliner_136", confirmedAt: null, status: "ORDERED" });
+    expect(trip.orderChangedAt).not.toBeNull();
+    expect(await consignmentRow(consignmentId)).toMatchObject({ confirmedAt: null, status: "ORDERED" });
+  });
+
+  it("a POD stamped while the last exception's close waits for the job: the close finds it and the job goes to Billing", async () => {
+    const w = world();
+    const haulierId = await approvedHaulier(w);
+    const { consignmentId } = await ordered(w, haulierId);
+    await consignmentService.stamp(w.dispatcher, consignmentId, "pickedUp", null);
+    await consignmentService.stamp(w.dispatcher, consignmentId, "delivered", null);
+    const damage = await exceptionService.create(w.dispatcher, consignmentId, {
+      kind: "DAMAGE",
+      failedReason: null,
+      cause: "HAULIER",
+      description: "One pallet wrap torn",
+      pieces: 1,
+      waitingMinutes: null,
+      amount: null,
+      currency: null,
+      legId: null,
+    });
+    await exceptionService.decide(w.manager, damage.id, { decision: "ABSORB", cause: null, amount: null, currency: null, reason: "Nothing broken inside" });
+    const spy = landsBeforeJobLock(() =>
+      consignmentService.stamp(w.manager, consignmentId, "podReceived", null, { condition: "CLEAN", reason: "Paper CMR kept in the office" }),
+    );
+    try {
+      await exceptionService.close(w.dispatcher, damage.id, "");
+    } finally {
+      spy.mockRestore();
+    }
+    const row = await consignmentRow(consignmentId);
+    expect(row.status).toBe("READY_TO_BILL");
+    expect(row.readyToBillAt).not.toBeNull();
+    expect((await outboxOf(consignmentId)).filter((x) => x.kind === "billing")).toHaveLength(1);
+  });
+
+  it("a haulier invoice entered for a cancelled trip after the charges' check, before their transaction: the haulier's charge stays what the invoice is matched against", async () => {
+    const w = world();
+    const haulierId = await approvedHaulier(w);
+    const { tripId } = await ordered(w, haulierId);
+    await tripService.cancel(w.dispatcher, tripId, "The customer called it off", "CUSTOMER");
+    const charges = (amount: number) => ({ haulier: { amount, currency: "CZK" as const }, customer: { amount: 3_500, currency: "CZK" as const }, reason: "Cancelled the evening before loading" });
+    await tripService.setCharges(w.manager, tripId, { ...charges(3_000), version: (await tripRow(tripId)).version });
+    const invoice = () =>
+      haulierInvoiceService.create(w.dispatcher, {
+        haulierCustomerId: haulierId,
+        invoiceNumber: "FV 2026/0077",
+        issueDate: today(),
+        dueDate: null,
+        receivedOn: today(),
+        duzp: today(),
+        currency: "CZK",
+        totalNet: 3_000,
+        vatAmount: 0,
+        totalGross: 3_000,
+        bankAccount: IBAN,
+        fileName: "FV-2026-0077.pdf",
+        fileBase64: PDF,
+        lines: [{ targetKind: "TRIP", targetId: tripId, invoiced: 3_000, note: "" }],
+      });
+    // The change's own check finds the trip on no invoice; the invoice commits right after it.
+    const realUses = haulierInvoiceRepository.targetUses.bind(haulierInvoiceRepository);
+    const spy = vi.spyOn(haulierInvoiceRepository, "targetUses").mockImplementationOnce(async (...args) => {
+      const seen = await realUses(...args);
+      await invoice();
+      return seen;
+    });
+    try {
+      await expect(tripService.setCharges(w.manager, tripId, { ...charges(2_000), version: (await tripRow(tripId)).version })).rejects.toMatchObject({
+        code: "failed_precondition",
+        message: "The trip is on haulier invoice FV 2026/0077: the haulier's charge can no longer change",
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await tripRow(tripId)).charges).toMatchObject({ haulier: { amount: 3_000 } });
+    const [line] = await db.select().from(truckingHaulierInvoiceLineTable).where(eq(truckingHaulierInvoiceLineTable.targetId, tripId));
+    expect(line).toMatchObject({ targetKind: "TRIP", expected: 3_000, invoiced: 3_000 });
   });
 });
 

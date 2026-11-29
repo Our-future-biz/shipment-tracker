@@ -460,6 +460,26 @@ describe("confirm or reject, once (trips only)", () => {
     await expect(portalOrderService.respond(eva, t.id, { action: "REJECT", reason: "No truck" })).rejects.toMatchObject({ code: "failed_precondition", message: "This transport order was already answered" });
   });
 
+  it("an LTL run that left while the haulier's Confirm waited stays in transit: worked out from the trip its lock returns (Test Council review 26)", async () => {
+    const { trip: t } = await run("PICKUP_RUN", [await ltl()]);
+    // The departure lands between the portal's read of the trip and the answer's transaction.
+    vi.mocked(customers._internalScreeningOf).mockImplementationOnce(async ({ customerIds }) => {
+      Object.assign(tripOf(t.id), { departedAt: new Date("2026-10-15T07:59:00Z"), departedBy: "Jana Nováková", status: "IN_TRANSIT" });
+      return { parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) } as never;
+    });
+    await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" });
+    expect(tripOf(t.id)).toMatchObject({ status: "IN_TRANSIT", confirmedVia: "LINK", confirmedBy: "Eva Malá (haulier)" });
+  });
+
+  it("sends the job its 'Haulier confirmed' and the truck's plate straight after the Confirm, as a stamp in the app is sent", async () => {
+    const { deliverDue } = await import("../services/truckingOutbox.service");
+    const { trip: t, c } = await ftl();
+    await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" });
+    expect(outboxOf("stamp")).toHaveLength(1);
+    expect(deliverDue).toHaveBeenCalledWith(c.id);
+    expect(vi.mocked(deliverDue).mock.invocationCallOrder[0]!).toBeGreaterThan(vi.mocked(tripRepository.update).mock.invocationCallOrder.at(-1)!);
+  });
+
   it("rejects an LTL run with the reason (required); no stamp after a rejection", async () => {
     const { trip: t } = await run("DELIVERY_RUN", [await ltl()]);
     await expect(portalOrderService.respond(eva, t.id, { action: "REJECT", reason: " " })).rejects.toMatchObject({ code: "invalid_argument" });
@@ -674,7 +694,11 @@ describe("the transport order PDF", () => {
     const doc = vi.mocked(buildTransportOrderPdf).mock.calls[0]![0];
     expect(doc).toMatchObject({ pickupPin: null, pinAsGiven: true, podLink: null, language: "both" });
     expect(doc.terms.join(" ")).not.toContain("PIN");
-    expect(eventsOf("transport_order_printed")[0]).toMatchObject({ byUserId: null, byName: "Eva Malá (haulier)", payload: expect.objectContaining({ facts: expect.objectContaining({ pinPrinted: false, via: "PORTAL" }) }) });
+    expect(eventsOf("transport_order_printed")[0]).toMatchObject({
+      byUserId: null,
+      byName: "Eva Malá (haulier)",
+      payload: expect.objectContaining({ summary: `Transport order ${t.ref} downloaded in the haulier portal`, facts: expect.objectContaining({ pinPrinted: false, via: "PORTAL" }) }),
+    });
     expect(tripOf(t.id).pinPrinted).toBe(true);
     // The internal calls go as the portal user's creator with the least role.
     expect(customers.customerGet).toHaveBeenCalledWith({ id: HAULIER }, { authData: { userID: SERVICE_USER, companyID: COMPANY, role: "user" } });

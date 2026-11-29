@@ -218,23 +218,38 @@ export function approveHint(invoice: Pick<HaulierInvoice, "difference" | "curren
   return `The invoice's total matches the expected cost, but not line by line. ${effect}`;
 }
 
-/** Who may approve or reject an invoice now, and why not. */
+/** Held for its DUZP: the server read the haulier as a VAT payer and found no DUZP on the document. */
+export const heldForDuzp = (inv: { holdReasons?: readonly string[] }) => (inv.holdReasons ?? []).some((h) => h.startsWith("No DUZP"));
+
+/**
+ * A VAT payer as the server reads a document's papers (its paperHolds): the haulier has a VAT id. Not read at all counts
+ * as one, as on the server - the strict reading.
+ */
+export const papersVatPayer = (party: { dic: string } | null | undefined): boolean => (party ? !!party.dic.trim() : true);
+
+/**
+ * Who may approve or reject an invoice now, and why not. What the document itself lacks comes first (its copy, its DUZP,
+ * its block); then the server's word on the reader (`permissions`): not a manager, or four eyes - who entered or saved it,
+ * who last changed the haulier's bank accounts, who gave up a claim on its trips - in the API's own sentence.
+ */
 export function invoiceDecisionState(
-  invoice: Pick<HaulierInvoice, "status"> & { fileName?: string | null; duzp?: string | null; holdReasons?: readonly string[] },
+  invoice: Pick<HaulierInvoice, "status" | "permissions"> & { fileName?: string | null; duzp?: string | null; holdReasons?: readonly string[] },
   manager: boolean,
 ): { approve: string | null; reject: string | null } {
   const notManager = "Only a manager approves or rejects a haulier invoice";
   // No payment is approved without the invoice's copy (Owl Council 3, F7): attach it first.
   if (invoice.fileName === null && invoice.status === "NEEDS_APPROVAL") return { approve: "Attach the copy of the invoice first: no payment is approved without it", reject: manager ? null : notManager };
   // A VAT payer's invoice without its DUZP is refused by the server: said on the button, not after the click (Test Council S6-07).
-  if (invoice.status === "NEEDS_APPROVAL" && !invoice.duzp && (invoice.holdReasons ?? []).some((h) => h.startsWith("No DUZP"))) {
+  if (invoice.status === "NEEDS_APPROVAL" && !invoice.duzp && heldForDuzp(invoice)) {
     return { approve: "Enter the DUZP first (Edit…): no payment of a VAT payer's invoice is approved without it", reject: manager ? null : notManager };
   }
   if (invoice.status === "BLOCKED") return { approve: "Blocked — fix the reasons below first; nobody can approve it until then", reject: manager ? null : notManager };
   if (invoice.status === "APPROVED" || invoice.status === "REJECTED") return { approve: "Already decided", reject: "Already decided" };
   if (invoice.status !== "NEEDS_APPROVAL") return { approve: "Nothing to approve — it matches exactly or is not matched yet", reject: manager ? null : notManager };
-  if (!manager) return { approve: notManager, reject: notManager };
-  return { approve: null, reject: null };
+  const reject = manager ? null : notManager;
+  // The server's sentence; without one (it always gives one with canApprove false on an open invoice) only what is known.
+  if (!invoice.permissions.canApprove || invoice.permissions.approveRefusal) return { approve: invoice.permissions.approveRefusal ?? "The server does not offer you its approval now", reject };
+  return { approve: null, reject };
 }
 
 /** Whether the invoice can be noted as paid, or its payment taken back, and why not (Council Outlay 7, step 6b). */
@@ -348,7 +363,8 @@ export interface EditDraft {
 type Editable = Pick<
   HaulierInvoice,
   "haulierCustomerId" | "invoiceNumber" | "issueDate" | "statedDueDate" | "dueDate" | "receivedOn" | "duzp" | "currency" | "totalNet" | "vatAmount" | "totalGross" | "bankAccount" | "lines" | "version"
->;
+> &
+  Partial<Pick<HaulierInvoice, "kind">>;
 
 /** The correction dialog as it opens: the invoice as saved. */
 export function editDraft(inv: Editable): EditDraft {
@@ -366,15 +382,19 @@ export function editDraft(inv: Editable): EditDraft {
   };
 }
 
-/** Why a correction cannot be saved yet, one line per problem; "Nothing is changed" while it is the invoice as saved. */
+/**
+ * Why a correction cannot be saved yet, one line per problem; "Nothing is changed" while it is the document as saved. A
+ * credit note has no bank account of its own: the server keeps its invoice's (saveCredit), so none is checked.
+ */
 export function editProblems(d: EditDraft, inv: Editable): string[] {
   const out: string[] = [];
-  if (!d.invoiceNumber.trim()) out.push("Enter the invoice number");
+  const credit = inv.kind === "CREDIT_NOTE";
+  if (!d.invoiceNumber.trim()) out.push(credit ? "Enter the credit note's number" : "Enter the invoice number");
   if (!d.issueDate) out.push("Enter the issue date");
-  if (d.lines.some((l) => l.invoiced == null)) out.push("Enter the invoiced amount of every line");
+  if (d.lines.some((l) => l.invoiced == null)) out.push(credit ? "Enter what it gives back on every line" : "Enter the invoiced amount of every line");
   if (d.totalNet == null || d.vatAmount == null || d.totalGross == null) out.push("Enter net, VAT and gross totals");
   else if (Math.abs(grossRounding(d)) > GROSS_ROUNDING[inv.currency]) out.push("Net + VAT does not give the gross total");
-  const bank = bankAccountProblem(d.bankAccount);
+  const bank = credit ? null : bankAccountProblem(d.bankAccount);
   if (bank) out.push(bank);
   if (!out.length && JSON.stringify(editRequest(d, inv)) === JSON.stringify(resaveRequest(inv))) out.push("Nothing is changed");
   return out;
@@ -452,16 +472,21 @@ export function creditSummary(d: CreditDraft) {
   return { given, owed, netDiffers, exact };
 }
 
-/** Why the credit note cannot be saved yet, one line per problem. */
-export function creditNoteProblems(d: CreditDraft): string[] {
+/**
+ * Why the credit note cannot be saved yet, one line per problem. `currency`: its invoice's. `vatPayer` (papersVatPayer):
+ * a VAT payer's credit note without its DUZP would be held, and nobody could approve it until the DUZP is entered.
+ */
+export function creditNoteProblems(d: CreditDraft, doc: { currency: EntryHeader["currency"]; vatPayer: boolean }): string[] {
   const out: string[] = [];
   if (!d.invoiceNumber.trim()) out.push("Enter the credit note's number");
   if (!d.issueDate) out.push("Enter its issue date");
+  if (doc.vatPayer && !d.duzp) out.push("Enter its DUZP: a VAT payer's credit note is not approved without it");
   const given = givenLines(d);
   if (!given.length) out.push("Type what it gives back on at least one trip or delivery");
   for (const l of given) if (round2(l.amount!) > round2(l.onInvoice)) out.push(`${l.target.ref}: more than its line on the invoice gives`);
   if (d.totalNet == null || d.vatAmount == null || d.totalGross == null) out.push("Enter net, VAT and gross totals");
-  else if (round2(d.totalNet + d.vatAmount) !== round2(d.totalGross)) out.push("Net + VAT does not give the gross total");
+  // A total rounded on the paper is typed as printed, as on an invoice: the server takes it within the same rounding.
+  else if (Math.abs(grossRounding(d)) > GROSS_ROUNDING[doc.currency]) out.push("Net + VAT does not give the gross total");
   return out;
 }
 

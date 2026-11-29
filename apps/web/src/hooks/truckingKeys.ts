@@ -3,6 +3,16 @@
 
 export const truckingKeys = {
   all: ["trucking"] as const,
+  /** Whether the signed-in person works in Trucking: kept apart from "trucking", so refreshing Trucking's data never asks it again. */
+  access: () => ["trucking-access"] as const,
+  /** The company switch and its pilot desk (Owl Council 3, T6). */
+  companySwitch: () => [...truckingKeys.all, "switch"] as const,
+  /** Ready for the go (Owl Council 3, step 8): read from the switch, the hauliers, the price lists, the settings and the fuel index. */
+  goChecklist: () => [...truckingKeys.all, "go-checklist"] as const,
+  /** The bell, worked out live from the trips' orders and the customers' price lists. */
+  bell: () => [...truckingKeys.all, "bell"] as const,
+  /** The signed-in user's mobile printed on the transport orders. */
+  myContact: () => [...truckingKeys.all, "me", "contact"] as const,
   settings: () => [...truckingKeys.all, "settings"] as const,
   hauliers: () => [...truckingKeys.all, "hauliers"] as const,
   haulierList: () => [...truckingKeys.hauliers(), "list"] as const,
@@ -30,6 +40,9 @@ export const truckingKeys = {
   haulierInvoiceList: (filters: Record<string, string | undefined>) => [...truckingKeys.haulierInvoices(), "list", filters] as const,
   haulierInvoice: (id: string) => [...truckingKeys.haulierInvoices(), "one", id] as const,
   haulierInvoiceCandidates: (haulierCustomerId: string) => [...truckingKeys.haulierInvoices(), "candidates", haulierCustomerId] as const,
+  /** The exports to Pohoda made, and the approved documents in none yet: under the invoices, which an export marks. */
+  pohodaExports: () => [...truckingKeys.haulierInvoices(), "pohoda-exports"] as const,
+  pohodaNotExported: () => [...truckingKeys.haulierInvoices(), "pohoda-not-exported"] as const,
   internal: () => [...truckingKeys.all, "internal"] as const,
   internalMonths: () => [...truckingKeys.internal(), "months"] as const,
   internalCharges: (month: string) => [...truckingKeys.internal(), "charges", month] as const,

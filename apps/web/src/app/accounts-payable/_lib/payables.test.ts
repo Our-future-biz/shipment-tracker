@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  HAULIER_UNAVAILABLE,
+  haulierBlockHint,
   actionsFor,
   apRow,
   arrivedOnUnbilledJob,
@@ -431,5 +433,16 @@ describe("a haulier's credit note in Accounts Payable (Owl Council 3, F4 · H4)"
   it("is Settled once noted in Trucking, not Paid", () => {
     expect(haulierChip({ status: "APPROVED", paidOn: "2026-11-10", kind: "CREDIT_NOTE" })).toMatchObject({ label: "Settled", tone: "green" });
     expect(haulierChip({ status: "APPROVED", paidOn: "2026-11-10", kind: "INVOICE" })).toMatchObject({ label: "Paid" });
+  });
+});
+
+describe("what the page says of Trucking's haulier invoices", () => {
+  it("says they could not be read, not that Trucking is off, when the server could not read them", () => {
+    expect(haulierBlockHint("unavailable")).toBe(HAULIER_UNAVAILABLE);
+    expect(HAULIER_UNAVAILABLE).toMatch(/could not be read just now/);
+    expect(HAULIER_UNAVAILABLE).toMatch(/Expected/);
+    expect(HAULIER_UNAVAILABLE).not.toMatch(/switched on/);
+    expect(haulierBlockHint("hidden")).toMatch(/once Trucking has been switched on/);
+    expect(haulierBlockHint("included")).toMatch(/never added to the totals/);
   });
 });

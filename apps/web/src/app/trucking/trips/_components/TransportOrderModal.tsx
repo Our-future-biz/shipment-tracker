@@ -19,6 +19,8 @@ import {
   copyText,
   invalidRecipients,
   linkViewText,
+  mobileHint,
+  mobileToSave,
   orderFileName,
   orderRecipientsOf,
   parseRecipients,
@@ -66,7 +68,7 @@ export const TransportOrderModal = ({ mode, trip, onClose, onPrint, onSend }: Tr
   const [pdfFailed, setPdfFailed] = useState<string | null>(null);
   const linkRef = useRef<InputRef>(null);
   // The sender's mobile, printed with their name and e-mail as our contact (Owl Council 3, M7); kept for the next orders.
-  const { mobile: savedMobile, hasLoaded: mobileLoaded, save: saveMobile } = useMyTruckingContact();
+  const { mobile: savedMobile, hasLoaded: mobileLoaded, isError: mobileReadFailed, save: saveMobile } = useMyTruckingContact();
   const [mobileText, setMobileText] = useState<string | null>(null);
   const mobile = (mobileText ?? savedMobile).trim();
   const mobileError = mobile && !MOBILE_PATTERN.test(mobile) ? "Give the mobile as digits, e.g. +420 777 123 456" : null;
@@ -89,7 +91,9 @@ export const TransportOrderModal = ({ mode, trip, onClose, onPrint, onSend }: Tr
     setPdfFailed(null);
     let keepOpen = false;
     try {
-      if (mobileLoaded && mobile !== savedMobile) await saveMobile(mobile);
+      // Saved first, as the server prints the saved one; typed while the saved one could not be read, it is saved all the same.
+      const toSave = mobileToSave(mobileText, savedMobile, mobileLoaded);
+      if (toSave !== null) await saveMobile(toSave);
       if (mode === "print") {
         const res = await onPrint({ pickupPin: pinValue(pin), language });
         savePdf(res.file, orderFileName(orderNumber));
@@ -183,7 +187,7 @@ export const TransportOrderModal = ({ mode, trip, onClose, onPrint, onSend }: Tr
         {pinError && <div className="-mt-2 text-[12px] text-red-600">{pinError}</div>}
         <TruckingField
           label="Your mobile on the order"
-          hint={mobile ? "Printed with your name and e-mail as our contact, so the haulier can reach you; kept for your next orders" : "Without it the haulier gets only your name and e-mail"}
+          hint={mobileHint(mobile, mobileReadFailed)}
         >
           <Input
             aria-label="Your mobile on the order"

@@ -13,7 +13,10 @@ import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/t
  *   0. The desk locks taken before any row (advisory, to the end of the transaction):
  *        the consignment's POD lock          truckingDocumentRepository.lockPod / assertNoPod
  *        the haulier's invoice lock          haulierInvoiceRepository.lockHaulier - and, under it, that
- *                                            haulier's invoice rows (written only while it is held)
+ *                                            haulier's invoice rows (written only while it is held). Taken
+ *                                            too by every change of what an invoice is matched against (a
+ *                                            trip's price, charges or extras, a partner's price, a claim),
+ *                                            which reads the haulier's invoices again under it
  *   1. CONSIGNMENTS, in id order, in one statement:
  *        a job's                             lockJob (consignmentRepository.forShipmentLocked)
  *        an LTL trip's, over several jobs    lockTripCargo (consignmentRepository.lockInOrder)
@@ -38,6 +41,8 @@ import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/t
  *     fails when one writes a trip before it holds its consignments.
  *   - Work out the new status from the rows the lock returns, not from a copy read before the
  *     transaction: the transaction that used to deadlock now waits, and then sees the other's write.
+ *     A decision made on the copy itself (an order checked and printed from it) is turned back when the
+ *     locked row differs (changedSinceRead).
  *   - No call to another service (Shipments, Invoicing, auth, the Customer Database, e-mail, the
  *     documents bucket's upload) while these locks are held: read what is needed before the
  *     transaction, send what is owed through the outbox after it.
@@ -51,6 +56,16 @@ import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/t
  */
 
 const TRIP_CHANGED = "The trip was changed by someone else. Reload and try again.";
+
+/**
+ * Whether a consignment read before the transaction is gone from the rows the lock returned, or was written since
+ * (every write bumps its version). A decision taken on the copy - a transport order checked and printed from it -
+ * is then not the one to commit: the caller turns back to reload.
+ */
+export function changedSinceRead(read: Pick<TruckingConsignmentRecord, "id" | "version">[], held: Pick<TruckingConsignmentRecord, "id" | "version">[]): boolean {
+  const now = new Map(held.map((c) => [c.id, c.version]));
+  return read.some((c) => now.get(c.id) !== c.version);
+}
 
 /** Step 1 for one job: every consignment of the job, locked in id order; the rows as they are now. */
 export async function lockJob(tx: Tx, companyId: string, shipmentId: string): Promise<TruckingConsignmentRecord[]> {

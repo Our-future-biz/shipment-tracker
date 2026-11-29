@@ -861,7 +861,7 @@ export function attentionReasons(c: AttentionFacts, today: string, now: Date, ho
   }
   // A no-show is seen the same day, from the end of the loading window (R3).
   if ((c.status === "ORDERED" || c.status === "CONFIRMED") && c.pickupDate === today) {
-    const by = noShowFrom(c.pickupWindowTo, c.pickupTime);
+    const by = noShowFrom(c.pickupWindowTo, c.pickupTime, c.pickupDate);
     if (day.minutes >= by) reasons.push(`No pick-up stamped by ${clockText(by)} today`);
   }
   // Late stays on the list after midnight (R3).

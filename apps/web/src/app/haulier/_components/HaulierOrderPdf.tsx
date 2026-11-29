@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { apiErrorMessage, publicApi } from "@/lib/api";
-import { downloadDataUrl } from "@/lib/files";
+import { apiErrorMessage } from "@/lib/api";
+import { downloadDataUrl, fileDataUrl } from "@/lib/files";
+import { fetchPublicTransportOrderPdf } from "@/hooks/useTruckingConsignments";
 import { PORTAL_SECONDARY } from "../_lib/portalStyles";
 import { Bi } from "./Bi";
 
@@ -14,8 +15,8 @@ export const HaulierOrderPdf = ({ token }: { token: string }) => {
     setBusy(true);
     setError(null);
     try {
-      const { file } = await publicApi.trucking.publicTransportOrderPdf(token);
-      downloadDataUrl(`data:${file.contentType || "application/pdf"};base64,${file.fileBase64}`, file.fileName);
+      const file = await fetchPublicTransportOrderPdf(token);
+      downloadDataUrl(fileDataUrl(file, "application/pdf"), file.fileName);
     } catch (e) {
       setError(apiErrorMessage(e));
     } finally {

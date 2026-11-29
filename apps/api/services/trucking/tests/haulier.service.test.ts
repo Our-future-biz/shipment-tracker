@@ -119,6 +119,20 @@ describe("haulier list and detail", () => {
     expect((await haulierService.list(C, { search: "alfa" })).map((h) => h.customerId)).toEqual([H2]);
   });
 
+  it("shows the insurance, licence and ADR a manager approved, never a tick or a date only typed into the profile", async () => {
+    // Approved without ADR, insured to 30.06.2027, licence unlimited; typed since: ADR, a later insurance end, a limited licence.
+    const typedSince = { ...record(), adrCapable: true, insuranceValidTo: "2028-06-30", licenceUnlimited: false, licenceValidTo: "2029-01-01" };
+    const neverApproved = { ...record({ customerId: H2 }), vetted: null, approvedAt: null, approvedBy: null, approvedByUserId: null, adrCapable: true };
+    repo.listWithLaneCounts.mockResolvedValue([
+      { profile: typedSince, laneCount: 0 },
+      { profile: neverApproved, laneCount: 0 },
+    ]);
+    const list = await haulierService.list(C, {});
+    // The stricter of the two: the approved insurance end, the licence's typed end once it is no longer unlimited.
+    expect(list.find((h) => h.customerId === H)).toMatchObject({ adrCapable: false, insuranceValidTo: "2027-06-30", licenceValidTo: "2029-01-01" });
+    expect(list.find((h) => h.customerId === H2)).toMatchObject({ adrCapable: false, insuranceValidTo: null, licenceValidTo: null });
+  });
+
   // Test Council S13-05: "Ready for the go" read the hauliers for today: one whose insurance ends before the
   // cut-over day showed ready (the warning starts 30 days before the end) and was blocked on the day itself.
   it("judges the hauliers for a later day when asked: an insurance that ends before the cut-over day blocks now (Test Council S13-05)", async () => {

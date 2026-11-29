@@ -5,11 +5,9 @@ import type {
   DeliveryException,
   DeliveryExceptionListItem,
   ExceptionCause,
-  ExceptionClaimAgainst,
   ExceptionDecision,
   ExceptionKind,
   FailedReason,
-  NoShowChoice,
 } from "../interfaces/avizace.interfaces";
 
 interface TruckingExceptionResponse {
@@ -35,18 +33,6 @@ interface TruckingExceptionCreateRequest {
   /** A no-show: the trip of the haulier that did not come, when more than one was ordered for it (Test Council S9-04) */
   tripId?: string | null;
 }
-
-interface TruckingNoShowTripsResponse {
-  choice: NoShowChoice;
-}
-
-// Whom "Haulier did not come" on the consignment can name - the haulier on order, or one taken off before - for the dialog (any user; Test Council S9-04).
-export const truckingNoShowTrips = api(
-  { expose: true, auth: true, method: "GET", path: "/trucking/consignments/:id/no-show-trips" },
-  async ({ id }: { id: string }): Promise<TruckingNoShowTripsResponse> => {
-    return { choice: await exceptionService.noShowChoiceOf(requireRole(), id) };
-  },
-);
 
 // Records a delivery exception (any user); it blocks the consignment's ready to bill until closed.
 export const truckingExceptionCreate = api(
@@ -91,18 +77,6 @@ export const truckingExceptionHaulierExtra = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/exceptions/:id/haulier-extra" },
   async ({ id, ...input }: TruckingExceptionHaulierExtraRequest): Promise<TruckingExceptionResponse> => {
     return { exception: await exceptionService.changeHaulierExtra(requireRole(), id, input) };
-  },
-);
-
-interface TruckingExceptionClaimTargetResponse {
-  claim: ExceptionClaimAgainst;
-}
-
-// Whom "claim from the haulier" on the exception would be against - shown in the Decide dialog (any user; Test Council S9-01).
-export const truckingExceptionClaimTarget = api(
-  { expose: true, auth: true, method: "GET", path: "/trucking/exceptions/:id/claim-target" },
-  async ({ id }: { id: string }): Promise<TruckingExceptionClaimTargetResponse> => {
-    return { claim: await exceptionService.claimTargetOf(requireRole(), id) };
   },
 );
 

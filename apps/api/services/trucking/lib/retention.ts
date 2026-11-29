@@ -1,11 +1,12 @@
 import type { AvizaceRecord } from "../interfaces/avizace.interfaces";
+import type { ReturnRecord } from "./tripCharges";
 import type { TruckingEventPayload, TruckingFieldChange } from "../schemas/truckingEvent.schema";
 
 // How long Trucking keeps personal data (Owl Council 3, C9 · D29 (a)). Pure: the retention job
 // (services/retention.service) and the haulier's pages go by these.
-//  - The stop contacts (name and phone), the delivery notice's contact and the driver's name and
-//    phone: 12 months after the delivery (or the cancellation), in the consignment, the trip and
-//    their history alike.
+//  - The stop contacts (name and phone), the delivery notice's contact, the consignee's contact a
+//    return to the sender keeps and the driver's name and phone: 12 months after the delivery (or
+//    the cancellation), in the consignment, the trip and their history alike.
 //  - The IP address and browser of a portal login: 6 months.
 //  - Transport orders, CMR, PODs (Trucking's copy and the job's) and haulier invoices: 10 years -
 //    they are evidence and accounting records, so the job never touches them.
@@ -49,6 +50,9 @@ export const withoutContact = <S extends { contactName: string; contactPhone: st
 /** A delivery notice without who was told. */
 export const avizaceWithoutContact = (a: AvizaceRecord | null): AvizaceRecord | null => (a ? { ...a, contact: "" } : a);
 
+/** A return to the sender without the contact of the consignee's stop it keeps (an undo puts that stop back). */
+export const returnedWithoutContact = (r: ReturnRecord | null): ReturnRecord | null => (r?.delivery ? { ...r, delivery: withoutContact(r.delivery) } : r);
+
 /** A consignment without its stop contacts (and the delivery notice's contact, where it has one). */
 export function consignmentWithoutContacts<C extends { pickup: { contactName: string; contactPhone: string }; delivery: { contactName: string; contactPhone: string } }>(c: C): C {
   const out = { ...c, pickup: withoutContact(c.pickup), delivery: withoutContact(c.delivery) };
@@ -78,11 +82,15 @@ export function changedFieldsText(keys: string[]): string {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** A value with its personal fields taken out: a stop's contact, a delivery notice's contact. */
+/** A stop's value without its contact name and phone (only the fields it has). */
+const stopWithoutContact = (v: Record<string, unknown>) => ({ ...v, ...("contactName" in v ? { contactName: "" } : {}), ...("contactPhone" in v ? { contactPhone: "" } : {}) });
+
+/** A value with its personal fields taken out: a stop's contact, a delivery notice's contact, a return's consignee contact. */
 function scrubValue(field: string, v: unknown): unknown {
   if (!isRecord(v)) return v;
-  if ((field === "pickup" || field === "delivery") && ("contactName" in v || "contactPhone" in v)) return { ...v, ...("contactName" in v ? { contactName: "" } : {}), ...("contactPhone" in v ? { contactPhone: "" } : {}) };
+  if ((field === "pickup" || field === "delivery") && ("contactName" in v || "contactPhone" in v)) return stopWithoutContact(v);
   if (field === "avizace" && "contact" in v) return { ...v, contact: "" };
+  if (field === "returned" && isRecord(v.delivery)) return { ...v, delivery: stopWithoutContact(v.delivery) };
   return v;
 }
 

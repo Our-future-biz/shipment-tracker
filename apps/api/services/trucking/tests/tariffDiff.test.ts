@@ -200,4 +200,70 @@ describe("a buy-price rise (Owl Council 3, D17, H5)", () => {
     expect(priceRise(input({ rates: input().rates.slice(0, 2) }), before)).toEqual([]);
     expect(priceRise(before, before)).toEqual([]);
   });
+
+  // Review of system-26: each of these made the same shipment dearer with every price cell as it was, and was let through.
+  it("counts the chargeable weight raised - a factor, or a weight step that rounds further up - as a rise; one lowered is none", async () => {
+    const { priceRise } = await import("../lib/tariffDiff");
+    const before = input();
+    expect(priceRise(input({ factors: { kgPerLdm: 3000, kgPerCbm: 500, kgPerPalletPlace: 400 } }), before)).toEqual([
+      "chargeable weight raised: 1 ldm = 1,750 → 3,000 kg, 1 cbm = 250 → 500 kg",
+    ]);
+    expect(priceRise(input({ rounding: { weightStepKg: 100, moneyStep: 0.01 } }), before)).toEqual(["weight rounded up in steps of 100 kg, not 1 kg"]);
+    // Lower factors, or a step that divides the old one, never weigh a shipment more.
+    expect(priceRise(input({ factors: { kgPerLdm: 1500, kgPerCbm: 200, kgPerPalletPlace: 300 } }), before)).toEqual([]);
+    expect(priceRise(input({ rounding: { weightStepKg: 1, moneyStep: 0.01 } }), input({ rounding: { weightStepKg: 100, moneyStep: 0.01 } }))).toEqual([]);
+    // A list priced by pallets alone, with no per-kg surcharge, is not weighed by them.
+    const pallets = (factor: number) => input({ factors: { kgPerLdm: 1750, kgPerCbm: 250, kgPerPalletPlace: factor }, bands: [{ id: "b1", basis: "PALLET", fromExcl: 0, toIncl: null }], rates: [rate({ amount: 900 })], minCharges: [], surcharges: [] });
+    expect(priceRise(pallets(900), pallets(400))).toEqual([]);
+  });
+
+  it("counts a minimum charge put on a lane that was priced without one, never one on a new lane", async () => {
+    const { priceRise } = await import("../lib/tariffDiff");
+    const before = input({ minCharges: [] });
+    expect(priceRise(input({ minCharges: [{ serviceLevel: "D1", zoneCode: "1", amount: 5000 }] }), before)).toEqual(["a minimum charge where there was none: D1 zone 1 (5,000)"]);
+    const withZone3 = input({ minCharges: [{ serviceLevel: "D1", zoneCode: "3", amount: 5000 }], zones: [...input().zones, { code: "3", label: "SK", postcodeFrom: "80000", postcodeTo: "99999", remote: false }], rates: [...input().rates, rate({ zoneCode: "3", amount: 900 })] });
+    expect(priceRise(withZone3, before)).toEqual([]);
+  });
+
+  it("counts a new narrower zone cut out of an old one as postcodes moved: the narrowest zone prices them", async () => {
+    const { priceRise } = await import("../lib/tariffDiff");
+    const before = input();
+    const centre = input({
+      zones: [...input().zones, { code: "1A", label: "Praha centre", postcodeFrom: "11000", postcodeTo: "11999", remote: false }],
+      rates: [...input().rates, rate({ zoneCode: "1A", amount: 1600 }), rate({ zoneCode: "1A", bandId: "b2", amount: 1200, priceType: "PER_100KG" })],
+    });
+    expect(priceRise(centre, before)).toEqual(["postcodes moved between zones (1, 1A) — a place may now be in a dearer zone"]);
+    // A zone renamed, same postcodes: the same.
+    const renamed = input({ zones: [{ code: "P", label: "Praha", postcodeFrom: "10000", postcodeTo: "19999", remote: false }, input().zones[1]!], rates: input().rates.map((r) => (r.zoneCode === "1" ? { ...r, zoneCode: "P" } : r)), minCharges: [] });
+    expect(priceRise(renamed, input({ minCharges: [] }))).toEqual(["postcodes moved between zones (P, 1) — a place may now be in a dearer zone"]);
+  });
+
+  it("finds a rise hidden behind a version that took a zone out for a day: what the baseline leaves out is compared with the last version that had it", async () => {
+    const { priceRise, riseBaseline, riseFallbacks } = await import("../lib/tariffDiff");
+    const a = input({ validFrom: "2026-01-01", validTo: "2026-11-30" });
+    const oneDay = input({ validFrom: "2026-12-01", validTo: "2026-12-01", rates: input().rates.filter((r) => r.zoneCode !== "1"), minCharges: [] });
+    const dearer = input({ validFrom: "2026-12-02", rates: input().rates.map((r) => (r.zoneCode === "1" ? { ...r, amount: (r.amount ?? 0) * 2 } : r)) });
+    const activated = [
+      { id: "A", validFrom: "2026-01-01", validTo: "2026-11-30", activatedAt: new Date("2026-01-01T08:00:00Z"), supersededAt: null, input: a },
+      { id: "S1", validFrom: "2026-12-01", validTo: "2026-12-01", activatedAt: new Date("2026-11-29T08:00:00Z"), supersededAt: null, input: oneDay },
+    ];
+    const baseline = riseBaseline(activated, "2026-12-02");
+    expect(baseline?.id).toBe("S1");
+    // Against the one-day version alone nothing rises.
+    expect(priceRise(dearer, baseline!.input)).toEqual([]);
+    const fallbacks = riseFallbacks(activated, baseline);
+    expect(fallbacks.map((v) => v.id)).toEqual(["A"]);
+    expect(priceRise(dearer, baseline!.input, fallbacks.map((v) => v.input))).toEqual(["2 prices up (at most +100 %)"]);
+    // Zone 1 back at its old prices: no rise.
+    expect(priceRise(input({ validFrom: "2026-12-02" }), baseline!.input, fallbacks.map((v) => v.input))).toEqual([]);
+    // A re-cut of the lane the one-day version left out is compared with the last list that priced it.
+    const recut = input({
+      validFrom: "2026-12-02",
+      bands: [
+        { id: "b1", basis: "KG", fromExcl: 0, toIncl: 110 },
+        { id: "b2", basis: "KG", fromExcl: 110, toIncl: null },
+      ],
+    });
+    expect(priceRise(recut, baseline!.input, fallbacks.map((v) => v.input))).toEqual([expect.stringMatching(/^bands or zones cut anew: 4 prices/)]);
+  });
 });

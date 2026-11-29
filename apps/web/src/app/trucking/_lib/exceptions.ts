@@ -70,12 +70,11 @@ export function decisionState(decision: ExceptionDecision, amount: number | null
 
 /**
  * What the Decide dialog says under "Claim from the haulier" (Test Council S9-01): whom the claim goes against - a
- * no-show's own haulier, never the replacement - or why it cannot be raised in Trucking. `claim` undefined: not
- * read yet (or not readable): the claim then waits, it is never saved blind.
+ * no-show's own haulier, never the replacement - or why it cannot be raised in Trucking. The exception carries it while
+ * it waits for its decision; null once decided, when the server takes no other decision.
  */
-export function claimAgainstState(claim: ExceptionClaimAgainst | undefined, failed: boolean): { text: string; allowed: boolean } {
-  if (failed) return { text: "Whom the claim would be against could not be read: close this dialog and try again", allowed: false };
-  if (!claim) return { text: "Reading whom the claim would be against…", allowed: false };
+export function claimAgainstState(claim: ExceptionClaimAgainst | null): { text: string; allowed: boolean } {
+  if (!claim) return { text: "Already decided", allowed: false };
   if (claim.refusal || !claim.target) return { text: claim.refusal ?? "Nothing to claim against", allowed: false };
   const { haulierName, ref, currency } = claim.target;
   const where = `${ref.charAt(0).toLowerCase()}${ref.slice(1)}`;
@@ -85,11 +84,9 @@ export function claimAgainstState(claim: ExceptionClaimAgainst | undefined, fail
 /**
  * What the New exception dialog says for "Haulier did not come" (Test Council S9-04): which haulier the record will
  * name - the one on order, or one taken off before - or why none can be recorded. With two to choose from the
- * dispatcher picks (`chosen`); it is never guessed. `choice` undefined: not read yet.
+ * dispatcher picks (`chosen`); it is never guessed. `choice`: carried on the consignment as read.
  */
-export function noShowState(choice: NoShowChoice | undefined, failed: boolean, chosen: string | null): { text: string; allowed: boolean; tripId: string | null; pick: boolean } {
-  if (failed) return { text: "Which haulier was ordered to come could not be read: close this dialog and try again", allowed: false, tripId: null, pick: false };
-  if (!choice) return { text: "Reading which haulier was ordered to come…", allowed: false, tripId: null, pick: false };
+export function noShowState(choice: NoShowChoice, chosen: string | null): { text: string; allowed: boolean; tripId: string | null; pick: boolean } {
   if (choice.refusal || !choice.trips.length) return { text: choice.refusal ?? "No haulier was ordered to come", allowed: false, tripId: null, pick: false };
   const one = choice.trips.length === 1 ? choice.trips[0]! : (choice.trips.find((t) => t.tripId === chosen) ?? null);
   if (!one) return { text: "Two hauliers were ordered for this consignment: choose the one that did not come", allowed: false, tripId: null, pick: true };
@@ -109,8 +106,10 @@ export const NO_SHOW_ON_SWAP = {
 };
 
 /** Whether an exception can be decided now. */
-export function decideState(e: Pick<DeliveryException, "closedAt">): ActionState {
-  return e.closedAt ? no("Already closed") : yes;
+export function decideState(e: Pick<DeliveryException, "closedAt" | "decision">): ActionState {
+  if (e.closedAt) return no("Already closed");
+  // The server takes one decision (exception.service decide: "already decided"); what is decided is closed, not changed.
+  return e.decision === "PENDING" ? yes : no("Already decided: close it once it is settled");
 }
 
 /** Whether an exception can be closed now: decided and not closed yet. */

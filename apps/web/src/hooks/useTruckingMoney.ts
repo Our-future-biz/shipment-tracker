@@ -3,7 +3,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { truckingKeys } from "./truckingKeys";
-import { invalidateAfterTruckingWrite } from "./truckingRefresh";
+import { invalidateAfterHaulierInvoiceWrite, invalidateAfterPohodaExport, invalidateAfterTruckingWrite } from "./truckingRefresh";
 import type { TruckingFile } from "./useTruckingConsignments";
 
 // Haulier invoices and internal billing (Phase 6). Every shape is taken from the client methods,
@@ -21,23 +21,21 @@ export type HaulierInvoiceListRequest = Parameters<typeof api.trucking.truckingH
 export type InvoiceCandidate = Awaited<ReturnType<typeof api.trucking.truckingHaulierInvoiceCandidates>>["targets"][number];
 export type InternalMonth = Awaited<ReturnType<typeof api.trucking.truckingInternalMonthList>>["months"][number];
 export type InternalCharge = Awaited<ReturnType<typeof api.trucking.truckingInternalCharges>>["charges"][number];
+export type PohodaExportRequest = Parameters<typeof api.trucking.truckingPohodaExport>[0];
+export type PohodaExportItem = Awaited<ReturnType<typeof api.trucking.truckingPohodaExportList>>["exports"][number];
+export type PohodaNotExportedDocument = Awaited<ReturnType<typeof api.trucking.truckingPohodaNotExported>>["documents"][number];
 
 const NO_INVOICES: HaulierInvoice[] = [];
 const NO_CANDIDATES: InvoiceCandidate[] = [];
 const NO_MONTHS: InternalMonth[] = [];
 const NO_CHARGES: InternalCharge[] = [];
+const NO_EXPORTS: PohodaExportItem[] = [];
+const NO_DOCUMENTS: PohodaNotExportedDocument[] = [];
 
-/** An approved invoice puts the real cost on the jobs: the jobs' costs and the trucking lists are read again. */
+/** An approved invoice puts the real cost on the jobs: the jobs' costs, the trucking lists, Accounts Payable and What we owe are read again. */
 function useRefreshInvoices() {
   const queryClient = useQueryClient();
-  return () =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: truckingKeys.haulierInvoices() }),
-      // The real cost lands on the jobs: margins, costs, billing and the lists move.
-      invalidateAfterTruckingWrite(queryClient),
-      // …and the haulier's What we owe (approving, Mark paid and Take back payment move it).
-      queryClient.invalidateQueries({ queryKey: ["supplier-costs"] }),
-    ]);
+  return () => invalidateAfterHaulierInvoiceWrite(queryClient);
 }
 
 export function useHaulierInvoices(filters: HaulierInvoiceListRequest = {}, { enabled = true }: { enabled?: boolean } = {}) {
@@ -142,6 +140,34 @@ export function useHaulierInvoice(id: string) {
 
 /** The haulier's invoice file as uploaded, fetched on click. */
 export const fetchHaulierInvoiceFile = async (id: string): Promise<TruckingFile> => (await api.trucking.truckingHaulierInvoiceFile(id)).file;
+
+/**
+ * The exports of approved haulier invoices and credit notes to Pohoda (Owl Council 3, D13): those made, the approved
+ * documents in none yet, and a new export, which marks its documents exported everywhere they are shown.
+ */
+export function usePohodaExports() {
+  const queryClient = useQueryClient();
+  const exports = useQuery({ queryKey: truckingKeys.pohodaExports(), queryFn: async () => (await api.trucking.truckingPohodaExportList()).exports });
+  const notExported = useQuery({ queryKey: truckingKeys.pohodaNotExported(), queryFn: () => api.trucking.truckingPohodaNotExported() });
+  const run = useMutation({
+    mutationFn: async (req: PohodaExportRequest) => (await api.trucking.truckingPohodaExport(req)).export,
+    onSuccess: () => invalidateAfterPohodaExport(queryClient),
+  });
+  return {
+    exports: exports.data ?? NO_EXPORTS,
+    exportsError: exports.error,
+    reloadExports: exports.refetch,
+    notExported: notExported.data?.documents ?? NO_DOCUMENTS,
+    /** More approved documents are in no export than were read */
+    notExportedTruncated: notExported.data?.truncated ?? false,
+    notExportedError: notExported.error,
+    reloadNotExported: notExported.refetch,
+    runExport: run.mutateAsync,
+  };
+}
+
+/** The file of an earlier export, the same bytes as then; fetched on click. */
+export const fetchPohodaExportFile = async (id: string) => (await api.trucking.truckingPohodaExportFile(id)).file;
 
 export function useInternalMonths() {
   const query = useQuery({ queryKey: truckingKeys.internalMonths(), queryFn: () => api.trucking.truckingInternalMonthList() });

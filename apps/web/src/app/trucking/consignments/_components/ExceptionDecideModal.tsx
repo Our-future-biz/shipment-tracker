@@ -1,9 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Input, Modal, Select } from "antd";
-import { api } from "@/lib/api";
 import { DecimalInput } from "@/components/DecimalInput";
 import type { DeliveryException, ExceptionCause, ExceptionCurrency, ExceptionDecide, ExceptionDecision } from "@/hooks/useTruckingControl";
 import { CAUSE_LABELS, DECISION_LABELS, EXCEPTION_KIND_LABELS, claimAgainstState, decisionChoices, decisionState, haulierExtraProblem } from "../../_lib/exceptions";
@@ -39,15 +37,8 @@ export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, 
   const [haulierExtra, setHaulierExtra] = useState<number | null>(null);
   const base = decisionState(decision, amount, manager, reason);
   const extraProblem = extraTrip ? haulierExtraProblem(decision, haulierExtra) : null;
-  // Whom a claim would go against, as the server will file it (Test Council S9-01): named before the manager saves.
-  const claimQuery = useQuery({
-    queryKey: ["trucking", "exception-claim-target", exception.id],
-    queryFn: () => api.trucking.truckingExceptionClaimTarget(exception.id),
-    enabled: manager,
-    staleTime: 0,
-    gcTime: 0,
-  });
-  const against = decision === "CLAIM_HAULIER" ? claimAgainstState(claimQuery.data?.claim, claimQuery.isError) : null;
+  // Whom a claim would go against, as the server will file it (Test Council S9-01): carried on the exception, named before the manager saves.
+  const against = decision === "CLAIM_HAULIER" ? claimAgainstState(exception.claimAgainst) : null;
   const withExtra = base.allowed && extraProblem ? { allowed: false, reason: extraProblem } : base;
   const state = withExtra.allowed && against && !against.allowed ? { allowed: false, reason: against.text } : withExtra;
 

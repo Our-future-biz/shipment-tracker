@@ -49,8 +49,8 @@ import { haulierHit, hitWords, screeningsOf } from "./screeningRead";
 import { tripCoverOf } from "./cover.service";
 import { portalRepository } from "../repositories/portal.repository";
 import { haulierService } from "./haulier.service";
-import { consignmentService, owed } from "./consignment.service";
-import { lockJob, lockTripCargo } from "./lockOrder";
+import { CONSIGNMENT_CONFLICT, consignmentService, owed } from "./consignment.service";
+import { changedSinceRead, lockJob, lockTripCargo } from "./lockOrder";
 import { tripService } from "./trip.service";
 import { deliverDue } from "./truckingOutbox.service";
 import { settingsService } from "./settings.service";
@@ -62,6 +62,7 @@ import { ltlTrips } from "./ltlTrips";
 // was printed.
 
 const LANGUAGES: readonly DocLanguageCode[] = ["cs", "en", "both"];
+const TRIP_CARGO_CHANGED = "A consignment on the trip was changed by someone else. Reload and try again.";
 
 export interface TransportOrderPrintInput {
   pickupPin: string | null;
@@ -265,8 +266,14 @@ class TransportOrderService {
     const trip = await tripService.load(companyId, tripId);
     const c = await consignmentRepository.findByTrip(companyId, trip.id);
     if (!c) throw APIError.failedPrecondition("The trip has no consignment");
-    const [settings, haulier] = await Promise.all([settingsService.get(companyId), haulierOf(companyId, trip.haulierCustomerId, undefined, { strict: true })]);
-    const money = moneyOf(c, trip, settings.marginFloor);
+    const [settings, haulier, real, more] = await Promise.all([
+      settingsService.get(companyId),
+      haulierOf(companyId, trip.haulierCustomerId, undefined, { strict: true }),
+      consignmentRepository.legRealCosts(companyId, [c.id]),
+      consignmentService.bookingMoney(companyId, [c], [], new Map()),
+    ]);
+    // The margin as the booking's page shows it: a cancelled truck's charge and the claims accepted counted.
+    const money = moneyOf(c, trip, settings.marginFloor, [], real, more);
     // Dangerous goods: a hard block at send, with the ADR document and a named safety adviser (Owl Council 3, C3, D28).
     const adr = c.load.adr
       ? {
@@ -390,7 +397,11 @@ class TransportOrderService {
     const stopEarlier = input.stopEarlierLinks === true;
     const sentRow = await withCopy(copy, () => inTx(async (tx) => {
       // The job's consignments before the trip (the one lock order, services/lockOrder.ts): the first send moves the consignment to Ordered.
-      await lockJob(tx, companyId, c.shipmentId);
+      // The order went through its checks and was printed from the consignment as read before this lock: one changed
+      // since (its load, a place, the goods value - an edit writes the consignment, not the trip) would go out as it
+      // read before, its ADR, cover and screening checks run on the old one. Turned back to reload instead.
+      const held = (await lockJob(tx, companyId, c.shipmentId)).find((x) => x.id === c.id);
+      if (!held || changedSinceRead([c], [held])) throw APIError.aborted(CONSIGNMENT_CONFLICT);
       const locked = await tripRepository.lock(tx, companyId, trip.id);
       if (!locked || locked.cancelledAt || locked.version !== trip.version) throw APIError.aborted("The trip was changed by someone else. Reload and try again.");
       // The earlier link went to the wrong person: it stops here, before the new one is made (Test Council S9-Q4).
@@ -416,13 +427,13 @@ class TransportOrderService {
           orderChangedAt: null,
           orderChanges: [],
           orderCopies: [...copiesWithAnswer(locked), copy],
-          status: tripStatus(sent, c),
+          status: tripStatus(sent, held),
         },
         { live: true, version: trip.version },
       );
       if (!row) throw APIError.aborted("The trip was changed by someone else. Reload and try again.");
-      const status = consignmentStatus({ ...factsOf(c, row) });
-      if (status !== c.status) await consignmentRepository.update(tx, companyId, c.id, { status }, { tripId: trip.id, live: true });
+      const status = consignmentStatus({ ...factsOf(held, row) });
+      if (status !== held.status) await consignmentRepository.update(tx, companyId, c.id, { status }, { tripId: trip.id, live: true });
       await appendEvent(tx, companyId, {
         kind: "transport_order_sent",
         tripId: trip.id,
@@ -523,6 +534,9 @@ class TransportOrderService {
       // pick-up stamped a moment before is not written over as Confirmed.
       const held = onTrip ? await lockJob(tx, companyId, onTrip.shipmentId) : [];
       const c = onTrip ? (held.find((x) => x.id === onTrip.id) ?? onTrip) : null;
+      // The trip as its lock returns it too: an LTL run has no consignment to lock first, and one that left while this
+      // waited is IN_TRANSIT - worked out from the copy read before, it went back to CONFIRMED and took legs again.
+      const locked = (await tripRepository.lock(tx, companyId, trip.id)) ?? trip;
       const row = await tripRepository.update(
         tx,
         companyId,
@@ -531,7 +545,7 @@ class TransportOrderService {
           confirmedAt: now,
           confirmedVia: "USER",
           confirmedBy: by,
-          status: trip.kind === "FTL" ? tripStatus({ ...trip, confirmedAt: now }, c) : ltlTripStatus({ ...trip, confirmedAt: now }),
+          status: locked.kind === "FTL" ? tripStatus({ ...locked, confirmedAt: now }, c) : ltlTripStatus({ ...locked, confirmedAt: now }),
         },
         { live: true, sent: true, unconfirmed: true, orderUnchanged: true },
       );
@@ -573,9 +587,14 @@ class TransportOrderService {
     const trip = await tripService.load(companyId, tripId);
     const [settings, haulier] = await Promise.all([settingsService.get(companyId), haulierOf(companyId, trip.haulierCustomerId, undefined, { strict: true })]);
     const { docLegs, consignments } = await this.docLegsOf(trip);
-    const { legs: allLegs } = await consignmentService.ltlContext(companyId, consignments.map((c) => c.id));
+    const { legs: allLegs, tripOf } = await consignmentService.ltlContext(companyId, consignments.map((c) => c.id));
+    // Each booking's margin as its page shows it: the claims accepted against its legs counted.
+    const [real, more] = await Promise.all([
+      consignmentRepository.legRealCosts(companyId, consignments.map((c) => c.id)),
+      consignmentService.bookingMoney(companyId, consignments, allLegs, tripOf),
+    ]);
     const low = consignments.find((c) => {
-      const m = moneyOf(c, null, settings.marginFloor, allLegs);
+      const m = moneyOf(c, null, settings.marginFloor, allLegs, real, more);
       return m.belowFloor && !m.marginApproved;
     });
     // Dangerous goods go FTL only (D28): a run carrying any is refused.
@@ -596,7 +615,7 @@ class TransportOrderService {
     const cover = coverRefusal(await tripCoverOf(companyId, trip, consignments), trip.haulierName);
     if (cover) throw APIError.failedPrecondition(cover);
     if (haulier.detail.issues.some((i) => i.code === "screening_unread")) throw APIError.failedPrecondition(`${trip.haulierName}: ${SCREENING_UNREAD}`);
-    return { trip, settings, haulier, docLegs, consignmentIds: consignments.map((c) => c.id) };
+    return { trip, settings, haulier, docLegs, consignments };
   }
 
   /** An LTL trip's legs in stop order with their consignments, as the transport order prints them. */
@@ -609,11 +628,12 @@ class TransportOrderService {
   }
 
   /**
-   * The haulier's copy of a sent transport order (the haulier portal), in Czech and English:
+   * The haulier's copy of a sent transport order (its link or the haulier portal), in Czech and English:
    * regenerated without a PIN - it says the PIN is given by the dispatcher - and without the
-   * order link. Internal calls are made `as` the given app identity. The download is logged.
+   * order link. Internal calls are made `as` the given app identity. The download is logged with
+   * where it was taken (`via`).
    */
-  async haulierCopy(trip: TruckingTripRecord, as: CallAs, who: string): Promise<FileDownload> {
+  async haulierCopy(trip: TruckingTripRecord, as: CallAs, who: string, via: "LINK" | "PORTAL"): Promise<FileDownload> {
     const companyId = trip.companyId;
     const lang: DocLanguageCode = "both";
     const [settings, haulier, our] = await Promise.all([
@@ -645,7 +665,11 @@ class TransportOrderService {
         customerId: trip.haulierCustomerId,
         byUserId: null,
         byName: who,
-        payload: { changes: {}, summary: `Transport order ${trip.ref} downloaded in the haulier portal`, facts: { pinPrinted: false, language: lang, via: "PORTAL" } },
+        payload: {
+          changes: {},
+          summary: `Transport order ${trip.ref} downloaded ${via === "LINK" ? "on the haulier's link" : "in the haulier portal"}`,
+          facts: { pinPrinted: false, language: lang, via },
+        },
       }),
     );
     return pdfFile(`${trip.ref}.pdf`, bytes);
@@ -715,7 +739,7 @@ class TransportOrderService {
     // Sending announces the trip to our warehouse: only a company switched to Warehouse Concept sends one
     // (Owl Council 3, D6), a trip planned before this rule included.
     await assertLtlWarehouse();
-    const { trip, settings, haulier, docLegs } = await this.readyLtl(actor, tripId);
+    const { trip, settings, haulier, docLegs, consignments } = await this.readyLtl(actor, tripId);
     const our = await withDispatcher(await ourCompany(), companyId, actor.userID);
     const file = pdfFile(`${trip.ref}.pdf`, await this.buildLtl(trip, docLegs, lang, pin, haulier, settings, our));
     // Recorded first (trip locked, version checked), mailed after: a send that loses a race mails nothing.
@@ -732,8 +756,12 @@ class TransportOrderService {
     });
     const sentRow = await withCopy(copy, () => inTx(async (tx) => {
       // The run's consignments, then the trip (the one lock order, services/lockOrder.ts).
-      const locked = (await lockTripCargo(tx, companyId, [trip.id])).trips[0];
+      const cargo = await lockTripCargo(tx, companyId, [trip.id]);
+      const locked = cargo.trips[0];
       if (!locked || locked.cancelledAt || locked.version !== trip.version) throw APIError.aborted("The trip was changed by someone else. Reload and try again.");
+      // Every stop was checked and printed from its consignment as read before this lock; a consignment changed
+      // since, or one more or less on the run, is not sent as it read before (as for a full truck above).
+      if (cargo.consignments.length !== consignments.length || changedSinceRead(consignments, cargo.consignments)) throw APIError.aborted(TRIP_CARGO_CHANGED);
       const values = {
         orderSentAt: now,
         orderSentBy: by,

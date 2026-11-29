@@ -1,8 +1,11 @@
 import type { TripDetail } from "@/hooks/useTruckingConsignments";
+import { formatDate } from "@/lib/date";
+import { formatAmount } from "@/lib/money";
 
 type TripCover = NonNullable<TripDetail["cover"]>;
 
-const czk = (n: number) => `${Math.round(n).toLocaleString("en-GB")} CZK`;
+// In whole crowns: a goods value given in EUR is turned into CZK at the ČNB rate, and its haléře say nothing here.
+const czk = (n: number) => formatAmount(Math.round(n), "CZK");
 
 /**
  * What the trip panel says of the truck's goods against the haulier's approved cargo cover
@@ -15,7 +18,7 @@ export function coverText(c: TripCover): string {
   if (c.goodsCzk === 0) return `No goods value given: the haulier's cover is not checked${missing.replace(/^ · \d+ loads? without a goods value, not checked$/, "")}`;
   if (c.limitCzk === null) return `Goods ${czk(c.goodsCzk)} · the haulier has no approved cargo cover${missing}`;
   // Test Council S10-05: the insurance must still run on the pick-up day, not only today.
-  if (c.over && c.insuranceEnds) return `Goods ${czk(c.goodsCzk)} · the haulier's insurance ends ${c.insuranceEnds}, before the pick-up: no cover on the day${c.released ? "" : " — the order is held"}${missing}`;
+  if (c.over && c.insuranceEnds) return `Goods ${czk(c.goodsCzk)} · the haulier's insurance ends ${formatDate(c.insuranceEnds)}, before the pick-up: no cover on the day${c.released ? "" : " — the order is held"}${missing}`;
   if (c.over) return `Goods ${czk(c.goodsCzk)} are worth more than the haulier's cover of ${czk(c.limitCzk)}${c.released ? "" : " — the order is held"}${missing}`;
   return `Goods ${czk(c.goodsCzk)} within the haulier's cover of ${czk(c.limitCzk)}${missing}`;
 }

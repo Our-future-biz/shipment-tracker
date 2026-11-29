@@ -16,6 +16,7 @@ import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { truckingOutboxRepository, type TruckingOutboxInput } from "../repositories/truckingOutbox.repository";
 import { appendEvent, hasEvent, listEvents } from "../repositories/event.repository";
 import { exceptionRepository } from "../repositories/exception.repository";
+import { claimAgainstShown, noShowChoice } from "./exceptionTargets";
 import type { NewTruckingLegRecord, TruckingConsignmentRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { TruckingOutboxKind } from "../schemas/truckingOutbox.schema";
 import type { TruckingOutboxPayloads } from "../lib/outboxPayload";
@@ -65,6 +66,8 @@ import {
   HUB_NOTED_DAMAGE,
   lastPricedBy,
   marginOf,
+  ORDER_CHANGED_HAULIER,
+  ORDER_CHANGED_SEND_FIRST,
   ORDER_ON_HOLD_HAULIER,
   orderChangeKeys,
   orderChangesOf,
@@ -92,7 +95,8 @@ import {
   type ConsignmentFacts,
   type PodCheckValues,
 } from "../lib/consignmentRules";
-import { detail, eventItem, factsOf, listItem, moneyOf } from "../lib/consignmentView";
+import { detail, eventItem, factsOf, listItem, moneyOf, type BookingMoney } from "../lib/consignmentView";
+import { haulierClaims, type ClaimTarget } from "../lib/haulierClaims";
 import { buyCosts, consignmentSourceRef, differenceLabel, internalSourceRef, legSourceRef, noCosts, partnerLegCosts, sellCosts, tripSourceRef } from "../lib/truckingLinks";
 import { departmentPlan, isInternalDepartment, ROAD_DEPARTMENT, type DepartmentPlan } from "../lib/internalRules";
 import { avizacePending, exceptionItem, exceptionLineText, podMissing } from "../lib/avizaceRules";
@@ -429,6 +433,33 @@ class ConsignmentService {
     return { legs, tripOf: new Map(trips.map((t) => [t.id, t])) };
   }
 
+  /**
+   * What the margin of these bookings counts besides their live trips and legs, as the Reports do (BookingMoney): the
+   * charges of their cancelled full trucks, and the claims accepted against their trips and partner deliveries. `legs`
+   * and `tripOf`: their LTL legs and the legs' trips. The claims files are Shipments': when they cannot be read the
+   * margin goes without the claims - the buy higher, so a booking is rather asked for an approval than let through -
+   * and that is logged.
+   */
+  async bookingMoney(companyId: string, rows: TruckingConsignmentRecord[], legs: TruckingLegRecord[], tripOf: ReadonlyMap<string, TruckingTripRecord>): Promise<BookingMoney> {
+    const ids = new Set(rows.map((r) => r.id));
+    const targets = new Map<string, ClaimTarget>();
+    for (const r of rows) if (r.scope !== "LTL" && r.tripId) targets.set(r.tripId, { kind: "TRIP", id: r.tripId });
+    for (const l of legs.filter((x) => ids.has(x.consignmentId))) targets.set(l.tripId ?? l.id, l.tripId ? { kind: "TRIP", id: l.tripId } : { kind: "PARTNER_LEG", id: l.id });
+    const [cancelledTrips, acceptedClaims] = await Promise.all([tripRepository.chargedCancelledFor(companyId, [...ids]), this.acceptedClaims(companyId, [...targets.values()])]);
+    return { cancelledTrips, acceptedClaims, tripOf };
+  }
+
+  private async acceptedClaims(companyId: string, targets: ClaimTarget[]): Promise<Map<string, number>> {
+    if (!targets.length) return new Map();
+    try {
+      const claims = await haulierClaims.claimsFor(companyId, targets);
+      return new Map([...claims].filter(([, x]) => x.accepted > 0).map(([id, x]) => [id, x.accepted]));
+    } catch (err) {
+      log.warn(err, "trucking: the claims files could not be read; the margin counts no accepted claim", { companyId });
+      return new Map();
+    }
+  }
+
   async get(actor: Actor, id: string): Promise<ConsignmentDetail> {
     const loaded = await this.load(actor.companyID, id);
     // The job's department may have changed in Shipments since: its consignments follow it before the POD (C7).
@@ -451,7 +482,16 @@ class ConsignmentService {
     const early = BEFORE_PICKUP.includes(c.status) && !c.cancelledAt;
     const screened = early ? await screeningsOf([c.customerId, ...(liveShown ? [liveShown.haulierCustomerId] : [])]) : null;
     const screening = screened ? { customer: screened.get(c.customerId), haulier: liveShown ? screened.get(liveShown.haulierCustomerId) : undefined, haulierName: liveShown?.haulierName ?? "" } : undefined;
-    return detail(
+    // What the New exception and Decide dialogs ask, by the rules the exceptions are recorded and decided by: worked out
+    // here, with the page they open from.
+    const [noShow, shownExceptions, more] = await Promise.all([
+      noShowChoice(actor.companyID, c),
+      Promise.all(
+        exceptions.map(async (e) => ({ ...exceptionItem(e), claimAgainst: e.decision === "PENDING" && !e.closedAt ? await claimAgainstShown(actor.companyID, c, e) : null })),
+      ),
+      this.bookingMoney(actor.companyID, [c], legs, ltl?.tripOf ?? new Map()),
+    ]);
+    const page = detail(
       c,
       shownTrip,
       settings.marginFloor,
@@ -470,12 +510,14 @@ class ConsignmentService {
       new Date(),
       legs,
       tripRefs,
-      exceptions.map(exceptionItem),
+      shownExceptions,
       warehouseExceptions,
       real,
       holidays,
       screening,
+      more,
     );
+    return { ...page, noShowChoice: noShow };
   }
 
   /**
@@ -557,7 +599,8 @@ class ConsignmentService {
       avizacePending: new Set(rows.filter(avizacePending).map((c) => c.id)),
       selfDelivered: new Set(rows.filter((c) => c.scope === "LTL" && c.selfDelivered).map((c) => c.id)),
     };
-    const listed = rows.map((c) => listItem(c, tripFor(c), settings.marginFloor, day, now, ltl.legs, openExceptions.get(c.id) ?? 0, real, extraHolidays, screeningFor(c)));
+    const more = await this.bookingMoney(companyId, rows, ltl.legs, ltl.tripOf);
+    const listed = rows.map((c) => listItem(c, tripFor(c), settings.marginFloor, day, now, ltl.legs, openExceptions.get(c.id) ?? 0, real, extraHolidays, screeningFor(c), more));
     // Job updates that failed or wait too long need attention too.
     return { items: await addUnsentReasons(companyId, listed), flags };
   }
@@ -991,9 +1034,10 @@ class ConsignmentService {
     const belowFloor = editMargin.belowFloor;
     // Priced from a quote again with no approval yet: the quote's carries when the margin is the same or better (S10).
     // Not the approval of who booked it or planned its live trip - the edit's margin counts that trip's
-    // buy price - as the Approve button refuses the same two (Test Council S8-03).
+    // buy price - as the Approve button refuses the same two (Test Council S8-03); nor of who makes this
+    // edit, who is the last to price it, as the Approve button refuses that person too (Test Council S8-Q1).
     const carriedOnEdit =
-      belowFloor && !c.marginApproval && priced?.quote ? carriedApproval(priced.quote, editMargin.marginCzk, [c.createdByUserId, liveTrip?.createdByUserId]) : null;
+      belowFloor && !c.marginApproval && priced?.quote ? carriedApproval(priced.quote, editMargin.marginCzk, [c.createdByUserId, liveTrip?.createdByUserId, actor.userID]) : null;
     // The job's department: followed before the POD, frozen after it (decision 8).
     const plan = departmentPlan(c, await this.departmentOf(c));
     const department = plan.kind === "refresh" || plan.kind === "fill" ? plan.department : c.department;
@@ -1057,6 +1101,10 @@ class ConsignmentService {
     if (!Object.keys(changes).length && !priced) return this.get(actor, id);
     if (legPlan?.refusal && legPlan.changed) throw APIError.failedPrecondition(legPlan.refusal);
     const by = await userName(actor.userID);
+    // A flip back to the customer's billing names the partner on its delivery line: asked now, as no call leaves
+    // Trucking under the job's locks (services/lockOrder.ts).
+    const partners = internal !== c.internal ? await this.partnerNamesFor(c, internal) : NO_PARTNERS;
+    if (!partners) throw APIError.unavailable(PARTNER_NAMES_UNREAD);
     await inTx(async (tx) => {
       // A flip of the department settles an LTL consignment's trips again: their consignments and the trips first
       // (the one lock order, services/lockOrder.ts). Every other edit writes this consignment, then its own trip.
@@ -1064,7 +1112,7 @@ class ConsignmentService {
       const row = await consignmentRepository.update(tx, companyId, id, values, { version: c.version, live: true });
       if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
       const owes: TruckingOutboxInput[] = [];
-      if (internal !== c.internal) owes.push(...(await this.costsAfterFlip(tx, actor, row, liveTrip)));
+      if (internal !== c.internal) owes.push(...(await this.costsAfterFlip(tx, actor, row, liveTrip, partners)));
       else if (priced && !internal) owes.push(owed(actor, row, "costs", sellCosts(row)));
       // LTL with every leg still open: the legs are drawn again from the new route and choice.
       if (ltl && legPlan?.rebuild) {
@@ -1205,22 +1253,45 @@ class ConsignmentService {
   }
 
   /**
+   * The names of an LTL consignment's delivery partners, for the buying lines a flip back to the customer's
+   * billing sends the job: read before the transaction (no call to the Customer Database under the job's
+   * locks, services/lockOrder.ts). None needed for a full truck or a flip to internal billing. Null when the
+   * Customer Database does not answer (logged).
+   */
+  private async partnerNamesFor(c: TruckingConsignmentRecord, internal: boolean): Promise<ReadonlyMap<string, string> | null> {
+    if (c.scope !== "LTL" || internal) return NO_PARTNERS;
+    const ids = partnerLegsOf(ltlLegsOf(c.id, await legRepository.forConsignments(c.companyId, [c.id]))).map((l) => l.haulierCustomerId!);
+    if (!ids.length) return NO_PARTNERS;
+    try {
+      return await haulierNames(ids);
+    } catch (err) {
+      log.warn(err, "trucking: the names of a consignment's delivery partners were not read", { consignmentId: c.id });
+      return null;
+    }
+  }
+
+  /**
    * The job's department changed sides (Road ↔ another department): what the job's Costs get
    * instead. Internal now: the selling lines and the haulier's costs leave the job (an LTL trip
    * is settled again without the job), the internal line is sent as it stands. Road again: the
    * selling lines, the trip's or the partner's buying lines come back, the internal line goes.
+   * `partners`: the partners' names, read before the transaction (partnerNamesFor).
    */
-  private async costsAfterFlip(tx: Tx, actor: BillingActor, row: TruckingConsignmentRecord, trip: TruckingTripRecord | null): Promise<TruckingOutboxInput[]> {
+  private async costsAfterFlip(
+    tx: Tx,
+    actor: BillingActor,
+    row: TruckingConsignmentRecord,
+    trip: TruckingTripRecord | null,
+    partners: ReadonlyMap<string, string>,
+  ): Promise<TruckingOutboxInput[]> {
     const companyId = actor.companyID;
     const internal = row.internal;
     const owes: TruckingOutboxInput[] = [owed(actor, row, "costs", internal ? noCosts(consignmentSourceRef(row.id), differenceLabel(row.ref)) : sellCosts(row))];
     if (trip && row.scope === "FTL") owes.push(owed(actor, row, "costs", internal ? noCosts(tripSourceRef(trip.id)) : buyCosts(trip)));
     if (row.scope === "LTL") {
       const legs = ltlLegsOf(row.id, await legRepository.forConsignments(companyId, [row.id], tx));
-      const partnerLegs = legs.filter((l) => l.buy && !l.tripId && l.haulierCustomerId);
-      const names = partnerLegs.length && !internal ? await haulierNames(partnerLegs.map((l) => l.haulierCustomerId!)) : new Map<string, string>();
-      for (const l of partnerLegs) {
-        const partner = { id: l.haulierCustomerId!, name: names.get(l.haulierCustomerId!) ?? "" };
+      for (const l of partnerLegsOf(legs)) {
+        const partner = { id: l.haulierCustomerId!, name: partners.get(l.haulierCustomerId!) ?? "" };
         owes.push(owed(actor, row, "costs", internal ? noCosts(legSourceRef(l.id)) : partnerLegCosts(l, row.ref, partner)));
       }
       for (const tripId of new Set(legs.map((l) => l.tripId).filter((x): x is string => !!x))) {
@@ -1274,7 +1345,12 @@ class ConsignmentService {
     const companyId = actor.companyID;
     const trip = c.scope === "FTL" && c.tripId ? await tripRepository.find(companyId, c.tripId) : null;
     const liveTrip = trip && !trip.cancelledAt ? trip : null;
-    const system = plan.kind === "refresh" && plan.internal !== c.internal ? await serviceActor(companyId) : null;
+    const flips = plan.kind === "refresh" && plan.internal !== c.internal;
+    const system = flips ? await serviceActor(companyId) : null;
+    // A Customer Database that does not answer leaves the consignment as it is, as Shipments not answering
+    // does (refreshDepartments never throws): the next read tries again.
+    const partners = flips ? await this.partnerNamesFor(c, plan.internal) : NO_PARTNERS;
+    if (!partners) return false;
     return inTx(async (tx) => {
       // A flip settles an LTL consignment's trips again: their consignments and the trips first (services/lockOrder.ts).
       if (c.scope === "LTL" && plan.kind === "refresh" && plan.internal !== c.internal && !(await this.lockWithLtlTrips(tx, companyId, c, false))) return false;
@@ -1296,7 +1372,7 @@ class ConsignmentService {
           facts: { department: plan.department, internal: row.internal },
         },
       });
-      if (flipped) await truckingOutboxRepository.enqueue(tx, companyId, await this.costsAfterFlip(tx, system ?? (await serviceActor(companyId)), row, liveTrip));
+      if (flipped) await truckingOutboxRepository.enqueue(tx, companyId, await this.costsAfterFlip(tx, system ?? (await serviceActor(companyId)), row, liveTrip, partners));
       return true;
     });
   }
@@ -1385,11 +1461,12 @@ class ConsignmentService {
   async cancel(actor: Actor, id: string, reason: unknown): Promise<ConsignmentDetail> {
     const why = cleanReason(reason, "a reason for the cancellation");
     const { c, trip } = await this.load(actor.companyID, id);
-    if (c.cancelledAt) throw APIError.failedPrecondition("The consignment is already cancelled");
-    if (c.pickedUpAt) throw APIError.failedPrecondition("The goods are picked up: the consignment can no longer be cancelled");
-    if (c.gateInAt) throw APIError.failedPrecondition("The goods are at our warehouse: the consignment can no longer be cancelled");
+    const refusal = cancelRefusal(c);
+    if (refusal) throw APIError.failedPrecondition(refusal);
     const by = await userName(actor.userID);
-    await inTx((tx) => this.cancelInTx(tx, actor, c, trip, by, why, `Cancelled: ${why}`));
+    const cancelled = await inTx((tx) => this.cancelInTx(tx, actor, c, trip, by, why, `Cancelled: ${why}`));
+    // Picked up, at our warehouse or cancelled while this waited for the job: said as it is now, nothing written.
+    if (!cancelled) throw APIError.failedPrecondition(cancelRefusal((await this.load(actor.companyID, id)).c) ?? CONSIGNMENT_CONFLICT);
     await deliverDue(c.scope === "LTL" ? undefined : id);
     return this.get(actor, id);
   }
@@ -1397,8 +1474,8 @@ class ConsignmentService {
   /**
    * Cancels a consignment (not picked up) and its live trip in the caller's transaction: the
    * haulier's link is revoked, the leg retired, the cost lines of both removed and the job's
-   * Billing settled again (the others may now all have POD). False when it was picked up or
-   * cancelled meanwhile.
+   * Billing settled again (the others may now all have POD). False, with nothing written, when it
+   * was picked up, gated in at our warehouse or cancelled meanwhile.
    */
   async cancelInTx(
     tx: Tx,
@@ -1618,12 +1695,13 @@ class ConsignmentService {
     const liveTripId = trip && !trip.cancelledAt ? trip.id : null;
     if (lastPricedBy(await listEvents(actor.companyID, { consignmentId: c.id }), liveTripId).includes(actor.userID)) throw APIError.permissionDenied(OWN_MARGIN);
     const { marginFloor } = await settingsService.get(actor.companyID);
-    // LTL: judged with its legs' shares of their trips and its partner's price; real where invoiced and approved.
-    const [legs, real] = await Promise.all([
-      c.scope === "LTL" ? this.ltlContext(actor.companyID, [c.id]).then((x) => x.legs) : Promise.resolve([]),
+    // LTL: judged with its legs' shares of their trips and its partner's price; real where invoiced and approved; with
+    // its cancelled trucks' charges and the claims accepted, as its page shows the margin.
+    const [{ legs, tripOf }, real] = await Promise.all([
+      c.scope === "LTL" ? this.ltlContext(actor.companyID, [c.id]) : Promise.resolve({ legs: [], tripOf: new Map<string, TruckingTripRecord>() }),
       consignmentRepository.legRealCosts(actor.companyID, [c.id]),
     ]);
-    const m = moneyOf(c, trip, marginFloor, legs, real);
+    const m = moneyOf(c, trip, marginFloor, legs, real, await this.bookingMoney(actor.companyID, [c], legs, tripOf));
     if (!m.belowFloor) throw APIError.failedPrecondition("The margin is not below the floor");
     if (m.marginApproved) throw APIError.failedPrecondition("This margin is already approved");
     const by = await userName(actor.userID);
@@ -1930,8 +2008,16 @@ class ConsignmentService {
     // The job first: a POD settles the job's Billing over all its consignments (a no-op when the
     // caller's transaction holds the job already).
     await this.lockJob(tx, companyId, c.shipmentId);
+    // Then its trip, as the lock leaves it (services/lockOrder.ts, step 2): a vehicle change committed while this
+    // waited cleared the haulier's confirmation and asks for the order to be sent again (Test Council S10-01). A
+    // Confirmed or Picked up worked out from the copy read before would confirm the old order over it - and the send
+    // again would then keep that confirmation.
+    const live = trip && !trip.cancelledAt ? ((await tripRepository.lock(tx, companyId, trip.id)) ?? trip) : null;
+    if (live && !live.cancelledAt && live.orderChangedAt && (kind === "confirmed" || kind === "pickedUp")) {
+      throw APIError.failedPrecondition(source === "HAULIER" ? ORDER_CHANGED_HAULIER : ORDER_CHANGED_SEND_FIRST);
+    }
     const cols = STAMP_COLUMNS[kind];
-    const next: ConsignmentFacts = { ...factsOf(c, trip), [cols.at]: time };
+    const next: ConsignmentFacts = { ...factsOf(c, live ?? trip), [cols.at]: time };
     const status = c.scope === "LTL" ? await this.ltlStatusAfter(tx, companyId, c, { [cols.at]: time }) : consignmentStatus(next);
     const values: ConsignmentValues = { [cols.at]: time, [cols.by]: by, status };
     if (kind === "podReceived") values.podSource = source;
@@ -1944,10 +2030,10 @@ class ConsignmentService {
     // POD received by a user with no POD file on record (a manager's): said in the history (Test Council S6-Q2 (b)).
     const pod = kind === "podReceived" ? await truckingDocumentRepository.podOf(companyId, c.id, tx) : null;
     const withoutFile = kind === "podReceived" && source === "USER" && !pod;
-    if (trip && !trip.cancelledAt) {
-      const tripValues = kind === "confirmed" && !trip.confirmedAt ? { confirmedAt: time, confirmedVia: "USER" as const, confirmedBy: by } : {};
-      const status = tripStatus({ ...trip, ...tripValues }, row);
-      if (status !== trip.status || Object.keys(tripValues).length) await tripRepository.update(tx, companyId, trip.id, { ...tripValues, status }, { live: true });
+    if (live && !live.cancelledAt) {
+      const tripValues = kind === "confirmed" && !live.confirmedAt ? { confirmedAt: time, confirmedVia: "USER" as const, confirmedBy: by } : {};
+      const status = tripStatus({ ...live, ...tripValues }, row);
+      if (status !== live.status || Object.keys(tripValues).length) await tripRepository.update(tx, companyId, live.id, { ...tripValues, status }, { live: true });
     }
     await appendEvent(tx, companyId, {
       kind: "stamp_set",
@@ -2083,7 +2169,10 @@ class ConsignmentService {
     await inTx(async (tx) => {
       // The job first: a voided POD takes the job's other consignments out of Billing (see lockJob).
       await this.lockJob(tx, companyId, c.shipmentId);
-      const next: ConsignmentFacts = { ...facts, [cols.at]: null, ...(kind === "podReceived" ? { readyToBillAt: null } : {}) };
+      // Then its trip, as the lock leaves it (services/lockOrder.ts, step 2): the trip's status is worked out from the
+      // trip as it is now - one confirmed or sent again while this waited is not written back as the copy read before had it.
+      const live = trip && !trip.cancelledAt ? ((await tripRepository.lock(tx, companyId, trip.id)) ?? trip) : null;
+      const next: ConsignmentFacts = { ...factsOf(c, live ?? trip), [cols.at]: null, ...(kind === "podReceived" ? { readyToBillAt: null } : {}) };
       const status =
         c.scope === "LTL"
           ? await this.ltlStatusAfter(tx, companyId, c, { [cols.at]: null, ...(kind === "podReceived" ? { readyToBillAt: null } : {}) })
@@ -2098,9 +2187,9 @@ class ConsignmentService {
       }
       const row = await consignmentRepository.update(tx, companyId, id, values, { stampSet: kind, version: c.version, live: true });
       if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
-      if (trip && !trip.cancelledAt) {
+      if (live && !live.cancelledAt) {
         const tripValues = kind === "confirmed" ? { confirmedAt: null, confirmedVia: null, confirmedBy: null } : {};
-        await tripRepository.update(tx, companyId, trip.id, { ...tripValues, status: tripStatus({ ...trip, ...tripValues }, row) }, { live: true });
+        await tripRepository.update(tx, companyId, live.id, { ...tripValues, status: tripStatus({ ...live, ...tripValues }, row) }, { live: true });
       }
       await appendEvent(tx, companyId, {
         kind: "stamp_voided",
@@ -2382,6 +2471,21 @@ function internalRateRequest(c: TruckingConsignmentRecord): RateRequest | null {
   if (!c.serviceLevel || !bothCz(c)) return null;
   return { ...rateRequestOf(c, null, c.serviceLevel, scopeOf(c)), includeBuy: false, includeInternal: true };
 }
+
+/** Why a consignment can no longer be cancelled, or null. */
+function cancelRefusal(c: Pick<TruckingConsignmentRecord, "cancelledAt" | "pickedUpAt" | "gateInAt">): string | null {
+  if (c.cancelledAt) return "The consignment is already cancelled";
+  if (c.pickedUpAt) return "The goods are picked up: the consignment can no longer be cancelled";
+  if (c.gateInAt) return "The goods are at our warehouse: the consignment can no longer be cancelled";
+  return null;
+}
+
+/** No partner names: none needed. */
+const NO_PARTNERS: ReadonlyMap<string, string> = new Map();
+const PARTNER_NAMES_UNREAD = "The delivery partner's name could not be read from the Customer Database - try again in a moment";
+
+/** An LTL consignment's legs a partner delivers at its own price (not on a trip of ours). */
+const partnerLegsOf = (legs: TruckingLegRecord[]) => legs.filter((l) => l.buy && !l.tripId && l.haulierCustomerId);
 
 /** Partners' names from the Customer Database, by id. */
 async function haulierNames(ids: string[]): Promise<Map<string, string>> {

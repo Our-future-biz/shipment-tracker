@@ -14,6 +14,7 @@ import { useHaulier } from "@/hooks/useTrucking";
 import { fetchHaulierInvoiceFile, useHaulierInvoice, type HaulierInvoiceLine } from "@/hooks/useTruckingMoney";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { btnDefault, btnPrimary } from "@/components/buttons";
+import { Pill } from "@/components/Pill";
 import { PreviewButton } from "@/components/PreviewButton";
 import { SectionCard } from "@/components/SectionCard";
 import { CARD, EMPTY, HINT, ICON_BTN_GHOST, LINK, PAGE_SUBTITLE, PAGE_TITLE, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
@@ -38,6 +39,7 @@ import {
   vatBlockers,
   ruledIdentity,
   pohodaLine,
+  papersVatPayer,
 } from "../../_lib/haulierInvoices";
 import { readUpload, uploadProblem } from "../../_lib/uploads";
 import { isTruckingManager } from "../../_lib/roles";
@@ -162,10 +164,12 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
         <div className="flex flex-wrap items-start gap-4">
           <div className="flex min-w-[240px] flex-1 items-start gap-2">
             <div className="min-w-0">
-<BackLink href={LIST_HREF} className="mb-1">Haulier invoices</BackLink>
+              <BackLink href={LIST_HREF} className="mb-1">
+                Haulier invoices
+              </BackLink>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className={`${PAGE_TITLE} ${REF}`}>{inv.invoiceNumber}</h1>
-                {credit && <span className="rounded bg-violet-50 px-2 py-0.5 text-[12px] font-semibold text-violet-700">Credit note</span>}
+                {credit && <Pill tone="slate">Credit note</Pill>}
                 <TruckingStatusChip chip={INVOICE_STATUS_CHIP[inv.status]} />
               </div>
               <div className={`mt-0.5 ${PAGE_SUBTITLE}`}>
@@ -217,9 +221,10 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
                 />
               </label>
             )}
-            {/* A typing error on an open invoice is corrected here, not by a manager's Reject and a new entry (Test Council S6-07). */}
-            {!resave && !credit && (
-              <Tooltip title="Correct a figure, a day, the DUZP or the bank account typed wrong. It is checked again as a new entry is">
+            {/* A typing error on an open invoice or credit note is corrected here, not by a manager's Reject and a new entry (Test
+                Council S6-07); the server saves a credit note again as one. */}
+            {!resave && (
+              <Tooltip title={credit ? "Correct a figure, a day or the DUZP typed wrong. It is checked again as a new entry is" : "Correct a figure, a day, the DUZP or the bank account typed wrong. It is checked again as a new entry is"}>
                 <button type="button" className={btnDefault} disabled={isUpdating} onClick={() => setDialog("edit")}>
                   Edit…
                 </button>
@@ -549,6 +554,8 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
       {dialog === "credit" && (
         <HaulierCreditNoteModal
           invoice={inv}
+          // The haulier is read for an approved invoice (above); not read, it counts as a VAT payer, as on the server.
+          vatPayer={papersVatPayer(haulier)}
           onClose={() => setDialog(null)}
           onCreate={async (req) => {
             const res = await createCreditNote(req);

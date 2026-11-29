@@ -14,7 +14,7 @@ describe("which haulier a no-show names (Test Council S9-04)", () => {
   const b = { tripId: "t2", ref: "LCZ2026000002", haulierName: "Charlie Sped", day: "2026-11-30", live: true, cancelledAt: null };
 
   it("names the only haulier that was ordered - also one taken off before - and sends its trip", () => {
-    expect(noShowState({ trips: [a], refusal: null }, false, null)).toEqual({
+    expect(noShowState({ trips: [a], refusal: null }, null)).toEqual({
       text: "Recorded against Bravo Trans (LCZ2026000001, taken off) — it counts on its scorecard.",
       allowed: true,
       tripId: "t1",
@@ -24,14 +24,13 @@ describe("which haulier a no-show names (Test Council S9-04)", () => {
   });
 
   it("with two ordered it asks which one, and never guesses", () => {
-    expect(noShowState({ trips: [b, a], refusal: null }, false, null)).toMatchObject({ allowed: false, pick: true, tripId: null });
-    expect(noShowState({ trips: [b, a], refusal: null }, false, "t1")).toMatchObject({ allowed: true, pick: true, tripId: "t1", text: expect.stringContaining("Bravo Trans") });
+    expect(noShowState({ trips: [b, a], refusal: null }, null)).toMatchObject({ allowed: false, pick: true, tripId: null });
+    expect(noShowState({ trips: [b, a], refusal: null }, "t1")).toMatchObject({ allowed: true, pick: true, tripId: "t1", text: expect.stringContaining("Bravo Trans") });
   });
 
-  it("says why none can be recorded, and waits while it is not read", () => {
-    expect(noShowState({ trips: [], refusal: "The goods are picked up: the haulier came" }, false, null)).toMatchObject({ allowed: false, text: "The goods are picked up: the haulier came" });
-    expect(noShowState(undefined, false, null).allowed).toBe(false);
-    expect(noShowState(undefined, true, null)).toMatchObject({ allowed: false, text: expect.stringContaining("could not be read") });
+  it("says why none can be recorded", () => {
+    expect(noShowState({ trips: [], refusal: "The goods are picked up: the haulier came" }, null)).toMatchObject({ allowed: false, text: "The goods are picked up: the haulier came" });
+    expect(noShowState({ trips: [], refusal: null }, null)).toMatchObject({ allowed: false, text: "No haulier was ordered to come" });
   });
 });
 

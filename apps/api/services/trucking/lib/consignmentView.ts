@@ -15,12 +15,14 @@ import type {
   TripListItem,
   TruckingEventItem,
 } from "../interfaces/interfaces";
-import type { DeliveryException, WarehouseExceptionItem } from "../interfaces/avizace.interfaces";
+import type { ConsignmentException, WarehouseExceptionItem } from "../interfaces/avizace.interfaces";
 import type { TruckingConsignmentRecord, TruckingHaulierLinkRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import { approvalCovers, attentionReasons, marginOf, ownMargin, type ConsignmentFacts, type ScreeningFacts } from "./consignmentRules";
 import { legItem, ltlLegsOf } from "./ltlView";
 import { haulierCostOf, type CostPart, type LegRealCost } from "./haulierCost";
 import { avizaceNeeded } from "./avizaceRules";
+import { chargedPrice } from "./tripCharges";
+import { roundToStep } from "./rateEngine";
 
 // Rows → API objects for consignments and trips. Pure: the service passes the rows, the margin
 // floor, the haulier's status and the day.
@@ -42,33 +44,86 @@ export const factsOf = (c: TruckingConsignmentRecord, trip: TruckingTripRecord |
 });
 
 /**
- * The parts of a consignment's buy: FTL its live trip's; LTL its legs' shares of their trips and
- * its partner's delivery price. `real`: the approved haulier invoice costs of its legs.
+ * What a booking's margin counts besides its live trip and legs, as the Reports do (repositories/legCost.sql,
+ * reports.repository): read by the service, which asks the trips and the claims files for it.
  */
-export function costPartsOf(c: TruckingConsignmentRecord, trip: TruckingTripRecord | null, legs: TruckingLegRecord[], real: LegRealCost[]): CostPart[] {
-  const realOf = (match: (r: LegRealCost) => boolean) => real.find((r) => r.consignmentId === c.id && match(r)) ?? null;
-  if (c.scope === "LTL") {
-    return ltlLegsOf(c.id, legs).map((l) => ({ estCzk: l.tripId ? l.costShareCzk : (l.buy?.totalCzk ?? null), real: realOf((r) => r.legId === l.id) }));
-  }
-  return trip && !trip.cancelledAt ? [{ estCzk: trip.buyCzk, real: realOf((r) => r.tripId === trip.id) }] : [];
+export interface BookingMoney {
+  /** Cancelled full trucks with charges recorded (lib/tripCharges), any bookings': this one's are picked */
+  cancelledTrips?: TruckingTripRecord[];
+  /** The claims accepted against trips and partner deliveries, by the trip's or the delivery's id, in its price's currency (lib/haulierClaims) */
+  acceptedClaims?: ReadonlyMap<string, number>;
+  /** The trips of the LTL legs: an accepted claim on a run is shared over its legs as its price is */
+  tripOf?: ReadonlyMap<string, TruckingTripRecord>;
 }
 
+const round2 = (n: number) => roundToStep(n, 0.01);
+/** CZK per unit of a price: 1 for a CZK one or one at 0. */
+const czkPerUnit = (p: { total: number; totalCzk: number } | null) => (p && p.total ? p.totalCzk / p.total : 1);
+
 /**
- * The margin of a consignment now, and whether an approval covers it. The buy is the one the
- * Reports use: real where an approved haulier invoice covers it, else the estimate (else the
- * estimate from pricing).
+ * The parts of a consignment's buy, as its haulier invoices are matched (repositories/legCost.sql): FTL what the haulier
+ * of its live trip is paid (its price, a return's charge and the extras paid on top: lib/tripCharges chargedPrice);
+ * LTL its legs' shares of their trips and its partner's delivery price - each less the claims accepted against the trip
+ * or the delivery; and what each cancelled full truck of the booking costs in its cancellation charge. `real`: the
+ * approved haulier invoice costs of its legs and of those cancelled trucks (consignmentRepository.legRealCosts).
  */
-export function moneyOf(c: TruckingConsignmentRecord, trip: TruckingTripRecord | null, floor: MarginFloor, legs: TruckingLegRecord[] = [], real: LegRealCost[] = []) {
-  const buy = haulierCostOf(costPartsOf(c, trip, legs, real), c.estBuyCzk);
-  const m = marginOf(c.sellCzk, buy.buyCzk, floor);
+export function costPartsOf(c: TruckingConsignmentRecord, trip: TruckingTripRecord | null, legs: TruckingLegRecord[], real: LegRealCost[], more: BookingMoney = {}): CostPart[] {
+  const realOf = (match: (r: LegRealCost) => boolean) => real.find((r) => r.consignmentId === c.id && match(r)) ?? null;
+  const claimed = (id: string) => more.acceptedClaims?.get(id) ?? 0;
+  const legEst = (l: TruckingLegRecord): number | null => {
+    if (!l.tripId) return l.buy ? Math.max(0, round2(l.buy.totalCzk - claimed(l.id) * czkPerUnit(l.buy))) : null;
+    const run = more.tripOf?.get(l.tripId);
+    if (!claimed(l.tripId) || l.costShareCzk === null || !run?.buyCzk) return l.costShareCzk;
+    return round2((l.costShareCzk * Math.max(0, run.buyCzk - claimed(l.tripId) * czkPerUnit(run.buy))) / run.buyCzk);
+  };
+  const ftlEst = (t: TruckingTripRecord): number | null => {
+    const charged = chargedPrice(t);
+    return charged ? Math.max(0, round2(charged.totalCzk - claimed(t.id) * czkPerUnit(t.buy))) : null;
+  };
+  const live: CostPart[] =
+    c.scope === "LTL"
+      ? ltlLegsOf(c.id, legs).map((l) => ({ estCzk: legEst(l), real: realOf((r) => r.legId === l.id) }))
+      : trip && !trip.cancelledAt
+        ? [{ estCzk: ftlEst(trip), real: realOf((r) => r.tripId === trip.id) }]
+        : [];
+  const cancelled = cancelledFor(c, more).flatMap((t) => (t.charges?.kind === "CANCELLED" && t.charges.haulier ? [{ estCzk: t.charges.haulier.amountCzk, real: realOf((r) => r.tripId === t.id) }] : []));
+  if (!cancelled.length) return live;
+  // A cancelled truck's charge is paid on top of the transport: with no live part priced yet (the booking waits for
+  // its next truck), on top of the estimate from pricing - not in its place.
+  const livePriced = live.some((p) => (p.real?.realCzk ?? p.estCzk) !== null);
+  return [...(livePriced ? live : [{ estCzk: c.estBuyCzk, real: null }]), ...cancelled];
+}
+
+/** The booking's cancelled full trucks among `more.cancelledTrips`: those whose charges were recorded for it. */
+const cancelledFor = (c: TruckingConsignmentRecord, more: BookingMoney): TruckingTripRecord[] =>
+  (more.cancelledTrips ?? []).filter((t) => !!t.cancelledAt && t.charges?.consignmentId === c.id);
+
+/** What the booking's customer is charged on its trucks - a return to the sender, a cancelled truck (lib/tripCharges) - CZK; 0 when nothing. */
+const customerChargeCzk = (c: TruckingConsignmentRecord, trip: TruckingTripRecord | null, more: BookingMoney): number =>
+  [...(trip && !trip.cancelledAt ? [trip] : []), ...cancelledFor(c, more)]
+    .filter((t) => t.charges?.consignmentId === c.id)
+    .reduce((sum, t) => sum + (t.charges?.customer?.amountCzk ?? 0), 0);
+
+/**
+ * The margin of a consignment now, and whether an approval covers it. The buy is worked out as the Reports do: real
+ * where an approved haulier invoice covers it, else the estimate less the claims accepted against it (else the
+ * estimate from pricing), with the booking's cancelled trucks' charges; the sell is the booking's and what its
+ * customer is charged on its trucks. `more`: what the service read for it (BookingMoney); without it the cancelled
+ * trucks and the claims are not counted.
+ */
+export function moneyOf(c: TruckingConsignmentRecord, trip: TruckingTripRecord | null, floor: MarginFloor, legs: TruckingLegRecord[] = [], real: LegRealCost[] = [], more: BookingMoney = {}) {
+  const buy = haulierCostOf(costPartsOf(c, trip, legs, real, more), c.estBuyCzk);
+  const sellCzk = c.sellCzk === null ? null : round2(c.sellCzk + customerChargeCzk(c, trip, more));
+  const m = marginOf(sellCzk, buy.buyCzk, floor);
   const approved = m.belowFloor && approvalCovers(c.marginApproval, m.marginCzk);
-  return { sellCzk: c.sellCzk, ...buy, ...m, marginApproved: approved };
+  return { sellCzk, ...buy, ...m, marginApproved: approved };
 }
 
 /**
  * `trip`: an FTL consignment's trip; for LTL the trip of the leg under way (shown in the list).
  * `legs`: the LTL legs (any consignments'; this one's are picked). `openExceptions`: its
  * delivery exceptions not closed. `real`: approved haulier invoice costs of legs (any consignments').
+ * `more`: what its margin counts besides its trip and legs (BookingMoney).
  */
 export function listItem(
   c: TruckingConsignmentRecord,
@@ -81,8 +136,9 @@ export function listItem(
   real: LegRealCost[] = [],
   holidays: readonly string[] = [],
   screening?: ScreeningFacts,
+  more: BookingMoney = {},
 ): ConsignmentListItem {
-  const money = moneyOf(c, trip, floor, legs, real);
+  const money = moneyOf(c, trip, floor, legs, real, more);
   const liveTrip = trip && !trip.cancelledAt ? trip : null;
   return {
     id: c.id,
@@ -175,6 +231,7 @@ export const eventItem = (e: { id: string; kind: string; at: Date; byName: strin
 
 const stamp = (at: Date | null, by: string | null) => (at ? { at: at.toISOString(), by: by ?? "" } : null);
 
+/** The consignment's page; the service adds whom a no-show can name, which it reads from the trips (consignment.service get). */
 export function detail(
   c: TruckingConsignmentRecord,
   trip: TruckingTripRecord | null,
@@ -185,13 +242,14 @@ export function detail(
   now: Date,
   legs: TruckingLegRecord[] = [],
   tripRefs: Map<string, string> = new Map(),
-  exceptions: DeliveryException[] = [],
+  exceptions: ConsignmentException[] = [],
   warehouseExceptions: WarehouseExceptionItem[] = [],
   real: LegRealCost[] = [],
   holidays: readonly string[] = [],
   screening?: ScreeningFacts,
-): ConsignmentDetail {
-  const item = listItem(c, trip, floor, today, now, legs, exceptions.filter((e) => !e.closedAt).length, real, holidays, screening);
+  more: BookingMoney = {},
+): Omit<ConsignmentDetail, "noShowChoice"> {
+  const item = listItem(c, trip, floor, today, now, legs, exceptions.filter((e) => !e.closedAt).length, real, holidays, screening, more);
   const own = ownMargin(viewer.userId, c, trip) || !!viewer.priced;
   const stamps: Record<StampKind, { at: string; by: string } | null> = {
     confirmed: stamp(c.confirmedAt, c.confirmedBy),

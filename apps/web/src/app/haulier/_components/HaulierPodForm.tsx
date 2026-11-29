@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { apiErrorMessage } from "@/lib/api";
 import { formatFileSize } from "@/lib/files";
 import type { PublicPod } from "@/hooks/useTruckingConsignments";
@@ -30,6 +30,8 @@ export const HaulierPodForm = ({ busy, onUpload, accept = POD_ACCEPT, withCamera
   const [receiver, setReceiver] = useState("");
   const [deliveredAt, setDeliveredAt] = useState("");
   const [word, setWord] = useState<PodWord | null>(null);
+  // The portal shows one form per stop: each form's radios are a group of their own, or ticking one stop's word unticks another's.
+  const wordGroup = useId();
   const [remarks, setRemarks] = useState("");
   const [error, setError] = useState<string | null>(null);
   const fileProblem = file ? uploadProblem(file, { imagesAndPdfOnly: true }) : null;
@@ -94,7 +96,7 @@ export const HaulierPodForm = ({ busy, onUpload, accept = POD_ACCEPT, withCamera
         </legend>
         {WORDS.map((w) => (
           <label key={w} className="mt-1 flex min-h-11 cursor-pointer items-start gap-2 text-[14px]">
-            <input type="radio" name="pod-word" className="mt-1" checked={word === w} onChange={() => setWord(w)} />
+            <input type="radio" name={wordGroup} className="mt-1" checked={word === w} onChange={() => setWord(w)} />
             <Bi text={POD_WORD_LABELS[w]} />
           </label>
         ))}

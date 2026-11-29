@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Avizace records and delivery exceptions run for real against the in-memory repositories
 // (truckingFakes); the rate engine, the settings and the other services are stand-ins.
-vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
+// The consignment's endpoint is called too (the page the exception dialogs open from): api() hands back its handler.
+vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
+const signedIn = vi.hoisted(() => ({ as: null as { userID: string; companyID: string; role: string } | null }));
+vi.mock("~encore/auth", () => ({ getAuthData: () => signedIn.as }));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({
   customers: { customerGet: vi.fn(), _internalHaulierList: vi.fn(async () => ({ hauliers: [] })) },
@@ -26,7 +29,7 @@ vi.mock("../repositories/exception.repository", async () => ({ exceptionReposito
 vi.mock("../repositories/internal.repository", async () => ({ internalRepository: (await import("./truckingFakes")).internalRepository }));
 vi.mock("../repositories/tariff.repository", () => ({ tariffRepository: { list: vi.fn(async () => []), bindingOn: vi.fn(async () => []), findVersion: vi.fn(), find: vi.fn() } }));
 vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: { findMany: vi.fn(async () => []) } }));
-vi.mock("../repositories/haulierInvoice.repository", () => ({ haulierInvoiceRepository: { targetUses: vi.fn(async () => []) } }));
+vi.mock("../repositories/haulierInvoice.repository", () => ({ haulierInvoiceRepository: { targetUses: vi.fn(async () => []), lockHaulier: vi.fn(async () => undefined) } }));
 vi.mock("../services/rate.service", () => ({ rateService: { rate: vi.fn() }, eurRate: vi.fn() }));
 vi.mock("../services/settings.service", async () => ({ settingsService: { get: vi.fn(async () => (await import("./truckingFakes")).settings()) } }));
 vi.mock("../services/truckingOutbox.service", () => ({
@@ -36,6 +39,7 @@ vi.mock("../services/truckingOutbox.service", () => ({
 vi.mock("../storage/documentBucket", () => ({ truckingDocumentBucket: { upload: vi.fn(async () => undefined), remove: vi.fn(async () => undefined), download: vi.fn() } }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
 
+import { truckingConsignmentGet } from "../controllers/truckingConsignment.controller";
 import { avizaceService } from "../services/avizace.service";
 import { exceptionService } from "../services/exception.service";
 import { consignmentService } from "../services/consignment.service";
@@ -98,6 +102,10 @@ const exception = (over: Partial<ExceptionInput> = {}): ExceptionInput => ({
 
 const decide = (decision: string, over: Record<string, unknown> = {}) => ({ decision: decision as never, cause: null, amount: null, currency: null, reason: "Agreed by phone", ...over });
 
+/** Whom a claim from the haulier on the exception would be against, as the consignment's page says it to the Decide dialog. */
+const claimOnPage = async (actor: typeof user, consignmentId: string, exceptionId: string) =>
+  (await consignmentService.get(actor, consignmentId)).exceptions.find((x) => x.id === exceptionId)!.claimAgainst;
+
 beforeEach(() => {
   resetStore();
   vi.clearAllMocks();
@@ -106,6 +114,35 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.useRealTimers());
+
+// What the New exception and Decide dialogs asked with requests of their own comes with the consignment the screen
+// loads: whom each pending exception's claim would go against, and whom "Haulier did not come" can name.
+describe("the consignment's page carries what the exception dialogs ask (GET /trucking/consignments/:id)", () => {
+  const get = truckingConsignmentGet as unknown as (req: { id: string }) => Promise<{ consignment: Awaited<ReturnType<typeof consignmentService.get>> }>;
+
+  it("each exception waiting for its decision names whom a claim would be against; the page names the haulier a no-show can name", async () => {
+    signedIn.as = user;
+    const { c, trip } = await seed({ status: "ORDERED", pickedUpAt: null });
+    const damage = await exceptionService.create(user, c.id, exception());
+    const waited = await exceptionService.create(user, c.id, exception({ kind: "WAITING_TIME", pieces: null, waitingMinutes: 45, amount: 450 }));
+    await exceptionService.decide(manager, waited.id, decide("ABSORB"));
+    const { consignment } = await get({ id: c.id });
+    expect(consignment.exceptions.find((x) => x.id === damage.id)!.claimAgainst).toEqual({ target: { haulierName: "Bravo Trans", ref: "Trip LCZ2026000001", currency: "CZK" }, refusal: null });
+    // Decided: nothing is asked of it any more.
+    expect(consignment.exceptions.find((x) => x.id === waited.id)!.claimAgainst).toBeNull();
+    expect(consignment.noShowChoice).toEqual({ refusal: null, trips: [{ tripId: trip.id, ref: "LCZ2026000001", haulierName: "Bravo Trans", day: "2026-10-16", live: true, cancelledAt: null }] });
+  });
+
+  it("says why when nobody can be named or claimed from: loaded already, and no trip to claim against", async () => {
+    signedIn.as = user;
+    const { c } = await seed();
+    const e = await exceptionService.create(user, c.id, exception());
+    store.consignments.find((x) => x.id === c.id)!.tripId = null;
+    const { consignment } = await get({ id: c.id });
+    expect(consignment.exceptions.find((x) => x.id === e.id)!.claimAgainst).toEqual({ target: null, refusal: "Nothing to claim against: the consignment has no trip or partner delivery" });
+    expect(consignment.noShowChoice).toMatchObject({ trips: [], refusal: expect.any(String) });
+  });
+});
 
 describe("avizace", () => {
   it("prepares the text and records who was told; the consignment shows it", async () => {
@@ -232,7 +269,7 @@ describe("exceptions", () => {
     takenOff(trip!);
     // Right after the swap the consignment has no trip: it was "No haulier was ordered to come: send the transport order first".
     Object.assign(store.consignments.find((x) => x.id === c.id)!, { tripId: null, status: "BOOKED" });
-    expect(await exceptionService.noShowChoiceOf(user, c.id)).toEqual({
+    expect((await consignmentService.get(user, c.id)).noShowChoice).toEqual({
       refusal: null,
       trips: [{ tripId: trip!.id, ref: "LCZ2026000001", haulierName: "Bravo Trans", day: "2026-10-16", live: false, cancelledAt: "2026-10-15T09:00:00.000Z" }],
     });
@@ -248,7 +285,7 @@ describe("exceptions", () => {
     Object.assign(store.trips[0]!, { cancelledConsignmentId: c.id });
     takenOff(trip!);
     const tripB = await swapToB(c, trip!);
-    const choice = await exceptionService.noShowChoiceOf(user, c.id);
+    const choice = (await consignmentService.get(user, c.id)).noShowChoice;
     expect(choice.trips.map((t) => [t.haulierName, t.live])).toEqual([
       ["Charlie Sped", true],
       ["Bravo Trans", false],
@@ -299,7 +336,7 @@ describe("exceptions", () => {
     const { exceptionRepository } = await import("../repositories/exception.repository");
     expect(await exceptionRepository.claimsFor(COMPANY, [tripB.id, trip!.id])).toEqual([]);
     // The dialog is told the same before the manager saves.
-    expect(await exceptionService.claimTargetOf(manager, e.id)).toEqual({ target: null, refusal: expect.stringContaining("Bravo Trans did not come and its trip LCZ2026000001 is cancelled") });
+    expect(await claimOnPage(manager, c.id, e.id)).toEqual({ target: null, refusal: expect.stringContaining("Bravo Trans did not come and its trip LCZ2026000001 is cancelled") });
     // The exception can still be decided another way and closed.
     expect(await exceptionService.decide(manager, e.id, decide("ABSORB", { amount: 2500, currency: "CZK" }))).toMatchObject({ decision: "ABSORB" });
   });
@@ -318,7 +355,7 @@ describe("exceptions", () => {
   it("a no-show whose haulier keeps the trip (it came the next day) is claimed against that trip and haulier, and the dialog names them (S9-01)", async () => {
     const { c, trip } = await seed({ status: "ORDERED", pickedUpAt: null });
     const e = await exceptionService.create(user, c.id, noShow());
-    expect(await exceptionService.claimTargetOf(user, e.id)).toEqual({ target: { haulierName: "Bravo Trans", ref: "Trip LCZ2026000001", currency: "CZK" }, refusal: null });
+    expect(await claimOnPage(user, c.id, e.id)).toEqual({ target: { haulierName: "Bravo Trans", ref: "Trip LCZ2026000001", currency: "CZK" }, refusal: null });
     await exceptionService.decide(manager, e.id, decide("CLAIM_HAULIER", { amount: 2500, currency: "CZK" }));
     expect(store.exceptions[0]).toMatchObject({ claimTargetKind: "TRIP", claimTargetId: trip!.id, claimHaulierCustomerId: HAULIER });
     expect(outboxOf("claim")).toEqual([expect.objectContaining({ payload: expect.objectContaining({ haulierCustomerId: HAULIER, supplier: "Bravo Trans" }) })]);
@@ -344,7 +381,7 @@ describe("exceptions", () => {
     );
     const e = await exceptionService.create(user, c.id, noShow());
     expect(e).toMatchObject({ tripId: pickupRun!.id, haulierCustomerId: HAULIER });
-    expect(await exceptionService.claimTargetOf(manager, e.id)).toEqual({ target: { haulierName: "Bravo Trans", ref: "Trip LCZ2026000001", currency: "CZK" }, refusal: null });
+    expect(await claimOnPage(manager, c.id, e.id)).toEqual({ target: { haulierName: "Bravo Trans", ref: "Trip LCZ2026000001", currency: "CZK" }, refusal: null });
     await exceptionService.decide(manager, e.id, decide("CLAIM_HAULIER", { amount: 800, currency: "CZK" }));
     expect(store.exceptions[0]).toMatchObject({ claimTargetKind: "TRIP", claimTargetId: pickupRun!.id, claimHaulierCustomerId: HAULIER });
   });
@@ -352,9 +389,9 @@ describe("exceptions", () => {
   it("any other exception is claimed against the consignment's trip as before, and the dialog names its haulier (S9-01)", async () => {
     const { c } = await seed();
     const e = await exceptionService.create(user, c.id, exception());
-    expect(await exceptionService.claimTargetOf(manager, e.id)).toEqual({ target: { haulierName: "Bravo Trans", ref: "Trip LCZ2026000001", currency: "CZK" }, refusal: null });
+    expect(await claimOnPage(manager, c.id, e.id)).toEqual({ target: { haulierName: "Bravo Trans", ref: "Trip LCZ2026000001", currency: "CZK" }, refusal: null });
     store.consignments.find((x) => x.id === c.id)!.tripId = null;
-    expect(await exceptionService.claimTargetOf(manager, e.id)).toEqual({ target: null, refusal: "Nothing to claim against: the consignment has no trip or partner delivery" });
+    expect(await claimOnPage(manager, c.id, e.id)).toEqual({ target: null, refusal: "Nothing to claim against: the consignment has no trip or partner delivery" });
     await expect(exceptionService.decide(manager, e.id, decide("CLAIM_HAULIER", { amount: 100 }))).rejects.toMatchObject({ code: "failed_precondition", message: "Nothing to claim against: the consignment has no trip or partner delivery" });
   });
 
@@ -530,6 +567,70 @@ describe("exceptions", () => {
     // The job is locked before the close is written, as every transaction that settles its Billing.
     const { exceptionRepository } = await import("../repositories/exception.repository");
     expect(vi.mocked(consignmentRepository.forShipmentLocked).mock.invocationCallOrder[0]!).toBeLessThan(vi.mocked(exceptionRepository.update).mock.invocationCallOrder[0]!);
+  });
+
+  it("closing the last exception settles Billing when the POD was stamped while it waited for the job: the locked row decides, not the copy read before (Test Council review 26)", async () => {
+    const { c } = await seed({ deliveredAt: new Date("2026-10-15T08:00:00Z"), status: "DELIVERED" });
+    const e = await exceptionService.create(user, c.id, exception());
+    await exceptionService.decide(manager, e.id, decide("ABSORB"));
+    // The POD stamp, checked Clean, commits while the close waits for the job: it found this exception open and left Billing to it.
+    const lock = vi.mocked(consignmentRepository.forShipmentLocked);
+    const real = lock.getMockImplementation()!;
+    lock.mockImplementationOnce(async (...args) => {
+      const at = new Date("2026-10-15T09:59:00Z");
+      Object.assign(store.consignments.find((x) => x.id === c.id)!, { podReceivedAt: at, podReceivedBy: "Jana Nováková", podSource: "USER", podCheckedAt: at, podCondition: "CLEAN", status: "POD_RECEIVED" });
+      return real(...args);
+    });
+    await exceptionService.close(user, e.id, "");
+    expect(store.consignments.find((x) => x.id === c.id)!.status).toBe("READY_TO_BILL");
+    expect(outboxOf("billing")).toHaveLength(1);
+  });
+
+  // Test Council review 26, B2: what the haulier's invoice is matched against changed after the trip went onto an invoice.
+  describe("read again under the haulier's invoice lock", () => {
+    const approvedNow = (tripId: string) => [{ targetKind: "TRIP" as const, targetId: tripId, invoiceId: "i", invoiceNumber: "FV-7", status: "APPROVED" as const }];
+    const waiting = { kind: "WAITING_TIME" as const, pieces: null, waitingMinutes: 95, amount: 600 };
+
+    it("an extra is not added to a trip whose haulier invoice was approved after the check", async () => {
+      vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValue([]);
+      const { c, trip } = await seed();
+      const e = await exceptionService.create(user, c.id, exception(waiting));
+      // Free when the decision reads it; approved by the time it holds the haulier's invoice lock.
+      vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValueOnce([]).mockResolvedValueOnce(approvedNow(trip.id));
+      await expect(exceptionService.decide(manager, e.id, decide("CHARGE_CUSTOMER", { haulierExtra: 400 }))).rejects.toMatchObject({
+        code: "failed_precondition",
+        message: "LCZ2026000001 is on approved haulier invoice FV-7: the extra can no longer be added to it",
+      });
+      expect(store.exceptions[0]).toMatchObject({ decision: "PENDING" });
+      expect(store.trips[0]!.extras ?? []).toEqual([]);
+      // The haulier's invoice lock first (services/lockOrder.ts, step 0), then the job.
+      expect(vi.mocked(haulierInvoiceRepository.lockHaulier).mock.calls.at(-1)).toEqual([expect.anything(), COMPANY, HAULIER]);
+      expect(vi.mocked(haulierInvoiceRepository.lockHaulier).mock.invocationCallOrder.at(-1)!).toBeLessThan(vi.mocked(consignmentRepository.forShipmentLocked).mock.invocationCallOrder.at(-1)!);
+    });
+
+    it("a claim decided as the trip's invoice was approved asks for the haulier's credit note", async () => {
+      vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValue([]);
+      const { c, trip } = await seed();
+      const e = await exceptionService.create(user, c.id, exception());
+      vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValueOnce(approvedNow(trip.id));
+      await exceptionService.decide(manager, e.id, decide("CLAIM_HAULIER", { amount: 1200 }));
+      expect(eventsOf("haulier_credit_needed")).toHaveLength(1);
+      expect(vi.mocked(haulierInvoiceRepository.targetUses).mock.calls.at(-1)![3]).toBeDefined();
+    });
+
+    it("the haulier's extra is not changed on a trip whose invoice was approved after the check", async () => {
+      vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValue([]);
+      const { c, trip } = await seed();
+      const e = await exceptionService.create(user, c.id, exception(waiting));
+      await exceptionService.decide(manager, e.id, decide("CHARGE_CUSTOMER", { haulierExtra: 10_000 }));
+      vi.mocked(haulierInvoiceRepository.targetUses).mockResolvedValueOnce([]).mockResolvedValueOnce(approvedNow(trip.id));
+      await expect(exceptionService.changeHaulierExtra(manager, e.id, { amount: 1000, reason: "Typed a zero too many" })).rejects.toMatchObject({
+        code: "failed_precondition",
+        message: expect.stringContaining("is on approved haulier invoice FV-7: the extra can no longer change"),
+      });
+      expect(store.trips[0]!.extras).toEqual([expect.objectContaining({ exceptionId: e.id, amount: 10_000 })]);
+      expect(store.exceptions[0]!.haulierExtra).toBe(10_000);
+    });
   });
 
   it("a failed delivery is refused once the delivery is stamped", async () => {

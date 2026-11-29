@@ -38,15 +38,18 @@ export const ConsignmentStepBar = ({ c, actions, onStep, onVoid }: ConsignmentSt
           const voidable = kind === "confirmed" ? actions.voidStamp || actions.voidConfirmation : actions.voidStamp;
           const tag = (
             <Pill tone="green" className={voidable ? "cursor-pointer" : ""}>
-              <CheckCircleOutlined />
+              <CheckCircleOutlined aria-hidden />
               <span className="font-semibold">{label}</span> <span className="tabular-nums">{businessDateTime(stamp.at)}</span>
               {stamp.by ? ` · ${stamp.by}` : ""}
-              {voidable && <DownOutlined className="ml-1 text-[10px]" />}
+              {voidable && <DownOutlined className="ml-1 text-[10px]" aria-hidden />}
             </Pill>
           );
+          // A real button opens the menu, so the keyboard reaches Void as the mouse does.
           item = voidable ? (
             <Dropdown trigger={["click"]} menu={{ items: [{ key: "void", danger: true, label: "Void this stamp…", onClick: () => onVoid(kind) }] }}>
-              <span className="inline-flex">{tag}</span>
+              <button type="button" className="inline-flex cursor-pointer border-0 bg-transparent p-0" aria-label={`${label} stamped ${businessDateTime(stamp.at)}: open its menu`} aria-haspopup="menu">
+                {tag}
+              </button>
             </Dropdown>
           ) : (
             tag

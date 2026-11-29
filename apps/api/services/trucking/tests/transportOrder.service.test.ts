@@ -342,6 +342,17 @@ describe("transport order: the document", () => {
     await expect(transportOrderService.pdf(user, trip.id, { pickupPin: "12ab", language: "cs" })).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "de" as never })).rejects.toMatchObject({ code: "invalid_argument" });
   });
+
+  it("logs the haulier's own copy as downloaded where it was taken: its link or the haulier portal", async () => {
+    const { trip } = await planned();
+    const as = { userID: user.userID, companyID: COMPANY, role: "user" };
+    await transportOrderService.haulierCopy(trip, as, "the haulier (link)", "LINK");
+    await transportOrderService.haulierCopy(trip, as, "Eva Malá (haulier)", "PORTAL");
+    expect(eventsOf("transport_order_printed").map((e) => [e.byName, (e.payload as { summary: string; facts: { via: string } }).summary, (e.payload as { facts: { via: string } }).facts.via])).toEqual([
+      ["the haulier (link)", "Transport order LCZ2026000007 downloaded on the haulier's link", "LINK"],
+      ["Eva Malá (haulier)", "Transport order LCZ2026000007 downloaded in the haulier portal", "PORTAL"],
+    ]);
+  });
 });
 
 describe("transport order: the gates", () => {
@@ -354,6 +365,26 @@ describe("transport order: the gates", () => {
     await expect(transportOrderService.send(user, trip.id, { pickupPin: null, language: "cs", to: [], note: "" })).rejects.toMatchObject({ code: "failed_precondition" });
     store.consignments.find((x) => x.id === c.id)!.marginApproval = { byUserId: manager.userID, byName: "M", at: "", reason: "ok", marginCzk: 300 };
     await expect(transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "cs" })).resolves.toMatchObject({ contentType: "application/pdf" });
+  });
+
+  it("counts a cancelled truck's charge as the booking's page does: one that eats the margin holds the order for a manager (Test Council review 26)", async () => {
+    const { trip, c } = await planned();
+    // The haulier swapped away before charged 2,800 for the cancellation: 12,000 sold against 9,000 + 2,800.
+    await tripRepository.insert(TX as never, {
+      companyId: COMPANY,
+      ref: "LCZ2026000006",
+      haulierCustomerId: HAULIER,
+      haulierName: "Bravo Trans s.r.o.",
+      plannedPickupDate: "2026-10-16",
+      status: "CANCELLED",
+      cancelledAt: new Date("2026-10-14T09:00:00Z"),
+      charges: { kind: "CANCELLED", haulier: { amount: 2_800, currency: "CZK", amountCzk: 2_800 }, customer: null, reason: "Called off late", by: "Jana", at: "", consignmentId: c.id, consignmentRef: c.ref } as never,
+    });
+    await expect(transportOrderService.send(user, trip.id, { pickupPin: null, language: "cs", to: [], note: "" })).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "The margin is below the floor: a manager must approve it before the transport order goes out",
+    });
+    expect(store.trips.find((x) => x.id === trip.id)!.orderSentAt).toBeNull();
   });
 
   it("is refused while the haulier is blocked", async () => {
@@ -540,6 +571,30 @@ describe("the one lock order: the job's consignments before the trip (Test Counc
     const t = await transportOrderService.confirm(user, trip.id, "");
     expect(t).toMatchObject({ status: "IN_TRANSIT", transportOrder: { confirmedVia: "USER" } });
     expect(store.consignments.find((x) => x.id === c.id)).toMatchObject({ status: "PICKED_UP", confirmedBy: "Jana Nováková" });
+  });
+
+  it("an order is not sent as its consignment read before the lock: an edit that landed meanwhile turns the send back, nothing sent", async () => {
+    const { truckingDocumentBucket } = await import("../storage/documentBucket");
+    const { trip, c } = await planned();
+    // While the send checks and prints the order, an edit commits: the goods are worth more now (an edit writes the
+    // consignment, not the trip - the trip's version check alone let it through, the cover check never saw it).
+    const lock = vi.mocked(consignmentRepository.forShipmentLocked);
+    const real = lock.getMockImplementation()!;
+    lock.mockImplementationOnce(async (...args) => {
+      const row = store.consignments.find((x) => x.id === c.id)!;
+      Object.assign(row, { load: { ...row.load, goodsValue: 9_000_000, goodsValueCurrency: "CZK" }, version: row.version + 1 });
+      return real(...args);
+    });
+    await expect(transportOrderService.send(user, trip.id, { pickupPin: null, language: "cs", to: [], note: "" })).rejects.toMatchObject({
+      code: "aborted",
+      message: "The consignment was changed by someone else. Reload and try again.",
+    });
+    expect(store.trips.find((x) => x.id === trip.id)).toMatchObject({ orderSentAt: null, status: "DRAFT" });
+    expect(store.consignments.find((x) => x.id === c.id)!.status).toBe("PLANNED");
+    expect(eventsOf("transport_order_sent")).toEqual([]);
+    expect(store.links).toEqual([]);
+    // The copy kept for the order that did not go out is taken back.
+    expect(truckingDocumentBucket.remove).toHaveBeenCalled();
   });
 });
 

@@ -24,6 +24,8 @@ import { PayablesTable } from "./PayablesTable";
 import {
   expectedCsv,
   expectedMatches,
+  HAULIER_UNAVAILABLE,
+  haulierBlockHint,
   inTab,
   invoicesCsv,
   isPayableTab,
@@ -217,9 +219,8 @@ export function AccountsPayableView() {
           <Alert type="info" showIcon message={`The list holds the newest ${data.invoices.length.toLocaleString("en-US")} supplier invoices: the oldest are left out, and the counts and totals cover only these.`} />
         )}
         {data?.haulier.truncated && tab !== "expected" && <Alert type="info" showIcon message="Only the newest haulier invoices from Trucking are listed: the oldest are left out." />}
-        {data?.haulier.status === "unavailable" && tab !== "expected" && (
-          <Alert type="warning" showIcon message="Trucking's haulier invoices could not be read just now: they are not in the list. Open the page again in a moment." />
-        )}
+        {/* On the Expected tab too: Trucking's haulier rows there are left out when its switch cannot be read. */}
+        {data?.haulier.status === "unavailable" && <Alert type="warning" showIcon message={HAULIER_UNAVAILABLE} />}
 
         {tab === "expected" ? (
           <ExpectedTable rows={data && !isError ? shownExpected : undefined} loading={isFetching && !data} emptyText={emptyText} resetKey={resetKey} visible={expectedControls.visible} />
@@ -230,8 +231,7 @@ export function AccountsPayableView() {
         {/* What the list leaves out, said so nobody takes a missing invoice for one that does not exist. */}
         <div className={HINT}>
           Amounts are without VAT, per currency, as the invoices bill the jobs.
-          {data?.haulier.status === "hidden" && " Haulier invoices from Trucking are not included: they are kept in Trucking, and shown here once Trucking has been switched on for this company."}
-          {data?.haulier.status === "included" && " Haulier invoices from Trucking are listed with their own status and amount with VAT, and never added to the totals; they are approved and paid in Trucking."}
+          {data && ` ${haulierBlockHint(data.haulier.status)}`}
         </div>
 
         <PayableDrawer id={openId} onClose={() => setParams({ invoice: null })} />

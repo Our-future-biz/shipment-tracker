@@ -15,6 +15,20 @@ const toCzk = (m: Money, eurRate: number | null): number | null =>
   m.amount === null ? null : m.currency === "CZK" ? m.amount : eurRate ? Math.round(m.amount * eurRate * 100) / 100 : null;
 
 /**
+ * How far a EUR cover's CZK value may fall below the one a release was given against and the release still hold: that
+ * value moves with the ČNB rate from day to day, while the cover itself is the same. A cover cut - an insurance that
+ * ends (a cover of nothing), a lower limit typed - is far more than this.
+ */
+const EUR_RATE_SWING = 0.1;
+
+/** Whether the cover now is still the one a release was given against, or more (never a release outliving its cover). */
+function sameCoverOrMore(limitCzk: number | null, limit: Money, release: CoverRelease): boolean {
+  if (limitCzk === null) return false;
+  const floor = limit.currency === "EUR" ? release.limitCzk * (1 - EUR_RATE_SWING) : release.limitCzk;
+  return limitCzk >= floor;
+}
+
+/**
  * `insuranceEnds`: the day the haulier's approved insurance ends when that is before the planned
  * pick-up (Test Council S10-05: the amounts were compared, not whether the insurance still runs on the
  * day - an order sent on 27 Nov for 2 Dec said "within cover" of an insurance ending 30 Nov). Goods
@@ -30,8 +44,9 @@ export function tripCover(goods: readonly Money[], limit: Money, eurRate: number
   const limitCzk = toCzk(limit, eurRate);
   const unknown = (given.length > 0 && unknownGoods) || (given.length > 0 && limit.amount !== null && limitCzk === null);
   const over = !unknown && goodsCzk !== null && limitCzk !== null && goodsCzk > limitCzk;
-  // A release covers the goods it was given for, or less; more goods since need a new one.
-  const released = release && goodsCzk !== null && goodsCzk <= release.goodsCzk ? release : null;
+  // A release covers the goods it was given for, or less, against the cover it was given against, or more: more goods
+  // since, or a cover cut since (the insurance ends before the pick-up, a lower limit), need a new one.
+  const released = release && goodsCzk !== null && goodsCzk <= release.goodsCzk && sameCoverOrMore(limitCzk, limit, release) ? release : null;
   return { goodsCzk, limitCzk, missing, over, unknown, released, ...(insuranceEnds && limit.amount !== null ? { insuranceEnds } : {}) };
 }
 

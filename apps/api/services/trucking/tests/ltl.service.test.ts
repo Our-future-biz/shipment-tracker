@@ -734,6 +734,74 @@ describe("cancelling an LTL consignment", () => {
   });
 });
 
+// services/lockOrder.ts: "work out the new status from the rows the lock returns, not from a copy read before the
+// transaction". Each case lands the other change while the transaction waits for its first lock - the moment two of
+// them meet in the database - and the transaction decides from what the lock returns (Test Council review 26, B1).
+describe("decided from the rows the lock returns, not the copy read before (Test Council review 26)", () => {
+  /** Runs `change` as the other transaction's commit, the next time `lockInOrder` is waited for. */
+  const whileLocking = (change: () => void) => {
+    const lock = vi.mocked(consignmentRepository.lockInOrder);
+    const real = lock.getMockImplementation()!;
+    lock.mockImplementationOnce(async (...args) => {
+      change();
+      return real(...args);
+    });
+  };
+
+  it("an LTL run's order is not sent as its consignments read before the lock: one changed meanwhile turns the send back", async () => {
+    const a = await ltl({ weightKg: 500 });
+    const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
+    // An edit commits while the order is checked and printed: the goods turn ADR, which a run may not carry (D28).
+    whileLocking(() => Object.assign(cOf(a.id), { load: { ...cOf(a.id).load, adr: true, adrUn: "1203", adrClass: "3" }, version: cOf(a.id).version + 1 }));
+    await expect(transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" })).rejects.toMatchObject({
+      code: "aborted",
+      message: "A consignment on the trip was changed by someone else. Reload and try again.",
+    });
+    expect(store.trips.find((t) => t.id === trip.id)).toMatchObject({ orderSentAt: null });
+    expect(cOf(a.id).status).not.toBe("ORDERED");
+    expect(eventsOf("transport_order_sent")).toEqual([]);
+    expect(outboxOf("expect_arrival")).toEqual([]);
+  });
+
+  it("a consignment the customer brought and our warehouse gated in while the cancel waited for the job is not cancelled", async () => {
+    const a = await ltl({ selfDelivered: true });
+    whileLocking(() => Object.assign(cOf(a.id), { gateInAt: new Date("2026-10-15T07:55:00Z") }));
+    await expect(consignmentService.cancel(manager, a.id, "customer cancelled")).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "The goods are at our warehouse: the consignment can no longer be cancelled",
+    });
+    expect(cOf(a.id).cancelledAt).toBeNull();
+    expect(store.ltlLegs.filter((l) => l.consignmentId === a.id).some((l) => l.deletedAt)).toBe(false);
+    expect(eventsOf("consignment_cancelled")).toEqual([]);
+  });
+
+  it("a delivery run whose gate-in our warehouse voided while the departure waited for the trip does not leave", async () => {
+    const a = await ltl({ selfDelivered: true });
+    const run = await ltlService.createTrip(user, { kind: "DELIVERY_RUN", date: "2026-10-16", haulierCustomerId: HAULIER, vehicleTypeCode: "van", legIds: [legOf(a.id, "DELIVERY").id], price: manual(600) });
+    await transportOrderService.send(user, run.id, { pickupPin: null, language: "en", to: [], note: "" });
+    await ltlService.handleGateStamped({ companyId: COMPANY, shipmentId: SHIPMENT, positionId: "p", wczRef: "", kind: "gateIn", stampKind: "gateIn", at: "2026-10-15T07:00:00.000Z", userId: "" });
+    whileLocking(() => Object.assign(cOf(a.id), { gateInAt: null }));
+    await expect(ltlService.tripStamp(user, run.id, "departed", null)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining(`gate-in of ${a.ref}`) });
+    expect(store.trips.find((t) => t.id === run.id)).toMatchObject({ departedAt: null, status: "ORDERED" });
+  });
+
+  it("Record confirmation… of a run that left while it waited keeps it in transit: no leg comes onto a truck that left", async () => {
+    const a = await ltl();
+    const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    // The departure lands between the confirmation's read of the trip and its write.
+    vi.mocked(consignmentRepository.findByTrip).mockImplementationOnce(async () => {
+      Object.assign(store.trips.find((t) => t.id === trip.id)!, { departedAt: new Date("2026-10-15T07:59:00Z"), departedBy: "Jana Nováková", status: "IN_TRANSIT" });
+      return null;
+    });
+    const t = await transportOrderService.confirm(user, trip.id, "by phone");
+    expect(t.status).toBe("IN_TRANSIT");
+    expect(store.trips.find((x) => x.id === trip.id)).toMatchObject({ status: "IN_TRANSIT", confirmedVia: "USER" });
+    const b = await ltl();
+    await expect(ltlService.assignLegs(user, trip.id, { add: [legOf(b.id, "PICKUP").id], remove: [], stopOrder: null, version: t.version })).rejects.toThrow(/truck has left/);
+  });
+});
+
 describe("manifest and labels", () => {
   it("prints the run's manifest from its legs in stop order", async () => {
     const a = await ltl({ weightKg: 500 });

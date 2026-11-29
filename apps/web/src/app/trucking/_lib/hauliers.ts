@@ -1,5 +1,5 @@
 import type { interfaces } from "@/lib/api/client";
-import { addDays } from "@/lib/date";
+import { addDays, businessDayOf, formatDate } from "@/lib/date";
 import { formatPostcode } from "@/lib/postcode";
 
 // Pure helpers of the Hauliers tab and the haulier page: status chip, postcodes (PSČ), expiry and
@@ -144,6 +144,9 @@ export const CERTIFICATE_LABELS: Record<HaulierCertificateKind, string> = {
   ADR: "ADR certificate",
 };
 
+/** A certificate as a sentence names it: "the insurance certificate", "the ADR certificate". */
+const certificateName = (kind: HaulierCertificateKind) => (kind === "ADR" ? "ADR certificate" : CERTIFICATE_LABELS[kind].toLowerCase());
+
 /** The certificates a profile needs on file for its approval: insurance and licence, ADR when it is ADR-capable. */
 export const neededCertificates = (p: Pick<interfaces.HaulierProfile, "adrCapable">): HaulierCertificateKind[] =>
   p.adrCapable ? ["INSURANCE", "LICENCE", "ADR"] : ["INSURANCE", "LICENCE"];
@@ -156,8 +159,26 @@ export function latestCertificates(certificates: readonly interfaces.HaulierCert
 }
 
 /**
- * Why a manager cannot approve the saved profile now, or null (the server's approvalRefusal): not a manager, unsaved
- * changes (it approves what is saved), insurance and licence not filled in, a certificate it needs missing.
+ * Why a CHANGED insurance, licence or ADR cannot be approved yet, or null (the server's renewalRefusal, Test Council
+ * S7-19): its certificate must have been attached after the last approval - the one on file is of what was approved.
+ */
+export function renewalProblem(p: Pick<interfaces.HaulierProfile, "approval" | "certificates" | "adrCapable" | "pendingApproval">): string | null {
+  if (!p.approval) return null;
+  const since = Date.parse(p.approval.at);
+  const kinds: HaulierCertificateKind[] = [
+    ...(p.pendingApproval.includes("insurance") ? (["INSURANCE"] as const) : []),
+    ...(p.pendingApproval.includes("licence") ? (["LICENCE"] as const) : []),
+    ...(p.pendingApproval.includes("ADR") && p.adrCapable ? (["ADR"] as const) : []),
+  ];
+  const stale = kinds.filter((kind) => !p.certificates.some((c) => c.kind === kind && Date.parse(c.uploadedAt) > since));
+  if (!stale.length) return null;
+  return `Changed since the approval of ${formatDate(businessDayOf(p.approval.at))}: attach the new ${stale.map(certificateName).join(", ")} first — the one on file is from before the change`;
+}
+
+/**
+ * Why a manager cannot approve the saved profile now, or null (the server's approvalRefusal, then its renewalRefusal):
+ * not a manager, unsaved changes (it approves what is saved), insurance and licence not filled in, a certificate it
+ * needs missing, or a changed insurance, licence or ADR without its new certificate.
  */
 export function approvalProblem(p: interfaces.HaulierProfile, opts: { manager: boolean; dirty: boolean }): string | null {
   if (!opts.manager) return "Only a manager approves a haulier";
@@ -166,10 +187,10 @@ export function approvalProblem(p: interfaces.HaulierProfile, opts: { manager: b
   const missing: string[] = [];
   if (!p.insuranceValidTo || p.insuranceLimit === null) missing.push("the insurance's limit and end date");
   if (!p.licenceNo || (!p.licenceUnlimited && !p.licenceValidTo)) missing.push("the licence number and its end date (or unlimited)");
-  for (const kind of neededCertificates(p)) if (!p.certificates.some((c) => c.kind === kind)) missing.push(`the ${kind === "ADR" ? "ADR certificate" : CERTIFICATE_LABELS[kind].toLowerCase()}`);
+  for (const kind of neededCertificates(p)) if (!p.certificates.some((c) => c.kind === kind)) missing.push(`the ${certificateName(kind)}`);
   if (missing.length) return `Before it is approved: ${missing.join(", ")}`;
   if (p.vetted && !p.pendingApproval.length) return "Approved as it is: nothing changed since";
-  return null;
+  return renewalProblem(p);
 }
 
 /** Where the approval stands, in a line. */

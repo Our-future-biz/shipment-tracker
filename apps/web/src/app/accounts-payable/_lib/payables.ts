@@ -24,6 +24,22 @@ export type PayableMark = interfaces.PayableMarkItem;
 /** A row of the invoices table: one supplier invoice (D1), or a haulier invoice from Trucking, read-only (D17). */
 export type PayableRow = { source: "ap"; key: string; invoice: PayableInvoice } | { source: "haulier"; key: string; haulier: PayableHaulier };
 
+export type HaulierBlockStatus = interfaces.PayablesResponse["haulier"]["status"];
+
+/**
+ * Trucking's haulier invoices and its rows in Expected could not be read just now (Trucking's switch, or its invoices,
+ * not read): left out of the lists, said on every tab - never "shown once Trucking is switched on".
+ */
+export const HAULIER_UNAVAILABLE =
+  "Trucking's haulier invoices could not be read just now, and its haulier rows in Expected may be left out too: they are missing from these lists. Open the page again in a moment.";
+
+/** What the line under the list says of Trucking's haulier invoices, by what the server could read of them. */
+export function haulierBlockHint(status: HaulierBlockStatus): string {
+  if (status === "hidden") return "Haulier invoices from Trucking are not included: they are kept in Trucking, and shown here once Trucking has been switched on for this company.";
+  if (status === "included") return "Haulier invoices from Trucking are listed with their own status and amount with VAT, and never added to the totals; they are approved and paid in Trucking.";
+  return HAULIER_UNAVAILABLE;
+}
+
 export const apRow = (invoice: PayableInvoice): PayableRow => ({ source: "ap", key: `ap:${invoice.id}`, invoice });
 export const haulierRow = (haulier: PayableHaulier): PayableRow => ({ source: "haulier", key: `h:${haulier.id}`, haulier });
 

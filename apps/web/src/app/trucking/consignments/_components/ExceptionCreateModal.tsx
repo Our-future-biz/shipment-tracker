@@ -1,9 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Input, InputNumber, Modal, Radio, Select } from "antd";
-import { api } from "@/lib/api";
 import { DecimalInput } from "@/components/DecimalInput";
 import type { ExceptionCause, ExceptionCreate, ExceptionCurrency, ExceptionKind, FailedReason } from "@/hooks/useTruckingControl";
 import type { ConsignmentDetail } from "@/hooks/useTruckingConsignments";
@@ -47,15 +45,8 @@ export const ExceptionCreateModal = ({ c, freeMinutes, onClose, onCreate }: Exce
   // The haulier did not come for the pick-up (Owl Council 3, M4 · H10): the haulier's, named from the trip.
   const noShow = kind === "NO_SHOW";
   // Which haulier the no-show will name, as the server will record it (Test Council S9-04): the one on order, or one
-  // taken off before - shown before the dispatcher saves, chosen when there are two.
-  const noShowQuery = useQuery({
-    queryKey: ["trucking", "no-show-trips", c.id],
-    queryFn: () => api.trucking.truckingNoShowTrips(c.id),
-    enabled: noShow,
-    staleTime: 0,
-    gcTime: 0,
-  });
-  const named = noShow ? noShowState(noShowQuery.data?.choice, noShowQuery.isError, noShowTripId) : null;
+  // taken off before - carried on the consignment, shown before the dispatcher saves, chosen when there are two.
+  const named = noShow ? noShowState(c.noShowChoice, noShowTripId) : null;
   const problems = [...exceptionDraftProblems({ kind, failedReason, description, pieces, waitingMinutes }), ...(named && !named.allowed ? [named.text] : [])];
 
   const handleOk = async () => {
@@ -138,7 +129,7 @@ export const ExceptionCreateModal = ({ c, freeMinutes, onClose, onCreate }: Exce
           <div className="flex flex-col gap-1">
             {named.pick && (
               <Radio.Group aria-label="Which haulier did not come" value={named.tripId} onChange={(e) => setNoShowTripId(e.target.value as string)} className="flex flex-col gap-1">
-                {(noShowQuery.data?.choice.trips ?? []).map((t) => (
+                {c.noShowChoice.trips.map((t) => (
                   <Radio key={t.tripId} value={t.tripId}>
                     <span className="text-[13px] font-medium">{noShowTripLabel(t)}</span>
                   </Radio>

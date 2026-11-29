@@ -3,18 +3,17 @@
 import { useState } from "react";
 import dayjs from "dayjs";
 import { Alert, Checkbox, DatePicker, Modal } from "antd";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, apiErrorMessage, isAPIError } from "@/lib/api";
+import { apiErrorMessage, isAPIError } from "@/lib/api";
 import type { HaulierPohodaExport } from "@/lib/api/client";
+import { fetchPohodaExportFile, usePohodaExports } from "@/hooks/useTruckingMoney";
 import { businessDateTime, businessToday, formatDate } from "@/lib/date";
 import { downloadDataUrl, fileDataUrl } from "@/lib/files";
 import { HINT, LINK } from "@/styles/ui";
 import { TruckingField } from "../../_components/TruckingField";
+import { TruckingLoadError } from "../../_components/TruckingLoadError";
 import { earlierThan, exportCountText, lastMonth, leftOutText, numbersText, skippedOf } from "../../_lib/pohodaExport";
 
 const XML = "application/xml";
-const EXPORTS_KEY = ["trucking", "pohoda-exports"] as const;
-const NOT_EXPORTED_KEY = ["trucking", "pohoda-not-exported"] as const;
 
 interface PohodaExportModalProps {
   onClose: () => void;
@@ -28,7 +27,7 @@ const DayInput = ({ label, value, onChange }: { label: string; value: string; on
 // (Owl Council 3, D13): an XML file to import there. What an earlier export carried is left out unless asked for
 // again; every export stays listed with "Download again" (the same file).
 export const PohodaExportModal = ({ onClose }: PohodaExportModalProps) => {
-  const queryClient = useQueryClient();
+  const { exports, exportsError, reloadExports, notExported, notExportedTruncated, notExportedError, reloadNotExported, runExport } = usePohodaExports();
   const start = lastMonth(businessToday());
   const [from, setFrom] = useState(start.from);
   const [to, setTo] = useState(start.to);
@@ -39,21 +38,16 @@ export const PohodaExportModal = ({ onClose }: PohodaExportModalProps) => {
   const [error, setError] = useState<string | null>(null);
   const [leftOut, setLeftOut] = useState<ReturnType<typeof skippedOf>>([]);
   const [done, setDone] = useState<HaulierPohodaExport | null>(null);
-  const exports = useQuery({ queryKey: EXPORTS_KEY, queryFn: async () => (await api.trucking.truckingPohodaExportList()).exports });
-  const notExported = useQuery({ queryKey: NOT_EXPORTED_KEY, queryFn: () => api.trucking.truckingPohodaNotExported() });
-  const earlier = earlierThan(notExported.data?.documents ?? [], from);
+  const earlier = earlierThan(notExported, from);
 
   const handleExport = async () => {
     setBusy(true);
     setError(null);
     setLeftOut([]);
     try {
-      const res = (await api.trucking.truckingPohodaExport({ from, to, includeExported, includeEarlier })).export;
+      const res = await runExport({ from, to, includeExported, includeEarlier });
       downloadDataUrl(fileDataUrl({ fileBase64: res.contentBase64, contentType: XML }, XML), res.fileName);
       setDone(res);
-      void queryClient.invalidateQueries({ queryKey: EXPORTS_KEY });
-      void queryClient.invalidateQueries({ queryKey: NOT_EXPORTED_KEY });
-      void queryClient.invalidateQueries({ queryKey: ["trucking"] });
     } catch (e) {
       setError(apiErrorMessage(e));
       // Nothing could go in the file: which documents were left out and why, not only how many.
@@ -64,7 +58,7 @@ export const PohodaExportModal = ({ onClose }: PohodaExportModalProps) => {
   };
   const handleAgain = async (id: string) => {
     try {
-      const { file } = await api.trucking.truckingPohodaExportFile(id);
+      const file = await fetchPohodaExportFile(id);
       downloadDataUrl(fileDataUrl({ ...file, contentType: XML }, XML), file.fileName);
     } catch (e) {
       setError(apiErrorMessage(e));
@@ -79,7 +73,7 @@ export const PohodaExportModal = ({ onClose }: PohodaExportModalProps) => {
       confirmLoading={busy}
       onOk={done ? onClose : handleExport}
       onCancel={onClose}
-      cancelButtonProps={done ? { style: { display: "none" } } : undefined}
+      cancelButtonProps={done ? { className: "!hidden" } : undefined}
       destroyOnHidden
       width={640}
     >
@@ -101,6 +95,8 @@ export const PohodaExportModal = ({ onClose }: PohodaExportModalProps) => {
             <Checkbox checked={includeExported} onChange={(e) => setIncludeExported(e.target.checked)}>
               Put in again what an earlier export carried
             </Checkbox>
+            {/* Not read, a document approved after its month's file would go unseen: said, with the server's words. */}
+            {!!notExportedError && <TruckingLoadError what="the approved documents in no export yet" error={notExportedError} onRetry={() => void reloadNotExported()} />}
             {earlier.length > 0 && (
               <Alert
                 type="warning"
@@ -110,7 +106,7 @@ export const PohodaExportModal = ({ onClose }: PohodaExportModalProps) => {
                   <div className="flex flex-col gap-2">
                     <span>
                       Approved after their month&apos;s file was made: {numbersText(earlier.map((d) => `${d.invoiceNumber} (${d.haulierName}, ${formatDate(d.day)})`))}
-                      {notExported.data?.truncated ? " — and more" : ""}. Pohoda books each on its DUZP: ask the accountant first if that month is already closed.
+                      {notExportedTruncated ? " — and more" : ""}. Pohoda books each on its DUZP: ask the accountant first if that month is already closed.
                     </span>
                     <Checkbox checked={includeEarlier} onChange={(e) => setIncludeEarlier(e.target.checked)}>
                       Take them into this file
@@ -160,11 +156,12 @@ export const PohodaExportModal = ({ onClose }: PohodaExportModalProps) => {
             }
           />
         )}
-        {!!exports.data?.length && (
+        {!!exportsError && <TruckingLoadError what="the earlier exports" error={exportsError} onRetry={() => void reloadExports()} />}
+        {exports.length > 0 && (
           <div>
             <div className="mb-1 text-[12px] font-semibold text-slate-600">Earlier exports</div>
             <ul className="m-0 flex max-h-[180px] list-none flex-col gap-1 overflow-y-auto p-0 text-[13px]">
-              {exports.data.map((e) => (
+              {exports.map((e) => (
                 <li key={e.id} className="flex flex-wrap items-baseline gap-x-2">
                   <span className="tabular-nums">
                     {formatDate(e.from)} – {formatDate(e.to)}

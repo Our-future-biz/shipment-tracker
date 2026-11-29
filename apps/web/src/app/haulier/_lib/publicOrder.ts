@@ -139,6 +139,12 @@ export function confirmProblem(d: ConfirmDraft, conditions: { version: number } 
 }
 
 /**
+ * Whether to say why Confirm is off: once the haulier has begun on it - typed the truck or the driver, or ticked "not
+ * known yet" (then only the conditions may still hold it, and the button would be off with nothing said).
+ */
+export const confirmBegun = (d: ConfirmDraft): boolean => !!(d.tractorPlate.trim() || d.driverName.trim() || d.vehicleLater);
+
+/**
  * What a Confirm sends besides the truck and driver: the version of our conditions this page showed
  * (Test Council S10-04: the server accepted whatever version was current at the click) and when the
  * order shown was sent (S8-11: a page opened before a re-send confirmed the changed order).

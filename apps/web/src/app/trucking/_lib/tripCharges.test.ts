@@ -28,4 +28,9 @@ describe("charges for a truck that did not run as booked", () => {
       "Cancellation charge: haulier 3,500 CZK (instead of its price), nothing to the customer",
     );
   });
+
+  it("shows cents as two digits, through lib/money", () => {
+    const line = chargesLine({ kind: "RETURNED", haulier: null, customer: { amount: 1250.5, currency: "EUR", amountCzk: 31000 }, reason: "", by: "", at: "", consignmentId: "", consignmentRef: "" } as never);
+    expect(line).toBe("Return to sender: nothing from the haulier, customer 1,250.50 EUR");
+  });
 });

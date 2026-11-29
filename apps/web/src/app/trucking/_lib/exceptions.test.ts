@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chargeableWaitingBlocks, claimAgainstState, closeState, decisionChoices, decisionState, exceptionChip, exceptionDraftProblems, extraChangeProblem, haulierExtraProblem, isExceptionOpen, offersHaulierExtra, waitingText } from "./exceptions";
+import { chargeableWaitingBlocks, claimAgainstState, closeState, decideState, decisionChoices, decisionState, exceptionChip, exceptionDraftProblems, extraChangeProblem, haulierExtraProblem, isExceptionOpen, offersHaulierExtra, waitingText } from "./exceptions";
 
 describe("exception open / closed", () => {
   it("is open until decided and closed", () => {
@@ -14,6 +14,13 @@ describe("exception open / closed", () => {
     expect(closeState({ decision: "PENDING", closedAt: null })).toEqual({ allowed: false, reason: "Decide it first" });
     expect(closeState({ decision: "ABSORB", closedAt: null }).allowed).toBe(true);
     expect(closeState({ decision: "ABSORB", closedAt: "2026-10-15T10:00:00Z" }).allowed).toBe(false);
+  });
+
+  // The server takes one decision ("The exception is already decided"): a decided one is closed, not decided again.
+  it("is decided once", () => {
+    expect(decideState({ decision: "PENDING", closedAt: null }).allowed).toBe(true);
+    expect(decideState({ decision: "ABSORB", closedAt: null })).toEqual({ allowed: false, reason: "Already decided: close it once it is settled" });
+    expect(decideState({ decision: "PENDING", closedAt: "2026-10-15T10:00:00Z" }).reason).toBe("Already closed");
   });
 });
 
@@ -62,24 +69,24 @@ describe("new exception", () => {
 
 describe("whom a claim goes against, said in the Decide dialog (Test Council S9-01)", () => {
   it("names the haulier and the trip the server will file the claim against", () => {
-    expect(claimAgainstState({ target: { haulierName: "Bravo Trans", ref: "Trip LCZ2026000001", currency: "CZK" }, refusal: null }, false)).toEqual({
+    expect(claimAgainstState({ target: { haulierName: "Bravo Trans", ref: "Trip LCZ2026000001", currency: "CZK" }, refusal: null })).toEqual({
       text: "Claim from Bravo Trans (trip LCZ2026000001), in CZK.",
       allowed: true,
     });
-    expect(claimAgainstState({ target: { haulierName: "", ref: "The partner delivery of TCZ2026000007", currency: null }, refusal: null }, false).text).toBe(
+    expect(claimAgainstState({ target: { haulierName: "", ref: "The partner delivery of TCZ2026000007", currency: null }, refusal: null }).text).toBe(
       "Claim from the haulier (the partner delivery of TCZ2026000007).",
     );
   });
 
   it("says why a no-show's claim cannot be raised here once its haulier was swapped, and keeps Save off", () => {
     const refusal = "Bravo Trans did not come and its trip LCZ2026000001 is cancelled: it sends no invoice a claim could be taken off.";
-    expect(claimAgainstState({ target: null, refusal }, false)).toEqual({ text: refusal, allowed: false });
-    expect(claimAgainstState({ target: null, refusal: null }, false)).toEqual({ text: "Nothing to claim against", allowed: false });
+    expect(claimAgainstState({ target: null, refusal })).toEqual({ text: refusal, allowed: false });
+    expect(claimAgainstState({ target: null, refusal: null })).toEqual({ text: "Nothing to claim against", allowed: false });
   });
 
-  it("never lets a claim be saved before it is known whom it is against", () => {
-    expect(claimAgainstState(undefined, false).allowed).toBe(false);
-    expect(claimAgainstState(undefined, true)).toEqual({ text: "Whom the claim would be against could not be read: close this dialog and try again", allowed: false });
+  // The exception carries it while it waits for its decision (no second request from the dialog); none once decided.
+  it("never lets a claim be saved on an exception already decided", () => {
+    expect(claimAgainstState(null)).toEqual({ text: "Already decided", allowed: false });
   });
 });
 

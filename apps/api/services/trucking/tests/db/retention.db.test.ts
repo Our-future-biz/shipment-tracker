@@ -150,6 +150,62 @@ describe("the retention job", () => {
   });
 });
 
+// Review of system-26: the daily run read and wrote every company's rows in one go, none of them by its company.
+describe("company by company", () => {
+  it("a company's run clears its own bookings, trips and logins only, and the daily run walks every company with Trucking data", async () => {
+    const alfa = randomUUID();
+    const bravo = randomUUID();
+    const alfaOld = await consignment(alfa, delivered(400));
+    const bravoOld = await consignment(bravo, delivered(400));
+    const bravoTrip = await trip(bravo);
+    await consignment(bravo, { ...delivered(400), tripId: bravoTrip.id });
+
+    const alfaRun = await clearPersonalData(NOW, alfa, "test");
+    expect([...alfaRun.keys()]).toEqual([alfa]);
+    expect(alfaRun.get(alfa)).toMatchObject({ consignments: 1, trips: 0, by: "test" });
+    expect((await read(alfaOld.id)).delivery).toMatchObject({ contactName: "" });
+    // Bravo's rows are not Alfa's to clear.
+    expect((await read(bravoOld.id)).delivery).toMatchObject({ contactName: "Jan Novák" });
+    expect(await readTrip(bravoTrip.id)).toMatchObject({ driverName: "Petr Svoboda" });
+
+    const daily = await clearPersonalData(NOW);
+    expect(daily.get(bravo)).toMatchObject({ consignments: 2, trips: 1, by: "the daily job" });
+    // Alfa is walked too, and has nothing left.
+    expect(daily.get(alfa)).toMatchObject({ consignments: 0, trips: 0, events: 0 });
+    expect((await read(bravoOld.id)).delivery).toMatchObject({ contactName: "" });
+    expect(await readTrip(bravoTrip.id)).toMatchObject({ driverName: "", driverPhone: "" });
+  });
+});
+
+// Review of system-26: a returned booking kept the consignee's contact in returned.delivery, and a booking whose stops held
+// no contact (typed out by hand) kept it in its history.
+describe("what a finished booking keeps elsewhere", () => {
+  it("clears the consignee's contact a return to the sender keeps, and the history of a booking whose stops hold none", async () => {
+    const company = randomUUID();
+    const returned = await consignment(company, {
+      ...delivered(400),
+      returned: { at: daysAgo(402).toISOString(), by: "Jana", reason: "Refused by the consignee", delivery: stopOf("DELIVERY") } as NewTruckingConsignmentRecord["returned"],
+    });
+    const typedOut = await consignment(company, { ...delivered(400), pickup: { ...stopOf("PICKUP"), contactName: "", contactPhone: "" }, delivery: { ...stopOf("DELIVERY"), contactName: "", contactPhone: "" }, avizace: null });
+    const history = await event(company, {
+      kind: "consignment_updated",
+      consignmentId: typedOut.id,
+      payload: { changes: { delivery: { before: { contactName: "Jan Novák", contactPhone: "+420 777 000 111" }, after: { contactName: "", contactPhone: "" } } }, summary: "Changed delivery" },
+    });
+
+    await clearPersonalData(NOW, company, "test");
+
+    const r = await read(returned.id);
+    expect(r.returned!.delivery).toMatchObject({ contactName: "", contactPhone: "", city: "Praha" });
+    expect(r.returned).toMatchObject({ reason: "Refused by the consignee", by: "Jana" });
+    expect((await readEvent(history.id)).payload.changes.delivery!.before).toMatchObject({ contactName: "", contactPhone: "" });
+    expect((await read(typedOut.id)).personalDataClearedAt).not.toBeNull();
+    // Cleared once: the next run reads neither again.
+    const again = await clearPersonalData(NOW, company, "test");
+    expect(again.get(company)).toMatchObject({ consignments: 0, events: 0 });
+  });
+});
+
 describe("the history stays append-only", () => {
   it("refuses a change or a delete outside the retention job, and any change but the payload inside it", async () => {
     const company = randomUUID();

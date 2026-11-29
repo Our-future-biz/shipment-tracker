@@ -20,6 +20,19 @@ export function accrualInvoiceText(invoice: { number: string; state: "WAITING" |
   return invoice.state === "APPROVED" ? `${invoice.number} · approved, not in Pohoda yet` : `${invoice.number} · waits for approval`;
 }
 
+/**
+ * What the month-end list counts, by the month's last day (Owl Council 3, F1 · M6): a full truck delivered, or cancelled
+ * with a charge; an LTL pick-up run, line haul or delivery run arrived; a partner delivery done.
+ */
+export const accrualScopeText = (monthEnd: string) =>
+  `Full trucks delivered or cancelled with a charge, LTL pick-up runs, line hauls and delivery runs arrived, and partner deliveries done by ${monthEnd}`;
+
+/**
+ * The consignments and jobs a row carries, as the server names them: one booking and its job, or an LTL run's bookings
+ * and jobs (the first three and "+N more"). A run of bookings without a job number names the bookings only.
+ */
+export const accrualCarriedText = (a: { consignmentRef: string; jobNumber: string }) => [a.consignmentRef, a.jobNumber].filter((t) => t.trim()).join(" · ");
+
 const STATE_LABEL: Record<"NONE" | "WAITING" | "APPROVED", string> = {
   NONE: "no haulier invoice in",
   WAITING: "invoice in, waits for approval",

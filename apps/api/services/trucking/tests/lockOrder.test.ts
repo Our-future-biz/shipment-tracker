@@ -145,7 +145,6 @@ const ONE_CONSIGNMENT_THEN_ITS_TRIP: Record<string, string> = {
  */
 const OUTSIDE_CALLS_KEPT: Record<string, string> = {
   "consignment.service.ts:applyDepartment:serviceActor": "a fallback only: the identity is read before the transaction whenever the side flips",
-  "consignment.service.ts:costsAfterFlip:haulierNames": "LTL partner legs only (LTL is refused until the warehouse switch); the names are for the cost line's text",
   "ltl.service.ts:handleGateStamped:serviceActor": "cached after the first call per company; LTL only",
   "consignment.service.ts:writePodCheck:internalBillingService.price":
     "a fallback only: the price comes with the check, worked out before the transaction (withInternalPrice); only a check sent with a POD replacement - an API-only path - prices here",
@@ -307,6 +306,36 @@ describe("the one lock order of Trucking (Test Council S13-01, S8-13)", () => {
     expect(fresh, "read these before the transaction: no call leaves Trucking while its locks are held (services/lockOrder.ts)").toEqual([]);
     // The kept list does not outlive the code it excuses.
     expect(Object.keys(OUTSIDE_CALLS_KEPT).filter((k) => !found.has(k))).toEqual([]);
+  });
+
+  it("rule 6: the haulier's invoice lock (step 0) is taken before the consignments and the trip, and by every change of what its invoice is matched against", () => {
+    const HAULIER_LOCK = /\bhaulierInvoiceRepository\.lockHaulier\(/g;
+    const late = read
+      .filter((s) => {
+        const lock = first(s.text, HAULIER_LOCK);
+        if (lock < 0) return false;
+        return [first(s.text, CONSIGNMENT_LOCK), first(s.text, CONSIGNMENT_WRITE), first(s.text, TRIP_WRITE)].some((i) => i >= 0 && i < lock);
+      })
+      .map((s) => `${s.dir}/${s.file}: ${s.name}`);
+    expect(late, "these take the haulier's invoice lock after a consignment or a trip (services/lockOrder.ts, step 0)").toEqual([]);
+    // A trip's price, its charges and extras, a partner's price and a claim's credit are what the haulier's invoice is
+    // matched against: each change checks the invoice again under the lock an invoice's save and approval take, and an
+    // invoice entered or approved after the check before the transaction is seen (Test Council review 26, B2).
+    const changes: [string, string][] = [
+      ["trip.service.ts", "setCharges"],
+      ["exception.service.ts", "decide"],
+      ["exception.service.ts", "changeHaulierExtra"],
+      ["ltl.service.ts", "reprice"],
+      ["ltl.service.ts", "legPartner"],
+    ];
+    for (const [file, name] of changes) {
+      const found = services.filter((s) => s.file === file && s.name === name && !s.helper);
+      expect(found.length, `${file}: ${name}`).toBeGreaterThan(0);
+      expect(
+        found.some((s) => first(s.text, HAULIER_LOCK) >= 0 && first(s.text, /\btargetUses\(|\bapprovedUse\(|\bassertNot\w+\(/g) > first(s.text, HAULIER_LOCK)),
+        `${file}: ${name} takes the haulier's invoice lock and reads the invoice again under it`,
+      ).toBe(true);
+    }
   });
 
   it("rule 5: a transaction over consignments or trips runs under inTx, never on a bare db.transaction", () => {

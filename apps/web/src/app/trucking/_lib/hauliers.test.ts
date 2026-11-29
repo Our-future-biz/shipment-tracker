@@ -142,6 +142,23 @@ describe("a haulier's approval (Owl Council 3, D17, H5)", () => {
     expect(approvalProblem(p({ certificates: [cert("INSURANCE"), cert("LICENCE")], vetted: {}, approval: { at: "x", by: "Petr", legacy: false } }), { manager: true, dirty: false })).toMatch(/nothing changed/);
   });
 
+  // Test Council S7-19: a renewed insurance was approved on last year's certificate.
+  it("approves a changed insurance, licence or ADR only on a certificate attached after the approval", () => {
+    const approval = { at: "2026-10-01T10:00:00.000Z", by: "Petr", legacy: false };
+    const old = [cert("INSURANCE", "2026-09-01T08:00:00.000Z"), cert("LICENCE", "2026-09-01T08:00:00.000Z")];
+    const changed = (over: object) => p({ certificates: old, vetted: {}, approval, pendingApproval: ["insurance"], ...over });
+    expect(approvalProblem(changed({}), { manager: true, dirty: false })).toBe(
+      "Changed since the approval of 01.10.2026: attach the new insurance certificate first — the one on file is from before the change",
+    );
+    expect(approvalProblem(changed({ certificates: [...old, cert("INSURANCE", "2026-10-02T08:00:00.000Z")] }), { manager: true, dirty: false })).toBeNull();
+    expect(approvalProblem(changed({ pendingApproval: ["insurance", "licence"] }), { manager: true, dirty: false })).toMatch(/attach the new insurance certificate, road transport licence \(koncese\) first/);
+    // ADR switched off needs no new certificate; switched on, it does.
+    expect(approvalProblem(changed({ pendingApproval: ["ADR"], adrCapable: false }), { manager: true, dirty: false })).toBeNull();
+    expect(approvalProblem(changed({ pendingApproval: ["ADR"], adrCapable: true, certificates: [...old, cert("ADR", "2026-09-01T08:00:00.000Z")] }), { manager: true, dirty: false })).toMatch(/attach the new ADR certificate first/);
+    // Only the lanes changed: no certificate is asked.
+    expect(approvalProblem(changed({ pendingApproval: ["preferred lanes"] }), { manager: true, dirty: false })).toBeNull();
+  });
+
   it("says where it stands, and keeps the newest certificate of each kind", () => {
     expect(approvalText(p())).toMatch(/^Not approved yet/);
     expect(approvalText(p({ approval: { at: "x", by: "Petr", legacy: false }, pendingApproval: ["insurance"] }))).toBe(

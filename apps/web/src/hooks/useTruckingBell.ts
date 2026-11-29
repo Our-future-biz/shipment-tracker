@@ -2,11 +2,12 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { truckingKeys } from "./truckingKeys";
 
 export type TruckingBellNotice = Awaited<ReturnType<typeof api.trucking.truckingBell>>["notices"][number];
 
-const BELL_KEY = ["trucking", "bell"];
-const CONTACT_KEY = ["trucking", "me", "contact"];
+const BELL_KEY = truckingKeys.bell();
+const CONTACT_KEY = truckingKeys.myContact();
 
 /**
  * The Trucking bell (Owl Council 3, M7): transport orders the haulier rejected, or has not confirmed
@@ -36,5 +37,5 @@ export function useMyTruckingContact() {
     mutationFn: (mobile: string) => api.trucking.truckingMyContactSave({ mobile }),
     onSuccess: (res) => queryClient.setQueryData(CONTACT_KEY, res.mobile),
   });
-  return { mobile: query.data ?? "", hasLoaded: query.data !== undefined, save: save.mutateAsync, isSaving: save.isPending };
+  return { mobile: query.data ?? "", hasLoaded: query.data !== undefined, isError: query.isError, save: save.mutateAsync, isSaving: save.isPending };
 }

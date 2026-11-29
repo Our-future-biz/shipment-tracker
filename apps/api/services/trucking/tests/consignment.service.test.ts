@@ -467,6 +467,16 @@ describe("create and price sources", () => {
         vi.mocked(quotes.salesQuoteGet).mockResolvedValueOnce(low(approvalBy("u-boss")) as never);
         expect(await again(row(c.id).version)).toMatchObject({ belowFloor: true, marginApproved: true, marginApproval: { reason: "Approved on quote QCZ20261010001: Strategic lane" } });
       });
+
+      it("'Price again' from the quote does not carry the approval of the manager who makes the edit: the last to price it (Test Council S8-Q1)", async () => {
+        // Booked and planned by others; the manager editing it approved the quote's margin.
+        const { c } = await seed({ createdByUserId: "00000000-0000-0000-0000-0000000000b2", quoteNumber: "QCZ20261010001" }, { trip: true });
+        Object.assign(store.trips[0]!, { createdByUserId: "00000000-0000-0000-0000-0000000000a1", buyCzk: 14500 });
+        vi.mocked(quotes.salesQuoteGet).mockResolvedValueOnce(low(approvalBy(manager.userID)) as never);
+        const edited = await consignmentService.update(manager, c.id, { ...input({ ...asQuote, serviceLevel: null }), version: 1, reprice: true });
+        expect(edited).toMatchObject({ belowFloor: true, marginApproved: false, marginApproval: null });
+        expect(row(c.id).marginApproval ?? null).toBeNull();
+      });
     });
   });
 
@@ -618,6 +628,41 @@ describe("stamps", () => {
       summary: "Picked up stamped although Bravo Trans's sanctions screening found a match: Same name, another company: cleared with compliance by phone",
       facts: { screeningOverride: "match" },
     });
+  });
+
+  it("a vehicle change that asked for the order again while the stamp waited for the job: Confirmed and Picked up are refused, the trip's cleared confirmation stays cleared (Test Council review 26)", async () => {
+    for (const kind of ["confirmed", "pickedUp"] as const) {
+      resetStore();
+      const { c, trip } = await seed({}, { trip: true, sent: true });
+      // The trip as it is once the vehicle change committed (trip.service update): confirmation cleared, order to send again.
+      const lock = vi.mocked(consignmentRepository.forShipmentLocked);
+      const real = lock.getMockImplementation()!;
+      lock.mockImplementationOnce(async (...args) => {
+        Object.assign(store.trips.find((t) => t.id === trip!.id)!, { vehicleTypeCode: "van", orderChangedAt: new Date("2026-10-15T09:59:00Z"), orderChanges: ["vehicle"], confirmedAt: null, status: "ORDERED" });
+        return real(...args);
+      });
+      await expect(consignmentService.stamp(user, c.id, kind, null)).rejects.toMatchObject({ code: "failed_precondition", message: ORDER_CHANGED_SEND_FIRST });
+      expect(store.trips.find((t) => t.id === trip!.id)).toMatchObject({ confirmedAt: null, status: "ORDERED" });
+      expect(row(c.id)).toMatchObject({ confirmedAt: null, pickedUpAt: null, status: "ORDERED" });
+      expect(eventsOf("stamp_set")).toEqual([]);
+    }
+  });
+
+  it("a void works out the trip's status from the trip its lock returns: a confirmation recorded while it waited is not written back over (Test Council review 26)", async () => {
+    // Picked up on a trip whose haulier's confirmation is not recorded yet (the booking's was stamped).
+    const { c, trip } = await seed({ status: "PICKED_UP", confirmedAt: new Date("2026-10-15T07:00:00Z"), confirmedBy: "Jana", pickedUpAt: new Date("2026-10-15T09:00:00Z"), pickedUpBy: "Jana" }, { trip: true, sent: true });
+    Object.assign(store.trips.find((t) => t.id === trip!.id)!, { status: "IN_TRANSIT" });
+    // "Record confirmation…" commits while the void waits for the job: the trip is confirmed, the booking already was.
+    const lock = vi.mocked(consignmentRepository.forShipmentLocked);
+    const real = lock.getMockImplementation()!;
+    lock.mockImplementationOnce(async (...args) => {
+      Object.assign(store.trips.find((t) => t.id === trip!.id)!, { confirmedAt: new Date("2026-10-15T09:30:00Z"), confirmedVia: "USER", confirmedBy: "Petr" });
+      return real(...args);
+    });
+    await consignmentService.voidStamp(manager, c.id, "pickedUp", "Stamped on the wrong booking");
+    expect(row(c.id)).toMatchObject({ pickedUpAt: null, status: "CONFIRMED" });
+    // Worked out from the copy read before (no confirmation), the trip went back to ORDERED.
+    expect(store.trips.find((t) => t.id === trip!.id)).toMatchObject({ status: "CONFIRMED", confirmedVia: "USER" });
   });
 
   it("answers Already stamped when another stamp won the race (the guarded update touched no row)", async () => {
@@ -886,6 +931,35 @@ describe("cancel and margin approval", () => {
     await expect(consignmentService.approveMargin(manager, c.id, "Again")).rejects.toMatchObject({ message: "This margin is already approved" });
     const fine = await seed({ sellCzk: 12000, estBuyCzk: 9000 });
     await expect(consignmentService.approveMargin(manager, fine.c.id, "No need")).rejects.toMatchObject({ message: "The margin is not below the floor" });
+  });
+});
+
+// Test Council review 26: the page's margin missed what the Reports count - a claim accepted against the haulier, a
+// cancelled truck's charges - as it was worked out from the live trip and its legs only.
+describe("the page's margin counts the claims accepted and the cancelled trucks' charges", () => {
+  const snapshot = (total: number) => ({ source: "MANUAL", tariffId: null, tariffVersionId: null, versionNo: null, tariffName: "", serviceLevel: "D1", currency: "CZK", total, totalCzk: total, lines: [], ratedAt: "", overrideReason: "Agreed" }) as never;
+
+  it("a claim accepted against the trip comes off its price; a cancelled truck's charges come on both sides", async () => {
+    const { c, trip } = await seed({}, { trip: true, sent: true });
+    Object.assign(store.trips[0]!, { buy: snapshot(9_000) });
+    expect(await consignmentService.get(user, c.id)).toMatchObject({ sellCzk: 12_000, buyCzk: 9_000, marginCzk: 3_000 });
+    // Decided before claims went to the job's claims file: taken off as accepted (lib/haulierClaims).
+    const { exceptionRepository } = await import("../repositories/exception.repository");
+    await exceptionRepository.insert(TX as never, { companyId: COMPANY, consignmentId: c.id, kind: "DAMAGE", decision: "CLAIM_HAULIER", amount: 1_000, currency: "CZK", claimTargetKind: "TRIP", claimTargetId: trip!.id, claimFiled: false });
+    expect(await consignmentService.get(user, c.id)).toMatchObject({ sellCzk: 12_000, buyCzk: 8_000, marginCzk: 4_000 });
+    await tripRepository.insert(TX, {
+      companyId: COMPANY,
+      ref: "LCZ2026000002",
+      haulierCustomerId: HAULIER,
+      haulierName: "Bravo Trans",
+      plannedPickupDate: "2026-10-16",
+      status: "CANCELLED",
+      cancelledAt: new Date("2026-10-14T09:00:00Z"),
+      charges: { kind: "CANCELLED", haulier: { amount: 2_500, currency: "CZK", amountCzk: 2_500 }, customer: { amount: 3_000, currency: "CZK", amountCzk: 3_000 }, reason: "Called off late", by: "Jana", at: "", consignmentId: c.id, consignmentRef: c.ref } as never,
+    });
+    expect(await consignmentService.get(user, c.id)).toMatchObject({ sellCzk: 15_000, buyCzk: 10_500, marginCzk: 4_500 });
+    // The worklist says the same.
+    expect((await consignmentService.list(user, {})).consignments.find((x) => x.id === c.id)).toMatchObject({ sellCzk: 15_000, buyCzk: 10_500 });
   });
 });
 

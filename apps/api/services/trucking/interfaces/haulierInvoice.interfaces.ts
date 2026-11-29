@@ -102,6 +102,20 @@ export interface HaulierInvoice {
   createdAt: string;
   createdBy: string;
   version: number;
+  /** What the reader may do with it (the API decides again on every request) */
+  permissions: HaulierInvoicePermissions;
+}
+
+/** What the reader of a haulier invoice or credit note may do with it. */
+export interface HaulierInvoicePermissions {
+  /** A manager none of the four-eyes rules stops, and the document waits for approval (NEEDS_APPROVAL or BLOCKED): Approve… is offered */
+  canApprove: boolean;
+  /**
+   * Why the reader may not approve it, the sentence the API refuses them with: not a manager, or four eyes - who entered
+   * or saved it, who last changed the haulier's bank accounts, who gave up a claim on its trips in the job's claims file.
+   * Null when none of these stops them; a block or hold of the document itself is in blockReasons / holdReasons.
+   */
+  approveRefusal: string | null;
 }
 
 /** How many invoices are in each status, over every invoice (an open one's status as worked out now). */

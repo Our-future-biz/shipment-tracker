@@ -17,6 +17,7 @@ import { findZone } from "../lib/rateEngine";
 import { assess, toProfile } from "./haulier.service";
 import { eurRate } from "./rate.service";
 import { settingsService } from "./settings.service";
+import { haulierClaims } from "../lib/haulierClaims";
 
 // The Reports tab of Trucking (Phase 7): the grouped queries of the period (reports repository),
 // the company's holidays, hauliers and ČNB rates they need, and the KPIs, margin tables, haulier
@@ -34,7 +35,7 @@ class ReportsService {
     if ("error" in period) throw APIError.invalidArgument(period.error);
     const today = businessDay(now);
     const settings = await settingsService.get(companyId);
-    const scope: ReportScope = { companyId, period, factors: settings.factors, floor: settings.marginFloor };
+    const scope = await this.withClaims({ companyId, period, factors: settings.factors, floor: settings.marginFloor });
     const r = reportsRepository;
     const [delivered, margins, podPairs, perf, costs, failedReasons, podOpen, fillRows, exceptions, claims, invoicesBlocked, invoiceDifferences, internal, charged, gaps, zoneOf, takenOff, pickups, answers, noShows] =
       await Promise.all([
@@ -88,7 +89,7 @@ class ReportsService {
     if (!bounds) throw APIError.invalidArgument("The month must be YYYY-MM");
     const settings = await settingsService.get(companyId);
     const weeks = trendWeeks(today);
-    const scope: ReportScope = { companyId, period: { from: weeks[0]!, to: today }, factors: settings.factors, floor: settings.marginFloor };
+    const scope = await this.withClaims({ companyId, period: { from: weeks[0]!, to: today }, factors: settings.factors, floor: settings.marginFloor });
     const [sources, podsOut, weekly] = await Promise.all([
       reportsRepository.accrualSources(companyId, bounds.to),
       reportsRepository.podsOut(companyId, bounds.to),
@@ -130,6 +131,24 @@ class ReportsService {
     const report = await this.report(companyId, q);
     const bytes = await buildReportWorkbook(report);
     return { fileName: `trucking-report-${report.from}-${report.to}.xlsx`, fileBase64: bytes.toString("base64"), contentType: XLSX };
+  }
+
+  /**
+   * The scope with the claims accepted against its trips and partner deliveries (in the price's currency): a claim counts
+   * once, in the haulier cost, so one accepted before the haulier's invoice is in is taken off the estimate, as the
+   * invoice is matched against the price less it. The claims files are Shipments': when they cannot be read the
+   * estimates go without them, and that is logged.
+   */
+  private async withClaims(scope: ReportScope): Promise<ReportScope> {
+    const targets = await reportsRepository.claimTargets(scope);
+    if (!targets.length) return scope;
+    try {
+      const claims = await haulierClaims.claimsFor(scope.companyId, targets);
+      return { ...scope, acceptedClaims: Object.fromEntries([...claims].filter(([, c]) => c.accepted > 0).map(([id, c]) => [id, c.accepted])) };
+    } catch (err) {
+      log.warn(err, "trucking reports: the claims files could not be read; the estimates keep the accepted claims in", { companyId: scope.companyId });
+      return scope;
+    }
   }
 
   /** The period's coverage gaps; none (logged) when they cannot be read. */

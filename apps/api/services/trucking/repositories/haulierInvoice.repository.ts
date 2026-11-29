@@ -187,6 +187,36 @@ class HaulierInvoiceRepository {
     return row ?? null;
   }
 
+  /**
+   * "Entered in Pohoda by hand" on an approved document (`mark`), or taken back (null), with the version read (Review 3
+   * R3A-3). The mark is set only while no export has filed the document, and taken back only while it is the mark: an
+   * export marks what it carries without a new version (recordPohodaExport), so the version alone would not see one
+   * that filed it meanwhile. Null when the document changed or an export got there first.
+   */
+  async setPohodaByHand(tx: Tx, companyId: string, id: string, version: number, mark: { by: string; reason: string } | null): Promise<TruckingHaulierInvoiceRecord | null> {
+    const [row] = await tx
+      .update(i)
+      .set({
+        ...(mark
+          ? { pohodaExportedAt: new Date(), pohodaExportId: null, pohodaByHandBy: mark.by, pohodaByHandReason: mark.reason }
+          : { pohodaExportedAt: null, pohodaExportId: null, pohodaByHandBy: null, pohodaByHandReason: null }),
+        version: sql`${i.version} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(i.companyId, companyId),
+          eq(i.id, id),
+          isNull(i.deletedAt),
+          eq(i.version, version),
+          eq(i.status, "APPROVED"),
+          mark ? isNull(i.pohodaExportedAt) : isNotNull(i.pohodaByHandBy),
+        ),
+      )
+      .returning();
+    return row ?? null;
+  }
+
   /** Replaces the invoice's lines (the old ones are soft-deleted). */
   async replaceLines(tx: Tx, companyId: string, invoiceId: string, lines: LineValues[]): Promise<TruckingHaulierInvoiceLineRecord[]> {
     const now = new Date();

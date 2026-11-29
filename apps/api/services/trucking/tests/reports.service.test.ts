@@ -30,7 +30,10 @@ const repo = vi.hoisted(() => ({
   invoiceDifferences: vi.fn(),
   internalGroups: vi.fn(),
   chargedExceptions: vi.fn(),
+  claimTargets: vi.fn(),
 }));
+const claimsFile = vi.hoisted(() => ({ claimsFor: vi.fn() }));
+vi.mock("../lib/haulierClaims", () => ({ haulierClaims: claimsFile }));
 vi.mock("../repositories/portal.repository", () => ({ portalRepository: { revokeSessionsOfHaulier: vi.fn(async () => undefined) } }));
 vi.mock("../repositories/reports.repository", () => ({ reportsRepository: repo }));
 const gaps = vi.hoisted(() => ({ lastIn: vi.fn() }));
@@ -165,6 +168,7 @@ beforeEach(() => {
   vi.mocked(customers._internalHaulierList).mockResolvedValue({ hauliers: [{ id: H1, companyName: "Alfa s.r.o.", ico: "", dic: "", city: "", country: "CZ", rating: null, ratingReason: "", inUse: true }] });
   vi.mocked(holidays._internalHolidaysCzNational).mockResolvedValue({ dates: [] });
   rates.eurRate.mockResolvedValue({ rate: 25, date: "2026-10-20" });
+  repo.claimTargets.mockResolvedValue([]);
 });
 
 describe("Trucking report", () => {
@@ -209,6 +213,24 @@ describe("Trucking report", () => {
       resultCzk: 4000,
       internalByDepartment: [{ department: "Air", amountCzk: 3000, consignments: 2 }],
     });
+  });
+
+  // Review of system-26: an accepted claim was left in a trip's estimate until the haulier's invoice came - a claim counts once, in the cost.
+  it("takes the claims accepted in the jobs' claims files off the estimates, and reports without them when the files cannot be read", async () => {
+    const T1 = "00000000-0000-0000-0000-0000000000d1";
+    const L1 = "00000000-0000-0000-0000-0000000000d2";
+    repo.claimTargets.mockResolvedValue([{ kind: "TRIP", id: T1 }, { kind: "PARTNER_LEG", id: L1 }]);
+    claimsFile.claimsFor.mockResolvedValue(new Map([[T1, { accepted: 1_200, open: 0 }], [L1, { accepted: 0, open: 300 }]]));
+    await reportsService.report(C, { from: "2026-10-01", to: "2026-10-30" }, NOW);
+    const scope = { companyId: C, period: { from: "2026-10-01", to: "2026-10-30" }, factors: DEFAULT_SETTINGS.factors, floor: DEFAULT_SETTINGS.marginFloor };
+    expect(claimsFile.claimsFor).toHaveBeenCalledWith(C, [{ kind: "TRIP", id: T1 }, { kind: "PARTNER_LEG", id: L1 }]);
+    // Only what is accepted is taken off; an open claim holds the invoice, not the estimate.
+    expect(repo.deliveredGroups).toHaveBeenCalledWith({ ...scope, acceptedClaims: { [T1]: 1_200 } });
+    expect(repo.marginGroups).toHaveBeenCalledWith({ ...scope, acceptedClaims: { [T1]: 1_200 } });
+    claimsFile.claimsFor.mockRejectedValue(new Error("Shipments down"));
+    await reportsService.report(C, { from: "2026-10-01", to: "2026-10-30" }, NOW);
+    expect(repo.deliveredGroups).toHaveBeenLastCalledWith(scope);
+    expect(log.warn).toHaveBeenCalled();
   });
 
   it("refuses a period it cannot use before reading anything", async () => {

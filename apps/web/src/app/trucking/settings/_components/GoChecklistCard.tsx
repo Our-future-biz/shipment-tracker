@@ -1,15 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
 import { formatDate } from "@/lib/date";
+import { useGoChecklist } from "@/hooks/useTrucking";
 import { Badge } from "@/components/Badge";
 import { SectionCard } from "@/components/SectionCard";
 import { HINT, LINK } from "@/styles/ui";
 import type { interfaces } from "@/lib/api/client";
-
-export const GO_CHECKLIST_KEY = ["trucking-go-checklist"] as const;
+import { TruckingLoadError } from "../../_components/TruckingLoadError";
 
 const STATE: Record<interfaces.GoItem["state"], { tone: "g" | "a" | "r"; label: string }> = {
   ok: { tone: "g", label: "Done" },
@@ -21,12 +19,11 @@ const STATE: Record<interfaces.GoItem["state"], { tone: "g" | "a" | "r"; label: 
 // what is set up - the switch and its pilot desk, the hauliers, the price lists valid on the cut-over day, the
 // settings. "To do" holds the go; "Look at" is to decide on. Read only.
 export function GoChecklistCard() {
-  const { data, isLoading, isError } = useQuery({ queryKey: GO_CHECKLIST_KEY, queryFn: () => api.trucking.truckingGoChecklist() });
-  const list = data?.checklist;
+  const { checklist: list, isLoading, error, reload } = useGoChecklist();
   return (
     <SectionCard title="Ready for the go">
       {isLoading && <span className={HINT}>Reading what is set up…</span>}
-      {isError && <span className="text-[13px] text-red-600">The checklist could not be read just now.</span>}
+      {!!error && !list && <TruckingLoadError what="the checklist" error={error} onRetry={() => void reload()} />}
       {list && (
         <>
           <div className="flex items-center gap-2 flex-wrap mb-3">

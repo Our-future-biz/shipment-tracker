@@ -286,6 +286,9 @@ class HaulierService {
     const items = hauliers.map((h): HaulierListItem => {
       const stored = byCustomer.get(h.id);
       const profile = stored ? withIdentityChange(toProfile({ profile: stored.profile, lanes: [] }, false), h) : null;
+      // The insurance, licence and ADR columns say what a manager approved, as the status beside them does: a tick or a
+      // date only typed into the profile is no "ADR: Yes" (vettedProfile; one never approved has none of them).
+      const approved = profile ? vettedProfile(profile) : null;
       return {
         customerId: h.id,
         companyName: h.companyName,
@@ -293,9 +296,9 @@ class HaulierService {
         city: h.city,
         hasProfile: !!profile,
         ...assess(profile, day, screenings.get(h.id)),
-        insuranceValidTo: profile?.insuranceValidTo ?? null,
-        licenceValidTo: profile && !profile.licenceUnlimited ? profile.licenceValidTo : null,
-        adrCapable: profile?.adrCapable ?? false,
+        insuranceValidTo: approved?.insuranceValidTo ?? null,
+        licenceValidTo: approved && !approved.licenceUnlimited ? approved.licenceValidTo : null,
+        adrCapable: approved?.adrCapable ?? false,
         vehicleTypes: profile?.vehicleTypes ?? [],
         preferredLaneCount: stored?.laneCount ?? 0,
         rating: h.rating,

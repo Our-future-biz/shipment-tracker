@@ -164,12 +164,15 @@ export interface MonthEndAccrual {
   ref: string;
   haulierId: string | null;
   haulierName: string;
-  /** Prague day delivered, or cancelled */
+  /** Prague day delivered, or cancelled (an LTL pick-up run, line haul or delivery run: arrived) */
   doneOn: string;
+  /** The booking's ref; an LTL run's: the bookings it carried, the first three and how many more */
   consignmentRef: string;
+  /** Its job's number; an LTL run's: its jobs', as consignmentRef */
   jobNumber: string;
+  /** "" for an LTL run of several jobs */
   shipmentId: string;
-  /** Billed internally: the cost stays in Trucking's ledger */
+  /** Billed internally: the cost stays in Trucking's ledger (an LTL run: every booking on it) */
   internal: boolean;
   /** A cancelled trip with a cancellation charge */
   cancelled: boolean;

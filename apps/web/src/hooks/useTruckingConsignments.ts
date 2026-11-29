@@ -325,6 +325,12 @@ export const fetchConsignmentLabels = async (req: LabelsRequest): Promise<Trucki
 /** One document's file, fetched on click. */
 export const fetchTruckingDocument = async (docId: string): Promise<TruckingFile> => (await api.trucking.truckingDocumentContent(docId)).file;
 
+/** A copy of a transport order as it was sent (Owl Council 3, T8), fetched on click. */
+export const fetchTransportOrderCopy = async (tripId: string, copyId: string): Promise<TruckingFile> => (await api.trucking.truckingTransportOrderCopy(tripId, copyId)).file;
+
+/** The order's PDF as the haulier keeps it, from its link (public: no session is sent); the server logs the download. */
+export const fetchPublicTransportOrderPdf = async (token: string) => (await publicApi.trucking.publicTransportOrderPdf(token)).file;
+
 /** The transport order behind a haulier's link (public: no session is sent). */
 export function usePublicTransportOrder(token: string) {
   const queryClient = useQueryClient();

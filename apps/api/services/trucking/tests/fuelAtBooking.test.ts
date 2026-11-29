@@ -64,6 +64,25 @@ describe("the fuel line at booking", () => {
     expect(fuelRepriced(byHand, byIndex, months, "2026-12-03").lines.map((l) => l.amount)).toEqual([20_000, 2_500, -3_000]);
   });
 
+  it("never sets the fuel below the price list's minimum: a lower index gives the minimum line the engine charges, and the discount follows", () => {
+    // 12 % of 5,000 = 600 quoted, above the minimum of 500. At 8 % it would be 400: the tariff charges its minimum, 500.
+    const withMin = { surcharges: [{ code: "FUEL", calc: "FUEL_INDEX", value: 0, min: 500, onBasePlusSurcharges: false }], rounding: { moneyStep: 1, weightStepKg: 1 } } as never;
+    const quoted: PriceLine[] = [
+      { code: "road_freight", label: "Road transport (next working day)", qty: 1, unit: "shipment", unitPrice: 5_000, amount: 5_000 },
+      { code: "road_fuel", label: "Fuel surcharge 12 %", qty: 5_000, unit: "base", unitPrice: 0.12, amount: 600 },
+      { code: "road_freight", label: "Discount 10 %", qty: 5_600, unit: "base", unitPrice: -0.1, amount: -560 },
+    ];
+    const r = fuelRepriced(quoted, withMin, [{ month: "2026-12", percent: 8 }] as never, "2026-12-03");
+    expect(r.changed).toBe(true);
+    expect(r.lines[1]).toEqual({ code: "road_fuel", label: "Fuel surcharge", qty: 1, unit: "shipment", unitPrice: 500, amount: 500 });
+    // The discount on the new subtotal 5,500, the same 100 less as the fuel.
+    expect(r.lines[2]).toMatchObject({ qty: 5_500, amount: -550 });
+    // In both languages on a domestic lane, without the rate as a minimum line reads.
+    expect(fuelRepriced(quoted, withMin, [{ month: "2026-12", percent: 8 }] as never, "2026-12-03", (p) => fuelLabel(p, true)).lines[1]!.label).toBe("Palivový příplatek / Fuel surcharge");
+    // An index that keeps it above the minimum is a percentage line as before.
+    expect(fuelRepriced(quoted, withMin, [{ month: "2026-12", percent: 14 }] as never, "2026-12-03").lines[1]).toMatchObject({ unit: "base", unitPrice: 0.14, amount: 700 });
+  });
+
   it("says when the fuel is the price list's minimum, and words the new line as asked (S12-11, S12-Q4)", () => {
     const atMinimum = [lines[0]!, { code: "road_fuel", label: "Fuel surcharge", qty: 1, unit: "shipment", unitPrice: 300, amount: 300 }];
     const r = fuelRepriced(atMinimum, byIndex, months, "2026-12-03");

@@ -99,7 +99,7 @@ function consignmentMatches(r: TruckingConsignmentRecord, g: ConsignmentGuard): 
   if (g.version !== undefined && r.version !== g.version) return false;
   if (g.stampEmpty && (r[STAMP_AT[g.stampEmpty]] || r.cancelledAt)) return false;
   if (g.stampSet && !r[STAMP_AT[g.stampSet]]) return false;
-  if (g.beforePickup && (r.cancelledAt || r.pickedUpAt)) return false;
+  if (g.beforePickup && (r.cancelledAt || r.pickedUpAt || r.gateInAt)) return false;
   if (g.withoutTrip && (r.tripId || r.cancelledAt)) return false;
   if (g.tripId && r.tripId !== g.tripId) return false;
   if (g.live && r.cancelledAt) return false;
@@ -381,6 +381,10 @@ export const tripRepository = {
       .filter((t) => t.companyId === companyId && t.cancelledConsignmentId === consignmentId && !!t.cancelledAt && !!t.orderSentAt)
       .sort((a, b) => b.cancelledAt!.getTime() - a.cancelledAt!.getTime())
       .map(copy),
+  ),
+  // The cancelled full trucks with charges recorded for these bookings, as the repository's SQL reads them.
+  chargedCancelledFor: vi.fn(async (companyId: string, ids: string[]) =>
+    store.trips.filter((t) => t.companyId === companyId && t.kind === "FTL" && !!t.cancelledAt && !t.deletedAt && !!t.charges && ids.includes(t.charges.consignmentId)).map(copy),
   ),
   liveLink: vi.fn(async (_companyId: string, tripId: string) => copy(store.links.filter((l) => l.tripId === tripId && !l.revokedAt).at(-1) ?? null)),
   linkByHash: vi.fn(async (hash: string) => copy(store.links.find((l) => l.tokenHash === hash) ?? null)),

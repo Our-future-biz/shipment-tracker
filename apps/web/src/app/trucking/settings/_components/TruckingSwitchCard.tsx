@@ -3,20 +3,18 @@
 import { useEffect, useMemo, useState } from "react";
 import dayjs from "dayjs";
 import { Button, Checkbox, DatePicker, Input, Select } from "antd";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, apiErrorMessage } from "@/lib/api";
+import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { businessDateTime } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { useUsers } from "@/hooks/useUsers";
-import { TRUCKING_ACCESS_KEY } from "@/hooks/useTruckingAccess";
+import { useTruckingSwitch } from "@/hooks/useTrucking";
 import { Badge } from "@/components/Badge";
 import { SectionCard } from "@/components/SectionCard";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { FINANCE_WORK, PILOT_ROLES, financeLine, financeOnPilot, switchEventText, switchMeaning, switchSaveWarning } from "../../_lib/switchText";
-import { GO_CHECKLIST_KEY } from "./GoChecklistCard";
+import { TruckingLoadError } from "../../_components/TruckingLoadError";
 
-const SWITCH_KEY = ["trucking-switch"] as const;
 const day = (d: string) => (d ? dayjs(d).format("DD.MM.YYYY") : "");
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
@@ -26,11 +24,9 @@ const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.l
 export function TruckingSwitchCard() {
   const { user } = useAuth();
   const toast = useToast();
-  const queryClient = useQueryClient();
   const superadmin = user?.role === "superadmin";
   const { users } = useUsers();
-  const { data } = useQuery({ queryKey: SWITCH_KEY, queryFn: () => api.trucking.truckingSwitchGet() });
-  const current = data?.switch;
+  const { current, error, reload, save, isSaving } = useTruckingSwitch();
   const [mode, setMode] = useState("off");
   const [cutoverDay, setCutoverDay] = useState("");
   const [pilot, setPilot] = useState<string[]>([]);
@@ -55,26 +51,29 @@ export function TruckingSwitchCard() {
         .sort((a, b) => a.label.localeCompare(b.label)),
     [users],
   );
-  const save = useMutation({
-    mutationFn: () =>
-      api.trucking.truckingSwitchSet({
-        mode,
-        cutoverDay: mode === "on" ? cutoverDay : "",
-        pilotUserIds: mode === "on" ? pilot : [],
-        ...(mode === "on" && !pilot.length && everyone ? { everyone: true } : {}),
-        financeUserIds: mode === "on" ? financeOnPilot(finance, pilot) : [],
-        note: note.trim(),
-      }),
-    onSuccess: (res) => {
-      queryClient.setQueryData(SWITCH_KEY, res);
-      void queryClient.invalidateQueries({ queryKey: TRUCKING_ACCESS_KEY });
-      void queryClient.invalidateQueries({ queryKey: GO_CHECKLIST_KEY });
-      setNote("");
-      toast.success("Switch saved — logged");
-    },
-    onError: (e) => toast.error(apiErrorMessage(e)),
-  });
-  if (!current) return null;
+  const handleSave = () =>
+    save({
+      mode,
+      cutoverDay: mode === "on" ? cutoverDay : "",
+      pilotUserIds: mode === "on" ? pilot : [],
+      ...(mode === "on" && !pilot.length && everyone ? { everyone: true } : {}),
+      financeUserIds: mode === "on" ? financeOnPilot(finance, pilot) : [],
+      note: note.trim(),
+    }).then(
+      () => {
+        setNote("");
+        toast.success("Switch saved — logged");
+      },
+      (e: unknown) => toast.error(apiErrorMessage(e)),
+    );
+  // Not read, the card says so with the server's words: hidden, nobody could tell the switch from a company without one.
+  if (!current) {
+    return error ? (
+      <SectionCard title="Company switch">
+        <TruckingLoadError what="the company switch" error={error} onRetry={() => void reload()} />
+      </SectionCard>
+    ) : null;
+  }
   const dirty =
     mode !== current.mode ||
     (mode === "on" && (cutoverDay !== current.cutoverDay || !sameSet(pilot, current.pilot.map((p) => p.id)) || !sameSet(financeOnPilot(finance, pilot), current.finance.map((p) => p.id))));
@@ -108,7 +107,7 @@ export function TruckingSwitchCard() {
             <Select
               value={mode}
               onChange={setMode}
-              style={{ width: 120 }}
+              className="w-[120px]"
               options={[
                 { value: "off", label: "Off" },
                 { value: "on", label: "On" },
@@ -163,7 +162,7 @@ export function TruckingSwitchCard() {
             <span className={LABEL_TEXT}>Note</span>
             <Input value={note} maxLength={500} placeholder="Why (kept with the change)" onChange={(e) => setNote(e.target.value)} />
           </label>
-          <Button type="primary" disabled={!dirty || !!warning?.blocks} loading={save.isPending} onClick={() => save.mutate()}>
+          <Button type="primary" disabled={!dirty || !!warning?.blocks} loading={isSaving} onClick={() => void handleSave()}>
             Save switch
           </Button>
           {dirty && warning && <p className="m-0 basis-full text-[13px] text-amber-700">{warning.text}</p>}

@@ -240,13 +240,23 @@ export function claimHolds(lines: Pick<LineClaimState, "ref" | "open" | "currenc
 /**
  * A line whose trip or partner delivery had a claim a manager decided, given up since in the job's claims file -
  * rejected, withdrawn, deleted or lowered there (Test Council S7-02). The full price is due, but the invoice never
- * approves itself on it: a manager approves the payment, with a reason, and never the one who entered the invoice
- * (FOUR_EYES) - so nobody both gives a claim up and releases the money alone.
+ * approves itself on it: a manager approves the payment, with a reason - never the one who entered the invoice
+ * (FOUR_EYES), nor the one who gave the claim up in the claims file (claimGivenUpRefusal) - so nobody both gives a
+ * claim up and releases the money alone.
  */
 export function claimGivenUpHolds(lines: { ref: string; givenUp: number; currency: string }[]): string[] {
   return lines
     .filter((l) => l.givenUp > 0)
     .map((l) => `A claim on ${l.ref} was rejected, withdrawn, deleted or lowered in the job's claims file (${amountText(l.givenUp, l.currency)} no longer claimed): a manager must approve the payment`);
+}
+
+/**
+ * Why `userId` may not approve the full payment of these lines: a claim on one of them was given up in the job's claims
+ * file - by them (Test Council S7-02). Null when they gave none up, or who did is not known (a claim changed before it was kept).
+ */
+export function claimGivenUpRefusal(userId: string, lines: { ref: string; givenUp: number; givenUpBy: readonly string[] }[]): string | null {
+  const gaveUp = userId ? lines.find((l) => l.givenUp > 0 && l.givenUpBy.includes(userId)) : undefined;
+  return gaveUp ? `You gave up the claim on ${gaveUp.ref} in the job's claims file: another manager approves its full payment` : null;
 }
 
 /** What the haulier owes back on an approved line: what is accepted now, less what the line took off and the credit notes give. Never below 0. */

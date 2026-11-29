@@ -68,7 +68,7 @@ const ExceptionCard = ({
         </span>
         {open && (
           <span className="ml-auto flex flex-wrap gap-2">
-            <ActionButton state={decideState(e)} label={e.decision === "PENDING" ? "Decide…" : "Change decision…"} onClick={() => onAction(e, "decide")} />
+            <ActionButton state={decideState(e)} label="Decide…" onClick={() => onAction(e, "decide")} />
             <ActionButton state={closeState(e)} label="Close…" onClick={() => onAction(e, "close")} />
             <ActionButton state={{ allowed: true, reason: "" }} label="Add photo…" icon={<CameraOutlined />} onClick={() => onAction(e, "photo")} />
           </span>

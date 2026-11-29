@@ -1,5 +1,6 @@
 import type { interfaces } from "@/lib/api/client";
 import type { TripDetail } from "@/hooks/useTruckingConsignments";
+import { formatAmount } from "@/lib/money";
 
 // A truck that did not run as booked (Owl Council 3, R7 · H6): what the haulier and the customer are
 // charged, as the trip's Charges dialog types it and the trip shows it.
@@ -48,7 +49,7 @@ export function chargesRequest(d: ChargesDraft, version: number) {
   };
 }
 
-const money = (m: interfaces.ChargeMoney) => `${m.amount.toLocaleString("en-GB")} ${m.currency}`;
+const money = (m: interfaces.ChargeMoney) => formatAmount(m.amount, m.currency);
 
 /** "Cancellation charge: haulier 3,500 CZK (instead of its price), customer 4,000 CZK". */
 export function chargesLine(ch: interfaces.TripCharges): string {

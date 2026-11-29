@@ -105,6 +105,15 @@ export interface NoShowChoice {
   refusal: string | null;
 }
 
+/**
+ * An exception as the consignment's page shows it, with whom "claim from the haulier" on it would be against - by
+ * the rule its decision files the claim by (Test Council S9-01) - so the Decide dialog asks nothing more.
+ */
+export interface ConsignmentException extends DeliveryException {
+  /** While it waits for its decision; null once decided */
+  claimAgainst: ExceptionClaimAgainst | null;
+}
+
 /** An exception in the cross-consignment list. */
 export interface DeliveryExceptionListItem extends DeliveryException {
   consignmentRef: string;

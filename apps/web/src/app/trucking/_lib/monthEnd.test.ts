@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accrualInvoiceText, monthOptions, percentText, stateTotals, weekLabel } from "./monthEnd";
+import { accrualCarriedText, accrualInvoiceText, accrualScopeText, monthOptions, percentText, stateTotals, weekLabel } from "./monthEnd";
 
 // Trucking's month-end on screen (Owl Council 3, F1 · M6).
 describe("month-end", () => {
@@ -38,5 +38,20 @@ describe("month-end", () => {
     expect(weekLabel("2026-11-23")).toBe("23.11.");
     expect(percentText(12.5)).toBe("12.5 %");
     expect(percentText(null)).toBe("—");
+  });
+});
+
+// Test Council system-26: the accrual rows include LTL runs, each with the bookings and jobs it carried.
+describe("the month-end accrual rows", () => {
+  it("names what it counts, LTL runs included", () => {
+    expect(accrualScopeText("30.11.2026")).toBe(
+      "Full trucks delivered or cancelled with a charge, LTL pick-up runs, line hauls and delivery runs arrived, and partner deliveries done by 30.11.2026",
+    );
+  });
+
+  it("shows one booking and its job, or a run's several, and no dangling dot without a job", () => {
+    expect(accrualCarriedText({ consignmentRef: "TCZ2026000001", jobNumber: "EXP-123" })).toBe("TCZ2026000001 · EXP-123");
+    expect(accrualCarriedText({ consignmentRef: "TCZ1, TCZ2, TCZ3 +2 more", jobNumber: "EXP-1, EXP-2, EXP-3 +1 more" })).toBe("TCZ1, TCZ2, TCZ3 +2 more · EXP-1, EXP-2, EXP-3 +1 more");
+    expect(accrualCarriedText({ consignmentRef: "TCZ1, TCZ2", jobNumber: "" })).toBe("TCZ1, TCZ2");
   });
 });

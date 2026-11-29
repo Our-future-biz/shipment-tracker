@@ -310,6 +310,24 @@ describe("the job's department: followed before the POD, frozen after it (C7, de
     ]);
   });
 
+  it("a flip back to the customer's billing names an LTL delivery partner read before the job's lock; a Customer Database that does not answer leaves the consignment as it is, and the read goes on", async () => {
+    const PARTNER = "00000000-0000-0000-0000-0000000000a2";
+    const c = await delivered({ internal: true, department: "Ocean Department", scope: "LTL", deliveredAt: null, status: "PLANNED", lastMile: "PARTNER", partnerHaulierCustomerId: PARTNER });
+    await legRepository.insertMany(TX, [{ companyId: COMPANY, consignmentId: c.id, tripId: null, seq: 3, kind: "DELIVERY", status: "PLANNED", haulierCustomerId: PARTNER, buy: { ...side(2500), source: "MANUAL" } as never }]);
+    jobs("Road Department");
+    store.outbox = [];
+    vi.mocked(customers._internalHaulierList).mockRejectedValueOnce(Object.assign(new Error("customers is down"), { code: "unavailable" }));
+    await expect(consignmentService.get(user, c.id)).resolves.toMatchObject({ internal: true });
+    expect(store.consignments[0]).toMatchObject({ internal: true, department: "Ocean Department" });
+    expect(costs()).toEqual([]);
+    // Answered the next time: flipped, its partner's line named.
+    await consignmentService.get(user, c.id);
+    expect(store.consignments[0]).toMatchObject({ internal: false, department: "Road Department" });
+    expect(JSON.stringify(costs().find((x) => x.sourceRef.includes(store.ltlLegs[0]!.id)))).toContain("Gama Partner");
+    const asked = vi.mocked(customers._internalHaulierList).mock.invocationCallOrder.at(-1)!;
+    expect(asked).toBeLessThan(vi.mocked(consignmentRepository.lockInOrder).mock.invocationCallOrder.at(-1)!);
+  });
+
   it("a manager backfills the departments: a consignment made before they were recorded gets its job's; idempotent", async () => {
     jobs("Road Department");
     const old = await delivered({ shipmentId: SHIPMENT, internal: false, department: "", podReceivedAt: new Date("2026-10-01T08:00:00Z"), status: "POD_RECEIVED" });

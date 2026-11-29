@@ -1,0 +1,134 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { supplierInvoiceKeys } from "./supplierInvoiceKeys";
+import { truckingKeys } from "./truckingKeys";
+import {
+  invalidateAfterHaulierChange,
+  invalidateAfterHaulierInvoiceWrite,
+  invalidateAfterHaulierVatCheck,
+  invalidateAfterPohodaExport,
+  invalidateAfterRetentionRun,
+  invalidateAfterSwitchSave,
+  invalidateAfterTruckingWrite,
+  invalidateGoChecklist,
+  SCREENING_TRUCKING_KEYS,
+} from "./truckingRefresh";
+
+/** A query client holding something under each key, to see which a write marks stale. */
+function holding(keys: readonly (readonly unknown[])[]) {
+  const qc = new QueryClient();
+  for (const key of keys) qc.setQueryData(key, { held: true });
+  const stale = (key: readonly unknown[]) => qc.getQueryState(key)?.isInvalidated ?? false;
+  return { qc, stale };
+}
+
+// Every screen a Trucking write can move, under the keys its hooks read.
+const SCREENS = [
+  truckingKeys.consignment("c1"),
+  truckingKeys.trip("t1"),
+  truckingKeys.planningBoard("2026-11-29", "LTL_PICKUP"),
+  truckingKeys.haulierInvoice("i1"),
+  truckingKeys.haulierInvoiceList({}),
+  truckingKeys.report("2026-11-01", "2026-11-30"),
+  truckingKeys.bell(),
+  truckingKeys.goChecklist(),
+  truckingKeys.companySwitch(),
+  truckingKeys.access(),
+  truckingKeys.haulier("h1"),
+  truckingKeys.haulierList(),
+  truckingKeys.pohodaExports(),
+  truckingKeys.pohodaNotExported(),
+  truckingKeys.settings(),
+  supplierInvoiceKeys.list,
+  supplierInvoiceKeys.detail("ap1"),
+  ["supplier-costs", "h1"],
+  ["customer", "h1"],
+  ["customers", "list"],
+] as const;
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+describe("a consignment or trip write", () => {
+  it("reads again Trucking's lists, month-end, the bell and Accounts Payable", async () => {
+    const { qc, stale } = holding(SCREENS);
+    await invalidateAfterTruckingWrite(qc);
+    for (const key of [
+      truckingKeys.consignment("c1"),
+      truckingKeys.trip("t1"),
+      truckingKeys.planningBoard("2026-11-29", "LTL_PICKUP"),
+      truckingKeys.haulierInvoiceList({}),
+      truckingKeys.report("2026-11-01", "2026-11-30"),
+      truckingKeys.bell(),
+      supplierInvoiceKeys.list,
+      supplierInvoiceKeys.detail("ap1"),
+    ]) {
+      expect(stale(key), JSON.stringify(key)).toBe(true);
+    }
+    // Who gets in, and the switch, are not a trip's business.
+    expect(stale(truckingKeys.access())).toBe(false);
+    expect(stale(truckingKeys.companySwitch())).toBe(false);
+  });
+});
+
+describe("a haulier invoice or credit note write", () => {
+  it("also reads What we owe again", async () => {
+    const { qc, stale } = holding(SCREENS);
+    await invalidateAfterHaulierInvoiceWrite(qc);
+    expect(stale(truckingKeys.haulierInvoice("i1"))).toBe(true);
+    expect(stale(truckingKeys.report("2026-11-01", "2026-11-30"))).toBe(true);
+    expect(stale(truckingKeys.bell())).toBe(true);
+    expect(stale(supplierInvoiceKeys.list)).toBe(true);
+    expect(stale(["supplier-costs", "h1"])).toBe(true);
+  });
+
+  it("an export to Pohoda marks every Trucking list and Accounts Payable", async () => {
+    const { qc, stale } = holding(SCREENS);
+    await invalidateAfterPohodaExport(qc);
+    expect(stale(truckingKeys.pohodaExports())).toBe(true);
+    expect(stale(truckingKeys.pohodaNotExported())).toBe(true);
+    expect(stale(truckingKeys.report("2026-11-01", "2026-11-30"))).toBe(true);
+    expect(stale(supplierInvoiceKeys.list)).toBe(true);
+    expect(stale(truckingKeys.access())).toBe(false);
+  });
+});
+
+describe("Ready for the go", () => {
+  it("is read again after a settings or fuel-index save, Clear now, a haulier change and a switch save", async () => {
+    for (const write of [invalidateGoChecklist, invalidateAfterRetentionRun, invalidateAfterHaulierChange, invalidateAfterSwitchSave]) {
+      const { qc, stale } = holding(SCREENS);
+      await write(qc);
+      expect(stale(truckingKeys.goChecklist()), write.name).toBe(true);
+    }
+  });
+
+  it("Clear now reads the bookings and trips again; the switch reads who gets in again", async () => {
+    const cleared = holding(SCREENS);
+    await invalidateAfterRetentionRun(cleared.qc);
+    expect(cleared.stale(truckingKeys.consignment("c1"))).toBe(true);
+    expect(cleared.stale(truckingKeys.trip("t1"))).toBe(true);
+    const switched = holding(SCREENS);
+    await invalidateAfterSwitchSave(switched.qc);
+    expect(switched.stale(truckingKeys.access())).toBe(true);
+  });
+});
+
+describe("the haulier's VAT register check", () => {
+  it("reads again the company, the customer lists, What we owe and the haulier's invoices", async () => {
+    const { qc, stale } = holding(SCREENS);
+    await invalidateAfterHaulierVatCheck(qc, "h1");
+    for (const key of [["customer", "h1"], ["customers", "list"], ["supplier-costs", "h1"], truckingKeys.haulierInvoice("i1"), truckingKeys.haulierList(), supplierInvoiceKeys.list]) {
+      expect(stale(key), JSON.stringify(key)).toBe(true);
+    }
+  });
+});
+
+describe("a screening recorded", () => {
+  it("reaches Trucking's hauliers, bookings, trips and haulier invoices", () => {
+    const { qc, stale } = holding(SCREENS);
+    for (const queryKey of SCREENING_TRUCKING_KEYS) void qc.invalidateQueries({ queryKey });
+    for (const key of [truckingKeys.haulier("h1"), truckingKeys.consignment("c1"), truckingKeys.trip("t1"), truckingKeys.haulierInvoice("i1"), supplierInvoiceKeys.list]) {
+      expect(stale(key), JSON.stringify(key)).toBe(true);
+    }
+  });
+});

@@ -13,12 +13,15 @@ export type AvizaceTemplate = Awaited<ReturnType<typeof api.trucking.truckingAvi
 export type AvizaceRecordRequest = Parameters<typeof api.trucking.truckingAvizaceRecord>[1];
 export type AvizaceChannel = AvizaceRecordRequest["channel"];
 export type AvizaceRecord = NonNullable<ConsignmentDetail["avizace"]>;
-export type DeliveryException = Awaited<ReturnType<typeof api.trucking.truckingExceptionCreate>>["exception"];
+/** An exception as the consignment's page shows it: while it waits for its decision, with whom a claim on it would be against. */
+export type DeliveryException = ConsignmentDetail["exceptions"][number];
 export type ExceptionCreate = Parameters<typeof api.trucking.truckingExceptionCreate>[1];
 export type ExceptionDecide = Parameters<typeof api.trucking.truckingExceptionDecide>[1];
 export type ExceptionPhoto = Parameters<typeof api.trucking.truckingExceptionPhoto>[1];
-export type ExceptionClaimAgainst = Awaited<ReturnType<typeof api.trucking.truckingExceptionClaimTarget>>["claim"];
-export type NoShowChoice = Awaited<ReturnType<typeof api.trucking.truckingNoShowTrips>>["choice"];
+/** Whom "claim from the haulier" would be against, or why it is refused (Test Council S9-01); carried on the exception. */
+export type ExceptionClaimAgainst = NonNullable<DeliveryException["claimAgainst"]>;
+/** Whom "Haulier did not come" can name, or why nobody (Test Council S9-04); carried on the consignment. */
+export type NoShowChoice = ConsignmentDetail["noShowChoice"];
 export type ExceptionKind = ExceptionCreate["kind"];
 export type FailedReason = NonNullable<ExceptionCreate["failedReason"]>;
 export type ExceptionCause = NonNullable<ExceptionCreate["cause"]>;

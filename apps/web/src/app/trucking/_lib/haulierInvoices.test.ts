@@ -25,6 +25,7 @@ import {
   lineDifference,
   ourDueDay,
   paperWarnings,
+  papersVatPayer,
   payReasonProblem,
   payReasonsOf,
   resaveRequest,
@@ -35,6 +36,10 @@ import {
   type EntryHeader,
   type EntryLine,
 } from "./haulierInvoices";
+
+/** The server's word on the reader (HaulierInvoicePermissions). */
+const MAY = { canApprove: true, approveRefusal: null };
+const NOT_MANAGER = { canApprove: false, approveRefusal: "Only a manager can approve a haulier invoice" };
 
 const target = (id: string, expected: number, currency: "CZK" | "EUR" = "CZK") => ({ kind: "TRIP" as const, id, ref: `LCZ${id}`, date: "2026-10-01", expected, claimed: 0, claimOpen: 0, currency, alreadyInvoiced: false });
 const header: EntryHeader = { invoiceNumber: "FV-1", issueDate: "2026-10-10", currency: "CZK", totalNet: 15000, vatAmount: 3150, totalGross: 18150, bankAccount: "19-2000145399/0800" };
@@ -155,11 +160,21 @@ describe("VAT-register block", () => {
 
 describe("approve / reject", () => {
   it("lets only a manager decide an invoice that needs approval, and nobody approve a blocked one", () => {
-    expect(invoiceDecisionState({ status: "NEEDS_APPROVAL" }, true)).toEqual({ approve: null, reject: null });
-    expect(invoiceDecisionState({ status: "NEEDS_APPROVAL" }, false).approve).toMatch(/Only a manager/);
-    expect(invoiceDecisionState({ status: "BLOCKED" }, true).approve).toMatch(/nobody can approve/);
-    expect(invoiceDecisionState({ status: "BLOCKED" }, true).reject).toBeNull();
-    expect(invoiceDecisionState({ status: "APPROVED" }, true).approve).toBe("Already decided");
+    expect(invoiceDecisionState({ status: "NEEDS_APPROVAL", permissions: MAY }, true)).toEqual({ approve: null, reject: null });
+    expect(invoiceDecisionState({ status: "NEEDS_APPROVAL", permissions: NOT_MANAGER }, false)).toEqual({ approve: "Only a manager can approve a haulier invoice", reject: "Only a manager approves or rejects a haulier invoice" });
+    expect(invoiceDecisionState({ status: "BLOCKED", permissions: MAY }, true).approve).toMatch(/nobody can approve/);
+    expect(invoiceDecisionState({ status: "BLOCKED", permissions: MAY }, true).reject).toBeNull();
+    expect(invoiceDecisionState({ status: "APPROVED", permissions: { canApprove: false, approveRefusal: null } }, true).approve).toBe("Already decided");
+  });
+
+  // Test Council system-26: the manager who entered the invoice was offered Approve… and refused FOUR_EYES after the click.
+  it("says the server's four-eyes refusal on the button, and lets the manager reject", () => {
+    const four = { canApprove: false, approveRefusal: "Who entered or changed this invoice, or last changed the haulier's bank accounts, cannot approve its payment: another manager must" };
+    const held = { status: "NEEDS_APPROVAL" as const, fileName: "fv.pdf", duzp: "2026-11-20", holdReasons: ["Above 50,000 CZK: a second person must approve the payment"], permissions: four };
+    expect(invoiceDecisionState(held, true)).toEqual({ approve: four.approveRefusal, reject: null });
+    expect(invoiceDecisionState({ ...held, permissions: MAY }, true).approve).toBeNull();
+    // canApprove false without a sentence is still no Approve.
+    expect(invoiceDecisionState({ ...held, permissions: { canApprove: false, approveRefusal: null } }, true).approve).not.toBeNull();
   });
 });
 
@@ -194,8 +209,8 @@ describe("the invoice's own papers", () => {
   });
 
   it("lets no manager approve while the copy is missing", () => {
-    expect(invoiceDecisionState({ status: "NEEDS_APPROVAL", fileName: null }, true).approve).toBe("Attach the copy of the invoice first: no payment is approved without it");
-    expect(invoiceDecisionState({ status: "NEEDS_APPROVAL", fileName: "inv.pdf" }, true).approve).toBeNull();
+    expect(invoiceDecisionState({ status: "NEEDS_APPROVAL", fileName: null, permissions: MAY }, true).approve).toBe("Attach the copy of the invoice first: no payment is approved without it");
+    expect(invoiceDecisionState({ status: "NEEDS_APPROVAL", fileName: "inv.pdf", permissions: MAY }, true).approve).toBeNull();
   });
 });
 
@@ -286,6 +301,7 @@ describe("a CZK invoice against an EUR price (Owl Council 3, F7)", () => {
 });
 
 describe("a credit note's draft (Owl Council 3, F4 · H4 · F7)", () => {
+  const czkPayer = { currency: "CZK" as const, vatPayer: true };
   const inv = {
     lines: [
       { id: "l1", target: { kind: "TRIP" as const, id: "t1", ref: "LCZ1" }, expected: 10000, claimed: 0, invoiced: 10000, difference: 0, currency: "CZK" as const, note: "", price: null },
@@ -300,14 +316,22 @@ describe("a credit note's draft (Owl Council 3, F4 · H4 · F7)", () => {
       ["LCZ1", 10000, 1500, null],
       ["LCZ2", 800, 0, null],
     ]);
-    expect(creditNoteProblems(d)).toEqual(["Enter the credit note's number", "Enter its issue date", "Type what it gives back on at least one trip or delivery", "Enter net, VAT and gross totals"]);
+    expect(creditNoteProblems(d, czkPayer)).toEqual([
+      "Enter the credit note's number",
+      "Enter its issue date",
+      "Enter its DUZP: a VAT payer's credit note is not approved without it",
+      "Type what it gives back on at least one trip or delivery",
+      "Enter net, VAT and gross totals",
+    ]);
+    // A haulier with no VAT id is no VAT payer: its credit note needs no DUZP.
+    expect(creditNoteProblems(d, { currency: "CZK", vatPayer: false })).not.toContain("Enter its DUZP: a VAT payer's credit note is not approved without it");
   });
 
   it("is exact when every trip gives back what is owed on it and the net is their sum; never more than the invoice line", () => {
     const d = { ...creditDraft(inv), invoiceNumber: "DOB-7", issueDate: "2026-10-20", duzp: "2026-10-20", totalNet: 1500, vatAmount: 315, totalGross: 1815 };
     d.lines[0]!.amount = 1500;
     expect(creditSummary(d)).toEqual({ given: 1500, owed: 1500, netDiffers: false, exact: true });
-    expect(creditNoteProblems(d)).toEqual([]);
+    expect(creditNoteProblems(d, czkPayer)).toEqual([]);
     expect(creditNoteRequest(d, "2026-10-21", { fileName: "dobropis.pdf", fileBase64: "eA==" })).toEqual({
       invoiceNumber: "DOB-7",
       issueDate: "2026-10-20",
@@ -322,7 +346,25 @@ describe("a credit note's draft (Owl Council 3, F4 · H4 · F7)", () => {
     });
     d.lines[1]!.amount = 900;
     expect(creditSummary(d).exact).toBe(false);
-    expect(creditNoteProblems(d)).toContain("LCZ2: more than its line on the invoice gives");
+    expect(creditNoteProblems(d, czkPayer)).toContain("LCZ2: more than its line on the invoice gives");
+  });
+
+  // Test Council S6-06 for credit notes: the server takes a gross within 0.50 CZK (a cent in EUR) of net + VAT, as on an invoice.
+  it("takes a CZK total rounded on the paper, as the server does", () => {
+    const d = { ...creditDraft(inv), invoiceNumber: "DOB-8", issueDate: "2026-11-20", duzp: "2026-11-20", totalNet: 1234, vatAmount: 259.14, totalGross: 1493 };
+    d.lines[0]!.amount = 1234;
+    expect(creditNoteProblems(d, czkPayer)).toEqual([]);
+    expect(creditNoteProblems({ ...d, totalGross: 1492.5 }, czkPayer)).toEqual(["Net + VAT does not give the gross total"]);
+    expect(creditNoteProblems(d, { currency: "EUR", vatPayer: true })).toEqual(["Net + VAT does not give the gross total"]);
+  });
+
+  it("asks a VAT payer's DUZP, and counts a haulier not read as one", () => {
+    const d = { ...creditDraft(inv), invoiceNumber: "DOB-9", issueDate: "2026-11-20", duzp: null, totalNet: 1500, vatAmount: 315, totalGross: 1815 };
+    d.lines[0]!.amount = 1500;
+    expect(creditNoteProblems(d, czkPayer)).toEqual(["Enter its DUZP: a VAT payer's credit note is not approved without it"]);
+    expect(papersVatPayer({ dic: "CZ12345678" })).toBe(true);
+    expect(papersVatPayer({ dic: " " })).toBe(false);
+    expect(papersVatPayer(null)).toBe(true);
   });
 
   it("is called what it is", () => {
@@ -405,8 +447,20 @@ describe("correcting an open invoice", () => {
     expect(editProblems({ ...d, lines: [{ ...d.lines[0]!, invoiced: null }] }, saved)).toEqual(["Enter the invoiced amount of every line"]);
   });
 
+  // Test Council system-26: a credit note held for its DUZP is put right with Edit…, as an invoice is.
+  it("corrects an open credit note without asking for a bank account of its own", () => {
+    const note = { ...saved, kind: "CREDIT_NOTE" as const, invoiceNumber: "DOB 1", statedDueDate: null, dueDate: null, bankAccount: "" };
+    const d = editDraft(note);
+    expect(editProblems(d, note)).toEqual(["Nothing is changed"]);
+    expect(editProblems({ ...d, duzp: "2026-10-09" }, note)).toEqual([]);
+    expect(editRequest({ ...d, duzp: "2026-10-09" }, note)).toMatchObject({ invoiceNumber: "DOB 1", duzp: "2026-10-09", dueDate: null, version: 4 });
+    expect(editProblems({ ...d, duzp: "2026-10-09", invoiceNumber: " " }, note)).toEqual(["Enter the credit note's number"]);
+    // An invoice still needs its account.
+    expect(editProblems({ ...editDraft(saved), bankAccount: "" }, saved).length).toBeGreaterThan(0);
+  });
+
   it("keeps Approve off while a VAT payer's DUZP is missing", () => {
-    const held = { status: "NEEDS_APPROVAL" as const, fileName: "inv.pdf", duzp: null, holdReasons: ["No DUZP (date of taxable supply) is entered: enter it - no payment is approved without it"] };
+    const held = { status: "NEEDS_APPROVAL" as const, fileName: "inv.pdf", duzp: null, holdReasons: ["No DUZP (date of taxable supply) is entered: enter it - no payment is approved without it"], permissions: MAY };
     expect(invoiceDecisionState(held, true).approve).toMatch(/^Enter the DUZP first/);
     expect(invoiceDecisionState({ ...held, duzp: "2026-10-09", holdReasons: [] }, true).approve).toBeNull();
   });

@@ -115,8 +115,11 @@ export async function recordAnswer(
   // the lock left it, so a pick-up stamped a moment before is not written over as Confirmed.
   const held = early ? await lockJob(tx, companyId, early.shipmentId) : [];
   const c = early ? (held.find((x) => x.id === early.id) ?? early) : null;
+  // The trip as its lock returns it too: an LTL run (answered in the portal) has no consignment to lock first, and one
+  // that left while this waited is IN_TRANSIT - worked out from the copy read before, it went back to CONFIRMED and took legs again.
+  const locked = (await tripRepository.lock(tx, companyId, trip.id)) ?? trip;
   const now = new Date();
-  const confirmedStatus = trip.kind === "FTL" ? tripStatus({ ...trip, confirmedAt: now }, c) : ltlTripStatus({ ...trip, confirmedAt: now });
+  const confirmedStatus = locked.kind === "FTL" ? tripStatus({ ...locked, confirmedAt: now }, c) : ltlTripStatus({ ...locked, confirmedAt: now });
   // The truck and driver the haulier gives, and its acceptance of our conditions (Owl Council 3, D27).
   // With "not known yet" only what it did give is written: what we have already is not blanked (S10-Q3).
   const kept = <T extends Record<string, string>>(v: T): Partial<T> => (details?.vehicleLater ? (Object.fromEntries(Object.entries(v).filter(([, x]) => x)) as Partial<T>) : v);
@@ -250,13 +253,15 @@ class PublicOrderService {
     if (action === "CONFIRM") await assertConfirmable(trip, input, await serviceActor(trip.companyId));
     const details = action === "CONFIRM" ? cleanConfirmDetails(input, (await conditionsOf(trip.companyId))?.version ?? 0) : null;
     await inTx((tx) => recordAnswer(tx, trip, c, action, who, reason, "LINK", details));
+    // A Confirm owes the job its "Haulier confirmed" and the truck's plate: sent now, as a stamp in the app is.
+    await deliverDue(c.id);
     return this.get(token);
   }
 
   /** The order's PDF as the haulier may keep it: without the pick-up PIN and the link (Owl Council 3, D27). */
   async pdf(token: string): Promise<FileDownload> {
     const o = await this.open(token);
-    return transportOrderService.haulierCopy(o.trip, await serviceActor(o.trip.companyId), "the haulier (link)");
+    return transportOrderService.haulierCopy(o.trip, await serviceActor(o.trip.companyId), "the haulier (link)", "LINK");
   }
 
   /**

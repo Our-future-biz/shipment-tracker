@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { apiErrorMessage } from "@/lib/api";
 import { rejectProblem } from "../_lib/portal";
-import { confirmDraftOf, confirmProblem, confirmRequest, type ConfirmDraft } from "../_lib/publicOrder";
+import { confirmBegun, confirmDraftOf, confirmProblem, confirmRequest, type ConfirmDraft } from "../_lib/publicOrder";
 import { ConfirmDetailsFields } from "./ConfirmDetailsFields";
 import { PORTAL_DANGER, PORTAL_INPUT, PORTAL_LABEL, PORTAL_PRIMARY, PORTAL_SECONDARY } from "../_lib/portalStyles";
 import { Bi } from "./Bi";
@@ -42,7 +42,7 @@ export const PortalRespondCard = ({ vehicle, conditions, sentAt, busy, onRespond
   return (
     <PortalCard title={<Bi text={{ cs: "Potvrďte prosím objednávku", en: "Please confirm the order" }} />}>
       {!rejecting && <ConfirmDetailsFields draft={draft} onChange={setDraft} conditions={conditions} />}
-      {!rejecting && confirmBlock && (draft.tractorPlate || draft.driverName) && (
+      {!rejecting && confirmBlock && confirmBegun(draft) && (
         <p className="mb-0 mt-2 text-[13px] text-red-600">
           <Bi text={confirmBlock} />
         </p>

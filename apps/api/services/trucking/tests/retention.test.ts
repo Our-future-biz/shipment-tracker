@@ -8,6 +8,7 @@ import {
   driverValuesNotKept,
   holdsContacts,
   monthsBefore,
+  returnedWithoutContact,
   scrubbedAdviceText,
   scrubbedPayload,
 } from "../lib/retention";
@@ -63,6 +64,15 @@ describe("taking the contacts out", () => {
         summary: "Delivery notice given by phone to Eva Malá, window 7 Nov 2026, 08:00–10:00",
       }),
     ).toEqual({ changes: { avizace: { before: null, after: { channel: "PHONE", contact: "" } } }, summary: "Delivery notice given by phone, window 7 Nov 2026, 08:00–10:00" });
+  });
+
+  it("takes the consignee's contact out of a return to the sender, on the booking and in a history entry that carries it", () => {
+    const returned = { at: "2026-01-05T10:00:00Z", by: "Jana", reason: "Refused", delivery: stop() };
+    expect(returnedWithoutContact(returned as never)).toEqual({ ...returned, delivery: stop({ contactName: "", contactPhone: "" }) });
+    expect(returnedWithoutContact(null)).toBeNull();
+    expect(scrubbedPayload("consignment_updated", { changes: { returned: { before: null, after: returned } } })).toEqual({
+      changes: { returned: { before: null, after: { ...returned, delivery: stop({ contactName: "", contactPhone: "" }) } } },
+    });
   });
 
   it("leaves an entry with nothing personal alone", () => {

@@ -22,7 +22,7 @@ vi.mock("../services/fuelIndex.service", () => ({ fuelIndexService: fuel }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
 
 import { customers } from "~encore/clients";
-import { tariffService } from "../services/tariff.service";
+import { BUY_RISE_FOUR_EYES, tariffService } from "../services/tariff.service";
 import type { TariffVersionInput } from "../interfaces/interfaces";
 
 const C = "00000000-0000-0000-0000-000000000001";
@@ -280,6 +280,37 @@ describe("a haulier's buy-price rise (Owl Council 3, D17, H5)", () => {
     activated(old(4, { validFrom: "2026-12-01", supersededAt: new Date("2026-10-10T08:00:00Z") }));
     await expect(tariffService.activate(C, U, "manager", V, "2026-11-01")).rejects.toMatchObject({ code: "permission_denied" });
     expect(repo.activate).not.toHaveBeenCalled();
+  });
+
+  // Review of system-26: each of these raised what a shipment costs with every price cell as it was.
+  it("is a second manager's to activate when it raises the chargeable weight, puts a minimum on a priced lane, cuts a narrower zone or hides a rise behind a one-day version", async () => {
+    buyTariff();
+    activates();
+    binding(5);
+    const refused = async (draft: object, validFrom = "2026-11-01") => {
+      repo.findVersion.mockResolvedValue(version({ input: rate(5), ...draft }));
+      await expect(tariffService.activate(C, U, "manager", V, validFrom)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining(BUY_RISE_FOUR_EYES) });
+    };
+    await refused({ input: { ...rate(5), factors: { kgPerLdm: 1750, kgPerCbm: 500, kgPerPalletPlace: 400 } } });
+    await refused({ input: { ...rate(5), rounding: { weightStepKg: 500, moneyStep: 0.01 } } });
+    await refused({ input: { ...rate(5), minCharges: [{ serviceLevel: "D1", zoneCode: "1", amount: 5000 }] } });
+    const narrow = rate(5);
+    await refused({
+      input: {
+        ...narrow,
+        zones: [...narrow.zones, { code: "1A", label: "Praha centre", postcodeFrom: "11000", postcodeTo: "11999", remote: false }],
+        rates: [...narrow.rates, { serviceLevel: "D1", zoneCode: "1A", bandId: "b1", amount: 9, priceType: "PER_UNIT" }],
+      },
+    });
+    // The old list to 30 November, a copy without the lane for 1 December, the rise from 2 December.
+    activated(
+      old(5, { validTo: "2026-11-30" }),
+      old(5, { id: "day", activatedAt: new Date("2026-10-15T08:00:00Z"), validFrom: "2026-12-01", validTo: "2026-12-01", input: { ...rate(5), rates: [] } }),
+    );
+    await refused({ input: rate(10) }, "2026-12-02");
+    expect(repo.activate).not.toHaveBeenCalled();
+    // A second manager activates it.
+    expect((await tariffService.activate(C, OTHER, "manager", V, "2026-12-02")).status).toBe("SCHEDULED");
   });
 
   it("does not stop the uploader for a cut, the tariff's very first version, or a sell price", async () => {

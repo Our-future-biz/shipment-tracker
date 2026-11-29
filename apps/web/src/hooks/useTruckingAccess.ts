@@ -3,8 +3,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { truckingKeys } from "./truckingKeys";
 
-export const TRUCKING_ACCESS_KEY = ["trucking-access"] as const;
+export const TRUCKING_ACCESS_KEY = truckingKeys.access();
 
 /** What Trucking's guard answers a person it does not let in (the server's NOT_OPEN, lib/switchOver.ts). */
 export const TRUCKING_NOT_OPEN = "Trucking Concept is not open to your account.";

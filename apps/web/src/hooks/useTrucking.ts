@@ -2,8 +2,9 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { interfaces } from "@/lib/api/client";
+import type { controllers, interfaces } from "@/lib/api/client";
 import { truckingKeys } from "./truckingKeys";
+import { invalidateAfterHaulierChange, invalidateAfterHaulierVatCheck, invalidateAfterRetentionRun, invalidateAfterSwitchSave, invalidateGoChecklist } from "./truckingRefresh";
 
 // Trucking settings and hauliers (Phase 1). Request shapes are taken from the client methods, so
 // they follow the API when the client is regenerated.
@@ -13,6 +14,9 @@ export type TruckingSettingsUpdate = Parameters<typeof api.trucking.truckingSett
 export type HaulierListItem = interfaces.HaulierListItem;
 export type HaulierDetail = interfaces.HaulierDetail;
 export type HaulierUpdate = Parameters<typeof api.trucking.truckingHaulierUpdate>[1];
+export type TruckingSwitch = interfaces.TruckingSwitchItem;
+export type TruckingSwitchSet = controllers.TruckingSwitchSetRequest;
+export type GoChecklist = interfaces.GoChecklist;
 
 export function useTruckingSettings() {
   const queryClient = useQueryClient();
@@ -22,15 +26,22 @@ export function useTruckingSettings() {
     staleTime: 30_000,
   });
 
+  // Ready for the go reads the settings (conditions, ADR, e-mail, insurance line): read again after a save.
   const update = useMutation({
     mutationFn: (req: TruckingSettingsUpdate) => api.trucking.truckingSettingsUpdate(req),
-    onSuccess: (res) => queryClient.setQueryData(truckingKeys.settings(), res),
+    onSuccess: (res) => {
+      queryClient.setQueryData(truckingKeys.settings(), res);
+      return invalidateGoChecklist(queryClient);
+    },
   });
 
   // "Clear now" (Owl Council 3, D29): the retention job for the company, the run back with the settings.
   const clear = useMutation({
     mutationFn: () => api.trucking.truckingRetentionRun(),
-    onSuccess: (res) => queryClient.setQueryData(truckingKeys.settings(), res),
+    onSuccess: (res) => {
+      queryClient.setQueryData(truckingKeys.settings(), res);
+      return invalidateAfterRetentionRun(queryClient);
+    },
   });
 
   return {
@@ -70,10 +81,11 @@ export function useHaulier(customerId: string, { enabled = true } = {}) {
     retry: false,
   });
 
-  // Every change answers with the haulier as stored now; the list shows its status, so it is refreshed too.
+  // Every change answers with the haulier as stored now; the list shows its status, and Ready for the go counts the
+  // hauliers, so both are refreshed too.
   const onChanged = (res: { haulier: HaulierDetail }) => {
     queryClient.setQueryData(truckingKeys.haulier(customerId), res);
-    return queryClient.invalidateQueries({ queryKey: truckingKeys.haulierList() });
+    return invalidateAfterHaulierChange(queryClient);
   };
 
   const update = useMutation({
@@ -97,8 +109,15 @@ export function useHaulier(customerId: string, { enabled = true } = {}) {
     mutationFn: (version: number) => api.trucking.truckingHaulierApprove(customerId, { version }),
     onSuccess: onChanged,
   });
-  // A manager reads the Czech VAT register now (Owl Council 3, D14 (b)).
-  const vatCheck = useMutation({ mutationFn: () => api.trucking.truckingHaulierVatCheck(customerId), onSuccess: onChanged });
+  // A manager reads the Czech VAT register now (Owl Council 3, D14 (b)): the answer is saved as the supplier's terms in
+  // the Customer Database, so the company, What we owe and the haulier's invoices move with it.
+  const vatCheck = useMutation({
+    mutationFn: () => api.trucking.truckingHaulierVatCheck(customerId),
+    onSuccess: (res) => {
+      queryClient.setQueryData(truckingKeys.haulier(customerId), { haulier: res.haulier });
+      return invalidateAfterHaulierVatCheck(queryClient, customerId);
+    },
+  });
 
   return {
     haulier: query.data?.haulier ?? null,
@@ -123,6 +142,29 @@ export function useHaulier(customerId: string, { enabled = true } = {}) {
 export const fetchHaulierCertificate = (customerId: string, certificateId: string) => api.trucking.truckingHaulierCertificateFile(customerId, certificateId);
 
 export type HaulierCertificateKind = "INSURANCE" | "LICENCE" | "ADR";
+
+/**
+ * The company switch (Owl Council 3, T6 · D5): whether the company works in Trucking, from which day, and its pilot
+ * desk. Read by everybody who reaches the settings; saved by a superadmin, which changes who gets in.
+ */
+export function useTruckingSwitch() {
+  const queryClient = useQueryClient();
+  const query = useQuery({ queryKey: truckingKeys.companySwitch(), queryFn: async () => (await api.trucking.truckingSwitchGet()).switch });
+  const save = useMutation({
+    mutationFn: async (req: TruckingSwitchSet) => (await api.trucking.truckingSwitchSet(req)).switch,
+    onSuccess: (saved) => {
+      queryClient.setQueryData(truckingKeys.companySwitch(), saved);
+      return invalidateAfterSwitchSave(queryClient);
+    },
+  });
+  return { current: query.data ?? null, error: query.error, reload: query.refetch, save: save.mutateAsync, isSaving: save.isPending };
+}
+
+/** Ready for the go (Owl Council 3, step 8): read only, worked out on the server from what is set up. */
+export function useGoChecklist() {
+  const query = useQuery({ queryKey: truckingKeys.goChecklist(), queryFn: async () => (await api.trucking.truckingGoChecklist()).checklist });
+  return { checklist: query.data ?? null, isLoading: query.isLoading, error: query.error, reload: query.refetch };
+}
 
 // Tariffs, fuel index and the rate calculator (Phase 2a).
 
@@ -175,8 +217,8 @@ export function useTariff(id: string) {
   });
 
   // A version change moves the statuses of the others too (the previous one gets its end date),
-  // so the tariff, the list and every version read are refreshed.
-  const refresh = () => queryClient.invalidateQueries({ queryKey: truckingKeys.tariffs() });
+  // so the tariff, the list and every version read are refreshed - and Ready for the go, which counts the price lists.
+  const refresh = () => Promise.all([queryClient.invalidateQueries({ queryKey: truckingKeys.tariffs() }), invalidateGoChecklist(queryClient)]);
 
   const update = useMutation({
     mutationFn: (req: TariffUpdate) => api.trucking.truckingTariffUpdate(id, req),
@@ -226,9 +268,13 @@ export function useFuelIndex() {
     queryKey: truckingKeys.fuelIndex(),
     queryFn: () => api.trucking.truckingFuelIndexList(),
   });
+  // Ready for the go says whether the fuel index is set: read again after a save.
   const set = useMutation({
     mutationFn: (req: FuelIndexSet) => api.trucking.truckingFuelIndexSet(req),
-    onSuccess: (res) => queryClient.setQueryData(truckingKeys.fuelIndex(), res),
+    onSuccess: (res) => {
+      queryClient.setQueryData(truckingKeys.fuelIndex(), res);
+      return invalidateGoChecklist(queryClient);
+    },
   });
   return {
     months: query.data?.months ?? NO_MONTHS,

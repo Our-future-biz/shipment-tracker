@@ -97,6 +97,28 @@ describe("claims in the job's claims file (Owl Council 3, D15)", () => {
     expect(claimed.get("t2")).toEqual({ accepted: 900, open: 0 });
   });
 
+  // Review of system-26: the claims file did not say who gave a claim up, so that manager could approve the full payment.
+  it("names the managers who gave the claims up there - withdrew, deleted or lowered them - each once", async () => {
+    claimsFor.mockResolvedValueOnce([
+      claim({ exceptionId: "e1", filed: true, amount: 2500 }),
+      claim({ exceptionId: "e2", filed: true, amount: 800 }),
+      claim({ exceptionId: "e3", filed: true, amount: 300 }),
+      claim({ targetId: "t2", exceptionId: "e4", filed: true, amount: 100 }),
+    ]);
+    states.mockResolvedValueOnce({
+      claims: [
+        state({ truckingExceptionId: "e1", status: "withdrawn", claimAmount: 2500, decisionByUserId: "m1" }),
+        state({ truckingExceptionId: "e2", status: "accepted", claimAmount: 500, decisionByUserId: "m2" }),
+        state({ truckingExceptionId: "e3", deleted: true, decisionByUserId: "m1" }),
+        // Given up before who did it was kept: nobody is named.
+        state({ truckingExceptionId: "e4", status: "rejected", claimAmount: 100, decisionByUserId: null }),
+      ],
+    });
+    const claimed = await exceptionClaims.claimsFor("company-1", [{ kind: "TRIP", id: "t1" }, { kind: "TRIP", id: "t2" }]);
+    expect(claimed.get("t1")).toEqual({ accepted: 500, open: 0, givenUp: 3100, givenUpBy: ["m1", "m2"] });
+    expect(claimed.get("t2")).toEqual({ accepted: 0, open: 0, givenUp: 100 });
+  });
+
   it("takes the amount the claims file has now (what the haulier accepted), and waits for one not filed there yet", async () => {
     claimsFor.mockResolvedValueOnce([claim({ exceptionId: "e1", filed: true, amount: 5000 }), claim({ exceptionId: "e2", filed: true, amount: 700 })]);
     states.mockResolvedValueOnce({ claims: [state({ truckingExceptionId: "e1", status: "accepted", claimAmount: 3000 })] });

@@ -30,7 +30,7 @@ vi.mock("../services/settings.service", async () => {
 });
 vi.mock("../services/truckingOutbox.service", () => ({ deliverDue: vi.fn(async () => ({ sent: 0, retry: 0, failed: 0 })) }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
-vi.mock("../repositories/haulierInvoice.repository", () => ({ haulierInvoiceRepository: { targetUses: vi.fn(async () => []) } }));
+vi.mock("../repositories/haulierInvoice.repository", () => ({ haulierInvoiceRepository: { targetUses: vi.fn(async () => []), lockHaulier: vi.fn(async () => undefined) } }));
 // The exceptions are loaded only when a swap records a no-show (Test Council S9-04); their own tests are exception.service.test.ts.
 vi.mock("../services/exception.service", () => ({ exceptionService: { hasNoShow: vi.fn(async () => false), recordNoShowInTx: vi.fn(async () => undefined) } }));
 
@@ -400,6 +400,28 @@ describe("a truck that did not run as booked (Owl Council 3, R7 · H6)", () => {
     // The customer's part may still change (the invoice difference line follows).
     const t = await tripService.setCharges(manager, trip.id, { ...charges({ customer: { amount: 4500, currency: "CZK" } }), version: store.trips[0]!.version });
     expect(t.charges!.customer!.amount).toBe(4500);
+  });
+
+  it("a haulier invoice entered for the trip between the check and the transaction keeps the haulier's charge: read again under the haulier's invoice lock (Test Council review 26)", async () => {
+    const c = await booked();
+    const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    await tripService.cancel(user, trip.id, "Customer called it off", "CUSTOMER");
+    await tripService.setCharges(manager, trip.id, { ...charges(), version: store.trips[0]!.version });
+    const before = structuredClone(store.trips[0]!.charges);
+    vi.clearAllMocks();
+    // Free when the change reads it; on an invoice by the time it holds the haulier's invoice lock.
+    vi.mocked(haulierInvoiceRepository.targetUses)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ targetKind: "TRIP", targetId: trip.id, invoiceId: "i1", invoiceNumber: "FV-78", status: "NEEDS_APPROVAL" }]);
+    await expect(tripService.setCharges(manager, trip.id, { ...charges({ haulier: { amount: 2000, currency: "CZK" } }), version: store.trips[0]!.version })).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "The trip is on haulier invoice FV-78: the haulier's charge can no longer change",
+    });
+    expect(store.trips[0]!.charges).toEqual(before);
+    // The haulier's invoice lock is the first lock taken (services/lockOrder.ts, step 0), the check runs under it.
+    expect(vi.mocked(haulierInvoiceRepository.lockHaulier).mock.calls[0]).toEqual([expect.anything(), COMPANY, store.trips[0]!.haulierCustomerId]);
+    expect(vi.mocked(haulierInvoiceRepository.targetUses).mock.calls[1]![3]).toBeDefined();
+    expect(vi.mocked(haulierInvoiceRepository.lockHaulier).mock.invocationCallOrder[0]!).toBeLessThan(vi.mocked(haulierInvoiceRepository.targetUses).mock.invocationCallOrder[1]!);
   });
 
   it("goods go back to the sender after loading: the delivery becomes the pick-up place, a manager is asked for the charges, and the return is added to the haulier's price", async () => {

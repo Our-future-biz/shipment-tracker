@@ -347,6 +347,8 @@ class PortalOrderService {
     // A Confirm gives the truck and driver and accepts our conditions, as on the link (Owl Council 3, D27).
     const details = action === "CONFIRM" ? cleanConfirmDetails(input, (await conditionsOf(trip.companyId))?.version ?? 0) : null;
     await inTx((tx) => recordAnswer(tx, trip, c, action, caller.who, reason, "PORTAL", details));
+    // A full truck's Confirm owes the job its "Haulier confirmed" and the truck's plate: sent now, as a stamp in the app is.
+    if (c) await deliverDue(c.id);
     return this.get(caller, id);
   }
 
@@ -474,7 +476,7 @@ class PortalOrderService {
   async transportOrder(caller: PortalCaller, id: string): Promise<FileDownload> {
     const o = await this.load(caller, id);
     if (!o.trip) throw APIError.failedPrecondition("A partner delivery has no transport order");
-    return transportOrderService.haulierCopy(o.trip, await actingFor(caller.user), caller.who);
+    return transportOrderService.haulierCopy(o.trip, await actingFor(caller.user), caller.who, "PORTAL");
   }
 }
 

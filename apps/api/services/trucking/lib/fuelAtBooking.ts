@@ -25,14 +25,18 @@ const asPriced = (l: PriceLine, moneyStep: number) => Math.abs(l.amount - l.qty 
 
 const pct = (rate: number) => `${Math.round(rate * 10000) / 100}`;
 
+/** A line's words without its rate ("Fuel surcharge 8 %" → "Fuel surcharge"): a minimum line says no rate (lib/roadLines customerLabel). */
+const withoutRate = (label: string) => label.replace(/\s*\d+(?:[.,]\d+)?\s*%/g, "").trim();
+
 /**
  * The quote's lines with its fuel line set by the loading month's index: same base (the line's quantity), the
  * month's % and the tariff's money step; a customer's percentage discount is then counted again on the new
  * subtotal (Test Council S12-11). Unchanged when the tariff's fuel is not by the index or the line is not a
  * percentage. `notes` say what the user should know and no state shows: a fuel line Sales changed by hand is
  * kept as the customer was told (Test Council S12-Q1, answer (b)); the loading month has no index (an earlier
- * one is used, or none at all); a fuel line at the tariff's minimum stays as quoted. `relabel` words the new
- * fuel line the way the quote's lines are worded (lib/roadLines).
+ * one is used, or none at all); a fuel line at the tariff's minimum stays as quoted, and one the month's index
+ * takes below the tariff's minimum becomes that minimum, as the rate engine charges it (the discount counted again
+ * on it too). `relabel` words the new fuel line the way the quote's lines are worded (lib/roadLines).
  */
 export function fuelRepriced(
   lines: readonly PriceLine[],
@@ -41,8 +45,8 @@ export function fuelRepriced(
   pickupDate: string,
   relabel: (percentText: string, before: PriceLine) => string = (p) => `Fuel surcharge ${p} %`,
 ): { lines: PriceLine[]; changed: boolean; notes: string[] } {
-  const byIndex = !!version?.surcharges.some((x) => x.code === "FUEL" && x.calc === "FUEL_INDEX");
-  if (!byIndex) return { lines: [...lines], changed: false, notes: [] };
+  const indexed = version?.surcharges.find((x) => x.code === "FUEL" && x.calc === "FUEL_INDEX");
+  if (!indexed) return { lines: [...lines], changed: false, notes: [] };
   const step = version!.rounding.moneyStep;
   const fuel = lines.filter(isFuelLine);
   const notes: string[] = [];
@@ -59,6 +63,13 @@ export function fuelRepriced(
   const refuelled = lines.map((l) => {
     if (!open.includes(l)) return l;
     const rate = idx.percent / 100;
+    // The tariff's minimum, as the rate engine charges it (rateEngine surchargeLine): a month's lower index never takes
+    // the fuel below it - 12 % of 5,000 was 600, at 8 % it is the minimum 500, not 400.
+    if (indexed.min !== null && indexed.min > l.qty * rate) {
+      const amount = roundToStep(indexed.min, step);
+      delta += amount - l.amount;
+      return { ...l, label: withoutRate(relabel(pct(rate), l)), qty: 1, unit: "shipment", unitPrice: indexed.min, amount };
+    }
     const amount = roundToStep(l.qty * rate, step);
     if (Math.abs(amount - l.amount) < 0.005 && Math.abs(rate - l.unitPrice) < 1e-9) return l;
     delta += amount - l.amount;

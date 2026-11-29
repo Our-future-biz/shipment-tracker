@@ -3,7 +3,7 @@ import type { PriceSnapshot } from "../interfaces/interfaces";
 import { chargedPrice, type TripCharges, type TripExtra } from "./tripCharges";
 
 // Trucking's month-end (Owl Council 3, F1 · M6): the haulier costs to accrue - delivered (or cancelled
-// with a charge) by the month's last day and not in the books yet: no haulier invoice in, or one that is
+// with a charge, or an LTL run arrived) by the month's last day and not in the books yet: no haulier invoice in, or one that is
 // not approved or not exported to Pohoda yet (Test Council S11-03) - the PODs still out that keep the job
 // from being billed, and a 13-week trend. Pure.
 
@@ -52,8 +52,9 @@ export interface AccrualSource {
   cancelledAt: Date | null;
   charges: TripCharges | null;
   extras: TripExtra[];
-  /** Delivered (or, a cancelled trip, cancelled) */
+  /** Delivered (or, a cancelled trip, cancelled; an LTL run, arrived) */
   doneAt: Date;
+  /** The booking's ref; an LTL run's: the bookings it carried */
   consignmentRef: string;
   jobNumber: string;
   shipmentId: string;
@@ -74,7 +75,7 @@ export interface AccrualRow {
   ref: string;
   haulierId: string | null;
   haulierName: string;
-  /** Prague day it was delivered, or cancelled */
+  /** Prague day it was delivered, or cancelled (an LTL run: arrived) */
   doneOn: string;
   consignmentRef: string;
   jobNumber: string;

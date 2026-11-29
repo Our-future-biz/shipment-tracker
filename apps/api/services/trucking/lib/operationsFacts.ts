@@ -163,7 +163,7 @@ export function haulierIssues(c: Consignment, trip: Trip | null | undefined, clo
   }
   if (c.status === "ORDERED" || c.status === "CONFIRMED") {
     if (c.pickupDate === today) {
-      const by = noShowFrom(c.pickup?.windowTo ?? null, c.pickupTime);
+      const by = noShowFrom(c.pickup?.windowTo ?? null, c.pickupTime, c.pickupDate);
       if (day.minutes >= by) out.push({ kind: "no_show", text: `No pick-up stamped by ${clockText(by)} today`, urgent: true, since: c.pickupDate });
     } else if (c.pickupDate < today) {
       out.push({ kind: "not_picked_up", text: "Pick-up date passed and no pick-up stamped", urgent: true, since: c.pickupDate });

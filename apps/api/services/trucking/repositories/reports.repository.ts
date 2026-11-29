@@ -26,9 +26,13 @@ import type {
 // The consignments delivered in the period (the `delivered` CTE) carry what every KPI reads:
 //   promised   the final promised date: FTL the planned-pick-up one, LTL only once the gate-in
 //              made it final (promised_final)
-//   cost_czk   the haulier cost: per live leg (legCost.sql) the real amount of the approved
-//              haulier invoice line, else the estimate; without any priced leg the estimate from
-//              pricing (est_buy_czk). lib/haulierCost.ts works it out the same way per consignment.
+//   cost_czk   the haulier cost: per part (legCost.sql: each live leg, and a cancelled full truck whose
+//              cancellation charge the booking pays) the real amount of the approved haulier invoice line,
+//              else the estimate - what the haulier is paid (its price, a return's charge and the extras),
+//              less the claims accepted against it; without any priced part the estimate from pricing
+//              (est_buy_czk). lib/haulierCost.ts adds the parts up the same way per consignment.
+//   sell_czk   the booking's sell and what its customer is charged on its trips (a cancellation or a
+//              return to the sender, lib/tripCharges); none while the booking has no sell
 //   haulier    the haulier of the last leg (who delivered it)
 
 const TZ = "Europe/Prague";
@@ -57,8 +61,11 @@ const ON_TIME_LAST = onTimeBy("promised_last", "promised_last_time");
 /** Against what the haulier's own order said (Test Council S9-02). */
 const ON_TIME_OWN = onTimeBy("own_promised", "own_promised_time");
 
+/** The claims accepted against trips and partner deliveries (by id, in the price's currency) as the cost SQL reads them. */
+const acceptedJson = (accepted: Record<string, number> | undefined) => sql`${JSON.stringify(accepted ?? {})}::jsonb`;
+
 /** The CTEs dc (the delivered consignments), p (their leg cost parts) and d (one row each, with cost and haulier). */
-function deliveredCtes(companyId: string, p: ReportPeriod, f: ChargeableFactors, floor: MarginFloor): SQL {
+function deliveredCtes(companyId: string, p: ReportPeriod, f: ChargeableFactors, floor: MarginFloor, accepted?: Record<string, number>): SQL {
   return sql`
     WITH dc AS (
       SELECT c.id, c.company_id, c.scope, coalesce(c.service_level, '') AS service_level, c.internal, c.customer_id, c.customer_name,
@@ -72,7 +79,11 @@ function deliveredCtes(companyId: string, p: ReportPeriod, f: ChargeableFactors,
         -- A delivery time the haulier typed with its POD counts on its scorecard once our team checked that POD (Test Council S9-Q3 (b)).
         -- IS NOT DISTINCT FROM: a delivery with no POD source (our own stamp) must read false, not NULL, or it is measured nowhere.
         (c.pod_source IS NOT DISTINCT FROM 'HAULIER' AND c.pod_checked_at IS NULL) AS haulier_time_unchecked,
-        c.sell_czk, c.est_buy_czk,
+        CASE WHEN c.sell_czk IS NULL THEN NULL ELSE c.sell_czk + coalesce((
+          SELECT sum((t.charges->'customer'->>'amountCzk')::numeric) FROM trucking_trip t
+          WHERE t.company_id = c.company_id AND t.deleted_at IS NULL AND t.kind = 'FTL'
+            AND t.charges->>'consignmentId' = c.id::text AND jsonb_typeof(t.charges->'customer') = 'object'), 0) END AS sell_czk,
+        c.est_buy_czk,
         coalesce(nullif(c.chargeable_kg, 0), greatest(
           coalesce((c.load->>'weightKg')::numeric, 0),
           coalesce((c.load->>'ldm')::numeric, 0) * ${f.kgPerLdm},
@@ -89,7 +100,7 @@ function deliveredCtes(companyId: string, p: ReportPeriod, f: ChargeableFactors,
       FROM trucking_consignment c
       WHERE c.company_id = ${companyId} AND c.deleted_at IS NULL AND c.cancelled_at IS NULL AND ${inPeriod(sql`c.delivered_at`, p)}
     ),
-    p AS (${legCostParts(companyId, sql`SELECT id FROM dc`)}),
+    p AS (${legCostParts(companyId, sql`SELECT id FROM dc`, acceptedJson(accepted))}),
     cost AS (
       SELECT consignment_id, sum(coalesce(real_czk, est_czk)) AS cost_czk, bool_and(real_czk IS NOT NULL) AS all_real
       FROM p WHERE coalesce(real_czk, est_czk) IS NOT NULL GROUP BY consignment_id
@@ -120,7 +131,12 @@ export interface ReportScope {
   period: ReportPeriod;
   factors: ChargeableFactors;
   floor: MarginFloor;
+  /** The claims accepted against the period's trips and partner deliveries, by id, in the price's currency (claimTargets) */
+  acceptedClaims?: Record<string, number>;
 }
+
+/** The bookings or jobs of an LTL run on its month-end row: the first three, then how many more ("TCZ1, TCZ2, TCZ3 +2 more"). */
+const namesOf = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3} more` : names.join(", "));
 
 /** At most this many consignments are listed as "PODs still out" at a month-end (Test Council S11-11). */
 export const PODS_OUT_MAX = 500;
@@ -128,7 +144,7 @@ export const PODS_OUT_MAX = 500;
 class ReportsRepository {
   /** Delivered consignments per scope × service level × internal (on time, first attempt, avizace, cost, margin, sell). */
   async deliveredGroups(q: ReportScope): Promise<DeliveredGroup[]> {
-    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor)}
+    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor, q.acceptedClaims)}
       SELECT scope, service_level, internal,
         count(*) AS delivered,
         count(*) FILTER (WHERE customer_failed) AS customer_failed,
@@ -176,9 +192,22 @@ class ReportsRepository {
     }));
   }
 
+  /**
+   * The trips and partner deliveries of the period's delivered consignments that a delivery exception claims against
+   * (CLAIM_HAULIER): what the claims files are asked about, so an accepted claim is taken off their estimate.
+   */
+  async claimTargets(q: ReportScope): Promise<{ kind: "TRIP" | "PARTNER_LEG"; id: string }[]> {
+    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor)}
+      SELECT DISTINCT e.claim_target_kind AS kind, e.claim_target_id::text AS id FROM trucking_exception e
+      WHERE e.company_id = ${q.companyId} AND e.deleted_at IS NULL AND e.decision = 'CLAIM_HAULIER' AND e.claim_target_id IS NOT NULL
+        AND ((e.claim_target_kind = 'TRIP' AND e.claim_target_id IN (SELECT trip_id FROM p WHERE trip_id IS NOT NULL))
+          OR (e.claim_target_kind = 'PARTNER_LEG' AND e.claim_target_id IN (SELECT leg_id FROM p WHERE trip_id IS NULL)))`);
+    return out.map((r) => ({ kind: r.kind === "PARTNER_LEG" ? "PARTNER_LEG" : "TRIP", id: String(r.id) }));
+  }
+
   /** Road consignments with a sell and a cost, per customer, per lane (pick-up → delivery postcode) and per service level. */
   async marginGroups(q: ReportScope): Promise<MarginGroup[]> {
-    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor)},
+    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor, q.acceptedClaims)},
       m AS (SELECT * FROM d WHERE NOT internal AND sell_czk IS NOT NULL AND cost_czk IS NOT NULL)
       SELECT 'customer' AS dim, customer_id::text AS key, max(customer_name) AS label, count(*) AS consignments,
         sum(sell_czk) AS sell_czk, sum(cost_czk) AS buy_czk, count(*) FILTER (WHERE below_floor) AS below_floor
@@ -202,7 +231,7 @@ class ReportsRepository {
 
   /** Delivered day → POD day of the period's delivered consignments that have their POD, per delivering haulier. */
   async podPairs(q: ReportScope): Promise<PodPair[]> {
-    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor)}
+    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor, q.acceptedClaims)}
       SELECT delivered_day::text AS delivered_day, ${pragueDay(sql`pod_received_at`)} AS pod_day, haulier_id::text AS haulier_id, count(*) AS n
       FROM d WHERE pod_received_at IS NOT NULL GROUP BY 1, 2, 3`);
     return out.map((r) => ({ deliveredDay: String(r.delivered_day), podDay: String(r.pod_day), haulierId: s(r.haulier_id), n: n(r.n) }));
@@ -219,7 +248,7 @@ class ReportsRepository {
    * that POD (Test Council S9-Q3 (b)).
    */
   async haulierPerf(q: ReportScope): Promise<HaulierPerf[]> {
-    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor)}
+    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor, q.acceptedClaims)}
       , own AS (
         SELECT d.*, t.kind AS last_trip_kind, t.planned_pickup_date AS last_trip_day,
           coalesce((t.order_copies -> -1 ->> 'unloadBy')::date, d.promised_last) AS own_promised,
@@ -243,7 +272,7 @@ class ReportsRepository {
 
   /** Each haulier's cost parts of the period's delivered consignments: trips, partner deliveries, consignments, cost and their kg. */
   async haulierCosts(q: ReportScope): Promise<HaulierCost[]> {
-    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor)},
+    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor, q.acceptedClaims)},
       hc AS (
         SELECT p.haulier_id, p.consignment_id, max(p.haulier_name) AS haulier_name, sum(coalesce(p.real_czk, p.est_czk)) AS cost_czk,
           array_agg(DISTINCT p.trip_id) FILTER (WHERE p.trip_id IS NOT NULL) AS trips,
@@ -268,7 +297,7 @@ class ReportsRepository {
 
   /** Failed-delivery exceptions of the period's delivered consignments, per reason. */
   async failedReasons(q: ReportScope): Promise<FailedReasonGroup[]> {
-    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor)}
+    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor, q.acceptedClaims)}
       SELECT coalesce(e.failed_reason, 'OTHER') AS reason, count(*) AS n
       FROM trucking_exception e JOIN dc ON dc.id = e.consignment_id
       WHERE e.deleted_at IS NULL AND e.kind = 'FAILED_DELIVERY' GROUP BY 1`);
@@ -484,8 +513,10 @@ class ReportsRepository {
 
   /**
    * What the hauliers' costs are not in the books for yet, done by the end of `monthEnd` (a Prague day): full
-   * trucks delivered, full trucks cancelled with a cancellation charge, partner deliveries delivered. One row
-   * each; the price is worked out by the caller (lib/monthEnd).
+   * trucks delivered, full trucks cancelled with a cancellation charge (by the day they were cancelled), LTL
+   * pick-up runs, line hauls and delivery runs arrived, partner deliveries delivered. One row each; the price is
+   * worked out by the caller (lib/monthEnd). An LTL run carries several bookings: its row names them, and is internal
+   * only when every one of them is billed internally.
    *
    * "In the books" is an APPROVED haulier invoice that went to Pohoda (Test Council S11-03): a trip used to drop
    * out as soon as an invoice was typed in, while only approved ones are exported - so one held for the VAT check
@@ -494,13 +525,15 @@ class ReportsRepository {
    */
   async accrualSources(companyId: string, monthEnd: string): Promise<AccrualSource[]> {
     const liveLine = (kind: string, id: SQL) => sql`trucking_haulier_invoice_line li JOIN trucking_haulier_invoice i ON i.id = li.invoice_id
-      WHERE li.target_kind = ${kind} AND li.target_id = ${id} AND li.live AND NOT li.credit AND i.deleted_at IS NULL AND i.status <> 'REJECTED'`;
+      WHERE li.company_id = ${companyId} AND li.target_kind = ${kind} AND li.target_id = ${id} AND li.live AND NOT li.credit AND i.deleted_at IS NULL AND i.status <> 'REJECTED'`;
     const noInvoice = (kind: string, id: SQL) => sql`NOT EXISTS (SELECT 1 FROM ${liveLine(kind, id)} AND i.status = 'APPROVED' AND i.pohoda_exported_at IS NOT NULL)`;
     const invoiceOf = (kind: string, id: SQL) =>
       sql`(SELECT jsonb_build_object('number', i.invoice_number, 'approved', i.status = 'APPROVED') FROM ${liveLine(kind, id)} ORDER BY i.created_at DESC LIMIT 1)`;
     const trips = await rows(sql`
       SELECT t.id, t.ref, t.haulier_customer_id, t.haulier_name, t.buy, t.cancelled_at, t.charges, t.extras,
-        coalesce(c.delivered_at, t.cancelled_at) AS done_at, c.ref AS consignment_ref, c.job_number, c.shipment_id, c.internal,
+        -- A cancelled trip is done the day it was cancelled, never by its booking's later delivery on another truck.
+        CASE WHEN t.cancelled_at IS NOT NULL THEN t.cancelled_at ELSE c.delivered_at END AS done_at,
+        c.ref AS consignment_ref, c.job_number, c.shipment_id, c.internal,
         ${invoiceOf("TRIP", sql`t.id`)} AS invoice
       FROM trucking_trip t
       JOIN trucking_consignment c ON c.deleted_at IS NULL AND (
@@ -508,6 +541,21 @@ class ReportsRepository {
       WHERE t.company_id = ${companyId} AND t.deleted_at IS NULL AND t.kind = 'FTL'
         AND ((t.cancelled_at IS NULL AND c.cancelled_at IS NULL AND c.delivered_at < ${dayEnd(monthEnd)} AND t.buy IS NOT NULL)
           OR (t.cancelled_at IS NOT NULL AND t.cancelled_at < ${dayEnd(monthEnd)} AND t.charges->>'kind' = 'CANCELLED' AND jsonb_typeof(t.charges->'haulier') = 'object'))
+        AND ${noInvoice("TRIP", sql`t.id`)}`);
+    // LTL runs, done once they arrived (lib/ltlRules ltlTripStatus), with the live bookings on their live legs.
+    const runs = await rows(sql`
+      SELECT t.id, t.ref, t.haulier_customer_id, t.haulier_name, t.buy, t.charges, t.extras, t.arrived_at AS done_at,
+        coalesce(b.refs, '{}') AS refs, coalesce(b.jobs, '{}') AS jobs, coalesce(b.shipment_ids, '{}') AS shipment_ids, coalesce(b.internal, false) AS internal,
+        ${invoiceOf("TRIP", sql`t.id`)} AS invoice
+      FROM trucking_trip t
+      LEFT JOIN LATERAL (
+        SELECT array_agg(DISTINCT c.ref ORDER BY c.ref) AS refs, array_agg(DISTINCT c.job_number ORDER BY c.job_number) FILTER (WHERE c.job_number <> '') AS jobs,
+          array_agg(DISTINCT c.shipment_id::text) AS shipment_ids, bool_and(c.internal) AS internal
+        FROM trucking_leg l JOIN trucking_consignment c ON c.id = l.consignment_id AND c.company_id = l.company_id
+        WHERE l.company_id = t.company_id AND l.trip_id = t.id AND l.deleted_at IS NULL AND c.deleted_at IS NULL AND c.cancelled_at IS NULL
+      ) b ON true
+      WHERE t.company_id = ${companyId} AND t.deleted_at IS NULL AND t.kind IN ('PICKUP_RUN', 'LINEHAUL', 'DELIVERY_RUN')
+        AND t.cancelled_at IS NULL AND t.arrived_at < ${dayEnd(monthEnd)} AND t.buy IS NOT NULL
         AND ${noInvoice("TRIP", sql`t.id`)}`);
     const legs = await rows(sql`
       SELECT l.id, c.ref || ' partner delivery' AS ref, l.haulier_customer_id, l.buy, c.delivered_at AS done_at,
@@ -522,6 +570,7 @@ class ReportsRepository {
       const found = (typeof v === "string" ? JSON.parse(v) : v) as { number?: unknown; approved?: unknown } | null;
       return found ? { number: String(found.number ?? ""), approved: found.approved === true } : null;
     };
+    const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
     return [
       ...trips.map(
         (r): AccrualSource => ({
@@ -542,6 +591,27 @@ class ReportsRepository {
           invoice: invoice(r.invoice),
         }),
       ),
+      ...runs.map((r): AccrualSource => {
+        const shipmentIds = list(r.shipment_ids);
+        return {
+          kind: "TRIP",
+          id: String(r.id),
+          ref: String(r.ref),
+          haulierId: s(r.haulier_customer_id),
+          haulierName: String(r.haulier_name ?? ""),
+          buy: (r.buy as PriceSnapshot | null) ?? null,
+          cancelledAt: null,
+          charges: (r.charges as TripCharges | null) ?? null,
+          extras: (r.extras as TripExtra[] | null) ?? [],
+          doneAt: date(r.done_at),
+          consignmentRef: namesOf(list(r.refs)),
+          jobNumber: namesOf(list(r.jobs)),
+          // One job's run links to it; a run of several jobs to none of them.
+          shipmentId: shipmentIds.length === 1 ? shipmentIds[0]! : "",
+          internal: r.internal === true,
+          invoice: invoice(r.invoice),
+        };
+      }),
       ...legs.map(
         (r): AccrualSource => ({
           kind: "PARTNER_LEG",
@@ -590,7 +660,7 @@ class ReportsRepository {
 
   /** Per week (Monday, Prague) of the period: delivered, on time of those promised, sell, cost and margin in CZK. */
   async weeklyTrend(q: ReportScope): Promise<{ week: string; delivered: number; promised: number; onTime: number; sellCzk: number; costCzk: number; margined: number }[]> {
-    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor)}
+    const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor, q.acceptedClaims)}
       SELECT (date_trunc('week', delivered_at AT TIME ZONE ${TZ}))::date::text AS week,
         count(*) AS delivered,
         count(*) FILTER (WHERE NOT customer_failed AND promised IS NOT NULL) AS promised,

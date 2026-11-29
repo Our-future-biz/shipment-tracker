@@ -190,7 +190,7 @@ interface PortalPodUploadRequest extends PortalOrderRequest {
   /** A photo or a PDF, at most 10 MB */
   fileBase64: string;
   receiverName: string;
-  /** When it was delivered, at most 7 days back: required unless the delivery is stamped already (null = not given) */
+  /** When it was delivered: required unless the delivery is stamped already (null = not given); never in the future, and as far back as the pick-up - its stamp (an LTL consignment's gate-out or gate-in at our warehouse), or without one the planned pick-up day or the order's send, whichever is earlier (Test Council S6-03, S6-05) */
   deliveredAt: string | null;
   /** The haulier's word on the POD: CLEAN (no remarks on the CMR / delivery note) or REMARKS (Owl Council 3, R9 · C2) */
   condition?: string;

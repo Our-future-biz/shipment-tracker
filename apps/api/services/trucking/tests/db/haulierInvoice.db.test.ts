@@ -1,0 +1,77 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { db, inTx } from "../../db/db";
+import { haulierInvoiceRepository } from "../../repositories/haulierInvoice.repository";
+import { truckingHaulierInvoiceTable, type NewTruckingHaulierInvoiceRecord } from "../../schemas/haulierInvoice.schema";
+
+// Haulier invoices against the trucking database (review of system-26): a gross total rounded on the paper is saved as
+// printed (migration 0039), and "Entered in Pohoda by hand" never writes over an export that filed the document.
+// Runs only under `encore test` (TRUCKING_DB_TESTS=1 encore test services/trucking/tests/db/haulierInvoice.db.test.ts).
+
+let seq = 0;
+const values = (companyId: string, over: Partial<NewTruckingHaulierInvoiceRecord> = {}): NewTruckingHaulierInvoiceRecord => ({
+  companyId,
+  haulierCustomerId: randomUUID(),
+  invoiceNumber: `FV ${++seq}`,
+  invoiceNumberKey: `FV${seq}`,
+  issueDate: "2026-11-10",
+  currency: "CZK",
+  totalNet: 10_000,
+  vatAmount: 2_100,
+  totalGross: 12_100,
+  bankAccount: "19-2000145399/0800",
+  status: "NEEDS_APPROVAL",
+  ...over,
+});
+const insert = (v: NewTruckingHaulierInvoiceRecord) => inTx((tx) => haulierInvoiceRepository.insert(tx, v, []));
+const read = async (id: string) => (await db.select().from(truckingHaulierInvoiceTable).where(eq(truckingHaulierInvoiceTable.id, id)))[0]!;
+
+describe("a haulier invoice's gross total", () => {
+  it("is saved as printed when the paper rounds it to whole crowns (up to 50 haléř off net + VAT), and refused beyond", async () => {
+    const company = randomUUID();
+    const rounded = await insert(values(company, { totalNet: 10_000, vatAmount: 2_100.4, totalGross: 12_100 }));
+    expect(await read(rounded.invoice.id)).toMatchObject({ totalNet: 10_000, vatAmount: 2_100.4, totalGross: 12_100 });
+    // 50 haléř off, either way: as printed.
+    const half = await insert(values(company, { totalNet: 10_000, vatAmount: 2_100.5, totalGross: 12_100 }));
+    expect((await read(half.invoice.id)).totalGross).toBe(12_100);
+    await expect(insert(values(company, { totalNet: 10_000, vatAmount: 2_100, totalGross: 12_100.5 }))).resolves.toBeTruthy();
+    // 51 haléř off is no rounding.
+    await expect(insert(values(company, { totalNet: 10_000, vatAmount: 2_100.49, totalGross: 12_101 }))).rejects.toThrow();
+    await expect(insert(values(company, { totalNet: 10_000, vatAmount: 2_100, totalGross: 12_099.49 }))).rejects.toThrow();
+  });
+});
+
+describe("Entered in Pohoda by hand", () => {
+  it("is never set on a document an export filed, and taken back only while it is the mark", async () => {
+    const company = randomUUID();
+    const approved = { status: "APPROVED" as const, approvedAt: new Date(), approvedBy: "Jana" };
+    const filed = (await insert(values(company, approved))).invoice;
+    const exportId = randomUUID();
+    const at = new Date("2026-11-30T08:00:00Z");
+    await inTx((tx) =>
+      haulierInvoiceRepository.recordPohodaExport(
+        tx,
+        { id: exportId, companyId: company, fromDate: "2026-11-01", toDate: "2026-11-30", documents: 1, invoiceIds: [filed.id], fileName: "x.xml", fileSha256: "0".repeat(64), fileBase64: "" },
+        [filed.id],
+        at,
+        [filed.id],
+      ),
+    );
+    // The export gave it no new version: the version read before it is still the row's.
+    expect((await read(filed.id)).version).toBe(filed.version);
+    expect(await inTx((tx) => haulierInvoiceRepository.setPohodaByHand(tx, company, filed.id, filed.version, { by: "Jana", reason: "Booked by hand" }))).toBeNull();
+    expect(await inTx((tx) => haulierInvoiceRepository.setPohodaByHand(tx, company, filed.id, filed.version, null))).toBeNull();
+    expect(await read(filed.id)).toMatchObject({ pohodaExportId: exportId, pohodaExportedAt: at, pohodaByHandBy: null });
+
+    const byHand = (await insert(values(company, approved))).invoice;
+    const marked = await inTx((tx) => haulierInvoiceRepository.setPohodaByHand(tx, company, byHand.id, byHand.version, { by: "Jana", reason: "Booked by hand" }));
+    expect(marked).toMatchObject({ pohodaByHandBy: "Jana", pohodaByHandReason: "Booked by hand", version: byHand.version + 1 });
+    expect(marked!.pohodaExportedAt).not.toBeNull();
+    // Another company's, or the version before, is not written.
+    expect(await inTx((tx) => haulierInvoiceRepository.setPohodaByHand(tx, randomUUID(), byHand.id, marked!.version, null))).toBeNull();
+    expect(await inTx((tx) => haulierInvoiceRepository.setPohodaByHand(tx, company, byHand.id, byHand.version, null))).toBeNull();
+    const back = await inTx((tx) => haulierInvoiceRepository.setPohodaByHand(tx, company, byHand.id, marked!.version, null));
+    expect(back).toMatchObject({ pohodaExportedAt: null, pohodaByHandBy: null, version: marked!.version + 1 });
+  });
+});

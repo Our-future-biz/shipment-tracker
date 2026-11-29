@@ -3,7 +3,7 @@ import { CHARGE_LABEL, chargesText, type ChargeMoney, type TripChargeKind, type 
 import { cleanCharges, type ChargeInput } from "../lib/tripChargeRules";
 import { changedFieldsText, driverValuesNotKept } from "../lib/retention";
 import { APIError } from "encore.dev/api";
-import { inTx } from "../db/db";
+import { inTx, type Tx } from "../db/db";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
 import { legRepository } from "../repositories/leg.repository";
@@ -442,10 +442,12 @@ class TripService {
     const clean = cleanCharges(input, { kind, buyCurrency: trip.buy?.currency ?? null, internal: c.internal });
     const before = trip.charges ?? null;
     const sameHaulier = JSON.stringify(before?.haulier ? { a: before.haulier.amount, c: before.haulier.currency } : null) === JSON.stringify(clean.haulier ? { a: clean.haulier.amount, c: clean.haulier.currency } : null);
-    if (!sameHaulier) {
-      const used = (await haulierInvoiceRepository.targetUses(companyId, [{ kind: "TRIP", id }])).find((u) => u.status !== "REJECTED");
+    // The haulier's part is what its invoice is matched against: fixed once the trip is on one that is not rejected.
+    const assertNotInvoiced = async (reader?: Tx) => {
+      const used = (await haulierInvoiceRepository.targetUses(companyId, [{ kind: "TRIP", id }], undefined, reader)).find((u) => u.status !== "REJECTED");
       if (used) throw APIError.failedPrecondition(`The trip is on haulier invoice ${used.invoiceNumber}: the haulier's charge can no longer change`);
-    }
+    };
+    if (!sameHaulier) await assertNotInvoiced();
     const today = businessDay(new Date());
     const money = async (m: { amount: number; currency: "CZK" | "EUR" } | null): Promise<ChargeMoney | null> =>
       m ? { ...m, amountCzk: m.currency === "CZK" ? m.amount : (await manualSnapshot(m.amount, m.currency, clean.reason, null, today)).totalCzk } : null;
@@ -461,6 +463,12 @@ class TripService {
       consignmentRef: c.ref,
     };
     await inTx(async (tx) => {
+      // The haulier's invoice lock first (step 0 of the one lock order, services/lockOrder.ts), as an invoice save takes
+      // it before it writes its lines: an invoice entered after the check above holds the trip by now, and is seen here.
+      if (!sameHaulier) {
+        await haulierInvoiceRepository.lockHaulier(tx, companyId, trip.haulierCustomerId);
+        await assertNotInvoiced(tx);
+      }
       // The job's consignments before the trip (the one lock order, services/lockOrder.ts): a return's notice is taken off below.
       await lockJob(tx, companyId, c.shipmentId);
       const row = await tripRepository.update(tx, companyId, id, { charges }, { version: trip.version });

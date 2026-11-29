@@ -181,6 +181,26 @@ describe("confirm or reject, once", () => {
     });
   });
 
+  it("logs a download of the order's PDF from the link as the link's, not the portal's", async () => {
+    const { transportOrderService } = await import("../services/transportOrder.service");
+    const file = { fileName: "LCZ2026000002.pdf", fileBase64: "", contentType: "application/pdf" };
+    const copy = vi.spyOn(transportOrderService, "haulierCopy").mockResolvedValueOnce(file);
+    const { token, trip } = await ordered();
+    expect(await publicOrderService.pdf(token)).toBe(file);
+    expect(copy).toHaveBeenCalledWith(expect.objectContaining({ id: trip.id }), expect.objectContaining({ userID: SERVICE_USER }), "the haulier (link)", "LINK");
+    copy.mockRestore();
+  });
+
+  it("sends the job its 'Haulier confirmed' and the truck's plate straight after the Confirm, as a stamp in the app is sent", async () => {
+    const { deliverDue } = await import("../services/truckingOutbox.service");
+    const { token, c } = await ordered();
+    await publicOrderService.respond(token, { action: "CONFIRM", name: "Eva", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" });
+    expect(outboxOf("stamp")).toHaveLength(1);
+    expect(deliverDue).toHaveBeenCalledWith(c.id);
+    // After the answer's transaction, never inside it.
+    expect(vi.mocked(deliverDue).mock.invocationCallOrder[0]!).toBeGreaterThan(vi.mocked(tripRepository.update).mock.invocationCallOrder.at(-1)!);
+  });
+
   it("a Confirm gives the truck and the driver, and accepts our carrier conditions once we have them (Owl Council 3, C5 · H8, D27)", async () => {
     const { token, c } = await ordered();
     const truck = { tractorPlate: "1ab 2345", trailerPlate: "2CD6789", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" };

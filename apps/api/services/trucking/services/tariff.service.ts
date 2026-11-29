@@ -27,7 +27,7 @@ import {
 } from "../lib/tariffRules";
 import { validateVersion } from "../lib/tariffValidation";
 import { fuelIndexService } from "./fuelIndex.service";
-import { priceRise, riseBaseline } from "../lib/tariffDiff";
+import { priceRise, riseBaseline, riseFallbacks } from "../lib/tariffDiff";
 
 /** Said when the manager who uploaded a buy-price rise tries to activate it (Owl Council 3, D17, H5). */
 export const BUY_RISE_FOUR_EYES = "This version raises the haulier's buy prices: a second manager activates it, not the one who uploaded it";
@@ -262,12 +262,15 @@ class TariffService {
     if (tariff.side === "BUY" && row.createdByUserId && row.createdByUserId === userId) {
       // Against the version binding on its first day, else the last one before it: a list that ended on
       // 31 December is still what the 1 January list rises from (Test Council S7-05). Only the tariff's
-      // very first version has nothing to rise from.
-      const baseline = riseBaseline(
-        (await tariffRepository.activatedVersions(companyId, tariff.id)).filter((x) => x.id !== id),
-        validFrom,
+      // very first version has nothing to rise from. What the baseline leaves out - a zone or a price taken
+      // out for a day - is compared with the last version that had it (Review of system-26).
+      const activated = (await tariffRepository.activatedVersions(companyId, tariff.id)).filter((x) => x.id !== id);
+      const baseline = riseBaseline(activated, validFrom);
+      const rise = priceRise(
+        draft.input,
+        baseline?.input ?? null,
+        riseFallbacks(activated, baseline).map((v) => v.input),
       );
-      const rise = priceRise(draft.input, baseline?.input ?? null);
       if (rise.length) throw APIError.permissionDenied(`${BUY_RISE_FOUR_EYES}: ${rise.join("; ")}`).withDetails({ rise });
     }
     const by = await userName(userId);
