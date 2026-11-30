@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSlimScope, SLIM_HIDDEN_DOCK_SUBS, SLIM_HIDDEN_REPORT_SUBS, slimSub, slimTabs } from "./slimScope";
+import { isSlimScope, readmeDockParts, readmeReportParts, SLIM_HIDDEN_DOCK_SUBS, SLIM_HIDDEN_REPORT_SUBS, slimSub, slimTabs } from "./slimScope";
 
 // Owl Council 2, M7: what a switched company's people do not see of Warehouse Concept.
 describe("the slim scope", () => {
@@ -15,6 +15,13 @@ describe("the slim scope", () => {
     expect(slimTabs(dock, SLIM_HIDDEN_DOCK_SUBS, false)).toEqual(dock);
     const reports = [{ key: "kpis" }, { key: "throughput" }, { key: "utilisation" }, { key: "quality" }, { key: "library" }];
     expect(slimTabs(reports, SLIM_HIDDEN_REPORT_SUBS, true).map((t) => t.key)).toEqual(["kpis", "throughput", "quality"]);
+  });
+
+  it("leaves the hidden pages out of the Read me too", () => {
+    expect(readmeDockParts(true)).not.toMatch(/labour|equipment/);
+    expect(readmeDockParts(false)).toMatch(/labour and equipment/);
+    for (const hidden of [/utilisation/, /claims/, /library/]) expect(readmeReportParts(true)).not.toMatch(hidden);
+    expect(readmeReportParts(false)).toBe("throughput, consol utilisation, quality and claims, report library");
   });
 
   it("shows the first page left when an old link names a hidden one", () => {

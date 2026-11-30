@@ -14,7 +14,7 @@ import type { Tx } from "../repositories/warehouseSection.repository";
 import { syncStockForMovement } from "./warehouseStockSync";
 import { dockSlotRepository } from "../repositories/warehouseRecords.repository";
 import { gateExceptionRepository } from "../repositories/gateException.repository";
-import { resolveReceiptShortInTx } from "./gateException.service";
+import { reopenAfterRestoreInTx, resolveReceiptShortInTx } from "./gateException.service";
 import { deliverGateEvents, enqueueGateEvents } from "./gateEvents.service";
 import { gateInLabel, publishedSteps, voidedSteps } from "./gateEvents";
 import type { GateMovementRecord, GateTransportLeg } from "../schemas/gateMovement.schema";
@@ -332,6 +332,7 @@ class GateAdminService {
     const m = await gateMovementRepository.findByIdAny(id, companyId);
     if (!m) throw APIError.notFound("Gate movement not found");
     if (!m.deletedAt) throw APIError.failedPrecondition("This record is not archived");
+    const archivedAt = m.deletedAt;
     const by = await userName(userId);
     await db.transaction(async (tx) => {
       let withTask = "";
@@ -358,8 +359,16 @@ class GateAdminService {
         });
       }
       // Stock lines closed by the archive open again (each restored gate record).
-      const restoredIds = task?.deletedAt ? (await gateMovementRepository.liveForTaskLocked(tx, task.id, companyId)).map((r) => r.id) : [];
+      const restoredRows = task?.deletedAt ? await gateMovementRepository.liveForTaskLocked(tx, task.id, companyId) : [];
+      const restoredIds = restoredRows.map((r) => r.id);
       for (const rid of new Set([id, ...restoredIds])) await syncStockForMovement(tx, companyId, rid, { by, why: `restored: ${why}` });
+      // The exceptions the archive closed are open again, and "No open exceptions" follows what is open (owner
+      // decision D5): it stayed Blocked with nothing left to resolve. The position's other records came back with
+      // its removal, so theirs were closed from the removal on.
+      await reopenAfterRestoreInTx(tx, row, companyId, archivedAt, by);
+      for (const r of restoredRows) {
+        if (r.id !== id) await reopenAfterRestoreInTx(tx, r, companyId, task!.deletedAt!, by);
+      }
     });
     return gateMovementService.get(id, companyId);
   }

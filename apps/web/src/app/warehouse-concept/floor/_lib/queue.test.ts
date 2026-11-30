@@ -16,12 +16,14 @@ import {
   itemStatus,
   mergeStored,
   nextSendable,
+  lostPhotosText,
   onResult,
   queueDiff,
   pendingStamps,
   resolvePhotoIds,
   resumeAfterReload,
   retryItem,
+  sentWithPhotos,
   uuid,
   waitingCount,
   type QueueItem,
@@ -179,6 +181,30 @@ describe("answers of the server", () => {
     expect(classifyError(new DOMException("aborted", "AbortError")).type).toBe("offline");
     expect(classifyError(new Error("FileReader failed"))).toEqual({ type: "refused", error: "FileReader failed" });
     expect(classifyError(new RangeError("bad")).type).toBe("refused");
+  });
+
+  // Test Council W16: an exception sent from the queue whose queued photo was discarded said nothing - "recorded" shows no message.
+  it("warns when an exception went without a photo that was discarded, whatever the server answered", () => {
+    const ex = item({ kind: "exception", label: "Damage", ref: "WCZ2026000007" });
+    const sent = onResult([ex], ex.id, { type: "done", outcome: "recorded", warning: lostPhotosText(1) });
+    expect(sent.items).toEqual([]);
+    expect(sent.message).toEqual({ tone: "warning", text: "Damage of WCZ2026000007 was sent, but 1 photo was discarded and not attached" });
+    expect(lostPhotosText(2)).toBe("2 photos were discarded and not attached");
+    const already = onResult([ex], ex.id, { type: "done", outcome: "already_recorded", notice: "Already recorded by Jana", warning: lostPhotosText(1) });
+    expect(already.message).toEqual({ tone: "warning", text: "Already recorded by Jana — 1 photo was discarded and not attached" });
+    // Nothing lost: as before.
+    expect(onResult([ex], ex.id, { type: "done", outcome: "recorded" }).message).toBeNull();
+  });
+
+  it("warns when a re-weigh went without its scale photo that was discarded, as an exception does", () => {
+    const rw = item({ kind: "reweigh", label: "Re-weigh", ref: "WCZ2026000008", payload: { reweigh: { weighedKg: 812, note: "", fileIds: [`${LOCAL_PHOTO}p1`] } } } as Partial<QueueItem>);
+    const files = resolvePhotoIds([`${LOCAL_PHOTO}p1`], {}, [rw]);
+    expect(files.lost).toEqual(["p1"]);
+    const result = sentWithPhotos({ outcome: "recorded" }, files.lost);
+    expect(result).toEqual({ type: "done", outcome: "recorded", notice: undefined, warning: "1 photo was discarded and not attached" });
+    expect(onResult([rw], rw.id, result).message).toEqual({ tone: "warning", text: "Re-weigh of WCZ2026000008 was sent, but 1 photo was discarded and not attached" });
+    // Its photo went: nothing to say.
+    expect(sentWithPhotos({ outcome: "recorded" }, [])).not.toHaveProperty("warning");
   });
 
   it("puts off an exception waiting for its photos without retrying it in a loop", () => {

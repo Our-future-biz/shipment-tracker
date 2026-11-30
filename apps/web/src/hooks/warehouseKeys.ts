@@ -11,6 +11,8 @@ export const gateKeys = {
   /** Every record ever made (history); the plain list holds the live ones (Owl Council 2, T4). */
   everything: () => [...gateKeys.all, "everything"] as const,
   one: (id: string | undefined) => [...gateKeys.all, id] as const,
+  /** The gate record of one position, live or archived. */
+  byTask: (taskId: string | undefined) => [...gateKeys.all, "by-task", taskId] as const,
   files: (movementId: string) => [...gateKeys.all, movementId, "files"] as const,
   fileBlob: (movementId: string, fileId: string | undefined) => [...gateKeys.all, movementId, "files", fileId, "blob"] as const,
 };

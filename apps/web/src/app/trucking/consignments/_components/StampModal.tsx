@@ -23,6 +23,8 @@ interface StampModalProps {
   note?: string;
   /** POD received with no POD file on record: the manager says why (Test Council S6-Q2 (b)). */
   noPodFile?: boolean;
+  /** POD received: the haulier's own word on the POD it uploaded (haulierPodWord) - "Clean" over its remarks asks why. */
+  haulierPod?: { haulierCondition: PodCheckInput["condition"] | null; haulierRemarks: string } | null;
   /** POD received: our warehouse noted damaged or missing pieces of the job, so "Clean" is not offered. */
   hubDamage?: boolean;
   /** Picked up: the haulier's sanctions hit as Needs attention says it - then a manager's stamp, with the reason (Test Council S10-Q1). */
@@ -36,15 +38,15 @@ interface StampModalProps {
 // Stamps a step of a consignment, now or at an earlier time (up to 7 days back). Stamps are final:
 // a manager may void one, with a reason, and the history keeps both. POD received also says how the
 // POD came back - clean, or with remarks, which open an exception (Owl Council 3, R9 · C2).
-export const StampModal = ({ kind, note, noPodFile = false, hubDamage = false, haulierHit = null, manager = false, onClose, onSubmit }: StampModalProps) => {
+export const StampModal = ({ kind, note, noPodFile = false, haulierPod = null, hubDamage = false, haulierHit = null, manager = false, onClose, onSubmit }: StampModalProps) => {
   const [when, setWhen] = useState<"now" | "earlier">("now");
   const [at, setAt] = useState<string | null>(null);
-  const [check, setCheck] = useState(() => podCheckDraft());
+  const [check, setCheck] = useState(() => podCheckDraft(haulierPod));
   const [busy, setBusy] = useState(false);
   const pod = kind === "podReceived";
   const chosen = when === "now" ? null : at;
   const timeProblem = when === "earlier" ? (at ? stampTimeProblem(at) : "Pick the time") : null;
-  const reasonAsked = pod ? podReasonAsked(check, { noFile: noPodFile }) : null;
+  const reasonAsked = pod ? podReasonAsked(check, { noFile: noPodFile, haulierCondition: haulierPod?.haulierCondition ?? null }) : null;
   const checkProblem = pod ? podCheckProblem(check, hubDamage, !!reasonAsked) : null;
   const label = STAMP_LABELS[kind];
   const [override, setOverride] = useState("");

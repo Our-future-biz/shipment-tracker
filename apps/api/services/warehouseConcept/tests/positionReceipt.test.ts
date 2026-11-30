@@ -130,6 +130,20 @@ describe("receipt of loose import cargo (Q19)", () => {
     expect((await gateMovementService.stamp(id, c, user, "impRelease")).impRelease).not.toBeNull();
   });
 
+  // A typed received day put the position in the warehouse on its lifecycle but left its status Expected.
+  it("a typed Received in warehouse day sets the status as a receipt does; cleared, it goes back to Expected", async () => {
+    const { c, id } = await loosePosition();
+    expect((await gateMovementService.get(id, c)).status).toBe("Expected");
+    const typed = await gateMovementService.update(id, c, user, { loadInDate: pragueDate(new Date()) });
+    expect(typed.status).toBe("In Warehouse");
+    const cleared = await gateMovementService.update(id, c, user, { loadInDate: "" }, "manager");
+    expect(cleared).toMatchObject({ status: "Expected", loadInDate: "" });
+    // A position the gate stamped in stays in the warehouse when the typed day is cleared.
+    await gateMovementService.update(id, c, user, { loadInDate: pragueDate(new Date()) });
+    await gateMovementRepository.update(id, c, { gateIn: new Date() });
+    expect((await gateMovementService.update(id, c, user, { loadInDate: "" }, "manager")).status).toBe("In Warehouse");
+  });
+
   // Review of step 7: a receipt never moves a typed received day later (storage given away, a manager's call).
   it("keeps an earlier typed Received in warehouse day: the clock and the shipment keep it", async () => {
     const { c, id } = await loosePosition();

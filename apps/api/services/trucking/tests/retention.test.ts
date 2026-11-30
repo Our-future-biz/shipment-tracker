@@ -7,6 +7,7 @@ import {
   contactsShown,
   driverValuesNotKept,
   holdsContacts,
+  lastRetentionRun,
   monthsBefore,
   returnedWithoutContact,
   scrubbedAdviceText,
@@ -84,5 +85,17 @@ describe("taking the contacts out", () => {
     expect(scrubbedAdviceText("By phone to Eva Malá, window 7 Nov 2026, 08:00–10:00")).toBe("By phone, window 7 Nov 2026, 08:00–10:00");
     expect(scrubbedAdviceText("By e-mail to eva@alfa.cz")).toBe("By e-mail");
     expect(scrubbedAdviceText("By phone")).toBeNull();
+  });
+});
+
+describe("the last run the Settings card shows", () => {
+  const run = (at: string, by = "the daily job") => ({ at, by });
+
+  it("reads the run's own record, a run recorded on the settings row before it, the later of the two, or none", () => {
+    expect(lastRetentionRun(null, null)).toBeNull();
+    expect(lastRetentionRun(run("2026-11-30T09:00:00Z", "Jana"), null)).toEqual(run("2026-11-30T09:00:00Z", "Jana"));
+    expect(lastRetentionRun(undefined, run("2026-10-01T03:00:00Z"))).toEqual(run("2026-10-01T03:00:00Z"));
+    expect(lastRetentionRun(run("2026-11-30T09:00:00Z", "Jana"), run("2026-10-01T03:00:00Z"))).toEqual(run("2026-11-30T09:00:00Z", "Jana"));
+    expect(lastRetentionRun(run("2026-09-01T03:00:00Z"), run("2026-10-01T03:00:00Z", "old"))).toEqual(run("2026-10-01T03:00:00Z", "old"));
   });
 });

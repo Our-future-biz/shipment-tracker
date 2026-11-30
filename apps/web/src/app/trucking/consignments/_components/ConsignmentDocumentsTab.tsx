@@ -13,6 +13,7 @@ import { LINK, TD, TH } from "@/styles/ui";
 import { TERMS } from "../../_lib/glossary";
 import { truckingFileSource } from "../../_lib/fileSource";
 import { TariffDownloadButton } from "../../tariffs/_components/TariffDownloadButton";
+import { replacePodOffered } from "../../_lib/podReplace";
 import { DOCUMENT_KIND_LABELS } from "./DocumentUploadModal";
 
 interface ConsignmentDocumentsTabProps {
@@ -20,12 +21,15 @@ interface ConsignmentDocumentsTabProps {
   documents: readonly TruckingDocument[];
   isLoading: boolean;
   onUpload: () => void;
+  /** A manager replaces the POD with a corrected file */
+  manager?: boolean;
+  onReplacePod?: (pod: TruckingDocument) => void;
 }
 
 // Documents of a consignment: the CMR made from its data, and what users and the haulier uploaded
 // (POD, CMR, delivery notes). A POD the haulier sent through the link is marked "Haulier". An
 // uploaded file opens in the app's preview from its name or the eye.
-export const ConsignmentDocumentsTab = ({ c, documents, isLoading, onUpload }: ConsignmentDocumentsTabProps) => {
+export const ConsignmentDocumentsTab = ({ c, documents, isLoading, onUpload, manager = false, onReplacePod }: ConsignmentDocumentsTabProps) => {
   const preview = useFilePreview();
   const show = (d: TruckingDocument) => void preview.open(truckingFileSource(d.fileName, () => fetchTruckingDocument(d.id)));
 
@@ -83,6 +87,11 @@ export const ConsignmentDocumentsTab = ({ c, documents, isLoading, onUpload }: C
                       <TariffDownloadButton size="small" type="text" load={() => fetchTruckingDocument(d.id)} ariaLabel={`Download ${d.fileName}`}>
                         Download
                       </TariffDownloadButton>
+                      {onReplacePod && replacePodOffered(d, manager) && (
+                        <button type="button" className={btnDefault} onClick={() => onReplacePod(d)}>
+                          Replace POD…
+                        </button>
+                      )}
                     </span>
                   </td>
                 </tr>

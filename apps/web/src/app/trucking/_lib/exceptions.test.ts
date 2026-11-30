@@ -16,11 +16,11 @@ describe("exception open / closed", () => {
     expect(closeState({ decision: "ABSORB", closedAt: "2026-10-15T10:00:00Z" }).allowed).toBe(false);
   });
 
-  // The server takes one decision ("The exception is already decided"): a decided one is closed, not decided again.
-  it("is decided once", () => {
+  it("is decided only once (the server refuses a second decision)", () => {
     expect(decideState({ decision: "PENDING", closedAt: null }).allowed).toBe(true);
-    expect(decideState({ decision: "ABSORB", closedAt: null })).toEqual({ allowed: false, reason: "Already decided: close it once it is settled" });
-    expect(decideState({ decision: "PENDING", closedAt: "2026-10-15T10:00:00Z" }).reason).toBe("Already closed");
+    expect(decideState({ decision: "ABSORB", closedAt: null })).toEqual({ allowed: false, reason: "Already decided — close it, or record a new exception" });
+    expect(decideState({ decision: "CLAIM_HAULIER", closedAt: null }).allowed).toBe(false);
+    expect(decideState({ decision: "ABSORB", closedAt: "2026-10-15T10:00:00Z" })).toEqual({ allowed: false, reason: "Already closed" });
   });
 });
 

@@ -60,6 +60,9 @@ export function emptyRateForm(pickupDate: string): RateForm {
 const isTime = (v: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const notNegative = (n: number) => Number.isFinite(n) && n >= 0;
 
+/** The server's own words when no quantity is given. */
+export const NO_QUANTITY = "Give the weight, loading metres, cubic metres or pallet places";
+
 /** Why the calculator cannot price yet, one line per problem. */
 export function rateFormProblems(f: RateForm): string[] {
   const out: string[] = [];
@@ -70,8 +73,8 @@ export function rateFormProblems(f: RateForm): string[] {
   const measures = [f.pieces, f.palletPlaces, f.ldm, f.weightKg, f.cbm, f.extras.waitingHours];
   if (!measures.every(notNegative)) out.push("Quantities cannot be negative");
   if (f.extras.declaredValueCzk != null && !notNegative(f.extras.declaredValueCzk)) out.push("Declared value cannot be negative");
-  // A trip price needs no quantities; anything priced by weight, pallets or LDM does.
-  if (f.scope === "LTL" && f.weightKg <= 0 && f.palletPlaces <= 0 && f.ldm <= 0 && f.cbm <= 0) out.push("Enter the weight, pallet places, LDM or volume");
+  // The server asks for a quantity for every scope, a full truck too (tariffRules.cleanRateRequest).
+  if (f.weightKg <= 0 && f.palletPlaces <= 0 && f.ldm <= 0 && f.cbm <= 0) out.push(NO_QUANTITY);
   return out;
 }
 

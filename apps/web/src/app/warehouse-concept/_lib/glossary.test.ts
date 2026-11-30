@@ -124,3 +124,20 @@ describe("Domestic positions", () => {
     expect(releaseGatesText({ visit: "příjem", handling: "Export", armed: true, impRelease: null })).toBe("n/a — inbound");
   });
 });
+
+describe("short, not arrived and capacity", () => {
+  const meaning = (term: string) => GLOSSARY.find((g) => g.term === term)?.meaning ?? "";
+  it("says Short is received with the colli counted and Not arrived is not received", () => {
+    const m = meaning(`${TERMS.short} / ${TERMS.notArrived}`);
+    expect(m).toMatch(/Short: the house is received with the colli counted/);
+    expect(m).toMatch(/colli that did not come become a Short exception that holds the cargo/);
+    expect(m).toMatch(/Not arrived: the house is not received; a Short exception for every piece/);
+    expect(m).not.toMatch(/It stays in the container's list and is not received/);
+  });
+  it("gives the planning volume from the one table, not the old figures", () => {
+    const m = meaning(TERMS.capacity);
+    expect(m).toMatch(/inside volume × the planning share set in Co-Loading Settings \(85 % unless changed\)/);
+    expect(m).toMatch(/40' HC 64\.9 cbm \/ 26,200 kg/);
+    expect(m).not.toMatch(/76 cbm|31 cbm|28 200/);
+  });
+});

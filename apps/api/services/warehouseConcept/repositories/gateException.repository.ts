@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, like, or, sql } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
 import { db } from "../db/db";
 import { warehouseExceptionTable, type NewWarehouseExceptionRecord, type WarehouseExceptionRecord } from "../schemas/warehouseException.schema";
@@ -7,6 +7,9 @@ import { warehouseTaskTable } from "../schemas/warehouseTask.schema";
 import type { Tx } from "./warehouseSection.repository";
 
 const x = warehouseExceptionTable;
+
+/** How the notes of exceptions closed by an archive start (gateAdmin archive / removePosition, gateMovement delete). */
+export const ARCHIVE_CLOSE_NOTES = ["Closed: the gate record was archived", "Closed: the gate record was deleted", "Closed: position "] as const;
 
 class GateExceptionRepository extends TenantRepository<typeof warehouseExceptionTable> {
   constructor() {
@@ -76,6 +79,29 @@ class GateExceptionRepository extends TenantRepository<typeof warehouseException
       .update(x)
       .set({ status: "resolved", resolvedAt: now, resolvedBy: by, resolutionNote: note, updatedAt: now })
       .where(and(eq(x.companyId, companyId), inArray(x.movementId, movementIds), eq(x.status, "open"), isNull(x.deletedAt)))
+      .returning({ id: x.id });
+    return rows.length;
+  }
+
+  /**
+   * Opens again the exceptions an archive closed (closeForMovements at or after `since`, with one of
+   * the archive's notes: the record archived or deleted, its position removed), for a restore.
+   * Exceptions resolved by hand keep their resolution. Returns how many opened again.
+   */
+  async reopenClosedByArchive(tx: Tx, movementId: string, companyId: string, since: Date): Promise<number> {
+    const rows = await tx
+      .update(x)
+      .set({ status: "open", resolvedAt: null, resolvedBy: "", resolutionNote: "", updatedAt: new Date() })
+      .where(
+        and(
+          eq(x.companyId, companyId),
+          eq(x.movementId, movementId),
+          eq(x.status, "resolved"),
+          isNull(x.deletedAt),
+          gte(x.resolvedAt, since),
+          or(...ARCHIVE_CLOSE_NOTES.map((p) => like(x.resolutionNote, `${p}%`))),
+        ),
+      )
       .returning({ id: x.id });
     return rows.length;
   }

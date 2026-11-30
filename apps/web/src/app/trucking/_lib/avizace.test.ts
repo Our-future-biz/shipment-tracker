@@ -58,4 +58,9 @@ describe("avizace warning on a trip", () => {
     expect(avizaceWarning({ kind: "DELIVERY_RUN", consignmentIds: ids, warnings: [] }, new Map())).toBeNull();
     expect(avizaceWarning({ kind: "DELIVERY_RUN", consignmentIds: ids, warnings: ["Avizace missing: TCZ2"] }, pending)).toBeNull();
   });
+
+  it("is not shown twice beside the server's own warning, as the server words it now (T7)", () => {
+    expect(avizaceWarning({ kind: "DELIVERY_RUN", consignmentIds: ids, warnings: ["TCZ2: delivery notice needed and not recorded yet"] }, pending)).toBeNull();
+    expect(avizaceWarning({ kind: "FTL", consignmentIds: ids, warnings: ["Tail lift needed"] }, pending)).toBe("Delivery notice not recorded: TCZ2");
+  });
 });

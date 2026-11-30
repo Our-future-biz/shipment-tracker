@@ -135,7 +135,15 @@ describe("margin, gates and attention", () => {
       "Negative margin",
     ]);
     const delivered = { ...base, status: "DELIVERED" as const, deliveredAt: t("2026-10-12T10:00:00Z") };
-    expect(attentionReasons(delivered, "2026-10-15", now)).toEqual(["POD missing for more than 2 days"]);
+    expect(attentionReasons(delivered, "2026-10-15", now)).toEqual(["POD missing for more than 2 working days"]);
+    // By working days, as the POD missing chip, the KPI and Shipments → Managers: a Friday delivery is not missing on Monday (T6).
+    const friday = { ...delivered, deliveredAt: t("2026-10-16T10:00:00Z") };
+    const late = t("2026-10-19T10:00:00Z");
+    expect(attentionReasons({ ...friday, pickupDate: "2026-10-16" }, "2026-10-19", late)).toEqual([]);
+    expect(attentionReasons({ ...friday, pickupDate: "2026-10-16" }, "2026-10-20", late)).toEqual([]);
+    expect(attentionReasons({ ...friday, pickupDate: "2026-10-16" }, "2026-10-21", late)).toEqual(["POD missing for more than 2 working days"]);
+    // A company day off counts too.
+    expect(attentionReasons({ ...friday, pickupDate: "2026-10-16" }, "2026-10-21", late, ["2026-10-20"])).toEqual([]);
     expect(attentionReasons({ ...base, cancelledAt: now }, "2026-10-15", now)).toEqual([]);
   });
 
@@ -237,11 +245,15 @@ describe("input rules", () => {
     expect(() => cleanFields({ ...fields, price: { source: "QUOTE" } })).toThrow(/quote number/);
   });
 
-  it("plates upper case without spaces; a PIN of 4 to 8 digits", () => {
+  it("plates upper case without spaces; a PIN of 4 to 6 digits, as the screen and the warehouse gate take it", () => {
     expect(normalisePlate(" 1ab 23-45 ")).toBe("1AB2345");
     expect(cleanPin(null)).toBeNull();
     expect(cleanPin(" 004211 ")).toBe("004211");
+    expect(cleanPin("1234")).toBe("1234");
     expect(() => cleanPin("12a4")).toThrow();
+    expect(() => cleanPin("123")).toThrow("The Pick-up PIN must be 4 to 6 digits");
+    expect(() => cleanPin("1234567")).toThrow("The Pick-up PIN must be 4 to 6 digits");
+    expect(() => cleanPin("12345678")).toThrow("The Pick-up PIN must be 4 to 6 digits");
   });
 
   it("numbers TCZ / LCZ per Prague year with six digits", () => {

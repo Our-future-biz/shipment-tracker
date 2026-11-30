@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Alert, Button, Modal, Select } from "antd";
+import { Alert, Button, Input, Modal, Select } from "antd";
 import { apiErrorMessage } from "@/lib/api";
 import { useCustomerSites } from "@/hooks/useCustomerSites";
 import { useHauliers } from "@/hooks/useTrucking";
@@ -9,7 +9,7 @@ import { HINT } from "@/styles/ui";
 import type { ConsignmentDetail, Leg, LegPartnerRequest } from "@/hooks/useTruckingConsignments";
 import { formatPsc } from "../../_lib/hauliers";
 import { TERMS } from "../../_lib/glossary";
-import { depotSites, emptyPriceForm, priceInput, priceProblems, type PriceForm } from "../../_lib/planning";
+import { depotSites, emptyPriceForm, partnerChangeReasonAsked, partnerChangeReasonProblem, priceInput, priceProblems, type PriceForm } from "../../_lib/planning";
 import { formatMoney } from "../../_lib/tariffs";
 import { TruckingField } from "../../_components/TruckingField";
 import { TruckingPriceFields } from "../../_components/TruckingPriceFields";
@@ -43,6 +43,10 @@ export const PartnerLegModal = ({ c, leg, onClose, onSave }: PartnerLegModalProp
   // The 0-star partner the user said to use anyway; another pick asks again.
   const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
+  // Once the partner was given it, a change is a manager's with its own reason (the server's buy-price lock).
+  const reasonAsked = partnerChangeReasonAsked(leg);
+  const [changeReason, setChangeReason] = useState("");
+  const reasonProblem = reasonAsked ? partnerChangeReasonProblem(changeReason) : null;
   const { sites, isLoading: sitesLoading } = useCustomerSites(haulierId ?? "");
   const depots = useMemo(() => depotSites(sites), [sites]);
   // Picked by name: best first.
@@ -58,6 +62,7 @@ export const PartnerLegModal = ({ c, leg, onClose, onSave }: PartnerLegModalProp
     ...(needsConfirmation(pickedRating) && confirmedFor !== haulierId ? ["Confirm the 0-star partner"] : []),
     ...(depot ? [] : ["Pick the depot"]),
     ...priceProblems(price),
+    ...(reasonProblem ? [reasonProblem] : []),
   ];
 
   const handleSave = async () => {
@@ -65,7 +70,7 @@ export const PartnerLegModal = ({ c, leg, onClose, onSave }: PartnerLegModalProp
     setBusy(true);
     setRefusal(null);
     try {
-      await onSave({ haulierCustomerId: haulierId, depotSiteId: depot === AT_HUB ? null : depot, price: priceInput(price) });
+      await onSave({ haulierCustomerId: haulierId, depotSiteId: depot === AT_HUB ? null : depot, price: priceInput(price), ...(reasonAsked ? { reason: changeReason.trim() } : {}) });
       onClose();
     } catch (e) {
       setRefusal(`Not saved — ${apiErrorMessage(e)}.`);
@@ -119,6 +124,11 @@ export const PartnerLegModal = ({ c, leg, onClose, onSave }: PartnerLegModalProp
         <TruckingField label="Price">
           <TruckingPriceFields value={price} onChange={setPrice} tariffLabel={`From the partner's ${TERMS.buyTariff.toLowerCase()} (${TERMS.ltl})`} />
         </TruckingField>
+        {reasonAsked && (
+          <TruckingField label="Why it changes after the partner was given it" hint="The partner already has it: only a manager may change it. Kept in the history.">
+            <Input.TextArea aria-label="Why it changes after the partner was given it" rows={2} maxLength={500} value={changeReason} onChange={(e) => setChangeReason(e.target.value)} />
+          </TruckingField>
+        )}
         {problems.length > 0 && (
           <div className="text-[12px] text-amber-700">
             <span className="font-semibold">Still needed: </span>

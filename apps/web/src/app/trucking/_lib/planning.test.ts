@@ -13,6 +13,8 @@ import {
   moveStop,
   openTrips,
   orderChanged,
+  partnerChangeReasonAsked,
+  partnerChangeReasonProblem,
   priceInput,
   priceProblems,
   projectedFill,
@@ -42,6 +44,7 @@ const leg = (id: string, extra: Partial<PlanningLeg> = {}): PlanningLeg => ({
   fromCity: "Hostivice",
   toPostcode: "60200",
   toCity: "Brno",
+  endPostcode: "60200",
   zoneLabel: "Zone 3",
   serviceLevel: "D1",
   pieces: 2,
@@ -265,14 +268,18 @@ describe("vehicleCapacity", () => {
 
 describe("ltlTripRateRequest", () => {
   it("prices the legs together from the customer end to our warehouse for a pick-up run", () => {
-    const req = ltlTripRateRequest("PICKUP_RUN", [leg("1", { fromPostcode: "60200", adr: true }), leg("2", { palletPlaces: 1, ldm: 0.4, weightKg: 250 })], "25301", "2026-10-16");
+    const req = ltlTripRateRequest("PICKUP_RUN", [leg("1", { kind: "PICKUP", fromPostcode: "60200", endPostcode: "60200", adr: true }), leg("2", { palletPlaces: 1, ldm: 0.4, weightKg: 250 })], "25301", "2026-10-16");
     expect(req).toMatchObject({ fromPostcode: "60200", toPostcode: "25301", scope: "LTL", pieces: 2, palletPlaces: 3, ldm: 1.2, weightKg: 750, includeBuy: true });
     expect(req.extras.adr).toBe(true);
   });
 
-  it("leaves the warehouse on a line haul, priced as LINEHAUL", () => {
-    const req = ltlTripRateRequest("LINEHAUL", [leg("1", { toPostcode: "70030" })], "25301", "2026-10-16");
+  it("leaves the warehouse on a line haul, priced as LINEHAUL to the depot, not the consignee (T8b)", () => {
+    const req = ltlTripRateRequest("LINEHAUL", [leg("1", { kind: "LINEHAUL", toPostcode: "60200", endPostcode: "70030" })], "25301", "2026-10-16");
     expect(req).toMatchObject({ fromPostcode: "25301", toPostcode: "70030", scope: "LINEHAUL" });
+  });
+
+  it("goes to the consignee on a delivery run", () => {
+    expect(ltlTripRateRequest("DELIVERY_RUN", [leg("1")], "25301", "2026-10-16")).toMatchObject({ fromPostcode: "25301", toPostcode: "60200", scope: "LTL" });
   });
 });
 
@@ -320,5 +327,20 @@ describe("a board that failed to load", () => {
     // A refetch after a change failed: this day's board is still good and stays.
     expect(boardUnusable({ failed: true, hasData: true, isPlaceholderData: false })).toBe(false);
     expect(boardUnusable({ failed: false, hasData: true, isPlaceholderData: true })).toBe(false);
+  });
+});
+
+describe("a partner delivery changed after the partner was given it (T8a)", () => {
+  it("asks for its own reason once the partner has it", () => {
+    expect(partnerChangeReasonAsked({ buy: null, status: "OPEN" })).toBe(false);
+    expect(partnerChangeReasonAsked({ buy: { total: 500 }, status: "OPEN" })).toBe(false);
+    expect(partnerChangeReasonAsked({ buy: { total: 500 }, status: "PLANNED" })).toBe(true);
+    expect(partnerChangeReasonAsked({ buy: { total: 500 }, status: "DONE" })).toBe(true);
+  });
+
+  it("takes 3 to 500 characters", () => {
+    expect(partnerChangeReasonProblem(" ab ")).toMatch(/at least 3/);
+    expect(partnerChangeReasonProblem("x".repeat(501))).toMatch(/500/);
+    expect(partnerChangeReasonProblem("waiting time agreed")).toBeNull();
   });
 });

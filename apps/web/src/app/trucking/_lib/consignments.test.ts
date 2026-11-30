@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConsignmentDetail, ConsignmentStatus, TripDetail } from "@/hooks/useTruckingConsignments";
 import {
+  consignmentsEmptyText,
   CONSIGNMENT_CHIPS,
   CONSIGNMENT_FLOW,
   CONSIGNMENT_STATUS_CHIP,
@@ -311,5 +312,14 @@ describe("notices", () => {
     const notice = { key: "diff:1", code: "PRICE_CHANGE_AFTER_INVOICE" as const, text: "Price changed after the invoice: +500.00 CZK billed as a difference", at: "2026-10-16T08:00:00Z" };
     expect(reasonsBesideNotices({ needsAttention: [notice.text, "POD missing"], notices: [notice] })).toEqual(["POD missing"]);
     expect(reasonsBesideNotices({ needsAttention: ["POD missing"], notices: [] })).toEqual(["POD missing"]);
+  });
+});
+
+describe("the Consignments list with none to show", () => {
+  it("tells a search with no hits from a filter with none and from an empty worklist", () => {
+    expect(consignmentsEmptyText({ filtered: false, search: "TCZ2026" })).toBe("No consignment matches this search.");
+    expect(consignmentsEmptyText({ filtered: true, search: "TCZ2026" })).toBe("No consignment matches this search.");
+    expect(consignmentsEmptyText({ filtered: true, search: "" })).toBe("No consignments match this filter.");
+    expect(consignmentsEmptyText({ filtered: false, search: "" })).toMatch(/^No consignments yet/);
   });
 });

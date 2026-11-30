@@ -40,6 +40,7 @@ export type TransportOrderSendRequest = Parameters<typeof api.trucking.truckingT
 export type TransportOrderLanguage = TransportOrderPdfRequest["language"];
 export type TruckingDocument = Awaited<ReturnType<typeof api.trucking.truckingDocumentList>>["documents"][number];
 export type DocumentUpload = Parameters<typeof api.trucking.truckingDocumentUpload>[1];
+export type PodReplace = Parameters<typeof api.trucking.truckingDocumentReplacePod>[1];
 export type DocumentKind = DocumentUpload["kind"];
 export type TruckingFile = Awaited<ReturnType<typeof api.trucking.truckingCmrPdf>>["file"];
 export type ConsignmentScope = ConsignmentDetail["scope"];
@@ -308,11 +309,21 @@ export function useConsignmentDocuments(consignmentId: string) {
         queryClient.invalidateQueries({ queryKey: truckingKeys.consignment(consignmentId) }),
       ]),
   });
+  // A manager replaces the POD with a corrected file (the consignment's POD check may be taken back).
+  const replacePod = useMutation({
+    mutationFn: ({ docId, ...req }: PodReplace & { docId: string }) => api.trucking.truckingDocumentReplacePod(docId, req),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: truckingKeys.consignmentDocuments(consignmentId) }),
+        queryClient.invalidateQueries({ queryKey: truckingKeys.consignment(consignmentId) }),
+      ]),
+  });
   return {
     documents: query.data?.documents ?? NO_DOCUMENTS,
     isLoading: query.isLoading,
     upload: upload.mutateAsync,
     isUploading: upload.isPending,
+    replacePod: replacePod.mutateAsync,
   };
 }
 

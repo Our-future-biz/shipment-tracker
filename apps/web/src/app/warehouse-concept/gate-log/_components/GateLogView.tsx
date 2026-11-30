@@ -14,7 +14,7 @@ import { reportBulk, runBulk } from "@/app/warehouse-concept/_components/tabs/sh
 import { DIRECTIONS, RELEASE_GATES_VALUES, TERMS, directionOf, releaseGatesText } from "@/app/warehouse-concept/_lib/glossary";
 import { formatDateTime } from "@/lib/date";
 import { useUrlParam } from "@/hooks/useUrlParam";
-import { Badge, CUSTOMS_CLEARED, CUSTOMS_STATUSES, GATE_STATUSES, OPERATION_TYPES, PACKINGS, isFcl, isLcl, isManager, nf } from "../_lib/gate";
+import { Badge, CUSTOMS_STATUSES, GATE_STATUSES, OPERATION_TYPES, PACKINGS, isFcl, isLcl, isManager, nf } from "../_lib/gate";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { PrintLabelsModal } from "./PrintLabelsModal";
 import { ExpectedTodayPanel } from "./ExpectedTodayPanel";
@@ -25,6 +25,7 @@ import { api } from "@/lib/api";
 import { announcedOf, announcedPlatesOf, notedOf } from "../_lib/releaseProof";
 import { HandoverModal, type HandoverInput } from "@/app/warehouse-concept/_components/HandoverModal";
 import { shipmentOwnerOf } from "../_lib/owner";
+import { cleanMrn, mrnMissing } from "../_lib/customsMrn";
 import { OwnerCell } from "./OwnerCell";
 import { BTN, BTN_PRIMARY, EMPTY, LABEL_TEXT, REF } from "@/styles/ui";
 
@@ -38,10 +39,7 @@ const tint = (column: string, value: string) => {
   const bg = getCellConditionalStyle(column, value, {})?.backgroundColor;
   return bg ? { style: { backgroundImage: `linear-gradient(${bg}, ${bg})` } } : {};
 };
-// Same rule as the server's "Need attention": an MRN is only missing on outgoing cargo
-// (výdej, outbound) whose customs status is not cleared yet and that has not left; anywhere else no MRN is fine.
-const mrnMissing = (r: GateMovement) =>
-  r.visit === "výdej" && !r.impRelease && !r.gateOut && r.customsStatus !== CUSTOMS_CLEARED && (!r.mrn.trim() || r.mrn === "—");
+const shownMrn = (r: GateMovement) => (cleanMrn(r.mrn) ? r.mrn.trim() : cleanMrn(r.departureMrn) ? r.departureMrn.trim() : "");
 const RELEASE_TEXT_TONE: Record<string, string> = {
   [TERMS.clear]: "font-medium text-emerald-600",
   [TERMS.released]: "font-medium text-emerald-600",
@@ -115,10 +113,11 @@ const COLUMNS: AppGridColumn<GateMovement>[] = [
     title: "MRN",
     width: 170,
    
-    text: (r) => r.mrn,
+    // With no MRN here, the release / departure MRN the cargo leaves under (or the export's copied one).
+    text: (r) => shownMrn(r),
     render: (_, r) =>
-      r.mrn.trim() && r.mrn !== "—" ? (
-        <span className={`${REF} text-slate-700`}>{r.mrn}</span>
+      shownMrn(r) ? (
+        <span className={`${REF} text-slate-700`}>{shownMrn(r)}</span>
       ) : mrnMissing(r) ? (
         <span className="text-red-600 font-medium">missing</span>
       ) : (
@@ -169,7 +168,7 @@ const ARCHIVED_COLUMNS_ALL = [...ARCHIVED_COLUMNS, ...COLUMNS];
 
 // Overview bubbles in the title row, in the same format as the Shipments overview tiles.
 const BUBBLES: { id: BubbleId; label: string; hint: string; danger?: boolean; match: (m: GateMovement) => boolean }[] = [
-  { id: "attention", label: "Need attention", hint: "Outbound: release gates blocked · MRN missing while customs not cleared", danger: true, match: (m) => m.needsAttention },
+  { id: "attention", label: "Need attention", hint: "Outbound: release gates blocked · MRN missing while customs not cleared · Domestic cargo in with its release blocked", danger: true, match: (m) => m.needsAttention },
   { id: "lcl", label: "Consol shipments", hint: "LCL consolidation movements", match: (m) => isLcl(m.operationType) },
   { id: "fcl", label: "FCL shipments", hint: "FCL stuffing · stripping · transload", match: (m) => isFcl(m.operationType) },
 ];
@@ -431,6 +430,8 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
         }
         resetKey={`${archived ? "archived" : ""}|${bubble ?? ""}`}
         onSelectionChange={archived ? undefined : onSelectionChange}
+        // Column filters stay while a record is opened and left (this browser tab; owner decision D10).
+        rememberFilters
       />
 
       {/* A WH release asks who takes the cargo (Owl Council 2, C12): one driver takes the selected records. */}

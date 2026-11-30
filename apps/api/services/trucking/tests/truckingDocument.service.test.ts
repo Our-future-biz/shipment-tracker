@@ -60,7 +60,8 @@ describe("one POD per consignment (decision 13)", () => {
     vi.mocked(truckingDocumentBucket.upload).mockClear();
     await expect(truckingDocumentService.upload(user, c.id, { kind: "POD", fileName: "pod2.pdf", fileBase64: PDF })).rejects.toMatchObject({
       code: "failed_precondition",
-      message: expect.stringContaining("A manager can replace it"),
+      // The refusal points at the manager's "Replace POD…" on the Documents tab (T5a).
+      message: "This consignment already has a POD. A manager replaces it with „Replace POD…“ on the Documents tab.",
     });
     expect(truckingDocumentBucket.upload).not.toHaveBeenCalled();
     await truckingDocumentService.upload(user, c.id, { kind: "CMR", fileName: "cmr.pdf", fileBase64: PDF });

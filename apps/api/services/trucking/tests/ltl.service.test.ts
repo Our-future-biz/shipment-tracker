@@ -693,6 +693,21 @@ describe("a partner's delivery", () => {
     });
   });
 
+  it("once given, a manager re-prices it from the tariff with the reason sent beside the price (T8a)", async () => {
+    const a = await ltl({ lastMileOf: "PARTNER" });
+    const leg = legOf(a.id, "DELIVERY");
+    await ltlService.legPartner(user, leg.id, { haulierCustomerId: HAULIER2, depotSiteId: null, price: manual(500) });
+    // A tariff price carries no reason of its own: without the request's reason it is refused.
+    await expect(ltlService.legPartner(manager, leg.id, { haulierCustomerId: HAULIER2, depotSiteId: null, price: { source: "TARIFF" } })).rejects.toMatchObject({ code: "invalid_argument" });
+    await ltlService.legPartner(manager, leg.id, { haulierCustomerId: HAULIER2, depotSiteId: null, price: { source: "TARIFF" }, reason: "the tariff price was agreed after all" });
+    expect(store.ltlLegs.find((l) => l.id === leg.id)!.buy).toMatchObject({ source: "TARIFF" });
+    expect(eventsOf("partner_delivery_set").at(-1)!.payload).toMatchObject({ reason: "the tariff price was agreed after all", facts: { afterOrder: true } });
+    // An agreed price keeps its own "why not the tariff"; the change's reason is the one sent beside it.
+    await ltlService.legPartner(manager, leg.id, { haulierCustomerId: HAULIER2, depotSiteId: null, price: manual(700), reason: "waiting time agreed" });
+    expect(eventsOf("partner_delivery_set").at(-1)!.payload).toMatchObject({ reason: "waiting time agreed" });
+    expect(store.ltlLegs.find((l) => l.id === leg.id)!.buy).toMatchObject({ source: "MANUAL", total: 700, overrideReason: "spot deal" });
+  });
+
   it("after the delivery only its price may change, by a manager (same partner and depot)", async () => {
     const a = await ltl({ lastMileOf: "PARTNER" });
     const leg = legOf(a.id, "DELIVERY");

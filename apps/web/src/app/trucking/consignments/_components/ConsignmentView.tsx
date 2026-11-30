@@ -9,7 +9,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { businessToday, businessDateTime } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { useTruckingSettings } from "@/hooks/useTrucking";
-import { useConsignment, useConsignmentDocuments, useTrip, type ConsignmentDetail, type DocumentUpload, type Leg, type PodCheckInput, type StampKind } from "@/hooks/useTruckingConsignments";
+import { useConsignment, useConsignmentDocuments, useTrip, type ConsignmentDetail, type DocumentUpload, type Leg, type PodCheckInput, type StampKind, type TruckingDocument } from "@/hooks/useTruckingConsignments";
 import { useConsignmentControl, type DeliveryException } from "@/hooks/useTruckingControl";
 import { useInternalCharges } from "@/hooks/useTruckingMoney";
 import { Badge } from "@/components/Badge";
@@ -22,7 +22,8 @@ import { CONSIGNMENT_STATUS_CHIP, STAMP_LABELS, consignmentActions, haulierHitTe
 import { isExceptionOpen, offersHaulierExtra } from "../../_lib/exceptions";
 import { consignmentInternalAmount, monthOf } from "../../_lib/internalBilling";
 import { podWait } from "../../_lib/podMissing";
-import { POD_TO_CHECK_PREFIX, hubNotedDamage, podCheckText } from "../../_lib/podCheck";
+import { POD_TO_CHECK_PREFIX, haulierPodWord, hubNotedDamage, podCheckText } from "../../_lib/podCheck";
+import { replacePodCheckOffered } from "../../_lib/podReplace";
 import { waitingFreeOf } from "../../_lib/settings";
 import { TERMS } from "../../_lib/glossary";
 import { isTruckingManager, managerOnlyReason } from "../../_lib/roles";
@@ -55,6 +56,7 @@ import { PartnerLegModal } from "./PartnerLegModal";
 import { PlanTripModal } from "./PlanTripModal";
 import { HaulierExtraModal } from "./HaulierExtraModal";
 import { PodCheckModal } from "./PodCheckModal";
+import { PodReplaceModal } from "./PodReplaceModal";
 import { StampModal } from "./StampModal";
 import { StopTimesModal } from "./StopTimesModal";
 import { BackLink } from "@/components/BackLink";
@@ -70,6 +72,7 @@ type Dialog =
   | { kind: "void"; stamp: StampKind }
   | { kind: "upload" }
   | { kind: "checkPod" }
+  | { kind: "replacePod"; pod: TruckingDocument }
   | { kind: "cancel" }
   | { kind: "return" }
   | { kind: "undoReturn" }
@@ -108,7 +111,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const { settings } = useTruckingSettings();
   const { consignment: c, isLoading, error, update, cancel, returnToSender, undoReturn, stopTimes, approveMargin, promiseTold, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
   const { trip } = useTrip(c?.tripId ?? null);
-  const { documents, isLoading: docsLoading, upload } = useConsignmentDocuments(consignmentId);
+  const { documents, isLoading: docsLoading, upload, replacePod } = useConsignmentDocuments(consignmentId);
   const [tab, setTab] = useUrlParam<Tab>("tab", TABS, "overview");
   const [dialog, setDialog] = useState<Dialog>(null);
   const [tripDialog, setTripDialog] = useState<TripDialog>(null);
@@ -390,7 +393,16 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
             </div>
           ))}
         {tab === "exceptions" && <ConsignmentExceptionsTab c={c} manager={isTruckingManager(user)} onCreate={() => setDialog({ kind: "exceptionCreate" })} onAction={handleExceptionAction} />}
-        {tab === "documents" && <ConsignmentDocumentsTab c={c} documents={documents} isLoading={docsLoading} onUpload={() => setDialog({ kind: "upload" })} />}
+        {tab === "documents" && (
+          <ConsignmentDocumentsTab
+            c={c}
+            documents={documents}
+            isLoading={docsLoading}
+            onUpload={() => setDialog({ kind: "upload" })}
+            manager={isTruckingManager(user)}
+            onReplacePod={(pod) => setDialog({ kind: "replacePod", pod })}
+          />
+        )}
         {tab === "history" && (
           <section className={`${CARD} p-4`}>
             <TruckingSendAgain consignmentId={c.id} manager={isTruckingManager(user)} />
@@ -426,6 +438,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
           kind={dialog.stamp}
           note={dialog.stamp === "podReceived" && !hasPod ? "No POD document is uploaded: as a manager you stamp it without one, and say why (logged). The haulier's invoice then waits for a manager." : undefined}
           noPodFile={dialog.stamp === "podReceived" && !hasPod}
+          haulierPod={dialog.stamp === "podReceived" ? haulierPodWord(podDoc) : null}
           hubDamage={dialog.stamp === "podReceived" && hubDamage}
           haulierHit={haulierHitText(c.needsAttention)}
           manager={c.permissions.canVoidStamp}
@@ -458,6 +471,20 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
       )}
       {dialog?.kind === "checkPod" && (
         <PodCheckModal consignmentRef={c.ref} jobNumber={c.jobNumber} pod={podDoc} hubDamage={hubDamage} delivered={c.stamps.delivered ?? null} onClose={close} onSubmit={doCheckPod} />
+      )}
+      {dialog?.kind === "replacePod" && (
+        <PodReplaceModal
+          consignmentRef={c.ref}
+          pod={dialog.pod}
+          checkOffered={replacePodCheckOffered(c)}
+          hubDamage={hubDamage}
+          onClose={close}
+          onSubmit={(req) =>
+            replacePod({ docId: dialog.pod.id, ...req })
+              .then(() => toast.success(req.podCheck ? "POD replaced and checked" : c.podCheck ? "POD replaced — the check was taken back: check the new POD" : "POD replaced"))
+              .catch(fail("Could not replace the POD"))
+          }
+        />
       )}
       {dialog?.kind === "cancel" && (
         <TruckingTextModal

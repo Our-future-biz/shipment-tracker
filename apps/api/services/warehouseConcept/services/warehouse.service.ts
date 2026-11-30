@@ -13,7 +13,7 @@ import { pickedUserFromRequest } from "./pickedUser";
 import { companyUsers } from "../../../lib/companyUsers";
 import { tellOperations, type ComparedWith } from "../../../lib/operationsNotice";
 import { settingsService } from "./settings.service";
-import { remeasureTotals } from "./remeasure";
+import { informRefusal, remeasureTotals } from "./remeasure";
 import { inputMessage } from "./inputError";
 import type { NewWarehouseTaskRecord, WarehouseTaskRecord } from "../schemas/warehouseTask.schema";
 import type { WarehouseSectionRecord } from "../schemas/warehouseSection.schema";
@@ -122,6 +122,9 @@ async function tellAboutLines(shipmentId: string, data: unknown, comparedWith: C
   } catch (err) {
     throw APIError.failedPrecondition(`The remeasured lines cannot be read: ${inputMessage(err, "they cannot be read")} — correct them first`);
   }
+  // No saved lines: nothing to tell (owner decision D12) - nothing is posted or recorded.
+  const refusal = informRefusal(t);
+  if (refusal) throw APIError.failedPrecondition(refusal);
   // The company's tolerance goes with the notice: the shipment's side judges it as this screen did.
   return tellOperations(shipmentId, { colli: t.pieces, weightKg: t.weightKg, volumeCbm: t.cbm }, comparedWith, "warehouseConcept", note, await settingsService.tolerance(companyId));
 }

@@ -66,6 +66,28 @@ async function syncLine(tx: Tx, id: string, companyId: string, released: boolean
     .where(and(eq(t.id, id), eq(t.companyId, companyId)));
 }
 
+/**
+ * A restore (gateAdmin.restore, owner decision D5): the exceptions its archive closed are opened
+ * again, and the "No open exceptions" line set from what is open now, in the restore's transaction.
+ * The shipment's chat is not told again. A record that has no exceptions line and none reopened is
+ * left as it is (syncLine would add the line).
+ */
+export async function reopenAfterRestoreInTx(
+  tx: Tx,
+  m: { id: string; impRelease: Date | null; releaseGates: GateReleaseLine[] },
+  companyId: string,
+  since: Date,
+  by: string,
+): Promise<number> {
+  const reopened = await gateExceptionRepository.reopenClosedByArchive(tx, m.id, companyId, since);
+  if (!reopened && !m.releaseGates.some((g) => g.g === EXCEPTION_GATE)) return 0;
+  const events: GateEvent[] = reopened
+    ? [{ kind: "exceptionReopened", label: `${reopened === 1 ? "Exception" : `${reopened} exceptions`} open again — the archive had closed ${reopened === 1 ? "it" : "them"}`, at: new Date().toISOString(), by }]
+    : [];
+  await syncLine(tx, m.id, companyId, !!m.impRelease, events, by);
+  return reopened;
+}
+
 export interface OpenExceptionFields {
   type: string;
   pieces: number;

@@ -486,3 +486,13 @@ export const reasonsBesideNotices = (c: Pick<ConsignmentDetail, "needsAttention"
   const notices = new Set(c.notices.map((n) => n.text));
   return c.needsAttention.filter((r) => !notices.has(r));
 };
+
+/**
+ * What the Consignments list says when it shows none: a search with no hits is not an empty
+ * worklist. `search` is the term the server searched for.
+ */
+export const consignmentsEmptyText = (q: { filtered: boolean; search: string }): string => {
+  if (q.search) return "No consignment matches this search.";
+  if (q.filtered) return "No consignments match this filter.";
+  return "No consignments yet. Create one from a job, a quote or as a new domestic order.";
+};

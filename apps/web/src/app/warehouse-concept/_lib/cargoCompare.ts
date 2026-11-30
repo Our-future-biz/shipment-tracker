@@ -181,3 +181,23 @@ export function reweighVariance(weighedKg: number | null | undefined, declaredKg
   const p = (weighedKg - declaredKg) / declaredKg;
   return { pct: Math.round(p * 10_000) / 10_000, flagged: Math.abs(p) > pct + 1e-9 };
 }
+
+/**
+ * The saved remeasurement changed the chargeable W/M beyond the company's tolerance (owner decision
+ * D11): only then is the remeasurement asked to be sent. A change within the tolerance is no change
+ * (4.00 → 4.03 at 5 %), as everywhere else on the screen.
+ */
+export function wmChanged(reference: CargoTotals | null, saved: CargoTotals | null, { pct = TOLERANCE }: { pct?: number } = {}): boolean {
+  return !!reference && !!saved && variance(reference, saved, { pct }).wm;
+}
+
+export const SAVE_LINES_FIRST = "Save remeasured lines first";
+
+/**
+ * Why Inform Operations cannot be pressed now, or null: Operations are told the SAVED lines, so not
+ * while others are typed, and not with none saved (owner decision D12: it posted "— colli · — kg · — CBM").
+ */
+export function informBlocked({ linesUnsaved, savedLines }: { linesUnsaved: boolean; savedLines: number }): string | null {
+  if (linesUnsaved) return "Save the lines first — Operations are told the saved figures";
+  return savedLines > 0 ? null : SAVE_LINES_FIRST;
+}

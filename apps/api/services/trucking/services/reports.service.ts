@@ -16,6 +16,7 @@ import { coverageGapItem } from "../lib/rateGaps";
 import { findZone } from "../lib/rateEngine";
 import { assess, toProfile } from "./haulier.service";
 import { eurRate } from "./rate.service";
+import { screeningsOf } from "./screeningRead";
 import { settingsService } from "./settings.service";
 import { haulierClaims } from "../lib/haulierClaims";
 
@@ -170,14 +171,19 @@ class ReportsService {
     return (postcode) => (version ? (findZone(version.input.zones, postcode)?.code ?? null) : null);
   }
 
-  /** Names (Customer Database) and current status (profile) of the hauliers. */
+  /** Names (Customer Database) and current status (profile and sanctions screening) of the hauliers. */
   private async hauliers(companyId: string, ids: string[], today: string): Promise<{ names: Map<string, string>; statuses: Map<string, HaulierStatus> }> {
     if (!ids.length) return { names: new Map(), statuses: new Map() };
-    const [{ hauliers }, profiles] = await Promise.all([customers._internalHaulierList({ ids }), haulierRepository.findMany(companyId, ids)]);
+    const [{ hauliers }, profiles, screenings] = await Promise.all([
+      customers._internalHaulierList({ ids }),
+      haulierRepository.findMany(companyId, ids),
+      screeningsOf(ids),
+    ]);
     const profileOf = new Map(profiles.map((p) => [p.profile.customerId, toProfile(p)]));
     return {
       names: new Map(hauliers.map((h) => [h.id, h.companyName])),
-      statuses: new Map(ids.map((id) => [id, assess(profileOf.get(id) ?? null, today).status])),
+      // With the sanctions screening, as the Hauliers tab judges them: a match shows blocked here too.
+      statuses: new Map(ids.map((id) => [id, assess(profileOf.get(id) ?? null, today, screenings.get(id)).status])),
     };
   }
 

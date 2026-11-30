@@ -4,7 +4,7 @@ import { truckingConsignmentTable, truckingTripTable } from "../schemas/trucking
 import { truckingEventTable, type TruckingEventPayload } from "../schemas/truckingEvent.schema";
 import { truckingOutboxTable } from "../schemas/truckingOutbox.schema";
 import { truckingPortalSessionTable } from "../schemas/portal.schema";
-import { truckingSettingsTable } from "../schemas/truckingSettings.schema";
+import { truckingRetentionRunTable } from "../schemas/truckingSettings.schema";
 import type { RetentionRun } from "../interfaces/interfaces";
 import type { AvizaceRecord } from "../interfaces/avizace.interfaces";
 import type { ReturnRecord, Stop } from "../interfaces/interfaces";
@@ -14,7 +14,7 @@ const t = truckingTripTable;
 const e = truckingEventTable;
 const o = truckingOutboxTable;
 const ps = truckingPortalSessionTable;
-const st = truckingSettingsTable;
+const rr = truckingRetentionRunTable;
 
 export interface ContactRow {
   id: string;
@@ -173,12 +173,16 @@ class RetentionRepository {
     return rows.length;
   }
 
-  /** The run recorded on the company's settings (not a settings save: the version stays). */
+  /** The company's run, in its own table: never on the settings row, whose updatedAt and version mean a manager's save. */
   async recordRun(companyId: string, run: RetentionRun): Promise<void> {
-    await db
-      .update(st)
-      .set({ retentionRun: run })
-      .where(and(eq(st.companyId, companyId), isNull(st.deletedAt)));
+    const lastRunAt = new Date(run.at);
+    await db.insert(rr).values({ companyId, lastRunAt, run }).onConflictDoUpdate({ target: rr.companyId, set: { lastRunAt, run } });
+  }
+
+  /** The company's last run as recorded in its own table (runs before it are on the settings row). */
+  async lastRun(companyId: string): Promise<RetentionRun | null> {
+    const [row] = await db.select({ run: rr.run }).from(rr).where(eq(rr.companyId, companyId));
+    return row?.run ?? null;
   }
 }
 

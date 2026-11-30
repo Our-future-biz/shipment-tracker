@@ -19,7 +19,12 @@ export const INVOICE_STATUS_CHIP: Record<HaulierInvoiceStatus, StatusChip> = {
   REJECTED: { label: "Rejected", tone: "r", hint: "Rejected by a manager, with a reason" },
 };
 
-export const INVOICE_STATUS_ORDER: HaulierInvoiceStatus[] = ["BLOCKED", "NEEDS_APPROVAL", "DRAFT", "MATCHED", "APPROVED", "REJECTED"];
+/**
+ * The statuses an invoice is listed and filtered by. Draft and Matched are left out: nothing sets
+ * Matched (an exact match is approved or held), and a Draft needs an invoice without lines, which
+ * the form refuses. The database still allows both.
+ */
+export const INVOICE_STATUS_ORDER: HaulierInvoiceStatus[] = ["BLOCKED", "NEEDS_APPROVAL", "APPROVED", "REJECTED"];
 
 export const TARGET_KIND_LABELS: Record<InvoiceCandidate["kind"], string> = { TRIP: "Trip", PARTNER_LEG: "Partner delivery" };
 
@@ -32,6 +37,23 @@ export function differenceText(difference: number, currency: string): string {
   const d = round2(difference);
   if (d === 0) return "Exact";
   return `${d > 0 ? "+" : ""}${formatMoney(d, currency)}`;
+}
+
+/**
+ * The banner of an invoice waiting for a manager. A total that matches while the lines do not is
+ * said so (as the server's match: a line off by more than its rounding - 1 CZK on a line priced in
+ * EUR - or a net total that is not the sum of the lines), never "Not an exact match: Exact".
+ */
+export function approvalBannerText(inv: Pick<HaulierInvoice, "difference" | "currency" | "totalNet" | "lines">): string {
+  const decide = "a manager approves it with a reason, or rejects it.";
+  if (round2(inv.difference) !== 0) return `Not an exact match: ${differenceText(inv.difference, inv.currency)} — ${decide}`;
+  const off = inv.lines
+    .filter((l) => Math.abs(round2(l.difference)) > (l.price ? 1 : 0))
+    .map((l) => `${l.target.ref} ${differenceText(l.difference, l.currency)}`);
+  const sum = round2(inv.lines.reduce((a, l) => a + l.invoiced, 0));
+  if (round2(inv.totalNet) !== sum) off.push(`the net total is not the sum of the lines (${formatMoney(sum, inv.currency)})`);
+  if (off.length) return `The total matches but the lines do not: ${off.join("; ")} — ${decide}`;
+  return "An exact match, held for a manager — approve it with a reason, or reject it.";
 }
 
 export interface EntryLine {

@@ -28,6 +28,7 @@ import {
 import { ConsignmentFormFields } from "./ConsignmentFormFields";
 import { TruckingCustomerSelect } from "./TruckingCustomerSelect";
 import { TruckingField } from "./TruckingField";
+import { sentence } from "../_lib/format";
 
 interface ConsignmentCreateModalProps {
   /** A job to book on (Shipments → Trucking → Order trucking): the source is fixed to it. */
@@ -135,7 +136,7 @@ export const ConsignmentCreateModal = ({ shipment, onClose, onCreated }: Consign
       onCreated(c.id);
       onClose();
     } catch (e) {
-      setRefusal({ form, text: `Not created — ${apiErrorMessage(e)}.` });
+      setRefusal({ form, text: `Not created — ${sentence(apiErrorMessage(e))}` });
     }
   };
 

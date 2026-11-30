@@ -1047,7 +1047,7 @@ class HaulierInvoiceService {
           },
           this.lineValues(resolved),
         );
-        await this.event(tx, companyId, actor, by, "haulier_invoice_entered", saved.invoice, `Haulier invoice ${saved.invoice.invoiceNumber} entered: ${statusText(saved.invoice)}`);
+        await this.event(tx, companyId, actor, by, "haulier_invoice_entered", saved.invoice, `Haulier invoice ${saved.invoice.invoiceNumber} entered: ${statusText(saved.invoice, match.mismatches)}`);
         const owed = approved ? await this.writeReal(tx, companyId, plans, saved.lines) : [];
         if (approved) await this.event(tx, companyId, actor, by, "haulier_invoice_approved", saved.invoice, `Haulier invoice ${saved.invoice.invoiceNumber} approved automatically (exact match)`, AUTO_REASON);
         return { saved, owed };
@@ -1130,7 +1130,7 @@ class HaulierInvoiceService {
         });
         if (!row) throw APIError.aborted(INVOICE_CONFLICT);
         const lines = await haulierInvoiceRepository.replaceLines(tx, companyId, row.id, this.lineValues(resolved));
-        await this.event(tx, companyId, actor, by, "haulier_invoice_updated", row, `Haulier invoice ${row.invoiceNumber} changed: ${statusText(row)}`);
+        await this.event(tx, companyId, actor, by, "haulier_invoice_updated", row, `Haulier invoice ${row.invoiceNumber} changed: ${statusText(row, match.mismatches)}`);
         if (!approved) return [];
         const owed = await this.writeReal(tx, companyId, plans, lines);
         await this.event(tx, companyId, actor, by, "haulier_invoice_approved", row, `Haulier invoice ${row.invoiceNumber} approved automatically (exact match)`, AUTO_REASON);
@@ -1617,7 +1617,7 @@ class HaulierInvoiceService {
             if (!updated) throw APIError.aborted(INVOICE_CONFLICT);
             row = updated;
             lines = await haulierInvoiceRepository.replaceLines(tx, companyId, row.id, this.creditLineValues(resolved, o.currency));
-            await this.event(tx, companyId, actor, by, "haulier_invoice_updated", row, `Credit note ${row.invoiceNumber} to invoice ${o.invoiceNumber} changed: ${statusText(row)}`);
+            await this.event(tx, companyId, actor, by, "haulier_invoice_updated", row, `Credit note ${row.invoiceNumber} to invoice ${o.invoiceNumber} changed: ${statusText(row, match.mismatches)}`);
           } else {
             const saved = await haulierInvoiceRepository.insert(
               tx,
@@ -1638,7 +1638,7 @@ class HaulierInvoiceService {
             );
             row = saved.invoice;
             lines = saved.lines;
-            await this.event(tx, companyId, actor, by, "haulier_invoice_entered", row, `Credit note ${row.invoiceNumber} to invoice ${o.invoiceNumber} entered: ${statusText(row)}`);
+            await this.event(tx, companyId, actor, by, "haulier_invoice_entered", row, `Credit note ${row.invoiceNumber} to invoice ${o.invoiceNumber} entered: ${statusText(row, match.mismatches)}`);
           }
           if (!approved || !plan) return { id: row.id, owed: [] as string[] };
           const owed = await this.writeCredit(tx, companyId, plan, lines);
@@ -1869,16 +1869,21 @@ class HaulierInvoiceService {
   }
 }
 
-/** The status in words for the history. */
-function statusText(r: Pick<TruckingHaulierInvoiceRecord, "status" | "difference" | "currency" | "blockReasons" | "holdReasons">): string {
+/**
+ * The status in words for the history. `mismatches`: the match's (matchInvoice) - a total that matches
+ * while the lines do not is said so, never "difference 0.00".
+ */
+export function statusText(r: Pick<TruckingHaulierInvoiceRecord, "status" | "difference" | "currency" | "blockReasons" | "holdReasons">, mismatches: string[] = []): string {
+  const also = r.holdReasons?.length ? ` (also: ${r.holdReasons.join("; ")})` : "";
   switch (r.status) {
     case "APPROVED":
       return "exact match";
     case "BLOCKED":
       return `blocked - ${r.blockReasons.join("; ")}`;
     case "NEEDS_APPROVAL":
+      if (r.difference === 0 && mismatches.length) return `the total matches but the lines do not: ${mismatches.join("; ")} - needs a manager's approval${also}`;
       if (r.difference === 0 && r.holdReasons?.length) return `exact match held for a manager's approval - ${r.holdReasons.join("; ")}`;
-      return `difference ${r.difference.toFixed(2)} ${r.currency}, needs a manager's approval${r.holdReasons?.length ? ` (also: ${r.holdReasons.join("; ")})` : ""}`;
+      return `difference ${r.difference.toFixed(2)} ${r.currency}, needs a manager's approval${also}`;
     default:
       return r.status.toLowerCase();
   }

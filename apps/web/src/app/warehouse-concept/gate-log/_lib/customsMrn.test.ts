@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanMrn, customsChangeNeedsManager, hasDepartureMrn, mrnCheckCharOk, mrnCopiedFromShipment, mrnProblem, MRN_HINT, validMrn } from "./customsMrn";
+import { cleanMrn, customsChangeNeedsManager, departureMrnReadOnly, hasDepartureMrn, mrnCheckCharOk, mrnCopiedFromShipment, mrnMissing, mrnProblem, MRN_HINT, showsDepartureMrn, validMrn } from "./customsMrn";
 
 // Owl Council 2, C1: the web's copy of the server's MRN rules (api overrideCustoms.test.ts holds the same cases).
 
@@ -42,6 +42,46 @@ describe("who changes the customs procedure and a recorded MRN", () => {
     expect(hasDepartureMrn({ visit: "výdej", handling: "Import" })).toBe(true);
     expect(hasDepartureMrn({ visit: "příjem", handling: "Export" })).toBe(false);
     expect(hasDepartureMrn({ visit: "výdej", handling: "Domestic" })).toBe(false);
+  });
+
+  // Owl Council 2 C5: an export position keeps the MRN copied from the shipment in departureMrn - it was never shown.
+  it("shows the departure MRN on an export position, read-only when copied from the shipment", () => {
+    expect(showsDepartureMrn({ visit: "příjem", handling: "Export" })).toBe(true);
+    expect(showsDepartureMrn({ visit: "výdej", handling: "Import" })).toBe(true);
+    expect(showsDepartureMrn({ visit: "příjem", handling: "Import" })).toBe(false);
+    expect(showsDepartureMrn({ visit: "příjem", handling: "Domestic" })).toBe(false);
+    expect(departureMrnReadOnly({ visit: "příjem", handling: "Export", departureMrnBy: "Shipments" })).toBe(true);
+    expect(departureMrnReadOnly({ visit: "příjem", handling: "Export", departureMrnBy: "Jana Nová (Shipments)" })).toBe(true);
+    expect(departureMrnReadOnly({ visit: "příjem", handling: "Export", departureMrnBy: "Eva Clerk" })).toBe(false);
+    // Outbound keeps its own rules (a manager changes a recorded one).
+    expect(departureMrnReadOnly({ visit: "výdej", handling: "Import", departureMrnBy: "Shipments" })).toBe(false);
+  });
+});
+
+// The server's needsAttention MRN rule (api warehouseConcept services/gateMovement.service.ts, overrideCustoms.test.ts cases).
+describe("an MRN missing in the Gate Log", () => {
+  const MRN = "26CZ51000012345678";
+  const t1 = { visit: "výdej", handling: "Import", customsMode: "T1", customsStatus: "Under Customs Clearance", mrn: "", departureMrn: MRN, impRelease: null, gateOut: null };
+  it("is not missing for T1 cargo leaving under a departure MRN typed at the gate", () => {
+    expect(mrnMissing({ ...t1, departureMrnBy: "Eva Clerk" })).toBe(false);
+    expect(mrnMissing({ ...t1, departureMrnBy: "" })).toBe(false);
+  });
+  it("is missing when that MRN was copied from the shipment, or is no MRN", () => {
+    expect(mrnMissing({ ...t1, departureMrnBy: "Shipments" })).toBe(true);
+    expect(mrnMissing({ ...t1, departureMrnBy: "Jana Nová (Shipments)" })).toBe(true);
+    expect(mrnMissing({ ...t1, departureMrn: "T1-77" })).toBe(true);
+    expect(mrnMissing({ ...t1, customsMode: "SCP", departureMrnBy: "Eva Clerk" })).toBe(true);
+  });
+  it("is never missing on incoming, cleared, released, gone or Domestic cargo, nor with an MRN", () => {
+    const none = { ...t1, departureMrn: "" };
+    expect(mrnMissing(none)).toBe(true);
+    expect(mrnMissing({ ...none, visit: "příjem" })).toBe(false);
+    expect(mrnMissing({ ...none, customsStatus: "Customs Cleared/Released" })).toBe(false);
+    expect(mrnMissing({ ...none, impRelease: "2026-11-30T10:00:00Z" })).toBe(false);
+    expect(mrnMissing({ ...none, gateOut: "2026-11-30T10:00:00Z" })).toBe(false);
+    expect(mrnMissing({ ...none, handling: "Domestic" })).toBe(false);
+    expect(mrnMissing({ ...none, mrn: "26CZ00000000000001" })).toBe(false);
+    expect(mrnMissing({ ...none, mrn: "—" })).toBe(true);
   });
 });
 

@@ -17,6 +17,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { isManager } from "@/app/warehouse-concept/gate-log/_lib/gate";
 import { useWarehouseSettings } from "@/hooks/useWarehouseSettings";
 import { pickupAdvice } from "@/app/warehouse-concept/_lib/pickupAdvice";
+import { pinControl } from "@/app/warehouse-concept/_lib/pickupPin";
 
 // The PIN and its fields are written by the server only; this page sends the rows. The server
 // keeps the PIN hidden: it is shown once, in the answer to "Generate PIN", and afterwards only
@@ -72,6 +73,7 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
   const pinSet = !!(section.pin || section.pinCreatedAt || shownPin);
   const pin = shownPin ?? section.pin ?? null;
   const locked = pinSet && (section.pinTries ?? 0) >= MAX_PIN_TRIES;
+  const control = pinControl({ pinSet, readOnly, manager });
   // Rows a Trucking trip filled ("From trip LCZ…") are read-only here and never sent back: the
   // server keeps them as stored. `rows` are the ones people type.
   // What is stored, read fresh on every refetch (Trucking fills trip rows meanwhile). The user's
@@ -144,13 +146,14 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
           <span className={`${KPI_VALUE} tracking-[0.3em]`}>
             {pin ? pin.split("").join(" ") : pinSet ? "• • • • • •" : "– – – – – –"}
           </span>
-          {!pinSet && !readOnly && (
+          {control === "generate" && (
             <Button type="primary" size="small" onClick={generatePin} loading={generate.isPending}>
               Generate PIN
             </Button>
           )}
+          {control === "askManager" && <span className="text-[12px] text-slate-500">A manager makes the PIN</span>}
           {locked && <Badge tone="r">Locked — 3 wrong tries at the gate</Badge>}
-          {pinSet && !readOnly && manager && (
+          {control === "remake" && (
             <Popconfirm
               title="Generate a new PIN?"
               description="The old PIN stops working at once. Give the new PIN to the haulier. Who made it is logged."

@@ -1,6 +1,7 @@
 import type { interfaces } from "@/lib/api/client";
 import type { Tone } from "../gate-log/_lib/gate";
 import { normalizeContainerNumber } from "@/lib/container";
+import { formatNumber } from "@/lib/number";
 
 // One container, many positions (houses): what the container screens work out on the phone or
 // desk before the server answers — which positions may be added, in what order they are offered,
@@ -21,6 +22,27 @@ type Container = interfaces.WarehouseContainerItem;
  * name they were made with ("40' DV"); the server reads them as the type they are.
  */
 export const EQUIPMENT_TYPES = ["20' DC", "40' DC", "40' HC", "45' HQ", "20' RF", "40' HRF", "20' OT", "40' OT", "20' FR", "40' FR"];
+
+/**
+ * The common dry boxes at the default planning share (85 %), for the help texts only: the planning
+ * volume and the cargo weight any box of the type takes. containerPlan.test.ts holds them to the
+ * server's table (apps/api/lib/containerCapacity.ts).
+ */
+export const DRY_BOX_CAPACITY: readonly { type: string; planningCbm: number; kg: number }[] = [
+  { type: "20' DC", planningCbm: 28.1, kg: 26_200 },
+  { type: "40' DC", planningCbm: 57.4, kg: 26_500 },
+  { type: "40' HC", planningCbm: 64.9, kg: 26_200 },
+  { type: "45' HQ", planningCbm: 73.1, kg: 27_700 },
+];
+
+/** How the planning volume is worked out. */
+export const PLANNING_VOLUME_TEXT = "planning volume: inside volume × the planning share set in Co-Loading Settings (85 % unless changed)";
+
+/** "20' DC 28.1 · 40' DC 57.4 · … cbm", or with the weights "20' DC 28.1 cbm / 26,200 kg, …". */
+export const dryBoxCapacityText = (withKg = false): string =>
+  withKg
+    ? DRY_BOX_CAPACITY.map((b) => `${b.type} ${b.planningCbm} cbm / ${b.kg.toLocaleString("en-US")} kg`).join(", ")
+    : `${DRY_BOX_CAPACITY.map((b) => `${b.type} ${b.planningCbm}`).join(" · ")} cbm`;
 
 export type ContainerKind = "import" | "export";
 
@@ -137,6 +159,18 @@ export function liveSailingFacts(c: Pick<Container, "vessel" | "voyage" | "booki
   if (!now) return { vessel: c.vessel, voyage: c.voyage, bookingNumber: c.bookingNumber, changed: { vessel: false, booking: false } };
   const same = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
   return { vessel: now.vessel, voyage: now.voyage, bookingNumber: now.bookingNumber, changed: { vessel: !same(now.vessel, c.vessel) || !same(now.voyage, c.voyage), booking: !same(now.bookingNumber, c.bookingNumber) } };
+}
+
+/** The fill bar's tooltip: volume and weight against the capacity, the capacity in cbm to one decimal as the tile shows it (64.9, not 65). */
+export function fillTip(t: Pick<PlanTotals, "cbm" | "kg" | "capacityCbm" | "capacityKg" | "fillCbmPct" | "fillKgPct" | "overCapacity">): string {
+  const nf = (v: number, d = 0) => formatNumber(v, d, "—");
+  return [
+    t.capacityCbm ? `Volume ${nf(t.cbm, 2)} of ${nf(t.capacityCbm, 1)} cbm (${t.fillCbmPct ?? 0} %)` : "",
+    t.capacityKg ? `Weight ${nf(t.kg)} of ${nf(t.capacityKg)} kg (${t.fillKgPct ?? 0} %)` : "",
+    t.overCapacity ? "Over capacity" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** The fuller of volume and weight (what the fill bar shows); null without a known capacity. */

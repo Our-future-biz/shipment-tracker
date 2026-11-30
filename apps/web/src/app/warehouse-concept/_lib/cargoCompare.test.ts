@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copiedCargoFigures, declaredTotals, EMPTY_LINE, lineInvalid, linesTotals, parseLines, pctText, reweighVariance, serializeLines, toNum, variance, wm } from "./cargoCompare";
+import { copiedCargoFigures, declaredTotals, EMPTY_LINE, informBlocked, lineInvalid, linesTotals, parseLines, pctText, reweighVariance, serializeLines, toNum, variance, wm, wmChanged } from "./cargoCompare";
 
 const line = (pieces: string, l: string, w: string, h: string, kg: string) => ({ pieces, lengthCm: l, widthCm: w, heightCm: h, weightPerPcKg: kg });
 
@@ -113,5 +113,26 @@ describe("re-weigh against the declared weight", () => {
     expect(reweighVariance(1000, null)).toEqual({ pct: null, flagged: false });
     expect(reweighVariance(null, 1000)).toEqual({ pct: null, flagged: false });
     expect(reweighVariance(1000, 0)).toEqual({ pct: null, flagged: false });
+  });
+});
+
+// Owner decision D11: "W/M changed — send the remeasurement" asked for a 0.03 change; the tolerance decides.
+describe("the W/M changed prompt", () => {
+  const t = (cbm: number) => ({ pieces: 1, kg: 100, cbm });
+  it("is asked only outside the tolerance", () => {
+    expect(wmChanged(t(4), t(4.03), { pct: 0.05 })).toBe(false);
+    expect(wmChanged(t(4), t(4.3), { pct: 0.05 })).toBe(true);
+    expect(wmChanged(t(4), t(4.3), { pct: 0.1 })).toBe(false);
+    expect(wmChanged(null, t(4.3))).toBe(false);
+    expect(wmChanged(t(4), null)).toBe(false);
+  });
+});
+
+// Owner decision D12: Inform Operations with only a flagged re-weigh and no saved lines told "— colli · — kg · — CBM".
+describe("Inform Operations", () => {
+  it("waits for saved lines, and for typed ones to be saved", () => {
+    expect(informBlocked({ linesUnsaved: false, savedLines: 0 })).toBe("Save remeasured lines first");
+    expect(informBlocked({ linesUnsaved: true, savedLines: 2 })).toBe("Save the lines first — Operations are told the saved figures");
+    expect(informBlocked({ linesUnsaved: false, savedLines: 1 })).toBeNull();
   });
 });

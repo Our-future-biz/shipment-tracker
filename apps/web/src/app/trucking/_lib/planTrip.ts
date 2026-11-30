@@ -81,3 +81,23 @@ export function takenOffBy(list: readonly TakenOff[]): Map<string, TakenOff> {
  */
 export const firstOffered = (candidateIds: readonly (string | null)[], takenOff: ReadonlyMap<string, unknown>): string | null =>
   candidateIds.find((id): id is string => !!id && !takenOff.has(id)) ?? null;
+
+/** The choice "Another haulier at an agreed price" in Plan trip. */
+export const AGREED = "__agreed__";
+
+/**
+ * Whether Plan trip asks the buy tariffs at all: they price CZ postcodes only (the server offers no
+ * candidate for another country), and a 5-digit foreign postcode (DE 10115) would be priced as a Czech one.
+ */
+export const tariffsPriceLane = (c: { pickup: { country: string }; delivery: { country: string } }): boolean => c.pickup.country === "CZ" && c.delivery.country === "CZ";
+
+/**
+ * The choice Plan trip starts on: the user's own, else the haulier offered, else the agreed price once
+ * the tariffs answered with none, could not be read (a foreign postcode that is not 5 digits) or were
+ * not asked (a lane outside CZ); null only while they are still being read.
+ */
+export function planPicked(o: { choice: string | null; offered: string | null; candidates: number; result: boolean; error: boolean; asked: boolean }): string | null {
+  if (o.choice !== null) return o.choice;
+  if (o.candidates) return o.offered;
+  return o.result || o.error || !o.asked ? AGREED : null;
+}

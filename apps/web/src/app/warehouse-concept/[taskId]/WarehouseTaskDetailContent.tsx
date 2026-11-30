@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Button, Spin } from "antd";
-import { useGateLog, useRepairMissingGate } from "@/hooks/useGateLog";
+import { useGateLog, useGateMovementByTask, useRepairMissingGate } from "@/hooks/useGateLog";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast";
 import { LINK } from "@/styles/ui";
@@ -15,11 +15,11 @@ import { errorMessage, isManager } from "../gate-log/_lib/gate";
 export function WarehouseTaskDetailContent() {
   const { taskId } = useParams<{ taskId: string }>();
   const router = useRouter();
-  // The live list first; a position whose cargo left long ago is looked up among all records (T4).
+  // The live list first; a position whose cargo left long ago (T4) or whose record is archived is read by its position.
   const live = useGateLog();
   const liveId = live.movements.find((x) => x.warehouseTaskId === taskId)?.id;
-  const older = useGateLog({ all: true, enabled: !live.isLoading && !live.isError && !liveId });
-  const movementId = liveId ?? older.movements.find((x) => x.warehouseTaskId === taskId)?.id;
+  const older = useGateMovementByTask(taskId, !live.isLoading && !live.isError && !liveId);
+  const movementId = liveId ?? older.movement?.id;
   const isLoading = live.isLoading || (!liveId && older.isLoading);
   const isError = live.isError || (!liveId && older.isError);
   const { user } = useAuth();

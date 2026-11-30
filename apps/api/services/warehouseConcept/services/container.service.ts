@@ -60,6 +60,7 @@ import {
   GATE_OUT_OVERRIDE_NOTICE,
   gateOutMissingFor,
   gateOutRefusal,
+  hasTransitMrn,
   isCustomsUnloadHow,
   papersSealOf,
   sailingIssues,
@@ -787,8 +788,8 @@ class ContainerService {
           // supervisor override does not skip it: it is a customs control, and an override never
           // clears Customs (Q18 (b)).
           const regime = customsRegime(m);
-          if ((regime === "Transit T1" || regime === "Temporary storage") && (!m.mrn.trim() || m.mrn.trim() === "—")) {
-            throw APIError.failedPrecondition(`${ref(m)} is under customs control (${regime === "Transit T1" ? "T1 transit" : "temporary storage"}) with no MRN — record the transit document on the position before the container leaves`);
+          if ((regime === "Transit T1" || regime === "Temporary storage") && !hasTransitMrn(m)) {
+            throw APIError.failedPrecondition(`${ref(m)} is under customs control (${regime === "Transit T1" ? "T1 transit" : "temporary storage"}) with no valid transit MRN — record the transit document on the position before the container leaves (an MRN copied from the shipment is not one)`);
           }
         }
         // The VGM sent, and an export MRN and customs clearance for each stuffed house (C13, C5): a
@@ -801,7 +802,7 @@ class ContainerService {
         const issues = [
           ...exportGateOutIssues(
             vgm,
-            stuffed.map((m) => ({ ref: ref(m), handling: m.handling, customsMode: m.customsMode, customsStatus: m.customsStatus, departureMrn: m.departureMrn, mrn: m.mrn })),
+            stuffed.map((m) => ({ ref: ref(m), handling: m.handling, customsMode: m.customsMode, customsStatus: m.customsStatus, departureMrn: m.departureMrn, departureMrnBy: m.departureMrnBy, mrn: m.mrn })),
           ),
           ...offSailing,
         ];

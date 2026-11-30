@@ -26,3 +26,12 @@ export const dash = createElement("span", { className: EMPTY }, "—");
 
 /** "16.10.2026": the day of a stored time on the company's calendar (Prague), whatever the viewer's clock; "" for none. */
 export const pragueDate = (at: string | null | undefined) => formatDate(businessDayOf(at));
+
+/**
+ * A sentence ending in one full stop: the server's message often ends with its own, so
+ * `${message}.` showed "..". Adds the stop only when the text does not end a sentence already.
+ */
+export const sentence = (text: string) => {
+  const t = text.trimEnd();
+  return /[.!?…]$/.test(t) ? t : `${t}.`;
+};

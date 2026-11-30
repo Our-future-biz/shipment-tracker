@@ -390,10 +390,15 @@ describe("POD missing in working days (Trucking's podMissing)", () => {
 });
 
 describe("still in play", () => {
-  it("not cancelled, not Ready to bill; without the POD, or with an exception not closed", () => {
+  it("not cancelled; without the POD, or (with it, or Ready to bill) with an exception not closed", () => {
     expect(inPlay(consignment(), [])).toBe(true);
     expect(inPlay(consignment({ cancelledAt: new Date() }), [])).toBe(false);
-    expect(inPlay(consignment({ podReceivedAt: new Date(), readyToBillAt: new Date() }), [{}])).toBe(false);
+    // Ready to bill: in play only while a delivery exception is open, as the Trucking worklist keeps it (T13).
+    expect(inPlay(consignment({ podReceivedAt: new Date(), readyToBillAt: new Date() }), [{}])).toBe(true);
+    expect(inPlay(consignment({ podReceivedAt: new Date(), readyToBillAt: new Date() }), [])).toBe(false);
+    expect(inPlay(consignment({ readyToBillAt: new Date() }), [])).toBe(false);
+    expect(inPlay(consignment({ podReceivedAt: new Date(), readyToBillAt: new Date() }), undefined)).toBe(false);
+    expect(inPlay(consignment({ podReceivedAt: new Date(), readyToBillAt: new Date(), cancelledAt: new Date() }), [{}])).toBe(false);
     expect(inPlay(consignment({ podReceivedAt: new Date() }), [])).toBe(false);
     expect(inPlay(consignment({ podReceivedAt: new Date() }), [{}])).toBe(true);
     // The exceptions not read: one with its POD is left out, one without stays.

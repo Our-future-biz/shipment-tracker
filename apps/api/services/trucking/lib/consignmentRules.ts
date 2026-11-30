@@ -3,7 +3,7 @@ import { businessDay, businessInstant, businessMinutes, businessTime, isRealYmd 
 import { czechPhoneProblem } from "../../../lib/phone";
 import { chaseNotConfirmed, clockText, isLate, isWorkingDay, noShowFrom, pickupWhen, weekdayDate, type RoadDay } from "../../../lib/roadWork";
 import type { ScreeningRead } from "./haulierScreening";
-import { nextWorkingDay } from "../../../lib/workingDays";
+import { addWorkingDays, nextWorkingDay } from "../../../lib/workingDays";
 import { isUuid } from "../../../lib/uuid";
 import { normaliseCzPostcode } from "./haulierRules";
 import { SERVICE_LEVEL_CODES } from "./settingsRules";
@@ -325,11 +325,14 @@ export const normalisePlate = (v: unknown): string => {
   return s;
 };
 
-/** A Pick-up PIN as typed for printing: digits only, 4 to 8; null when none. Never stored. */
+/**
+ * A Pick-up PIN as typed for printing: digits only, 4 to 6 - the same as the transport order screen and the warehouse
+ * gate's PIN check, so a printed PIN is one the gate takes; null when none. Never stored.
+ */
 export function cleanPin(v: unknown): string | null {
   if (v === null || v === undefined || v === "") return null;
   const pin = typeof v === "string" ? v.trim() : "";
-  if (!/^\d{4,8}$/.test(pin)) throw bad("The Pick-up PIN must be 4 to 8 digits");
+  if (!/^\d{4,6}$/.test(pin)) throw bad("The Pick-up PIN must be 4 to 6 digits");
   return pin;
 }
 
@@ -820,8 +823,14 @@ export const sendAgainText = (changes: readonly string[]) =>
 /** The haulier has the transport order and has not confirmed it (Owl Council 3, R3). */
 export const NOT_CONFIRMED = "Ordered, not confirmed by the haulier";
 
-/** Days after the delivery when a missing POD needs attention. */
-export const POD_OVERDUE_DAYS = 2;
+/** Working days after the delivery when a missing POD shows in "POD missing" and in Needs attention. */
+export const POD_MISSING_WORKING_DAYS = 2;
+
+/** Delivered more than 2 working days before `today` (Prague) and no POD. */
+export function podMissing(c: Pick<ConsignmentFacts, "deliveredAt" | "podReceivedAt" | "cancelledAt">, today: string, extraHolidays: readonly string[] = []): boolean {
+  if (!c.deliveredAt || c.podReceivedAt || c.cancelledAt) return false;
+  return addWorkingDays(businessDay(c.deliveredAt), POD_MISSING_WORKING_DAYS, extraHolidays) < today;
+}
 
 /** An Express fixed date consignment with no agreed day (one booked before it was asked). */
 export const FIXED_DAY_MISSING = "Express fixed date without the agreed delivery day: give it in Edit";
@@ -876,9 +885,8 @@ export function attentionReasons(c: AttentionFacts, today: string, now: Date, ho
   // it, so it is found here before its delivery day (mock council R24, X-4). After the pick-up the
   // day can no longer be given, so it is not asked for then.
   if (c.serviceLevel === "EXP_FIXED" && !c.promisedDate && BEFORE_PICKUP.includes(c.status)) reasons.push(FIXED_DAY_MISSING);
-  if (c.deliveredAt && !c.podReceivedAt && now.getTime() - c.deliveredAt.getTime() > POD_OVERDUE_DAYS * 86_400_000) {
-    reasons.push(`POD missing for more than ${POD_OVERDUE_DAYS} days`);
-  }
+  // The same working-day rule as the POD missing chip, the KPI and Shipments → Managers (a Friday delivery is not missing on Monday).
+  if (podMissing(c, today, holidays)) reasons.push(`POD missing for more than ${POD_MISSING_WORKING_DAYS} working days`);
   // Only when the check is known to be missing (null): a caller that passes no check says nothing of it.
   if (c.podReceivedAt && c.podCheckedAt === null) reasons.push(POD_TO_CHECK);
   return reasons;

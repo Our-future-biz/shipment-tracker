@@ -356,6 +356,19 @@ class GateMovementRepository {
     return row?.id ?? null;
   }
 
+  // The gate record of a task, live or archived: the live one, else the last archived (Remeasurement /
+  // Release reads a position whose cargo left long ago or whose record was archived).
+  async idForTaskAny(taskId: string, companyId: string) {
+    if (!isUuid(taskId)) return null;
+    const [row] = await db
+      .select({ id: gateMovementTable.id })
+      .from(gateMovementTable)
+      .where(and(eq(gateMovementTable.companyId, companyId), eq(gateMovementTable.warehouseTaskId, taskId)))
+      .orderBy(sql`${gateMovementTable.deletedAt} DESC NULLS FIRST`, desc(gateMovementTable.createdAt))
+      .limit(1);
+    return row?.id ?? null;
+  }
+
   // Live gate rows of a task, locked until the transaction ends (so no stamp lands between a
   // check of their stamps and their archiving).
   // (`lock` false: read only, for what must be locked before them.)

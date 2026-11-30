@@ -22,6 +22,7 @@ import { TariffActivateDialog } from "./TariffActivateDialog";
 import { TariffDownloadButton } from "./TariffDownloadButton";
 import { TariffVersionsTable } from "./TariffVersionsTable";
 import { BackLink } from "@/components/BackLink";
+import { sentence } from "../../_lib/format";
 
 /** What the header form edits; the discount may be empty while typing (the save checks it). */
 interface TariffDraft {
@@ -79,7 +80,7 @@ export const TariffView = ({ tariffId }: TariffViewProps) => {
   if (!tariff || !draft) {
     return (
       <div className="p-10 text-center text-slate-500">
-        {isNotFound(error) ? "This tariff does not exist." : `Could not load the tariff: ${apiErrorMessage(error)}.`}{" "}
+        {isNotFound(error) ? "This tariff does not exist." : `Could not load the tariff: ${sentence(apiErrorMessage(error))}`}{" "}
         <Link href="/trucking?tab=tariffs" className={LINK}>
           Back to Tariffs
         </Link>

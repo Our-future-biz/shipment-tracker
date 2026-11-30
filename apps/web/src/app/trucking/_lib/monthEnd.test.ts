@@ -45,13 +45,13 @@ describe("month-end", () => {
 describe("the month-end accrual rows", () => {
   it("names what it counts, LTL runs included", () => {
     expect(accrualScopeText("30.11.2026")).toBe(
-      "Full trucks delivered or cancelled with a charge, LTL pick-up runs, line hauls and delivery runs arrived, and partner deliveries done by 30.11.2026",
+      "Haulier costs done by 30.11.2026: full trucks delivered or cancelled with a charge; LTL delivery runs with every delivery made, pick-up runs with all their cargo in at our gate, line hauls arrived; partner deliveries delivered",
     );
   });
 
   it("shows one booking and its job, or a run's several, and no dangling dot without a job", () => {
     expect(accrualCarriedText({ consignmentRef: "TCZ2026000001", jobNumber: "EXP-123" })).toBe("TCZ2026000001 · EXP-123");
-    expect(accrualCarriedText({ consignmentRef: "TCZ1, TCZ2, TCZ3 +2 more", jobNumber: "EXP-1, EXP-2, EXP-3 +1 more" })).toBe("TCZ1, TCZ2, TCZ3 +2 more · EXP-1, EXP-2, EXP-3 +1 more");
-    expect(accrualCarriedText({ consignmentRef: "TCZ1, TCZ2", jobNumber: "" })).toBe("TCZ1, TCZ2");
+    expect(accrualCarriedText({ consignmentRef: "TCZ1 + 4 more", jobNumber: "EXP-1, EXP-2, EXP-3 + 1 more" })).toBe("TCZ1 + 4 more · EXP-1, EXP-2, EXP-3 + 1 more");
+    expect(accrualCarriedText({ consignmentRef: "TCZ1 + 1 more", jobNumber: "" })).toBe("TCZ1 + 1 more");
   });
 });

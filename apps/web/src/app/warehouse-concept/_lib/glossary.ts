@@ -2,6 +2,8 @@
 // Display only — stored values stay as they are (handling "Import" / "Export" / "Domestic", visit
 // "příjem" / "výdej"), and so do the API fields.
 
+import { dryBoxCapacityText, PLANNING_VOLUME_TEXT } from "./containerPlan";
+
 export const TERMS = {
   warehouseRef: "Warehouse ref",
   jobNo: "Job no.",
@@ -171,7 +173,7 @@ export const GLOSSARY: { term: string; meaning: string; replaces?: string }[] = 
   {
     term: `${TERMS.short} / ${TERMS.notArrived}`,
     meaning:
-      "A house that is not (fully) in the container: recorded at the tally with a reason. It stays in the container's list and is not received. The tally opens a Short exception with the reason as its note (not arrived: every piece; short: the colli missing from the count); voiding the tally resolves it.",
+      "A house that is not (fully) in the container, recorded at the tally with a reason. Short: the house is received with the colli counted (its free time starts, its shipment gets the received date) and the colli that did not come become a Short exception that holds the cargo. Not arrived: the house is not received; a Short exception for every piece holds it. The reason is the exception's note; voiding the tally resolves it.",
   },
   {
     term: TERMS.stuffingPlan,
@@ -185,7 +187,7 @@ export const GLOSSARY: { term: string; meaning: string; replaces?: string }[] = 
   },
   {
     term: TERMS.capacity,
-    meaning: "Usable volume and typical payload of the container type (20' DV 31 cbm / 28 200 kg, 40' DV 66 cbm / 26 700 kg, 40' HC 76 cbm / 26 500 kg, 45' HC 84 cbm / 27 600 kg); fill is the share used by the houses.",
+    meaning: `What the container type takes: its ${PLANNING_VOLUME_TEXT}, and the cargo weight any box of the type takes (at 85 %: ${dryBoxCapacityText(true)}); fill is the share used by the houses.`,
   },
   {
     term: TERMS.lifecycle,

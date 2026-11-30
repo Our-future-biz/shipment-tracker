@@ -33,6 +33,8 @@ describe("a house in a box at the hub, and cargo ready by the lines", () => {
     expect(warehouseStateWords(state({ box: { number: "MSCU6119027", stuffed: true } }))).toBe("Stuffed in MSCU6119027");
     expect(warehouseStateWords(state({ box: { number: "MSCU6119027", stuffed: false } }))).toBe("Planned in MSCU6119027");
     expect(warehouseStateHint(state({ box: { number: "MSCU6119027", stuffed: true } }), when)).toContain("stuffed in container MSCU6119027 - it leaves in that box: take it out there before it is rolled or taken off the sailing");
+    // The words keep the container number's capitals (only the first letter is lowered).
+    expect(warehouseStateHint(state({ box: { number: "MSCU6119027", stuffed: true } }), when)).toMatch(/^Warehouse position WCZ2026000045: stuffed in MSCU6119027 since /);
     // Once it left with the box it is simply released.
     expect(warehouseStateWords(state({ state: "released", box: null }))).toBe("Released");
   });

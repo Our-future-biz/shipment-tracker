@@ -409,11 +409,20 @@ describe("internal charges", () => {
     await consignmentService.voidStamp(manager, c.id, "podReceived", "Wrong consignment");
     const [charge, reversal] = store.internalCharges;
     expect(reversal).toMatchObject({ kind: "ADJUSTMENT", month: "2026-10", amount: -7000, reversesId: charge!.id });
-    expect(costs().at(-1)!.buying).toEqual([expect.objectContaining({ amount: 0 })]);
+    // Reversed to 0 and no statement issued for its months: the job's internal line is removed, no 0 CZK line is left.
+    expect(costs().at(-1)).toMatchObject({ sourceRef: `trucking:internal:${c.id}`, buying: [], selling: [] });
     // Voided twice (after a new POD): only what is not reversed yet is reversed.
     await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN", reason: "Paper CMR kept in the office" });
     await consignmentService.voidStamp(manager, c.id, "podReceived", "Again");
     expect(store.internalCharges.filter((x) => x.reversesId)).toHaveLength(2);
+  });
+
+  it("a charge reversed after its month's statement keeps a 0 CZK line with the statement's number", async () => {
+    const c = await delivered();
+    await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN", reason: "Paper CMR kept in the office" });
+    await internalMonthService.close(manager, "2026-09");
+    await consignmentService.voidStamp(manager, c.id, "podReceived", "Wrong consignment");
+    expect(costs().at(-1)).toMatchObject({ sourceRef: `trucking:internal:${c.id}`, buying: [expect.objectContaining({ amount: 0, invoiceNumber: "ICZ20260001" })] });
   });
 
   it("no valid Internal tariff: recorded at 0 as Not priced", async () => {

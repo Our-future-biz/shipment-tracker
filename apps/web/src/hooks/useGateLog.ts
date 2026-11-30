@@ -33,6 +33,19 @@ export const useGateLog = ({ archived = false, all = false, enabled = true }: { 
 };
 
 /**
+ * The gate record of one position, live or archived, also when the live Gate Log leaves it out (its
+ * cargo left more than 30 days ago, or it is archived). `movement` is null when it has none.
+ */
+export const useGateMovementByTask = (taskId: string | undefined, enabled = true) => {
+  const query = useQuery({
+    queryKey: gateKeys.byTask(taskId),
+    queryFn: () => api.warehouseConcept.gateMovementByTask(taskId!),
+    enabled: !!taskId && enabled,
+  });
+  return { movement: query.data?.movement ?? null, isLoading: query.isLoading, isError: query.isError };
+};
+
+/**
  * Writes a movement the server returned into the cache — its detail and its row in the Gate Log
  * list — without reading the list again (floor mode works from the cached list, also offline).
  */
@@ -360,11 +373,14 @@ export const gateListQuery = {
   queryFn: () => api.warehouseConcept.gateMovementList({}),
 };
 
-/** An unannounced truck recorded at the gate (walk-in). */
+/**
+ * An unannounced truck recorded at the gate (walk-in), from the office or the warehouse phone: In
+ * (brings cargo) or Out (collects), with the plate scanned or typed (owner decisions D3 / D4).
+ */
 export const useCreateWalkIn = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (note: string) => api.warehouseConcept.gateMovementCreate({ walkIn: true, note }),
+    mutationFn: (req: controllers.GateMovementWalkInRequest) => api.warehouseConcept.gateMovementWalkIn(req),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: gateKeys.all }),
   });
 };

@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import type { AccrualSource } from "../lib/monthEnd";
+import { runConsignments, type AccrualSource, type RunConsignment } from "../lib/monthEnd";
 import type { TripCharges, TripExtra } from "../lib/tripCharges";
 import type { PriceSnapshot } from "../interfaces/interfaces";
 import { db } from "../db/db";
@@ -134,9 +134,6 @@ export interface ReportScope {
   /** The claims accepted against the period's trips and partner deliveries, by id, in the price's currency (claimTargets) */
   acceptedClaims?: Record<string, number>;
 }
-
-/** The bookings or jobs of an LTL run on its month-end row: the first three, then how many more ("TCZ1, TCZ2, TCZ3 +2 more"). */
-const namesOf = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3} more` : names.join(", "));
 
 /** At most this many consignments are listed as "PODs still out" at a month-end (Test Council S11-11). */
 export const PODS_OUT_MAX = 500;
@@ -514,7 +511,7 @@ class ReportsRepository {
   /**
    * What the hauliers' costs are not in the books for yet, done by the end of `monthEnd` (a Prague day): full
    * trucks delivered, full trucks cancelled with a cancellation charge (by the day they were cancelled), LTL
-   * pick-up runs, line hauls and delivery runs arrived, partner deliveries delivered. One row each; the price is
+   * pick-up runs, line hauls and delivery runs done (D6), partner deliveries delivered. One row each; the price is
    * worked out by the caller (lib/monthEnd). An LTL run carries several bookings: its row names them, and is internal
    * only when every one of them is billed internally.
    *
@@ -542,21 +539,6 @@ class ReportsRepository {
         AND ((t.cancelled_at IS NULL AND c.cancelled_at IS NULL AND c.delivered_at < ${dayEnd(monthEnd)} AND t.buy IS NOT NULL)
           OR (t.cancelled_at IS NOT NULL AND t.cancelled_at < ${dayEnd(monthEnd)} AND t.charges->>'kind' = 'CANCELLED' AND jsonb_typeof(t.charges->'haulier') = 'object'))
         AND ${noInvoice("TRIP", sql`t.id`)}`);
-    // LTL runs, done once they arrived (lib/ltlRules ltlTripStatus), with the live bookings on their live legs.
-    const runs = await rows(sql`
-      SELECT t.id, t.ref, t.haulier_customer_id, t.haulier_name, t.buy, t.charges, t.extras, t.arrived_at AS done_at,
-        coalesce(b.refs, '{}') AS refs, coalesce(b.jobs, '{}') AS jobs, coalesce(b.shipment_ids, '{}') AS shipment_ids, coalesce(b.internal, false) AS internal,
-        ${invoiceOf("TRIP", sql`t.id`)} AS invoice
-      FROM trucking_trip t
-      LEFT JOIN LATERAL (
-        SELECT array_agg(DISTINCT c.ref ORDER BY c.ref) AS refs, array_agg(DISTINCT c.job_number ORDER BY c.job_number) FILTER (WHERE c.job_number <> '') AS jobs,
-          array_agg(DISTINCT c.shipment_id::text) AS shipment_ids, bool_and(c.internal) AS internal
-        FROM trucking_leg l JOIN trucking_consignment c ON c.id = l.consignment_id AND c.company_id = l.company_id
-        WHERE l.company_id = t.company_id AND l.trip_id = t.id AND l.deleted_at IS NULL AND c.deleted_at IS NULL AND c.cancelled_at IS NULL
-      ) b ON true
-      WHERE t.company_id = ${companyId} AND t.deleted_at IS NULL AND t.kind IN ('PICKUP_RUN', 'LINEHAUL', 'DELIVERY_RUN')
-        AND t.cancelled_at IS NULL AND t.arrived_at < ${dayEnd(monthEnd)} AND t.buy IS NOT NULL
-        AND ${noInvoice("TRIP", sql`t.id`)}`);
     const legs = await rows(sql`
       SELECT l.id, c.ref || ' partner delivery' AS ref, l.haulier_customer_id, l.buy, c.delivered_at AS done_at,
         c.ref AS consignment_ref, c.job_number, c.shipment_id, c.internal,
@@ -565,12 +547,35 @@ class ReportsRepository {
       WHERE l.company_id = ${companyId} AND l.deleted_at IS NULL AND l.kind = 'DELIVERY' AND l.trip_id IS NULL AND l.buy IS NOT NULL
         AND l.haulier_customer_id IS NOT NULL AND c.deleted_at IS NULL AND c.cancelled_at IS NULL AND c.delivered_at < ${dayEnd(monthEnd)}
         AND ${noInvoice("PARTNER_LEG", sql`l.id`)}`);
+    // LTL runs (D6): their hauliers invoice them as trips too, and Accounts Payable leaves every Trucking cost to this
+    // list. Done: a delivery run when its last delivery is delivered; a pick-up run when our warehouse's gate-in has
+    // every consignment it picked up (what a haulier invoice of the run waits for, Test Council S6-02 - never the
+    // haulier's own "Arrived"); a line haul by its arrival stamp. Cancelled consignments do not count, and a run with
+    // none left is not done.
+    const runDone = sql`CASE WHEN t.kind = 'PICKUP_RUN' THEN c.gate_in_at ELSE c.delivered_at END`;
+    const runLeg = sql`c.id IS NOT NULL AND l.kind = CASE WHEN t.kind = 'PICKUP_RUN' THEN 'PICKUP' ELSE 'DELIVERY' END`;
+    const runs = await rows(sql`
+      SELECT r.*, ${invoiceOf("TRIP", sql`r.id`)} AS invoice FROM (
+        SELECT t.id, t.ref, t.haulier_customer_id, t.haulier_name, t.buy, t.charges, t.extras,
+          CASE WHEN t.kind = 'LINEHAUL' THEN t.arrived_at
+            WHEN bool_and(${runDone} IS NOT NULL) FILTER (WHERE ${runLeg}) THEN max(${runDone}) FILTER (WHERE ${runLeg})
+          END AS done_at,
+          coalesce(jsonb_agg(DISTINCT jsonb_build_object('ref', c.ref, 'jobNumber', coalesce(c.job_number, ''), 'shipmentId', c.shipment_id, 'internal', c.internal))
+            FILTER (WHERE c.id IS NOT NULL), '[]'::jsonb) AS consignments
+        FROM trucking_trip t
+        LEFT JOIN trucking_leg l ON l.company_id = t.company_id AND l.trip_id = t.id AND l.deleted_at IS NULL
+        LEFT JOIN trucking_consignment c ON c.id = l.consignment_id AND c.company_id = l.company_id AND c.deleted_at IS NULL AND c.cancelled_at IS NULL
+        WHERE t.company_id = ${companyId} AND t.deleted_at IS NULL AND t.cancelled_at IS NULL AND t.buy IS NOT NULL
+          AND t.kind IN ('PICKUP_RUN', 'LINEHAUL', 'DELIVERY_RUN')
+          AND ${noInvoice("TRIP", sql`t.id`)}
+        GROUP BY t.id
+      ) r
+      WHERE r.done_at < ${dayEnd(monthEnd)}`);
     const date = (v: unknown) => (v instanceof Date ? v : new Date(String(v)));
     const invoice = (v: unknown): AccrualSource["invoice"] => {
       const found = (typeof v === "string" ? JSON.parse(v) : v) as { number?: unknown; approved?: unknown } | null;
       return found ? { number: String(found.number ?? ""), approved: found.approved === true } : null;
     };
-    const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
     return [
       ...trips.map(
         (r): AccrualSource => ({
@@ -591,9 +596,8 @@ class ReportsRepository {
           invoice: invoice(r.invoice),
         }),
       ),
-      ...runs.map((r): AccrualSource => {
-        const shipmentIds = list(r.shipment_ids);
-        return {
+      ...runs.map(
+        (r): AccrualSource => ({
           kind: "TRIP",
           id: String(r.id),
           ref: String(r.ref),
@@ -604,14 +608,10 @@ class ReportsRepository {
           charges: (r.charges as TripCharges | null) ?? null,
           extras: (r.extras as TripExtra[] | null) ?? [],
           doneAt: date(r.done_at),
-          consignmentRef: namesOf(list(r.refs)),
-          jobNumber: namesOf(list(r.jobs)),
-          // One job's run links to it; a run of several jobs to none of them.
-          shipmentId: shipmentIds.length === 1 ? shipmentIds[0]! : "",
-          internal: r.internal === true,
+          ...runConsignments((typeof r.consignments === "string" ? JSON.parse(r.consignments) : r.consignments) as RunConsignment[]),
           invoice: invoice(r.invoice),
-        };
-      }),
+        }),
+      ),
       ...legs.map(
         (r): AccrualSource => ({
           kind: "PARTNER_LEG",

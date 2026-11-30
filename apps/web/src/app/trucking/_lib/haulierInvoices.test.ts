@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { APIError, ErrCode } from "@/lib/api/client";
 import {
   aboveExpected,
+  approvalBannerText,
+  INVOICE_STATUS_ORDER,
   approveHint,
   differenceDecisionText,
   convertedLine,
@@ -471,5 +473,33 @@ describe("what is above the expected cost", () => {
   it("leaves out a converted line's rounding, as the server does", () => {
     expect(aboveExpected([{ invoiced: 25_000.4, expected: 25_000, price: { currency: "EUR", expected: 1000, rate: 25 } }])).toBe(0);
     expect(aboveExpected([{ invoiced: 25_003, expected: 25_000, price: { currency: "EUR", expected: 1000, rate: 25 } }, { invoiced: 100.4, expected: 100, price: null }])).toBe(3.4);
+  });
+});
+
+describe("the banner of an invoice waiting for a manager", () => {
+  const line = (ref: string, invoiced: number, difference: number, price: { currency: "CZK" | "EUR"; expected: number; rate: number } | null = null) =>
+    ({ id: ref, target: { kind: "TRIP" as const, id: ref, ref }, expected: invoiced - difference, claimed: 0, invoiced, difference, currency: "CZK" as const, note: "", price });
+
+  it("says the total matches but the lines do not, never \"Not an exact match: Exact\"", () => {
+    const text = approvalBannerText({ difference: 0, currency: "CZK", totalNet: 20000, lines: [line("LCZ1", 10250, 250), line("LCZ2", 9750, -250)] });
+    expect(text).toMatch(/^The total matches but the lines do not: LCZ1 \+250.*CZK; LCZ2 .*250.*CZK — a manager approves it/);
+    expect(text).not.toMatch(/Exact/);
+  });
+
+  it("names a net total that is not the sum of the lines; lets a converted line's rounding of 1 CZK pass", () => {
+    expect(approvalBannerText({ difference: 0, currency: "CZK", totalNet: 10000, lines: [line("LCZ1", 10100, 100)] })).toMatch(/LCZ1 \+100.*; the net total is not the sum of the lines/);
+    expect(approvalBannerText({ difference: 0, currency: "CZK", totalNet: 10000.6, lines: [line("LCZ1", 10000.6, 0.6, { currency: "EUR", expected: 400, rate: 25 })] })).toBe(
+      "An exact match, held for a manager — approve it with a reason, or reject it.",
+    );
+  });
+
+  it("gives the difference when the total is off", () => {
+    expect(approvalBannerText({ difference: 250, currency: "CZK", totalNet: 10250, lines: [line("LCZ1", 10250, 250)] })).toMatch(/^Not an exact match: \+250.*CZK — a manager approves it/);
+  });
+});
+
+describe("the invoice status chips", () => {
+  it("offers only statuses an invoice can reach: no Draft, no Matched", () => {
+    expect(INVOICE_STATUS_ORDER).toEqual(["BLOCKED", "NEEDS_APPROVAL", "APPROVED", "REJECTED"]);
   });
 });

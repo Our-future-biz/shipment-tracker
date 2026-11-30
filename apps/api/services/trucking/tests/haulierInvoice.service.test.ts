@@ -453,6 +453,14 @@ describe("matching", () => {
     expect(inv).toMatchObject({ status: "NEEDS_APPROVAL", difference: 100, lines: [{ difference: 0 }] });
   });
 
+  it("says the total matches but the lines do not, never \"difference 0.00\", in the history", async () => {
+    const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 10000, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 10100, note: "" }] }));
+    expect(inv).toMatchObject({ status: "NEEDS_APPROVAL", difference: 0, lines: [{ difference: 100 }] });
+    const summary = String((mem.events[0]!.payload as { summary: string }).summary);
+    expect(summary).toMatch(/entered: the total matches but the lines do not: Line 1: invoiced more than expected by 100\.00; .*needs a manager's approval/);
+    expect(summary).not.toMatch(/difference 0\.00/);
+  });
+
   it("expects the cost less what is claimed against the haulier and accepted", async () => {
     setClaimsSource({ claimsFor: async () => new Map([[FTL, { accepted: 1500, open: 0 }]]) });
     const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 8500, vatAmount: 1785, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 8500, note: "" }] }));

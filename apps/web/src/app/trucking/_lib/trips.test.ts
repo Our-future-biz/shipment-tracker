@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inTripView, tripViewOf, tripViewStatus } from "./trips";
+import { inTripView, orderStateText, tripViewOf, tripViewStatus } from "./trips";
 
 const TODAY = "2026-10-16";
 const trip = (status: string, plannedPickupDate = "2026-10-20") => ({ status, plannedPickupDate }) as Parameters<typeof inTripView>[0];
@@ -23,5 +23,22 @@ describe("trips work queues", () => {
     expect(tripViewOf("notConfirmed")).toBe("notConfirmed");
     expect(tripViewOf("attention")).toBeNull();
     expect(tripViewOf(null)).toBeNull();
+  });
+});
+
+describe("the transport order's state on the trip card (T4)", () => {
+  const when = (iso: string) => iso.slice(0, 10);
+  const order = { sentAt: "2026-12-01T08:00:00Z", confirmedAt: null, confirmedVia: null, rejectedAt: null, rejectReason: null };
+
+  it("reads Confirmed after a rejection was followed by a recorded confirmation, naming the rejection", () => {
+    const text = orderStateText({ ...order, rejectedAt: "2026-12-01T09:00:00Z", rejectReason: "No truck", confirmedAt: "2026-12-02T10:00:00Z", confirmedVia: "USER" }, when);
+    expect(text).toBe("Confirmed 2026-12-02 — recorded by a user (the haulier had rejected it on 2026-12-01)");
+  });
+
+  it("reads Rejected, Waiting and Not sent as before", () => {
+    expect(orderStateText({ ...order, rejectedAt: "2026-12-01T09:00:00Z", rejectReason: "No truck" }, when)).toBe("Rejected by the haulier 2026-12-01: “No truck”");
+    expect(orderStateText(order, when)).toBe("Waiting for the haulier to confirm");
+    expect(orderStateText(null, when)).toBe("Not recorded as sent yet");
+    expect(orderStateText({ ...order, confirmedAt: "2026-12-02T10:00:00Z", confirmedVia: "LINK" }, when)).toBe("Confirmed 2026-12-02 by the haulier through the link");
   });
 });

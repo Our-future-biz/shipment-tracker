@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accrualRows, accrualTotals, mondayOf, monthBounds, trendWeeks, type AccrualSource } from "../lib/monthEnd";
+import { accrualRows, accrualTotals, mondayOf, monthBounds, runConsignments, trendWeeks, type AccrualSource } from "../lib/monthEnd";
 import type { PriceSnapshot } from "../interfaces/interfaces";
 
 // Trucking's month-end (Owl Council 3, F1 · M6).
@@ -119,5 +119,38 @@ describe("what to accrue", () => {
 
   it("a partner delivery at its price", () => {
     expect(accrualRows([source({ kind: "PARTNER_LEG", ref: "TCZ1 partner delivery", buy: price(700) })])[0]).toMatchObject({ kind: "PARTNER_LEG", amount: 700 });
+  });
+});
+
+// D6 (owner's choice): LTL pick-up runs, line hauls and delivery runs are accrued too - one row per run.
+describe("an LTL run to accrue", () => {
+  const c = (ref: string, jobNumber: string, internal = false) => ({ ref, jobNumber, shipmentId: `s-${ref}`, internal });
+
+  it("names its consignments: the first by reference, how many more, their jobs; internal only when all are", () => {
+    expect(runConsignments([c("TCZ2026000003", "CZROAD3"), c("TCZ2026000001", "CZROAD1"), c("TCZ2026000002", "CZROAD1")])).toEqual({
+      consignmentRef: "TCZ2026000001 + 2 more",
+      jobNumber: "CZROAD1, CZROAD3",
+      // Three shipments: the row links to none of them.
+      shipmentId: "",
+      internal: false,
+    });
+    expect(runConsignments([c("TCZ2026000001", "CZROAD1", true)])).toEqual({ consignmentRef: "TCZ2026000001", jobNumber: "CZROAD1", shipmentId: "s-TCZ2026000001", internal: true });
+    expect(runConsignments([c("A1", "J1", true), c("A2", "J2", true), c("A3", "J3", true), c("A4", "J4")])).toMatchObject({ jobNumber: "J1, J2, J3 + 1 more", internal: false });
+    const one = (ref: string) => ({ ref, jobNumber: "CZROAD1", shipmentId: "s1", internal: false });
+    expect(runConsignments([one("TCZ2"), one("TCZ1")]).shipmentId).toBe("s1");
+    expect(runConsignments([])).toEqual({ consignmentRef: "", jobNumber: "", shipmentId: "", internal: false });
+  });
+
+  it("is accrued at the run's buy price with its extras, as a full truck is", () => {
+    const run = source({
+      id: "r1",
+      ref: "LCZ2026000009",
+      extras: [{ exceptionId: "e1", code: "WAITING_TIME", label: "Waiting time", amount: 500, currency: "CZK", by: "Jana", at: "2026-11-20T15:00:00Z" } as AccrualSource["extras"][number]],
+      ...runConsignments([c("TCZ2026000001", "CZROAD1"), c("TCZ2026000002", "CZROAD2")]),
+    });
+    const [row] = accrualRows([run]);
+    expect(row).toMatchObject({ kind: "TRIP", ref: "LCZ2026000009", consignmentRef: "TCZ2026000001 + 1 more", jobNumber: "CZROAD1, CZROAD2", amount: 9_500, cancelled: false, invoice: null });
+    // No buy price: nothing to accrue.
+    expect(accrualRows([source({ id: "r2", buy: null })])).toEqual([]);
   });
 });

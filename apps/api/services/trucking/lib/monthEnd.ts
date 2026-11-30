@@ -2,8 +2,9 @@ import { businessDay } from "../../../lib/businessDate";
 import type { PriceSnapshot } from "../interfaces/interfaces";
 import { chargedPrice, type TripCharges, type TripExtra } from "./tripCharges";
 
-// Trucking's month-end (Owl Council 3, F1 · M6): the haulier costs to accrue - delivered (or cancelled
-// with a charge, or an LTL run arrived) by the month's last day and not in the books yet: no haulier invoice in, or one that is
+// Trucking's month-end (Owl Council 3, F1 · M6): the haulier costs to accrue - full trucks delivered (or
+// cancelled with a charge), LTL pick-up runs, line hauls and delivery runs done (D6) and partner deliveries
+// delivered by the month's last day and not in the books yet: no haulier invoice in, or one that is
 // not approved or not exported to Pohoda yet (Test Council S11-03) - the PODs still out that keep the job
 // from being billed, and a 13-week trend. Pure.
 
@@ -52,7 +53,7 @@ export interface AccrualSource {
   cancelledAt: Date | null;
   charges: TripCharges | null;
   extras: TripExtra[];
-  /** Delivered (or, a cancelled trip, cancelled; an LTL run, arrived) */
+  /** Delivered (or, a cancelled trip, cancelled); an LTL run: done as reports.repository's accrualSources says */
   doneAt: Date;
   /** The booking's ref; an LTL run's: the bookings it carried */
   consignmentRef: string;
@@ -61,6 +62,34 @@ export interface AccrualSource {
   internal: boolean;
   /** Its haulier invoice when one is entered but not in the books yet (not approved, or approved and not exported to Pohoda); null = none in (Test Council S11-03) */
   invoice?: { number: string; approved: boolean } | null;
+}
+
+/** A consignment an LTL run carried, as the accrual query reads it. */
+export interface RunConsignment {
+  ref: string;
+  jobNumber: string;
+  shipmentId: string;
+  internal: boolean;
+}
+
+/**
+ * An LTL run's consignments in one row's "Consignment · job" (D6: pick-up runs, line hauls and delivery runs are
+ * accrued too - one row per run, as the haulier invoices the run): the first by reference, "+ N more", their jobs;
+ * the shipment only when they all belong to one; internal only when every one is.
+ */
+export function runConsignments(list: RunConsignment[]): Pick<AccrualSource, "consignmentRef" | "jobNumber" | "shipmentId" | "internal"> {
+  const sorted = [...list].sort((a, b) => a.ref.localeCompare(b.ref));
+  const first = sorted[0];
+  if (!first) return { consignmentRef: "", jobNumber: "", shipmentId: "", internal: false };
+  const jobs = [...new Set(sorted.map((c) => c.jobNumber).filter(Boolean))];
+  const shipments = [...new Set(sorted.map((c) => c.shipmentId).filter(Boolean))];
+  return {
+    consignmentRef: sorted.length > 1 ? `${first.ref} + ${sorted.length - 1} more` : first.ref,
+    jobNumber: jobs.length > 3 ? `${jobs.slice(0, 3).join(", ")} + ${jobs.length - 3} more` : jobs.join(", "),
+    // One job's run links to it; a run of several shipments to none of them.
+    shipmentId: shipments.length === 1 ? shipments[0]! : "",
+    internal: sorted.every((c) => c.internal),
+  };
 }
 
 /** Where the haulier invoice of a cost still to accrue stands (Test Council S11-03): entered and waiting for its approval, or approved and not exported to Pohoda yet. */
@@ -75,7 +104,7 @@ export interface AccrualRow {
   ref: string;
   haulierId: string | null;
   haulierName: string;
-  /** Prague day it was delivered, or cancelled (an LTL run: arrived) */
+  /** Prague day it was delivered, or cancelled (an LTL run: done, D6) */
   doneOn: string;
   consignmentRef: string;
   jobNumber: string;

@@ -98,6 +98,8 @@ export function planningLeg(l: TruckingLegRecord, c: TruckingConsignmentRecord, 
     fromCity: c.pickup.city,
     toPostcode: c.delivery.postcode,
     toCity: c.delivery.city,
+    // Where the leg itself goes, as ltl.service ratedEnds prices it: a line haul ends at the depot, not the consignee.
+    endPostcode: kind === "PICKUP" ? l.fromPostcode : l.toPostcode,
     zoneLabel,
     serviceLevel: c.serviceLevel,
     pieces: c.load.pieces,

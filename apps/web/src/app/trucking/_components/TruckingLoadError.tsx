@@ -2,6 +2,7 @@
 
 import { Alert, Button } from "antd";
 import { apiErrorMessage } from "@/lib/api";
+import { sentence } from "../_lib/format";
 
 interface TruckingLoadErrorProps {
   /** What could not be read, as the sentence names it ("the trip"). */
@@ -16,7 +17,7 @@ export const TruckingLoadError = ({ what, error, onRetry }: TruckingLoadErrorPro
   <Alert
     type="error"
     showIcon
-    message={`Could not load ${what}: ${apiErrorMessage(error)}.`}
+    message={`Could not load ${what}: ${sentence(apiErrorMessage(error))}`}
     action={
       <Button size="small" onClick={onRetry}>
         Retry

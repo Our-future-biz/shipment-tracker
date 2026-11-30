@@ -22,7 +22,14 @@ describe("Reports period", () => {
     expect(periodText({ from: "2026-10-09", to: "2026-10-15" })).toBe("9.10.2026 – 15.10.2026 (7 days)");
     expect(periodText({ from: "2026-10-15", to: "2026-10-15" })).toBe("15.10.2026 (1 day)");
     expect(kpiValueText(null, "days")).toBe("");
-    expect(kpiValueText(12.25, "%")).toBe("12.3 %");
+    // At most 2 decimals, trailing zeros dropped (Trucking's cost per kg is to 2; Warehouse's values to 1 read as before).
+    expect(kpiValueText(12.25, "%")).toBe("12.25 %");
+    expect(kpiValueText(12.3, "%")).toBe("12.3 %");
+    expect(kpiValueText(2.5, "CZK/kg")).toBe("2.5 CZK/kg");
+    expect(kpiValueText(2.456, "CZK/kg")).toBe("2.46 CZK/kg");
+    expect(kpiValueText(3.0, "days")).toBe("3 days");
+    expect(kpiValueText(1234.5, "kg")).toBe("1,234.5 kg");
+    expect(kpiValueText(-0.75, "%")).toBe("-0.75 %");
     expect(kpiValueText(12500, "kg")).toBe("12,500 kg");
   });
 });

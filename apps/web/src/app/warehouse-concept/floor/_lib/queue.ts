@@ -164,7 +164,8 @@ export type SentOutcome =
   | "done_by_someone_else";
 
 export type SendResult =
-  | { type: "done"; outcome: SentOutcome; notice?: string; fileId?: string }
+  /** `warning`: what went wrong on the phone though the write is there ("1 photo was discarded and not attached"). */
+  | { type: "done"; outcome: SentOutcome; notice?: string; fileId?: string; warning?: string }
   /** No connection (or the server is down for a moment): stays waiting, tried again later. */
   | { type: "offline"; error: string }
   /** Signed out / expired: the queue pauses until the user signs in again. */
@@ -200,6 +201,14 @@ export function classifyError(e: unknown): Exclude<SendResult, { type: "done" | 
   return { type: "refused", error: message || "Refused by the server" };
 }
 
+/** The warning for photos of an exception discarded from the queue before it went: "1 photo was discarded and not attached". */
+export const lostPhotosText = (n: number): string => `${n} photo${n === 1 ? " was" : "s were"} discarded and not attached`;
+
+/** A sent exception's or re-weigh's result: with the warning when any of its queued photos was discarded before it went. */
+export function sentWithPhotos(res: { outcome: SentOutcome; notice?: string }, lost: string[]): Extract<SendResult, { type: "done" }> {
+  return { type: "done", outcome: res.outcome, notice: res.notice, ...(lost.length ? { warning: lostPhotosText(lost.length) } : {}) };
+}
+
 /** The item list after a send: done items leave it; others are marked. Also the words to show. */
 export function onResult(items: QueueItem[], id: string, result: SendResult): { items: QueueItem[]; message: { tone: "success" | "info" | "warning" | "error"; text: string } | null } {
   const item = items.find((i) => i.id === id);
@@ -208,11 +217,13 @@ export function onResult(items: QueueItem[], id: string, result: SendResult): { 
     case "done": {
       const left = items.filter((i) => i.id !== id);
       const notice = result.notice?.trim();
-      if (result.outcome === "newer_exists") return { items: left, message: { tone: "warning", text: notice || `${item.label} of ${item.ref}: a later survey is kept` } };
-      if (result.outcome.endsWith("_by_someone_else") || result.outcome.startsWith("already")) {
-        return { items: left, message: { tone: "info", text: notice || `${item.label} of ${item.ref} was already there` } };
-      }
-      return { items: left, message: null };
+      const warning = result.warning?.trim();
+      let message: { tone: "info" | "warning"; text: string } | null = null;
+      if (result.outcome === "newer_exists") message = { tone: "warning", text: notice || `${item.label} of ${item.ref}: a later survey is kept` };
+      else if (result.outcome.endsWith("_by_someone_else") || result.outcome.startsWith("already")) message = { tone: "info", text: notice || `${item.label} of ${item.ref} was already there` };
+      // A loss on the phone is told whatever the server answered (a queued photo discarded before its exception went).
+      if (warning) message = { tone: "warning", text: message ? `${message.text} — ${warning}` : `${item.label} of ${item.ref} was sent, but ${warning}` };
+      return { items: left, message };
     }
     case "offline":
       return { items: items.map((i) => (i.id === id ? { ...i, state: "waiting" as const, attempts: i.attempts + 1, error: result.error } : i)), message: null };

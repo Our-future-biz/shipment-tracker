@@ -83,7 +83,7 @@ describe("shipment owner on gate records", () => {
   });
 
   it("leaves a walk-in without an owner (the UI shows the notify-ops hint)", async () => {
-    const m = await gateMovementService.create(company(), user, { walkIn: true, plate: "1AB 2345" });
+    const m = await gateMovementService.createWalkIn(company(), user, { direction: "In", plate: "1AB 2345" });
     expect(m.shipmentOwner).toBe("");
   });
 

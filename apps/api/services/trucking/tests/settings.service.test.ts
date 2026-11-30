@@ -5,6 +5,8 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 const repo = vi.hoisted(() => ({ find: vi.fn(), save: vi.fn() }));
 vi.mock("../repositories/settings.repository", () => ({ settingsRepository: repo }));
+const runs = vi.hoisted(() => ({ lastRun: vi.fn() }));
+vi.mock("../repositories/retention.repository", () => ({ retentionRepository: runs }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
 
 import { RETENTION_LINES } from "../lib/retention";
@@ -20,6 +22,7 @@ const row = (version: number, values = clone()) => ({ ...values, id: "r", compan
 beforeEach(() => {
   vi.resetAllMocks();
   repo.find.mockResolvedValue(null);
+  runs.lastRun.mockResolvedValue(null);
 });
 
 describe("trucking settings", () => {
@@ -93,5 +96,17 @@ describe("trucking settings", () => {
     repo.find.mockResolvedValue(row(2));
     expect((await settingsService.update(C, U, "manager", clone(), 2)).version).toBe(2);
     expect(repo.save).not.toHaveBeenCalled();
+  });
+
+  it("shows a \"Clear now\" run in a company that never saved its settings, and keeps them unconfirmed", async () => {
+    const run = { at: "2026-11-30T09:00:00.000Z", by: "Jana Nováková", consignments: 2, trips: 1, events: 3, sessions: 0 };
+    runs.lastRun.mockResolvedValue(run);
+    expect(await settingsService.get(C)).toMatchObject({ retention: { lastRun: run }, version: 0, updatedAt: null });
+  });
+
+  it("still shows a run recorded on the settings row before runs had their own table", async () => {
+    const old = { at: "2026-10-02T03:00:00.000Z", by: "the daily job", consignments: 0, trips: 0, events: 0, sessions: 1 };
+    repo.find.mockResolvedValue({ ...row(2), retentionRun: old });
+    expect((await settingsService.get(C)).retention.lastRun).toEqual(old);
   });
 });

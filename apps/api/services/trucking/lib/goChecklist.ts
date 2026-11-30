@@ -69,6 +69,11 @@ const cut = (lines: string[]) => (lines.length > MAX_LINES ? [...lines.slice(0, 
 const item = (key: string, title: string, state: GoState, detail: string, href: string | null, lines: string[] = []): GoItem => ({ key, title, state, detail, lines: cut(lines), href });
 
 const SETTINGS = "/trucking/settings";
+/** A tab of the Trucking page (web trucking/_lib/tabs.ts): the tabs are /trucking?tab=…, not pages of their own. */
+const tab = (key: "hauliers" | "tariffs" | "trips") => `/trucking?tab=${key}`;
+const HAULIERS = tab("hauliers");
+const TARIFFS = tab("tariffs");
+const TRIPS = tab("trips");
 
 export function goChecklist(f: GoFacts): GoChecklist {
   const s = f.switch;
@@ -129,7 +134,7 @@ export function goChecklist(f: GoFacts): GoChecklist {
       "Pilot hauliers ready",
       ready.length >= PILOT_HAULIERS ? "ok" : ready.length ? "warn" : "todo",
       `${ready.length} ready: approved by a manager with their certificates, VAT register checked, bank account published, not blocked. The pilot runs with 4–6 (D1).`,
-      "/trucking/hauliers",
+      HAULIERS,
       notReady,
     ),
   );
@@ -147,21 +152,21 @@ export function goChecklist(f: GoFacts): GoChecklist {
       "Pilot customers' prices agreed",
       agreed.length >= PILOT_CUSTOMERS ? (ownerOff.length ? "warn" : "ok") : agreed.length ? "warn" : "todo",
       `${agreed.length} customer FTL price lists valid ${on("today")}. The pilot runs with 2–3 customers (D1).`,
-      "/trucking/tariffs",
+      TARIFFS,
       [...notAgreed, ...ownerOff],
     ),
   );
 
   items.push(
     f.standardSell
-      ? item("standard", "Standard FTL sell prices", "ok", `A Standard FTL sell list is valid ${on("today")}.`, "/trucking/tariffs")
-      : item("standard", "Standard FTL sell prices", "warn", `No Standard FTL sell list valid ${on("today")}: a customer without its own list is priced by hand (Agreed price).`, "/trucking/tariffs"),
+      ? item("standard", "Standard FTL sell prices", "ok", `A Standard FTL sell list is valid ${on("today")}.`, TARIFFS)
+      : item("standard", "Standard FTL sell prices", "warn", `No Standard FTL sell list valid ${on("today")}: a customer without its own list is priced by hand (Agreed price).`, TARIFFS),
   );
 
   items.push(
     f.buyLists
-      ? item("buy", "Haulier FTL buy prices", "ok", `${f.buyLists} haulier FTL buy lists valid ${on("today")}.`, "/trucking/tariffs")
-      : item("buy", "Haulier FTL buy prices", "warn", `No haulier FTL buy list valid ${on("today")}: every trip is priced by hand.`, "/trucking/tariffs"),
+      ? item("buy", "Haulier FTL buy prices", "ok", `${f.buyLists} haulier FTL buy lists valid ${on("today")}.`, TARIFFS)
+      : item("buy", "Haulier FTL buy prices", "warn", `No haulier FTL buy list valid ${on("today")}: every trip is priced by hand.`, TARIFFS),
   );
 
   items.push(
@@ -210,7 +215,7 @@ export function goChecklist(f: GoFacts): GoChecklist {
 
   items.push(
     f.insuranceLists.length
-      ? item("insurance", "No Insurance line", "warn", "These sell lists charge Insurance: off until we hold a cargo policy with declarations (D25).", "/trucking/tariffs", f.insuranceLists)
+      ? item("insurance", "No Insurance line", "warn", "These sell lists charge Insurance: off until we hold a cargo policy with declarations (D25).", TARIFFS, f.insuranceLists)
       : item("insurance", "No Insurance line", "ok", "No sell list charges Insurance (D25).", null),
   );
 
@@ -223,7 +228,7 @@ export function goChecklist(f: GoFacts): GoChecklist {
       best
         ? `${best.haulierName} ran ${best.runs} of ${REHEARSAL_RUNS} orders end to end through the link: confirmed there, POD uploaded there and checked by our team.`
         : `No order has run end to end through a haulier's link yet. One real haulier runs ${REHEARSAL_RUNS} orders from a phone before the go (see the run sheet in Read me).`,
-      "/trucking/trips",
+      TRIPS,
       f.linkRuns.slice(1).map((r) => `${r.haulierName}: ${r.runs}`),
     ),
   );

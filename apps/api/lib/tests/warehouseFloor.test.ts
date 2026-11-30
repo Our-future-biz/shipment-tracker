@@ -44,7 +44,8 @@ describe("a warehouse account inside Warehouse Concept", () => {
       "gateFileUpload",
       "gateMovementVerifyPin",
       "stockCountScan",
-      "gateMovementCreate",
+      // Owner decision D3: an unannounced truck is recorded from the warehouse phone too.
+      "gateMovementWalkIn",
     ]) {
       expect(warehouseFloorRefusal("warehouse", name), name).toBeNull();
     }
@@ -60,6 +61,7 @@ describe("a warehouse account inside Warehouse Concept", () => {
       "warehouseStockLineUpdate",
       "warehouseZoneUpdate",
       "gateMovementDelete",
+      "gateMovementCreate",
       "gateMovementUpdate",
       "gateMovementOverride",
       "gateMovementVoidStamp",
@@ -125,7 +127,7 @@ const FLOOR_HOOKS: Record<string, { file: string; calls: string[]; members?: Rec
   useGateRowCache: { file: "hooks/useGateLog.ts", calls: [] },
   useGateMovement: { file: "hooks/useGateLog.ts", calls: ["gateMovementFollow", "gateMovementGet"], members: { movement: [], isLoading: [], error: [], verifyPin: ["gateMovementVerifyPin"] } },
   useStampMovement: { file: "hooks/useGateLog.ts", calls: [], members: { stamp: ["gateMovementStamp"], refresh: [] } },
-  useCreateWalkIn: { file: "hooks/useGateLog.ts", calls: ["gateMovementCreate"] },
+  useCreateWalkIn: { file: "hooks/useGateLog.ts", calls: ["gateMovementWalkIn"] },
   useGateFiles: { file: "hooks/useGateLog.ts", calls: ["gateFileList"], members: { files: [], isLoading: [], upload: ["gateFileUpload"] } },
   useWarehouseContainer: { file: "hooks/useWarehouseRecords.ts", calls: ["warehouseContainerGet"], members: { container: [], isLoading: [], error: [], onContainer: [], customsUnload: ["warehouseContainerCustomsUnload"], tally: ["warehouseContainerTally"], setStuffed: ["warehouseContainerSetStuffed"], stamp: ["warehouseContainerStamp"] } },
   // `retry` reads the zones again (warehouseZoneList); create / update / remove are the office's.
@@ -177,7 +179,7 @@ describe("what floor mode itself calls", () => {
         }
       }
     }
-    expect(calls).toContain("gateMovementCreate");
+    expect(calls).toContain("gateMovementWalkIn");
     for (const name of calls) expect(warehouseFloorRefusal("warehouse", name), name).toBeNull();
   });
 

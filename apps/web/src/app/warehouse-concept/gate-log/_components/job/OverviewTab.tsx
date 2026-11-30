@@ -48,7 +48,7 @@ import { positionRemeasurementHref } from "@/app/warehouse-concept/_components/r
 import { ReweighSection, kgText } from "./ReweighSection";
 import { ChargesToBillCard } from "@/components/finance/ChargesToBillCard";
 import { CUSTOMS_FROM_SHIPMENT, customsFromShipment, isLooseImport, MIN_REASON, reweighMissing, type PinCheckResult } from "../../_lib/steps";
-import { COPIED_MRN_NO_TRANSIT, CUSTOMS_MANAGER_ONLY, CUSTOMS_REASON_MIN, MRN_CHECK_CHAR_HINT, MRN_PLACEHOLDER, cleanMrn, customsChangeNeedsManager, hasDepartureMrn, mrnCheckCharOk, mrnCopiedFromShipment, mrnProblem, type CustomsPatch } from "../../_lib/customsMrn";
+import { COPIED_MRN_NO_TRANSIT, CUSTOMS_MANAGER_ONLY, CUSTOMS_REASON_MIN, MRN_CHECK_CHAR_HINT, MRN_PLACEHOLDER, cleanMrn, customsChangeNeedsManager, departureMrnReadOnly, hasDepartureMrn, mrnCheckCharOk, mrnCopiedFromShipment, mrnProblem, showsDepartureMrn, type CustomsPatch } from "../../_lib/customsMrn";
 import { ownerChangeNeedsManager, ownerManagerHint, shipmentOwnerHint, shipmentOwnerOf } from "../../_lib/owner";
 import { legStamp, nextCheck, settledChecks, type GateFieldChange, type GateLegChange } from "../../_lib/transportLegs";
 import {
@@ -828,6 +828,8 @@ function CustomsDocuments({ m, save }: { m: GateMovement; save: Save }) {
     </Tooltip>
   );
   const two = hasDepartureMrn(m);
+  // An export position coming in shows the declaration's MRN copied from the shipment too (Owl Council 2, C5).
+  const showDeparture = showsDepartureMrn(m);
   return (
     <>
       <FieldRow label="Customs procedure">
@@ -847,10 +849,12 @@ function CustomsDocuments({ m, save }: { m: GateMovement; save: Save }) {
         {/* A hint only, nothing is held for it (Test Council S3-Q3). */}
         {!mrnCheckCharOk(m.mrn) && <span className="block text-[11px] text-amber-700">{MRN_CHECK_CHAR_HINT}</span>}
       </FieldRow>
-      {two && (
+      {showDeparture && (
         <FieldRow label="Release / departure MRN">
           <div className="flex flex-col gap-0.5 min-w-0">
-            {managersOnly({ departureMrn: "" }) ? (
+            {departureMrnReadOnly(m) ? (
+              <span className="font-medium text-slate-900 tabular-nums">{m.departureMrn || "—"}</span>
+            ) : managersOnly({ departureMrn: "" }) ? (
               readOnly(m.departureMrn)
             ) : (
               <InlineText

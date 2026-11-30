@@ -18,6 +18,11 @@ export const SLIM_HIDDEN_REPORT_SUBS: readonly string[] = ["utilisation", "libra
 /** The KPIs the slim scope leaves out. */
 export const SLIM_HIDDEN_KPIS: readonly string[] = ["dockUtilisation"];
 
+/** What the Read me says Dock & Yard holds: no labour and equipment roster in the slim scope. */
+export const readmeDockParts = (slim: boolean): string => (slim ? "dock schedule, yard / container park" : "dock schedule, yard / container park, labour and equipment");
+/** What the Read me says Reports holds: no consol utilisation, claims register or report library in the slim scope. */
+export const readmeReportParts = (slim: boolean): string => (slim ? "throughput, quality" : "throughput, consol utilisation, quality and claims, report library");
+
 /** The tabs `slim` users see of `tabs`. */
 export const slimTabs = <T extends { key: string }>(tabs: readonly T[], hidden: readonly string[], slim: boolean): T[] => (slim ? tabs.filter((t) => !hidden.includes(t.key)) : [...tabs]);
 

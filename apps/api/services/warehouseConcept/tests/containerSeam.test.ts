@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { APIError } from "encore.dev/api";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { containerVgm, customsUnloadRefusal, exportGateOutIssues, gateOutRefusal, sealDiffers, stripStartRefusal, vgmSendRefusal } from "../services/containerSeam";
+import { containerVgm, customsUnloadRefusal, exportGateOutIssues, gateOutRefusal, hasTransitMrn, sealDiffers, stripStartRefusal, vgmSendRefusal } from "../services/containerSeam";
 
 // Owl Council 2, step 10, the seam: the customs step before an import box is stripped (C7), the VGM
 // from the stuffed houses (C13 / W7), what an export box may not leave without (C5), and the Master
@@ -127,6 +127,25 @@ describe("what an export box may not leave without (C5, C13)", () => {
     expect(exportGateOutIssues(sentVgm, [house({ customsMode: "ATA Carnet", departureMrn: "", customsStatus: "" })])).toEqual([]);
     expect(exportGateOutIssues(sentVgm, [house({ customsMode: "T1", customsStatus: "Under Customs Clearance" })])).toEqual([]);
     expect(exportGateOutIssues(sentVgm, [house({ customsMode: "T1", departureMrn: "", customsStatus: "Under Customs Clearance" })])).toEqual(["WCZ1: no export MRN"]);
+  });
+
+  it("does not take an MRN copied from the shipment as a T1 house's transit document (S3-03)", () => {
+    const t1 = { customsMode: "T1", customsStatus: "Under Customs Clearance" };
+    expect(exportGateOutIssues(sentVgm, [house({ ...t1, departureMrnBy: "Shipments" })])).toEqual(["WCZ1: no export MRN"]);
+    expect(exportGateOutIssues(sentVgm, [house({ ...t1, departureMrnBy: "Jana Nová (Shipments)" })])).toEqual(["WCZ1: no export MRN"]);
+    // A valid MRN typed at the gate passes, in either field.
+    expect(exportGateOutIssues(sentVgm, [house({ ...t1, departureMrnBy: "Shipments", mrn: MRN })])).toEqual([]);
+    expect(exportGateOutIssues(sentVgm, [house({ ...t1, departureMrnBy: "Eva Clerk" })])).toEqual([]);
+    // A cleared export house still leaves under the declaration's MRN copied from the shipment.
+    expect(exportGateOutIssues(sentVgm, [house({ departureMrnBy: "Shipments" })])).toEqual([]);
+  });
+
+  it("knows a transit MRN for the T1 gate-out hard stop", () => {
+    expect(hasTransitMrn({ mrn: MRN })).toBe(true);
+    expect(hasTransitMrn({ mrn: "T1 follows" })).toBe(false);
+    expect(hasTransitMrn({ mrn: "", departureMrn: MRN, departureMrnBy: "Eva Clerk" })).toBe(true);
+    expect(hasTransitMrn({ mrn: "", departureMrn: MRN, departureMrnBy: "Shipments" })).toBe(false);
+    expect(hasTransitMrn({ mrn: "—", departureMrn: "" })).toBe(false);
   });
 
   it("lets a manager send the box anyway, with a reason", () => {

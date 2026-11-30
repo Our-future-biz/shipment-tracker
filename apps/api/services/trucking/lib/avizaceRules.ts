@@ -1,6 +1,4 @@
 import { APIError } from "encore.dev/api";
-import { businessDay } from "../../../lib/businessDate";
-import { addWorkingDays } from "../../../lib/workingDays";
 import { isUuid } from "../../../lib/uuid";
 import type { TariffSurcharge, TariffScope, WaitingFreeTime } from "../interfaces/interfaces";
 import type {
@@ -51,6 +49,9 @@ export const avizacePending = (c: Pick<TruckingConsignmentRecord, "delivery" | "
   avizaceNeeded(c) && !c.avizace && !c.cancelledAt && !c.deliveredAt;
 
 export const AVIZACE_CHANNELS: readonly AvizaceChannel[] = ["PHONE", "EMAIL", "SMS", "OTHER"];
+
+/** The channel as the history and the job's timeline say it: "given by phone", "By e-mail". */
+export const AVIZACE_CHANNEL_WORD: Readonly<Record<AvizaceChannel, string>> = { PHONE: "phone", EMAIL: "e-mail", SMS: "SMS", OTHER: "another way" };
 
 export interface AvizaceInput {
   channel: AvizaceChannel;
@@ -134,14 +135,8 @@ export function avizaceWarnings(consignments: Pick<TruckingConsignmentRecord, "r
 
 // ---- POD missing ---------------------------------------------------------------------------------
 
-/** Working days after the delivery when a missing POD shows in "POD missing". */
-export const POD_MISSING_WORKING_DAYS = 2;
-
-/** Delivered more than 2 working days before `today` (Prague) and no POD. */
-export function podMissing(c: Pick<TruckingConsignmentRecord, "deliveredAt" | "podReceivedAt" | "cancelledAt">, today: string, extraHolidays: readonly string[] = []): boolean {
-  if (!c.deliveredAt || c.podReceivedAt || c.cancelledAt) return false;
-  return addWorkingDays(businessDay(c.deliveredAt), POD_MISSING_WORKING_DAYS, extraHolidays) < today;
-}
+// The rule lives in consignmentRules, where Needs attention uses it too (one rule for the chip, the KPI and Needs attention).
+export { POD_MISSING_WORKING_DAYS, podMissing } from "./consignmentRules";
 
 // ---- delivery exceptions -------------------------------------------------------------------------
 

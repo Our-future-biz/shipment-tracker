@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { haulierWordText, hubNotedDamage, podCheckDraft, podCheckProblem, podCheckText, podCheckToSend, podReasonAsked } from "./podCheck";
+import { haulierPodWord, haulierWordText, hubNotedDamage, podCheckDraft, podCheckProblem, podCheckText, podCheckToSend, podReasonAsked } from "./podCheck";
 
 // Our team's check of a POD (Owl Council 3, R9 · C2).
 
@@ -61,5 +61,23 @@ describe("the words on a POD", () => {
   it("know damage or missing pieces our warehouse still has open", () => {
     expect(hubNotedDamage([{ kind: "Damaged", status: "open" }])).toBe(true);
     expect(hubNotedDamage([{ kind: "Short", status: "resolved" }, { kind: "Over", status: "open" }])).toBe(false);
+  });
+});
+
+// T5b: stamping POD received over the haulier's "with remarks" asks why, as the server does.
+describe("the POD received stamp over a haulier's POD", () => {
+  const doc = (source: string, haulierCondition: "CLEAN" | "REMARKS" | null) => ({ source, haulierCondition, haulierRemarks: "1 carton dented" });
+
+  it("takes the haulier's word only from a POD the haulier uploaded", () => {
+    expect(haulierPodWord(doc("HAULIER", "REMARKS"))).toEqual({ haulierCondition: "REMARKS", haulierRemarks: "1 carton dented" });
+    expect(haulierPodWord(doc("USER", "REMARKS"))).toBeNull();
+    expect(haulierPodWord(undefined)).toBeNull();
+  });
+
+  it("starts from it and asks why when the stamp says Clean", () => {
+    const word = haulierPodWord(doc("HAULIER", "REMARKS"));
+    expect(podCheckDraft(word).condition).toBe("REMARKS");
+    expect(podReasonAsked({ condition: "CLEAN" }, { haulierCondition: word?.haulierCondition })?.label).toBe("The haulier says the POD has remarks. Why is it clean?");
+    expect(podReasonAsked({ condition: "CLEAN" }, { haulierCondition: haulierPodWord(doc("USER", "REMARKS"))?.haulierCondition })).toBeNull();
   });
 });

@@ -9,6 +9,7 @@ import { useClaims, useSavedReports, type Claim, type SavedReport } from "@/hook
 import { formatDateTime } from "@/lib/date";
 import type { interfaces } from "@/lib/api/client";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
+import { dryBoxCapacityText, PLANNING_VOLUME_TEXT } from "@/app/warehouse-concept/_lib/containerPlan";
 import { useUrlParam } from "@/hooks/useUrlParam";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { isSlimScope, SLIM_HIDDEN_KPIS, SLIM_HIDDEN_REPORT_SUBS, slimSub, slimTabs } from "@/app/warehouse-concept/_lib/slimScope";
@@ -315,8 +316,7 @@ function Utilisation({ report }: { report: Report }) {
       <Callout title="Reading this table.">
         A lane running consistently below 70 % either needs a longer closing cycle or a smaller box. <b>How it is measured:</b> export containers whose
         gate-out (stamp, else the typed yard date) falls in the period; the loaded volume is the sum of the stuffed positions&apos; gate cbm (the typed
-        container cbm only when no position is stuffed in it), against the working capacity of the container type (20&apos; DV 31 · 40&apos; DV 66 ·
-        40&apos; HC 76 · 45&apos; HC 84 cbm).
+        container cbm only when no position is stuffed in it), against the {PLANNING_VOLUME_TEXT} — at 85 %: {dryBoxCapacityText()}.
       </Callout>
     </>
   );

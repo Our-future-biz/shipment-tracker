@@ -22,6 +22,7 @@ import {
   resumeAfterReload,
   retryItem,
   sameChain,
+  sentWithPhotos,
   uuid,
   type ItemStatus,
   type QueueItem,
@@ -251,8 +252,7 @@ export function FloorQueueProvider({ children }: { children: ReactNode }) {
               CALL_TIMEOUT_MS,
             );
             writeRow(res.movement);
-            const lost = files.lost.length ? ` (${files.lost.length} photo${files.lost.length === 1 ? " was" : "s were"} discarded and not attached)` : "";
-            return { type: "done", outcome: res.outcome, notice: res.notice ? `${res.notice}${lost}` : lost.trim() };
+            return sentWithPhotos(res, files.lost);
           }
           case "photo": {
             const bytes = blob ?? (await getPhoto(item.id));
@@ -286,7 +286,8 @@ export function FloorQueueProvider({ children }: { children: ReactNode }) {
             );
             writeRow(res.movement);
             void invalidateAfterGateEvent(queryClient);
-            return { type: "done", outcome: res.outcome, notice: res.notice };
+            // A scale photo discarded from the queue is told, as an exception's is.
+            return sentWithPhotos(res, files.lost);
           }
           case "tally": {
             const res = await withTimeout(
@@ -429,7 +430,7 @@ export function FloorQueueProvider({ children }: { children: ReactNode }) {
         sawResult(result);
         if (result.type === "done") {
           if (itemsRef.current.length) flush();
-          return { type: "sent", outcome: result.outcome, notice: result.notice ?? "", fileId: result.fileId };
+          return { type: "sent", outcome: result.outcome, notice: [result.notice, result.warning && `(${result.warning})`].filter(Boolean).join(" "), fileId: result.fileId };
         }
         if (result.type === "refused") return { type: "refused", error: result.error };
         // No connection (or signed out): keep it and send it later, with the time it was made.

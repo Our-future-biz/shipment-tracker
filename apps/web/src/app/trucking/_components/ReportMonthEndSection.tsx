@@ -13,8 +13,8 @@ import { ReportCard } from "./ReportCard";
 
 const czk = (n: number) => formatMoney(n, "CZK");
 
-// Trucking's month-end (Owl Council 3, F1 · M6): what to accrue for the hauliers - done by the month's
-// last day and not in the books yet: no haulier invoice in, or one not approved or not exported to Pohoda
+// Trucking's month-end (Owl Council 3, F1 · M6): what to accrue for the hauliers - full trucks, LTL runs (D6)
+// and partner deliveries done by the month's last day and not in the books yet: no haulier invoice in, or one not approved or not exported to Pohoda
 // (Test Council S11-03) - the PODs still out that keep jobs from being billed, and the trend of the last 13
 // weeks. This is the one haulier accrual: Accounts Payable → Expected lists the same costs marked Trucking
 // and leaves them out of its total.
@@ -35,9 +35,9 @@ export const ReportMonthEndSection = () => {
         {m && (
           <div className="flex flex-col gap-3">
             <p className={`m-0 ${HINT}`}>
-              {accrualScopeText(formatDate(m.monthEnd))}, whose haulier invoice is not in the books yet: none is in, or it waits for its approval or for the export to Pohoda. At
-              what the haulier will invoice. An LTL run is one row with the consignments and jobs it carried. This is the haulier accrual: Accounts Payable → Expected lists the
-              same costs marked Trucking and leaves them out of its total.
+              {accrualScopeText(formatDate(m.monthEnd))}. Their haulier invoice is not in the books yet: none is in, or it waits for its approval or for the export
+              to Pohoda. At what the haulier will invoice. An LTL run is one row with the consignments and jobs it carried. This is the haulier accrual: Accounts
+              Payable → Expected lists the same costs marked Trucking and leaves them out of its total.
             </p>
             {m.accruals.length === 0 ? (
               <p className={`m-0 text-[13px] ${EMPTY}`}>Nothing to accrue.</p>

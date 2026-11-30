@@ -9,6 +9,7 @@ import { affectedText } from "../../_lib/reports";
 import { DIFF_CELL_LIMIT, diffStructureLines, diffTiles, isSameAsAgainst } from "../../_lib/tariffUpload";
 import { validityLabel, versionLabel } from "../../_lib/tariffs";
 import { TariffDiffCellsTable, diffToneClass } from "./TariffDiffCellsTable";
+import { sentence } from "../../_lib/format";
 
 interface TariffDiffPanelProps {
   versionId: string;
@@ -30,7 +31,7 @@ export const TariffDiffPanel = ({ versionId, currency, side, levelLabel }: Tarif
       </div>
     );
   }
-  if (!diff) return <Alert type="error" showIcon message={`Could not compare the versions: ${apiErrorMessage(error)}.`} />;
+  if (!diff) return <Alert type="error" showIcon message={`Could not compare the versions: ${sentence(apiErrorMessage(error))}`} />;
   if (!diff.against) {
     return <p className="m-0 text-[13px] text-slate-500">Nothing to compare with: the tariff has no active version. Every price of this version is new.</p>;
   }

@@ -17,7 +17,7 @@ describe("Create consignment", () => {
   // "Not created — No Standard LTL sell list." stood on after switching to Agreed price (User Council T2).
   it("shows a refusal only while the form is the one it was given for", () => {
     const modal = source("ConsignmentCreateModal.tsx");
-    expect(modal).toContain("setRefusal({ form, text: `Not created — ${apiErrorMessage(e)}.` });");
+    expect(modal).toContain("setRefusal({ form, text: `Not created — ${sentence(apiErrorMessage(e))}` });");
     expect(modal).toContain("const shownRefusal = refusal && refusal.form === form ? refusal.text : null;");
     expect(modal).toContain("{shownRefusal && <Alert");
   });

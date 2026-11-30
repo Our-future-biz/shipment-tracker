@@ -23,7 +23,7 @@ import { HaulierOptionLabel } from "../../_components/HaulierOptionLabel";
 import { HaulierListError } from "../../_components/HaulierListError";
 import { HaulierRatingNote } from "../../_components/HaulierRatingNote";
 import { bestFirst, needsConfirmation, notInUseOf, pickable, pickName, ratingsOf, reasonsOf } from "../../_lib/haulierRating";
-import { BLOCKED_SHOWN, blockedLeftOut, firstOffered, takenOffBy, vehicleOptions, vehicleWarning, warningsOf } from "../../_lib/planTrip";
+import { AGREED, BLOCKED_SHOWN, blockedLeftOut, firstOffered, planPicked, takenOffBy, tariffsPriceLane, vehicleOptions, vehicleWarning, warningsOf } from "../../_lib/planTrip";
 
 /** The lane of a consignment as the rate engine prices it: FTL, its level, buy side only. */
 export const planRateRequest = (c: ConsignmentDetail): RateRequest => ({
@@ -55,8 +55,6 @@ export const planRateRequest = (c: ConsignmentDetail): RateRequest => ({
   includeInternal: false,
 });
 
-const AGREED = "__agreed__";
-
 interface PlanTripModalProps {
   c: ConsignmentDetail;
   onClose: () => void;
@@ -70,7 +68,8 @@ interface PlanTripModalProps {
 export const PlanTripModal = ({ c, onClose, onPlan }: PlanTripModalProps) => {
   // The candidates are priced once per opening (the dialog mounts per opening).
   const [round] = useState(() => Date.now());
-  const [request] = useState(() => planRateRequest(c));
+  // A lane outside CZ is not asked: the tariffs price CZ postcodes only, so it goes straight to the agreed price.
+  const [request] = useState(() => (tariffsPriceLane(c) ? planRateRequest(c) : null));
   const { isRating, result, error } = useRateQuery(request, round);
   const { settings } = useTruckingSettings();
   const { hauliers, isLoading: hauliersLoading, isError: hauliersError, refetch: refetchHauliers } = useHauliers();
@@ -91,7 +90,7 @@ export const PlanTripModal = ({ c, onClose, onPlan }: PlanTripModalProps) => {
   // user: a hurried OK after "Swap haulier" booked the one that had just let us down (Test Council S8-12).
   const takenOff = useMemo(() => takenOffBy(c.takenOff ?? []), [c.takenOff]);
   const offered = firstOffered(candidates.map((b) => b.ownerCustomerId), takenOff);
-  const picked = choice ?? (candidates.length ? offered : result ? AGREED : null);
+  const picked = planPicked({ choice, offered, candidates: candidates.length, result: !!result, error: !!error, asked: !!request });
   const agreed = picked === AGREED;
   // Picked by name: best first. The priced candidates above keep the engine's order (preferred, then cheapest).
   // "Not in use" hauliers are left out (D16), except the one already picked, which says so (as a priced one does).
@@ -147,7 +146,9 @@ export const PlanTripModal = ({ c, onClose, onPlan }: PlanTripModalProps) => {
       )}
       {error && <Alert className="mb-3" type="warning" showIcon message={`The buy tariffs could not be read: ${apiErrorMessage(error)}. A haulier can still be planned at an agreed price.`} />}
 
-      {result && (
+      {!request && <div className="mb-3 text-[13px] text-amber-700">The buy tariffs price CZ postcodes only — plan this lane at an agreed price.</div>}
+
+      {(result || error || !request) && (
         <Radio.Group className="flex w-full flex-col gap-2" value={picked} onChange={(e) => setChoice(e.target.value)}>
           {candidates.map((b, i) => (
             <Radio key={b.ownerCustomerId ?? i} value={b.ownerCustomerId} className="!m-0 rounded-lg border border-slate-200 px-3 py-2">
@@ -166,7 +167,7 @@ export const PlanTripModal = ({ c, onClose, onPlan }: PlanTripModalProps) => {
               </span>
             </Radio>
           ))}
-          {!candidates.length && <div className="text-[13px] text-amber-700">No haulier has a buy tariff for this lane — plan it at an agreed price.</div>}
+          {result && !candidates.length && <div className="text-[13px] text-amber-700">No haulier has a buy tariff for this lane — plan it at an agreed price.</div>}
           <Radio value={AGREED} className="!m-0 rounded-lg border border-slate-200 px-3 py-2">
             <span className="font-semibold text-slate-900">Another haulier at an agreed price</span>
           </Radio>

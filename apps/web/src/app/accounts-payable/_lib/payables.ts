@@ -82,8 +82,9 @@ export function inTab(row: PayableRow, tab: PayableTab): boolean {
   if (tab === "all") return true;
   if (row.source === "haulier") {
     const h = row.haulier;
-    if (tab === "to_pay") return h.status === "APPROVED" && !h.paidOn;
-    if (tab === "overdue") return h.daysOverdue > 0;
+    // A haulier credit note is not paid out: never To pay or Overdue, as a supplier one.
+    if (tab === "to_pay") return h.status === "APPROVED" && !h.paidOn && h.kind === "INVOICE";
+    if (tab === "overdue") return h.daysOverdue > 0 && h.kind === "INVOICE";
     if (tab === "paid") return !!h.paidOn;
     return false;
   }

@@ -10,7 +10,7 @@ import type { FileDownload, PodCondition, TruckingDocumentItem } from "../interf
 import type { Actor } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
 import { servedFileType } from "../../../lib/fileType";
-import { checkUpload, documentKind, type CheckedFile } from "../lib/truckingFiles";
+import { DOCUMENT_KIND_LABEL, checkUpload, documentKind, type CheckedFile } from "../lib/truckingFiles";
 import { userName } from "../lib/users";
 import { requireManager } from "../lib/roles";
 import { cleanPodCheck, cleanReason } from "../lib/consignmentRules";
@@ -29,7 +29,7 @@ import type { Tx } from "../db/db";
 /** A second POD from the haulier (link or portal). */
 export const POD_ON_FILE_HAULIER = "A POD for this stop is already uploaded. If it must be replaced, please call the dispatcher.";
 /** A second POD from a user. */
-export const POD_ON_FILE = "This consignment already has a POD. A manager can replace it (Replace POD, with the reason).";
+export const POD_ON_FILE = "This consignment already has a POD. A manager replaces it with „Replace POD…“ on the Documents tab.";
 
 export const documentItem = (d: TruckingDocumentRecord): TruckingDocumentItem => ({
   id: d.id,
@@ -100,7 +100,7 @@ export async function insertDocument(
     byName: who.name,
     payload: {
       changes: {},
-      summary: `${who.kind === "DELIVERY_NOTE" ? "Delivery note" : who.kind === "OTHER" ? "Document" : who.kind} uploaded${who.source === "HAULIER" ? " by the haulier" : ""}: ${file.fileName}${
+      summary: `${DOCUMENT_KIND_LABEL[who.kind]} uploaded${who.source === "HAULIER" ? " by the haulier" : ""}: ${file.fileName}${
         word ? (word.condition === "CLEAN" ? " — no remarks, says the haulier" : ` — with remarks, says the haulier: ${word.remarks.slice(0, 200)}`) : ""
       }`,
       facts: { documentId: row.id, kind: who.kind, source: who.source, sha256: file.sha256, ...(word ? { haulierCondition: word.condition } : {}) },

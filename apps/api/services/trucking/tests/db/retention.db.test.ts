@@ -7,6 +7,8 @@ import { truckingConsignmentTable, truckingTripTable, type NewTruckingConsignmen
 import { truckingEventTable } from "../../schemas/truckingEvent.schema";
 import { truckingPortalSessionTable, truckingPortalUserTable } from "../../schemas/portal.schema";
 import { REMOVED } from "../../lib/retention";
+import { retentionRepository } from "../../repositories/retention.repository";
+import { truckingSettingsTable } from "../../schemas/truckingSettings.schema";
 
 // The retention job against the trucking database (Owl Council 3, D29): what it clears, what it
 // leaves, and the history's guard - only the job may take personal data out of an entry. Runs only
@@ -147,6 +149,14 @@ describe("the retention job", () => {
     const s = async (id: string) => (await db.select().from(truckingPortalSessionTable).where(eq(truckingPortalSessionTable.id, id)))[0]!;
     expect(await s(old!.id)).toMatchObject({ ip: "", userAgent: "" });
     expect(await s(young!.id)).toMatchObject({ ip: "203.0.113.5", userAgent: "Firefox" });
+  });
+
+  it("records a run in a company that never saved its settings, without making a settings row", async () => {
+    const company = randomUUID();
+    await consignment(company, delivered(400));
+    await clearPersonalData(NOW, company, "Jana");
+    expect(await retentionRepository.lastRun(company)).toMatchObject({ by: "Jana", consignments: 1 });
+    expect(await db.select().from(truckingSettingsTable).where(eq(truckingSettingsTable.companyId, company))).toEqual([]);
   });
 });
 

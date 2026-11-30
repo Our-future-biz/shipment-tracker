@@ -52,13 +52,22 @@ export const hubIsSet = (hub: interfaces.HubAddress | null | undefined) => !!hub
 
 export const HUB_MISSING_TEXT = "Set the warehouse address in Trucking settings";
 
-/** Why the hub address cannot be saved: left empty is fine (planning then waits), half-filled is not. */
+/** The longest warehouse street the server saves (ltlRules.ts cleanHub). */
+export const HUB_STREET_MAX = 200;
+
+/** The margin floor's hint: a margin below the percent or the amount is flagged (consignmentRules.ts marginOf). */
+export const MARGIN_FLOOR_HINT = "A margin below either is flagged before it goes to the customer.";
+
+/**
+ * Why the hub address cannot be saved: left empty is fine (planning then waits), half-filled is not.
+ * The street is optional, as on the server (ltlRules.ts cleanHub, hubIsSet).
+ */
 export function hubProblems(hub: interfaces.HubAddress): string[] {
   const filled = [hub.name, hub.street, hub.postcode, hub.city].some((v) => v.trim());
   if (!filled) return [];
   const out: string[] = [];
   if (!hub.name.trim()) out.push("Our warehouse: name");
-  if (!hub.street.trim()) out.push("Our warehouse: street");
+  if (hub.street.trim().length > HUB_STREET_MAX) out.push(`Our warehouse: street is at most ${HUB_STREET_MAX} characters`);
   if (!isValidPsc(hub.postcode)) out.push("Our warehouse: postcode (PSČ) has 5 digits");
   if (!hub.city.trim()) out.push("Our warehouse: city");
   return out;

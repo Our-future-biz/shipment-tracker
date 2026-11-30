@@ -113,6 +113,12 @@ describe("matchScanned", () => {
     expect(matchScanned("mscu 1234567", [a, b]).result).toEqual({ kind: "open", movement: b });
     expect(matchScanned("WCZ2099000001", [a, b])).toEqual({ value: "WCZ2099000001", result: { kind: "none" } });
   });
+  // Owner decision D4: a walk-in keeps its plate in `plate` and has a ref of its own, so a scan finds it.
+  it("finds a walk-in by its plate and by its WALKIN ref", () => {
+    const walkIn = mv({ id: "w", gateRef: "WALKIN-261130-001", plate: "9C8 1122" });
+    expect(matchScanned("9c81122", [a, b, walkIn]).result).toEqual({ kind: "open", movement: walkIn });
+    expect(matchScanned("WALKIN-261130-001", [a, b, walkIn]).result).toEqual({ kind: "open", movement: walkIn });
+  });
 });
 
 describe("isEditable", () => {

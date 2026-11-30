@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const warehouseConcept = vi.hoisted(() => ({ gateMovementFollow: vi.fn(), gateMovementGet: vi.fn() }));
 vi.mock("@/lib/api", () => ({ api: { warehouseConcept } }));
 
-import { followAllText, followChangedRecords, readFollowed } from "./useGateLog";
+import { followAllText, followChangedRecords, gateKeys, readFollowed } from "./useGateLog";
 
 // Mock test S21-117: a record opened follows its shipment first (a renumbered job's number, its customs status),
 // not only on the 5-minute run or the job's Refresh - which is gone once released.
@@ -75,5 +75,13 @@ describe("followAllText", () => {
     expect(text).toContain("more are waiting — run it again");
     expect(text).toContain("14 still held by Customs or the B/L line: WCZ0 (CZLCL1) — Customs: Cleared, but no release MRN recorded · WCZ1 — ");
     expect(text).toContain("… and 6 more");
+  });
+});
+
+// Test Council W14: a position's gate record read by its position (live or archived) is read again with the Gate Log.
+describe("gateKeys.byTask", () => {
+  it("sits under the Gate Log's key, apart from any record's own", () => {
+    expect(gateKeys.byTask("t1").slice(0, gateKeys.all.length)).toEqual([...gateKeys.all]);
+    expect(gateKeys.byTask("t1")).not.toEqual(gateKeys.one("t1"));
   });
 });

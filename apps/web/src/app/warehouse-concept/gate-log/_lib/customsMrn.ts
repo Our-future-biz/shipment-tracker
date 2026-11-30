@@ -6,6 +6,8 @@
 //   - On a record linked to a shipment the customs procedure, and an MRN already recorded, are a
 //     manager's to change, with a reason.
 
+import { CUSTOMS_CLEARED } from "./gate";
+
 export const MRN_FORMAT = /^\d{2}[A-Z]{2}[A-Z0-9]{14}$/;
 export const MRN_HINT = "An MRN has 18 characters: the year's two digits, the country's two letters, then 14 letters or digits";
 export const MRN_PLACEHOLDER = "e.g. 26CZ51000012345678";
@@ -90,3 +92,36 @@ export const CUSTOMS_MANAGER_ONLY = "This position is linked to a shipment — o
 
 /** Outbound cargo has the two MRNs; other records keep their one. */
 export const hasDepartureMrn = (m: { visit: string; handling?: string }) => m.visit === "výdej" && m.handling !== "Domestic";
+
+/**
+ * The record shows the release / departure MRN: outbound cargo, and an export position coming in, whose
+ * declaration MRN is copied from the shipment into it (Owl Council 2, C5) - its Export MRN field stays empty.
+ */
+export const showsDepartureMrn = (m: { visit: string; handling?: string }) => hasDepartureMrn(m) || (m.visit === "příjem" && m.handling === "Export");
+/** On an export position coming in, the MRN copied from the shipment is shown, not edited here. */
+export const departureMrnReadOnly = (m: { visit: string; handling?: string; departureMrnBy?: string | null }) =>
+  !hasDepartureMrn(m) && mrnCopiedFromShipment(m.departureMrnBy);
+
+/**
+ * The Gate Log's "MRN missing" (the server's needsAttention, api warehouseConcept services/gateMovement.service.ts):
+ * outgoing cargo not released or gone out, not cleared, with no MRN - unless it is T1 cargo leaving under a valid
+ * departure MRN typed at the gate (a copy from the shipment is no transit document). Domestic cargo has no customs.
+ */
+export const mrnMissing = (r: {
+  visit: string;
+  handling?: string;
+  impRelease?: string | null;
+  gateOut?: string | null;
+  customsStatus: string;
+  customsMode?: string;
+  mrn: string;
+  departureMrn?: string | null;
+  departureMrnBy?: string | null;
+}): boolean =>
+  r.visit === "výdej" &&
+  r.handling !== "Domestic" &&
+  !r.impRelease &&
+  !r.gateOut &&
+  r.customsStatus !== CUSTOMS_CLEARED &&
+  !cleanMrn(r.mrn) &&
+  !(r.customsMode === "T1" && validMrn(r.departureMrn) && !mrnCopiedFromShipment(r.departureMrnBy));

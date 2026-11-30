@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Alert, Spin } from "antd";
 import { useToast } from "@/lib/toast";
 import { useWarehouse } from "@/hooks/useWarehouse";
-import { useGateLog, useGateMovement } from "@/hooks/useGateLog";
+import { useGateLog, useGateMovement, useGateMovementByTask } from "@/hooks/useGateLog";
 import { usePositionSection, type SentWhat } from "@/hooks/useWarehouseConceptSection";
 import type { interfaces } from "@/lib/api/client";
 import { WarehouseTab } from "@/app/warehouse-concept/_components/shipmentPart/WarehouseTab";
@@ -70,10 +70,14 @@ function Resolve({ shipmentId, positionId, onBack }: { shipmentId: string | null
 
 function PositionPart({ task, onBack }: { task: interfaces.WarehouseConceptTaskItem; onBack: () => void }) {
   const toast = useToast();
-  const { movements, isLoading: movementsLoading, isError: movementsError } = useGateLog();
-  const listed = movements.find((mv) => mv.warehouseTaskId === task.id);
-  const { movement: detail, applyRemeasured } = useGateMovement(listed?.id);
-  const m = detail ?? listed;
+  const live = useGateLog();
+  const listed = live.movements.find((mv) => mv.warehouseTaskId === task.id);
+  // Not in the live Gate Log (cargo gone more than 30 days, or the record archived): read it by its position.
+  const older = useGateMovementByTask(task.id, !live.isLoading && !live.isError && !listed);
+  const { movement: detail, applyRemeasured } = useGateMovement(listed?.id ?? older.movement?.id);
+  const m = detail ?? listed ?? older.movement ?? undefined;
+  const movementsLoading = live.isLoading || (!listed && older.isLoading);
+  const movementsError = live.isError || (!listed && older.isError);
 
   const { data: shipmentData } = useWarehouseShipment(task.shipmentId);
   const shipment = shipmentData?.shipment ?? null;

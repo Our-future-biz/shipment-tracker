@@ -373,6 +373,7 @@ export function tripDetail(
   events: TruckingEventItem[],
   load: TripLoadView,
   cover: TripCover | null = null,
+  haulierUsesPortal = false,
 ): TripDetail {
   const { consignmentRefs: _refs, ...item } = tripListItem(t, consignments, haulier, link, load);
   void _refs;
@@ -387,6 +388,7 @@ export function tripDetail(
     warnings: load.warnings,
     stamps: { departed: stampOf(t.departedAt, t.departedBy), arrived: stampOf(t.arrivedAt, t.arrivedBy) },
     cover,
+    haulierUsesPortal,
     conditionsAccepted: t.conditionsAccepted ?? null,
     personalDataClearedAt: t.personalDataClearedAt ? t.personalDataClearedAt.toISOString() : null,
     charges: t.charges ?? null,

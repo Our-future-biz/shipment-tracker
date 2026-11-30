@@ -31,7 +31,8 @@ const withoutContacts = (r: ContactRow): ContactRow => ({
 
 /**
  * Clears what is past its period - for one company (a manager's "Clear now"), or company by company for every company
- * with Trucking data (the daily job) - and records the run on each company's settings. Every read and write is the
+ * with Trucking data (the daily job) - and records each company's run in its own table (trucking_retention_run), so a
+ * company that never saved its settings has its run too. Every read and write is the
  * company's own. In the daily job a company that fails is logged and the next one is cleared all the same.
  */
 export async function clearPersonalData(now: Date = new Date(), only: string | null = null, by = "the daily job"): Promise<Map<string, RetentionRun>> {

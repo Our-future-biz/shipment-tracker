@@ -8,13 +8,14 @@ describe("rate calculator form", () => {
     expect(rateFormProblems(emptyRateForm("2026-10-15"))).toEqual([
       "From postcode has 5 digits",
       "To postcode has 5 digits",
-      "Enter the weight, pallet places, LDM or volume",
+      "Give the weight, loading metres, cubic metres or pallet places",
     ]);
     expect(rateFormProblems(ready)).toEqual([]);
   });
 
-  it("needs no quantity for a trip price", () => {
-    expect(rateFormProblems({ ...ready, scope: "FTL", weightKg: 0 })).toEqual([]);
+  it("asks a full truck for a quantity too, as the server does", () => {
+    expect(rateFormProblems({ ...ready, scope: "FTL", weightKg: 0 })).toEqual(["Give the weight, loading metres, cubic metres or pallet places"]);
+    expect(rateFormProblems({ ...ready, scope: "FTL", weightKg: 0, ldm: 13.6 })).toEqual([]);
   });
 
   it("refuses negative quantities and a bad time", () => {

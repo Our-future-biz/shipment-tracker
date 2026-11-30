@@ -8,7 +8,7 @@ import { useToast } from "@/lib/toast";
 import { useCustomerContacts } from "@/hooks/useCustomerContacts";
 import type { TransportOrderLanguage, TransportOrderPdfRequest, TransportOrderSendRequest, TripDetail, TruckingFile } from "@/hooks/useTruckingConsignments";
 import { TERMS } from "../../_lib/glossary";
-import { pragueDate } from "../../_lib/format";
+import { pragueDate, sentence } from "../../_lib/format";
 import {
   DISPATCH_ROLE,
   LANGUAGE_OPTIONS,
@@ -83,7 +83,7 @@ export const TransportOrderModal = ({ mode, trip, onClose, onPrint, onSend }: Tr
   const ftl = trip.kind === "FTL";
   // "E-mail sending is off" only when the server really cannot e-mail (the settings say so).
   const { settings } = useTruckingSettings();
-  const sendText = sendDialogText(settings ? settings.emailConfigured : null, recipients.length, ftl);
+  const sendText = sendDialogText(settings ? settings.emailConfigured : null, recipients.length, ftl, trip.haulierUsesPortal);
 
   const handleSubmit = async () => {
     setBusy(true);
@@ -114,7 +114,7 @@ export const TransportOrderModal = ({ mode, trip, onClose, onPrint, onSend }: Tr
       }
       if (!keepOpen) onClose();
     } catch (e) {
-      setRefusal(`${mode === "print" ? "Not printed" : "Not recorded as sent"} — ${apiErrorMessage(e)}.`);
+      setRefusal(`${mode === "print" ? "Not printed" : "Not recorded as sent"} — ${sentence(apiErrorMessage(e))}`);
     } finally {
       setBusy(false);
     }

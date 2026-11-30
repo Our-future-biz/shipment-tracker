@@ -71,7 +71,8 @@ const DELIVERING_TRIPS: readonly TripKind[] = ["DELIVERY_RUN", "FTL"];
  */
 export function avizaceWarning(trip: { kind: TripKind; consignmentIds: readonly string[]; warnings: readonly string[] }, pending: ReadonlyMap<string, string>): string | null {
   if (!DELIVERING_TRIPS.includes(trip.kind)) return null;
-  if (trip.warnings.some((w) => /aviz/i.test(w))) return null;
+  // The server says "<ref>: delivery notice needed and not recorded yet" (avizaceWarnings); older texts said avizace.
+  if (trip.warnings.some((w) => /aviz|delivery notice/i.test(w))) return null;
   const refs = [...new Set(trip.consignmentIds)].filter((id) => pending.has(id)).map((id) => pending.get(id)!);
   if (!refs.length) return null;
   return `Delivery notice not recorded: ${refs.join(", ")}`;

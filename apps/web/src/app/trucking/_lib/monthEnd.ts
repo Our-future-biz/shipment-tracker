@@ -22,14 +22,15 @@ export function accrualInvoiceText(invoice: { number: string; state: "WAITING" |
 
 /**
  * What the month-end list counts, by the month's last day (Owl Council 3, F1 · M6): a full truck delivered, or cancelled
- * with a charge; an LTL pick-up run, line haul or delivery run arrived; a partner delivery done.
+ * with a charge; an LTL delivery run with every delivery made, a pick-up run with all its cargo in at our gate, a line
+ * haul arrived (D6); a partner delivery delivered.
  */
 export const accrualScopeText = (monthEnd: string) =>
-  `Full trucks delivered or cancelled with a charge, LTL pick-up runs, line hauls and delivery runs arrived, and partner deliveries done by ${monthEnd}`;
+  `Haulier costs done by ${monthEnd}: full trucks delivered or cancelled with a charge; LTL delivery runs with every delivery made, pick-up runs with all their cargo in at our gate, line hauls arrived; partner deliveries delivered`;
 
 /**
  * The consignments and jobs a row carries, as the server names them: one booking and its job, or an LTL run's bookings
- * and jobs (the first three and "+N more"). A run of bookings without a job number names the bookings only.
+ * and jobs (the first booking and "+ N more", the first three jobs). A run of bookings without a job number names the bookings only.
  */
 export const accrualCarriedText = (a: { consignmentRef: string; jobNumber: string }) => [a.consignmentRef, a.jobNumber].filter((t) => t.trim()).join(" · ");
 

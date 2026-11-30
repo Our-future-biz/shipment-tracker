@@ -26,6 +26,7 @@ import {
   type DeliveredGroup,
   type HaulierInput,
 } from "../lib/reportCalc";
+import { EXCEPTION_KINDS } from "../lib/avizaceRules";
 
 const group = (over: Partial<DeliveredGroup> = {}): DeliveredGroup => ({
   scope: "LTL",
@@ -301,6 +302,15 @@ describe("exceptions and avizace", () => {
     expect(part(k, "Failed delivery")).toMatchObject({ value: 2, n: 1 });
     expect(part(k, "Claimed from the haulier")).toMatchObject({ value: 2 });
     expect(exceptionRateKpi([{ kind: "OTHER", decision: "PENDING", n: 1 }], 0)).toMatchObject({ value: null, notMeasured: "No consignment delivered in this period (1 exception(s) created)" });
+  });
+
+  it("names every exception kind, a no-show included, never the raw code", () => {
+    const k = exceptionRateKpi(
+      EXCEPTION_KINDS.map((kind) => ({ kind, decision: "PENDING", n: 1 })),
+      100,
+    );
+    expect(part(k, "Haulier did not come")).toMatchObject({ value: 1, n: 1 });
+    for (const kind of EXCEPTION_KINDS) expect(k.breakdown.map((b) => b.label)).not.toContain(kind);
   });
 
   it("shares the avizace recorded before delivery among those that needed one", () => {

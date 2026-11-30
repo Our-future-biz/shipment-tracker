@@ -9,6 +9,15 @@ import type { TruckingDocumentKind } from "../interfaces/interfaces";
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 export const DOCUMENT_KINDS: readonly TruckingDocumentKind[] = ["POD", "CMR", "DELIVERY_NOTE", "ADR_DOCUMENT", "OTHER"];
 
+/** A document kind as the history says it ("ADR transport document uploaded: …"). */
+export const DOCUMENT_KIND_LABEL: Readonly<Record<TruckingDocumentKind, string>> = {
+  POD: "POD",
+  CMR: "CMR",
+  DELIVERY_NOTE: "Delivery note",
+  ADR_DOCUMENT: "ADR transport document",
+  OTHER: "Document",
+};
+
 export interface CheckedFile {
   fileName: string;
   bytes: Buffer;

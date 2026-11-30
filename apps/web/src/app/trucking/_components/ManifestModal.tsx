@@ -9,6 +9,7 @@ import { TERMS } from "../_lib/glossary";
 import { savePdf } from "../_lib/pdfFile";
 import { LANGUAGE_OPTIONS } from "../_lib/transportOrder";
 import { TruckingField } from "./TruckingField";
+import { sentence } from "../_lib/format";
 
 interface ManifestModalProps {
   tripId: string;
@@ -32,7 +33,7 @@ export const ManifestModal = ({ tripId, tripRef, onClose }: ManifestModalProps) 
       toast.success(`${TERMS.manifest} of ${tripRef} downloaded`);
       onClose();
     } catch (e) {
-      setRefusal(`Not made — ${apiErrorMessage(e)}.`);
+      setRefusal(`Not made — ${sentence(apiErrorMessage(e))}`);
     } finally {
       setBusy(false);
     }

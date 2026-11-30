@@ -100,3 +100,12 @@ export function deliveryToConfirmText(pod: { source: string } | null | undefined
 /** Whether our warehouse has an open Damaged or Short exception for the job (LTL). */
 export const hubNotedDamage = (exceptions: { kind: string; status: string }[]): boolean =>
   exceptions.some((x) => x.status === "open" && (x.kind === "Damaged" || x.kind === "Short"));
+
+/**
+ * The haulier's own word on the POD on file, when the haulier uploaded it; null otherwise. Stamping POD received
+ * starts from it and asks why when "Clean" overrules its "with remarks", as the server does (overHaulierRemarks).
+ */
+export function haulierPodWord(doc: { source: string; haulierCondition: PodCondition | null; haulierRemarks: string } | null | undefined): { haulierCondition: PodCondition | null; haulierRemarks: string } | null {
+  if (!doc || doc.source !== "HAULIER") return null;
+  return { haulierCondition: doc.haulierCondition, haulierRemarks: doc.haulierRemarks };
+}

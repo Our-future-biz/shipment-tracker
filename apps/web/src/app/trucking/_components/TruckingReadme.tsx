@@ -399,8 +399,8 @@ export const TruckingReadme = () => (
           says how many working days it has waited.
         </li>
         <li>
-          <b>Exceptions</b> — the consignment&apos;s <b>Exceptions</b> tab records a failed delivery (it goes back to Out for delivery and needs a redelivery or a
-          return), damage, shortage, overage, {TERMS.waitingTime.toLowerCase()} (charged per started 15 minutes beyond the free time), a redelivery or anything
+          <b>Exceptions</b> — the consignment&apos;s <b>Exceptions</b> tab records a failed delivery (the status does not change: the consignment stays not delivered
+          until a redelivery or a return is recorded), damage, shortage, overage, {TERMS.waitingTime.toLowerCase()} (charged per started 15 minutes beyond the free time), a redelivery or anything
           else, with photos. The <b>{TERMS.exceptionDecision.toLowerCase()}</b>: charge the customer (a selling line on the job, or the internal charge), claim from
           the haulier (taken off its expected cost) or absorb it — a manager&apos;s call except absorbing at no cost. An exception that is not decided and closed
           keeps the consignment from Ready to bill (<b>Open exceptions</b> chip). Damage, short and over recorded by our warehouse are shown there read-only.

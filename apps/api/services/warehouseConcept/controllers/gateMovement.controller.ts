@@ -109,16 +109,30 @@ export const gateMovementFollowAll = api(
   },
 );
 
-interface GateMovementCreateRequest extends GateMovementInput {
-  /** Truck at the fence with no pre-advice: creates an unlinked row. */
-  walkIn?: boolean;
-}
-
 export const gateMovementCreate = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse-concept/gate" },
-  async (req: GateMovementCreateRequest): Promise<GateMovementResponse> => {
+  async (req: GateMovementInput): Promise<GateMovementResponse> => {
     const { companyID, userID, role } = getAuthData()!;
     return { movement: await gateMovementService.create(companyID, userID, req, role) };
+  },
+);
+
+interface GateMovementWalkInRequest {
+  /** In: the truck brings cargo. Out: it comes to collect cargo. */
+  direction: "In" | "Out";
+  /** The plate scanned or typed at the gate. */
+  plate?: string & MaxLen<64>;
+  note?: string & MaxLen<2000>;
+}
+
+// A truck at the fence with no pre-advice (walk-in): an unlinked record, gate-in now. The office and
+// the warehouse phone both record walk-ins here (owner decision D3); the full create stays closed to
+// a warehouse account.
+export const gateMovementWalkIn = api(
+  { expose: true, auth: true, method: "POST", path: "/warehouse-concept/gate/walk-in" },
+  async (req: GateMovementWalkInRequest): Promise<GateMovementResponse> => {
+    const { companyID, userID, role } = getAuthData()!;
+    return { movement: await gateMovementService.createWalkIn(companyID, userID, req, role) };
   },
 );
 

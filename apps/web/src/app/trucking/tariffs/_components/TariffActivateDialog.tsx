@@ -9,6 +9,7 @@ import { useTariffVersion, type TariffVersionSummary } from "@/hooks/useTrucking
 import { countErrors, versionLabel } from "../../_lib/tariffs";
 import { TruckingField } from "../../_components/TruckingField";
 import { TariffFindingList } from "./TariffFindingList";
+import { sentence } from "../../_lib/format";
 
 interface TariffActivateDialogProps {
   /** The draft to activate; null keeps the dialog closed. */
@@ -35,7 +36,7 @@ export const TariffActivateDialog = ({ version, loading, onClose, onActivate, bu
     try {
       await onActivate(from);
     } catch (e) {
-      setRefusal(`Not activated — ${apiErrorMessage(e)}.`);
+      setRefusal(`Not activated — ${sentence(apiErrorMessage(e))}`);
     }
   };
 

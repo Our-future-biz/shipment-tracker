@@ -49,6 +49,15 @@ describe("drawCode128", () => {
     expect(rects[0]![0]).toBeCloseTo(7 + (86 - width) / 2);
   });
 
+  // Owner decision D4: a walk-in's ref printed no barcode ("— walk-in", an em dash); WALKIN-YYMMDD-NNN does.
+  it("prints a walk-in's ref on the label, where the old one printed none", () => {
+    const rects: number[][] = [];
+    const doc = { rect: (x: number, y: number, w: number, h: number) => rects.push([x, y, w, h]) };
+    expect(drawCode128(doc, 7, 97, 86, 16, "WALKIN-261130-001")).toBeGreaterThan(0);
+    expect(rects.length).toBeGreaterThan(0);
+    expect(() => drawCode128({ rect: () => undefined }, 7, 97, 86, 16, "— walk-in")).toThrow();
+  });
+
   it("refuses a text that does not fit", () => {
     expect(() => drawCode128({ rect: () => undefined }, 0, 0, 20, 10, "WCZ2610140001")).toThrow();
   });

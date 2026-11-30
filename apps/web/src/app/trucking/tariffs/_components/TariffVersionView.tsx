@@ -25,6 +25,7 @@ import { TariffMatrix } from "./TariffMatrix";
 import { TariffSurchargesTable } from "./TariffSurchargesTable";
 import { TariffZonesTable } from "./TariffZonesTable";
 import { BackLink } from "@/components/BackLink";
+import { sentence } from "../../_lib/format";
 
 interface TariffVersionViewProps {
   tariffId: string;
@@ -63,7 +64,7 @@ export const TariffVersionView = ({ tariffId, versionId }: TariffVersionViewProp
   if (!version || version.tariffId !== tariffId) {
     return (
       <div className="p-10 text-center text-slate-500">
-        {version || isNotFound(error) ? "This version does not exist." : `Could not load the version: ${apiErrorMessage(error)}.`}{" "}
+        {version || isNotFound(error) ? "This version does not exist." : `Could not load the version: ${sentence(apiErrorMessage(error))}`}{" "}
         <Link href={tariffHref} className={LINK}>
           Back to the tariff
         </Link>

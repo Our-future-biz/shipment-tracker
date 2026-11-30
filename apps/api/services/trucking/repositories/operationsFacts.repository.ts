@@ -13,13 +13,16 @@ const e = truckingExceptionTable;
 const o = truckingOutboxTable;
 
 class OperationsFactsRepository {
-  /** The jobs' consignments not cancelled and not Ready to bill (live rows), the ones still in play among them. */
+  /**
+   * The jobs' consignments not cancelled (live rows), the ones still in play among them (lib/operationsFacts.ts inPlay).
+   * Ready to bill ones too: one with a delivery exception still open stays in play, as on the Trucking worklist.
+   */
   async consignmentsOf(companyId: string, shipmentIds: string[]): Promise<TruckingConsignmentRecord[]> {
     if (!shipmentIds.length) return [];
     return db
       .select()
       .from(c)
-      .where(and(eq(c.companyId, companyId), inArray(c.shipmentId, shipmentIds), isNull(c.deletedAt), isNull(c.cancelledAt), isNull(c.readyToBillAt)));
+      .where(and(eq(c.companyId, companyId), inArray(c.shipmentId, shipmentIds), isNull(c.deletedAt), isNull(c.cancelledAt)));
   }
 
   /** The delivery exceptions of these consignments not closed (the partial index trucking_exception_open_idx). */

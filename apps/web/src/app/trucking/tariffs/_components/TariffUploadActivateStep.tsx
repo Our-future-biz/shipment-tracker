@@ -9,6 +9,7 @@ import type { TariffVersionDetail } from "@/hooks/useTrucking";
 import { defaultActivationDate } from "../../_lib/tariffUpload";
 import { countErrors, versionLabel } from "../../_lib/tariffs";
 import { TruckingField } from "../../_components/TruckingField";
+import { sentence } from "../../_lib/format";
 
 interface TariffUploadActivateStepProps {
   version: TariffVersionDetail;
@@ -30,7 +31,7 @@ export const TariffUploadActivateStep = ({ version, activating, onActivate, onKe
     try {
       await onActivate(validFrom);
     } catch (e) {
-      setRefusal(`Not activated — ${apiErrorMessage(e)}.`);
+      setRefusal(`Not activated — ${sentence(apiErrorMessage(e))}`);
     }
   };
 

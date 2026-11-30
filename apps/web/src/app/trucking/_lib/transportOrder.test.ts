@@ -144,6 +144,14 @@ describe("Record as sent before it is pressed", () => {
     expect(none.button).toBe("Record as sent and download PDF");
   });
 
+  it("says a haulier working in its portal confirms and uploads the POD there: its order carries no link", () => {
+    const portal = sendDialogText(false, 2, true, true);
+    expect(portal.banner?.description).toMatch(/confirms the order and uploads the POD in the portal/);
+    expect(portal.banner?.description).not.toMatch(/haulier's link/);
+    expect(sendDialogText(true, 0, true, true).banner?.description).toMatch(/in the portal/);
+    expect(sendDialogText(true, 0, true, false).banner?.description).toMatch(/haulier's link/);
+  });
+
   it("claims nothing while the settings are still read", () => {
     expect(sendDialogText(null, 2, true)).toEqual({ banner: null, toHint: "The haulier's addresses, recorded with the order", button: "Record as sent and download PDF" });
   });

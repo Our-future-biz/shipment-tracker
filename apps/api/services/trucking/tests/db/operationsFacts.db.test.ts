@@ -43,18 +43,19 @@ async function outbox(companyId: string, shipmentId: string, over: Partial<NewTr
 }
 
 describe("the jobs' consignments", () => {
-  it("of the company and the jobs asked, live, not cancelled and not Ready to bill", async () => {
+  // Ready to bill is read too: lib/operationsFacts inPlay keeps it only while an exception is open (T13).
+  it("of the company and the jobs asked, live and not cancelled, Ready to bill included", async () => {
     const company = randomUUID();
     const job = randomUUID();
     const open = await consignment(company, job);
     const podIn = await consignment(company, job, { status: "POD_RECEIVED", pickedUpAt: new Date(), deliveredAt: new Date(), podReceivedAt: new Date() });
-    await consignment(company, job, { status: "READY_TO_BILL", pickedUpAt: new Date(), deliveredAt: new Date(), podReceivedAt: new Date(), readyToBillAt: new Date() });
+    const billed = await consignment(company, job, { status: "READY_TO_BILL", pickedUpAt: new Date(), deliveredAt: new Date(), podReceivedAt: new Date(), readyToBillAt: new Date() });
     await consignment(company, job, { status: "CANCELLED", cancelledAt: new Date() });
     await consignment(company, job, { deletedAt: new Date() });
     await consignment(company, randomUUID());
     await consignment(randomUUID(), job);
     const rows = await operationsFactsRepository.consignmentsOf(company, [job]);
-    expect(rows.map((r) => r.id).sort()).toEqual([open.id, podIn.id].sort());
+    expect(rows.map((r) => r.id).sort()).toEqual([open.id, podIn.id, billed.id].sort());
     expect(await operationsFactsRepository.consignmentsOf(company, [])).toEqual([]);
   });
 });

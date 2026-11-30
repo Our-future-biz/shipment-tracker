@@ -12,6 +12,7 @@ import { isPriced } from "../../_lib/tariffs";
 import { RateCalculatorForm } from "../../_components/RateCalculatorForm";
 import { RatePricedSide } from "../../_components/RatePricedSide";
 import { RateUnpricedNote } from "../../_components/RateUnpricedNote";
+import { sentence } from "../../_lib/format";
 
 interface TariffTestLaneProps {
   tariff: Pick<TariffDetail, "scope">;
@@ -48,7 +49,7 @@ export const TariffTestLane = ({ tariff, version }: TariffTestLaneProps) => {
         {problems.length > 0 && <span className="text-xs text-slate-500">{problems.join(" · ")}</span>}
       </div>
 
-      {error && <Alert type="error" showIcon message={`Could not price it — ${apiErrorMessage(error)}.`} />}
+      {error && <Alert type="error" showIcon message={`Could not price it — ${sentence(apiErrorMessage(error))}`} />}
       {changed && levels && !error && <Alert type="warning" showIcon message="The inputs changed since these prices were calculated — price again." />}
       {levels && !error && levels.length === 0 && <p className="m-0 text-[13px] text-slate-500">This version has no service levels to price.</p>}
       {levels && !error && levels.length > 0 && (

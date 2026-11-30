@@ -309,7 +309,21 @@ describe("transport order: the document", () => {
     expect(store.links).toHaveLength(0);
     expect(sentDoc().podLink).toBeNull();
     expect(sentDoc().terms.join(" ")).toContain("uploads it in the haulier portal");
+    // The trip says so too, by the same rule, so Record as sent does not promise a link (T18a).
+    expect(res.trip.haulierUsesPortal).toBe(true);
     vi.mocked(portalRepository.usersOf).mockResolvedValue([]);
+  });
+
+  it("logs the haulier's copy by where it was downloaded: the order's link or the portal (T18c)", async () => {
+    const { trip } = await planned();
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    const record = store.trips.find((t) => t.id === trip.id)!;
+    const as = { userID: "", companyID: record.companyId, role: "user" };
+    await transportOrderService.haulierCopy(record, as, "the haulier (link)", "LINK");
+    await transportOrderService.haulierCopy(record, as, "Petr (Bravo Trans)", "PORTAL");
+    const [link, portal] = eventsOf("transport_order_printed").slice(-2).map((e) => e.payload as { summary: string; facts: { via: string } });
+    expect(link).toMatchObject({ summary: `Transport order ${record.ref} downloaded on the haulier's link`, facts: { via: "LINK" } });
+    expect(portal).toMatchObject({ summary: `Transport order ${record.ref} downloaded in the haulier portal`, facts: { via: "PORTAL" } });
   });
 
   it("a portal user who never set a password does not take the link off the order (Test Council S10-08)", async () => {
@@ -320,6 +334,7 @@ describe("transport order: the document", () => {
     expect(res.haulierLink).toMatch(/\/haulier\/order\//);
     expect(store.links).toHaveLength(1);
     expect(sentDoc().terms.join(" ")).toContain("through the link in this order");
+    expect(res.trip.haulierUsesPortal).toBe(false);
     vi.mocked(portalRepository.usersOf).mockResolvedValue([]);
   });
 

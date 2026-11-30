@@ -144,7 +144,7 @@ export const ExceptionCreateModal = ({ c, freeMinutes, onClose, onCreate }: Exce
           </div>
         )}
         {kind === "FAILED_DELIVERY" && (
-          <p className={`m-0 ${HINT}`}>A failed delivery puts the consignment back to Out for delivery: it then needs a redelivery or a return.</p>
+          <p className={`m-0 ${HINT}`}>A failed delivery does not change the status: the consignment stays not delivered until a redelivery or a return is recorded.</p>
         )}
         <p className={`m-0 ${HINT}`}>Until it is decided and closed, the consignment cannot become Ready to bill. Photos are added afterwards.</p>
       </div>

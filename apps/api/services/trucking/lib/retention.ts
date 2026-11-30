@@ -133,3 +133,13 @@ export const RETENTION_LINES: readonly string[] = [
   `Transport orders, CMR, PODs (Trucking's copy and the job's) and haulier invoices: ${DOCUMENTS_KEPT_YEARS} years, as evidence and accounting records.`,
   `A haulier sees a stop's contacts only until ${CONTACTS_SHOWN_DAYS} days after the delivery.`,
 ];
+
+/**
+ * The run the Settings card shows: the one recorded in trucking_retention_run, or one recorded before that table on the
+ * settings row - the later of the two when both are there. Null = "Not run yet."
+ */
+export function lastRetentionRun<R extends { at: string }>(recorded: R | null | undefined, onSettings: R | null | undefined): R | null {
+  if (!recorded) return onSettings ?? null;
+  if (!onSettings) return recorded;
+  return Date.parse(onSettings.at) > Date.parse(recorded.at) ? onSettings : recorded;
+}

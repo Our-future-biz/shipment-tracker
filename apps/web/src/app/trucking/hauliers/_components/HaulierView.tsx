@@ -29,6 +29,7 @@ import { HaulierLanesTable } from "./HaulierLanesTable";
 import { HaulierPortalUsers } from "./HaulierPortalUsers";
 import { BackLink } from "@/components/BackLink";
 import { confirmationNote } from "@/app/customers/_lib/bankConfirmation";
+import { sentence } from "../../_lib/format";
 
 type ProfileDraft = Omit<HaulierUpdate, "version" | "preferredLanes"> & { preferredLanes: LaneDraft[] };
 
@@ -136,7 +137,7 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
   if (!haulier || !draft) {
     return (
       <div className="p-10 text-center text-slate-500">
-        {isNotFound(error) ? "This company is not a haulier. Give it the Haulier role in the Customer Database first." : `Could not load the haulier: ${apiErrorMessage(error)}.`}{" "}
+        {isNotFound(error) ? "This company is not a haulier. Give it the Haulier role in the Customer Database first." : `Could not load the haulier: ${sentence(apiErrorMessage(error))}`}{" "}
         <Link href="/trucking?tab=hauliers" className={LINK}>
           Back to Hauliers
         </Link>

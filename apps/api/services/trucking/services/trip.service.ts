@@ -10,6 +10,7 @@ import { legRepository } from "../repositories/leg.repository";
 import { requireManager } from "../lib/roles";
 import { tripCoverOf } from "./cover.service";
 import { screeningsOf } from "./screeningRead";
+import { hasPortalUsers } from "./portalUsers";
 import { haulierRepository } from "../repositories/haulier.repository";
 import { truckingOutboxRepository, type TruckingOutboxInput } from "../repositories/truckingOutbox.repository";
 import { haulierInvoiceRepository } from "../repositories/haulierInvoice.repository";
@@ -130,7 +131,12 @@ class TripService {
       log.warn(err, "trucking: the cargo cover was not worked out", { tripId: trip.id });
       return null;
     });
-    return tripDetail(trip, consignments, assessments.get(trip.haulierCustomerId)!, link, events.map(eventItem), load, cover);
+    // Whether its orders go without the link, the haulier answering in its portal (D27); said on Record as sent.
+    const usesPortal = await hasPortalUsers(companyId, trip.haulierCustomerId).catch((err: unknown) => {
+      log.warn(err, "trucking: the haulier's portal users were not read", { tripId: trip.id });
+      return false;
+    });
+    return tripDetail(trip, consignments, assessments.get(trip.haulierCustomerId)!, link, events.map(eventItem), load, cover, usesPortal);
   }
 
   /**

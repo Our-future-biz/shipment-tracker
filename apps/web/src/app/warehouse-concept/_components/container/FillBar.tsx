@@ -2,8 +2,7 @@
 
 import { Tooltip } from "antd";
 import type { interfaces } from "@/lib/api/client";
-import { nf } from "@/app/warehouse-concept/gate-log/_lib/gate";
-import { fillPct, fillTone } from "@/app/warehouse-concept/_lib/containerPlan";
+import { fillPct, fillTip, fillTone } from "@/app/warehouse-concept/_lib/containerPlan";
 import { EMPTY } from "@/styles/ui";
 
 type Totals = Pick<interfaces.WarehouseContainerTotals, "cbm" | "kg" | "capacityCbm" | "capacityKg" | "fillCbmPct" | "fillKgPct" | "overCapacity">;
@@ -13,13 +12,7 @@ type Totals = Pick<interfaces.WarehouseContainerTotals, "cbm" | "kg" | "capacity
 export function FillBar({ totals, compact }: { totals: Totals; compact?: boolean }) {
   const pct = fillPct(totals);
   if (pct == null) return <span className={`${EMPTY} text-xs`}>{compact ? "—" : "No capacity known for this type"}</span>;
-  const tip = [
-    totals.capacityCbm ? `Volume ${nf(totals.cbm, 2)} of ${nf(totals.capacityCbm)} cbm (${totals.fillCbmPct ?? 0} %)` : "",
-    totals.capacityKg ? `Weight ${nf(totals.kg)} of ${nf(totals.capacityKg)} kg (${totals.fillKgPct ?? 0} %)` : "",
-    totals.overCapacity ? "Over capacity" : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const tip = fillTip(totals);
   return (
     <Tooltip title={tip}>
       <span className={`inline-flex items-center gap-2 ${compact ? "w-[110px]" : "w-full"}`}>

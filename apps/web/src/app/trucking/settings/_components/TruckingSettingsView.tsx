@@ -15,7 +15,7 @@ import { useUnsavedGuard } from "@/app/warehouse-concept/_lib/useUnsavedGuard";
 import { TERMS } from "../../_lib/glossary";
 import { isTruckingManager } from "../../_lib/roles";
 import { CONFLICT_TEXT, isVersionConflict } from "../../_lib/saveConflict";
-import { EMPTY_HUB, NO_SAFETY_ADVISER, settingsProblems, TEXT_PLACEHOLDERS, waitingFreeOf, waitingFreeTimeOf, type SettingsDraft } from "../../_lib/settings";
+import { EMPTY_HUB, MARGIN_FLOOR_HINT, NO_SAFETY_ADVISER, settingsProblems, TEXT_PLACEHOLDERS, waitingFreeOf, waitingFreeTimeOf, type SettingsDraft } from "../../_lib/settings";
 import { FuelIndexSection } from "./FuelIndexSection";
 import { HubSection } from "./HubSection";
 import { RetentionSection } from "./RetentionSection";
@@ -192,7 +192,7 @@ export const TruckingSettingsView = () => {
                 />
               </TruckingField>
             </div>
-            <p className={`mt-3 mb-0 ${HINT}`}>A price below both is flagged before it goes to the customer.</p>
+            <p className={`mt-3 mb-0 ${HINT}`}>{MARGIN_FLOOR_HINT}</p>
           </SectionCard>
         </div>
 

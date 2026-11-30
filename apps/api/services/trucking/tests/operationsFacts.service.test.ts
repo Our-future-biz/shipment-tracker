@@ -112,6 +112,15 @@ describe("Trucking's facts for the operations cockpit", () => {
     expect(kinds(facts)).toEqual({ TCZ2026000001: ["haulier_not_confirmed!"], TCZ2026000002: ["no_haulier"], TCZ2026000003: ["pod_missing!"] });
   });
 
+  it("keeps a Ready to bill consignment while its delivery exception is open, as the Trucking worklist does (T13)", async () => {
+    const billed = consignment({ id: "k6", ref: "TCZ2026000006", shipmentId: S3, status: "READY_TO_BILL", pickupDate: "2026-11-02", deliveredAt: new Date("2026-11-03T10:00:00Z"), podReceivedAt: new Date("2026-11-04T10:00:00Z"), readyToBillAt: new Date("2026-11-05T10:00:00Z") });
+    const billedDone = consignment({ id: "k7", ref: "TCZ2026000007", shipmentId: S3, status: "READY_TO_BILL", pickupDate: "2026-11-02", deliveredAt: new Date("2026-11-03T10:00:00Z"), podReceivedAt: new Date("2026-11-04T10:00:00Z"), readyToBillAt: new Date("2026-11-05T10:00:00Z") });
+    vi.mocked(operationsFactsRepository.consignmentsOf).mockResolvedValue([billed, billedDone]);
+    vi.mocked(operationsFactsRepository.openExceptions).mockResolvedValue([{ ...damage, consignmentId: "k6" }]);
+    const facts = await operationsFactsService.forJobs("c1", "u1", [S3], NOW);
+    expect(kinds(facts)).toEqual({ TCZ2026000006: ["exception_open!"] });
+  });
+
   it("the updates not read: their counts are null, not 0", async () => {
     vi.mocked(operationsFactsRepository.unsentCounts).mockRejectedValue(new Error("timeout"));
     const facts = await operationsFactsService.forJobs("c1", "u1", [S1, S2], NOW);

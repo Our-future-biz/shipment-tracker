@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   addBlocked,
+  DRY_BOX_CAPACITY,
+  dryBoxCapacityText,
+  fillTip,
   EQUIPMENT_TYPES,
   containerKind,
   containerStampBlocked,
@@ -21,6 +24,7 @@ import {
   tallyBlocked,
   tallyExempt,
 } from "./containerPlan";
+import { containerCapacity } from "../../../../../api/lib/containerCapacity";
 
 type M = Parameters<typeof addBlocked>[0] & { id: string; pod: string; etd: string; positionRef: string; gateRef: string };
 const T = "2026-10-14T08:00:00.000Z";
@@ -265,5 +269,30 @@ describe("the stripping tally waits for the customs step, as the start of stripp
 
   it("is open once the stripping started (an older box stripped before the customs step was asked)", () => {
     expect(tallyBlocked(box({ strippingStartedAt: T }))).toBeNull();
+  });
+});
+
+// Test Council: the help texts gave the warehouse's old figures (31 / 66 / 76 / 84 cbm). They are the server's table now.
+describe("the capacity figures of the help texts", () => {
+  it("are the server's planning volumes at 85 % and its standard weights", () => {
+    for (const b of DRY_BOX_CAPACITY) {
+      const cap = containerCapacity(b.type, 0.85);
+      expect(cap, b.type).not.toBeNull();
+      expect(b.planningCbm, b.type).toBe(cap!.planningCbm);
+      expect(b.kg, b.type).toBe(cap!.standardKg);
+    }
+  });
+  it("reads them out", () => {
+    expect(dryBoxCapacityText()).toBe("20' DC 28.1 · 40' DC 57.4 · 40' HC 64.9 · 45' HQ 73.1 cbm");
+    expect(dryBoxCapacityText(true)).toMatch(/^20' DC 28.1 cbm \/ 26,200 kg, 40' DC 57.4 cbm \/ 26,500 kg/);
+  });
+});
+
+// Test Council W17a: the fill bar's tooltip rounded the capacity to whole cbm (65 where the tile says 64.9).
+describe("the fill bar's tooltip", () => {
+  it("gives the capacity in cbm to one decimal, as the tile does", () => {
+    const tip = fillTip({ cbm: 32.45, kg: 13_100, capacityCbm: 64.9, capacityKg: 26_200, fillCbmPct: 50, fillKgPct: 50, overCapacity: false });
+    expect(tip).toContain("of 64.9 cbm (50 %)");
+    expect(tip).not.toContain("of 65 cbm");
   });
 });

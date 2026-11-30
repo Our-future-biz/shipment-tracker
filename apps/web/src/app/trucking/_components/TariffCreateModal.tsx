@@ -13,6 +13,7 @@ import { CURRENCIES } from "../_lib/hauliers";
 import { INTERNAL_OWNER, SCOPE_LABELS, TARIFF_SIDES, ZONE_BY_LABELS, discountLabel, type TariffScope } from "../_lib/tariffs";
 import { TruckingCustomerSelect } from "./TruckingCustomerSelect";
 import { TruckingField } from "./TruckingField";
+import { sentence } from "../_lib/format";
 
 interface CreateDraft {
   side: TariffSide;
@@ -131,7 +132,7 @@ export const TariffCreateModal = ({ open, side, onClose, create, isCreating, onC
       });
       onCreated(res.tariff.id);
     } catch (e) {
-      setRefusal(`The tariff was not created — ${apiErrorMessage(e)}.`);
+      setRefusal(`The tariff was not created — ${sentence(apiErrorMessage(e))}`);
     }
   };
 

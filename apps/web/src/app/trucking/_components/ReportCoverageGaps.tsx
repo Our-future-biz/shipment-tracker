@@ -23,7 +23,7 @@ export const ReportCoverageGaps = ({ gaps, levelLabel }: ReportCoverageGapsProps
             <th className={TH}>Side</th>
             <th className={TH}>Lane</th>
             <th className={TH}>Why not priced</th>
-            <th className={`${TH} !text-right`}>Times asked</th>
+            <th className={`${TH} !text-right`}>Times asked (all time)</th>
             <th className={TH}>Last asked</th>
             <th className={TH} aria-label="Link" />
           </tr>
@@ -53,8 +53,8 @@ export const ReportCoverageGaps = ({ gaps, levelLabel }: ReportCoverageGapsProps
         </tbody>
       </table>
       <p className={`m-0 mt-2 ${HINT}`}>
-        Recorded whenever the rate calculator, a quote or a consignment asked for a price no tariff could give (test lanes are not counted). The 50 asked most
-        often in the period.
+        Recorded whenever the rate calculator, a quote or a consignment asked for a price no tariff could give (test lanes are not counted). The 50
+        lanes last asked in the period, the most asked first.
       </p>
     </div>
   );

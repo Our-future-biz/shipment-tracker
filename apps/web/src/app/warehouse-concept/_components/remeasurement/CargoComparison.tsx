@@ -7,7 +7,7 @@ import type { interfaces } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/date";
 import { TERMS } from "../../_lib/glossary";
 import { nf } from "../../gate-log/_lib/gate";
-import { declaredTotals, linesTotals, parseLines, pctText, reweighVariance, variance, wm, type CargoTotals, type RemeasureLine } from "../../_lib/cargoCompare";
+import { declaredTotals, informBlocked, linesTotals, parseLines, pctText, reweighVariance, variance, wm, wmChanged as wmChangedBeyond, type CargoTotals, type RemeasureLine } from "../../_lib/cargoCompare";
 import { toleranceText, useWarehouseTolerance } from "@/hooks/useWarehouseSettings";
 import { PrinterOutlined } from "@ant-design/icons";
 import { proofDeclaredAsTold, proofSheetHtml, proofSheetReady, type DeclaredAsToldRead } from "../../_lib/proofSheet";
@@ -76,8 +76,12 @@ export function CargoComparison({
   const gate: CargoTotals | null = m ? { pieces: m.colli, kg: m.weightKg, cbm: m.measureCbm } : null;
   const typed = linesTotals(rows);
   const remeasured = hasAny(typed) ? typed : null;
-  const saved = linesTotals(parseLines(data.remeasure_rows));
+  // The proof sheet prints what is saved - the figures Operations and the customer are told.
+  const savedLines = parseLines(data.remeasure_rows);
+  const saved = linesTotals(savedLines);
   const savedRemeasured = hasAny(saved) ? saved : null;
+  // Operations are told the saved lines: none saved, nothing to tell (owner decision D12).
+  const informHint = informBlocked({ linesUnsaved, savedLines: savedLines.length });
 
   // Compared with what the shipment declares; a stand-alone position against its gate figures.
   const reference = declared ?? (hasAny(gate) ? gate : null);
@@ -103,7 +107,8 @@ export function CargoComparison({
   // W/M changed by the saved remeasurement and not sent since the lines were saved.
   const linesSavedAt = typeof data.remeasure_rows_saved_at === "string" ? data.remeasure_rows_saved_at : "";
   const lastSent = sentHistory(data, "remeasurement")[0];
-  const wmChanged = !!savedRemeasured && !!reference && Math.abs(wm(savedRemeasured) - wm(reference)) >= 0.005;
+  // Beyond the company's tolerance only, as the rest of the screen judges (owner decision D11).
+  const wmChanged = wmChangedBeyond(reference, savedRemeasured, { pct });
   const sentSinceSave = !!lastSent && (!linesSavedAt || Date.parse(lastSent.at) >= Date.parse(linesSavedAt));
   const informed = sentHistory(data, "inform_operations")[0];
 
@@ -127,8 +132,6 @@ export function CargoComparison({
   // sheet's "Declared" column, so the evidence stays once the job is amended. It comes with the job
   // section; while it is not known, or could not be read, the sheet is not printed.
   const told = proofDeclaredAsTold(linked, declaredAsTold);
-  // The proof sheet prints what is saved - the figures Operations and the customer are told.
-  const savedLines = parseLines(data.remeasure_rows);
   const canPrintProof = proofSheetReady(savedLines, reweighed) && told.ok;
   const printProof = () => {
     if (!told.ok) return;
@@ -260,10 +263,10 @@ export function CargoComparison({
               </span>
             }
             action={
-              // The shipment's chat is told the SAVED lines' figures, so not while others are typed.
-              <Tooltip title={linesUnsaved ? "Save the lines first — Operations are told the saved figures" : undefined}>
+              // The shipment's chat is told the SAVED lines' figures, so not while others are typed, nor with none saved.
+              <Tooltip title={informHint ?? undefined}>
                 <span className="inline-flex">
-                  <Button size="small" danger onClick={onInform} loading={informing} disabled={linesUnsaved}>
+                  <Button size="small" danger onClick={onInform} loading={informing} disabled={!!informHint}>
                     {informed ? "Inform again" : "Inform Operations"}
                   </Button>
                 </span>
@@ -282,9 +285,9 @@ export function CargoComparison({
               // Alert even when a figure is not quite the same - the message says "within the 5 %
               // tolerance" (the company's own, sent with the notice) (council finding L6, mock test S20-107; the server's remeasureVerdict).
               savedRemeasured && (
-                <Tooltip title={linesUnsaved ? "Save the lines first — Operations are told the saved figures" : undefined}>
+                <Tooltip title={informHint ?? undefined}>
                   <span className="inline-flex">
-                    <Button size="small" onClick={onInform} loading={informing} disabled={linesUnsaved}>
+                    <Button size="small" onClick={onInform} loading={informing} disabled={!!informHint}>
                       {informed ? "Inform again" : "Inform Operations"}
                     </Button>
                   </span>

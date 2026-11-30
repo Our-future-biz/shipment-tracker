@@ -24,3 +24,17 @@ export const ownerManagerHint = (m: { shipmentId?: string | null }): string =>
 
 /** Hint of an empty Shipment Owner: an unlinked record (a walk-in) waits for ops to name one. */
 export const shipmentOwnerHint = (m: { warehouseTaskId: string | null }): string => (m.warehouseTaskId ? "—" : NOTIFY_OPS_HINT);
+
+/**
+ * Who may resolve an exception hold (the server's holdResolveRefusal, api warehouseConcept services/releaseLines.ts):
+ * a manager, or the record's Shipment Owner (stored by e-mail, any case).
+ */
+export const mayResolveHold = (c: { isManager: boolean; userEmail: string | null | undefined; shipmentOwner: string | null | undefined }): boolean => {
+  if (c.isManager) return true;
+  const owner = shipmentOwnerOf(c.shipmentOwner).trim().toLowerCase();
+  return !!owner && owner === (c.userEmail ?? "").trim().toLowerCase();
+};
+
+/** Shown instead of "Resolve…" to anyone else; `owner` is the owner's name or e-mail. */
+export const resolveHoldHint = (owner: string): string =>
+  owner ? `Resolved by the Shipment Owner (${owner}) or a manager` : "Resolved by the Shipment Owner or a manager — this record has no Shipment Owner yet";

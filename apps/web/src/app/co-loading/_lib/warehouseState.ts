@@ -77,7 +77,9 @@ export function warehouseStateHint(s: ShipmentWarehouseState, when: (iso: string
     s.state === "ready"
       ? ` · every release line is clear${s.payment === "not_asked" ? "; whether a prepayment job is paid is checked on the warehouse record and at the release" : ""}${s.collection === "us" ? "; we deliver it" : s.collection === "unknown" ? "; nobody said yet who collects it" : ""}`
       : "";
-  return `Warehouse position ${s.ref}: ${warehouseStateWords(s).toLowerCase()}${since}${waiting}${box}${pickup}${more}. Read from the warehouse; nothing is changed from here.`;
+  // Only the first letter is lowered: a container number in the words keeps its capitals.
+  const words = warehouseStateWords(s);
+  return `Warehouse position ${s.ref}: ${words.charAt(0).toLowerCase()}${words.slice(1)}${since}${waiting}${box}${pickup}${more}. Read from the warehouse; nothing is changed from here.`;
 }
 
 // ---- what the warehouse measured, beside what was declared (Owl Council 2, F4) --------------------

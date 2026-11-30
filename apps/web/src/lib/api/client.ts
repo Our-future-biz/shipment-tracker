@@ -7594,6 +7594,7 @@ export namespace warehouseConcept {
             this.gateFileUpload = this.gateFileUpload.bind(this)
             this.gateLinksNormalize = this.gateLinksNormalize.bind(this)
             this.gateMovementArchive = this.gateMovementArchive.bind(this)
+            this.gateMovementByTask = this.gateMovementByTask.bind(this)
             this.gateMovementCorrectionDismiss = this.gateMovementCorrectionDismiss.bind(this)
             this.gateMovementCreate = this.gateMovementCreate.bind(this)
             this.gateMovementDelete = this.gateMovementDelete.bind(this)
@@ -7631,6 +7632,7 @@ export namespace warehouseConcept {
             this.gateMovementVerifyPin = this.gateMovementVerifyPin.bind(this)
             this.gateMovementVoidReceipt = this.gateMovementVoidReceipt.bind(this)
             this.gateMovementVoidStamp = this.gateMovementVoidStamp.bind(this)
+            this.gateMovementWalkIn = this.gateMovementWalkIn.bind(this)
             this.gatePeopleNormalize = this.gatePeopleNormalize.bind(this)
             this.pickupPinGenerate = this.pickupPinGenerate.bind(this)
             this.searchWarehouseConcept = this.searchWarehouseConcept.bind(this)
@@ -7819,10 +7821,6 @@ export namespace warehouseConcept {
             return await resp.json() as controllers.GateMovementResponse
         }
 
-        /**
-         * A gate record; `walkIn` makes an unlinked one for a truck with no pre-advice. A warehouse account
-         * (floor mode's scan box) makes walk-ins only.
-         */
         public async gateMovementCreate(params: controllers.GateMovementCreateRequest): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate`, JSON.stringify(params))
@@ -7875,6 +7873,15 @@ export namespace warehouseConcept {
         /**
          * One record, live or archived (reads only).
          */
+        /**
+         * The gate record of one position, live or archived (reads only).
+         */
+        public async gateMovementByTask(taskId: string): Promise<controllers.GateMovementByTaskResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/gate-by-task/${encodeURIComponent(taskId)}`)
+            return await resp.json() as controllers.GateMovementByTaskResponse
+        }
+
         public async gateMovementGet(id: string): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/gate/${encodeURIComponent(id)}`)
@@ -8180,6 +8187,16 @@ export namespace warehouseConcept {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/void-stamp`, JSON.stringify(params))
             return await resp.json() as controllers.GateVoidStampResponse
+        }
+
+        /**
+         * A truck at the fence with no pre-advice (walk-in): an unlinked record, gate-in now. The office and
+         * the warehouse phone both record walk-ins here (owner decision D3).
+         */
+        public async gateMovementWalkIn(params: controllers.GateMovementWalkInRequest): Promise<controllers.GateMovementResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/walk-in`, JSON.stringify(params))
+            return await resp.json() as controllers.GateMovementResponse
         }
 
         /**
@@ -11200,12 +11217,21 @@ export namespace controllers {
         }[]
     }
 
-    export interface GateMovementCreateRequest {
+    export interface GateMovementWalkInRequest {
         /**
-         * Truck at the fence with no pre-advice: creates an unlinked row.
+         * In: the truck brings cargo. Out: it comes to collect cargo.
          */
-        walkIn?: boolean
+        direction: "In" | "Out"
 
+        /**
+         * The plate scanned or typed at the gate.
+         */
+        plate?: string
+
+        note?: string
+    }
+
+    export interface GateMovementCreateRequest {
         gateRef?: string
         warehouseTaskId?: string | null
         visit?: interfaces.GateVisit
@@ -11540,6 +11566,13 @@ export namespace controllers {
          * true: every record ever made. Without it: the records whose cargo has not left, and those changed in the last 30 days (Owl Council 2, T4).
          */
         all?: boolean
+    }
+
+    export interface GateMovementByTaskResponse {
+        /**
+         * Not sent when the position has no gate record at all.
+         */
+        movement?: interfaces.GateMovementItem
     }
 
     export interface GateMovementResponse {
@@ -26269,6 +26302,12 @@ export namespace interfaces {
         toPostcode: string
         toCity: string
         /**
+         * The leg's own far end, as the server rates it (ratedEnds): the pick-up for a pick-up leg, the depot for a line
+         * haul, the consignee for a delivery. toPostcode stays the consignee's for every leg.
+         */
+        endPostcode: string
+
+        /**
          * The tariff zone of the leg's far end (where the run goes), "" when no zone
          */
         zoneLabel: string
@@ -32692,6 +32731,11 @@ export namespace interfaces {
          * Its goods against the haulier's cargo cover (D25); null when it could not be read
          */
         cover: TripCover | null
+
+        /**
+         * The haulier has a portal user who can log in: its orders carry no link, it confirms and uploads the POD in its portal (D27)
+         */
+        haulierUsesPortal: boolean
 
         /**
          * Our carrier conditions the haulier accepted at Confirm (D27); null when none were set, or before

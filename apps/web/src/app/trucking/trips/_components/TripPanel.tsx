@@ -13,6 +13,7 @@ import { formatDate, businessDateTime } from "@/lib/date";
 import { btnDefault, btnPrimary } from "@/components/buttons";
 import { TRIP_CANCEL_CAUSE_LABEL, TRIP_STATUS_CHIP, tripCancelState, tripHref, type ActionState, type ConsignmentActions } from "../../_lib/consignments";
 import { TERMS } from "../../_lib/glossary";
+import { orderStateText } from "../../_lib/trips";
 import { formatMoney, versionLabel } from "../../_lib/tariffs";
 import { HaulierIssueList } from "../../_components/HaulierIssueList";
 import { HaulierStatusChip } from "../../_components/HaulierStatusChip";
@@ -79,10 +80,7 @@ export const TripPanel = ({ trip, actions, manager = false, linkToTrip = false, 
   // Any dispatcher swaps the haulier or cancels before the pick-up, with the reason and why (Owl Council 3, D7).
   const cancelState = tripCancelState(trip);
 
-  let orderState = "Not recorded as sent yet";
-  if (order?.rejectedAt) orderState = `Rejected by the haulier ${businessDateTime(order.rejectedAt)}${order.rejectReason ? `: “${order.rejectReason}”` : ""}`;
-  else if (order?.confirmedAt) orderState = `Confirmed ${businessDateTime(order.confirmedAt)} ${order.confirmedVia === "LINK" ? "by the haulier through the link" : "— recorded by a user"}`;
-  else if (sent) orderState = "Waiting for the haulier to confirm";
+  const orderState = orderStateText(order, businessDateTime);
 
   return (
     <div className="flex flex-col gap-4">

@@ -9,6 +9,7 @@ import { consignmentFormProblems, fixedDayMissing, formFromDetail, toUpdateReque
 import { isVersionConflict } from "../../_lib/saveConflict";
 import { PROMISE_CAUSE_HINT, PROMISE_CAUSE_OPTIONS, type PromiseCause } from "../../_lib/promise";
 import { ConsignmentFormFields } from "../../_components/ConsignmentFormFields";
+import { sentence } from "../../_lib/format";
 
 interface ConsignmentEditModalProps {
   c: ConsignmentDetail;
@@ -56,7 +57,7 @@ export const ConsignmentEditModal = ({ c, limited, onClose, onSave }: Consignmen
       });
       onClose();
     } catch (e) {
-      setRefusal(isVersionConflict(e) ? `${c.ref} was changed by someone else. Close this, reload and make the change again.` : `Not saved — ${apiErrorMessage(e)}.`);
+      setRefusal(isVersionConflict(e) ? `${c.ref} was changed by someone else. Close this, reload and make the change again.` : `Not saved — ${sentence(apiErrorMessage(e))}`);
     } finally {
       setBusy(false);
     }

@@ -1,18 +1,21 @@
 import { APIError } from "encore.dev/api";
 import { settingsRepository } from "../repositories/settings.repository";
 import type { TruckingSettingsRecord } from "../schemas/truckingSettings.schema";
-import type { TruckingSettings, TruckingSettingsInput } from "../interfaces/interfaces";
+import type { RetentionRun, TruckingSettings, TruckingSettingsInput } from "../interfaces/interfaces";
 import { cleanSettings, nextConditions, readSettings, settingsChanges } from "../lib/settingsRules";
 import { requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
 import { emailConfigured } from "../../../lib/email";
-import { RETENTION_LINES } from "../lib/retention";
+import { RETENTION_LINES, lastRetentionRun } from "../lib/retention";
+import { retentionRepository } from "../repositories/retention.repository";
 
 export const SETTINGS_CONFLICT = "Settings were changed by someone else. Reload and try again.";
 
-const toSettings = (row: TruckingSettingsRecord | null): TruckingSettings => ({
+// The retention job's last run is kept apart from the settings row (a run is not a settings save); runs recorded
+// before that are still on the row.
+const toSettings = (row: TruckingSettingsRecord | null, recordedRun: RetentionRun | null = null): TruckingSettings => ({
   ...readSettings(row),
-  retention: { lines: [...RETENTION_LINES], lastRun: row?.retentionRun ?? null },
+  retention: { lines: [...RETENTION_LINES], lastRun: lastRetentionRun(recordedRun, row?.retentionRun) },
   version: row?.version ?? 0,
   updatedAt: row ? row.updatedAt.toISOString() : null,
   updatedBy: row ? row.updatedBy || null : null,
@@ -23,7 +26,8 @@ const toSettings = (row: TruckingSettingsRecord | null): TruckingSettings => ({
 class SettingsService {
   /** The company's trucking settings, or the defaults (version 0) when none are saved yet. */
   async get(companyId: string): Promise<TruckingSettings> {
-    return toSettings(await settingsRepository.find(companyId));
+    const [row, run] = await Promise.all([settingsRepository.find(companyId), retentionRepository.lastRun(companyId)]);
+    return toSettings(row, run);
   }
 
   /** Codes of the company's vehicle types (what a haulier profile may list). */
@@ -59,7 +63,8 @@ class SettingsService {
       adrSafetyAdviser: input.adrSafetyAdviser ?? stored.adrSafetyAdviser,
       carrierConditions: nextConditions(stored.carrierConditions, carrierConditionsText, await userName(userId), new Date()),
     });
-    const cur = toSettings(row);
+    const run = await retentionRepository.lastRun(companyId);
+    const cur = toSettings(row, run);
     if (cur.version !== version) throw APIError.aborted(SETTINGS_CONFLICT);
     const changes = settingsChanges(readSettings(row), next);
     if (!Object.keys(changes).length) return cur;
@@ -72,7 +77,7 @@ class SettingsService {
       payload: { changes },
     });
     if (!saved) throw APIError.aborted(SETTINGS_CONFLICT);
-    return toSettings(saved);
+    return toSettings(saved, run);
   }
 }
 

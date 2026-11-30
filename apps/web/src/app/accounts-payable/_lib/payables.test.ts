@@ -149,6 +149,14 @@ describe("tabs", () => {
     expect(inTab(haulierRow(haulier({ daysOverdue: 2 })), "overdue")).toBe(true);
   });
 
+  it("never lists an approved, unpaid haulier credit note in To pay or Overdue: it is not paid out", () => {
+    const credit = haulierRow(haulier({ kind: "CREDIT_NOTE", creditsInvoiceNumber: "2611004", daysOverdue: 3 }));
+    expect(inTab(credit, "to_pay")).toBe(false);
+    expect(inTab(credit, "overdue")).toBe(false);
+    expect(inTab(credit, "all")).toBe(true);
+    expect(tabCount("to_pay", { all: 0, toPay: 0, overdue: 0, toApprove: 0, refused: 0, claimed: 0, paid: 0, expected: 0 }, [haulier(), haulier({ id: "h-2", kind: "CREDIT_NOTE" })])).toBe(1);
+  });
+
   it("counts the server's invoices and the haulier invoices a tab lists", () => {
     const counts = { all: 5, toPay: 2, overdue: 1, toApprove: 3, refused: 0, claimed: 1, paid: 1, expected: 9 };
     const hs = [haulier(), haulier({ id: "h-2", status: "REJECTED" })];

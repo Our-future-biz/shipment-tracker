@@ -107,11 +107,12 @@ export function ScanBox({
     }
   };
 
-  const walkIn = async () => {
+  // What was scanned or typed is kept as the plate (search and scans find it); the server notes it too.
+  const walkIn = async (direction: "In" | "Out") => {
     if (!result) return;
     setCreating(true);
     try {
-      const res = await createWalkIn.mutateAsync(`Scanned / typed at the gate: ${result.q}`);
+      const res = await createWalkIn.mutateAsync({ direction, plate: result.q.slice(0, 64) });
       toast.success("Walk-in recorded");
       if (confirmLeave()) router.push(scanHref(target, res.movement.id));
     } catch (e) {
@@ -179,9 +180,12 @@ export function ScanBox({
       )}
       {result && result.matches.length === 0 && (
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-700">
-          No match — an unannounced truck?
-          <button type="button" className={large ? `${btnInline} !min-h-[48px] !px-3 !text-sm` : btnInline} disabled={creating} onClick={walkIn}>
-            Record a walk-in
+          No match — an unannounced truck? Record a walk-in:
+          <button type="button" className={large ? `${btnInline} !min-h-[48px] !px-3 !text-sm` : btnInline} disabled={creating} onClick={() => void walkIn("In")}>
+            Brings cargo (In)
+          </button>
+          <button type="button" className={large ? `${btnInline} !min-h-[48px] !px-3 !text-sm` : btnInline} disabled={creating} onClick={() => void walkIn("Out")}>
+            Collects cargo (Out)
           </button>
         </div>
       )}

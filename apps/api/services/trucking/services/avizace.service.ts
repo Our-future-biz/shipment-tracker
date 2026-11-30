@@ -5,7 +5,7 @@ import { appendEvent } from "../repositories/event.repository";
 import type { ConsignmentDetail } from "../interfaces/interfaces";
 import type { AvizaceTemplate } from "../interfaces/avizace.interfaces";
 import type { Actor } from "../../../lib/rbac";
-import { avizaceTemplate, cleanAvizace, type AvizaceInput } from "../lib/avizaceRules";
+import { AVIZACE_CHANNEL_WORD, avizaceTemplate, cleanAvizace, type AvizaceInput } from "../lib/avizaceRules";
 import { windowText } from "../lib/truckingDocs";
 import { userName } from "../lib/users";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
@@ -47,12 +47,12 @@ class AvizaceService {
         payload: {
           changes: { avizace: { before: c.avizace, after: avizace } },
           // "Delivery notice", as the screens say it (mock test S21-094); events saved before keep their text.
-          summary: `Delivery notice given by ${avizace.channel.toLowerCase()} to ${avizace.contact}${window}${sendAgain ? "; the transport order is to be sent again" : ""}`,
+          summary: `Delivery notice given by ${AVIZACE_CHANNEL_WORD[avizace.channel]} to ${avizace.contact}${window}${sendAgain ? "; the transport order is to be sent again" : ""}`,
         },
       });
       // The job's timeline is told how and for when, not whom: Trucking keeps who was told and clears it
       // after 12 months, the job's note would keep the name for good (Test Council S10-09).
-      await truckingOutboxRepository.enqueue(tx, actor.companyID, [owed(actor, c, "delivery_advice", { at: avizace.at, text: `By ${avizace.channel.toLowerCase()}${window}` })]);
+      await truckingOutboxRepository.enqueue(tx, actor.companyID, [owed(actor, c, "delivery_advice", { at: avizace.at, text: `By ${AVIZACE_CHANNEL_WORD[avizace.channel]}${window}` })]);
     });
     return consignmentService.get(actor, id);
   }

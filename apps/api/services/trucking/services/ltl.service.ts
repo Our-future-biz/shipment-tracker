@@ -56,6 +56,7 @@ import { findZone, isPriced, roundToStep, showPostcode } from "../lib/rateEngine
 import { partnerLegCosts } from "../lib/truckingLinks";
 import { assertLtlWarehouse, type GateStampedEvent } from "../lib/warehouseLink";
 import { userName } from "../lib/users";
+import { formatDay } from "../lib/format";
 import { haulierService } from "./haulier.service";
 import { consignmentService, manualSnapshot, owed, snapshotOf, stampText } from "./consignment.service";
 import { lockTripCargo } from "./lockOrder";
@@ -916,7 +917,7 @@ class LtlService {
           byName: "Warehouse",
           payload: {
             changes: Object.fromEntries(Object.entries(change).map(([k, v]) => [k, { before: (c as Record<string, unknown>)[k] ?? null, after: v instanceof Date ? v.toISOString() : v }])),
-            summary: `${what}: ${stampText(at)}${event.wczRef ? ` (${event.wczRef})` : ""}${values.promisedDate && values.promisedDate !== c.promisedDate ? `; promised ${values.promisedFinal ? "" : "(estimate) "}${values.promisedDate}` : ""}`,
+            summary: `${what}: ${stampText(at)}${event.wczRef ? ` (${event.wczRef})` : ""}${values.promisedDate && values.promisedDate !== c.promisedDate ? `; promised ${values.promisedFinal ? "" : "(estimate) "}${formatDay(values.promisedDate)}` : ""}`,
             facts: { positionId: event.positionId, wczRef: event.wczRef, kind: event.kind, stampKind: event.stampKind },
           },
         });

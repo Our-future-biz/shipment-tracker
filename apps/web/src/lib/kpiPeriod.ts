@@ -46,10 +46,13 @@ export function periodText(r: KpiRange): string {
   return r.from === r.to ? `${d(r.from)} (1 day)` : `${d(r.from)} – ${d(r.to)} (${n} days)`;
 }
 
-/** A KPI value with its unit, "" when not measured. */
+/**
+ * A KPI value with its unit, "" when not measured. At most 2 decimals, trailing zeros dropped: the
+ * server rounds each value to what it means (cost per kg to 2, shares to 1), so 2.35 is not cut to 2.4.
+ */
 export function kpiValueText(value: number | null, unit: string): string {
   if (value == null) return "";
-  const n = Number.isInteger(value) ? String(value) : value.toFixed(1);
+  const n = String(Math.round(value * 100) / 100);
   const num = n.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   if (unit === "%") return `${num} %`;
   return unit ? `${num} ${unit}` : num;

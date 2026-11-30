@@ -21,6 +21,7 @@ import {
   buySource,
   consignmentHref,
   consignmentViewOf,
+  consignmentsEmptyText,
   jobCostsHref,
   marginBlocks,
   marginState,
@@ -240,10 +241,9 @@ export const TruckingConsignmentsTab = () => {
     return buildColumns((code) => (code ? (labels.get(code) ?? code) : "—"));
   }, [settings]);
 
-  let emptyText = "No consignments yet. Create one from a job, a quote or as a new domestic order.";
+  let emptyText = consignmentsEmptyText({ filtered: !!(view || status || job), search: serverSearch });
   if (isLoading) emptyText = LOADING_TEXT;
   else if (isError) emptyText = "The consignments could not be loaded.";
-  else if (view || status || job) emptyText = "No consignments match this filter.";
 
   return (
     <>

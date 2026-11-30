@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { asc, eq } from "drizzle-orm";
 import { db } from "../db/db";
-import { gateMovementService } from "../services/gateMovement.service";
+import { DELETED_NO_STAMPS, gateMovementService } from "../services/gateMovement.service";
 import { reweighService } from "../services/reweigh.service";
 import { gateAdminService, statusAfterVoid, voidBlocked } from "../services/gateAdmin.service";
 import { warehouseImportService } from "../services/warehouseImport.service";
@@ -12,6 +12,8 @@ import { containerService } from "../services/container.service";
 import { gateFileService } from "../services/gateFile.service";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
 import { warehouseSwitchService } from "../services/warehouseSwitch.service";
+import { gateExceptionService } from "../services/gateException.service";
+import { EXCEPTION_GATE } from "../services/osd";
 
 const { shipmentUpdate } = vi.hoisted(() => ({ shipmentUpdate: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({})) }));
 vi.mock("~encore/clients", async () => {
@@ -41,7 +43,8 @@ describe("deleting and archiving", () => {
     const c = randomUUID();
     const a = await gateMovementService.create(c, user, { gateRef: "A" });
     await gateMovementService.remove(a.id, c, user);
-    expect((await gateMovementService.get(a.id, c)).archivedAt).not.toBeNull();
+    // Kept with its reason: an empty one reads "Deleted before archiving existed" in the list.
+    expect(await gateMovementService.get(a.id, c)).toMatchObject({ archivedAt: expect.any(String), archiveReason: DELETED_NO_STAMPS });
 
     const b = await gateMovementService.create(c, user, { gateRef: "B" });
     await gateMovementService.stamp(b.id, c, user, "gateIn");
@@ -71,6 +74,36 @@ describe("deleting and archiving", () => {
       ["restored", "was right after all"],
     ]);
     await expect(gateAdminService.restore(m.id, c, user, "admin", "again")).rejects.toThrow(/not archived/);
+  });
+
+  // Owner decision D5: the archive closed the open exceptions and left "No open exceptions" Blocked; the
+  // restore touched neither, so the record stayed Blocked with nothing to resolve.
+  it("opens again on restore the exceptions its archive closed, and the line follows what is open", async () => {
+    const c = randomUUID();
+    const exLine = (m: { releaseGates: { g: string; s: string }[] }) => m.releaseGates.find((g) => g.g === EXCEPTION_GATE)?.s;
+    const held = await gateMovementService.create(c, user, { gateRef: "D5-HELD" });
+    await gateExceptionService.create(held.id, c, user, { type: "Short", pieces: 1, note: "one carton missing", source: "manual" });
+    await gateAdminService.archive(held.id, c, user, "manager", "duplicate");
+    const back = await gateAdminService.restore(held.id, c, user, "manager", "was right");
+    expect(back).toMatchObject({ openExceptions: 1 });
+    expect(exLine(back)).toBe("Blocked");
+    expect(back.exceptions.find((e) => e.status === "open")).toMatchObject({ resolvedBy: "", resolutionNote: "" });
+    expect(back.events.at(-1)!.kind).toBe("exceptionReopened");
+
+    // Resolved by hand before the archive: stays resolved, the line is OK after the restore.
+    const clear = await gateMovementService.create(c, user, { gateRef: "D5-CLEAR" });
+    const opened = await gateExceptionService.create(clear.id, c, user, { type: "Damaged", pieces: 2, note: "wet", source: "manual" });
+    await gateExceptionService.resolve(clear.id, opened.exceptions[0]!.id, c, user, "dried, agreed", "manager");
+    await gateAdminService.archive(clear.id, c, user, "manager", "duplicate");
+    const clearBack = await gateAdminService.restore(clear.id, c, user, "manager", "was right");
+    expect(clearBack).toMatchObject({ openExceptions: 0 });
+    expect(exLine(clearBack)).toBe("OK");
+    expect(clearBack.exceptions[0]).toMatchObject({ status: "resolved", resolutionNote: "dried, agreed" });
+
+    // A record that never had an exception gets no exceptions line from the restore.
+    const plain = await gateMovementService.create(c, user, { gateRef: "D5-PLAIN" });
+    await gateAdminService.archive(plain.id, c, user, "manager", "duplicate");
+    expect(exLine(await gateAdminService.restore(plain.id, c, user, "manager", "was right"))).toBeUndefined();
   });
 
   it("restores a position removed with its record, unless the shipment came back meanwhile", async () => {

@@ -26,6 +26,7 @@ import { TERMS } from "../../_lib/glossary";
 import {
   INVOICE_STATUS_CHIP,
   TARGET_KIND_LABELS,
+  approvalBannerText,
   differenceDecisionText,
   differenceText,
   haulierInvoiceHref,
@@ -51,6 +52,7 @@ import { BackLink } from "@/components/BackLink";
 import { HaulierApproveModal } from "./HaulierApproveModal";
 import { HaulierCreditNoteModal } from "./HaulierCreditNoteModal";
 import { HaulierInvoiceEditModal } from "./HaulierInvoiceEditModal";
+import { sentence } from "../../_lib/format";
 
 const LIST_HREF = "/trucking?tab=haulierInvoices";
 const Line = ({ k, v, tone = "" }: { k: string; v: ReactNode; tone?: string }) => (
@@ -103,7 +105,7 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
   if (!inv) {
     return (
       <div className="p-10 text-center text-slate-500">
-        {isNotFound(error) ? "Invoice not found." : `Could not load the invoice: ${apiErrorMessage(error)}.`}{" "}
+        {isNotFound(error) ? "Invoice not found." : `Could not load the invoice: ${sentence(apiErrorMessage(error))}`}{" "}
         <Link href={LIST_HREF} className={LINK}>
           Back to Haulier invoices
         </Link>
@@ -312,11 +314,7 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
             className="mt-3"
             type="warning"
             showIcon
-            message={
-              inv.difference === 0 && inv.holdReasons.length
-                ? "An exact match, held for a manager — approve it with a reason, or reject it."
-                : `Not an exact match: ${differenceText(inv.difference, inv.currency)} — a manager approves it with a reason, or rejects it.`
-            }
+            message={approvalBannerText(inv)}
             description={
               inv.holdReasons.length ? (
                 <ul className="m-0 pl-5">

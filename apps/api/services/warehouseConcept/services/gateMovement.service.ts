@@ -13,6 +13,8 @@ import type { NewShipmentOutboxRecord, ShipmentOutboxRecord } from "../schemas/s
 import { gateExceptionRepository } from "../repositories/gateException.repository";
 import type { WarehouseExceptionRecord } from "../schemas/warehouseException.schema";
 import { cargoLeg, DOMESTIC, isDomestic, releasePlate, visitOfHandling } from "./direction";
+import { nextWalkInRef, WALK_IN_DIRECTIONS, WALK_IN_STATUS, walkInDirection, walkInNote, walkInRefPrefix, type WalkInDirection } from "./walkIn";
+import type { Tx } from "../repositories/warehouseSection.repository";
 import type { GateDockSlot, GateExceptionItem, GateMovementInput, GateMovementItem, GatePickupInfo, GateReweighItem, GateSurveyInput } from "../interfaces/gate.interfaces";
 import { EXCEPTION_GATE, exceptionHold, noOpenExceptionSql } from "./osd";
 import { DEFAULT_FREE_DAYS, isIsoDate, movementStorage, pragueDate, pragueDayStart, storageNote, type StorageInfo } from "./storage";
@@ -272,18 +274,40 @@ export function isArmed(m: Pick<GateMovementRow, "status" | "overridden" | "rele
 // still under customs (not cleared) with no MRN recorded. Incoming cargo and cleared cargo
 // never need an MRN here, and cargo already released or gone out no longer needs attention.
 export function needsAttention(
-  m: Pick<GateMovementRow, "visit" | "mrn" | "customsStatus" | "status" | "overridden" | "releaseGates" | "impRelease" | "gateOut"> & { handling?: string } & TransitInputs,
+  m: Pick<GateMovementRow, "visit" | "mrn" | "customsStatus" | "status" | "overridden" | "releaseGates" | "impRelease" | "gateOut"> & { handling?: string; gateIn?: Date | string | null } & TransitInputs,
 ): boolean {
+  // Domestic cargo has no customs and is always příjem (its gate-in is the receipt, its WH release lets
+  // it go): cargo that is in and cannot be released counts. Asked before the výdej test, which it never passes.
+  if (isDomestic(m.handling)) return !m.impRelease && !m.gateOut && !!m.gateIn && !isArmed(m);
   if (m.visit !== "výdej" || m.impRelease || m.gateOut) return false;
-  // Domestic cargo has no customs: only a blocked release counts.
-  if (isDomestic(m.handling)) return !isArmed(m);
   const noMrn = !m.mrn.trim() || m.mrn === "—";
   // Cargo leaving under its onward transit document has its Customs line passed: it waits for no arrival MRN
   // (Test Council S3-10: such a T1 house was flagged for good).
   return !isArmed(m) || (m.customsStatus !== CUSTOMS_CLEARED && noMrn && !transitPassesCustoms(m));
 }
 
+/** The status a typed "Received in warehouse" day leaves: set, as the receipt; cleared, as a voided receipt. */
+const typedDayStatusSql = (set: boolean) =>
+  set
+    ? sql`CASE WHEN ${t.status} = 'Expected' THEN 'In Warehouse' ELSE ${t.status} END`
+    : sql`CASE WHEN ${t.status} = 'In Warehouse' AND ${t.receivedAt} IS NULL AND ${t.gateIn} IS NULL AND ${t.expDraft} IS NULL AND ${t.expReceipt} IS NULL THEN 'Expected' ELSE ${t.status} END`;
+
+/** The archive reason of a record deleted before any gate stamp ("" read as "Deleted before archiving existed"). */
+export const DELETED_NO_STAMPS = "Deleted (no gate stamps)";
+
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
+
+// The next WALKIN-YYMMDD-NNN of the company, in the creating transaction: a per-company lock keeps two
+// walk-ins of the same minute apart; archived records keep their refs, so they are counted too.
+async function allocateWalkInRef(tx: Tx, companyId: string, at: Date): Promise<string> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`walkin_ref:${companyId}`}))`);
+  const prefix = walkInRefPrefix(at);
+  const taken = await tx
+    .select({ ref: t.gateRef })
+    .from(t)
+    .where(sql`${t.companyId} = ${companyId} AND ${t.gateRef} LIKE ${`${prefix}%`}`);
+  return nextWalkInRef(prefix, taken.map((r) => r.ref));
+}
 
 type ContainerRef = { id: string; number: string; equipment: string };
 
@@ -932,8 +956,10 @@ class GateMovementService {
   // Every new record is built here (a gate record, a position of its own): the storage rules -
   // free days above the default, a received date still to come - are checked on the values as
   // they will be stored (trimmed and parsed), for whatever path creates it.
-  async buildRecord(companyId: string, userId: string, input: GateMovementInput & { walkIn?: boolean }, role = "user"): Promise<NewGateMovementRecord> {
-    const { walkIn, ...rest } = input;
+  // `walkIn`: an unannounced truck (createWalkIn) — its ref is given in create's transaction.
+  async buildRecord(companyId: string, userId: string, input: GateMovementInput, role = "user", walkIn: WalkInDirection | null = null): Promise<NewGateMovementRecord> {
+    // A `walkIn` flag sent to the plain create (the old way) is not a field of the record: walk-ins go through createWalkIn.
+    const { walkIn: _sent, ...rest } = input as GateMovementInput & { walkIn?: unknown };
     const data = await this.fields(rest, companyId);
     assertFreeDaysAllowed(data.freeDays, role);
     if (data.loadInDate) assertReceivedDateAllowed("", data.loadInDate, false, role, pragueDate(new Date()));
@@ -948,8 +974,8 @@ class GateMovementService {
     if (!gateRef && data.warehouseTaskId) {
       gateRef = (await gateMovementRepository.findTask(data.warehouseTaskId, companyId))?.taskId ?? "";
     }
-    if (walkIn) gateRef ||= "— walk-in";
-    if (!gateRef) throw APIError.invalidArgument("Gate ref is required unless a warehouse task is linked");
+    if (walkIn) gateRef = "";
+    else if (!gateRef) throw APIError.invalidArgument("Gate ref is required unless a warehouse task is linked");
     // Outbound cargo of a position linked to a shipment is released against the pick-up PIN.
     const task = data.warehouseTaskId ? await gateMovementRepository.findTask(data.warehouseTaskId, companyId) : null;
     const pickupPin = (data.visit ?? "příjem") === "výdej" && !!task?.shipmentId;
@@ -965,7 +991,12 @@ class GateMovementService {
 
     const by = await this.userName(userId);
     const events: GateEvent[] = [
-      { kind: walkIn ? "walkIn" : "created", label: walkIn ? "Walk-in at the gate — unlinked, ops notified" : "Movement created", at: now.toISOString(), by },
+      {
+        kind: walkIn ? "walkIn" : "created",
+        label: walkIn ? `Walk-in at the gate (${walkIn === "Out" ? "truck collects cargo" : "truck brings cargo"}) — unlinked, ops notified` : "Movement created",
+        at: now.toISOString(),
+        by,
+      },
     ];
     return {
       ...data,
@@ -984,7 +1015,7 @@ class GateMovementService {
       events,
       ...(walkIn
         ? {
-            status: "Expected",
+            status: WALK_IN_STATUS,
             customer: data.customer || "(unknown — no pre-advice)",
             customsDocs: data.customsDocs || "None",
             gateIn: now,
@@ -993,17 +1024,31 @@ class GateMovementService {
     };
   }
 
-  async create(companyId: string, userId: string, input: GateMovementInput & { walkIn?: boolean }, role = "user") {
+  /**
+   * An unannounced truck at the gate (walk-in; owner decisions D3 / D4): asked In or Out, its plate
+   * kept in `plate` (search and scans find it) and in the note, a WALKIN-YYMMDD-NNN ref, the gate-in
+   * stamped now. The only create a warehouse account may call (gateMovementWalkIn).
+   */
+  async createWalkIn(companyId: string, userId: string, input: { direction: WalkInDirection; plate?: string; note?: string }, role = "user") {
+    if (!WALK_IN_DIRECTIONS.includes(input.direction)) throw APIError.invalidArgument("Say whether the truck brings cargo (In) or collects it (Out)");
+    const plate = (input.plate ?? "").trim();
+    const note = walkInNote(plate, (input.note ?? "").trim());
+    return this.create(companyId, userId, { ...walkInDirection(input.direction), plate, note }, role, input.direction);
+  }
+
+  async create(companyId: string, userId: string, input: GateMovementInput, role = "user", walkIn: WalkInDirection | null = null) {
     // A warehouse account records the truck that came with no pre-advice, from floor mode's scan box (review of
-    // Test Council system-26) - nothing else: the records of announced cargo are the office's.
-    if (role === WAREHOUSE_ROLE && !input.walkIn) throw APIError.permissionDenied("A warehouse account records walk-ins only — the office makes the other gate records");
+    // Test Council system-26) - nothing else: the records of announced cargo are the office's. Walk-ins come
+    // through createWalkIn only; a `walkIn` flag sent to the plain create is not one.
+    if (role === WAREHOUSE_ROLE && !walkIn) throw APIError.permissionDenied("A warehouse account records walk-ins only — the office makes the other gate records");
     // The storage rules are checked on the record as built (buildRecord).
-    const record = await this.buildRecord(companyId, userId, input, role);
+    const record = await this.buildRecord(companyId, userId, input, role, walkIn);
     // A record made for a job and marked dangerous goods in the same form (Review 5, M5: the clerk sees the labels
     // while making it): the job's people are told, as when the mark is set later. Read before the transaction.
     const madeFor = record.dangerousGoods === true && record.warehouseTaskId ? await gateMovementRepository.findTask(record.warehouseTaskId, companyId) : null;
     const tellShipment = dangerousToTell(null, { dangerousGoods: record.dangerousGoods ?? null, shipmentId: madeFor?.shipmentId ?? null });
     const id = await db.transaction(async (tx) => {
+      if (walkIn) record.gateRef = await allocateWalkInRef(tx, companyId, new Date());
       const row = await gateMovementRepository.create(record, tx);
       if (tellShipment) {
         await shipmentOutboxRepository.enqueue(tx, [
@@ -1253,6 +1298,9 @@ class GateMovementService {
         if (!asRead) throw APIError.aborted("The position changed meanwhile — reload and try again");
       }
       await gateMovementRepository.update(id, companyId, patch, tx);
+      // A typed received day puts the position in the warehouse as a receipt does; cleared, the position
+      // nothing else received (no stamp, no receipt) is Expected again, as a voided receipt leaves it.
+      if (typedDayChanged) await gateMovementRepository.conditionalUpdate(id, companyId, { status: typedDayStatusSql(!!patch.loadInDate) }, undefined, undefined, tx);
       if (receiptDayMoved && m.shipmentId) {
         // The shipment got the receipt's day: it gets the new one, as the receipt's own update
         // (a void of the receipt cancels it with the rest).
@@ -1536,7 +1584,7 @@ class GateMovementService {
           id,
           companyId,
           by,
-          "",
+          DELETED_NO_STAMPS,
           { kind: "deleted", label: "Deleted", at: new Date().toISOString(), by },
           sql`NOT ${hasStampSql}`,
           tx,

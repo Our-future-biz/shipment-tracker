@@ -136,6 +136,20 @@ describe("ready for the go", () => {
     expect(goChecklist(ready({ linkRuns: [{ haulierName: "HOPI", runs: 3 }] })).ready).toBe(false);
   });
 
+  it("links only to pages the web app has: the Trucking settings page or a tab of the Trucking page", () => {
+    const TABS = ["consignments", "planning", "trips", "haulierInvoices", "internalBilling", "hauliers", "tariffs", "calculator", "reports"];
+    const known = (href: string) => href === "/trucking/settings" || TABS.some((t) => href === `/trucking?tab=${t}`);
+    const variants = [
+      ready(),
+      ready({ switch: { mode: "off", cutoverDay: "", pilot: [], finance: [] }, settings: { savedAt: null, savedBy: null }, carrierConditions: false, adrAdviser: false }),
+      ready({ standardSell: false, buyLists: 0, activeServiceLevels: 0, insuranceLists: ["Alza FTL"], linkRuns: [], emailConfigured: false, hauliers: [] }),
+    ];
+    const hrefs = variants.flatMap((f) => goChecklist(f).items.map((i) => i.href)).filter((h): h is string => h !== null);
+    expect(hrefs.length).toBeGreaterThan(0);
+    expect(hrefs.filter((h) => !known(h))).toEqual([]);
+    expect(hrefs).toEqual(expect.arrayContaining(["/trucking?tab=hauliers", "/trucking?tab=tariffs", "/trucking?tab=trips"]));
+  });
+
   it("cuts a long list of lines", () => {
     const many = ready({ hauliers: Array.from({ length: 15 }, (_, i) => ({ name: `H${i}`, status: "blocked" as const, firstIssue: "Blocked", inUse: true })) });
     const lines = stateOf(many, "hauliers").lines;

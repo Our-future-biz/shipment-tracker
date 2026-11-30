@@ -28,6 +28,7 @@ import { shipmentOutboxRepository } from "../repositories/shipmentOutbox.reposit
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
 import { deliverDue } from "../services/shipmentOutbox.service";
 import { pragueDate } from "../services/storage";
+import { walkInRefPrefix } from "../services/walkIn";
 
 // Shipments answer from the fakes (the real service needs an authenticated caller).
 vi.mock("~encore/clients", async () => {
@@ -894,10 +895,34 @@ describe("gate movement flow", () => {
 
   it("creates walk-ins unlinked with no pre-advice and a gate-in time", async () => {
     const c = company();
-    const m = await gateMovementService.create(c, user, { walkIn: true, plate: "9C8 1122", colli: 3 });
-    expect(m).toMatchObject({ gateRef: "— walk-in", status: "Expected", customer: "(unknown — no pre-advice)", positionRef: "", warehouseTaskId: null });
+    const m = await gateMovementService.createWalkIn(c, user, { direction: "In", plate: " 9C8 1122 " });
+    expect(m).toMatchObject({ status: "In Warehouse", customer: "(unknown — no pre-advice)", positionRef: "", warehouseTaskId: null });
     expect(m.gateIn).not.toBeNull();
     await expect(gateMovementService.create(c, user, { plate: "X" })).rejects.toThrow(/Gate ref is required/);
+    // The old flag on the plain create makes no walk-in.
+    await expect(gateMovementService.create(c, user, { walkIn: true, plate: "X" } as Parameters<typeof gateMovementService.create>[2])).rejects.toThrow(/Gate ref is required/);
+  });
+
+  // Owner decision D4: asked In or Out, handling and visit agree, the plate is kept, a ref Code 128 prints.
+  it("records a walk-in as the truck's direction says, with its plate and a ref of its own", async () => {
+    const c = company();
+    const prefix = walkInRefPrefix(new Date());
+    const inbound = await gateMovementService.createWalkIn(c, user, { direction: "In", plate: "9C8 1122", note: "no papers" });
+    expect(inbound).toMatchObject({ handling: "Export", visit: "příjem", plate: "9C8 1122", gateRef: `${prefix}001`, status: "In Warehouse" });
+    expect(inbound.note).toBe("Scanned / typed at the gate: 9C8 1122\nno papers");
+    // The gate-in is stamped at once, so the storage clock has started: compare the lines and their states, not the clock's note.
+    const lines = (gs: { g: string; s: string }[]) => gs.map(({ g, s }) => ({ g, s }));
+    expect(lines(inbound.releaseGates)).toEqual(lines(defaultReleaseGates("Export", "LCL consolidation", inbound.customsStatus)));
+    const outbound = await gateMovementService.createWalkIn(c, user, { direction: "Out", plate: "1AB 2345" });
+    expect(outbound).toMatchObject({ handling: "Import", visit: "výdej", plate: "1AB 2345", gateRef: `${prefix}002`, status: "In Warehouse" });
+    expect(lines(outbound.releaseGates)).toEqual(lines(defaultReleaseGates("Import", "LCL consolidation", outbound.customsStatus)));
+    expect(outbound.releaseGates.find((g) => g.g === "B/L / release order")?.s).toBe("Pending");
+    // Another company counts its own walk-ins.
+    expect((await gateMovementService.createWalkIn(company(), user, { direction: "In" })).gateRef).toBe(`${prefix}001`);
+    // An archived walk-in keeps its number taken.
+    await gateAdminService.archive(outbound.id, c, user, "manager", "recorded twice");
+    expect((await gateMovementService.createWalkIn(c, user, { direction: "Out" })).gateRef).toBe(`${prefix}003`);
+    await expect(gateMovementService.createWalkIn(c, user, { direction: "Up" as "In" })).rejects.toThrow(/brings cargo \(In\) or collects it \(Out\)/);
   });
 
   it("keeps companies apart", async () => {

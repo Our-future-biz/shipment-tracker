@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { blockedLeftOut, firstOffered, takenOffBy, vehicleOptions, vehicleWarning, warningsOf } from "./planTrip";
+import { AGREED, blockedLeftOut, firstOffered, planPicked, takenOffBy, tariffsPriceLane, vehicleOptions, vehicleWarning, warningsOf } from "./planTrip";
 
 const issue = (code: interfaces.HaulierIssueCode, severity: "block" | "warn", message: string = code): interfaces.HaulierIssue => ({ code, severity, message });
 
@@ -90,5 +90,34 @@ describe("the haulier just taken off is not offered first again (Test Council S8
     expect(firstOffered(["hopi"], off)).toBeNull();
     expect(firstOffered(["hopi", "bravo"], new Map())).toBe("hopi");
     expect(firstOffered([], off)).toBeNull();
+  });
+});
+
+describe("Plan trip: the choice it starts on (T1)", () => {
+  const base = { choice: null, offered: null, candidates: 0, result: false, error: false, asked: true };
+
+  it("falls back to the agreed price when the tariffs could not be read (AT 1010, PL 01-234)", () => {
+    expect(planPicked({ ...base, error: true })).toBe(AGREED);
+  });
+
+  it("goes to the agreed price when the tariffs were not asked, and waits while they are read", () => {
+    expect(planPicked({ ...base, asked: false })).toBe(AGREED);
+    expect(planPicked(base)).toBeNull();
+  });
+
+  it("starts on the haulier offered, or the agreed price when none is priced; the user's own choice wins", () => {
+    expect(planPicked({ ...base, result: true, candidates: 2, offered: "h2" })).toBe("h2");
+    expect(planPicked({ ...base, result: true })).toBe(AGREED);
+    expect(planPicked({ ...base, result: true, candidates: 2, offered: "h2", choice: AGREED })).toBe(AGREED);
+  });
+});
+
+describe("Plan trip: the buy tariffs are asked for a CZ lane only (T1)", () => {
+  const lane = (from: string, to: string) => ({ pickup: { country: from }, delivery: { country: to } });
+
+  it("does not ask for a lane with a foreign end (a 5-digit DE 10115 would be priced as Czech)", () => {
+    expect(tariffsPriceLane(lane("CZ", "DE"))).toBe(false);
+    expect(tariffsPriceLane(lane("AT", "CZ"))).toBe(false);
+    expect(tariffsPriceLane(lane("CZ", "CZ"))).toBe(true);
   });
 });

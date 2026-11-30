@@ -11,6 +11,7 @@ import { emptyRateForm, rateFormProblems, toRateRequest, type RateForm } from ".
 import { RateCalculatorForm } from "./RateCalculatorForm";
 import { RateCopyToQuoteModal } from "./RateCopyToQuoteModal";
 import { RateResultsTable } from "./RateResultsTable";
+import { sentence } from "../_lib/format";
 
 interface RateCalculatorProps {
   /** Values to start from (a consignment or quote line opening the calculator in a drawer). */
@@ -78,7 +79,7 @@ export const RateCalculator = ({ initial, initialCustomerName = null }: RateCalc
         </div>
       </section>
 
-      {error && <Alert type="error" showIcon message={`Could not price it — ${apiErrorMessage(error)}.`} />}
+      {error && <Alert type="error" showIcon message={`Could not price it — ${sentence(apiErrorMessage(error))}`} />}
 
       {result && !error && (
         <section className={`${CARD} overflow-clip`}>

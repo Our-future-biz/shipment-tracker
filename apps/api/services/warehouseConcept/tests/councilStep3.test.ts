@@ -105,12 +105,36 @@ describe("a container with T1 / RDT houses leaves only with their MRN (decision 
     await letUnload(box.id, c, user);
     await containerService.setStuffed(box.id, c, user, id, true);
     await containerService.stamp(box.id, c, user, "user", "close", { seal: "CZ0084412" });
-    await expect(containerService.stamp(box.id, c, user, "user", "gateOut")).rejects.toThrow(/under customs control \(T1 transit\) with no MRN/);
+    await expect(containerService.stamp(box.id, c, user, "user", "gateOut")).rejects.toThrow(/under customs control \(T1 transit\) with no valid transit MRN/);
     // A supervisor override does not skip it: it is a customs control (Q18 (b)).
     await gateMovementService.override(id, c, user, "supervisor lets it go");
-    await expect(containerService.stamp(box.id, c, user, "user", "gateOut")).rejects.toThrow(/with no MRN/);
-    await gateMovementRepository.update(id, c, { mrn: "26CZ510000001234A7" });
+    await expect(containerService.stamp(box.id, c, user, "user", "gateOut")).rejects.toThrow(/with no valid transit MRN/);
+    // Any text is no MRN, and an MRN copied from the shipment is no transit document (Test Council S3-03).
+    await gateMovementRepository.update(id, c, { mrn: "T1 follows" });
+    await expect(containerService.stamp(box.id, c, user, "user", "gateOut")).rejects.toThrow(/with no valid transit MRN/);
+    await gateMovementRepository.update(id, c, { mrn: "", departureMrn: "26CZ510000001234A7", departureMrnBy: "Shipments" });
+    await expect(containerService.stamp(box.id, c, user, "user", "gateOut")).rejects.toThrow(/with no valid transit MRN/);
+    await gateMovementRepository.update(id, c, { mrn: "26CZ510000001234A7", departureMrn: "", departureMrnBy: "" });
     // The VGM is sent before the box leaves (Owl Council 2, C13); a T1 house leaves under its transit MRN.
+    await containerService.sendVgm(box.id, c, user, { tareKg: 2300 });
+    const out = await containerService.stamp(box.id, c, user, "user", "gateOut");
+    expect(out.container.status).toBe("Gone out");
+  });
+
+  it("lets a T1 house go under a valid departure MRN typed at the gate", async () => {
+    const c = randomUUID();
+    const [r] = await warehouseImportService.importShipments(c, user, [randomUUID()]);
+    const id = r!.movementId!;
+    await gateMovementRepository.update(id, c, { visit: "příjem", handling: "Export", colli: 4, weightKg: 2000, measureCbm: 6, customsMode: "T1", customsStatus: "Paperwork Verified", mrn: "", departureMrn: "26CZ510000001234A7", departureMrnBy: "Eva Clerk" });
+    await gateMovementService.stamp(id, c, user, "expDraft");
+    await reweighService.record(id, c, user, { weighedKg: 2000 });
+    await gateMovementService.stamp(id, c, user, "expReceipt");
+    const box = await records.createContainer(c, { number: "TGHU 123 456-0", equipment: "20' DV", direction: "Loading" }, user);
+    await containerService.addPositions(box.id, c, user, [id]);
+    await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
+    await containerService.setStuffed(box.id, c, user, id, true);
+    await containerService.stamp(box.id, c, user, "user", "close", { seal: "CZ0084412" });
     await containerService.sendVgm(box.id, c, user, { tareKg: 2300 });
     const out = await containerService.stamp(box.id, c, user, "user", "gateOut");
     expect(out.container.status).toBe("Gone out");

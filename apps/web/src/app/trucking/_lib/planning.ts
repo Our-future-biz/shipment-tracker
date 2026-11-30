@@ -316,6 +316,21 @@ export function priceProblems(p: PriceForm): string[] {
 export const priceInput = (p: PriceForm): { source: "TARIFF" } | { source: "MANUAL"; total: number; currency: "CZK" | "EUR"; reason: string } =>
   p.source === "TARIFF" ? { source: "TARIFF" } : { source: "MANUAL", total: p.total ?? 0, currency: p.currency, reason: p.reason.trim() };
 
+/**
+ * A partner delivery's price changes after the partner was given it (it is in the partner's portal) only by a
+ * manager, with a reason of its own - sent as `reason`, not the agreed price's "why not the tariff" (the server's
+ * buy-price lock). Also when re-pricing from the tariff.
+ */
+export const partnerChangeReasonAsked = (leg: { buy: unknown; status: string }): boolean => !!leg.buy && leg.status !== "OPEN";
+
+/** What the reason for a change after the partner was given it still needs; null when it is fine. */
+export function partnerChangeReasonProblem(reason: string): string | null {
+  const n = reason.trim().length;
+  if (n < 3) return "Say why it changes after the partner was given it (at least 3 characters)";
+  if (n > 500) return "Keep the reason to 500 characters";
+  return null;
+}
+
 /** A partner's sites that can be its depot: delivery sites (or both). */
 export const depotSites = <T extends { kind: string }>(sites: readonly T[]) => sites.filter((s) => s.kind === "delivery" || s.kind === "both");
 
@@ -328,12 +343,13 @@ export function vehicleCapacity(vehicleTypes: readonly { code: string; capacityL
 /**
  * What the rate engine prices a new LTL trip with, for its haulier candidates (★ preferred lane
  * first, blocked ones apart): the legs' load together, between our warehouse and the first leg's
- * customer end (a pick-up run comes to the hub, the others leave it), buy side only.
+ * far end (a pick-up run comes to the hub, the others leave it), buy side only.
  */
 export function ltlTripRateRequest(kind: LtlTripKind, legs: readonly PlanningLeg[], hubPostcode: string, date: string): RateRequest {
   const first = legs[0];
   const sum = (pick: (l: PlanningLeg) => number) => round2(legs.reduce((s, l) => s + pick(l), 0));
-  const outer = kind === "PICKUP_RUN" ? (first?.fromPostcode ?? "") : (first?.toPostcode ?? "");
+  // The leg's own far end, as the server prices the trip it saves: a line haul goes to the depot, not the consignee.
+  const outer = first?.endPostcode ?? "";
   return {
     fromPostcode: kind === "PICKUP_RUN" ? outer : hubPostcode,
     toPostcode: kind === "PICKUP_RUN" ? hubPostcode : outer,

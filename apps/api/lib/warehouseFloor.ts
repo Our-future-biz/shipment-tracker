@@ -27,13 +27,12 @@ export const WAREHOUSE_FLOOR_ENDPOINTS: readonly string[] = [
   "gateFileUpload",
   "gateFileContent",
   "gateMovementReweigh",
+  // An unannounced truck at the gate (walk-in; owner decision D3). Only the walk-in: the full create stays closed.
+  "gateMovementWalkIn",
   // The pick-up PIN is checked at the gate.
   "gateMovementVerifyPin",
   // The phone tells the server it discarded a queued write.
   "gateMovementFloorWriteLost",
-  // "Record a walk-in" in floor mode's scan box: a truck with no pre-advice. Walk-ins only - the gate service
-  // refuses the role any other new record.
-  "gateMovementCreate",
   // One container: its stripping tally, stuffed marks, stamps and the customs step before stripping.
   "warehouseContainerGet",
   "warehouseContainerTally",

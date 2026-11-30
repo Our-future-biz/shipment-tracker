@@ -21,6 +21,7 @@ import { TariffTestLane } from "./TariffTestLane";
 import { TariffUploadActivateStep } from "./TariffUploadActivateStep";
 import { TariffUploadFileStep } from "./TariffUploadFileStep";
 import { BackLink } from "@/components/BackLink";
+import { sentence } from "../../_lib/format";
 
 const STEP_HINTS: Record<(typeof UPLOAD_STEPS)[number]["key"], string> = {
   file: "Choose the filled-in template.",
@@ -67,7 +68,7 @@ export const TariffUploadWizard = ({ tariffId }: TariffUploadWizardProps) => {
   if (!tariff) {
     return (
       <div className="p-10 text-center text-slate-500">
-        {isNotFound(error) ? "This tariff does not exist." : `Could not load the tariff: ${apiErrorMessage(error)}.`}{" "}
+        {isNotFound(error) ? "This tariff does not exist." : `Could not load the tariff: ${sentence(apiErrorMessage(error))}`}{" "}
         <Link href="/trucking?tab=tariffs" className={LINK}>
           Back to Tariffs
         </Link>

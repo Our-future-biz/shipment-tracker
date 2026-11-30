@@ -105,11 +105,11 @@ export const NO_SHOW_ON_SWAP = {
   hint: "Records “Haulier did not come” on this trip with the reason below — it counts on this haulier's scorecard, never on the one that replaces it.",
 };
 
-/** Whether an exception can be decided now. */
-export function decideState(e: Pick<DeliveryException, "closedAt" | "decision">): ActionState {
+/** Whether an exception can be decided now: only once - the server refuses a second decision (a haulier's extra keeps its own Change…). */
+export function decideState(e: Pick<DeliveryException, "decision" | "closedAt">): ActionState {
   if (e.closedAt) return no("Already closed");
-  // The server takes one decision (exception.service decide: "already decided"); what is decided is closed, not changed.
-  return e.decision === "PENDING" ? yes : no("Already decided: close it once it is settled");
+  if (e.decision !== "PENDING") return no("Already decided — close it, or record a new exception");
+  return yes;
 }
 
 /** Whether an exception can be closed now: decided and not closed yet. */

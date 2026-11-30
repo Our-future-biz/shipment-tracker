@@ -1,5 +1,5 @@
 import { CUSTOMS_CLEARED } from "./customs";
-import { cleanMrn, NO_MRN_MODES, TRANSIT_MODES, validMrn } from "./overrideCustoms";
+import { cleanMrn, mrnCopiedFromShipment, NO_MRN_MODES, TRANSIT_MODES, validMrn } from "./overrideCustoms";
 import { normalizeContainerNumber } from "../../../lib/containerNumber";
 
 // Where the box meets the warehouse (Owl Council 2, step 10): the customs step before an import box
@@ -181,9 +181,19 @@ export interface ExportHouseFacts {
   customsStatus: string;
   /** The MRN the goods leave under (copied from the shipment once it is cleared) ... */
   departureMrn: string;
+  /** Who recorded departureMrn: a copy from the shipment is no transit document for a T1 house (S3-03). */
+  departureMrnBy?: string | null;
   /** ... else the one typed on the position at the gate. */
   mrn: string;
 }
+
+/**
+ * Goods under customs control leave a box only with a valid transit MRN (decision 16): typed at the gate
+ * in either field. A departure MRN copied from the shipment names the declaration that cleared it, not a
+ * transit document (Test Council S3-03), so it does not count.
+ */
+export const hasTransitMrn = (m: { mrn?: string | null; departureMrn?: string | null; departureMrnBy?: string | null }): boolean =>
+  validMrn(m.mrn) || (validMrn(m.departureMrn) && !mrnCopiedFromShipment(m.departureMrnBy));
 
 /** What is missing for the export box to leave, in words; [] when nothing is. Domestic houses have no customs. */
 export function exportGateOutIssues(vgm: ContainerVgm, houses: readonly ExportHouseFacts[]): string[] {
@@ -192,11 +202,12 @@ export function exportGateOutIssues(vgm: ContainerVgm, houses: readonly ExportHo
   else if (vgm.sentDiffers) out.push(`The VGM was sent as ${vgm.sent.kg.toLocaleString("en-GB")} kg; the box now weighs ${vgm.vgmKg === null ? "an unknown figure" : `${vgm.vgmKg.toLocaleString("en-GB")} kg`} — send it again`);
   for (const h of houses) {
     if (h.handling === "Domestic" || (NO_MRN_MODES as readonly string[]).includes(h.customsMode)) continue;
-    const mrn = cleanMrn(h.departureMrn) || cleanMrn(h.mrn);
+    const transit = (TRANSIT_MODES as readonly string[]).includes(h.customsMode);
+    const mrn = (transit && mrnCopiedFromShipment(h.departureMrnBy) ? "" : cleanMrn(h.departureMrn)) || cleanMrn(h.mrn);
     if (!mrn) out.push(`${h.ref}: no export MRN`);
     else if (!validMrn(mrn)) out.push(`${h.ref}: the export MRN "${mrn}" is not a valid MRN`);
     // A house in transit (T1) leaves under its transit document; the others once customs cleared them for export.
-    if (!(TRANSIT_MODES as readonly string[]).includes(h.customsMode) && h.customsStatus !== CUSTOMS_CLEARED) {
+    if (!transit && h.customsStatus !== CUSTOMS_CLEARED) {
       out.push(`${h.ref}: not cleared for export (${h.customsStatus || "no customs status"})`);
     }
   }

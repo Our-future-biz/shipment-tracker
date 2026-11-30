@@ -6,7 +6,7 @@ import type { interfaces } from "@/lib/api/client";
 import { HINT } from "@/styles/ui";
 import { TERMS } from "../../_lib/glossary";
 import { pscDigits } from "../../_lib/hauliers";
-import { hubIsSet } from "../../_lib/settings";
+import { HUB_STREET_MAX, hubIsSet } from "../../_lib/settings";
 import { TruckingField } from "../../_components/TruckingField";
 
 interface HubSectionProps {
@@ -28,7 +28,7 @@ export const HubSection = ({ hub, disabled, onChange }: HubSectionProps) => {
             <Input aria-label="Warehouse name" maxLength={120} value={hub.name} disabled={disabled} onChange={(e) => set("name", e.target.value)} />
           </TruckingField>
           <TruckingField label="Street">
-            <Input aria-label="Warehouse street" maxLength={160} value={hub.street} disabled={disabled} onChange={(e) => set("street", e.target.value)} />
+            <Input aria-label="Warehouse street" maxLength={HUB_STREET_MAX} value={hub.street} disabled={disabled} onChange={(e) => set("street", e.target.value)} />
           </TruckingField>
         </div>
         <div className="grid grid-cols-[140px_1fr_80px] gap-3">

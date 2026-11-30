@@ -16,6 +16,7 @@ import type { SalesQuote } from "@/app/sales/_lib/salesQuote";
 import { HINT } from "@/styles/ui";
 import type { RateForm } from "../_lib/rateCalculator";
 import { TruckingField } from "./TruckingField";
+import { sentence } from "../_lib/format";
 
 // The quotes a price may be put on: those still being worked on.
 const EDITABLE_STATUSES = "draft,revised";
@@ -61,7 +62,7 @@ export const RateCopyToQuoteModal = ({ form, customerName, results, onClose }: R
     } catch (e) {
       const quoteNumber = e instanceof CopyToQuoteError ? e.quoteNumber : null;
       const cause = e instanceof CopyToQuoteError ? e.cause : e;
-      setRefusal({ message: `${quoteNumber ? `${quoteNumber} was not priced` : "Nothing was copied"} — ${apiErrorMessage(cause)}.`, quoteNumber });
+      setRefusal({ message: `${quoteNumber ? `${quoteNumber} was not priced` : "Nothing was copied"} — ${sentence(apiErrorMessage(cause))}`, quoteNumber });
       setSaving(false);
     }
   };

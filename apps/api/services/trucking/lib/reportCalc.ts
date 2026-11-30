@@ -2,7 +2,7 @@ import { addDays, businessDay, isRealYmd } from "../../../lib/businessDate";
 import { addWorkingDays, isWorkingDay } from "../../../lib/workingDays";
 import type { HaulierStatus, LtlTripKind } from "../interfaces/interfaces";
 import type { DepartmentResult, HaulierScore, MarginRow, TruckingKpi, TruckingKpiPart } from "../interfaces/reports.interfaces";
-import { POD_MISSING_WORKING_DAYS } from "./avizaceRules";
+import { EXCEPTION_LABEL, POD_MISSING_WORKING_DAYS } from "./avizaceRules";
 
 // The Reports KPIs of Trucking (Phase 7), worked out from the grouped rows the reports repository
 // reads (SQL does the counting and summing per group; nothing here sees a single consignment).
@@ -455,15 +455,8 @@ export function marginKpi(groups: DeliveredGroup[]): TruckingKpi {
   };
 }
 
-const KIND_NAMES: Record<string, string> = {
-  FAILED_DELIVERY: "Failed delivery",
-  DAMAGE: "Damage",
-  SHORTAGE: "Shortage",
-  OVERAGE: "Overage",
-  WAITING_TIME: "Waiting time",
-  REDELIVERY: "Redelivery",
-  OTHER: "Other",
-};
+/** Every exception kind's name, from the one full list (a kind left out here showed raw, e.g. NO_SHOW). */
+const KIND_NAMES: Record<string, string> = EXCEPTION_LABEL;
 const DECISION_NAMES: Record<string, string> = { PENDING: "Pending", CHARGE_CUSTOMER: "Charged to the customer", CLAIM_HAULIER: "Claimed from the haulier", ABSORB: "Absorbed" };
 
 export function exceptionRateKpi(groups: ExceptionGroup[], delivered: number): TruckingKpi {

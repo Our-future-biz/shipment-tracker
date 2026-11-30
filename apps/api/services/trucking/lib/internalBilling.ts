@@ -75,7 +75,12 @@ export function statementGroups(charges: Pick<TruckingInternalChargeRecord, "dep
   return [...by.values()].sort((a, b) => a.department.localeCompare(b.department, "cs"));
 }
 
-/** A consignment's internal line: the sum of all its rows and the statements of the closed months they are in. */
+/**
+ * A consignment's internal line: the sum of all its rows and the statements of the closed months they are in.
+ * Null (the job's line is removed) when the rows sum to 0 and no statement was issued for their months - a
+ * charge reversed before any statement leaves nothing behind. A 0 line on a statement is kept: its number
+ * points at the paper trail.
+ */
 export function consignmentLine(
   charges: Pick<TruckingInternalChargeRecord, "amount" | "month" | "department">[],
   statements: Pick<TruckingInternalStatementRecord, "number" | "month" | "department">[],
@@ -83,6 +88,7 @@ export function consignmentLine(
   if (!charges.length) return null;
   const amount = roundToStep(charges.reduce((a, c) => a + c.amount, 0), 0.01);
   const numbers = statements.filter((s) => charges.some((c) => c.month === s.month && c.department === s.department)).map((s) => s.number);
+  if (amount === 0 && !numbers.length) return null;
   return { amount, statementNumbers: [...new Set(numbers)].sort() };
 }
 

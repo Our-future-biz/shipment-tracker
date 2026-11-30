@@ -47,7 +47,7 @@ import { coverRefusal } from "../lib/cover";
 import { SCREENING_UNREAD, screeningStop } from "../lib/haulierScreening";
 import { haulierHit, hitWords, screeningsOf } from "./screeningRead";
 import { tripCoverOf } from "./cover.service";
-import { portalRepository } from "../repositories/portal.repository";
+import { hasPortalUsers } from "./portalUsers";
 import { haulierService } from "./haulier.service";
 import { CONSIGNMENT_CONFLICT, consignmentService, owed } from "./consignment.service";
 import { changedSinceRead, lockJob, lockTripCargo } from "./lockOrder";
@@ -122,16 +122,6 @@ export async function ourCompany(as?: CallAs): Promise<DocParty> {
       }),
   ]);
   return profile || quote ? ourCompanyParty(profile, quote) : EMPTY_PARTY;
-}
-
-/**
- * Whether the haulier has a portal user who can log in: it then answers in the portal, and its orders
- * carry no link (D27). One who never used the invitation has no password and cannot (Test Council
- * S10-08: adding such a user took the link off every later order, and the haulier could neither
- * confirm nor upload a POD).
- */
-async function hasPortalUsers(companyId: string, haulierCustomerId: string): Promise<boolean> {
-  return (await portalRepository.usersOf(companyId, haulierCustomerId)).some((u) => u.status === "ACTIVE" && !!u.passwordHash);
 }
 
 /** What the order's terms say: our conditions' version once set, and the portal for a haulier that works there (D27). */

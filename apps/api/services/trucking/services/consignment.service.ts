@@ -1221,6 +1221,7 @@ class ConsignmentService {
   async promiseTold(actor: Actor, id: string): Promise<ConsignmentDetail> {
     const { c } = await this.load(actor.companyID, id);
     const untold = (c.promiseChanges ?? []).filter((x) => !x.toldAt);
+    const movedTo = untold.at(-1)?.to ?? null;
     if (!untold.length) throw APIError.failedPrecondition("No move of the promise waits for the customer to be told");
     const by = await userName(actor.userID);
     const at = new Date().toISOString();
@@ -1233,7 +1234,7 @@ class ConsignmentService {
         consignmentId: id,
         byUserId: actor.userID || null,
         byName: by,
-        payload: { changes: {}, summary: `The customer was told the promised day moved to ${untold.at(-1)!.to ?? "—"}` },
+        payload: { changes: {}, summary: `The customer was told the promised day moved to ${movedTo ? formatDay(movedTo) : "—"}` },
       });
     });
     return this.get(actor, id);

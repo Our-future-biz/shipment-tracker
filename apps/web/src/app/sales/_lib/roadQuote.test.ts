@@ -141,7 +141,7 @@ describe("road input", () => {
     const road = { ...roadInputDefaults({ weight: 500 }), fromPostcode: "110 00", toPostcode: "602 00" };
     expect(roadInputProblems(road, TODAY)).toEqual([]);
     expect(roadInputProblems({ ...road, toPostcode: "602 0" }, TODAY)).toEqual(["To postcode has 5 digits"]);
-    expect(roadInputProblems({ ...road, weightKg: 0 }, TODAY)).toEqual(["Enter the weight, pallet places, LDM or volume"]);
+    expect(roadInputProblems({ ...road, weightKg: 0 }, TODAY)).toEqual(["Give the weight, loading metres, cubic metres or pallet places"]);
     expect(roadInputProblems({ ...road, pickupDate: "2026-10-01" }, TODAY)).toEqual(["Pick-up date is in the past"]);
     expect(roadToRateForm(road, TODAY, "c1")).toMatchObject({ fromPsc: "11000", toPsc: "60200", pickupDate: TODAY, customerId: "c1", includeBuy: true });
   });

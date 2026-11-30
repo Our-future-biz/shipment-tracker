@@ -21,6 +21,7 @@ import { TripDialogs, type TripDialog } from "./TripDialogs";
 import { TripLtlSections } from "./TripLtlSections";
 import { TripPanel } from "./TripPanel";
 import { BackLink } from "@/components/BackLink";
+import { sentence } from "../../_lib/format";
 
 const LIST_HREF = "/trucking?tab=trips";
 
@@ -52,7 +53,7 @@ export const TripView = ({ tripId }: TripViewProps) => {
   if (!trip) {
     return (
       <div className="p-10 text-center text-slate-500">
-        {isNotFound(error) ? "Trip not found." : `Could not load the trip: ${apiErrorMessage(error)}.`}{" "}
+        {isNotFound(error) ? "Trip not found." : `Could not load the trip: ${sentence(apiErrorMessage(error))}`}{" "}
         <Link href={LIST_HREF} className={LINK}>
           Back to Trips
         </Link>

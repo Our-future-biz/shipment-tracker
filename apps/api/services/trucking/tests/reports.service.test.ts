@@ -47,6 +47,8 @@ vi.mock("../services/settings.service", () => ({ settingsService: settings }));
 const rates = vi.hoisted(() => ({ eurRate: vi.fn() }));
 vi.mock("../services/rate.service", () => rates);
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "") }));
+const screening = vi.hoisted(() => ({ screeningsOf: vi.fn() }));
+vi.mock("../services/screeningRead", () => screening);
 
 import { customers, holidays } from "~encore/clients";
 import { reportsService } from "../services/reports.service";
@@ -169,6 +171,7 @@ beforeEach(() => {
   vi.mocked(holidays._internalHolidaysCzNational).mockResolvedValue({ dates: [] });
   rates.eurRate.mockResolvedValue({ rate: 25, date: "2026-10-20" });
   repo.claimTargets.mockResolvedValue([]);
+  screening.screeningsOf.mockImplementation(async (ids: string[]) => new Map(ids.map((id) => [id, "clear"])));
 });
 
 describe("Trucking report", () => {
@@ -231,6 +234,13 @@ describe("Trucking report", () => {
     await reportsService.report(C, { from: "2026-10-01", to: "2026-10-30" }, NOW);
     expect(repo.deliveredGroups).toHaveBeenLastCalledWith(scope);
     expect(log.warn).toHaveBeenCalled();
+  });
+
+  it("shows a haulier with a sanctions match as blocked on the scorecard, as the Hauliers tab does", async () => {
+    screening.screeningsOf.mockImplementation(async (ids: string[]) => new Map(ids.map((id) => [id, id === H1 ? "match" : "clear"])));
+    const r = await reportsService.report(C, { from: "2026-10-01", to: "2026-10-30" }, NOW);
+    expect(screening.screeningsOf).toHaveBeenCalledWith(expect.arrayContaining([H1]));
+    expect(r.hauliers.find((h) => h.haulierCustomerId === H1)!.status).toBe("blocked");
   });
 
   it("refuses a period it cannot use before reading anything", async () => {

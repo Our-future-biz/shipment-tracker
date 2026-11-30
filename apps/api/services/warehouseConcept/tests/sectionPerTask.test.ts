@@ -180,13 +180,21 @@ describe("sections stored per position", () => {
   it("informs Operations by shipment id: the position's when it has one, else the shipment's own, compared with its dimension lines", async () => {
     const { c, shipmentId, taskId } = await linked();
     notices.posted = [];
+    // No saved lines: nothing to tell, nothing posted or recorded (owner decision D12: it posted "— colli · — kg · — CBM").
+    await expect(warehouseService.informOperationsByShipment(shipmentId, "", c, user)).rejects.toThrow(/Save remeasured lines first/);
+    expect(notices.posted).toEqual([]);
+    expect(((await warehouseService.getSectionByTask(taskId, "job", c))?.data as Record<string, unknown> | undefined)?.inform_operations_sent).toBeUndefined();
+    const line = JSON.stringify([{ pieces: "1", lengthCm: "100", widthCm: "100", heightCm: "100", weightPerPcKg: "10" }]);
+    await byTask(c, taskId, [{ key: "remeasure_rows", value: line, expected: "" }]);
     const viaPosition = await warehouseService.informOperationsByShipment(shipmentId, "", c, user);
     expect(viaPosition.row.taskId).toBe(taskId);
     expect(notices.posted.map((n) => n.comparedWith)).toEqual(["declared"]);
     const alone = randomUUID();
+    await expect(warehouseService.informOperationsByShipment(alone, "", c, user)).rejects.toThrow(/Save remeasured lines first/);
+    await byShipment(c, alone, [{ key: "remeasure_rows", value: line, expected: "" }]);
     const own = await warehouseService.informOperationsByShipment(alone, "", c, user);
     expect(own).toMatchObject({ row: { taskId: null, shipmentId: alone }, tagged: ["pic@firma.cz"] });
-    expect(notices.posted.at(-1)).toMatchObject({ shipmentId: alone, remeasured: { colli: 0, weightKg: 0, volumeCbm: 0 }, comparedWith: "dimensions", source: "warehouseConcept" });
+    expect(notices.posted.at(-1)).toMatchObject({ shipmentId: alone, remeasured: { colli: 1, weightKg: 10, volumeCbm: 1 }, comparedWith: "dimensions", source: "warehouseConcept" });
     await expect(warehouseService.informOperationsByShipment("nope", "", c, user)).rejects.toThrow(/Not a shipment id/);
   });
 

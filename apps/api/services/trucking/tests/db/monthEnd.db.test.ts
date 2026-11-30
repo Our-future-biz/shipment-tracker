@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { db } from "../../db/db";
 import { reportsRepository } from "../../repositories/reports.repository";
 import { truckingConsignmentTable, truckingLegTable, truckingTripTable, type NewTruckingConsignmentRecord, type NewTruckingTripRecord } from "../../schemas/truckingConsignment.schema";
-import { accrualRows } from "../../lib/monthEnd";
 import { truckingHaulierInvoiceLineTable, truckingHaulierInvoiceTable } from "../../schemas/haulierInvoice.schema";
 import { DEFAULT_SETTINGS } from "../../lib/settingsRules";
 import type { PriceSnapshot } from "../../interfaces/interfaces";
@@ -130,38 +129,57 @@ describe("month-end", () => {
     expect(sources.find((s) => s.id === cancelled.id)).toMatchObject({ consignmentRef: booking.ref, charges: { haulier: { amount: 1_500 } } });
   });
 
-  // Review of system-26: the LTL runs' haulier costs were in no "to accrue" total - Trucking read only full trucks and
-  // partner deliveries, and Accounts Payable leaves every Trucking row to Trucking's month-end.
-  it("accrues LTL pick-up runs, line hauls and delivery runs arrived by the month's end, naming the bookings they carried", async () => {
+  // D6 (owner's choice): LTL runs are accrued too, once done by the month's end.
+  it("accrues LTL runs done by the month's end: a delivery run by its last delivery, a pick-up run by our gate-in, a line haul by its arrival", async () => {
     const company = randomUUID();
     const leg = (consignmentId: string, tripId: string, kind: "PICKUP" | "LINEHAUL" | "DELIVERY", seq: number) =>
-      db.insert(truckingLegTable).values({ companyId: company, consignmentId, tripId, kind, seq, status: "DONE" });
-    const a = await consignment(company, { scope: "LTL", jobNumber: "CZROAD1", ...delivered("2026-11-21T10:00:00Z") });
-    const b = await consignment(company, { scope: "LTL", jobNumber: "CZROAD2", internal: true, ...delivered("2026-11-21T11:00:00Z") });
-    const pickup = await trip(company, { kind: "PICKUP_RUN", status: "DONE", arrivedAt: new Date("2026-11-18T15:00:00Z"), buy: buy(2_000) });
-    const linehaul = await trip(company, { kind: "LINEHAUL", status: "DONE", arrivedAt: new Date("2026-11-19T06:00:00Z"), buy: buy(6_000) });
-    const delivery = await trip(company, { kind: "DELIVERY_RUN", status: "DONE", arrivedAt: new Date("2026-11-21T16:00:00Z"), buy: buy(3_000) });
-    for (const c of [a, b]) {
-      await leg(c.id, pickup.id, "PICKUP", 1);
-      await leg(c.id, linehaul.id, "LINEHAUL", 2);
-      await leg(c.id, delivery.id, "DELIVERY", 3);
-    }
-    // Not arrived by the month's end, or in the books already: not accrued.
-    const onTheRoad = await trip(company, { kind: "DELIVERY_RUN", status: "IN_TRANSIT", buy: buy(3_000) });
-    const december = await trip(company, { kind: "DELIVERY_RUN", status: "DONE", arrivedAt: new Date("2026-12-01T10:00:00Z"), buy: buy(3_000) });
-    const booked = await trip(company, { kind: "LINEHAUL", status: "DONE", arrivedAt: new Date("2026-11-19T06:00:00Z"), buy: buy(6_000) });
+      db.insert(truckingLegTable).values({ companyId: company, consignmentId, tripId, kind, seq, status: "PLANNED" });
+    const ltl = (kind: "PICKUP_RUN" | "LINEHAUL" | "DELIVERY_RUN", over: Partial<NewTruckingTripRecord> = {}) => trip(company, { kind, status: "IN_TRANSIT", ...over });
+
+    // A delivery run: both delivered in November - done on the later day.
+    const deliveryRun = await ltl("DELIVERY_RUN");
+    const d1 = await consignment(company, delivered("2026-11-20T10:00:00Z"));
+    const d2 = await consignment(company, { ...delivered("2026-11-26T10:00:00Z"), jobNumber: "CZROAD2" });
+    await leg(d1.id, deliveryRun.id, "DELIVERY", 3);
+    await leg(d2.id, deliveryRun.id, "DELIVERY", 3);
+    // One still out for delivery: not done.
+    const openRun = await ltl("DELIVERY_RUN");
+    const d3 = await consignment(company, delivered("2026-11-20T10:00:00Z"));
+    const d4 = await consignment(company, { status: "OUT_FOR_DELIVERY" });
+    await leg(d3.id, openRun.id, "DELIVERY", 3);
+    await leg(d4.id, openRun.id, "DELIVERY", 3);
+    // A pick-up run: done when our gate-in has all it picked up - the haulier's "Arrived" is not enough.
+    const pickupRun = await ltl("PICKUP_RUN", { arrivedAt: new Date("2026-11-10T10:00:00Z") });
+    const p1 = await consignment(company, { status: "AT_HUB", pickedUpAt: new Date("2026-11-10T08:00:00Z"), gateInAt: new Date("2026-11-10T12:00:00Z") });
+    await leg(p1.id, pickupRun.id, "PICKUP", 1);
+    const notGatedIn = await ltl("PICKUP_RUN", { arrivedAt: new Date("2026-11-10T10:00:00Z") });
+    const p2 = await consignment(company, { status: "PICKED_UP", pickedUpAt: new Date("2026-11-10T08:00:00Z") });
+    await leg(p2.id, notGatedIn.id, "PICKUP", 1);
+    // Line hauls by their arrival stamp: November in, December out, none yet out.
+    const lineHaul = await ltl("LINEHAUL", { arrivedAt: new Date("2026-11-28T18:00:00Z") });
+    await leg(p1.id, lineHaul.id, "LINEHAUL", 2);
+    await ltl("LINEHAUL", { arrivedAt: new Date("2026-12-01T08:00:00Z") });
+    await ltl("LINEHAUL");
+    // Cancelled, without a price, or in the books: not accrued.
+    await ltl("LINEHAUL", { arrivedAt: new Date("2026-11-28T18:00:00Z"), cancelledAt: new Date("2026-11-29T10:00:00Z"), status: "CANCELLED" });
+    await ltl("LINEHAUL", { arrivedAt: new Date("2026-11-28T18:00:00Z"), buy: null });
+    const booked = await ltl("LINEHAUL", { arrivedAt: new Date("2026-11-28T18:00:00Z") });
     await onInvoice(company, booked.haulierCustomerId, booked.id, "APPROVED", true);
+    const held = await ltl("LINEHAUL", { arrivedAt: new Date("2026-11-28T18:00:00Z") });
+    const heldNumber = await onInvoice(company, held.haulierCustomerId, held.id, "NEEDS_APPROVAL");
 
     const sources = await reportsRepository.accrualSources(company, "2026-11-30");
-    const refs = sources.map((x) => x.ref);
-    expect(refs).toEqual(expect.arrayContaining([pickup.ref, linehaul.ref, delivery.ref]));
-    expect(refs).not.toContain(onTheRoad.ref);
-    expect(refs).not.toContain(december.ref);
-    expect(refs).not.toContain(booked.ref);
-    const run = sources.find((x) => x.id === linehaul.id)!;
-    expect(run).toMatchObject({ kind: "TRIP", consignmentRef: [a.ref, b.ref].sort().join(", "), jobNumber: "CZROAD1, CZROAD2", shipmentId: "", internal: false, invoice: null });
-    expect(run.doneAt.toISOString()).toBe("2026-11-19T06:00:00.000Z");
-    expect(accrualRows(sources).find((r) => r.id === linehaul.id)).toMatchObject({ amount: 6_000, amountCzk: 6_000, doneOn: "2026-11-19" });
+    expect(sources.map((s) => s.ref).sort()).toEqual([deliveryRun.ref, pickupRun.ref, lineHaul.ref, held.ref].sort());
+    expect(sources.find((s) => s.id === deliveryRun.id)).toMatchObject({
+      kind: "TRIP",
+      doneAt: new Date("2026-11-26T10:00:00Z"),
+      consignmentRef: `${d1.ref} + 1 more`,
+      jobNumber: "CZROAD1, CZROAD2",
+      invoice: null,
+    });
+    expect(sources.find((s) => s.id === pickupRun.id)!.doneAt).toEqual(new Date("2026-11-10T12:00:00Z"));
+    expect(sources.find((s) => s.id === lineHaul.id)).toMatchObject({ doneAt: new Date("2026-11-28T18:00:00Z"), consignmentRef: p1.ref });
+    expect(sources.find((s) => s.id === held.id)!.invoice).toEqual({ number: heldNumber, approved: false });
   });
 
   // Review of system-26: a cancelled trip's row showed the day its booking was delivered later, by another truck.

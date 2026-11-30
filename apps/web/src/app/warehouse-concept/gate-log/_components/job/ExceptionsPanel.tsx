@@ -6,14 +6,18 @@ import { WarningOutlined } from "@ant-design/icons";
 import { useGateFilePreview, useGateFiles, useGateMovement, type GateException, type GateFile, type GateMovement } from "@/hooks/useGateLog";
 import { useToast } from "@/lib/toast";
 import { formatDateTime } from "@/lib/date";
-import { Badge, errorMessage, surveyPhaseKey } from "../../_lib/gate";
+import { Badge, errorMessage, isManager, surveyPhaseKey } from "../../_lib/gate";
+import { mayResolveHold, resolveHoldHint, shipmentOwnerOf } from "../../_lib/owner";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { useUsers } from "@/hooks/useUsers";
+import { userByEmail } from "@/lib/people";
 import { btnDefault, btnInline, Section } from "./fields";
 import { HINT, LABEL_TEXT, LINK, REF } from "@/styles/ui";
 
 // Damage / short / over (OS&D) exceptions of a movement. Recorded from a survey or by hand (type,
 // pieces, a note, photos of this movement); while one is open the cargo is ON HOLD — the release
 // gate "No open exceptions" is Blocked and the WH release is refused, unless a supervisor
-// overrides (the override wins). Any user resolves an exception with a note; who and when are logged.
+// overrides (the override wins). A manager or the Shipment Owner resolves it with a note; who and when are logged.
 
 /** Must match the API's EXCEPTION_GATE (apps/api/services/warehouseConcept/services/osd.ts). */
 export const EXCEPTION_GATE = "No open exceptions";
@@ -39,8 +43,8 @@ export function FileLink({ file, onOpen }: { file: GateFile; onOpen: () => void 
   );
 }
 
-/** The exceptions, open first; `onResolve` adds the "Resolve…" button (none = read-only). */
-export function ExceptionList({ m, onResolve }: { m: GateMovement; onResolve?: (e: GateException) => void }) {
+/** The exceptions, open first; `onResolve` adds the "Resolve…" button (none = read-only, with `resolveHint` on open ones). */
+export function ExceptionList({ m, onResolve, resolveHint }: { m: GateMovement; onResolve?: (e: GateException) => void; resolveHint?: string }) {
   const { files } = useGateFiles(m.id);
   const preview = useGateFilePreview();
   const byId = new Map(files.map((f) => [f.id, f]));
@@ -67,6 +71,7 @@ export function ExceptionList({ m, onResolve }: { m: GateMovement; onResolve?: (
                     Resolve…
                   </button>
                 )}
+                {open && !onResolve && resolveHint && <span className={`${HINT} ml-auto`}>{resolveHint}</span>}
               </div>
               {e.note && <div className="mt-1 text-slate-700 whitespace-pre-wrap break-words">{e.note}</div>}
               <div className={`mt-0.5 ${HINT}`}>
@@ -115,6 +120,12 @@ export function ExceptionsPanel({
   const [prefill, setPrefill] = useState<ExceptionPrefill | null>(null);
   const [resolving, setResolving] = useState<GateException | null>(null);
   const openCount = m.exceptions.filter((e) => e.status === "open").length;
+  // Only a manager or the record's Shipment Owner resolves a hold (the server refuses anyone else).
+  const { user } = useAuth();
+  const { users } = useUsers();
+  const owner = shipmentOwnerOf(m.shipmentOwner);
+  const ownerName = userByEmail(owner, users)?.displayName || owner;
+  const mayResolve = mayResolveHold({ isManager: isManager(user), userEmail: user?.email, shipmentOwner: m.shipmentOwner });
 
   // Survey findings not yet recorded as an exception of the same container, pass and type.
   const recorded = (type: string) =>
@@ -147,7 +158,7 @@ export function ExceptionsPanel({
           ))}
         </div>
       )}
-      <ExceptionList m={m} onResolve={m.archivedAt ? undefined : setResolving} />
+      <ExceptionList m={m} onResolve={m.archivedAt || !mayResolve ? undefined : setResolving} resolveHint={m.archivedAt ? undefined : resolveHoldHint(ownerName)} />
       {!m.archivedAt && (
         <div className="mt-3">
           <button type="button" className={btnDefault} onClick={() => setPrefill({ type: "Damaged", pieces: 1, container: survey?.container ?? "", surveyPhase: "" })}>

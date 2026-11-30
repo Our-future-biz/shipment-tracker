@@ -56,10 +56,19 @@ describe("Domestic mapping and release gates", () => {
     expect(gates.map((g) => g.g)).toEqual(["Charges", "Storage settled"]);
     expect(gates.some((g) => CUSTOMS.test(g.g))).toBe(false);
     expect(gates.every((g) => g.s === "OK")).toBe(true);
-    // Never flagged for a missing MRN.
-    expect(
-      needsAttention({ visit: "výdej", handling: "Domestic", mrn: "", customsStatus: "Paperwork Verified", status: "In Warehouse", overridden: false, releaseGates: gates, impRelease: null, gateOut: null }),
-    ).toBe(false);
+    // Never flagged for a missing MRN (Domestic cargo is always příjem).
+    const inHouse = { visit: "příjem" as const, handling: "Domestic", mrn: "", customsStatus: "Paperwork Verified" as const, status: "In Warehouse" as const, overridden: false, releaseGates: gates, impRelease: null, gateOut: null, gateIn: new Date() };
+    expect(needsAttention(inHouse)).toBe(false);
+  });
+
+  // Its record is příjem: the výdej test came first and no Domestic record ever counted.
+  it("needs attention when it is in and its release is blocked", () => {
+    const gates = defaultReleaseGates("Domestic", "LCL consolidation", "Paperwork Verified", true).map((g) => (g.g === "Charges" ? { ...g, s: "Pending" as const } : g));
+    const inHouse = { visit: "příjem" as const, handling: "Domestic", mrn: "", customsStatus: "Paperwork Verified" as const, status: "In Warehouse" as const, overridden: false, releaseGates: gates, impRelease: null, gateOut: null, gateIn: new Date() };
+    expect(needsAttention(inHouse)).toBe(true);
+    // Not in yet, or released: nothing to look at.
+    expect(needsAttention({ ...inHouse, gateIn: null })).toBe(false);
+    expect(needsAttention({ ...inHouse, impRelease: new Date(), gateOut: new Date() })).toBe(false);
   });
 });
 

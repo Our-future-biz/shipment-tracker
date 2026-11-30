@@ -92,13 +92,14 @@ type Trip = Pick<TruckingTripRecord, "id" | "createdAt" | "orderSentAt" | "confi
 type OpenException = Pick<TruckingExceptionRecord, "consignmentId" | "kind" | "failedReason" | "decision" | "description" | "waitingMinutes" | "createdAt" | "decidedAt" | "closedAt">;
 
 /**
- * Still in play: not cancelled, not Ready to bill, and either without its POD or with a delivery
- * exception not closed (that holds Billing). `openExceptions` undefined = not read: a consignment
- * with its POD is then left out (nothing known keeps it in play).
+ * Still in play: not cancelled, and either without its POD or with a delivery exception not closed
+ * (that holds Billing). A Ready to bill one only with an exception not closed, as the Trucking
+ * worklist keeps it. `openExceptions` undefined = not read: a consignment with its POD, or Ready to
+ * bill, is then left out (nothing known keeps it in play).
  */
 export function inPlay(c: Pick<Consignment, "cancelledAt" | "readyToBillAt" | "podReceivedAt">, openExceptions: readonly unknown[] | undefined): boolean {
-  if (c.cancelledAt || c.readyToBillAt) return false;
-  if (!c.podReceivedAt) return true;
+  if (c.cancelledAt) return false;
+  if (!c.podReceivedAt && !c.readyToBillAt) return true;
   return !!openExceptions?.length;
 }
 
@@ -238,7 +239,7 @@ export function podIssue(c: Pick<Consignment, "deliveredAt" | "podReceivedAt" | 
 export interface OperationsFactsInput {
   /** The asked jobs, in the order asked */
   shipmentIds: string[];
-  /** The jobs' consignments not cancelled and not Ready to bill; undefined = not read */
+  /** The jobs' consignments not cancelled (Ready to bill ones too: in play while an exception is open); undefined = not read */
   consignments: Consignment[] | undefined;
   /** The LTL legs and the trips (FTL and LTL) by id; undefined = not read */
   trips: { legs: TruckingLegRecord[]; tripOf: ReadonlyMap<string, Trip> } | undefined;

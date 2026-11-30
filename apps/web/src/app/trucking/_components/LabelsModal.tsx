@@ -6,6 +6,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 import { fetchConsignmentLabels } from "@/hooks/useTruckingConsignments";
 import { savePdf } from "../_lib/pdfFile";
+import { sentence } from "../_lib/format";
 
 interface LabelsModalProps {
   consignmentIds: string[];
@@ -30,7 +31,7 @@ export const LabelsModal = ({ consignmentIds, what, onClose }: LabelsModalProps)
       toast.success(`Labels of ${what} downloaded`);
       onClose();
     } catch (e) {
-      setRefusal(`Not made — ${apiErrorMessage(e)}.`);
+      setRefusal(`Not made — ${sentence(apiErrorMessage(e))}`);
     } finally {
       setBusy(false);
     }

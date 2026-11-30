@@ -47,3 +47,9 @@ export function remeasureTotals(raw: unknown): RemeasureTotals {
   });
   return { lines: list.length, pieces, weightKg: Math.round(kg * 10) / 10, cbm: Math.round(cbm * 1000) / 1000 };
 }
+
+/** Inform Operations tells the saved lines: with none saved it would post "— colli · — kg · — CBM" (owner decision D12). */
+export const SAVE_LINES_FIRST = "Save remeasured lines first";
+
+/** Why Operations cannot be told these saved lines' totals; null when they can. */
+export const informRefusal = (t: Pick<RemeasureTotals, "lines">): string | null => (t.lines > 0 ? null : SAVE_LINES_FIRST);

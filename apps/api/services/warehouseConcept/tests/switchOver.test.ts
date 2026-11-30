@@ -149,11 +149,15 @@ describe("a warehouse account's new gate records", () => {
   it("is a walk-in from floor mode's scan box, and nothing else", async () => {
     const c = randomUUID();
     await warehouseSwitchService.set(c, superadmin, "superadmin", { mode: "concept", cutoverDay: "" });
-    const { movement } = await warehouseConcept.gateMovementCreate({ walkIn: true, note: "blue Iveco, no papers" }, as(c, "warehouse"));
-    expect(movement).toMatchObject({ gateRef: "— walk-in", status: "Expected", note: "blue Iveco, no papers" });
+    const { movement } = await warehouseConcept.gateMovementWalkIn({ direction: "In", note: "blue Iveco, no papers" }, as(c, "warehouse"));
+    expect(movement).toMatchObject({ status: "In Warehouse", note: "blue Iveco, no papers" });
+    expect(movement.gateRef).toMatch(/^WALKIN-\d{6}-\d{3}$/);
+    // The old `walkIn` flag on the plain create is not a walk-in: refused like any other new record.
+    await expect(warehouseConcept.gateMovementCreate({ walkIn: true, note: "x" } as Parameters<typeof warehouseConcept.gateMovementCreate>[0], as(c, "warehouse"))).rejects.toMatchObject({ code: "permission_denied" });
     await expect(warehouseConcept.gateMovementCreate({ gateRef: "WCZ2026120101-3" }, as(c, "warehouse"))).rejects.toMatchObject({
+      // The plain create is not on floor mode's list: the module's guard refuses it before the gate service is asked.
       code: "permission_denied",
-      message: expect.stringMatching(/^A warehouse account records walk-ins only/),
+      message: expect.stringMatching(/^A warehouse account works in floor mode/),
     });
     expect((await warehouseConcept.gateMovementCreate({ gateRef: "WCZ2026120101-3" }, as(c, "user"))).movement.gateRef).toBe("WCZ2026120101-3");
   });

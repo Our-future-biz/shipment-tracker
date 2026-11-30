@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NOTIFY_OPS_HINT, ownerChangeNeedsManager, ownerManagerHint, shipmentOwnerHint, shipmentOwnerOf } from "./owner";
+import { mayResolveHold, NOTIFY_OPS_HINT, ownerChangeNeedsManager, ownerManagerHint, resolveHoldHint, shipmentOwnerHint, shipmentOwnerOf } from "./owner";
 
 describe("shipment owner", () => {
   it("reads the old walk-in placeholder as nobody and keeps anything else", () => {
@@ -22,5 +22,17 @@ describe("shipment owner", () => {
   it("hints that ops name the owner of an unlinked record", () => {
     expect(shipmentOwnerHint({ warehouseTaskId: null })).toBe(NOTIFY_OPS_HINT);
     expect(shipmentOwnerHint({ warehouseTaskId: "t1" })).toBe("—");
+  });
+
+  // The server's holdResolveRefusal (api releaseLines.ts): "Resolve…" was offered to everyone, and refused.
+  it("lets a manager or the Shipment Owner (by e-mail, any case) resolve an exception hold", () => {
+    const owner = "Eva.Novak@example.cz";
+    expect(mayResolveHold({ isManager: true, userEmail: "x@example.cz", shipmentOwner: "" })).toBe(true);
+    expect(mayResolveHold({ isManager: false, userEmail: " eva.novak@EXAMPLE.cz ", shipmentOwner: owner })).toBe(true);
+    expect(mayResolveHold({ isManager: false, userEmail: "petr@example.cz", shipmentOwner: owner })).toBe(false);
+    expect(mayResolveHold({ isManager: false, userEmail: "", shipmentOwner: "" })).toBe(false);
+    expect(mayResolveHold({ isManager: false, userEmail: NOTIFY_OPS_HINT, shipmentOwner: NOTIFY_OPS_HINT })).toBe(false);
+    expect(resolveHoldHint("Eva Novák")).toBe("Resolved by the Shipment Owner (Eva Novák) or a manager");
+    expect(resolveHoldHint("")).toMatch(/no Shipment Owner yet/);
   });
 });
