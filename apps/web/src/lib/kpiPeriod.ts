@@ -1,4 +1,5 @@
 import { addDays, businessDay } from "@/lib/date";
+import { round2 } from "@/lib/money";
 
 // Reports period: a preset (Today, 7 days, 30 days) or a custom range, as Prague days
 // (YYYY-MM-DD, both days included). Pure helpers, shared by the Reports tab and its tests.
@@ -52,7 +53,7 @@ export function periodText(r: KpiRange): string {
  */
 export function kpiValueText(value: number | null, unit: string): string {
   if (value == null) return "";
-  const n = String(Math.round(value * 100) / 100);
+  const n = String(round2(value));
   const num = n.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   if (unit === "%") return `${num} %`;
   return unit ? `${num} ${unit}` : num;

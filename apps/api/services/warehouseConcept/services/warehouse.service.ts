@@ -112,8 +112,8 @@ export interface InformedOperations {
   tagged: string[] | null;
 }
 
-// The notice of Inform Operations: the saved remeasured lines' totals (none is "—"), read strictly -
-// lines that cannot be read are refused rather than told as 0.
+// The notice of Inform Operations: the saved remeasured lines' totals, read strictly - lines that cannot
+// be read are refused rather than told as 0, and with none saved there is nothing to tell (refused).
 async function tellAboutLines(shipmentId: string, data: unknown, comparedWith: ComparedWith, note: string, companyId: string): Promise<string[]> {
   const d = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
   let t;

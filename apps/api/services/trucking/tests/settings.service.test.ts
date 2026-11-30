@@ -101,12 +101,20 @@ describe("trucking settings", () => {
   it("shows a \"Clear now\" run in a company that never saved its settings, and keeps them unconfirmed", async () => {
     const run = { at: "2026-11-30T09:00:00.000Z", by: "Jana Nováková", consignments: 2, trips: 1, events: 3, sessions: 0 };
     runs.lastRun.mockResolvedValue(run);
-    expect(await settingsService.get(C)).toMatchObject({ retention: { lastRun: run }, version: 0, updatedAt: null });
+    expect(await settingsService.forScreen(C)).toMatchObject({ retention: { lastRun: run }, version: 0, updatedAt: null });
   });
 
   it("still shows a run recorded on the settings row before runs had their own table", async () => {
     const old = { at: "2026-10-02T03:00:00.000Z", by: "the daily job", consignments: 0, trips: 0, events: 0, sessions: 1 };
     repo.find.mockResolvedValue({ ...row(2), retentionRun: old });
-    expect((await settingsService.get(C)).retention.lastRun).toEqual(old);
+    expect((await settingsService.forScreen(C)).retention.lastRun).toEqual(old);
+  });
+
+  // Review of system-27: the settings are read on every booking, trip and price - only the Settings screen reads the run's table.
+  it("reads the retention run's own table only for the Settings screen", async () => {
+    await settingsService.get(C);
+    expect(runs.lastRun).not.toHaveBeenCalled();
+    await settingsService.forScreen(C);
+    expect(runs.lastRun).toHaveBeenCalledWith(C);
   });
 });

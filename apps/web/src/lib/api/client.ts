@@ -7871,9 +7871,6 @@ export namespace warehouseConcept {
         }
 
         /**
-         * One record, live or archived (reads only).
-         */
-        /**
          * The gate record of one position, live or archived (reads only).
          */
         public async gateMovementByTask(taskId: string): Promise<controllers.GateMovementByTaskResponse> {
@@ -7882,6 +7879,9 @@ export namespace warehouseConcept {
             return await resp.json() as controllers.GateMovementByTaskResponse
         }
 
+        /**
+         * One record, live or archived (reads only).
+         */
         public async gateMovementGet(id: string): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/gate/${encodeURIComponent(id)}`)
@@ -32733,9 +32733,9 @@ export namespace interfaces {
         cover: TripCover | null
 
         /**
-         * The haulier has a portal user who can log in: its orders carry no link, it confirms and uploads the POD in its portal (D27)
+         * The haulier has a portal user who can log in: its orders carry no link, it confirms and uploads the POD in its portal (D27); null when it could not be read
          */
-        haulierUsesPortal: boolean
+        haulierUsesPortal: boolean | null
 
         /**
          * Our carrier conditions the haulier accepted at Confirm (D27); null when none were set, or before

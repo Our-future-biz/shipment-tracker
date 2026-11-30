@@ -1,6 +1,5 @@
 import { api } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
-import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { gateMovementService } from "../services/gateMovement.service";
 import type { GateMovementItem } from "../interfaces/gate.interfaces";
 
@@ -19,8 +18,7 @@ interface GateMovementByTaskResponse {
 export const gateMovementByTask = api(
   { expose: true, auth: true, method: "GET", path: "/warehouse-concept/gate-by-task/:taskId" },
   async ({ taskId }: GateMovementByTaskRequest): Promise<GateMovementByTaskResponse> => {
-    const companyId = getAuthData()!.companyID;
-    const id = await gateMovementRepository.idForTaskAny(taskId, companyId);
-    return id ? { movement: await gateMovementService.get(id, companyId) } : {};
+    const movement = await gateMovementService.getByTask(taskId, getAuthData()!.companyID);
+    return movement ? { movement } : {};
   },
 );

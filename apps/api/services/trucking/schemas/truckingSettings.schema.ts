@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, integer, jsonb, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import type {
   AdrSafetyAdviser,
@@ -50,11 +50,3 @@ export const truckingSettingsTable = pgTable(
 
 export type TruckingSettingsRecord = typeof truckingSettingsTable.$inferSelect;
 
-// The retention job's last run per company (Owl Council 3, D29), apart from the settings row: a company that never
-// saved its settings has none, and the row's updatedAt and version mean "a manager saved them" (Settings confirmed).
-// Runs recorded before this table are still read from trucking_settings.retention_run.
-export const truckingRetentionRunTable = pgTable("trucking_retention_run", {
-  companyId: uuid("company_id").primaryKey(),
-  lastRunAt: timestamp("last_run_at", { withTimezone: true }).notNull(),
-  run: jsonb("run").$type<RetentionRun>().notNull(),
-});

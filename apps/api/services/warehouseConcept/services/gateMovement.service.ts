@@ -148,7 +148,7 @@ export const DEFAULT_CHECKLIST: GateChecklist = { ht: "a", photos: "a", measure:
 const isFcl = (operationType: string) => /^FCL|Container yard/.test(operationType);
 
 // Domestic cargo (Trucking's LTL through our hub): see direction.ts. Never "needs attention" for a
-// missing MRN.
+// missing MRN - only when it is in and cannot be released (needsAttention).
 export { DOMESTIC, isDomestic, visitOfHandling } from "./direction";
 
 export { CUSTOMS_CLEARED, CUSTOMS_MODES, CUSTOMS_STATUSES } from "./customs";
@@ -271,7 +271,8 @@ export function isArmed(m: Pick<GateMovementRow, "status" | "overridden" | "rele
 }
 
 // Need attention = outgoing cargo (výdej) that cannot be released yet, or outgoing cargo
-// still under customs (not cleared) with no MRN recorded. Incoming cargo and cleared cargo
+// still under customs (not cleared) with no MRN recorded; and Domestic cargo that is in and
+// cannot be released. Incoming cargo and cleared cargo
 // never need an MRN here, and cargo already released or gone out no longer needs attention.
 export function needsAttention(
   m: Pick<GateMovementRow, "visit" | "mrn" | "customsStatus" | "status" | "overridden" | "releaseGates" | "impRelease" | "gateOut"> & { handling?: string; gateIn?: Date | string | null } & TransitInputs,
@@ -876,6 +877,12 @@ class GateMovementService {
       }))
       .filter((h) => h.lines.length);
     return { ...result, held: held.slice(0, FOLLOW_ALL_HELD_LIST), heldCount: held.length };
+  }
+
+  // The gate record of one position, live or archived (Remeasurement / Release): null when it has none. Reads only.
+  async getByTask(taskId: string, companyId: string) {
+    const id = await gateMovementRepository.idForTaskAny(taskId, companyId);
+    return id ? this.get(id, companyId) : null;
   }
 
   // One record, live or archived. Reads only.

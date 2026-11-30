@@ -24,8 +24,16 @@ const toSettings = (row: TruckingSettingsRecord | null, recordedRun: RetentionRu
 });
 
 class SettingsService {
-  /** The company's trucking settings, or the defaults (version 0) when none are saved yet. */
+  /**
+   * The company's trucking settings, or the defaults (version 0) when none are saved yet. Read on every booking, trip
+   * and price: the retention job's last run in its own table is left out (only the Settings card shows it, forScreen).
+   */
   async get(companyId: string): Promise<TruckingSettings> {
+    return toSettings(await settingsRepository.find(companyId));
+  }
+
+  /** The settings as the Settings screen shows them: with the retention job's last run ("Clear now"). */
+  async forScreen(companyId: string): Promise<TruckingSettings> {
     const [row, run] = await Promise.all([settingsRepository.find(companyId), retentionRepository.lastRun(companyId)]);
     return toSettings(row, run);
   }

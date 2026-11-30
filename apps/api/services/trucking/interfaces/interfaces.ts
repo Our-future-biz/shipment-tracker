@@ -1148,8 +1148,8 @@ export interface TripDetail {
   orderCopies: OrderCopy[];
   /** Its goods against the haulier's cargo cover (D25); null when it could not be read */
   cover: TripCover | null;
-  /** The haulier has a portal user who can log in: its orders carry no link, it confirms and uploads the POD in its portal (D27) */
-  haulierUsesPortal: boolean;
+  /** The haulier has a portal user who can log in: its orders carry no link, it confirms and uploads the POD in its portal (D27); null when it could not be read */
+  haulierUsesPortal: boolean | null;
   /** Our carrier conditions the haulier accepted at Confirm (D27); null when none were set, or before */
   conditionsAccepted: ConditionsAcceptance | null;
   /** When the driver's name and phone were removed after the retention period (D29); null while kept */

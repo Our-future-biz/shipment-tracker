@@ -169,6 +169,9 @@ describe("voiding a stamp", () => {
     // Cargo received at its receipt or tally stays in the warehouse when a truck stamp is voided.
     expect(statusAfterVoid("In Warehouse", { ...none, receivedAt: d })).toBe("In Warehouse");
     expect(statusAfterVoid("Released", { ...none, receivedAt: d })).toBe("In Warehouse");
+    // A typed "Received in warehouse" day keeps it in, as typing it put it in (mock test sheet WC + TC).
+    expect(statusAfterVoid("In Warehouse", { ...none, loadInDate: "2026-11-20" })).toBe("In Warehouse");
+    expect(statusAfterVoid("In Warehouse", { ...none, loadInDate: "" })).toBe("Expected");
   });
 
   it("keeps received cargo In Warehouse when the pick-up truck's gate-in is voided, and when its WH release is", async () => {

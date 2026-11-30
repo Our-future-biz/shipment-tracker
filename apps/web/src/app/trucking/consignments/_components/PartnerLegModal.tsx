@@ -11,6 +11,7 @@ import { formatPsc } from "../../_lib/hauliers";
 import { TERMS } from "../../_lib/glossary";
 import { depotSites, emptyPriceForm, partnerChangeReasonAsked, partnerChangeReasonProblem, priceInput, priceProblems, type PriceForm } from "../../_lib/planning";
 import { formatMoney } from "../../_lib/tariffs";
+import { sentence } from "../../_lib/format";
 import { TruckingField } from "../../_components/TruckingField";
 import { TruckingPriceFields } from "../../_components/TruckingPriceFields";
 import { HaulierOptionLabel } from "../../_components/HaulierOptionLabel";
@@ -73,7 +74,7 @@ export const PartnerLegModal = ({ c, leg, onClose, onSave }: PartnerLegModalProp
       await onSave({ haulierCustomerId: haulierId, depotSiteId: depot === AT_HUB ? null : depot, price: priceInput(price), ...(reasonAsked ? { reason: changeReason.trim() } : {}) });
       onClose();
     } catch (e) {
-      setRefusal(`Not saved — ${apiErrorMessage(e)}.`);
+      setRefusal(`Not saved — ${sentence(apiErrorMessage(e))}`);
     } finally {
       setBusy(false);
     }

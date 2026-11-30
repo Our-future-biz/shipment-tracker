@@ -25,7 +25,7 @@ interface TruckingSettingsResponse {
 export const truckingSettingsGet = api(
   { expose: true, auth: true, method: "GET", path: "/trucking/settings" },
   async (): Promise<TruckingSettingsResponse> => {
-    return { settings: await settingsService.get(getAuthData()!.companyID) };
+    return { settings: await settingsService.forScreen(getAuthData()!.companyID) };
   },
 );
 
@@ -63,6 +63,6 @@ export const truckingRetentionRun = api(
   async (): Promise<TruckingSettingsResponse> => {
     const { userID, companyID, role } = requireRole("superadmin", "admin", "manager");
     await clearNow(companyID, userID, role);
-    return { settings: await settingsService.get(companyID) };
+    return { settings: await settingsService.forScreen(companyID) };
   },
 );

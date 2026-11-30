@@ -144,6 +144,10 @@ describe("Record as sent before it is pressed", () => {
     expect(none.button).toBe("Record as sent and download PDF");
   });
 
+  it("claims neither the link nor the portal when the haulier's portal users could not be read", () => {
+    expect(sendDialogText(false, 2, true, null).banner?.description).toMatch(/could not be read/);
+  });
+
   it("says a haulier working in its portal confirms and uploads the POD there: its order carries no link", () => {
     const portal = sendDialogText(false, 2, true, true);
     expect(portal.banner?.description).toMatch(/confirms the order and uploads the POD in the portal/);

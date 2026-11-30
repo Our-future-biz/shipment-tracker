@@ -309,13 +309,15 @@ export function useConsignmentDocuments(consignmentId: string) {
         queryClient.invalidateQueries({ queryKey: truckingKeys.consignment(consignmentId) }),
       ]),
   });
-  // A manager replaces the POD with a corrected file (the consignment's POD check may be taken back).
+  // A manager replaces the POD with a corrected file (the consignment's POD check may be taken back, and the POD goes
+  // to the job): the lists, Accounts Payable, the month-end and the bell are read again, as after every Trucking write.
   const replacePod = useMutation({
     mutationFn: ({ docId, ...req }: PodReplace & { docId: string }) => api.trucking.truckingDocumentReplacePod(docId, req),
     onSuccess: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: truckingKeys.consignmentDocuments(consignmentId) }),
         queryClient.invalidateQueries({ queryKey: truckingKeys.consignment(consignmentId) }),
+        invalidateAfterTruckingWrite(queryClient),
       ]),
   });
   return {

@@ -91,12 +91,16 @@ export function voidBlocked(m: Pick<GateMovementRow, StampKind> & { visit?: stri
 }
 
 // Status after the stamps in `after`: a refusal stays; otherwise it follows the stamps - and cargo
-// received at its receipt or its stripping tally (`receivedAt`) is in the warehouse whatever truck
-// stamp is voided: voiding the pick-up truck's gate-in of received cargo left it "Expected".
-export function statusAfterVoid(status: string, after: Pick<GateMovementRow, StampKind> & { leftAt?: Date | null; receivedAt?: Date | null }): string {
+// received at its receipt or its stripping tally (`receivedAt`), or with a "Received in warehouse" day
+// typed on the record (`loadInDate`, as a typed day sets it In Warehouse), is in the warehouse whatever
+// truck stamp is voided: voiding the pick-up truck's gate-in of received cargo left it "Expected".
+export function statusAfterVoid(
+  status: string,
+  after: Pick<GateMovementRow, StampKind> & { leftAt?: Date | null; receivedAt?: Date | null; loadInDate?: string },
+): string {
   if (status === "Refused") return status;
   if (after.impRelease || after.leftAt) return "Released";
-  if (after.gateIn || after.expDraft || after.expReceipt || after.receivedAt) return "In Warehouse";
+  if (after.gateIn || after.expDraft || after.expReceipt || after.receivedAt || /^\d{4}-\d{2}-\d{2}$/.test(after.loadInDate ?? "")) return "In Warehouse";
   return "Expected";
 }
 
@@ -161,7 +165,7 @@ class GateAdminService {
 
     const cleared: StampKind[] = [kind];
     if (kind === "impRelease" && sameTime(m.gateOut, m.impRelease)) cleared.push("gateOut");
-    const after = { gateIn: m.gateIn, gateOut: m.gateOut, impRelease: m.impRelease, expDraft: m.expDraft, expReceipt: m.expReceipt, leftAt: m.leftAt, receivedAt: m.receivedAt };
+    const after = { gateIn: m.gateIn, gateOut: m.gateOut, impRelease: m.impRelease, expDraft: m.expDraft, expReceipt: m.expReceipt, leftAt: m.leftAt, receivedAt: m.receivedAt, loadInDate: m.loadInDate };
     for (const c of cleared) after[c] = null;
     const status = statusAfterVoid(m.status, after);
 

@@ -156,12 +156,14 @@ export function sendDialogText(
   emailConfigured: boolean | null,
   recipients: number,
   ftl: boolean,
-  /** The haulier has a portal user who can log in (TripDetail.haulierUsesPortal): its order carries no link */
-  usesPortal = false,
+  /** The haulier has a portal user who can log in (TripDetail.haulierUsesPortal): its order carries no link; null = not read */
+  usesPortal: boolean | null = false,
 ): { banner: { message: string; description: string } | null; toHint: string; button: string } {
   const link = !ftl
     ? ""
-    : usesPortal
+    : usesPortal === null
+      ? " Whether the haulier works in its portal could not be read: the PDF carries the haulier's link unless it does."
+      : usesPortal
       ? " The haulier works in its portal: the PDF carries no link, and the haulier confirms the order and uploads the POD in the portal."
       : " The PDF carries the haulier's link to confirm the order and upload the POD, and the link is shown here once to copy; recording it as sent again renews the link.";
   if (emailConfigured === null) return { banner: null, toHint: "The haulier's addresses, recorded with the order", button: "Record as sent and download PDF" };

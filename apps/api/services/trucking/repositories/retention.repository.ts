@@ -4,7 +4,7 @@ import { truckingConsignmentTable, truckingTripTable } from "../schemas/trucking
 import { truckingEventTable, type TruckingEventPayload } from "../schemas/truckingEvent.schema";
 import { truckingOutboxTable } from "../schemas/truckingOutbox.schema";
 import { truckingPortalSessionTable } from "../schemas/portal.schema";
-import { truckingRetentionRunTable } from "../schemas/truckingSettings.schema";
+import { truckingRetentionRunTable } from "../schemas/truckingRetentionRun.schema";
 import type { RetentionRun } from "../interfaces/interfaces";
 import type { AvizaceRecord } from "../interfaces/avizace.interfaces";
 import type { ReturnRecord, Stop } from "../interfaces/interfaces";
