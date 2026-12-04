@@ -1177,6 +1177,12 @@ class GateMovementService {
     let typedDayChanged = false;
     // Sent back unchanged, the day is not written: a receipt or a tally tick landing meanwhile set its own.
     if (patch.loadInDate !== undefined && patch.loadInDate === m.loadInDate) delete patch.loadInDate;
+    // "Move the receipt's day earlier" was opened on a received position: a receipt voided (or the
+    // position put in a container) meanwhile leaves nothing to move, and the day must not land as a
+    // typed day of a position with no receipt (group recheck S22-030).
+    if (patch.loadInDate !== undefined && receivedDateReason.trim() && (!m.receivedAt || house)) {
+      throw APIError.aborted("The position changed meanwhile — reload and try again");
+    }
     if (patch.loadInDate !== undefined && patch.loadInDate !== m.loadInDate && m.receivedAt && !house) {
       // Loose import cargo (no container) received by its receipt: the receipt set the date (Q19).
       // A manager may move it earlier with a reason (owner's answer R28, mock council 20 Nov 2026);

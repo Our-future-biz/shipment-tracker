@@ -272,6 +272,22 @@ describe("receipt of loose import cargo (Q19)", () => {
     await expect(gateMovementService.update(id, c, user, { loadInDate: day }, "manager", "", "back")).rejects.toThrow(/only earlier/);
   });
 
+  // Group recheck S22-030: the move was opened, another manager voided the receipt meanwhile.
+  it("refuses moving the receipt's day earlier once the receipt was voided meanwhile", async () => {
+    const { c, id } = await loosePosition();
+    await reweighService.record(id, c, user, { weighedKg: 1000 });
+    const received = (await positionReceiptService.record(id, c, user, "user", { pieces: 10 })).movement;
+    const earlier = pragueDate(new Date(Date.parse(`${received.loadInDate}T12:00:00Z`) - 86_400_000));
+    await positionReceiptService.voidReceipt(id, c, user, "manager", "wrong position");
+    const before = await gateMovementService.get(id, c);
+    await expect(gateMovementService.update(id, c, user, { loadInDate: earlier }, "manager", "", "kamion přijel den předem")).rejects.toThrow(
+      /The position changed meanwhile — reload and try again/,
+    );
+    const after = await gateMovementService.get(id, c);
+    expect(after.loadInDate).toBe(before.loadInDate);
+    expect(after.receivedAt).toBeNull();
+  });
+
   // Mock council S11-2: the receipt voided and done again at another rack.
   it("a receipt done again after a void puts its new location on the stock line", async () => {
     const { c, id } = await loosePosition();

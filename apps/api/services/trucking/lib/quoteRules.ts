@@ -254,6 +254,9 @@ export function quoteCoverKey(b: QuoteBooking, lane: { fromPostcode: string; toP
   return JSON.stringify([postcodeKey(lane.fromPostcode), postcodeKey(lane.toPostcode), b.serviceLevel, palletPlaces, ldm, weightKg, cbm, bookingExtras(b)]);
 }
 
+/** How far a booking's margin may fall under the quote's approved one and still be the same margin: the quote's currency round trip. */
+const CARRY_ROUNDING_CZK = 0.5;
+
 /**
  * The quote's manager approval of a margin below the floor, carried to the booking when its margin is the same or better (S10); else null.
  *
@@ -271,7 +274,9 @@ export function carriedApproval(
   const data = isObject(q.data) ? q.data : {};
   const a = isObject(data.marginApproval) ? data.marginApproval : null;
   if (!a || bookingMarginCzk === null || !isNumber(a.marginCzk)) return null;
-  if (bookingMarginCzk + 0.005 < a.marginCzk) return null;
+  // The quote's margin is worked out in the quote's currency and back to CZK, so a booking at the very same prices can
+  // come out a few hellers lower (100 against 100.02 CZK, group recheck TC-0275): under half a crown is the same margin.
+  if (bookingMarginCzk + CARRY_ROUNDING_CZK < a.marginCzk) return null;
   const approver = String(a.byUserId ?? "");
   if (!approver || ownPeople.includes(approver)) return null;
   return {

@@ -19,4 +19,11 @@ describe("the Shipments list's columns", () => {
     expect(table).not.toMatch(/whiteSpace:/);
     expect(table).toMatch(/resizableColumns\(cols, \{ widthOf, resizeProps \}, \{ fixedLayout: true \}\)/);
   });
+
+  // Group recheck S24-088: a closed Co-Loading service lists every column read-only, the party columns included.
+  it("keeps a view's read-only columns from being edited: parties, received ticks and invoices too", () => {
+    expect(table).toMatch(/locked=\{!!viewReadonly\?\.includes\(col\.key\) \|\| !canChangeShipmentField/);
+    expect(table).toMatch(/disabled=\{!!viewReadonly\?\.includes\(field\)\}/);
+    expect(table).toMatch(/A view's read-only column opens no dialog/);
+  });
 });

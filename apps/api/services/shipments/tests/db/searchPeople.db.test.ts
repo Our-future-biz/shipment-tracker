@@ -39,6 +39,11 @@ describe("the Shipments search by a person's name", () => {
     // Chosen columns: only the chosen person column.
     expect(await found(companyId, { search: "mala", searchColumns: ["personInCharge"] })).toEqual(["CZ00000301"]);
     expect(await found(companyId, { search: "mala", searchColumns: ["customer"] })).toEqual([]);
+    // Nor the domain in a chosen person column; the part before the @ and a whole e-mail still do (group recheck S22-019).
+    expect(await found(companyId, { search: "firma", searchColumns: ["personInCharge"] })).toEqual([]);
+    expect(await found(companyId, { search: "firma", searchColumns: ["personInCharge", "holidayCover"] })).toEqual([]);
+    expect(await found(companyId, { search: "eva.mala", searchColumns: ["holidayCover"] })).toEqual(["CZ00000302"]);
+    expect(await found(companyId, { search: "jan@firma", searchColumns: ["personInCharge"] })).toEqual(["CZ00000303"]);
     // Without the names (the users could not be read), the stored text still finds the e-mail.
     expect(await found(companyId, { search: "eva.mala", searchPeopleNames: new Map() })).toEqual(["CZ00000301", "CZ00000302"]);
   });

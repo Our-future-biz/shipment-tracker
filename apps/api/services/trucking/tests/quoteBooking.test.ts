@@ -104,6 +104,10 @@ describe("what a quote's price covers", () => {
     const approved = quote({}, { marginApproval: { byUserId: "u", byName: "boss", at: "2026-10-10T10:00:00Z", reason: "Strategic", marginCzk: 500 } });
     expect(carriedApproval(approved, 500, ["booker"])).toEqual({ byUserId: "u", byName: "boss", at: "2026-10-10T10:00:00Z", reason: "Approved on quote Q1: Strategic", marginCzk: 500 });
     expect(carriedApproval(approved, 499, ["booker"])).toBeNull();
+    // The quote's margin went through its EUR and back: 100.02 CZK approved is the booking's whole 100 CZK (group recheck TC-0275).
+    const roundTrip = quote({}, { marginApproval: { byUserId: "u", byName: "boss", at: "2026-10-10T10:00:00Z", reason: "Strategic", marginCzk: 100.02 } });
+    expect(carriedApproval(roundTrip, 100, ["booker"])?.marginCzk).toBe(100);
+    expect(carriedApproval(roundTrip, 99.5, ["booker"])).toBeNull();
     expect(carriedApproval(quote(), 900, ["booker"])).toBeNull();
     expect(carriedApproval(approved, null, ["booker"])).toBeNull();
   });

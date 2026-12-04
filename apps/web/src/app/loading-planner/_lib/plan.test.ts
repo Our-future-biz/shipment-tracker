@@ -391,6 +391,19 @@ describe("planLoad", () => {
       expect(balance.ok).toBe(true);
     });
 
+    // Group recheck S25-329: two heavy blocks that may not turn, with pallets, in one 40' DC.
+    it("keeps two heavy blocks with pallets beside them in balance across the floor", () => {
+      const plan = planLoad([line("block", 2500, 1100, 1000, 6000, { colli: 2, canTurn: false }), line("pallet", 1200, 800, 1000, 300, { colli: 6 })], ["40dc"]);
+      expectSoundFloors(plan);
+      expect(names(plan)).toEqual(["40' DC"]);
+      expect(loadedCount(plan)).toBe(8);
+      // Both blocks one behind the other, not abreast (the floor would need bedding for 14 t side by side).
+      const blocks = load(plan).pieces.filter((p) => p.name === "block");
+      expect(blocks[0]!.x).toBe(blocks[1]!.x);
+      expect(balanceOf(load(plan).pieces, load(plan).container).ok).toBe(true);
+      expect(floorOverloads(load(plan))).toEqual([]);
+    });
+
     it("balances the review loads the old planner left at one end", () => {
       const loads = [
         planLoad([line("machine", 5000, 2200, 2200, 20000, { canTurn: false })]),

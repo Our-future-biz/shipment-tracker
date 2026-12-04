@@ -403,8 +403,10 @@ describe("searchedColumns", () => {
     );
   });
 
-  it("reads Handled By and Holiday Cover as stored (an e-mail, a legacy \"e-mail — Name\"); their names are searchMatch's", () => {
-    expect(searched(["personInCharge", "holidayCover"])).toBe('"shipment"."job_number", "shipment"."person_in_charge", "shipment"."holiday_cover"');
+  it("reads Handled By and Holiday Cover without the e-mail's domain (group recheck S22-019); their names are searchMatch's", () => {
+    expect(searched(["personInCharge", "holidayCover"])).toBe(
+      `"shipment"."job_number", concat_ws(' ', split_part(split_part("shipment"."person_in_charge", ' — ', 1), '@', 1), split_part("shipment"."person_in_charge", ' — ', 2)), concat_ws(' ', split_part(split_part("shipment"."holiday_cover", ' — ', 1), '@', 1), split_part("shipment"."holiday_cover", ' — ', 2))`,
+    );
   });
 
   it("leaves out what the browser works out and keys it doesn't know, an object's own names among them", () => {
@@ -460,8 +462,18 @@ describe("a person searched by the name the grid shows (mock council S7-5)", () 
     expect(typed.sql).toContain(`normalize("shipment"."holiday_cover", NFD)`);
     expect(typed.params.filter((p) => p === "%jan@firma%")).toHaveLength(3);
     expect(typed.params.filter((p) => p === "%shanghai%")).toHaveLength(1);
-    // Chosen columns hold the person column's stored text already.
+    // Chosen columns: an e-mail typed looks in the chosen person columns only.
     expect(sent(searchMatch("jan@firma", ["pol"], names)).sql).not.toContain("person_in_charge");
+    const chosenTyped = sent(searchMatch("jan@firma", ["personInCharge"], names));
+    expect(chosenTyped.sql).toContain(`normalize("shipment"."person_in_charge", NFD)`);
+    expect(chosenTyped.sql).not.toContain("holiday_cover");
+  });
+
+  it("searching chosen columns: a person column's e-mail domain finds no job either (group recheck S22-019)", () => {
+    const { sql: text } = sent(searchMatch("logistics", ["personInCharge", "holidayCover", "pol"], names));
+    expect(text).not.toMatch(/, "shipment"\."(person_in_charge|holiday_cover)"[,)]/);
+    expect(text).not.toContain('normalize("shipment"."person_in_charge"');
+    expect(text).toContain(`split_part(split_part("shipment"."person_in_charge", ' — ', 1), '@', 1)`);
   });
 
   it("searching chosen columns: only the chosen person columns by the name; others not at all", () => {

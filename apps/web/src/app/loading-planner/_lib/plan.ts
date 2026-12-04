@@ -453,6 +453,12 @@ function placeOnFloor(bin: Bin, line: CargoLine, inMiddle: boolean): boolean {
       if (inMiddle && best.fp.width < bin.floor.width) best.spot.x = Math.round((bin.floor.width - best.fp.width) / 2);
     }
   } else best = withLeastBedding(bin, line, rule, best);
+  putOnFloor(bin, line, best);
+  return true;
+}
+
+/** Puts one piece on the floor at a place already chosen and free. */
+function putOnFloor(bin: Bin, line: CargoLine, best: Placement): void {
   occupy(bin.floor, best.spot, best.fp.length, best.fp.width);
   const piece: PlacedPiece = {
     lineId: line.id,
@@ -479,7 +485,6 @@ function placeOnFloor(bin: Bin, line: CargoLine, inMiddle: boolean): boolean {
     open.items.push({ base: piece, top: piece.height, carried: 0 });
     bin.stacks.set(line.id, open);
   }
-  return true;
 }
 
 /**
@@ -749,9 +754,49 @@ function balanced(bin: Bin): Bin {
   const rest = [...bin.lines];
   rest.splice(rest.indexOf(heaviest), 1);
   const again = newBin(bin.container, bin.rule, false, bin.lessBedding);
-  if (!place(again, heaviest, true) || !rest.every((line) => place(again, line))) return bin;
-  centreLoad(again.pieces, again.container);
-  return offCentre(again) < offCentre(bin) ? again : bin;
+  let best = bin;
+  if (place(again, heaviest, true) && rest.every((line) => place(again, line))) {
+    centreLoad(again.pieces, again.container);
+    if (offCentre(again) < offCentre(best)) best = again;
+  }
+  if (balanceOf(best.pieces, best.container).ok) return best;
+  // Still out of balance: every piece of the heaviest line in one row down the middle of the floor,
+  // the rest packed around it (group recheck S25-329: two heavy blocks, one of them against a side
+  // wall with pallets beside it, left the load 18 % off across).
+  const row = centredRow(bin, heaviest);
+  if (row) {
+    centreLoad(row.pieces, row.container);
+    // Only when it asks the floor for no more bedding than the packing it replaces.
+    if (offCentre(row) < offCentre(best) && binBedding(row) <= binBedding(best)) best = row;
+  }
+  return best;
+}
+
+/**
+ * The bin packed again with every piece of `heavy`'s line one behind the other, centred across the
+ * floor and as a row in the middle of its length, then the rest as usual; null when the row does not
+ * fit, the floor does not carry it, or the rest does not all go in.
+ */
+function centredRow(bin: Bin, heavy: CargoLine): Bin | null {
+  const heavies = bin.lines.filter((line) => line.id === heavy.id);
+  const others = bin.lines.filter((line) => line.id !== heavy.id);
+  if (!others.length || heavies.length < 2) return null;
+  const again = newBin(bin.container, bin.rule, false, bin.lessBedding);
+  // The way that runs along the floor: its length along the container.
+  const fp = waysOf(bin.container, heavy).find((way) => !way.crosswise) ?? waysOf(bin.container, heavy)[0];
+  if (!fp || fp.width > again.floor.width) return null;
+  const rowLength = fp.length * heavies.length;
+  if (rowLength > again.floor.length) return null;
+  const x = Math.round((again.floor.width - fp.width) / 2);
+  let z = Math.round((again.floor.length - rowLength) / 2);
+  for (const line of heavies) {
+    const spot = { x, z, score: 0 };
+    if (!isFree(again.floor, { x, z, width: fp.width, length: fp.length }) || !floorCarries(again, z, fp.length, line.weightKg)) return null;
+    if (again.weightKg + line.weightKg > again.maxKg) return null;
+    putOnFloor(again, line, { fp, spot });
+    z += fp.length;
+  }
+  return others.every((line) => place(again, line)) ? again : null;
 }
 
 // ── The plan ──

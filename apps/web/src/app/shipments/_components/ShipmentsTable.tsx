@@ -635,8 +635,9 @@ export const ShipmentsTable = ({
               name={record[nameKey]}
               customerId={record[idKey]}
               textStyle={textStyle}
-              // Shown the same way (link, card) for a user who may not change it, only not edited.
-              locked={!canChangeShipmentField(user, record, col.key)}
+              // Shown the same way (link, card) for a user who may not change it, only not edited; a view's
+              // read-only column too (a closed Co-Loading service, group recheck S24-088).
+              locked={!!viewReadonly?.includes(col.key) || !canChangeShipmentField(user, record, col.key)}
               customersOnly={nameKey === "customer"}
               // A refused party is rolled back and said (e.g. a company without the Customer role).
               onChange={(name, id) =>
@@ -658,6 +659,7 @@ export const ShipmentsTable = ({
             >
               <Checkbox
                 checked={receivedValue(record, field)}
+                disabled={!!viewReadonly?.includes(field)}
                 onChange={() => updateField(record.id, field, toggledReceivedOverride(record, field), record)}
               />
             </Tooltip>
@@ -667,6 +669,10 @@ export const ShipmentsTable = ({
         // dialog. The value is the invoices' total per currency.
         if (col.key === "commercialInvoice" || col.key === "commercialInvoiceValue") {
           const shown = col.key === "commercialInvoiceValue" ? record.civByCurrency || val : val;
+          // A view's read-only column opens no dialog to edit the invoices in.
+          if (viewReadonly?.includes(col.key)) {
+            return shown ? <FadeText className="text-slate-700" style={textStyle}>{shown}</FadeText> : <span className={EMPTY}>{"\u2014"}</span>;
+          }
           return (
             <button
               onClick={(e) => { e.stopPropagation(); setInvoicesShipmentId(record.id); }}

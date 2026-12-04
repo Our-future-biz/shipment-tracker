@@ -153,6 +153,12 @@ export function searchedColumns(keys: string[]): (PgColumn | SQL)[] {
     }
     const column = Object.hasOwn(SHIPMENT_COLUMNS, key) ? SHIPMENT_COLUMNS[key] : undefined;
     if (!column) continue;
+    // Handled By / Holiday Cover as the all-fields search reads them: never the e-mail's domain, which
+    // every job of the company's people shares (group recheck S22-019).
+    if (PERSON_SEARCH_COLUMNS.has(key)) {
+      text.push(personSearchText(column));
+      continue;
+    }
     const type = column.getSQLType();
     if (type === "text") text.push(column);
     else if (type === "date") text.push(sql`to_char(${column}, 'DD.MM.YYYY')`);
@@ -184,8 +190,8 @@ const PERSON_TEXT = PERSON_COLUMNS.map(personSearchText);
 
 // A word typed with an "@" is an e-mail being typed: that one is looked for in the whole stored text
 // of Handled By and Holiday Cover, domain and all ("jan@firma" finds the jobs of jan@firma.cz).
-const personEmailMatch = (word: string): SQL | undefined =>
-  word.includes("@") ? sql`(${sql.join(PERSON_COLUMNS.map((column) => sql`${foldSql(sql`${column}`)} LIKE ${`%${word}%`}`), sql` OR `)})` : undefined;
+const personEmailMatch = (word: string, columns: readonly PgColumn[] = PERSON_COLUMNS): SQL | undefined =>
+  word.includes("@") && columns.length ? sql`(${sql.join(columns.map((column) => sql`${foldSql(sql`${column}`)} LIKE ${`%${word}%`}`), sql` OR `)})` : undefined;
 
 /**
  * The Shipments search: every word typed, in the chosen grid columns (searchedColumns) or else in
@@ -199,11 +205,13 @@ export function searchMatch(search: string, columnKeys?: string[], names?: Searc
   const chosen = !!columnKeys?.length;
   const people = !names ? [] : chosen ? [...new Set(columnKeys)].filter((key) => PERSON_SEARCH_COLUMNS.has(key)).map((key) => SHIPMENT_COLUMNS[key]!) : PERSON_COLUMNS;
   const text = chosen ? searchedColumns(columnKeys) : names ? [...SEARCHED_TEXT, ...PERSON_TEXT] : SEARCHED_TEXT;
+  const chosenPeople = chosen ? [...new Set(columnKeys)].filter((key) => PERSON_SEARCH_COLUMNS.has(key)).map((key) => SHIPMENT_COLUMNS[key]!) : [];
   const orWord = (word: string) => {
     const matches = [
       sameJobNumber(word),
       names ? personNameMatch(people, names, word) : undefined,
-      names && !chosen ? personEmailMatch(word) : undefined,
+      // Chosen columns: an e-mail typed is looked for in the chosen person columns only.
+      chosen ? personEmailMatch(word, chosenPeople) : names ? personEmailMatch(word) : undefined,
     ].filter((x): x is SQL => !!x);
     return matches.length > 1 ? sql`(${sql.join(matches, sql` OR `)})` : matches[0];
   };

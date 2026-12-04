@@ -931,6 +931,31 @@ describe("decided from the rows the lock returns, not the copy read before (Test
   });
 });
 
+describe("the transport order recorded as sent again (group recheck TC-0771)", () => {
+  it("without stopping the earlier link: both links stay live, no duplicate-key error", async () => {
+    const w = world();
+    const haulierId = await approvedHaulier(w);
+    const { tripId, token } = await ordered(w, haulierId);
+    const again = await transportOrderService.send(w.dispatcher, tripId, { pickupPin: null, language: "both", to: [], note: "" });
+    const second = tokenOf(again.haulierLink);
+    expect(second).not.toBe(token);
+    const links = await db.select().from(truckingHaulierLinkTable).where(eq(truckingHaulierLinkTable.tripId, tripId));
+    expect(links.map((l) => [l.tokenHash, l.revokedAt]).sort()).toEqual([[hashToken(token), null], [hashToken(second), null]].sort());
+    expect((await tripRow(tripId)).orderCopies).toHaveLength(2);
+  });
+
+  it("stopping the earlier link: only the new one stays live", async () => {
+    const w = world();
+    const haulierId = await approvedHaulier(w);
+    const { tripId, token } = await ordered(w, haulierId);
+    const again = await transportOrderService.send(w.dispatcher, tripId, { pickupPin: null, language: "both", to: [], note: "", stopEarlierLinks: true });
+    const links = await db.select().from(truckingHaulierLinkTable).where(eq(truckingHaulierLinkTable.tripId, tripId));
+    const live = links.filter((l) => l.revokedAt === null).map((l) => l.tokenHash);
+    expect(live).toEqual([hashToken(tokenOf(again.haulierLink))]);
+    expect(links.find((l) => l.tokenHash === hashToken(token))!.revokedAt).not.toBeNull();
+  });
+});
+
 describe("one consignment per quote", () => {
   it("of two bookings priced from the same won road quote at the same moment, one is refused", async () => {
     const w = world();

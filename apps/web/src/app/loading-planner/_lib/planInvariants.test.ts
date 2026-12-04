@@ -197,7 +197,9 @@ function figuresOf(plan: LoadPlan, cargo: CargoLine[]): unknown {
 describe("cargo that needs no bedding", () => {
   // The seeded lists with every piece a hundred times lighter: none of their plans asks for bedding. The planner moves
   // a piece for bedding only in a plan that asks for some, so these are the very plans it made before it did
-  // (8b3d6905): the fingerprints were taken then.
+  // (8b3d6905): the fingerprints were taken then. They were taken again when a load still out of
+  // balance got packed once more with its heaviest line in a row down the middle (group recheck S25-329):
+  // a few of those light plans were off-centre and are now balanced.
   it("is planned exactly as before the planner weighed bedding", () => {
     const fingerprints = VARIANTS.map(([, extras]) => {
       const figures: unknown[] = [];
@@ -209,10 +211,10 @@ describe("cargo that needs no bedding", () => {
       return [figures.length, fingerprint(figures)];
     });
     expect(fingerprints).toEqual([
-      [400, "bef32b40"],
-      [400, "b370a494"],
-      [400, "0921e864"],
-      [400, "b370a567"],
+      [400, "75463d38"],
+      [400, "57af4de5"],
+      [400, "78c4e976"],
+      [400, "1b2ed038"],
     ]);
   });
 });
