@@ -115,7 +115,7 @@ export const ExceptionCreateModal = ({ c, freeMinutes, onClose, onCreate }: Exce
               />
             </TruckingField>
           )}
-          <TruckingField label="Amount (if known)" hint={waiting ? "Left empty, it may be priced from the tariff's waiting-time surcharge" : undefined}>
+          <TruckingField group label="Amount (if known)" hint={waiting ? "Left empty, it may be priced from the tariff's waiting-time surcharge" : undefined}>
             <div className="flex gap-2">
               <DecimalInput aria-label="Amount" min={0} value={amount} onChange={(v) => setAmount(v ?? null)} className="flex-1" />
               <Select aria-label="Currency" value={currency} options={CURRENCY_OPTIONS} onChange={setCurrency} className="w-[84px]" />

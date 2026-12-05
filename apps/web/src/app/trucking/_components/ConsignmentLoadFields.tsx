@@ -98,7 +98,7 @@ export const ConsignmentLoadFields = ({ load, onChange, disabled = false }: Cons
       )}
       {/* What the goods are worth: held against the haulier's approved cargo cover (Owl Council 3, D25). */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-        <TruckingField label="Goods value" hint="Checked against the haulier's cargo cover">
+        <TruckingField group label="Goods value" hint="Checked against the haulier's cargo cover">
           <div className="flex gap-2">
             <DecimalInput
               aria-label="Goods value"

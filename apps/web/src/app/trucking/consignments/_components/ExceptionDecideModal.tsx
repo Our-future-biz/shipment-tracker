@@ -81,7 +81,7 @@ export const ExceptionDecideModal = ({ exception, manager, internal, jobNumber, 
           <TruckingField label="Cause">
             <Select aria-label="Cause" value={cause} options={CAUSE_OPTIONS} onChange={setCause} />
           </TruckingField>
-          <TruckingField label="Amount">
+          <TruckingField group label="Amount">
             <div className="flex gap-2">
               <DecimalInput aria-label="Amount" min={0} value={amount} disabled={!manager} onChange={(v) => setAmount(v ?? null)} className="flex-1" />
               <Select aria-label="Currency" value={currency} options={CURRENCY_OPTIONS} disabled={!manager} onChange={setCurrency} className="w-[84px]" />

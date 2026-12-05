@@ -50,7 +50,7 @@ import { ChargesToBillCard } from "@/components/finance/ChargesToBillCard";
 import { CUSTOMS_FROM_SHIPMENT, customsFromShipment, isLooseImport, MIN_REASON, reweighMissing, type PinCheckResult } from "../../_lib/steps";
 import { COPIED_MRN_NO_TRANSIT, CUSTOMS_MANAGER_ONLY, CUSTOMS_REASON_MIN, MRN_CHECK_CHAR_HINT, MRN_PLACEHOLDER, cleanMrn, customsChangeNeedsManager, departureMrnReadOnly, hasDepartureMrn, mrnCheckCharOk, mrnCopiedFromShipment, mrnProblem, showsDepartureMrn, type CustomsPatch } from "../../_lib/customsMrn";
 import { ownerChangeNeedsManager, ownerManagerHint, shipmentOwnerHint, shipmentOwnerOf } from "../../_lib/owner";
-import { legStamp, nextCheck, settledChecks, type GateFieldChange, type GateLegChange } from "../../_lib/transportLegs";
+import { legGateTime, nextCheck, settledChecks, type GateFieldChange, type GateLegChange } from "../../_lib/transportLegs";
 import {
   btnInline,
   FieldRow,
@@ -171,9 +171,7 @@ export function OverviewTab({
   // second field save no longer undoes the first (user council W2).
   const setLeg = (leg: interfaces.GateTransportLeg["leg"], patch: Omit<GateLegChange, "leg">) => save({ legChange: { leg, ...patch } });
 
-  // Gate time falls back to the gate stamp of the truck on that leg (legStamp: the pick-up truck's
-  // gate-in of outbound cargo is the OUT row's, W17).
-  const gateTimeOf = (l: interfaces.GateTransportLeg) => l.gateTime || formatDateTime(legStamp(l.leg, m));
+  const gateTimeOf = (l: interfaces.GateTransportLeg) => legGateTime(l, m);
 
   // Gate date and gate time edit the two halves of the same stamp: changing one keeps the
   // other (a time without a date lands on today, a date without a time at 00:00).

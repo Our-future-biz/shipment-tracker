@@ -124,7 +124,7 @@ export function WarehouseTab({ shipment }: { shipment: ShipmentItem }) {
 
       {subTab === "pickup" && (
         <Card title="Pick-up">
-          <PickupSection ownerId={shipment.id} messageApi={messageApi} />
+          <PickupSection ownerId={shipment.id} messageApi={messageApi} reference={shipment.jobNumber ?? ""} />
         </Card>
       )}
     </div>

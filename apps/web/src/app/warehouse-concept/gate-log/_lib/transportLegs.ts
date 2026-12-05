@@ -73,6 +73,15 @@ export function legStamp(leg: Leg, m: StampFields): string {
   return "";
 }
 
+/**
+ * The leg's gate time as stored (ISO), falling back to the gate stamp of the truck on that leg
+ * (legStamp: the pick-up truck's gate-in of outbound cargo is the OUT row's, W17). Never the
+ * displayed text: read again, "04.12.2026" came out as 12 April, and was saved so.
+ */
+export function legGateTime(l: { leg: Leg; gateTime: string }, m: StampFields): string {
+  return l.gateTime || legStamp(l.leg, m);
+}
+
 const CHECK_CYCLE = ["n", "g", "a", "r"] as const;
 
 /**

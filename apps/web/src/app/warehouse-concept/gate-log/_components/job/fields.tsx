@@ -3,14 +3,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { DatePicker, Input, Select, TimePicker } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
-import dayjs from "dayjs";
-import customParseFormat from "dayjs/plugin/customParseFormat";
-import { formatDateTime } from "@/lib/date";
+import { parseStamp } from "../../_lib/parseStamp";
 import { czechPhoneProblem, limitCzechPhone } from "@/lib/phone";
 import { UserPicker } from "@/components/UserPicker";
 import { CARD, CARD_BAR, CARD_ICON, CARD_TITLE, HINT, LABEL_TEXT } from "@/styles/ui";
-
-dayjs.extend(customParseFormat);
 
 // Building blocks for the gate log job, in the app's one look (styles/ui.ts, as the shipment
 // detail page): white cards with the indigo title bar, small bold caps field labels, and inline
@@ -100,11 +96,7 @@ export function InlineText({
 
 // Gate stamp split in two: the day and the clock time of the same timestamp. Both look
 // like text until clicked; a value that is not a timestamp is left as it is.
-export const parseStamp = (value: string) => {
-  if (!value) return null;
-  const d = dayjs(formatDateTime(value), "DD.MM.YYYY HH:mm");
-  return d.isValid() ? d : null;
-};
+export { parseStamp };
 
 const pickerClass = `${inlineClass} tabular-nums font-medium [&_input]:!text-[13px]`;
 

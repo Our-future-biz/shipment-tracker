@@ -77,7 +77,7 @@ export const ConsignmentStopFields = ({ title, stop, sites, onChange, limited = 
         <TruckingField label="Country" hint="Two letters, e.g. CZ">
           <Input aria-label={`${title} country`} disabled={limited} maxLength={2} value={stop.country} onChange={(e) => set("country", e.target.value.toUpperCase())} />
         </TruckingField>
-        <TruckingField label="Time window" hint={day ? `From–to on ${formatDate(day)}` : windowOn ? undefined : "Pick the day, then the times"}>
+        <TruckingField group label="Time window" hint={day ? `From–to on ${formatDate(day)}` : windowOn ? undefined : "Pick the day, then the times"}>
           <div className="flex gap-2">
             {!day && (
               <DatePicker

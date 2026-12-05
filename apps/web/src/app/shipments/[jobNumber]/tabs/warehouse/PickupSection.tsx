@@ -41,7 +41,7 @@ const driverInput = (text: string) => text.replace(/[^\p{L}\s'.-]/gu, "");
  * user who can't see the Concept, keeps the normal one, editable as before (owner decision Q17,
  * user council 20 Nov 2026: per job until the Concept opens).
  */
-export function PickupSection({ ownerId, messageApi }: { ownerId: string; messageApi: Messages }) {
+export function PickupSection({ ownerId, messageApi, reference }: { ownerId: string; messageApi: Messages; /** The job's number, named in the pick-up advice. */ reference: string }) {
   // A superadmin, or anybody of a company switched to Warehouse Concept (Owl Council 2, M6).
   const { allowed: canSeeConcept } = useCanSeeWarehouseConcept();
   // This shipment's positions only; the Concept's screens refresh it with every position change.
@@ -67,7 +67,7 @@ export function PickupSection({ ownerId, messageApi }: { ownerId: string; messag
           This job is Warehouse Concept position <span className={`${REF} text-slate-900`}>{home.positionRef}</span>. When import cargo is collected, the gate
           checks the pick-up and PIN entered here before it releases the cargo. The server makes the PIN (six digits) and shows it once — give it to the haulier.
         </div>
-        <ConceptPickupSection ownerId={ownerId} messageApi={messageApi} />
+        <ConceptPickupSection ownerId={ownerId} messageApi={messageApi} reference={reference} />
         <BasicPickupView ownerId={ownerId} />
       </div>
     );

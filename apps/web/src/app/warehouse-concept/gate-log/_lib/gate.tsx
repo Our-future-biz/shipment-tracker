@@ -95,7 +95,8 @@ export const errorMessage = (e: unknown, fallback: string) => (e instanceof APIE
 export const SUPERVISOR_ROLES = ["superadmin", "admin", "manager"];
 export const isManager = (user: { role: string } | null | undefined) => !!user && SUPERVISOR_ROLES.includes(user.role);
 
-type Stamps = Pick<interfaces.GateMovementItem, "gateIn" | "gateOut" | "impRelease" | "expDraft" | "expReceipt">;
-// Any gate stamp on the record: then only a manager archives it (with a reason); others may delete
+type Stamps = Pick<interfaces.GateMovementItem, "gateIn" | "gateOut" | "impRelease" | "expDraft" | "expReceipt"> &
+  Partial<Pick<interfaces.GateMovementItem, "receivedAt" | "leftAt">>;
+// Any gate stamp, or received at a stripping tally / from the floor, or left in a container (the server's hasStamp) on the record: then only a manager archives it (with a reason); others may delete
 // a record without stamps.
-export const hasAnyStamp = (m: Stamps) => !!(m.gateIn || m.gateOut || m.impRelease || m.expDraft || m.expReceipt);
+export const hasAnyStamp = (m: Stamps) => !!(m.gateIn || m.gateOut || m.impRelease || m.expDraft || m.expReceipt || m.receivedAt || m.leftAt);

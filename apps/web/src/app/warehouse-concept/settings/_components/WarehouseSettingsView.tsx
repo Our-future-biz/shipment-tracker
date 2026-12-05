@@ -216,8 +216,7 @@ export function WarehouseSettingsView() {
             <Field label="Weight / volume tolerance (%)">
               <DecimalInput
                 aria-label="Weight and volume tolerance in percent"
-                min={0}
-                max={MAX_TOLERANCE_PCT}
+                // No min / max: the field would clamp what is typed, and 60 saved as 50. Out of range is refused below.
                 precision={1}
                 step={0.5}
                 disabled={!canEdit}

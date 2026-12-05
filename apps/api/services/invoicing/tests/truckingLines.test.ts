@@ -26,6 +26,7 @@ import {
   matchRealLines,
   nextDifferenceNumber,
   planBuyingReplace,
+  realSideOwnedBySource,
   sellingDifference,
   sellingReplaceable,
   truckingBuyingRow,
@@ -195,6 +196,20 @@ describe("Trucking lines in Costs Breakdown", () => {
       // Nothing new carries an estimate: the kept row keeps its own.
       expect(plan.clearEstimate).toEqual([]);
       expect(planBuyingReplace([{ id: "b", description: "LCZ1 · Fuel", ...open }], []).keep).toEqual([]);
+    });
+
+    it("the internal line's real side is Trucking's own: a push without a line takes it away (TC-1346)", () => {
+      const internal = `trucking:internal:${TRIP}`;
+      const charged = { id: "a", description: "TCZ1 · Internal road freight (Trucking)", ...real, invoiceNumber: "", received: false };
+      expect(realSideOwnedBySource(internal)).toBe(true);
+      expect(realSideOwnedBySource(`trucking:trip:${TRIP}`)).toBe(false);
+      expect(planBuyingReplace([charged], [], internal)).toEqual({ rows: [], keep: [], clearEstimate: [] });
+      // A new amount comes with its own real side, the old one is not carried over.
+      const again = planBuyingReplace([charged], [row("TCZ1 · Internal road freight (Trucking)", { realAmount: "4800.00", invoiceNumber: "" })], internal);
+      expect(again.rows[0]).toMatchObject({ realAmount: "4800.00" });
+      expect(again.keep).toEqual([]);
+      // Any other set still keeps a real cost nobody takes over.
+      expect(planBuyingReplace([charged], [], `trucking:trip:${TRIP}`).keep).toEqual(["a"]);
     });
 
     it("clears the estimate of a kept row when new rows carry the estimate: the job's estimate is not counted twice", () => {

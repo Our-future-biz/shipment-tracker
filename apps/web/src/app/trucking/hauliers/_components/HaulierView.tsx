@@ -261,7 +261,7 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
               <TruckingField label="Policy no.">
                 <Input aria-label="Insurance policy number" value={draft.insurancePolicyNo} onChange={(e) => set("insurancePolicyNo", e.target.value)} />
               </TruckingField>
-              <TruckingField label="Limit">
+              <TruckingField group label="Limit">
                 <div className="flex gap-2">
                   <DecimalInput
                     aria-label="Insurance limit"

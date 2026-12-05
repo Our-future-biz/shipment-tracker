@@ -109,6 +109,7 @@ class TruckingLinesRepository {
    * line bills only its difference from it the same way (n8, pricedOnQuote).
    * Buying rows keep their real side (a haulier invoice approved, a statement issued): the new rows
    * take it over (planBuyingReplace), and a row with a real side no new row takes over is kept.
+   * Not the internal line's: its real side is Trucking's own and each push replaces it (realSideOwnedBySource).
    * An advisory lock on the shipment keeps two pushes from interleaving.
    *
    * What the push did to the selling lines (taken away, added, a difference line) is handed to
@@ -182,7 +183,7 @@ class TruckingLinesRepository {
         .from(c)
         .where(of(c))
         .orderBy(asc(c.sortOrder), asc(c.createdAt));
-      const plan = planBuyingReplace(currentBuying, buying);
+      const plan = planBuyingReplace(currentBuying, buying, sourceRef);
       if (plan.keep.length) log.warn("invoicing: Trucking re-push kept buying rows with a real cost", { shipmentId, sourceRef, kept: plan.keep });
       // The new rows carry the estimate: a kept row keeps only its real side.
       if (plan.clearEstimate.length) await tx.update(c).set({ estAmount: "0.00", updatedAt: now }).where(and(of(c), inArray(c.id, plan.clearEstimate)));

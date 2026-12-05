@@ -399,7 +399,10 @@ export const hasRealSide = (r: RealSide): boolean => r.realAmount !== null || r.
 export function planBuyingReplace<T extends { description?: string; realAmount?: string | null }>(
   current: CurrentBuyingRow[],
   next: T[],
+  sourceRef?: string,
 ): { rows: (T & Partial<RealSide>)[]; keep: string[]; clearEstimate: string[] } {
+  // Trucking's own real side (TC-1346): every push says what it is now, so the push replaces it all.
+  if (sourceRef !== undefined && realSideOwnedBySource(sourceRef)) return { rows: next, keep: [], clearEstimate: [] };
   const taken = new Set<string>();
   const rows = next.map((row, i) => {
     const match = current.find((c) => !taken.has(c.id) && c.description === row.description) ?? (current[i] && !taken.has(current[i]!.id) ? current[i] : undefined);
@@ -412,6 +415,15 @@ export function planBuyingReplace<T extends { description?: string; realAmount?:
   const keep = current.filter((c) => !taken.has(c.id) && hasRealSide(c)).map((c) => c.id);
   return { rows, keep, clearEstimate: rows.length ? keep : [] };
 }
+
+/**
+ * Whether a set's real side is written by Trucking itself, not by a haulier invoice or a hand on the job:
+ * the internal line ("trucking:internal:<id>") carries the department's charge as its real cost and the
+ * statement numbers as its document, and every push sends them as they now stand. A push with no line
+ * (a POD voided before any statement) takes the row away - keeping it would leave the job paying a charge
+ * Trucking has reversed (Recheck 3, TC-1346).
+ */
+export const realSideOwnedBySource = (sourceRef: string): boolean => sourceRef.startsWith("trucking:internal:");
 
 /** A real line as Trucking sends it, optionally naming the row it is for. */
 export interface RealLineIn {

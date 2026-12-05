@@ -18,6 +18,7 @@ import { amountFilledIn, amountInBox, normaliseAmount } from "@/lib/money";
 import { onAmountBlur } from "./amountBox";
 import { RealCostInput } from "./RealCostInput";
 import { realCostSaves, shownRealCost, type ShownRealCost } from "./realCostQueue";
+import { StoredTextInput } from "./StoredTextInput";
 import { billedRealCostOpen, closesRow, curBoxAfter, ownDirectionFirst, typedNumbersAfterSave } from "./costRowRules";
 import { asData, computeTotals, isSalesQuoteRef, quoteProfitIn } from "@/app/sales/_lib/salesQuote";
 import { useSalesQuoteByRef } from "@/hooks/useSalesQuote";
@@ -1052,13 +1053,13 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                     }
                   />
                   <td className={CELL}>
-                    <input
+                    <StoredTextInput
                       className={`${FIELD}${lockedField(numberLocked)}`}
                       {...closed(numberLocked)}
-                      defaultValue={r.invoiceNumber}
+                      stored={r.invoiceNumber}
                       aria-label="Invoice number"
                       onChange={billed ? (e) => setTypedNumber(r.id, e.target.value) : undefined}
-                      onBlur={(e) => changeInvoiceNumber(r, e.target)}
+                      onLeave={(field) => changeInvoiceNumber(r, field)}
                     />
                   </td>
                   <td className={`${CELL} text-center`}>
