@@ -63,9 +63,21 @@ const checkDate = (value: string | undefined, label: string) => {
 const checkOneOf = (value: string | undefined, allowed: string[], label: string) => {
   if (value !== undefined && !allowed.includes(value)) throw APIError.invalidArgument(`${label} must be one of: ${allowed.join(", ")}`);
 };
-const checkNotNegative = (value: number | undefined, label: string) => {
-  if (value !== undefined && (!Number.isFinite(value) || value < 0)) throw APIError.invalidArgument(`${label} cannot be negative`);
+const checkNotNegative = (value: number | null | undefined, label: string) => {
+  if (value !== undefined && value !== null && (!Number.isFinite(value) || value < 0)) throw APIError.invalidArgument(`${label} cannot be negative`);
 };
+
+// The forms send an emptied number box as null (a cleared field). Colli, weight and volume are
+// then 0 (the columns hold no "empty"); free days and the balance are left out, so a new record
+// gets its default (7 free days / balance = Colli) and an edit keeps what was there. Before this
+// the request itself was refused with "unable to decode request body" (group recheck WC-0931/0932/0962).
+type NumbersFilled<T> = { [K in keyof T]: number extends Exclude<T[K], null | undefined> ? Exclude<T[K], null> : T[K] };
+function emptyNumbers<T extends object>(input: T, zero: readonly string[], drop: readonly string[] = []): NumbersFilled<T> {
+  const out = { ...input } as Record<string, unknown>;
+  for (const k of zero) if (out[k] === null) out[k] = 0;
+  for (const k of drop) if (out[k] === null) delete out[k];
+  return out as NumbersFilled<T>;
+}
 
 // ---------- Stock on hand ----------
 
@@ -129,9 +141,9 @@ export function stockLineItem(r: StockLineIn, now = new Date()): WarehouseStockL
   };
 }
 
-function stockLineFields(input: WarehouseStockLineInput) {
-  const { movementId: _m, ...rest } = input;
-  input = rest;
+function stockLineFields(given: WarehouseStockLineInput) {
+  const { movementId: _m, ...rest } = given;
+  const input = emptyNumbers(rest, ["pieces", "weightKg", "cbm"], ["freeDays"]);
   requireText(input.job, "House job");
   requireText(input.receivedAt, "Received date");
   checkDate(input.receivedAt, "Received date");
@@ -240,9 +252,9 @@ export function bondedItem(r: BondedIn, now = new Date()): WarehouseBondedEntryI
   };
 }
 
-function bondedFields(input: WarehouseBondedEntryInput) {
-  const { movementId: _m, ...rest } = input;
-  input = rest;
+function bondedFields(given: WarehouseBondedEntryInput) {
+  const { movementId: _m, ...rest } = given;
+  const input = emptyNumbers(rest, ["pieces", "weightKg"], ["balance"]);
   checkDate(input.entryDate, "Entry date");
   checkNotNegative(input.pieces, "Colli");
   checkNotNegative(input.weightKg, "Gross weight");
@@ -427,6 +439,7 @@ class WarehouseStockService {
   async recordMovement(companyId: string, userId: string, input: WarehouseStockMovementInput, now = new Date()) {
     checkOneOf(input.type, MOVEMENT_TYPES, "Movement type");
     if (input.at && !DATETIME.test(input.at)) throw APIError.invalidArgument("Time must be YYYY-MM-DDTHH:MM");
+    input = emptyNumbers(input, ["pieces"]);
     checkNotNegative(input.pieces, "Colli");
     const row = await stockMovementRepository.createForCompany(companyId, {
       ...input,

@@ -9650,11 +9650,11 @@ export namespace controllers {
         consignee?: string
         procedure?: string
         entryDate?: string
-        pieces?: number
-        weightKg?: number
+        pieces?: number | null
+        weightKg?: number | null
         customsValue?: string
         discharge?: string
-        balance?: number
+        balance?: number | null
         dischargeRef?: string
     }
 
@@ -15072,13 +15072,13 @@ export namespace controllers {
         customer?: string
         shipper?: string
         pod?: string
-        pieces?: number
+        pieces?: number | null
         packageType?: string
-        weightKg?: number
-        cbm?: number
+        weightKg?: number | null
+        cbm?: number | null
         location?: string
         receivedAt?: string
-        freeDays?: number
+        freeDays?: number | null
         customs?: string
         status?: string
         consol?: string
@@ -33674,11 +33674,11 @@ export namespace interfaces {
         consignee?: string
         procedure?: string
         entryDate?: string
-        pieces?: number
-        weightKg?: number
+        pieces?: number | null
+        weightKg?: number | null
         customsValue?: string
         discharge?: string
-        balance?: number
+        balance?: number | null
         dischargeRef?: string
     }
 
@@ -34711,13 +34711,13 @@ export namespace interfaces {
         customer?: string
         shipper?: string
         pod?: string
-        pieces?: number
+        pieces?: number | null
         packageType?: string
-        weightKg?: number
-        cbm?: number
+        weightKg?: number | null
+        cbm?: number | null
         location?: string
         receivedAt?: string
-        freeDays?: number
+        freeDays?: number | null
         customs?: string
         status?: string
         consol?: string
@@ -34840,7 +34840,7 @@ export namespace interfaces {
 
         type: string
         job?: string
-        pieces?: number
+        pieces?: number | null
         fromLocation?: string
         toLocation?: string
         reference?: string

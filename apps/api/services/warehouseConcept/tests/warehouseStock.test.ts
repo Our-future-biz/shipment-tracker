@@ -114,6 +114,27 @@ describe("movements and bonded register", () => {
   });
 });
 
+// Group recheck WC-0931/0932/0962: the forms send an emptied number box as null, which the API
+// refused with a raw "unable to decode request body". Colli / weight / volume save as 0; free days
+// and the balance keep their default (new) or what was there (edit).
+describe("empty number boxes", () => {
+  it("save a stock line, a movement and a bonded entry with empty Colli, weight and volume", async () => {
+    const c = randomUUID();
+    const line = await svc.createStockLine(c, { job: "WCZ2026082003", receivedAt: "2026-08-20", pieces: null, weightKg: null, cbm: null, freeDays: null });
+    expect(line).toMatchObject({ pieces: 0, weightKg: 0, cbm: 0, freeDays: 7 });
+    const edited = await svc.updateStockLine(line.id, c, { pieces: 4, freeDays: 10 });
+    expect(await svc.updateStockLine(edited.id, c, { pieces: null, freeDays: null })).toMatchObject({ pieces: 0, freeDays: 10 });
+
+    expect(await svc.recordMovement(c, user, { type: "Transfer", job: "WCZ2026082003", pieces: null })).toMatchObject({ pieces: 0 });
+
+    const entry = await svc.createBonded(c, { mrn: "26CZ510000001235A1", job: "WCZ2026082003", entryDate: "2026-08-20", pieces: null, weightKg: null, balance: null });
+    expect(entry).toMatchObject({ pieces: 0, weightKg: 0, balance: 0 });
+    const filled = await svc.createBonded(c, { mrn: "26CZ510000001236A1", job: "WCZ2026082004", entryDate: "2026-08-20", pieces: 5, weightKg: null, balance: null });
+    expect(filled).toMatchObject({ pieces: 5, balance: 5 });
+    expect(await svc.updateBonded(filled.id, c, { weightKg: null, balance: null }, user, "manager")).toMatchObject({ weightKg: 0, balance: 5 });
+  });
+});
+
 describe("a long-stored line is never cut off by newer closed ones", () => {
   it("lists and edits an old open line under 5001 newer closed lines", async () => {
     const c = randomUUID();
