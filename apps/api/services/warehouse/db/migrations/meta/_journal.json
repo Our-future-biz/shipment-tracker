@@ -5,36 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1779017888037,
-      "tag": "0000_elite_rachel_grey",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1779739267800,
-      "tag": "0001_overrated_carlie_cooper",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1786386535045,
-      "tag": "0002_brief_agent_brand",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1791992859676,
-      "tag": "0003_typed_shipment_and_due_date",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1792419816662,
-      "tag": "0004_index_cleanup",
+      "when": 1796656358784,
+      "tag": "0000_baseline",
       "breakpoints": true
     }
   ]

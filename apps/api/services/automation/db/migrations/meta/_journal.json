@@ -5,22 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1779017878684,
-      "tag": "0000_fearless_tombstone",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1786386416543,
-      "tag": "0001_funny_lily_hollister",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1792419813259,
-      "tag": "0002_index_cleanup",
+      "when": 1796656357350,
+      "tag": "0000_baseline",
       "breakpoints": true
     }
   ]

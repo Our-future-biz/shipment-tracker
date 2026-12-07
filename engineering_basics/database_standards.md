@@ -176,10 +176,11 @@ The codebase uses `text` + `CHECK` for enumerations, not `pgEnum`.
 
 ### Things drizzle-kit cannot model
 
-Some rules are written by hand into the generated migration and do not appear in the schema or the snapshot, so later `generate` runs leave them alone. Examples:
+Some rules are written by hand into the generated migration and do not appear in the schema or the snapshot, so later `generate` runs leave them alone. Since the December 2026 squash, the ones made before it are in each service's `0000_baseline.sql`. Examples:
 
-- `warehouse_dock_slot_no_overlap`, an `EXCLUDE USING gist` constraint, so that one dock door cannot have two overlapping live slots (warehouseConcept migration `0016`, with the `btree_gist` extension).
-- The trucking tariff version overlap rule (trucking migration `0001`).
+- `warehouse_dock_slot_no_overlap`, an `EXCLUDE USING gist` constraint, so that one dock door cannot have two overlapping live slots (warehouseConcept, with the `btree_gist` extension).
+- The trucking tariff version overlap rule (`trucking_tariff_version_no_overlap`).
+- The triggers that keep issued invoices (`invoice_guard`, `invoice_line_guard`) and trucking events (`trucking_event_guard`) from being changed.
 
 Write a comment next to the schema that names the constraint and its migration, as `warehouseRecords.schema.ts` does.
 
@@ -219,7 +220,30 @@ Each schema exports `XRecord = typeof xTable.$inferSelect` and `NewXRecord = typ
 3. Read the generated SQL. Fix it by hand where drizzle-kit cannot know what to do (see below).
 4. Restart the backend. Encore applies new migrations when the service starts, locally and on deploy. Never run `drizzle-kit migrate` or `push`.
 
-Encore remembers applied migrations by **number** in `schema_migrations`. Editing a migration that already ran does not run it again. Make a new one.
+Encore remembers applied migrations by **number** in `schema_migrations`: one row, `(version, dirty)`, where `version` is the index of the last migration applied (`0000_…` is 0). Editing a migration that already ran does not run it again. Make a new one.
+
+### The baselines (December 2026)
+
+Each service's migrations were squashed into one file, `0000_baseline.sql`: 367 migrations became 14. Each baseline was dumped with `pg_dump` from a database the old migrations had built, so it carries everything those migrations made, not only what the Drizzle schemas describe:
+- the tables, indexes and constraints, including `EXCLUDE` constraints;
+- extensions (`pg_trgm`, `btree_gist`), functions and triggers, such as the immutability of issued invoices and the append-only trucking events;
+- the seed data: 116,232 UN/LOCODE places in `auth.location`, and Trucking's payment-tracking row;
+- the tariffs tables' grants to `encore_services`.
+
+Applied to an empty database, each baseline gives the same schema, data and privileges as the old migrations. This was checked by comparing full dumps: the only differences were the row order in `auth.location` and redundant brackets in three `CHECK`s. The old files are in the git history.
+
+**A database that had run the old migrations must be re-baselined.** It records the old last index (for example 120 for shipments). Encore would read that as "everything up to 120 is applied", and every migration added later up to that number would be **silently skipped**. The fix keeps all data and only rewrites `schema_migrations` to 0:
+
+```bash
+cd apps/api
+pnpm migrations:rebaseline                    # local databases: dry run, says what it would do
+pnpm migrations:rebaseline --apply            # local databases: do it
+pnpm migrations:rebaseline --env=staging      # a cloud environment (CLI signed in to the account that owns the app); add --apply
+```
+
+- **When to run it:** with the code of the squash checked out, and before the app runs on that database again.
+- **What it refuses:** a database that is behind, dirty, ahead, or missing tables. Old code started on a re-baselined database would try its migrations 1… again and fail, so don't go back to old code on a re-baselined database.
+- **Cloud environments:** re-baseline first, then deploy the squash right away.
 
 ### Editing a generated migration
 
@@ -227,13 +251,13 @@ It is fine to edit the generated file when drizzle-kit's SQL would not apply or 
 
 - A type change that needs a conversion. drizzle-kit writes `ALTER COLUMN ... SET DATA TYPE date` with no `USING`, and Postgres refuses that for `text` → `date`/`numeric`. Drop the default, convert with `USING NULLIF(trim(col), '')::date` (or set the column to `NULL`), then add the default back.
 - Constraints drizzle-kit cannot model (`EXCLUDE`, extensions).
-- Backfills, for example giving existing dock slots their start and end instants in warehouseConcept `0016`.
+- Backfills, for example giving existing dock slots their start and end instants (warehouseConcept, before the squash).
 
 Keep the end state equal to what the schema (and the snapshot in `meta/`) says, so the next `generate` stays clean.
 
 ### Dev data is disposable
 
-The app is not in production use, so a migration may clear or rewrite data when that is the simple way to apply a change. For example, when `company_id NOT NULL` was added, the rows without a company were deleted (`auth` `0002` deletes `app_user`, `shipments` `0015` clears the shipment tables). Say so in a comment at the top of the migration. Reseed afterwards if needed: `pnpm db:seed` in `apps/api`, with `AUTH_DB_URL` and `SHIPMENTS_DB_URL` taken from `encore db conn-uri <db>` (see `scripts/seed.ts`).
+The app is not in production use **yet**, so a migration may clear or rewrite data when that is the simple way to apply a change. This ends the day production goes live: from then on, no migration deletes data. For example, when `company_id NOT NULL` was added, the rows without a company were deleted (the old migrations `auth` `0002` deleted `app_user` and `shipments` `0015` cleared the shipment tables, before the squash). Say so in a comment at the top of the migration. Reseed afterwards if needed: `pnpm db:seed` in `apps/api`, with `AUTH_DB_URL` and `SHIPMENTS_DB_URL` taken from `encore db conn-uri <db>` (see `scripts/seed.ts`).
 
 ### Drift check
 
@@ -243,7 +267,7 @@ Run the same generate command with no schema change. It must answer **"No schema
 
 - Generate migrations with drizzle-kit. Never write a whole migration by hand, and never create tables from code.
 - One migration per change, generated for the service whose schema changed.
-- Never delete or renumber a migration that has been applied anywhere.
+- Never delete or renumber a migration that has been applied anywhere. The December 2026 baselines are the one exception, done together with `scripts/rebaseline-migrations.ts`. Don't squash again once production has data.
 - Commit the SQL file and the `meta/` snapshot and journal together.
 
 ---

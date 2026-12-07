@@ -9,7 +9,7 @@ Everything below is read from the code by `pnpm inventory` (`apps/api/scripts/in
 | Services | 15 |
 | Databases | 14 |
 | Tables | 189 |
-| Migrations | 367 |
+| Migrations | 14 |
 | Endpoints the web can call (`expose: true`) | 821 |
 | …of which public (`auth` not `true`) | 31 |
 | Internal endpoints (`expose: false`) | 150 |
@@ -26,21 +26,21 @@ Every service registers a guard that runs before each endpoint the web can call.
 
 | Service | Database | Guards (middlewares) | Endpoints (exposed / internal) | Tables | Migrations |
 |---|---|---|---|---|---|
-| `auth` | `auth` | `warehouseRoleGuard` | 45 / 6 | 13 | 27 |
-| `automation` | `automation` | `warehouseRoleGuard` | 2 / 0 | 1 | 3 |
-| `customers` | `customers` | `warehouseRoleGuard` | 69 / 17 | 15 | 44 |
+| `auth` | `auth` | `warehouseRoleGuard` | 45 / 6 | 13 | 1 |
+| `automation` | `automation` | `warehouseRoleGuard` | 2 / 0 | 1 | 1 |
+| `customers` | `customers` | `warehouseRoleGuard` | 69 / 17 | 15 | 1 |
 | `extraction` | — | `warehouseRoleGuard` | 12 / 0 | 0 | 0 |
-| `fx` | `fx` | `warehouseRoleGuard` | 11 / 3 | 5 | 5 |
-| `holidays` | `holidays` | `warehouseRoleGuard` | 6 / 1 | 2 | 3 |
-| `invoicing` | `invoicing` | `warehouseRoleGuard` | 106 / 24 | 31 | 45 |
-| `loadingPlanner` | `loadingPlanner` | `warehouseRoleGuard` | 8 / 1 | 2 | 6 |
-| `quotes` | `quotes` | `warehouseRoleGuard` | 39 / 11 | 8 | 20 |
-| `sales` | `sales` | `warehouseRoleGuard` | 19 / 0 | 3 | 7 |
-| `shipments` | `shipments` | `warehouseRoleGuard` | 187 / 52 | 42 | 121 |
-| `tariffs` | `tariffs` | `warehouseRoleGuard` | 39 / 2 | 10 | 6 |
-| `trucking` | `trucking` | `warehouseRoleGuard`, `truckingConceptGuard` | 132 / 17 | 31 | 40 |
-| `warehouse` | `warehouse_basic` | `warehouseRoleGuard` | 12 / 1 | 2 | 5 |
-| `warehouseConcept` | `warehouse` | `own middleware (inline)` | 134 / 15 | 24 | 35 |
+| `fx` | `fx` | `warehouseRoleGuard` | 11 / 3 | 5 | 1 |
+| `holidays` | `holidays` | `warehouseRoleGuard` | 6 / 1 | 2 | 1 |
+| `invoicing` | `invoicing` | `warehouseRoleGuard` | 106 / 24 | 31 | 1 |
+| `loadingPlanner` | `loadingPlanner` | `warehouseRoleGuard` | 8 / 1 | 2 | 1 |
+| `quotes` | `quotes` | `warehouseRoleGuard` | 39 / 11 | 8 | 1 |
+| `sales` | `sales` | `warehouseRoleGuard` | 19 / 0 | 3 | 1 |
+| `shipments` | `shipments` | `warehouseRoleGuard` | 187 / 52 | 42 | 1 |
+| `tariffs` | `tariffs` | `warehouseRoleGuard` | 39 / 2 | 10 | 1 |
+| `trucking` | `trucking` | `warehouseRoleGuard`, `truckingConceptGuard` | 132 / 17 | 31 | 1 |
+| `warehouse` | `warehouse_basic` | `warehouseRoleGuard` | 12 / 1 | 2 | 1 |
+| `warehouseConcept` | `warehouse` | `own middleware (inline)` | 134 / 15 | 24 | 1 |
 
 ## Roles
 

@@ -26,6 +26,7 @@
     "db:generate:tariffs": "drizzle-kit generate --config=services/tariffs/db/drizzle.config.ts",
     "db:generate:loadingPlanner": "drizzle-kit generate --config=services/loadingPlanner/db/drizzle.config.ts",
     "db:seed": "tsx scripts/seed.ts",
+    "migrations:rebaseline": "tsx scripts/rebaseline-migrations.ts",
     "provision:company": "tsx scripts/provision-company.ts",
     "provision:superadmin": "tsx scripts/provision-superadmin.ts",
     "gen:client:preview": "encore gen client --lang=typescript --output=/tmp/encore-client-preview.ts && echo \"Written to /tmp/encore-client-preview.ts. Compare it with apps/web/src/lib/api/client.ts; never copy it over (that file is edited by hand).\"",

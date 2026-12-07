@@ -5,22 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1791829679007,
-      "tag": "0000_public_holidays",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1792419814367,
-      "tag": "0001_index_cleanup",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1794920256778,
-      "tag": "0002_holiday_country_pref",
+      "when": 1796656357729,
+      "tag": "0000_baseline",
       "breakpoints": true
     }
   ]

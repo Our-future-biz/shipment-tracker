@@ -38,7 +38,8 @@ When a rule file and the code disagree, the code wins: fix the rule file in the 
    2. Run `pnpm --filter api db:generate:<service>`.
    3. Review the SQL. Type changes need a `USING` clause, and hand-written triggers and constraints must survive.
    4. Never run `drizzle-kit push` or `migrate`; Encore applies migrations on start and deploy.
-   5. Until production goes live, dev data is disposable. After that, a migration never deletes data.
+   5. Each service's history starts at `0000_baseline.sql` (December 2026). A database that ran the old migrations must be moved onto it with `pnpm --filter api migrations:rebaseline` (see `engineering_basics/database_standards.md`).
+   6. Until production goes live, dev data is disposable. After that, a migration never deletes data.
 7. **The web API client is edited by hand.** Update `apps/web/src/lib/api/client.ts` by hand with each endpoint change, and never regenerate over it. `pnpm --filter api gen:client:preview` writes a fresh copy to `/tmp` for comparison.
 8. **Web structure.**
    - A feature (`src/app/<feature>`) imports nothing from another feature.

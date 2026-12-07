@@ -1,1 +1,0 @@
-ALTER TABLE "selling_amount_request" ADD COLUMN IF NOT EXISTS "answer_seen_at" timestamp with time zone;
