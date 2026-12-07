@@ -489,7 +489,10 @@ describe("month close", () => {
     const c = await delivered();
     await consignmentService.stamp(manager, c.id, "podReceived", null, { condition: "CLEAN", reason: "Paper CMR kept in the office" });
     await expect(internalMonthService.close(manager, "2026-09")).rejects.toMatchObject({ message: expect.stringContaining("not priced") });
+    expect(await internalMonthService.charges(user, "2026-09")).toEqual([expect.objectContaining({ notPriced: true })]);
     await consignmentService.voidStamp(manager, c.id, "podReceived", "Price it again");
+    // TC-1349: the reversed charge keeps its text but no longer waits for a price, so the page offers Close month.
+    expect((await internalMonthService.charges(user, "2026-09")).map((x) => x.notPriced)).toEqual([false, false]);
     expect((await internalMonthService.close(manager, "2026-09")).status).toBe("CLOSED");
   });
 

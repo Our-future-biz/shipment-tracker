@@ -41,7 +41,10 @@ class InternalMonthService {
   }
 
   async charges(actor: Actor, month: unknown): Promise<InternalCharge[]> {
-    return (await internalRepository.chargesForMonths(actor.companyID, [cleanMonth(month)])).map(chargeItem);
+    const rows = await internalRepository.chargesForMonths(actor.companyID, [cleanMonth(month)]);
+    // As close() judges it: a reversed charge no longer waits for a price.
+    const reversed = await internalRepository.reversedAmong(actor.companyID, rows.filter((c) => c.notPriced).map((c) => c.id));
+    return rows.map((c) => ({ ...chargeItem(c), notPriced: c.notPriced && !reversed.has(c.id) }));
   }
 
   /**

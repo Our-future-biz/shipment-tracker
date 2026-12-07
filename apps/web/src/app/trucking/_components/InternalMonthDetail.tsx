@@ -18,7 +18,7 @@ import { LINK, MODAL_TITLE, REF } from "@/styles/ui";
 import { LINK_ICON_BTN_GHOST } from "../_lib/linkButtons";
 import { consignmentHref, jobCostsHref } from "../_lib/consignments";
 import { TERMS } from "../_lib/glossary";
-import { CHARGE_KIND_LABELS, MONTH_STATUS_CHIP, closeMonthState, isNotPriced, monthLabel, monthTotal } from "../_lib/internalBilling";
+import { CHARGE_KIND_LABELS, MONTH_STATUS_CHIP, closeMonthState, monthLabel, monthTotal } from "../_lib/internalBilling";
 import { savePdf } from "../_lib/pdfFile";
 import { isTruckingManager } from "../_lib/roles";
 import { formatMoney, formatQty } from "../_lib/tariffs";
@@ -61,7 +61,7 @@ const COLUMNS: AppGridColumn<InternalCharge>[] = [
     key: "description",
     title: "Description",
     text: (c) => c.description,
-    render: (_, c) => <span className={isNotPriced(c) ? "font-semibold text-red-600" : undefined}>{c.description}</span>,
+    render: (_, c) => <span className={c.notPriced ? "font-semibold text-red-600" : undefined}>{c.description}</span>,
   },
   { key: "amount", title: "Amount CZK", text: (c) => formatMoney(c.amount, c.currency), sorter: (a, b) => a.amount - b.amount },
 ];
@@ -78,7 +78,7 @@ export const InternalMonthDetail = ({ month }: InternalMonthDetailProps) => {
   const { user } = useAuth();
   const { charges, isLoading, isError, closeMonth, isClosing } = useInternalCharges(month.month);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const notPriced = charges.filter(isNotPriced);
+  const notPriced = charges.filter((c) => c.notPriced);
   const closeState = closeMonthState(month, charges, isTruckingManager(user), businessToday().slice(0, 7));
   const label = monthLabel(month.month);
 

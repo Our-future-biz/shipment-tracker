@@ -108,6 +108,7 @@ export const chargeItem = (c: TruckingInternalChargeRecord): InternalCharge => (
   currency: "CZK",
   kind: c.kind,
   description: c.description,
+  notPriced: c.notPriced,
   createdAt: c.createdAt.toISOString(),
 });
 

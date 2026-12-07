@@ -23426,6 +23426,11 @@ export namespace interfaces {
          * Starts with "Not priced" when no Internal tariff priced it (needs attention)
          */
         description: string
+        /**
+         * No Internal tariff priced it and no reversal has taken it back: it keeps its month from closing
+         */
+        notPriced: boolean
+
 
         createdAt: string
     }
