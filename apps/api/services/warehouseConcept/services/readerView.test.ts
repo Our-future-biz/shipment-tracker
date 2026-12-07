@@ -114,6 +114,29 @@ describe("an answer of the module as its reader reads it", () => {
     expect(service).toMatch(/const resp = await next\(req\);\s*(\/\/.*\s*)*if \(auth\) resp\.payload = answerFor\(resp\.payload, \{ userId: auth\.userID, role: auth\.role \}\);\s*return resp;/);
   });
 
+  // Deny by default: an endpoint added later may answer a gate record under any key, inside a list or
+  // inside another object. Each one is still read as its reader reads it, so the money never reaches the floor.
+  it("is each gate record under any key, at any depth, in lists too", () => {
+    const answer = answerFor({ position: { gate: record() }, items: [{ row: record() }], batch: { movements: [record()] }, total: 3 }, reader) as {
+      position: { gate: GateMovementItem };
+      items: { row: GateMovementItem }[];
+      batch: { movements: GateMovementItem[] };
+      total: number;
+    };
+    expect(answer.position.gate.storage.estimatedCzk).toBe(0);
+    expect(answer.items[0].row.storage.estimatedCzk).toBe(0);
+    expect(answer.batch.movements[0].storage.estimatedCzk).toBe(0);
+    expect(answer.position.gate.overrideRequest?.askedByMe).toBe(true);
+    expect(answer.total).toBe(3);
+    for (const money of ["CZK", "FV2026", "48,250", "1,240"]) expect(JSON.stringify(answer), money).not.toContain(money);
+  });
+
+  it("leaves what is not a plain object or list as it is", () => {
+    const when = new Date(at);
+    const answer = answerFor({ when, movement: record() }, reader) as { when: Date };
+    expect(answer.when).toBe(when);
+  });
+
   it("leaves an answer with no gate record alone", () => {
     const container = { container: { id: "c1", houses: [] } };
     expect(answerFor(container, reader)).toBe(container);

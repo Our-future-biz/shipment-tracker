@@ -74,14 +74,30 @@ export function gateItemFor(m: GateMovementItem, reader: Reader): GateMovementIt
 const isGateItem = (v: unknown): v is GateMovementItem =>
   !!v && typeof v === "object" && Array.isArray((v as GateMovementItem).releaseGates) && Array.isArray((v as GateMovementItem).events) && typeof (v as GateMovementItem).storage === "object";
 
+const isPlainObject = (v: unknown): v is Record<string, unknown> => {
+  if (!v || typeof v !== "object") return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+};
+
 /**
- * An answer of one of the module's endpoints as `reader` reads it: each gate record it carries - `movement`, or
- * the list in `movements` - is `reader`'s (gateItemFor). Anything else is answered as it is.
+ * An answer of one of the module's endpoints as `reader` reads it: every gate record it carries is `reader`'s
+ * (gateItemFor) - under any key, at any depth, in lists too - so an endpoint added later can't hand the floor a
+ * record with its money by naming it differently. Only plain objects and lists are walked; anything else, and an
+ * answer with no gate record, comes back as it is (the same object).
  */
 export function answerFor(payload: unknown, reader: Reader): unknown {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
-  const p = payload as { movement?: unknown; movements?: unknown };
-  const movement = isGateItem(p.movement) ? { movement: gateItemFor(p.movement, reader) } : {};
-  const movements = Array.isArray(p.movements) && p.movements.every(isGateItem) ? { movements: p.movements.map((m: GateMovementItem) => gateItemFor(m, reader)) } : {};
-  return Object.keys(movement).length || Object.keys(movements).length ? { ...payload, ...movement, ...movements } : payload;
+  if (isGateItem(payload)) return gateItemFor(payload, reader);
+  if (Array.isArray(payload)) {
+    const read = payload.map((v) => answerFor(v, reader));
+    return read.some((v, i) => v !== payload[i]) ? read : payload;
+  }
+  if (!isPlainObject(payload)) return payload;
+  let changed = false;
+  const read: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(payload)) {
+    read[key] = answerFor(value, reader);
+    if (read[key] !== value) changed = true;
+  }
+  return changed ? read : payload;
 }

@@ -66,7 +66,7 @@ Not every repository extends `TenantRepository`. Many are plain classes with the
 
 - Endpoints use `auth: true`, which runs the auth handler on every request. `AuthData` holds `userID`, `companyID`, `role`, `homeCompanyID`, and `appWrite`, which is set only on the app's own service-to-service writes.
 - `requireRole(...allowed)` from `apps/api/lib/rbac.ts` returns the actor, or throws `permissionDenied`. Called with no roles (`requireRole()`), it only requires a signed-in user.
-- Roles: `superadmin` (platform operators, cross-company), `admin`, `manager`, `user`. `isAdminLevel(role)` is true for admin and superadmin.
+- Roles (`ROLES` in `lib/rbac.ts`): `superadmin` (platform operators, cross-company), `admin`, `manager`, `user`, and `warehouse`. `warehouse` is a warehouse floor account: every service but Warehouse Concept refuses it through `warehouseRoleGuard`, and inside Warehouse Concept it reaches only the floor endpoints (`lib/warehouseFloor.ts`). A rule written for "everybody but admins" must decide what a warehouse account gets, and must never treat it as a `user`. `isAdminLevel(role)` is true for admin and superadmin.
 - When a rule depends on the role, the controller passes the role to the service, as in `customerService.detail(req.id, actor.companyID, actor.role)`.
 - Endpoints with `auth: false` are the few a browser opens without the app's session. Each one checks something else:
   - login (`/auth/login`), and `/auth/me`, which verifies the token itself;
@@ -128,7 +128,7 @@ log.error(err, "shipments: shipment-deleted not published for good", { outboxId:
 
 ## 9. Tests
 
-Vitest. Tests live in `services/<service>/tests/`, never next to the source. Database tests are skipped by a plain `vitest run`. The shipments, trucking, invoicing and warehouseConcept ones run under `encore test` with `SHIPMENTS_DB_TESTS=1`, `TRUCKING_DB_TESTS=1`, `INVOICING_DB_TESTS=1` or `WAREHOUSE_DB_TESTS=1` (see `apps/api/vitest.config.ts`). The quotes and sales ones run when `QUOTES_DB_URL` or `SALES_DB_URL` names a database. See [Testing Standards](testing_standards.md).
+Vitest. Tests live in `services/<service>/tests/` and `lib/tests/`. The exception is Warehouse Concept's pure tests, which sit next to the source in `services/warehouseConcept/services/`, because its `tests/` folder runs only with the database tests. Database tests are skipped by `pnpm test`, a plain `vitest run` and a plain `encore test`. Run them all with `pnpm --filter api test:db`. The flags, the address-based suites and how to run one suite are in [Testing Standards](testing_standards.md#database-tests).
 
 ---
 

@@ -18,10 +18,10 @@ new SQLDatabase("<name>", { migrations: { path: "migrations", source: "drizzle" 
 
 - `services/shipments/encore.service.ts`, `services/customers/encore.service.ts` and `services/trucking/encore.service.ts` pass `appMeta().environment` to `lib/appUrl.ts`. Trucking also logs once when `APP_URL` can't be used, and then uses the fallback.
 - The cron controllers start their timers when imported. Encore does not run cron jobs under `encore run`, and the timers do the same work:
-  - `startShipmentEventTimer`, `startQuoteEventTimer`, `startOutboxTimer` (trucking, and the warehouse gate), `startFollowupTimer` (invoicing), `startCustomsFollowTimer` and `startStorageSettledTimer`. They run locally and in the cloud. Rows are claimed with `SKIP LOCKED`, so the timer and the cron never take the same row.
+  - `startShipmentEventTimer`, `startShipmentPushTimer`, `startAbsenceCoverTimer` (shipments), `startQuoteEventTimer`, `startOutboxTimer` (trucking, and the warehouse gate), `startFollowupTimer` (invoicing), `startCustomsFollowTimer` and `startStorageSettledTimer`. They run locally and in the cloud. The outbox timers claim rows with `SKIP LOCKED`, so the timer and the cron never take the same row; the customs follow and storage settled jobs don't claim rows and are safe to run twice.
   - `startFxScheduler` (`services/fx/controllers/fxRead.controller.ts`) runs locally only. Five seconds after start it fills in the ČNB rates missed while the app was off (an import run with trigger `startup`), then checks every minute. In the cloud the `fx-cnb-import` cron does the pulls.
   - `startLocalTariffCheck` (quotes) runs locally only, once a day between 03:00 and 03:05 Prague time. In the cloud the `quotes-tariff-check` cron runs it.
-- Every timer has a `started` guard, does nothing under Vitest (`process.env.VITEST`) and calls `.unref()`.
+- Every timer has a `started` guard and calls `.unref()`. All but `startLocalTariffCheck` do nothing under Vitest (`process.env.VITEST`).
 - The database pools open their connections on the first query, not at start-up.
 
 The full list of cron jobs is in [Databases, Backups and Scheduled Jobs](encore_db_monitoring_operations.md#scheduled-jobs).

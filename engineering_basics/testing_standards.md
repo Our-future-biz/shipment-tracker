@@ -101,39 +101,42 @@ Keep logic in pure functions where you can (`lib/outbox/outboxDelivery.ts`, `out
 
 ## Database tests
 
-Some behaviour only shows against real Postgres: tenant scoping in real SQL, locks and two requests at once, outbox claims, partial unique indexes, `EXCLUDE` constraints. These tests are **skipped by a plain `vitest run`**, so a branch can pass the unit tests with them broken. Run them when you touch the code they cover.
+Some behaviour only shows against real Postgres: tenant scoping in real SQL, locks and two requests at once, outbox claims, partial unique indexes, `EXCLUDE` constraints. These tests are **skipped by `pnpm test`, by a plain `vitest run` and by a plain `encore test`**, so a branch can pass every other check with them broken. Run them when you touch the code they cover.
 
-### Under `encore test` (the Encore runtime opens the test database)
+### How to run them
 
-`apps/api/vitest.config.ts` excludes these folders unless their flag is set, and runs the files one after another when a flag is set (they share tables, the outboxes above all):
+```bash
+pnpm --filter api test:db   # every database suite (from the repository root)
+pnpm test:all               # every package's unit tests, then the database suites
+```
 
-| Flag | Tests |
+`test:db` (in `apps/api/package.json`) runs `encore test` with every flag below over the database folders, then `test:db:urls` (`scripts/test-db-urls.ts`) for the suites that need a database address. That script reads each address with `encore db conn-uri <db> --test --write` and **fails the run when one cannot be read or comes back empty**.
+
+Do not set an address by hand (`QUOTES_DB_URL=$(encore db conn-uri …) npx vitest run …`). When Encore does not answer, the variable is empty, every suite skips itself and the run passes with nothing tested. That is why the script exists.
+
+### What each flag turns on
+
+`apps/api/vitest.config.ts` excludes four folders unless their flag is set. The quotes suites skip themselves (`describe.skipIf`) instead.
+
+| Flag or address | Tests |
 |---|---|
 | `SHIPMENTS_DB_TESTS=1` | `services/shipments/tests/db/` |
-| `WAREHOUSE_DB_TESTS=1` | `services/warehouseConcept/tests/` (the whole folder) |
+| `WAREHOUSE_DB_TESTS=1` | `services/warehouseConcept/tests/`, the whole folder. Its pure tests (for example `emailRules.test.ts`) are excluded with it, so they too run only here. New pure tests of the module go next to the source in `services/warehouseConcept/services/`, which the unit run includes. |
 | `TRUCKING_DB_TESTS=1` | `services/trucking/tests/db/` |
 | `INVOICING_DB_TESTS=1` | `services/invoicing/tests/db/` |
-| `QUOTES_DB_TESTS=1` | `services/quotes/tests/db/quoteRename.db.test.ts`, `quoteNumberIndexes.db.test.ts` (they skip themselves with `describe.skipIf`) |
+| `QUOTES_DB_TESTS=1` | `services/quotes/tests/db/`: `quoteRename`, `quoteNumberIndexes`, `quoteDuplicateDelete`, `quoteFollowUps` |
+| `QUOTES_DB_URL`, `SALES_DB_URL` (set by `test:db:urls`) | `services/quotes/tests/db/quoteCustomerLinks*.db.test.ts`, `services/sales/tests/db/` |
+
+With any of the first four flags set, the files run one after another (`fileParallelism` in `vitest.config.ts`), because they share tables, the outboxes above all. `QUOTES_DB_TESTS` alone does not turn that on.
+
+To run one suite while you work on it:
 
 ```bash
 cd apps/api
-SHIPMENTS_DB_TESTS=1 WAREHOUSE_DB_TESTS=1 TRUCKING_DB_TESTS=1 INVOICING_DB_TESTS=1 \
-  encore test services/shipments/tests/db services/warehouseConcept/tests services/trucking/tests/db services/invoicing/tests/db
-
-QUOTES_DB_TESTS=1 encore test services/quotes/tests/db/quoteRename.db.test.ts
+SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db/<file>.db.test.ts
 ```
 
-### With a connection string (plain vitest against the Encore test database)
-
-The customer-link tests of quotes and sales open their own connection and skip unless the URL is set:
-
-```bash
-cd apps/api
-QUOTES_DB_URL=$(encore db conn-uri quotes --test --write) npx vitest run services/quotes/tests/db
-SALES_DB_URL=$(encore db conn-uri sales --test --write) npx vitest run services/sales/tests/db
-```
-
-They run each test in a transaction that is rolled back, or delete their rows afterwards.
+The address-based suites run each test in a transaction that is rolled back, or delete their rows afterwards. A new database suite in a new folder must be added to the `test:db` scripts: `lib/tests/testDbScript.test.ts` fails until it is.
 
 ### Running them on this machine: the app id
 

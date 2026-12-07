@@ -10,10 +10,9 @@
     "lint": "pnpm -r lint",
     "test": "pnpm -r test",
     "test:all": "pnpm -r --workspace-concurrency=1 test && pnpm --filter api test:db",
-    "db:migrate": "pnpm --filter api db:migrate",
     "db:seed": "pnpm --filter api db:seed",
-    "db:generate": "pnpm --filter api db:generate",
-    "gen": "pnpm --filter api gen:client"
+    "inventory": "pnpm --filter api inventory",
+    "inventory:check": "pnpm --filter api inventory:check"
   },
   "packageManager": "pnpm@10.28.1",
   "engines": {

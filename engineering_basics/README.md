@@ -4,7 +4,7 @@ Shipment Tracker is the freight-forwarding app of a small Czech forwarder: shipm
 
 It is a pnpm monorepo:
 
-- **`apps/api`**: the Encore.ts backend. It has 14 services, each with its own Postgres database through Drizzle ORM. A service lives in `apps/api/services/<service>/` (controllers, services, repositories, schemas, interfaces, db/migrations, lib, tests). Shared code is in `apps/api/lib`.
+- **`apps/api`**: the Encore.ts backend. It has 15 services, each but `extraction` with its own Postgres database through Drizzle ORM. The complete, generated list of services, databases, topics, cron jobs, buckets, secrets and public endpoints is in [Backend Inventory](inventory.md) (`pnpm inventory`). A service lives in `apps/api/services/<service>/` (controllers, services, repositories, schemas, interfaces, db/migrations, lib, tests). Shared code is in `apps/api/lib`.
 - **`apps/web`**: the Next 15 single-page app (React 19, antd 5, Tailwind v4, @tanstack/react-query). Its API client is `apps/web/src/lib/api/client.ts`, which Encore generated once and which is now edited by hand.
 
 These docs describe how this codebase is written. Each one is checked against the code; when the code and a doc disagree, fix the doc.
@@ -17,6 +17,7 @@ These docs describe how this codebase is written. Each one is checked against th
 2. [Code Standards in Encore](code_standards_in_encore.md): the rules: layers, company scoping, roles, plain interfaces, validation, errors.
 3. [Service Architecture & Patterns](service_architecture_patterns.md): services, their databases, calls between them, events, outboxes, transactions, cron jobs.
 4. [Request Flow Layers](request_flow_layers/README.md): one request from the browser to the database.
+5. [Backend Inventory](inventory.md): every service, database, topic, cron job, bucket, secret and public endpoint, generated from the code (`pnpm inventory`).
 
 ## API layer
 
@@ -93,12 +94,14 @@ pnpm typecheck && pnpm test                      # all packages
 cd apps/api && encore gen wrappers && npx tsc --noEmit   # API type check with fresh encore.gen
 pnpm --filter api db:generate:<service>          # migration from the Drizzle schema
 encore db conn-uri <database>                    # connection string of a local database
-SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db   # database tests (see Testing Standards)
+pnpm --filter api test:db                        # every database test (pnpm test skips them; see Testing Standards)
+pnpm test:all                                    # unit tests of every package, then the database tests
+pnpm inventory                                   # regenerate engineering_basics/inventory.md after adding a service, topic, cron, …
 ```
 
 ### Roles
 
-`superadmin` (platform, works as any company through the company switcher), `admin`, `manager`, `user`. Checked with `requireRole(...)` from `apps/api/lib/rbac.ts`.
+`superadmin` (platform, works as any company through the company switcher), `admin`, `manager`, `user`, and `warehouse` (a warehouse floor account: Warehouse Concept's floor mode only). Checked with `requireRole(...)` from `apps/api/lib/rbac.ts`, after the service guards (see "Service guards" in `rules/encore-ts-standards.md`).
 
 ---
 

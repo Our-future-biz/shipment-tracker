@@ -28,7 +28,7 @@ It is a pnpm workspace (`pnpm-workspace.yaml`: `apps/*`). The root `package.json
 ```
 apps/api/
 ├── encore.app            Encore app id, build settings, global CORS
-├── package.json          scripts: dev, test, typecheck, db:generate:<service>, db:seed, gen:client
+├── package.json          scripts: dev, test, test:db, typecheck, db:generate:<service>, db:seed, inventory, gen:client:preview
 ├── tsconfig.json
 ├── vitest.config.ts      also decides which database tests run
 ├── eslint.config.mjs
@@ -101,7 +101,7 @@ Which optional folders each service has:
 - **`schemas/`**: `pgTable` definitions and their `XxxRecord`/`NewXxxRecord` types. drizzle-kit reads every `schemas/*.schema.ts` (`db/drizzle.config.ts`). `db/db.ts` passes the schemas to `drizzle(pool, { schema })`, but not every service lists all of its schema files there.
 - **`db/migrations/`**: produced by `pnpm --filter api db:generate:<service>` (drizzle-kit) and applied by Encore on start. Do not write them from scratch; edit a generated one only when the data needs a transform drizzle-kit cannot infer.
 - **`lib/` and `utils/`**: pure functions with no database and no Encore runtime, so they can be unit tested.
-- **`tests/`**: never next to the source. Database tests sit in `tests/db/` (shipments, quotes, sales, trucking) or make up all of `tests/` (warehouseConcept). They are skipped unless their database is given: the shipments, trucking and warehouseConcept ones run under `encore test` with `SHIPMENTS_DB_TESTS=1`, `TRUCKING_DB_TESTS=1` or `WAREHOUSE_DB_TESTS=1`, and the quotes and sales ones with `QUOTES_DB_URL` or `SALES_DB_URL` set (see the top of each test file).
+- **`tests/`**: the service's tests. Database tests sit in `tests/db/` (shipments, quotes, sales, trucking, invoicing) or make up all of `tests/` (warehouseConcept, whose pure tests therefore sit next to the source in `services/`). Database tests are skipped by `pnpm test`; run them with `pnpm --filter api test:db` (see [Testing Standards](testing_standards.md#database-tests)).
 
 ---
 

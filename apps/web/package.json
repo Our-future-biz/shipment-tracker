@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "lint": "next lint",
+    "lint": "ESLINT_STRUCTURE=1 eslint .",
+    "lint:prune": "ESLINT_STRUCTURE=1 eslint . --prune-suppressions",
     "test": "vitest run",
     "pdfjs:assets": "node scripts/copy-pdfjs-assets.mjs"
   },

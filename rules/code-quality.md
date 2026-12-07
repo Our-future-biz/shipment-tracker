@@ -55,7 +55,7 @@ Before applying any changes, confirm:
 5. **Simplicity**: Is this the simplest, cleanest way to achieve the goal?
 6. **Readability**: Can another developer understand this code without additional explanation?
 7. **Dependencies**: Am I adding a new dependency only if it is absolutely required?
-8. **Testing**: Will the change pass all existing tests (`pnpm test`, plus the API's database tests under `encore test` when repositories changed), and have I added tests for new logic?
+8. **Testing**: Will the change pass all existing tests (`pnpm test`, plus `pnpm --filter api test:db` when repositories or SQL changed; `pnpm test`, a plain `vitest run` and a plain `encore test` all skip the database tests), and have I added tests for new logic? See `engineering_basics/testing_standards.md`.
 
 For how the code is laid out, see `rules/encore-ts-standards.md` (apps/api) and `rules/frontend-web.md` (apps/web).
 

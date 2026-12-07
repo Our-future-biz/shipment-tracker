@@ -150,7 +150,7 @@ apps/api/lib/outbox/
 └── shipmentUpdateAs.ts   sendShipmentUpdateAs(), actingAuthNow(): a ShipmentUpdate sent as the acting user
 ```
 
-Outbox tables built on it: `shipment_event_outbox`, `quote_event_outbox`, `warehouse_gate_event_outbox`, `warehouse_shipment_outbox`, `trucking_outbox`, `invoice_followup_outbox`. How they are written, delivered and retried is in [Event Processing](engineering_basics/event_processing_patterns.md#through-a-transactional-outbox).
+Outbox tables built on it: every table that spreads `outboxColumns`, listed in the [inventory](engineering_basics/inventory.md#outbox-tables). How they are written, delivered and retried is in [Event Processing](engineering_basics/event_processing_patterns.md#through-a-transactional-outbox).
 
 ---
 

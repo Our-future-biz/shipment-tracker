@@ -22,6 +22,7 @@ Every service that stores data has its own Postgres database, declared in `servi
 | `fx` | `fx` |
 | `holidays` | `holidays` |
 | `invoicing` | `invoicing` |
+| `loadingPlanner` | `loadingPlanner` |
 | `quotes` | `quotes` |
 | `sales` | `sales` |
 | `shipments` | `shipments` |
@@ -30,7 +31,7 @@ Every service that stores data has its own Postgres database, declared in `servi
 | `warehouse` | `warehouse_basic` |
 | `warehouseConcept` | `warehouse` |
 
-(`extraction` has no database.)
+(`extraction` has no database.) The generated [inventory](inventory.md#databases) lists them from the code, with table and migration counts.
 
 Consequences:
 
