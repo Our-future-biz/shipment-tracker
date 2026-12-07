@@ -375,7 +375,9 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
         hint={
           reasonFor?.outcome === "short"
             ? "The house is received with the colli counted: its free time starts and its shipment gets the received date. The colli that did not come become a Short exception, which holds the cargo until it is resolved. The reason, the count and who are logged."
-            : "The house is not received; a Short exception for all of it holds the cargo. The reason and who are logged."
+            : (reasonFor?.h.pieces ?? 0) > 0
+              ? "The house is not received; a Short exception for all of it holds the cargo. The reason and who are logged."
+              : "The house is not received. No colli were expected, so no Short exception is made. The reason and who are logged."
         }
         okText={reasonFor ? `Mark ${TALLY_LABEL[reasonFor.outcome]!.toLowerCase()}` : "Save"}
         onClose={() => setReasonFor(null)}

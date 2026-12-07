@@ -86,7 +86,8 @@ export function InlineText({
       placeholder={placeholder}
       status={problem ? "error" : undefined}
       title={problem || undefined}
-      className={`${inlineClass} font-medium text-slate-900 ${mono ? "tabular-nums" : ""} ${className}`}
+      // While it cannot be saved the caller's colours give way to the red (a grey one hid it, WC-0331).
+      className={`${inlineClass} font-medium ${mono ? "tabular-nums" : ""} ${problem ? "!text-red-600" : `text-slate-900 ${className}`}`}
       onChange={(e) => setDraft(phone ? limitCzechPhone(e.target.value) : e.target.value)}
       onBlur={() => !problem && draft !== value && onSave(draft.trim())}
       onPressEnter={(e) => e.currentTarget.blur()}

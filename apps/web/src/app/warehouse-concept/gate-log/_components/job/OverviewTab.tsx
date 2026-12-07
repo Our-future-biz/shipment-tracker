@@ -417,15 +417,16 @@ export function OverviewTab({
               <colgroup>
                 <col className="w-[64px]" />
                 <col />
-                <col className="w-[108px]" />
+                <col className="w-[96px]" />
                 <col />
-                <col className="w-[120px]" />
+                <col className="w-[144px]" />
                 <col className="w-[200px]" />
               </colgroup>
               <thead>
                 <tr>
                   {["Leg", "Transport company", TERMS.plate, TERMS.driver, "Phone", "Gate day · time"].map((h) => (
-                    <th key={h} className={`${TH} first:pl-4 last:pr-4`}>
+                    // Headings wrap: in the narrow company column "Transport company" ran into "Plate".
+                    <th key={h} className={`${TH} !whitespace-normal first:pl-4 last:pr-4`}>
                       {h}
                     </th>
                   ))}

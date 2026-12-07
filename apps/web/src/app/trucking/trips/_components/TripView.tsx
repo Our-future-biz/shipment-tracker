@@ -106,6 +106,8 @@ export const TripView = ({ tripId }: TripViewProps) => {
               </div>
             ) : consignmentError ? (
               <TruckingLoadError what="the consignment" error={consignmentError} onRetry={() => reloadConsignment()} />
+            ) : !consignmentId ? (
+              <span className="text-slate-500">{trip.status === "CANCELLED" ? "None — it was taken off this trip when the trip was cancelled." : "No consignment on this trip."}</span>
             ) : (
               <Spin size="small" />
             )}
