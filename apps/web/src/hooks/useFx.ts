@@ -76,6 +76,17 @@ export function useFxRatesToday() {
   return useQuery({ queryKey: FX_KEYS.ratesToday, queryFn: () => api.fx.fxRatesOn({}), staleTime: 10 * 60 * 1000 });
 }
 
+/**
+ * Whether today's rates are still on their first way in, or could not be read. A failed read is
+ * asked again whenever another part of the page starts using the rates, and the query then calls
+ * itself loading again: a page that waited on that would take that part away, show it again and ask
+ * again, for ever. So once a read has failed, it stays "failed" until rates arrive.
+ */
+export function ratesReadState(query: { data: unknown; isLoading: boolean; errorUpdateCount: number }) {
+  const failed = query.data === undefined && query.errorUpdateCount > 0;
+  return { isLoading: query.isLoading && !failed, isError: failed };
+}
+
 /** ČNB fixings still missing after the 16:00 pull (admins only). */
 export function useFxAlerts(enabled: boolean) {
   return useQuery({ queryKey: FX_KEYS.alerts, queryFn: () => api.fx.fxAlerts(), enabled, refetchInterval: 60_000 });

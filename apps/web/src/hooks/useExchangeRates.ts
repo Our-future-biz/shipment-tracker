@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { useFxRatesToday } from "@/hooks/useFx";
+import { ratesReadState, useFxRatesToday } from "@/hooks/useFx";
 import type { ExchangeRates } from "@/lib/exchangeRates";
 
 // Today's ČNB rates (CZK per 1 unit), for converting quote lines wherever a quote stores no rate
@@ -17,6 +17,7 @@ const fxSourceOf = (data: { rates: unknown[]; fixingDate: string | null; date: s
 export const useCurrentExchangeRates = () => {
   const query = useFxRatesToday();
   const data = query.data;
+  const { isLoading, isError } = ratesReadState(query);
 
   return useMemo(() => {
     const rates: ExchangeRates = {
@@ -33,13 +34,13 @@ export const useCurrentExchangeRates = () => {
       source: fxSourceOf(data),
       /** A fixing that should exist was never imported: the rates are stale, not just older. */
       missing: !!data?.missing,
-      isLoading: query.isLoading,
+      isLoading,
       // The rates could not be read. `rates` then knows only CZK, but that is not the same as no
       // rate existing: the user must not be told to type a rate ČNB has.
-      isError: query.isLoadingError,
+      isError,
       reload: query.refetch,
     };
-  }, [data, query.isLoading, query.isLoadingError, query.refetch]);
+  }, [data, isLoading, isError, query.refetch]);
 };
 
 export type CurrentExchangeRates = ReturnType<typeof useCurrentExchangeRates>;

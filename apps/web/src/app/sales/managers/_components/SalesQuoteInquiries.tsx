@@ -2,10 +2,11 @@
 
 import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { InputNumber, Segmented } from "antd";
+import { Segmented } from "antd";
 import { CheckOutlined, CloseOutlined, MessageOutlined } from "@ant-design/icons";
 import { useToast } from "@/lib/toast";
 import { LINK_CLASS } from "@/components/linkClass";
+import { DecimalInput } from "@/components/DecimalInput";
 import { Pill } from "@/components/Pill";
 import { apiErrorMessage } from "@/lib/api";
 import { formatDateTime } from "@/lib/date";
@@ -233,7 +234,7 @@ export function SalesQuoteInquiries({ mode }: { mode: SalesCockpitMode }) {
                             {open.decision === "counter" && (
                               <label className="block">
                                 <span className={LABEL}>Lowest margin you accept (CZK)</span>
-                                <InputNumber autoFocus min={0} precision={0} value={counter} onChange={(v) => setCounter(v)} aria-label="Lowest margin you accept in CZK" className="!w-[180px]" />
+                                <DecimalInput autoFocus min={0} precision={0} value={counter} onChange={(v) => setCounter(v)} aria-label="Lowest margin you accept in CZK" className="!w-[180px]" />
                                 {counter !== null && s.sellingCzk > 0 && <span className="ml-2 text-[12px] text-slate-500">= {formatPercent((counter / s.sellingCzk) * 100)} of the selling when asked</span>}
                               </label>
                             )}

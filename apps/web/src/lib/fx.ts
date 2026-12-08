@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { useFxRatesToday } from "@/hooks/useFx";
+import { ratesReadState, useFxRatesToday } from "@/hooks/useFx";
 
 /**
  * Today's ČNB rates (CZK per 1 unit; CZK itself is 1), for showing amounts in other
@@ -26,11 +26,13 @@ export function convert(amount: number, from: string, to: string, rates: Rates):
  * another currency then has no rate, though ČNB publishes one.
  */
 export function useLatestRates() {
-  const { data, isLoading, isLoadingError } = useFxRatesToday();
+  const query = useFxRatesToday();
+  const { data } = query;
+  const { isLoading, isError } = ratesReadState(query);
   const rates = useMemo<Rates>(
     () => ({ CZK: 1, ...Object.fromEntries((data?.rates ?? []).map((r) => [r.currency, r.rate])) }),
     [data?.rates],
   );
   const fixing = data?.fixingDate ? `ČNB ${data.fixingDate.split("-").reverse().join(".")}` : "";
-  return { rates, fixingLabel: fixing, isLoading, isError: isLoadingError };
+  return { rates, fixingLabel: fixing, isLoading, isError };
 }
