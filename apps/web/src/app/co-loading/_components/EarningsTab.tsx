@@ -378,7 +378,7 @@ export function EarningsTab({ sailingId, containerType, closed, onOpenShipments 
           value={!known ? "Not known" : profit ? amountWords(profit).main : "—"}
           size="text"
           tone={profit ? profitTone(lead(profit)) : undefined}
-          hint={profit ? [margin, ...remarks].filter(Boolean).join(" · ") || undefined : known ? "once box costs are set" : undefined}
+          hint={profit ? [amountWords(profit).under, margin, ...remarks].filter(Boolean).join(" · ") || undefined : known ? "once box costs are set" : undefined}
           hintTone={remarks.length > 0 ? "amber" : undefined}
         />
       </div>

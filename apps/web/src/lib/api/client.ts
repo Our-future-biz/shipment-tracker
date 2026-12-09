@@ -32762,6 +32762,7 @@ export namespace interfaces {
          * When the driver's name and phone were removed after the retention period (D29); null while kept
          */
         personalDataClearedAt: string | null
+        extras: { label: string; amount: number; currency: string; by: string }[]
 
         /**
          * What the haulier and the customer are charged for a cancelled trip or a return (Owl Council 3, R7 · H6); null = none

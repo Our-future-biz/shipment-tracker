@@ -391,6 +391,7 @@ export function tripDetail(
     haulierUsesPortal,
     conditionsAccepted: t.conditionsAccepted ?? null,
     personalDataClearedAt: t.personalDataClearedAt ? t.personalDataClearedAt.toISOString() : null,
+    extras: (t.extras ?? []).map((x) => ({ label: x.label, amount: x.amount, currency: x.currency, by: x.by })),
     charges: t.charges ?? null,
     // A cancelled full-truck trip, or one whose goods went back after loading (R7 · H6); the screen offers it to managers.
     canCharge: t.kind === "FTL" && (!!t.cancelledAt || consignments.some((c) => !!c.returned)),

@@ -1154,6 +1154,8 @@ export interface TripDetail {
   conditionsAccepted: ConditionsAcceptance | null;
   /** When the driver's name and phone were removed after the retention period (D29); null while kept */
   personalDataClearedAt: string | null;
+  /** What we pay the haulier on top of the buy price (waiting time, a second delivery: Owl Council 3, R8); [] = none */
+  extras: { label: string; amount: number; currency: string; by: string }[];
   /** What the haulier and the customer are charged for a cancelled trip or a return (Owl Council 3, R7 · H6); null = none */
   charges: TripCharges | null;
   /** A manager may record charges now: a cancelled FTL trip, or one whose goods went back after loading */

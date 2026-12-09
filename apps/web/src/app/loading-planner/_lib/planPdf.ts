@@ -402,8 +402,8 @@ function summaryPage(doc: jsPDF, input: PlanPdfInput, colourOf: (lineId: string)
     { title: "Weight / pc", width: 28, right: true },
     { title: "Colli", width: 16, right: true },
     { title: "Total weight", width: 32, right: true },
-    { title: "Stackable", width: 22 },
-    { title: "Standard container", width: 47 },
+    { title: "Stackable", width: 30 },
+    { title: "Standard container", width: 39 },
   ];
   if (y > BOTTOM - 12) y = newPage();
   y = tableHead(doc, columns, y);
