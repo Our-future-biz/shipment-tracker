@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { DatePicker, Input, Select } from "antd";
+import { useMemo, useState } from "react";
+import { Checkbox, DatePicker, Input, Select } from "antd";
 import { Table } from "@/components/Table";
 import type { ColumnsType } from "antd/es/table";
 import dayjs from "dayjs";
@@ -50,19 +50,29 @@ interface RailTariffsDrawerProps {
 // direction, inland place and containers - and can be corrected here, but for the direction: that
 // is the quote's Trade Direction, which a tariff must be for; picking an offer puts it on
 // the buying line. The options can be narrowed to the terminals the user wants the train to run
-// via; that choice stays while the quote is open.
+// via; that choice stays while the quote is open. With several container lines, the user ticks the
+// ones to price: the others are left out of the request, so the offers and the buying lines a pick
+// makes are for the ticked ones only (the rest can be priced from another tariff on another line).
 export const RailTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency, validUntil, onPick, onClose }: RailTariffsDrawerProps) => {
   const [route, setRoute] = useState<RailRoute>(() => railRouteOf(quote, businessToday()));
+  // The container lines (their place in the route's list) the user does not want priced.
+  const [leftOut, setLeftOut] = useState<number[]>([]);
   // Each opening starts again from the quote as it is now.
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setRoute(railRouteOf(quote, businessToday()));
+    if (open) {
+      setRoute(railRouteOf(quote, businessToday()));
+      setLeftOut([]);
+    }
   }
   // The terminals the user wants; none chosen shows them all.
   const [terminals, setTerminals] = useState<string[]>([]);
-  const asked = useDebounced(route, 350);
-  const problem = railRouteProblem(route);
+  const chosen = useMemo(() => route.containers.flatMap((c, i) => (leftOut.includes(i) ? [] : [c])), [route.containers, leftOut]);
+  const requested = useMemo<RailRoute>(() => ({ ...route, containers: chosen }), [route, chosen]);
+  const asked = useDebounced(requested, 350);
+  const nothingTicked = route.containers.length > 0 && chosen.length === 0;
+  const problem = nothingTicked ? "Tick at least one container to price" : railRouteProblem(requested);
   const { result, isLoading, isFetching, error } = useRailOffers(open ? railOffersRequest(asked) : null);
   const set = (patch: Partial<RailRoute>) => setRoute((r) => ({ ...r, ...patch }));
 
@@ -145,8 +155,17 @@ export const RailTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency,
       </div>
 
       <div className="text-[13px] text-slate-700 flex flex-col gap-0.5">
-        {/* The quote's container lines, in their order (two can be alike). */}
-        {result ? result.containers.map((c, i) => <span key={i}>{containerText(c)}</span>) : route.containers.map((c, i) => <span key={i}>{`${c.qty} × ${c.type}`}</span>)}
+        {/* The quote's container lines, in their order (two can be alike); with several, each can be ticked or not. */}
+        {route.containers.map((c, i) => {
+          const ticked = !leftOut.includes(i);
+          const text = ticked && result?.containers.length === chosen.length ? containerText(result.containers[chosen.indexOf(c)]!) : `${c.qty} × ${c.type}`;
+          if (route.containers.length < 2) return <span key={i}>{text}</span>;
+          return (
+            <Checkbox key={i} checked={ticked} onChange={(e) => setLeftOut((l) => (e.target.checked ? l.filter((x) => x !== i) : [...l, i]))} className={ticked ? "" : "!text-slate-400"}>
+              {text}
+            </Checkbox>
+          );
+        })}
         <span className="text-[12px] text-slate-400">
           Tariffs price by gross weight: the cargo per container from Cargo details plus the container&apos;s tare. A 45&apos; is priced as a 40&apos;.
         </span>

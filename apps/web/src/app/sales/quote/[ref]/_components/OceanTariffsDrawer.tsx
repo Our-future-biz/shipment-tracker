@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { DatePicker, Switch } from "antd";
+import { useMemo, useState } from "react";
+import { Checkbox, DatePicker, Switch } from "antd";
 import { Table } from "@/components/Table";
 import type { ColumnsType } from "antd/es/table";
 import dayjs from "dayjs";
@@ -37,19 +37,29 @@ interface OceanTariffsDrawerProps {
 // from the most economic to the most expensive all-in. The route starts as the quote has it and
 // can be corrected here (but for the direction: the quote's Trade Direction, which a tariff must be
 // for), other ports of loading compared and the transshipment ports narrowed;
-// picking an offer puts the freight and its surcharges on the buying lines.
+// picking an offer puts the freight and its surcharges on the buying lines. With several container
+// lines, the user ticks the ones to price: the others are left out of the request, so the offers
+// and the lines a pick makes are for the ticked ones only.
 export const OceanTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency, validUntil, onPick, onClose }: OceanTariffsDrawerProps) => {
   const [route, setRoute] = useState<OceanRoute>(() => oceanRouteOf(quote, businessToday()));
+  // The container lines (their place in the route's list) the user does not want priced.
+  const [leftOut, setLeftOut] = useState<number[]>([]);
   // Each opening starts again from the quote as it is now.
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setRoute(oceanRouteOf(quote, businessToday()));
+    if (open) {
+      setRoute(oceanRouteOf(quote, businessToday()));
+      setLeftOut([]);
+    }
   }
   // The transshipment ports the user wants; none chosen shows them all. Kept while the quote is open.
   const [vias, setVias] = useState<string[]>([]);
-  const asked = useDebounced(route, 350);
-  const problem = oceanRouteProblem(route);
+  const chosen = useMemo(() => route.containers.flatMap((c, i) => (leftOut.includes(i) ? [] : [c])), [route.containers, leftOut]);
+  const requested = useMemo<OceanRoute>(() => ({ ...route, containers: chosen }), [route, chosen]);
+  const asked = useDebounced(requested, 350);
+  const nothingTicked = route.containers.length > 0 && chosen.length === 0;
+  const problem = nothingTicked ? "Tick at least one container to price" : oceanRouteProblem(requested);
   const { result, isLoading, isFetching, error } = useOceanOffers(open ? oceanOffersRequest(asked) : null);
   const set = (patch: Partial<OceanRoute>) => setRoute((r) => ({ ...r, ...patch }));
 
@@ -144,8 +154,6 @@ export const OceanTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency
       ? "No shipping line's tariff has a rate to this Port of Discharge for these containers."
       : 'No shipping line\'s tariff has a rate on this route for these containers. Try "Compare other Ports of Loading".';
 
-  const containersText = route.containers.map((c) => `${c.qty} × ${c.type}`).join(" · ");
-
   const form = (
     <>
       <div className="grid grid-cols-2 md:grid-cols-[auto_1fr_1fr_150px] gap-3 items-end">
@@ -173,7 +181,21 @@ export const OceanTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency
       </label>
 
       <div className="text-[13px] text-slate-700">
-        {containersText || "No containers"}
+        {route.containers.length === 0 && "No containers"}
+        {/* The quote's container lines, in their order; with several, each can be ticked or not. */}
+        {route.containers.length === 1 && `${route.containers[0]!.qty} × ${route.containers[0]!.type}`}
+        {route.containers.length > 1 && (
+          <div className="flex flex-col gap-0.5">
+            {route.containers.map((c, i) => {
+              const ticked = !leftOut.includes(i);
+              return (
+                <Checkbox key={i} checked={ticked} onChange={(e) => setLeftOut((l) => (e.target.checked ? l.filter((x) => x !== i) : [...l, i]))} className={ticked ? "" : "!text-slate-400"}>
+                  {`${c.qty} × ${c.type}`}
+                </Checkbox>
+              );
+            })}
+          </div>
+        )}
         {route.dangerous && <span className="text-amber-700"> · dangerous goods: IMO surcharges apply</span>}
         <div className="text-[12px] text-slate-400">
           Containers from Cargo details. 20&apos; DC, 40&apos; DC, 40&apos; HC, 20&apos; RF and 40&apos; HRF are priced; special equipment is priced individually. Origin
