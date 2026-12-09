@@ -187,6 +187,8 @@ const POSITION_COLUMNS: AppGridColumn<PositionRow>[] = [
     width: 150,
     text: (r) => (r.m ? freeTimeText(r.m.storage) : ""),
     sorter: (a, b) => (a.m ? freeTimeSort(a.m.storage) : Number.MAX_SAFE_INTEGER) - (b.m ? freeTimeSort(b.m.storage) : Number.MAX_SAFE_INTEGER),
+    // A position whose clock has not started has no time left to sort by: last, whichever way it is sorted (group run 9 Dec, WC-0841).
+    sortEmpty: (r) => !r.m?.storage.started,
     render: (_, r) =>
       r.m?.storage.started ? (
         <span className={`font-medium ${freeTimeTone(r.m.storage)}`} title={storageHint(r.m.storage)}>

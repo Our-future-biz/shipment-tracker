@@ -38,6 +38,8 @@ export interface AppGridColumn<T> extends Omit<ColumnType<T>, "key" | "title"> {
   filterOptions?: string[];
   /** The column's filter must equal the picked option, not just be contained in the cell ("In Pohoda" is inside "Not in Pohoda"). */
   exactFilter?: boolean;
+  /** Rows with nothing to sort by in this column: last in both directions, not first when sorted from the top down. */
+  sortEmpty?: (row: T) => boolean;
 }
 
 type Sort = { key: string; order: Exclude<SortOrder, null> };
@@ -251,10 +253,14 @@ export function AppGrid<T extends object>({
     const compare = sort ? compareOf(columnMap.get(sort.key)) : null;
     if (!sort || !compare) return filtered;
     const dir = sort.order === "descend" ? -1 : 1;
-    return filtered
-      .map((r, i) => ({ r, i }))
-      .sort((a, b) => compare(a.r, b.r) * dir || a.i - b.i)
-      .map((x) => x.r);
+    const empty = columnMap.get(sort.key)?.sortEmpty;
+    const order = (rows: T[]) =>
+      rows
+        .map((r, i) => ({ r, i }))
+        .sort((a, b) => compare(a.r, b.r) * dir || a.i - b.i)
+        .map((x) => x.r);
+    if (!empty) return order(filtered);
+    return [...order(filtered.filter((r) => !empty(r))), ...filtered.filter((r) => empty(r))];
   }, [filtered, sort, columnMap]);
 
   useEffect(() => {
@@ -273,7 +279,7 @@ export function AppGrid<T extends object>({
   const tableColumns = useMemo(
     () =>
       resizableColumns(
-        visibleColumns.map(({ text, defaultVisible: _dv, filterOptions: _fo, exactFilter: _ef, ...col }) => ({
+        visibleColumns.map(({ text, defaultVisible: _dv, filterOptions: _fo, exactFilter: _ef, sortEmpty: _se, ...col }) => ({
           ellipsis: true,
           ...col,
           render: cellRender(col, text),
