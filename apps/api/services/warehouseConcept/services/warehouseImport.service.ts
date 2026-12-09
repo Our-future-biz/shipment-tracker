@@ -28,6 +28,7 @@ import { syncStockForMovement } from "./warehouseStockSync";
 import { copiedCargo, copiedDangerous, importedDangerous, refreshedDangerous } from "./copiedCargo";
 import { carriedReceivedDay, importRefusal } from "./switchOver";
 import { pragueDayStart } from "./storage";
+import { COPIED_FIELD_LABELS, gateOwnFields } from "./shipmentCopy";
 import { isUniqueViolation } from "../../../lib/db/errors";
 import { isUuid } from "../../../lib/uuid";
 import { toTaskItem } from "./warehouse.service";
@@ -132,32 +133,7 @@ export function copiedFields(s: Partial<Shipment>) {
   };
 }
 
-const FIELD_LABELS: Record<string, string> = {
-  customer: "customer",
-  customerRef: "customer ref",
-  customerContact: "customer contact",
-  shipmentOwner: "shipment owner",
-  colli: "colli",
-  packing: "packing",
-  weightKg: "weight",
-  measureCbm: "measure",
-  freightMode: "freight mode",
-  loadType: "load type",
-  commodity: "commodity",
-  jobNumber: "job number",
-  pol: "Port of Loading",
-  pod: "Port of Discharge",
-  etd: "ETD",
-  eta: "ETA",
-  etaWarehouse: "ETA warehouse",
-  vessel: "vessel",
-  voyage: "voyage",
-  containerNumber: "container",
-  sealNumber: "seal",
-  bookingNumber: "booking",
-  hblNumber: "HBL",
-  mblNumber: "MBL",
-};
+const FIELD_LABELS = COPIED_FIELD_LABELS;
 
 // Cargo figures and container / seal the gate may have corrected at the gate. Once the record
 // has a stamp, a refresh fills them only while blank; a different value is reported as
@@ -354,11 +330,29 @@ class WarehouseImportService {
   // rebuilds the release gates, keeping the ticks of lines that stay and the Pick-up PIN line. The
   // customs procedure is not copied again (Test Council S3-Q2): a manager changes it on the record.
   // The customs status follows the shipment until the release.
+  /**
+   * "Refresh from shipment", by a person - or `auto`, by the shipment follow (shipmentFollow.service) with the
+   * shipment it read: then the fields the warehouse typed itself stay (shipmentCopy gateOwnFields), nothing is
+   * written when nothing changed, and a record changed meanwhile is left for the next read (null).
+   */
   async refreshFromShipment(id: string, companyId: string, userId: string) {
+    const done = await this.refreshCore(id, companyId, userId);
+    if (!done || !("movement" in done)) throw APIError.aborted("The record changed meanwhile — refresh again");
+    return done;
+  }
+
+  /** The shipment follow's copy (refreshCore `auto`): the record as written, or null when nothing changed or it changed meanwhile. */
+  async followShipment(id: string, companyId: string, shipment: Shipment) {
+    const done = await this.refreshCore(id, companyId, null, { shipment });
+    return done && !("movement" in done) ? done : null;
+  }
+
+  private async refreshCore(id: string, companyId: string, userId: string | null, auto?: { shipment: Shipment }) {
     const m = await gateMovementRepository.findById(id, companyId);
     if (!m) throw APIError.notFound("Gate movement not found");
     if (!m.shipmentId) throw APIError.failedPrecondition("This record is not linked to a shipment");
-    const { shipment } = await shipments.shipmentGet({ shipmentId: m.shipmentId });
+    const shipment = auto ? auto.shipment : (await shipments.shipmentGet({ shipmentId: m.shipmentId })).shipment;
+    const own = auto ? gateOwnFields(m.events) : new Set<string>();
     const now = new Date();
     const changes: Partial<NewGateMovementRecord> = {};
     const names: string[] = [];
@@ -369,6 +363,8 @@ class WarehouseImportService {
     for (const [k, v] of Object.entries(copied) as [keyof typeof copied, string | number][]) {
       if (m[k] === v) continue;
       const label = FIELD_LABELS[k] ?? k;
+      // Followed by itself: what the warehouse typed stays.
+      if (own.has(k)) continue;
       if (stamped && GATE_CHECKED.has(k) && !isBlank(m[k])) {
         differs.push(`${label}: gate ${shown(m[k])}, shipment ${shown(v)}`);
         continue;
@@ -387,7 +383,9 @@ class WarehouseImportService {
       details.push(`dangerous goods: ${m.dangerousGoods ? "Yes" : "—"} ${shown(m.unNumber)} → Yes ${shown(dangerous.unNumber)}`);
     }
 
-    const mapped = gateFieldsFromShipment({ ...shipment, tradeDirection: m.handling });
+    // The operation type by the record's own Load Type, freight mode and container where the warehouse typed them.
+    const kept = (k: "loadType" | "freightMode" | "containerNumber") => (own.has(k) ? { [k]: m[k] } : {});
+    const mapped = gateFieldsFromShipment({ ...shipment, tradeDirection: m.handling, ...kept("loadType"), ...kept("freightMode"), ...kept("containerNumber") });
     let customsStatus = m.customsStatus;
     if (!m.impRelease && isCustomsStatus(shipment.customsStatus) && shipment.customsStatus !== m.customsStatus) {
       customsStatus = changes.customsStatus = shipment.customsStatus;
@@ -439,7 +437,8 @@ class WarehouseImportService {
     }
     if (gates !== m.releaseGates) changes.releaseGates = gates;
 
-    const by = await userName(userId);
+    if (auto && !names.length) return null;
+    const by = auto || !userId ? "Shipments" : await userName(userId);
     const t = gateMovementTable;
     // The update and the stock sync in one transaction: a new customs status, customs mode,
     // operation type or cargo figures move the stock line and bonded entry with the record.
@@ -451,7 +450,7 @@ class WarehouseImportService {
         [
           {
             kind: "refreshedFromShipment",
-            label: names.length ? `Refreshed from shipment: ${names.join(", ")}` : "Refreshed from shipment: no changes",
+            label: auto ? `From shipment: ${names.join(", ")}` : names.length ? `Refreshed from shipment: ${names.join(", ")}` : "Refreshed from shipment: no changes",
             at: now.toISOString(),
             by,
             ...(details.length || differs.length
@@ -469,6 +468,7 @@ class WarehouseImportService {
       }
       return updated;
     });
+    if (auto) return row ?? null;
     if (!row) throw APIError.aborted("The record changed meanwhile — refresh again");
     return { movement: await gateMovementService.get(id, companyId), changed: names, differs };
   }

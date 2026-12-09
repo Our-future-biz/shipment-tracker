@@ -42,6 +42,7 @@ import {
   type UncheckedCause,
 } from "./releasePayment";
 import { OLD_WALK_IN_OWNER, ownerFromRequest } from "./shipmentOwner";
+import { gateEditedEvent, gateEditedKeys } from "./shipmentCopy";
 import { companyUsers } from "../../../lib/companyUsers";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { shipmentReader } from "./shipmentReader";
@@ -1266,6 +1267,10 @@ class GateMovementService {
         ...(patch.transportLegs ? legEditEvents(normalizeLegs(before.transportLegs), patch.transportLegs, clockAt, editBy) : []),
         ...(patch.checklist ? checkEditEvents(before.checklist ?? {}, DEFAULT_CHECKLIST, patch.checklist, clockAt, editBy) : []),
       ];
+      // Copies of the shipment typed over here: the warehouse's own from now on, passed by when the shipment changes
+      // (shipmentCopy). Only on a record linked to a shipment - one of its own has nothing to follow.
+      const ownKeys = (shipmentLocked ?? before.shipmentId) ? gateEditedKeys(before as unknown as Record<string, unknown>, patch as Record<string, unknown>) : [];
+      if (ownKeys.length) editEvents.push(gateEditedEvent(ownKeys, clockAt, editBy));
       // The dangerous-goods mark (Test Council S5-04), judged on the row as stored: set at the gate it is logged and
       // told to the shipment's people; on a linked record only a manager takes it off, with a reason.
       const dangerous = dangerousChange(before, patch, { linked: !!before.shipmentId, isManager: isManagerRole(role), reason: input.dangerousReason ?? "", at: clockAt, by: editBy });

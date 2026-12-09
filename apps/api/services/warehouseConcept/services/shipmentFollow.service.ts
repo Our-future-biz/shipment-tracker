@@ -15,6 +15,7 @@ import type { ServiceActor } from "../../../lib/outbox/serviceIdentity";
 import { isIsoDate, pragueDate, pragueDayStart } from "./storage";
 import { CARRIED_OVER_EVENT, carriedAgainLabel, carryAgain, lastWorkedDay, ownStampDays, withoutGateDays, type CarryAgain, type GateDays } from "./switchOver";
 import { warehouseSwitchService } from "./warehouseSwitch.service";
+import type { Shipment } from "./warehouseImport.service";
 
 // Customs follow: the customs status of a gate record linked to a shipment follows the
 // shipment (Shipments works it out from its documents). It is read from the shipments service
@@ -55,6 +56,8 @@ type Fetched =
       /** The shipment's Warehouse Received / Released days, for the carry-over (Test Council S4-03). */
       warehouseReceivedDate: string;
       warehouseReleasedDate: string;
+      /** The shipment as read, for the copies its records follow (shipmentCopy; warehouseImport followShipment). */
+      shipment: Shipment;
     }
   | { ok: false; error: string };
 
@@ -91,6 +94,7 @@ async function fetchStatuses(shipmentIds: string[], budgetMs: number, authData?:
           jobNumber: shipment.jobNumber ?? "",
           warehouseReceivedDate: shipment.warehouseReceivedDate ?? "",
           warehouseReleasedDate: shipment.warehouseReleasedDate ?? "",
+          shipment,
         });
       } catch (err) {
         log.warn(err, "warehouse: shipment not read for the customs follow", { shipmentId: id });
@@ -443,6 +447,24 @@ export async function followCustoms(
     );
     if (row) changed.set(m.id, row);
     else checkedOnly.push(m.id);
+  }
+  // The rest of the shipment's copies (owner, 9 Dec 2026: freight mode, Load Type, cargo, places, dates, vessel,
+  // container, B/L numbers): taken as "Refresh from shipment" takes them, but never over what the warehouse typed
+  // itself, and only on a record not settled (shipmentCopy). Read here, so imported lazily: warehouseImport
+  // reads this module's callers.
+  const followed = due.filter((m) => !m.impRelease && !m.leftAt && fetched.get(m.shipmentId!)?.ok);
+  if (followed.length) {
+    const { warehouseImportService } = await import("./warehouseImport.service");
+    for (const m of followed) {
+      const f = fetched.get(m.shipmentId!);
+      if (!f?.ok) continue;
+      try {
+        const row = await warehouseImportService.followShipment(m.id, companyId, f.shipment);
+        if (row) changed.set(m.id, row);
+      } catch (err) {
+        log.warn(err, "warehouse: a record did not follow its shipment", { movementId: m.id });
+      }
+    }
   }
   try {
     await gateMovementRepository.markShipmentChecked(checkedOnly, companyId, at);
