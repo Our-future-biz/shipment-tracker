@@ -32763,6 +32763,7 @@ export namespace interfaces {
          */
         personalDataClearedAt: string | null
         extras: { label: string; amount: number; currency: string; by: string }[]
+        toPay: { total: number; currency: string } | null
 
         /**
          * What the haulier and the customer are charged for a cancelled trip or a return (Owl Council 3, R7 · H6); null = none

@@ -1156,6 +1156,8 @@ export interface TripDetail {
   personalDataClearedAt: string | null;
   /** What we pay the haulier on top of the buy price (waiting time, a second delivery: Owl Council 3, R8); [] = none */
   extras: { label: string; amount: number; currency: string; by: string }[];
+  /** What the haulier is paid in all: the buy price, a return's charge and the extras (lib/tripCharges chargedPrice); null = no buy price */
+  toPay: { total: number; currency: string } | null;
   /** What the haulier and the customer are charged for a cancelled trip or a return (Owl Council 3, R7 · H6); null = none */
   charges: TripCharges | null;
   /** A manager may record charges now: a cancelled FTL trip, or one whose goods went back after loading */

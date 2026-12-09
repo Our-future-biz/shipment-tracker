@@ -10,7 +10,9 @@ import { ManagersCockpit } from "./_components/ManagersCockpit";
 // opening the address by hand, is told so instead of meeting load errors (group run 9 Dec, S26-800).
 export default function WarehouseManagersPage() {
   const { user } = useAuth();
-  if (user && !isManager(user)) {
+  // Nothing until the user is known, so the cockpit's reads never go out for someone it then turns away.
+  if (!user) return null;
+  if (!isManager(user)) {
     return (
       <div className="flex flex-col gap-3">
         <PageHeader title="Managers" />

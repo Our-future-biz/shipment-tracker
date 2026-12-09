@@ -197,8 +197,9 @@ export const TripPanel = ({ trip, actions, manager = false, linkToTrip = false, 
 
       <SectionCard title="Buy price">
         {trip.buy ? <PriceSnapshotTable price={trip.buy} /> : <p className="m-0 text-[13px] text-slate-500">No buy price.</p>}
-        {/* Paid on top of the price (waiting time, a second delivery): the haulier's invoice is matched against price + these. */}
-        {trip.buy && trip.extras.length > 0 && (
+        {/* Paid on top of the price (waiting time, a second delivery): the haulier's invoice is matched against price + these.
+            The total is the server's (chargedPrice): it also holds a return's charge, and a cancelled trip pays its cancellation charge only. */}
+        {trip.buy && trip.extras.length > 0 && trip.status !== "CANCELLED" && (
           <div className="mt-3 flex flex-col gap-1 text-[13px] text-slate-700" aria-label="Extras paid to the haulier">
             {trip.extras.map((x, i) => (
               <div key={i} className="flex justify-between gap-4">
@@ -210,12 +211,14 @@ export const TripPanel = ({ trip, actions, manager = false, linkToTrip = false, 
                 </span>
               </div>
             ))}
-            <div className="flex justify-between gap-4 border-t border-slate-200 pt-1 font-semibold text-slate-900">
-              <span>To pay the haulier</span>
-              <span className="tabular-nums">
-                {(trip.buy.total + trip.extras.filter((x) => x.currency === trip.buy!.currency).reduce((n, x) => n + x.amount, 0)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {trip.buy.currency}
-              </span>
-            </div>
+            {trip.toPay && (
+              <div className="flex justify-between gap-4 border-t border-slate-200 pt-1 font-semibold text-slate-900">
+                <span>To pay the haulier</span>
+                <span className="tabular-nums">
+                  {trip.toPay.total.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {trip.toPay.currency}
+                </span>
+              </div>
+            )}
           </div>
         )}
       </SectionCard>
