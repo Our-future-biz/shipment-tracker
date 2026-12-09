@@ -233,8 +233,20 @@ export const slippedBeforeWords = (n: number): string =>
   n <= 0 ? "" : `${n === 1 ? "1 older sailing is" : `${n} older sailings are`} still Open or Closed for cargo with a departure date more than 60 days ago: set ${n === 1 ? "it" : "them"} to Departed, or correct the date, on the service's page.`;
 
 /** A sailing's own page, under its service's: /co-loading/<service>/sailings/<sailing>. */
-export const sailingHref = (s: { id: string; serviceId: string }) =>
-  `/co-loading/${s.serviceId}/sailings/${s.id}`;
+export const sailingHref = (s: { id: string; serviceId: string }, fromQuote?: string) =>
+  `/co-loading/${s.serviceId}/sailings/${s.id}${fromQuote ? `?quote=${encodeURIComponent(fromQuote)}` : ""}`;
+
+// A sales quote's reference (QCZLCL20261204003, -2, -R1), as sales/_lib/salesQuote.ts checks it.
+const QUOTE_REF = /^QCZ(?:RAIL|ROAD|AIR|FCL|LCL|BB)?[0-9]{8}[0-9]{3,}(-[0-9]+)?(-R[0-9]+)?$/;
+
+/**
+ * The quote a sailing was opened from (Next sailings in a Sea LCL quote: ?quote=<Sales Reference>),
+ * for the way back to it; null for anything that is not a quote's reference.
+ */
+export function quoteBackOf(query: Pick<URLSearchParams, "get">): string | null {
+  const ref = query.get("quote")?.trim() ?? "";
+  return QUOTE_REF.test(ref) ? ref : null;
+}
 
 /** A sailing as its page names it: "MSC Anna 445W", or "WEEK 44" while the vessel is not known. */
 export const sailingTitle = (s: { vessel: string; voyage: string }) =>

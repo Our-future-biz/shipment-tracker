@@ -22,6 +22,8 @@ interface QuoteNextSailingsProps {
   nextSailings: interfaces.QuoteNextSailings | null | undefined;
   onPick: (serviceId: string | undefined) => void;
   readOnly: boolean;
+  /** The quote's Sales Reference: a sailing opened from here leads back to the quote. */
+  quoteNumber?: string;
 }
 
 // "Next sailings" in a Sea LCL quote's Routing (Council Outlay 14, C7): the quote names one of the
@@ -30,7 +32,7 @@ interface QuoteNextSailingsProps {
 // quote stores only the service's id (coLoadingServiceId); the sailings come with the quote, asked
 // by the server of Co-Loading Concept whenever it reads or saves the quote, so another pick shows
 // its sailings once it is saved. No money is shown. The services to pick from are a lookup of their own.
-export function QuoteNextSailings({ serviceId, direction, nextSailings, onPick, readOnly }: QuoteNextSailingsProps) {
+export function QuoteNextSailings({ serviceId, direction, nextSailings, onPick, readOnly, quoteNumber }: QuoteNextSailingsProps) {
   const { services, isLoading: servicesLoading, isError: servicesFailed } = useCoLoadingServices();
   const today = businessToday();
   const options = lclServicesFor(services, direction, serviceId);
@@ -95,7 +97,7 @@ export function QuoteNextSailings({ serviceId, direction, nextSailings, onPick, 
                 return (
                   <tr key={s.id}>
                     <td className={TD}>
-                      <Link href={sailingHref(s)} className={`${REF} ${LINK} font-semibold`}>
+                      <Link href={sailingHref(s, quoteNumber)} className={`${REF} ${LINK} font-semibold`}>
                         {sailingTitle(s)}
                       </Link>{" "}
                       <SailingStagePill sailing={s} />

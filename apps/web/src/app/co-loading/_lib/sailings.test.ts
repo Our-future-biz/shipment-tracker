@@ -5,6 +5,7 @@ import { SAILING_CONTAINER_TYPES } from "../../../../../api/services/shipments/l
 import { sailingAttention } from "./attention";
 import {
   arrivalWords,
+  quoteBackOf,
   mayMoveDeparture,
   rebaseEdit,
   slippedBeforeWords,
@@ -350,5 +351,25 @@ describe("Test Council S1/S2 on a sailing's own words", () => {
     // A field both changed keeps what this person typed: the next save puts it over theirs, which they now see.
     expect(rebaseEdit({ ...form, cutoffDate: "2026-12-02" }, shown, now).form.cutoffDate).toBe("2026-12-02");
     expect(rebaseEdit(form, shown, shown).changed).toEqual([]);
+  });
+});
+
+describe("the way back from a sailing to the quote it was opened from", () => {
+  const q = (s: string) => new URLSearchParams(s);
+
+  it("carries the quote in the sailing's address", () => {
+    expect(sailingHref({ id: "s1", serviceId: "v1" }, "QCZLCL20261204003")).toBe("/co-loading/v1/sailings/s1?quote=QCZLCL20261204003");
+    expect(sailingHref({ id: "s1", serviceId: "v1" })).toBe("/co-loading/v1/sailings/s1");
+  });
+
+  it("reads a quote's reference back, variants and revisions too", () => {
+    expect(quoteBackOf(q("quote=QCZLCL20261204003"))).toBe("QCZLCL20261204003");
+    expect(quoteBackOf(q("tab=earnings&quote=QCZ20261204003-2-R1"))).toBe("QCZ20261204003-2-R1");
+  });
+
+  it("leads nowhere for anything that is not a quote's reference", () => {
+    expect(quoteBackOf(q(""))).toBeNull();
+    expect(quoteBackOf(q("quote=https://evil.example"))).toBeNull();
+    expect(quoteBackOf(q("quote=CZLCL00000299"))).toBeNull();
   });
 });

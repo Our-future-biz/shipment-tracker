@@ -10,7 +10,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { businessToday, formatDate } from "@/lib/date";
 import { BTN, CARD, EMPTY, LABEL_TEXT, PAGE_TITLE, REF } from "@/styles/ui";
 import { containersWords, fillOfBox } from "../_lib/boxUtilization";
-import { arrivalWords, SAILING_TABS, sailingTabOf, sailingTabsFor, sailingTitle } from "../_lib/sailings";
+import { arrivalWords, SAILING_TABS, quoteBackOf, sailingTabOf, sailingTabsFor, sailingTitle } from "../_lib/sailings";
 import { canManageServices } from "../_lib/services";
 import { profitGlance, sailingProfitOf } from "../_lib/earnings";
 import { sailingAttention } from "../_lib/attention";
@@ -73,6 +73,8 @@ export function CoLoadingSailingPage() {
   const { user } = useAuth();
   const isManager = canManageServices(user?.role);
   const tab = sailingTabOf(searchParams.get("tab"), isManager);
+  // The quote the sailing was opened from, for the way back to it.
+  const fromQuote = quoteBackOf(searchParams);
   // Managers see the sailing's profit in the header on every tab (D19).
   const { earnings, isError: earningsFailed } = useSailingEarnings(sailing?.id ?? "", isManager);
   // A failed read says so (profitGlance of nothing); while it is still being read, a dash.
@@ -105,10 +107,21 @@ export function CoLoadingSailingPage() {
       {/* ── Header ── */}
       <div className="bg-white border-b border-slate-200 px-4 md:px-6 pt-3.5 pb-0">
         <div className="flex items-center justify-between gap-x-6 gap-y-2 flex-wrap min-h-8">
-          {/* Back to the service the sailing is on, by its name once it is known. */}
-          <BackLink href={sailing ? `/co-loading/${sailing.serviceId}` : "/co-loading"}>
-            {service?.name ?? "Co-Loading Concept"}
-          </BackLink>
+          {/* Back to the service the sailing is on, by its name once it is known; opened from a quote's
+              Next sailings, first back to that quote. */}
+          <span className="flex flex-wrap items-center gap-2">
+            {fromQuote && (
+              <>
+                <BackLink href={`/sales/quote/${encodeURIComponent(fromQuote)}`}>Back to quote {fromQuote}</BackLink>
+                <span className="text-slate-300" aria-hidden>
+                  |
+                </span>
+              </>
+            )}
+            <BackLink href={sailing ? `/co-loading/${sailing.serviceId}` : "/co-loading"} arrow={!fromQuote}>
+              {service?.name ?? "Co-Loading Concept"}
+            </BackLink>
+          </span>
           <span className="flex flex-wrap items-center gap-2">
             {/* Where the sailing stands, set by hand; read-only while the service is closed. */}
             {sailing && service && <SailingStageControl sailing={sailing} readOnly={!!service.closedAt} isManager={isManager} />}
