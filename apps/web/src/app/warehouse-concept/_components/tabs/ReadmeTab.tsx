@@ -337,7 +337,7 @@ export function ReadmeTab() {
         </p>
         <p>
           <b>Pick-up</b> works the other way round: operations enter the pick-up (haulier, plate, driver) on the job&apos;s Warehouse tab → Pick-up in
-          Shipments and a manager presses <b>Generate PIN</b> there — six digits made by the server, shown once, with a pick-up advice text to copy for the
+          Shipments and someone from operations presses <b>Generate PIN</b> there — six digits made by the server, shown once, with a pick-up advice text to copy for the
           haulier. A lost PIN is re-made by a manager at any time (<b>New PIN</b>); the old one stops working at once. For a job that is a position here, that Pick-up is this
           module&apos;s; the normal Warehouse&apos;s pick-up of the job is shown under it, view only, and the gate never reads it. A job that is not a position
           (and anyone who doesn&apos;t see this module) keeps the normal Warehouse&apos;s pick-up. The warehouse sees the pick-up here, read-only.

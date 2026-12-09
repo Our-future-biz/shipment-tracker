@@ -65,7 +65,8 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
   // Managers make the PIN, and re-make it at any time (Owl Council 2, S8): a lost PIN used to wait
   // for three wrong tries at the gate.
   const { user } = useAuth();
-  const manager = isManager(user);
+  // Managers and plain users make the PIN (9 Dec 2026); the warehouse account does not.
+  const manager = isManager(user) || user?.role === "user";
   const { settings } = useWarehouseSettings();
   const section = (sectionData && typeof sectionData === "object" ? sectionData : {}) as PickupSectionData;
   // Shown only right after generating it here (the server hides it otherwise).
@@ -151,7 +152,7 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
               Generate PIN
             </Button>
           )}
-          {control === "askManager" && <span className="text-[12px] text-slate-500">A manager makes the PIN</span>}
+          {control === "askManager" && <span className="text-[12px] text-slate-500">Operations make the PIN</span>}
           {locked && <Badge tone="r">Locked — 3 wrong tries at the gate</Badge>}
           {control === "remake" && (
             <Popconfirm
@@ -174,7 +175,7 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
         </Space>
         {pinSet && !pin && !readOnly && (
           <div className="text-[11px] text-slate-500 mt-1">
-            {manager ? "The PIN is shown once. If it is lost, make a new one — the old one stops working." : "The PIN is shown once. If it is lost, a manager makes a new one."}
+            {manager ? "The PIN is shown once. If it is lost, make a new one — the old one stops working." : "The PIN is shown once. If it is lost, operations make a new one."}
           </div>
         )}
         {pinSet && section.pinCreatedAt && (
