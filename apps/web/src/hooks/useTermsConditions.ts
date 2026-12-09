@@ -8,6 +8,10 @@ export type TermsConditionItem = interfaces.TermsConditionItem;
 
 const TERMS_KEY = ["terms-conditions"];
 
+/** The Shipping terms templates, read (or taken from the cache) where no screen shows them: a quote copied for a new one. */
+export const fetchTermsTemplates = (queryClient: ReturnType<typeof useQueryClient>) =>
+  queryClient.fetchQuery({ queryKey: TERMS_KEY, queryFn: () => api.sales.termsList() }).then((list) => list.data);
+
 // One list for "none yet": a new one with every render would look like new templates to whoever
 // follows the list.
 const NO_TERMS: TermsConditionItem[] = [];
