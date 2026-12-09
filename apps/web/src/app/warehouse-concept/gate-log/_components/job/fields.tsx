@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { DatePicker, Input, Select, TimePicker } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
+import { decimalInputText } from "@/lib/money";
 import { parseStamp } from "../../_lib/parseStamp";
 import { czechPhoneProblem, limitCzechPhone } from "@/lib/phone";
 import { UserPicker } from "@/components/UserPicker";
@@ -134,6 +135,17 @@ export function InlineTime({ value, onSave, className = "" }: { value: string; o
   );
 }
 
+/**
+ * The figure an inline number box saves when it is left. The text in the box decides: the box hands over only values within
+ * its range, so a "-5" typed left the last valid figure in the draft and was read as no change (group run 9 Dec, WC-0318).
+ * A figure below 0 is 0; text that reads as no figure at all ("abc", "-") keeps the draft, so a slip never wipes the figure.
+ */
+export function figureOnLeave(typed: string, draft: number | null): number {
+  const text = typed.trim() ? decimalInputText(typed, 0) : "";
+  const read = text === "" ? NaN : Number(text);
+  return Math.max(0, Number.isFinite(read) ? read : (draft ?? 0));
+}
+
 export function InlineNumber({
   value,
   onSave,
@@ -157,8 +169,8 @@ export function InlineNumber({
         value={draft}
         className={`${inlineClass} w-[110px] tabular-nums font-medium`}
         onChange={(v) => setDraft(v == null ? null : Number(v))}
-        onBlur={() => {
-          const n = Math.max(0, draft ?? 0);
+        onBlur={(e) => {
+          const n = figureOnLeave(e.target.value, draft);
           if (n !== value) onSave(n);
           else setDraft(value);
         }}
