@@ -76,6 +76,7 @@ const COLUMNS: AppGridColumn<HaulierInvoice>[] = [
     title: "Pohoda",
     text: pohodaState,
     filterOptions: [NOT_IN_POHODA, IN_POHODA],
+    exactFilter: true,
     sorter: (a, b) => byText(pohodaState(a), pohodaState(b)),
     render: (_, i) =>
       i.status !== "APPROVED" ? (

@@ -36,6 +36,8 @@ export interface AppGridColumn<T> extends Omit<ColumnType<T>, "key" | "title"> {
   text: (row: T) => string;
   /** Fixed list of values for the column filter (otherwise free text). */
   filterOptions?: string[];
+  /** The column's filter must equal the picked option, not just be contained in the cell ("In Pohoda" is inside "Not in Pohoda"). */
+  exactFilter?: boolean;
 }
 
 type Sort = { key: string; order: Exclude<SortOrder, null> };
@@ -237,6 +239,7 @@ export function AppGrid<T extends object>({
         r,
         activeFilters.filter((f) => columnMap.has(f.key)),
         (row, key) => columnMap.get(key)?.text(row) ?? "",
+        (key) => columnMap.get(key)?.exactFilter === true,
       );
     });
   }, [rows, columns, columnMap, search, serverSearched, activeFilters]);
@@ -270,7 +273,7 @@ export function AppGrid<T extends object>({
   const tableColumns = useMemo(
     () =>
       resizableColumns(
-        visibleColumns.map(({ text, defaultVisible: _dv, filterOptions: _fo, ...col }) => ({
+        visibleColumns.map(({ text, defaultVisible: _dv, filterOptions: _fo, exactFilter: _ef, ...col }) => ({
           ellipsis: true,
           ...col,
           render: cellRender(col, text),
