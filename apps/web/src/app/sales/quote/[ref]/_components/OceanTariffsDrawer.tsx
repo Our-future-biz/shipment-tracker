@@ -61,6 +61,8 @@ export const OceanTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency
   const nothingTicked = route.containers.length > 0 && chosen.length === 0;
   const problem = nothingTicked ? "Tick at least one container to price" : oceanRouteProblem(requested);
   const { result, isLoading, isFetching, error } = useOceanOffers(open ? oceanOffersRequest(asked) : null);
+  // The offers shown are for what was asked: until a change has been asked for and answered, none is picked.
+  const answering = isFetching || asked !== requested;
   const set = (patch: Partial<OceanRoute>) => setRoute((r) => ({ ...r, ...patch }));
 
   const allIn = (o: OceanOffer) => oceanAllIn(o, quoteCurrency, toQuoteCurrency);
@@ -145,7 +147,7 @@ export const OceanTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency
         );
       },
     },
-    pickColumn((o) => onPick(o, asked), isFetching),
+    pickColumn((o) => onPick(o, asked), answering),
   ];
 
   const summary = offers.length

@@ -80,7 +80,7 @@ import { printQuote } from "../../_lib/printQuote";
 import { transitionRequest, type StatusChange } from "../../_lib/statusChange";
 import { salesSettingsHref } from "../../_lib/tabs";
 import { floorText, isRoadQuote, lineTariffTag, roadInputDefaults, roadInputProblems, shownMarginState, sideOverridden, type LineTariffTag, type RatePick } from "../../_lib/roadQuote";
-import { discountPatch, type DiscountPercents } from "../../_lib/discount";
+import { discountCharges, discountPatch, type DiscountPercents } from "../../_lib/discount";
 import { formatAmount as formatMoney } from "@/lib/money";
 import { CustomerLink } from "../../_components/CustomerLink";
 import { CreditWarning } from "@/components/finance/CreditWarning";
@@ -800,7 +800,15 @@ export function QuoteWorkflow() {
       toast.warning(`${ref} - discount saved, but its margin could not be read: ${apiErrorMessage(err)}`);
       return { outcome: "saved" };
     }
-    if (!margin || margin.problem || shownMarginState(margin) !== "needsApproval") {
+    if (!margin) {
+      toast.success(`${ref} - discount applied`);
+      return { outcome: "no floor" };
+    }
+    if (margin.problem) {
+      toast.warning(`${ref} - discount applied, but the margin can't be judged yet: ${margin.problem}`);
+      return { outcome: "not judged" };
+    }
+    if (shownMarginState(margin) !== "needsApproval") {
       toast.success(`${ref} - discount applied, the margin is within the guardrails`);
       return { outcome: "within" };
     }
@@ -2110,7 +2118,9 @@ export function QuoteWorkflow() {
                 </ToolbarButton>
               )}
               {/* After the customer's feedback: requote with a percentage off each charge, as a revision. */}
-              {quote.allowedTransitions.includes("revised") && quote.effectiveStatus === "feedback" && (
+              {/* Not when no charge can be discounted (a Road quote priced by its tariff, a rate missing):
+                  the quote would be revised for nothing. */}
+              {quote.allowedTransitions.includes("revised") && quote.effectiveStatus === "feedback" && discountCharges(draft, exchange.rates, exchange).length > 0 && (
                 <ToolbarButton icon={<PercentageOutlined />} onClick={() => setModal("discountStart")}>
                   Discount
                 </ToolbarButton>

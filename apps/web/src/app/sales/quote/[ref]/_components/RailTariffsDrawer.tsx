@@ -74,6 +74,8 @@ export const RailTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency,
   const nothingTicked = route.containers.length > 0 && chosen.length === 0;
   const problem = nothingTicked ? "Tick at least one container to price" : railRouteProblem(requested);
   const { result, isLoading, isFetching, error } = useRailOffers(open ? railOffersRequest(asked) : null);
+  // The offers shown are for what was asked: until a change has been asked for and answered, none is picked.
+  const answering = isFetching || asked !== requested;
   const set = (patch: Partial<RailRoute>) => setRoute((r) => ({ ...r, ...patch }));
 
   const ranked = rankOffers(result?.offers ?? [], (o) => offerInQuoteCurrency(o, quoteCurrency, toQuoteCurrency));
@@ -117,7 +119,7 @@ export const RailTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency,
       ),
     },
     totalColumn(quoteCurrency, toQuoteCurrency),
-    pickColumn((o) => onPick(o, asked), isFetching),
+    pickColumn((o) => onPick(o, asked), answering),
   ];
 
   // The port is named by the direction, as the quote gives it.
@@ -158,7 +160,7 @@ export const RailTariffsDrawer = ({ open, quote, quoteCurrency, toQuoteCurrency,
         {/* The quote's container lines, in their order (two can be alike); with several, each can be ticked or not. */}
         {route.containers.map((c, i) => {
           const ticked = !leftOut.includes(i);
-          const text = ticked && result?.containers.length === chosen.length ? containerText(result.containers[chosen.indexOf(c)]!) : `${c.qty} × ${c.type}`;
+          const text = ticked && !answering && result?.containers.length === chosen.length ? containerText(result.containers[chosen.indexOf(c)]!) : `${c.qty} × ${c.type}`;
           if (route.containers.length < 2) return <span key={i}>{text}</span>;
           return (
             <Checkbox key={i} checked={ticked} onChange={(e) => setLeftOut((l) => (e.target.checked ? l.filter((x) => x !== i) : [...l, i]))} className={ticked ? "" : "!text-slate-400"}>

@@ -2,7 +2,7 @@ import type { ExchangeRates } from "@/lib/exchangeRates";
 import { roundCents } from "@/lib/money";
 import { blockProfitOf, fclBlocks, priceFclBlock, usesFclPricing, withFclPricing } from "./fclPricing";
 import { isTruckingLine } from "./roadQuote";
-import { basisUnits, computeTotals, lineRate, withRate, type LivePricing } from "./salesQuote";
+import { basisUnits, computeTotals, lineRate, perUnitBasis, withRate, type LivePricing } from "./salesQuote";
 import type { CostLine, FclPricing, SalesQuoteData } from "./types";
 
 // A discount on a quote after feedback ("we are 10 % too expensive"): a percentage off each selling
@@ -20,10 +20,11 @@ export interface DiscountCharge {
   group: string;
   /** The charge and its description. */
   label: string;
-  /** What it sells for now, per container in a container block, before the ROE %; in `currency`. */
+  /** What it sells for now as the quote shows it (the ROE % included), per unit where it is priced per unit; in `currency`. */
   amount: number;
   currency: string;
-  perContainer: boolean;
+  /** The unit `amount` is per ("ctr", "W/M", "40' HC"); "" for the whole charge. */
+  per: string;
 }
 
 /** The highest discount a charge can be given: all of its price. */
@@ -52,16 +53,17 @@ export function discountCharges(data: SalesQuoteData, sheet: ExchangeRates, live
     return fclBlocks(view).flatMap((block) => {
       const priced = priceFclBlock(view, sheet, block, live);
       return priced.charges.flatMap((c) => {
-        const amount = c.selling === null ? 0 : roundCents(c.selling - c.roe);
+        const amount = c.selling ?? 0;
         if (!c.takesProfit || c.buying === null || amount <= 0) return [];
-        return [{ key: `fcl:${c.index}`, group: block.label, label: labelOf(view.buyingLines![c.index]!), amount, currency, perContainer: block.perContainer }];
+        return [{ key: `fcl:${c.index}`, group: block.label, label: labelOf(view.buyingLines![c.index]!), amount, currency, per: block.perContainer ? "ctr" : "" }];
       });
     });
   }
   return (data.sellingLines ?? []).flatMap((line, i) => {
     const amount = Number(line.amount) || 0;
     if (isTruckingLine(line) || amount <= 0) return [];
-    return [{ key: `sell:${i}`, group: "", label: labelOf(line), amount: lineRate(line) || amount, currency: line.currency || currency, perContainer: false }];
+    const perUnit = perUnitBasis(line.basis);
+    return [{ key: `sell:${i}`, group: "", label: labelOf(line), amount: perUnit ? lineRate(line) : amount, currency: line.currency || currency, per: perUnit ? line.unit || "unit" : "" }];
   });
 }
 
@@ -110,7 +112,11 @@ export function discountPatch(data: SalesQuoteData, percents: DiscountPercents, 
     if (!percent || isTruckingLine(line)) return line;
     const rate = roundCents(lineRate(line) * (1 - percent / 100));
     // A discount changes the rate, never the quantity the line already counts.
-    return withRate(line, rate, Number(line.qty) || basisUnits(data, line.basis, line.containerType));
+    const discounted = withRate(line, rate, Number(line.qty) || basisUnits(data, line.basis, line.containerType));
+    // A lump sum that also says how it was counted (a surcharge: 2 × 25.00) keeps saying it right:
+    // Costs Breakdown copies it as quantity × unit price.
+    if (!perUnitBasis(line.basis) && typeof line.unitPrice === "number") discounted.unitPrice = roundCents(line.unitPrice * (1 - percent / 100));
+    return discounted;
   });
   return { sellingLines };
 }

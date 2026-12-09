@@ -171,7 +171,25 @@ function oceanOfferLines(line: CostLine, offer: OceanOffer, route: Pick<OceanRou
     offer.validTo,
   );
   const freight = containerFreightLines(base, oceanDescription(offer, route), offer.lines, quote);
-  return [...freight, ...offer.surcharges.map((s) => oceanSurchargeLine(s, offer, tariffRef))];
+  return [...freight, ...offer.surcharges.flatMap((s) => (chargedAlready(s, offer, line, quote) ? [] : [oceanSurchargeLine(s, offer, tariffRef)]))];
+}
+
+// A surcharge per B/L or per booking the quote already pays the same shipping line, from the same
+// line's tariff picked for other containers (the drawer prices the containers ticked, the rest can
+// be priced on another line): one B/L, one charge. The lines this pick replaces don't count.
+function chargedAlready(s: interfaces.OceanOfferSurcharge, offer: OceanOffer, picked: CostLine, quote: SalesQuoteData): boolean {
+  if (s.basis !== "bl" && s.basis !== "booking") return false;
+  const replaced = picked.tariffRef?.startsWith(OCEAN_REF_PREFIX) ? picked.tariffRef : null;
+  const description = `${s.code} – ${s.name}`;
+  return (quote.buyingLines ?? []).some(
+    (l) =>
+      l !== picked &&
+      l.tariffRef?.startsWith(OCEAN_REF_PREFIX) &&
+      l.tariffRef !== replaced &&
+      l.unit === SURCHARGE_UNIT[s.basis] &&
+      l.description === description &&
+      (offer.supplierCustomerId ? l.supplierCustomerId === offer.supplierCustomerId : l.supplier === offer.supplierName),
+  );
 }
 
 /**

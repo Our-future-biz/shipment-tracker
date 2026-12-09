@@ -116,7 +116,7 @@ export const DiscountDialog = ({ quote, sheet, live, floor, onApply, onClose }: 
             <tbody>
               {charges.map((c) => {
                 const percent = Number(percents[c.key]) || 0;
-                const per = c.perContainer ? " / ctr" : "";
+                const per = c.per ? ` / ${c.per}` : "";
                 return (
                   <tr key={c.key}>
                     <td className={LINE_TD_CLASS}>

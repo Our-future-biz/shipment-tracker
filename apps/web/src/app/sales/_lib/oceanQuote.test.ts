@@ -179,6 +179,22 @@ describe("withOceanOffer", () => {
     expect(again.lines[1]!.tariffRef).toBe("ocean:version-1:rate-2");
   });
 
+  it("charges a surcharge per B/L once when the same shipping line prices the other containers on another line", () => {
+    const first = withOceanOffer([freightLine, { ...freightLine, pairId: "p2" }], 0, offer(), route, QUOTE);
+    const quote = { ...QUOTE, buyingLines: first.lines };
+    const second = withOceanOffer(first.lines, first.lines.length - 1, offer({ rateId: "rate-2" }), route, quote);
+    const ams = second.lines.filter((l) => l.unit === "B/L");
+    expect(ams).toHaveLength(1);
+    // Per TEU it is charged for the containers of each pick.
+    expect(second.lines.filter((l) => l.description?.startsWith("EBS"))).toHaveLength(2);
+    // Another shipping line has its own B/L.
+    const other = withOceanOffer(first.lines, first.lines.length - 1, offer({ rateId: "rate-3", supplierCustomerId: "msc", supplierName: "MSC" }), route, quote);
+    expect(other.lines.filter((l) => l.unit === "B/L")).toHaveLength(2);
+    // Picking again on the first line replaces its B/L charge rather than counting it as charged.
+    const again = withOceanOffer(first.lines, 0, offer({ rateId: "rate-4" }), route, quote);
+    expect(again.lines.filter((l) => l.unit === "B/L")).toHaveLength(1);
+  });
+
   it("keeps the tariff's last valid day on the freight and every surcharge, and none from an earlier pick of an open tariff", () => {
     const pick = withOceanOffer([freightLine], 0, offer({ validTo: "2026-11-30" }), route, QUOTE);
     expect(pick.lines.map((l) => l.tariffValidTo)).toEqual(["2026-11-30", "2026-11-30", "2026-11-30", "2026-11-30"]);

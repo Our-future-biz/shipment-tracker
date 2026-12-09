@@ -61,9 +61,9 @@ const typed = (): SalesQuoteData => ({
 describe("charges a discount can be put on", () => {
   it("lists a Sea FCL quote's charges by block, per container, as they sell now", () => {
     const charges = discountCharges(fcl(), SHEET);
-    expect(charges.map((c) => [c.key, c.group, c.amount, c.perContainer])).toEqual([
-      ["fcl:0", "20' DC", 1200, true],
-      ["fcl:1", "Per shipment", 100, false],
+    expect(charges.map((c) => [c.key, c.group, c.amount, c.per])).toEqual([
+      ["fcl:0", "20' DC", 1200, "ctr"],
+      ["fcl:1", "Per shipment", 100, ""],
     ]);
   });
 
@@ -128,6 +128,28 @@ describe("the discount on a typed quote", () => {
     expect(line!.unitPrice).toBe(90);
     expect(line!.qty).toBe(4);
     expect(line!.amount).toBe(360);
+  });
+});
+
+describe("a lump sum that says how it was counted", () => {
+  it("has its unit price lowered with its amount", () => {
+    const quote = typed();
+    quote.sellingLines = [{ type: "AMS", description: "AMS", currency: "USD", basis: "lumpsum", qty: 2, unit: "B/L", unitPrice: 25, amount: 50 }];
+    const [line] = discountPatch(quote, { "sell:0": 10 }, SHEET)!.sellingLines!;
+    expect([line!.amount, line!.qty, line!.unitPrice]).toEqual([45, 2, 22.5]);
+  });
+
+  it("is listed for its whole amount, and a line priced per unit for its rate", () => {
+    const quote = typed();
+    quote.containers = [{ qty: 4, type: "20' DC" }];
+    quote.sellingLines = [
+      { type: "AMS", description: "AMS", currency: "USD", basis: "lumpsum", qty: 2, unit: "B/L", unitPrice: 25, amount: 50 },
+      { type: "Haulage", description: "Haulage", currency: "USD", basis: "container", qty: 4, unit: "20' DC", unitPrice: 100, amount: 400 },
+    ];
+    expect(discountCharges(quote, SHEET).map((c) => [c.amount, c.per])).toEqual([
+      [50, ""],
+      [100, "20' DC"],
+    ]);
   });
 });
 
