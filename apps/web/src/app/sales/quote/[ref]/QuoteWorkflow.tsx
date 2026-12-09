@@ -20,6 +20,7 @@ import {
   ImportOutlined,
   MailOutlined,
   MessageOutlined,
+  PercentageOutlined,
   PlusOutlined,
   TagsOutlined,
 } from "@ant-design/icons";
@@ -78,7 +79,8 @@ import { useQuoteOrigin } from "../../_lib/useQuoteOrigin";
 import { printQuote } from "../../_lib/printQuote";
 import { transitionRequest, type StatusChange } from "../../_lib/statusChange";
 import { salesSettingsHref } from "../../_lib/tabs";
-import { isRoadQuote, lineTariffTag, roadInputDefaults, roadInputProblems, sideOverridden, type LineTariffTag, type RatePick } from "../../_lib/roadQuote";
+import { floorText, isRoadQuote, lineTariffTag, roadInputDefaults, roadInputProblems, shownMarginState, sideOverridden, type LineTariffTag, type RatePick } from "../../_lib/roadQuote";
+import { discountPatch, type DiscountPercents } from "../../_lib/discount";
 import { formatAmount as formatMoney } from "@/lib/money";
 import { CustomerLink } from "../../_components/CustomerLink";
 import { CreditWarning } from "@/components/finance/CreditWarning";
@@ -180,6 +182,7 @@ import {
 import { QuoteMarginPanel } from "./_components/QuoteMarginPanel";
 import { QuoteMarginApproveDialog } from "./_components/QuoteMarginApproveDialog";
 import { AskMarginApprovalDialog } from "./_components/AskMarginApprovalDialog";
+import { DiscountDialog, discountNote } from "./_components/DiscountDialog";
 import { QuoteShipmentsDialog } from "./_components/QuoteShipmentsDialog";
 import { QuotePriceTile } from "./_components/QuotePriceTile";
 import { useQuoteShipments } from "@/hooks/useQuoteShipments";
@@ -337,7 +340,7 @@ export function QuoteWorkflow() {
   const [overweightAsk, setOverweightAsk] = useState<{ to?: SectionKey; save?: boolean; removing?: number } | null>(null);
   const [feeChange, setFeeChange] = useState<{ index: number; amount: number; before: number; currency: string; reason?: string; removing?: LineSide } | null>(null);
   const [modal, setModal] = useState<
-    null | "import" | "copyQuote" | "copyShipment" | "duplicate" | "preview" | "email" | "delete" | "replaceSelling" | "allIn" | "closeQuote" | "revise" | "roadPrice" | "approveMargin" | "askMargin" | "shipments" | "history"
+    null | "import" | "copyQuote" | "copyShipment" | "duplicate" | "preview" | "email" | "delete" | "replaceSelling" | "allIn" | "closeQuote" | "revise" | "discountStart" | "discount" | "roadPrice" | "approveMargin" | "askMargin" | "shipments" | "history"
   >(null);
   // The template chosen under Shipping terms while the user is asked whether its text may replace
   // what the quote says; null when no question is open.
@@ -600,6 +603,17 @@ export function QuoteWorkflow() {
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   }, [searchParams, router, pathname]);
 
+  // A requote after feedback arrives with ?discount=1: its Discount window opens once the revision
+  // is loaded and open to change; the address is cleaned either way.
+  useEffect(() => {
+    if (!searchParams.get("discount") || !quote) return;
+    if (exportClosesQuote(quote.status)) setModal("discount");
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("discount");
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }, [searchParams, quote, router, pathname]);
+
   // Sibling variants of the same enquiry (base ref + its -2/-3 duplicates).
   // The active quote uses the live draft so the preview always shows fresh data.
   const family = useMemo(
@@ -744,7 +758,7 @@ export function QuoteWorkflow() {
   // by the email dialog, which stays open for it.
   // Revise: the server makes the revision, a new quote QCZ…-R1 with this one's content, and this
   // quote becomes Replaced. The page then goes to the revision, where prices can be changed.
-  const reviseQuote = async () => {
+  const reviseQuote = async ({ thenDiscount = false } = {}) => {
     let revision: string | null = null;
     const refused = await act(async (expectedDataVersion) => {
       // The status this page shows: a quote made Won meanwhile (a colleague's shipment) is not revised.
@@ -759,9 +773,45 @@ export function QuoteWorkflow() {
       // The quote's loading plans went to the revision with it: the plan lists read them again.
       void markLoadingPlansStale(queryClient);
       toast.success(`${ref} revised as ${revision}`);
-      router.push(hrefOf(revision));
+      // A requote after feedback opens its Discount window on the revision.
+      const to = hrefOf(revision);
+      router.push(thenDiscount ? `${to}${to.includes("?") ? "&" : "?"}discount=1` : to);
     }
     return null;
+  };
+  // Discount after feedback: the percentages go onto the selling charges like any edit, are saved,
+  // and the server's verdict on the margin decides what follows - within the guardrails the prices
+  // are ready, below them the question goes to a manager at once (the same one "Ask for approval"
+  // sends). Resolves with why nothing was done, or what came of it.
+  const applyDiscount = async (
+    percents: DiscountPercents,
+    charges: Parameters<typeof discountNote>[1],
+    ask: { reason: string; note: string },
+  ): Promise<{ refused: string } | { outcome: string }> => {
+    const patch = discountPatch(draft, percents, exchange.rates, exchange);
+    if (!patch) return { refused: "A rate this quote needs is missing, so the discount can't be worked out" };
+    set(patch);
+    const saved = await saveNow();
+    if (saved.problem) return { refused: `The discount was not saved - ${saved.problem.reason}` };
+    let margin: Awaited<ReturnType<typeof api.quotes.salesQuoteGet>>["quote"]["roadMargin"];
+    try {
+      margin = (await api.quotes.salesQuoteGet(ref)).quote.roadMargin;
+    } catch (err) {
+      toast.warning(`${ref} - discount saved, but its margin could not be read: ${apiErrorMessage(err)}`);
+      return { outcome: "saved" };
+    }
+    if (!margin || margin.problem || shownMarginState(margin) !== "needsApproval") {
+      toast.success(`${ref} - discount applied, the margin is within the guardrails`);
+      return { outcome: "within" };
+    }
+    try {
+      await marginAsk.ask.mutateAsync({ reason: ask.reason, note: discountNote(ask.note, charges, percents) });
+      toast.success(`${ref} - discount applied; the margin is below the floor, so a manager was asked to approve it`);
+      return { outcome: "asked" };
+    } catch (err) {
+      toast.warning(`${ref} - discount applied, below the margin floor, but the manager could not be asked: ${apiErrorMessage(err)}. Use Ask for approval on the margin panel.`);
+      return { outcome: "not asked" };
+    }
   };
   const markSent = async () => {
     const refused = await changeStatus({ status: "quoted" });
@@ -2059,6 +2109,12 @@ export function QuoteWorkflow() {
                   Revise
                 </ToolbarButton>
               )}
+              {/* After the customer's feedback: requote with a percentage off each charge, as a revision. */}
+              {quote.allowedTransitions.includes("revised") && quote.effectiveStatus === "feedback" && (
+                <ToolbarButton icon={<PercentageOutlined />} onClick={() => setModal("discountStart")}>
+                  Discount
+                </ToolbarButton>
+              )}
               {/* Books a shipment from the quote: the first one, or another beside those booked. A
                   shipment is made from an open, expired or Won quote, and makes it Won; not from a
                   Lost or Replaced one - said by the status the pill shows. */}
@@ -2465,6 +2521,33 @@ export function QuoteWorkflow() {
               : `${ref} stays as it was sent and becomes Replaced. Its revision - a new quote with the same content and the next free revision number of ${revisionRoot(ref)} (-R1, -R2, ...) - opens, ready for new prices. Revise it?`
           }
           confirmLabel="Revise"
+        />
+      )}
+      {modal === "discountStart" && (
+        <ConfirmModal
+          open
+          onClose={() => setModal(null)}
+          onConfirm={async () => {
+            setRevising(true);
+            const refused = await reviseQuote({ thenDiscount: true });
+            setRevising(false);
+            if (refused) toast.error(`${ref} - ${refused}`);
+            setModal(null);
+          }}
+          loading={revising}
+          title="Offer a discount?"
+          description={`${ref} stays as it was sent and becomes Replaced. Its revision (the next -R of ${revisionRoot(ref)}) opens with the same prices, and you choose how many percent each charge comes down. Within the margin guardrails the new prices are ready at once; below them a manager is asked to approve them. Offer a discount?`}
+          confirmLabel="Yes, discount"
+        />
+      )}
+      {modal === "discount" && (
+        <DiscountDialog
+          quote={draft}
+          sheet={exchange.rates}
+          live={exchange}
+          floor={roadMargin ? floorText(roadMargin) : ""}
+          onApply={applyDiscount}
+          onClose={() => setModal(null)}
         />
       )}
       {modal === "closeQuote" && (
