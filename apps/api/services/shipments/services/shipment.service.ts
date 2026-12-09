@@ -69,7 +69,7 @@ import { bookedDimensionsFromQuote } from "../lib/bookedDimensions";
 import { jobPortText } from "../lib/jobPorts";
 import { changesTaxDate } from "../lib/taxDate";
 import { masterJobNumberFor } from "../lib/masterJobNumber";
-import { houseLoadTypeProblem } from "../lib/masterJobKind";
+import { houseLoadTypeProblem, houseModeProblem } from "../lib/masterJobKind";
 import { customsOfficeForProcedure, customsOfficeLockRefusal, customsOfficeRefusal } from "../lib/customsOffice";
 import {
   approvedByLockRefusal,
@@ -1649,6 +1649,7 @@ class ShipmentService {
     if (role !== undefined && !isDetailsManager(role)) await this.assertInvoicedJobRules(id, role, existing, shipmentData);
     assertBlDates(shipmentData, existing);
     await this.assertLoadTypeFitsMasterJob(existing, shipmentData);
+    await this.assertModeFitsMasterJob(existing, shipmentData);
     if (role !== undefined) assertWarehouseDates(existing, shipmentData, role);
     // The switch-over's fence: a job whose warehouse work is in Warehouse Concept has its dates set at the gate there.
     if (role !== undefined && changesWarehouseDates(existing, shipmentData as Record<string, unknown>) && (await this.isSwitchedJob(id))) {
@@ -2504,6 +2505,19 @@ class ShipmentService {
     if (!masterJob) return;
     const others = (await shipmentRepository.findByMasterJobId(masterJob.id, existing.companyId)).filter((h) => h.id !== existing.id);
     const problem = houseLoadTypeProblem({ jobNumber: existing.jobNumber, loadType: next }, masterJob, others);
+    if (problem) throw APIError.failedPrecondition(problem);
+  }
+
+  // A shipment on a master job keeps the master job's freight mode (lib/masterJobKind houseModeProblem):
+  // a sea LCL job on a master job of sea shipments can't become rail while it is there.
+  private async assertModeFitsMasterJob(existing: ShipmentRecord, shipmentData: Partial<NewShipmentRecord>): Promise<void> {
+    if (!("freightMode" in shipmentData) || !existing.masterJobId) return;
+    const next = shipmentData.freightMode ?? null;
+    if ((next ?? "").trim().toLowerCase() === (existing.freightMode ?? "").trim().toLowerCase()) return;
+    const masterJob = await masterJobRepository.getByIdForCompany(existing.masterJobId, existing.companyId);
+    if (!masterJob) return;
+    const others = (await shipmentRepository.findByMasterJobId(masterJob.id, existing.companyId)).filter((h) => h.id !== existing.id);
+    const problem = houseModeProblem({ jobNumber: existing.jobNumber, loadType: existing.loadType, freightMode: next }, masterJob, others);
     if (problem) throw APIError.failedPrecondition(problem);
   }
 

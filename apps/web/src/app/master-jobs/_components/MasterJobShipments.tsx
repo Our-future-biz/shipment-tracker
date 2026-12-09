@@ -13,8 +13,8 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { useColumnWidths } from "@/hooks/useColumnWidths";
 import { ResizableTh } from "@/components/ResizableTh";
 import { canChangeShipmentDetails } from "@/lib/shipmentEditRule";
-import { masterJobKindOf, shipmentFits } from "@/lib/masterJobKind";
-import { loadTypeLabel } from "@/lib/enums";
+import { masterJobKindOf, masterJobModeKindOf, shipmentFits, shipmentModeFits } from "@/lib/masterJobKind";
+import { CANCELLED_STATUS, loadTypeLabel } from "@/lib/enums";
 import { kindShipments, masterJobModeOf } from "../_lib/masterJobWords";
 import { LINK_REFUSED_HINT, linkedCount } from "@/app/shipments/_components/MasterJobDialog";
 import type { MasterJobItem, MasterJobShipmentItem } from "@/hooks/useMasterJobs";
@@ -318,6 +318,7 @@ function LinkShipmentsModal({ open, masterJob, linked, onClose, onLink }: LinkSh
   // The Load Type of each ticked shipment, kept through a new search: a master job with no Load Type
   // yet takes the first ticked one's, so two fillings are never linked together.
   const [pickedLoadTypes, setPickedLoadTypes] = useState<Record<string, string>>({});
+  const [pickedModes, setPickedModes] = useState<Record<string, string>>({});
   const [linking, setLinking] = useState(false);
   const search = useDebounced(query, 300);
 
@@ -338,7 +339,13 @@ function LinkShipmentsModal({ open, masterJob, linked, onClose, onLink }: LinkSh
   const kind = masterJobKindOf(masterJob.loadType, [...linked, ...selected.map((id) => ({ loadType: pickedLoadTypes[id] }))]);
   // As the screen names it: an air Full Load is a Single Shipment (lib/enums).
   const kindLabel = kind && kind !== "mixed" ? loadTypeLabel(kind, masterJobModeOf(masterJob)) : "";
-  const fits = (s: (typeof candidates)[number]) => selected.includes(s.id) || shipmentFits(kind, s);
+  // ... and of its freight mode: its own, else that of the shipments on it and of those ticked (cancelled ones say nothing).
+  const modeKind = masterJobModeKindOf(masterJob.freightMode, [
+    ...linked.filter((h) => h.status !== CANCELLED_STATUS),
+    ...selected.map((id) => ({ freightMode: pickedModes[id] })),
+  ]);
+  const modeFits = (s: (typeof candidates)[number]) => selected.includes(s.id) || shipmentModeFits(modeKind, s);
+  const fits = (s: (typeof candidates)[number]) => selected.includes(s.id) || (shipmentFits(kind, s) && shipmentModeFits(modeKind, s));
   const mayLink = (s: (typeof candidates)[number]) => canChangeShipmentDetails(user, s) && fits(s);
 
   // A tick stays through a new search, so shipments found by different searches link together.
@@ -346,12 +353,14 @@ function LinkShipmentsModal({ open, masterJob, linked, onClose, onLink }: LinkSh
     if (!mayLink(s)) return;
     setSelected((prev) => (prev.includes(s.id) ? prev.filter((id) => id !== s.id) : [...prev, s.id]));
     setPickedLoadTypes((prev) => ({ ...prev, [s.id]: s.loadType ?? "" }));
+    setPickedModes((prev) => ({ ...prev, [s.id]: s.freightMode ?? "" }));
   };
 
   const handleClose = () => {
     setQuery("");
     setSelected([]);
     setPickedLoadTypes({});
+    setPickedModes({});
     onClose();
   };
 
@@ -396,6 +405,11 @@ function LinkShipmentsModal({ open, masterJob, linked, onClose, onLink }: LinkSh
             : kind
               ? ` Only ${kindShipments(kindLabel)} can go on it.`
               : ""}
+          {modeKind === "mixed"
+            ? " Its shipments go by different freight modes: only shipments without a Freight Mode can go on it."
+            : modeKind
+              ? ` Only ${modeKind} shipments can go on it.`
+              : ""}
         </p>
         <Input
           autoFocus
@@ -428,6 +442,10 @@ function LinkShipmentsModal({ open, masterJob, linked, onClose, onLink }: LinkSh
                 const misfit = !fits(s);
                 const lockReason = !misfit
                   ? LINK_REFUSED_HINT
+                  : !modeFits(s)
+                    ? modeKind === "mixed"
+                      ? `${masterJob.mczNumber} already holds shipments of different freight modes: it takes no more until those that don't belong are taken off`
+                      : `${s.jobNumber} is ${s.freightMode}: ${masterJob.mczNumber} takes ${modeKind} shipments only`
                   : kind === "mixed"
                     ? `${masterJob.mczNumber} already holds shipments of different Load Types: it takes no more until those that don't belong are taken off`
                     : `${s.jobNumber} is ${loadTypeLabel(s.loadType, s.freightMode)}: ${masterJob.mczNumber} takes ${kindShipments(kindLabel)} only`;

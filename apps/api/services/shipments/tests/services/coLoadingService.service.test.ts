@@ -6,6 +6,9 @@ vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
 vi.mock("../../repositories/coLoadingService.repository", () => ({ coLoadingServiceRepository: repo }));
 vi.mock("../../repositories/coLoadingSetting.repository", () => ({ coLoadingSettingRepository: settings }));
+// What a service's sailings are decides whether its lane may change on an edit (update).
+const sailingRepo = vi.hoisted(() => ({ listByService: vi.fn(async () => [] as unknown[]) }));
+vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: sailingRepo }));
 
 import { coLoadingServiceService as service } from "../../services/coLoadingService.service";
 

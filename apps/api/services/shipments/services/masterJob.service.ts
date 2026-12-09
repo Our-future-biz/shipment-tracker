@@ -15,7 +15,7 @@ import { shipmentService, type ShipmentUpdateData } from "./shipment.service";
 import { houseCargo, isValidContainerNumber, normalizeContainerNumber } from "../lib/cargoProjection";
 import { cargoItemRepository } from "../repositories/cargoItem.repository";
 import { masterJobNumberFor } from "../lib/masterJobNumber";
-import { linkKindProblem, loadTypeKindProblem, loadTypesOf, masterJobMode } from "../lib/masterJobKind";
+import { linkKindProblem, linkModeProblem, loadTypeKindProblem, loadTypesOf, masterJobMode, masterModeProblem } from "../lib/masterJobKind";
 import { masterJobHouseKindsRepository } from "../repositories/masterJobHouseKinds.repository";
 import { changesTaxDate } from "../lib/taxDate";
 import {
@@ -370,6 +370,11 @@ class MasterJobService {
         ? loadTypeKindProblem(existing.mczNumber, data.loadType, houses, masterJobMode(data.freightMode ?? existing.freightMode, houses))
         : null;
     if (kindProblem) throw APIError.failedPrecondition(kindProblem);
+    // Its Freight Mode set or changed: no shipment on it of another mode (lib/masterJobKind masterModeProblem).
+    const modeChanged = data.freightMode !== undefined && (data.freightMode ?? "").trim().toLowerCase() !== (existing.freightMode ?? "").trim().toLowerCase();
+    const modeHouses = modeChanged ? (houses.length ? houses : await shipmentRepository.findByMasterJobId(id, companyId)) : [];
+    const modeProblem = modeChanged ? masterModeProblem(existing.mczNumber, data.freightMode, modeHouses) : null;
+    if (modeProblem) throw APIError.failedPrecondition(modeProblem);
     const locked = await this.invoicedTaxDateChanges(houses, synced);
     if (locked.length > 0) {
       throw APIError.failedPrecondition(
@@ -529,7 +534,8 @@ class MasterJobService {
     if (!masterJob) return;
     const linking = new Set(shipments.map((s) => s.id));
     const houses = (await shipmentRepository.findByMasterJobId(masterJob.id, companyId)).filter((h) => !linking.has(h.id));
-    const problem = linkKindProblem(masterJob, houses, shipments);
+    // ... and of its freight mode: no rail job among sea LCL ones.
+    const problem = linkKindProblem(masterJob, houses, shipments) ?? linkModeProblem(masterJob, houses, shipments);
     if (problem) throw APIError.failedPrecondition(problem);
   }
 

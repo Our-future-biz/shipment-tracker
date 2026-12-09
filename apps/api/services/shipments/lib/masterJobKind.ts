@@ -118,6 +118,63 @@ export function linkKindProblem(masterJob: KindedMasterJob, houses: readonly Kin
   return null;
 }
 
+// Which freight mode a master job takes (owner decision, 9 Dec 2026): only shipments of one mode go on
+// it - a rail Consolidation never goes on a master job of sea LCL shipments, though both are
+// Consolidations. Its mode is its own Freight Mode, else the one its going shipments share
+// (masterJobMode); a shipment without a Freight Mode fits any, as one without a Load Type does.
+const going = (houses: readonly KindedShipment[]) => houses.filter((h) => (h.status ?? "").trim() !== CANCELLED_STATUS);
+
+/**
+ * Why these shipments can't go on the master job by their freight mode, or null when they all may.
+ * `houses`: those on it already. Shipments linked together must share a mode too, so a master job
+ * with none yet never gets two.
+ */
+export function linkModeProblem(masterJob: KindedMasterJob, houses: readonly KindedShipment[], shipments: readonly KindedShipment[]): string | null {
+  const own = (masterJob.freightMode ?? "").trim();
+  const onIt = going(houses);
+  // A master job of no mode whose shipments already go by several (linked before this rule) takes none of a mode.
+  const modes = own ? [own] : [...new Set(onIt.map((h) => (h.freightMode ?? "").trim()).filter(Boolean).map((m) => m.toLowerCase()))];
+  const typed = shipments.find((s) => (s.freightMode ?? "").trim());
+  if (!own && modes.length > 1 && typed) {
+    return `${typed.jobNumber} can't go on ${masterJob.mczNumber}: it already holds shipments of different freight modes - take off those that don't belong first`;
+  }
+  const taken = [...onIt];
+  for (const shipment of shipments) {
+    const mode = (shipment.freightMode ?? "").trim();
+    const its = masterJobMode(masterJob.freightMode, taken);
+    if (mode && its && !sameKind(mode, its)) {
+      const why = own ? `${masterJob.mczNumber} is a ${its} master job` : `${masterJob.mczNumber} holds ${its} shipments`;
+      return `${shipment.jobNumber} is ${mode} and can't go on ${masterJob.mczNumber}: ${why} - a shipment goes only on a master job of its own freight mode`;
+    }
+    taken.push(shipment);
+  }
+  return null;
+}
+
+/**
+ * Why the master job can't take this Freight Mode, or null: a going shipment on it of another mode
+ * would no longer belong. Asked when its Freight Mode is set or changed.
+ */
+export function masterModeProblem(mczNumber: string, freightMode: string | null | undefined, houses: readonly KindedShipment[]): string | null {
+  const wanted = (freightMode ?? "").trim();
+  if (!wanted) return null;
+  const other = going(houses).filter((h) => (h.freightMode ?? "").trim() && !sameKind((h.freightMode ?? "").trim(), wanted));
+  if (!other.length) return null;
+  const jobs = other.map((h) => h.jobNumber).join(", ");
+  return `${mczNumber} can't become ${wanted}: ${jobs} on it ${other.length === 1 ? "is" : "are"} ${other[0]!.freightMode?.trim()}${other.length > 1 ? " or another mode" : ""} - take ${other.length === 1 ? "it" : "them"} off the master job first.`;
+}
+
+/**
+ * Why a shipment on a master job can't change to this Freight Mode, or null: it must stay of the
+ * master job's mode. `others`: the other shipments on the master job.
+ */
+export function houseModeProblem(shipment: KindedShipment, masterJob: KindedMasterJob, others: readonly KindedShipment[]): string | null {
+  const wanted = (shipment.freightMode ?? "").trim();
+  const its = masterJobMode(masterJob.freightMode, others);
+  if (!wanted || !its || sameKind(wanted, its)) return null;
+  return `${shipment.jobNumber} is on ${masterJob.mczNumber}, a ${its} master job, so its Freight Mode stays ${its} - take it off the master job first`;
+}
+
 /**
  * Why the master job can't take this Load Type (set for the first time), or null: a shipment on it
  * with another Load Type would be turned into this one. `freightMode`: the master job's.

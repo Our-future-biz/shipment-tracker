@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { kindFits, loadTypesOf, masterJobKindOf, shipmentFits } from "./masterJobKind";
+import { kindFits, loadTypesOf, masterJobKindOf, masterJobModeKindOf, shipmentFits, shipmentModeFits } from "./masterJobKind";
 
 describe("master job filling", () => {
   it("lists the distinct Load Types of shipments, without blanks or repeats", () => {
@@ -34,5 +34,22 @@ describe("master job filling", () => {
     expect(shipmentFits("Full Load", { loadType: "" })).toBe(true);
     expect(shipmentFits("Full Load", { loadType: "Consolidation" })).toBe(false);
     expect(shipmentFits(null, { loadType: "Consolidation" })).toBe(true);
+  });
+});
+
+describe("a master job's freight mode, as Link shipments offers them", () => {
+  it("is its own Freight Mode, else its shipments' one, mixed when they hold several", () => {
+    expect(masterJobModeKindOf("Sea Freight", [{ freightMode: "Rail Freight" }])).toBe("Sea Freight");
+    expect(masterJobModeKindOf("", [{ freightMode: "Sea Freight" }, { freightMode: "sea freight" }, { freightMode: "" }])).toBe("Sea Freight");
+    expect(masterJobModeKindOf(null, [{ freightMode: "Sea Freight" }, { freightMode: "Rail Freight" }])).toBe("mixed");
+    expect(masterJobModeKindOf(null, [])).toBeNull();
+  });
+
+  it("offers only shipments of that mode, or without one", () => {
+    expect(shipmentModeFits("Sea Freight", { freightMode: "Rail Freight" })).toBe(false);
+    expect(shipmentModeFits("Sea Freight", { freightMode: "SEA FREIGHT" })).toBe(true);
+    expect(shipmentModeFits("Sea Freight", { freightMode: null })).toBe(true);
+    expect(shipmentModeFits(null, { freightMode: "Rail Freight" })).toBe(true);
+    expect(shipmentModeFits("mixed", { freightMode: "Sea Freight" })).toBe(false);
   });
 });

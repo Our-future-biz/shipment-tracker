@@ -41,3 +41,26 @@ export function shipmentFits(kind: string | "mixed" | null, shipment: Kinded): b
   if (kind === "mixed") return !own;
   return !kind || !own || same(own, kind);
 }
+
+// Only shipments of one freight mode go on a master job (owner decision, 9 Dec 2026): a rail
+// Consolidation never joins sea LCL ones. Its mode is its own Freight Mode, else its shipments' one;
+// a shipment without a Freight Mode fits any. The server holds the rule (shipments lib/masterJobKind).
+
+/** The mode a master job takes: its own, else the one of these shipments; "mixed" when they hold several; null when none says. */
+export function masterJobModeKindOf(masterMode: string | null | undefined, houses: readonly { freightMode?: string | null }[]): string | "mixed" | null {
+  const own = filled(masterMode);
+  if (own) return own;
+  const modes: string[] = [];
+  for (const h of houses) {
+    const m = filled(h.freightMode);
+    if (m && !modes.some((x) => same(x, m))) modes.push(m);
+  }
+  return modes.length > 1 ? "mixed" : (modes[0] ?? null);
+}
+
+/** Whether one shipment fits a master job of this mode: one without a Freight Mode fits any. */
+export function shipmentModeFits(mode: string | "mixed" | null, shipment: { freightMode?: string | null }): boolean {
+  const own = filled(shipment.freightMode);
+  if (!own || !mode) return true;
+  return mode !== "mixed" && same(own, mode);
+}

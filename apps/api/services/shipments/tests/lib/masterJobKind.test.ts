@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { houseLoadTypeProblem, kindShipments, linkKindProblem, loadTypeKindProblem, loadTypesOf, masterJobKind, masterJobMode } from "../../lib/masterJobKind";
+import { houseLoadTypeProblem, houseModeProblem, kindShipments, linkModeProblem, masterModeProblem, linkKindProblem, loadTypeKindProblem, loadTypesOf, masterJobKind, masterJobMode } from "../../lib/masterJobKind";
 
 const consol = { mczNumber: "MCZCONSOL00000003", loadType: "Consolidation" };
 const full = { mczNumber: "MCZFULL00000006", loadType: "Full Load" };
@@ -157,5 +157,38 @@ describe("the master job's words by its mode (n31)", () => {
     const noMode = { mczNumber: "MCZFULL00000010", loadType: "Full Load", freightMode: "" };
     const airHouse = { jobNumber: "CZAIR00000021", loadType: "Full Load", freightMode: "Air Freight" };
     expect(houseLoadTypeProblem({ ...airConsol, freightMode: "Air Freight" }, noMode, [airHouse])).toMatch(/a Single Shipment master job/);
+  });
+});
+
+describe("a master job takes shipments of one freight mode", () => {
+  const sea = (jobNumber: string, extra = {}) => ({ jobNumber, loadType: "Consolidation", freightMode: "Sea Freight", ...extra });
+  const rail = { jobNumber: "CZRAIL00000005", loadType: "Consolidation", freightMode: "Rail Freight" };
+  const seaMaster = { ...consol, freightMode: "Sea Freight" };
+
+  it("refuses a rail Consolidation on a sea master job, or among its sea shipments", () => {
+    expect(linkModeProblem(seaMaster, [], [rail])).toMatch(/CZRAIL00000005 is Rail Freight and can't go on MCZCONSOL00000003: MCZCONSOL00000003 is a Sea Freight master job/);
+    expect(linkModeProblem(consol, [sea("CZLCL00000089")], [rail])).toMatch(/holds Sea Freight shipments/);
+  });
+
+  it("refuses two modes linked together onto a master job with none yet", () => {
+    expect(linkModeProblem(plain, [], [sea("CZLCL00000083"), rail])).toMatch(/CZRAIL00000005 is Rail Freight/);
+  });
+
+  it("takes the same mode, a shipment without one, and ignores cancelled shipments on it", () => {
+    expect(linkModeProblem(seaMaster, [sea("CZLCL00000089")], [sea("CZLCL00000084")])).toBeNull();
+    expect(linkModeProblem(seaMaster, [], [{ ...blank, freightMode: null }])).toBeNull();
+    expect(linkModeProblem(consol, [{ ...rail, status: "Cancelled Shipment" }], [sea("CZLCL00000084")])).toBeNull();
+    expect(linkModeProblem({ ...seaMaster, freightMode: "sea freight" }, [], [sea("CZLCL00000084")])).toBeNull();
+  });
+
+  it("refuses a master job already holding two modes", () => {
+    expect(linkModeProblem(plain, [sea("CZLCL00000089"), rail], [sea("CZLCL00000084")])).toMatch(/different freight modes/);
+  });
+
+  it("keeps a master job's and its shipments' modes together afterwards", () => {
+    expect(masterModeProblem("MCZCONSOL00000003", "Rail Freight", [sea("CZLCL00000089")])).toMatch(/can't become Rail Freight: CZLCL00000089 on it is Sea Freight/);
+    expect(masterModeProblem("MCZCONSOL00000003", "Sea Freight", [sea("CZLCL00000089")])).toBeNull();
+    expect(houseModeProblem({ ...sea("CZLCL00000089"), freightMode: "Rail Freight" }, seaMaster, [])).toMatch(/Freight Mode stays Sea Freight/);
+    expect(houseModeProblem(sea("CZLCL00000089"), consol, [sea("CZLCL00000084")])).toBeNull();
   });
 });

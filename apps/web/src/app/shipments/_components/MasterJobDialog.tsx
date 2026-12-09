@@ -16,8 +16,8 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDate } from "@/lib/date";
 import { placeCodeOf } from "@/lib/places";
 import { canChangeShipmentDetails } from "@/lib/shipmentEditRule";
-import { kindFits, loadTypesOf, masterJobKindOf, shipmentFits } from "@/lib/masterJobKind";
-import { loadTypeLabel } from "@/lib/enums";
+import { kindFits, loadTypesOf, masterJobKindOf, masterJobModeKindOf, shipmentFits, shipmentModeFits } from "@/lib/masterJobKind";
+import { CANCELLED_STATUS, loadTypeLabel } from "@/lib/enums";
 import { kindShipments, masterJobModeOf } from "@/app/master-jobs/_lib/masterJobWords";
 import { EMPTY_STATE, HINT, LABEL_TEXT, MODAL_TITLE, REF, TD } from "@/styles/ui";
 
@@ -149,10 +149,20 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, onLink, initi
   // Each master job named by its own mode (n31): its Freight Mode, else its shipments' one.
   const modeByMcz = useMemo(() => new Map(masterJobs.map((m) => [m.mczNumber, masterJobModeOf(m)])), [masterJobs]);
   const selectedKind = mode === "existing" && selectedExistingMCZ ? (kindByMcz.get(selectedExistingMCZ) ?? null) : null;
+  // ... and only of its freight mode (owner decision, 9 Dec 2026): its Freight Mode, else that of its shipments.
+  const freightByMcz = useMemo(() => {
+    const houses = new Map<string, { freightMode?: string | null }[]>();
+    for (const s of shipments) if (s.masterJobMczNumber && s.status !== CANCELLED_STATUS) houses.set(s.masterJobMczNumber, [...(houses.get(s.masterJobMczNumber) ?? []), s]);
+    const modes = new Map<string, string | "mixed" | null>();
+    for (const [mcz, on] of houses) modes.set(mcz, masterJobModeKindOf(null, on));
+    for (const m of masterJobs) modes.set(m.mczNumber, masterJobModeKindOf(m.freightMode || m.houseFreightMode, houses.get(m.mczNumber) ?? []));
+    return modes;
+  }, [shipments, masterJobs]);
+  const selectedFreight = mode === "existing" && selectedExistingMCZ ? (freightByMcz.get(selectedExistingMCZ) ?? null) : null;
 
   const filteredShipments = useMemo(() => shipmentsOffered(shipments, search, onlyIds), [shipments, search, onlyIds]);
   // Shipments of another filling than the master job picked are shown, not linked.
-  const misfitIds = useMemo(() => new Set(filteredShipments.filter((s) => !shipmentFits(selectedKind, s)).map((s) => s.id)), [filteredShipments, selectedKind]);
+  const misfitIds = useMemo(() => new Set(filteredShipments.filter((s) => !shipmentFits(selectedKind, s) || !shipmentModeFits(selectedFreight, s)).map((s) => s.id)), [filteredShipments, selectedKind, selectedFreight]);
   const blockedIds = useMemo(() => new Set([...lockedIds, ...misfitIds]), [lockedIds, misfitIds]);
   // What is listed is what goes, when the grid chose them.
   const chosen = chosenIds(selected, blockedIds, onlyIds ? filteredShipments : undefined);
@@ -163,12 +173,13 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, onLink, initi
   // Load Types are named by freight mode, as every other screen does: an air Full Load reads "Single Shipment".
   const chosenMode = shipments.find((s) => chosen.includes(s.id))?.freightMode ?? null;
   const kindLabel = (kind: string | null | undefined, mcz?: string) => loadTypeLabel(kind, (mcz && modeByMcz.get(mcz)) || chosenMode);
-  // Shipments of two fillings never go on one master job together.
-  const mixed = chosenKinds.length > 1;
+  // Shipments of two fillings, or of two freight modes, never go on one master job together.
+  const chosenModes = useMemo(() => [...new Set(shipments.filter((s) => chosen.includes(s.id)).map((s) => (s.freightMode ?? "").trim().toLowerCase()).filter(Boolean))], [shipments, chosen]);
+  const mixed = chosenKinds.length > 1 || chosenModes.length > 1;
   // The master jobs to link to: those of the chosen shipments' filling, and those with none yet.
   const offeredMCZs = useMemo(
-    () => existingMCZs.filter(([mcz]) => matchesMczSearch(mcz, mczSearch) && (mcz === selectedExistingMCZ || kindFits(kindByMcz.get(mcz) ?? null, chosenKinds))),
-    [existingMCZs, mczSearch, selectedExistingMCZ, kindByMcz, chosenKinds],
+    () => existingMCZs.filter(([mcz]) => matchesMczSearch(mcz, mczSearch) && (mcz === selectedExistingMCZ || (kindFits(kindByMcz.get(mcz) ?? null, chosenKinds) && chosenModes.every((m) => shipmentModeFits(freightByMcz.get(mcz) ?? null, { freightMode: m }))))),
+    [existingMCZs, mczSearch, selectedExistingMCZ, kindByMcz, chosenKinds, freightByMcz, chosenModes],
   );
 
   const toggleShipment = (id: string) => {
@@ -308,7 +319,9 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, onLink, initi
 
         {mixed && (
           <p role="alert" className="m-0 text-[13px] text-red-600">
-            The ticked shipments are of different Load Types ({chosenKinds.join(", ")}): a master job takes shipments of one Load Type only.
+            {chosenKinds.length > 1
+              ? `The ticked shipments are of different Load Types (${chosenKinds.join(", ")}): a master job takes shipments of one Load Type only.`
+              : "The ticked shipments go by different freight modes: a master job takes shipments of one freight mode only."}
           </p>
         )}
 
@@ -348,6 +361,10 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, onLink, initi
                 const locked = lockedIds.has(s.id) || misfit;
                 const lockReason = !misfit
                   ? LINK_REFUSED_HINT
+                  : !shipmentModeFits(selectedFreight, s)
+                    ? selectedFreight === "mixed"
+                      ? `${selectedExistingMCZ} already holds shipments of different freight modes: it takes no more until those that don't belong are taken off`
+                      : `${s.jobNumber} is ${s.freightMode}: ${selectedExistingMCZ} takes ${selectedFreight} shipments only`
                   : selectedKind === "mixed"
                     ? `${selectedExistingMCZ} already holds shipments of different Load Types: it takes no more until those that don't belong are taken off`
                     : `${s.jobNumber} is ${loadTypeLabel(s.loadType, s.freightMode)}: ${selectedExistingMCZ} takes ${kindShipments(loadTypeLabel(selectedKind, modeByMcz.get(selectedExistingMCZ) || s.freightMode))} only`;
@@ -384,7 +401,7 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, onLink, initi
                           as the box is; the row says why. */}
                       {locked ? (
                         <span className="flex h-4 w-4 items-center justify-center text-[13px] text-slate-400">
-                          <LockOutlined aria-label={misfit ? "Another Load Type" : "Not yours to link"} />
+                          <LockOutlined aria-label={misfit ? "Another Load Type or freight mode" : "Not yours to link"} />
                         </span>
                       ) : (
                         <Checkbox checked={isChecked} onChange={() => toggleShipment(s.id)} aria-label={`Link ${s.jobNumber}`} />
