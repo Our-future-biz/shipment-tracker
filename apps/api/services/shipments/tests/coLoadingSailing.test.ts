@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkSailingInput, isSailingStage, LINK_REASON_MAX, linkReasonRefusal, linkRefusal, SAILING_STAGES, stageChange, stageHasLeft, moveRefusal, oddInBox, sailingDetailsProblem, sailingEdit, sailingRemovalRefusal, shipmentFactsDiff, SAILING_CONTAINER_TYPES, sailingWeek, VESSEL_MAX } from "../lib/coLoadingSailing";
+import { checkSailingInput, isSailingStage, LINK_REASON_MAX, linkReasonRefusal, linkRefusal, SAILING_STAGES, stageChange, stageHasLeft, moveRefusal, oddInBox, sailingDetailsProblem, sailingEdit, sailingRemovalRefusal, shipmentFactsDiff, SAILING_CONTAINER_TYPES, sailingWeek, checkSailingFacts, VESSEL_MAX } from "../lib/coLoadingSailing";
 
 const PORTS = { pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC" };
 // A sailing made without them has one container and no cut-off.
@@ -340,5 +340,13 @@ describe("a sailing's stage (Council Outlay 14, C3)", () => {
     expect(SAILING_STAGES.filter(stageHasLeft)).toEqual(["departed", "arrived", "devanned"]);
     expect(isSailingStage("closed")).toBe(true);
     expect(isSailingStage("Closed")).toBe(false);
+  });
+});
+
+describe("a week that does not exist", () => {
+  it("is said to be no week, instead of asking for a voyage (group run 9 Dec, S24-095)", () => {
+    expect(checkSailingFacts({ vessel: "WEEK 54", pol: "Shanghai", pod: "Hamburg", hub: "Praha", containerType: "40' HC" })).toEqual({
+      error: "Week 54 does not exist: write a week from 1 to 53 (WEEK 44).",
+    });
   });
 });

@@ -8,6 +8,9 @@ import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 
+const MIN_KG = 1000;
+const MAX_KG = 50000;
+
 interface InlandWeightModalProps {
   open: boolean;
   onClose: () => void;
@@ -26,6 +29,9 @@ export function InlandWeightModal({ open, onClose, service }: InlandWeightModalP
     // Only opening sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // Not clamped by the box itself: a figure out of range is said to be, never quietly changed to another (group run 9 Dec, LP-216).
+  const outOfRange = kg !== null && (kg < MIN_KG || kg > MAX_KG);
 
   const handleSave = async () => {
     try {
@@ -48,7 +54,7 @@ export function InlandWeightModal({ open, onClose, service }: InlandWeightModalP
           <Button onClick={onClose} disabled={save.isPending}>
             Cancel
           </Button>
-          <Button type="primary" loading={save.isPending} disabled={kg === service.inlandWeightKg} onClick={handleSave}>
+          <Button type="primary" loading={save.isPending} disabled={kg === service.inlandWeightKg || outOfRange} onClick={handleSave}>
             Save
           </Button>
         </div>
@@ -60,8 +66,6 @@ export function InlandWeightModal({ open, onClose, service }: InlandWeightModalP
           <InputNumber
             autoFocus
             aria-label="Inland weight in kg"
-            min={1000}
-            max={50000}
             precision={0}
             controls={false}
             placeholder="none"
@@ -69,7 +73,11 @@ export function InlandWeightModal({ open, onClose, service }: InlandWeightModalP
             onChange={setKg}
             className="!w-full"
           />
-          <span className={HINT}>From 1,000 to 50,000 kg. Leave it empty for no inland limit.</span>
+          {outOfRange ? (
+            <span className="text-[12px] text-red-600">The inland weight is from 1,000 to 50,000 kg.</span>
+          ) : (
+            <span className={HINT}>From 1,000 to 50,000 kg. Leave it empty for no inland limit.</span>
+          )}
         </label>
         <p className={`${HINT} m-0`}>
           Where it is below a box&apos;s own weight limit, Box utilization is full at this weight on every sailing of the service. Where it is above, nothing changes.

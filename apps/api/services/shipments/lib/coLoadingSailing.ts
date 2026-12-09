@@ -75,6 +75,9 @@ export function checkSailingFacts(input: Partial<SailingFacts>): { facts: Sailin
   if (!typed) return { error: "Give the vessel, or the week it sails (WEEK 44)." };
   if (typed.length > VESSEL_MAX) return { error: `The vessel can be at most ${VESSEL_MAX} characters.` };
   const week = sailingWeek(typed);
+  // "WEEK 54" is a week that does not exist, not the name of a vessel: say so instead of asking for a voyage.
+  const wrongWeek = !week && WEEK.exec(typed);
+  if (wrongWeek) return { error: `Week ${Number(wrongWeek[1])} does not exist: write a week from 1 to 53 (WEEK 44).` };
   const voyage = tidy(input.voyage);
   // A vessel not known yet has no voyage either: only a named vessel needs one.
   if (!week && !voyage) return { error: "Give the voyage, or write the week in Vessel (WEEK 44) while the vessel is not known." };
