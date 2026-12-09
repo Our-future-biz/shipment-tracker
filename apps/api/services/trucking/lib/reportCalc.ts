@@ -636,6 +636,17 @@ export function haulierScores(input: HaulierInput): HaulierScore[] {
         status: input.statuses.get(id) ?? "blocked",
       };
     })
+    // A haulier with nothing in the period is not on its scorecard: an empty period lists nobody (group run 9 Dec, TC-1143).
+    .filter(
+      (h) =>
+        h.trips + h.partnerLegs + h.consignments + h.ordersSent + h.ordersAnswered + h.ordersNoAnswer + h.claims + h.takenOff + h.noShows + h.invoicesBlocked > 0 ||
+        h.pickupOnTimePercent !== null ||
+        h.onTimePercent !== null ||
+        h.avgDaysToPod !== null ||
+        h.costCzk !== 0 ||
+        h.invoiceDifferenceCzk !== 0 ||
+        h.claimedCzk !== 0,
+    )
     .sort((a, b) => b.consignments - a.consignments || a.name.localeCompare(b.name, "cs"));
 }
 

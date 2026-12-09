@@ -98,7 +98,7 @@ export function versionLabel(v: Pick<interfaces.TariffVersionSummary, "versionNo
 
 /** The chip of a tariff in the list: what prices with it today. */
 export function tariffListStatus(t: interfaces.TariffListItem): { label: string; tone: ChipTone; hint: string } {
-  if (t.mode === "DISCOUNT") return { label: "Follows Standard", tone: "green", hint: "Priced from the Standard sell list active on the day, with the discount" };
+  if (t.mode === "DISCOUNT") return { label: "Follows Standard", tone: "green", hint: "Priced from the Standard sell list active on the rating day, with the discount" };
   if (t.activeVersion) return { label: "Active", tone: "green", hint: `${versionLabel(t.activeVersion)} prices consignments today` };
   if (t.nextVersion) return { label: "Scheduled", tone: "amber", hint: `Nothing active today; ${versionLabel(t.nextVersion)} starts on ${formatDate(t.nextVersion.validFrom)}` };
   if (t.draftCount) return { label: "Draft only", tone: "slate", hint: "Only drafts — activate one to use the tariff" };

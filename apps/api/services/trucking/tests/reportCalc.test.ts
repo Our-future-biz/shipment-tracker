@@ -398,6 +398,11 @@ describe("haulier scorecard", () => {
     expect(only.find((h) => h.haulierCustomerId === "h6")).toMatchObject({ ordersAnswered: 0, acceptedPercent: null, hoursToConfirm: null, noShows: 0 });
   });
 
+  it("leaves a haulier with nothing in the period off the scorecard (group run 9 Dec, TC-1143)", () => {
+    const rows = haulierScores(input({ answers: [{ haulierId: "idle", sent: 0, answered: 0, confirmed: 0, rejected: 0, noAnswer: 0, hoursToConfirm: null }], noShows: [{ haulierId: "idle", n: 0 }] }));
+    expect(rows.find((h) => h.haulierCustomerId === "idle")).toBeUndefined();
+  });
+
   // Test Council S9-Q2: "Accepted" counted only the orders a haulier answered, so one that ignored five and
   // confirmed one read "100 % of 1". No answer by the pick-up day is a refusal; the orders sent are shown.
   it("counts an order never answered by its pick-up day as a refusal, and says how many of those sent were answered (Test Council S9-Q2)", () => {

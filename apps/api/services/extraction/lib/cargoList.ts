@@ -55,7 +55,7 @@ Rules:
 - A merged cell, a subtotal or a total that is repeated on several rows is NOT the weight of one piece, unless the document says it is per piece. When only such a total is given for a group of lines, leave "weightKg" null for them and say so in "note".
 - NEVER invent a value. If the document does not give a size, a weight or a count, use null for it.
 - If the unit of the sizes or of the weight is not written and you had to assume it, say which unit you assumed in "note".
-- "note": at most one short sentence, in English; "" when there is nothing to say. Call the number of pieces "colli" in it.
+- "note": at most two short sentences, in English (one for each thing you had to divide or assume); "" when there is nothing to say. Call the number of pieces "colli" in it.
 - Ignore totals rows, prices, addresses and anything that is not a piece of cargo.
 - If the document lists no cargo, return {"lines":[]}.`;
 
