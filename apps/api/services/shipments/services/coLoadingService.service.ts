@@ -7,8 +7,9 @@ import { cleanServiceMoney, moneyOfRow, type ServiceMoneyInput } from "../lib/co
 import { checklistFor, cleanChecklist, isChecklistDirection } from "../lib/coLoadingLog";
 import { DEFAULT_PLANNING_VOLUME_PCT, inlandWeightProblem, planningPctProblem, transitProblem } from "../lib/coLoadingSettings";
 import { coLoadingSettingRepository } from "../repositories/coLoadingSetting.repository";
-import { canManageServices, checkServiceInput, closedServiceError, sameLaneError, sameLaneService, servicesSeenBy, type CoLoadingServiceInput, type ServiceLane } from "../lib/coLoadingService";
+import { canManageServices, checkServiceInput, closedServiceError, sameLaneError, sameLaneService, serviceEditProblem, servicesSeenBy, type CoLoadingServiceInput, type ServiceLane } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
+import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { coLoadingServiceRepository as repo } from "../repositories/coLoadingService.repository";
 import type { CoLoadingServiceRecord } from "../schemas/coLoadingService.schema";
 
@@ -187,6 +188,36 @@ class CoLoadingServiceService {
     const closed = closedServiceError(row);
     if (closed) throw APIError.failedPrecondition(closed);
     return row;
+  }
+
+  /**
+   * A manager edits a service after it was made: by the rules a new one is made by (checkServiceInput),
+   * its name still the company's only one of that name and, while it is open, its lane no other open
+   * service's. Its Service Name, direction and mode stay once it has sailings (serviceEditProblem).
+   */
+  async update(id: string, input: CoLoadingServiceInput, companyId: string): Promise<CoLoadingServiceItem> {
+    const row = await this.row(id, companyId);
+    const checked = checkServiceInput(input);
+    if ("error" in checked) throw APIError.invalidArgument(checked.error);
+    const sailings = (await coLoadingSailingRepository.listByService(id, companyId)).length;
+    const locked = serviceEditProblem(row, checked.values, sailings);
+    if (locked) throw APIError.failedPrecondition(locked);
+    const named = await repo.byName(checked.values.name, companyId);
+    if (named && named.id !== id) throw APIError.alreadyExists(`There is ${named.closedAt ? "a closed service" : "a service"} called "${named.name}" already.`);
+    if (!row.closedAt) {
+      const lane = await this.sameLane(checked.values, companyId, id);
+      if (lane) throw APIError.alreadyExists(sameLaneError(lane));
+    }
+    let saved: CoLoadingServiceRecord | null;
+    try {
+      saved = await repo.update(id, companyId, checked.values);
+    } catch (err) {
+      // Another service took the name or the lane at the same moment.
+      if (!isUniqueViolation(err)) throw err;
+      throw APIError.alreadyExists("Another service took this name or lane just now. Reload and look again.");
+    }
+    if (!saved) throw APIError.notFound("Service not found");
+    return toItem(saved);
   }
 
   async create(input: CoLoadingServiceInput, actor: { userID: string; companyID: string }): Promise<CoLoadingServiceItem> {

@@ -68,6 +68,15 @@ export function useCoLoadingServices() {
 }
 
 /** A manager closes a service (its tile hidden from users, nothing new put in it) or reopens it. */
+/** A manager edits a service after it was made (its tile, its page and the lists that name it are read again). */
+export function useCoLoadingServiceEdit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...input }: CoLoadingServiceNew & { id: string }) => api.shipments.coLoadingServiceUpdate(id, input),
+    onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
+  });
+}
+
 export function useCoLoadingServiceClosing() {
   const qc = useQueryClient();
   const settle = () => qc.invalidateQueries({ queryKey: LIST_KEY });

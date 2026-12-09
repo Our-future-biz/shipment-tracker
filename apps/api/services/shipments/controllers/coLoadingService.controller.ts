@@ -51,6 +51,19 @@ export const coLoadingServiceCreate = api(
   },
 );
 
+interface CoLoadingServiceUpdateRequest extends CoLoadingServiceCreateRequest {
+  id: string;
+}
+
+// A manager edits a service after it was made: its name, frequency, origin, destination and note, and,
+// while it has no sailings, its Service Name, direction and mode. Checked as a new one is.
+export const coLoadingServiceUpdate = api(
+  { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id" },
+  async ({ id, ...req }: CoLoadingServiceUpdateRequest): Promise<{ service: CoLoadingServiceItem }> => {
+    return { service: await service.update(id, req, managers().companyID) };
+  },
+);
+
 // The company's Co-Loading settings: the share of a box's inside volume planned with. Read by everyone.
 export const coLoadingSettingsGet = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/settings" },

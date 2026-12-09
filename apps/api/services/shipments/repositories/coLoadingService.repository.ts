@@ -85,6 +85,20 @@ class CoLoadingServiceRepository {
     return row ?? null;
   }
 
+  /** Changes what a service is called and runs (lib checkServiceInput); the service as it is now, null when not found. A unique index may refuse it (name, open lane). */
+  async update(
+    id: string,
+    companyId: string,
+    values: Pick<NewCoLoadingServiceRecord, "name" | "serviceName" | "frequency" | "direction" | "mode" | "origin" | "destination" | "note">,
+  ): Promise<CoLoadingServiceRecord | null> {
+    const [row] = await db
+      .update(services)
+      .set({ ...values, updatedAt: new Date() })
+      .where(and(eq(services.id, id), eq(services.companyId, companyId), isNull(services.deletedAt)))
+      .returning();
+    return row ?? null;
+  }
+
   /** The new service; null when the company has a live one of that name already (any case). */
   async create(values: NewCoLoadingServiceRecord): Promise<CoLoadingServiceRecord | null> {
     const [row] = await db

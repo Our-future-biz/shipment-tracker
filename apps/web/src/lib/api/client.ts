@@ -3473,6 +3473,7 @@ export namespace shipments {
             this.coLoadingSailingUtilization = this.coLoadingSailingUtilization.bind(this)
             this.coLoadingServiceClose = this.coLoadingServiceClose.bind(this)
             this.coLoadingServiceCreate = this.coLoadingServiceCreate.bind(this)
+            this.coLoadingServiceUpdate = this.coLoadingServiceUpdate.bind(this)
             this.coLoadingServiceGet = this.coLoadingServiceGet.bind(this)
             this.coLoadingServiceList = this.coLoadingServiceList.bind(this)
             this.coLoadingServiceInlandWeight = this.coLoadingServiceInlandWeight.bind(this)
@@ -4064,6 +4065,16 @@ export namespace shipments {
             return await resp.json() as {
     service: interfaces.CoLoadingServiceItem
 }
+        }
+
+        /**
+         * A manager edits a service after it was made: its name, frequency, origin, destination and note, and,
+         * while it has no sailings, its Service Name, direction and mode. Checked as a new one is.
+         */
+        public async coLoadingServiceUpdate(id: string, params: controllers.CoLoadingServiceCreateRequest): Promise<{ service: interfaces.CoLoadingServiceItem }> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}`, JSON.stringify(params))
+            return await resp.json() as { service: interfaces.CoLoadingServiceItem }
         }
 
         public async coLoadingServiceGet(id: string): Promise<interfaces.CoLoadingServiceItem> {

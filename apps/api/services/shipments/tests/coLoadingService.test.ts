@@ -7,6 +7,7 @@ import {
   closedServiceError,
   CO_LOADING_MANAGER_ROLES,
   NAME_MAX,
+  serviceEditProblem,
   servicesSeenBy,
 } from "../lib/coLoadingService";
 
@@ -53,5 +54,24 @@ describe("closing a Co-Loading Concept service", () => {
     expect(closedServiceError(open)).toBeNull();
     expect(closedServiceError(closed)).toBe('"TEST Import from Ningbo" is closed. Nothing new can be put in it until a manager reopens it.');
     expect(closedServiceError({ ...closed, closedAt: null })).toBeNull();
+  });
+});
+
+describe("editing a Co-Loading Concept service", () => {
+  const lane = { serviceName: "ISHA", direction: "import", mode: "sea_lcl" };
+
+  it("changes anything while the service has no sailings", () => {
+    expect(serviceEditProblem(lane, { serviceName: "Domestic", direction: "export", mode: "air" }, 0)).toBeNull();
+  });
+
+  it("keeps the Service Name, direction and mode once it has sailings", () => {
+    expect(serviceEditProblem(lane, { ...lane, serviceName: "Domestic" }, 2)).toMatch(/can't change once the service has sailings/);
+    expect(serviceEditProblem(lane, { ...lane, direction: "export" }, 1)).not.toBeNull();
+    expect(serviceEditProblem(lane, { ...lane, mode: "sea_fcl" }, 1)).not.toBeNull();
+  });
+
+  it("lets its name and the rest change with sailings, and reads the Service Name as the lane does", () => {
+    expect(serviceEditProblem(lane, lane, 5)).toBeNull();
+    expect(serviceEditProblem(lane, { ...lane, serviceName: " isha " }, 5)).toBeNull();
   });
 });

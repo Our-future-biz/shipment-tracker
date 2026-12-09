@@ -5,7 +5,7 @@ import { Button, Input, Modal, Select, Space } from "antd";
 import { GeoSelect } from "@/components/GeoSelect";
 import { apiErrorMessage } from "@/lib/api";
 import { DROPDOWN_OPTIONS, SERVICE_NAME_HINTS } from "@/lib/columnConfig";
-import type { CoLoadingService, CoLoadingServiceNew } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingSailings, type CoLoadingService, type CoLoadingServiceNew } from "@/hooks/useCoLoadingServices";
 import { HINT, LABEL_TEXT, MODAL_TITLE } from "@/styles/ui";
 import { DIRECTION_OPTIONS, FREQUENCY_OPTIONS, MODE_OPTIONS } from "../_lib/services";
 
@@ -27,18 +27,48 @@ const SERVICE_NAME_OPTIONS = DROPDOWN_OPTIONS["Service Name"]!.map((value) => ({
   value,
   label: value,
 }));
+// The form of a service as it is now, for Edit service.
+const formOf = (service: CoLoadingService): CoLoadingServiceNew => ({
+  name: service.name,
+  serviceName: service.serviceName,
+  frequency: service.frequency,
+  direction: service.direction,
+  mode: service.mode,
+  origin: service.origin,
+  destination: service.destination,
+  note: service.note,
+});
+
+// The sailings of the service being edited: once it has one, its Service Name, direction and mode stay
+// (the server refuses a change: they decide its shipments, checklist and money). Its own component,
+// so New Service reads no sailings.
+function LaneLock({ serviceId, onLocked }: { serviceId: string; onLocked: (locked: boolean) => void }) {
+  const { sailings, isLoading } = useCoLoadingSailings(serviceId);
+  const locked = isLoading || sailings.length > 0;
+  useEffect(() => onLocked(locked), [locked, onLocked]);
+  return null;
+}
+
+/**
+ * New Service, and Edit service for a service that exists (`service`): the same form, filled with what
+ * the service is now. Managers and admins only, as the server checks.
+ */
 export function NewServiceModal({
   open,
   onClose,
   onCreate,
   saving,
+  service,
 }: {
   open: boolean;
   onClose: () => void;
   onCreate: (input: CoLoadingServiceNew) => Promise<CoLoadingService>;
   saving: boolean;
+  service?: CoLoadingService;
 }) {
-  const [form, setForm] = useState<CoLoadingServiceNew>(EMPTY);
+  const editing = !!service;
+  const [form, setForm] = useState<CoLoadingServiceNew>(service ? formOf(service) : EMPTY);
+  const [laneLocked, setLaneLocked] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A change answers what the form last said was wrong, so that line goes until the next try.
   const set = <K extends keyof CoLoadingServiceNew>(key: K, value: CoLoadingServiceNew[K]) => {
@@ -46,13 +76,17 @@ export function NewServiceModal({
     setError(null);
   };
 
-  // Each opening starts without the last one's error line.
+  // Each opening starts without the last one's error line; Edit service with the service as it is now.
   useEffect(() => {
-    if (open) setError(null);
+    if (!open) return;
+    setError(null);
+    if (service) setForm(formOf(service));
+    // Only as it opens: a service read again while it is open must not undo what is being typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const close = () => {
-    setForm(EMPTY);
+    setForm(service ? formOf(service) : EMPTY);
     setError(null);
     onClose();
   };
@@ -86,7 +120,7 @@ export function NewServiceModal({
   return (
     <Modal
       open={open}
-      title={<span className={MODAL_TITLE}>New Service</span>}
+      title={<span className={MODAL_TITLE}>{editing ? "Edit service" : "New Service"}</span>}
       onCancel={close}
       width={560}
       destroyOnHidden
@@ -94,12 +128,13 @@ export function NewServiceModal({
         <Space>
           <Button onClick={close}>Cancel</Button>
           <Button type="primary" loading={saving} onClick={save}>
-            Create service
+            {editing ? "Save changes" : "Create service"}
           </Button>
         </Space>
       }
     >
       <div className="flex flex-col gap-4 pt-2">
+        {service && open && <LaneLock serviceId={service.id} onLocked={setLaneLocked} />}
         {field(
           "Name",
           <Input
@@ -132,6 +167,7 @@ export function NewServiceModal({
                 );
               }}
               onChange={(v) => set("serviceName", v)}
+              disabled={editing && laneLocked}
             />,
             SERVICE_NAME_HINTS[form.serviceName],
           )}
@@ -152,6 +188,7 @@ export function NewServiceModal({
               value={form.direction}
               options={[...DIRECTION_OPTIONS]}
               onChange={(v) => set("direction", v)}
+              disabled={editing && laneLocked}
             />,
           )}
           {field(
@@ -160,6 +197,7 @@ export function NewServiceModal({
               value={form.mode}
               options={[...MODE_OPTIONS]}
               onChange={(v) => set("mode", v)}
+              disabled={editing && laneLocked}
             />,
           )}
         </div>
@@ -185,6 +223,12 @@ export function NewServiceModal({
             />,
           )}
         </div>
+        {editing && laneLocked && (
+          <p className={`${HINT} m-0`}>
+            The Service Name, direction and mode stay as they are once the service has sailings: they decide its shipments, checklist and money. For
+            another lane, close this service and create a new one.
+          </p>
+        )}
         {field(
           "Note",
           <Input.TextArea

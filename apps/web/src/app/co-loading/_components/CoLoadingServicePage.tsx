@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 import { App } from "antd";
 import { LockSimpleIcon, LockSimpleOpenIcon } from "@phosphor-icons/react";
 import { Pill } from "@/components/Pill";
-import { useCoLoadingService, useCoLoadingServiceClosing } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDate } from "@/lib/date";
@@ -14,6 +14,7 @@ import { useMessages } from "@/lib/toast";
 import { BTN, HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { canManageServices, closedLine, tileLine } from "../_lib/services";
 import { InlandWeightModal } from "./InlandWeightModal";
+import { NewServiceModal } from "./NewServiceModal";
 import { TransitDaysModal } from "./TransitDaysModal";
 import { ScheduleModal } from "./ScheduleModal";
 import { transitWords } from "../_lib/sailings";
@@ -39,6 +40,8 @@ export function CoLoadingServicePage() {
   const [transitOpen, setTransitOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [moneyOpen, setMoneyOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const edit = useCoLoadingServiceEdit();
   const { modal } = App.useApp();
   const message = useMessages();
 
@@ -102,6 +105,12 @@ export function CoLoadingServicePage() {
               <button type="button" onClick={() => setScheduleOpen(true)} className={BTN}>
                 Schedule to send
               </button>
+              {/* Managers and admins change what the service is called and runs (its lane once it has no sailings). */}
+              {isManager && (
+                <button type="button" onClick={() => setEditOpen(true)} className={BTN}>
+                  Edit service
+                </button>
+              )}
               {/* Managers' money settings: default box costs for new sailings, and the minimum earning per W/M. */}
               {isManager && (
                 <button type="button" onClick={() => setMoneyOpen(true)} className={BTN}>
@@ -143,6 +152,19 @@ export function CoLoadingServicePage() {
             <InlandWeightModal open={inlandOpen} onClose={() => setInlandOpen(false)} service={service} />
             <TransitDaysModal open={transitOpen} onClose={() => setTransitOpen(false)} service={service} />
             <ScheduleModal open={scheduleOpen} onClose={() => setScheduleOpen(false)} service={service} />
+            {isManager && (
+              <NewServiceModal
+                open={editOpen}
+                onClose={() => setEditOpen(false)}
+                service={service}
+                saving={edit.isPending}
+                onCreate={async (input) => {
+                  const { service: saved } = await edit.mutateAsync({ id: service.id, ...input });
+                  message.success(`Service "${saved.name}" saved`);
+                  return saved;
+                }}
+              />
+            )}
             {isManager && <ServiceMoneyModal open={moneyOpen} onClose={() => setMoneyOpen(false)} service={service} />}
             {service.closedAt && (
               <div role="status" className="mt-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-700">
