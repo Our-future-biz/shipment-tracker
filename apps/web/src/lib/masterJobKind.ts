@@ -46,6 +46,9 @@ export function shipmentFits(kind: string | "mixed" | null, shipment: Kinded): b
 // Consolidation never joins sea LCL ones. Its mode is its own Freight Mode, else its shipments' one;
 // a shipment without a Freight Mode fits any. The server holds the rule (shipments lib/masterJobKind).
 
+/** A freight mode as the rule compares it: "Sea" and "Sea Freight" are one mode (both spellings are stored). */
+export const modeKey = (mode: string | null | undefined): string => (mode ?? "").trim().toLowerCase().replace(/\s+freight$/, "");
+
 /** The mode a master job takes: its own, else the one of these shipments; "mixed" when they hold several; null when none says. */
 export function masterJobModeKindOf(masterMode: string | null | undefined, houses: readonly { freightMode?: string | null }[]): string | "mixed" | null {
   const own = filled(masterMode);
@@ -53,7 +56,7 @@ export function masterJobModeKindOf(masterMode: string | null | undefined, house
   const modes: string[] = [];
   for (const h of houses) {
     const m = filled(h.freightMode);
-    if (m && !modes.some((x) => same(x, m))) modes.push(m);
+    if (m && !modes.some((x) => modeKey(x) === modeKey(m))) modes.push(m);
   }
   return modes.length > 1 ? "mixed" : (modes[0] ?? null);
 }
@@ -62,5 +65,5 @@ export function masterJobModeKindOf(masterMode: string | null | undefined, house
 export function shipmentModeFits(mode: string | "mixed" | null, shipment: { freightMode?: string | null }): boolean {
   const own = filled(shipment.freightMode);
   if (!own || !mode) return true;
-  return mode !== "mixed" && same(own, mode);
+  return mode !== "mixed" && modeKey(own) === modeKey(mode);
 }

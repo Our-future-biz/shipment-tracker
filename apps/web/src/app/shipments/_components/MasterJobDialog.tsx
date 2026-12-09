@@ -16,7 +16,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDate } from "@/lib/date";
 import { placeCodeOf } from "@/lib/places";
 import { canChangeShipmentDetails } from "@/lib/shipmentEditRule";
-import { kindFits, loadTypesOf, masterJobKindOf, masterJobModeKindOf, shipmentFits, shipmentModeFits } from "@/lib/masterJobKind";
+import { kindFits, loadTypesOf, masterJobKindOf, masterJobModeKindOf, modeKey, shipmentFits, shipmentModeFits } from "@/lib/masterJobKind";
 import { CANCELLED_STATUS, loadTypeLabel } from "@/lib/enums";
 import { kindShipments, masterJobModeOf } from "@/app/master-jobs/_lib/masterJobWords";
 import { EMPTY_STATE, HINT, LABEL_TEXT, MODAL_TITLE, REF, TD } from "@/styles/ui";
@@ -174,7 +174,7 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, onLink, initi
   const chosenMode = shipments.find((s) => chosen.includes(s.id))?.freightMode ?? null;
   const kindLabel = (kind: string | null | undefined, mcz?: string) => loadTypeLabel(kind, (mcz && modeByMcz.get(mcz)) || chosenMode);
   // Shipments of two fillings, or of two freight modes, never go on one master job together.
-  const chosenModes = useMemo(() => [...new Set(shipments.filter((s) => chosen.includes(s.id)).map((s) => (s.freightMode ?? "").trim().toLowerCase()).filter(Boolean))], [shipments, chosen]);
+  const chosenModes = useMemo(() => [...new Set(shipments.filter((s) => chosen.includes(s.id)).map((s) => modeKey(s.freightMode)).filter(Boolean))], [shipments, chosen]);
   const mixed = chosenKinds.length > 1 || chosenModes.length > 1;
   // The master jobs to link to: those of the chosen shipments' filling, and those with none yet.
   const offeredMCZs = useMemo(

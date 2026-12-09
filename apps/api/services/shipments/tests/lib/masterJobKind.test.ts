@@ -192,3 +192,17 @@ describe("a master job takes shipments of one freight mode", () => {
     expect(houseModeProblem(sea("CZLCL00000089"), consol, [sea("CZLCL00000084")])).toBeNull();
   });
 });
+
+describe("freight modes in both spellings", () => {
+  const sea = { jobNumber: "CZLCL00000089", loadType: "Consolidation", freightMode: "Sea Freight" };
+  const seaShort = { jobNumber: "CZLCL00000090", loadType: "Consolidation", freightMode: "Sea" };
+
+  it("takes Sea and Sea Freight as one mode", () => {
+    expect(linkModeProblem({ ...consol, freightMode: "Sea Freight" }, [], [seaShort])).toBeNull();
+    expect(linkModeProblem(plain, [], [sea, seaShort])).toBeNull();
+    expect(linkModeProblem(plain, [sea, seaShort], [sea])).toBeNull();
+    expect(masterModeProblem("MCZCONSOL00000003", "Sea", [sea])).toBeNull();
+    expect(houseModeProblem(seaShort, { ...consol, freightMode: "Sea Freight" }, [])).toBeNull();
+    expect(masterJobMode("", [sea, seaShort])).toBe("Sea Freight");
+  });
+});

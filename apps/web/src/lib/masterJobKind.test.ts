@@ -53,3 +53,12 @@ describe("a master job's freight mode, as Link shipments offers them", () => {
     expect(shipmentModeFits("mixed", { freightMode: "Sea Freight" })).toBe(false);
   });
 });
+
+describe("freight modes in both spellings, as Link shipments offers them", () => {
+  it("takes Sea and Sea Freight as one mode", () => {
+    expect(masterJobModeKindOf(null, [{ freightMode: "Sea Freight" }, { freightMode: "Sea" }])).toBe("Sea Freight");
+    expect(shipmentModeFits("Sea Freight", { freightMode: "Sea" })).toBe(true);
+    expect(shipmentModeFits("Rail", { freightMode: "Rail Freight" })).toBe(true);
+    expect(shipmentModeFits("Sea", { freightMode: "Rail Freight" })).toBe(false);
+  });
+});

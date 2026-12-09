@@ -50,7 +50,7 @@ export function masterJobMode(freightMode: string | null | undefined, houses: re
   const modes: string[] = [];
   for (const h of going.length ? going : houses) {
     const mode = (h.freightMode ?? "").trim();
-    if (mode && !modes.some((m) => sameKind(m, mode))) modes.push(mode);
+    if (mode && !modes.some((m) => modeKey(m) === modeKey(mode))) modes.push(mode);
   }
   return modes.length === 1 ? modes[0]! : "";
 }
@@ -122,6 +122,9 @@ export function linkKindProblem(masterJob: KindedMasterJob, houses: readonly Kin
 // it - a rail Consolidation never goes on a master job of sea LCL shipments, though both are
 // Consolidations. Its mode is its own Freight Mode, else the one its going shipments share
 // (masterJobMode); a shipment without a Freight Mode fits any, as one without a Load Type does.
+/** A freight mode as the rule compares it: "Sea" and "Sea Freight" are one mode (both spellings are stored). */
+export const modeKey = (mode: string | null | undefined): string => (mode ?? "").trim().toLowerCase().replace(/\s+freight$/, "");
+const sameMode = (a: string | null | undefined, b: string | null | undefined) => modeKey(a) === modeKey(b);
 const going = (houses: readonly KindedShipment[]) => houses.filter((h) => (h.status ?? "").trim() !== CANCELLED_STATUS);
 
 /**
@@ -133,7 +136,7 @@ export function linkModeProblem(masterJob: KindedMasterJob, houses: readonly Kin
   const own = (masterJob.freightMode ?? "").trim();
   const onIt = going(houses);
   // A master job of no mode whose shipments already go by several (linked before this rule) takes none of a mode.
-  const modes = own ? [own] : [...new Set(onIt.map((h) => (h.freightMode ?? "").trim()).filter(Boolean).map((m) => m.toLowerCase()))];
+  const modes = own ? [own] : [...new Set(onIt.map((h) => modeKey(h.freightMode)).filter(Boolean))];
   const typed = shipments.find((s) => (s.freightMode ?? "").trim());
   if (!own && modes.length > 1 && typed) {
     return `${typed.jobNumber} can't go on ${masterJob.mczNumber}: it already holds shipments of different freight modes - take off those that don't belong first`;
@@ -142,7 +145,7 @@ export function linkModeProblem(masterJob: KindedMasterJob, houses: readonly Kin
   for (const shipment of shipments) {
     const mode = (shipment.freightMode ?? "").trim();
     const its = masterJobMode(masterJob.freightMode, taken);
-    if (mode && its && !sameKind(mode, its)) {
+    if (mode && its && !sameMode(mode, its)) {
       const why = own ? `${masterJob.mczNumber} is a ${its} master job` : `${masterJob.mczNumber} holds ${its} shipments`;
       return `${shipment.jobNumber} is ${mode} and can't go on ${masterJob.mczNumber}: ${why} - a shipment goes only on a master job of its own freight mode`;
     }
@@ -158,7 +161,7 @@ export function linkModeProblem(masterJob: KindedMasterJob, houses: readonly Kin
 export function masterModeProblem(mczNumber: string, freightMode: string | null | undefined, houses: readonly KindedShipment[]): string | null {
   const wanted = (freightMode ?? "").trim();
   if (!wanted) return null;
-  const other = going(houses).filter((h) => (h.freightMode ?? "").trim() && !sameKind((h.freightMode ?? "").trim(), wanted));
+  const other = going(houses).filter((h) => (h.freightMode ?? "").trim() && !sameMode(h.freightMode, wanted));
   if (!other.length) return null;
   const jobs = other.map((h) => h.jobNumber).join(", ");
   return `${mczNumber} can't become ${wanted}: ${jobs} on it ${other.length === 1 ? "is" : "are"} ${other[0]!.freightMode?.trim()}${other.length > 1 ? " or another mode" : ""} - take ${other.length === 1 ? "it" : "them"} off the master job first.`;
@@ -171,7 +174,7 @@ export function masterModeProblem(mczNumber: string, freightMode: string | null 
 export function houseModeProblem(shipment: KindedShipment, masterJob: KindedMasterJob, others: readonly KindedShipment[]): string | null {
   const wanted = (shipment.freightMode ?? "").trim();
   const its = masterJobMode(masterJob.freightMode, others);
-  if (!wanted || !its || sameKind(wanted, its)) return null;
+  if (!wanted || !its || sameMode(wanted, its)) return null;
   return `${shipment.jobNumber} is on ${masterJob.mczNumber}, a ${its} master job, so its Freight Mode stays ${its} - take it off the master job first`;
 }
 
