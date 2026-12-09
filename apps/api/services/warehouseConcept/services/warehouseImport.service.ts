@@ -365,6 +365,9 @@ class WarehouseImportService {
       const label = FIELD_LABELS[k] ?? k;
       // Followed by itself: what the warehouse typed stays.
       if (own.has(k)) continue;
+      // The follow brings ETA Warehouse/HUB by its own guarded step (shipmentFollow: only while the record still holds the date
+      // read), so a read of the shipment older than a change pushed meanwhile never writes over it.
+      if (auto && k === "etaWarehouse") continue;
       if (stamped && GATE_CHECKED.has(k) && !isBlank(m[k])) {
         differs.push(`${label}: gate ${shown(m[k])}, shipment ${shown(v)}`);
         continue;

@@ -481,9 +481,9 @@ describe("pick-up PIN stored as a hash only", () => {
     expect(pickupPinMatches({ pin: "", pinHash: String(stored.pinHash), pinId }, "424242", pickupPinKey())).toBe(true);
   });
 
-  it("only managers generate the PIN", async () => {
+  it("managers and users generate the PIN, never the warehouse account", async () => {
     const src = await import("node:fs").then((fs) => fs.readFileSync(new URL("../controllers/pickupPin.controller.ts", import.meta.url), "utf8"));
-    expect(src).toMatch(/requireRole\("superadmin", "admin", "manager"\)/);
+    expect(src).toMatch(/requireRole\("superadmin", "admin", "manager", "user"\)/);
   });
 });
 

@@ -124,7 +124,7 @@ const waivedOnLine = (events: readonly GateEvent[], gate: string): boolean => {
   return stands;
 };
 import { syncStockForMovement, syncStockForMovements } from "./warehouseStockSync";
-import { houseBlocksRelease, houseContexts, houseReleaseOkSql, isExportContainer, lockHouse, looseReceivedOkSql, positionContainer, releaseHousesForArchive, tallyRequired, type HouseCtx } from "./houses";
+import { stuffedBlocksGateOut, houseBlocksRelease, houseContexts, houseReleaseOkSql, isExportContainer, lockHouse, looseReceivedOkSql, positionContainer, releaseHousesForArchive, tallyRequired, type HouseCtx } from "./houses";
 import {
   isLinkedOutbound,
   linkedOutboundCond,
@@ -598,6 +598,10 @@ function stampBlocked(m: GateMovementRow, kind: StampKind, ctx: StampContext = {
       return receiptMissing(m, !!ctx.house) && !arrivesOnPickupRun(m) ? RECEIPT_FIRST : null;
     case "gateOut":
       if (m.gateOut) return "Gate-out already stamped";
+      {
+        const stuffed = stuffedBlocksGateOut(ctx.house);
+        if (stuffed) return stuffed;
+      }
       if (isDomestic(m.handling) && !m.impRelease) return DOMESTIC_OUT_NEEDS_RELEASE;
       return m.visit === "výdej" && !m.impRelease ? OUT_NEEDS_RELEASE : null;
     case "impRelease":

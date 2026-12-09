@@ -73,6 +73,12 @@ export function positionContainer(h: HouseCtx): GatePositionContainer {
   };
 }
 
+/** Why the position's own gate-out stamp is refused: it is stuffed in an export container and leaves with it (group run 9 Dec, WC-1270). */
+export function stuffedBlocksGateOut(h: HouseCtx | null | undefined): string | null {
+  if (h && isExportContainer(h.container) && h.link.stuffedAt) return `Stuffed in container ${h.container.number} — it leaves with the container (its gate-out), not on its own`;
+  return null;
+}
+
 /** Why the WH release of this position is refused because of its container; null when it is not. */
 export function houseBlocksRelease(m: { visit: string; leftAt: Date | null; receivedAt?: Date | null }, h: HouseCtx | null | undefined): string | null {
   if (m.leftAt) return "This cargo already left the warehouse in a container";
