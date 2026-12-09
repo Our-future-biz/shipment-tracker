@@ -270,6 +270,17 @@ export function OverviewTab({
                     onSave={(v) => save({ loadType: v })}
                   />
                 </FieldRow>
+                {/* The day the cargo is expected here: the shipment's ETA Warehouse/HUB, which follows its Master Job.
+                    Read-only here - it is changed on the shipment or its Master Job, and the record catches up when opened. */}
+                <FieldRow label="ETA Warehouse/HUB">
+                  {m.etaWarehouse ? (
+                    <Tooltip title="Follows the shipment and its Master Job - change it there">
+                      <span className="font-medium text-slate-900">{formatDate(m.etaWarehouse)}</span>
+                    </Tooltip>
+                  ) : (
+                    <span className={EMPTY}>{m.eta ? `— (ETA ${formatDate(m.eta)})` : "—"}</span>
+                  )}
+                </FieldRow>
                 <FieldRow label="Free comments" tall>
                   <InlineTextarea
                     value={m.note}
