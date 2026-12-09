@@ -64,6 +64,12 @@ describe("a Co-Loading Concept sailing", () => {
     expect(sailingFormError({ ...FILLED, vessel: "WEEK 44", voyage: "" })).toBeNull();
   });
 
+  it("says a week that does not exist is not one, instead of asking for a voyage", () => {
+    expect(sailingFormError({ ...FILLED, vessel: "WEEK 54", voyage: "" })).toBe("Week 54 does not exist: write a week from 1 to 53 (WEEK 44).");
+    expect(sailingFormError({ ...FILLED, vessel: "wk 0", voyage: "" })).toBe("Week 0 does not exist: write a week from 1 to 53 (WEEK 44).");
+    expect(sailingFormError({ ...FILLED, vessel: "WEEK 53", voyage: "" })).toBeNull();
+  });
+
   it("needs the vessel, both ports, the HUB and the container type", () => {
     expect(sailingFormError({ ...FILLED, vessel: "" })).toBe(
       "Give the vessel, or the week it sails (WEEK 44).",

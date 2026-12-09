@@ -27,6 +27,9 @@ export function sailingFormError(f: {
   departureDate?: string | null;
 }): string | null {
   if (!f.vessel.trim()) return "Give the vessel, or the week it sails (WEEK 44).";
+  // "WEEK 54" is a week that does not exist, not a vessel's name: said so, as the server says it (group run 9 Dec, LP-217).
+  const wrongWeek = !sailingWeek(f.vessel) && WEEK.exec(f.vessel.trim());
+  if (wrongWeek) return `Week ${Number(wrongWeek[1])} does not exist: write a week from 1 to 53 (WEEK 44).`;
   if (voyageNeeded(f.vessel) && !(f.voyage ?? "").trim())
     return "Give the voyage, or write the week in Vessel (WEEK 44) while the vessel is not known.";
   if (!f.pol) return "Give the Port of Loading.";
