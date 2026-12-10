@@ -14,7 +14,8 @@ import { LINK } from "@/styles/ui";
 const RECENT_COUNT = 5;
 
 // Statuses run to 50+ characters: the badge is cut to its column and keeps the full text as a tooltip.
-const STATUS_BADGE_CLASS = "max-w-full truncate";
+// "…" needs a box that holds text, not the pill's flex row (CDB-0443).
+const STATUS_BADGE_CLASS = "max-w-full truncate !inline-block align-middle";
 
 const COLUMNS: ColumnsType<ShipmentItem> = [
   {

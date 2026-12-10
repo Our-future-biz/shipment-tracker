@@ -3,7 +3,8 @@
 // (no spaces, no leading zeros, IBAN in capitals) so two spellings of one account compare equal.
 // Tested in bankAccounts.test.ts.
 
-const CZ_PATTERN = /^(?:(\d{1,6})-)?(\d{2,10})\/(\d{4})$/;
+// Leading zeros are padding, however many are written ("000019-0002000145399/0800").
+const CZ_PATTERN = /^(?:0*(\d{1,6})-)?0*(\d{2,10})\/(\d{4})$/;
 const IBAN_PATTERN = /^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/;
 
 const PREFIX_WEIGHTS = [10, 5, 8, 4, 2, 1];

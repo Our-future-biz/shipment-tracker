@@ -1352,8 +1352,8 @@ export function QuoteWorkflow() {
             <InfoRow label="Customer">
               <CustomerSelect
                 // Named as the Customer Database names it now; by the name on the quote while
-                // that is being read and when the record is gone.
-                linked={draft.customerId ? { id: draft.customerId, name: linkedCustomer.customer?.companyName || draft.customerName || draft.customerId } : null}
+                // that is being read and when the record is gone. A closed quote keeps the name it was sent with (CDB-1159).
+                linked={draft.customerId ? { id: draft.customerId, name: (quoteClosed ? draft.customerName : linkedCustomer.customer?.companyName) || draft.customerName || draft.customerId } : null}
                 unlinkedName={draft.customerId ? undefined : draft.customerName}
                 onPick={pickCustomer}
                 // The x takes the customer off the quote, whole: link, name, account type and contact.

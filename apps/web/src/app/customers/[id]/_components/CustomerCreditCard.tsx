@@ -54,7 +54,8 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
   const unbilled = useCustomerUnbilled(customer.id);
   const unbilledText = unbilled.data ? unbilledLine(unbilled.data) : null;
 
-  const [draft, setDraft] = useState<number | null>(creditLimit);
+  // No limit is an empty box with its grey 0, not a typed 0 (CDB-0672).
+  const [draft, setDraft] = useState<number | null>(creditLimit || null);
   // What the field is compared with. It moves to a newly saved value at once; the refetched customer arrives a moment later.
   const [savedLimit, setSavedLimit] = useState(creditLimit);
   const [storedLimit, setStoredLimit] = useState(creditLimit);
@@ -64,7 +65,7 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
   if (storedLimit !== creditLimit) {
     setStoredLimit(creditLimit);
     setSavedLimit(creditLimit);
-    setDraft(creditLimit);
+    setDraft(creditLimit || null);
   }
 
   // An emptied field means "no limit", which is stored as 0.
@@ -78,7 +79,7 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
     try {
       const { customer: updated } = await updateCustomer({ creditLimit: nextLimit });
       setSavedLimit(updated.creditLimit);
-      setDraft(updated.creditLimit);
+      setDraft(updated.creditLimit || null);
       toast.success("Credit limit saved");
     } catch (err) {
       toast.error(`Failed to save the credit limit: ${apiErrorMessage(err)}`);

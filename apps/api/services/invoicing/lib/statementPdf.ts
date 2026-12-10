@@ -106,7 +106,8 @@ const ZEBRA = rgb(0.965, 0.97, 0.98);
 const ACCENT = rgb(0.25, 0.3, 0.75);
 const HEAD = rgb(0.93, 0.94, 0.99);
 
-const A4 = { w: 595.28, h: 841.89 };
+// Landscape: ten columns, with invoice and job numbers whole, do not fit across a portrait page (CDB-0719).
+const A4 = { w: 841.89, h: 595.28 };
 const M = 40;
 
 class Writer {
@@ -265,8 +266,8 @@ export async function renderStatementPdf(input: StatementForPdf, fonts: PdfFonts
   // Left edges of the text columns with their widths, right edges of the figures (DejaVu is wide: an amount of
   // millions with its group spaces takes about 55 pt at 7.5 pt).
   // Amount − Credited − Paid − Written off = Left to pay on every line (write-offs and bank charges together).
-  const c = { number: M + 3, job: M + 90, issued: M + 136, due: M + 180, overdue: M + 250, amount: M + 302, credited: M + 354, paid: M + 406, writtenOff: M + 458, left: right - 3 };
-  const width = { number: 84, job: 44, issued: 42, due: 42, overdue: 26, amount: 50, credited: 50, paid: 50, writtenOff: 50, left: 52 };
+  const c = { number: M + 3, job: M + 148, issued: M + 243, due: M + 300, overdue: M + 415, amount: M + 491, credited: M + 559, paid: M + 627, writtenOff: M + 695, left: right - 3 };
+  const width = { number: 140, job: 90, issued: 52, due: 52, overdue: 58, amount: 70, credited: 62, paid: 62, writtenOff: 62, left: 60 };
   const SIZE = 7.5;
   const HEADER_H = 24;
   const header = () => {

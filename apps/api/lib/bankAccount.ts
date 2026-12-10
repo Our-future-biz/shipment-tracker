@@ -45,7 +45,8 @@ export function normaliseBankAccount(input: unknown): string | null {
   if (typeof input !== "string") return null;
   const s = input.replace(/\s+/g, "").toUpperCase();
   if (!s) return null;
-  const cz = /^(?:(\d{1,6})-)?(\d{1,10})\/(\d{4})$/.exec(s);
+  // Leading zeros are padding, however many the writer put ("0002000145399" is 2000145399: CDB-0794).
+  const cz = /^(?:0*(\d{1,6})-)?0*(\d{1,10})\/(\d{4})$/.exec(s);
   if (cz) return czAccount(cz[1] ?? "", cz[2]!, cz[3]!);
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(s) || !ibanOk(s)) return null;
   if (s.startsWith("CZ")) {

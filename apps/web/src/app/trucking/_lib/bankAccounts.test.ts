@@ -37,3 +37,10 @@ describe("bank accounts", () => {
     expect(isPublishedAccount("", published)).toBe(false);
   });
 });
+
+describe("padded account numbers (CDB-0794)", () => {
+  it("takes any number of leading zeros as padding", () => {
+    expect(normaliseBankAccount("000019-0002000145399/0800")).toBe("19-2000145399/0800");
+    expect(bankAccountProblem("000019-0002000145399/0800")).toBeNull();
+  });
+});

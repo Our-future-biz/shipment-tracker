@@ -46,6 +46,14 @@ const CUSTOMER_SEARCHED_TEXT = [customerTable.companyName, customerTable.ico, cu
 /** What the main search looks in for a contact of a company. */
 const CONTACT_SEARCHED_TEXT = [contactTable.name, contactTable.email, contactTable.phone];
 
+// A phone number typed without the spaces it is stored with is still found: six digits or more are
+// also looked for in the phone's digits alone (CDB-0151).
+const contactMatches = (search: string) =>
+  containsAllWords(CONTACT_SEARCHED_TEXT, search, (word) => {
+    const digits = /^\+?(\d{6,})$/.exec(word)?.[1];
+    return digits ? sql`regexp_replace(${contactTable.phone}, '[^0-9]', '', 'g') LIKE ${`%${digits}%`}` : undefined;
+  });
+
 /** A company the main search found, and whether its own fields matched (else one of its contacts did). */
 export interface CustomerSearchRow {
   id: string;
@@ -329,7 +337,7 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
    */
   async searchMain(companyId: string, search: string, limit: number): Promise<{ rows: CustomerSearchRow[]; total: number }> {
     const own = containsAllWords(CUSTOMER_SEARCHED_TEXT, search);
-    const contact = containsAllWords(CONTACT_SEARCHED_TEXT, search);
+    const contact = contactMatches(search);
     if (!own || !contact) return { rows: [], total: 0 };
     const throughContact = exists(
       this.db
@@ -363,7 +371,7 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
    * the oldest) whose name, e-mail or phone hold every word typed, by company id.
    */
   async firstMatchingContacts(companyId: string, customerIds: string[], search: string): Promise<Map<string, { id: string; name: string; email: string }>> {
-    const contact = containsAllWords(CONTACT_SEARCHED_TEXT, search);
+    const contact = contactMatches(search);
     if (!contact || !customerIds.length) return new Map();
     const rows = await this.db
       .select({ id: contactTable.id, customerId: contactTable.customerId, name: contactTable.name, email: contactTable.email })

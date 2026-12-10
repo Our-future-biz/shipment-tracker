@@ -42,7 +42,8 @@ export function CustomerHaulierCard({ customerId }: CustomerHaulierCardProps) {
             <dd className="m-0 text-slate-900">{formatDate(haulier.profile.insuranceValidTo) || "—"}</dd>
             <dt className="text-slate-500">Licence valid to</dt>
             <dd className="m-0 text-slate-900">
-              {haulier.profile.licenceUnlimited ? "No end date" : formatDate(haulier.profile.licenceValidTo) || "—"}
+              {/* "No end date" is what a new profile starts with: said only of a licence that is on file (CDB-1115). */}
+              {haulier.profile.licenceUnlimited ? (haulier.issues.some((i) => i.code === "missing_licence") ? "—" : "No end date") : formatDate(haulier.profile.licenceValidTo) || "—"}
             </dd>
           </dl>
         </div>

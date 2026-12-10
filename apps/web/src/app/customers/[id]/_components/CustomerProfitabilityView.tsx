@@ -1,54 +1,20 @@
 "use client";
 
 import { useMemo } from "react";
-import dayjs from "dayjs";
 import type { ReactNode } from "react";
 import { Spin } from "antd";
 import { RightOutlined } from "@ant-design/icons";
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { SectionCard } from "@/components/SectionCard";
 import { CUSTOMER_SHIPMENTS_LIMIT, useCustomerShipments } from "@/hooks/useCustomerShipments";
-import type { ShipmentItem } from "@/hooks/useCustomerShipments";
+import { useAllCustomerShipmentFinancials } from "@/hooks/useCustomerShipmentFinancials";
+import { isCancelled } from "@/app/shipments/_components/cancelReason";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import { CHART_COLORS } from "../../_lib/constants";
-import { fmtMoney, num } from "../../_lib/customerMoney";
+import { fmtMoney } from "../../_lib/customerMoney";
+import { profitability } from "./profitability";
 import { CustomerKpiTile, KPI_GRID_CLASS, profitTone } from "./CustomerKpiTile";
 import { EMPTY, LINK } from "@/styles/ui";
-
-const ISO_MONTH = /^\d{4}-\d{2}/;
-
-interface MonthBucket {
-  // "YYYY-MM", the sort key.
-  month: string;
-  // "MM.YYYY", as printed on the axis.
-  label: string;
-  revenue: number;
-  cost: number;
-  profit: number;
-}
-
-// A shipment counts into the month of its ETA; without a usable ETA, into the month it was created.
-function shipmentMonth(shipment: ShipmentItem): string {
-  const eta = shipment.estimatedArrival ?? "";
-  // createdAt is a UTC timestamp; its month is the one on the viewer's calendar.
-  return ISO_MONTH.test(eta) ? eta.slice(0, 7) : dayjs(shipment.createdAt).format("YYYY-MM");
-}
-
-function bucketByMonth(shipments: ShipmentItem[]): MonthBucket[] {
-  const buckets = new Map<string, MonthBucket>();
-  for (const shipment of shipments) {
-    const month = shipmentMonth(shipment);
-    if (!ISO_MONTH.test(month)) continue;
-    const revenue = num(shipment.selling);
-    const cost = num(shipment.buying);
-    const bucket = buckets.get(month) ?? { month, label: `${month.slice(5)}.${month.slice(0, 4)}`, revenue: 0, cost: 0, profit: 0 };
-    bucket.revenue += revenue;
-    bucket.cost += cost;
-    bucket.profit += revenue - cost;
-    buckets.set(month, bucket);
-  }
-  return Array.from(buckets.values()).sort((a, b) => a.month.localeCompare(b.month));
-}
 
 const compactNumber = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const formatAxisValue = (value: number) => compactNumber.format(value);
@@ -78,13 +44,20 @@ interface CustomerProfitabilityViewProps {
 }
 
 // Finance sub-view "Profitability": total cost, average profit per shipment, and how money moved month by month.
+// Cancelled shipments are left out.
 export function CustomerProfitabilityView({ customer, onSelectTab }: CustomerProfitabilityViewProps) {
-  const { shipments, isCapped, isLoading, isError } = useCustomerShipments(customer.id);
-  const monthly = useMemo(() => bucketByMonth(shipments), [shipments]);
-
-  // Both tiles come from the stored rollup, like the totals of the customer list, so the two can never disagree.
-  const { currency, totalRevenue, totalProfit, totalShipments } = customer;
-  const avgProfit = totalShipments > 0 ? totalProfit / totalShipments : null;
+  const { shipments, isCapped, isLoading: shipmentsLoading, isError: shipmentsFailed } = useCustomerShipments(customer.id);
+  const currency = customer.currency || "CZK";
+  // Cancelled jobs earn nothing, as on the customer's list.
+  const live = useMemo(() => shipments.filter((s) => !isCancelled(s.status)), [shipments]);
+  const ids = useMemo(() => live.map((s) => s.id), [live]);
+  // Revenue and cost are each job's Costs, as the Shipments tab shows them - not the selling and buying typed on
+  // the shipment itself, which never follow the real costs (CDB-0468).
+  const financials = useAllCustomerShipmentFinancials(customer.id, ids, currency);
+  const isLoading = shipmentsLoading || financials.isLoading;
+  const isError = shipmentsFailed || financials.isError;
+  const ready = !isLoading && !isError;
+  const { monthly, totalCost, avgProfit, unvalued } = useMemo(() => profitability(live, financials.items ?? []), [live, financials.items]);
 
   const formatTooltipValue = (value: unknown) => fmtMoney(Number(value), currency);
 
@@ -98,7 +71,7 @@ export function CustomerProfitabilityView({ customer, onSelectTab }: CustomerPro
       </div>
     );
   } else if (isError) {
-    chartPlaceholder = <div className="h-full flex items-center justify-center text-[13px] text-slate-400">Could not load shipments.</div>;
+    chartPlaceholder = <div className="h-full flex items-center justify-center text-[13px] text-slate-400">Could not load the figures.</div>;
   } else if (monthly.length === 0) {
     chartPlaceholder = <div className="h-full flex items-center justify-center text-[13px] text-slate-400">No shipments to chart yet</div>;
   }
@@ -106,11 +79,11 @@ export function CustomerProfitabilityView({ customer, onSelectTab }: CustomerPro
   return (
     <div className="space-y-5">
       <div className={KPI_GRID_CLASS}>
-        <CustomerKpiTile label="Total cost" value={fmtMoney(totalRevenue - totalProfit, currency)} />
+        <CustomerKpiTile label="Total cost" value={ready && totalCost !== null ? fmtMoney(totalCost, currency) : <span className={EMPTY}>—</span>} />
         <CustomerKpiTile
           label="Avg profit / shipment"
-          value={avgProfit === null ? <span className={EMPTY}>—</span> : fmtMoney(avgProfit, currency)}
-          tone={avgProfit === null ? undefined : profitTone(avgProfit)}
+          value={!ready || avgProfit === null ? <span className={EMPTY}>—</span> : fmtMoney(avgProfit, currency)}
+          tone={!ready || avgProfit === null ? undefined : profitTone(avgProfit)}
         />
       </div>
 
@@ -176,8 +149,8 @@ export function CustomerProfitabilityView({ customer, onSelectTab }: CustomerPro
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-slate-400">
         <span>
           Months follow each shipment&apos;s ETA, or its creation date when it has none.
-          {/* The list is capped, so the charts can cover less than the customer's stored totals do. */}
-          {isCapped && ` Charts cover the newest ${CUSTOMER_SHIPMENTS_LIMIT} shipments.`}
+          {isCapped && ` Figures cover the newest ${CUSTOMER_SHIPMENTS_LIMIT} shipments.`}
+          {ready && unvalued > 0 && ` ${unvalued} ${unvalued === 1 ? "shipment" : "shipments"} could not be valued at a ČNB rate: left out of the charts, and no total is shown.`}
         </span>
         <button
           type="button"

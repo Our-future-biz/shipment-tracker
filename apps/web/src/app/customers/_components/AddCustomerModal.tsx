@@ -121,6 +121,13 @@ export function AddCustomerModal({
   }, [prefill]);
 
   const fromRegistry = country === REGISTRY_COUNTRY;
+  // Which forms have been on screen: only those hold anything, and resetting one never shown warns.
+  const shownManual = useRef(false);
+  const shownContact = useRef(false);
+  useEffect(() => {
+    if (!fromRegistry) shownManual.current = true;
+    if (!fromRegistry || preview) shownContact.current = true;
+  }, [fromRegistry, preview]);
   const isIco = /^\d+$/.test(query);
   const searchName = useDebounced(isIco ? "" : query.trim(), SEARCH_DELAY_MS);
   const nameSearch = useQuery({
@@ -260,6 +267,9 @@ export function AddCustomerModal({
   };
 
   const handleAfterClose = () => {
+    // The two forms live outside the dialog, so what was typed would still be there next time (CDB-0218).
+    if (shownManual.current) manualForm.resetFields();
+    if (shownContact.current) contactForm.resetFields();
     setCountry(REGISTRY_COUNTRY);
     setRoles(defaultRoles);
     setOwnerPick(undefined);

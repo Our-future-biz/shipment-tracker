@@ -29,3 +29,24 @@ export function useCustomerShipmentFinancials(customerId: string, shipmentIds: r
   const byShipment = new Map((query.data?.items ?? []).map((item) => [item.shipmentId, item]));
   return { byShipment, isLoading: query.isLoading, isError: query.isError };
 }
+
+// The most shipments one request takes (the server's limit).
+const IDS_PER_REQUEST = 100;
+
+/** The same figures for every shipment given, asked in as many requests as the server's limit needs. */
+export function useAllCustomerShipmentFinancials(customerId: string, shipmentIds: readonly string[], currency: string) {
+  const query = useQuery({
+    // "all-rows" keeps it apart from a page of the same ids, which holds the answer in another shape.
+    queryKey: [...customerShipmentFinancialsKey(customerId, shipmentIds, currency), "all-rows"],
+    queryFn: async () => {
+      const items: ShipmentFinancials[] = [];
+      for (let from = 0; from < shipmentIds.length; from += IDS_PER_REQUEST) {
+        const res = await api.customers.customerShipmentFinancials(customerId, { shipmentIds: shipmentIds.slice(from, from + IDS_PER_REQUEST), currency });
+        items.push(...res.items);
+      }
+      return items;
+    },
+    enabled: !!customerId && shipmentIds.length > 0,
+  });
+  return { items: query.data, isLoading: query.isLoading, isError: query.isLoadingError };
+}

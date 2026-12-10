@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Badge, Input, Modal, Popover, Select, Tooltip } from "antd";
 import { CloseOutlined, FilterOutlined } from "@ant-design/icons";
 import { useToast } from "@/lib/toast";
@@ -52,6 +52,7 @@ export function ColumnFiltersPopover({
 }: ColumnFiltersPopoverProps) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
   const [nameOpen, setNameOpen] = useState(false);
   const [templateName, setTemplateName] = useState("");
   // Template waiting for the user to confirm its deletion.
@@ -91,12 +92,16 @@ export function ColumnFiltersPopover({
         trigger="click"
         placement="bottomRight"
         open={open}
+        // The row's own autoFocus runs while the panel is still hidden, and only the first time: focus once it shows (CDB-0081).
+        afterOpenChange={(shown) => {
+          if (shown && filters.length === 0) panelRef.current?.querySelector<HTMLInputElement>('input[placeholder="Enter value"]')?.focus();
+        }}
         // The name and delete dialogs live outside the popover; clicking in them must not close the filters.
         onOpenChange={(next) => {
           if (!nameOpen && !toDelete) setOpen(next);
         }}
         content={
-          <div className="w-[430px] -m-1">
+          <div ref={panelRef} className="w-[430px] -m-1">
             <div className="flex items-center gap-3 px-1 pb-2.5 mb-2.5 border-b border-slate-100">
               <span className="text-[13px] font-semibold text-slate-900 shrink-0">
                 Filter by column
