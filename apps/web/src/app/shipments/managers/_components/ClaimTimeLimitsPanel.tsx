@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { InputNumber, Spin, Switch } from "antd";
+import { useEffect, useState } from "react";
+import { Input, Spin, Switch } from "antd";
 import { Pill } from "@/components/Pill";
 import { useClaimTimeLimits, useClaimTimeLimitsSave } from "@/hooks/useClaimTimeLimits";
 import { apiErrorMessage } from "@/lib/api";
@@ -10,8 +10,6 @@ import { BTN_PRIMARY, BTN_SM, CARD, CARD_BAR, CARD_TITLE, HINT, TD, TH } from "@
 import {
   CLAIM_LIMIT_MODES,
   GENERAL_PRACTICE_NOTE,
-  NOTICE_DAYS_MAX,
-  SUIT_MONTHS_MAX,
   confirmedText,
   daysText,
   draftOfSettings,
@@ -24,6 +22,7 @@ import {
   savedText,
   type ClaimMode,
   type ClaimTimeLimitsSettings,
+  typedWhole,
   type LimitsDraft,
 } from "../_lib/claimTimeLimits";
 
@@ -60,6 +59,29 @@ export function ClaimTimeLimitsPanel() {
 
 const HEAD = `${TH} !px-3`;
 const CELL = `${TD} !px-3`;
+
+// A number field that keeps what was typed: a wrong entry stays on screen and the form says what is wrong,
+// rather than being changed into another number when the field is left (QA SHP-1782).
+function WholeNumberInput({ value, onChange, ...rest }: { value: number | null; onChange: (v: number | null) => void; "aria-label": string; disabled: boolean }) {
+  const [text, setText] = useState(value === null || Number.isNaN(value) ? "" : String(value));
+  // Set from outside (a save, the saved settings read again): shown as it is now.
+  useEffect(() => {
+    setText((t) => (Object.is(typedWhole(t), value) ? t : value === null ? "" : String(value)));
+  }, [value]);
+  return (
+    <Input
+      {...rest}
+      size="small"
+      className="!w-20"
+      inputMode="numeric"
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(typedWhole(e.target.value));
+      }}
+    />
+  );
+}
 
 function LimitsForm({ settings }: { settings: ClaimTimeLimitsSettings }) {
   const toast = useToast();
@@ -106,15 +128,10 @@ function LimitsForm({ settings }: { settings: ClaimTimeLimitsSettings }) {
                   <td className={`${CELL} font-semibold text-slate-900`}>{label}</td>
                   <td className={CELL}>
                     <span className="flex items-center gap-2">
-                      <InputNumber<number>
+                      <WholeNumberInput
                         aria-label={`${label}: days to notify the carrier`}
-                        size="small"
-                        className="!w-20"
-                        min={1}
-                        max={NOTICE_DAYS_MAX}
-                        precision={0}
                         value={draft.limits[key].noticeDays}
-                        onChange={(v) => setNumber(key, "noticeDays", v ?? null)}
+                        onChange={(v) => setNumber(key, "noticeDays", v)}
                         disabled={saving}
                       />
                       <span className={HINT}>days after delivery</span>
@@ -122,15 +139,10 @@ function LimitsForm({ settings }: { settings: ClaimTimeLimitsSettings }) {
                   </td>
                   <td className={CELL}>
                     <span className="flex items-center gap-2">
-                      <InputNumber<number>
+                      <WholeNumberInput
                         aria-label={`${label}: months to bring a suit`}
-                        size="small"
-                        className="!w-20"
-                        min={1}
-                        max={SUIT_MONTHS_MAX}
-                        precision={0}
                         value={draft.limits[key].suitMonths}
-                        onChange={(v) => setNumber(key, "suitMonths", v ?? null)}
+                        onChange={(v) => setNumber(key, "suitMonths", v)}
                         disabled={saving}
                       />
                       <span className={HINT}>months</span>

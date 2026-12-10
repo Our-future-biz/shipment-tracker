@@ -13,6 +13,7 @@ import {
   saveRequest,
   savedText,
   type ClaimTimeLimitsSettings,
+  typedWhole,
 } from "./claimTimeLimits";
 
 const GENERAL = {
@@ -108,5 +109,22 @@ describe("claim time limits: who confirmed and saved them", () => {
     expect(saveMeaning({ ...draft, enabled: true }, { enabled: false })).toBe("Saving with the switch On confirms these numbers in your name.");
     expect(saveMeaning(draft, { enabled: true })).toContain("clears the confirmation");
     expect(saveMeaning(draft, { enabled: false })).toContain("nothing is said of deadlines");
+  });
+});
+
+describe("a number of days or months as typed (QA SHP-1782)", () => {
+  it("is read as typed, digits only", () => {
+    expect(typedWhole("14")).toBe(14);
+    expect(typedWhole(" 7 ")).toBe(7);
+    expect(typedWhole("")).toBeNull();
+  });
+
+  it("is never mended into another number: anything else is refused by the form's check", () => {
+    for (const typed of ["2,5", "2.5", "-3", "1e2", "abc"]) expect(typedWhole(typed)).toBeNaN();
+    const draft = { ...draftOfSettings(settings()), limits: { ...draftOfSettings(settings()).limits, sea: { noticeDays: typedWhole("2,5"), suitMonths: 12 } } };
+    expect(limitsProblem(draft)).toBe("The notice days (sea) must be a whole number from 1 to 365");
+    for (const typed of ["0", "400"]) {
+      expect(limitsProblem({ ...draft, limits: { ...draft.limits, sea: { noticeDays: typedWhole(typed), suitMonths: 12 } } })).toMatch(/from 1 to 365/);
+    }
   });
 });

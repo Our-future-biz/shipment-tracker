@@ -80,16 +80,17 @@
   }
 }
 
-/* Ant Design Table fixed columns need opaque background */
+/* Ant Design Table fixed columns need opaque background. The colour only: a cell's own tint is a
+   background-image (ShipmentsTable onCell), which the whole background shorthand would wipe out (QA SHP-0080). */
 .ant-table-cell-fix-left,
 .ant-table-cell-fix-right {
-  background: #ffffff !important;
+  background-color: #ffffff !important;
   z-index: 2;
 }
 
 .ant-table-tbody > tr:hover > .ant-table-cell-fix-left,
 .ant-table-tbody > tr:hover > .ant-table-cell-fix-right {
-  background: #f8fafc !important;
+  background-color: #f8fafc !important;
 }
 
 /* OBL rows: force the text color (red) across every cell and inner element, without

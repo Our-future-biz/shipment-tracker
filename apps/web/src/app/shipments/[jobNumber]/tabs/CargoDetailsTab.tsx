@@ -806,7 +806,9 @@ export function CargoDetailsTab({
                     {/* Built like the read row (same banded cells, each control inside its
                         cell), so double-clicking a line only turns its values into fields -
                         nothing in the table moves or loses its band. */}
-                    <div className={`${DIM_BANDS} px-1 [&>*]:!py-1`}>
+                    {/* Less padding than the read row's: a field is taller than a line of text, and the row must
+                        stay as tall as it was, or the rows below move (QA SHP-0424). */}
+                    <div className={`${DIM_BANDS} px-1 [&>*]:!py-[2.5px]`}>
                       {/* Numbers only: Colli whole, the rest may take a decimal point; at most 4 digits (weight 5). */}
                       <div>
                         <Input size="small" className={EDIT_FIELD} aria-label="Colli" inputMode="numeric" value={l.pieces} onChange={(e) => patchPieces(idx, l, numberInput(e.target.value, false, 4))} onBlur={persistDims} />
@@ -993,7 +995,8 @@ export function CargoDetailsTab({
                 ) : (
                   <div
                     key={rowKey(l)}
-                    className={`${DESC_COLS} px-1 py-1 ${rowLine(i, panelItems.length)}`}
+                    // As tall as the read row, like the Dimensions edit row: nothing below moves (QA SHP-0424).
+                    className={`${DESC_COLS} px-1 py-[2.5px] ${rowLine(i, panelItems.length)}`}
                     data-edit-row="desc"
                     onBlur={openItems.onRowBlur(idx)}
                     onKeyDown={openItems.onRowKeyDown(idx)}

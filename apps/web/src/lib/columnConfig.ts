@@ -766,11 +766,11 @@ export function getComputedValue(key: string, rowData: Record<string, string>): 
       // The creation time (ISO) as DD.MM.YYYY HH:mm, local time.
       return formatDateTime(rowData["createdOn"] || "");
     case "profit": {
-      const selling = rowData["selling"] || "";
-      const buying = rowData["buying"] || "";
-      if (!selling && !buying) return "";
-      const sell = parseFloat(selling) || 0;
-      const buy = parseFloat(buying) || 0;
+      // No selling and no buying is no profit to show ("—"), not 0.00: the job stores both as 0 until a
+      // cost is entered, so a zero counts as none (QA SHP-0098). One side alone still gives a figure.
+      const sell = parseFloat(rowData["selling"] || "") || 0;
+      const buy = parseFloat(rowData["buying"] || "") || 0;
+      if (!sell && !buy) return "";
       return (sell - buy).toFixed(2);
     }
     case "shipmentsDate":

@@ -136,6 +136,14 @@ const PAGE_SIZE_OPTIONS = [50, 100, 150, 200];
 // Cells that open the shipment's Container Details tab.
 const CONTAINER_LINK_COLUMNS = new Set(["containerNumber", "containerTypeSummary", "totalTeu"]);
 
+// The value a cell is coloured by: what it shows. Invoice Value shows the commercial invoices' totals per
+// currency (civByCurrency) once there are any, and the single typed field is then empty: coloured by that,
+// a filled cell came out red (QA SHP-0085).
+function colourValue(shipment: ShipmentItem, key: string): string {
+  if (key === "commercialInvoiceValue" && shipment.civByCurrency) return shipment.civByCurrency;
+  return getFieldValue(shipment, key);
+}
+
 // A cell as text, for filtering and export: the Customs "received" ticks read Yes / No
 // (what the tick shows), an air Full Load Single Shipment, Handled By and Holiday Cover the person's
 // name with the e-mail kept in brackets, so a filter finds them by either (mock test S21-061), every
@@ -538,13 +546,13 @@ export const ShipmentsTable = ({
       // Per-column conditional background tint (applies on every row).
       onCell: (record: ShipmentItem) => {
         const info = rowInfo.get(record.id);
-        const cellBg = getCellConditionalStyle(col.key, getFieldValue(record, col.key), info?.rowData ?? {})?.backgroundColor;
+        const cellBg = getCellConditionalStyle(col.key, colourValue(record, col.key), info?.rowData ?? {})?.backgroundColor;
         return cellBg ? { style: { backgroundImage: `linear-gradient(${cellBg}, ${cellBg})` } } : {};
       },
       render: (_: unknown, record: ShipmentItem) => {
         const info = rowInfo.get(record.id);
         const val = getFieldValue(record, col.key);
-        const cellStyle = getCellConditionalStyle(col.key, val, info?.rowData ?? {});
+        const cellStyle = getCellConditionalStyle(col.key, colourValue(record, col.key), info?.rowData ?? {});
         const textStyle: React.CSSProperties | undefined = cellStyle
           ? { color: cellStyle.color, fontWeight: cellStyle.fontWeight }
           : undefined;

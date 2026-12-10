@@ -105,6 +105,46 @@ function SetFilter({ label, onRemove }: { label: string; onRemove: () => void })
 // The filters of the Quotes list behind one button of its toolbar, as in Shipments: the list
 // keeps its room and the button says how many filters are on. Every control shows the filter
 // that is on, wherever it came from - the control itself, a view, the address.
+// One end of the Created range. A date picker gives back its old day when its text is deleted and the
+// field left: deleting it is taken as clearing it here, as the x does - on leaving the field or on Enter
+// (QA SAL-0057). The deletion is noted as it is typed: by the time the field is left the picker has put
+// the old day back. A day picked after all, or Escape, takes the note back.
+function CreatedDay({ label, day, min, max, onDay }: { label: string; day?: string; min?: string; max?: string; onDay: (day: string | undefined) => void }) {
+  const emptied = useRef(false);
+  const done = () => {
+    if (emptied.current && day) onDay(undefined);
+    emptied.current = false;
+  };
+  return (
+    <span
+      className="flex-1 min-w-0 flex"
+      onInput={(e) => {
+        if (e.target instanceof HTMLInputElement) emptied.current = e.target.value.trim() === "";
+      }}
+      onBlur={done}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") done();
+        if (e.key === "Escape") emptied.current = false;
+      }}
+    >
+      <DatePicker
+        allowClear
+        format="DD.MM.YYYY"
+        placeholder={label}
+        aria-label={`Created ${label.toLowerCase()}`}
+        className="w-full"
+        value={day ? dayjs(day) : null}
+        minDate={min ? dayjs(min) : undefined}
+        maxDate={max ? dayjs(max) : undefined}
+        onChange={(picked) => {
+          emptied.current = false;
+          onDay(picked ? picked.format(DAY) : undefined);
+        }}
+      />
+    </span>
+  );
+}
+
 export function QuoteListFilters({ filters, onChange, onClear, userOptions }: QuoteListFiltersProps) {
   const ownerOptions: UserIdOption[] = [{ value: "me", label: "Me" }, { value: NO_OWNER, label: "Quoted by nobody" }, ...userOptions];
   // An owner the users do not name - they are still loading, or the user is gone - reads "…",
@@ -168,15 +208,14 @@ export function QuoteListFilters({ filters, onChange, onClear, userOptions }: Qu
             options={DIRECTIONS.map((s) => ({ value: s, label: s }))}
           />
         </Field>
-        {/* Either end may stay open: "created since" and "created until" are filters too. */}
+        {/* Either end may stay open: "created since" and "created until" are filters too. Two pickers, each
+            cleared on its own: in one range picker, deleting From brought the old day back (QA SAL-0057). */}
         <Field label="Created">
-          <DatePicker.RangePicker
-            allowEmpty={[true, true]}
-            format="DD.MM.YYYY"
-            placeholder={["From", "To"]}
-            value={[filters.dateFrom ? dayjs(filters.dateFrom) : null, filters.dateTo ? dayjs(filters.dateTo) : null]}
-            onChange={(days) => onChange({ dateFrom: days?.[0]?.format(DAY), dateTo: days?.[1]?.format(DAY) })}
-          />
+          <div className="flex items-center gap-1.5">
+            <CreatedDay label="From" day={filters.dateFrom} max={filters.dateTo} onDay={(dateFrom) => onChange({ dateFrom })} />
+            <span className="text-slate-400">–</span>
+            <CreatedDay label="To" day={filters.dateTo} min={filters.dateFrom} onDay={(dateTo) => onChange({ dateTo })} />
+          </div>
         </Field>
         {/* Filters only the built-in views and the Sales managers' tiles set; shown so that they can be seen and taken off. */}
         {filters.decidedThisMonth && <SetFilter label="Won or lost this month" onRemove={() => onChange({ decidedThisMonth: undefined })} />}

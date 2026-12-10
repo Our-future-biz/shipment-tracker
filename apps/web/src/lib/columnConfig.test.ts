@@ -1,17 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  CLEARABLE_DROPDOWNS,
-  COLUMN_MAP,
-  computeDimensionTotals,
-  dateTimeUpdate,
-  getRowConditionalStyle,
-  gridFilterOptions,
-  incotermOptionsFor,
-  joinDateTime,
-  splitDateTime,
-  summarizeDimensions,
-  waitsForOriginalBl,
-} from "./columnConfig";
+import { CLEARABLE_DROPDOWNS, COLUMN_MAP, computeDimensionTotals, dateTimeUpdate, getRowConditionalStyle, gridFilterOptions, incotermOptionsFor, joinDateTime, splitDateTime, summarizeDimensions, waitsForOriginalBl, getComputedValue, getCellConditionalStyle } from "./columnConfig";
 
 describe("summarizeDimensions", () => {
   it("writes each line in the unit it was typed in", () => {
@@ -138,5 +126,25 @@ describe("CLEARABLE_DROPDOWNS", () => {
   it("lets a Service Name be emptied, as when it was typed", () => {
     expect(CLEARABLE_DROPDOWNS.has("serviceName")).toBe(true);
     expect(CLEARABLE_DROPDOWNS.has("status")).toBe(false);
+  });
+});
+
+describe("Profit with nothing sold or bought (QA SHP-0098)", () => {
+  it("is empty (the list shows —), not 0.00, when both are 0 or blank", () => {
+    expect(getComputedValue("profit", { selling: "0", buying: "0" })).toBe("");
+    expect(getComputedValue("profit", { selling: "", buying: "" })).toBe("");
+    expect(getComputedValue("profit", {})).toBe("");
+  });
+
+  it("is worked out once either side has a figure", () => {
+    expect(getComputedValue("profit", { selling: "100", buying: "0" })).toBe("100.00");
+    expect(getComputedValue("profit", { selling: "0", buying: "40.5" })).toBe("-40.50");
+  });
+});
+
+describe("Invoice Value colour (QA SHP-0085)", () => {
+  it("is green for the per-currency total the cell shows, red only when nothing shows", () => {
+    expect(getCellConditionalStyle("commercialInvoiceValue", "1,200.00 EUR", {})?.backgroundColor).toBe("rgba(34, 197, 94, 0.12)");
+    expect(getCellConditionalStyle("commercialInvoiceValue", "", {})?.backgroundColor).toBe("rgba(244, 63, 94, 0.12)");
   });
 });

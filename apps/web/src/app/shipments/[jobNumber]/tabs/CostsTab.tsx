@@ -1660,12 +1660,15 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                 <span className={LABEL_TEXT}>
                   R x E — Real − Estimated
                 </span>
+                {/* The Tooltip needs an element of its own to hover: ProfitVsEstimate passes it no pointer events (QA SHP-0580). */}
                 <Tooltip title="Real − Estimated on buying costs: a real cost above the estimate is Profit Burning, one below it Profit Optimalization.">
-                  {t.hasRxe ? (
-                    <ProfitVsEstimate delta={t.rxeTotal} currency={billingCur} className="!text-[13px]" />
-                  ) : (
-                    <span className={`text-[13px] font-bold ${EMPTY}`}>—</span>
-                  )}
+                  <span>
+                    {t.hasRxe ? (
+                      <ProfitVsEstimate delta={t.rxeTotal} currency={billingCur} className="!text-[13px]" />
+                    ) : (
+                      <span className={`text-[13px] font-bold ${EMPTY}`}>—</span>
+                    )}
+                  </span>
                 </Tooltip>
               </div>
 

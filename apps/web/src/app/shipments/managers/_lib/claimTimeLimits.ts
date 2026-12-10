@@ -46,6 +46,16 @@ export const draftOfSettings = (s: Pick<ClaimTimeLimitsSettings, "enabled" | "li
   },
 });
 
+/**
+ * A number of days or months as typed: digits only, else not a number (NaN), which limitsProblem refuses
+ * with its message. Never mended: "2,5" is not read as 25, nor 400 cut to 365 (QA SHP-1782). Empty is null.
+ */
+export function typedWhole(text: string): number | null {
+  const t = text.trim();
+  if (!t) return null;
+  return /^\d+$/.test(t) ? Number(t) : Number.NaN;
+}
+
 const whole = (n: number | null, max: number): n is number => n !== null && Number.isInteger(n) && n >= 1 && n <= max;
 
 /** Why the form can't be saved, in the server's words; null when it can. */

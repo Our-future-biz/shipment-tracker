@@ -15,12 +15,16 @@ import { EMPTY, HINT, LINK, MODAL_TITLE, REF } from "@/styles/ui";
 import { cutoffsToast } from "../_lib/cockpitActions";
 import { auditFigures, auditLabel, auditLineLabel, auditListNote, auditListRows, offersTakeBack, type AuditListRow } from "../_lib/cockpitAudit";
 import { DismissCutoffDialog } from "./DismissCutoffDialog";
+import { emailBehind, nameOf, type PeopleNames } from "@/app/shipments/_lib/personNames";
+import { usePeopleNames } from "@/app/shipments/_lib/usePeopleNames";
 
 const dash = <span className={EMPTY}>—</span>;
 
 // The job's number opens its shipment. A deleted job keeps its number here and is linked all the
 // same: where the link ends is the shipment page's to say.
-const COLUMNS: ColumnsType<AuditListRow> = [
+// Who by name, as the rest of the page shows people, the e-mail on hover; someone who is no user of
+// the company (a superadmin, the app's own service) as the server gave them (QA SHP-1692).
+const columnsFor = (names: PeopleNames): ColumnsType<AuditListRow> => [
   {
     title: "Internal Reference",
     key: "job",
@@ -31,7 +35,12 @@ const COLUMNS: ColumnsType<AuditListRow> = [
       </Link>
     ),
   },
-  { title: "Who", dataIndex: "who", width: 230, render: (v: string) => v || dash },
+  {
+    title: "Who",
+    dataIndex: "who",
+    width: 230,
+    render: (v: string) => (v ? <span title={emailBehind(v, names) || undefined}>{nameOf(v, names)}</span> : dash),
+  },
   // On the company's clock, wherever the manager sits.
   { title: "When (Prague time)", dataIndex: "at", width: 170, render: (v: string) => <span className="tabular-nums whitespace-nowrap">{businessDateTime(v) || dash}</span> },
   { title: "What", dataIndex: "what", render: (v: string) => <div className="w-[460px] max-w-full whitespace-normal break-words">{v || dash}</div> },
@@ -47,9 +56,10 @@ function AuditDialog({ auditKey, days, onClose }: { auditKey: string | null; day
   const toast = useToast();
   const rows = auditListRows(list?.rows ?? []);
   const [takingBack, setTakingBack] = useState<{ id: string; jobNumber: string } | null>(null);
+  const names = usePeopleNames();
   const columns: ColumnsType<AuditListRow> = offersTakeBack(auditKey)
     ? [
-        ...COLUMNS,
+        ...columnsFor(names),
         {
           title: <span className="sr-only">Actions</span>,
           key: "takeBack",
@@ -66,7 +76,7 @@ function AuditDialog({ auditKey, days, onClose }: { auditKey: string | null; day
           ),
         },
       ]
-    : COLUMNS;
+    : columnsFor(names);
   return (
     <Modal
       open={auditKey !== null}
