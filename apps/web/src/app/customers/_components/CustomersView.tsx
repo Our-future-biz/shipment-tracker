@@ -458,6 +458,10 @@ export function CustomersView() {
     dataIndex: "companyName",
     fixed: "left",
     width: 230,
+    // While reordering it stays first, but catches a column dropped on it, which handleDragEnd sends back.
+    ...(reordering
+      ? { onHeaderCell: () => ({ id: NAME_COLUMN_KEY, pinned: true }) as React.HTMLAttributes<HTMLTableCellElement> }
+      : {}),
     ...sortColumn("name", "ascend"),
     render: (name: string, record) => (
       <div className="flex items-center gap-2.5">

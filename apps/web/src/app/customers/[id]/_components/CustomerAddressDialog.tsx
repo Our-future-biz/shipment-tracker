@@ -3,9 +3,9 @@
 import { useState } from "react";
 import { Button, Form, Input, Modal, Radio, Select } from "antd";
 import type { AddressItem } from "@/hooks/useCustomerAddresses";
+import { addressOneLine } from "../../_lib/addressLine";
 import type { interfaces } from "@/lib/api/client";
 import { COUNTRY_OPTIONS } from "@/components/countryOptions";
-import { COUNTRIES } from "@/lib/countries";
 import { ADDRESS_TYPES } from "../../_lib/constants";
 import { HINT, MODAL_TITLE } from "@/styles/ui";
 
@@ -46,12 +46,6 @@ interface CustomerAddressDialogProps {
 export function addedTypesRequest(added: readonly interfaces.AddressType[]): { addTypes: interfaces.AddressType[] } {
   return { addTypes: ADDRESS_TYPES.filter((t) => added.includes(t)) };
 }
-
-const COUNTRY_NAME = new Map(COUNTRIES.map((c) => [c.code, c.name]));
-const countryName = (code: string) => COUNTRY_NAME.get(code) ?? code;
-
-// The Registered address in one line, as the dialog shows it to be picked.
-const oneLine = (a: AddressItem) => [a.label, a.street, [a.postalCode, a.city].filter(Boolean).join(" "), countryName(a.country)].filter(Boolean).join(", ");
 
 const required = (message: string) => [{ required: true, whitespace: true, message }];
 
@@ -158,7 +152,7 @@ export function CustomerAddressDialog({
             <Radio.Group value={where} onChange={(e) => setWhere(e.target.value)} className="flex flex-col gap-1.5">
               <Radio value="new">A new address</Radio>
               <Radio value="registered">
-                The Registered address <span className={HINT}>({oneLine(registered)})</span>
+                The Registered address <span className={HINT}>({addressOneLine(registered)})</span>
               </Radio>
             </Radio.Group>
           </Form.Item>

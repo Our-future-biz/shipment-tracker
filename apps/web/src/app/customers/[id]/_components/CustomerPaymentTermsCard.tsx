@@ -9,6 +9,7 @@ import type { CustomerItem } from "@/hooks/useCustomers";
 import type { interfaces } from "@/lib/api/client";
 import { CURRENCIES } from "@/lib/enums";
 import { PAYMENT_TERMS } from "../../_lib/constants";
+import { addressOneLine } from "../../_lib/addressLine";
 import { CustomerInfoRow } from "./CustomerInfoRow";
 import { SELECT_PROPS, SELECT_WRAPPER_CLASS } from "./inlineSelect";
 import { useCustomerEdits } from "./useCustomerEdits";
@@ -52,7 +53,8 @@ export function CustomerPaymentTermsCard({ customer }: CustomerPaymentTermsCardP
   // Where invoices are addressed: the Billing address, else the seat (chosen on the Addresses tab).
   const { addresses, isLoading: addressesLoading, isError: addressesError } = useCustomerAddresses(customer.id);
   const billing = addresses.find((a) => a.types.includes("Billing"));
-  const billingText = billing ? [billing.label, billing.street, [billing.postalCode, billing.city].filter(Boolean).join(" "), billing.country].filter(Boolean).join(", ") : "";
+  // The country by name, as the Addresses tab shows it.
+  const billingText = billing ? addressOneLine(billing) : "";
   // Currency and payment terms are a manager's decision; the server refuses anyone else.
   const canManage = useCanManageCustomers();
   const lockedTitle = canManage ? undefined : "Only a manager can change this";

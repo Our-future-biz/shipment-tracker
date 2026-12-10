@@ -50,9 +50,10 @@ describe("bank account normalisation", () => {
     expect(cleanBankAccounts(undefined)).toEqual([]);
     expect(() => cleanBankAccounts(["19-2000145398/0800"])).toThrow(/Bank account 1/);
     const valid: string[] = [];
-    for (let k = 10; valid.length < 21; k++) if (normaliseBankAccount(`${k}/0100`)) valid.push(`${k}/0100`);
-    expect(cleanBankAccounts(valid.slice(0, 20))).toHaveLength(20);
-    expect(() => cleanBankAccounts(valid)).toThrow(/At most 20/);
+    for (let k = 10; valid.length < 201; k++) if (normaliseBankAccount(`${k}/0100`)) valid.push(`${k}/0100`);
+    expect(cleanBankAccounts(valid.slice(0, 65))).toHaveLength(65);
+    expect(cleanBankAccounts(valid.slice(0, 200))).toHaveLength(200);
+    expect(() => cleanBankAccounts(valid)).toThrow(/At most 200/);
   });
 });
 

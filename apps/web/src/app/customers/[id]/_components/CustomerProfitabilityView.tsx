@@ -18,6 +18,9 @@ import { EMPTY, LINK } from "@/styles/ui";
 
 const compactNumber = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const formatAxisValue = (value: number) => compactNumber.format(value);
+// The profit line's scale always takes in 0, so the zero line shows and a loss sits below it, even when every
+// month is a loss (recharts would otherwise fit the scale to the losses alone, every label the same).
+const WITH_ZERO: [(min: number) => number, (max: number) => number] = [(min) => Math.min(0, min), (max) => Math.max(0, max)];
 
 // Chart chrome stays quiet (hairline slate grid, small slate text) so the bars and the line are the only colour.
 const CHART_BOX_CLASS = "h-[260px]";
@@ -121,7 +124,7 @@ export function CustomerProfitabilityView({ customer, onSelectTab }: CustomerPro
                 <LineChart data={monthly} margin={CHART_MARGIN}>
                   <CartesianGrid vertical={false} stroke={GRID_STROKE} />
                   <XAxis dataKey="label" tick={AXIS_TICK} tickLine={false} axisLine={AXIS_LINE} />
-                  <YAxis width={48} tick={AXIS_TICK} tickLine={false} axisLine={false} tickFormatter={formatAxisValue} />
+                  <YAxis width={48} tick={AXIS_TICK} tickLine={false} axisLine={false} tickFormatter={formatAxisValue} domain={WITH_ZERO} />
                   <Tooltip
                     formatter={formatTooltipValue}
                     cursor={{ stroke: CHART_COLORS.cursorLine }}

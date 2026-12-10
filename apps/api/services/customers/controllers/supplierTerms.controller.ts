@@ -15,8 +15,8 @@ interface SupplierTermsSetRequest {
   bankAccountPublished: boolean;
   /** yyyy-mm-dd of the last VAT register check, or "" */
   vatCheckedAt: string & MaxLen<10>;
-  /** The published accounts, the whole list (a Czech account or an IBAN each). */
-  bankAccounts: (string & MaxLen<50>)[] & MaxLen<20>;
+  /** The published accounts, the whole list (a Czech account or an IBAN each); up to 200, as a large firm's VAT register entry can list 65 or more. */
+  bankAccounts: (string & MaxLen<50>)[] & MaxLen<200>;
   /**
    * The editor started from Trucking's copy (GET /customers/:id said supplierTermsFromTrucking). A first save of
    * a haulier whose terms Trucking holds is refused without it: it was made from values the page did not show.

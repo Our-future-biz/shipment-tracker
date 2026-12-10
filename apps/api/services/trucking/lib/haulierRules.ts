@@ -20,11 +20,12 @@ import type {
 export const WARN_DAYS = 30;
 export const CURRENCIES = ["CZK", "EUR"] as const;
 const MAX_LANES = 200;
-const MAX_BANK_ACCOUNTS = 20;
+// As many as the VAT register publishes for a large firm (65 seen; Customer Database takes the same 200).
+const MAX_BANK_ACCOUNTS = 200;
 
 /**
  * The published bank accounts as saved: each normalised (lib/bankAccount.ts), each once, at most
- * 20; throws invalid_argument naming the account that is not a Czech account or an IBAN.
+ * 200; throws invalid_argument naming the account that is not a Czech account or an IBAN.
  */
 export function cleanBankAccounts(v: unknown): string[] {
   const list = Array.isArray(v) ? v : [];

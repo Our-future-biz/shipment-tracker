@@ -10,19 +10,30 @@ import { CSS } from "@dnd-kit/utilities";
 // column's width; double-clicked, `onResetWidth` gives the column its own width back.
 type DraggableHeaderCellProps = ThHTMLAttributes<HTMLTableCellElement> & {
   id?: string;
+  /** Stays where it is: it cannot be dragged, but a column dropped on it is still caught (and refused there). */
+  pinned?: boolean;
   /** Told the width while the edge is dragged, and once more with `done` when it is let go. */
   onResizeWidth?: (width: number, done: boolean) => void;
   onResetWidth?: () => void;
 };
 
-export function DraggableHeaderCell({ id, style, className, onResizeWidth, onResetWidth, children, ...rest }: DraggableHeaderCellProps) {
-  const { setNodeRef, attributes, listeners, transform, transition, isDragging } = useSortable({ id: id ?? "" });
+export function DraggableHeaderCell({ id, pinned, style, className, onResizeWidth, onResetWidth, children, ...rest }: DraggableHeaderCellProps) {
+  const { setNodeRef, attributes, listeners, transform, transition, isDragging } = useSortable({ id: id ?? "", disabled: pinned ? { draggable: true } : false });
 
   const handle = onResizeWidth && <ResizeHandle onResize={onResizeWidth} onReset={onResetWidth} />;
 
   if (!id)
     return (
       <th style={style} className={className} {...rest}>
+        {children}
+        {handle}
+      </th>
+    );
+
+  // A pinned column is only a place to drop on: it does not move, nor make way for the column dragged over it.
+  if (pinned)
+    return (
+      <th ref={setNodeRef} style={style} className={className} {...rest}>
         {children}
         {handle}
       </th>
