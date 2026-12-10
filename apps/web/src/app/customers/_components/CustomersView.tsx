@@ -43,7 +43,7 @@ import {
   supplierTypesFrom,
   type ListView,
 } from "../_lib/customerListViews";
-import { shownStatus } from "../_lib/supplierStatus";
+import { shownStatus } from "@/lib/supplierStatus";
 import { rememberCustomerListQuery } from "../_lib/customerListHref";
 import { marginPct } from "../_lib/customerMoney";
 import {

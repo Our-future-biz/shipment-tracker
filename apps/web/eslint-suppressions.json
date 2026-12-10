@@ -1,0 +1,931 @@
+{
+  "src/app/accounts-payable/_components/RaiseClaim.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/accounts-payable/_lib/payableColumns.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/accounts-payable/_lib/payables.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/co-loading/_components/CoLoadingServiceShipments.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/co-loading/_components/SailingScreeningCard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/co-loading/_components/SailingShipmentsTab.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/co-loading/_lib/boxUtilization.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/co-loading/_lib/screening.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/customers/[id]/_components/CustomerHaulierCard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/customers/[id]/_components/CustomerHaulierInvoicesCard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/customers/[id]/_components/CustomerNoteDialog.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/customers/[id]/_components/CustomerSalesOwnerSelect.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/customers/[id]/_components/CustomerStatementMenu.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/customers/[id]/_components/SupplierTermsCard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/customers/[id]/_components/useCustomerStatement.ts": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/customers/[id]/_tabs/CustomerConsignmentsCard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/customers/[id]/_tabs/QuotesTab.tsx": {
+    "import/no-restricted-paths": {
+      "count": 9
+    }
+  },
+  "src/app/customers/[id]/_tabs/TruckingTab.tsx": {
+    "import/no-restricted-paths": {
+      "count": 4
+    }
+  },
+  "src/app/customers/_components/AddCustomerModal.tsx": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/customers/_components/NewCustomerSalesOwner.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/customers/_lib/customerQuotes.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/customers/_lib/customerTrucking.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/customs/CustomsInvoicing.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/customs/CustomsOverview.tsx": {
+    "import/no-restricted-paths": {
+      "count": 4
+    }
+  },
+  "src/app/customs/CustomsView.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    },
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/dashboard/_components/NoticeDetailModal.tsx": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/documents/_components/DocumentReadingWorkflow.tsx": {
+    "import/no-restricted-paths": {
+      "count": 3
+    }
+  },
+  "src/app/documents/_components/QuoteReading.tsx": {
+    "import/no-restricted-paths": {
+      "count": 3
+    }
+  },
+  "src/app/documents/_lib/quoteCargoText.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/documents/_lib/quoteReading.ts": {
+    "import/no-restricted-paths": {
+      "count": 4
+    }
+  },
+  "src/app/documents/_lib/useQuoteReading.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/exchange/_components/useFxCurrencies.ts": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/haulier/_components/HaulierOrderView.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/haulier/_components/HaulierPodForm.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/haulier/_components/HaulierStopCard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/haulier/_components/PortalOrderCard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/haulier/_components/PortalOrderView.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/haulier/_components/PortalSetPasswordForm.tsx": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/haulier/_components/PortalStopCard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/import-instructions/[token]/ImportInstructionsForm.tsx": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/invoicing/_components/BillingQueue.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    },
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/invoicing/_components/InvoicePanel.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    },
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/invoicing/_components/InvoicingView.tsx": {
+    "import/no-restricted-paths": {
+      "count": 4
+    }
+  },
+  "src/app/invoicing/_lib/quoteVsJob.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/invoicing/_lib/quoteVsJob.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/loading-planner/_components/LinkJobModal.tsx": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/loading-planner/_components/PlannerPage.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/master-jobs/_components/MasterJobContainers.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/master-jobs/_components/MasterJobCostsTab.tsx": {
+    "no-restricted-imports": {
+      "count": 2
+    }
+  },
+  "src/app/master-jobs/_components/MasterJobDocumentsTab.tsx": {
+    "import/no-restricted-paths": {
+      "count": 3
+    },
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/master-jobs/_components/MasterJobFacts.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/master-jobs/_components/MasterJobFields.tsx": {
+    "import/no-restricted-paths": {
+      "count": 5
+    }
+  },
+  "src/app/master-jobs/_components/MasterJobShipments.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    },
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/master-jobs/_components/MasterJobsView.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/master-jobs/_components/MblDetailsTab.tsx": {
+    "import/no-restricted-paths": {
+      "count": 8
+    }
+  },
+  "src/app/platform/companies/[companyId]/page.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/quotes/[[...rest]]/page.tsx": {
+    "import/no-restricted-paths": {
+      "count": 3
+    }
+  },
+  "src/app/register/[token]/RegistrationForm.tsx": {
+    "import/no-restricted-paths": {
+      "count": 4
+    },
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/sales/_components/FollowUpTasksCard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/sales/_components/PipelineTab.tsx": {
+    "import/no-restricted-paths": {
+      "count": 3
+    }
+  },
+  "src/app/sales/_components/QuoteChat.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    },
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/sales/_components/RoadPricePicker.tsx": {
+    "import/no-restricted-paths": {
+      "count": 6
+    }
+  },
+  "src/app/sales/_lib/collectionQuote.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/sales/_lib/railQuote.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/sales/_lib/roadQuote.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/sales/_lib/useEmailAddresses.ts": {
+    "no-restricted-imports": {
+      "count": 2
+    }
+  },
+  "src/app/sales/_lib/useEmailTemplates.ts": {
+    "no-restricted-imports": {
+      "count": 2
+    }
+  },
+  "src/app/sales/_lib/usePeriodAverages.ts": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/sales/managers/_components/BillingApprovals.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/sales/managers/_components/SalesCompanyApprovals.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/sales/quote/[ref]/QuoteWorkflow.tsx": {
+    "import/no-restricted-paths": {
+      "count": 6
+    }
+  },
+  "src/app/sales/quote/[ref]/_components/CollectionTariffsDrawer.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/sales/quote/[ref]/_components/CopyFromModal.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/sales/quote/[ref]/_components/OceanTariffsDrawer.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/sales/quote/[ref]/_components/PlanToQuoteModal.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/sales/quote/[ref]/_components/QuoteCargoLines.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/sales/quote/[ref]/_components/QuoteNextSailings.tsx": {
+    "import/no-restricted-paths": {
+      "count": 5
+    }
+  },
+  "src/app/sales/quote/[ref]/_components/QuoteRoadCard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 4
+    }
+  },
+  "src/app/sales/quote/[ref]/_components/QuoteRoadPriceDrawer.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/sales/quote/[ref]/_components/RailTariffsDrawer.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/sales/quote/[ref]/_components/tariffOfferColumns.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/[jobNumber]/ShipmentDetailContent.tsx": {
+    "import/no-restricted-paths": {
+      "count": 4
+    }
+  },
+  "src/app/shipments/[jobNumber]/tabs/ClaimsTab.tsx": {
+    "no-restricted-imports": {
+      "count": 2
+    }
+  },
+  "src/app/shipments/[jobNumber]/tabs/CostsTab.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    },
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/[jobNumber]/tabs/CustomsTab.tsx": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/[jobNumber]/tabs/DocumentsTab.tsx": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/[jobNumber]/tabs/NotificationsTab.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    },
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/[jobNumber]/tabs/tracking/CustomerLinkModal.tsx": {
+    "no-restricted-imports": {
+      "count": 2
+    }
+  },
+  "src/app/shipments/[jobNumber]/tabs/tracking/FreeTimeCard.tsx": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/[jobNumber]/tabs/tracking/TellCustomerModal.tsx": {
+    "no-restricted-imports": {
+      "count": 2
+    }
+  },
+  "src/app/shipments/[jobNumber]/tabs/tracking/TimelineCard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/shipments/[jobNumber]/tabs/tracking/customerDraft.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/[jobNumber]/tabs/warehouse/PickupSection.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    },
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/[jobNumber]/tabs/warehouse/subTab.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/[jobNumber]/useCardFields.ts": {
+    "no-restricted-imports": {
+      "count": 2
+    }
+  },
+  "src/app/shipments/_components/BillingReleaseDialog.tsx": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/_components/ChatPanel.tsx": {
+    "no-restricted-imports": {
+      "count": 2
+    }
+  },
+  "src/app/shipments/_components/CreateShipmentWizard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 7
+    }
+  },
+  "src/app/shipments/_components/CustomerCell.tsx": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/_components/DocumentsPanel.tsx": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/_components/MasterJobDialog.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/_components/ShipmentsTable.tsx": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/_components/ShipmentsView.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/_components/quoteToShipment.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/_components/quoteToShipment.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/shipments/managers/_components/ShipmentsManagersContent.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/shipments/managers/_lib/cockpitMoney.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/tariffs/_components/TariffSupplierView.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/tariffs/_components/TariffSuppliersView.tsx": {
+    "import/no-restricted-paths": {
+      "count": 4
+    }
+  },
+  "src/app/track/[token]/ShipmentStatusView.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    },
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/track/[token]/statusText.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/track/[token]/statusText.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/_components/ConsignmentCreateModal.tsx": {
+    "import/no-restricted-paths": {
+      "count": 3
+    }
+  },
+  "src/app/trucking/_components/HaulierOptionLabel.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/_components/NewLtlTripModal.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/_components/RateCopyToQuoteModal.tsx": {
+    "import/no-restricted-paths": {
+      "count": 5
+    }
+  },
+  "src/app/trucking/_components/TruckingHauliersTab.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/trucking/_components/TruckingReportsTab.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/_lib/consignmentForm.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/_lib/consignmentForm.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/_lib/partBStep3.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/_lib/planning.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/_lib/podMissing.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/_lib/reports.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/_lib/reports.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/consignments/_components/ConsignmentExceptionsTab.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/consignments/_components/ConsignmentOverviewTab.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/consignments/_components/ConsignmentView.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/consignments/_components/PlanTripModal.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/hauliers/_components/HaulierPortalUsers.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/hauliers/_components/HaulierView.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/trucking/hauliers/_components/PortalUserAddModal.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/settings/_components/TruckingSettingsView.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/trucking/tariffs/_components/TariffView.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/warehouse-concept/_components/WarehouseView.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/app/warehouse-concept/_components/shipmentPart/WarehouseTab.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/warehouse-concept/_lib/dockDays.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/warehouse-concept/_lib/seamFix4.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/warehouse-concept/floor/_lib/useReceipt.ts": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/app/warehouse-concept/managers/_components/ManagersCockpit.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/warehouse/[shipmentId]/WarehouseShipmentContent.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/app/warehouse/_components/WarehouseShipmentsView.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/components/AppSidebar.tsx": {
+    "import/no-restricted-paths": {
+      "count": 3
+    }
+  },
+  "src/components/CompanySwitcher.tsx": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/components/ContactEmailModal.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/components/ContactHoverCard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/components/CustomerContactPicker.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/components/CustomerHoverCard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/components/LoadingPlansCard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/components/NotificationBell.tsx": {
+    "import/no-restricted-paths": {
+      "count": 5
+    },
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/components/SupplierPicker.tsx": {
+    "import/no-restricted-paths": {
+      "count": 3
+    }
+  },
+  "src/components/TopNav.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/components/coLoading/ShipmentSailingChip.tsx": {
+    "import/no-restricted-paths": {
+      "count": 4
+    }
+  },
+  "src/components/coLoading/ShipmentScreeningMark.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/components/cockpit/ApprovalsCard.tsx": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/components/finance/ReleasePaymentWarning.tsx": {
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/components/globalSearch/useGlobalSearch.tsx": {
+    "import/no-restricted-paths": {
+      "count": 7
+    },
+    "no-restricted-imports": {
+      "count": 1
+    }
+  },
+  "src/components/importAccount.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/hooks/useAllSalesQuotes.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/hooks/useCustomerInvoices.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/hooks/useCustomerQuotes.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/hooks/useHaulierPortal.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/hooks/useLoadingPlanJob.ts": {
+    "import/no-restricted-paths": {
+      "count": 3
+    }
+  },
+  "src/hooks/useMyCountries.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/hooks/useMyCountries.ts": {
+    "import/no-restricted-paths": {
+      "count": 3
+    }
+  },
+  "src/hooks/usePlannerSettings.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/hooks/useQuoteCustomerFields.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/hooks/useQuoteFamily.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/hooks/useSalesPrefs.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/hooks/useSalesQuoteDraft.ts": {
+    "import/no-restricted-paths": {
+      "count": 4
+    }
+  },
+  "src/hooks/useSalesQuoteList.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/hooks/useSalesQuotes.ts": {
+    "import/no-restricted-paths": {
+      "count": 2
+    }
+  },
+  "src/hooks/useShipments.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/hooks/useShipmentsManagersCockpit.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/hooks/useShipmentsManagersMoney.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/hooks/useSupplierApprovals.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/lib/cargo.test.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  },
+  "src/lib/mailto.ts": {
+    "import/no-restricted-paths": {
+      "count": 1
+    }
+  }
+}

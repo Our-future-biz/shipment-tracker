@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "../db/db";
@@ -33,17 +31,20 @@ vi.mock("~encore/clients", async () => {
 
 const user = randomUUID();
 
-// The backfill UPDATE exactly as written in migration 0015 (so the test runs the migration's own
-// SQL; warehouseSectionRepository.backfillTaskIds is a copy of it and is checked against it below).
-function migrationBackfill(): string {
-  const file = fileURLToPath(new URL("../db/migrations/0015_section_per_task_exceptions.sql", import.meta.url));
-  const stmt = readFileSync(file, "utf8")
-    .split("--> statement-breakpoint")
-    .map((x) => x.replace(/^\s*--.*$/gm, "").trim())
-    .find((x) => x.startsWith(`UPDATE "warehouse_section"`));
-  if (!stmt) throw new Error("migration 0015 has no warehouse_section backfill");
-  return stmt;
-}
+// The backfill UPDATE exactly as old migration 0015 shipped it (the migrations were squashed into one
+// baseline in December 2026; databases created before then ran it). warehouseSectionRepository.backfillTaskIds
+// is a copy of it and is checked against it below.
+const MIGRATION_0015_BACKFILL = `UPDATE "warehouse_section" s
+SET "task_id" = t."id", "updated_at" = now()
+FROM "warehouse_task" t
+WHERE t."company_id" = s."company_id"
+  AND t."deleted_at" IS NULL
+  AND t."shipment_id" IS NOT NULL
+  AND t."shipment_id"::text = s."shipment_id"::text
+  AND s."section" <> 'pickup'
+  AND s."task_id" IS NULL
+  AND s."deleted_at" IS NULL`;
+const migrationBackfill = (): string => MIGRATION_0015_BACKFILL;
 type Change = { key: string; value: string; expected: string };
 const byTask = (c: string, taskId: string, changes: Change[]) => warehouseService.patchSectionByTask(taskId, "job", c, changes, user);
 const byShipment = (c: string, shipmentId: string, changes: Change[]) => warehouseService.patchSection(shipmentId, "job", c, changes, user);

@@ -1,7 +1,7 @@
 "use client";
 
 import { PushpinFilled } from "@ant-design/icons";
-import { SUPPLIER_NOT_IN_USE } from "@/app/customers/_lib/supplierStatus";
+import { SUPPLIER_NOT_IN_USE } from "@/lib/supplierStatus";
 import { Badge } from "@/components/Badge";
 import { Pill } from "@/components/Pill";
 import type { RateLevelResult } from "@/hooks/useTrucking";

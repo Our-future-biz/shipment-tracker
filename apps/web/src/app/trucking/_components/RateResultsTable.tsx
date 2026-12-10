@@ -4,7 +4,7 @@ import { Tooltip } from "antd";
 import { Table } from "@/components/Table";
 import type { ColumnsType } from "antd/es/table";
 import { PushpinFilled, WarningOutlined } from "@ant-design/icons";
-import { SUPPLIER_NOT_IN_USE } from "@/app/customers/_lib/supplierStatus";
+import { SUPPLIER_NOT_IN_USE } from "@/lib/supplierStatus";
 import { Pill } from "@/components/Pill";
 import type { interfaces } from "@/lib/api/client";
 import { useHauliers, type RateLevelResult } from "@/hooks/useTrucking";

@@ -5,43 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1795420334859,
-      "tag": "0000_sharp_harpoon",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1795428833422,
-      "tag": "0001_absent_triathlon",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1795429637757,
-      "tag": "0002_shallow_roulette",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1795527562113,
-      "tag": "0003_road_weight",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1795528212575,
-      "tag": "0004_plan_sailing_result",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
-      "when": 1795535973073,
-      "tag": "0005_plan_note",
+      "when": 1796656357974,
+      "tag": "0000_baseline",
       "breakpoints": true
     }
   ]

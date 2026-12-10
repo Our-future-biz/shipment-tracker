@@ -6,7 +6,7 @@ import type { CustomerItem } from "@/hooks/useCustomers";
 import type { interfaces } from "@/lib/api/client";
 import { useToast } from "@/lib/toast";
 import { CUSTOMER_LABELS, CUSTOMER_STATUSES, customerRoleOptions } from "../../_lib/constants";
-import { SUPPLIER_STATUS_OPTIONS, isSupplierOnly, supplierStatusValue } from "../../_lib/supplierStatus";
+import { SUPPLIER_STATUS_OPTIONS, isSupplierOnly, supplierStatusValue } from "@/lib/supplierStatus";
 import { CustomerInfoRow } from "./CustomerInfoRow";
 import { EditableText } from "./EditableText";
 import { SELECT_PROPS, SELECT_WRAPPER_CLASS } from "./inlineSelect";

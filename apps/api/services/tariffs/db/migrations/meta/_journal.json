@@ -5,43 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1793163292363,
-      "tag": "0000_tariffs",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1793178988136,
-      "tag": "0001_tariff_ports_directions",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1793187492118,
-      "tag": "0002_collection_tariffs",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1793194650447,
-      "tag": "0003_ocean_tariffs",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1793296383613,
-      "tag": "0004_grant_encore_services",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
-      "when": 1793331756222,
-      "tag": "0005_version_dates_changed",
+      "when": 1796656358546,
+      "tag": "0000_baseline",
       "breakpoints": true
     }
   ]

@@ -16,7 +16,7 @@ import { CustomerSupplierRatingHistoryCard } from "../_components/CustomerSuppli
 import { CustomerSupplierTariffsCard } from "../_components/CustomerSupplierTariffsCard";
 import { SupplierSnapshotTiles } from "../_components/SupplierSnapshotTiles";
 import { hasSupplierRole } from "../../_lib/customerListViews";
-import { isSupplierOnly } from "../../_lib/supplierStatus";
+import { isSupplierOnly } from "@/lib/supplierStatus";
 
 interface OverviewTabProps {
   customerId: string;

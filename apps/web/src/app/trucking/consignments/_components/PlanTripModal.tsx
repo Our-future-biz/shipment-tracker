@@ -6,7 +6,7 @@ import { Alert, Button, Input, Modal, Radio, Select, Spin } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import { PushpinFilled } from "@ant-design/icons";
 import { SupplierRatingStars } from "@/app/customers/_components/SupplierRatingStars";
-import { SUPPLIER_NOT_IN_USE } from "@/app/customers/_lib/supplierStatus";
+import { SUPPLIER_NOT_IN_USE } from "@/lib/supplierStatus";
 import { Badge } from "@/components/Badge";
 import { Pill } from "@/components/Pill";
 import { HINT, LABEL_TEXT, LINK } from "@/styles/ui";

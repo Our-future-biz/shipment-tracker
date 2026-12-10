@@ -1,5 +1,5 @@
 import type { HaulierListItem } from "@/hooks/useTrucking";
-import { SUPPLIER_NOT_IN_USE } from "@/app/customers/_lib/supplierStatus";
+import { SUPPLIER_NOT_IN_USE } from "@/lib/supplierStatus";
 import { sortBestFirst } from "@/lib/supplierRating";
 
 // A haulier's rating where a haulier is picked (Council Outlay 7, step 5). Lists people pick from by name

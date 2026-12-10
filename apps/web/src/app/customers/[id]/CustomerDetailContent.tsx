@@ -20,7 +20,7 @@ import { DocumentsTab } from "./_tabs/DocumentsTab";
 import { CommunicationTab } from "./_tabs/CommunicationTab";
 import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 import { useCustomerInvoices } from "@/hooks/useCustomerInvoices";
-import { isSupplierOnly } from "../_lib/supplierStatus";
+import { isSupplierOnly } from "@/lib/supplierStatus";
 import { CustomerHaulierInvoicesCard } from "./_components/CustomerHaulierInvoicesCard";
 import { SupplierTermsCard } from "./_components/SupplierTermsCard";
 import { SupplierOwedCard } from "./_components/SupplierOwedCard";

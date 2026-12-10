@@ -88,12 +88,17 @@ export default new Service("customers", { middlewares: [warehouseRoleGuard] });
   `services/switchOver.ts`; the switch is read by `warehouseSwitchService.switched`). After that a
   warehouse account reaches only what floor mode calls: the endpoint names in
   `WAREHOUSE_FLOOR_ENDPOINTS` (`lib/warehouseFloor.ts`, asked with `warehouseFloorRefusal`).
+  The same guard then rewrites every answer with `answerFor` (`services/readerView.ts`): each gate
+  record in it, under any key and at any depth, is shown as its reader may see it. A warehouse
+  account gets no money (storage charge, invoices, amounts in History), and `askedByMe` marks the
+  reader's own override request. A new endpoint needs nothing extra, as long as the money it returns
+  sits in gate records. Money in any other shape must not be returned by an endpoint on the floor list.
 - **Trucking** registers `[warehouseRoleGuard, truckingConceptGuard]`. Its own guard covers the
   `expose: true, auth: true` endpoints, so the haulier's order link and portal (`auth: false`) stay
   outside it, and so does `GET /trucking/access`, which tells anybody signed in whether they work in
   Trucking. It lets a superadmin through always, and the company's pilot people once a superadmin
   has switched the company's Trucking on and its cut-over day has come (`truckingCallRefusal` in
-  `lib/switchOver.ts`). The pilot people are the users named on the switch or, with nobody named,
+  `services/trucking/lib/switchOver.ts`). The pilot people are the users named on the switch or, with nobody named,
   every admin, manager and user of the company. A warehouse account is never one.
 
 The refusals are pure functions with their own tests (`lib/tests/warehouseRole.test.ts`,
@@ -614,9 +619,10 @@ vi.mock("../repositories/customerNote.repository", () => ({ customerNoteReposito
 
   Pure helpers (`lib/*.ts`, `services/<service>/lib/*.ts`) are tested directly. Repository tests
   without a database mock `../../db/db` and check the query that is built.
-- **Database tests** (`tests/db/*.db.test.ts` in shipments, trucking, invoicing and quotes, plus
-  `warehouseConcept/tests` and `warehouseConcept/services`) run only under `encore test` with their
-  flag. A plain `vitest run` skips them. A few suites (quotes' customer links and `sales/tests/db`)
+- **Database tests** (`tests/db/*.db.test.ts` in shipments, trucking, invoicing and quotes, plus the
+  whole of `warehouseConcept/tests`) run only under `encore test` with their flag. `pnpm test`, a
+  plain `vitest run` and a plain `encore test` skip them. Warehouse Concept's pure tests sit in
+  `warehouseConcept/services/*.test.ts`, which the unit run includes. A few suites (quotes' customer links and `sales/tests/db`)
   reach their test database by its address instead (`QUOTES_DB_URL`, `SALES_DB_URL`).
   `pnpm --filter api test:db` runs them all:
 

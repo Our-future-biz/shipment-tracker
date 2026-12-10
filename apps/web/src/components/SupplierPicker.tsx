@@ -6,7 +6,7 @@ import { AutoComplete, Tooltip } from "antd";
 import { LinkOutlined, PlusOutlined } from "@ant-design/icons";
 import { AddCustomerModal } from "@/app/customers/_components/AddCustomerModal";
 import { SupplierRatingStars } from "@/app/customers/_components/SupplierRatingStars";
-import { SUPPLIER_NOT_IN_USE, supplierInUse, supplierOffered } from "@/app/customers/_lib/supplierStatus";
+import { SUPPLIER_NOT_IN_USE, supplierInUse, supplierOffered } from "@/lib/supplierStatus";
 import { useCustomers } from "@/hooks/useCustomers";
 import { useSupplierApprovals } from "@/hooks/useSupplierApprovals";
 import { useSupplierDirectory } from "@/hooks/useSupplierDirectory";

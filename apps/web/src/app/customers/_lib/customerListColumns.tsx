@@ -5,7 +5,7 @@ import { CustomerAccountTypeBadge } from "../_components/CustomerAccountTypeBadg
 import { CustomerStatusDot } from "../_components/CustomerStatusDot";
 import { CustomerRoleBadges } from "../_components/CustomerRoleBadges";
 import { SupplierRatingStars } from "../_components/SupplierRatingStars";
-import { SUPPLIER_STATUSES, shownStatus } from "./supplierStatus";
+import { SUPPLIER_STATUSES, shownStatus } from "@/lib/supplierStatus";
 import { SalesOwnerText } from "../_components/SalesOwnerText";
 import { CUSTOMER_LABELS, CUSTOMER_ROLE_LABELS, CUSTOMER_STATUSES, PAYMENT_TERMS } from "./constants";
 import { hasSupplierRole, type ListView } from "./customerListViews";

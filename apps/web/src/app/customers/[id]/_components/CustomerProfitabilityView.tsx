@@ -8,7 +8,7 @@ import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ReferenceLine, R
 import { SectionCard } from "@/components/SectionCard";
 import { CUSTOMER_SHIPMENTS_LIMIT, useCustomerShipments } from "@/hooks/useCustomerShipments";
 import { useAllCustomerShipmentFinancials } from "@/hooks/useCustomerShipmentFinancials";
-import { isCancelled } from "@/app/shipments/_components/cancelReason";
+import { isCancelled } from "@/lib/enums";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import { CHART_COLORS } from "../../_lib/constants";
 import { fmtMoney } from "../../_lib/customerMoney";

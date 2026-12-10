@@ -1,4 +1,4 @@
-import { CANCELLED_STATUS } from "@/lib/enums";
+import { CANCELLED_STATUS, isCancelled } from "@/lib/enums";
 import { isDetailsManager } from "@/lib/shipmentEditRule";
 import type { controllers } from "@/lib/api/client";
 
@@ -21,8 +21,8 @@ export const cancelReasonOk = (reason: string): boolean => reason.trim().length 
 /** The one write that cancels the job with its reason. */
 export const cancelUpdate = (reason: string): controllers.ShipmentUpdateRequest => ({ status: CANCELLED_STATUS, cancelReason: reason.trim() });
 
-/** Whether the job is cancelled, so its page shows why. */
-export const isCancelled = (status: string | null | undefined): boolean => (status ?? "").trim() === CANCELLED_STATUS;
+/** Whether the job is cancelled, so its page shows why (lib/enums has it, for the other features). */
+export { isCancelled };
 
 /**
  * Whether this viewer is offered Cancelled Shipment on this job (council finding K22, mock test

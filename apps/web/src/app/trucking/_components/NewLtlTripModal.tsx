@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Alert, Button, Modal, Radio, Select, Spin } from "antd";
 import { PushpinFilled, WarningOutlined } from "@ant-design/icons";
 import { SupplierRatingStars } from "@/app/customers/_components/SupplierRatingStars";
-import { SUPPLIER_NOT_IN_USE } from "@/app/customers/_lib/supplierStatus";
+import { SUPPLIER_NOT_IN_USE } from "@/lib/supplierStatus";
 import { Pill } from "@/components/Pill";
 import { Badge } from "@/components/Badge";
 import { LABEL_TEXT } from "@/styles/ui";

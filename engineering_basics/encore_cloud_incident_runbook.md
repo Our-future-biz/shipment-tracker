@@ -24,7 +24,12 @@ The login throttle works like this:
 - **Per IP address:** 30 failures in 15 minutes lock that address for 15 minutes, doubling up to 24 hours.
 - **Per e-mail:** 10 failures in 15 minutes lock that e-mail for 15 minutes, doubling up to 1 hour.
 
-The state is in `login_throttle` in the `auth` database. The keys are `ip:<ip>`, `mail:<email>` and `ipmail:<ip>|<email>`. Deleting the row unlocks it, which needs `--write`.
+The state is in `login_throttle` in the `auth` database (`lib/loginRules.ts`, `services/auth/services/auth.service.ts`):
+
+- **A locked person** (the per-e-mail rule): the key is `acct:<email>`, with the e-mail in lower case. Delete that row to unlock them.
+- **A locked address** (the per-IP rule): the key is `ip:<ip>` when the client IP is trusted. When it isn't, the IP is combined with the e-mail as `ipmail:<ip>|<email>`. Locally, with no IP at all, the key is `mail:<email>`. These three follow the per-IP rule, so deleting a `mail:` row does not unlock a person.
+
+Deleting a row needs `--write`. The haulier portal has its own throttle, in `trucking_portal_login_throttle` in the `trucking` database (`services/trucking/services/portalAuth.service.ts`).
 
 ### Outbox crons
 
@@ -32,12 +37,13 @@ Symptoms:
 
 - A trucking date, plate, Billing or Costs line does not reach the job.
 - A gate stamp does not update the shipment.
+- A change on the job does not reach Trucking or the gate record (`shipment_push_outbox`).
 - An issued invoice's status does not reach the customer or the shipment.
 - A deleted shipment or a renamed quote is still seen in other services.
 
 To check:
 
-- Search the logs for `failed for good`, `waiting longer than expected` or `delivery run failed`.
+- Search the logs for `for good` (a row given up on: "failed for good", "not published for good", "not passed on for good", "was not sent for good"), `waiting longer than expected` (Trucking and the gate), and `run failed` (a whole delivery, publish or push run that stopped on an error).
 - Count the outbox rows by status (SQL in the database doc). A `pending` row whose `next_attempt_at` is long past means no delivery is running.
 - Consignments show "Not sent to the job" under Needs attention. A manager can use **Send again** on a consignment, a trip or a gate record.
 

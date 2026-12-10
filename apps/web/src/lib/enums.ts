@@ -13,6 +13,9 @@ export type TradeDirection = (typeof TRADE_DIRECTIONS)[number];
 /** For imports and exports alike; left out of every count, deadline and warning. */
 export const CANCELLED_STATUS = "Cancelled Shipment";
 
+/** Whether a job's status reads cancelled. Here, so any feature can ask (a feature imports nothing from another). */
+export const isCancelled = (status: string | null | undefined): boolean => (status ?? "").trim() === CANCELLED_STATUS;
+
 export const SHIPMENT_STATUSES = [
   "Billed [IMP]",
   "Billed [EXP]",

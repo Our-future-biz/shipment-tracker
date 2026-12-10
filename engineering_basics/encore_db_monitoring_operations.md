@@ -16,9 +16,12 @@ Each service has its own Postgres database, declared with `new SQLDatabase("<nam
 | `sales` | `sales` |
 | `shipments` | `shipments` |
 | `tariffs` | `tariffs` |
+| `loadingPlanner` | `loadingPlanner` |
 | `trucking` | `trucking` |
 | `warehouse` | `warehouseConcept` (Warehouse Concept) |
 | `warehouse_basic` | `warehouse` (the normal Warehouse) |
+
+The generated [inventory](inventory.md#databases) lists the databases from the code, with their table and migration counts, and flags any database `zaloha.sh` does not back up.
 
 How to connect, from `apps/api` (add `--env=<environment>` for the cloud):
 
@@ -37,7 +40,7 @@ Migrations:
 - Generate them with `pnpm --filter api db:generate:<service>`.
 - The files live in `services/<service>/db/migrations`. Encore applies them at start-up or deploy and records them in `schema_migrations`.
 
-Uploaded files are not in Postgres. They are kept in Encore object storage buckets (`new Bucket(…)` under `services/*/storage`).
+Most uploaded files are not in Postgres. They are kept in Encore object storage buckets (`new Bucket(…)` under `services/*/storage`), which database backups don't cover. A few small files are in Postgres as base64: customer documents and logos, announcement attachments, the invoice profile's logo and haulier invoice files (see [Service Architecture](service_architecture_patterns.md#files)).
 
 `docker-compose.yml` starts a separate Postgres 16 container (`shipment-tracker-db`, port 5432). Nothing in the app or the scripts uses it: `encore run` starts its own databases in Docker.
 
@@ -49,10 +52,10 @@ Uploaded files are not in Postgres. They are kept in Encore object storage bucke
 | `./zaloha.sh seznam` | Lists the backups, with the number of files and the size of each. |
 | `./zaloha.sh obnov <folder>` | Restores a backup with `psql`. It **overwrites** every database and asks you to type `ano` first. Reload the browser afterwards. |
 
-- The dump uses `pg_dump --clean --if-exists --no-owner --no-privileges`. It ends with "Hotovo: N z 13".
+- The dump uses `pg_dump --clean --if-exists --no-owner --no-privileges`. It ends with "Hotovo: N z 14".
 - The app must be running, because the script asks `encore db conn-uri` for each database. It also needs `pg_dump` (`brew install libpq`; the script adds Homebrew's libpq to `PATH` itself).
 - `./run-local.sh` makes one backup a day automatically, once the API answers. It skips the backup when one from today already exists. The log is `/tmp/shipment-zaloha.log`.
-- It saves the 13 databases listed in `DBS` in the script, and only the local ones. When you add a database, add its name to `DBS`.
+- It saves the 14 databases listed in `DBS` in the script, and only the local ones. It does **not** save uploaded files (the buckets). When you add a database, add its name to `DBS`: the [inventory](inventory.md#databases) flags a database the script misses.
 - It does **not** save uploaded files (the buckets) or `.secrets.local.cue`.
 - Backups of the cloud databases are not set up in this repo. Check what Encore Cloud provides for the environment in its dashboard.
 
@@ -72,18 +75,27 @@ Cron jobs are declared with `new CronJob(...)` from `encore.dev/cron`. Their sch
 | `warehouse-customs-follow` | warehouseConcept | every 5 min | Reads the customs status of linked, open gate records from Shipments | Timer |
 | `warehouse-storage-settled` | warehouseConcept | every 1 h | Sets "Storage settled" back to Pending when storage becomes chargeable | Timer |
 | `invoicing-followups` | invoicing | every 1 min | Sends what issued invoices and credit notes owe the customers and shipments services | Timer |
+| `shipments-push-outbox` | shipments | every 1 min | Passes a job's changes on to Trucking and the gate records, with retries | Timer |
+| `shipments-absence-cover` | shipments | every 15 min | Sets and clears Holiday Cover while a user is away | Timer |
+| `shipments-user-links` | shipments | `30 2 * * *` | Fills the user ids beside Handled By and Holiday Cover | None (cloud only) |
+| `invoicing-receivable-reminders` | invoicing | `0 9 * * *` | Automatic payment reminders 1 and 2 (none while e-mail is off) | None (cloud only) |
+| `trucking-vat-register` | trucking | every 24 h | Reads the Czech VAT register for hauliers with unpaid invoices | None: a manager uses "Check the VAT register" |
+| `trucking-retention` | trucking | every 24 h | Removes stop contacts and drivers' details 12 months after delivery, portal login IPs after 6 | None: "Clear now" in Trucking Settings |
+| `warehouse-handover-retention` | warehouseConcept | every 24 h | Removes the driver's name, ID characters and signature 12 months after a release | None (cloud only) |
+
+[Backend Inventory](inventory.md#cron-jobs) is generated from the code and is always complete. When a new cron job appears there, add its row here with how it runs locally.
 
 - Encore does not run cron jobs under `encore run`; the timers listed in [Start-up](service_startup_handler_onstart.md) do that work.
 - Apart from fx and the tariff check, the timers also run in the cloud, next to the cron. Rows are claimed with `SKIP LOCKED`, so the two never take the same row.
 
 ### Checking them
 
-- **In the cloud:** each cron run is a call to its endpoint (`_cronShipmentEventOutbox`, `_cronQuoteLinksReconcile`, `_cronQuoteEventOutbox`, `_cronTariffCheck`, `_cronFxImport`, `_cronTruckingOutbox`, `_cronShipmentOutbox`, `_cronCustomsFollow`, `_cronStorageSettled`, `_cronInvoiceFollowups`). Filter the traces in the Encore Cloud dashboard by that endpoint to see the recent runs and their errors.
+- **In the cloud:** each cron run is a call to its `_cron…` endpoint (each job's endpoint is in the [inventory](inventory.md#cron-jobs)). Filter the traces in the Encore Cloud dashboard by that endpoint to see the recent runs and their errors.
 - **Outbox tables:**
 
   | Database | Tables |
   |---|---|
-  | `shipments` | `shipment_event_outbox` |
+  | `shipments` | `shipment_event_outbox`, `shipment_push_outbox` |
   | `quotes` | `quote_event_outbox` |
   | `trucking` | `trucking_outbox` |
   | `warehouse` | `warehouse_shipment_outbox`, `warehouse_gate_event_outbox` |

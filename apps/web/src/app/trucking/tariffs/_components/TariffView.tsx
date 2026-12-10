@@ -23,7 +23,7 @@ import { TariffDownloadButton } from "./TariffDownloadButton";
 import { TariffVersionsTable } from "./TariffVersionsTable";
 import { BackLink } from "@/components/BackLink";
 import { sentence } from "../../_lib/format";
-import { SUPPLIER_NOT_IN_USE } from "@/app/customers/_lib/supplierStatus";
+import { SUPPLIER_NOT_IN_USE } from "@/lib/supplierStatus";
 
 /** What the header form edits; the discount may be empty while typing (the save checks it). */
 interface TariffDraft {

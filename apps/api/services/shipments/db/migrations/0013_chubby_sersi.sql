@@ -1,1 +1,0 @@
-ALTER TABLE "shipment" DROP COLUMN "containers";

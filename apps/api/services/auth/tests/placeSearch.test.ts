@@ -55,10 +55,16 @@ describe("orgUnitService.placesByCodes", () => {
   });
 });
 
-describe("migration 0024: which places are seaports", () => {
-  const sql = readFileSync(new URL("../db/migrations/0024_location_seaports.sql", import.meta.url), "utf8");
-  const [, portList = ""] = sql.split(/"code" IN \(/);
-  const ports = new Set(portList.slice(0, portList.indexOf(")")).match(/[A-Z]{2}[A-Z0-9]{3}/g));
+describe("the location seed: which places are seaports", () => {
+  // The baseline's location rows (formerly migrations 0012 and 0024): (id, code, country, name, name_ascii,
+  // subdivision, is_seaport), one per line.
+  const sql = readFileSync(new URL("../db/migrations/0000_baseline.sql", import.meta.url), "utf8");
+  const rows = [...sql.matchAll(/^\t\(\d+, '([A-Z]{2}[A-Z0-9]{3})', .*, (true|false)\)[,;]$/gm)];
+  const ports = new Set(rows.filter((r) => r[2] === "true").map((r) => r[1]));
+
+  it("holds the whole UN/LOCODE list", () => {
+    expect(rows.length).toBe(116232);
+  });
 
   it("marks the ports, and the carrier codes the release gives an airport", () => {
     for (const code of ["DEHAM", "CNSGH", "NLRTM", "SGSIN", "CNSHA", "CNNGB", "CNTAO", "CNXMN", "CNSZX"]) expect(ports.has(code), code).toBe(true);
@@ -77,10 +83,6 @@ describe("migration 0024: which places are seaports", () => {
     for (const code of Object.values(CARRIER_PORT_CODES)) expect(ports.has(code), code).toBe(true);
   });
 
-  it("is safe to run again, and leaves the release's names as they are", () => {
-    expect(sql).toContain(`ADD COLUMN IF NOT EXISTS "is_seaport"`);
-    expect(sql).not.toMatch(/SET "name/);
-  });
 });
 
 describe("carrier port codes", () => {

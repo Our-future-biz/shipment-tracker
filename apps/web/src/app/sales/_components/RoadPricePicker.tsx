@@ -9,7 +9,7 @@ import { promisedLabel } from "@/app/trucking/_lib/rateCalculator";
 import { isPriced } from "@/app/trucking/_lib/tariffs";
 import { formatAmount as formatMoney } from "@/lib/money";
 import { TruckingField } from "@/app/trucking/_components/TruckingField";
-import { SUPPLIER_NOT_IN_USE } from "@/app/customers/_lib/supplierStatus";
+import { SUPPLIER_NOT_IN_USE } from "@/lib/supplierStatus";
 import { defaultHaulier, pickableLevels, type RatePick } from "../_lib/roadQuote";
 
 interface RoadPricePickerProps {

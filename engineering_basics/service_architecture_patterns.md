@@ -15,9 +15,11 @@ apps/web (Next, browser)
 Encore gateway ── auth handler (lib/auth.handler.ts) ── AuthData { userID, companyID, role, ... }
       │
       ▼
-14 Encore services  (auth, customers, shipments, quotes, sales, invoicing, trucking, tariffs,
-                     fx, holidays, warehouse, warehouseConcept, automation, extraction)
+15 Encore services  (auth, customers, shipments, quotes, sales, invoicing, trucking, tariffs,
+                     fx, holidays, warehouse, warehouseConcept, loadingPlanner, automation,
+                     extraction)
       │   each: controllers → services → repositories → its own Postgres database
+      │         (extraction has none)
       │
       ├── calls each other through ~encore/clients (typed, internal, carries the user)
       ├── publishes and subscribes to Pub/Sub topics
@@ -25,7 +27,7 @@ Encore gateway ── auth handler (lib/auth.handler.ts) ── AuthData { userI
       └── keeps files in object storage buckets
 ```
 
-Each service is one folder in `apps/api/services/`. All of them use the same layered layout (see [Folder Structure](folder_structure_and_naming.md)).
+Each service is one folder in `apps/api/services/`. All of them use the same layered layout (see [Folder Structure](folder_structure_and_naming.md)). The complete lists of services, databases, topics, subscriptions, cron jobs, outbox tables, buckets, secrets and public endpoints are generated from the code in [Backend Inventory](inventory.md) (`pnpm inventory`). This document explains the patterns and does not repeat those lists.
 
 ---
 
@@ -41,14 +43,18 @@ Controller → service → repository. The rules are in [Code Standards §1](cod
 
 ## A service and its database
 
-`encore.service.ts` only declares the service:
+`encore.service.ts` declares the service and its guard:
 
 ```typescript
 // services/holidays/encore.service.ts
 import { Service } from "encore.dev/service";
+import { warehouseRoleGuard } from "../../lib/warehouseRoleGuard";
 
-export default new Service("holidays");
+// A warehouse account (role "warehouse") works in Warehouse Concept only: lib/warehouseRole.
+export default new Service("holidays", { middlewares: [warehouseRoleGuard] });
 ```
+
+Every service registers `warehouseRoleGuard`. Trucking adds `truckingConceptGuard`, and Warehouse Concept has its own guard instead. See "Service guards" in `rules/encore-ts-standards.md`.
 
 Some services also run start-up code at load: shipments, customers and trucking call `configureAppEnvironment(appMeta().environment)` from `apps/api/lib/appUrl.ts`, and trucking logs when `APP_URL` is unusable. Secrets are not declared here: each one is declared with `secret("...")` in the file that uses it (see [Secrets and Configuration](secrets_environment_management.md)).
 
@@ -96,14 +102,18 @@ const { jobs, unreadable } = await fx._internalFxJobRatesBatch({ shipmentIds: ow
 
 Topics are declared in the publishing service's `topics.ts`. All use `deliveryGuarantee: "at-least-once"`, so every subscriber must be idempotent.
 
-| Topic | Published by | Subscribed by | Why |
-|---|---|---|---|
-| `shipment-deleted` | shipments (through its outbox) | fx, invoicing, trucking, warehouse, warehouseConcept | retire the rows they keep for that shipment |
-| `shipment-parties-changed` | shipments | warehouseConcept | its gate record copies the Customer and Customer's PIC |
-| `customer-changed` | customers | quotes, sales, shipments, trucking | rewrite copied customer names |
-| `contact-changed` | customers | quotes, shipments | rewrite copied contact names |
-| `quote-renamed` | quotes (through its outbox) | customers, invoicing, sales, shipments, trucking | move copies of a quote reference to the new one |
-| `warehouse-gate-stamped` | warehouseConcept (through its outbox) | trucking | move LTL consignments on gate-in/gate-out |
+Why each topic exists (who subscribes now is in the [inventory](inventory.md#pubsub-topics)):
+
+| Topic | Published by | Why |
+|---|---|---|
+| `shipment-deleted` | shipments (through its outbox) | services that keep rows for a shipment retire them |
+| `shipment-parties-changed` | shipments | the gate record copies the Customer and Customer's PIC |
+| `customer-changed` | customers (directly, no outbox) | rewrite copied customer names |
+| `contact-changed` | customers (directly, no outbox) | rewrite copied contact names |
+| `quote-renamed` | quotes (through its outbox) | move copies of a quote reference to the new one |
+| `warehouse-gate-stamped` | warehouseConcept (through its outbox) | move LTL consignments on gate-in/gate-out |
+
+A subscription's name is part of its identity in Encore: renaming one creates a new subscription, which starts empty. Five names don't follow `<service>-<event>` (`warehouse-basic-shipment-deleted`, `warehouse-shipment-deleted`, `warehouse-shipment-parties-changed`, `trucking-gate-stamped`, `loading-planner-quote-renamed`). Keep them as they are.
 
 ```typescript
 // services/fx/subscriptions/shipmentDeleted.subscription.ts
@@ -130,8 +140,11 @@ When a change must reach a topic or another service even if that is down right n
 | `quote_event_outbox` | `quote-renamed` events | `quotes-event-outbox` |
 | `warehouse_gate_event_outbox` | `warehouse-gate-stamped` events | `warehouse-shipment-outbox` (the same run delivers both) |
 | `warehouse_shipment_outbox` | gate dates written to the shipment | `warehouse-shipment-outbox` |
+| `shipment_push_outbox` | a job's changes passed on to Trucking and the warehouse gate records | `shipments-push-outbox` |
 | `trucking_outbox` | pick-up and delivery dates, plates, and the move to Billing written to the job | `trucking-shipment-outbox` |
 | `invoice_followup_outbox` | an issued invoice's follow-ups (customer invoice list, shipment status) | `invoicing-followups` |
+
+A new outbox table shows up in the [inventory](inventory.md#outbox-tables) by itself (it spreads `outboxColumns`). Add its row here, with what it owes.
 
 The shared pieces are in `apps/api/lib/outbox/`:
 
@@ -160,23 +173,19 @@ Not every publish goes through an outbox: customers publishes `customer-changed`
 
 ## Scheduled jobs
 
-A cron job is a `CronJob` that calls an `expose: false` endpoint named `_cron…`.
-
-| Job | Service | When |
-|---|---|---|
-| `fx-cnb-import` | fx | weekdays, every 30 min 13:00–15:30 UTC (the 15:00/15:30/16:00 Prague pulls) |
-| `shipments-event-outbox`, `quotes-event-outbox`, `trucking-shipment-outbox`, `warehouse-shipment-outbox`, `invoicing-followups` | outboxes | every minute |
-| `warehouse-customs-follow` | warehouseConcept | every 5 min |
-| `shipments-quote-links-reconcile`, `warehouse-storage-settled` | shipments, warehouseConcept | hourly |
-| `quotes-tariff-check` | quotes | daily 02:00 UTC |
+A cron job is a `CronJob` that calls an `expose: false` endpoint named `_cron…`. Its path is `/internal/<service>/…` or `/<area>/cron/…`; both styles are in use. Every cron job, with its schedule and what it does, is listed in the [inventory](inventory.md#cron-jobs). Schedules are in UTC: `fx-cnb-import` works the Prague summer-time offset into its hours.
 
 Cron endpoints take no input and are idempotent: a run that finds nothing due does nothing.
+
+Cron jobs don't fire under `encore run`. The outbox services, the customs follow, storage settled, absence cover, the ČNB import and the tariff check start a local timer instead (see [Start-up](service_startup_handler_onstart.md)). The others run only in the cloud: `shipments-quote-links-reconcile`, `shipments-user-links`, `trucking-retention`, `trucking-vat-register`, `warehouse-handover-retention` and `invoicing-receivable-reminders`. Test those through their own tests or by calling their service code.
 
 ---
 
 ## Files
 
-Uploaded and generated files are kept in Encore object storage buckets declared in `storage/`: `shipment-attachments`, `master-job-documents`, `quote-attachments`, `invoice-documents`, `tariff-files`, `trucking-documents`, `trucking-tariff-files`, `warehouse-gate-files`. A browser opens a file through an `auth: false` content endpoint with a signed, short-lived token (`apps/api/lib/signedUrl.ts`).
+Uploaded and generated files are kept in Encore object storage buckets declared in `storage/` (listed in the [inventory](inventory.md#buckets)). A browser opens a file through an `auth: false` content endpoint with a signed, short-lived token (`apps/api/lib/signedUrl.ts`).
+
+A few small files are kept in Postgres instead, as base64: customer documents and logos (`customers`), announcement attachments (`auth`), the invoice profile's logo (`invoicing`) and haulier invoice files (`trucking`). They count towards the database's size and are in its backups.
 
 ---
 
@@ -186,8 +195,9 @@ Uploaded and generated files are kept in Encore object storage buckets declared 
 |---|---|---|
 | ČNB exchange rates | fx | `services/fx/lib/cnb.ts` |
 | ARES company registry | customers | `services/customers/services/ares.service.ts` |
+| Czech VAT register (unreliable payers, published bank accounts; SOAP) | customers, for Trucking's haulier checks | `apps/api/lib/vatRegister.ts`, used from `services/customers/services/supplierTerms.service.ts` |
 | Anthropic (AI document reading) | extraction, tariffs, holidays | `services/extraction/lib/anthropic.ts`, `services/tariffs/lib/anthropic.ts`, `services/holidays/services/holidayReader.service.ts` (secret `ANTHROPIC_API_KEY`) |
-| E-mail (Resend) | fx alerts, warehouse supplier e-mails | `apps/api/lib/email.ts`; disabled for now, messages are logged and reported as not sent |
+| E-mail (Resend) | fx alerts, warehouse supplier e-mails, Trucking transport orders, invoicing reminders and statements | `apps/api/lib/email.ts`; disabled for now, messages are logged and reported as not sent |
 
 A provider that does not answer becomes `APIError.unavailable` with a sentence for the user. Its own error text is not passed on.
 
@@ -195,7 +205,7 @@ A provider that does not answer becomes `APIError.unavailable` with a sentence f
 
 ## New service checklist
 
-- [ ] `services/<name>/encore.service.ts` with `new Service("<name>")`.
+- [ ] `services/<name>/encore.service.ts` with `new Service("<name>", { middlewares: [warehouseRoleGuard] })`. **Without the guard, warehouse floor accounts can call every endpoint of the new service.** `lib/tests/warehouseRole.test.ts` checks that every service registers it. See "Service guards" in `rules/encore-ts-standards.md`.
 - [ ] If it stores data: `db/db.ts` (`SQLDatabase` + `servicePool` + `drizzle`), `db/drizzle.config.ts`, and a `db:generate:<name>` script in `apps/api/package.json`.
 - [ ] Tenant tables spread `defaultTableColumns` and `tenantColumns`, with `tenantIndex`; repositories extend `TenantRepository`.
 - [ ] Controllers, services, repositories, schemas and interfaces in their folders; tests in `tests/`.

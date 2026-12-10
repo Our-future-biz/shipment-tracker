@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "../db/db";
@@ -23,6 +21,16 @@ vi.mock("~encore/clients", async () => {
 
 const user = randomUUID();
 const cp = warehouseContainerPositionTable;
+
+// Old migration 0017's backfill, as shipped (the migrations were squashed into one baseline in December 2026;
+// databases created before then ran it, so the state it leaves is still tested here).
+const LEGACY_CONTAINER_BACKFILL = `INSERT INTO "warehouse_container_position" ("company_id", "container_id", "movement_id", "task_id", "sequence", "added_by", "created_at", "updated_at")
+SELECT DISTINCT ON (c."movement_id") c."company_id", c."id", c."movement_id", m."warehouse_task_id", 1, 'migration', c."created_at", c."created_at"
+FROM "warehouse_container" c
+JOIN "warehouse_gate_movement" m ON m."id" = c."movement_id" AND m."company_id" = c."company_id" AND m."deleted_at" IS NULL
+WHERE c."deleted_at" IS NULL AND c."movement_id" IS NOT NULL
+ORDER BY c."movement_id", c."created_at", c."id"
+ON CONFLICT DO NOTHING`;
 
 describe("one container, many positions", () => {
   it("lists a container with its houses, and each house shows its container", async () => {
@@ -88,10 +96,8 @@ describe("one container, many positions", () => {
     const [b] = await db.insert(warehouseContainerTable).values({ companyId: c, movementId: m.id, number: "OLD 2", equipment: "40' DV" }).returning();
     expect((await gateMovementService.get(m.id, c)).containers.map((x) => x.number)).toEqual(["OLD 1", "OLD 2"]);
 
-    // The backfill of migration 0017, as shipped.
-    const file = readFileSync(path.resolve(__dirname, "../db/migrations/0017_container_positions_reweigh.sql"), "utf8");
-    const insert = file.split("--> statement-breakpoint").find((x) => x.includes('INSERT INTO "warehouse_container_position"'))!;
-    await db.execute(sql.raw(insert.replace(/^--.*$/gm, "")));
+    // The backfill that databases created before the December 2026 baseline ran (old migration 0017).
+    await db.execute(sql.raw(LEGACY_CONTAINER_BACKFILL));
     const links = await db.select().from(cp).where(and(eq(cp.companyId, c), isNull(cp.deletedAt)));
     expect(links.map((l) => [l.containerId, l.movementId, l.addedBy])).toEqual([[a!.id, m.id, "migration"]]);
 

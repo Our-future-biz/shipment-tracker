@@ -1,7 +1,7 @@
 import type { interfaces } from "@/lib/api/client";
 import type { CustomerListPrefKey } from "@/hooks/useCustomerListPref";
 import { ratingRank as supplierRatingRank } from "@/lib/supplierRating";
-import { SUPPLIER_IN_USE, SUPPLIER_NOT_IN_USE } from "./supplierStatus";
+import { SUPPLIER_IN_USE, SUPPLIER_NOT_IN_USE } from "@/lib/supplierStatus";
 
 // The three views of the Customer Database list (Council Outlay 7, step 3): Customers, the companies
 // with the customer role; Suppliers, those with any other role; All. A company that is both is in
