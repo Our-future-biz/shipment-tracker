@@ -158,7 +158,7 @@ function oceanSurchargeLine(s: interfaces.OceanOfferSurcharge, offer: OceanOffer
  * shipping line is the supplier of each, and each is tagged with the tariff row and keeps the
  * tariff's last valid day, which a quote valid longer is warned of (tariffRecheck tariffValidityWarning).
  */
-function oceanOfferLines(line: CostLine, offer: OceanOffer, route: Pick<OceanRoute, "pol" | "pod">, quote: SalesQuoteData): CostLine[] {
+function oceanOfferLines(line: CostLine, offer: OceanOffer, route: Pick<OceanRoute, "pol" | "pod">, quote: SalesQuoteData, replaced: readonly CostLine[]): CostLine[] {
   const tariffRef = `${OCEAN_REF_PREFIX}${offer.versionId}:${offer.rateId}`;
   const base: CostLine = withTariffValidity(
     {
@@ -171,34 +171,45 @@ function oceanOfferLines(line: CostLine, offer: OceanOffer, route: Pick<OceanRou
     offer.validTo,
   );
   const freight = containerFreightLines(base, oceanDescription(offer, route), offer.lines, quote);
-  return [...freight, ...offer.surcharges.flatMap((s) => (chargedAlready(s, offer, line, quote) ? [] : [oceanSurchargeLine(s, offer, tariffRef)]))];
+  return [...freight, ...offer.surcharges.flatMap((s) => (chargedAlready(s, offer, replaced, quote) ? [] : [oceanSurchargeLine(s, offer, tariffRef)]))];
 }
+
+const sameSupplier = (l: CostLine, supplier: { supplierCustomerId?: string | null; supplierName?: string }) =>
+  supplier.supplierCustomerId ? l.supplierCustomerId === supplier.supplierCustomerId : l.supplier === supplier.supplierName;
+
+/** A surcharge line charged once per B/L or per booking, whatever the containers. */
+const oncePerShipment = (l: CostLine) => isOceanLine(l) && (l.unit === SURCHARGE_UNIT.bl || l.unit === SURCHARGE_UNIT.booking);
 
 // A surcharge per B/L or per booking the quote already pays the same shipping line, from the same
 // line's tariff picked for other containers (the drawer prices the containers ticked, the rest can
 // be priced on another line): one B/L, one charge. The lines this pick replaces don't count.
-function chargedAlready(s: interfaces.OceanOfferSurcharge, offer: OceanOffer, picked: CostLine, quote: SalesQuoteData): boolean {
+function chargedAlready(s: interfaces.OceanOfferSurcharge, offer: OceanOffer, replaced: readonly CostLine[], quote: SalesQuoteData): boolean {
   if (s.basis !== "bl" && s.basis !== "booking") return false;
-  const replaced = picked.tariffRef?.startsWith(OCEAN_REF_PREFIX) ? picked.tariffRef : null;
   const description = `${s.code} – ${s.name}`;
-  return (quote.buyingLines ?? []).some(
-    (l) =>
-      l !== picked &&
-      l.tariffRef?.startsWith(OCEAN_REF_PREFIX) &&
-      l.tariffRef !== replaced &&
-      l.unit === SURCHARGE_UNIT[s.basis] &&
-      l.description === description &&
-      (offer.supplierCustomerId ? l.supplierCustomerId === offer.supplierCustomerId : l.supplier === offer.supplierName),
-  );
+  return (quote.buyingLines ?? []).some((l) => !replaced.includes(l) && isOceanLine(l) && l.unit === SURCHARGE_UNIT[s.basis] && l.description === description && sameSupplier(l, offer));
 }
 
 /**
  * The buying lines with an offer put on line `index`: its lines take that line's place, and the
- * lines an earlier pick on it made (the same tariffRef: its freight and surcharges) go, so picking
- * again replaces them.
+ * lines the earlier pick on it made (its freight and surcharges, tariffQuote pickLinesOf) go, so picking
+ * again replaces them - and no line of another pick, also one priced from the same tariff row for other
+ * containers. A charge per B/L or per booking of the earlier pick stays when another shipping line is
+ * picked here while the earlier one still carries other containers of the quote, which were priced
+ * without it (chargedAlready): it goes over to that pick. `whole`: the offer is for all of the quote's
+ * containers (an approved new rate), so every line of the old tariff row goes.
  */
-export function withOceanOffer(lines: CostLine[], index: number, offer: OceanOffer, route: Pick<OceanRoute, "pol" | "pod">, quote: SalesQuoteData): TariffPick {
-  return withTariffLines(lines, index, OCEAN_REF_PREFIX, (picked) => oceanOfferLines(picked, offer, route, quote));
+export function withOceanOffer(lines: CostLine[], index: number, offer: OceanOffer, route: Pick<OceanRoute, "pol" | "pod">, quote: SalesQuoteData, options: { whole?: boolean } = {}): TariffPick {
+  const keep = (line: CostLine, others: readonly CostLine[]): CostLine | null => {
+    if (!oncePerShipment(line) || sameSupplier(line, offer)) return null;
+    const supplier = { supplierCustomerId: line.supplierCustomerId, supplierName: line.supplier };
+    const carrier = others.find((o) => isOceanLine(o) && sameSupplier(o, supplier) && !oncePerShipment(o));
+    if (!carrier || others.some((o) => oncePerShipment(o) && sameSupplier(o, supplier) && o.unit === line.unit && o.description === line.description)) return null;
+    const next = withTariffValidity({ ...line, tariffRef: carrier.tariffRef }, carrier.tariffValidTo);
+    if (carrier.pickId) next.pickId = carrier.pickId;
+    else delete next.pickId;
+    return next;
+  };
+  return withTariffLines(lines, index, OCEAN_REF_PREFIX, (picked, replaced) => oceanOfferLines(picked, offer, route, quote, replaced), options.whole ? { whole: true } : { keep });
 }
 
 /**

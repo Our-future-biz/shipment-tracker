@@ -28,7 +28,8 @@ import { syncStockForMovement } from "./warehouseStockSync";
 import { copiedCargo, copiedDangerous, importedDangerous, refreshedDangerous } from "./copiedCargo";
 import { carriedReceivedDay, importRefusal } from "./switchOver";
 import { pragueDayStart } from "./storage";
-import { COPIED_FIELD_LABELS, gateOwnFields } from "./shipmentCopy";
+import { COPIED_FIELD_LABELS, followKeeps } from "./shipmentCopy";
+import { tripFiguresOf } from "./tripSource";
 import { isUniqueViolation } from "../../../lib/db/errors";
 import { isUuid } from "../../../lib/uuid";
 import { toTaskItem } from "./warehouse.service";
@@ -332,7 +333,7 @@ class WarehouseImportService {
   // The customs status follows the shipment until the release.
   /**
    * "Refresh from shipment", by a person - or `auto`, by the shipment follow (shipmentFollow.service) with the
-   * shipment it read: then the fields the warehouse typed itself stay (shipmentCopy gateOwnFields), nothing is
+   * shipment it read: then the fields the warehouse typed itself stay (shipmentCopy followKeeps), nothing is
    * written when nothing changed, and a record changed meanwhile is left for the next read (null).
    */
   async refreshFromShipment(id: string, companyId: string, userId: string) {
@@ -352,7 +353,7 @@ class WarehouseImportService {
     if (!m) throw APIError.notFound("Gate movement not found");
     if (!m.shipmentId) throw APIError.failedPrecondition("This record is not linked to a shipment");
     const shipment = auto ? auto.shipment : (await shipments.shipmentGet({ shipmentId: m.shipmentId })).shipment;
-    const own = auto ? gateOwnFields(m.events) : new Set<string>();
+    const own = auto ? followKeeps(m, tripFiguresOf(m.transportLegs)) : new Set<string>();
     const now = new Date();
     const changes: Partial<NewGateMovementRecord> = {};
     const names: string[] = [];

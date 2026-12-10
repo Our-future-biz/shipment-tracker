@@ -195,6 +195,25 @@ describe("withOceanOffer", () => {
     expect(again.lines.filter((l) => l.unit === "B/L")).toHaveLength(1);
   });
 
+  it("leaves the containers another line priced from the same tariff row when one is picked again (group run 10 Dec)", () => {
+    const first = withOceanOffer([freightLine, { ...freightLine, pairId: "p2" }], 0, offer(), route, QUOTE);
+    const second = withOceanOffer(first.lines, first.lines.length - 1, offer(), route, { ...QUOTE, buyingLines: first.lines });
+    expect(second.lines.filter((l) => l.chargeCode === "ocean_freight")).toHaveLength(2);
+    // The same shipping line again on the first line: only its own four lines are replaced, the B/L charged once.
+    const again = withOceanOffer(second.lines, 0, offer({ rateId: "rate-2" }), route, { ...QUOTE, buyingLines: second.lines });
+    expect(again.removed).toEqual([1, 2, 3]);
+    expect(again.lines.map((l) => l.tariffRef)).toEqual([...Array(4).fill("ocean:version-1:rate-2"), ...Array(3).fill("ocean:version-1:rate-1")]);
+    expect(again.lines.filter((l) => l.unit === "B/L")).toHaveLength(1);
+    // Another shipping line on the first line: OOCL still carries the other containers, so its B/L charge stays with them.
+    const msc = withOceanOffer(second.lines, 0, offer({ rateId: "rate-9", supplierCustomerId: "msc", supplierName: "MSC" }), route, { ...QUOTE, buyingLines: second.lines });
+    expect(msc.removed).toEqual([1, 3]);
+    const bl = msc.lines.filter((l) => l.unit === "B/L");
+    expect(bl.map((l) => l.supplier)).toEqual(["MSC", "OOCL"]);
+    const rest = msc.lines.filter((l) => l.supplier === "OOCL");
+    expect(rest).toHaveLength(4);
+    expect(new Set(rest.map((l) => l.pickId)).size).toBe(1);
+  });
+
   it("keeps the tariff's last valid day on the freight and every surcharge, and none from an earlier pick of an open tariff", () => {
     const pick = withOceanOffer([freightLine], 0, offer({ validTo: "2026-11-30" }), route, QUOTE);
     expect(pick.lines.map((l) => l.tariffValidTo)).toEqual(["2026-11-30", "2026-11-30", "2026-11-30", "2026-11-30"]);

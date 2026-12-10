@@ -136,6 +136,6 @@ export function approvedOceanRate(
   old: readonly CostLine[],
 ): { pick: TariffPick; sellingLines: CostLine[] | null } {
   const buying = quote.buyingLines ?? [];
-  const pick = withApprovedRate(withOceanOffer(buying, at, offer, route, quote), old);
+  const pick = withApprovedRate(withOceanOffer(buying, at, offer, route, quote, { whole: true }), old);
   return { pick, sellingLines: sellingAfterOceanPick(quote.sellingLines ?? [], buying[at], pick.lines[pick.at]) };
 }

@@ -182,6 +182,39 @@ describe("month-end", () => {
     expect(sources.find((s) => s.id === held.id)!.invoice).toEqual({ number: heldNumber, approved: false });
   });
 
+  // Group run 10 Dec: a run with a failed delivery, or with every consignment cancelled on the way, was never accrued.
+  it("accrues a run the truck drove by its Arrived stamp when a delivery failed or nothing is left on it", async () => {
+    const company = randomUUID();
+    const leg = (consignmentId: string, tripId: string, kind: "PICKUP" | "DELIVERY") =>
+      db.insert(truckingLegTable).values({ companyId: company, consignmentId, tripId, kind, seq: kind === "PICKUP" ? 1 : 3, status: "PLANNED" });
+    const back = new Date("2026-11-21T17:00:00Z");
+    const run = (kind: "PICKUP_RUN" | "DELIVERY_RUN", arrivedAt: Date | null = back) => trip(company, { kind, status: arrivedAt ? "DONE" : "IN_TRANSIT", arrivedAt });
+
+    // One delivered, one failed and back at the depot: done the day the truck came back.
+    const failed = await run("DELIVERY_RUN");
+    await leg((await consignment(company, delivered("2026-11-21T10:00:00Z"))).id, failed.id, "DELIVERY");
+    await leg((await consignment(company, { status: "OUT_FOR_DELIVERY" })).id, failed.id, "DELIVERY");
+    // Every consignment cancelled after the truck left: delivery run and pick-up run alike.
+    const emptied = await run("DELIVERY_RUN");
+    await leg((await consignment(company, { cancelledAt: new Date("2026-11-21T09:00:00Z"), status: "CANCELLED" })).id, emptied.id, "DELIVERY");
+    const emptiedPickup = await run("PICKUP_RUN");
+    await leg((await consignment(company, { cancelledAt: new Date("2026-11-21T09:00:00Z"), status: "CANCELLED" })).id, emptiedPickup.id, "PICKUP");
+    // Not back yet, or all cancelled before it ever left: not done.
+    const out = await run("DELIVERY_RUN", null);
+    await leg((await consignment(company, { status: "OUT_FOR_DELIVERY" })).id, out.id, "DELIVERY");
+    const neverLeft = await run("DELIVERY_RUN", null);
+    await leg((await consignment(company, { cancelledAt: new Date("2026-11-19T09:00:00Z"), status: "CANCELLED" })).id, neverLeft.id, "DELIVERY");
+    // A pick-up run still waits for our gate-in of what it carries.
+    const notGatedIn = await run("PICKUP_RUN");
+    await leg((await consignment(company, { status: "PICKED_UP", pickedUpAt: new Date("2026-11-21T08:00:00Z") })).id, notGatedIn.id, "PICKUP");
+
+    const sources = await reportsRepository.accrualSources(company, "2026-11-30");
+    expect(sources.map((s) => s.ref).sort()).toEqual([failed.ref, emptied.ref, emptiedPickup.ref].sort());
+    for (const s of sources) expect(s.doneAt).toEqual(back);
+    // Before the truck was back it was not owed yet.
+    expect(await reportsRepository.accrualSources(company, "2026-11-20")).toEqual([]);
+  });
+
   // Review of system-26: a cancelled trip's row showed the day its booking was delivered later, by another truck.
   it("dates a cancelled trip's accrual by the day it was cancelled, not by its booking's later delivery", async () => {
     const company = randomUUID();

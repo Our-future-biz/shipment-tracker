@@ -47,6 +47,15 @@ type StepMovement = Pick<
 export const HELD_BY_CUSTOMS_STEP = `${TERMS.releaseGates} ${TERMS.blocked.toLowerCase()} — waiting for: Customs (a supervisor override never clears it; released once customs clears it)`;
 
 /** LCL cargo is re-weighed before its receipt (the server refuses the Receipt stamp without it). */
+/**
+ * Why the position's own gate-out is not stamped (the server's stuffedBlocksGateOut), or null: cargo stuffed in an
+ * export container leaves with the container.
+ */
+export function stuffedHoldsGateOut(m: Partial<Pick<interfaces.GateMovementItem, "container">>): string | null {
+  const c = m.container;
+  return c && c.kind === "export" && c.stuffedAt ? `Stuffed in container ${c.number} — it leaves with the container (its gate-out), not on its own` : null;
+}
+
 export const REWEIGH_FIRST = "Re-weigh the cargo first — LCL cargo is re-weighed before the receipt";
 
 /** Needs a re-weigh it does not have yet. */
@@ -272,6 +281,10 @@ export function gateSteps(m: StepMovement): GateStep[] {
     if (kind === "expReceipt" && reweighMissing(m)) {
       return { kind, label, state: "blocked", at: null, by: "", reason: REWEIGH_FIRST, needs: "reweigh" };
     }
+    if (kind === "gateOut") {
+      const stuffed = stuffedHoldsGateOut(m);
+      if (stuffed) return { kind, label, state: "blocked", at: null, by: "", reason: stuffed, needs: "container" };
+    }
     if (kind === "impRelease") {
       const held = containerHoldsRelease(m);
       if (held) return { kind, label, state: "blocked", at: null, by: "", reason: held.reason, needs: held.needs };
@@ -336,7 +349,7 @@ export const voidsGateOutToo = (m: Pick<interfaces.GateMovementItem, "impRelease
 
 // ─── Stamp confirmation (gate job and floor mode) ──────────────
 
-type StampFields = Pick<interfaces.GateMovementItem, "visit" | "gateIn" | "impRelease"> & { handling?: string } & Partial<Pick<interfaces.GateMovementItem, "transportLegs" | "plate" | "driver">>;
+type StampFields = Pick<interfaces.GateMovementItem, "visit" | "gateIn" | "impRelease"> & { handling?: string } & Partial<Pick<interfaces.GateMovementItem, "transportLegs" | "plate" | "driver" | "container">>;
 
 /**
  * What the stamp writes to the linked shipment, for the confirmation text; null when nothing.
@@ -380,6 +393,7 @@ export function stampPrecheck(m: StampFields, kind: StepKind, label: string, at:
   if (kind === "gateOut" && isOutbound(m) && !m.impRelease) return `Outbound cargo leaves through ${TERMS.whRelease} — it stamps the gate-out too.`;
   if (kind === "gateOut" && isDomestic(m) && !m.impRelease) return `Domestic cargo leaves through ${TERMS.whRelease} — it stamps the gate-out too.`;
   if ((kind === "expDraft" || kind === "expReceipt") && isDomestic(m)) return `Domestic cargo has no ${label} — its ${TERMS.gateIn} is the receipt.`;
+  if (kind === "gateOut") return stuffedHoldsGateOut(m);
   return null;
 }
 
@@ -389,5 +403,5 @@ export function stampPrecheck(m: StampFields, kind: StepKind, label: string, at:
  * gate-out it stamps) needs the server's answer — release gates and the PIN — so never waits.
  */
 export const QUEUEABLE_STAMPS: readonly StepKind[] = ["gateIn", "expDraft", "expReceipt", "gateOut"];
-export const isQueueableStamp = (m: Pick<interfaces.GateMovementItem, "visit"> & { handling?: string }, kind: StepKind) =>
-  QUEUEABLE_STAMPS.includes(kind) && !(kind === "gateOut" && leavesByRelease(m));
+export const isQueueableStamp = (m: Pick<interfaces.GateMovementItem, "visit"> & { handling?: string } & Partial<Pick<interfaces.GateMovementItem, "container">>, kind: StepKind) =>
+  QUEUEABLE_STAMPS.includes(kind) && !(kind === "gateOut" && (leavesByRelease(m) || !!stuffedHoldsGateOut(m)));

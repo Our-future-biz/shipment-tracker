@@ -1116,7 +1116,7 @@ export function QuoteWorkflow() {
       const { pick, sellingLines: selling } = approvedOceanRate(draft, at, found.offer, found.route, old);
       putPick(pick, selling ? { ...settled, sellingLines: selling } : settled);
     } else if (found.kind === "rail") {
-      putPick(withApprovedRate(withRailOffer(buyingLines, at, found.offer, found.port, found.direction, draft), old), settled);
+      putPick(withApprovedRate(withRailOffer(buyingLines, at, found.offer, found.port, found.direction, draft, { whole: true }), old), settled);
     } else {
       set({ ...settled, buyingLines: stampPricedFor(withCollectionOffer(buyingLines, at, found.offer, found.route), [at], draft) });
     }

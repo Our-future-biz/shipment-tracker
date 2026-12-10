@@ -24816,6 +24816,11 @@ export namespace interfaces {
          */
         houseFreightMode: string
 
+        /**
+         * The distinct Freight Modes of its live shipments that are not cancelled: what the link rule goes by while it has no Freight Mode (lib/masterJobKind linkModeProblem).
+         */
+        houseGoingModes: string[]
+
         createdAt: string
         updatedAt: string
     }

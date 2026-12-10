@@ -59,6 +59,8 @@ export interface AttentionInput {
   invoicesUnavailable?: boolean;
   // The viewer's clock in milliseconds, for the contact and company-age rules; given explicitly in tests.
   now?: number;
+  /** Whether the reader may change the sales owner and the credit limit (a manager); taken as yes when left out. */
+  canManage?: boolean;
 }
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -100,7 +102,7 @@ const documentTypeKey = (type: string) => type.trim().toLowerCase();
 // Everything that needs attention, most serious first: all critical items, then all warnings,
 // each group in a fixed order of rules.
 export function buildCustomerAttention(input: AttentionInput): AttentionItem[] {
-  const { customer, ledger, today = businessToday(), contacts, documents, notes, rates, ratesUnavailable = false, invoicesUnavailable = false, now = Date.now() } = input;
+  const { customer, ledger, today = businessToday(), contacts, documents, notes, rates, ratesUnavailable = false, invoicesUnavailable = false, now = Date.now(), canManage = true } = input;
   const { creditLimit, currency } = customer;
   const items: AttentionItem[] = [];
   // A supplier only is no customer: no owner, credit, customer papers or prepayment advice is asked of it
@@ -170,8 +172,15 @@ export function buildCustomerAttention(input: AttentionInput): AttentionItem[] {
       key: "no-sales-owner",
       severity: "warning",
       title: "No sales owner",
-      detail: typed ? `“${typed}” is not linked to a user. Pick one at the top of the page.` : "Assign one at the top of the page.",
-      field: SALES_OWNER_FIELD_ID,
+      // The field is locked for anyone but a manager: the row then says whom to ask and opens nothing.
+      detail: canManage
+        ? typed
+          ? `“${typed}” is not linked to a user. Pick one at the top of the page.`
+          : "Assign one at the top of the page."
+        : typed
+          ? `“${typed}” is not linked to a user. A manager picks one: ask one to.`
+          : "A manager assigns one: ask one to.",
+      ...(canManage ? { field: SALES_OWNER_FIELD_ID } : {}),
     });
   }
 
@@ -190,7 +199,7 @@ export function buildCustomerAttention(input: AttentionInput): AttentionItem[] {
       key: "no-credit-limit",
       severity: "warning",
       title: "No credit limit",
-      detail: "Set how much this customer may owe.",
+      detail: canManage ? "Set how much this customer may owe." : "A manager sets the credit limit: ask one to.",
       tab: "finance",
     });
   }

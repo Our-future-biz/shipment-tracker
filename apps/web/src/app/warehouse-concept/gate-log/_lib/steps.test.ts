@@ -22,6 +22,7 @@ import {
   releaseTruckWarning,
   stampConfirmText,
   stampPrecheck,
+  stuffedHoldsGateOut,
   typedDateReceiptHint,
   voidBlocked,
   voidsGateOutToo,
@@ -402,5 +403,19 @@ describe("what the job's screens let a person type", () => {
     expect(reasonReady("x")).toBe(true);
     expect(reasonReady("   ")).toBe(false);
     expect(reasonReady("", 0)).toBe(false);
+  });
+});
+
+describe("gate-out of a house stuffed in an export container", () => {
+  const stuffed = { kind: "export", number: "MSCU4440004", stuffedAt: T } as NonNullable<M["container"]>;
+  it("is blocked, not asked for and not queued offline, as the server refuses it", () => {
+    const m = base({ gateIn: T, expDraft: T, expReceipt: T, container: stuffed });
+    expect(gateSteps(m).find((s) => s.kind === "gateOut")).toMatchObject({ state: "blocked", needs: "container" });
+    expect(stampPrecheck(m, "gateOut", "Gate-out", null, String)).toMatch(/leaves with the container/);
+    expect(isQueueableStamp(m, "gateOut")).toBe(false);
+  });
+  it("leaves a house not stuffed alone", () => {
+    expect(stuffedHoldsGateOut({ container: { ...stuffed, stuffedAt: null } })).toBeNull();
+    expect(stuffedHoldsGateOut({})).toBeNull();
   });
 });

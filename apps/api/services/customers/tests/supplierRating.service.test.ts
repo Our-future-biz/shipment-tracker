@@ -66,6 +66,14 @@ describe("a supplier's rating", () => {
     expect(ratings.setRating).not.toHaveBeenCalled();
   });
 
+  it("takes a reason of 300 characters, Czech letters counting once, and no longer", async () => {
+    await supplierRatingService.set("co", "c1", MANAGER, { rating: 4, reason: "ř".repeat(300) });
+    expect(ratings.setRating).toHaveBeenLastCalledWith("co", "c1", expect.objectContaining({ reason: "ř".repeat(300) }));
+    ratings.setRating.mockClear();
+    await expect(supplierRatingService.set("co", "c1", MANAGER, { rating: 4, reason: "ř".repeat(301) })).rejects.toThrow(/at most 300 characters/);
+    expect(ratings.setRating).not.toHaveBeenCalled();
+  });
+
   it("is a whole number of stars from 0 to 5", async () => {
     for (const rating of [2.5, 6, -1, Number.NaN]) {
       await expect(supplierRatingService.set("co", "c1", MANAGER, { rating, reason: "x" })).rejects.toThrow(/whole number/);

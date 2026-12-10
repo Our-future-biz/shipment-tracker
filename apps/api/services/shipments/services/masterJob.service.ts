@@ -15,7 +15,7 @@ import { shipmentService, type ShipmentUpdateData } from "./shipment.service";
 import { houseCargo, isValidContainerNumber, normalizeContainerNumber } from "../lib/cargoProjection";
 import { cargoItemRepository } from "../repositories/cargoItem.repository";
 import { masterJobNumberFor } from "../lib/masterJobNumber";
-import { linkKindProblem, linkModeProblem, loadTypeKindProblem, loadTypesOf, masterJobMode, masterModeProblem } from "../lib/masterJobKind";
+import { goingModesOf, linkKindProblem, linkModeProblem, loadTypeKindProblem, loadTypesOf, masterJobMode, masterModeProblem } from "../lib/masterJobKind";
 import { masterJobHouseKindsRepository } from "../repositories/masterJobHouseKinds.repository";
 import { changesTaxDate } from "../lib/taxDate";
 import {
@@ -150,6 +150,7 @@ function toItem(
     // not cancelled: a cancelled house's Load Type still counts, its mode never decides (lib/masterJobKind masterJobMode).
     houseLoadTypes: loadTypesOf(houses.map((h) => ({ jobNumber: "", loadType: h.loadType }))),
     houseFreightMode,
+    houseGoingModes: goingModesOf(houses),
     createdAt: fields.createdAt.toISOString(),
     updatedAt: fields.updatedAt.toISOString(),
   };

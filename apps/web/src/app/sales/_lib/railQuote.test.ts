@@ -152,7 +152,7 @@ describe("withRailOffer", () => {
   });
 
   it("replaces the lines an earlier pick on the line made", () => {
-    const earlier = { ...haulage, tariffRef: "rail:version-1:old" };
+    const earlier = { ...haulage, tariffRef: "rail:version-1:old", pickId: "a" };
     const lines = [earlier, { ...haulage, chargeCode: "other" }, { ...earlier, description: "second size" }];
     const pick = withRailOffer(lines, 2, offer(), "DEHAM", "import", QUOTE);
     expect(pick.removed).toEqual([0]);

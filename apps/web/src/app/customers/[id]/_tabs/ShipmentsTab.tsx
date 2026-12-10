@@ -16,7 +16,7 @@ import { useCustomerShipmentFinancials } from "@/hooks/useCustomerShipmentFinanc
 import { useCanDeleteShipments } from "@/lib/auth/AuthContext";
 import type { ShipmentFinancials } from "@/hooks/useCustomerShipmentFinancials";
 import { formatDate } from "@/lib/date";
-import { isCompletedStatus } from "@/lib/enums";
+import { isActiveStatus, isCompletedStatus } from "@/lib/enums";
 import { StatusBadge } from "@/components/StatusBadge";
 import { statusLabel } from "@/lib/shipmentStatus";
 import { useToast } from "@/lib/toast";
@@ -59,6 +59,8 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
 
   const currency = customer?.currency || undefined;
   const completedCount = useMemo(() => shipments.filter((s) => isCompletedStatus(s.status)).length, [shipments]);
+  // Neither billed nor cancelled, as the Overview tile counts them.
+  const activeCount = useMemo(() => shipments.filter((s) => isActiveStatus(s.status)).length, [shipments]);
 
   const statusOptions = useMemo(() => distinctOptions(shipments.map((s) => statusLabel(s.status))), [shipments]);
   const modeOptions = useMemo(() => distinctOptions(shipments.map((s) => s.freightMode)), [shipments]);
@@ -247,7 +249,7 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
   return (
     <div className="space-y-5">
       <div className={KPI_GRID_CLASS}>
-        <CustomerKpiTile label="Active" value={shipments.length - completedCount} />
+        <CustomerKpiTile label="Active" value={activeCount} />
         <CustomerKpiTile label="Completed" value={completedCount} />
       </div>
 

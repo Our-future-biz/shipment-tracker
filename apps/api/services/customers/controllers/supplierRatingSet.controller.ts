@@ -8,8 +8,8 @@ interface SupplierRatingSetRequest {
   id: string;
   /** 0–5 whole stars (0 the worst), or null to clear the rating. */
   rating: number | null;
-  /** Why; needed for 0, 1 or 2 stars. */
-  reason?: string & MaxLen<300>;
+  /** Why; needed for 0, 1 or 2 stars. At most 300 characters (the service says so): MaxLen counts bytes, and a Czech letter takes two. */
+  reason?: string & MaxLen<1200>;
 }
 
 interface SupplierRatingSetResponse {

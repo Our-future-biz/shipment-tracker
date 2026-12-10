@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import type { InvoiceItem } from "@/hooks/useCustomerInvoices";
 import type { ReceivableItem } from "@/hooks/useReceivables";
-import { buildCustomerAttention } from "./customerAttention";
+import { SALES_OWNER_FIELD_ID, buildCustomerAttention } from "./customerAttention";
 
 const NOW = new Date("2026-10-13T12:00:00").getTime();
 
@@ -117,5 +117,21 @@ describe("buildCustomerAttention for a supplier only", () => {
 
   it("keeps every customer rule for a supplier that is also a customer", () => {
     expect(keys(customer({ roles: ["haulier", "customer"], salesOwnerUserId: null, creditLimit: 0 }))).toEqual(expect.arrayContaining(["no-sales-owner", "no-credit-limit"]));
+  });
+});
+
+describe("rows only a manager can act on", () => {
+  const input = { customer: customer({ salesOwnerUserId: null, salesOwner: "", creditLimit: 0 }), ledger: ledger([]), today: TODAY, contacts: [], documents: [], notes: [], rates: { CZK: 1, EUR: 25 }, now: NOW };
+  const row = (canManage: boolean | undefined, key: string) => buildCustomerAttention({ ...input, canManage }).find((i) => i.key === key)!;
+
+  it("tells anyone else whom to ask and opens no locked field (CDB-0427)", () => {
+    expect(row(false, "no-sales-owner").detail).toBe("A manager assigns one: ask one to.");
+    expect(row(false, "no-sales-owner").field).toBeUndefined();
+    expect(row(false, "no-credit-limit")).toMatchObject({ detail: "A manager sets the credit limit: ask one to.", tab: "finance" });
+  });
+
+  it("leads a manager to the field as before", () => {
+    expect(row(true, "no-sales-owner")).toMatchObject({ detail: "Assign one at the top of the page.", field: SALES_OWNER_FIELD_ID });
+    expect(row(undefined, "no-credit-limit").detail).toBe("Set how much this customer may owe.");
   });
 });

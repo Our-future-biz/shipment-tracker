@@ -155,7 +155,8 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, onLink, initi
     for (const s of shipments) if (s.masterJobMczNumber && s.status !== CANCELLED_STATUS) houses.set(s.masterJobMczNumber, [...(houses.get(s.masterJobMczNumber) ?? []), s]);
     const modes = new Map<string, string | "mixed" | null>();
     for (const [mcz, on] of houses) modes.set(mcz, masterJobModeKindOf(null, on));
-    for (const m of masterJobs) modes.set(m.mczNumber, masterJobModeKindOf(m.freightMode || m.houseFreightMode, houses.get(m.mczNumber) ?? []));
+    // By all its going shipments, not only those loaded here - and never by a cancelled one's mode, as the server links (group run 10 Dec).
+    for (const m of masterJobs) modes.set(m.mczNumber, masterJobModeKindOf(m.freightMode, [...(houses.get(m.mczNumber) ?? []), ...(m.houseGoingModes ?? []).map((freightMode) => ({ freightMode }))]));
     return modes;
   }, [shipments, masterJobs]);
   const selectedFreight = mode === "existing" && selectedExistingMCZ ? (freightByMcz.get(selectedExistingMCZ) ?? null) : null;

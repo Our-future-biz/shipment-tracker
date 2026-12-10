@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { houseLoadTypeProblem, houseModeProblem, kindShipments, linkModeProblem, masterModeProblem, linkKindProblem, loadTypeKindProblem, loadTypesOf, masterJobKind, masterJobMode } from "../../lib/masterJobKind";
+import { goingModesOf, reviveModeProblem, houseLoadTypeProblem, houseModeProblem, kindShipments, linkModeProblem, masterModeProblem, linkKindProblem, loadTypeKindProblem, loadTypesOf, masterJobKind, masterJobMode } from "../../lib/masterJobKind";
 
 const consol = { mczNumber: "MCZCONSOL00000003", loadType: "Consolidation" };
 const full = { mczNumber: "MCZFULL00000006", loadType: "Full Load" };
@@ -190,6 +190,22 @@ describe("a master job takes shipments of one freight mode", () => {
     expect(masterModeProblem("MCZCONSOL00000003", "Sea Freight", [sea("CZLCL00000089")])).toBeNull();
     expect(houseModeProblem({ ...sea("CZLCL00000089"), freightMode: "Rail Freight" }, seaMaster, [])).toMatch(/Freight Mode stays Sea Freight/);
     expect(houseModeProblem(sea("CZLCL00000089"), consol, [sea("CZLCL00000084")])).toBeNull();
+  });
+
+  it("goes by the going shipments only when a shipment's mode changes, as the link rule does (group run 10 Dec)", () => {
+    const cancelledSea = sea("CZLCL00000084", { status: "Cancelled Shipment" });
+    // Only a cancelled sea shipment beside it: the master job has no mode, so a rail one may be linked - and this one may become rail.
+    expect(houseModeProblem({ ...sea("CZLCL00000089"), freightMode: "Rail Freight" }, consol, [cancelledSea])).toBeNull();
+    expect(houseModeProblem({ ...sea("CZLCL00000089"), freightMode: "Rail Freight" }, consol, [cancelledSea, sea("CZLCL00000090")])).toMatch(/Freight Mode stays Sea Freight/);
+    expect(goingModesOf([cancelledSea, rail, { freightMode: "Rail" }, { freightMode: null }])).toEqual(["Rail Freight"]);
+  });
+
+  it("does not set a cancelled shipment going again on a master job that became another mode meanwhile", () => {
+    expect(reviveModeProblem(sea("CZLCL00000084"), consol, [rail])).toMatch(/CZLCL00000084 is Sea Freight and MCZCONSOL00000003 holds Rail Freight shipments now/);
+    expect(reviveModeProblem(sea("CZLCL00000084"), { ...consol, freightMode: "Rail Freight" }, [])).toMatch(/is a Rail Freight master job now/);
+    expect(reviveModeProblem(sea("CZLCL00000084"), consol, [sea("CZLCL00000089")])).toBeNull();
+    expect(reviveModeProblem(sea("CZLCL00000084"), consol, [{ ...rail, status: "Cancelled Shipment" }])).toBeNull();
+    expect(reviveModeProblem({ ...blank, freightMode: null }, seaMaster, [])).toBeNull();
   });
 });
 

@@ -10,6 +10,7 @@ import { useCustomer } from "@/hooks/useCustomers";
 import { useSupplierUsage } from "@/hooks/useSupplierUsage";
 import { hasSupplierRole } from "../../_lib/customerListViews";
 import { useHaulier } from "@/hooks/useTrucking";
+import { useCanManageCustomers } from "@/lib/auth/AuthContext";
 import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 import { useLatestRates } from "@/lib/fx";
 import { businessToday } from "@/lib/date";
@@ -86,6 +87,7 @@ export function CustomerAttentionCard({ customerId, onSelectTab }: CustomerAtten
   // Trucking's check is read from Trucking Concept, whose server answers only who sees the concepts
   // (Owl Council 3, T1): for anybody else it is not asked, and the VAT rows are the Customer Database's own.
   const seesTrucking = useCanUseTrucking();
+  const canManage = useCanManageCustomers();
   const isHaulier = !!customer?.roles.includes("haulier") && seesTrucking;
   const { haulier, isLoading: haulierLoading } = useHaulier(customerId, { enabled: isHaulier });
   const tariffs = useSupplierTariffs(customer);
@@ -118,6 +120,7 @@ export function CustomerAttentionCard({ customerId, onSelectTab }: CustomerAtten
       rates,
       ratesUnavailable: ratesError,
       invoicesUnavailable: invoicesError,
+      canManage,
     });
     // For contacts, documents and notes an empty list is itself a finding, but a list that could not be loaded is
     // not an empty one: its "nothing on file" row would be untrue.
@@ -137,7 +140,7 @@ export function CustomerAttentionCard({ customerId, onSelectTab }: CustomerAtten
     // Most serious first across both: every critical row, then every warning, each side in its own order.
     const all = [...customerItems, ...supplierItems];
     return [...all.filter((item) => item.severity === "critical"), ...all.filter((item) => item.severity === "warning")];
-  }, [isLoading, customer, ledger, today, invoicesError, contacts, documents, notes, rates, ratesError, contactsError, documentsError, notesError, haulier, tariffs.isError, tariffs.summaries, canRateSupplier, usage, usageError]);
+  }, [isLoading, customer, ledger, today, invoicesError, contacts, documents, notes, rates, ratesError, contactsError, documentsError, notesError, haulier, tariffs.isError, tariffs.summaries, canRateSupplier, usage, usageError, canManage]);
 
   if (items.length === 0) return null;
 

@@ -55,6 +55,16 @@ export function masterJobMode(freightMode: string | null | undefined, houses: re
   return modes.length === 1 ? modes[0]! : "";
 }
 
+/** The distinct freight modes of the shipments that go (not cancelled), as first written ("Sea" and "Sea Freight" are one). */
+export function goingModesOf(houses: readonly { freightMode?: string | null; status?: string | null }[]): string[] {
+  const out: string[] = [];
+  for (const h of houses) {
+    const mode = (h.freightMode ?? "").trim();
+    if ((h.status ?? "").trim() !== CANCELLED_STATUS && mode && !out.some((m) => modeKey(m) === modeKey(mode))) out.push(mode);
+  }
+  return out;
+}
+
 /** The distinct Load Types of these shipments, as first written; those without one say nothing. */
 export function loadTypesOf(shipments: readonly KindedShipment[]): string[] {
   const out: string[] = [];
@@ -173,9 +183,23 @@ export function masterModeProblem(mczNumber: string, freightMode: string | null 
  */
 export function houseModeProblem(shipment: KindedShipment, masterJob: KindedMasterJob, others: readonly KindedShipment[]): string | null {
   const wanted = (shipment.freightMode ?? "").trim();
-  const its = masterJobMode(masterJob.freightMode, others);
+  // By its going shipments only, as the link rule reads them: a cancelled one's mode never decides (group run 10 Dec).
+  const its = masterJobMode(masterJob.freightMode, going(others));
   if (!wanted || !its || sameMode(wanted, its)) return null;
   return `${shipment.jobNumber} is on ${masterJob.mczNumber}, a ${its} master job, so its Freight Mode stays ${its} - take it off the master job first`;
+}
+
+/**
+ * Why a cancelled shipment on a master job can't be set going again, or null: while it was cancelled its
+ * mode did not count, so the master job may have become one of another mode (its Freight Mode set, or
+ * shipments of another mode linked). `others`: the other shipments on the master job.
+ */
+export function reviveModeProblem(shipment: KindedShipment, masterJob: KindedMasterJob, others: readonly KindedShipment[]): string | null {
+  const own = (shipment.freightMode ?? "").trim();
+  const its = masterJobMode(masterJob.freightMode, going(others));
+  if (!own || !its || sameMode(own, its)) return null;
+  const why = (masterJob.freightMode ?? "").trim() ? `is a ${its} master job` : `holds ${its} shipments`;
+  return `${shipment.jobNumber} is ${own} and ${masterJob.mczNumber} ${why} now - take it off the master job before it goes on again`;
 }
 
 /**

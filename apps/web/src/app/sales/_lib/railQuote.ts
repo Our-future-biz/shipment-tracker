@@ -135,8 +135,10 @@ function railOfferLines(line: CostLine, offer: RailOffer, port: string, directio
 
 /**
  * The buying lines with an offer put on line `index`: its lines take that line's place, and lines
- * an earlier pick on it made (the same tariffRef) go, so picking again replaces them.
+ * the earlier pick on it made (tariffQuote pickLinesOf) go, so picking again replaces them and no line
+ * another pick priced from the same tariff row. `whole`: the offer is for all of the quote's containers
+ * (an approved new rate), so every line of the old tariff row goes.
  */
-export function withRailOffer(lines: CostLine[], index: number, offer: RailOffer, port: string, direction: interfaces.RailDirection, quote: SalesQuoteData): TariffPick {
-  return withTariffLines(lines, index, RAIL_REF_PREFIX, (picked) => railOfferLines(picked, offer, port, direction, quote));
+export function withRailOffer(lines: CostLine[], index: number, offer: RailOffer, port: string, direction: interfaces.RailDirection, quote: SalesQuoteData, options: { whole?: boolean } = {}): TariffPick {
+  return withTariffLines(lines, index, RAIL_REF_PREFIX, (picked) => railOfferLines(picked, offer, port, direction, quote), options);
 }

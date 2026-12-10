@@ -550,8 +550,10 @@ class ReportsRepository {
     // LTL runs (D6): their hauliers invoice them as trips too, and Accounts Payable leaves every Trucking cost to this
     // list. Done: a delivery run when its last delivery is delivered; a pick-up run when our warehouse's gate-in has
     // every consignment it picked up (what a haulier invoice of the run waits for, Test Council S6-02 - never the
-    // haulier's own "Arrived"); a line haul by its arrival stamp. Cancelled consignments do not count, and a run with
-    // none left is not done.
+    // haulier's own "Arrived"); a line haul by its arrival stamp. Cancelled consignments do not count.
+    // A run the truck drove is owed also when a delivery failed or its consignments were cancelled on the way (group
+    // run 10 Dec: such a run was never accrued): a delivery run with something not delivered, and any run with no
+    // consignment left, is done by its own "Arrived" stamp - the truck is back. Without that stamp it is not done.
     const runDone = sql`CASE WHEN t.kind = 'PICKUP_RUN' THEN c.gate_in_at ELSE c.delivered_at END`;
     const runLeg = sql`c.id IS NOT NULL AND l.kind = CASE WHEN t.kind = 'PICKUP_RUN' THEN 'PICKUP' ELSE 'DELIVERY' END`;
     const runs = await rows(sql`
@@ -559,6 +561,7 @@ class ReportsRepository {
         SELECT t.id, t.ref, t.haulier_customer_id, t.haulier_name, t.buy, t.charges, t.extras,
           CASE WHEN t.kind = 'LINEHAUL' THEN t.arrived_at
             WHEN bool_and(${runDone} IS NOT NULL) FILTER (WHERE ${runLeg}) THEN max(${runDone}) FILTER (WHERE ${runLeg})
+            WHEN t.kind = 'DELIVERY_RUN' OR count(*) FILTER (WHERE ${runLeg}) = 0 THEN t.arrived_at
           END AS done_at,
           coalesce(jsonb_agg(DISTINCT jsonb_build_object('ref', c.ref, 'jobNumber', coalesce(c.job_number, ''), 'shipmentId', c.shipment_id, 'internal', c.internal))
             FILTER (WHERE c.id IS NOT NULL), '[]'::jsonb) AS consignments

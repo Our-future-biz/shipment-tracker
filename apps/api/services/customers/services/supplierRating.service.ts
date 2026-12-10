@@ -21,6 +21,9 @@ export interface SupplierRatingInput {
 /** The highest rating that still needs a reason: one that warns the next person picking this supplier. */
 export const REASON_REQUIRED_UP_TO = 2;
 
+/** The longest reason, in characters as the screen counts them. */
+export const MAX_REASON = 300;
+
 // A supplier's 0–5 star rating, set by hand by a manager. The current one is on the customer; every
 // change is kept. Who set it is taken from the login, recorded by e-mail as every person is.
 class SupplierRatingService {
@@ -34,6 +37,7 @@ class SupplierRatingService {
     if (rating !== null && rating <= REASON_REQUIRED_UP_TO && !reason) {
       throw APIError.invalidArgument(`Give a reason for a rating of ${rating} stars: it warns whoever picks this supplier next`);
     }
+    if (rating !== null && reason.length > MAX_REASON) throw APIError.invalidArgument(`The reason is at most ${MAX_REASON} characters`);
     const customer = await customerService.requireLive(customerId, companyId);
     if (!isSupplier(customer.roles)) {
       throw APIError.invalidArgument("Only a supplier can be rated: give the company a role other than Customer first");

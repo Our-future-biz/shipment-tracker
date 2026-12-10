@@ -138,7 +138,8 @@ describe("approving a new rate", () => {
     const lapsedOffer = { ...offer, supplierName: "OOCL", lines: [{ type: "20' DC", qty: 1, price: 1350 }], surcharges: [] } as unknown as OceanOffer;
     const route = { pol: "Hamburg", pod: "Shanghai" };
     const { pick, sellingLines } = approvedOceanRate(data, 0, lapsedOffer, route, [old]);
-    expect(pick).toEqual(withApprovedRate(withOceanOffer([old], 0, lapsedOffer, route, data), [old]));
+    const noPick = (p: typeof pick) => ({ ...p, lines: p.lines.map(({ pickId: _pickId, ...l }) => l) });
+    expect(noPick(pick)).toEqual(noPick(withApprovedRate(withOceanOffer([old], 0, lapsedOffer, route, data, { whole: true }), [old])));
     const priced = pick.lines[pick.at]!;
     expect(priced.description).not.toContain("OOCL");
     expect(sellingLines).toEqual([{ ...sold, description: priced.description }, typed]);

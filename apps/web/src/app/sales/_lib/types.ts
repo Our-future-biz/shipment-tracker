@@ -107,6 +107,10 @@ export interface CostLine {
   unitPrice?: number;
   // The tariff the line was priced from.
   tariffRef?: string;
+  // Shared by the lines one pick of a tariff made (its freight lines and surcharges), so picking again
+  // on one of them replaces these and no line another pick priced from the same tariff row
+  // (tariffQuote pickLinesOf). Lines priced before picks were told apart have none.
+  pickId?: string;
   // Shared by a buying line and the selling line made from it (_lib/costPairs.ts).
   pairId?: string;
   // Why Sales changed the amount the server set (the selling line of the warehouse's heavy cargo fee).

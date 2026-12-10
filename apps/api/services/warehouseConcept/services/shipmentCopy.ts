@@ -62,3 +62,24 @@ export function gateOwnFields(events: readonly Pick<GateEvent, "kind" | "detail"
   for (const e of events ?? []) if (e.kind === GATE_EDITED_EVENT) for (const k of (e.detail ?? "").split(",")) if (k.trim()) out.add(k.trim());
   return out;
 }
+
+const FIGURES = ["colli", "weightKg", "measureCbm"] as const;
+
+/**
+ * What the shipment follow passes by on a record: the fields the warehouse typed (gateOwnFields), the figures
+ * taken from the remeasurement, the figures a Trucking trip announced and the record still holds
+ * (`tripFigures`, tripSource tripFiguresOf), and a Shipment Owner a manager changed here. A person's
+ * "Refresh from shipment" still takes them all.
+ */
+export function followKeeps(
+  m: Readonly<Partial<Record<(typeof FIGURES)[number], number>>> & { events?: readonly Pick<GateEvent, "kind" | "detail">[] | null },
+  tripFigures: Readonly<Partial<Record<(typeof FIGURES)[number], number>>> | null,
+): Set<string> {
+  const keep = gateOwnFields(m.events);
+  for (const e of m.events ?? []) {
+    if (e.kind === "gateFiguresFromRemeasurement") for (const k of FIGURES) keep.add(k);
+    if (e.kind === "shipmentOwnerChanged") keep.add("shipmentOwner");
+  }
+  for (const k of FIGURES) if (tripFigures?.[k] !== undefined && tripFigures[k] === m[k]) keep.add(k);
+  return keep;
+}

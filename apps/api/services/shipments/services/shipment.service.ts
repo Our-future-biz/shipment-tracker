@@ -69,7 +69,7 @@ import { bookedDimensionsFromQuote } from "../lib/bookedDimensions";
 import { jobPortText } from "../lib/jobPorts";
 import { changesTaxDate } from "../lib/taxDate";
 import { masterJobNumberFor } from "../lib/masterJobNumber";
-import { houseLoadTypeProblem, houseModeProblem } from "../lib/masterJobKind";
+import { houseLoadTypeProblem, houseModeProblem, reviveModeProblem } from "../lib/masterJobKind";
 import { customsOfficeForProcedure, customsOfficeLockRefusal, customsOfficeRefusal } from "../lib/customsOffice";
 import {
   approvedByLockRefusal,
@@ -2509,15 +2509,20 @@ class ShipmentService {
   }
 
   // A shipment on a master job keeps the master job's freight mode (lib/masterJobKind houseModeProblem):
-  // a sea LCL job on a master job of sea shipments can't become rail while it is there.
+  // a sea LCL job on a master job of sea shipments can't become rail while it is there. A cancelled one
+  // set going again must fit too (reviveModeProblem).
   private async assertModeFitsMasterJob(existing: ShipmentRecord, shipmentData: Partial<NewShipmentRecord>): Promise<void> {
-    if (!("freightMode" in shipmentData) || !existing.masterJobId) return;
-    const next = shipmentData.freightMode ?? null;
-    if ((next ?? "").trim().toLowerCase() === (existing.freightMode ?? "").trim().toLowerCase()) return;
+    if (!existing.masterJobId) return;
+    const next = "freightMode" in shipmentData ? (shipmentData.freightMode ?? null) : existing.freightMode;
+    const changed = (next ?? "").trim().toLowerCase() !== (existing.freightMode ?? "").trim().toLowerCase();
+    // A cancelled shipment set going again: its mode counts again, and the master job may be of another by now.
+    const revived = (existing.status ?? "").trim() === CANCELLED_STATUS && "status" in shipmentData && (shipmentData.status ?? "").trim() !== CANCELLED_STATUS;
+    if (!changed && !revived) return;
     const masterJob = await masterJobRepository.getByIdForCompany(existing.masterJobId, existing.companyId);
     if (!masterJob) return;
     const others = (await shipmentRepository.findByMasterJobId(masterJob.id, existing.companyId)).filter((h) => h.id !== existing.id);
-    const problem = houseModeProblem({ jobNumber: existing.jobNumber, loadType: existing.loadType, freightMode: next }, masterJob, others);
+    const house = { jobNumber: existing.jobNumber, loadType: existing.loadType, freightMode: next };
+    const problem = (changed ? houseModeProblem(house, masterJob, others) : null) ?? (revived ? reviveModeProblem(house, masterJob, others) : null);
     if (problem) throw APIError.failedPrecondition(problem);
   }
 

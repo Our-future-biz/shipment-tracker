@@ -95,21 +95,68 @@ export interface TariffPick {
   count: number;
 }
 
+/** A new id for the lines of one pick of a tariff. */
+const newPickId = (): string => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `pick-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
 /**
- * The buying lines with an offer's lines (`priced`, made of the picked line) put on line `index`:
- * they take that line's place, and the lines an earlier pick on it made (the same tariffRef, of a
- * tariff with `prefix`) go, so picking again replaces them.
+ * The other lines the pick on line `index` made (their indexes): those sharing its pickId. A line priced
+ * before picks were told apart has none: its pick's lines are the ones beside it priced from the same
+ * tariff row, as a pick puts its lines together. Another pick of the same row - other containers priced
+ * on another line - is not among them (group run 10 Dec: picking again took its lines away too).
  */
-export function withTariffLines(lines: CostLine[], index: number, prefix: string, priced: (picked: CostLine) => CostLine[]): TariffPick {
+export function pickLinesOf(lines: readonly CostLine[], index: number, prefix: string): number[] {
+  const picked = lines[index];
+  if (!picked || !hasTariffRef(picked, prefix)) return [];
+  if (picked.pickId) return lines.flatMap((l, i) => (i !== index && l.pickId === picked.pickId ? [i] : []));
+  const beside = (l: CostLine | undefined) => !!l && !l.pickId && l.tariffRef === picked.tariffRef;
+  const out: number[] = [];
+  for (let i = index - 1; i >= 0 && beside(lines[i]); i--) out.unshift(i);
+  for (let i = index + 1; i < lines.length && beside(lines[i]); i++) out.push(i);
+  return out;
+}
+
+/** Every other line priced from the tariff row of line `index`, whichever pick made it. */
+function rowLinesOf(lines: readonly CostLine[], index: number, prefix: string): number[] {
+  const picked = lines[index];
+  if (!picked || !hasTariffRef(picked, prefix)) return [];
+  return lines.flatMap((l, i) => (i !== index && l.tariffRef === picked.tariffRef ? [i] : []));
+}
+
+export interface TariffPickOptions {
+  /** The offer is for all of the quote's cargo (an approved new rate): every line of the old tariff row goes, not one pick's. */
+  whole?: boolean;
+  /** A line of the earlier pick that stays after all, as it is given back (null: it goes). */
+  keep?: (line: CostLine, others: readonly CostLine[]) => CostLine | null;
+}
+
+/**
+ * The buying lines with an offer's lines (`priced`, made of the picked line and told the lines they
+ * replace) put on line `index`: they take that line's place, and the lines an earlier pick on it made
+ * (pickLinesOf, of a tariff with `prefix`) go, so picking again replaces them. The offer's lines share a
+ * pickId - the earlier pick's, or a new one.
+ */
+export function withTariffLines(
+  lines: CostLine[],
+  index: number,
+  prefix: string,
+  priced: (picked: CostLine, replaced: readonly CostLine[]) => CostLine[],
+  options: TariffPickOptions = {},
+): TariffPick {
   const picked = lines[index];
   if (!picked) return { lines, removed: [], at: index, count: 0 };
-  const earlier = hasTariffRef(picked, prefix) ? picked.tariffRef : null;
-  const removed = earlier ? lines.flatMap((l, i) => (i !== index && l.tariffRef === earlier ? [i] : [])) : [];
-  const offerLines = priced(picked);
-  const kept = (i: number) => !removed.includes(i);
-  const before = lines.slice(0, index).filter((_, i) => kept(i));
-  const after = lines.slice(index + 1).filter((_, i) => kept(index + 1 + i));
-  return { lines: [...before, ...offerLines, ...after], removed, at: before.length, count: offerLines.length };
+  const earlier = options.whole ? rowLinesOf(lines, index, prefix) : pickLinesOf(lines, index, prefix);
+  const others = lines.filter((_, i) => i !== index && !earlier.includes(i));
+  const stays = new Map<number, CostLine>();
+  for (const i of earlier) {
+    const kept = options.keep?.(lines[i]!, others);
+    if (kept) stays.set(i, kept);
+  }
+  const removed = earlier.filter((i) => !stays.has(i));
+  const pickId = picked.pickId ?? newPickId();
+  const offerLines = priced(picked, [picked, ...removed.map((i) => lines[i]!)]).map((l) => ({ ...l, pickId }));
+  const rest = (from: number, to: number) => lines.slice(from, to).flatMap((l, k) => (removed.includes(from + k) ? [] : [stays.get(from + k) ?? l]));
+  const before = rest(0, index);
+  return { lines: [...before, ...offerLines, ...rest(index + 1, lines.length)], removed, at: before.length, count: offerLines.length };
 }
 
 /**
