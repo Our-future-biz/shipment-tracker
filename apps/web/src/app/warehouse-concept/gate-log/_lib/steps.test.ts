@@ -20,6 +20,7 @@ import {
   tallyFirst,
   tallyMissing,
   releaseTruckWarning,
+  releaseConfirmText,
   stampConfirmText,
   stampPrecheck,
   stuffedHoldsGateOut,
@@ -194,6 +195,8 @@ describe("stamp confirmation (gate job and floor mode)", () => {
       "Stamp the Gate-in on WCZ2026000001? The stamp cannot be taken back and sets the linked shipment's received date (if any).",
     );
     expect(stampConfirmText({ ...inbound, gateIn: T }, "expReceipt", "Receipt")).toBe("Stamp the Receipt on WCZ2026000001? The stamp cannot be taken back.");
+    // The WH release says the same on the computer and the phone (WC-0582).
+    expect(releaseConfirmText(inbound, "WH release")).toMatch(/ Who takes the cargo is kept on the record with the release\.$/);
   });
   it("warns in the WH release confirmation when the outgoing truck has no plate or driver (W9)", () => {
     const leg = (plate: string, driver: string) => [{ leg: "OUT" as const, company: "", plate, driver, phone: "", gateTime: "" }];

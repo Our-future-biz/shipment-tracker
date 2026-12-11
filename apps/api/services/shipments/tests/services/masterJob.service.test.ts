@@ -162,6 +162,15 @@ describe("only shipments of the master job's filling (Load Type)", () => {
     });
   });
 
+  it("refuses a Freight Mode off the list before anything is read or written, and stores one in the list's spelling", async () => {
+    repository.getByIdForCompany.mockResolvedValue(record({ freightMode: "" }) as never);
+    vi.mocked(shipmentRepository.findByMasterJobId).mockResolvedValue([] as never);
+    await expect(update({ freightMode: "Teleport" })).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringMatching(/Freight Mode must be one of/) });
+    expect(repository.updateForCompany).not.toHaveBeenCalled();
+    await update({ freightMode: "sea" });
+    expect(written()).toMatchObject({ freightMode: "Sea Freight" });
+  });
+
   it("lets a save that sends the master job's Load Type back go through, leaving a house of another filling as it is", async () => {
     repository.getByIdForCompany.mockResolvedValue(consol as never);
     // Linked before the rule: a Full Load house on a Consolidation master job.

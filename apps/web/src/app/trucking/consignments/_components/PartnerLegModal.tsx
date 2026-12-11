@@ -43,6 +43,12 @@ export const PartnerLegModal = ({ c, leg, onClose, onSave }: PartnerLegModalProp
   const [busy, setBusy] = useState(false);
   // The 0-star partner the user said to use anyway; another pick asks again.
   const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
+  // A confirmation is for one pick: picking another partner and coming back asks again (TC-0527).
+  const [confirmPick, setConfirmPick] = useState(haulierId);
+  if (confirmPick !== haulierId) {
+    setConfirmPick(haulierId);
+    setConfirmedFor(null);
+  }
   const [refusal, setRefusal] = useState<string | null>(null);
   // Once the partner was given it, a change is a manager's with its own reason (the server's buy-price lock).
   const reasonAsked = partnerChangeReasonAsked(leg);

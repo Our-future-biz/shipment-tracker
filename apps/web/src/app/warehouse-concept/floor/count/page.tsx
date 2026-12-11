@@ -1,13 +1,5 @@
-"use client";
-
-import { Suspense } from "react";
-import { FloorStockCount } from "../_components/FloorStockCount";
-
-// Floor mode: the stock count of a zone (Owl Council 2, W13).
-export default function FloorStockCountPage() {
-  return (
-    <Suspense fallback={null}>
-      <FloorStockCount />
-    </Suspense>
-  );
+// The floor layout shows the screen this address names (floor/layout.tsx, floorRoute), so floor
+// mode moves between its screens without the server. The route exists for a fresh load of it.
+export default function FloorRoutePage() {
+  return null;
 }

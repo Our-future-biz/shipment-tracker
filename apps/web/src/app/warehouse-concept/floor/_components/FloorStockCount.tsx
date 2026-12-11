@@ -1,8 +1,8 @@
 "use client";
 
+import { FloorLink, floorGo } from "../_lib/floorNav";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { ArrowLeftOutlined, CameraOutlined } from "@ant-design/icons";
 import { Pill } from "@/components/Pill";
 import { useGateLog } from "@/hooks/useGateLog";
@@ -23,9 +23,9 @@ const input = "w-full min-h-[56px] rounded-xl border border-slate-300 bg-white p
 /** A large back link, as floor mode's sub-screens have. */
 function BackTo({ href, label }: { href: string; label: string }) {
   return (
-    <Link href={href} className="flex h-12 w-fit items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 text-[14px] font-semibold !text-slate-700 hover:bg-slate-50">
+    <FloorLink href={href} className="flex h-12 w-fit items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 text-[14px] font-semibold !text-slate-700 hover:bg-slate-50">
       <ArrowLeftOutlined /> {label}
-    </Link>
+    </FloorLink>
   );
 }
 
@@ -38,10 +38,9 @@ type Pending = { code: string; movementId: string | null; recorded: string | nul
 // again from here, on this phone or another. While counting, the screen is its own scan box: a
 // handheld scan is the next label (countScan), never a way to open the position.
 export function FloorStockCount() {
-  const router = useRouter();
   const params = useSearchParams();
   const id = params.get("count");
-  const open = (countId: string | null) => router.replace(countId ? `/warehouse-concept/floor/count?count=${countId}` : "/warehouse-concept/floor/count");
+  const open = (countId: string | null) => floorGo(countId ? `/warehouse-concept/floor/count?count=${countId}` : "/warehouse-concept/floor/count", { replace: true });
   return id ? <Counting id={id} onLeave={() => open(null)} /> : <PickZone onOpen={open} />;
 }
 

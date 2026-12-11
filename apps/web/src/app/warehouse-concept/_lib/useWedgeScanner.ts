@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { floorGo } from "../floor/_lib/floorNav";
 import { useQueryClient } from "@tanstack/react-query";
 import { gateListQuery, type GateMovement } from "@/hooks/useGateLog";
 import { confirmLeave } from "./useUnsavedGuard";
@@ -53,6 +54,8 @@ export type ScanOpenResult = { value: string; result: ScanResult<GateMovement> }
 export function useScanOpen(target: ScanTarget) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  // Floor mode opens its screens without the server, so a scan works offline too (WC-0732 / WC-0794).
+  const go = useCallback((href: string) => (target === "floor" ? floorGo(href) : router.push(href)), [router, target]);
   return useCallback(
     async (raw: string, movements?: GateMovement[]): Promise<ScanOpenResult> => {
       const list =
@@ -64,13 +67,13 @@ export function useScanOpen(target: ScanTarget) {
       const container = target === "floor" ? scannedContainer(raw, list) : null;
       if (container) {
         // A scan is a navigation like a click: unsaved edits on this screen are asked about first.
-        if (confirmLeave()) router.push(containerHref(target, container.id));
+        if (confirmLeave()) go(containerHref(target, container.id));
         return { value: container.number, result: { kind: "open", movement: list.find((m) => m.container?.id === container.id)! } };
       }
       const found = matchScanned(raw, list);
-      if (found.result.kind === "open" && confirmLeave()) router.push(scanHref(target, found.result.movement.id));
+      if (found.result.kind === "open" && confirmLeave()) go(scanHref(target, found.result.movement.id));
       return found;
     },
-    [queryClient, router, target],
+    [queryClient, go, target],
   );
 }

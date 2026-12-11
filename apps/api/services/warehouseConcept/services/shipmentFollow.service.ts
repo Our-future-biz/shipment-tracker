@@ -7,6 +7,7 @@ import { gateMovementTable, type GateMovementRecord } from "../schemas/gateMovem
 import { copiedDangerous, refreshedDangerous, type CopiedDangerous } from "./copiedCargo";
 import { CUSTOMS_CLEARED, customsLine, isCustomsStatus, setCustomsLineSql } from "./customs";
 import { cleanMrn, copiedMrnFollows } from "./overrideCustoms";
+import { clearedBy } from "./customsClearedBy";
 import { BL_GATE, blFollowsShipment, blLineDiffers, blLineFromShipment, setBlLineSql, type BlFacts } from "./releaseLines";
 import { overrideClearedByLine } from "./releaseProof";
 import { partiesChange } from "./gateParties";
@@ -117,17 +118,6 @@ async function fetchStatuses(shipmentIds: string[], budgetMs: number, authData?:
 
 // The shipments' dangerous-goods marks that came with one read of fetchStatuses, by the answer it gave (S5-04).
 const dangerousRead = new WeakMap<Map<string, Fetched>, Map<string, CopiedDangerous>>();
-
-// Who set the shipment to cleared, as the Customs line names them; "Shipments" when its history does not say.
-async function clearedBy(shipmentId: string, authData?: ServiceActor): Promise<string> {
-  try {
-    const { name } = await shipments._internalCustomsClearedBy({ shipmentId }, authData ? { authData } : undefined);
-    return name ? `${name} (Shipments)` : "Shipments";
-  } catch (err) {
-    log.warn(err, "warehouse: who cleared the shipment could not be read", { shipmentId });
-    return "Shipments";
-  }
-}
 
 type ShipmentGateRead = Promise<[{ received: string[]; released: string[] }, GateMovementRow[]]>;
 

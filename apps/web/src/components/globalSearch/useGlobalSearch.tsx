@@ -112,7 +112,12 @@ const loadingPlans: Source<interfaces.LoadingPlanSummary> = {
     key: `loading-plan-${p.id}`,
     href: `/loading-planner/${p.id}`,
     title: p.name,
-    subtitle: line(p.linkRef && `Linked to ${p.linkRef}`, `${p.colli} colli`, `saved ${formatDate(p.updatedAt)}`),
+    subtitle: line(
+      p.linkRef && `Linked to ${p.linkRef}`,
+      `${p.colli} colli`,
+      p.weightKg > 0 && `${p.weightKg.toLocaleString("en-US", { maximumFractionDigits: 1 })} kg`,
+      `saved ${formatDate(p.updatedAt)}`,
+    ),
   }),
   // No "Show all": the planner's list has its own search box.
 };

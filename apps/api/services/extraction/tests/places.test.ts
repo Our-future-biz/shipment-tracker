@@ -159,4 +159,13 @@ describe("carrier codes by mode", () => {
     await canonicalizeRecords([bl], { sea: true });
     expect([air.POL, sea.POL, bl.POL]).toEqual([AIRPORT, "Shanghai (CNSHA)", "Shanghai (CNSHA)"]);
   });
+
+  it("reads a record with no Freight Mode by sea when it names a vessel or a container, as the review shows it (S22-078)", async () => {
+    const bl = { POL: "CNSHA", Vessel: "MSC ANNA" };
+    const box = { POL: "CNSHA", "Container Number": "MSMU1234567" };
+    const bare = { POL: "CNSHA" };
+    const air = { POL: "CNSHA", "Freight Mode": "Air", Vessel: "x" };
+    for (const r of [bl, box, bare, air]) await canonicalizeRecords([r]);
+    expect([bl.POL, box.POL, bare.POL, air.POL]).toEqual(["Shanghai (CNSHA)", "Shanghai (CNSHA)", AIRPORT, AIRPORT]);
+  });
 });

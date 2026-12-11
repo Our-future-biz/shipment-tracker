@@ -51,7 +51,7 @@ import { dropSharesOfLeftShipments } from "../lib/masterJobCosts";
 import { cargoDimensionRepository } from "../repositories/cargoDimension.repository";
 import { freightTons } from "../lib/freightTons";
 import { compareJobNumbers } from "../../../lib/jobNumber";
-import { CANCELLED_STATUS } from "../lib/fieldDefaults";
+import { CANCELLED_STATUS, listedChoice } from "../lib/fieldDefaults";
 import { companyUsers, userEmailOf, type CompanyUser } from "../../../lib/companyUsers";
 import { requireUserEmail } from "../../../lib/personPick";
 import { billOfLadingKey } from "../../../lib/billOfLading";
@@ -336,8 +336,12 @@ class MasterJobService {
   // from a house's Tracking tab: an event recorded or confirmed, a notice kept). A save that writes
   // a house's details is held to that house's rule, all houses before any is written. Left out only
   // by the app's own writes, which aren't held to it.
-  async update(id: string, companyId: string, data: MasterJobUpdate, userId: string, editor?: MasterJobEditor): Promise<MasterJobItem> {
+  async update(id: string, companyId: string, sent: MasterJobUpdate, userId: string, editor?: MasterJobEditor): Promise<MasterJobItem> {
     const existing = await this.require(id, companyId);
+    // A Freight Mode is one of the list, in its spelling; one kept from before the list is saved again as it is.
+    const mode = typeof sent.freightMode === "string" ? listedChoice("freightMode", sent.freightMode, existing.freightMode) : null;
+    if (mode && "refusal" in mode) throw APIError.invalidArgument(mode.refusal);
+    const data: MasterJobUpdate = mode ? { ...sent, freightMode: mode.value } : sent;
     if (isLoadTypeChange(existing.loadType, data.loadType ?? undefined)) {
       throw APIError.failedPrecondition(`Load Type is already ${existing.loadType} and can't be changed`);
     }

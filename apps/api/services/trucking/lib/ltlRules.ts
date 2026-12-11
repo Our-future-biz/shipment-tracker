@@ -153,21 +153,30 @@ export interface LtlFacts {
   deliveredAt: Date | null;
   podReceivedAt: Date | null;
   readyToBillAt: Date | null;
-  /** In road order; orderSent = the leg's trip has its transport order sent */
-  legs: { kind: LegKind; status: LegStatus; orderSent: boolean }[];
+  /** In road order; orderSent = the leg's trip has its transport order sent; departed = that trip has left */
+  legs: { kind: LegKind; status: LegStatus; orderSent: boolean; departed: boolean }[];
 }
 
 /**
+ * Whether an LTL consignment's goods have left our warehouse: the gate-out from it, or the departure of a
+ * trip that carries them out of it (the delivery run, or the line haul to a partner's depot). A partner
+ * that collects at our warehouse has no trip of ours: its hand-over is the gate-out.
+ */
+export const leftOurWarehouse = (c: { gateOutAt: Date | null }, legs: readonly { kind: LegKind; departed: boolean }[]): boolean =>
+  !!c.gateOutAt || legs.some((l) => l.kind !== "PICKUP" && l.departed);
+
+/**
  * BOOKED → PLANNED (every leg planned) → ORDERED (the first leg's transport order sent) →
- * PICKED_UP → AT_HUB (gate-in) → ON_LINEHAUL / OUT_FOR_DELIVERY (gate-out, by the next leg) →
- * DELIVERED → POD_RECEIVED → READY_TO_BILL; CANCELLED. The latest step reached wins.
+ * PICKED_UP → AT_HUB (gate-in) → ON_LINEHAUL / OUT_FOR_DELIVERY (left our warehouse: the gate-out,
+ * or the line haul or delivery run departed; by the next leg) → DELIVERED → POD_RECEIVED →
+ * READY_TO_BILL; CANCELLED. The latest step reached wins.
  */
 export function ltlStatus(f: LtlFacts): ConsignmentStatus {
   if (f.cancelledAt) return "CANCELLED";
   if (f.readyToBillAt) return "READY_TO_BILL";
   if (f.podReceivedAt) return "POD_RECEIVED";
   if (f.deliveredAt) return "DELIVERED";
-  if (f.gateOutAt) return f.legs.some((l) => l.kind === "LINEHAUL") ? "ON_LINEHAUL" : "OUT_FOR_DELIVERY";
+  if (leftOurWarehouse(f, f.legs)) return f.legs.some((l) => l.kind === "LINEHAUL") ? "ON_LINEHAUL" : "OUT_FOR_DELIVERY";
   if (f.gateInAt) return "AT_HUB";
   if (f.pickedUpAt) return "PICKED_UP";
   if (f.legs[0]?.orderSent) return "ORDERED";
@@ -178,12 +187,13 @@ export function ltlStatus(f: LtlFacts): ConsignmentStatus {
 /**
  * Why a consignment stamp may not be set on an LTL consignment now, or null. The haulier confirms
  * the trip, not the consignment; the pick-up follows the pick-up run's transport order (none
- * when the customer brings the goods); the delivery follows the confirmed gate-in.
+ * when the customer brings the goods); the delivery follows the confirmed gate-in and the goods
+ * leaving our warehouse (leftOurWarehouse).
  */
 export function ltlStampRefusal(
   kind: StampKind,
-  c: { cancelledAt: Date | null; selfDelivered: boolean; gateInAt: Date | null; deliveredAt: Date | null },
-  legs: { kind: LegKind; orderSent: boolean }[],
+  c: { cancelledAt: Date | null; selfDelivered: boolean; lastMile: LastMile | null; gateInAt: Date | null; gateOutAt: Date | null; deliveredAt: Date | null },
+  legs: readonly { kind: LegKind; orderSent: boolean; departed: boolean }[],
   opts: { hasPod: boolean; manager: boolean },
 ): string | null {
   if (c.cancelledAt) return "The consignment is cancelled";
@@ -194,7 +204,11 @@ export function ltlStampRefusal(
       if (c.selfDelivered) return "The customer brings the goods to our warehouse: there is no pick-up";
       return legs.find((l) => l.kind === "PICKUP")?.orderSent ? null : "Send the pick-up run's transport order before stamping the pick-up";
     case "delivered":
-      return c.gateInAt ? null : "The goods have not passed our warehouse yet (no gate-in from the warehouse)";
+      if (!c.gateInAt) return "The goods have not passed our warehouse yet (no gate-in from the warehouse)";
+      if (leftOurWarehouse(c, legs)) return null;
+      return c.lastMile === "PARTNER"
+        ? "The goods have not left our warehouse yet: the delivery waits for their gate-out from our warehouse to the partner"
+        : "The goods have not left our warehouse yet: stamp the delivery run's departure first";
     case "podReceived":
       if (!c.deliveredAt) return "Stamp the delivery first";
       if (!opts.hasPod && !opts.manager) return "Upload the POD first (a manager may stamp it without one)";

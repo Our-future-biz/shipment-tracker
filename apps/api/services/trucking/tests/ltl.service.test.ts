@@ -279,9 +279,13 @@ describe("LTL consignment and its legs", () => {
 });
 
 describe("planning board", () => {
-  it("is refused until our warehouse's address is set", async () => {
+  // TC-0090: the board is shown without our warehouse's address; only a new trip waits for it.
+  it("shows the open legs without our warehouse's address, and refuses only a new trip", async () => {
+    const a = await ltl({ pickupDate: "2026-10-14" });
     vi.mocked(settingsService.get).mockResolvedValue(withHub({ name: "", street: "", postcode: "", city: "", country: "CZ" }));
-    await expect(ltlService.board(user, "2026-10-15", "PICKUP_RUN")).rejects.toThrow("Set the warehouse address in Trucking settings");
+    const board = await ltlService.board(user, "2026-10-15", "PICKUP_RUN");
+    expect(board.unplanned.map((l) => l.consignmentRef)).toEqual([a.ref]);
+    await expect(pickupRun([legOf(a.id, "PICKUP")])).rejects.toThrow("Set the warehouse address in Trucking settings");
   });
 
   it("shows the open legs of the kind with deadlines and the day's trips with fill and stops; a partner's delivery is not on our runs", async () => {
@@ -630,12 +634,15 @@ describe("the warehouse's gate", () => {
     expect(store.events).toHaveLength(0);
   });
 
-  it("a delivery is stamped only after the gate-in; it finishes the delivery leg", async () => {
+  it("a delivery is stamped only after the gate-in and once the goods left our warehouse; it finishes the delivery leg", async () => {
     const a = await ltl({ selfDelivered: true });
     await expect(consignmentService.stamp(user, a.id, "delivered", null)).rejects.toThrow(/no gate-in/);
     await expect(consignmentService.stamp(user, a.id, "pickedUp", null)).rejects.toThrow(/customer brings/);
     await ltlService.handleGateStamped(gate("gateIn", "2026-10-15T07:00:00.000Z"));
     expect(cOf(a.id).status).toBe("AT_HUB");
+    // Still in our warehouse: not delivered (his decision).
+    await expect(consignmentService.stamp(user, a.id, "delivered", null)).rejects.toThrow("The goods have not left our warehouse yet: stamp the delivery run's departure first");
+    await ltlService.handleGateStamped(gate("gateOut", "2026-10-15T09:00:00.000Z"));
     const done = await consignmentService.stamp(user, a.id, "delivered", null);
     expect(done.status).toBe("DELIVERED");
     expect(legOf(a.id, "DELIVERY").status).toBe("DONE");

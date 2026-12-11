@@ -19,6 +19,7 @@ import type {
 } from "../interfaces/gate.interfaces";
 import { CUSTOMS_CLEARED, CUSTOMS_MODES, CUSTOMS_STATUSES, customsLine, isCustomsStatus } from "./customs";
 import { cleanMrn, copiedMrnFollows, MRN_FROM_SHIPMENT } from "./overrideCustoms";
+import { clearedBy } from "./customsClearedBy";
 import { BL_GATE, blFollowsShipment, blLineDiffers, blLineFromShipment } from "./releaseLines";
 import { DEFAULT_CHECKLIST, defaultReleaseGates, gateMovementService, isDomestic, normalizeLegs, visitOfHandling } from "./gateMovement.service";
 import { PICKUP_PIN_GATE } from "./pickupPin";
@@ -435,7 +436,8 @@ class WarehouseImportService {
     // An earlier copy follows a corrected MRN; one recorded at the gate is kept (Test Council S3-03).
     if (!m.impRelease && m.visit === "výdej" && copiedMrnFollows(m, shipment.mrn) && customsStatus === CUSTOMS_CLEARED) {
       changes.departureMrn = cleanMrn(shipment.mrn);
-      changes.departureMrnBy = MRN_FROM_SHIPMENT;
+      // A person's refresh names who cleared it, as the customs follow does (WC-1558).
+      changes.departureMrnBy = auto ? MRN_FROM_SHIPMENT : await clearedBy(m.shipmentId);
       names.push("release MRN");
       details.push(`release MRN: ${cleanMrn(m.departureMrn) || "—"} → ${changes.departureMrn}`);
     }

@@ -3,7 +3,10 @@ import {
   actionStamp,
   cfsDefault,
   exportBolDefaults,
+  freightModeOf,
   isCreditApproval,
+  listedChoice,
+  numberFieldsRefusal,
   startingStateDefaults,
 } from "../lib/fieldDefaults";
 
@@ -169,5 +172,58 @@ describe("cfsDefault", () => {
   it("leaves the CFS alone while there is no HUB", () => {
     expect(cfsDefault("", "")).toEqual({});
     expect(cfsDefault(null, "Vienna")).toEqual({});
+  });
+});
+
+// Testers: a PATCH of a shipment or a master job took any Status or Freight Mode text; a POST with Total Weight "" answered 500.
+describe("listedChoice", () => {
+  it("takes a status of the list and refuses any other new one", () => {
+    expect(listedChoice("status", "Billing [DOM]", "Booking Confirmation Pending [DOM]")).toEqual({ value: "Billing [DOM]" });
+    expect(listedChoice("status", "Cancelled Shipment", "Billing [IMP]")).toEqual({ value: "Cancelled Shipment" });
+    expect(listedChoice("status", "Lost at sea", "Billing [IMP]")).toEqual({ refusal: expect.stringMatching(/not a shipment status/) });
+    expect(listedChoice("status", "", "Billing [IMP]")).toEqual({ refusal: expect.any(String) });
+  });
+
+  it("saves a value kept from before the lists again as it is", () => {
+    expect(listedChoice("status", "active", "active")).toEqual({ value: "active" });
+    expect(listedChoice("freightMode", "Sea FCL", "Sea FCL")).toEqual({ value: "Sea FCL" });
+  });
+
+  it("stores a Freight Mode in the list's spelling, as a document or a quote words it, or none", () => {
+    expect(listedChoice("freightMode", "Sea FCL", "")).toEqual({ value: "Sea Freight" });
+    expect(listedChoice("freightMode", "", "Sea Freight")).toEqual({ value: "" });
+    expect(listedChoice("freightMode", "Teleport", "Sea Freight")).toEqual({ refusal: expect.stringMatching(/Freight Mode must be one of/) });
+  });
+});
+
+describe("freightModeOf", () => {
+  it("reads a mode by its first word", () => {
+    expect(["Air", "SEA", "Ocean Freight", "Sea LCL", "road freight", "Rail", "Sea Break Bulk", "Break bulk"].map(freightModeOf)).toEqual([
+      "Air Freight",
+      "Sea Freight",
+      "Sea Freight",
+      "Sea Freight",
+      "Road Freight",
+      "Rail Freight",
+      "Sea Break Bulk",
+      "Sea Break Bulk",
+    ]);
+    expect(freightModeOf("Seaside")).toBeNull();
+    expect(freightModeOf("Courier")).toBeNull();
+  });
+});
+
+describe("numberFieldsRefusal", () => {
+  it("stores a blank figure as none and a number trimmed", () => {
+    const data: Record<string, unknown> = { totalWeightTons: "", totalVolumeCbm: " 2.5 ", commercialInvoiceValue: "   ", pcs: "" };
+    expect(numberFieldsRefusal(data)).toBeNull();
+    expect(data).toEqual({ totalWeightTons: null, totalVolumeCbm: "2.5", commercialInvoiceValue: null, pcs: "" });
+  });
+
+  it("refuses what is no number or too large for its column", () => {
+    expect(numberFieldsRefusal({ totalWeightTons: "1,5" })).toBe("Total Weight must be a number");
+    expect(numberFieldsRefusal({ totalVolumeCbm: "abc" })).toBe("Total Volume must be a number");
+    expect(numberFieldsRefusal({ totalWeightTons: "10000000000" })).toBe("Total Weight is too large");
+    expect(numberFieldsRefusal({ totalWeightTons: null })).toBeNull();
   });
 });

@@ -240,6 +240,11 @@ beforeEach(() => {
 });
 
 describe("create", () => {
+  it("refuses a Total Weight that is no number, before anything is written (a 500 before)", async () => {
+    await expect(shipmentService.create(COMPANY, { totalWeightTons: "1,5" } as never)).rejects.toMatchObject({ code: "invalid_argument", message: "Total Weight must be a number" });
+    expect(repository.createWithJobNumber).not.toHaveBeenCalled();
+  });
+
   it("refuses a new shipment marked Invoiced: it has no charges yet", async () => {
     await expect(shipmentService.create(COMPANY, { invoicingStatus: "Invoiced", tradeDirection: "Import" } as never)).rejects.toMatchObject({
       code: "failed_precondition",
@@ -699,6 +704,32 @@ describe("Created by", () => {
 
 describe("update", () => {
   const update = (data: Record<string, unknown>) => shipmentService.update(SHIPMENT, COMPANY, data as never, USER);
+
+  describe("a person's Status, Freight Mode and figures", () => {
+    const edit = (data: Record<string, unknown>) => shipmentService.update(SHIPMENT, COMPANY, data as never, USER, "manager");
+    beforeEach(() => stored.set(SHIPMENT, row({ personInCharge: "", holidayCover: "", status: "active", freightMode: "Sea FCL", totalWeightTons: "1" })));
+
+    it("refuses a Status or Freight Mode off the lists, and keeps one from before them sent again", async () => {
+      await expect(edit({ status: "Lost" })).rejects.toMatchObject({ code: "invalid_argument" });
+      await expect(edit({ freightMode: "Teleport" })).rejects.toMatchObject({ code: "invalid_argument" });
+      expect(repository.updateForCompany).not.toHaveBeenCalled();
+      await edit({ status: "active", freightMode: "Sea FCL", vessel: "MSC Anna" });
+      expect(repository.updateForCompany.mock.calls[0]![2]).toMatchObject({ status: "active", freightMode: "Sea FCL" });
+    });
+
+    it("stores a Freight Mode in the list's spelling; the app's own write is not held to the lists", async () => {
+      await edit({ freightMode: "Air" });
+      expect(repository.updateForCompany.mock.calls[0]![2]).toMatchObject({ freightMode: "Air Freight" });
+      await update({ status: "Booked" });
+      expect(repository.updateForCompany.mock.calls[1]![2]).toMatchObject({ status: "Booked" });
+    });
+
+    it("stores a blank Total Weight as none and refuses one that is no number, not failing in the database", async () => {
+      await edit({ totalWeightTons: "" });
+      expect(repository.updateForCompany.mock.calls[0]![2]).toMatchObject({ totalWeightTons: null });
+      await expect(edit({ totalVolumeCbm: "abc" })).rejects.toMatchObject({ code: "invalid_argument", message: "Total Volume must be a number" });
+    });
+  });
 
   describe("Invoicing Status Invoiced, only once all the charges are invoiced", () => {
     it("refuses it while a selling line is not on an invoice, a manager's request too", async () => {

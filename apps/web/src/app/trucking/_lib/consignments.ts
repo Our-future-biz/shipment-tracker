@@ -396,7 +396,8 @@ function ltlActions(c: Pick<ConsignmentDetail, "status" | "belowFloor" | "margin
   else if (pickedUp) pickedUpState = no("Already stamped");
   else if (c.status === "ORDERED") pickedUpState = yes;
 
-  let delivered = no("Waits for the warehouse gate-out");
+  // Delivered only once the goods left our warehouse: the gate-out, or the delivery run (line haul) departed.
+  let delivered = no("Waits for the goods to leave our warehouse: the gate-out, or the delivery run's departure");
   if (rank >= statusRank("DELIVERED")) delivered = no("Already stamped");
   else if (c.status === "ON_LINEHAUL" || c.status === "OUT_FOR_DELIVERY") delivered = yes;
 

@@ -22,7 +22,7 @@ import { movementCustomsClock } from "@/app/warehouse-concept/_lib/customsClock"
 import { dockSlotText } from "@/app/warehouse-concept/_lib/worklist";
 import { missingRecordText } from "@/app/warehouse-concept/_lib/loadFailure";
 import { errorMessage, hasAnyStamp, hasSurvey, isManager, nf, requiredSurveyPhase, surveyTargets } from "../../_lib/gate";
-import { cargoLeg, gateSteps, isOutbound, MIN_REASON, stampConfirmText, stampPrecheck, voidBlocked, voidsGateOutToo, type GateStep } from "../../_lib/steps";
+import { cargoLeg, gateSteps, isOutbound, MIN_REASON, releaseConfirmText, stampConfirmText, stampPrecheck, voidBlocked, voidsGateOutToo, type GateStep } from "../../_lib/steps";
 import { PrintLabelsModal } from "../PrintLabelsModal";
 import { btnDefault, btnPrimary } from "./fields";
 import { OverviewTab, RECEIVED_DATE_ID } from "./OverviewTab";
@@ -754,7 +754,7 @@ export function GateJobView({ id }: { id: string }) {
         <HandoverModal
           open
           title={confirmStamp.label}
-          description={`${stampConfirmText(m, confirmStamp.kind, confirmStamp.label)} Who takes the cargo is kept on the record with the release.`}
+          description={releaseConfirmText(m, confirmStamp.label)}
           announced={announcedPlatesOf([m])}
           // Another truck than the one noted on the record says why, also where none was announced (Review 5, M4).
           announcedEach={[announcedOf(m)]}

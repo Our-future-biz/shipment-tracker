@@ -9,6 +9,7 @@
 
 import { containerCapacity, PLANNING_VOLUME_SHARE } from "../../../lib/containerCapacity";
 import { containerType } from "../../../lib/containerTares";
+import { isDomestic } from "./direction";
 
 export type ContainerKind = "import" | "export";
 
@@ -53,6 +54,13 @@ export const containerKind = (direction: string): ContainerKind => (direction ==
 /** Export containers take inbound (příjem) cargo; import containers hold outbound (výdej) cargo. */
 export const directionFits = (containerDirection: string, visit: string) =>
   containerKind(containerDirection) === "export" ? visit !== "výdej" : visit === "výdej";
+
+/**
+ * Whether an inbound position is received in the warehouse, so it may be stuffed into an export
+ * container: its WH receipt, or for Domestic cargo (no draft receipt or receipt) its gate-in (WC-1284).
+ */
+export const receivedForStuffing = (m: { expReceipt: Date | string | null; gateIn: Date | string | null; handling: string | null }) =>
+  !!m.expReceipt || (isDomestic(m.handling) && !!m.gateIn);
 
 export const TALLY_OUTCOMES = ["received", "short", "not_arrived"] as const;
 export type TallyResult = (typeof TALLY_OUTCOMES)[number];

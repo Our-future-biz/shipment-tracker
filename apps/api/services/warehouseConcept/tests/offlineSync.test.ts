@@ -188,19 +188,29 @@ describe("survey saves sent from the offline queue", () => {
     const saved = await gateMovementService.saveSurveyWithOutcome(id, c, user, survey("TGHU 200", 2), req);
     expect(saved.outcome).toBe("saved");
     expect(saved.movement.surveys.find((s) => s.container === "TGHU 200")).toMatchObject({ damaged: 2, surveyedAt: req.recordedAt });
-    expect(saved.movement.events.find((e) => e.kind === "surveySaved")).toMatchObject({ label: "Survey saved (receipt, TGHU 200)", at: req.recordedAt, detail: expect.stringMatching(OFFLINE) });
+    expect(saved.movement.events.find((e) => e.kind === "surveySaved" && e.label.includes("TGHU 200"))).toMatchObject({ label: "Survey saved (receipt, TGHU 200)", at: req.recordedAt, detail: expect.stringMatching(OFFLINE) });
 
     const replay = await gateMovementService.saveSurveyWithOutcome(id, c, user, survey("TGHU 200", 2), req);
     expect(replay.outcome).toBe("already_saved");
     const parallel = await Promise.all([1, 2, 3].map(() => gateMovementService.saveSurveyWithOutcome(id, c, user, survey("TGHU 200", 2), req)));
     expect(parallel.every((r) => r.outcome === "already_saved")).toBe(true);
-    expect(await eventsOf(id, c, "surveySaved")).toHaveLength(1);
+    expect((await eventsOf(id, c, "surveySaved")).filter((e) => e.label.includes("TGHU 200"))).toHaveLength(1);
     expect(replay.movement.surveys.filter((s) => s.container === "TGHU 200")).toHaveLength(1);
 
     // A later online save replaces it as before.
     const later = await gateMovementService.saveSurveyWithOutcome(id, c, user, survey("TGHU 200", 3));
     expect(later.outcome).toBe("saved");
     expect(later.movement.surveys.find((s) => s.container === "TGHU 200")!.damaged).toBe(3);
+  });
+
+  it("logs the first save of a pass from a computer once, not every field saved after it (WC-0906)", async () => {
+    const { c, id } = await inbound();
+    await gateMovementService.saveSurvey(id, c, user, survey("TGHU 300", 1));
+    await gateMovementService.saveSurvey(id, c, user, survey("TGHU 300", 2));
+    const events = await eventsOf(id, c, "surveySaved");
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ label: "Survey saved (receipt, TGHU 300)" });
+    expect(events[0]!.detail).toBeUndefined();
   });
 });
 

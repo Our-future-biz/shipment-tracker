@@ -1,5 +1,6 @@
 "use client";
 
+import { FloorLink } from "../_lib/floorNav";
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -110,9 +111,9 @@ export function FloorShell({ children }: { children: ReactNode }) {
         {home ? (
           <span className="w-12" aria-hidden />
         ) : (
-          <Link href="/warehouse-concept/floor" aria-label="Back to the scan screen" className="flex h-12 w-12 items-center justify-center text-[18px] !text-slate-500 hover:!text-slate-900">
+          <FloorLink href="/warehouse-concept/floor" aria-label="Back to the scan screen" className="flex h-12 w-12 items-center justify-center text-[18px] !text-slate-500 hover:!text-slate-900">
             <ArrowLeftOutlined />
-          </Link>
+          </FloorLink>
         )}
         {/* The title of a phone's app bar: the sub-page size, not the desk page title's. */}
         <h1 className={`${MODAL_TITLE} flex-1 truncate`}>{TERMS.floorMode}</h1>

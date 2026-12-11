@@ -389,7 +389,7 @@ describe("a change of basis", () => {
     const line = withBasis(lump(1344), "kg", { serviceType: "Air" });
     expect(line).toMatchObject({ basis: "kg", qty: 0, unitPrice: 0, amount: 1344 });
     expect(basisChangeNote(lump(1344), line)).toBe(
-      "Cargo details has no chargeable weight yet, so the line keeps the lump sum of 1,344.00 and its rate is made from it once it has; or type the rate per chargeable kg",
+      "Cargo details has no weight yet, so the line keeps the lump sum of 1,344.00 and its rate is made from it once it has; or type the rate per chargeable kg",
     );
     // A rate typed on it meanwhile is the user's: no note.
     expect(basisChangeNote(lump(1344), withRate(line, 2.1, 0))).toBeNull();
@@ -417,6 +417,34 @@ describe("a change of basis", () => {
     const weighed = withLineBasis({ ...perKg, packages: air.packages });
     expect(weighed?.buyingLines).toEqual([expect.objectContaining({ qty: 640, unitPrice: 1.56, amount: 998.4 })]);
     expect(weighed?.sellingLines).toEqual([expect.objectContaining({ qty: 640, unitPrice: 2.34, amount: 1497.6 })]);
+  });
+
+  // S22-074: dimensions typed before the weight gave a chargeable weight of 600 kg (the volume weight) for a moment;
+  // the totals kept became rates of it (1.67, 2.50) and stayed when the weight made it 640 kg.
+  it("makes the rate of a kept total only once the cargo is weighed, not of the volume weight of dimensions typed first", () => {
+    const empty: SalesQuoteData = { serviceType: "Air" };
+    const buying = withBasis(lump(1000, { pairId: "p1" }), "kg", empty);
+    const selling = withBasis(lump(1500, { pairId: "p1" }), "kg", empty);
+    const measured: SalesQuoteData = { serviceType: "Air", packages: [{ qty: 4, type: "Pallet", length: 100, width: 100, height: 90 }] };
+    expect(computeCargo(measured).chargeableWeight).toBe(600);
+    const first = { ...measured, buyingLines: [buying], sellingLines: [selling] };
+    expect(withLineBasis(first)).toBeNull();
+    // A basis picked while only the dimensions are in keeps the total as well.
+    expect(withBasis(lump(1000), "kg", measured)).toMatchObject({ qty: 0, unitPrice: 0, amount: 1000 });
+    const weighed = withLineBasis({ ...first, packages: [{ ...measured.packages![0]!, weight: 160 }] });
+    expect(weighed?.buyingLines).toEqual([expect.objectContaining({ qty: 640, unitPrice: 1.56, amount: 998.4 })]);
+    expect(weighed?.sellingLines).toEqual([expect.objectContaining({ qty: 640, unitPrice: 2.34, amount: 1497.6 })]);
+  });
+
+  // The same per W/M: dimensions alone give a W/M of the cubic metres, which the weight may still raise.
+  it("per W/M makes the rate only once both weight and volume are in", () => {
+    const empty: SalesQuoteData = { serviceType: "Sea LCL" };
+    const kept = withBasis(lump(300), "wm", empty);
+    const measured: SalesQuoteData = { serviceType: "Sea LCL", packages: [{ qty: 2, type: "Pallet", length: 100, width: 100, height: 100 }] };
+    expect(withLineBasis({ ...measured, buyingLines: [kept] })).toBeNull();
+    const weighed = withLineBasis({ ...measured, packages: [{ ...measured.packages![0]!, weight: 1500 }], buyingLines: [kept] });
+    expect(computeCargo({ ...measured, packages: [{ ...measured.packages![0]!, weight: 1500 }] }).weightMeasure).toBe(3);
+    expect(weighed?.buyingLines).toEqual([expect.objectContaining({ qty: 3, unitPrice: 100, amount: 300 })]);
   });
 
   it("back to a lump sum keeps the total: rate × quantity becomes the lump sum", () => {

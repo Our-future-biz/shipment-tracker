@@ -21,6 +21,7 @@ import {
 } from "../schemas/truckingConsignment.schema";
 import type { HaulierInvoiceStatus, HaulierInvoiceTargetKind } from "../interfaces/haulierInvoice.interfaces";
 import { truckingPaymentTrackingTable } from "../schemas/paymentTracking.schema";
+import { enteredOrderTimes } from "../lib/haulierInvoiceRules";
 
 const i = truckingHaulierInvoiceTable;
 const li = truckingHaulierInvoiceLineTable;
@@ -35,6 +36,12 @@ export interface StoredInvoice {
 export type InvoiceValues = Partial<Omit<NewTruckingHaulierInvoiceRecord, "id" | "companyId" | "version" | "createdAt">>;
 /** A line as a save writes it (without company and invoice). */
 export type LineValues = Omit<NewTruckingHaulierInvoiceLineRecord, "id" | "companyId" | "invoiceId" | "createdAt" | "updatedAt" | "deletedAt">;
+
+/** The lines of one save stamped a millisecond apart, so they are read back (by createdAt) in the order entered. */
+function inEnteredOrder(lines: LineValues[]): (LineValues & { createdAt: Date; updatedAt: Date })[] {
+  const times = enteredOrderTimes(lines.length);
+  return lines.map((l, n) => ({ ...l, createdAt: times[n]!, updatedAt: times[n]! }));
+}
 
 /** A live invoice line of a target, with its invoice. */
 export interface TargetUse {
@@ -168,7 +175,7 @@ class HaulierInvoiceRepository {
     const rows = lines.length
       ? await tx
           .insert(li)
-          .values(lines.map((l) => ({ ...l, companyId: invoice!.companyId, invoiceId: invoice!.id })))
+          .values(inEnteredOrder(lines).map((l) => ({ ...l, companyId: invoice!.companyId, invoiceId: invoice!.id })))
           .returning()
       : [];
     return { invoice: invoice!, lines: rows };
@@ -227,7 +234,7 @@ class HaulierInvoiceRepository {
     if (!lines.length) return [];
     return tx
       .insert(li)
-      .values(lines.map((l) => ({ ...l, companyId, invoiceId })))
+      .values(inEnteredOrder(lines).map((l) => ({ ...l, companyId, invoiceId })))
       .returning();
   }
 

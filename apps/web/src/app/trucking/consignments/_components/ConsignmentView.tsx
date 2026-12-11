@@ -205,7 +205,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
     },
   ];
   const cancelledEvent = c.status === "CANCELLED" ? c.events.find((e) => /cancel/i.test(e.kind)) : undefined;
-  const podWaiting = c.status === "DELIVERED" ? podWait(stampOf(c.stamps, "delivered")?.at, c.podReceivedAt, businessToday()) : null;
+  const podWaiting = c.status === "DELIVERED" ? podWait(stampOf(c.stamps, "delivered")?.at, c.podReceivedAt, businessToday(), c.daysOff) : null;
   const internalPrice = c.internal ? consignmentInternalAmount(internalCharges, c.id) : null;
   const internalDepartment = internalCharges.find((x) => x.consignmentId === c.id)?.department || "another department";
   const handleExceptionAction = (exception: DeliveryException, action: ExceptionAction) => setDialog({ kind: "exception", action, exception });

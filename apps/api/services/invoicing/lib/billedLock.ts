@@ -102,6 +102,16 @@ const only = (input: object, open: Set<string>) => Object.entries(input).every((
 /** Whether a buying row's change leaves its cost alone: its place in the list, that it was received or paid, or its supplier link. */
 export const leavesBuyingCostAlone = (input: object) => only(input, BUYING_STILL_OPEN);
 
+// A new vendor: its name with its supplier link, and what leaves the cost alone.
+const VENDOR_CHANGE = new Set([...BUYING_STILL_OPEN, "vendor"]);
+
+/**
+ * Whether a change refused outright on a billed shipment is a new vendor and nothing that touches the cost: on a line
+ * kept on its approved or paid supplier invoice (keepsItsInvoice) that is refused with the reason the line stays
+ * there (BILLED_LATE_DECIDED), as a new supplier link alone is (S22-056), not with the plain BILLED.
+ */
+export const changesVendorOnly = (input: BuyingCostInput) => input.vendor !== undefined && only(input, VENDOR_CHANGE);
+
 /** Whether a change touches a buying row's real cost (quantity, amount or currency). */
 export const touchesRealCost = (input: object) => Object.entries(input).some(([key, value]) => value !== undefined && REAL_COST.includes(key));
 

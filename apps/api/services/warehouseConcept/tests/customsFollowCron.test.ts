@@ -130,6 +130,19 @@ describe("the catch-up of every linked open record", () => {
       failingShipments.delete(down);
     }
   });
+
+  it("does not name a record whose B/L line a supervisor override cleared, as the Need attention filter does not (WC-0245)", async () => {
+    const c = randomUUID();
+    const [kept, overridden] = [randomUUID(), randomUUID()];
+    for (const s of [kept, overridden]) shipmentData.set(s, { customsStatus: "Customs Cleared/Released", mrn: "26CZ51000012345678" });
+    const made = await warehouseImportService.importShipments(c, user, [kept, overridden]);
+    await gateMovementRepository.update(made[1]!.movementId!, c, { overridden: true });
+    const res = await gateMovementService.followAllNow(c);
+    expect(res.held.map((h) => h.id)).toEqual([made[0]!.movementId!]);
+    expect(res.held[0]!.lines).toEqual([expect.stringMatching(/^B\/L \/ release order: /)]);
+    expect(res.heldCount).toBe(1);
+    expect((await gateMovementService.get(made[1]!.movementId!, c)).needsAttention).toBe(false);
+  });
 });
 
 // Test Council B2 (S3-01 / X-09): a warehouse account is refused by Shipments' exposed endpoints, so a record it

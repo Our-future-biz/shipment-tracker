@@ -70,13 +70,25 @@ describe("invoice difference", () => {
 });
 
 describe("the Approve dialog", () => {
+  const line = (ref: string, invoiced: number, difference: number) =>
+    ({ id: ref, target: { kind: "TRIP" as const, id: ref, ref }, expected: invoiced - difference, claimed: 0, invoiced, difference, currency: "CZK" as const, note: "", price: null });
+  const exact = { totalNet: 1500, lines: [line("LCZ1", 1000, 0), line("LCZ2", 500, 0)] };
+  // TC-1262: expected 1 000 + 500, invoiced 1 100 + 400.
+  const crossed = { totalNet: 1500, lines: [line("LCZ1", 1100, 100), line("LCZ2", 400, -100)] };
+
   it("says how far the invoice is off, or why an exact match was held — never that it differs by Exact", () => {
-    expect(approveHint({ difference: 250, currency: "CZK", holdReasons: [] })).toMatch(/^The invoice differs from the expected cost by \+250 CZK\. Approving puts/);
-    const held = approveHint({ difference: 0, currency: "CZK", holdReasons: ["The bank account changed 3 days ago", "Entered by you"] });
+    expect(approveHint({ difference: 250, currency: "CZK", holdReasons: [], ...exact })).toMatch(/^The invoice differs from the expected cost by \+250 CZK\. Approving puts/);
+    const held = approveHint({ difference: 0, currency: "CZK", holdReasons: ["The bank account changed 3 days ago", "Entered by you"], ...exact });
     expect(held).toMatch(/^The invoice matches the expected cost exactly but was held for a manager, for the reasons shown on the invoice\. Approving/);
     expect(held).not.toContain("Exact");
     // Lines that are off but add up to the expected total.
-    expect(approveHint({ difference: 0, currency: "CZK", holdReasons: [] })).toMatch(/^The invoice's total matches the expected cost, but not line by line\./);
+    expect(approveHint({ difference: 0, currency: "CZK", holdReasons: [], ...crossed })).toMatch(/^The invoice's total matches the expected cost, but not line by line\./);
+  });
+
+  it("never calls lines that are off an exact match, even when the invoice was also held for another reason", () => {
+    const hint = approveHint({ difference: 0, currency: "CZK", holdReasons: ["Entered by you"], ...crossed });
+    expect(hint).toMatch(/^The invoice's total matches the expected cost, but not line by line\./);
+    expect(hint).not.toContain("exactly");
   });
 });
 

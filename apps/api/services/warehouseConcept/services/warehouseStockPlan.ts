@@ -265,15 +265,18 @@ export function planStockSync(s: StockSyncState, opts: StockSyncOptions): StockS
   if (before !== after) {
     const location = linePlan?.insert?.location ?? line?.location ?? "";
     if (before === "none" && after === "open") {
+      // Inbound (export) cargo is received by its WH receipt, counted or not (WC-0926: a counted one read "no container").
       const receiptText = tally
         ? `Ticked off at the stripping tally — ${house!.container.number}`
-        : counted
-          ? "Receipt in the warehouse (no container)"
-          : m.visit === "výdej"
-            ? "Received in warehouse"
-            : isDomestic(m.handling) && !m.expReceipt
-              ? "Gate-in (Domestic: the gate-in is the receipt)"
-              : "WH receipt";
+        : m.visit !== "výdej" && m.expReceipt
+          ? "WH receipt"
+          : counted
+            ? "Receipt in the warehouse (no container)"
+            : m.visit === "výdej"
+              ? "Received in warehouse"
+              : isDomestic(m.handling)
+                ? "Gate-in (Domestic: the gate-in is the receipt)"
+                : "WH receipt";
       movements.push(mv("Receipt", receiptText, { toLocation: location }));
     } else if (after === "left") {
       movements.push(

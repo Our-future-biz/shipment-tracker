@@ -25,7 +25,7 @@ import {
   surveyPhaseKey,
   type SurveyPhaseKey,
 } from "../../_lib/gate";
-import { blankLine, blankSurvey, lineFilled, pickInput, surveyPhotoCheck, type SurveyInput, type SurveyLine } from "../../_lib/survey";
+import { blankLine, blankSurvey, lineFilled, pickInput, pieceCount, surveyPhotoCheck, type SurveyInput, type SurveyLine } from "../../_lib/survey";
 import { fmtSize, Section } from "./fields";
 // The equipment types the container form and the Containers filter use, reefer, 40' OT and 20' FR
 // among them (mock council S11-4).
@@ -472,18 +472,16 @@ function PieceInput({ value, max, onSave }: PieceInputProps) {
   const known = max > 0;
   return (
     <span className="inline-flex items-center gap-2">
+      {/* No min/max on the input: antd would clamp only during the blur, after this handler has
+          read the old value (WC-0355). The blur caps what was typed itself. */}
       <InputNumber
         size="small"
-        min={0}
-        max={known ? max : undefined}
-        precision={0}
         controls={false}
         className="w-[90px] tabular-nums"
         value={draft}
         onChange={(v) => setDraft(v == null ? null : Number(v))}
-        onBlur={() => {
-          const n = Math.max(0, Math.floor(draft ?? 0));
-          const capped = known ? Math.min(n, max) : n;
+        onBlur={(e) => {
+          const capped = pieceCount(e.target.value, max);
           setDraft(capped);
           if (capped !== value) onSave(capped);
         }}

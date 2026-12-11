@@ -214,8 +214,20 @@ async function askAi(items: GeoItem[], open: { index: number; candidates: Place[
 }
 
 /**
+ * Whether a record is read by sea: its Freight Mode is, or it has none and names a vessel or a container - the
+ * review then shows it as "Sea Freight" (web documents/_lib/extraction normalizeExtracted), so its ports are named
+ * as seaports there too, not CNSHA as the Hongqiao airport (S22-078).
+ */
+export function readBySea(record: Record<string, string>): boolean {
+  const mode = (record["Freight Mode"] ?? "").trim();
+  // A bill of lading's own word for it ("Ocean Freight") is by sea too.
+  if (mode) return isSeaMode(mode) || /^ocean/i.test(mode);
+  return ["Vessel", "Container Number", "CNTR count [1]", "CNTR length [1]"].some((k) => !!(record[k] ?? "").trim());
+}
+
+/**
  * Rewrites the place and country fields of extracted records in place (one lookup for all). By sea
- * (mock council S4-2) when the caller says so - a bill of lading is - or every record's Freight Mode is.
+ * (mock council S4-2) when the caller says so - a bill of lading is - or every record is (readBySea).
  */
 export async function canonicalizeRecords(records: Record<string, string>[], opts: { sea?: boolean } = {}): Promise<void> {
   const refs: { record: Record<string, string>; key: string }[] = [];
@@ -229,7 +241,7 @@ export async function canonicalizeRecords(records: Record<string, string>[], opt
     }
   }
   if (items.length === 0) return;
-  const resolved = await resolveGeo(items, { sea: opts.sea ?? records.every((r) => isSeaMode(r["Freight Mode"])) });
+  const resolved = await resolveGeo(items, { sea: opts.sea ?? records.every(readBySea) });
   resolved.forEach((value, i) => {
     if (value) refs[i]!.record[refs[i]!.key] = value;
   });

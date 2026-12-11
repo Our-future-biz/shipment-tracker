@@ -60,6 +60,12 @@ export const NewLtlTripModal = ({ kind, date, legs, hubPostcode, onClose, onCrea
   const picked = choice ?? candidates[0]?.ownerCustomerId ?? (result || error ? OTHER : null);
   const other = picked === OTHER;
   const haulierId = other ? otherHaulier : picked;
+  // A confirmation is for one pick: picking another haulier and coming back asks again (TC-0527).
+  const [confirmPick, setConfirmPick] = useState(haulierId);
+  if (confirmPick !== haulierId) {
+    setConfirmPick(haulierId);
+    setConfirmedFor(null);
+  }
   // Picked by name: best first. The priced candidates keep the engine's order (preferred, then cheapest).
   // "Not in use" hauliers are left out (D16), except the one already picked, which says so (as a priced one does).
   const usable = bestFirst(pickable(hauliers.filter((h) => h.status !== "blocked"), haulierId));

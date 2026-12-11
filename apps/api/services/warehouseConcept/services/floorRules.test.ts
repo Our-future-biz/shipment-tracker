@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { openedByTally, receivedCountRefusal, secondCountDiffers, secondCountException, shortCountRefusal, tallyCount, tallyReceives } from "./containerRules";
+import { openedByTally, receivedCountRefusal, receivedForStuffing, secondCountDiffers, secondCountException, shortCountRefusal, tallyCount, tallyReceives } from "./containerRules";
 
 // Test Council S3-05 / S3-06 / S3-07: the count of a Received tick is asked by the server too; a second count's
 // difference is a Short, an Over or nothing new; a voided tally takes back only the Short it opened.
@@ -132,5 +132,17 @@ describe("what the export receipt counted (W5)", () => {
     expect(exportReceiptOf({ expReceipt: null, events })).toBeNull();
     // A receipt stamped with no count.
     expect(exportReceiptOf({ expReceipt: new Date(), events: [{ kind: "expReceipt", label: "", at: "", by: "" }] })).toBeNull();
+  });
+});
+
+describe("what may be stuffed into an export container (WC-1284)", () => {
+  const T = new Date("2026-12-10T08:00:00Z");
+  it("takes cargo with its WH receipt", () => {
+    expect(receivedForStuffing({ expReceipt: T, gateIn: T, handling: "Export" })).toBe(true);
+    expect(receivedForStuffing({ expReceipt: null, gateIn: T, handling: "Export" })).toBe(false);
+  });
+  it("takes Domestic cargo once it is in through the gate (its gate-in is the receipt)", () => {
+    expect(receivedForStuffing({ expReceipt: null, gateIn: T, handling: "Domestic" })).toBe(true);
+    expect(receivedForStuffing({ expReceipt: null, gateIn: null, handling: "Domestic" })).toBe(false);
   });
 });

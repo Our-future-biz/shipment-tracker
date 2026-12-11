@@ -265,6 +265,7 @@ export function detail(
     partnerHaulierCustomerId: c.partnerHaulierCustomerId,
     legs: ltl ? ltlLegsOf(c.id, legs).map((l) => legItem(l, l.tripId ? (tripRefs.get(l.tripId) ?? null) : null)) : [],
     gateInAt: iso(c.gateInAt),
+    daysOff: [...holidays],
     // The day agreed for Express fixed date is no estimate, also for LTL before the gate-in (Q13).
     promisedFinal: ltl && c.serviceLevel !== "EXP_FIXED" ? c.promisedFinal : c.promisedDate !== null,
     firstPromise: c.firstPromisedDate ? { date: c.firstPromisedDate, time: c.firstPromisedTime ?? null } : null,

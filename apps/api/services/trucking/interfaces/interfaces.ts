@@ -1040,6 +1040,11 @@ export interface ConsignmentDetail extends ConsignmentListItem {
   legs: Leg[];
   /** The gate-in at our warehouse confirmed by the warehouse (LTL) */
   gateInAt: string | null;
+  /**
+   * The company's own days off (Calendar → Public holidays) from a few weeks back to two weeks ahead: the
+   * working days the page counts ("waiting for the POD") skip them, as Needs attention does
+   */
+  daysOff: string[];
   /** false = the promised date is an estimate until the warehouse confirms the gate-in (LTL) */
   promisedFinal: boolean;
   /**

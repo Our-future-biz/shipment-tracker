@@ -39,7 +39,8 @@ export function ltlFactsOf(c: TruckingConsignmentRecord, legs: TruckingLegRecord
     readyToBillAt: c.readyToBillAt,
     legs: ltlLegsOf(c.id, legs).map((l) => {
       const trip = l.tripId ? tripOf.get(l.tripId) : undefined;
-      return { kind: l.kind as LegKind, status: l.status as LegStatus, orderSent: !!trip && !trip.cancelledAt && !!trip.orderSentAt };
+      const live = !!trip && !trip.cancelledAt;
+      return { kind: l.kind as LegKind, status: l.status as LegStatus, orderSent: live && !!trip?.orderSentAt, departed: live && !!trip?.departedAt };
     }),
   };
 }

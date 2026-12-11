@@ -7,6 +7,7 @@ import {
   figuresText,
   readRemeasuredLines,
   remeasureBar,
+  remeasureVerdict,
   remeasuredFigures,
   roundedFigures,
   sameRemeasuredLines,
@@ -49,6 +50,24 @@ describe("unmeasuredReason", () => {
     expect(unmeasuredReason(JSON.stringify([full, { ...full, weightPerPcKg: "" }]))).toBe(`Remeasured line 2 has no kg per piece: ${rule}`);
     expect(unmeasuredReason(JSON.stringify([{ pieces: "" }, { pieces: 3, lengthCm: "0", weightPerPcKg: 10 }]))).toBe(`Remeasured line 2 has no length, width or height: ${rule}`);
     expect(unmeasuredReason(JSON.stringify([{ pieces: "3" }]))).toBe(`Remeasured line 1 has no kg per piece, length, width or height: ${rule}`);
+  });
+});
+
+describe("remeasureVerdict", () => {
+  const rule = "the warehouse must measure weight and sizes of every line before it can be accepted";
+
+  it("says nothing matches while a line is not measured in full, even with the same colli (S23-087)", () => {
+    const bare = JSON.stringify([{ pieces: "5", lengthCm: "125", widthCm: "80" }]);
+    const why = unmeasuredReason(bare);
+    expect(why).toBe(`Remeasured line 1 has no kg per piece or height: ${rule}`);
+    expect(remeasureVerdict({ colli: 5, weightKg: 0, volumeCbm: 0 }, remeasuredFigures(readRemeasuredLines(bare)), why)).toBe("unmeasured");
+  });
+
+  it("tells a difference, a match and nothing to compare apart", () => {
+    const re = remeasuredFigures(readRemeasuredLines(saved));
+    expect(remeasureVerdict(ship, re, null)).toBe("differs");
+    expect(remeasureVerdict(re, re, null)).toBe("matches");
+    expect(remeasureVerdict({ colli: 0, weightKg: 0, volumeCbm: 0 }, { colli: 0, weightKg: 0, volumeCbm: 0 }, null)).toBeNull();
   });
 });
 

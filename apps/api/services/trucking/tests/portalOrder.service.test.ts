@@ -183,6 +183,7 @@ async function partner(over: Partial<TruckingConsignmentRecord> = {}) {
 const cOf = (id: string) => store.consignments.find((c) => c.id === id)!;
 const tripOf = (id: string) => store.trips.find((t) => t.id === id)!;
 const gateIn = (id: string) => (cOf(id).gateInAt = new Date("2026-10-15T07:00:00Z"));
+const gateOut = (id: string) => (cOf(id).gateOutAt = new Date("2026-10-15T07:30:00Z"));
 
 const haulier = (id: string, name: string) =>
   ({ customerId: id, companyName: name, ico: "1", dic: "CZ1", city: "Brno", profile: { adrCapable: false, paymentDays: 30 }, status: "ok", issues: [] }) as unknown as HaulierDetail;
@@ -422,20 +423,25 @@ describe("what each stop offers: Delivered and the POD only where the server tak
     await expect(portalOrderService.pod(eva, t.id, a.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" })).rejects.toMatchObject({ code: "not_found" });
   });
 
-  it("delivery run: Delivered after our warehouse's gate-in, the POD once the run is confirmed as well", async () => {
+  it("delivery run: Delivered once the run left our warehouse (after the gate-in), the POD once the run is confirmed as well", async () => {
     const a = await ltl();
     const { trip: t } = await run("DELIVERY_RUN", [a]);
     expect(offers(await deliveryOf(t.id))).toEqual([false, false]);
     gateIn(a.id);
-    expect(offers(await deliveryOf(t.id))).toEqual([true, false]);
+    // Still in our warehouse: nothing to deliver yet.
+    expect(offers(await deliveryOf(t.id))).toEqual([false, false]);
     await portalOrderService.respond(eva, t.id, { action: "CONFIRM", reason: "", tractorPlate: "1AB2345", trailerPlate: "", driverName: "Petr Svoboda", driverPhone: "+420 603 111 222" });
+    expect(offers(await deliveryOf(t.id))).toEqual([false, false]);
+    Object.assign(tripOf(t.id), { departedAt: new Date("2026-10-15T08:00:00Z"), status: "IN_TRANSIT" });
     expect(offers(await deliveryOf(t.id))).toEqual([true, true]);
   });
 
-  it("partner delivery: both after the gate-in, with nothing to confirm", async () => {
+  it("partner delivery: both after the gate-out from our warehouse, with nothing to confirm", async () => {
     const { c, leg } = await partner();
     expect(offers(await deliveryOf(leg.id))).toEqual([false, false]);
     gateIn(c.id);
+    expect(offers(await deliveryOf(leg.id))).toEqual([false, false]);
+    gateOut(c.id);
     expect(offers(await deliveryOf(leg.id))).toEqual([true, true]);
   });
 
@@ -620,6 +626,10 @@ describe("stamps through the trucking services' own checks", () => {
     await expect(portalOrderService.pod(eva, leg.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T08:30:00Z", condition: "CLEAN" })).rejects.toMatchObject({ message: expect.stringContaining("no gate-in") });
     expect(store.documents).toHaveLength(0);
     gateIn(c.id);
+    await expect(portalOrderService.pod(eva, leg.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T09:00:00Z", condition: "CLEAN" })).rejects.toMatchObject({
+      message: "The goods have not left our warehouse yet: the delivery waits for their gate-out from our warehouse to the partner",
+    });
+    gateOut(c.id);
     const order = await portalOrderService.pod(eva, leg.id, c.id, { fileName: "pod.pdf", fileBase64: PDF, receiverName: "", deliveredAt: "2026-10-15T09:00:00Z", condition: "CLEAN" });
     expect(order).toMatchObject({ status: "DONE", stops: [expect.objectContaining({ deliveredAt: "2026-10-15T09:00:00.000Z", podUploaded: true })] });
     expect(store.ltlLegs.find((l) => l.id === leg.id)!.status).toBe("DONE");

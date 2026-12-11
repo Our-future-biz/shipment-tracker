@@ -588,8 +588,12 @@ describe("a billed shipment", () => {
       await expect(update({ invoiceNumber: "", received: false })).rejects.toThrow(/approved or paid/);
       await expect(update({ supplierCustomerId: SUPPLIER })).rejects.toThrow(/approved or paid/);
       await expect(update({ haulierId: SUPPLIER })).rejects.toThrow(/approved or paid/);
+      // A supplier picked from the database sends its name with the link: the same reason, not the plain "billed" (S22-056).
+      await expect(update({ vendor: "Maersk", supplierCustomerId: SUPPLIER })).rejects.toThrow(/approved or paid, so the real cost stays as it is/);
+      await expect(update({ vendor: "Maersk", estAmount: "1" })).rejects.toThrow(/its buying costs can't be changed/);
       apInvoices.set("si-late", { ...late, status: "approved", paidOn: "2026-11-15" });
       await expect(update({ invoiceNumber: "X-1b", received: true })).rejects.toThrow(/approved or paid/);
+      await expect(update({ vendor: "Maersk", supplierCustomerId: "" })).rejects.toThrow(/approved or paid/);
       // What keeps it on its invoice goes on: the same number sent again, its place in the list.
       await update({ invoiceNumber: "X-1", received: true });
       await update({ sortOrder: 3 });

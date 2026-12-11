@@ -24,6 +24,12 @@ const bad = (message: string) => APIError.invalidArgument(message);
 export const cents = (n: number): number => Math.round(n * 100);
 const fromCents = (c: number): number => c / 100;
 
+/**
+ * When each line of one save is written: a millisecond apart, in the order entered. The lines are read back by their
+ * time, and lines written at one database moment would come back in the random order of their ids (TC-1241).
+ */
+export const enteredOrderTimes = (count: number, at: Date = new Date()): Date[] => Array.from({ length: count }, (_, n) => new Date(at.getTime() + n));
+
 /** The invoice number as compared for duplicates: capitals, no spaces. */
 export const invoiceNumberKey = (n: string): string => n.replace(/\s+/g, "").toUpperCase();
 

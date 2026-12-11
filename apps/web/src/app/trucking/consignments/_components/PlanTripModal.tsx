@@ -100,6 +100,12 @@ export const PlanTripModal = ({ c, onClose, onPlan }: PlanTripModalProps) => {
   const reasons = reasonsOf(hauliers);
   const vehicles = (settings?.vehicleTypes ?? []).filter((v) => v.active);
   const pickedHaulier = agreed ? agreedHaulier : picked;
+  // A confirmation is for one pick: picking another haulier and coming back asks again (TC-0527).
+  const [confirmPick, setConfirmPick] = useState(pickedHaulier);
+  if (confirmPick !== pickedHaulier) {
+    setConfirmPick(pickedHaulier);
+    setConfirmedFor(null);
+  }
   const pickedRating = pickedHaulier ? ratings.get(pickedHaulier) : undefined;
   // T3: the blocked hauliers the picker leaves out, named with why and a link (those the tariffs priced are listed apart above).
   const blocked = blockedLeftOut(hauliers, excluded);

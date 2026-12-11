@@ -13,8 +13,18 @@ import { SectionCard } from "@/components/SectionCard";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { BTN_BAR_PRIMARY, HINT } from "@/styles/ui";
 import { TD_CELL, TH_CELL, TOTAL_CELL, rowLine } from "./warehouse/warehouseUi";
-import { RemeasureCompare, figuresCompared, figuresDiffer, noFigures } from "./warehouse/RemeasureCompare";
-import { ALREADY_ACCEPTED, alreadyAccepted, figuresText, lineCbm, readRemeasuredLines, remeasuredFigures, shipmentCargoFigures, unmeasuredReason } from "./warehouse/remeasuredLines";
+import { RemeasureCompare, noFigures } from "./warehouse/RemeasureCompare";
+import {
+  ALREADY_ACCEPTED,
+  alreadyAccepted,
+  figuresText,
+  lineCbm,
+  readRemeasuredLines,
+  remeasureVerdict,
+  remeasuredFigures,
+  shipmentCargoFigures,
+  unmeasuredReason,
+} from "./warehouse/remeasuredLines";
 
 // Cargo Details' view of the warehouse's remeasurement (owner decision, 18 Nov 2026): the lines the
 // warehouse saved (Warehouse → Shipment Details → Dimensions / Remeasurement), read-only, against
@@ -45,9 +55,10 @@ export function RemeasuredCard({ shipment, readOnly }: { shipment: ShipmentItem;
   // Nothing remeasured and nothing accepted: the card is not shown.
   if (lines.length === 0 && !acceptance) return null;
 
-  // A figure only the warehouse measured is a difference too (mock test council Y9): Accept is offered.
-  const mismatch = lines.length > 0 && figuresDiffer(ship, re);
-  const compared = lines.length > 0 && figuresCompared(ship, re);
+  // A figure only the warehouse measured is a difference too (mock test council Y9): Accept is offered. Lines not
+  // measured in full match nothing: Accept is shown greyed, saying which line lacks what (S23-087).
+  const verdict = lines.length > 0 ? remeasureVerdict(ship, re, unmeasured) : null;
+  const mismatch = verdict === "differs";
   // The same lines are accepted once: until the warehouse saves other lines.
   const acceptBlocked = readOnly
     ? "Only the user in Handled By or Holiday Cover, or a manager, can accept the remeasurement"
@@ -71,7 +82,7 @@ export function RemeasuredCard({ shipment, readOnly }: { shipment: ShipmentItem;
     <SectionCard
       title="Remeasured by warehouse"
       extra={
-        lines.length > 0 && mismatch ? (
+        verdict === "differs" || verdict === "unmeasured" ? (
           <Tooltip title={acceptBlocked ?? undefined}>
             <span className="inline-flex">
               <button type="button" className={BTN_BAR_PRIMARY} disabled={!!acceptBlocked || isAccepting} onClick={() => setAsking(true)}>
@@ -127,7 +138,7 @@ export function RemeasuredCard({ shipment, readOnly }: { shipment: ShipmentItem;
               <WarningOutlined /> The warehouse&apos;s remeasured values differ from Cargo Details.
             </div>
           )}
-          {compared && !mismatch && (
+          {verdict === "matches" && (
             <div className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[13px] text-emerald-700">
               <CheckCircleFilled /> Cargo Details matches the remeasurement
             </div>

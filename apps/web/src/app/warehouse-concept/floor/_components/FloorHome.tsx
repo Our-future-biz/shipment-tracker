@@ -1,7 +1,7 @@
 "use client";
 
+import { FloorLink } from "../_lib/floorNav";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { CameraOutlined } from "@ant-design/icons";
 import { useGateLog } from "@/hooks/useGateLog";
 import { useToast } from "@/lib/toast";
@@ -70,9 +70,9 @@ export function FloorHome() {
       />
 
       {/* The stock count of a zone (Owl Council 2, W13). */}
-      <Link href="/warehouse-concept/floor/count" className={`${bigDefault} flex items-center justify-center !text-slate-700`}>
+      <FloorLink href="/warehouse-concept/floor/count" className={`${bigDefault} flex items-center justify-center !text-slate-700`}>
         Stock count
-      </Link>
+      </FloorLink>
 
       <FloorCard title={`Expected today (${expected.length})`}>
         {isLoading ? (
@@ -83,7 +83,7 @@ export function FloorHome() {
           <ul className="-mx-4 m-0 list-none p-0">
             {expected.map((m) => (
               <li key={m.id} className="border-t border-slate-100 first:border-t-0">
-                <Link href={`/warehouse-concept/floor/${m.id}`} className="flex min-h-[56px] min-w-0 flex-col justify-center px-4 py-2 active:bg-slate-50">
+                <FloorLink href={`/warehouse-concept/floor/${m.id}`} className="flex min-h-[56px] min-w-0 flex-col justify-center px-4 py-2 active:bg-slate-50">
                   <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
                     <span className={`${REF} text-[14px] font-bold text-indigo-600`}>{m.positionRef || m.gateRef}</span>
                     <Badge tone={VISIT_TONE[m.visit] ?? ""}>{directionOf(m)}</Badge>
@@ -93,7 +93,7 @@ export function FloorHome() {
                     {m.customer || "—"}
                     {m.plate ? <span className={`ml-2 ${REF} text-slate-500`}>{m.plate}</span> : null}
                   </span>
-                </Link>
+                </FloorLink>
               </li>
             ))}
           </ul>

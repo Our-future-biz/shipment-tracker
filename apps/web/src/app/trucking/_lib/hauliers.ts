@@ -40,11 +40,14 @@ export function issueFixHref(customerId: string, code: interfaces.HaulierIssueCo
   return CUSTOMER_FINANCE_ISSUES.has(code) ? `/customers/${id}?tab=finance` : `/trucking/hauliers/${id}`;
 }
 
-/** "Carrier liability insurance expired … +2": the first issue (block first) and how many more. */
-export function issueSummary(issues: readonly HaulierIssue[]): { first: string; more: number } | null {
+/**
+ * "Carrier liability insurance expired … +2": the first issue (block first), how many more, and all of
+ * them for the tooltip — blocking issues before warnings, as in the column.
+ */
+export function issueSummary(issues: readonly HaulierIssue[]): { first: string; more: number; all: string } | null {
   const sorted = sortIssues(issues);
   if (!sorted.length) return null;
-  return { first: sorted[0]!.message, more: sorted.length - 1 };
+  return { first: sorted[0]!.message, more: sorted.length - 1, all: sorted.map((i) => i.message).join(" · ") };
 }
 
 /** A Czech postcode as shown: "110 00"; anything not 5 digits stays as typed. */

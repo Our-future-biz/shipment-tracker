@@ -11,6 +11,7 @@ import {
   cleanInvoiceInput,
   cleanReason,
   creditLine,
+  enteredOrderTimes,
   invoiceBlockReasons,
   invoiceNumberKey,
   matchInvoice,
@@ -388,5 +389,15 @@ describe("a converted line within its rounding", () => {
     expect(claimedBackOnLine({ invoiced: 25000.4, expected: 25000, rate: 25 }, { action: "CLAIM" })).toBe(0);
     expect(claimedBackOnLine({ invoiced: 25002, expected: 25000, rate: 25 }, { action: "CLAIM" })).toBe(2);
     expect(claimedBackOnLine({ invoiced: 25000.4, expected: 25000 }, { action: "CLAIM" })).toBe(0.4);
+  });
+});
+
+// TC-1241: lines saved together came back in the random order of their ids.
+describe("lines are kept in the order entered", () => {
+  it("stamps the lines of one save a millisecond apart, first line first", () => {
+    const at = new Date("2026-12-10T10:00:00.000Z");
+    const times = enteredOrderTimes(3, at);
+    expect(times.map((t) => t.toISOString())).toEqual(["2026-12-10T10:00:00.000Z", "2026-12-10T10:00:00.001Z", "2026-12-10T10:00:00.002Z"]);
+    expect(enteredOrderTimes(0, at)).toEqual([]);
   });
 });

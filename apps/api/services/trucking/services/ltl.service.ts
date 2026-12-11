@@ -169,14 +169,14 @@ class LtlService {
   /**
    * The board of a day and trip kind: every leg of that kind still waiting for a trip (with its
    * deadline; the web groups them by zone) and the day's trips with fill, warnings and stops.
-   * Refused until our warehouse's address is set.
+   * Shown without our warehouse's address too (TC-0090): the legs can be read while it is missing,
+   * and only a new trip (createTrip) is refused until it is set - the web says why on its button.
    */
   async board(actor: Actor, date: unknown, kind: unknown): Promise<PlanningBoard> {
     const day = ymd(date, "The date");
     if (!isLtlTripKind(kind)) throw bad("The kind must be PICKUP_RUN, LINEHAUL or DELIVERY_RUN");
     const companyId = actor.companyID;
     const settings = await settingsService.get(companyId);
-    if (!hubIsSet(settings.hub)) throw APIError.failedPrecondition(HUB_MISSING);
     const [open, trips] = await Promise.all([legRepository.open(companyId, LEG_OF_TRIP[kind]), tripRepository.listLtl(companyId, kind, day)]);
     const consignments = await consignmentRepository.findMany(companyId, [...new Set(open.map((l) => l.consignmentId))]);
     const byId = new Map(consignments.map((c) => [c.id, c]));

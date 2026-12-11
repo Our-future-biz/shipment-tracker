@@ -29,7 +29,8 @@ export function FloorReadiness({ m, onBack }: { m: GateMovement; onBack: () => v
       <FloorCard title={TERMS.releaseGates}>
         <Badge tone={state.tone}>{state.label}</Badge>
         {state.detail && <div className="mt-1 text-[14px] text-slate-700 break-words">{state.detail}</div>}
-        {!m.impRelease && waiting.length > 0 && <div className="mt-2 text-[14px] text-slate-700">Waiting for: {waiting.join(", ")}</div>}
+        {/* Blocked says what it waits for in its own detail; the other states (on hold, held by Customs) name it here. */}
+        {!m.impRelease && waiting.length > 0 && state.label !== TERMS.blocked && <div className="mt-2 text-[14px] text-slate-700">Waiting for: {waiting.join(", ")}</div>}
         <ul className="m-0 mt-3 list-none border-t border-slate-100 p-0">
           {m.releaseGates.map((g) => (
             <li key={g.g} className="flex min-h-[44px] items-center gap-3 border-b border-slate-100 py-1 last:border-b-0">

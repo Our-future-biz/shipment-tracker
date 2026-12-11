@@ -1,5 +1,6 @@
 "use client";
 
+import { FloorLink } from "../_lib/floorNav";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { CheckCircleFilled, ClockCircleOutlined } from "@ant-design/icons";
@@ -296,9 +297,9 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
           </div>
           <div className="mt-1 text-[13px] text-amber-800">While it is open the cargo is on hold.</div>
           <div className="mt-3 grid grid-cols-2 gap-2">
-            <Link href={`/warehouse-concept/floor/${ask.movementId}?${exceptionViewQuery(ask.prefill)}`} className={bigPrimaryLink}>
+            <FloorLink href={`/warehouse-concept/floor/${ask.movementId}?${exceptionViewQuery(ask.prefill)}`} className={bigPrimaryLink}>
               Damage / short / over
-            </Link>
+            </FloorLink>
             <button type="button" className={bigDefault} onClick={() => setAsk(null)}>
               Not now
             </button>
@@ -353,9 +354,9 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
                 <div className="mt-3 flex flex-col gap-3">
                   {/* An import house is not held for the scale (W6): weighed only when the paperwork looks wrong. */}
                   {h.mayReweigh && h.reweighKg == null && (
-                    <Link href={`/warehouse-concept/floor/${h.movementId}?view=reweigh`} className={`${LINK} text-[14px] font-semibold`}>
+                    <FloorLink href={`/warehouse-concept/floor/${h.movementId}?view=reweigh`} className={`${LINK} text-[14px] font-semibold`}>
                       {TERMS.reweigh} {ref} — only if the paperwork looks wrong
-                    </Link>
+                    </FloorLink>
                   )}
                   <CountStepper label="Colli counted" value={d.pieces} onChange={(v) => set(h, { pieces: v })} />
                   {d.pieces === null && <div className="text-[13px] font-semibold text-amber-700">Count the colli first — {nf(h.pieces)} expected.</div>}
@@ -393,9 +394,9 @@ function TallyList({ c, report }: { c: WarehouseContainer; report: (res: SubmitR
                       {TERMS.notArrived}
                     </button>
                   </div>
-                  <Link href={`/warehouse-concept/floor/${h.movementId}`} className={`${LINK} text-center text-[14px] font-semibold`}>
+                  <FloorLink href={`/warehouse-concept/floor/${h.movementId}`} className={`${LINK} text-center text-[14px] font-semibold`}>
                     Open position {ref}
-                  </Link>
+                  </FloorLink>
                 </div>
               )}
             </li>

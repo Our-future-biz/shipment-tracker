@@ -16,6 +16,7 @@ import {
   billedBuyingProblem,
   billedLateRealCosts,
   billedRefusesOutright,
+  changesVendorOnly,
   keepsItsInvoice,
   lateRealCost,
   lateRealCostOf,
@@ -54,6 +55,13 @@ describe("what still goes on a billed shipment", () => {
     expect(leavesBuyingCostAlone({ haulierId: "" })).toBe(true);
     // The typed vendor is the row's text: it stays.
     expect(leavesBuyingCostAlone({ vendor: "Maersk", supplierCustomerId: "s1" })).toBe(false);
+  });
+
+  it("tells a new vendor alone from a change that touches the cost (S22-056)", () => {
+    expect(changesVendorOnly({ vendor: "Maersk", supplierCustomerId: "s1" })).toBe(true);
+    expect(changesVendorOnly({ vendor: "Maersk", received: true })).toBe(true);
+    expect(changesVendorOnly({ supplierCustomerId: "s1" })).toBe(false);
+    expect(changesVendorOnly({ vendor: "Maersk", estAmount: "1" })).toBe(false);
   });
 
   it("not the money, the estimate or the words of a buying row", () => {

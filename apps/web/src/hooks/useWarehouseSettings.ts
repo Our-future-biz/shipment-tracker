@@ -20,6 +20,9 @@ export function useWarehouseSettings(enabled = true) {
     queryFn: () => api.warehouseConcept.warehouseSettingsGet(),
     enabled,
     staleTime: 30_000,
+    // Another manager's save shows when you come back to the window (run 5, TC-0071; the app-wide default is off).
+    // The settings page keeps what is being edited (WarehouseSettingsView).
+    refetchOnWindowFocus: true,
   });
 
   // A save on top of a newer version is refused (aborted); the settings are reloaded then.

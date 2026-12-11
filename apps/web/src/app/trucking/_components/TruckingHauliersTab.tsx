@@ -16,7 +16,7 @@ import { truckingKeys } from "@/hooks/truckingKeys";
 import { useHauliers, useTruckingSettings, type HaulierListItem } from "@/hooks/useTrucking";
 import type { interfaces } from "@/lib/api/client";
 import { businessToday, formatDate } from "@/lib/date";
-import { HAULIER_CHIPS, HAULIER_STATUS_CHIP, issueSummary, type HaulierChipId, type HaulierStatus } from "../_lib/hauliers";
+import { HAULIER_CHIPS, HAULIER_STATUS_CHIP, issueSummary, sortIssues, type HaulierChipId, type HaulierStatus } from "../_lib/hauliers";
 import { HaulierFilterBubbles } from "./HaulierFilterBubbles";
 import { HaulierQuickChips } from "./HaulierQuickChips";
 import { HaulierStatusChip } from "./HaulierStatusChip";
@@ -64,12 +64,12 @@ const buildColumns = (vehicleLabel: (code: string) => string): AppGridColumn<Hau
   {
     key: "issues",
     title: "Issues",
-    text: (h) => h.issues.map((i) => i.message).join("; "),
+    text: (h) => sortIssues(h.issues).map((i) => i.message).join("; "),
     render: (_, h) => {
       const summary = issueSummary(h.issues);
       if (!summary) return <span className={EMPTY}>—</span>;
       return (
-        <Tooltip title={summary.more ? h.issues.map((i) => i.message).join(" · ") : undefined}>
+        <Tooltip title={summary.more ? summary.all : undefined}>
           <span className="text-[13px] text-slate-700">
             {summary.first}
             {summary.more > 0 && <span className="ml-1 font-semibold text-slate-500">+{summary.more}</span>}

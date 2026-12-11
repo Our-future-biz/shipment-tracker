@@ -101,7 +101,7 @@ interface TruckingExceptionPhotoRequest {
 
 // Adds a photo or PDF (10 MB, the type from the bytes); downloaded as a consignment document.
 export const truckingExceptionPhoto = api(
-  { expose: true, auth: true, method: "POST", path: "/trucking/exceptions/:id/photos" },
+  { expose: true, auth: true, method: "POST", path: "/trucking/exceptions/:id/photos", bodyLimit: 15 * 1024 * 1024 },
   async ({ id, fileName, fileBase64 }: TruckingExceptionPhotoRequest): Promise<TruckingExceptionResponse> => {
     return { exception: await exceptionService.addPhoto(requireRole(), id, { fileName, fileBase64 }) };
   },

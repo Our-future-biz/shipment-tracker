@@ -383,6 +383,10 @@ export function stampConfirmText(m: StampFields & { gateRef: string }, kind: Ste
   return `Stamp the ${label} on ${m.gateRef}? The stamp cannot be taken back${back ? ` and sets the linked shipment's ${back} (if any)` : ""}.${truck ? ` ${truck}` : ""}`;
 }
 
+/** The WH release's confirmation, the same on the computer and the phone (WC-0582): it asks who takes the cargo. */
+export const releaseConfirmText = (m: StampFields & { gateRef: string }, label: string): string =>
+  `${stampConfirmText(m, "impRelease", label)} Who takes the cargo is kept on the record with the release.`;
+
 /**
  * Why a picked stamp is not asked for at all (an info message), or null to go on and confirm it:
  * an already stamped step is not an error (the stamp is final), and outbound cargo leaves

@@ -36,6 +36,7 @@ import {
   containerTotals,
   directionFits,
   LEGACY_LINK,
+  receivedForStuffing,
   secondCountDiffers,
   receivedCountRefusal,
   secondCountException,
@@ -591,7 +592,7 @@ class ContainerService {
           throw APIError.failedPrecondition(`${ref(m)} is already received — it cannot be added to a stripping tally`);
         }
       } else if (!opts.fromRegister) {
-        if (!m.expReceipt) throw APIError.failedPrecondition(`${ref(m)} is not received in the warehouse yet (no WH receipt)`);
+        if (!receivedForStuffing(m)) throw APIError.failedPrecondition(`${ref(m)} is not received in the warehouse yet (no WH receipt)`);
         if (m.impRelease || m.leftAt) throw APIError.failedPrecondition(`${ref(m)} has already left the warehouse`);
         if (m.status === "Refused") throw APIError.failedPrecondition(`${ref(m)} is refused`);
         const open = await gateExceptionRepository.openForMovement(tx, m.id, companyId);
@@ -1137,7 +1138,7 @@ class ContainerService {
         throw APIError.failedPrecondition(`${ref(m)} is outgoing cargo (výdej) — an export container is stuffed with inbound (příjem) cargo; take it out of this container`);
       }
       if (stuffed) {
-        if (!m.expReceipt) throw APIError.failedPrecondition(`${ref(m)} is not received in the warehouse (no WH receipt)`);
+        if (!receivedForStuffing(m)) throw APIError.failedPrecondition(`${ref(m)} is not received in the warehouse (no WH receipt)`);
         if (m.impRelease || m.leftAt) throw APIError.failedPrecondition(`${ref(m)} has already left the warehouse`);
         if (m.status === "Refused") throw APIError.failedPrecondition(`${ref(m)} is refused`);
         if (!m.overridden && (await gateExceptionRepository.openForMovement(tx, m.id, companyId)).length) {

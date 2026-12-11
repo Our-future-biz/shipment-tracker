@@ -191,8 +191,11 @@ export function chipMatch(id: ChipId, m: ChipFields, today: string): boolean {
 
 type ScanFields = Pick<Movement, "id" | "gateRef" | "positionRef" | "jobNumber" | "containerNumber" | "plate" | "containers" | "transportLegs">;
 
-/** A scanned or typed value as compared: trimmed, upper case, no spaces. */
-export const normalizeScan = (v: string) => v.trim().toUpperCase().replace(/\s+/g, "");
+/**
+ * A scanned or typed value as compared: upper case, without spaces and the separators painted or
+ * printed in numbers (dashes, dots, slashes), so "CSQU 305438-3" is CSQU3054383 (WC-0635).
+ */
+export const normalizeScan = (v: string) => v.toUpperCase().replace(/[\s\-\u2010-\u2015./]+/g, "");
 
 export type ScanResult<M> = { kind: "open"; movement: M } | { kind: "many"; matches: M[] } | { kind: "none" };
 

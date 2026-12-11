@@ -47,13 +47,22 @@ export function differenceText(difference: number, currency: string): string {
 export function approvalBannerText(inv: Pick<HaulierInvoice, "difference" | "currency" | "totalNet" | "lines">): string {
   const decide = "a manager approves it with a reason, or rejects it.";
   if (round2(inv.difference) !== 0) return `Not an exact match: ${differenceText(inv.difference, inv.currency)} — ${decide}`;
+  const off = linesOff(inv);
+  if (off.length) return `The total matches but the lines do not: ${off.join("; ")} — ${decide}`;
+  return "An exact match, held for a manager — approve it with a reason, or reject it.";
+}
+
+/**
+ * What keeps a matching total from being an exact match, as the server matches: each line off by more
+ * than its rounding (1 CZK on a line priced in EUR), and a net total that is not the sum of the lines.
+ */
+function linesOff(inv: Pick<HaulierInvoice, "currency" | "totalNet" | "lines">): string[] {
   const off = inv.lines
     .filter((l) => Math.abs(round2(l.difference)) > (l.price ? 1 : 0))
     .map((l) => `${l.target.ref} ${differenceText(l.difference, l.currency)}`);
   const sum = round2(inv.lines.reduce((a, l) => a + l.invoiced, 0));
   if (round2(inv.totalNet) !== sum) off.push(`the net total is not the sum of the lines (${formatMoney(sum, inv.currency)})`);
-  if (off.length) return `The total matches but the lines do not: ${off.join("; ")} — ${decide}`;
-  return "An exact match, held for a manager — approve it with a reason, or reject it.";
+  return off;
 }
 
 export interface EntryLine {
@@ -228,16 +237,16 @@ export function vatBlockers(profile: ProfileChecks, bankAccount: string, party?:
 }
 
 /**
- * What the Approve dialog says of the invoice: how far it is off, or why an exact match waits for a
- * manager (never "differs by Exact"), then what approving does.
+ * What the Approve dialog says of the invoice: how far it is off, that only the total matches (lines
+ * off, whatever else held it), or why an exact match waits for a manager (never "differs by Exact"),
+ * then what approving does.
  */
-export function approveHint(invoice: Pick<HaulierInvoice, "difference" | "currency" | "holdReasons">): string {
+export function approveHint(invoice: Pick<HaulierInvoice, "difference" | "currency" | "holdReasons" | "totalNet" | "lines">): string {
   const effect = "Approving puts the invoiced amounts on the jobs as their real cost; your name, the time and the reason are kept.";
   if (round2(invoice.difference) !== 0) return `The invoice differs from the expected cost by ${differenceText(invoice.difference, invoice.currency)}. ${effect}`;
-  if (invoice.holdReasons.length) {
-    return `The invoice matches the expected cost exactly but was held for a manager, for the ${invoice.holdReasons.length === 1 ? "reason" : "reasons"} shown on the invoice. ${effect}`;
-  }
-  return `The invoice's total matches the expected cost, but not line by line. ${effect}`;
+  if (linesOff(invoice).length) return `The invoice's total matches the expected cost, but not line by line. ${effect}`;
+  const reasons = invoice.holdReasons.length ? `, for the ${invoice.holdReasons.length === 1 ? "reason" : "reasons"} shown on the invoice` : "";
+  return `The invoice matches the expected cost exactly but was held for a manager${reasons}. ${effect}`;
 }
 
 /** Held for its DUZP: the server read the haulier as a VAT payer and found no DUZP on the document. */

@@ -92,8 +92,11 @@ interface AppGridProps<T> {
   onRowClick?: (row: T) => void;
   /** Extra buttons in the bulk bar for the selected rows. */
   bulkActions?: (selected: T[], clearSelection: () => void) => ReactNode;
-  /** Called with the selected rows, for actions that live outside the bulk bar. */
-  onSelectionChange?: (selected: T[], clearSelection: () => void) => void;
+  /**
+   * Called with the selected rows, for actions that live outside the bulk bar. `clearSelection()`
+   * unticks every row; `clearSelection(keys)` unticks only those rows (the rest stay ticked to retry).
+   */
+  onSelectionChange?: (selected: T[], clearSelection: (keys?: readonly string[]) => void) => void;
   /** localStorage namespace for column order / visibility, and (per user) the column widths. */
   storageKey: string;
   exportFilePrefix: string;
@@ -150,6 +153,13 @@ export function AppGrid<T extends object>({
   // hidden behind a layout saved before it existed.
   const [visible, setVisibleState] = useState<string[]>(defaultVisible);
   const knownKey = `${storageKey}:columns-known`;
+  // A grid that changes its storageKey (another column set, e.g. the Gate Log's archive) takes that key's
+  // columns: its saved layout, or else its defaults - not the old key's choice (WC-0168).
+  const [layoutKey, setLayoutKey] = useState(storageKey);
+  if (layoutKey !== storageKey) {
+    setLayoutKey(storageKey);
+    setVisibleState(defaultVisible);
+  }
   useEffect(() => {
     try {
       const saved = parseColumnLayout(localStorage.getItem(`${storageKey}:columns`), localStorage.getItem(knownKey));
@@ -305,7 +315,11 @@ export function AppGrid<T extends object>({
   // Report the selection to the page (for actions outside the bulk bar). The rows array can be
   // a new (even empty) array on every render, so the effect keys off the selected rows' content:
   // it fires only when the selection or the data of a selected row really changes.
-  const clearSelection = useCallback(() => setSelectedKeys([]), []);
+  const clearSelection = useCallback((keys?: readonly string[]) => {
+    if (!keys) return setSelectedKeys([]);
+    const drop = new Set(keys);
+    setSelectedKeys((prev) => prev.filter((k) => !drop.has(String(k))));
+  }, []);
   const latest = useRef({ selectedRows, onSelectionChange });
   latest.current = { selectedRows, onSelectionChange };
   const selectionSignature = onSelectionChange ? JSON.stringify(selectedRows) : "";

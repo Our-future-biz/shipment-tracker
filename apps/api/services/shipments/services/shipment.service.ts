@@ -26,7 +26,7 @@ import { EXCEPTIONS_CLOSED_BY, eventsFromChanges, heldFieldChanges, lastEventOf,
 import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
 import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackingEvent.repository";
 import { invalidContainerNumber, invoiceValueByCurrency, isValidContainerNumber, matchContainerRows, normalizeContainerNumber, projectCargo } from "../lib/cargoProjection";
-import { CANCELLED_STATUS, actionStamp, cancelReasonRefusal, isCancelling, cfsDefault, exportBolDefaults, isCreditApproval, isCreditApproved, startingStateDefaults, startingStatusFor, statusForDirection } from "../lib/fieldDefaults";
+import { CANCELLED_STATUS, actionStamp, cancelReasonRefusal, isCancelling, cfsDefault, exportBolDefaults, isCreditApproval, isCreditApproved, listedChoice, numberFieldsRefusal, startingStateDefaults, startingStatusFor, statusForDirection } from "../lib/fieldDefaults";
 import { USER_ID_COLUMNS, USER_ID_FIELDS, linkedUser, mayNameUser } from "../lib/userLinks";
 import { quoteLinksService } from "./quoteLinks.service";
 import { needsAttentionService } from "./needsAttention.service";
@@ -569,6 +569,9 @@ function sanitizeTypedFields<T extends BlankablePriority>(
 ): Omit<T, "customsPriority"> & { customsPriority?: CustomsPriority } {
   const out: Record<string, unknown> = { ...data };
   assertTimes(out);
+  // Total Weight, Total Volume and the Commercial Invoice Value: blank is none, any other text a number.
+  const badNumber = numberFieldsRefusal(out);
+  if (badNumber) throw APIError.invalidArgument(badNumber);
   for (const key of Object.keys(out)) {
     if (out[key] !== "") continue;
     if (DATE_FIELDS.has(key)) out[key] = null;
@@ -577,6 +580,17 @@ function sanitizeTypedFields<T extends BlankablePriority>(
     else if (key === "customsPriority") out[key] = "Standard";
   }
   return out as Omit<T, "customsPriority"> & { customsPriority?: CustomsPriority };
+}
+
+/** A person's Status and Freight Mode, held to the lists (lib/fieldDefaults listedChoice); a Freight Mode is stored in the list's spelling. */
+function assertListedChoices(data: { status?: string | null; freightMode?: string | null }, existing: Pick<ShipmentRecord, "status" | "freightMode">): void {
+  for (const field of ["status", "freightMode"] as const) {
+    const sent = data[field];
+    if (typeof sent !== "string") continue;
+    const choice = listedChoice(field, sent, existing[field]);
+    if ("refusal" in choice) throw APIError.invalidArgument(choice.refusal);
+    data[field] = choice.value;
+  }
 }
 
 // The import's B/L in hand (D31): each a real day, stored trimmed - Postgres would refuse anything
@@ -1643,6 +1657,8 @@ class ShipmentService {
     assertValidContainerNumbers(containers, oddNumber ? (await containerRepository.listByShipmentId(id, companyId)).map(toContainerLine) : []);
     const cargoDimensions = normalizeCargoDimensions(sentDimensions);
     const shipmentData: Partial<NewShipmentRecord> = sanitizeTypedFields({ ...rest, ...legacyInvoiceFields(commercialInvoices) });
+    // A person sets a Status and a Freight Mode of the lists; a value kept from before them is saved again as it is.
+    if (role !== undefined) assertListedChoices(shipmentData, existing);
     assertCancelReason(shipmentData, existing);
     // A person's cancel of an invoiced job is a manager's, and so is taking Invoicing Status off
     // Invoiced while an invoice is open (lib/shipmentEditRule).

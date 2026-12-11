@@ -1,8 +1,8 @@
 "use client";
 
+import { FloorLink, floorGo, useFloorParam } from "../_lib/floorNav";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { CheckCircleFilled, ClockCircleOutlined, RightOutlined } from "@ant-design/icons";
 import { useGateLog, useGateMovement, type GateMovement, type GateStampKind, useStampMovement } from "@/hooks/useGateLog";
 import { useToast } from "@/lib/toast";
@@ -17,7 +17,6 @@ import { KpiTile } from "@/components/KpiTile";
 import { CARD, LABEL_TEXT, LINK, PAGE_TITLE, REF } from "@/styles/ui";
 import { TERMS, directionOf } from "@/app/warehouse-concept/_lib/glossary";
 import { dockSlotText, exceptionText, isOnHold } from "@/app/warehouse-concept/_lib/worklist";
-import { useUrlParam } from "@/hooks/useUrlParam";
 import { Badge, CUSTOMS_STATUS_TONE, STATUS_TONE, errorMessage, hasSurvey, hhmm, isManager, nf, requiredSurveyPhase, surveyTargets } from "@/app/warehouse-concept/gate-log/_lib/gate";
 import {
   cargoLeg,
@@ -27,6 +26,7 @@ import {
   isQueueableStamp,
   leavesByRelease,
   receiptMissing,
+  releaseConfirmText,
   stampConfirmText,
   stampPrecheck,
   typedDateReceiptHint,
@@ -71,7 +71,6 @@ const newer = (a: GateMovement | undefined, b: GateMovement | undefined) => (!a 
 // container) is received by its receipt first: until then the big button leads there, not to the
 // pick-up truck's stamp (Q19, User Council 20 Nov).
 export function FloorPosition({ id }: { id: string }) {
-  const router = useRouter();
   const toast = useToast();
   const { stamp: stampMovement, refresh: refreshAfterStamp } = useStampMovement();
   const q = useFloorQueue();
@@ -79,7 +78,7 @@ export function FloorPosition({ id }: { id: string }) {
   const { movement: detail, isLoading: detailLoading } = useGateMovement(id);
   const base = newer(detail, movements.find((x) => x.id === id));
   const m = useMemo(() => (base ? applyPending(base, q.items) : undefined), [base, q.items]);
-  const [view, setView] = useUrlParam<View>("view", VIEWS, "main");
+  const [view, setView] = useFloorParam<View>("view", VIEWS, "main");
   // What the receipt found, for the exception screen it opens (mock council S11-1).
   const [damagePrefill, setDamagePrefill] = useState<ExceptionPrefill | null>(null);
   const [confirm, setConfirm] = useState<GateStep | null>(null);
@@ -206,7 +205,7 @@ export function FloorPosition({ id }: { id: string }) {
   const tallyOpen = !!m.container && m.container.kind === "import" && m.container.tallyRequired && !tallyReceives(m.container.tallyOutcome, m.container.tallyPieces);
   const afterReweigh = () => {
     if (receiptMissing(m)) setView("receipt");
-    else if (tallyOpen && m.container) router.push(`/warehouse-concept/floor/container/${m.container.id}`);
+    else if (tallyOpen && m.container) floorGo(`/warehouse-concept/floor/container/${m.container.id}`);
     else back();
   };
   if (view === "reweigh") return <FloorReweigh m={m} onBack={back} onDone={afterReweigh} />;
@@ -372,7 +371,7 @@ export function FloorPosition({ id }: { id: string }) {
       )}
 
       {m.container && (
-        <Link
+        <FloorLink
           href={`/warehouse-concept/floor/container/${m.container.id}`}
           className={`${CARD} flex min-h-[56px] items-center gap-3 px-4 hover:bg-slate-50 active:bg-slate-50`}
         >
@@ -390,7 +389,7 @@ export function FloorPosition({ id }: { id: string }) {
             </span>
           </span>
           <RightOutlined className="!text-slate-400" />
-        </Link>
+        </FloorLink>
       )}
 
       <FloorCard title="Gate steps">
@@ -474,9 +473,9 @@ export function FloorPosition({ id }: { id: string }) {
                     {TERMS.receipt}
                   </button>
                 ) : next.state === "blocked" && (next.needs === "tally" || next.needs === "container") && m.container ? (
-                  <Link href={`/warehouse-concept/floor/container/${m.container.id}`} className={bigPrimaryLink}>
+                  <FloorLink href={`/warehouse-concept/floor/container/${m.container.id}`} className={bigPrimaryLink}>
                     Open container {m.container.number}
-                  </Link>
+                  </FloorLink>
                 ) : (
                   <>
                     {next.state === "next" && releaseNeedsServer(next.kind) && !q.online && (
@@ -507,7 +506,7 @@ export function FloorPosition({ id }: { id: string }) {
         <HandoverModal
           open
           title={confirm.label}
-          description={stampConfirmText(m, confirm.kind, confirm.label)}
+          description={releaseConfirmText(m, confirm.label)}
           announced={announcedPlatesOf([m])}
           announcedEach={[announcedOf(m)]}
           notedEach={[notedOf(m)]}

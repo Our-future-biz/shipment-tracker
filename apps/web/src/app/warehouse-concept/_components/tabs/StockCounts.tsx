@@ -65,7 +65,7 @@ export function StockCounts() {
                         </>
                       )}
                     </td>
-                    <td className={`${TD} text-right tabular-nums ${c.finishedAt && c.summary.missing.length > 0 ? "font-semibold text-red-600" : ""}`}>{c.finishedAt ? c.summary.missing.length : "—"}</td>
+                    <td className={`${TD} text-right tabular-nums ${c.finishedAt && c.summary.missing.length > 0 ? "font-semibold !text-red-600" : ""}`}>{c.finishedAt ? c.summary.missing.length : "—"}</td>
                     <td className={TD}>
                       <button type="button" className={`cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold ${LINK}`} onClick={() => setOpen((id) => (id === c.id ? null : c.id))}>
                         {open === c.id ? "Hide" : "Details"}

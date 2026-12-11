@@ -209,6 +209,8 @@ describe("scan or type", () => {
   const c = mv({ id: "c", gateRef: "WCZ2026000003", positionRef: "WCZ2026000003", jobNumber: "JOB-1" });
   it("normalises what was scanned", () => {
     expect(normalizeScan("  wcz 2026 000001\n")).toBe("WCZ2026000001");
+    expect(normalizeScan("CSQU 305438-3")).toBe("CSQU3054383");
+    expect(normalizeScan("tghu 220553–9")).toBe("TGHU2205539");
   });
   it("opens the job of a scanned label", () => {
     expect(scanMatch("wcz2026000001", [a, b, c])).toEqual({ kind: "open", movement: a });

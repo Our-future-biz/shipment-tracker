@@ -24,6 +24,9 @@ export function useTruckingSettings() {
     queryKey: truckingKeys.settings(),
     queryFn: () => api.trucking.truckingSettingsGet(),
     staleTime: 30_000,
+    // Read again when the user comes back to the window (TC-0071): an untouched settings page then shows
+    // another manager's save; a draft being edited is kept (TruckingSettingsView). Off app-wide (Providers.tsx).
+    refetchOnWindowFocus: true,
   });
 
   // Ready for the go reads the settings (conditions, ADR, e-mail, insurance line): read again after a save.

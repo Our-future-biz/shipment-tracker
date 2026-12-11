@@ -375,6 +375,20 @@ export function basisUnits(data: SalesQuoteData, basis: ChargeBasis | undefined,
   return basis === "kg" ? computeCargo(data).chargeableWeight : computeCargo(data).weightMeasure;
 }
 
+/**
+ * The units a total kept on a per-unit line (withBasis with no quantity yet, awaitsRate) is made a rate of: basisUnits,
+ * but per chargeable kg none until the cargo is weighed. Before that the chargeable weight is only the volume weight of
+ * what is measured so far - dimensions typed before the weight (S22-074: 600 kg, then 640 kg once weighed) - and a rate
+ * made of it would stay when the chargeable weight moves.
+ */
+function rateUnits(data: SalesQuoteData, basis: ChargeBasis | undefined, type?: string): number {
+  const cargo = computeCargo(data);
+  if (basis === "kg" && !(cargo.grossWeight > 0)) return 0;
+  // W/M is the greater of tonnes and cubic metres: with only one of them known it may still move the same way.
+  if (basis === "wm" && !(cargo.grossWeight > 0 && cargo.cbm > 0)) return 0;
+  return basisUnits(data, basis, type);
+}
+
 /** What a line's Amount column holds: per W/M, container or chargeable kg the rate per unit, otherwise the whole line. */
 export function lineRate(line: CostLine): number {
   return Number(perUnitBasis(line.basis) ? (line.unitPrice ?? line.amount) : line.amount) || 0;
@@ -421,7 +435,7 @@ function asLumpsum(line: CostLine): CostLine {
 export function withBasis(line: CostLine, basis: ChargeBasis, data: SalesQuoteData): CostLine {
   if ((line.basis ?? "lumpsum") === basis) return line;
   if (!perUnitBasis(basis)) return asLumpsum({ ...line, basis });
-  const units = basisUnits(data, basis, line.containerType);
+  const units = rateUnits(data, basis, line.containerType);
   const total = Number(line.amount) || 0;
   if (units > 0) return withRate({ ...line, basis }, roundCents(total / units), units);
   return { ...withRate({ ...line, basis }, 0, 0), amount: total };
@@ -447,7 +461,8 @@ function unitsText(line: CostLine): string {
   return `${qty.toLocaleString("en-US")} container${qty === 1 ? "" : "s"}${type}`;
 }
 
-const basisWords = (basis: ChargeBasis | undefined) => (basis === "kg" ? "chargeable weight" : basis === "wm" ? "W/M" : "containers");
+// Per chargeable kg a kept total waits for the cargo's weight (rateUnits).
+const basisWords = (basis: ChargeBasis | undefined) => (basis === "kg" ? "weight" : basis === "wm" ? "weight and volume" : "containers");
 
 /**
  * What a change of basis did to a line, said on the line (`before` the line as it was, `after` as
@@ -535,8 +550,12 @@ export function withLineBasis(data: SalesQuoteData): Pick<SalesQuoteData, "buyin
     if (perUnitBasis(l.basis)) {
       const units = l.basis === "wm" ? wm : l.basis === "kg" ? chargeableWeight : quoteContainerCount(data, l.containerType);
       // Given its basis before Cargo details had the figure: its total stays until it has, then
-      // makes the rate, as a change of basis would have (withBasis).
-      if (awaitsRate(l)) return units > 0 ? withRate(l, roundCents((Number(l.amount) || 0) / units), units) : l;
+      // makes the rate, as a change of basis would have (withBasis) - per chargeable kg once the
+      // cargo is weighed, not of the volume weight of dimensions typed first (rateUnits, S22-074).
+      if (awaitsRate(l)) {
+        const held = rateUnits(data, l.basis, l.containerType);
+        return held > 0 ? withRate(l, roundCents((Number(l.amount) || 0) / held), held) : l;
+      }
       return withRate(l, lineRate(l), units);
     }
     const perUnit = l.unit === WM_UNIT || l.unit === KG_UNIT || l.unit === CONTAINER_UNIT || (!!l.containerType && l.unit === l.containerType);

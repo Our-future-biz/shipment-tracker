@@ -24,6 +24,7 @@ import { remeasureTotals, type RemeasureTotals } from "./remeasure";
 import { warehouseSectionTable } from "../schemas/warehouseSection.schema";
 import { CUSTOMS_CLEARED, CUSTOMS_FROM_SHIPMENT, CUSTOMS_STATUSES, customsLine, setCustomsLineSql } from "./customs";
 import { deliverDue, shipmentUpdateState } from "./shipmentOutbox.service";
+import { voidedDayOnShipment } from "./voidTakeBack.service";
 import { dueForListFollow, FOLLOW_ALL_HELD_LIST, FOLLOW_LIST_LIMIT, FOLLOW_ON_GET_MS, FOLLOW_ON_LIST_MS, followAll, followCustoms, type FollowAllResult } from "./shipmentFollow.service";
 import { userName } from "./users";
 import {
@@ -86,7 +87,7 @@ import { reweighRepository } from "../repositories/reweigh.repository";
 import type { WarehouseReweighRecord } from "../schemas/warehouseReweigh.schema";
 import { mayReweigh, needsReweigh, REWEIGH_FIRST, reweighOkSql } from "./reweigh";
 import { positionLifecycle } from "./lifecycle";
-import { countedText, exportReceiptFacts, exportReceiptShort, RECEIPT_SHORT_NOTE, RECEIPT_FIRST, RECEIPT_STAMP, receiptDateMoveRefusal, receiptMissing, receiptSuggestions, suggestionsNotice, tallyFirst, tallyMissing, type ReceiptFacts } from "./positionReceipt";
+import { countedText, exportReceiptFacts, exportReceiptShort, RECEIPT_SHORT_NOTE, RECEIPT_FIRST, RECEIPT_STAMP, receiptDateMoveRefusal, TYPED_DAY_STAMP, receiptMissing, receiptSuggestions, suggestionsNotice, tallyFirst, tallyMissing, type ReceiptFacts } from "./positionReceipt";
 import { correctionNeeded } from "./correction";
 import { checkEditEvents, customsEditEvents, legEditEvents } from "./gateEditEvents";
 import { BL_FROM_SHIPMENT, BL_GATE, blFollowsShipment, ownerChangeEvent, ownerChangeRefusal } from "./releaseLines";
@@ -870,14 +871,17 @@ class GateMovementService {
   async followAllNow(companyId: string): Promise<FollowAllResult & { held: { id: string; ref: string; jobNumber: string; customer: string; lines: string[] }[]; heldCount: number }> {
     const result = await followAll(companyId, await serviceActor(companyId), (ids) => this.stockAfterFollow(companyId, ids));
     const open = (await gateMovementRepository.listLive(companyId, new Date())).filter((m) => m.shipmentId && m.visit === "výdej" && !m.impRelease && !m.leftAt && !isDomestic(m.handling));
+    // Only records the "Need attention" filter lists: a supervisor override clears the B/L line, so
+    // an overridden record is held by its Customs line alone, or not at all (WC-0245).
     const held = open
+      .filter((m) => needsAttention(m))
       .map((m) => ({
         id: m.id,
         ref: m.positionRef || m.gateRef,
         jobNumber: m.jobNumber,
         customer: m.customer,
         lines: releaseGatesFor(m, m.releaseGates)
-          .filter((g) => (g.g === CUSTOMS_GATE || g.g === BL_GATE) && g.s !== "OK")
+          .filter((g) => (g.g === CUSTOMS_GATE || (g.g === BL_GATE && !m.overridden)) && g.s !== "OK")
           .map((g) => `${g.g}: ${g.note || g.s}`),
       }))
       .filter((h) => h.lines.length);
@@ -1188,6 +1192,11 @@ class GateMovementService {
     if (patch.loadInDate !== undefined && receivedDateReason.trim() && (!m.receivedAt || house)) {
       throw APIError.aborted("The position changed meanwhile — reload and try again");
     }
+    // The other way round: a plain typed day (no reason - the "Move earlier" dialog always sends one) on
+    // a position a receipt received meanwhile comes from a page read before that receipt (S22-028).
+    if (patch.loadInDate !== undefined && patch.loadInDate !== m.loadInDate && !receivedDateReason.trim() && m.receivedAt && !house) {
+      throw APIError.aborted("The position changed meanwhile — reload and try again");
+    }
     if (patch.loadInDate !== undefined && patch.loadInDate !== m.loadInDate && m.receivedAt && !house) {
       // Loose import cargo (no container) received by its receipt: the receipt set the date (Q19).
       // A manager may move it earlier with a reason (owner's answer R28, mock council 20 Nov 2026);
@@ -1223,6 +1232,10 @@ class GateMovementService {
         detail: `was ${m.freeDays ?? "default"}`,
       });
     }
+    // A typed day of linked outbound cargo is its receipt for the shipment too: it goes there as Warehouse Received,
+    // through the outbox as a receipt's day does, so a release request is not refused as not received (owner's
+    // decision, run 5). A changed day replaces what the old one still owed; a cleared one is taken back.
+    const typedDayToShipment = typedDayChanged && !!m.shipmentId && m.visit === "výdej" && !directionChanged;
     const editBy = patch.updatedBy ?? "";
     let dangerousTold = false;
     await db.transaction(async (tx) => {
@@ -1323,6 +1336,28 @@ class GateMovementService {
       // A typed received day puts the position in the warehouse as a receipt does; cleared, the position
       // nothing else received (no stamp, no receipt) is Expected again, as a voided receipt leaves it.
       if (typedDayChanged) await gateMovementRepository.conditionalUpdate(id, companyId, { status: typedDayStatusSql(!!patch.loadInDate) }, undefined, undefined, tx);
+      if (typedDayToShipment) {
+        const owed = await shipmentOutboxRepository.cancelForStamps(tx, m.id, companyId, [TYPED_DAY_STAMP]);
+        if (patch.loadInDate) {
+          await shipmentOutboxRepository.enqueue(tx, [
+            {
+              companyId: m.companyId,
+              movementId: m.id,
+              shipmentId: m.shipmentId!,
+              kind: "received",
+              stamp: TYPED_DAY_STAMP,
+              payload: { warehouseReceivedDate: patch.loadInDate, ...(m.positionRef ? { warehouseReference: m.positionRef } : {}) },
+              actingUserId: userId,
+              actingRole: role,
+            },
+          ]);
+        } else {
+          // Cleared: the day it gave the shipment is taken back, as a voided receipt's is (for a company that
+          // works in Warehouse Concept; for any other the record says the shipment may need correcting).
+          const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "the typed Received in warehouse date", clockAt, editBy);
+          clockEvents.push(...day.events);
+        }
+      }
       if (receiptDayMoved && m.shipmentId) {
         // The shipment got the receipt's day: it gets the new one, as the receipt's own update
         // (a void of the receipt cancels it with the rest).
@@ -1351,7 +1386,7 @@ class GateMovementService {
         ]);
       }
     });
-    if (plateLater || dangerousTold || (receiptDayMoved && m.shipmentId)) await deliverDue(id);
+    if (plateLater || dangerousTold || (receiptDayMoved && m.shipmentId) || typedDayToShipment) await deliverDue(id);
     // Direction or task link changed: the Pick-up PIN line follows (until the release).
     if (patch.visit !== undefined || patch.warehouseTaskId !== undefined) {
       const at = new Date().toISOString();
@@ -1578,9 +1613,14 @@ class GateMovementService {
           },
         ]
       : [];
+    // "Survey saved" goes to History (and Charges to bill, which bills one survey however often it
+    // was saved) for each phone send, and for the first save of this container and pass from a
+    // computer. The computer's Survey tab saves on every field, so later saves add no line (WC-0906).
     const saved: GateEvent[] = opts.recordedAt
       ? [{ kind: "surveySaved", label: `Survey saved (${passName})`, at: at.toISOString(), by, detail: offlineDetail(at, now), ...(requestId ? { requestId } : {}) }]
-      : [];
+      : !earlier
+        ? [{ kind: "surveySaved", label: `Survey saved (${passName})`, at: at.toISOString(), by }]
+        : [];
     const events: GateEvent[] | undefined = saved.length || replaced.length ? [...saved, ...replaced] : undefined;
     const row = await gateMovementRepository.conditionalUpdate(id, companyId, { surveys: sql`${kept} || ${json([record])}`, updatedBy: by }, events, notNewer);
     if (!row) {

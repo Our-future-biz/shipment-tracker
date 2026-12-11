@@ -222,7 +222,7 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
   const [olderParam, setOlderParam] = useUrlParam("older", ["0", "1"] as const, "0");
   const older = olderParam === "1" && !archived;
   const { movements, isLoading, isError } = useGateLog({ archived, all: older });
-  const [selection, setSelection] = useState<{ rows: GateMovement[]; clear: () => void }>({ rows: [], clear: () => {} });
+  const [selection, setSelection] = useState<{ rows: GateMovement[]; clear: (ids?: readonly string[]) => void }>({ rows: [], clear: () => {} });
   const [stampAction, setStampAction] = useState<StampAction | null>(null);
   const [stamping, setStamping] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
@@ -237,12 +237,12 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
     return b ? movements.filter(b.match) : movements;
   }, [movements, bubble, archived]);
 
-  const onSelectionChange = useCallback((rows: GateMovement[], clear: () => void) => setSelection({ rows, clear }), []);
+  const onSelectionChange = useCallback((rows: GateMovement[], clear: (ids?: readonly string[]) => void) => setSelection({ rows, clear }), []);
 
   // Each action stamps the selected movements, the same stamp as the button in the job header.
   const eligible = (a: StampAction) => selection.rows.filter((m) => isNextStep(m, a.kind));
   // Stamps row by row: one rejected movement does not stop the others, and the toast reports
-  // how many were stamped and why the rest were not. Failed rows stay ticked to retry.
+  // how many were stamped and why the rest were not. Only the failed rows stay ticked, to retry.
   // A WH release the prepayment stop holds is skipped, not failed: the bulk bar takes no reason (_lib/bulkStamps).
   const runStamp = async (a: StampAction, handover?: HandoverInput) => {
     setStamping(true);
@@ -260,7 +260,9 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
       const label = (m: GateMovement) => m.gateRef;
       if (result.done.length + result.failed.length > 0) reportBulk(toast, result, { verb: `${a.label} stamped on`, nouns: ["movement", "movements"], label });
       if (skipped.length > 0) toast.notify({ type: "warning", title: `${a.label}: ${skipped.length} skipped`, description: skippedText(skipped, label, bulk.whyOf, isManager(user)) });
+      // The stamped (and skipped) rows are unticked; the failed ones stay ticked to retry (WC-0217).
       if (result.failed.length === 0) selection.clear();
+      else selection.clear([...result.done, ...skipped].map((m) => m.id));
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : "Failed to stamp the movements");
     } finally {

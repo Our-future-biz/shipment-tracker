@@ -11,6 +11,7 @@ import {
   billedBuyingProblem,
   billedRefusesOutright,
   billedLateRealCosts,
+  changesVendorOnly,
   isBilled,
   keepsItsInvoice,
   lateRealCost,
@@ -469,10 +470,16 @@ class InvoicingService {
     // Billed: what leaves the cost alone goes on, and so does a late supplier invoice's real cost typed with
     // its number on a line that has no real cost yet (User Council Q1); whether the line has them is read with it.
     const billed = !leavesBuyingCostAlone(input) && (await isBilled(shipmentId, companyId));
-    if (billed && billedRefusesOutright(input)) throw APIError.failedPrecondition(BILLED);
+    const refusedOutright = billed && billedRefusesOutright(input);
+    if (refusedOutright && !changesVendorOnly(input)) throw APIError.failedPrecondition(BILLED);
     const changes = buyingChanges(input);
     const current = await invoiceCostRepository.findLine(id, companyId, shipmentId);
     if (!current) throw APIError.notFound("Buying cost not found");
+    // A new vendor on a billed line: refused, with the reason a line on an approved or paid supplier invoice stays there (S22-056).
+    if (refusedOutright) {
+      const onDecided = !!current.supplierInvoiceId && keepsItsInvoice(await supplierInvoiceRepository.byId(companyId, current.supplierInvoiceId));
+      throw APIError.failedPrecondition(onDecided ? BILLED_LATE_DECIDED : BILLED);
+    }
     // A billed line's real cost typed by someone who loaded it before another's save of it: refused at once, not
     // written over theirs (mock test run F1). The write below is made on it too, for a save landing in between.
     const was = billed && touchesRealCost(input) ? realCostWasOf({ realQtyWas, realAmountWas, realCurrencyWas }) : {};

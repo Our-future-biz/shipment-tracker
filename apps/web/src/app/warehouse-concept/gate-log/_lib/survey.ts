@@ -41,3 +41,15 @@ export function surveyPhotoCheck(lines: SurveyLine[], containerPhotos: number): 
     text: `Each condition flag needs at least one photo before the survey can be printed — ${flags} flag(s), ${containerPhotos} photo(s).`,
   };
 }
+
+/**
+ * The damaged / lost colli count from what was typed: a whole number, never below 0, and at most
+ * the record's colli when they are known (max 0 = colli unknown, nothing to cap at). It reads the
+ * typed text itself, because an input that clamps on its own reports the capped value only after
+ * the blur that saves it.
+ */
+export function pieceCount(typed: string, max: number): number {
+  const n = Number(typed.replace(/\s/g, "").replace(",", "."));
+  const whole = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+  return max > 0 ? Math.min(whole, max) : whole;
+}

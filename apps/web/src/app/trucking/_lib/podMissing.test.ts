@@ -23,6 +23,11 @@ describe("POD missing", () => {
     expect(podWait("2026-10-15T12:00:00Z", null, "2026-10-15")?.text).toBe("Delivered today, waiting for the POD");
   });
 
+  // As Needs attention: the company's own days off are no working days either.
+  it("skips the company's own days off", () => {
+    expect(podWait("2026-10-15T12:00:00Z", null, "2026-10-20", ["2026-10-19"])).toEqual({ days: 2, missing: false, text: "Delivered 2 working days ago, waiting for the POD" });
+  });
+
   it("is nothing once the POD is in or before delivery", () => {
     expect(podWait("2026-10-15T12:00:00Z", "2026-10-16T08:00:00Z", "2026-10-30")).toBeNull();
     expect(podWait(null, null, "2026-10-30")).toBeNull();

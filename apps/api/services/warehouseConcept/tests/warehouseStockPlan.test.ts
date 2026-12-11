@@ -137,6 +137,12 @@ describe("stock line from the gate", () => {
     expect(planStockSync(state({ ...m, receivedAt: null }), by).lineChange).toBe("none->open");
   });
 
+  it("an export WH receipt that counted the cargo reads WH receipt in the audit trail (WC-0926)", () => {
+    const stamp = { kind: "expReceipt", label: "WH receipt", at: T0.toISOString(), by: "Eva", receipt: { pieces: 12, condition: "", location: "a-04-2" } };
+    const plan = planStockSync(state(movement({ colli: 12, gateIn: T0, expDraft: T0, expReceipt: T0, status: "In Warehouse", events: [stamp] })), by);
+    expect(plan.movements[0]).toMatchObject({ type: "Receipt", reference: "WH receipt", toLocation: "A-04-2", pieces: 12 });
+  });
+
   // Q19: loose import cargo (no container) received by its receipt — counted pieces and location.
   it("loose import cargo received by its receipt: the counted pieces and location, on the line and the bonded entry", () => {
     const receipt = { kind: "positionReceived", label: "Received", at: T0.toISOString(), by: "Eva", receipt: { pieces: 8, condition: "Damaged packaging", location: "a-03-2" } };

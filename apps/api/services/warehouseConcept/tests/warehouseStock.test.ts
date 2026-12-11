@@ -83,6 +83,8 @@ describe("zones", () => {
     expect(zoneItem({ ...zone, code: "A", bays: 10, capacity: 120 }, lines)).toMatchObject({ usedBays: 2, occupied: 3, fullPercent: 3 });
     // Floor zones (no pallet capacity) count bays instead.
     expect(zoneItem({ ...zone, code: "B", bays: 4, capacity: 0 }, lines)).toMatchObject({ usedBays: 1, occupied: 1, fullPercent: 25 });
+    // A zone code with digits counts its bays as well.
+    expect(zoneItem({ ...zone, code: "Z1", bays: 4, capacity: 0 }, [{ location: "Z1-03-1" }, { location: "Z1-03-2" }, { location: "Z1-04" }])).toMatchObject({ usedBays: 2, occupied: 3 });
 
     const c = randomUUID();
     const z = await svc.createZone(c, { code: "c", name: "Bonded cage (T1)", bays: 6, capacity: 48, blockedBays: "c-05, ,c-06" });

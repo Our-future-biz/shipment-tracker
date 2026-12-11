@@ -15,6 +15,11 @@ export const RECEIPT_EVENT = "positionReceived";
 export const RECEIPT_VOIDED_EVENT = "positionReceiptVoided";
 /** The outbox stamp of the shipment update a receipt owes, so its void can cancel it. */
 export const RECEIPT_STAMP = "receipt";
+/**
+ * The outbox stamp of the shipment update a typed "Received in warehouse" day owes (the desk's way to receive
+ * outbound cargo): a new typed day cancels what the old one still owed, and clearing it takes its day back.
+ */
+export const TYPED_DAY_STAMP = "typedDay";
 /** The condition that needs nothing more (TALLY_CONDITIONS on the web). */
 export const GOOD_CONDITION = "Good";
 export const MAX_RECEIPT_PIECES = 100_000;

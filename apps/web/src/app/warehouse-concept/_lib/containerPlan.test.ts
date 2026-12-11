@@ -31,6 +31,8 @@ const T = "2026-10-14T08:00:00.000Z";
 const mv = (over: Partial<M> = {}): M => ({
   id: "m1",
   visit: "příjem",
+  handling: "Export",
+  gateIn: T,
   expReceipt: T,
   impRelease: null,
   leftAt: null,
@@ -54,6 +56,9 @@ describe("who may be added", () => {
     expect(addBlocked(mv(), "Loading")).toBeNull();
     expect(addBlocked(mv({ visit: "výdej" }), "Loading")).toMatch(/Outbound/);
     expect(addBlocked(mv({ expReceipt: null }), "Loading")).toMatch(/Not received/);
+    // Domestic cargo's gate-in is its receipt (WC-1284).
+    expect(addBlocked(mv({ handling: "Domestic", expReceipt: null }), "Loading")).toBeNull();
+    expect(addBlocked(mv({ handling: "Domestic", expReceipt: null, gateIn: null }), "Loading")).toMatch(/Not received/);
     expect(addBlocked(mv({ leftAt: T }), "Loading")).toMatch(/left/);
     expect(addBlocked(mv({ openExceptions: 1 }), "Loading")).toMatch(/On hold/);
     expect(addBlocked(mv({ openExceptions: 1, overridden: true }), "Loading")).toBeNull();

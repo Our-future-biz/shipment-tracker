@@ -20,7 +20,8 @@ describe("issues", () => {
 
   it("summarises as the first issue and how many more", () => {
     expect(issueSummary([])).toBeNull();
-    expect(issueSummary([issue("vat_check_due", "warn", "VAT check due"), issue("missing_insurance", "block", "No insurance")])).toEqual({ first: "No insurance", more: 1 });
+    // TC-1020: the tooltip lists the blocking issue before the warning too.
+    expect(issueSummary([issue("vat_check_due", "warn", "VAT check due"), issue("missing_insurance", "block", "No insurance")])).toEqual({ first: "No insurance", more: 1, all: "No insurance · VAT check due" });
   });
 });
 

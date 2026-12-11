@@ -12,6 +12,7 @@ import { isUuid } from "../../../lib/uuid";
 import type { FileContent } from "../../../lib/fileContent";
 import type { AttachmentCustomsStatus, AttachmentFileLink, AttachmentItem } from "../interfaces/interfaces";
 import { shipmentService } from "./shipment.service";
+import { moduleUploader } from "../lib/moduleUploader";
 
 /** An attachment row as the API shows it: who uploaded and reviewed it by name (the e-mail for a user with none; mock test of 21 Nov) and the uploader's id, a download link, no storage key. */
 function toItem(row: ShipmentAttachmentRecord, names: Map<string, string>): AttachmentItem {
@@ -27,7 +28,7 @@ function toItem(row: ShipmentAttachmentRecord, names: Map<string, string>): Atta
     customsStatus: row.customsStatus,
     customsNote: row.customsNote,
     customsReviewedAt: isoOrNull(row.customsReviewedAt),
-    uploadedByName: row.uploadedById ? names.get(row.uploadedById) || "Unknown" : "Unknown",
+    uploadedByName: (row.uploadedById && names.get(row.uploadedById)) || moduleUploader(row.sourceRef) || "Unknown",
     // The id too: a name is no identity, so the page tells the user's own upload by it (mock test S19-175).
     uploadedById: row.uploadedById ?? null,
     customsReviewedByName: row.customsReviewedById ? names.get(row.customsReviewedById) || "Unknown" : "",

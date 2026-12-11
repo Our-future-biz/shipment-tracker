@@ -231,7 +231,7 @@ describe("LTL consignments", () => {
   it("stamp picked up after the order, delivered after the warehouse gate-out", () => {
     expect(consignmentActions(ltl("ORDERED"), null, false).pickedUp.allowed).toBe(true);
     expect(consignmentActions(ltl("ORDERED", { selfDelivered: true }), null, false).pickedUp.reason).toBe("The customer brings the goods to our warehouse");
-    expect(consignmentActions(ltl("AT_HUB"), null, false).delivered.reason).toBe("Waits for the warehouse gate-out");
+    expect(consignmentActions(ltl("AT_HUB"), null, false).delivered.reason).toBe("Waits for the goods to leave our warehouse: the gate-out, or the delivery run's departure");
     expect(consignmentActions(ltl("OUT_FOR_DELIVERY"), null, false).delivered.allowed).toBe(true);
     expect(consignmentActions(ltl("ON_LINEHAUL"), null, false).delivered.allowed).toBe(true);
     expect(consignmentActions(ltl("AT_HUB", { permissions: MANAGER }), null, false).cancel.reason).toMatch(/Picked up/);

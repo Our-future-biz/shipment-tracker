@@ -14,6 +14,7 @@ import {
   legKindsFor,
   ltlPromise,
   ltlStampRefusal,
+  leftOurWarehouse,
   ltlStatus,
   ltlTripStatus,
   neededBy,
@@ -38,8 +39,8 @@ const facts = (over: Partial<LtlFacts> = {}): LtlFacts => ({
   podReceivedAt: null,
   readyToBillAt: null,
   legs: [
-    { kind: "PICKUP", status: "OPEN", orderSent: false },
-    { kind: "DELIVERY", status: "OPEN", orderSent: false },
+    { kind: "PICKUP", status: "OPEN", orderSent: false, departed: false },
+    { kind: "DELIVERY", status: "OPEN", orderSent: false, departed: false },
   ],
   ...over,
 });
@@ -91,9 +92,9 @@ describe("legs of an LTL consignment", () => {
 describe("LTL consignment status", () => {
   it("walks BOOKED → PLANNED → ORDERED → PICKED_UP → AT_HUB → OUT_FOR_DELIVERY → DELIVERED → POD → READY_TO_BILL", () => {
     expect(ltlStatus(facts())).toBe("BOOKED");
-    const oneOpen = facts({ legs: [{ kind: "PICKUP", status: "PLANNED", orderSent: false }, { kind: "DELIVERY", status: "OPEN", orderSent: false }] });
+    const oneOpen = facts({ legs: [{ kind: "PICKUP", status: "PLANNED", orderSent: false, departed: false }, { kind: "DELIVERY", status: "OPEN", orderSent: false, departed: false }] });
     expect(ltlStatus(oneOpen)).toBe("BOOKED");
-    const planned = facts({ legs: [{ kind: "PICKUP", status: "PLANNED", orderSent: false }, { kind: "DELIVERY", status: "PLANNED", orderSent: false }] });
+    const planned = facts({ legs: [{ kind: "PICKUP", status: "PLANNED", orderSent: false, departed: false }, { kind: "DELIVERY", status: "PLANNED", orderSent: false, departed: false }] });
     expect(ltlStatus(planned)).toBe("PLANNED");
     const ordered = { ...planned, legs: [{ ...planned.legs[0]!, orderSent: true }, planned.legs[1]!] };
     expect(ltlStatus(ordered)).toBe("ORDERED");
@@ -110,17 +111,20 @@ describe("LTL consignment status", () => {
   it("goes ON_LINEHAUL at the gate-out when a line haul follows; a consignment brought by the customer goes PLANNED → AT_HUB", () => {
     const viaDepot = facts({
       legs: [
-        { kind: "PICKUP", status: "DONE", orderSent: true },
-        { kind: "LINEHAUL", status: "PLANNED", orderSent: false },
-        { kind: "DELIVERY", status: "PLANNED", orderSent: false },
+        { kind: "PICKUP", status: "DONE", orderSent: true, departed: false },
+        { kind: "LINEHAUL", status: "PLANNED", orderSent: false, departed: false },
+        { kind: "DELIVERY", status: "PLANNED", orderSent: false, departed: false },
       ],
       gateInAt: at("2026-10-15T14:00:00Z"),
       gateOutAt: at("2026-10-16T05:00:00Z"),
     });
     expect(ltlStatus(viaDepot)).toBe("ON_LINEHAUL");
-    const brought = facts({ legs: [{ kind: "DELIVERY", status: "PLANNED", orderSent: false }] });
+    const brought = facts({ legs: [{ kind: "DELIVERY", status: "PLANNED", orderSent: false, departed: false }] });
     expect(ltlStatus(brought)).toBe("PLANNED");
     expect(ltlStatus({ ...brought, gateInAt: at("2026-10-15T09:00:00Z") })).toBe("AT_HUB");
+    // The delivery run leaving our warehouse takes the goods out without a gate-out too.
+    const onRun = { ...brought, gateInAt: at("2026-10-15T09:00:00Z"), legs: [{ kind: "DELIVERY" as const, status: "PLANNED" as const, orderSent: true, departed: true }] };
+    expect(ltlStatus(onRun)).toBe("OUT_FOR_DELIVERY");
   });
 
   it("an LTL trip: DRAFT → ORDERED → CONFIRMED → IN_TRANSIT (departed) → DONE (arrived)", () => {
@@ -135,15 +139,33 @@ describe("LTL consignment status", () => {
   });
 
   it("stamps of an LTL consignment: no own confirmation, no pick-up when brought, delivery after the gate-in", () => {
-    const c = { cancelledAt: null, selfDelivered: false, gateInAt: null, deliveredAt: null };
+    const c = { cancelledAt: null, selfDelivered: false, lastMile: "OWN_RUN" as const, gateInAt: null, gateOutAt: null, deliveredAt: null };
     const opts = { hasPod: false, manager: false };
     expect(ltlStampRefusal("confirmed", c, [], opts)).toMatch(/trip's transport order/);
-    expect(ltlStampRefusal("pickedUp", c, [{ kind: "PICKUP", orderSent: false }], opts)).toMatch(/pick-up run's transport order/);
-    expect(ltlStampRefusal("pickedUp", c, [{ kind: "PICKUP", orderSent: true }], opts)).toBeNull();
+    expect(ltlStampRefusal("pickedUp", c, [{ kind: "PICKUP", orderSent: false, departed: false }], opts)).toMatch(/pick-up run's transport order/);
+    expect(ltlStampRefusal("pickedUp", c, [{ kind: "PICKUP", orderSent: true, departed: false }], opts)).toBeNull();
     expect(ltlStampRefusal("pickedUp", { ...c, selfDelivered: true }, [], opts)).toMatch(/customer brings/);
     expect(ltlStampRefusal("delivered", c, [], opts)).toMatch(/no gate-in/);
-    expect(ltlStampRefusal("delivered", { ...c, gateInAt: at("2026-10-15T08:00:00Z") }, [], opts)).toBeNull();
     expect(ltlStampRefusal("podReceived", { ...c, deliveredAt: at("2026-10-15T08:00:00Z") }, [], opts)).toMatch(/Upload the POD/);
+  });
+
+  // His decision: Delivered only once the goods left our warehouse, not at the gate-in alone.
+  it("delivers only goods that left our warehouse: the delivery run departed, or their gate-out", () => {
+    const opts = { hasPod: false, manager: false };
+    const gatedIn = { cancelledAt: null, selfDelivered: false, lastMile: "OWN_RUN" as const, gateInAt: at("2026-10-15T08:00:00Z"), gateOutAt: null, deliveredAt: null };
+    const run = (departed: boolean) => [{ kind: "PICKUP" as const, orderSent: true, departed: true }, { kind: "DELIVERY" as const, orderSent: true, departed }];
+    // At our warehouse: the pick-up run's departure does not count.
+    expect(ltlStampRefusal("delivered", gatedIn, run(false), opts)).toBe("The goods have not left our warehouse yet: stamp the delivery run's departure first");
+    expect(ltlStampRefusal("delivered", gatedIn, run(true), opts)).toBeNull();
+    expect(ltlStampRefusal("delivered", { ...gatedIn, gateOutAt: at("2026-10-16T06:00:00Z") }, run(false), opts)).toBeNull();
+    // A partner collecting at our warehouse: its hand-over is the gate-out.
+    const partner = { ...gatedIn, lastMile: "PARTNER" as const };
+    const partnerLegs = [{ kind: "DELIVERY" as const, orderSent: false, departed: false }];
+    expect(ltlStampRefusal("delivered", partner, partnerLegs, opts)).toBe("The goods have not left our warehouse yet: the delivery waits for their gate-out from our warehouse to the partner");
+    expect(ltlStampRefusal("delivered", { ...partner, gateOutAt: at("2026-10-16T06:00:00Z") }, partnerLegs, opts)).toBeNull();
+    // A partner at its own depot: the line haul's departure takes the goods out too.
+    expect(ltlStampRefusal("delivered", partner, [{ kind: "LINEHAUL", orderSent: true, departed: true }, ...partnerLegs], opts)).toBeNull();
+    expect(leftOurWarehouse({ gateOutAt: null }, [{ kind: "PICKUP", departed: true }])).toBe(false);
   });
 });
 

@@ -188,7 +188,7 @@ const onHold = (m: Pick<Movement, "openExceptions" | "overridden">) => m.openExc
  * outbound positions not received yet. A position is in at most one container.
  */
 export function addBlocked(
-  m: Pick<Movement, "visit" | "expReceipt" | "impRelease" | "leftAt" | "receivedAt" | "archivedAt" | "openExceptions" | "overridden" | "container">,
+  m: Pick<Movement, "visit" | "handling" | "gateIn" | "expReceipt" | "impRelease" | "leftAt" | "receivedAt" | "archivedAt" | "openExceptions" | "overridden" | "container">,
   direction: string,
   containerId?: string,
 ): string | null {
@@ -196,7 +196,8 @@ export function addBlocked(
   if (m.container) return m.container.id === containerId ? "Already in this container" : `In container ${m.container.number}`;
   if (containerKind(direction) === "export") {
     if (m.visit === "výdej") return "Outbound cargo — an export container is stuffed with inbound cargo";
-    if (!m.expReceipt) return "Not received in the warehouse yet";
+    // Domestic cargo has no receipt: its gate-in is the receipt (WC-1284).
+    if (!m.expReceipt && !(m.handling === "Domestic" && m.gateIn)) return "Not received in the warehouse yet";
     if (m.leftAt || m.impRelease) return "Already left the warehouse";
     if (onHold(m)) return "On hold — an open exception";
     return null;

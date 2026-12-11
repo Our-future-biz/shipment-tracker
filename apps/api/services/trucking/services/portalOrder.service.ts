@@ -7,7 +7,7 @@ import { legRepository } from "../repositories/leg.repository";
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
 import { listEvents } from "../repositories/event.repository";
 import type { TruckingConsignmentRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
-import type { FileDownload, LoadInput, StampKind, StopInput } from "../interfaces/interfaces";
+import type { FileDownload, LegKind, LoadInput, StampKind, StopInput } from "../interfaces/interfaces";
 import type { PortalOrder, PortalOrderItem, PortalOrderKind, PortalStop } from "../interfaces/portal.interfaces";
 import type { TruckingEventPayload } from "../schemas/truckingEvent.schema";
 import { isUuid } from "../../../lib/uuid";
@@ -71,7 +71,7 @@ const deliversAt = (o: Loaded) => o.kind === "FTL" || o.kind === "DELIVERY_RUN" 
  * What the haulier may do at a stop now, by the rules delivered() and pod() go by, so the portal
  * offers only what they take: nothing at a pick-up, at a line haul's drop at a depot or on a
  * rejected order; Delivered once, when the consignment may be stamped delivered (FTL after its
- * pick-up, groupage after our warehouse's gate-in); the POD once, once the order is confirmed (a
+ * pick-up, groupage once its goods passed our warehouse's gate-in and left it); the POD once, once the order is confirmed (a
  * partner delivery has nothing to confirm), when the stamps it proves may be set - an FTL POD
  * stamps the pick-up itself.
  */
@@ -80,8 +80,11 @@ function stopActions(o: Loaded, s: OrderStop, hasPod: boolean): Pick<PortalStop,
   const { c } = s;
   const trip = o.kind === "FTL" ? o.trip : null;
   const opts = { hasPod: false, manager: false };
-  // A groupage consignment's delivery waits for the gate-in only (its legs do not matter to it).
-  const deliverRefusal = c.scope === "LTL" ? ltlStampRefusal("delivered", c, [], opts) : stampRefusal("delivered", factsOf(c, trip), opts);
+  // A groupage consignment's delivery waits for the gate-in and for the goods leaving our warehouse: this run's
+  // departure (the order's legs are its trip's) or the gate-out - as consignmentService.stampRefusalOf asks on the stamp.
+  const run = o.trip && !o.trip.cancelledAt ? o.trip : null;
+  const legs = o.legs.filter((l) => l.consignmentId === c.id).map((l) => ({ kind: l.kind as LegKind, orderSent: !!run?.orderSentAt, departed: !!run?.departedAt }));
+  const deliverRefusal = c.scope === "LTL" ? ltlStampRefusal("delivered", c, legs, opts) : stampRefusal("delivered", factsOf(c, trip), opts);
   const podFirstRefusal = trip && !c.pickedUpAt ? stampRefusal("pickedUp", factsOf(c, trip), opts) : deliverRefusal;
   return {
     canDeliver: !c.deliveredAt && !deliverRefusal,

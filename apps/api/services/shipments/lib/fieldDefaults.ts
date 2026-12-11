@@ -161,3 +161,93 @@ export function statusForDirection(status: string | null | undefined, tradeDirec
   const step = match[1]!.trim();
   return `${SHARED_STEPS.includes(step) ? step : SHARED_STEPS[0]} [${tag}]`;
 }
+
+// The statuses a person sets on a shipment: the web's Shipment Status list (columnConfig DROPDOWN_OPTIONS), every
+// step on each side and Cancelled Shipment. Other values stored before (an old "active", Trucking's own) stay while
+// they are not changed; the app's own writes are not held to the list.
+export const SHIPMENT_STATUSES: readonly string[] = [
+  "Booking Confirmation Pending [IMP]",
+  "All Done - Waiting To Be Shipped [IMP]",
+  "Arrival Notice Sent - Waiting For Instructions [IMP]",
+  "Pre-Alert Received - Further Transport To Be Booked [IMP]",
+  "Booked For Further Transport [IMP]",
+  "Delivery Date Pending From Customer [IMP]",
+  "Customs Clearance Pending [IMP]",
+  "Billing [IMP]",
+  "Billed [IMP]",
+  "Booking Confirmation Pending [EXP]",
+  "Pick Up Date Pending From Customer [EXP]",
+  "All Done - Waiting To Be Shipped [EXP]",
+  "Loaded - Customs Clearance In Progress [EXP]",
+  "Pre-Alert Sent [EXP]",
+  "Billing [EXP]",
+  "Billed [EXP]",
+  "Booking Confirmation Pending [DOM]",
+  "All Done - Waiting To Be Shipped [DOM]",
+  "Billing [DOM]",
+  "Billed [DOM]",
+  CANCELLED_STATUS,
+];
+
+/** The Freight Modes of a shipment and a master job (the web's Freight Mode list); "" is none yet. */
+export const FREIGHT_MODES: readonly string[] = ["Air Freight", "Sea Freight", "Sea Break Bulk", "Rail Freight", "Road Freight"];
+
+/**
+ * A Freight Mode as stored: one of FREIGHT_MODES, also as a document or a quote words it ("Sea FCL", "SEA", "Air",
+ * "Ocean Freight" - read by its first word, as the web's modeWord does); "" for none; null for anything else.
+ */
+export function freightModeOf(sent: string): string | null {
+  const t = sent.trim();
+  if (!t) return "";
+  const listed = FREIGHT_MODES.find((m) => m.toLowerCase() === t.toLowerCase());
+  if (listed) return listed;
+  if (/^(sea\s+)?break\s*bulk$/i.test(t)) return "Sea Break Bulk";
+  const word = /^(sea|ocean|air|rail|road)\b/i.exec(t)?.[1]?.toLowerCase();
+  if (!word) return null;
+  return word === "ocean" || word === "sea" ? "Sea Freight" : `${word[0]!.toUpperCase()}${word.slice(1)} Freight`;
+}
+
+/**
+ * A person's write of a shipment's Status or a shipment's or master job's Freight Mode, held to the lists: the value
+ * to store (a Freight Mode in its listed spelling), or a refusal. One sent as it is stored is no change and goes on
+ * as it is, so a job keeping a value from before the lists (an old "active", "Sea FCL") is saved as before.
+ */
+export function listedChoice(field: "status" | "freightMode", sent: string, stored: string | null | undefined): { value: string } | { refusal: string } {
+  if (sent.trim() === (stored ?? "").trim()) return { value: sent };
+  if (field === "freightMode") {
+    const mode = freightModeOf(sent);
+    return mode === null ? { refusal: `Freight Mode must be one of ${FREIGHT_MODES.join(", ")}, or empty` } : { value: mode };
+  }
+  const status = SHIPMENT_STATUSES.find((s) => s === sent.trim());
+  return status ? { value: status } : { refusal: `"${sent.trim()}" is not a shipment status: pick one of the Shipment Status list` };
+}
+
+// The shipment's figures stored as numbers (Total Weight in tons, Total Volume, the Commercial Invoice Value), with
+// the most each column holds below 10^n.
+const NUMBER_FIELDS: Record<string, { label: string; digits: number }> = {
+  totalWeightTons: { label: "Total Weight", digits: 10 },
+  totalVolumeCbm: { label: "Total Volume", digits: 10 },
+  commercialInvoiceValue: { label: "Commercial Invoice Value", digits: 12 },
+};
+
+/**
+ * A shipment write's figures as they are stored, set on `data`: blank is none (null), a number is kept trimmed.
+ * Anything else ("1,5", "abc", one too large for its column) is refused - the reason is returned - instead of failing
+ * in the database with an error nobody can read (a 500).
+ */
+export function numberFieldsRefusal(data: Record<string, unknown>): string | null {
+  for (const [key, { label, digits }] of Object.entries(NUMBER_FIELDS)) {
+    const value = data[key];
+    if (typeof value !== "string") continue;
+    const t = value.trim();
+    if (!t) {
+      data[key] = null;
+      continue;
+    }
+    const n = Number(t);
+    if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(t) || !Number.isFinite(n)) return `${label} must be a number`;
+    if (Math.abs(n) >= 10 ** digits) return `${label} is too large`;
+    data[key] = t;
+  }
+  return null;
+}

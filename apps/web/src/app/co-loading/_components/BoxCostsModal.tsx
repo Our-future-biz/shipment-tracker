@@ -59,6 +59,15 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
   // Closing with figures typed and not saved asks once: the second try closes.
   const [leaving, setLeaving] = useState(false);
   const dirty = !same(lines, opened);
+  // A fresh read arriving while the dialog is open and nothing is typed (the one after a refused save, LP-280) is taken.
+  const storedKey = JSON.stringify(stored);
+  useEffect(() => {
+    if (!open || dirty) return;
+    setLines(JSON.parse(storedKey) as Line[]);
+    setOpened(JSON.parse(storedKey) as Line[]);
+    // Only a new read sets this off.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storedKey]);
   const close = () => {
     if (save.isPending) return;
     if (dirty && !leaving) return setLeaving(true);

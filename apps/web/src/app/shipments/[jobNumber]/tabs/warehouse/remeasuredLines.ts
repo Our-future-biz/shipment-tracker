@@ -96,6 +96,18 @@ export function unmeasuredReason(json: string | undefined): string | null {
 }
 
 /**
+ * What Cargo Details says of the remeasurement: its figures differ from the shipment's ("differs", Accept offered);
+ * a line is not measured in full (`unmeasured`, unmeasuredReason), so nothing can be said to match and Accept is
+ * shown greyed with the reason (S23-087: 5 colli without weight or height are no match of 5 colli weighed); they
+ * match ("matches"); or nothing to compare (null).
+ */
+export function remeasureVerdict(ship: CargoFigures, re: CargoFigures, unmeasured: string | null): "differs" | "unmeasured" | "matches" | null {
+  if (figuresDiffer(ship, re)) return "differs";
+  if (unmeasured) return "unmeasured";
+  return figuresCompared(ship, re) ? "matches" : null;
+}
+
+/**
  * Whether two saved texts hold the same remeasured lines - also saved with other spacing, key order
  * or a point tidied away: the lines an acceptance accepted are not accepted again.
  */

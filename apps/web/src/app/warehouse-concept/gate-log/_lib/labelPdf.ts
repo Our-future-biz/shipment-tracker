@@ -57,7 +57,8 @@ function drawLabel(doc: jsPDF, m: GateMovement, qr: string, piece?: { n: number;
     [TERMS.jobNo, m.jobNumber],
     [TERMS.direction, directionOf(m)],
     ["Operation", m.operationType],
-    [TERMS.pieces, m.colli ? `${num(m.colli)}${m.packing ? ` ${m.packing}` : ""}` : m.packing],
+    // No colli known: "-", not the packing alone (it read as a count of "Pallets").
+    [TERMS.pieces, m.colli ? `${num(m.colli)}${m.packing ? ` ${m.packing}` : ""}` : ""],
     [TERMS.weightKg, m.weightKg ? num(m.weightKg) : ""],
     [TERMS.volumeCbm, m.measureCbm ? num(m.measureCbm, 2) : ""],
     ["Commodity", m.commodity],

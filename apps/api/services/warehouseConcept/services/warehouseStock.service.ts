@@ -166,13 +166,17 @@ function stockLineFields(given: WarehouseStockLineInput) {
 
 // ---------- Zones ----------
 
-// A bay code is the zone and bay number, e.g. "A-04"; a location adds the level ("A-04-2").
-const bayOf = (location: string) => location.match(/^([A-Z]+-\d+)/)?.[1] ?? "";
+// A bay code is the zone and bay number, e.g. "A-04"; a location adds the level ("A-04-2"). Read after the
+// zone's own code, so a zone named with digits ("Z1", "2B") counts its bays too.
+const bayOf = (zone: string, location: string) => {
+  const bay = location.slice(zone.length + 1).match(/^\d+/)?.[0];
+  return bay ? `${zone}-${bay}` : "";
+};
 
 export function zoneItem(z: ZoneRow, lines: Pick<StockLineRow, "location">[]): WarehouseZoneItem {
   const { companyId: _c, deletedAt: _d, createdAt: _ca, updatedAt: _ua, ...fields } = z;
   const inZone = lines.filter((l) => l.location.startsWith(`${z.code}-`));
-  const usedBays = new Set(inZone.map((l) => bayOf(l.location)).filter(Boolean)).size;
+  const usedBays = new Set(inZone.map((l) => bayOf(z.code, l.location)).filter(Boolean)).size;
   // The capacity of a racked zone is its pallet positions, and a stock line records the position
   // it stands in (zone-bay-level), not how many places it takes: the pieces are whatever the cargo
   // is counted in (500 cartons on two pallets). So a position in use is a distinct location

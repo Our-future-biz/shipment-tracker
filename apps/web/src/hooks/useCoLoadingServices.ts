@@ -250,12 +250,17 @@ export function useSailingProfits(serviceId: string, enabled: boolean) {
 
 type BoxCostInput = { kind: string; amount: number | null; currency: string; note: string };
 
-/** Setting one container's box costs, or confirming its service's defaults as they are (`confirm`, Test Council S2-05). The earnings and the record of changes are read again. */
+/**
+ * Setting one container's box costs, or confirming its service's defaults as they are (`confirm`, Test Council S2-05).
+ * Whatever the answer, the earnings and the record of changes are read again: a save refused because another manager
+ * changed the costs meanwhile then shows their figures when the dialog opens again (LP-280), instead of refusing the
+ * same save until the page is reloaded.
+ */
 export function useSailingBoxCosts(id: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (costs: { containerNo: number; lines: BoxCostInput[]; expected: BoxCostInput[]; confirm?: boolean }) => api.shipments.coLoadingSailingBoxCostsSave(id, costs),
-    onSuccess: () => qc.invalidateQueries({ queryKey: sailingKey(id) }),
+    onSettled: () => qc.invalidateQueries({ queryKey: sailingKey(id) }),
   });
 }
 

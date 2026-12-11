@@ -172,7 +172,9 @@ class GateAdminService {
     const now = new Date();
     const at = now.toISOString();
     const by = await userName(userId);
-    const stampedBy = (k: StampKind) => [...m.events].reverse().find((e) => e.kind === k)?.by || "—";
+    const lastBy = (k: StampKind) => [...m.events].reverse().find((e) => e.kind === k)?.by;
+    // A gate-out stamped with the WH release writes no event of its own: whoever released stamped it (WC-0394).
+    const stampedBy = (k: StampKind) => lastBy(k) || (k !== kind ? lastBy(kind) : undefined) || "—";
     const events: GateEvent[] = cleared.map((k) => ({
       kind: "stampVoided",
       label: `${stampLabel(m, k)} voided`,

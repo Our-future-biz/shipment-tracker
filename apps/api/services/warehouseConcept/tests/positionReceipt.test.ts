@@ -76,7 +76,9 @@ describe("receipt of loose import cargo (Q19)", () => {
     const res = await positionReceiptService.record(id, c, user, "user", { pieces: 9, condition: "Good", location: "b-1" });
     expect(res.movement.storage.startSource).toBe("receipt");
     expect((await lineOf(c, id))[0]).toMatchObject({ pieces: 9, location: "B-1" });
-    await expect(gateMovementService.update(id, c, user, { loadInDate: "2026-01-02" })).rejects.toThrow(/set by the receipt — a manager moves it earlier \(with a reason\) or voids the receipt/);
+    // A plain typed day (no reason) on a received position comes from a page read before the receipt (S22-028).
+    await expect(gateMovementService.update(id, c, user, { loadInDate: "2026-01-02" })).rejects.toThrow(/The position changed meanwhile — reload and try again/);
+    await expect(gateMovementService.update(id, c, user, { loadInDate: "2026-01-02" }, "user", "", "came earlier")).rejects.toThrow(/set by the receipt — a manager moves it earlier \(with a reason\) or voids the receipt/);
     // Received: its gate-in is named "Pick-up truck in" (Q19).
     const truck = await gateMovementService.stamp(id, c, user, "gateIn");
     expect(truck.events.at(-1)).toMatchObject({ kind: "gateIn", label: "Pick-up truck in" });
@@ -142,6 +144,21 @@ describe("receipt of loose import cargo (Q19)", () => {
     await gateMovementService.update(id, c, user, { loadInDate: pragueDate(new Date()) });
     await gateMovementRepository.update(id, c, { gateIn: new Date() });
     expect((await gateMovementService.update(id, c, user, { loadInDate: "" }, "manager")).status).toBe("In Warehouse");
+  });
+
+  // Owner's decision (run 5): the typed day reaches the shipment as Warehouse Received, so a release request there is
+  // not refused as "not received in the warehouse yet".
+  it("sends a typed Received in warehouse day to the linked shipment; a cleared one is taken back", async () => {
+    const { c, id, shipmentId } = await loosePosition();
+    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
+    const day = pragueDate(new Date());
+    await gateMovementService.update(id, c, user, { loadInDate: day });
+    expect(shipmentUpdate).toHaveBeenCalledWith(expect.objectContaining({ shipmentId, warehouseReceivedDate: day }), expect.anything());
+    expect((await outboxOf(id)).map((r) => [r.kind, r.stamp, r.status])).toEqual([["received", "typedDay", "sent"]]);
+    const cleared = await gateMovementService.update(id, c, user, { loadInDate: "" }, "manager");
+    expect(cleared.events.some((e) => e.kind === "shipmentDayTakeBack")).toBe(true);
+    const { takeBackCalls } = await import("./shipmentFakes");
+    expect(takeBackCalls.filter((x) => x.shipmentId === shipmentId)).toEqual([{ shipmentId, which: "received", day }]);
   });
 
   // Review of step 7: a receipt never moves a typed received day later (storage given away, a manager's call).
@@ -256,7 +273,8 @@ describe("receipt of loose import cargo (Q19)", () => {
     const day = received.loadInDate;
     const earlier = pragueDate(new Date(Date.parse(`${day}T12:00:00Z`) - 2 * 86_400_000));
     await expect(gateMovementService.update(id, c, user, { loadInDate: earlier }, "user", "", "came on Monday")).rejects.toThrow(/a manager moves it earlier/);
-    await expect(gateMovementService.update(id, c, user, { loadInDate: earlier }, "manager")).rejects.toThrow(/Give a reason/);
+    await expect(gateMovementService.update(id, c, user, { loadInDate: earlier }, "manager", "", "x")).rejects.toThrow(/Give a reason/);
+    await expect(gateMovementService.update(id, c, user, { loadInDate: earlier }, "manager")).rejects.toThrow(/The position changed meanwhile/);
     await expect(gateMovementService.update(id, c, user, { loadInDate: "" }, "manager", "", "typo")).rejects.toThrow(/can't be cleared/);
     shipmentUpdate.mockClear();
     const moved = await gateMovementService.update(id, c, user, { loadInDate: earlier }, "manager", "", "came on Monday");
