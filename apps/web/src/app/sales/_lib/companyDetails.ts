@@ -47,9 +47,13 @@ export interface InvoiceIssuer {
 // of it per line, as typed in Sales Settings.
 export function companyDetailsFromIssuer(issuer: InvoiceIssuer): CompanyDetails {
   const town = [issuer.postalCode, issuer.city].map((part) => part.trim()).filter(Boolean).join(" ");
+  // The country alone names nobody: an empty invoicing profile still holds its default country, and a
+  // quote would then print "From: CZ" instead of saying it names nobody (SAL-0642). It is printed with
+  // anything else that is filled in.
+  const named = [issuer.companyName, issuer.street, town, issuer.ico, issuer.dic, issuer.phone, issuer.email, issuer.web].some((part) => part.trim());
   return asCompanyDetails({
     name: issuer.companyName,
-    address: [issuer.street.trim(), town, issuer.country.trim()].filter(Boolean).join("\n"),
+    address: [issuer.street.trim(), town, named ? issuer.country.trim() : ""].filter(Boolean).join("\n"),
     companyId: issuer.ico,
     vatId: issuer.dic,
     phone: issuer.phone,

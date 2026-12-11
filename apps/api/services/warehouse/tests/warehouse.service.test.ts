@@ -9,7 +9,7 @@ const tasks = vi.hoisted(() => ({
   createTruck: vi.fn(),
   softDeleteForShipment: vi.fn(),
 }));
-const sections = vi.hoisted(() => ({ findManyBySection: vi.fn(), findByShipmentAndSection: vi.fn(), upsert: vi.fn(),softDeleteForShipment: vi.fn(), patchKeys: vi.fn() }));
+const sections = vi.hoisted(() => ({ findManyBySection: vi.fn(), findByShipmentAndSection: vi.fn(), upsert: vi.fn(), upsertIfUnchanged: vi.fn(), softDeleteForShipment: vi.fn(), patchKeys: vi.fn() }));
 const shipments = vi.hoisted(() => ({ assertShipmentExists: vi.fn() }));
 const notice = vi.hoisted(() => ({ tellOperations: vi.fn() }));
 vi.mock("../repositories/warehouseTask.repository", () => ({ warehouseTaskRepository: tasks }));
@@ -69,6 +69,18 @@ describe("the switch-over's fence", () => {
     concept._internalSwitchedJobs.mockRejectedValue(new Error("down"));
     await warehouseService.upsertSection(SHIPMENT, "pickup", COMPANY, {});
     expect(sections.upsert).toHaveBeenCalledTimes(2);
+  });
+
+  it("saved with the version the page read, is refused when someone saved meanwhile (SHP-1307)", async () => {
+    sections.findByShipmentAndSection.mockResolvedValue({ id: "s1" });
+    concept._internalSwitchedJobs.mockResolvedValue({ shipmentIds: [], today: "2026-12-01" });
+    sections.upsertIfUnchanged.mockResolvedValueOnce(null);
+    await expect(warehouseService.upsertSection(SHIPMENT, "pickup", COMPANY, { pin: "1234" }, "2026-12-01T09:00:00.000Z")).rejects.toMatchObject({ code: "aborted" });
+    const at = new Date("2026-12-01T10:00:00Z");
+    sections.upsertIfUnchanged.mockResolvedValueOnce({ id: "s1", shipmentId: SHIPMENT, section: "pickup", data: { pin: "1234" }, createdAt: at, updatedAt: at });
+    await expect(warehouseService.upsertSection(SHIPMENT, "pickup", COMPANY, { pin: "1234" }, "")).resolves.toMatchObject({ updatedAt: at.toISOString() });
+    expect(sections.upsertIfUnchanged).toHaveBeenLastCalledWith(SHIPMENT, "pickup", COMPANY, { pin: "1234" }, "");
+    expect(sections.upsert).not.toHaveBeenCalled();
   });
 
   it("answers the company's switch for the screens, and Live when it can't be read", async () => {

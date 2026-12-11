@@ -18,6 +18,8 @@ interface ClaimCreateRequest extends ClaimChangeInput {
 interface ClaimUpdateRequest extends ClaimChangeInput {
   shipmentId: string;
   claimId: string;
+  /** The claim's updatedAt as the window showed it: a claim saved since is not written over (SHP-1141). */
+  expectedUpdatedAt?: string;
 }
 
 export const claimList = api(
@@ -34,8 +36,8 @@ export const claimCreate = api(
 
 export const claimUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/shipments/:shipmentId/claims/:claimId" },
-  async ({ claimId, shipmentId, ...input }: ClaimUpdateRequest): Promise<{ claim: ShipmentClaimView }> => ({
-    claim: await claimService.update(actor(), shipmentId, claimId, input),
+  async ({ claimId, shipmentId, expectedUpdatedAt, ...input }: ClaimUpdateRequest): Promise<{ claim: ShipmentClaimView }> => ({
+    claim: await claimService.update(actor(), shipmentId, claimId, input, expectedUpdatedAt),
   }),
 );
 

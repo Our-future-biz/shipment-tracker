@@ -8,6 +8,8 @@ interface WarehouseSectionUpsertRequest {
   /** "job" | "customs" | "pickup" | "invoicing" */
   section: string;
   data: unknown;
+  /** The section's updatedAt as the page read it ("" = never saved): a section saved since is not written over (SHP-1307). */
+  expectedUpdatedAt?: string;
 }
 
 interface WarehouseSectionUpsertResponse {
@@ -17,6 +19,6 @@ interface WarehouseSectionUpsertResponse {
 export const warehouseSectionUpsert = api(
   { expose: true, auth: true, method: "PUT", path: "/warehouse/sections/:shipmentId/:section" },
   async (req: WarehouseSectionUpsertRequest): Promise<WarehouseSectionUpsertResponse> => {
-    return { section: await warehouseService.upsertSection(req.shipmentId, req.section, getAuthData()!.companyID, req.data) };
+    return { section: await warehouseService.upsertSection(req.shipmentId, req.section, getAuthData()!.companyID, req.data, req.expectedUpdatedAt) };
   },
 );

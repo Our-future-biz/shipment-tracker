@@ -23,7 +23,8 @@ const WHAT: Readonly<Record<string, string>> = {
   shipment: "Shipment",
   deleted: "Deleted",
   road_price: "Priced from tariff",
-  margin_approval: "Margin approved",
+  // The ask, the answer and a withdrawal alike: the line's detail says which (not all "approved").
+  margin_approval: "Margin approval",
   warehouse_inquiry: "Warehouse",
 };
 

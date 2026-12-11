@@ -11,10 +11,10 @@ import { historyRows } from "./historyRows";
 // first - the field, what it was and what it became, who changed it and when (Prague time). 50 a page;
 // "Load older" reads the page before. The server holds the tab to managers too.
 
-/** A value, cut with "…" after two lines where its column ends; the whole of it in its title. */
+/** A value, cut with "…" after two lines where its column ends; the whole of it in its title. No "block": it undoes the cut (SHP-1000). */
 function Value({ text }: { text: string }) {
   return text ? (
-    <span className="block line-clamp-2 whitespace-pre-line break-words text-slate-900" title={text}>
+    <span className="line-clamp-2 whitespace-pre-line break-words text-slate-900" title={text}>
       {text}
     </span>
   ) : (

@@ -39,7 +39,7 @@ describe("historyRows", () => {
         { kind: "toString", at },
       ],
     } as unknown as SalesQuoteData;
-    expect(historyRows(data).map((row) => row.what)).toEqual(["toString", "Deleted", "Warehouse", "Margin approved", "Priced from tariff", "Followed up"]);
+    expect(historyRows(data).map((row) => row.what)).toEqual(["toString", "Deleted", "Warehouse", "Margin approval", "Priced from tariff", "Followed up"]);
   });
 
   it("is empty for a quote with no history, and skips what is no line", () => {

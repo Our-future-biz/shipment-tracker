@@ -26,7 +26,7 @@ Every service registers a guard that runs before each endpoint the web can call.
 
 | Service | Database | Guards (middlewares) | Endpoints (exposed / internal) | Tables | Migrations |
 |---|---|---|---|---|---|
-| `auth` | `auth` | `warehouseRoleGuard` | 45 / 6 | 13 | 1 |
+| `auth` | `auth` | `warehouseRoleGuard`, `badIdGuard` | 45 / 6 | 13 | 1 |
 | `automation` | `automation` | `warehouseRoleGuard` | 2 / 0 | 1 | 1 |
 | `customers` | `customers` | `warehouseRoleGuard`, `badIdGuard` | 69 / 17 | 15 | 1 |
 | `extraction` | — | `warehouseRoleGuard` | 12 / 0 | 0 | 0 |
@@ -36,7 +36,7 @@ Every service registers a guard that runs before each endpoint the web can call.
 | `loadingPlanner` | `loadingPlanner` | `warehouseRoleGuard` | 8 / 1 | 2 | 1 |
 | `quotes` | `quotes` | `warehouseRoleGuard` | 39 / 11 | 8 | 1 |
 | `sales` | `sales` | `warehouseRoleGuard` | 19 / 0 | 3 | 1 |
-| `shipments` | `shipments` | `warehouseRoleGuard` | 188 / 52 | 42 | 1 |
+| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 188 / 52 | 42 | 1 |
 | `tariffs` | `tariffs` | `warehouseRoleGuard` | 39 / 2 | 10 | 1 |
 | `trucking` | `trucking` | `warehouseRoleGuard`, `truckingConceptGuard` | 132 / 17 | 32 | 3 |
 | `warehouse` | `warehouse_basic` | `warehouseRoleGuard` | 12 / 1 | 2 | 1 |

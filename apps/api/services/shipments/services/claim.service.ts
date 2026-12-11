@@ -83,6 +83,7 @@ export function claimView(r: ShipmentClaimRecord, deadlines = NO_DEADLINES): Shi
     amount: r.amount,
     noticeDate: r.noticeDate,
     createdAt: iso(r.createdAt),
+    updatedAt: iso(r.updatedAt),
     supplierInvoiceId: r.supplierInvoiceId,
     claimAmount: r.claimAmount,
     claimCurrency: r.claimCurrency,
@@ -343,7 +344,7 @@ class ClaimService {
     return claimView(row, this.deadlines(shipment, limits));
   }
 
-  async update(actor: Actor, shipmentId: string, id: string, input: ClaimChangeInput): Promise<ShipmentClaimView> {
+  async update(actor: Actor, shipmentId: string, id: string, input: ClaimChangeInput, expectedUpdatedAt?: string): Promise<ShipmentClaimView> {
     const parts = checked(input);
     // A deleted shipment's claims are not shown, so they are not changed either (nor its Claim field).
     const shipment = await liveShipment(shipmentId, actor.companyID);
@@ -372,6 +373,8 @@ class ClaimService {
       const locked = await shipmentClaimRepository.findClaim(existing.id, shipmentId, actor.companyID, tx, true);
       if (!locked) throw APIError.notFound("Claim not found");
       if (locked.status !== existing.status || locked.ownerUserId !== existing.ownerUserId) throw APIError.aborted(CLAIM_CHANGED_MEANWHILE);
+      // A window opened before a colleague's save sends what it saw: its save is refused, not written over theirs (SHP-1141).
+      if (expectedUpdatedAt && iso(locked.updatedAt) !== expectedUpdatedAt) throw APIError.aborted(CLAIM_CHANGED_MEANWHILE);
       // S7-02 judged again on the row as it is under the lock (Review 3): an amount a manager changed in the same
       // moment is not written over by a user's save that sent the old amount "as it is".
       if (locked.truckingExceptionId && !isDetailsManager(actor.role) && changesClaimDecision(locked, data)) throw APIError.permissionDenied(TRUCKING_CLAIM_REFUSAL);

@@ -21,6 +21,12 @@ export const Providers = ({ children }: ProvidersProps) => {
         refetchOnWindowFocus: false,
         retry: 1,
       },
+      // A save made with the network off is tried at once and fails with its error, instead of waiting
+      // unseen until the network is back: nothing looks saved (a PIN "Locked", a sent message) that is
+      // not, and a second click does not queue a copy (SHP-0944, SHP-1299).
+      mutations: {
+        networkMode: "always",
+      },
     },
   }));
 

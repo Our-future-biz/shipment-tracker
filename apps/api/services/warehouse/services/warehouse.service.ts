@@ -82,6 +82,7 @@ const JOB_KEYS: Record<string, number> = {
   house_bl_figures: 2_000,
 };
 const KEYED_SECTIONS: readonly string[] = ["job"];
+export const SECTION_SAVED_MEANWHILE = "Someone else saved these details meanwhile: they are shown again. Make your change once more";
 const MAX_KEYS_PER_SAVE = 10;
 const MAX_REMEASURE_ROWS = 200;
 const FIELD_LABELS: Record<string, string> = {
@@ -373,13 +374,17 @@ class WarehouseService {
 
   // A whole-section save (Pick-up). Shipment Details is saved field by field (patchSection): a
   // whole save of it from a page opened before would take back what others saved since.
-  async upsertSection(shipmentId: string, section: string, companyId: string, data: unknown): Promise<WarehouseSectionItem> {
+  async upsertSection(shipmentId: string, section: string, companyId: string, data: unknown, expectedUpdatedAt?: string): Promise<WarehouseSectionItem> {
     const known = toSection(section);
     if (KEYED_SECTIONS.includes(known)) throw APIError.failedPrecondition("Shipment Details are saved field by field — reload the page and save again");
     await this.assertNotSwitched(shipmentId);
     const existing = await warehouseSectionRepository.findByShipmentAndSection(shipmentId, known, companyId);
     if (!existing) await assertShipmentExists(shipmentId);
-    return toSectionItem(await warehouseSectionRepository.upsert(shipmentId, known, companyId, data));
+    if (expectedUpdatedAt === undefined) return toSectionItem(await warehouseSectionRepository.upsert(shipmentId, known, companyId, data));
+    // A save from a page that has not seen a colleague's save is refused, not written over it (SHP-1307).
+    const row = await warehouseSectionRepository.upsertIfUnchanged(shipmentId, known, companyId, data, expectedUpdatedAt);
+    if (!row) throw APIError.aborted(SECTION_SAVED_MEANWHILE);
+    return toSectionItem(row);
   }
 
   /** Saves only the listed fields of a section (Shipment Details); a field changed since the client read it is refused. */

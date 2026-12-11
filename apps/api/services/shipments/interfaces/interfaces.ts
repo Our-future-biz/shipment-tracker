@@ -2167,6 +2167,8 @@ export interface ShipmentClaimView {
   /** The day the supplier (cost) or the carrier (cargo: "carrier notified on") was given notice; null when not yet. */
   noticeDate: string | null;
   createdAt: string;
+  /** When it was last saved: sent back as `expectedUpdatedAt`, so a save from an old window is refused. */
+  updatedAt: string;
   /** Of a claim on costs: the supplier invoice it is raised against; null when none. */
   supplierInvoiceId: string | null;
   /** The amount claimed as a decimal ("120.50"), of either kind; null when not given. */

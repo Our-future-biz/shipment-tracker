@@ -36,7 +36,7 @@ vi.mock("../../../../lib/companyUsers", () => lookup);
 
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import { GENERAL_PRACTICE, TIME_LIMITS_OFF } from "../../lib/claimTimeLimits";
-import { CLAIM_DELETE_REFUSAL, CLAIM_EDIT_REFUSAL, CARGO_ONLY_REFUSAL, COST_ONLY_REFUSAL, OWNER_NOT_A_USER, claimService } from "../../services/claim.service";
+import { CLAIM_DELETE_REFUSAL, CLAIM_EDIT_REFUSAL, CARGO_ONLY_REFUSAL, CLAIM_CHANGED_MEANWHILE, COST_ONLY_REFUSAL, OWNER_NOT_A_USER, claimService } from "../../services/claim.service";
 import { TRUCKING_CLAIM_REFUSAL } from "../../lib/costClaim";
 
 const SHIPMENT = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
@@ -60,6 +60,7 @@ const claim = {
   amount: "",
   noticeDate: null,
   createdAt: new Date("2026-11-06T09:00:00Z"),
+  updatedAt: new Date("2026-11-06T09:00:00Z"),
   supplierInvoiceId: null,
   claimAmount: null,
   claimCurrency: "",
@@ -225,6 +226,12 @@ describe("a claim", () => {
   it("changed meanwhile by somebody else is not written over", async () => {
     claims.findClaim.mockResolvedValueOnce(claim).mockResolvedValueOnce({ ...claim, status: "notified", noticeDate: "2026-11-11" });
     await expect(claimService.update(operator, SHIPMENT, CLAIM, { status: "withdrawn" })).rejects.toMatchObject({ code: "aborted" });
+    expect(claims.updateClaim).not.toHaveBeenCalled();
+  });
+
+  it("saved from a window opened before a colleague's save is refused, not written over it (SHP-1141)", async () => {
+    claims.findClaim.mockResolvedValueOnce(claim).mockResolvedValueOnce({ ...claim, note: "theirs", updatedAt: new Date("2026-11-07T10:00:00Z") });
+    await expect(claimService.update(operator, SHIPMENT, CLAIM, { note: "mine" }, "2026-11-06T09:00:00.000Z")).rejects.toMatchObject({ code: "aborted", message: CLAIM_CHANGED_MEANWHILE });
     expect(claims.updateClaim).not.toHaveBeenCalled();
   });
 });

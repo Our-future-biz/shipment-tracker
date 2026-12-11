@@ -282,12 +282,13 @@ export function reeferMissing(data: Pick<SalesQuoteData, "serviceType" | "contai
   return null;
 }
 
-// A quote's containers in one phrase, "2× 40' HC, 1× 20' GP" - the shipment's own summary of its
-// boxes. Lines of one type are counted together; a line of no type or no quantity says nothing.
+// A quote's containers in one phrase, "2× 40' HC, 1× 20' DC" - the shipment's own summary of its
+// boxes. Lines of one type are counted together; a line of no type or no quantity says nothing. An old
+// "GP" box is named as the dictionary names it now, as its row is (SAL-0289), and counted with the "DC" ones.
 export function fmtEquipment(lines: QuoteContainerLine[]): string {
   const counts = new Map<string, number>();
   for (const line of lines) {
-    const type = (line.type ?? "").trim();
+    const type = containerType(line.type);
     const qty = Number(line.qty) || 0;
     if (type && qty > 0) counts.set(type, (counts.get(type) ?? 0) + qty);
   }
@@ -317,7 +318,7 @@ export function computeCargo(data: SalesQuoteData) {
     totalPackages,
     totalContainers,
     teu,
-    /** The containers in one phrase, "2× 40' HC, 1× 20' GP"; empty without container lines. */
+    /** The containers in one phrase, "2× 40' HC, 1× 20' DC" (an old GP box reads DC); empty without container lines. */
     equipment: fmtEquipment(boxes),
     grossWeight: Math.round(grossWeight * 100) / 100,
     cbm: Math.round(cbm * 1000) / 1000,

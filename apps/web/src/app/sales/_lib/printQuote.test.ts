@@ -98,6 +98,12 @@ describe("who a quote is from", () => {
     expect(quoteSender(stored(), { profile: undefined, isLoading: false })).toEqual(stored());
     expect(quoteSender({ status: "error", details: asCompanyDetails({}) }, { profile: issuer, isLoading: false }).status).toBe("error");
   });
+
+  it("takes a profile that holds only its default country for nobody, and prints the country beside a name (SAL-0642)", () => {
+    const empty = { ...issuer, companyName: "", street: "", city: "", postalCode: "", country: "CZ", ico: "", dic: "" };
+    expect(quoteSender(stored(), { profile: empty, isLoading: false })).toEqual(stored());
+    expect(quoteSender(stored(), { profile: { ...empty, companyName: "TEST Spedice s.r.o." }, isLoading: false }).details).toMatchObject({ name: "TEST Spedice s.r.o.", address: "CZ" });
+  });
 });
 
 describe("a selling line on the customer document", () => {

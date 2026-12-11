@@ -343,8 +343,16 @@ describe("a proposed date", () => {
   });
 
   it("can't be confirmed once it isn't waiting", async () => {
-    events.getLive.mockResolvedValue({ ...proposal, effect: "applied" });
+    events.getLive.mockResolvedValue({ ...proposal, effect: "none" });
     await expect(trackingService.confirm("s1", "e1", ACTOR)).rejects.toThrow("isn't waiting");
+  });
+
+  it("decided meanwhile, is told as already decided (SHP-0745)", async () => {
+    for (const effect of ["applied", "dismissed"]) {
+      events.getLive.mockResolvedValue({ ...proposal, effect });
+      await expect(trackingService.dismiss("s1", "e1", ACTOR)).rejects.toThrow("already been decided");
+      await expect(trackingService.confirm("s1", "e1", ACTOR)).rejects.toThrow("already been decided");
+    }
   });
 });
 

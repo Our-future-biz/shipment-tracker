@@ -37,6 +37,16 @@ export const TICK_NOTICES: Readonly<Record<string, NoticeKind>> = {
   exp_bl_provided: "bl_provided",
 };
 
+/**
+ * The tick a notice writes when none is named: told from Tracking, it ticks the same task its tick on the
+ * checklist would have (SHP-1819) - the job's own direction's one only (imp_ on an import, exp_ on an export).
+ */
+export function noticeTaskOf(tradeDirection: string | null | undefined, kind: NoticeKind): string | undefined {
+  const prefix = (tradeDirection ?? "").trim().toLowerCase() === "export" ? "exp_" : (tradeDirection ?? "").trim().toLowerCase() === "import" ? "imp_" : null;
+  if (!prefix) return undefined;
+  return Object.keys(TICK_NOTICES).find((key) => key.startsWith(prefix) && TICK_NOTICES[key] === kind);
+}
+
 /** The dates a notice keeps a copy of, as the shipment holds them now. */
 export function datesToTell(s: Pick<ShipmentRecord, "estimatedArrival" | "etaWarehouse" | "plannedDeliveryDate">) {
   return { etaPod: s.estimatedArrival, etaWarehouse: s.etaWarehouse, plannedDelivery: s.plannedDeliveryDate };

@@ -111,3 +111,12 @@ describe("the documents that stand for each required type", () => {
     expect(receivedDocumentsByType([file("", "")]).size).toBe(0);
   });
 });
+
+describe("guessDocumentType: an underscore parts a word (SHP-0891, 0900, 1019)", () => {
+  it.each([
+    ["CMR_88.pdf", "CMR / POD"],
+    ["MBL_910.pdf", "Bill of Lading"],
+    ["scan_pod_2.pdf", "CMR / POD"],
+    ["co2_report.pdf", ""],
+  ])("%s", (name, type) => expect(guessDocumentType(name)).toBe(type));
+});

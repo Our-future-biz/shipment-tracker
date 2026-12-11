@@ -9,8 +9,12 @@ import { CopyButton } from "@/components/CopyButton";
 import { InfoRow } from "@/components/InfoRow";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import { api, apiErrorMessage } from "@/lib/api";
-import { businessDateTime, formatDate } from "@/lib/date";
+import { addDays, businessDateTime, businessToday, formatDate } from "@/lib/date";
+import { isCancelled } from "@/lib/enums";
 import { HINT, REF } from "@/styles/ui";
+
+/** The link opens until this many days after delivery (the server's LINK_DAYS_AFTER_DELIVERY). */
+const LINK_DAYS_AFTER_DELIVERY = 30;
 
 /** The customer's read-only link: made, replaced or stopped here. The address can be shown only once. */
 export function CustomerLinkModal({ shipment, onClose }: { shipment: ShipmentItem; onClose: () => void }) {
@@ -49,8 +53,10 @@ export function CustomerLinkModal({ shipment, onClose }: { shipment: ShipmentIte
 
   const link = data?.link ?? null;
   const busy = create.isPending || revoke.isPending;
-  // The server makes no link for a cancelled job or one delivered more than 30 days ago.
-  const closed = link?.open === false;
+  // The server makes no link for a cancelled job or one delivered more than 30 days ago - told here even
+  // while the job has no link yet, so no button is offered only to be refused (SHP-1876).
+  const delivery = shipment.actualDeliveryDate?.slice(0, 10) ?? "";
+  const closed = link ? link.open === false : isCancelled(shipment.status) || (!!delivery && businessToday() > addDays(delivery, LINK_DAYS_AFTER_DELIVERY));
 
   return (
     <AppModal

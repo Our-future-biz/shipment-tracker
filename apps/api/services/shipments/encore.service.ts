@@ -1,5 +1,6 @@
 import { Service } from "encore.dev/service";
 import { warehouseRoleGuard } from "../../lib/warehouseRoleGuard";
+import { badIdGuard } from "../../lib/badIdGuard";
 import { appMeta } from "encore.dev";
 import { configureAppEnvironment } from "../../lib/appUrl";
 
@@ -9,4 +10,5 @@ import { configureAppEnvironment } from "../../lib/appUrl";
 configureAppEnvironment(appMeta().environment);
 
 // A warehouse account (role "warehouse") works in Warehouse Concept only: lib/warehouseRole.
-export default new Service("shipments", { middlewares: [warehouseRoleGuard] });
+// An id in an address that is not a record's id is answered "not found", not a server error: lib/badIdGuard.
+export default new Service("shipments", { middlewares: [warehouseRoleGuard, badIdGuard] });

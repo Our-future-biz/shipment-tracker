@@ -972,7 +972,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                     />
                   </td>
                   <td className={CELL}>
-                    <VendorCell row={r} locked={realLocked} className={real} onSave={(change, onFailed) => updateBuy.mutate({ id: r.id, ...change }, { onError: onFailed })} />
+                    <VendorCell row={r} locked={realLocked} paid={invoicePaid} className={real} onSave={(change, onFailed) => updateBuy.mutate({ id: r.id, ...change }, { onError: onFailed })} />
                   </td>
                   {/* Estimated */}
                   <td className={CELL}>
@@ -1812,6 +1812,8 @@ interface VendorCellProps {
   row: BuyingRow;
   /** A locked row: the field reads as text until the row is opened. */
   locked: boolean;
+  /** On a supplier invoice marked paid: the vendor stays as paid, and the field takes no typing (SHP-0534). */
+  paid: boolean;
   className: string;
   /** `onFailed` is called when the save is refused. */
   onSave: (change: { vendor: string; supplierCustomerId: string }, onFailed: () => void) => void;
@@ -1821,7 +1823,7 @@ const sameSupplier = (a: SupplierValue, b: SupplierValue) => a.name === b.name &
 
 // The vendor of a buying row: a supplier picked from the Customer Database (saved at once, linked, with
 // its stars) or a name typed (saved when the field is left, unlinked), as the other fields save on blur.
-function VendorCell({ row, locked, className, onSave }: VendorCellProps) {
+function VendorCell({ row, locked, paid, className, onSave }: VendorCellProps) {
   const stored: SupplierValue = { name: row.vendor, supplierCustomerId: row.supplierCustomerId };
   const [value, setValue] = useState<SupplierValue>(stored);
   // What the field holds now, for the blur that follows a pick before the state has caught up.
@@ -1853,6 +1855,8 @@ function VendorCell({ row, locked, className, onSave }: VendorCellProps) {
       value={value}
       className={className}
       plain={locked}
+      readOnly={paid}
+      readOnlyReason="On a supplier invoice marked paid: the vendor stays as paid until the payment is taken back on Finance → Accounts Payable"
       ariaLabel="Vendor"
       placeholder="—"
       onChange={(next) => {

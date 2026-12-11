@@ -130,6 +130,8 @@ const isRepeat = (e: ShipmentTrackingEventRecord, r: RecordedFact) =>
   e.effectField === r.effectField &&
   e.effectValue === r.effectValue;
 
+const PROPOSAL_DECIDED = "This date has already been decided: it was confirmed or turned down meanwhile";
+
 class TrackingService {
   /** The shipment's Tracking tab: read from what it already holds. */
   async get(shipmentId: string, actor: TrackingActor, now = new Date()): Promise<ShipmentTracking> {
@@ -442,7 +444,7 @@ class TrackingService {
   // Stores the decision on a proposed date while it is still waiting; refused once somebody else's came first.
   private async decide(eventId: string, actor: TrackingActor, effect: "applied" | "dismissed"): Promise<void> {
     const decided = await shipmentTrackingEventRepository.decideProposal(eventId, actor.companyID, { effect, decidedById: actor.userID, decidedAt: new Date() });
-    if (!decided) throw APIError.failedPrecondition("This date has already been decided: it was confirmed or turned down meanwhile");
+    if (!decided) throw APIError.failedPrecondition(PROPOSAL_DECIDED);
   }
 
   /** Closes an exception by hand. */
@@ -495,6 +497,8 @@ class TrackingService {
 
   private async proposal(shipmentId: string, eventId: string, actor: TrackingActor) {
     const found = await this.event(shipmentId, eventId, actor.companyID);
+    // One decided meanwhile (a page that still shows it waiting) is told as such, not as never proposed (SHP-0745).
+    if (found.event.effect === "applied" || found.event.effect === "dismissed") throw APIError.failedPrecondition(PROPOSAL_DECIDED);
     if (found.event.effect !== "proposed") throw APIError.failedPrecondition("This date isn't waiting to be confirmed");
     if (!(await shipmentService.mayChangeDetails(found.shipment, actor.userID, actor.role))) throw APIError.permissionDenied(DETAILS_REFUSAL);
     return found;

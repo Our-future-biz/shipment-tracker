@@ -15,7 +15,7 @@ import {
   TICK_EVENTS,
   TRACKING_KINDS,
 } from "../lib/trackingEvents";
-import { TICK_NOTICES } from "../lib/customerNotice";
+import { TICK_NOTICES, noticeTaskOf } from "../lib/customerNotice";
 import type { ShipmentRecord } from "../schemas/shipment.schema";
 
 const sea = { tradeDirection: "Import", freightMode: "Sea Freight" };
@@ -254,5 +254,19 @@ describe("by freight mode", () => {
     expect(kinds("Air Freight")).not.toContain("empty_returned");
     expect(kinds("Sea Freight")).toContain("empty_returned");
     expect(recordableKinds(job("Air Freight"), true).find((k) => k.kind === "loaded")?.label).toBe("Loaded on the flight");
+  });
+});
+
+describe("noticeTaskOf: a notice told from Tracking ticks its task (SHP-1819)", () => {
+  it("ticks the job's own direction's task", () => {
+    expect(noticeTaskOf("Import", "arrival_notice")).toBe("imp_arrival_notice");
+    expect(noticeTaskOf("Export", "draft_sent")).toBe("exp_draft_sent");
+    expect(noticeTaskOf("Export", "bl_provided")).toBe("exp_bl_provided");
+  });
+  it("ticks nothing of the other direction, or with no task", () => {
+    expect(noticeTaskOf("Export", "arrival_notice")).toBeUndefined();
+    expect(noticeTaskOf("Import", "draft_sent")).toBeUndefined();
+    expect(noticeTaskOf("", "arrival_notice")).toBeUndefined();
+    expect(noticeTaskOf("Import", "eta_change")).toBeUndefined();
   });
 });

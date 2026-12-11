@@ -9833,6 +9833,11 @@ export namespace controllers {
          * Cargo only: a 3-letter code; "" clears it.
          */
         settledCurrency?: string
+
+        /**
+         * The claim's updatedAt as the window showed it: a claim saved since is not written over (SHP-1141).
+         */
+        expectedUpdatedAt?: string
     }
 
     export interface CoLoadingSailingCreateRequest {
@@ -16933,6 +16938,10 @@ export namespace controllers {
 
     export interface WarehouseSectionUpsertRequest {
         data: any
+        /**
+         * The section's updatedAt as the page read it ("" = never saved): a section saved since is not written over (SHP-1307).
+         */
+        expectedUpdatedAt?: string
     }
 
     export interface WarehouseSectionUpsertResponse {
@@ -30107,6 +30116,11 @@ export namespace interfaces {
         noticeDate: string | null
 
         createdAt: string
+
+        /**
+         * When it was last saved: sent back as `expectedUpdatedAt`, so a save from an old window is refused.
+         */
+        updatedAt: string
         /**
          * Of a claim on costs: the supplier invoice it is raised against; null when none.
          */

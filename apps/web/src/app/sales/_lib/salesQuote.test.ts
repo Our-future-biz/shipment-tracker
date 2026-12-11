@@ -125,7 +125,7 @@ describe("computeCargo", () => {
       weight: 999,
       cbm: 100,
     });
-    expect(cargo).toMatchObject({ totalContainers: 3, teu: 5, equipment: "2× 40' HC, 1× 20' GP", grossWeight: 36000, weightFromLines: true, weightFromContainers: true, cbm: 100 });
+    expect(cargo).toMatchObject({ totalContainers: 3, teu: 5, equipment: "2× 40' HC, 1× 20' DC", grossWeight: 36000, weightFromLines: true, weightFromContainers: true, cbm: 100 });
   });
 
   it("takes the typed total of a full-container quote whose boxes declare no weight", () => {

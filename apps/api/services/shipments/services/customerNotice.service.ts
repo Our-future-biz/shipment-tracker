@@ -1,7 +1,7 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { customers } from "~encore/clients";
-import { LOGGED_NOTICE_KINDS, NOTICE_KINDS, TICK_NOTICES, communicationLogText, datesToTell, isNoticeChannel, isNoticeKind, noteTypeOf, type NoticeChannel, type NoticeKind } from "../lib/customerNotice";
+import { LOGGED_NOTICE_KINDS, NOTICE_KINDS, TICK_NOTICES, noticeTaskOf, communicationLogText, datesToTell, isNoticeChannel, isNoticeKind, noteTypeOf, type NoticeChannel, type NoticeKind } from "../lib/customerNotice";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentCustomerNoticeRepository } from "../repositories/shipmentCustomerNotice.repository";
 import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
@@ -42,7 +42,8 @@ class CustomerNoticeService {
       ...datesToTell(shipment),
       toldById: userId,
     });
-    if (input.taskKey) await shipmentTaskRepository.upsert(shipmentId, companyId, input.taskKey, true, userId);
+    const taskKey = input.taskKey ?? noticeTaskOf(shipment.tradeDirection, input.kind);
+    if (taskKey) await shipmentTaskRepository.upsert(shipmentId, companyId, taskKey, true, userId);
     await this.logWithCustomer(shipment, input.kind, input.channel, toldTo);
     return row;
   }

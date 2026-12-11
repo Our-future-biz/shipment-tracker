@@ -25,10 +25,21 @@ export function useWarehouseSection(shipmentId: string, section: string) {
     enabled: !!shipmentId,
   });
 
-  // Whole-section save: Pick-up only. Shipment Details ("job") is saved field by field.
+  // Whole-section save: Pick-up only. Shipment Details ("job") is saved field by field. Sent with
+  // `expectedUpdatedAt` (the version this page shows, "" when never saved), a section someone else saved
+  // meanwhile is refused and read again, never written over (SHP-1307).
   const mutation = useMutation({
-    mutationFn: (data: unknown) =>
-      api.warehouse.warehouseSectionUpsert(shipmentId, section, { data }),
+    mutationFn: async ({ data, expectedUpdatedAt }: { data: unknown; expectedUpdatedAt?: string }) => {
+      try {
+        return await api.warehouse.warehouseSectionUpsert(shipmentId, section, { data, expectedUpdatedAt });
+      } catch (e) {
+        if (e instanceof APIError && e.code === ErrCode.Aborted) {
+          await queryClient.invalidateQueries({ queryKey: key });
+          throw new SectionChangedError(e.message);
+        }
+        throw e;
+      }
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: key });
       // Its Plate Numbers are a column of the shipment grids.
@@ -77,10 +88,12 @@ export function useWarehouseSection(shipmentId: string, section: string) {
 
   return {
     data: query.data?.section?.data ?? null,
+    /** When the section was last saved, as read ("" = never saved; null while not read yet). */
+    updatedAt: query.data ? (query.data.section?.updatedAt ?? "") : null,
     isLoading: query.isLoading,
     /** The section could not be read: an empty `data` then says nothing about what it holds. */
     isError: query.isError,
-    save: mutation.mutateAsync,
+    save: (data: unknown, expectedUpdatedAt?: string) => mutation.mutateAsync({ data, expectedUpdatedAt }),
     saveKeys: patch.mutateAsync,
     informOperations: inform.mutateAsync,
     isSaving: mutation.isPending || patch.isPending,

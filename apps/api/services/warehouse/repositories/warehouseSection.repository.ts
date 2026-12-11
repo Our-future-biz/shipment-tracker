@@ -61,6 +61,34 @@ class WarehouseSectionRepository extends TenantRepository<typeof warehouseSectio
     return row!;
   }
 
+  /**
+   * The whole section saved only while it is as the client last read it (Pick-up, SHP-1307): `expectedUpdatedAt` is
+   * the updatedAt it saw ("" = never saved). Under the section's lock, so two saves never both pass the check.
+   * null when it was saved meanwhile: nothing is written.
+   */
+  async upsertIfUnchanged(shipmentId: string, section: string, companyId: string, data: unknown, expectedUpdatedAt: string): Promise<WarehouseSectionRecord | null> {
+    return db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`warehouse_section:${companyId}:${shipmentId}:${section}`}))`);
+      const [cur] = await tx
+        .select()
+        .from(warehouseSectionTable)
+        .where(
+          and(
+            eq(warehouseSectionTable.companyId, companyId),
+            eq(warehouseSectionTable.shipmentId, shipmentId),
+            eq(warehouseSectionTable.section, section),
+            isNull(warehouseSectionTable.deletedAt),
+          ),
+        )
+        .limit(1);
+      if ((cur ? cur.updatedAt.toISOString() : "") !== expectedUpdatedAt) return null;
+      const [row] = cur
+        ? await tx.update(warehouseSectionTable).set({ data, updatedAt: new Date() }).where(eq(warehouseSectionTable.id, cur.id)).returning()
+        : await tx.insert(warehouseSectionTable).values({ companyId, shipmentId, section, data }).returning();
+      return row!;
+    });
+  }
+
   // Saves only the given fields of a section, so two screens saving different fields (notes, the
   // remeasured lines, "sent" marks) never undo each other. A field sent with `expected` is written
   // only while it still holds that text; otherwise nothing is written and the fields that changed

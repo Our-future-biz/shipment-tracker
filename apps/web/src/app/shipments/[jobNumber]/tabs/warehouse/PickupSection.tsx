@@ -5,7 +5,7 @@ import { Alert, Input, Button, Spin } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { LockOutlined, PlusOutlined } from "@ant-design/icons";
 import type { Messages } from "@/lib/toast";
-import { useWarehouseSection } from "@/hooks/useWarehouseSection";
+import { SectionChangedError, useWarehouseSection } from "@/hooks/useWarehouseSection";
 import { warehouseTaskKeys } from "@/hooks/warehouseKeys";
 import { api, apiErrorMessage } from "@/lib/api";
 import { useCanSeeWarehouseConcept } from "@/hooks/useWarehouseMode";
@@ -136,8 +136,15 @@ function BasicPickupView({ ownerId }: { ownerId: string }) {
 
 // The normal Warehouse's pick-up, editable: the job's PIN (made here) and its rows.
 function BasicPickupSection({ ownerId, messageApi }: { ownerId: string; messageApi: Messages }) {
-  const { data: sectionData, save, isSaving } = useWarehouseSection(ownerId, "pickup");
+  const { data: sectionData, updatedAt, save, isSaving } = useWarehouseSection(ownerId, "pickup");
   const section = (sectionData && typeof sectionData === "object" ? sectionData : {}) as PickupSectionData;
+  // Which saved version each save is made on (SHP-1307): `serverVersionRef` is the one last read (the PIN is
+  // made on it), `baseVersionRef` the one the rows being typed were read from. A save on an older one than the
+  // server holds is refused, so a colleague's PIN or truck row is never wiped by a page that has not seen it.
+  const serverVersionRef = useRef<string | undefined>(undefined);
+  const baseVersionRef = useRef<string | undefined>(undefined);
+  const latestRowsRef = useRef<string>("[]");
+  const latestPinRef = useRef<string>("");
   // The PIN and the rows are saved together (one section): each save sends the other's last value,
   // read from these refs, so a row saved and a PIN made at nearly the same moment keep each other.
   const [pin, setPinState] = useState<string | null>(section.pin || null);
@@ -177,15 +184,40 @@ function BasicPickupSection({ ownerId, messageApi }: { ownerId: string; messageA
     const sec = (sectionData && typeof sectionData === "object" ? sectionData : {}) as PickupSectionData;
     if (sec.pin) setPin(sec.pin);
     if (typeof sec.rows === "string") savedRowsRef.current = sec.rows;
+    latestRowsRef.current = typeof sec.rows === "string" ? sec.rows : "[]";
+    latestPinRef.current = sec.pin || "";
+    // A read that started before a save of ours and came back after it is older than what we hold: the
+    // versions only move on (they are times, in the one ISO form), or a next save would be refused for nothing.
+    const newer = updatedAt !== null && updatedAt >= (serverVersionRef.current ?? "");
+    if (newer) serverVersionRef.current = updatedAt;
     // What is being typed, or not saved yet, is not replaced by what the server sends back meanwhile.
     if (dirtyRef.current || openRef.current.size > 0) return;
+    if (newer) baseVersionRef.current = updatedAt;
     try {
       const parsed: PickupRow[] = JSON.parse(sec.rows || "[]");
       if (parsed.length > 0) setRows(parsed);
     } catch {
       /* ignore */
     }
-  }, [sectionData]);
+  }, [sectionData, updatedAt]);
+
+  // A save of ours moves both versions on: the next save is made on it.
+  const saved = (version: string) => {
+    serverVersionRef.current = version;
+    baseVersionRef.current = version;
+  };
+  // Someone else saved meanwhile: what they saved is shown, the change not saved is dropped (and said so).
+  const showTheirs = () => {
+    setDirty(false);
+    setOpen(new Set());
+    try {
+      const parsed: PickupRow[] = JSON.parse(latestRowsRef.current || "[]");
+      setRows(parsed.length > 0 ? parsed : [emptyRow()]);
+    } catch {
+      setRows([emptyRow()]);
+    }
+    baseVersionRef.current = serverVersionRef.current;
+  };
 
   // Saves one after another, so an earlier save never lands after a later one.
   const chainRef = useRef<Promise<void>>(Promise.resolve());
@@ -193,11 +225,17 @@ function BasicPickupSection({ ownerId, messageApi }: { ownerId: string; messageA
     chainRef.current = chainRef.current.then(async () => {
       try {
         const json = JSON.stringify(next);
-        await save({ pin: pinRef.current || "", rows: json });
+        const res = await save({ pin: pinRef.current || "", rows: json }, baseVersionRef.current);
+        saved(res.section.updatedAt);
         savedRowsRef.current = json;
         // nothing typed meanwhile: the rows are as saved
         if (rowsRef.current === next) setDirty(false);
       } catch (e) {
+        if (e instanceof SectionChangedError) {
+          showTheirs();
+          messageApi.error(e.message);
+          return;
+        }
         messageApi.error(`Failed to save the pick-up details: ${apiErrorMessage(e)}`);
       }
     });
@@ -254,11 +292,14 @@ function BasicPickupSection({ ownerId, messageApi }: { ownerId: string; messageA
     setPin(newPin);
     chainRef.current = chainRef.current.then(async () => {
       try {
-        await save({ pin: newPin, rows: savedRowsRef.current });
+        const res = await save({ pin: newPin, rows: savedRowsRef.current }, serverVersionRef.current);
+        // The rows typed meanwhile were made on the version before this PIN: still ours, so still saved.
+        if (baseVersionRef.current === serverVersionRef.current) baseVersionRef.current = res.section.updatedAt;
+        serverVersionRef.current = res.section.updatedAt;
         messageApi.success("PIN generated");
       } catch (e) {
-        // Not kept, so it is not shown as locked: it can be generated again.
-        setPin(null);
+        // Not kept, so it is not shown as locked: it can be generated again - unless someone else made one meanwhile.
+        setPin(e instanceof SectionChangedError ? latestPinRef.current || null : null);
         messageApi.error(`Failed to save the PIN: ${apiErrorMessage(e)}`);
       }
     });

@@ -79,7 +79,11 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
   const update = useMutation({
     mutationFn: ({ id, ...input }: { id: string } & controllers.ClaimUpdateRequest) => api.shipments.claimUpdate(shipment.id, id, input),
     onSuccess: invalidate,
-    onError: onError("Could not save the change"),
+    // A claim changed meanwhile is read again, so the window opened next shows the colleague's change (SHP-1141).
+    onError: (e: unknown) => {
+      invalidate();
+      onError("Could not save the change")(e);
+    },
   });
   const remove = useMutation({
     mutationFn: (id: string) => api.shipments.claimDelete(shipment.id, id),
@@ -94,7 +98,7 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
     if (!saving) return;
     if (saving.claim) {
       // nothing changed: nothing to write
-      if (Object.keys(values).length > 0) await update.mutateAsync({ id: saving.claim.id, ...values });
+      if (Object.keys(values).length > 0) await update.mutateAsync({ id: saving.claim.id, expectedUpdatedAt: saving.claim.updatedAt, ...values });
     } else await create.mutateAsync({ kind: saving.kind, ...values });
     // only the dialog that was saved closes (not one opened since)
     setForm((f) => (f === saving ? null : f));
@@ -104,7 +108,7 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
   // note or a reason keeps its lines, two at most.
   const read = (value: string, lines: "one" | "two" = "one") => (
     <span
-      className={`block text-[13px] text-slate-900 ${lines === "one" ? "truncate" : "line-clamp-2 whitespace-pre-line break-words"}`}
+      className={`text-[13px] text-slate-900 ${lines === "one" ? "block truncate" : "line-clamp-2 whitespace-pre-line break-words"}`}
       title={value || undefined}
     >
       {value || <span className={EMPTY}>—</span>}
