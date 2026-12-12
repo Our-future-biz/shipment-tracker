@@ -3,7 +3,6 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "../db/db";
 import { gateMovementTable } from "../schemas/gateMovement.schema";
-import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { gateMovementService } from "../services/gateMovement.service";
 import { warehouseImportService } from "../services/warehouseImport.service";
 import { shipmentData } from "./shipmentFakes";
@@ -32,11 +31,6 @@ async function position(company: string) {
   return { taskId: r!.taskId!, movementId: r!.movementId! };
 }
 
-const byTask = async (taskId: string, company: string) => {
-  const id = await gateMovementRepository.idForTaskAny(taskId, company);
-  return id ? gateMovementService.get(id, company) : null;
-};
-
 describe("the gate record of a position", () => {
   it("is found when its cargo left more than 30 days ago, though the live Gate Log leaves it out", async () => {
     const company = randomUUID();
@@ -45,7 +39,7 @@ describe("the gate record of a position", () => {
     await db.update(gateMovementTable).set({ impRelease: longAgo, leftAt: longAgo, updatedAt: longAgo }).where(eq(gateMovementTable.id, p.movementId));
 
     expect((await gateMovementService.list(company)).map((m) => m.id)).not.toContain(p.movementId);
-    expect((await byTask(p.taskId, company))?.id).toBe(p.movementId);
+    expect((await gateMovementService.getByTask(p.taskId, company))?.id).toBe(p.movementId);
   });
 
   it("is found when it is archived, and says so", async () => {
@@ -53,7 +47,7 @@ describe("the gate record of a position", () => {
     const p = await position(company);
     await db.update(gateMovementTable).set({ deletedAt: new Date() }).where(eq(gateMovementTable.id, p.movementId));
 
-    const m = await byTask(p.taskId, company);
+    const m = await gateMovementService.getByTask(p.taskId, company);
     expect(m?.id).toBe(p.movementId);
     expect(m?.archivedAt).toBeTruthy();
   });
@@ -61,8 +55,9 @@ describe("the gate record of a position", () => {
   it("is only the company's own, and none for a position without one", async () => {
     const company = randomUUID();
     const p = await position(company);
-    expect(await gateMovementRepository.idForTaskAny(p.taskId, randomUUID())).toBeNull();
-    expect(await gateMovementRepository.idForTaskAny(randomUUID(), company)).toBeNull();
-    expect(await gateMovementRepository.idForTaskAny("not-a-uuid", company)).toBeNull();
+    expect((await gateMovementService.getByTask(p.taskId, company))?.id).toBe(p.movementId);
+    expect(await gateMovementService.getByTask(p.taskId, randomUUID())).toBeNull();
+    expect(await gateMovementService.getByTask(randomUUID(), company)).toBeNull();
+    expect(await gateMovementService.getByTask("not-a-uuid", company)).toBeNull();
   });
 });

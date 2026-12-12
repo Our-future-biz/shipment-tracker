@@ -11,7 +11,7 @@ import { CountChip, SectionCard } from "@/components/SectionCard";
 import { apiErrorMessage, isNotFound } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast";
-import { fetchTariffTemplate, useHauliers, useTariff, useTruckingSettings, type TariffDetail, type TariffUpdate, type TariffVersionSummary } from "@/hooks/useTrucking";
+import { fetchTariffTemplate, useTariff, useTruckingSettings, type TariffDetail, type TariffUpdate, type TariffVersionSummary } from "@/hooks/useTrucking";
 import { useUnsavedGuard } from "@/app/warehouse-concept/_lib/useUnsavedGuard";
 import { HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { TERMS } from "../../_lib/glossary";
@@ -53,7 +53,6 @@ export const TariffView = ({ tariffId }: TariffViewProps) => {
   const { user } = useAuth();
   const { tariff, isLoading, error, save, isSaving, activate, isActivating, discard, isDiscarding } = useTariff(tariffId);
   const { settings } = useTruckingSettings();
-  const { hauliers } = useHauliers();
   const [draft, setDraft] = useState<TariffDraft | null>(null);
   const [activating, setActivating] = useState<TariffVersionSummary | null>(null);
   const [discarding, setDiscarding] = useState<TariffVersionSummary | null>(null);
@@ -93,9 +92,8 @@ export const TariffView = ({ tariffId }: TariffViewProps) => {
   const canManage = isTruckingManager(user);
   const backHref = `/trucking?tab=tariffs&side=${tariff.side.toLowerCase()}`;
   const sideLabel = TARIFF_SIDES.find((s) => s.key === tariff.side)!.label;
-  // A buy tariff's haulier since set "Not in use" says so beside its name, as the pickers do (CDB-1132).
-  const idleHaulier = tariff.side === "BUY" && hauliers.some((h) => h.customerId === tariff.ownerCustomerId && !h.inUse);
-  const owner = idleHaulier ? `${ownerLabel(tariff)} · ${SUPPLIER_NOT_IN_USE}` : ownerLabel(tariff);
+  // A buy tariff's haulier since set "Not in use" says so beside its name, as the pickers do (CDB-1132); the server tells.
+  const owner = tariff.ownerInUse ? ownerLabel(tariff) : `${ownerLabel(tariff)} · ${SUPPLIER_NOT_IN_USE}`;
   const ownerLink = ownerHref(tariff);
   const isDiscount = tariff.mode === "DISCOUNT";
   const nameProblem = draft.name.trim() ? null : "Name the tariff";

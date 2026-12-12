@@ -183,6 +183,37 @@ describe("only shipments of the master job's filling (Load Type)", () => {
   });
 });
 
+describe("only shipments of the master job's freight mode", () => {
+  const shipments = shipmentRepository as unknown as Record<string, ReturnType<typeof vi.fn>>;
+  const service = shipmentService as unknown as Record<string, ReturnType<typeof vi.fn>>;
+  const seaHouse = { id: "s1", jobNumber: "CZLCL00000089", loadType: "Consolidation", freightMode: "Sea Freight", status: "Booked", masterJobId: JOB };
+
+  it("refuses a Freight Mode its houses are not of, reading them although the save writes nothing onto them, before anything is written", async () => {
+    repository.getByIdForCompany.mockResolvedValue(record({ freightMode: "" }) as never);
+    vi.mocked(shipmentRepository.findByMasterJobId).mockResolvedValue([seaHouse] as never);
+    await expect(update({ freightMode: "Rail Freight" })).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "MCZ00000001 can't become Rail Freight: CZLCL00000089 on it is Sea Freight - take it off the master job first.",
+    });
+    expect(shipmentRepository.findByMasterJobId).toHaveBeenCalledWith(JOB, COMPANY);
+    expect(repository.updateForCompany).not.toHaveBeenCalled();
+  });
+
+  it("refuses a rail job linked onto a sea master job before anything is linked", async () => {
+    const seaMaster = record({ mczNumber: "MCZCONSOL00000001", loadType: "Consolidation", freightMode: "Sea Freight" });
+    repository.getByIdForCompany.mockResolvedValue(seaMaster as never);
+    repository.findByMczNumber.mockResolvedValue(seaMaster as never);
+    shipments.getByIdForCompany = vi.fn(async () => ({ id: "s2", jobNumber: "CZRAIL00000005", loadType: "Consolidation", freightMode: "Rail Freight", masterJobId: null }));
+    service.linkMasterJob = vi.fn();
+    await expect(masterJobService.linkShipments(JOB, COMPANY, ["s2"], USER)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message:
+        "CZRAIL00000005 is Rail Freight and can't go on MCZCONSOL00000001: MCZCONSOL00000001 is a Sea Freight master job - a shipment goes only on a master job of its own freight mode",
+    });
+    expect(service.linkMasterJob).not.toHaveBeenCalled();
+  });
+});
+
 describe("the MBL Shipper and Consignee", () => {
   it("store the Customer Database's current name with the id, whatever text the save sends", async () => {
     await update({ shipperId: ALFA, shipper: "ALFA SRO", consigneeId: ALFA });

@@ -4,6 +4,7 @@ import { APIError } from "encore.dev/api";
 import { and, eq } from "drizzle-orm";
 import { db } from "../db/db";
 import { gateMovementService } from "../services/gateMovement.service";
+import { gateAdminService } from "../services/gateAdmin.service";
 import { positionReceiptService } from "../services/positionReceipt.service";
 import { reweighService } from "../services/reweigh.service";
 import { containerService } from "../services/container.service";
@@ -159,6 +160,42 @@ describe("receipt of loose import cargo (Q19)", () => {
     expect(cleared.events.some((e) => e.kind === "shipmentDayTakeBack")).toBe(true);
     const { takeBackCalls } = await import("./shipmentFakes");
     expect(takeBackCalls.filter((x) => x.shipmentId === shipmentId)).toEqual([{ shipmentId, which: "received", day }]);
+  });
+
+  // Review of system-27: deleting the record (it has no gate stamp - a typed day is none) left the day it gave the
+  // shipment there, and its update still on its way went out after the delete.
+  it("takes back the typed Received in warehouse day the shipment got when the record is deleted", async () => {
+    const { c, id, shipmentId } = await loosePosition();
+    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
+    const day = pragueDate(new Date());
+    await gateMovementService.update(id, c, user, { loadInDate: day });
+    await gateMovementService.remove(id, c, user, "user");
+    const { takeBackCalls } = await import("./shipmentFakes");
+    expect(takeBackCalls.filter((x) => x.shipmentId === shipmentId)).toEqual([{ shipmentId, which: "received", day }]);
+    const archived = await gateMovementRepository.findByIdAny(id, c);
+    expect(archived!.events.slice(-3).map((e) => e.kind)).toEqual(["deleted", "shipmentDayTakeBack", "shipmentUpdated"]);
+  });
+
+  it("cancels the typed day still on its way to the shipment when the record is deleted", async () => {
+    const { c, id } = await loosePosition();
+    shipmentUpdate.mockRejectedValue(new Error("Shipments is down"));
+    await gateMovementService.update(id, c, user, { loadInDate: pragueDate(new Date()) });
+    expect((await outboxOf(id)).map((r) => [r.stamp, r.status])).toEqual([["typedDay", "pending"]]);
+    await gateMovementService.remove(id, c, user, "user");
+    expect((await outboxOf(id)).map((r) => [r.stamp, r.status])).toEqual([["typedDay", "cancelled"]]);
+  });
+
+  it("takes back the typed day when the position is removed with its record", async () => {
+    const { c, id, shipmentId } = await loosePosition();
+    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
+    const day = pragueDate(new Date());
+    await gateMovementService.update(id, c, user, { loadInDate: day });
+    const taskId = (await gateMovementService.get(id, c)).warehouseTaskId!;
+    await gateAdminService.removePosition(taskId, c, user, "user");
+    const { takeBackCalls } = await import("./shipmentFakes");
+    expect(takeBackCalls.filter((x) => x.shipmentId === shipmentId)).toEqual([{ shipmentId, which: "received", day }]);
+    const archived = await gateMovementRepository.findByIdAny(id, c);
+    expect(archived!.events.slice(-2).map((e) => e.kind)).toEqual(["shipmentDayTakeBack", "shipmentUpdated"]);
   });
 
   // Review of step 7: a receipt never moves a typed received day later (storage given away, a manager's call).

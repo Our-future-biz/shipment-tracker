@@ -20,4 +20,14 @@ describe("a gate record follows its shipment's Customer and Customer's PIC", () 
   it("clears a contact the shipment no longer has", () => {
     expect(partiesChange({ customer: "A", customerContact: "Petr" }, { customer: "A", customerContact: "" })?.changes).toEqual({ customerContact: "" });
   });
+
+  // Review of system-27: what the warehouse typed itself ("Edited at the gate", shipmentCopy) is passed by.
+  it("passes by a party the warehouse typed itself", () => {
+    const typed = { customer: "Ravak", customerContact: "Typed at the gate" };
+    expect(partiesChange(typed, { customer: "RAVAK a.s.", customerContact: "Jana" }, new Set(["customerContact"]))).toEqual({
+      changes: { customer: "RAVAK a.s." },
+      detail: 'Customer: "Ravak" → "RAVAK a.s."',
+    });
+    expect(partiesChange(typed, { customer: "Ravak", customerContact: "Jana" }, new Set(["customerContact"]))).toBeNull();
+  });
 });

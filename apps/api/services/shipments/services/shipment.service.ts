@@ -582,12 +582,15 @@ function sanitizeTypedFields<T extends BlankablePriority>(
   return out as Omit<T, "customsPriority"> & { customsPriority?: CustomsPriority };
 }
 
-/** A person's Status and Freight Mode, held to the lists (lib/fieldDefaults listedChoice); a Freight Mode is stored in the list's spelling. */
-function assertListedChoices(data: { status?: string | null; freightMode?: string | null }, existing: Pick<ShipmentRecord, "status" | "freightMode">): void {
+/**
+ * A person's Status and Freight Mode, held to the lists (lib/fieldDefaults listedChoice); a Freight Mode is stored in the
+ * list's spelling. `existing`: the job as it is, none for one being created.
+ */
+function assertListedChoices(data: { status?: string | null; freightMode?: string | null }, existing?: Pick<ShipmentRecord, "status" | "freightMode">): void {
   for (const field of ["status", "freightMode"] as const) {
     const sent = data[field];
     if (typeof sent !== "string") continue;
-    const choice = listedChoice(field, sent, existing[field]);
+    const choice = listedChoice(field, sent, existing?.[field]);
     if ("refusal" in choice) throw APIError.invalidArgument(choice.refusal);
     data[field] = choice.value;
   }
@@ -1491,6 +1494,8 @@ class ShipmentService {
     assertValidContainerNumbers(containers);
     const cargoDimensions = normalizeCargoDimensions(sentDimensions);
     const shipmentData = sanitizeTypedFields({ ...rest, ...legacyInvoiceFields(commercialInvoices) });
+    // A person creates with a Status and a Freight Mode of the lists, as they update; the app's own create is not held to them.
+    if (creatorRole !== undefined) assertListedChoices(shipmentData);
     shipmentData.carrierCode = carrierCodeOf(shipmentData.shippingLine);
     assertCancelReason(shipmentData);
     assertBlDates(shipmentData);

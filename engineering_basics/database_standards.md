@@ -242,6 +242,7 @@ pnpm migrations:rebaseline --env=staging      # a cloud environment (CLI signed 
 ```
 
 - **When to run it:** with the code of the squash checked out, and before the app runs on that database again.
+- **Trucking's 0001 and 0002** ran on some databases before the squash as 0040 and 0041 (the same files). Such a database records 1 or 2 instead of 0, so Encore does not run them again. A trucking database that records 1 or 2 and has the baseline's tables is already on the baseline.
 - **What it refuses:** a database that is behind, dirty, ahead, or missing tables. Old code started on a re-baselined database would try its migrations 1… again and fail, so don't go back to old code on a re-baselined database.
 - **Cloud environments:** re-baseline first, then deploy the squash right away.
 

@@ -7,7 +7,7 @@
 // Consolidation master would quietly become one. The messages name a Load Type as the screens do
 // (lib/loadTypeLabel): an air Full Load is a Single Shipment.
 
-import { CANCELLED_STATUS } from "./fieldDefaults";
+import { CANCELLED_STATUS, freightModeOf } from "./fieldDefaults";
 import { loadTypeLabel } from "./loadTypeLabel";
 
 export interface KindedShipment {
@@ -132,8 +132,14 @@ export function linkKindProblem(masterJob: KindedMasterJob, houses: readonly Kin
 // it - a rail Consolidation never goes on a master job of sea LCL shipments, though both are
 // Consolidations. Its mode is its own Freight Mode, else the one its going shipments share
 // (masterJobMode); a shipment without a Freight Mode fits any, as one without a Load Type does.
-/** A freight mode as the rule compares it: "Sea" and "Sea Freight" are one mode (both spellings are stored). */
-export const modeKey = (mode: string | null | undefined): string => (mode ?? "").trim().toLowerCase().replace(/\s+freight$/, "");
+/**
+ * A freight mode as the rule compares it: read as freightModeOf reads it, so "Sea", "Sea FCL", "Ocean Freight" and
+ * "Sea Freight" are one mode (all are stored); one it does not know is compared as it is written.
+ */
+export const modeKey = (mode: string | null | undefined): string => {
+  const t = (mode ?? "").trim();
+  return (freightModeOf(t) ?? t).toLowerCase().replace(/\s+freight$/, "");
+};
 const sameMode = (a: string | null | undefined, b: string | null | undefined) => modeKey(a) === modeKey(b);
 const going = (houses: readonly KindedShipment[]) => houses.filter((h) => (h.status ?? "").trim() !== CANCELLED_STATUS);
 

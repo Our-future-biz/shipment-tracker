@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bestFirst, needsConfirmation, notInUseOf, pickable, pickName } from "./haulierRating";
+import { bestFirst, confirmationOnPick, needsConfirmation, notInUseOf, pickable, pickName } from "./haulierRating";
 import type { HaulierListItem } from "@/hooks/useTrucking";
 
 describe("hauliers best first", () => {
@@ -35,5 +35,23 @@ describe("the hauliers a picker offers (D16)", () => {
     expect(pickName({ companyName: "Kovo", inUse: false })).toBe("Kovo · Not in use");
     const hauliers = [{ customerId: "a", inUse: true }, { customerId: "b", inUse: false }] as HaulierListItem[];
     expect([...notInUseOf(hauliers)]).toEqual(["b"]);
+  });
+});
+
+// TC-0527: ticking "Use this haulier anyway", picking another haulier and coming back kept the tick.
+describe("the 0-star confirmation", () => {
+  it("is kept while the same haulier stays picked", () => {
+    const confirmed = { pick: "a", confirmedFor: "a" };
+    expect(confirmationOnPick(confirmed, "a")).toBe(confirmed);
+  });
+
+  it("is dropped when another haulier is picked, so coming back asks again", () => {
+    const afterOther = confirmationOnPick({ pick: "a", confirmedFor: "a" }, "b");
+    expect(afterOther).toEqual({ pick: "b", confirmedFor: null });
+    expect(confirmationOnPick(afterOther, "a")).toEqual({ pick: "a", confirmedFor: null });
+  });
+
+  it("is dropped when the pick is cleared", () => {
+    expect(confirmationOnPick({ pick: "a", confirmedFor: "a" }, null)).toEqual({ pick: null, confirmedFor: null });
   });
 });

@@ -79,8 +79,8 @@ import { useQuoteOrigin } from "../../_lib/useQuoteOrigin";
 import { printQuote } from "../../_lib/printQuote";
 import { transitionRequest, type StatusChange } from "../../_lib/statusChange";
 import { salesSettingsHref } from "../../_lib/tabs";
-import { floorText, isRoadQuote, lineTariffTag, roadInputDefaults, roadInputProblems, shownMarginState, sideOverridden, type LineTariffTag, type RatePick } from "../../_lib/roadQuote";
-import { discountCharges, discountPatch, type DiscountPercents } from "../../_lib/discount";
+import { floorText, isRoadQuote, lineTariffTag, roadInputDefaults, roadInputProblems, sideOverridden, type LineTariffTag, type RatePick } from "../../_lib/roadQuote";
+import { applyDiscount, discountCharges, type DiscountPercents } from "../../_lib/discount";
 import { formatAmount as formatMoney } from "@/lib/money";
 import { CustomerLink } from "../../_components/CustomerLink";
 import { CreditWarning } from "@/components/finance/CreditWarning";
@@ -779,47 +779,38 @@ export function QuoteWorkflow() {
     }
     return null;
   };
-  // Discount after feedback: the percentages go onto the selling charges like any edit, are saved,
-  // and the server's verdict on the margin decides what follows - within the guardrails the prices
-  // are ready, below them the question goes to a manager at once (the same one "Ask for approval"
-  // sends). Resolves with why nothing was done, or what came of it.
-  const applyDiscount = async (
+  // Discount after feedback (applyDiscount): the percentages go onto the selling charges like any
+  // edit, are saved, and the server's verdict on the margin decides what follows. `base` is the quote
+  // the Discount window opened on. Resolves with why nothing was done, or what came of it.
+  const handleDiscount = async (
+    base: SalesQuoteData,
     percents: DiscountPercents,
     charges: Parameters<typeof discountNote>[1],
     ask: { reason: string; note: string },
   ): Promise<{ refused: string } | { outcome: string }> => {
-    const patch = discountPatch(draft, percents, exchange.rates, exchange);
-    if (!patch) return { refused: "A rate this quote needs is missing, so the discount can't be worked out" };
-    set(patch);
-    const saved = await saveNow();
-    if (saved.problem) return { refused: `The discount was not saved - ${saved.problem.reason}` };
-    let margin: Awaited<ReturnType<typeof api.quotes.salesQuoteGet>>["quote"]["roadMargin"];
-    try {
-      margin = (await api.quotes.salesQuoteGet(ref)).quote.roadMargin;
-    } catch (err) {
-      toast.warning(`${ref} - discount saved, but its margin could not be read: ${apiErrorMessage(err)}`);
-      return { outcome: "saved" };
-    }
-    if (!margin) {
-      toast.success(`${ref} - discount applied`);
-      return { outcome: "no floor" };
-    }
-    if (margin.problem) {
-      toast.warning(`${ref} - discount applied, but the margin can't be judged yet: ${margin.problem}`);
-      return { outcome: "not judged" };
-    }
-    if (shownMarginState(margin) !== "needsApproval") {
-      toast.success(`${ref} - discount applied, the margin is within the guardrails`);
-      return { outcome: "within" };
-    }
-    try {
-      await marginAsk.ask.mutateAsync({ reason: ask.reason, note: discountNote(ask.note, charges, percents) });
-      toast.success(`${ref} - discount applied; the margin is below the floor, so a manager was asked to approve it`);
-      return { outcome: "asked" };
-    } catch (err) {
-      toast.warning(`${ref} - discount applied, below the margin floor, but the manager could not be asked: ${apiErrorMessage(err)}. Use Ask for approval on the margin panel.`);
-      return { outcome: "not asked" };
-    }
+    const applied = await applyDiscount(base, percents, exchange.rates, exchange, {
+      set,
+      save: async () => (await saveNow()).problem,
+      readMargin: async () => {
+        try {
+          return { margin: (await api.quotes.salesQuoteGet(ref)).quote.roadMargin };
+        } catch (err) {
+          return { unread: apiErrorMessage(err) };
+        }
+      },
+      ask: async () => {
+        try {
+          await marginAsk.ask.mutateAsync({ reason: ask.reason, note: discountNote(ask.note, charges, percents) });
+          return null;
+        } catch (err) {
+          return apiErrorMessage(err);
+        }
+      },
+    });
+    if ("refused" in applied) return applied;
+    if (applied.tone === "success") toast.success(`${ref} - ${applied.message}`);
+    else toast.warning(`${ref} - ${applied.message}`);
+    return applied;
   };
   const markSent = async () => {
     const refused = await changeStatus({ status: "quoted" });
@@ -2556,7 +2547,7 @@ export function QuoteWorkflow() {
           sheet={exchange.rates}
           live={exchange}
           floor={roadMargin ? floorText(roadMargin) : ""}
-          onApply={applyDiscount}
+          onApply={handleDiscount}
           onClose={() => setModal(null)}
         />
       )}

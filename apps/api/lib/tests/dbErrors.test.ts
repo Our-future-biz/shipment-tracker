@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBadIdError } from "../badId";
+import { isBadIdError } from "../db/errors";
 
 const pgError = (code: string, message: string) => Object.assign(new Error(message), { code });
 

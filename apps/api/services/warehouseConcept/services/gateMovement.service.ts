@@ -1042,14 +1042,18 @@ class GateMovementService {
 
   /**
    * An unannounced truck at the gate (walk-in; owner decisions D3 / D4): asked In or Out, its plate
-   * kept in `plate` (search and scans find it) and in the note, a WALKIN-YYMMDD-NNN ref, the gate-in
-   * stamped now. The only create a warehouse account may call (gateMovementWalkIn).
+   * kept in `plate` (search and scans find it), on the leg the truck is on and in the note, a
+   * WALKIN-YYMMDD-NNN ref, the gate-in stamped now. The only create a warehouse account may call
+   * (gateMovementWalkIn).
    */
   async createWalkIn(companyId: string, userId: string, input: { direction: WalkInDirection; plate?: string; note?: string }, role = "user") {
     if (!WALK_IN_DIRECTIONS.includes(input.direction)) throw APIError.invalidArgument("Say whether the truck brings cargo (In) or collects it (Out)");
     const plate = (input.plate ?? "").trim();
     const note = walkInNote(plate, (input.note ?? "").trim());
-    return this.create(companyId, userId, { ...walkInDirection(input.direction), plate, note }, role, input.direction);
+    const direction = walkInDirection(input.direction);
+    // The grid's plate follows the cargo's leg (an edit of the leg sets it from there), so the plate goes on that leg too.
+    const transportLegs = normalizeLegs([]).map((l) => (l.leg === cargoLeg(direction) ? { ...l, plate } : l));
+    return this.create(companyId, userId, { ...direction, plate, note, transportLegs }, role, input.direction);
   }
 
   async create(companyId: string, userId: string, input: GateMovementInput, role = "user", walkIn: WalkInDirection | null = null) {
@@ -1064,7 +1068,8 @@ class GateMovementService {
     const madeFor = record.dangerousGoods === true && record.warehouseTaskId ? await gateMovementRepository.findTask(record.warehouseTaskId, companyId) : null;
     const tellShipment = dangerousToTell(null, { dangerousGoods: record.dangerousGoods ?? null, shipmentId: madeFor?.shipmentId ?? null });
     const id = await db.transaction(async (tx) => {
-      if (walkIn) record.gateRef = await allocateWalkInRef(tx, companyId, new Date());
+      // The ref's day is the day of the gate-in stamped on the record, not the clock read again here.
+      if (walkIn) record.gateRef = await allocateWalkInRef(tx, companyId, record.gateIn as Date);
       const row = await gateMovementRepository.create(record, tx);
       if (tellShipment) {
         await shipmentOutboxRepository.enqueue(tx, [
@@ -1615,7 +1620,8 @@ class GateMovementService {
       : [];
     // "Survey saved" goes to History (and Charges to bill, which bills one survey however often it
     // was saved) for each phone send, and for the first save of this container and pass from a
-    // computer. The computer's Survey tab saves on every field, so later saves add no line (WC-0906).
+    // computer. The computer's Survey tab saves on every field, so its later saves add no "Survey
+    // saved" line (WC-0906); each of them still adds the "Survey saved over the earlier one" line above (C6).
     const saved: GateEvent[] = opts.recordedAt
       ? [{ kind: "surveySaved", label: `Survey saved (${passName})`, at: at.toISOString(), by, detail: offlineDetail(at, now), ...(requestId ? { requestId } : {}) }]
       : !earlier
@@ -1634,24 +1640,29 @@ class GateMovementService {
 
   // Any user may delete a record the gate never stamped (it moves to the archive, logged). A
   // stamped record is evidence: only a manager archives it, with a reason (gateAdminService).
-  async remove(id: string, companyId: string, userId: string) {
+  // `role`: the deleting user's, kept with the take-back of a typed day the shipment got.
+  async remove(id: string, companyId: string, userId: string, role = "user") {
     const by = await this.userName(userId);
     // Not deleted (stamped meanwhile, or gone): the houses stay as they were.
     const notDeleted = new Error("not deleted");
     let row: GateMovementRecord | null = null;
+    let takesBack = false;
     try {
       row = await db.transaction(async (tx) => {
         await releaseHousesForArchive(tx, [id], companyId, by, "the position was deleted");
-        const archived = await gateMovementRepository.archive(
-          id,
-          companyId,
-          by,
-          DELETED_NO_STAMPS,
-          { kind: "deleted", label: "Deleted", at: new Date().toISOString(), by },
-          sql`NOT ${hasStampSql}`,
-          tx,
-        );
+        // The record as stored, with its shipment (after the houses: containers are locked before positions).
+        const [m] = await gateMovementRepository.lockLive(tx, [id], companyId);
+        const at = new Date().toISOString();
+        const archived = await gateMovementRepository.archive(id, companyId, by, DELETED_NO_STAMPS, { kind: "deleted", label: "Deleted", at, by }, sql`NOT ${hasStampSql}`, tx);
         if (!archived) throw notDeleted;
+        // A typed "Received in warehouse" day is no gate stamp, but it went to the shipment as its received day: it
+        // goes with the record, as when the day is cleared (update) - still owed, cancelled; sent, taken back.
+        if (m?.shipmentId) {
+          const owed = await shipmentOutboxRepository.cancelForStamps(tx, m.id, companyId, [TYPED_DAY_STAMP]);
+          const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "the typed Received in warehouse date", at, by);
+          if (day.events.length) await gateMovementRepository.appendEvents(id, companyId, day.events, tx);
+          takesBack = day.takesBack;
+        }
         // Outbound cargo received by its typed date only has no stamp: its stock line closes here.
         await syncStockForMovement(tx, companyId, id, { by, why: "position deleted" });
         // Its dock slots stop holding the door (booked ones cancelled, one in progress completed), its open exceptions are closed (as when a position is removed).
@@ -1662,7 +1673,11 @@ class GateMovementService {
     } catch (err) {
       if (err !== notDeleted) throw err;
     }
-    if (row) return;
+    if (row) {
+      // The day goes back at once; what fails is retried by the outbox and shown on the record.
+      if (takesBack) await deliverDue(id);
+      return;
+    }
     const cur = await gateMovementRepository.findById(id, companyId);
     if (!cur) throw APIError.notFound("Gate movement not found");
     throw APIError.failedPrecondition("This record has gate stamps — a manager can archive it with a reason");
@@ -2387,11 +2402,11 @@ class GateMovementService {
     ]);
   }
 
-  // Managers make the pick-up PIN in Shipments: six digits from a secure random source. A new one
-  // replaces the old at any time (Owl Council 2, S8: a lost PIN could be re-made only after three
-  // wrong tries locked it, so the floor typed three wrong PINs on purpose); the old one stops
-  // working at once, the tries start again and the Pick-up PIN line of the shipment's open gate
-  // rows goes back to Pending, logged. The PIN itself is never logged.
+  // Managers and users (not the warehouse account) make the pick-up PIN in Shipments: six digits from
+  // a secure random source. A new one replaces the old at any time (Owl Council 2, S8: a lost PIN
+  // could be re-made only after three wrong tries locked it, so the floor typed three wrong PINs on
+  // purpose); the old one stops working at once, the tries start again and the Pick-up PIN line of
+  // the shipment's open gate rows goes back to Pending, logged. The PIN itself is never logged.
   // The PIN is returned here, once; only its hash is stored.
   async generatePickupPin(shipmentId: string, companyId: string, userId: string) {
     if (!shipmentId.trim()) throw APIError.invalidArgument("A shipment is required");

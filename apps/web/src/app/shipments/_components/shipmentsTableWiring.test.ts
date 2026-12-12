@@ -24,6 +24,7 @@ describe("the Shipments list's columns", () => {
   it("keeps a view's read-only columns from being edited: parties, received ticks and invoices too", () => {
     expect(table).toMatch(/locked=\{!!viewReadonly\?\.includes\(col\.key\) \|\| !canChangeShipmentField/);
     expect(table).toMatch(/disabled=\{!!viewReadonly\?\.includes\(field\)\}/);
-    expect(table).toMatch(/A view's read-only column opens no dialog/);
+    // The invoice columns: what each shows is invoiceCellMode's (commercialInvoices.test.ts).
+    expect(table).toMatch(/invoiceCellMode\(viewReadonly, col\.key\) === "text"/);
   });
 });

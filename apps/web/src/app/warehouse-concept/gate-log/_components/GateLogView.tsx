@@ -25,7 +25,7 @@ import { api } from "@/lib/api";
 import { announcedOf, announcedPlatesOf, notedOf } from "../_lib/releaseProof";
 import { HandoverModal, type HandoverInput } from "@/app/warehouse-concept/_components/HandoverModal";
 import { shipmentOwnerOf } from "../_lib/owner";
-import { cleanMrn, mrnMissing } from "../_lib/customsMrn";
+import { MRN_MISSING, mrnCellText } from "../_lib/customsMrn";
 import { OwnerCell } from "./OwnerCell";
 import { BTN, BTN_PRIMARY, EMPTY, LABEL_TEXT, REF } from "@/styles/ui";
 
@@ -39,7 +39,6 @@ const tint = (column: string, value: string) => {
   const bg = getCellConditionalStyle(column, value, {})?.backgroundColor;
   return bg ? { style: { backgroundImage: `linear-gradient(${bg}, ${bg})` } } : {};
 };
-const shownMrn = (r: GateMovement) => (cleanMrn(r.mrn) ? r.mrn.trim() : cleanMrn(r.departureMrn) ? r.departureMrn.trim() : "");
 const RELEASE_TEXT_TONE: Record<string, string> = {
   [TERMS.clear]: "font-medium text-emerald-600",
   [TERMS.released]: "font-medium text-emerald-600",
@@ -113,16 +112,13 @@ const COLUMNS: AppGridColumn<GateMovement>[] = [
     title: "MRN",
     width: 170,
    
-    // With no MRN here, the release / departure MRN the cargo leaves under (or the export's copied one).
-    text: (r) => shownMrn(r),
-    render: (_, r) =>
-      shownMrn(r) ? (
-        <span className={`${REF} text-slate-700`}>{shownMrn(r)}</span>
-      ) : mrnMissing(r) ? (
-        <span className="text-red-600 font-medium">missing</span>
-      ) : (
-        dim("")
-      ),
+    // "missing" first, as the server flags it; with no MRN here, the release / departure MRN the cargo leaves under (or the export's copied one).
+    text: (r) => mrnCellText(r),
+    render: (_, r) => {
+      const text = mrnCellText(r);
+      if (text === MRN_MISSING) return <span className="text-red-600 font-medium">{text}</span>;
+      return text ? <span className={`${REF} text-slate-700`}>{text}</span> : dim("");
+    },
   },
   {
     key: "customsStatus",

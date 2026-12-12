@@ -23,6 +23,8 @@ interface PickupSectionData {
   rows?: string;
 }
 
+const pickupOf = (data: unknown) => (data && typeof data === "object" ? data : {}) as PickupSectionData;
+
 type PickupRow = Record<string, string>;
 type PickupField = "haulier" | "licensePlate" | "driver";
 
@@ -90,7 +92,7 @@ export function PickupSection({ ownerId, messageApi, reference }: { ownerId: str
 // nobody enters a pick-up or gives out a PIN the gate never reads (user council W1).
 function BasicPickupView({ ownerId }: { ownerId: string }) {
   const { data: sectionData } = useWarehouseSection(ownerId, "pickup");
-  const section = (sectionData && typeof sectionData === "object" ? sectionData : {}) as PickupSectionData;
+  const section = pickupOf(sectionData);
   const rows = filledPickupRows(section.rows);
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3">
@@ -137,14 +139,12 @@ function BasicPickupView({ ownerId }: { ownerId: string }) {
 // The normal Warehouse's pick-up, editable: the job's PIN (made here) and its rows.
 function BasicPickupSection({ ownerId, messageApi }: { ownerId: string; messageApi: Messages }) {
   const { data: sectionData, updatedAt, save, isSaving } = useWarehouseSection(ownerId, "pickup");
-  const section = (sectionData && typeof sectionData === "object" ? sectionData : {}) as PickupSectionData;
+  const section = pickupOf(sectionData);
   // Which saved version each save is made on (SHP-1307): `serverVersionRef` is the one last read (the PIN is
   // made on it), `baseVersionRef` the one the rows being typed were read from. A save on an older one than the
   // server holds is refused, so a colleague's PIN or truck row is never wiped by a page that has not seen it.
   const serverVersionRef = useRef<string | undefined>(undefined);
   const baseVersionRef = useRef<string | undefined>(undefined);
-  const latestRowsRef = useRef<string>("[]");
-  const latestPinRef = useRef<string>("");
   // The PIN and the rows are saved together (one section): each save sends the other's last value,
   // read from these refs, so a row saved and a PIN made at nearly the same moment keep each other.
   const [pin, setPinState] = useState<string | null>(section.pin || null);
@@ -181,11 +181,9 @@ function BasicPickupSection({ ownerId, messageApi }: { ownerId: string; messageA
   const [focus, setFocus] = useState<{ key: string; field: PickupField } | null>(null);
 
   useEffect(() => {
-    const sec = (sectionData && typeof sectionData === "object" ? sectionData : {}) as PickupSectionData;
+    const sec = pickupOf(sectionData);
     if (sec.pin) setPin(sec.pin);
     if (typeof sec.rows === "string") savedRowsRef.current = sec.rows;
-    latestRowsRef.current = typeof sec.rows === "string" ? sec.rows : "[]";
-    latestPinRef.current = sec.pin || "";
     // A read that started before a save of ours and came back after it is older than what we hold: the
     // versions only move on (they are times, in the one ISO form), or a next save would be refused for nothing.
     const newer = updatedAt !== null && updatedAt >= (serverVersionRef.current ?? "");
@@ -207,11 +205,12 @@ function BasicPickupSection({ ownerId, messageApi }: { ownerId: string; messageA
     baseVersionRef.current = version;
   };
   // Someone else saved meanwhile: what they saved is shown, the change not saved is dropped (and said so).
-  const showTheirs = () => {
+  // Their rows come with the refusal (`latest`): the section's data reaches this component a moment later.
+  const showTheirs = (latest: SectionChangedError["latest"]) => {
     setDirty(false);
     setOpen(new Set());
     try {
-      const parsed: PickupRow[] = JSON.parse(latestRowsRef.current || "[]");
+      const parsed: PickupRow[] = JSON.parse(pickupOf(latest?.data).rows || "[]");
       setRows(parsed.length > 0 ? parsed : [emptyRow()]);
     } catch {
       setRows([emptyRow()]);
@@ -232,7 +231,7 @@ function BasicPickupSection({ ownerId, messageApi }: { ownerId: string; messageA
         if (rowsRef.current === next) setDirty(false);
       } catch (e) {
         if (e instanceof SectionChangedError) {
-          showTheirs();
+          showTheirs(e.latest);
           messageApi.error(e.message);
           return;
         }
@@ -299,7 +298,7 @@ function BasicPickupSection({ ownerId, messageApi }: { ownerId: string; messageA
         messageApi.success("PIN generated");
       } catch (e) {
         // Not kept, so it is not shown as locked: it can be generated again - unless someone else made one meanwhile.
-        setPin(e instanceof SectionChangedError ? latestPinRef.current || null : null);
+        setPin(e instanceof SectionChangedError ? pickupOf(e.latest?.data).pin || null : null);
         messageApi.error(`Failed to save the PIN: ${apiErrorMessage(e)}`);
       }
     });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { invoiceLinesToSave, invoiceTotalsByCurrency } from "./commercialInvoices";
+import { invoiceCellMode, invoiceLinesToSave, invoiceTotalsByCurrency } from "./commercialInvoices";
 
 const line = (value: string, currency = "USD", invoiceNumber = "INV-1") => ({ invoiceNumber, value, currency });
 
@@ -22,5 +22,18 @@ describe("invoiceLinesToSave", () => {
 
   it("refuses a value that is no amount, saying which", () => {
     expect(invoiceLinesToSave([line("1000"), line("2 x 40HC")])).toEqual({ error: '"2 x 40HC" is not a valid amount (max. 2 decimals)' });
+  });
+});
+
+// Group recheck S24-088: a closed Co-Loading service lists every column read-only, the invoices too.
+describe("invoiceCellMode", () => {
+  it("shows a view's read-only invoice column as text, which opens no dialog to edit the invoices in", () => {
+    expect(invoiceCellMode(["commercialInvoiceValue"], "commercialInvoiceValue")).toBe("text");
+    expect(invoiceCellMode(["commercialInvoice", "commercialInvoiceValue"], "commercialInvoice")).toBe("text");
+  });
+
+  it("opens the invoices' dialog from a column the view leaves editable", () => {
+    expect(invoiceCellMode(undefined, "commercialInvoiceValue")).toBe("dialog");
+    expect(invoiceCellMode(["commercialInvoiceValue"], "commercialInvoice")).toBe("dialog");
   });
 });

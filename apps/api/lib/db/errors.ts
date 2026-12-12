@@ -22,3 +22,16 @@ export const isExclusionViolation = (err: unknown): boolean => sqlState(err) ===
 
 /** Postgres broke a deadlock by aborting this statement (40P01): the other side got there. */
 export const isDeadlock = (err: unknown): boolean => sqlState(err) === "40P01";
+
+/**
+ * Postgres refused a text that is not a uuid in a uuid column (22P02): an id out of a request that names no
+ * record. The driver's error may sit several causes deep (the query builder wraps it), so the causes are
+ * looked through, and the message must name the uuid type (22P02 is any text that is not its column's type).
+ */
+export const isBadIdError = (err: unknown): boolean => {
+  for (let e = err, depth = 0; e && typeof e === "object" && depth < 5; e = (e as { cause?: unknown }).cause, depth++) {
+    const { code, message } = e as { code?: unknown; message?: unknown };
+    if (code === "22P02" && typeof message === "string" && message.includes("type uuid")) return true;
+  }
+  return false;
+};

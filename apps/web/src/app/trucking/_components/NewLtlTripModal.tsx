@@ -11,7 +11,7 @@ import { LABEL_TEXT } from "@/styles/ui";
 import { HaulierListError } from "./HaulierListError";
 import { HaulierOptionLabel } from "./HaulierOptionLabel";
 import { HaulierRatingNote } from "./HaulierRatingNote";
-import { bestFirst, needsConfirmation, notInUseOf, pickable, pickName, ratingsOf, reasonsOf } from "../_lib/haulierRating";
+import { bestFirst, confirmationOnPick, needsConfirmation, notInUseOf, pickable, pickName, ratingsOf, reasonsOf, type PickConfirmation } from "../_lib/haulierRating";
 import { apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
 import { useHauliers, useRateQuery, useTruckingSettings } from "@/hooks/useTrucking";
@@ -51,8 +51,6 @@ export const NewLtlTripModal = ({ kind, date, legs, hubPostcode, onClose, onCrea
   const [otherPrice, setOtherPrice] = useState<PriceForm>(emptyPriceForm);
   const [vehicle, setVehicle] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // The 0-star haulier the user said to use anyway; another pick asks again.
-  const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
 
   const level = result?.results[0] ?? null;
   const candidates = useMemo(() => level?.buy ?? [], [level]);
@@ -60,12 +58,11 @@ export const NewLtlTripModal = ({ kind, date, legs, hubPostcode, onClose, onCrea
   const picked = choice ?? candidates[0]?.ownerCustomerId ?? (result || error ? OTHER : null);
   const other = picked === OTHER;
   const haulierId = other ? otherHaulier : picked;
-  // A confirmation is for one pick: picking another haulier and coming back asks again (TC-0527).
-  const [confirmPick, setConfirmPick] = useState(haulierId);
-  if (confirmPick !== haulierId) {
-    setConfirmPick(haulierId);
-    setConfirmedFor(null);
-  }
+  // The 0-star haulier the user said to use anyway is for one pick: picking another haulier and coming back asks again (TC-0527).
+  const [confirmation, setConfirmation] = useState<PickConfirmation>({ pick: haulierId, confirmedFor: null });
+  const current = confirmationOnPick(confirmation, haulierId);
+  if (current !== confirmation) setConfirmation(current);
+  const { confirmedFor } = current;
   // Picked by name: best first. The priced candidates keep the engine's order (preferred, then cheapest).
   // "Not in use" hauliers are left out (D16), except the one already picked, which says so (as a priced one does).
   const usable = bestFirst(pickable(hauliers.filter((h) => h.status !== "blocked"), haulierId));
@@ -206,7 +203,7 @@ export const NewLtlTripModal = ({ kind, date, legs, hubPostcode, onClose, onCrea
       )}
 
       {hauliersError && <HaulierListError onRetry={() => refetchHauliers()} />}
-      <HaulierRatingNote customerId={haulierId} rating={pickedRating} reason={haulierId ? reasons.get(haulierId) : ""} confirmed={confirmedFor === haulierId} onConfirm={(on) => setConfirmedFor(on ? haulierId : null)} />
+      <HaulierRatingNote customerId={haulierId} rating={pickedRating} reason={haulierId ? reasons.get(haulierId) : ""} confirmed={confirmedFor === haulierId} onConfirm={(on) => setConfirmation({ pick: haulierId, confirmedFor: on ? haulierId : null })} />
 
       {problems.length > 0 && (result || error) && (
         <div className="mt-3 text-[12px] text-amber-700">

@@ -71,6 +71,16 @@ export async function customerNames(ids: (string | null)[]): Promise<Map<string,
   return new Map(data.map((c) => [c.id, c.companyName]));
 }
 
+/**
+ * False when a buy tariff's haulier is "Not in use" in the Customer Database, as the haulier list reads it (D16,
+ * CDB-1132); true for any other tariff, and for an owner no longer listed as a haulier.
+ */
+async function haulierInUse(t: TruckingTariffRecord): Promise<boolean> {
+  if (t.side !== "BUY" || !t.ownerCustomerId) return true;
+  const { hauliers } = await customers._internalHaulierList({ ids: [t.ownerCustomerId] });
+  return hauliers.find((h) => h.id === t.ownerCustomerId)?.inUse ?? true;
+}
+
 function listItem(t: TruckingTariffRecord, versions: VersionSummaryRecord[], names: Map<string, string>, day: string): TariffListItem {
   const summaries = versions.filter((v) => v.tariffId === t.id).map((v) => toSummary(v, day));
   const scheduled = summaries.filter((s) => s.status === "SCHEDULED").sort((a, b) => a.validFrom.localeCompare(b.validFrom));
@@ -111,9 +121,13 @@ class TariffService {
 
   async get(companyId: string, id: string): Promise<TariffDetail> {
     const t = await this.tariff(companyId, id);
-    const [versions, names] = await Promise.all([tariffRepository.versionSummaries(companyId, [t.id]), customerNames([t.ownerCustomerId])]);
+    const [versions, names, ownerInUse] = await Promise.all([
+      tariffRepository.versionSummaries(companyId, [t.id]),
+      customerNames([t.ownerCustomerId]),
+      haulierInUse(t),
+    ]);
     const day = today();
-    return { ...listItem(t, versions, names, day), versions: versions.map((v) => toSummary(v, day)) };
+    return { ...listItem(t, versions, names, day), versions: versions.map((v) => toSummary(v, day)), ownerInUse };
   }
 
   /** Manager only. BUY belongs to a haulier, a customer's SELL to any customer. */

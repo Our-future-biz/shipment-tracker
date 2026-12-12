@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanMrn, customsChangeNeedsManager, departureMrnReadOnly, hasDepartureMrn, mrnCheckCharOk, mrnCopiedFromShipment, mrnMissing, mrnProblem, MRN_HINT, showsDepartureMrn, validMrn } from "./customsMrn";
+import { cleanMrn, customsChangeNeedsManager, departureMrnReadOnly, hasDepartureMrn, mrnCellText, mrnCheckCharOk, mrnCopiedFromShipment, mrnMissing, mrnProblem, MRN_HINT, MRN_MISSING, showsDepartureMrn, validMrn } from "./customsMrn";
 
 // Owl Council 2, C1: the web's copy of the server's MRN rules (api overrideCustoms.test.ts holds the same cases).
 
@@ -58,10 +58,11 @@ describe("who changes the customs procedure and a recorded MRN", () => {
   });
 });
 
+const MRN = "26CZ51000012345678";
+const t1 = { visit: "výdej", handling: "Import", customsMode: "T1", customsStatus: "Under Customs Clearance", mrn: "", departureMrn: MRN, impRelease: null, gateOut: null };
+
 // The server's needsAttention MRN rule (api warehouseConcept services/gateMovement.service.ts, overrideCustoms.test.ts cases).
 describe("an MRN missing in the Gate Log", () => {
-  const MRN = "26CZ51000012345678";
-  const t1 = { visit: "výdej", handling: "Import", customsMode: "T1", customsStatus: "Under Customs Clearance", mrn: "", departureMrn: MRN, impRelease: null, gateOut: null };
   it("is not missing for T1 cargo leaving under a departure MRN typed at the gate", () => {
     expect(mrnMissing({ ...t1, departureMrnBy: "Eva Clerk" })).toBe(false);
     expect(mrnMissing({ ...t1, departureMrnBy: "" })).toBe(false);
@@ -82,6 +83,30 @@ describe("an MRN missing in the Gate Log", () => {
     expect(mrnMissing({ ...none, handling: "Domestic" })).toBe(false);
     expect(mrnMissing({ ...none, mrn: "26CZ00000000000001" })).toBe(false);
     expect(mrnMissing({ ...none, mrn: "—" })).toBe(true);
+  });
+});
+
+// The Gate Log's MRN column decides "missing" before it shows a departure MRN, as the server's needsAttention does.
+describe("the Gate Log's MRN cell", () => {
+  it("says missing beside a departure MRN that does not count", () => {
+    expect(mrnCellText({ ...t1, departureMrnBy: "Shipments" })).toBe(MRN_MISSING);
+    expect(mrnCellText({ ...t1, departureMrnBy: "Jana Nová (Shipments)" })).toBe(MRN_MISSING);
+    expect(mrnCellText({ ...t1, departureMrn: "T1-77", departureMrnBy: "Eva Clerk" })).toBe(MRN_MISSING);
+    expect(mrnCellText({ ...t1, customsMode: "SCP", departureMrnBy: "Shipments" })).toBe(MRN_MISSING);
+  });
+
+  it("shows the T1 departure MRN typed at the gate, and the record's own MRN first", () => {
+    expect(mrnCellText({ ...t1, departureMrnBy: "Eva Clerk" })).toBe(MRN);
+    expect(mrnCellText({ ...t1, mrn: " 26CZ00000000000001 ", departureMrnBy: "Shipments" })).toBe("26CZ00000000000001");
+  });
+
+  it("shows the MRN copied into an export position coming in: it is never missing", () => {
+    expect(mrnCellText({ ...t1, visit: "příjem", handling: "Export", customsMode: "SCP", departureMrnBy: "Shipments" })).toBe(MRN);
+  });
+
+  it("is empty when there is nothing to show and nothing missing", () => {
+    expect(mrnCellText({ ...t1, departureMrn: "", customsStatus: "Customs Cleared/Released" })).toBe("");
+    expect(mrnCellText({ ...t1, departureMrn: null, visit: "příjem" })).toBe("");
   });
 });
 

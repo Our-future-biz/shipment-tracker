@@ -906,23 +906,68 @@ describe("gate movement flow", () => {
   // Owner decision D4: asked In or Out, handling and visit agree, the plate is kept, a ref Code 128 prints.
   it("records a walk-in as the truck's direction says, with its plate and a ref of its own", async () => {
     const c = company();
-    const prefix = walkInRefPrefix(new Date());
-    const inbound = await gateMovementService.createWalkIn(c, user, { direction: "In", plate: "9C8 1122", note: "no papers" });
-    expect(inbound).toMatchObject({ handling: "Export", visit: "příjem", plate: "9C8 1122", gateRef: `${prefix}001`, status: "In Warehouse" });
-    expect(inbound.note).toBe("Scanned / typed at the gate: 9C8 1122\nno papers");
-    // The gate-in is stamped at once, so the storage clock has started: compare the lines and their states, not the clock's note.
-    const lines = (gs: { g: string; s: string }[]) => gs.map(({ g, s }) => ({ g, s }));
-    expect(lines(inbound.releaseGates)).toEqual(lines(defaultReleaseGates("Export", "LCL consolidation", inbound.customsStatus)));
-    const outbound = await gateMovementService.createWalkIn(c, user, { direction: "Out", plate: "1AB 2345" });
-    expect(outbound).toMatchObject({ handling: "Import", visit: "výdej", plate: "1AB 2345", gateRef: `${prefix}002`, status: "In Warehouse" });
-    expect(lines(outbound.releaseGates)).toEqual(lines(defaultReleaseGates("Import", "LCL consolidation", outbound.customsStatus)));
-    expect(outbound.releaseGates.find((g) => g.g === "B/L / release order")?.s).toBe("Pending");
-    // Another company counts its own walk-ins.
-    expect((await gateMovementService.createWalkIn(company(), user, { direction: "In" })).gateRef).toBe(`${prefix}001`);
-    // An archived walk-in keeps its number taken.
-    await gateAdminService.archive(outbound.id, c, user, "manager", "recorded twice");
-    expect((await gateMovementService.createWalkIn(c, user, { direction: "Out" })).gateRef).toBe(`${prefix}003`);
-    await expect(gateMovementService.createWalkIn(c, user, { direction: "Up" as "In" })).rejects.toThrow(/brings cargo \(In\) or collects it \(Out\)/);
+    // The refs are numbered per Prague day: the clock is pinned to the middle of today, so a run across
+    // midnight does not number the later walk-ins on the next day.
+    const pinned = new Date(`${pragueDate(new Date())}T10:00:00.000Z`);
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(pinned);
+    try {
+      const prefix = walkInRefPrefix(pinned);
+      const inbound = await gateMovementService.createWalkIn(c, user, { direction: "In", plate: "9C8 1122", note: "no papers" });
+      expect(inbound).toMatchObject({ handling: "Export", visit: "příjem", plate: "9C8 1122", gateRef: `${prefix}001`, status: "In Warehouse" });
+      expect(inbound.note).toBe("Scanned / typed at the gate: 9C8 1122\nno papers");
+      // The gate-in is stamped at once, so the storage clock has started: compare the lines and their states, not the clock's note.
+      const lines = (gs: { g: string; s: string }[]) => gs.map(({ g, s }) => ({ g, s }));
+      expect(lines(inbound.releaseGates)).toEqual(lines(defaultReleaseGates("Export", "LCL consolidation", inbound.customsStatus)));
+      const outbound = await gateMovementService.createWalkIn(c, user, { direction: "Out", plate: "1AB 2345" });
+      expect(outbound).toMatchObject({ handling: "Import", visit: "výdej", plate: "1AB 2345", gateRef: `${prefix}002`, status: "In Warehouse" });
+      expect(lines(outbound.releaseGates)).toEqual(lines(defaultReleaseGates("Import", "LCL consolidation", outbound.customsStatus)));
+      expect(outbound.releaseGates.find((g) => g.g === "B/L / release order")?.s).toBe("Pending");
+      // Another company counts its own walk-ins.
+      expect((await gateMovementService.createWalkIn(company(), user, { direction: "In" })).gateRef).toBe(`${prefix}001`);
+      // An archived walk-in keeps its number taken.
+      await gateAdminService.archive(outbound.id, c, user, "manager", "recorded twice");
+      expect((await gateMovementService.createWalkIn(c, user, { direction: "Out" })).gateRef).toBe(`${prefix}003`);
+      await expect(gateMovementService.createWalkIn(c, user, { direction: "Up" as "In" })).rejects.toThrow(/brings cargo \(In\) or collects it \(Out\)/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Review of system-27: the ref's day was read from the clock again after the gate-in was stamped, so a walk-in
+  // at the stroke of midnight got the next day's ref.
+  it("numbers a walk-in by the Prague day of its gate-in", async () => {
+    const c = company();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // 23:59:59.9 on 14 Dec in Prague.
+    vi.setSystemTime(new Date("2026-12-14T22:59:59.900Z"));
+    const transaction = db.transaction.bind(db);
+    // Midnight passes between the gate-in and the transaction that gives the ref.
+    const spy = vi.spyOn(db, "transaction").mockImplementationOnce(async (run) => {
+      vi.setSystemTime(new Date("2026-12-14T23:00:00.100Z"));
+      return transaction(run as never);
+    });
+    try {
+      const m = await gateMovementService.createWalkIn(c, user, { direction: "In" });
+      expect(m.gateIn).toBe("2026-12-14T22:59:59.900Z");
+      expect(m.gateRef).toBe("WALKIN-261214-001");
+    } finally {
+      spy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  // Review of system-27: the plate was only in the grid's column, and the first edit of the truck's leg set the
+  // grid's plate from that leg, which was empty.
+  it("keeps a walk-in's plate when its truck's leg is edited", async () => {
+    const c = company();
+    const m = await gateMovementService.createWalkIn(c, user, { direction: "Out", plate: "1AB 2345" });
+    expect(m.transportLegs.find((l) => l.leg === "OUT")?.plate).toBe("1AB 2345");
+    const edited = await gateMovementService.updateLeg(m.id, c, user, { leg: "OUT", driver: "Jan Novák" });
+    expect(edited).toMatchObject({ plate: "1AB 2345", driver: "Jan Novák" });
+    // The whole legs sent back, as the gate job's form does, keep it too.
+    const saved = await gateMovementService.update(m.id, c, user, { transportLegs: edited.transportLegs });
+    expect(saved.plate).toBe("1AB 2345");
   });
 
   it("keeps companies apart", async () => {

@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 
 import { db } from "../../db/db";
 import { coLoadingServiceRepository as repo } from "../../repositories/coLoadingService.repository";
+import { coLoadingSailingTable as sailings } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingServiceTable as services } from "../../schemas/coLoadingService.schema";
 
 // The SQL a service's money settings rely on (migration 0109), against the shipments database
@@ -52,5 +53,43 @@ describe("a service's transit days", () => {
     expect(await repo.get(s.id, companyId)).toMatchObject({ transitDays: 18, hubDays: 3 });
     expect(await repo.setTransit(s.id, randomUUID(), 1, 1)).toBeNull();
     expect(await repo.setTransit(s.id, companyId, null, null)).toMatchObject({ transitDays: null, hubDays: null });
+  });
+});
+
+// A service's Service Name, direction and mode change only while it has no sailing (lib serviceEditProblem), checked
+// in the UPDATE itself: a sailing made after the service counted them stops the write.
+describe("a service's edit that changes its Service Name, direction or mode", () => {
+  const values = (s: typeof services.$inferSelect, more: Partial<typeof services.$inferInsert> = {}) => ({
+    name: s.name,
+    serviceName: s.serviceName,
+    frequency: s.frequency,
+    direction: s.direction,
+    mode: s.mode,
+    origin: s.origin,
+    destination: s.destination,
+    note: s.note,
+    ...more,
+  });
+  const newSailing = async (companyId: string, serviceId: string) => {
+    const [row] = await db
+      .insert(sailings)
+      .values({ companyId, serviceId, vessel: "WEEK 51", voyage: "", pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC" })
+      .returning();
+    return row!;
+  };
+
+  it("is written while the service has no live sailing, and changes nothing once it has one", async () => {
+    const companyId = randomUUID();
+    const s = await newService(companyId);
+    expect(await repo.update(s.id, companyId, values(s, { serviceName: "Domestic" }), { withoutSailings: true })).toMatchObject({ serviceName: "Domestic" });
+    const sailing = await newSailing(companyId, s.id);
+    expect(await repo.update(s.id, companyId, values(s, { serviceName: "ISHA" }), { withoutSailings: true })).toBeNull();
+    expect((await repo.get(s.id, companyId))?.serviceName).toBe("Domestic");
+    // An edit that keeps the lane is not held to the sailings.
+    expect(await repo.update(s.id, companyId, values(s, { serviceName: "Domestic", note: "weekly" }))).toMatchObject({ note: "weekly" });
+    // A deleted sailing does not count, nor one of another company's service of the same id.
+    await db.update(sailings).set({ deletedAt: new Date() }).where(eq(sailings.id, sailing.id));
+    await newSailing(randomUUID(), s.id);
+    expect(await repo.update(s.id, companyId, values(s, { serviceName: "ISHA" }), { withoutSailings: true })).toMatchObject({ serviceName: "ISHA" });
   });
 });

@@ -7,14 +7,14 @@ import { legRepository } from "../repositories/leg.repository";
 import { truckingDocumentRepository } from "../repositories/truckingDocument.repository";
 import { listEvents } from "../repositories/event.repository";
 import type { TruckingConsignmentRecord, TruckingLegRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
-import type { FileDownload, LegKind, LoadInput, StampKind, StopInput } from "../interfaces/interfaces";
+import type { FileDownload, LoadInput, StampKind, StopInput } from "../interfaces/interfaces";
 import type { PortalOrder, PortalOrderItem, PortalOrderKind, PortalStop } from "../interfaces/portal.interfaces";
 import type { TruckingEventPayload } from "../schemas/truckingEvent.schema";
 import { isUuid } from "../../../lib/uuid";
 import { cleanHaulierPodWord, earliestDelivery, haulierDeliveryTime, POD_DELIVERED_AT_NEEDED, stampRefusal } from "../lib/consignmentRules";
 import { factsOf } from "../lib/consignmentView";
-import { ltlStampRefusal } from "../lib/ltlRules";
-import { inStopOrder } from "../lib/ltlView";
+import { ltlStampRefusal, type LtlFacts } from "../lib/ltlRules";
+import { inStopOrder, ltlFactsOf } from "../lib/ltlView";
 import { deliveryStopOf, docStop, loadingText, platesText, unloadByText } from "../lib/truckingDocs";
 import { depotStop } from "../lib/ltlDocs";
 import { checkUpload } from "../lib/truckingFiles";
@@ -73,18 +73,18 @@ const deliversAt = (o: Loaded) => o.kind === "FTL" || o.kind === "DELIVERY_RUN" 
  * rejected order; Delivered once, when the consignment may be stamped delivered (FTL after its
  * pick-up, groupage once its goods passed our warehouse's gate-in and left it); the POD once, once the order is confirmed (a
  * partner delivery has nothing to confirm), when the stamps it proves may be set - an FTL POD
- * stamps the pick-up itself.
+ * stamps the pick-up itself. `ltlLegs`: a groupage consignment's legs as the stamp reads them
+ * (ltlFactsOf over all its legs, each with its own trip); FTL: [].
  */
-function stopActions(o: Loaded, s: OrderStop, hasPod: boolean): Pick<PortalStop, "canDeliver" | "canUploadPod"> {
+function stopActions(o: Loaded, s: OrderStop, hasPod: boolean, ltlLegs: LtlFacts["legs"]): Pick<PortalStop, "canDeliver" | "canUploadPod"> {
   if (s.kind !== "DELIVERY" || !deliversAt(o) || rejected(o.trip)) return { canDeliver: false, canUploadPod: false };
   const { c } = s;
   const trip = o.kind === "FTL" ? o.trip : null;
   const opts = { hasPod: false, manager: false };
-  // A groupage consignment's delivery waits for the gate-in and for the goods leaving our warehouse: this run's
-  // departure (the order's legs are its trip's) or the gate-out - as consignmentService.stampRefusalOf asks on the stamp.
-  const run = o.trip && !o.trip.cancelledAt ? o.trip : null;
-  const legs = o.legs.filter((l) => l.consignmentId === c.id).map((l) => ({ kind: l.kind as LegKind, orderSent: !!run?.orderSentAt, departed: !!run?.departedAt }));
-  const deliverRefusal = c.scope === "LTL" ? ltlStampRefusal("delivered", c, legs, opts) : stampRefusal("delivered", factsOf(c, trip), opts);
+  // A groupage consignment's delivery waits for the gate-in and for the goods leaving our warehouse: the gate-out,
+  // or the departure of a trip of any of its legs that carries them out (a partner's delivery from its depot waits
+  // for our line haul there, not for a trip of its own) - as consignmentService.stampRefusalOf asks on the stamp.
+  const deliverRefusal = c.scope === "LTL" ? ltlStampRefusal("delivered", c, ltlLegs, opts) : stampRefusal("delivered", factsOf(c, trip), opts);
   const podFirstRefusal = trip && !c.pickedUpAt ? stampRefusal("pickedUp", factsOf(c, trip), opts) : deliverRefusal;
   return {
     canDeliver: !c.deliveredAt && !deliverRefusal,
@@ -274,10 +274,13 @@ class PortalOrderService {
 
   private async view(o: Loaded): Promise<PortalOrder> {
     const companyId = (o.trip ?? o.stops[0]!.c).companyId;
-    const [pods, settings, history] = await Promise.all([
-      truckingDocumentRepository.withPod(companyId, consignmentsOf(o).map((c) => c.id)),
+    const cs = consignmentsOf(o);
+    const [pods, settings, history, ltl] = await Promise.all([
+      truckingDocumentRepository.withPod(companyId, cs.map((c) => c.id)),
       settingsService.get(companyId),
       historyOf(o),
+      // Every leg of the groupage consignments and its trip, not only this order's: what a stop offers is worked out from them.
+      consignmentService.ltlContext(companyId, cs.filter((c) => c.scope === "LTL").map((c) => c.id)),
     ]);
     const t = o.trip;
     const vehicle = t ? settings.vehicleTypes.find((v) => v.code === t.vehicleTypeCode) : null;
@@ -312,7 +315,7 @@ class PortalOrderService {
           load: loadOf(s.c.load),
           deliveredAt: s.kind === "DELIVERY" && !lineHaul ? iso(s.c.deliveredAt) : null,
           podUploaded: s.kind === "DELIVERY" && !lineHaul && pods.has(s.c.id),
-          ...stopActions(o, s, pods.has(s.c.id)),
+          ...stopActions(o, s, pods.has(s.c.id), ltlFactsOf(s.c, ltl.legs, ltl.tripOf).legs),
         };
       }),
       contactsHidden: o.kind !== "LINEHAUL" && o.stops.some((s) => !contactsShown(s.c)),

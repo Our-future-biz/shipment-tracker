@@ -14,6 +14,7 @@ export interface CopiedCargo {
   colli: number;
   /** Tonnes to kg, kept to the gram (the column is numeric(12,3)); not rounded to whole kg. */
   weightKg: number;
+  /** Kept to the thousandth (the column is numeric(12,3); Shipments holds four decimals). */
   measureCbm: number;
 }
 
@@ -30,7 +31,8 @@ export interface ShipmentCargo {
   totalVolumeM3?: string | null;
 }
 
-// Kept to the gram / the thousandth, as the columns store them.
+// Kept to the gram / the thousandth, as the columns store them. A value with more decimals never equals the
+// stored one, and the shipment follow would write it again on every pass.
 const to3 = (n: number) => Math.round(n * 1000) / 1000;
 // A computed total is shown with thousands separators, never a decimal comma.
 const shownNum = (v: string | null | undefined) => cargoNum((v ?? "").replace(/,/g, ""));
@@ -49,13 +51,13 @@ export function copiedCargo(s: ShipmentCargo): CopiedCargo {
     lineKg += pieces * cargoNum(l.weightPerPcKg);
     lineCbm += pieces * dimensionVolumePerPiece(l);
   }
-  const fallbackKg = lineKg > 0 ? to3(lineKg) : shownNum(s.totalGrossWeightKg);
-  const fallbackCbm = lineCbm > 0 ? to3(lineCbm) : shownNum(s.totalVolumeM3);
+  const fallbackKg = to3(lineKg > 0 ? lineKg : shownNum(s.totalGrossWeightKg));
+  const fallbackCbm = to3(lineCbm > 0 ? lineCbm : shownNum(s.totalVolumeM3));
   return {
     // No Pcs typed: the pieces of the dimension lines, as Shipments' declaredFigures counts them.
     colli: colli > 0 ? colli : Math.max(0, Math.floor(linePieces)),
     weightKg: tons > 0 ? Math.round(tons * 1_000_000) / 1000 : fallbackKg > 0 ? fallbackKg : 0,
-    measureCbm: cbm > 0 ? cbm : fallbackCbm > 0 ? fallbackCbm : 0,
+    measureCbm: cbm > 0 ? to3(cbm) : fallbackCbm > 0 ? fallbackCbm : 0,
   };
 }
 

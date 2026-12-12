@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const repo = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), byName: vi.fn(), setClosed: vi.fn(), setInlandWeight: vi.fn(), setMoney: vi.fn(), create: vi.fn() }));
+const repo = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), byName: vi.fn(), setClosed: vi.fn(), setInlandWeight: vi.fn(), setMoney: vi.fn(), create: vi.fn(), update: vi.fn() }));
 const settings = vi.hoisted(() => ({ get: vi.fn(), savePlanningPct: vi.fn(), saveChecklist: vi.fn(), saveWaitingFrom: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
@@ -262,5 +262,50 @@ describe("a service's money settings (Council Outlay 14, B4)", () => {
     repo.get.mockResolvedValue(row());
     repo.setMoney.mockResolvedValue(null);
     await expect(service.saveMoney(SERVICE, { defaultBoxCosts: null, minEarningPerWm: 50 }, COMPANY)).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("editing a service", () => {
+  const OTHER = "22222222-2222-4222-8222-222222222222";
+  const edit = (more = {}) => service.update(SERVICE, { ...input, ...more }, COMPANY);
+  const LOCKED = /Service Name, direction and mode can't change once the service has sailings/;
+
+  beforeEach(() => {
+    repo.byName.mockResolvedValue(null);
+    repo.update.mockImplementation(async (_id: string, _companyId: string, values: object) => row(values));
+  });
+
+  it("does not change the Service Name of a service with a sailing: nothing is written", async () => {
+    sailingRepo.listByService.mockResolvedValueOnce([{ id: "sailing-1" }]);
+    await expect(edit({ serviceName: "Domestic" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(LOCKED) });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it("writes a new lane only while the service still has no sailing, and refuses it when one was made since they were counted", async () => {
+    await edit({ serviceName: "Domestic" });
+    expect(repo.update).toHaveBeenLastCalledWith(SERVICE, COMPANY, expect.objectContaining({ serviceName: "Domestic" }), { withoutSailings: true });
+    // A sailing made between the count and the write: the write changes nothing, though the service is still there.
+    repo.update.mockResolvedValueOnce(null);
+    await expect(edit({ serviceName: "Domestic" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(LOCKED) });
+    // An edit that keeps the lane is not held to the sailings.
+    await edit({ name: "Shanghai weekly" });
+    expect(repo.update).toHaveBeenLastCalledWith(SERVICE, COMPANY, expect.objectContaining({ name: "Shanghai weekly" }), { withoutSailings: false });
+  });
+
+  it("refuses a name another service has, also when the database's rule stops it at the same moment", async () => {
+    repo.byName.mockResolvedValueOnce(row({ id: OTHER, name: "Shanghai weekly" }));
+    await expect(edit({ name: "Shanghai weekly" })).rejects.toMatchObject({ code: "already_exists", message: 'There is a service called "Shanghai weekly" already.' });
+    expect(repo.update).not.toHaveBeenCalled();
+    repo.update.mockRejectedValueOnce(Object.assign(new Error("duplicate key"), { code: "23505" }));
+    await expect(edit({ name: "Shanghai weekly" })).rejects.toMatchObject({ code: "already_exists", message: "Another service took this name or lane just now. Reload and look again." });
+  });
+
+  it("does not find the service of another company, nor one gone by the time it is written", async () => {
+    repo.get.mockResolvedValueOnce(null);
+    await expect(edit()).rejects.toMatchObject({ code: "not_found" });
+    expect(repo.update).not.toHaveBeenCalled();
+    repo.get.mockResolvedValueOnce(row()).mockResolvedValueOnce(null);
+    repo.update.mockResolvedValueOnce(null);
+    await expect(edit({ serviceName: "Domestic" })).rejects.toMatchObject({ code: "not_found" });
   });
 });

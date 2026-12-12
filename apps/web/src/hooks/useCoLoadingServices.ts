@@ -67,7 +67,6 @@ export function useCoLoadingServices() {
   return { services: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, create };
 }
 
-/** A manager closes a service (its tile hidden from users, nothing new put in it) or reopens it. */
 /** A manager edits a service after it was made (its tile, its page and the lists that name it are read again). */
 export function useCoLoadingServiceEdit() {
   const qc = useQueryClient();
@@ -77,6 +76,7 @@ export function useCoLoadingServiceEdit() {
   });
 }
 
+/** A manager closes a service (its tile hidden from users, nothing new put in it) or reopens it. */
 export function useCoLoadingServiceClosing() {
   const qc = useQueryClient();
   const settle = () => qc.invalidateQueries({ queryKey: LIST_KEY });

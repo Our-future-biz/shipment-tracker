@@ -481,7 +481,7 @@ function PieceInput({ value, max, onSave }: PieceInputProps) {
         value={draft}
         onChange={(v) => setDraft(v == null ? null : Number(v))}
         onBlur={(e) => {
-          const capped = pieceCount(e.target.value, max);
+          const capped = pieceCount(e.target.value, max, draft);
           setDraft(capped);
           if (capped !== value) onSave(capped);
         }}

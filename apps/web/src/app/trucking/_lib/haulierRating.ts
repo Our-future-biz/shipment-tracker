@@ -20,6 +20,18 @@ export const ratingsOf = (hauliers: readonly HaulierListItem[]): Map<string, num
 /** Whether picking it needs a confirmation: 0 stars, "do not use". */
 export const needsConfirmation = (rating: number | null | undefined): boolean => rating === 0;
 
+/** The 0-star haulier the user said to use anyway (`confirmedFor`), and the pick it was last read with. */
+export interface PickConfirmation {
+  pick: string | null;
+  confirmedFor: string | null;
+}
+
+/**
+ * The confirmation as it stands for the haulier picked now: a confirmation is for one pick, so picking another
+ * haulier drops it and coming back asks again (TC-0527). The same object while the pick stays.
+ */
+export const confirmationOnPick = (c: PickConfirmation, pick: string | null): PickConfirmation => (c.pick === pick ? c : { pick, confirmedFor: null });
+
 /**
  * The hauliers a picker offers: those in use (the Customer Database's "Not in use" ones are left out, D16),
  * keeping the one already picked so a saved trip or leg still shows it.

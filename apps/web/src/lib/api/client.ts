@@ -4429,7 +4429,8 @@ export namespace shipments {
 
         /**
          * Somebody says the customer was told, with a copy of the dates as they stand. Open to any user:
-         * telling a customer changes nothing on the shipment.
+         * none of the shipment's details change. An arrival notice, a draft sent or a B/L provided ticks
+         * its task on the job's checklist: the one taskKey names, else the one of the job's Trade Direction.
          */
         public async customerNoticeRecord(shipmentId: string, params: controllers.CustomerNoticeRecordRequest): Promise<{
     id: string
@@ -31957,6 +31958,11 @@ export namespace interfaces {
          * Newest first
          */
         versions: TariffVersionSummary[]
+
+        /**
+         * False when a buy tariff's haulier is "Not in use" in the Customer Database (shown beside its name); true otherwise
+         */
+        ownerInUse: boolean
 
         id: string
         side: TariffSide

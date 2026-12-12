@@ -446,7 +446,7 @@ export function withBasis(line: CostLine, basis: ChargeBasis, data: SalesQuoteDa
  * quantity, and the total it had. A rate typed or priced on a line makes its amount rate × quantity,
  * so no other line looks so.
  */
-function awaitsRate(line: CostLine): boolean {
+export function awaitsRate(line: CostLine): boolean {
   return perUnitBasis(line.basis) && line.unitPrice === 0 && !(Number(line.qty) > 0) && (Number(line.amount) || 0) !== 0;
 }
 

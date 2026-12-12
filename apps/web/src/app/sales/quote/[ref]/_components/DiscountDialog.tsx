@@ -4,11 +4,11 @@ import { useMemo, useState } from "react";
 import { Alert, Button, Input, Select } from "antd";
 import type { ExchangeRates } from "@/lib/exchangeRates";
 import { DecimalInput } from "@/components/DecimalInput";
-import { fmtMoney, roundCents } from "@/lib/money";
+import { fmtMoney } from "@/lib/money";
 import { MARGIN_INQUIRY_REASONS } from "@/hooks/useMarginInquiries";
 import { LABEL_TEXT } from "@/styles/ui";
 import { SalesDialog } from "../../../_components/SalesDialog";
-import { MAX_DISCOUNT_PERCENT, discountCharges, discountPreview, discountProblem, discountSummary, type DiscountCharge, type DiscountPercents } from "../../../_lib/discount";
+import { discountCharges, discountPreview, discountProblem, discountSummary, type DiscountCharge, type DiscountPercents } from "../../../_lib/discount";
 import type { LivePricing } from "../../../_lib/salesQuote";
 import type { SalesQuoteData } from "../../../_lib/types";
 import { LINE_TD_CLASS, LINE_TH_CLASS, LINE_TH_RIGHT_CLASS, LineTable } from "./LineBlock";
@@ -20,10 +20,11 @@ interface DiscountDialogProps {
   /** The margin floor the quote is judged against, in words ("7 % and 1,500 CZK"); "" when not known. */
   floor: string;
   /**
-   * Puts the discount on the quote. `note` goes to the manager should the new price fall below the
+   * Puts the discount on the quote. `base` is the quote as the window opened on it, which the new
+   * prices are worked out from. `note` goes to the manager should the new price fall below the
    * margin floor, and with it the reason. Resolves with why it was refused, or what came of it.
    */
-  onApply: (percents: DiscountPercents, charges: DiscountCharge[], ask: { reason: string; note: string }) => Promise<{ refused: string } | { outcome: string }>;
+  onApply: (base: SalesQuoteData, percents: DiscountPercents, charges: DiscountCharge[], ask: { reason: string; note: string }) => Promise<{ refused: string } | { outcome: string }>;
   onClose: () => void;
 }
 
@@ -34,7 +35,10 @@ const marginText = (margin: number | null) => (margin === null ? "-" : `${margin
 // be sent again at once, below them the question goes to a manager like any other margin below the
 // floor (Council Outlay 6). Rendered only while open, so it starts empty.
 export const DiscountDialog = ({ quote, sheet, live, floor, onApply, onClose }: DiscountDialogProps) => {
-  const charges = useMemo(() => discountCharges(quote, sheet, live), [quote, sheet, live]);
+  // The quote as the window opened on it. A save refused after Apply leaves the discounted prices on
+  // the page; Apply again works from these, so it writes the same prices and does not discount twice.
+  const [base] = useState(quote);
+  const charges = useMemo(() => discountCharges(base, sheet, live), [base, sheet, live]);
   const [percents, setPercents] = useState<DiscountPercents>({});
   const [same, setSame] = useState<number | null>(null);
   const [reason, setReason] = useState<string>("Competitor price");
@@ -43,15 +47,20 @@ export const DiscountDialog = ({ quote, sheet, live, floor, onApply, onClose }: 
   const [refusal, setRefusal] = useState<string | null>(null);
 
   const problem = discountProblem(percents);
-  const preview = useMemo(() => (problem ? null : discountPreview(quote, percents, sheet, live)), [problem, quote, percents, sheet, live]);
-  const currency = quote.currency || "EUR";
+  const preview = useMemo(() => (problem ? null : discountPreview(base, percents, sheet, live)), [problem, base, percents, sheet, live]);
+  // A container type the discount leaves without profit: the quote could not go out, whatever a manager approved.
+  const blocked = preview?.blocked ?? null;
+  // Said under the table once a discount is typed; before that Apply is only greyed out.
+  const typed = Object.values(percents).some((v) => Number(v));
+  const shownProblem = (typed ? problem : null) ?? blocked;
+  const currency = base.currency || "EUR";
   const noteProblem = reason === "Other" && note.trim().length < 3 ? "Say why, in a few words" : null;
 
   const apply = async () => {
-    if (problem || noteProblem) return;
+    if (problem || blocked || noteProblem) return;
     setSaving(true);
     setRefusal(null);
-    const answer = await onApply(percents, charges, { reason, note: note.trim() });
+    const answer = await onApply(base, percents, charges, { reason, note: note.trim() });
     setSaving(false);
     if ("refused" in answer) setRefusal(answer.refused);
     else onClose();
@@ -70,7 +79,7 @@ export const DiscountDialog = ({ quote, sheet, live, floor, onApply, onClose }: 
           <Button disabled={saving} onClick={onClose}>
             Cancel
           </Button>
-          <Button type="primary" loading={saving} disabled={!!problem || !!noteProblem} title={problem ?? noteProblem ?? undefined} onClick={apply}>
+          <Button type="primary" loading={saving} disabled={!!problem || !!blocked || !!noteProblem} title={problem ?? blocked ?? noteProblem ?? undefined} onClick={apply}>
             Apply discount
           </Button>
         </>
@@ -83,7 +92,7 @@ export const DiscountDialog = ({ quote, sheet, live, floor, onApply, onClose }: 
           <div className="flex flex-wrap items-end gap-2">
             <label className="flex flex-col gap-1">
               <span className={LABEL_TEXT}>Same discount for every charge</span>
-              <DecimalInput size="small" className="!w-[110px]" aria-label="Same discount for every charge" min={0} max={MAX_DISCOUNT_PERCENT} precision={1} addonAfter="%" value={same ?? undefined} onChange={(v) => setSame(v ?? null)} disabled={saving} />
+              <DecimalInput size="small" className="!w-[110px]" aria-label="Same discount for every charge" precision={1} addonAfter="%" value={same ?? undefined} onChange={(v) => setSame(v ?? null)} disabled={saving} />
             </label>
             <Button size="small" disabled={saving || !same} onClick={() => setPercents(Object.fromEntries(charges.map((c) => [c.key, same])))}>
               Put on every charge
@@ -117,6 +126,8 @@ export const DiscountDialog = ({ quote, sheet, live, floor, onApply, onClose }: 
               {charges.map((c) => {
                 const percent = Number(percents[c.key]) || 0;
                 const per = c.per ? ` / ${c.per}` : "";
+                // As the quote prices it with the discount (a Sea FCL block up to full fives); unknown while a percentage can't be used.
+                const next = preview ? preview.sellingOf[c.key] : percent ? null : c.amount;
                 return (
                   <tr key={c.key}>
                     <td className={LINE_TD_CLASS}>
@@ -132,8 +143,6 @@ export const DiscountDialog = ({ quote, sheet, live, floor, onApply, onClose }: 
                         size="small"
                         className="!w-[100px]"
                         aria-label={`Discount on ${c.label}${c.group ? ` (${c.group})` : ""}`}
-                        min={0}
-                        max={MAX_DISCOUNT_PERCENT}
                         precision={1}
                         addonAfter="%"
                         value={percents[c.key] ?? undefined}
@@ -142,14 +151,22 @@ export const DiscountDialog = ({ quote, sheet, live, floor, onApply, onClose }: 
                       />
                     </td>
                     <td className={`${LINE_TD_CLASS} text-right font-semibold tabular-nums`}>
-                      {fmtMoney(roundCents(c.amount * (1 - percent / 100)), c.currency)}
-                      {per}
+                      {next == null ? (
+                        "-"
+                      ) : (
+                        <>
+                          {fmtMoney(next, c.currency)}
+                          {per}
+                        </>
+                      )}
                     </td>
                   </tr>
                 );
               })}
             </tbody>
           </LineTable>
+
+          {shownProblem && <div className="text-[12px] text-red-600">{shownProblem}.</div>}
 
           {preview && (
             <div className="flex flex-wrap gap-x-8 gap-y-1 text-[13px] text-slate-700">

@@ -221,4 +221,14 @@ describe("freight modes in both spellings", () => {
     expect(houseModeProblem(seaShort, { ...consol, freightMode: "Sea Freight" }, [])).toBeNull();
     expect(masterJobMode("", [sea, seaShort])).toBe("Sea Freight");
   });
+
+  it("takes the stored sea spellings Sea FCL and Ocean Freight as Sea Freight, as freightModeOf reads them", () => {
+    const seaMaster = { ...consol, freightMode: "Sea Freight" };
+    expect(linkModeProblem(seaMaster, [], [{ ...sea, freightMode: "Sea FCL" }])).toBeNull();
+    expect(masterModeProblem("MCZCONSOL00000003", "Sea Freight", [{ ...sea, freightMode: "Ocean Freight" }])).toBeNull();
+    expect(houseModeProblem({ ...sea, freightMode: "Sea FCL" }, seaMaster, [])).toBeNull();
+    expect(masterJobMode("", [sea, { ...seaShort, freightMode: "Ocean Freight" }])).toBe("Sea Freight");
+    // Sea Break Bulk stays its own mode.
+    expect(linkModeProblem(seaMaster, [], [{ ...sea, freightMode: "Sea Break Bulk" }])).toMatch(/is Sea Break Bulk and can't go on/);
+  });
 });

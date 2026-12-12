@@ -22,7 +22,7 @@ import { TruckingField } from "../../_components/TruckingField";
 import { HaulierOptionLabel } from "../../_components/HaulierOptionLabel";
 import { HaulierListError } from "../../_components/HaulierListError";
 import { HaulierRatingNote } from "../../_components/HaulierRatingNote";
-import { bestFirst, needsConfirmation, notInUseOf, pickable, pickName, ratingsOf, reasonsOf } from "../../_lib/haulierRating";
+import { bestFirst, confirmationOnPick, needsConfirmation, notInUseOf, pickable, pickName, ratingsOf, reasonsOf, type PickConfirmation } from "../../_lib/haulierRating";
 import { AGREED, BLOCKED_SHOWN, blockedLeftOut, firstOffered, planPicked, takenOffBy, tariffsPriceLane, vehicleOptions, vehicleWarning, warningsOf } from "../../_lib/planTrip";
 
 /** The lane of a consignment as the rate engine prices it: FTL, its level, buy side only. */
@@ -80,8 +80,6 @@ export const PlanTripModal = ({ c, onClose, onPlan }: PlanTripModalProps) => {
   const [agreedReason, setAgreedReason] = useState("");
   const [vehicle, setVehicle] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // The 0-star haulier the user said to use anyway; another pick asks again.
-  const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
 
   const level = result?.results[0] ?? null;
   const candidates = useMemo(() => level?.buy ?? [], [level]);
@@ -100,12 +98,11 @@ export const PlanTripModal = ({ c, onClose, onPlan }: PlanTripModalProps) => {
   const reasons = reasonsOf(hauliers);
   const vehicles = (settings?.vehicleTypes ?? []).filter((v) => v.active);
   const pickedHaulier = agreed ? agreedHaulier : picked;
-  // A confirmation is for one pick: picking another haulier and coming back asks again (TC-0527).
-  const [confirmPick, setConfirmPick] = useState(pickedHaulier);
-  if (confirmPick !== pickedHaulier) {
-    setConfirmPick(pickedHaulier);
-    setConfirmedFor(null);
-  }
+  // The 0-star haulier the user said to use anyway is for one pick: picking another haulier and coming back asks again (TC-0527).
+  const [confirmation, setConfirmation] = useState<PickConfirmation>({ pick: pickedHaulier, confirmedFor: null });
+  const current = confirmationOnPick(confirmation, pickedHaulier);
+  if (current !== confirmation) setConfirmation(current);
+  const { confirmedFor } = current;
   const pickedRating = pickedHaulier ? ratings.get(pickedHaulier) : undefined;
   // T3: the blocked hauliers the picker leaves out, named with why and a link (those the tariffs priced are listed apart above).
   const blocked = blockedLeftOut(hauliers, excluded);
@@ -256,7 +253,7 @@ export const PlanTripModal = ({ c, onClose, onPlan }: PlanTripModalProps) => {
       </div>
 
       {hauliersError && <HaulierListError onRetry={() => refetchHauliers()} />}
-      <HaulierRatingNote customerId={pickedHaulier} rating={pickedRating} reason={pickedHaulier ? reasons.get(pickedHaulier) : ""} confirmed={confirmedFor === pickedHaulier} onConfirm={(on) => setConfirmedFor(on ? pickedHaulier : null)} />
+      <HaulierRatingNote customerId={pickedHaulier} rating={pickedRating} reason={pickedHaulier ? reasons.get(pickedHaulier) : ""} confirmed={confirmedFor === pickedHaulier} onConfirm={(on) => setConfirmation({ pick: pickedHaulier, confirmedFor: on ? pickedHaulier : null })} />
 
       {!agreed && picked && candidates.length > 0 && picked !== candidates[0]?.ownerCustomerId && (
         <div className={`mt-2 ${HINT}`}>Not the suggested haulier — the change is logged on the trip.</div>

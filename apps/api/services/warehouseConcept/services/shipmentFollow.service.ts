@@ -11,6 +11,7 @@ import { clearedBy } from "./customsClearedBy";
 import { BL_GATE, blFollowsShipment, blLineDiffers, blLineFromShipment, setBlLineSql, type BlFacts } from "./releaseLines";
 import { overrideClearedByLine } from "./releaseProof";
 import { partiesChange } from "./gateParties";
+import { gateOwnFields } from "./shipmentCopy";
 import { gatePartiesService } from "./gateParties.service";
 import type { ServiceActor } from "../../../lib/outbox/serviceIdentity";
 import { isIsoDate, pragueDate, pragueDayStart } from "./storage";
@@ -249,7 +250,8 @@ export async function followCustoms(
     const settled = !!m.impRelease || !!m.leftAt;
     // Other names than the shipment's: its records follow it (read again under the shipment's
     // turn, so this read being older than an event applied meanwhile does no harm). Once per shipment.
-    if (f.ok && !settled && !partiesFollowed.has(m.shipmentId!) && partiesChange(m, { customer: f.customer, customerContact: f.customerPic })) {
+    // A name the warehouse typed itself differs on purpose: it is no reason to follow.
+    if (f.ok && !settled && !partiesFollowed.has(m.shipmentId!) && partiesChange(m, { customer: f.customer, customerContact: f.customerPic }, gateOwnFields(m.events))) {
       partiesFollowed.add(m.shipmentId!);
       try {
         const { changed: rows } = await gatePartiesService.follow(companyId, m.shipmentId!, opts.authData);

@@ -3,7 +3,6 @@ import { APIError, ErrCode } from "@/lib/api/client";
 import {
   aboveExpected,
   approvalBannerText,
-  INVOICE_STATUS_ORDER,
   approveHint,
   differenceDecisionText,
   convertedLine,
@@ -507,11 +506,5 @@ describe("the banner of an invoice waiting for a manager", () => {
 
   it("gives the difference when the total is off", () => {
     expect(approvalBannerText({ difference: 250, currency: "CZK", totalNet: 10250, lines: [line("LCZ1", 10250, 250)] })).toMatch(/^Not an exact match: \+250.*CZK — a manager approves it/);
-  });
-});
-
-describe("the invoice status chips", () => {
-  it("offers only statuses an invoice can reach: no Draft, no Matched", () => {
-    expect(INVOICE_STATUS_ORDER).toEqual(["BLOCKED", "NEEDS_APPROVAL", "APPROVED", "REJECTED"]);
   });
 });

@@ -36,3 +36,12 @@ export function invoiceLinesToSave(lines: CommercialInvoiceLine[]): { lines: Com
   }
   return { lines: out };
 }
+
+/**
+ * What an invoice column of the Shipments list (Invoice Number(s), Invoice Value) shows: the text
+ * alone in a view that keeps the column read-only (a closed Co-Loading service, group recheck
+ * S24-088), else a button that opens the invoices' dialog to edit them in.
+ */
+export function invoiceCellMode(viewReadonly: readonly string[] | undefined, key: string): "text" | "dialog" {
+  return viewReadonly?.includes(key) ? "text" : "dialog";
+}

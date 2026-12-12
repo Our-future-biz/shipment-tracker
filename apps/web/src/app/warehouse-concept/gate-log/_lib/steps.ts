@@ -46,7 +46,6 @@ type StepMovement = Pick<
 /** An overridden position still blocked: only Customs holds it (the server's HELD_BY_CUSTOMS). */
 export const HELD_BY_CUSTOMS_STEP = `${TERMS.releaseGates} ${TERMS.blocked.toLowerCase()} — waiting for: Customs (a supervisor override never clears it; released once customs clears it)`;
 
-/** LCL cargo is re-weighed before its receipt (the server refuses the Receipt stamp without it). */
 /**
  * Why the position's own gate-out is not stamped (the server's stuffedBlocksGateOut), or null: cargo stuffed in an
  * export container leaves with the container.
@@ -56,6 +55,7 @@ export function stuffedHoldsGateOut(m: Partial<Pick<interfaces.GateMovementItem,
   return c && c.kind === "export" && c.stuffedAt ? `Stuffed in container ${c.number} — it leaves with the container (its gate-out), not on its own` : null;
 }
 
+/** LCL cargo is re-weighed before its receipt (the server refuses the Receipt stamp without it). */
 export const REWEIGH_FIRST = "Re-weigh the cargo first — LCL cargo is re-weighed before the receipt";
 
 /** Needs a re-weigh it does not have yet. */

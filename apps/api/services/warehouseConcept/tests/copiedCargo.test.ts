@@ -40,6 +40,15 @@ describe("copiedCargo", () => {
     expect(copiedCargo({ totalWeightTons: "4", totalGrossWeightKg: "21,500" }).weightKg).toBe(4000);
   });
 
+  // Review of system-27: Shipments holds four decimals, the gate's columns three. An unrounded volume never equalled the
+  // stored one, so every follow of the shipment wrote it again ("From shipment: measure").
+  it("keeps the volume and weight to the thousandth, as the gate's columns store them", () => {
+    expect(copiedCargo({ totalVolumeCbm: "12.3456" }).measureCbm).toBe(12.346);
+    expect(copiedCargo({ totalVolumeCbm: "12,3454" }).measureCbm).toBe(12.345);
+    expect(copiedCargo({ totalWeightTons: "1.23456" }).weightKg).toBe(1234.56);
+    expect(copiedCargo({ totalGrossWeightKg: "1,850.1234", totalVolumeM3: "7.2345" })).toMatchObject({ weightKg: 1850.123, measureCbm: 7.235 });
+  });
+
   it("gives 0 for what is missing or no number", () => {
     expect(copiedCargo({})).toEqual({ colli: 0, weightKg: 0, measureCbm: 0 });
     expect(copiedCargo({ pcs: "n/a", totalWeightTons: "", totalVolumeCbm: "-3" })).toEqual({ colli: 0, weightKg: 0, measureCbm: 0 });

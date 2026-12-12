@@ -445,6 +445,18 @@ describe("what each stop offers: Delivered and the POD only where the server tak
     expect(offers(await deliveryOf(leg.id))).toEqual([true, true]);
   });
 
+  it("partner delivery from the partner's depot: both once our line haul there has left, with no gate-out - the server takes them then", async () => {
+    const { c, leg } = await partner();
+    const { trip: haul } = await run("LINEHAUL", [c], { haulierCustomerId: HAULIER2, haulierName: "Gama" });
+    gateIn(c.id);
+    expect(offers(await deliveryOf(leg.id))).toEqual([false, false]);
+    Object.assign(tripOf(haul.id), { departedAt: new Date("2026-10-15T08:00:00Z"), status: "IN_TRANSIT" });
+    expect(cOf(c.id).gateOutAt).toBeNull();
+    expect(offers(await deliveryOf(leg.id))).toEqual([true, true]);
+    await portalOrderService.delivered(eva, leg.id, c.id, { at: null, receiverName: "" });
+    expect(cOf(c.id).deliveredAt).not.toBeNull();
+  });
+
   it("a rejected order offers neither", async () => {
     const a = await ltl();
     const { trip: t } = await run("DELIVERY_RUN", [a]);

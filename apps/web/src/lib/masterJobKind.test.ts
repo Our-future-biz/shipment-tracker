@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { kindFits, loadTypesOf, masterJobKindOf, masterJobModeKindOf, shipmentFits, shipmentModeFits } from "./masterJobKind";
+import { kindFits, loadTypesOf, masterJobKindOf, masterJobModeKindOf, modeKey, shipmentFits, shipmentModeFits } from "./masterJobKind";
 
 describe("master job filling", () => {
   it("lists the distinct Load Types of shipments, without blanks or repeats", () => {
@@ -60,5 +60,15 @@ describe("freight modes in both spellings, as Link shipments offers them", () =>
     expect(shipmentModeFits("Sea Freight", { freightMode: "Sea" })).toBe(true);
     expect(shipmentModeFits("Rail", { freightMode: "Rail Freight" })).toBe(true);
     expect(shipmentModeFits("Sea", { freightMode: "Rail Freight" })).toBe(false);
+  });
+
+  it("takes the stored sea spellings Sea FCL and Ocean Freight as Sea Freight, as the server does", () => {
+    expect(shipmentModeFits("Sea Freight", { freightMode: "Sea FCL" })).toBe(true);
+    expect(shipmentModeFits("Sea Freight", { freightMode: "Ocean Freight" })).toBe(true);
+    expect(masterJobModeKindOf(null, [{ freightMode: "Sea Freight" }, { freightMode: "Ocean Freight" }])).toBe("Sea Freight");
+    expect(modeKey("Sea FCL")).toBe(modeKey("Sea Freight"));
+    expect(modeKey("AIR")).toBe(modeKey("Air Freight"));
+    // Sea Break Bulk stays its own mode.
+    expect(shipmentModeFits("Sea Freight", { freightMode: "Sea Break Bulk" })).toBe(false);
   });
 });

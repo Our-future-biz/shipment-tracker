@@ -124,18 +124,24 @@ export function sameLaneService<T extends ServiceLane & { id: string; closedAt: 
   return services.find((s) => s.id !== exceptId && s.closedAt === null && laneKey(s) === wanted) ?? null;
 }
 
+type ServiceRun = { serviceName: string; direction: string; mode: string };
+
+/** Whether an edit changes a service's Service Name (read as the lane reads it), direction or mode. */
+export const serviceRunChanges = (before: ServiceRun, after: ServiceRun): boolean =>
+  before.serviceName.trim().toLowerCase() !== after.serviceName.trim().toLowerCase() || before.direction !== after.direction || before.mode !== after.mode;
+
+/** What a manager is told when an edit would change the Service Name, direction or mode of a service with sailings. */
+export const SERVICE_RUN_LOCKED =
+  "The Service Name, direction and mode can't change once the service has sailings: they decide its shipments, checklist and money. Close it and create a new service instead.";
+
 /**
  * Why an edit of a service is refused, or null. A service's Service Name, direction and mode say which
  * shipments are its, which checklist and money its sailings go by and what Master Jobs they make: once
  * it has a sailing they stay as they are (a service for another lane is a new service). Its name,
  * frequency, origin, destination and note can always change.
  */
-export function serviceEditProblem(before: { serviceName: string; direction: string; mode: string }, after: { serviceName: string; direction: string; mode: string }, sailings: number): string | null {
-  if (sailings === 0) return null;
-  const changed = before.serviceName.trim().toLowerCase() !== after.serviceName.trim().toLowerCase() || before.direction !== after.direction || before.mode !== after.mode;
-  return changed
-    ? "The Service Name, direction and mode can't change once the service has sailings: they decide its shipments, checklist and money. Close it and create a new service instead."
-    : null;
+export function serviceEditProblem(before: ServiceRun, after: ServiceRun, sailings: number): string | null {
+  return sailings > 0 && serviceRunChanges(before, after) ? SERVICE_RUN_LOCKED : null;
 }
 
 /** What a manager is told when a second open service of a lane is refused, naming the one that has it. */

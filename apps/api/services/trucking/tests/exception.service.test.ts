@@ -163,6 +163,15 @@ describe("avizace", () => {
     expect(eventsOf("avizace_recorded")[0]!.payload).toMatchObject({ summary: "Delivery notice given by phone to Eva Nováková, window 16 Oct 2026, 08:00–10:00" });
   });
 
+  it("the history and the job's timeline say how it was given in words, not the channel's code (T9)", async () => {
+    const { c } = await seed();
+    await avizaceService.record(user, c.id, { channel: "EMAIL", contact: "eva@beta.cz", agreedFrom: null, agreedTo: null, note: "" });
+    expect(eventsOf("avizace_recorded")[0]!.payload).toMatchObject({ summary: "Delivery notice given by e-mail to eva@beta.cz" });
+    expect(outboxOf("delivery_advice")).toEqual([expect.objectContaining({ payload: expect.objectContaining({ text: "By e-mail" }) })]);
+    await avizaceService.record(user, c.id, { channel: "OTHER", contact: "Eva Nováková", agreedFrom: null, agreedTo: null, note: "" });
+    expect(eventsOf("avizace_recorded")[1]!.payload).toMatchObject({ summary: "Delivery notice given by another way to Eva Nováková" });
+  });
+
   it("a window agreed with the consignee after the order went out sends the order again before the pick-up (Test Council S8-04)", async () => {
     const confirmedAt = new Date("2026-10-14T09:00:00Z");
     const { c } = await seed({ status: "CONFIRMED", pickedUpAt: null, confirmedAt, confirmedBy: "Bravo dispatch" });

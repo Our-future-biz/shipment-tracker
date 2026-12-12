@@ -107,7 +107,7 @@ export const departureMrnReadOnly = (m: { visit: string; handling?: string; depa
  * outgoing cargo not released or gone out, not cleared, with no MRN - unless it is T1 cargo leaving under a valid
  * departure MRN typed at the gate (a copy from the shipment is no transit document). Domestic cargo has no customs.
  */
-export const mrnMissing = (r: {
+interface GateMrnFields {
   visit: string;
   handling?: string;
   impRelease?: string | null;
@@ -117,7 +117,9 @@ export const mrnMissing = (r: {
   mrn: string;
   departureMrn?: string | null;
   departureMrnBy?: string | null;
-}): boolean =>
+}
+
+export const mrnMissing = (r: GateMrnFields): boolean =>
   r.visit === "výdej" &&
   r.handling !== "Domestic" &&
   !r.impRelease &&
@@ -125,3 +127,16 @@ export const mrnMissing = (r: {
   r.customsStatus !== CUSTOMS_CLEARED &&
   !cleanMrn(r.mrn) &&
   !(r.customsMode === "T1" && validMrn(r.departureMrn) && !mrnCopiedFromShipment(r.departureMrnBy));
+
+export const MRN_MISSING = "missing";
+
+/**
+ * The Gate Log's MRN cell, shown and exported: "missing" first, so a departure MRN that does not count (copied
+ * from the shipment, or no MRN) never hides it; else the record's MRN, else the release / departure MRN the cargo
+ * leaves under (or the one copied into an export position coming in); "" when there is none.
+ */
+export const mrnCellText = (r: GateMrnFields): string => {
+  if (mrnMissing(r)) return MRN_MISSING;
+  if (cleanMrn(r.mrn)) return r.mrn.trim();
+  return cleanMrn(r.departureMrn) ? (r.departureMrn ?? "").trim() : "";
+};

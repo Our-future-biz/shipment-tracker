@@ -79,8 +79,15 @@ call (`expose: false`) are not held to it.
 
 ```typescript
 // services/customers/encore.service.ts
-export default new Service("customers", { middlewares: [warehouseRoleGuard] });
+export default new Service("customers", { middlewares: [warehouseRoleGuard, badIdGuard] });
 ```
+
+- **An id that is not a record's id.** auth, customers and shipments also register `badIdGuard`
+  (`lib/badIdGuard.ts`), after `warehouseRoleGuard`. On an exposed endpoint it answers Postgres's
+  refusal of a text that is not a uuid in a uuid column (22P02, `isBadIdError` in `lib/db/errors.ts`)
+  as `notFound("No record has this id")`, as an id of the right form that names nothing is, instead
+  of a 500 that carried the query's text in development. A service whose endpoints take ids in the
+  path without checking their form registers it too.
 
 - **Warehouse Concept** has its own guard instead. It lets a superadmin through always, and a
   company's admins, managers, users and warehouse accounts once a superadmin has switched the

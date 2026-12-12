@@ -9,6 +9,7 @@ import type { Tx } from "../repositories/warehouseSection.repository";
 import type { GateMovementRecord } from "../schemas/gateMovement.schema";
 import { syncStockForMovement } from "./warehouseStockSync";
 import { partiesChange, type GateParties } from "./gateParties";
+import { gateOwnFields } from "./shipmentCopy";
 import { serviceActor, type ServiceActor } from "../../../lib/outbox/serviceIdentity";
 
 // The change may come from a shipment edit or a rename in the Customer Database that the shipment
@@ -58,8 +59,9 @@ async function currentParties(shipmentId: string, authData: ServiceActor, budget
 
 // One locked record takes the shipment's parties: the record and its log, the dock slots that
 // showed the old customer, and its stock line and bonded entry (they copy the customer).
+// A party the warehouse typed itself stays (gateOwnFields).
 async function applyParties(tx: Tx, companyId: string, row: GateMovementRow, shipment: GateParties): Promise<GateMovementRecord | null> {
-  const change = partiesChange({ customer: row.customer, customerContact: row.customerContact }, shipment);
+  const change = partiesChange({ customer: row.customer, customerContact: row.customerContact }, shipment, gateOwnFields(row.events));
   if (!change) return null;
   const updated = await gateMovementRepository.conditionalUpdate(
     row.id,

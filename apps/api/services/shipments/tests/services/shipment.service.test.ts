@@ -252,6 +252,26 @@ describe("create", () => {
     });
     expect(repository.createWithJobNumber).not.toHaveBeenCalled();
   });
+
+  describe("a person's Status and Freight Mode, held to the lists as on an update", () => {
+    const create = (data: Record<string, unknown>) => shipmentService.create(COMPANY, data as never, USER, { creatorRole: "user" });
+
+    it("refuses a Status or Freight Mode off the lists, and nothing is created", async () => {
+      await expect(create({ freightMode: "Teleport", tradeDirection: "Import" })).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringMatching(/^Freight Mode must be one of/) });
+      await expect(create({ status: "Lost at sea", tradeDirection: "Import" })).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringMatching(/is not a shipment status/) });
+      expect(repository.createWithJobNumber).not.toHaveBeenCalled();
+    });
+
+    it("stores a Freight Mode in the list's spelling", async () => {
+      await create({ freightMode: "Air", tradeDirection: "Import", status: "Booking Confirmation Pending [IMP]" });
+      expect(repository.createWithJobNumber.mock.calls[0]![1]).toMatchObject({ freightMode: "Air Freight", status: "Booking Confirmation Pending [IMP]" });
+    });
+
+    it("does not hold the app's own create (a Trucking road job) to the lists", async () => {
+      await shipmentService.create(COMPANY, { freightMode: "Road", status: "Booked", tradeDirection: "Import" } as never);
+      expect(repository.createWithJobNumber.mock.calls[0]![1]).toMatchObject({ freightMode: "Road" });
+    });
+  });
 });
 
 // X6: a pre-alert read twice made a House B/L twice. The create a reading makes names the House
@@ -825,6 +845,23 @@ describe("update", () => {
       stored.set(SHIPMENT, row({ jobNumber: "CZLCL00000089", freightMode: "Sea Freight", loadType: "Consolidation", masterJobId: null }));
       await update({ loadType: "Full Load" });
       expect(repository.updateForCompany.mock.calls[0]![2]).toMatchObject({ loadType: "Full Load" });
+    });
+
+    it("do not set a cancelled shipment going again on a master job that holds shipments of another freight mode now", async () => {
+      const MJ = "5b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c09";
+      vi.mocked(masterJobRepository.getByIdForCompany).mockResolvedValue({ id: MJ, mczNumber: "MCZCONSOL00000003", loadType: "Consolidation", freightMode: null } as never);
+      vi.mocked(repository.findByMasterJobId).mockResolvedValue([
+        row({ id: "5b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c10", jobNumber: "CZRAIL00000005", loadType: "Consolidation", freightMode: "Rail Freight", status: "Booking Confirmation Pending [IMP]" }),
+      ]);
+      stored.set(
+        SHIPMENT,
+        row({ jobNumber: "CZLCL00000089", freightMode: "Sea Freight", loadType: "Consolidation", masterJobId: MJ, status: "Cancelled Shipment", personInCharge: "", holidayCover: "" }),
+      );
+      await expect(shipmentService.update(SHIPMENT, COMPANY, { status: "Booking Confirmation Pending [IMP]" } as never, USER, "manager")).rejects.toMatchObject({
+        code: "failed_precondition",
+        message: "CZLCL00000089 is Sea Freight and MCZCONSOL00000003 holds Rail Freight shipments now - take it off the master job before it goes on again",
+      });
+      expect(repository.updateForCompany).not.toHaveBeenCalled();
     });
 
     it("are worked out from the row as the write turn finds it: an edit of the other field saved meanwhile counts", async () => {

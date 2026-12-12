@@ -200,7 +200,7 @@ describe("cargo that needs no bedding", () => {
   // (8b3d6905): the fingerprints were taken then. They were taken again when a load still out of
   // balance got packed once more with its heaviest line in a row down the middle (group recheck S25-329):
   // a few of those light plans were off-centre and are now balanced.
-  it("is planned exactly as before the planner weighed bedding", () => {
+  it("is planned exactly as the recorded plans: bedding moves none of its pieces", () => {
     const fingerprints = VARIANTS.map(([, extras]) => {
       const figures: unknown[] = [];
       for (const { cargo, nominated, rules } of seededPlans(extras)) {

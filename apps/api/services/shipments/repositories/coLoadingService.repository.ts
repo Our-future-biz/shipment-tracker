@@ -1,5 +1,6 @@
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, notExists, sql } from "drizzle-orm";
 import { db } from "../db/db";
+import { coLoadingSailingTable as sailings } from "../schemas/coLoadingSailing.schema";
 import {
   coLoadingServiceTable as services,
   type CoLoadingServiceRecord,
@@ -85,16 +86,27 @@ class CoLoadingServiceRepository {
     return row ?? null;
   }
 
-  /** Changes what a service is called and runs (lib checkServiceInput); the service as it is now, null when not found. A unique index may refuse it (name, open lane). */
+  /**
+   * Changes what a service is called and runs (lib checkServiceInput); the service as it is now, null when not found.
+   * `withoutSailings`: written only while the service has no live sailing, in the same statement - null when it has one
+   * (lib serviceEditProblem). A unique index may refuse it (name, open lane).
+   */
   async update(
     id: string,
     companyId: string,
     values: Pick<NewCoLoadingServiceRecord, "name" | "serviceName" | "frequency" | "direction" | "mode" | "origin" | "destination" | "note">,
+    { withoutSailings = false }: { withoutSailings?: boolean } = {},
   ): Promise<CoLoadingServiceRecord | null> {
+    const noSailing = notExists(
+      db
+        .select({ one: sql`1` })
+        .from(sailings)
+        .where(and(eq(sailings.companyId, companyId), eq(sailings.serviceId, id), isNull(sailings.deletedAt))),
+    );
     const [row] = await db
       .update(services)
       .set({ ...values, updatedAt: new Date() })
-      .where(and(eq(services.id, id), eq(services.companyId, companyId), isNull(services.deletedAt)))
+      .where(and(eq(services.id, id), eq(services.companyId, companyId), isNull(services.deletedAt), withoutSailings ? noSailing : undefined))
       .returning();
     return row ?? null;
   }

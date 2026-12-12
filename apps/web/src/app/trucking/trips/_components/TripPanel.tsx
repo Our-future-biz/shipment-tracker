@@ -206,17 +206,13 @@ export const TripPanel = ({ trip, actions, manager = false, linkToTrip = false, 
                 <span>
                   {x.label} <span className="text-slate-400">· extra, {x.by}</span>
                 </span>
-                <span className="tabular-nums">
-                  {x.amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {x.currency}
-                </span>
+                <span className="tabular-nums">{formatMoney(x.amount, x.currency)}</span>
               </div>
             ))}
             {trip.toPay && (
               <div className="flex justify-between gap-4 border-t border-slate-200 pt-1 font-semibold text-slate-900">
                 <span>To pay the haulier</span>
-                <span className="tabular-nums">
-                  {trip.toPay.total.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {trip.toPay.currency}
-                </span>
+                <span className="tabular-nums">{formatMoney(trip.toPay.total, trip.toPay.currency)}</span>
               </div>
             )}
           </div>

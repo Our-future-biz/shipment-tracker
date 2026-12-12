@@ -14,10 +14,9 @@ import { Badge } from "@/components/Badge";
 import { EMPTY, KPI_VALUE, LABEL_TEXT, REF, TH } from "@/styles/ui";
 import { SaveStatus } from "./JobExtras";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { isManager } from "@/app/warehouse-concept/gate-log/_lib/gate";
 import { useWarehouseSettings } from "@/hooks/useWarehouseSettings";
 import { pickupAdvice } from "@/app/warehouse-concept/_lib/pickupAdvice";
-import { pinControl } from "@/app/warehouse-concept/_lib/pickupPin";
+import { PIN_BY_OPERATIONS, mayMakePin, pinControl } from "@/app/warehouse-concept/_lib/pickupPin";
 
 // The PIN and its fields are written by the server only; this page sends the rows. The server
 // keeps the PIN hidden: it is shown once, in the answer to "Generate PIN", and afterwards only
@@ -62,11 +61,10 @@ function storedRows(sectionData: unknown): { tripRows: PickupRowData[]; ownRows:
 export function PickupSection({ ownerId, messageApi, readOnly = false, reference = "" }: { ownerId: string; messageApi: Messages; readOnly?: boolean; /** The job's number, named in the pick-up advice. */ reference?: string }) {
   const { data: sectionData, save, isSaving } = useWarehouseSection(ownerId, "pickup");
   const generate = useGeneratePickupPin(ownerId);
-  // Managers make the PIN, and re-make it at any time (Owl Council 2, S8): a lost PIN used to wait
-  // for three wrong tries at the gate.
+  // Operations make the PIN, and re-make it at any time (Owl Council 2, S8): a lost PIN used to wait
+  // for three wrong tries at the gate. Plain users too since 9 Dec 2026; the warehouse account never.
   const { user } = useAuth();
-  // Managers and plain users make the PIN (9 Dec 2026); the warehouse account does not.
-  const manager = isManager(user) || user?.role === "user";
+  const mayMake = mayMakePin(user?.role);
   const { settings } = useWarehouseSettings();
   const section = (sectionData && typeof sectionData === "object" ? sectionData : {}) as PickupSectionData;
   // Shown only right after generating it here (the server hides it otherwise).
@@ -74,7 +72,7 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
   const pinSet = !!(section.pin || section.pinCreatedAt || shownPin);
   const pin = shownPin ?? section.pin ?? null;
   const locked = pinSet && (section.pinTries ?? 0) >= MAX_PIN_TRIES;
-  const control = pinControl({ pinSet, readOnly, manager });
+  const control = pinControl({ pinSet, readOnly, mayMake });
   // Rows a Trucking trip filled ("From trip LCZ…") are read-only here and never sent back: the
   // server keeps them as stored. `rows` are the ones people type.
   // What is stored, read fresh on every refetch (Trucking fills trip rows meanwhile). The user's
@@ -98,7 +96,7 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
     }
   };
 
-  // The server makes the PIN (six digits). A manager makes a new one at any time; the old one stops working.
+  // The server makes the PIN (six digits). Operations make a new one at any time; the old one stops working.
   const generatePin = async () => {
     try {
       const res = await generate.mutateAsync();
@@ -152,7 +150,7 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
               Generate PIN
             </Button>
           )}
-          {control === "askManager" && <span className="text-[12px] text-slate-500">Operations make the PIN</span>}
+          {control === "askOperations" && <span className="text-[12px] text-slate-500">{PIN_BY_OPERATIONS}</span>}
           {locked && <Badge tone="r">Locked — 3 wrong tries at the gate</Badge>}
           {control === "remake" && (
             <Popconfirm
@@ -175,7 +173,7 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
         </Space>
         {pinSet && !pin && !readOnly && (
           <div className="text-[11px] text-slate-500 mt-1">
-            {manager ? "The PIN is shown once. If it is lost, make a new one — the old one stops working." : "The PIN is shown once. If it is lost, operations make a new one."}
+            {mayMake ? "The PIN is shown once. If it is lost, make a new one — the old one stops working." : "The PIN is shown once. If it is lost, operations make a new one."}
           </div>
         )}
         {pinSet && section.pinCreatedAt && (

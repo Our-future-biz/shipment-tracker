@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DraggableHeaderCell } from "@/components/DraggableHeaderCell";
 import { partyUpdate } from "@/app/shipments/_lib/parties";
+import { invoiceCellMode } from "@/app/shipments/_lib/commercialInvoices";
 import { useQuery } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
 import { Input, Select, Drawer, Tooltip, Popover, Pagination, Badge, AutoComplete, Modal, Button, Checkbox } from "antd";
@@ -677,8 +678,7 @@ export const ShipmentsTable = ({
         // dialog. The value is the invoices' total per currency.
         if (col.key === "commercialInvoice" || col.key === "commercialInvoiceValue") {
           const shown = col.key === "commercialInvoiceValue" ? record.civByCurrency || val : val;
-          // A view's read-only column opens no dialog to edit the invoices in.
-          if (viewReadonly?.includes(col.key)) {
+          if (invoiceCellMode(viewReadonly, col.key) === "text") {
             return shown ? <FadeText className="text-slate-700" style={textStyle}>{shown}</FadeText> : <span className={EMPTY}>{"\u2014"}</span>;
           }
           return (

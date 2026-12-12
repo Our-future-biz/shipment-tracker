@@ -170,8 +170,8 @@ export const gateMovementUpdate = api(
 export const gateMovementDelete = api(
   { expose: true, auth: true, method: "DELETE", path: "/warehouse-concept/gate/:id" },
   async ({ id }: { id: string }): Promise<{ ok: boolean }> => {
-    const { companyID, userID } = getAuthData()!;
-    await gateMovementService.remove(id, companyID, userID);
+    const { companyID, userID, role } = getAuthData()!;
+    await gateMovementService.remove(id, companyID, userID, role);
     return { ok: true };
   },
 );

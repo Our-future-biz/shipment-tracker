@@ -553,6 +553,8 @@ describe("the warehouse's gate", () => {
     expect(cOf(a.id).gateInAt!.toISOString()).toBe("2026-10-15T11:00:00.000Z");
     expect(legOf(a.id, "PICKUP").status).toBe("DONE");
     expect(outboxOf("planned").at(-1)!.payload).toEqual({ plannedDeliveryDate: "2026-10-19" });
+    // The history writes the promised day as the screens do (T9).
+    expect(eventsOf("gate_in").at(-1)!.payload).toMatchObject({ summary: "Gate-in at our warehouse: 15 Oct 2026 13:00 (WCZ2026000011); promised 19 Oct 2026" });
     const events = eventsOf("gate_in").length;
     await ltlService.handleGateStamped(gate("gateIn", "2026-10-15T11:00:00.000Z"));
     expect(eventsOf("gate_in")).toHaveLength(events);

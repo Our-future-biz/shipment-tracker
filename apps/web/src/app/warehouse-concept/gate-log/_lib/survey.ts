@@ -1,4 +1,5 @@
 import type { interfaces } from "@/lib/api/client";
+import { decimalInputText } from "@/lib/money";
 import { surveyPhaseKey, surveyPhaseOf, type SurveyPhaseKey } from "./gate";
 
 // The survey form's values, shared by the gate job's Survey tab and floor mode.
@@ -46,10 +47,14 @@ export function surveyPhotoCheck(lines: SurveyLine[], containerPhotos: number): 
  * The damaged / lost colli count from what was typed: a whole number, never below 0, and at most
  * the record's colli when they are known (max 0 = colli unknown, nothing to cap at). It reads the
  * typed text itself, because an input that clamps on its own reports the capped value only after
- * the blur that saves it.
+ * the blur that saves it. The text is read as the gate job's other number boxes read it (figureOnLeave,
+ * job/fields.tsx): "3 ks" is 3, text that is no figure at all ("abc", "-") keeps the draft, so a slip
+ * never wipes the count, and an emptied box is 0.
  */
-export function pieceCount(typed: string, max: number): number {
-  const n = Number(typed.replace(/\s/g, "").replace(",", "."));
-  const whole = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+export function pieceCount(typed: string, max: number, draft: number | null): number {
+  if (!typed.trim()) return 0;
+  const text = decimalInputText(typed, 0);
+  const read = text === "" ? NaN : Number(text);
+  const whole = Math.max(0, Math.floor(Number.isFinite(read) ? read : (draft ?? 0)));
   return max > 0 ? Math.min(whole, max) : whole;
 }

@@ -1,5 +1,16 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { goChecklist, type GoFacts } from "../lib/goChecklist";
+
+const WEB_TRUCKING = join(__dirname, "../../../../web/src/app/trucking");
+
+/** The tabs of the web's Trucking page, read from its source (TRUCKING_TABS), so a tab renamed there fails here. */
+function webTabKeys(): string[] {
+  const source = readFileSync(join(WEB_TRUCKING, "_lib/tabs.ts"), "utf8");
+  const tabs = source.slice(source.indexOf("export const TRUCKING_TABS"), source.indexOf("] as const"));
+  return [...tabs.matchAll(/\bkey: "([^"]+)"/g)].map((m) => m[1]!);
+}
 
 // Ready for the go (Owl Council 3, step 8): what must be true before a company's Trucking pilot starts.
 const ready = (over: Partial<GoFacts> = {}): GoFacts => ({
@@ -137,8 +148,10 @@ describe("ready for the go", () => {
   });
 
   it("links only to pages the web app has: the Trucking settings page or a tab of the Trucking page", () => {
-    const TABS = ["consignments", "planning", "trips", "haulierInvoices", "internalBilling", "hauliers", "tariffs", "calculator", "reports"];
-    const known = (href: string) => href === "/trucking/settings" || TABS.some((t) => href === `/trucking?tab=${t}`);
+    const tabs = webTabKeys();
+    expect(tabs).toContain("consignments");
+    expect(existsSync(join(WEB_TRUCKING, "settings/page.tsx"))).toBe(true);
+    const known = (href: string) => href === "/trucking/settings" || tabs.some((t) => href === `/trucking?tab=${t}`);
     const variants = [
       ready(),
       ready({ switch: { mode: "off", cutoverDay: "", pilot: [], finance: [] }, settings: { savedAt: null, savedBy: null }, carrierConditions: false, adrAdviser: false }),

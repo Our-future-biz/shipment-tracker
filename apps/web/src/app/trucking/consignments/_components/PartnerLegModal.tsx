@@ -17,7 +17,7 @@ import { TruckingPriceFields } from "../../_components/TruckingPriceFields";
 import { HaulierOptionLabel } from "../../_components/HaulierOptionLabel";
 import { HaulierListError } from "../../_components/HaulierListError";
 import { HaulierRatingNote } from "../../_components/HaulierRatingNote";
-import { bestFirst, needsConfirmation, pickable, pickName } from "../../_lib/haulierRating";
+import { bestFirst, confirmationOnPick, needsConfirmation, pickable, pickName, type PickConfirmation } from "../../_lib/haulierRating";
 
 const AT_HUB = "__hub__";
 
@@ -41,14 +41,11 @@ export const PartnerLegModal = ({ c, leg, onClose, onSave }: PartnerLegModalProp
     leg.buy?.source === "MANUAL" ? { source: "MANUAL", total: leg.buy.total, currency: leg.buy.currency, reason: leg.buy.overrideReason ?? "" } : emptyPriceForm(),
   );
   const [busy, setBusy] = useState(false);
-  // The 0-star partner the user said to use anyway; another pick asks again.
-  const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
-  // A confirmation is for one pick: picking another partner and coming back asks again (TC-0527).
-  const [confirmPick, setConfirmPick] = useState(haulierId);
-  if (confirmPick !== haulierId) {
-    setConfirmPick(haulierId);
-    setConfirmedFor(null);
-  }
+  // The 0-star partner the user said to use anyway is for one pick: picking another partner and coming back asks again (TC-0527).
+  const [confirmation, setConfirmation] = useState<PickConfirmation>({ pick: haulierId, confirmedFor: null });
+  const current = confirmationOnPick(confirmation, haulierId);
+  if (current !== confirmation) setConfirmation(current);
+  const { confirmedFor } = current;
   const [refusal, setRefusal] = useState<string | null>(null);
   // Once the partner was given it, a change is a manager's with its own reason (the server's buy-price lock).
   const reasonAsked = partnerChangeReasonAsked(leg);
@@ -113,7 +110,7 @@ export const PartnerLegModal = ({ c, leg, onClose, onSave }: PartnerLegModalProp
           />
         </TruckingField>
         {hauliersError && <HaulierListError onRetry={() => refetchHauliers()} />}
-        <HaulierRatingNote customerId={haulierId} rating={pickedRating} reason={picked?.ratingReason} confirmed={confirmedFor === haulierId} onConfirm={(on) => setConfirmedFor(on ? haulierId : null)} />
+        <HaulierRatingNote customerId={haulierId} rating={pickedRating} reason={picked?.ratingReason} confirmed={confirmedFor === haulierId} onConfirm={(on) => setConfirmation({ pick: haulierId, confirmedFor: on ? haulierId : null })} />
         <TruckingField label="Depot" hint="The partner's delivery sites in the Customer Database">
           <Select
             aria-label="Depot"

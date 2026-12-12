@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_HUB, HUB_STREET_MAX, MARGIN_FLOOR_HINT, hubIsSet, hubProblems, retentionRunText, settingsProblems, vehicleTypeProblems, waitingFreeOf, workingDaysText, type SettingsDraft } from "./settings";
+import { EMPTY_HUB, HUB_STREET_MAX, hubIsSet, hubProblems, retentionRunText, settingsProblems, vehicleTypeProblems, waitingFreeOf, workingDaysText, type SettingsDraft } from "./settings";
 
 const van = { code: "van", label: "Van", capacityLdm: 3, capacityKg: 1200, palletPlaces: 6, tailLift: false, active: true };
 const draft: SettingsDraft = {
@@ -93,12 +93,6 @@ describe("our warehouse (hub)", () => {
     expect(hubIsSet({ ...hub, name: " " })).toBe(false);
     expect(hubIsSet({ ...hub, postcode: "" })).toBe(false);
     expect(hubIsSet({ ...hub, city: "" })).toBe(false);
-  });
-});
-
-describe("the margin floor", () => {
-  it("says a margin below either the percent or the amount is flagged, as the engine judges it", () => {
-    expect(MARGIN_FLOOR_HINT).toBe("A margin below either is flagged before it goes to the customer.");
   });
 });
 

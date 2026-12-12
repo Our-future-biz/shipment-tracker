@@ -36,7 +36,8 @@ interface CustomerNoticeRecordRequest {
 }
 
 // Somebody says the customer was told, with a copy of the dates as they stand. Open to any user:
-// telling a customer changes nothing on the shipment.
+// none of the shipment's details change. An arrival notice, a draft sent or a B/L provided ticks
+// its task on the job's checklist: the one taskKey names, else the one of the job's Trade Direction.
 export const customerNoticeRecord = api(
   { expose: true, auth: true, method: "POST", path: "/shipments/:shipmentId/customer-notices" },
   async ({ shipmentId, ...input }: CustomerNoticeRecordRequest): Promise<{ id: string }> => {

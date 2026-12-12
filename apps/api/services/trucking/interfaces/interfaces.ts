@@ -562,6 +562,8 @@ export interface TariffListItem {
 export interface TariffDetail extends TariffListItem {
   /** Newest first */
   versions: TariffVersionSummary[];
+  /** False when a buy tariff's haulier is "Not in use" in the Customer Database (shown beside its name); true otherwise */
+  ownerInUse: boolean;
 }
 
 export interface TariffVersionDetail extends TariffVersionSummary {

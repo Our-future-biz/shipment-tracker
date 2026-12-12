@@ -7,17 +7,37 @@ import { chatQueryKeys } from "@/lib/informOperations";
 
 export type WarehouseSectionChange = interfaces.WarehouseSectionChange;
 
+/** A section as read: what it holds, and when it was last saved ("" = never). */
+export interface WarehouseSectionRead {
+  data: unknown;
+  updatedAt: string;
+}
+
 /** A field someone else saved since this page read it: the section is reloaded, so their version shows. */
 export class SectionChangedError extends Error {
-  constructor(message: string) {
+  /**
+   * The section as read again with the refusal: what the other person saved (what was read before,
+   * should that read fail). The hook's `data` and `updatedAt` show it only a moment later (React
+   * Query hands new data to React on a timer), so a page that puts their version on screen at once
+   * takes it from here. Null when the section was never read.
+   */
+  readonly latest: WarehouseSectionRead | null;
+  constructor(message: string, latest: WarehouseSectionRead | null = null) {
     super(message);
     this.name = "SectionChangedError";
+    this.latest = latest;
   }
 }
 
 export function useWarehouseSection(shipmentId: string, section: string) {
   const queryClient = useQueryClient();
   const key = ["warehouse-section", shipmentId, section];
+  // The section as just read again after a refusal (SectionChangedError.latest).
+  const reread = async (): Promise<WarehouseSectionRead | null> => {
+    await queryClient.invalidateQueries({ queryKey: key });
+    const read = queryClient.getQueryData<controllers.WarehouseSectionGetResponse>(key);
+    return read ? { data: read.section?.data ?? null, updatedAt: read.section?.updatedAt ?? "" } : null;
+  };
 
   const query = useQuery({
     queryKey: key,
@@ -33,10 +53,7 @@ export function useWarehouseSection(shipmentId: string, section: string) {
       try {
         return await api.warehouse.warehouseSectionUpsert(shipmentId, section, { data, expectedUpdatedAt });
       } catch (e) {
-        if (e instanceof APIError && e.code === ErrCode.Aborted) {
-          await queryClient.invalidateQueries({ queryKey: key });
-          throw new SectionChangedError(e.message);
-        }
+        if (e instanceof APIError && e.code === ErrCode.Aborted) throw new SectionChangedError(e.message, await reread());
         throw e;
       }
     },
@@ -55,10 +72,7 @@ export function useWarehouseSection(shipmentId: string, section: string) {
       try {
         return await api.warehouse.warehouseSectionPatch(shipmentId, section, { changes });
       } catch (e) {
-        if (e instanceof APIError && e.code === ErrCode.Aborted) {
-          await queryClient.invalidateQueries({ queryKey: key });
-          throw new SectionChangedError(e.message);
-        }
+        if (e instanceof APIError && e.code === ErrCode.Aborted) throw new SectionChangedError(e.message, await reread());
         throw e;
       }
     },
@@ -73,8 +87,7 @@ export function useWarehouseSection(shipmentId: string, section: string) {
         return await api.warehouse.warehouseInformOperations(shipmentId, { expected });
       } catch (e) {
         if (e instanceof APIError && e.code === ErrCode.Aborted) {
-          await queryClient.invalidateQueries({ queryKey: key });
-          throw new SectionChangedError("Operations were informed meanwhile — the time is shown again; inform again if needed");
+          throw new SectionChangedError("Operations were informed meanwhile — the time is shown again; inform again if needed", await reread());
         }
         throw e;
       }

@@ -68,6 +68,16 @@ describe("one POD per consignment (decision 13)", () => {
     expect(store.documents.map((d) => d.kind)).toEqual(["POD", "CMR"]);
   });
 
+  it("the history names the document in words, not its kind's code (T9)", async () => {
+    const c = await consignment();
+    await truckingDocumentService.upload(user, c.id, { kind: "ADR_DOCUMENT", fileName: "adr.pdf", fileBase64: PDF });
+    await truckingDocumentService.upload(user, c.id, { kind: "DELIVERY_NOTE", fileName: "dl.pdf", fileBase64: SCAN });
+    expect(eventsOf("document_uploaded").map((e) => (e.payload as { summary: string }).summary)).toEqual([
+      "ADR transport document uploaded: adr.pdf",
+      "Delivery note uploaded: dl.pdf",
+    ]);
+  });
+
   it("a manager replaces the POD with a reason: the old one leaves the list, the event names both", async () => {
     const c = await consignment();
     const pod = await truckingDocumentService.upload(user, c.id, { kind: "POD", fileName: "blurry.jpg", fileBase64: PDF });

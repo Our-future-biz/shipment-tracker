@@ -145,6 +145,34 @@ describe("tariffs", () => {
   });
 });
 
+// CDB-1132: the tariff page says "Not in use" beside a buy tariff's haulier without reading the whole haulier list.
+describe("a tariff's owner in use", () => {
+  const haulier = (inUse: boolean) => ({ id: H, companyName: "Rychlá doprava s.r.o.", ico: "", dic: "", city: "", country: "CZ", rating: null, ratingReason: "", inUse });
+
+  it("is false for a buy tariff whose haulier the Customer Database has Not in use", async () => {
+    repo.find.mockResolvedValue(tariff({ side: "BUY", ownerCustomerId: H }));
+    vi.mocked(customers._internalHaulierList).mockResolvedValue({ hauliers: [haulier(false)] });
+    expect(await tariffService.get(C, T)).toMatchObject({ ownerName: "Rychlá doprava s.r.o.", ownerInUse: false });
+    expect(customers._internalHaulierList).toHaveBeenCalledWith({ ids: [H] });
+  });
+
+  it("is true for a buy tariff whose haulier is in use, or is no longer listed as one", async () => {
+    repo.find.mockResolvedValue(tariff({ side: "BUY", ownerCustomerId: H }));
+    vi.mocked(customers._internalHaulierList).mockResolvedValue({ hauliers: [haulier(true)] });
+    expect(await tariffService.get(C, T)).toMatchObject({ ownerInUse: true });
+    vi.mocked(customers._internalHaulierList).mockResolvedValue({ hauliers: [] });
+    expect(await tariffService.get(C, T)).toMatchObject({ ownerInUse: true });
+  });
+
+  it("is true for a sell tariff, whose owner is a customer, without asking for hauliers", async () => {
+    repo.find.mockResolvedValue(tariff({ side: "SELL", ownerCustomerId: H }));
+    expect(await tariffService.get(C, T)).toMatchObject({ ownerInUse: true });
+    repo.find.mockResolvedValue(tariff());
+    expect(await tariffService.get(C, T)).toMatchObject({ ownerInUse: true });
+    expect(customers._internalHaulierList).not.toHaveBeenCalled();
+  });
+});
+
 describe("versions", () => {
   it("saves a draft with its findings even when they hold errors", async () => {
     repo.createVersion.mockImplementation(async (_c, _t, values) => version({ ...values }));

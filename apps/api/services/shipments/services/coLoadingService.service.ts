@@ -7,7 +7,7 @@ import { cleanServiceMoney, moneyOfRow, type ServiceMoneyInput } from "../lib/co
 import { checklistFor, cleanChecklist, isChecklistDirection } from "../lib/coLoadingLog";
 import { DEFAULT_PLANNING_VOLUME_PCT, inlandWeightProblem, planningPctProblem, transitProblem } from "../lib/coLoadingSettings";
 import { coLoadingSettingRepository } from "../repositories/coLoadingSetting.repository";
-import { canManageServices, checkServiceInput, closedServiceError, sameLaneError, sameLaneService, serviceEditProblem, servicesSeenBy, type CoLoadingServiceInput, type ServiceLane } from "../lib/coLoadingService";
+import { SERVICE_RUN_LOCKED, canManageServices, checkServiceInput, closedServiceError, sameLaneError, sameLaneService, serviceEditProblem, serviceRunChanges, servicesSeenBy, type CoLoadingServiceInput, type ServiceLane } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
 import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { coLoadingServiceRepository as repo } from "../repositories/coLoadingService.repository";
@@ -208,15 +208,22 @@ class CoLoadingServiceService {
       const lane = await this.sameLane(checked.values, companyId, id);
       if (lane) throw APIError.alreadyExists(sameLaneError(lane));
     }
+    // A Service Name, direction or mode that changes is written only while the service still has no
+    // sailing, in the write itself: a sailing made since they were counted above stops it.
+    const runChanges = serviceRunChanges(row, checked.values);
     let saved: CoLoadingServiceRecord | null;
     try {
-      saved = await repo.update(id, companyId, checked.values);
+      saved = await repo.update(id, companyId, checked.values, { withoutSailings: runChanges });
     } catch (err) {
       // Another service took the name or the lane at the same moment.
       if (!isUniqueViolation(err)) throw err;
       throw APIError.alreadyExists("Another service took this name or lane just now. Reload and look again.");
     }
-    if (!saved) throw APIError.notFound("Service not found");
+    if (!saved) {
+      // Nothing written: the service is gone, or it got a sailing meanwhile.
+      if (runChanges && (await repo.get(id, companyId))) throw APIError.failedPrecondition(SERVICE_RUN_LOCKED);
+      throw APIError.notFound("Service not found");
+    }
     return toItem(saved);
   }
 

@@ -261,8 +261,9 @@ class GateMovementRepository {
   }
 
   // Live records locked until the transaction ends, in id order (after their container's lock,
-  // so a container action and a gate stamp never deadlock).
+  // so a container action and a gate stamp never deadlock). An id that is not a uuid names no record (byId).
   async lockLive(tx: Tx, ids: string[], companyId: string): Promise<GateMovementRow[]> {
+    ids = ids.filter(isUuid);
     if (!ids.length) return [];
     const rows = await tx
       .select({ movement: gateMovementTable, positionRef: warehouseTaskTable.taskId, shipmentId: warehouseTaskTable.shipmentId })

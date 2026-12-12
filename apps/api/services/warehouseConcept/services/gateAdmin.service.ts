@@ -21,7 +21,8 @@ import type { GateMovementRecord, GateTransportLeg } from "../schemas/gateMoveme
 import { CORRECTION_DISMISSED_EVENT, FLOOR_WRITE_LOST_EVENT, correctionNeeded } from "./correction";
 import { mayNeedCorrectingDetail } from "./voidNotice";
 import { takeBackQueued } from "./voidTakeBack";
-import { queueTakeBack, takesDaysBack } from "./voidTakeBack.service";
+import { queueTakeBack, takesDaysBack, voidedDayOnShipment } from "./voidTakeBack.service";
+import { TYPED_DAY_STAMP } from "./positionReceipt";
 import { RELEASE_TIME_EVENT, releaseDayGoesToShipment, releaseTimeRefusal } from "./releaseTime";
 import { pragueDate } from "./storage";
 
@@ -389,6 +390,7 @@ class GateAdminService {
     const by = actor ?? (await userName(userId));
     const why = (reason ?? "").trim();
     const published: string[] = [];
+    const takingBack: string[] = [];
     await db.transaction(async (tx) => {
       // The containers' houses first (containers are locked before positions), then the records.
       const liveIds = (await gateMovementRepository.liveForTaskLocked(tx, taskId, companyId, false)).map((r) => r.id);
@@ -404,14 +406,28 @@ class GateAdminService {
       const removed = await warehouseTaskRepository.softDelete(taskId, companyId, tx);
       if (!removed) throw APIError.notFound("Warehouse position not found");
       const archiveReason = why || "Removed with its position";
+      const at = new Date().toISOString();
       await gateMovementRepository.archiveForTask(tx, taskId, companyId, by, archiveReason, {
         kind: "archived",
         label: `Archived with its position ${task.taskId}`,
-        at: new Date().toISOString(),
+        at,
         by,
         detail: archiveReason,
       });
       for (const r of rows) await syncStockForMovement(tx, companyId, r.id, { by, why: `position removed: ${archiveReason}` });
+      // A typed "Received in warehouse" day of a record with no gate stamp went to the shipment as its received day: it
+      // goes with the record, as when the day is cleared (gateMovementService.update) - still owed, cancelled; sent,
+      // taken back. A stamped record's days stay on the shipment, as an archive leaves them; and a shipment deleted in
+      // Shipments (the system's removal) is owed nothing (retireForDeletedShipment cancels it all).
+      if (task.shipmentId && role !== SYSTEM_ROLE) {
+        for (const r of rows.filter((x) => !hasStamp(x))) {
+          const m = { companyId, id: r.id, shipmentId: task.shipmentId };
+          const owed = await shipmentOutboxRepository.cancelForStamps(tx, r.id, companyId, [TYPED_DAY_STAMP]);
+          const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "the typed Received in warehouse date", at, by);
+          if (day.events.length) await gateMovementRepository.appendEvents(r.id, companyId, day.events, tx);
+          if (day.takesBack) takingBack.push(r.id);
+        }
+      }
       // What the stamps told Trucking is taken back, as a void would (a stamped position is
       // removed only by a manager).
       for (const r of rows) {
@@ -423,6 +439,8 @@ class GateAdminService {
       await gateExceptionRepository.closeForMovements(tx, ids, companyId, by, `Closed: position ${task.taskId} removed — ${archiveReason}`);
     });
     for (const id of published) await deliverGateEvents(id);
+    // The days go back at once; what fails is retried by the outbox and shown on the record.
+    for (const id of takingBack) await deliverDue(id);
   }
 
   // A shipment deleted in Shipments (warehouseService.retireShipment; runs as the system, safe to

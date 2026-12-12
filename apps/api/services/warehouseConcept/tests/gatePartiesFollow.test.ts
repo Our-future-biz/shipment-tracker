@@ -171,6 +171,20 @@ describe("the same rule elsewhere", () => {
     expect(await partiesOfSlots(c, id)).toEqual(["RAVAK a.s.", "Haulier Novák"]);
   });
 
+  // Review of system-27: "Edited at the gate" held only in the follow of the other copies - the follow of the
+  // parties (on opening the record, and on the event) wrote the shipment's Customer's PIC back over it.
+  it("passes by a customer contact the warehouse typed itself", async () => {
+    const { c, s, id } = await linked();
+    await gateMovementService.update(id, c, user, { customerContact: "Typed at the gate" });
+    rename(s, { customer: "RAVAK a.s.", customerPic: "Jana" });
+    await gateMovementService.followShipments(c, { id, force: true });
+    // The customer the warehouse did not type follows the shipment; the contact it typed stays.
+    expect(await gateMovementService.get(id, c)).toMatchObject({ customer: "RAVAK a.s.", customerContact: "Typed at the gate" });
+    rename(s, { customer: "RAVAK a.s.", customerPic: "Eva" });
+    expect((await gatePartiesService.follow(c, s)).changed).toEqual([]);
+    expect((await gateMovementService.get(id, c)).customerContact).toBe("Typed at the gate");
+  });
+
   it("a customer changed at the gate takes the slot that showed the old one along", async () => {
     const { c, id } = await linked();
     await gateMovementService.update(id, c, user, { customer: "Typed at the gate" });
