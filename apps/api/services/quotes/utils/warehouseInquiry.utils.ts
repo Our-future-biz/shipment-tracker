@@ -54,6 +54,20 @@ export function heavyInquiryPieces(data: unknown): number {
   return n !== null && n > 0 ? Math.floor(n) : 0;
 }
 
+/** The lightest piece the warehouse is asked about, kg. */
+export const INQUIRY_MIN_KG = 12_500;
+
+// Whether a Sea LCL quote's cargo can still hold a piece the warehouse is asked about. The package
+// lines say so by their weight per piece; without them, a shipment of that weight may hold one.
+function cargoMayHoldHeavyPiece(data: unknown): boolean {
+  if (!isPlainObject(data) || data.serviceType !== "Sea LCL") return false;
+  const packages = lines(data.packages);
+  if (packages.some((p) => Number(p.qty) > 0 && Number(p.weight) > 0)) {
+    return packages.some((p) => Number(p.qty) > 0 && Number(p.weight) >= INQUIRY_MIN_KG);
+  }
+  return Number(data.weight) >= INQUIRY_MIN_KG;
+}
+
 /**
  * Why the quote may not move to `to` now because of its pieces of 12.5 t or more, or null when it
  * may: the warehouse has not answered yet, or rejected. A question waiting holds the quote even
@@ -64,10 +78,11 @@ export function inquiryGateMessage(data: unknown, to: string): string | null {
   const inquiry = readInquiry(data);
   if (inquiry?.status === "pending") return "Colli of 12.5 t or more are waiting for the warehouse's answer — the quote can be sent once the warehouse approves";
   const heavy = heavyInquiryPieces(data);
-  if (heavy === 0) return null;
-  if (inquiry?.status === "rejected") {
+  // Rejected pieces can never be saved, so the cargo itself has to say they are gone.
+  if (inquiry?.status === "rejected" && (heavy > 0 || cargoMayHoldHeavyPiece(data))) {
     return `The warehouse rejected the colli of 12.5 t or more${inquiry.comment ? ` (${inquiry.comment})` : ""} — change the cargo or ask the warehouse again`;
   }
+  if (heavy === 0) return null;
   // Heavy pieces saved without asking - the screen asks first, but nothing else did (Council Outlay 6).
   if (!inquiry) return "Colli of 12.5 t or more have no handling rate — ask the warehouse first (Inquire Warehouse in the heavy pieces)";
   // More pieces than the warehouse approved, or its fee taken off or lowered: approved is what it approved.

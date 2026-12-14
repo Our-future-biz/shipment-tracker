@@ -57,6 +57,17 @@ export function asksHeavyPieces(serviceType: string | undefined, grossWeightKg: 
   return serviceType === "Sea LCL" && grossWeightKg > HEAVY_SHIPMENT_KG;
 }
 
+/**
+ * The change that takes the answer and its surcharge off a Sea LCL quote whose shipment has come
+ * to weigh less than 2 t since: no piece is that heavy then, and saving the cargo no longer asks.
+ * Null when there is nothing to take off. A weight not entered says nothing.
+ */
+export function staleHeavyPieces(data: SalesQuoteData, grossWeightKg: number): Partial<SalesQuoteData> | null {
+  if (data.serviceType !== "Sea LCL" || !data.heavyPieces?.anyOver2t) return null;
+  if (!(grossWeightKg > 0 && grossWeightKg < HEAVY_SHIPMENT_KG)) return null;
+  return withHeavyPieces(data, { anyOver2t: false });
+}
+
 /** The surcharge of a band at the agreed rate; null for a band without a rate. */
 export function rateSurcharge(band: HeavyBand, pieces: number): number | null {
   return band.rate === null ? null : band.rate * (Number(pieces) || 0);

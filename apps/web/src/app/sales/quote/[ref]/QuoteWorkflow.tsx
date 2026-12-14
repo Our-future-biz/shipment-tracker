@@ -136,7 +136,7 @@ import { MiniButton } from "./_components/QuoteButtons";
 import { QuoteReeferBlock } from "./_components/QuoteReeferBlock";
 import { QuoteOogBlock } from "./_components/QuoteOogBlock";
 import { hasOogEquipment, oogMissing, oogSummary, oogTypes } from "../../_lib/oog";
-import { asksHeavyPieces, missingWarehouseFee, WAREHOUSE_PAIR_ID, withHeavyPieces } from "../../_lib/heavyPieces";
+import { asksHeavyPieces, missingWarehouseFee, staleHeavyPieces, WAREHOUSE_PAIR_ID, withHeavyPieces } from "../../_lib/heavyPieces";
 import { HeavyFeeReasonDialog } from "./_components/HeavyFeeReasonDialog";
 import { OverweightReasonDialog } from "./_components/OverweightReasonDialog";
 import { OVERWEIGHT_PAIR_ID, overweightUnexplained, withOverweight } from "../../_lib/overweight";
@@ -448,11 +448,21 @@ export function QuoteWorkflow() {
   // the status this page shows, which a colleague's status change (no new version) may have left
   // behind: the server then refuses, and the page reads the quote again.
   // Resolves with why the server refused, or with null.
-  const changeStatus = (change: StatusChange) =>
-    act(
+  // A shipment made lighter than 2 t has no heavy pieces left to charge for. Done as the cargo step
+  // is left or the status changes, not as the weight is typed: "1800" passes "1" and "18" on the way.
+  const dropStaleHeavyPieces = () => {
+    const patch = quoteClosed ? null : staleHeavyPieces(draft, computeCargo(draft).grossWeight);
+    if (!patch) return;
+    set(patch);
+    toast.info("Extra handling for heavy pieces taken off: the shipment weighs under 2 t");
+  };
+  const changeStatus = (change: StatusChange) => {
+    dropStaleHeavyPieces();
+    return act(
       (expectedDataVersion) => api.quotes.salesQuoteTransition(ref, { ...transitionRequest(change, quote?.effectiveStatus), expectedDataVersion }),
       { versioned: true },
     );
+  };
 
   // "Price from tariff": the server prices the road input at the picked level and haulier, writes
   // the trucking lines and the road pricing, and answers with the quote. Those are document keys
@@ -852,6 +862,16 @@ export function QuoteWorkflow() {
     // Once as the step opens with a template that fits, not on every render while the change is on its way.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSection, fittingTerms]);
+
+  const lastSection = useRef(activeSection);
+  useEffect(() => {
+    const left = lastSection.current;
+    lastSection.current = activeSection;
+    // The autosave sends it; a save asked for here could join one that has just finished.
+    if (left === "cargo" && activeSection !== "cargo") dropStaleHeavyPieces();
+    // Once as the step is left, not as the draft changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSection]);
 
   if (load.status === "notFound") {
     return (

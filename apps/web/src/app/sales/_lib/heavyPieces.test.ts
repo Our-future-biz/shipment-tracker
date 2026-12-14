@@ -13,6 +13,7 @@ import {
   withHeavyPieces,
   withinWeight,
   type QuoteHeavyPieces,
+  staleHeavyPieces,
 } from "./heavyPieces";
 import type { CostLine, QuoteWarehouseInquiry } from "./types";
 
@@ -70,6 +71,27 @@ describe("the surcharge", () => {
     expect(heavyPiecesProblems({ anyOver2t: true, pieces: {} })).toEqual(["Enter how many colli are over 2 t"]);
     expect(heavyPiecesProblems({ anyOver2t: false })).toEqual([]);
     expect(heavyTotal({ anyOver2t: false, pieces: { "2000": 3 } })).toBe(0);
+  });
+});
+
+describe("staleHeavyPieces", () => {
+  const line: CostLine = { type: "Handling", description: "Extra handling", currency: "EUR", amount: 50, pairId: "heavy-pieces" };
+  const data = {
+    serviceType: "Sea LCL",
+    heavyPieces: { anyOver2t: true, pieces: { "2000": 1 } },
+    buyingLines: [line],
+    sellingLines: [line],
+  };
+
+  it("takes the answer and its lines off a shipment made lighter than 2 t", () => {
+    expect(staleHeavyPieces(data, 1800)).toEqual({ heavyPieces: { anyOver2t: false }, buyingLines: [], sellingLines: [] });
+  });
+
+  it("leaves a shipment of 2 t or more, one without a weight and another service alone", () => {
+    expect(staleHeavyPieces(data, 2000)).toBeNull();
+    expect(staleHeavyPieces(data, 0)).toBeNull();
+    expect(staleHeavyPieces({ ...data, serviceType: "Sea FCL" }, 1800)).toBeNull();
+    expect(staleHeavyPieces({ ...data, heavyPieces: { anyOver2t: false } }, 1800)).toBeNull();
   });
 });
 

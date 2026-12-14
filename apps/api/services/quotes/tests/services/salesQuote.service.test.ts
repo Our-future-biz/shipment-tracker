@@ -2442,6 +2442,19 @@ describe("the warehouse inquiry of pieces of 12.5 t or more", () => {
     await expect(salesQuoteService.transition(martin, REF, { to: "ready_to_send" })).resolves.toMatchObject({ changed: true });
   });
 
+  it("holds a rejected quote while the cargo can still hold the piece, though no pieces were saved", async () => {
+    const rejected = { ...pending, status: "rejected", comment: "no crane" };
+    const cargo = async (data: Record<string, unknown>) => {
+      stored = quote({ data: { ...(quote().data as Record<string, unknown>), serviceType: "Sea LCL", warehouseInquiry: rejected, ...data } });
+      return salesQuoteService.transition(martin, REF, { to: "ready_to_send" });
+    };
+    for (const data of [{ packages: [{ qty: 1, weight: 14_000 }] }, { packages: [], weight: 14_000 }]) {
+      await expect(cargo(data)).rejects.toMatchObject({ message: "The warehouse rejected the colli of 12.5 t or more (no crane) — change the cargo or ask the warehouse again" });
+    }
+    // The cargo changed: no piece of 12.5 t is left, however heavy the shipment as a whole.
+    await expect(cargo({ packages: [{ qty: 8, weight: 2_000 }], weight: 16_000 })).resolves.toMatchObject({ changed: true });
+  });
+
   it("replaces the fee lines of an earlier approval, keeping the other lines and the other bands", async () => {
     const freight = { type: "Ocean freight", description: "LCL", currency: "EUR", amount: 300 };
     const old = { type: "Handling", description: "Heavy Cargo Handling Fee", currency: "EUR", amount: 1, pairId: "heavy-cargo-warehouse" };
