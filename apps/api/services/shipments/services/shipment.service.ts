@@ -1921,7 +1921,7 @@ class ShipmentService {
     const newCustomerId = "customerId" in shipmentData ? shipmentData.customerId : existing.customerId;
     await this.recalcCustomerRollups(newCustomerId, companyId);
     // A shipment linked to a customer starts billing in its default currency, unless it was billed or set already.
-    if (newCustomerId && newCustomerId !== existing.customerId) await startShipmentBilling(id);
+    if (newCustomerId && newCustomerId !== existing.customerId) await startShipmentBilling(id, existing.customerId);
     if (existing.customerId && existing.customerId !== newCustomerId) {
       await this.recalcCustomerRollups(existing.customerId, companyId);
     }

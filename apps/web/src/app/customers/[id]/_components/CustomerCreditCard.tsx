@@ -147,6 +147,12 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
               title={canManage ? undefined : "Only a manager can change the credit limit"}
               status={notANumber ? "error" : undefined}
               onInput={setTyped}
+              // Leaving the field drops text that was no number: the field shows the saved limit again, and
+              // the error goes with the text it was about (it stayed, with Save off, over an empty field).
+              onBlur={() => {
+                if (notANumber) setDraft(savedLimit || null);
+                setTyped("");
+              }}
               onChange={setDraft}
               onPressEnter={handleSave}
             />

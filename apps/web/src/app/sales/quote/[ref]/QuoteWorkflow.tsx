@@ -1141,7 +1141,12 @@ export function QuoteWorkflow() {
     } else if (found.kind === "rail") {
       putPick(withApprovedRate(withRailOffer(buyingLines, at, found.offer, found.port, found.direction, draft, { whole: true }), old), settled);
     } else {
-      set({ ...settled, buyingLines: stampPricedFor(withCollectionOffer(buyingLines, at, found.offer, found.route), [at], draft) });
+      // One leg is re-priced at a time: while another line (the other leg) is still priced from the old
+      // rate, the new rate goes on waiting for it - the server keeps it for that line anyway
+      // (keepWaitingTariffUpdates), and the page must go on showing what the send gate names.
+      const repriced = stampPricedFor(withCollectionOffer(buyingLines, at, found.offer, found.route), [at], draft);
+      const stillOld = repriced.some((l) => l.tariffRef === update.oldRef);
+      set({ ...(stillOld ? {} : settled), buyingLines: repriced });
     }
     toast.success(`New ${update.supplierName} rate approved`);
   };

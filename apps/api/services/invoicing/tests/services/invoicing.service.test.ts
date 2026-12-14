@@ -233,8 +233,10 @@ describe("startBilling", () => {
 
 // SHP-0540: the billing settings made from the old customer's currency follow a new customer's while nothing is priced.
 describe("startOrFollowBilling", () => {
-  const settings = (billingCurrency: string) => ({ shipmentId: SHIPMENT, billingCurrency }) as never;
+const settings = (billingCurrency: string, roe = "25.1") => ({ shipmentId: SHIPMENT, billingCurrency, roe }) as never;
   const nothing = vi.fn(async () => []);
+  // The old customer c1 bills in EUR, the new one c2 in CZK.
+  const currencyOf: Record<string, string> = { c1: "EUR", c2: "CZK" };
   beforeEach(() => {
     Object.assign(billingSettingsRepository, { getByShipmentId: vi.fn(async () => settings("EUR")), createIfMissing: vi.fn(), followCurrency: vi.fn(async () => true) });
     Object.assign(invoiceCostRepository, { listByShipmentId: nothing });
@@ -244,12 +246,34 @@ describe("startOrFollowBilling", () => {
     Object.assign(customsInvoiceLineRepository, { listLines: nothing });
     vi.mocked(invoiceRepository.listByShipment).mockResolvedValue([]);
     vi.mocked(shipments.shipmentGet).mockResolvedValue({ shipment: { id: SHIPMENT, customerId: "c2" } } as Awaited<ReturnType<typeof shipments.shipmentGet>>);
-    vi.mocked(customers.customerGet).mockResolvedValue({ customer: { id: "c2", currency: "CZK" } } as Awaited<ReturnType<typeof customers.customerGet>>);
+    vi.mocked(customers.customerGet).mockImplementation((async ({ id }: { id: string }) => ({ customer: { id, currency: currencyOf[id] } })) as never);
   });
 
-  it("moves the currency to the new customer's while the shipment has no cost, charge or invoice", async () => {
+  it("moves the currency to the new customer's, with the ROE at 1, while the shipment has no cost, charge or invoice", async () => {
+    await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
+    expect(billingSettingsRepository.followCurrency).toHaveBeenCalledTimes(1);
+    expect(billingSettingsRepository.followCurrency).toHaveBeenCalledWith(SHIPMENT, COMPANY, { billingCurrency: "EUR" }, { billingCurrency: "CZK", roe: "1" });
+  });
+
+  it("keeps a currency picked by hand: one that is not the old customer's default, or not CZK without an old customer", async () => {
+    vi.mocked(billingSettingsRepository.getByShipmentId).mockResolvedValue(settings("USD"));
+    await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
+    // EUR settings on a shipment that had no customer were picked too.
+    vi.mocked(billingSettingsRepository.getByShipmentId).mockResolvedValue(settings("EUR"));
     await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT);
-    expect(billingSettingsRepository.followCurrency).toHaveBeenCalledWith(SHIPMENT, COMPANY, "EUR", "CZK");
+    expect(billingSettingsRepository.followCurrency).not.toHaveBeenCalled();
+  });
+
+  it("keeps the currency when the old customer can't be read", async () => {
+    vi.mocked(customers.customerGet).mockRejectedValue(new Error("customers is unreachable"));
+    await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
+    expect(billingSettingsRepository.followCurrency).not.toHaveBeenCalled();
+  });
+
+  it("puts the currency and its ROE back when a line landed while it moved", async () => {
+    Object.assign(sellingCostRepository, { listByShipmentId: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([{ id: "x" }]) });
+    await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
+    expect(billingSettingsRepository.followCurrency).toHaveBeenLastCalledWith(SHIPMENT, COMPANY, { billingCurrency: "CZK", roe: "1" }, { billingCurrency: "EUR", roe: "25.1" });
   });
 
   it("keeps the currency once anything is priced or invoiced", async () => {
@@ -263,21 +287,22 @@ describe("startOrFollowBilling", () => {
     ];
     for (const [repo, method] of owners) {
       Object.assign(repo, { [method]: vi.fn(one) });
-      await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT);
+      await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
       Object.assign(repo, { [method]: nothing });
     }
     vi.mocked(invoiceRepository.listByShipment).mockResolvedValue([{ id: "i1" }] as never);
-    await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT);
+    await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
     expect(billingSettingsRepository.followCurrency).not.toHaveBeenCalled();
   });
 
   it("writes nothing when the currency is the new customer's already, and starts the billing of a shipment without settings", async () => {
-    vi.mocked(customers.customerGet).mockResolvedValue({ customer: { id: "c2", currency: "EUR" } } as Awaited<ReturnType<typeof customers.customerGet>>);
-    await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT);
+    currencyOf.c2 = "EUR";
+    await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
     expect(billingSettingsRepository.followCurrency).not.toHaveBeenCalled();
     vi.mocked(billingSettingsRepository.getByShipmentId).mockResolvedValue(null);
-    await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT);
+    await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
     expect(billingSettingsRepository.createIfMissing).toHaveBeenCalledWith(SHIPMENT, COMPANY, { billingCurrency: "EUR" });
+    currencyOf.c2 = "CZK";
   });
 });
 

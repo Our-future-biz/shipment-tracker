@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
 import { db } from "../db/db";
 import { billingSettingsTable as t, type BillingSettingsRecord, type NewBillingSettingsRecord } from "../schemas/billingSettings.schema";
@@ -55,14 +55,28 @@ class BillingSettingsRepository extends TenantRepository<typeof t> {
   }
 
   /**
-   * The billing currency moved from `from` to `to`, only while it is still `from` (a save at the same moment wins):
-   * a shipment's billing following its new customer before anything is priced (SHP-0540). True when written.
+   * The billing currency (and ROE, when given) moved from `from` to `to`, only while the settings still read `from`
+   * (a save at the same moment wins): a shipment's billing following its new customer before anything is priced
+   * (SHP-0540). True when written.
    */
-  async followCurrency(shipmentId: string, companyId: string, from: string, to: string): Promise<boolean> {
+  async followCurrency(
+    shipmentId: string,
+    companyId: string,
+    from: { billingCurrency: string; roe?: string },
+    to: { billingCurrency: string; roe?: string },
+  ): Promise<boolean> {
     const rows = await this.db
       .update(t)
-      .set({ billingCurrency: to, updatedAt: new Date() })
-      .where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), eq(t.billingCurrency, from), isNull(t.deletedAt)))
+      .set({ billingCurrency: to.billingCurrency, ...(to.roe !== undefined ? { roe: to.roe } : {}), updatedAt: new Date() })
+      .where(
+        and(
+          eq(t.companyId, companyId),
+          eq(t.shipmentId, shipmentId),
+          eq(t.billingCurrency, from.billingCurrency),
+          from.roe !== undefined ? sql`${t.roe} = ${from.roe}::numeric` : undefined,
+          isNull(t.deletedAt),
+        ),
+      )
       .returning({ id: t.id });
     return rows.length > 0;
   }

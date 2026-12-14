@@ -928,8 +928,8 @@ class InvoicingService {
   }
 
   /** A shipment got its customer, or a new one: its billing starts, or follows the new customer's currency while nothing is priced (SHP-0540). */
-  async startOrFollowBilling(companyId: string, shipmentId: string): Promise<void> {
-    await startOrFollowBilling(companyId, shipmentId);
+  async startOrFollowBilling(companyId: string, shipmentId: string, previousCustomerId?: string | null): Promise<void> {
+    await startOrFollowBilling(companyId, shipmentId, previousCustomerId);
   }
 
   async upsertBillingSettings(shipmentId: string, companyId: string, input: BillingSettingsInput): Promise<BillingSettingsItem> {

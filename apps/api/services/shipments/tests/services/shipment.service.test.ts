@@ -1943,7 +1943,7 @@ describe("Customer's PIC is a contact of the shipment's customer", () => {
   it("starts the billing of a shipment linked to a customer in the customer's currency, once per new customer", async () => {
     stored.set(SHIPMENT, row({ customerId: null, customerPic: "" }));
     await update({ customerId: CUSTOMER, customer: "Alfa" });
-    expect(invoicing._internalShipmentBillingStart).toHaveBeenCalledWith({ shipmentId: SHIPMENT });
+    expect(invoicing._internalShipmentBillingStart).toHaveBeenCalledWith({ shipmentId: SHIPMENT, previousCustomerId: null });
     vi.mocked(invoicing._internalShipmentBillingStart).mockClear();
     stored.set(SHIPMENT, row({ customerId: CUSTOMER, customerPic: "" }));
     await update({ pol: "Hamburg" });

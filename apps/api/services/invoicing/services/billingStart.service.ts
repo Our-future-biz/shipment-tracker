@@ -66,18 +66,40 @@ async function billingInUse(companyId: string, shipmentId: string): Promise<bool
 }
 
 /**
+ * The currency the shipment's settings would hold if nobody chose one: the default of the customer it had before
+ * (CZK for none). Null when that customer can't be read: nothing is followed then.
+ */
+async function untouchedCurrency(previousCustomerId: string | null | undefined): Promise<string | null> {
+  if (!previousCustomerId) return "CZK";
+  try {
+    const { customer } = await customers.customerGet({ id: previousCustomerId });
+    return customer.currency || "CZK";
+  } catch (err) {
+    log.warn(err, "the previous customer's default currency could not be read; the billing currency stays", { previousCustomerId });
+    return null;
+  }
+}
+
+/**
  * A shipment got its customer, or a new one (shipments' _internalShipmentBillingStart). Without billing settings
  * they start as above. With settings but nothing on its billing yet - no cost, charge, customs line or invoice -
  * the currency follows the new customer's default: it was made from the old customer's, nobody priced anything in
- * it, and the new customer would otherwise be billed in the old one's currency without a word (SHP-0540). Once
- * anything is on the billing, the currency stays, as before. A customer that can't be read leaves it as it is.
+ * it, and the new customer would otherwise be billed in the old one's currency without a word (SHP-0540). Only a
+ * currency still the old customer's default (`previousCustomerId`; CZK without one) follows: another one was picked
+ * by hand, and stays. The ROE starts again at 1 with the new currency - the stored one was the old currency's. Once
+ * anything is on the billing, the currency stays, as before; a line that lands while the currency moves puts it
+ * back, with its ROE (the line was typed in the old one). A customer that can't be read leaves it as it is.
  */
-export async function startOrFollowBilling(companyId: string, shipmentId: string): Promise<void> {
+export async function startOrFollowBilling(companyId: string, shipmentId: string, previousCustomerId?: string | null): Promise<void> {
   const settings = await billingSettingsRepository.getByShipmentId(shipmentId, companyId);
   if (!settings) return startBilling(companyId, shipmentId);
   if (await billingInUse(companyId, shipmentId)) return;
+  if (settings.billingCurrency !== (await untouchedCurrency(previousCustomerId))) return;
   const billingCurrency = await startingBillingCurrency(companyId, shipmentId);
-  if (billingCurrency && billingCurrency !== settings.billingCurrency) {
-    await billingSettingsRepository.followCurrency(shipmentId, companyId, settings.billingCurrency, billingCurrency);
+  if (!billingCurrency || billingCurrency === settings.billingCurrency) return;
+  const moved = await billingSettingsRepository.followCurrency(shipmentId, companyId, { billingCurrency: settings.billingCurrency }, { billingCurrency, roe: "1" });
+  // The check above and the write are two steps: something priced between them was priced in the old currency.
+  if (moved && (await billingInUse(companyId, shipmentId))) {
+    await billingSettingsRepository.followCurrency(shipmentId, companyId, { billingCurrency, roe: "1" }, { billingCurrency: settings.billingCurrency, roe: settings.roe });
   }
 }
