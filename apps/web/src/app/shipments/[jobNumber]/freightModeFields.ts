@@ -67,7 +67,7 @@ export function houseReleaseWords(mode: ModeArg): { label: string; button: strin
 
 /**
  * Rows only sea freight has, left out of an air job while they are empty: the voyage (the flight
- * says it), the container and its TEU, and the VGM (a SOLAS rule for containers) with the VGM and SI
+ * says it), the container with its seal and its TEU, and the VGM (a SOLAS rule for containers) with the VGM and SI
  * closings. Compliance's Shipping Instructions stay: an air shipper gives instructions too (SLI).
  * Also the container's own rows (mock test S21-044): a master job's Equipment, the empty container's
  * release and redelivery (reference and depot) and its delivery / pick-up at the shipper, and the
@@ -79,6 +79,8 @@ export function houseReleaseWords(mode: ModeArg): { label: string; button: strin
 export const AIR_HIDDEN: ReadonlySet<string> = new Set([
   "voyage",
   "containerNumber",
+  // The container's seal, as its number and type (SHP-2157).
+  "sealNumber",
   "containerTypeSummary",
   "totalTeu",
   "vgmClosing",

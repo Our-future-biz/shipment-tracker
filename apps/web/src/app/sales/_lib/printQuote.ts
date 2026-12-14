@@ -7,6 +7,7 @@ import { escapeHtml } from "@/lib/html";
 import { formatDate } from "@/lib/date";
 import type { RouteWhere } from "@/lib/placeWhere";
 import { unpricedOverweight } from "./overweight";
+import { hasOogEquipment, isOogType } from "./oog";
 import { roadBlock } from "./roadBlock";
 import { fclOfferGroups, type OfferRow } from "./fclPricing";
 import type { PickableUser } from "@/lib/people";
@@ -125,14 +126,19 @@ export function quoteDocument(
   // Cargo table rows: one per container line of a full-container quote (the type stands where a
   // package's packing does, with the cargo weight per box), then one per package line, with
   // per-line total weight and CBM.
+  // An open top or flat rack carries the cargo's out-of-gauge measures (the quote's Out-of-gauge
+  // block): the customer reads the size the price is for, not "—" (SAL-2834).
+  const oog = data.oog ?? {};
+  const oogDimensions = hasOogEquipment(data) ? fmtDimensions({ type: "", qty: 0, length: oog.length, width: oog.width, height: oog.height }) : "";
   const containerRows = (data.containers ?? [])
     .map((c) => {
       const totalWeight = num(c.qty) * num(c.weight);
+      const dimensions = isOogType(c.type) ? oogDimensions : "";
       return `<tr>
         <td>${esc(data.commodity) || "—"}</td>
         <td>${esc(c.type)} container</td>
         <td style="text-align:right">${esc(c.qty)}</td>
-        <td style="text-align:right">—</td>
+        <td style="text-align:right">${esc(dimensions) || "—"}</td>
         <td style="text-align:right">${esc(c.weight) || "—"}</td>
         <td style="text-align:right">${totalWeight ? esc(Math.round(totalWeight * 100) / 100) : "—"}</td>
         <td style="text-align:right">—</td>
@@ -255,7 +261,9 @@ export function quoteDocument(
     .header .right .svc { font-size: 14px; font-weight: bold; }
     h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: #64748b; margin: 24px 0 8px; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { border: 1px solid #e2e8f0; padding: 6px 10px; text-align: left; }
+    /* A word longer than its cell (a commodity typed without spaces) breaks, so the table keeps to
+       the page instead of pushing its columns off it (SAL-1583). */
+    th, td { border: 1px solid #e2e8f0; padding: 6px 10px; text-align: left; overflow-wrap: anywhere; }
     th { background: #f8fafc; }
     tr.totals td { background: #f1f5f9; font-weight: bold; }
     tr.group td { background: #f8fafc; font-weight: bold; color: #475569; }

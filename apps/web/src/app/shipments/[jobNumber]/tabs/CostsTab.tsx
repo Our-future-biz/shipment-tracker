@@ -30,7 +30,7 @@ import { invoicePdfSource, useInvoiceDocList, type InvoiceDoc } from "@/hooks/us
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { billingDocs, isOpenInvoice, notInvoicedMark } from "@/app/invoicing/_lib/openInvoices";
 import { chargeLabel, chargeOptions } from "@/lib/chargeCodes";
-import { money, signed, num, realCounts, type BuyingRow, type SellingRow } from "./costsCalc";
+import { clearsHandEstimate, manualEstimateClosed, money, signed, num, realCounts, type BuyingRow, type SellingRow } from "./costsCalc";
 import { useCostsData } from "./useCostsData";
 import { useConsignments, useTripRefs } from "@/hooks/useTruckingConsignments";
 import { isTruckingCost, parseTruckingRef, truckingCostTag } from "@/lib/truckingCosts";
@@ -917,8 +917,11 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                 // the quote's fields look like text and do not open, whatever the rest of the row does
                 const fixed = lockedField(locked || !!fromQuote);
                 // the Estimated cells: the quote's on its lines, and nobody's on a line added by hand -
-                // one typed before the quote's lines came stays open until it is cleared
-                const estClosed = !!fromQuote || (quotePriced && !num(r.estQty) && !num(r.estAmount));
+                // one typed before the quote's lines came stays open until its amount is cleared, which
+                // takes its Qty with it (SHP-1102): a Qty left behind kept the cells open, and the server
+                // refuses any estimate on such a line
+                const estClosed = !!fromQuote || manualEstimateClosed(quotePriced, r.estAmount);
+                const handClosed = estClosed && !fromQuote;
                 const est = lockedField(locked || estClosed);
                 // A line of a supplier invoice marked paid stays as paid: its real cost, number and vendor are
                 // refused until the payment is taken back on Finance → Accounts Payable (Council Outlay 9, D11).
@@ -977,9 +980,11 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                   {/* Estimated */}
                   <td className={CELL}>
                     <input
+                      // drawn again once the line's estimate closes, so a Qty taken off with the amount is not still shown
+                      key={handClosed ? "closed" : "open"}
                       className={`${FIELD} text-center${est}`}
                       {...closed(locked || estClosed)}
-                      defaultValue={amountInBox(r.estQty)}
+                      defaultValue={handClosed ? "" : amountInBox(r.estQty)}
                       inputMode="decimal"
                       onKeyDown={onlyNumbers}
                       onBlur={onAmountBlur(r.estQty, (estQty, refused) => updateBuy.mutateAsync({ id: r.id, estQty }).catch(refused))}
@@ -993,7 +998,11 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       inputMode="decimal"
                       aria-label="Est. Amount"
                       onKeyDown={(e) => { onlyNumbers(e); toCurOnEnter(e); }}
-                      onBlur={onAmountBlur(r.estAmount, (estAmount, refused) => updateBuy.mutateAsync({ id: r.id, estAmount }).catch(refused))}
+                      onBlur={onAmountBlur(r.estAmount, (estAmount, refused) =>
+                        updateBuy
+                          .mutateAsync({ id: r.id, estAmount, ...(!fromQuote && clearsHandEstimate(quotePriced, estAmount) ? { estQty: "" } : {}) })
+                          .catch(refused),
+                      )}
                     />
                   </td>
                   <td className={CELL}>

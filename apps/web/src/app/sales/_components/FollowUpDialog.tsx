@@ -44,6 +44,10 @@ export function FollowUpDialog({
   // "Record follow-up" was pressed with no note: whether to record it so is asked first.
   const [askEmpty, setAskEmpty] = useState(false);
   const noteField = useRef<TextAreaRef>(null);
+  // "Add a note" was pressed: the note field takes the focus. antd's Modal hands the focus back to
+  // the button that opened it once its closing is over, after our own focus() - so the Record
+  // button passes it on to the note when it gets it that way (SAL#24).
+  const noteWanted = useRef(false);
 
   const send = async () => {
     setAskEmpty(false);
@@ -56,6 +60,7 @@ export function FollowUpDialog({
   };
 
   const record = () => {
+    noteWanted.current = false;
     if (note.trim()) void send();
     else setAskEmpty(true);
   };
@@ -72,7 +77,16 @@ export function FollowUpDialog({
           <Button disabled={recording} onClick={onClose}>
             Cancel
           </Button>
-          <Button type="primary" loading={recording} onClick={record}>
+          <Button
+            type="primary"
+            loading={recording}
+            onClick={record}
+            onFocus={() => {
+              if (!noteWanted.current) return;
+              noteWanted.current = false;
+              noteField.current?.focus();
+            }}
+          >
             Record follow-up
           </Button>
         </>
@@ -104,6 +118,7 @@ export function FollowUpDialog({
         confirmLabel="Record without note"
         onClose={() => {
           setAskEmpty(false);
+          noteWanted.current = true;
           noteField.current?.focus();
         }}
         onConfirm={() => void send()}

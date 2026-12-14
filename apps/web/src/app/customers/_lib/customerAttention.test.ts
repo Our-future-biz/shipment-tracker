@@ -58,14 +58,24 @@ describe("buildCustomerAttention", () => {
 
   it("says today's rates could not be loaded, not that ČNB publishes no rate, when only CZK is known for that", () => {
     const invoice = {
-      id: "i", customerId: "c", invoiceNumber: "X", amount: 500, currency: "EUR", dueDate: "2026-10-30", status: "Open",
+      id: "i", customerId: "c", invoiceNumber: "X", amount: 500, currency: "USD", dueDate: "2026-10-30", status: "Open",
       issuedAt: "2026-10-01", source: "typed", createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z",
     } as InvoiceItem;
     const input = { customer: customer(), ledger: ledger([invoice]), today: TODAY, contacts: [], documents: [], notes: [], rates: { CZK: 1 }, now: NOW };
     const failed = buildCustomerAttention({ ...input, ratesUnavailable: true }).find((i) => i.key === "invoices-not-counted");
-    expect(failed?.detail).toBe("Today's exchange rates could not be loaded; the open invoices in EUR are left out of the outstanding sum and the credit check.");
+    expect(failed?.detail).toBe("Today's exchange rates could not be loaded; the open invoices in USD are left out of the outstanding sum and the credit check.");
     const noRate = buildCustomerAttention(input).find((i) => i.key === "invoices-not-counted");
-    expect(noRate?.detail).toBe("ČNB publishes no rate for EUR; the open invoices in EUR are left out of the outstanding sum and the credit check.");
+    expect(noRate?.detail).toBe("ČNB publishes no rate for USD; the open invoices in USD are left out of the outstanding sum and the credit check.");
+  });
+
+  // CDB-1329: the customer's own currency needs no rate, so its invoices stay counted.
+  it("counts invoices in the customer's own currency while the rates are not in", () => {
+    const invoice = {
+      id: "i", customerId: "c", invoiceNumber: "X", amount: 500, currency: "EUR", dueDate: "2026-10-30", status: "Open",
+      issuedAt: "2026-10-01", source: "typed", createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z",
+    } as InvoiceItem;
+    const input = { customer: customer(), ledger: ledger([invoice]), today: TODAY, contacts: [], documents: [], notes: [], rates: { CZK: 1 }, now: NOW };
+    expect(buildCustomerAttention({ ...input, ratesUnavailable: true }).map((i) => i.key)).not.toContain("invoices-not-counted");
   });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import type { TrackingMilestone } from "@/hooks/useShipmentTracking";
-import { NOTICE_KIND_OPTIONS, draftValues, fillDraft, standardDraft, toTemplate } from "./customerDraft";
+import { NOTICE_KIND_OPTIONS, draftValues, fillDraft, missingDateOf, standardDraft, toTemplate } from "./customerDraft";
 
 const shipment = {
   jobNumber: "CZ42",
@@ -125,5 +125,25 @@ describe("keeping one's own wording", () => {
 
   it("leaves a placeholder it doesn't know alone", () => {
     expect(fillDraft({ subject: "{unknown}", message: "" }, values).subject).toBe("{unknown}");
+  });
+});
+
+describe("a notice with no date to give (SHP-1802)", () => {
+  const noEta = draftValues(shipment, [{ key: "departed", planned: "2026-09-19", actual: null }] as TrackingMilestone[], "en", "Jana Nováková", "Lukas Slavik");
+
+  it("drafts no dangling 'on .' when the job has no ETA", () => {
+    expect(fillDraft(standardDraft("arrival_notice", "en"), noEta).message).toContain("Your shipment CZ42 // 4711 is due to arrive.");
+    const cs = draftValues(shipment, [], "cs", "", "Lukas Slavik");
+    expect(fillDraft(standardDraft("arrival_notice", "cs"), cs).message).toContain("Vaše zásilka CZ42 // 4711 má dorazit.");
+    expect(fillDraft(standardDraft("status", "cs"), cs).message.startsWith("Dobrý den,")).toBe(true);
+  });
+
+  it("cannot be marked as told without the date it is about", () => {
+    expect(missingDateOf("arrival_notice", noEta)).toMatch(/no ETA/);
+    expect(missingDateOf("eta_change", noEta)).toMatch(/no ETA/);
+    expect(missingDateOf("delivery_advice", noEta)).toMatch(/no planned delivery/);
+    expect(missingDateOf("status", noEta)).toBeNull();
+    expect(missingDateOf("arrival_notice", values)).toBeNull();
+    expect(missingDateOf("delivery_advice", values)).toBeNull();
   });
 });

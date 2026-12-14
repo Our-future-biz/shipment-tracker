@@ -20,8 +20,9 @@ export type InvoiceFollowupKind = "customer_invoice" | "mark_credited" | "status
 export type InvoiceFollowupPayload =
   // customer_invoice: invoiceId is the document's own id (absent on rows written before 18 Nov 2026)
   | { customerId: string; invoiceNumber: string; amount: number; currency: string; dueDate: string; status: "Open" | "Credited"; issuedAt: string; invoiceId?: string }
-  // mark_credited: Cancelled for an invoice cancelled on its issue day; Credited when left out
-  | { invoiceNumbers: string[]; status?: "Cancelled" }
+  // mark_credited: Cancelled for an invoice cancelled on its issue day; Credited when left out. customerId: the
+  // invoice's customer, so only its entries change (absent on rows written before 14 Dec 2026, CDB-1428)
+  | { invoiceNumbers: string[]; status?: "Cancelled"; customerId?: string }
   // status_after_issue / status_after_credit: `charge` names the selling line whose change made the row (a charge
   // added or taken away after invoicing: services/invoiceFollowups followupsOfSellingChange); absent after a document
   | { shipmentId: string; charge?: string }

@@ -11,11 +11,12 @@ interface AskRequest {
   quoteNumber: string;
   /** One of the reasons offered (lib/marginInquiry INQUIRY_REASONS). */
   reason: string & MaxLen<60>;
-  note?: string & MaxLen<1000>;
+  // MaxLen counts bytes and a Czech letter takes two: the limit in characters is the service's (SAL#12).
+  note?: string & MaxLen<4000>;
   /** When the customer needs the answer (ISO date-time). */
   needsBy?: string | null;
-  competitorPrice?: string & MaxLen<200>;
-  volume?: string & MaxLen<200>;
+  competitorPrice?: string & MaxLen<800>;
+  volume?: string & MaxLen<800>;
 }
 
 export const salesQuoteMarginInquiryAsk = api(
@@ -49,7 +50,8 @@ interface DecideRequest extends InquiryRef {
   decision: "approve" | "counter" | "reject";
   /** For a counter: the lowest margin in CZK the manager accepts. */
   counterMarginCzk?: number | null;
-  comment?: string & MaxLen<1000>;
+  // MaxLen counts bytes and a Czech letter takes two: the limit in characters is the service's (SAL#12).
+  comment?: string & MaxLen<4000>;
 }
 
 export const salesQuoteMarginInquiryDecide = api(

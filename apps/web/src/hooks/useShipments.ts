@@ -462,6 +462,9 @@ export const useShipments = (params: ShipmentQueryParams = {}) => {
     // How many shipments the search and filters find in all - the list above holds the newest of them.
     total: query.data?.pagination.total ?? 0,
     isLoading: query.isLoading,
+    // A new search is on its way while the rows of the one before are still held (placeholderData): a picker
+    // says "Searching…" then, rather than the old rows or the old "No shipments match" (SHP-0245).
+    isSearching: query.isFetching && query.isPlaceholderData,
     // The last request failed; rows read earlier may still be listed.
     isError: query.isError,
     ...mutations,

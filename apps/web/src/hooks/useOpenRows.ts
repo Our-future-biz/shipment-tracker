@@ -53,6 +53,11 @@ export function useOpenRows(table: string) {
     set: (idxs: number[]) => setRows(new Set(idxs)),
     // Clicking plain background gives no relatedTarget, so check where focus really went.
     onRowBlur: (idx: number) => (e: React.FocusEvent<HTMLElement>) => {
+      // React passes a blur up through a portal to the row it was rendered from: the "⋯" menu's
+      // item, a picker's option. Such a blur is not the row being left - after "Edit" in the menu,
+      // focus falling to the page as the menu closed shut the row just opened (SAL-0489). Clicks
+      // outside are watched above, so only a blur of the row's own fields closes it here.
+      if (!e.currentTarget.contains(e.target as Node)) return;
       if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget as Node)) return;
       const row = e.currentTarget;
       setTimeout(() => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hitRate, inMonthRange, percentText, reportMonthOf, tileCzk, weightedMargin } from "./salesReport";
+import { hitRate, inMonthRange, percentText, reportMonthOf, tileCzk, weightedMargin, wentToCustomer } from "./salesReport";
 
 describe("weightedMargin", () => {
   it("is the profit over the selling of all quotes, not the mean of their margins", () => {
@@ -79,5 +79,25 @@ describe("tileCzk", () => {
   it("is whole crowns in the tile, the exact sum on hover (User Council S23)", () => {
     expect(tileCzk(181969.03)).toEqual({ value: "181,969 CZK", exact: "181,969.03 CZK" });
     expect(tileCzk(0)).toEqual({ value: "—" });
+  });
+});
+
+describe("wentToCustomer (SAL-2876)", () => {
+  const q = (status: string, more: { firstSentAt?: string | null; sentAt?: string | null; data?: object } = {}) =>
+    ({ status, firstSentAt: null, sentAt: null, data: {}, ...more }) as Parameters<typeof wentToCustomer>[0];
+
+  it("counts the statuses of a quote that went out, and no draft", () => {
+    for (const status of ["quoted", "feedback", "won", "expired", "replaced"]) expect(wentToCustomer(q(status))).toBe(true);
+    for (const status of ["draft", "ready_to_send", "revised"]) expect(wentToCustomer(q(status))).toBe(false);
+  });
+
+  it("counts a Lost quote only when it was sent first", () => {
+    expect(wentToCustomer(q("lost"))).toBe(false);
+    expect(wentToCustomer(q("lost", { data: { timeline: [{ status: "draft", at: "a" }, { status: "lost", at: "b" }] } }))).toBe(false);
+    expect(wentToCustomer(q("lost", { firstSentAt: "2026-12-01T10:00:00Z" }))).toBe(true);
+    expect(wentToCustomer(q("lost", { data: { timeline: [{ status: "quoted", at: "a" }, { status: "lost", at: "b" }] } }))).toBe(true);
+    expect(wentToCustomer(q("lost", { data: { timeline: [{ status: "draft", from: "quoted", at: "a" }, { status: "lost", at: "b" }] } }))).toBe(true);
+    // A Won a shipment made proves nothing.
+    expect(wentToCustomer(q("lost", { data: { timeline: [{ status: "won", shipmentId: "s1", at: "a" }, { status: "lost", at: "b" }] } }))).toBe(false);
   });
 });

@@ -45,8 +45,9 @@ export function CustomerScreeningCard({ customer }: { customer: interfaces.Custo
         <span>
           <Pill tone={SCREENING_STATE_TONE[state]}>{SCREENING_STATE_LABEL[state]}</Pill>
         </span>
+        {/* Lists typed as one long word break inside the card instead of running out of it, as the note does (CDB#19). */}
         {last ? (
-          <div className="text-slate-700">
+          <div className="text-slate-700 [overflow-wrap:anywhere]">
             <div>
               {SCREENING_RESULT_LABEL[last.result]} against {last.lists || "lists not named"}
             </div>
@@ -67,7 +68,7 @@ export function CustomerScreeningCard({ customer }: { customer: interfaces.Custo
             <span className={LABEL_TEXT}>Earlier</span>
             <ol aria-label="Earlier screenings" className="m-0 mt-1 flex list-none flex-col gap-2 p-0">
               {shown.map((entry) => (
-                <li key={entry.id} className="text-[12px] text-slate-700">
+                <li key={entry.id} className="text-[12px] text-slate-700 [overflow-wrap:anywhere]">
                   {SCREENING_RESULT_LABEL[entry.result]} · {entry.lists}
                   {entry.note && <div className="[overflow-wrap:anywhere]">{entry.note}</div>}
                   <div className="text-[11px] text-slate-400">

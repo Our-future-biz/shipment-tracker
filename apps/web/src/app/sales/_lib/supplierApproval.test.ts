@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvalStatusChanged, customerSendBlock, supplierApprovalOf, supplierSendBlock, typedSupplierLines, typedSupplierMessage, type ApprovalAnswer } from "./supplierApproval";
+import { approvalStatusChanged, customerSendBlock, quoteApprovalKey, supplierApprovalOf, supplierSendBlock, typedSupplierLines, typedSupplierMessage, type ApprovalAnswer } from "./supplierApproval";
 
 const directory = new Map([
   ["a", { companyName: "DANGO s.r.o.", approvalStatus: "pending" }],
@@ -88,5 +88,22 @@ describe("customerSendBlock", () => {
     expect(customerSendBlock("c1", new Map([["c1", answer("")]]))).toBeNull();
     expect(customerSendBlock("c2", new Map([["c1", answer("pending")]]))).toBeNull();
     expect(customerSendBlock(undefined, new Map([["c1", answer("pending")]]))).toBeNull();
+  });
+});
+
+describe("quoteApprovalKey", () => {
+  const answer = (status: ApprovalAnswer["status"]): ApprovalAnswer => ({ companyName: "X", status, comment: "" });
+
+  it("changes when a manager answers for the quote's customer or one of its suppliers (SAL-1140)", () => {
+    const lines = [{ supplierCustomerId: "s1" }, {}, { supplierCustomerId: "s1" }];
+    const waiting = quoteApprovalKey("c1", lines, new Map([["c1", answer("pending")], ["s1", answer("pending")]]));
+    expect(waiting).toBe("c1:pending,s1:pending");
+    expect(quoteApprovalKey("c1", lines, new Map([["c1", answer("")], ["s1", answer("pending")]]))).not.toBe(waiting);
+    expect(quoteApprovalKey("c1", lines, new Map([["c1", answer("pending")]]))).not.toBe(waiting);
+  });
+
+  it("does not change for a company the quote does not name", () => {
+    const before = quoteApprovalKey(undefined, [{ supplierCustomerId: "s1" }], new Map([["s1", answer("")]]));
+    expect(quoteApprovalKey(undefined, [{ supplierCustomerId: "s1" }], new Map([["s1", answer("")], ["other", answer("declined")]]))).toBe(before);
   });
 });

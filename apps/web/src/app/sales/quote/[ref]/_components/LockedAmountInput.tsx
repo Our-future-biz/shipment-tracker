@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ConfigProvider, InputNumber } from "antd";
 import { ConfirmModal } from "@/components/ConfirmModal";
-import { fmtMoney, moneyInputParser } from "@/lib/money";
+import { fmtMoney, money, moneyInputParser } from "@/lib/money";
 
 interface LockedAmountInputProps {
   value: number;
@@ -135,7 +135,8 @@ export function LockedAmountInput({ value, onChange, "aria-label": label, curren
           if (!clicked.current && /^[0-9.,]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) requestEdit();
         }}
       >
-        {value.toFixed(2)}
+        {/* With thousands separators, as the app writes amounts ("10,000.50", not "10000.50") (SAL-1361). */}
+        {money(value)}
       </div>
       <ConfirmModal
         open={confirming}

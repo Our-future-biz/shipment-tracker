@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AutoComplete, Button, Checkbox, Form, Input, Modal, Select } from "antd";
-import type { RefSelectProps } from "antd";
+import type { InputRef, RefSelectProps } from "antd";
 import { CheckCircleFilled, InfoCircleOutlined, SearchOutlined } from "@ant-design/icons";
 import { useDebounced } from "@/hooks/useDebounced";
 import { api, ErrCode, isAPIError } from "@/lib/api";
@@ -109,6 +109,7 @@ export function AddCustomerModal({
   const [matchesOpen, setMatchesOpen] = useState(false);
   const [nameAsked, setNameAsked] = useState(false);
   const queryInputRef = useRef<RefSelectProps>(null);
+  const companyNameRef = useRef<InputRef>(null);
   // Number of the latest lookup. A response that carries an older number is dropped, so a
   // slow earlier request can never replace the result of a newer one.
   const lookupSeq = useRef(0);
@@ -266,6 +267,14 @@ export function AddCustomerModal({
     onClose();
   };
 
+  // The dialog takes the focus to its frame when it opens, after `autoFocus` has run, so typing
+  // straight away was lost: the first field is focused again once the dialog is open (CDB#5).
+  const handleAfterOpenChange = (isOpen: boolean) => {
+    if (!isOpen) return;
+    if (fromRegistry) queryInputRef.current?.focus();
+    else companyNameRef.current?.focus();
+  };
+
   const handleAfterClose = () => {
     // The two forms live outside the dialog, so what was typed would still be there next time (CDB-0218).
     if (shownManual.current) manualForm.resetFields();
@@ -308,6 +317,7 @@ export function AddCustomerModal({
     <Modal
       open={open}
       onCancel={handleCancel}
+      afterOpenChange={handleAfterOpenChange}
       afterClose={handleAfterClose}
       title={<span className={MODAL_TITLE}>{newSupplier ? "Add supplier" : "Add Customer / Supplier"}</span>}
       width={560}
@@ -447,7 +457,7 @@ export function AddCustomerModal({
             label={<RequiredLabel>Company name</RequiredLabel>}
             rules={required("Company name is required")}
           >
-            <Input autoFocus />
+            <Input ref={companyNameRef} autoFocus />
           </Form.Item>
           <Form.Item
             name="street"
@@ -517,6 +527,8 @@ export function AddCustomerModal({
                 name="email"
                 label="Email"
                 dependencies={["phone"]}
+                // Spaces around a pasted address are dropped before the check, not refused by it (CDB#6).
+                normalize={(value?: string) => value?.trim()}
                 rules={[
                   { type: "email", message: "Enter a valid email address" },
                   ({ getFieldValue }) => ({

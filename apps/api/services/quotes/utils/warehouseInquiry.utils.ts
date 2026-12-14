@@ -69,6 +69,21 @@ function cargoMayHoldHeavyPiece(data: unknown): boolean {
 }
 
 /**
+ * Why the warehouse may not be asked about the quote as stored, or null when it may (SAL#20): only a
+ * Sea LCL quote goes through the warehouse, and only cargo of 12.5 t or more in all can hold such a
+ * piece - the weight of its package lines when they have one, else the shipment's weight, as the web
+ * offers the band (heavyBandsFor). The web saves what was typed before it asks.
+ */
+export function inquiryAskProblem(data: unknown): string | null {
+  const d = isPlainObject(data) ? data : {};
+  if (d.serviceType !== "Sea LCL") return "Only a Sea LCL quote asks the warehouse about colli of 12.5 t or more";
+  const packages = lines(d.packages).filter((p) => Number(p.qty) > 0 && Number(p.weight) > 0);
+  const total = packages.length ? packages.reduce((sum, p) => sum + Number(p.qty) * Number(p.weight), 0) : Number(d.weight);
+  if (!(total >= INQUIRY_MIN_KG)) return `The cargo weighs less than ${INQUIRY_MIN_KG.toLocaleString("en-US")} kg in all, so it has no colli of 12.5 t or more`;
+  return null;
+}
+
+/**
  * Why the quote may not move to `to` now because of its pieces of 12.5 t or more, or null when it
  * may: the warehouse has not answered yet, or rejected. A question waiting holds the quote even
  * before its pieces are saved: the heavy pieces cannot be saved until the warehouse answers.

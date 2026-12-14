@@ -8,7 +8,8 @@ describe("guardrailSettings", () => {
     const s = guardrailSettings([], ROAD);
     expect(s.Road).toEqual({ percent: 8, minAmountCzk: 300, perContainer: false });
     expect(s["Sea FCL"]).toEqual({ percent: 7, minAmountCzk: 1500, perContainer: true });
-    expect(s.Rail).toEqual({ percent: 7, minAmountCzk: 1500, perContainer: true });
+    // Per quote: a Rail quote has no container lines (SAL-2785).
+    expect(s.Rail).toEqual({ percent: 7, minAmountCzk: 1500, perContainer: false });
     expect(s["Sea LCL"]).toEqual({ percent: 15, minAmountCzk: 1000, perContainer: false });
     expect(s.Air).toEqual({ percent: 10, minAmountCzk: 1000, perContainer: false });
     expect(s["Sea Break Bulk"]).toEqual({ percent: 10, minAmountCzk: 10000, perContainer: false });
@@ -22,11 +23,12 @@ describe("guardrailSettings", () => {
 });
 
 describe("floorFor", () => {
-  it("multiplies the CZK minimum by the containers for Sea FCL and Rail, at least one", () => {
+  it("multiplies the CZK minimum by the containers for Sea FCL, at least one; Rail's is per quote", () => {
     const s = guardrailSettings([], ROAD);
     expect(containersOf({ containers: [{ qty: 3 }, { qty: 2 }, { qty: 0 }, "x"] })).toBe(5);
     expect(floorFor("Sea FCL", { containers: [{ qty: 3 }, { qty: 2 }] }, s)).toEqual({ percent: 7, minAmountCzk: 7500 });
     expect(floorFor("Rail", {}, s)).toEqual({ percent: 7, minAmountCzk: 1500 });
+    expect(floorFor("Rail", { containers: [{ qty: 2 }] }, s)).toEqual({ percent: 7, minAmountCzk: 1500 });
     expect(floorFor("Air", { containers: [{ qty: 3 }] }, s)).toEqual({ percent: 10, minAmountCzk: 1000 });
   });
 });

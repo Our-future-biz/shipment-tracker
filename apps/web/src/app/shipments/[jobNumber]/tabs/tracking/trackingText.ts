@@ -185,3 +185,15 @@ export function customerStateName(state: CustomerState, hasPlanned: boolean): st
   if (state === "unconfirmed") return "Not yet confirmed";
   return hasPlanned ? "Planned" : "Still to come";
 }
+
+/** The Timeline's customs row: its detail is the customs status ("Waiting For Commercial Paperwork") and the MRN. */
+const CUSTOMS_ROW = "customs";
+
+/**
+ * Whether the Timeline has nothing planned yet: no row has a planned or an actual date, nor a detail that
+ * stands for one. The customs row's detail is the customs status, which a new job carries from the start
+ * ("Waiting For Commercial Paperwork"): it is no date and does not hide "Nothing planned yet" (SHP-1482).
+ */
+export function nothingPlanned(milestones: readonly { key: string; planned: string | null; actual: string | null; detail: string }[]): boolean {
+  return milestones.every((m) => !m.planned && !m.actual && (m.key === CUSTOMS_ROW || !m.detail));
+}

@@ -181,7 +181,8 @@ export function CockpitCard<R extends object>({
         showHeader={false}
         loading={isLoading}
         locale={{
-          emptyText: isError ? <span className={look.error}>{loadFailed}</span> : <span className="text-[13px] text-slate-400">{empty}</span>,
+          // While loading the empty text stays blank: it showed under the spinner before the data came (SAL-2640 run).
+          emptyText: isError ? <span className={look.error}>{loadFailed}</span> : isLoading ? null : <span className="text-[13px] text-slate-400">{empty}</span>,
         }}
         footer={
           hot

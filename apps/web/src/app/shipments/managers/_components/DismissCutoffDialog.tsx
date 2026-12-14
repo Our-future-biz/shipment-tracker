@@ -7,6 +7,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { businessDateTime } from "@/lib/date";
 import { actionReasonOk, cutoffName, dismissalTitle, MAX_ACTION_REASON, MIN_ACTION_REASON } from "@/lib/managerActions";
 import { BTN, BTN_PRIMARY, HINT, LABEL_TEXT, LINK, REF } from "@/styles/ui";
+import { coveredCutoffs, dismissedNote, offeredCutoffs } from "../_lib/cockpitActions";
 
 // Dismissing a missed cut-off: a manager says, with a reason, that a missed Closing or an overdue filing is
 // settled (the cargo went on a later vessel, the carrier took the VGM late). While the cut-off keeps its date it
@@ -55,7 +56,9 @@ function Dialog({ job, cutoffs, onClose, onDone }: Omit<DismissCutoffDialogProps
   const listOnly = cutoffs.length === 0;
   const reasonId = useId();
 
-  const offered = cutoffs.filter((c) => !(c.key in dismissedNow));
+  // Not one a standing dismissal covers: the page behind may be older than it (SHP-2989).
+  const offered = offeredCutoffs(cutoffs, dismissals, dismissedNow);
+  const covered = coveredCutoffs(cutoffs, dismissals, dismissedNow);
   // With one cut-off there is nothing to pick.
   const cutoff = offered.length === 1 ? offered[0]!.key : offered.some((c) => c.key === picked) ? picked : null;
   const busy = dismiss.isPending || takeBack.isPending;
@@ -64,11 +67,14 @@ function Dialog({ job, cutoffs, onClose, onDone }: Omit<DismissCutoffDialogProps
     if (!cutoff || !actionReasonOk(reason) || busy) return;
     setError("");
     setNote("");
+    const sent = reason.trim();
+    // The dismissals read before the click: one of them answered back was not made by this click.
+    const known = dismissals.map((d) => d.id);
     dismiss
-      .mutateAsync({ cutoff, reason: reason.trim() })
+      .mutateAsync({ cutoff, reason: sent })
       .then((d) => {
         setDismissedNow((now) => ({ ...now, [cutoff]: d.id }));
-        setNote(`${dismissalTitle(d)} dismissed: it gives no signal while it keeps this date.`);
+        setNote(dismissedNote(d, sent, known));
         setReason("");
         setPicked(null);
         setChanged("dismissed");
@@ -130,6 +136,13 @@ function Dialog({ job, cutoffs, onClose, onDone }: Omit<DismissCutoffDialogProps
           A dismissed cut-off gives no signal on the Shipments list or on Shipments → Managers while its date stays the same; moved to another day, it counts as a new
           one.{listOnly ? " Taking a dismissal back makes the cut-off count again." : ""}
         </div>
+
+        {!listOnly && covered.length > 0 && (
+          <div className={HINT}>
+            {covered.map((c) => c.label || cutoffName(c.key)).join(", ")}: dismissed already (below), so not offered. If its date moved since, take the old dismissal back to
+            dismiss it again.
+          </div>
+        )}
 
         {listOnly ? null : offered.length === 0 ? (
           <div className="text-[13px] text-slate-700">No missed cut-off is left to dismiss on this job.</div>

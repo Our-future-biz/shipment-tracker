@@ -10,8 +10,8 @@ import { SectionCard } from "@/components/SectionCard";
 import { useAllSalesQuotes } from "@/hooks/useAllSalesQuotes";
 import { useCurrentExchangeRates } from "@/hooks/useExchangeRates";
 import { computeTotals, fmtByCurrency, newestFirst, type CurrencyAmount, type QuoteTotals, type SalesQuote } from "@/app/sales/_lib/salesQuote";
-import { isSentQuote, QUOTE_STATUS_MAP } from "@/app/sales/_lib/types";
-import { hitRate, inMonthRange, percentText, reportMonthOf, tileCzk, weightedMargin, type CzkFigures } from "@/app/sales/_lib/salesReport";
+import { QUOTE_STATUS_MAP } from "@/app/sales/_lib/types";
+import { hitRate, inMonthRange, percentText, reportMonthOf, tileCzk, weightedMargin, wentToCustomer, type CzkFigures } from "@/app/sales/_lib/salesReport";
 import { toCzkAt, usePeriodAverages } from "@/app/sales/_lib/usePeriodAverages";
 import { ExchangeRatesError } from "./ExchangeRatesError";
 import { QuotesLoadError } from "./QuotesLoadError";
@@ -152,7 +152,8 @@ export function SalesReportTab() {
   );
 
   // The report counts the quotes that went to the customer (Quotes Sent); only By status lists every quote.
-  const sent = useMemo(() => priced.filter((q) => isSentQuote(q.status)), [priced]);
+  // A Lost quote only when it was sent first: one lost straight from Draft never reached the customer (SAL-2876).
+  const sent = useMemo(() => priced.filter(wentToCustomer), [priced]);
 
   // Their figures leave lines out; the report says so instead of passing partial sums for whole ones.
   const incomplete = priced.filter((q) => q.totals.missingRates.length > 0);
@@ -402,7 +403,8 @@ function GroupQuotesDialog({ group, quotes, onClose }: { group: QuoteGroup; quot
       key: "selling",
       width: 140,
       align: "right",
-      render: (_: unknown, q) => <span className="tabular-nums">{q.czk ? fmtByCurrency([["CZK", q.czk.selling]]) : "—"}</span>,
+      // A quote that sells nothing (yet) shows a dash, as one without CZK figures does, not an empty cell (SAL-2226).
+      render: (_: unknown, q) => <span className="tabular-nums">{(q.czk && fmtByCurrency([["CZK", q.czk.selling]])) || "—"}</span>,
     },
     { title: "Margin", key: "margin", width: 80, align: "right", render: (_: unknown, q) => `${marginOf(q)}%` },
   ];

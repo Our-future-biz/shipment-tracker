@@ -14,7 +14,7 @@ import { formatDate } from "@/lib/date";
 import { mailtoLink } from "@/lib/mailto";
 import { useToast } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { NOTICE_KIND_OPTIONS, draftValues, fillDraft, standardDraft, toTemplate, type DraftText, type NoticeKindValue, type NoticeLanguage } from "./customerDraft";
+import { NOTICE_KIND_OPTIONS, draftValues, fillDraft, missingDateOf, standardDraft, toTemplate, type DraftText, type NoticeKindValue, type NoticeLanguage } from "./customerDraft";
 
 const PREF_KEY = "tracking-email-templates";
 type MyTexts = Record<string, DraftText>;
@@ -87,6 +87,9 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
     [shipment, tracking.milestones, language, contactName, user?.displayName, user?.email, kind, sailingNow],
   );
   const draftKey = `${kind}:${language}`;
+  // An arrival notice with no ETA (a delivery advice with no delivery date) tells the customer no date: it is
+  // said above the message, and it is not marked as told until the date is there (SHP-1802).
+  const missingDate = missingDateOf(kind, values);
 
   // The customer's person in charge, once the contacts are here; the user can change it.
   useEffect(() => {
@@ -153,7 +156,7 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
               </Button>
             </>
           )}
-          <Button type="primary" loading={tellCustomer.isPending} onClick={markTold}>
+          <Button type="primary" loading={tellCustomer.isPending} disabled={!!missingDate} title={missingDate ?? undefined} onClick={markTold}>
             Mark as told
           </Button>
         </div>
@@ -161,6 +164,7 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
     >
       <div className="space-y-3">
         {error && <Alert type="error" showIcon message={error} />}
+        {missingDate && <Alert type="warning" showIcon message={missingDate} />}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label htmlFor="notice-kind" className={LABEL_TEXT}>What</label>

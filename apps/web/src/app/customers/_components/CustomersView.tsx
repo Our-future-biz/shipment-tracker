@@ -477,10 +477,13 @@ export function CustomersView() {
         </div>
         {/* The row opens the same page on click; without stopping the event here a
             Ctrl/Cmd-click would open a new tab and also navigate this one. */}
+        {/* A very long name is cut with "…" and shown whole on hover: with the table as wide as
+            its content, an uncut name pushed every other column off the screen (CDB#7). */}
         <Link
           href={`/customers/${record.id}`}
           onClick={(e) => e.stopPropagation()}
-          className={`font-medium ${LINK}`}
+          title={name || record.ico}
+          className={`min-w-0 max-w-[320px] truncate font-medium ${LINK}`}
         >
           {name || record.ico}
         </Link>

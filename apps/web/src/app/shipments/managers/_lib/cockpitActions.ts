@@ -1,5 +1,6 @@
 import type { interfaces } from "@/lib/api";
-import type { CutoffKey } from "@/lib/managerActions";
+import { dismissalTitle, type CutoffKey } from "@/lib/managerActions";
+import { businessDateTime } from "@/lib/date";
 import type { OpsCockpitRow } from "@/hooks/useShipmentsManagersCockpit";
 
 // What a manager does from a row of Shipments → Managers (Council Outlay 11, step 3): hand the job
@@ -37,6 +38,38 @@ export function dismissableCutoffs(tags: readonly Tag[]): { key: CutoffKey; labe
     if (key && !found.has(key)) found.set(key, tag.text);
   }
   return [...found].map(([key, label]) => ({ key, label }));
+}
+
+/**
+ * The cut-offs the missed cut-offs' dialog still offers to dismiss: not one dismissed while it is open, and not
+ * one a dismissal on the job already covers. A page read before another manager dismissed the cut-off still
+ * tags it; offered, the server answers the dismissal that stands and the new reason is dropped (SHP-2989). A
+ * cut-off whose date moved after it was dismissed counts again, but its old dismissal still stands in the list:
+ * taken back there, the cut-off is offered again.
+ */
+export function offeredCutoffs<C extends { key: string }>(cutoffs: readonly C[], standing: readonly { cutoff: string }[], dismissedNow: Readonly<Record<string, string>>): C[] {
+  const covered = new Set(standing.map((d) => d.cutoff));
+  return cutoffs.filter((c) => !(c.key in dismissedNow) && !covered.has(c.key));
+}
+
+/** The cut-offs a dismissal already covers, though the page offered them: the dialog says why they are not offered. */
+export function coveredCutoffs<C extends { key: string }>(cutoffs: readonly C[], standing: readonly { cutoff: string }[], dismissedNow: Readonly<Record<string, string>>): C[] {
+  const covered = new Set(standing.map((d) => d.cutoff));
+  return cutoffs.filter((c) => !(c.key in dismissedNow) && covered.has(c.key));
+}
+
+type DismissalAnswer = Pick<interfaces.CutoffDismissalItem, "id" | "cutoff" | "cutoffDate" | "reason" | "dismissedByName" | "dismissedAt">;
+
+/**
+ * What the dialog says after "Dismiss cut-off". The server answers a dismissal that stood already (another
+ * manager was quicker) with that one and stores nothing: then the dialog says whose dismissal stands and that
+ * the reason typed was not saved, not "dismissed" as if it were (SHP-2989).
+ */
+export function dismissedNote(answer: DismissalAnswer, sentReason: string, knownIds: readonly string[]): string {
+  const title = dismissalTitle(answer);
+  const already = knownIds.includes(answer.id) || answer.reason.trim() !== sentReason.trim();
+  if (!already) return `${title} dismissed: it gives no signal while it keeps this date.`;
+  return `${title} was dismissed already by ${answer.dismissedByName || "another manager"} (${businessDateTime(answer.dismissedAt)}): that dismissal stands, the reason you typed was not saved.`;
 }
 
 /** A row the actions are for: a job. A Master Job with no shipment has no Handled By of a job, no to-dos and no cut-offs to dismiss. */

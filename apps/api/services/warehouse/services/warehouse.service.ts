@@ -292,6 +292,8 @@ class WarehouseService {
 
   // Warehouse sections
   async getSection(shipmentId: string, section: string, companyId: string): Promise<WarehouseSectionItem | null> {
+    // As the PATCH does: an id that is not a shipment's is refused before it reaches SQL, not a 500 (SHP-2589).
+    if (!isUuid(shipmentId)) throw APIError.invalidArgument("Not a shipment id");
     const row = await warehouseSectionRepository.findByShipmentAndSection(shipmentId, toSection(section), companyId);
     return row ? toSectionItem(row) : null;
   }

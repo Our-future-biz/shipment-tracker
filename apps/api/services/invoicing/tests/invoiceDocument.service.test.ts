@@ -796,7 +796,7 @@ describe("credit", () => {
     expect(cn.number).toBe("CN2026CZ00000028-001");
     // the credit note and the invoice it reverses stop counting as owed
     expect(clients.invoiceCreate).toHaveBeenCalledWith(expect.objectContaining({ invoiceNumber: "CN2026CZ00000028-001", status: "Credited" }), expect.anything());
-    expect(clients.invoiceMarkCredited).toHaveBeenCalledWith({ invoiceNumbers: ["INV2026CZ00000028-001"] }, expect.anything());
+    expect(clients.invoiceMarkCredited).toHaveBeenCalledWith({ invoiceNumbers: ["INV2026CZ00000028-001"], customerId: CUSTOMER }, expect.anything());
     // Each follow-up is a row of its own: the Credited mark is sent even when the list entry is not.
     expect(outbox.rows.map((r) => r.kind)).toEqual(["customer_invoice", "mark_credited", "status_after_credit", "receivable_state"]);
     // The credit note's own document id reaches the customer's list, and what is left of the invoice is told last.
@@ -848,7 +848,7 @@ describe("credit", () => {
     // The customer was deleted meanwhile: its list refuses the credit note for good.
     clients.invoiceCreate.mockRejectedValue(Object.assign(new Error("customer gone"), { code: "failed_precondition" }));
     await invoiceDocumentService.credit("inv1", COMPANY, USER, "Wrong customer");
-    expect(clients.invoiceMarkCredited).toHaveBeenCalledWith({ invoiceNumbers: ["INV2026CZ00000028-001"] }, expect.anything());
+    expect(clients.invoiceMarkCredited).toHaveBeenCalledWith({ invoiceNumbers: ["INV2026CZ00000028-001"], customerId: CUSTOMER }, expect.anything());
     expect(outbox.rows.map((r) => [r.kind, r.status])).toEqual([["customer_invoice", "failed"], ["mark_credited", "sent"], ["status_after_credit", "sent"], ["receivable_state", "sent"]]);
   });
 
@@ -1232,7 +1232,7 @@ describe("partial credit notes", () => {
     ]);
     expect(repo.markCredited).toHaveBeenCalledWith({}, "inv1", COMPANY);
     expect(requests.withdrawForInvoice).toHaveBeenCalledWith({}, COMPANY, "inv1", { id: USER, name: `${USER}@test.cz` }, expect.stringMatching(/credited in full/));
-    expect(clients.invoiceMarkCredited).toHaveBeenCalledWith({ invoiceNumbers: ["INV2026CZ00000028-001", "CN2026CZ00000028-001"] }, expect.anything());
+    expect(clients.invoiceMarkCredited).toHaveBeenCalledWith({ invoiceNumbers: ["INV2026CZ00000028-001", "CN2026CZ00000028-001"], customerId: CUSTOMER }, expect.anything());
   });
 });
 
@@ -1447,7 +1447,7 @@ describe("cancelling an invoice on its issue day", () => {
     // no credit note: nothing issued
     expect(repo.issue).not.toHaveBeenCalled();
     expect(outbox.rows.map((r) => r.kind)).toEqual(["mark_credited", "status_after_credit"]);
-    expect(clients.invoiceMarkCredited).toHaveBeenCalledWith({ invoiceNumbers: ["INV2026CZ00000028-001"], status: "Cancelled" }, expect.anything());
+    expect(clients.invoiceMarkCredited).toHaveBeenCalledWith({ invoiceNumbers: ["INV2026CZ00000028-001"], status: "Cancelled", customerId: CUSTOMER }, expect.anything());
     expect(clients.shipmentUpdate).toHaveBeenCalledWith({ shipmentId: SHIPMENT, invoicingStatus: "Not Invoiced", status: "Billing [IMP]" }, { authData: expect.objectContaining({ appWrite: true }) });
   });
 

@@ -266,6 +266,13 @@ export function AskManagerToRelease({
   const state = releaseRequestState(latest, { released, viewerId: user?.id });
   // Not read: a user may ask all the same - the server refuses a second request and says why.
   const canAsk = offer && !checking && !manager && !released && !!shipmentId && canAskForRelease(latest);
+  // The request whose "Withdraw request…" was last offered stays mounted, its link hidden, once it can no longer be
+  // withdrawn: a manager approving it while the dialog is open refreshes the request, and the dialog would vanish
+  // with the server's "Not withdrawn: …" unsaid (SHP-2306). Kept from render to render, as React derives state.
+  const withdrawable = !!latest && canWithdrawOwnRequest(latest, user?.id);
+  const [withdrawOffered, setWithdrawOffered] = useState<typeof latest>(null);
+  if (withdrawable && latest && (withdrawOffered?.id !== latest.id || withdrawOffered.shipmentId !== latest.shipmentId)) setWithdrawOffered(latest);
+  const withdrawFor = withdrawable ? latest : withdrawOffered;
   if (checking) {
     return (
       <div className={`${HINT} ${className}`} aria-live="polite">
@@ -325,7 +332,7 @@ export function AskManagerToRelease({
         </span>
       )}
       {/* Whoever asked takes their request back while it still waits (council K20). */}
-      {latest && canWithdrawOwnRequest(latest, user?.id) && <WithdrawReleaseRequest request={latest} kind="request" />}
+      {withdrawFor && <WithdrawReleaseRequest request={withdrawFor} kind="request" className={withdrawable ? "" : "hidden"} />}
       {canAsk && (
         <Button size="small" onClick={start}>
           {label && !state && !notRead ? <>Ask a manager to release {label}</> : state && askedBefore(latest) ? "Ask a manager again" : "Ask a manager to release"}

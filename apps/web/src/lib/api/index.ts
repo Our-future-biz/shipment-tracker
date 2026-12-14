@@ -72,7 +72,19 @@ export const clientForBody = (body: unknown): Client =>
 // server could not be reached, when there is none: no connection, or a reply that did not come
 // from the API, for which the client reports the code "unknown" and a text not worth showing.
 export function apiErrorMessage(err: unknown): string {
-  return isAPIError(err) && err.code !== ErrCode.Unknown && err.message ? err.message : "the server could not be reached";
+  if (!isAPIError(err) || err.code === ErrCode.Unknown || !err.message) return "the server could not be reached";
+  return plainDecodeError(err.message) ?? err.message;
+}
+
+// Encore refuses a text longer than its MaxLen before the endpoint runs, in its decoder's words:
+// "unable to decode request body: ... length too long (got 308, expected at most 300) at line 1
+// column 325". Shown as a sentence instead (CDB#16); every other message stays the server's own.
+const TOO_LONG = /^unable to decode request body\b[\s\S]*\blength too long \(got (\d+), expected at most (\d+)\)/i;
+
+function plainDecodeError(message: string): string | null {
+  const tooLong = TOO_LONG.exec(message);
+  if (!tooLong) return null;
+  return `A text is too long: ${tooLong[1]} characters where at most ${tooLong[2]} are allowed. Shorten it and try again.`;
 }
 
 // The server's word that what was asked for does not exist: an answer, where any other failure

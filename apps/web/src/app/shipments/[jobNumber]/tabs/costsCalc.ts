@@ -203,6 +203,8 @@ export function computeCosts(
   let hasReal = false;
   let rxeTotal = 0;
   let hasRxe = false;
+  // A figure filled in that counts - a real cost of 0 too: the Report shows 0.00 then, not "—" (SHP-1193).
+  let hasFigure = false;
 
   for (const r of buying) {
     // a row = quantity × unit price, an empty quantity = 1, a typed 0 = 0
@@ -228,6 +230,7 @@ export function computeCosts(
     }
 
     buyTotal += basis;
+    if (realFilled || amountFilledIn(r.estAmount)) hasFigure = true;
     buyCZKRaw += realFilled ? czkOf(real, r.realCurrency) : czkOf(est, r.estCurrency);
     buyRowTotals[r.id] = basis;
     if (realFilled) {
@@ -280,6 +283,7 @@ export function computeCosts(
     // The Invoice column says whether a row goes on the invoice.
     // An unticked row doesn't count in revenue (and so not in profit either).
     if (r.invoice) {
+      if (amountFilledIn(r.amount)) hasFigure = true;
       sellTotal += inBilling;
       sellCZKRaw += czkOf(raw, r.currency);
     } else {
@@ -318,7 +322,7 @@ export function computeCosts(
     sellCZK,
     // from the unrounded sums, as the server's profitCzk
     profitCZK: round2(sellCZKRaw - buyCZKRaw),
-    hasAny: buyCZK !== 0 || sellCZK !== 0,
+    hasAny: hasFigure || buyCZK !== 0 || sellCZK !== 0,
     rxeTotal,
     rxeRows,
     hasRxe,
@@ -327,6 +331,20 @@ export function computeCosts(
     estimateMissingCurrencies: [...estimateMissing].sort(),
     estimateLeftOutCount,
   };
+}
+
+/**
+ * Whether the Estimated cells of a buying line added by hand are closed: once a quote's lines are in, the estimate
+ * is the quote's alone, and a line typed before them stays open only while it has an estimated amount. A Qty left
+ * without an amount no longer keeps them open (SHP-1102).
+ */
+export function manualEstimateClosed(quotePriced: boolean, estAmount: string | null | undefined): boolean {
+  return quotePriced && !num(estAmount);
+}
+
+/** Whether clearing a hand line's Est. Amount takes its Qty with it: the server refuses any estimate left behind (SHP-1102). */
+export function clearsHandEstimate(quotePriced: boolean, typedAmount: string): boolean {
+  return quotePriced && typedAmount.trim() === "";
 }
 
 /** signed form for R x E: +/− and the absolute value */

@@ -59,7 +59,8 @@ describe("followCustomer", () => {
       return { name: "ACME Group", label: "KEY ACCOUNT" };
     });
     await expect(repo.followCustomer(COMPANY, ACME, read)).resolves.toEqual(["q1"]);
-    expect(fake.state.steps).toEqual(["begin", "lock", "read", "update", "commit"]);
+    // Its name as a customer, then as a supplier on buying lines (CDB-2332): both inside the turn.
+    expect(fake.state.steps).toEqual(["begin", "lock", "read", "update", "update", "commit"]);
     expect(sent(fake.state.executed[0])).toMatchObject({ sql: "select pg_advisory_xact_lock(hashtext($1))", params: [`quotes-customer:${COMPANY}:${ACME}`] });
   });
 

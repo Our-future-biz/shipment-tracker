@@ -334,7 +334,8 @@ export function EmailQuoteModal({
           <EmailAddressListButton
             label="Customers alternative"
             icon={<IdcardOutlined />}
-            title={data.customerName ? `The contacts of ${data.customerName} in the Customer Database` : "The customer's contacts"}
+            // Named only for a customer linked to the Customer Database: one only typed has no contacts there (SAL-1630).
+            title={data.customerId && data.customerName ? `The contacts of ${data.customerName} in the Customer Database` : "The customer's contacts"}
             entries={customerEmails.map((c) => ({ address: c.email, name: `${c.name}${c.isMain ? " · main" : ""}` }))}
             empty={data.customerId ? "This customer has no contact with an email in the Customer Database" : "Pick the customer under Customer details first"}
             onAdd={addTo}

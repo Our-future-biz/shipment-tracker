@@ -14,7 +14,8 @@ interface SalesQuoteTransitionRequest {
   /** To Quoted: "valid N days" from today (1-365), for a screen opened before the date could be chosen. */
   validityDays?: number & Min<1> & Max<365>;
   /** To Lost: "Category: reason". */
-  lostReason?: string & MaxLen<500>;
+  // MaxLen counts bytes and a Czech letter takes two: the limit in characters is the lifecycle's (MAX_LOST_REASON) (SAL#12).
+  lostReason?: string & MaxLen<2000>;
   /**
    * The status the caller's screen showed - the effective one, so "expired" for a quote whose
    * validity has passed. When sent, the change is refused if the quote is in another by now.

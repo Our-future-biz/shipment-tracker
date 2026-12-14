@@ -20,6 +20,14 @@ describe("a company's screening on the web", () => {
     expect(screeningValidUntil(null)).toBeNull();
   });
 
+  it("counts a screening made just after midnight in Prague by the Prague day, as the server does (CDB#12)", () => {
+    // 05.01.2026 00:30 in Prague is still 4 January in UTC.
+    const atNight = { result: "clear", at: "2026-01-04T23:30:00Z" };
+    expect(screeningValidUntil(atNight)).toBe("2027-01-05");
+    expect(screeningState(atNight, "2027-01-05")).toBe("clear");
+    expect(screeningState(atNight, "2027-01-06")).toBe("due");
+  });
+
   it("reads a clear screening of a company renamed or given another VAT number since as due again, with no 'counts until' (Test Council S2-14)", () => {
     const changed = { result: "clear", at: "2026-11-02T09:00:00Z", changedSince: true };
     expect(screeningState(changed, today)).toBe("due");

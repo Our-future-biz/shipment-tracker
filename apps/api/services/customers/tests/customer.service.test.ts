@@ -59,7 +59,7 @@ vi.mock("encore.dev/api", () => ({
 }));
 
 import { getTableColumns } from "drizzle-orm";
-import { OWNER_NOT_YOURS, customerService, isSalesDepartment } from "../services/customer.service";
+import { OWNER_NOT_YOURS, assertCustomerCurrencies, customerService, isSalesDepartment } from "../services/customer.service";
 import { customerTable } from "../schemas/customer.schema";
 import { CUSTOMER_LANGUAGES, isCustomerLanguage } from "../interfaces/interfaces";
 import { contactService } from "../services/contact.service";
@@ -903,5 +903,17 @@ describe("customer change events (shipments, quotes, follow-ups and trucking kee
       }),
     ).rejects.toThrow("The company name can't be empty");
     expect(customers.createWithContact).not.toHaveBeenCalled();
+  });
+});
+
+// Customer Database run, S-09: a currency the app does not bill in is refused; one the customer already has is kept.
+describe("assertCustomerCurrencies", () => {
+  const had = { currency: "EUR", secondaryCurrencies: ["PLN"] };
+  it("refuses an unknown currency, as default or secondary", () => {
+    expect(() => assertCustomerCurrencies({ currency: "XYZ", secondaryCurrencies: [] }, had)).toThrow(/XYZ/);
+    expect(() => assertCustomerCurrencies({ currency: "EUR", secondaryCurrencies: ["HUF"] }, had)).toThrow(/HUF/);
+  });
+  it("takes the app's currencies and keeps one the customer already has", () => {
+    expect(() => assertCustomerCurrencies({ currency: "USD", secondaryCurrencies: ["CZK", "PLN"] }, had)).not.toThrow();
   });
 });

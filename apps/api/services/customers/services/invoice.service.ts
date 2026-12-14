@@ -103,8 +103,8 @@ class InvoiceService {
    * An invoice reversed by a credit note: the invoice and the credit note both stop counting
    * as owed (aging / credit) — they cancel each other out.
    */
-  async markCredited(companyId: string, invoiceNumbers: string[], status: "Credited" | "Cancelled" = "Credited"): Promise<number> {
-    return customerInvoiceRepository.setStatusByNumbers(companyId, invoiceNumbers, status);
+  async markCredited(companyId: string, invoiceNumbers: string[], status: "Credited" | "Cancelled" = "Credited", customerId?: string): Promise<number> {
+    return customerInvoiceRepository.setStatusByNumbers(companyId, invoiceNumbers, status, customerId);
   }
 
   async softDelete(id: string, actor: Actor): Promise<void> {

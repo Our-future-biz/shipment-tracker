@@ -159,3 +159,51 @@ describe("the session a page works in", () => {
     });
   });
 });
+
+describe("a page whose session ended, signed in again in another tab (SAL-0365, SAL-1307)", () => {
+  beforeEach(() => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("localStorage", fakeStorage());
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  // A token as the server signs it: header.payload.signature, the payload naming the user in `sub`.
+  const jwt = (sub: string, n = 1) => `eyJhbGciOiJIUzI1NiJ9.${btoa(JSON.stringify({ sub, n })).replace(/=+$/, "")}.sig${n}`;
+
+  it("reads the user of a token, and nothing of what is no token", async () => {
+    const { tokenUser } = await loadPage();
+    expect(tokenUser(jwt("user-ann"))).toBe("user-ann");
+    expect(tokenUser("token-of-ann")).toBeNull();
+    expect(tokenUser("a.%%%.c")).toBeNull();
+    expect(tokenUser(null)).toBeNull();
+  });
+
+  it("works on in the same user's new session, so Retry sends what was typed", async () => {
+    localStorage.setItem("auth_token", jwt("user-ann", 1));
+    const page = await loadPage();
+    page.sessionToken();
+    // The server refused the token (a 401): the session ends, the page stays with its unsaved changes.
+    page.dropSessionToken();
+    localStorage.setItem("auth_token", jwt("user-ann", 2));
+    expect(page.pageSessionChanged()).toBe(false);
+    expect(page.sessionToken()).toBe(jwt("user-ann", 2));
+  });
+
+  it("is loaded again when somebody else signs in", async () => {
+    localStorage.setItem("auth_token", jwt("user-ann", 1));
+    const page = await loadPage();
+    page.sessionToken();
+    page.dropSessionToken();
+    localStorage.setItem("auth_token", jwt("user-bob", 2));
+    expect(page.pageSessionChanged()).toBe(true);
+    expect(page.sessionToken()).toBeNull();
+  });
+
+  it("still holds its own session while it has not ended: a new sign-in elsewhere loads it again", async () => {
+    localStorage.setItem("auth_token", jwt("user-ann", 1));
+    const page = await loadPage();
+    page.sessionToken();
+    localStorage.setItem("auth_token", jwt("user-ann", 2));
+    expect(page.pageSessionChanged()).toBe(true);
+  });
+});

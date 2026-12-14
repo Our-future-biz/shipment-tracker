@@ -6,7 +6,8 @@ import type { SalesQuoteItem } from "../interfaces/interfaces";
 
 interface SalesQuoteMarginApproveRequest {
   quoteNumber: string;
-  reason: string & MinLen<3> & MaxLen<500>;
+  // MaxLen counts bytes and a Czech letter takes two: the limit in characters is the service's (SAL#12).
+  reason: string & MinLen<3> & MaxLen<2000>;
   /** The dataVersion the caller's copy is based on. No longer current: conflict (HTTP 409). */
   expectedDataVersion: number & Min<1>;
 }

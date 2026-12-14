@@ -1053,7 +1053,8 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
         totalRevenue: sql<string>`COALESCE(SUM(${shipmentTable.selling}), 0)`,
         totalProfit: sql<string>`COALESCE(SUM(${shipmentTable.selling} - ${shipmentTable.buying}), 0)`,
         totalShipments: count(),
-        lastActivityDate: sql<string | null>`MAX(COALESCE(${shipmentTable.estimatedArrival}::text, ${shipmentTable.createdAt}::date::text))`,
+        // A job without an ETA counts on the Prague day it was made, as Profitability files it - not the UTC day (CDB S-10).
+        lastActivityDate: sql<string | null>`MAX(COALESCE(${shipmentTable.estimatedArrival}::text, (${shipmentTable.createdAt} AT TIME ZONE 'Europe/Prague')::date::text))`,
       })
       .from(shipmentTable)
       .where(and(

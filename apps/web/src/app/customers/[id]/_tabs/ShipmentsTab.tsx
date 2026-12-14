@@ -23,7 +23,7 @@ import { useToast } from "@/lib/toast";
 import { fmtMoney, marginPct } from "../../_lib/customerMoney";
 import { CustomerCountChip } from "../_components/CustomerCountChip";
 import { CustomerKpiTile, KPI_GRID_CLASS } from "../_components/CustomerKpiTile";
-import { EMPTY_CELL, TABLE_PAGINATION } from "../../_lib/customerTable";
+import { EMPTY_CELL, pageInRange, TABLE_PAGINATION } from "../../_lib/customerTable";
 import { LINK } from "@/styles/ui";
 
 interface ShipmentsTabProps {
@@ -79,10 +79,13 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
 
   // Revenue, cost and profit come from each job's Costs (Invoicing), worked out on the server as its Costs
   // Breakdown tab does — one request for the rows on the page, not one per job.
-  const pageRows = filtered.slice((page - 1) * TABLE_PAGINATION.pageSize, page * TABLE_PAGINATION.pageSize);
+  // A page past the end (its last row deleted) is shown as the last one, so its rows' figures are asked for (CDB#11).
+  const shownPage = pageInRange(page, filtered.length);
+  const pageRows = filtered.slice((shownPage - 1) * TABLE_PAGINATION.pageSize, shownPage * TABLE_PAGINATION.pageSize);
   const pageIds = useMemo(() => pageRows.map((s) => s.id), [pageRows]);
   const costs = useCustomerShipmentFinancials(customerId, pageIds, currency ?? "CZK");
-  // Still loading shows "…"; a failed request "!" with a tooltip; a missing rate a dash.
+  // Still loading shows "…" (also while another page's figures stand in for this one's, CDB#10);
+  // a failed request "!" with a tooltip; a missing rate a dash.
   const money = (id: string, pick: (f: ShipmentFinancials) => number | null) => {
     const item = costs.byShipment.get(id);
     const value = item ? pick(item) : null;
@@ -307,7 +310,7 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
           dataSource={filtered}
           columns={columns}
           scroll={{ x: "max-content" }}
-          pagination={{ ...TABLE_PAGINATION, current: page, onChange: setPage }}
+          pagination={{ ...TABLE_PAGINATION, current: shownPage, onChange: setPage }}
           locale={{ emptyText }}
         />
 

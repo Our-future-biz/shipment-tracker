@@ -8,7 +8,8 @@ import { normaliseCountry, normalisePostcode } from "../lib/postcode";
 import { SITE_RACE, isSiteRace, typesForKind, typesWithoutSite } from "../lib/addressSite";
 import { addressTypes, assertSeatCountryKept } from "./customerAddress.service";
 import { customerService } from "./customer.service";
-import { isUniqueViolation } from "../../../lib/db/errors";
+import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
+import { CUSTOMER_ICO_UNIQUE } from "../lib/registerNumber";
 import { assertCzechPhone } from "../../../lib/phone";
 
 const checkedAvizacePhone = (phone: string): string => {
@@ -18,12 +19,19 @@ const checkedAvizacePhone = (phone: string): string => {
 
 // Two saves making different sites the default at the same moment: the one-default index refuses the second.
 const DEFAULT_RACE = "Another site of this customer was made the default at the same moment - reload and try again";
+// The words customerAddress.service uses for the same refusal.
+const ICO_TAKEN = "Another customer in that country has the same registration number";
+const OTHER_CLASH = "This customer's sites or addresses were changed by someone else at the same moment - reload and try again";
 const oneDefault = async <T>(write: () => Promise<T>): Promise<T> => {
   try {
     return await write();
   } catch (err) {
     if (isSiteRace(err)) throw APIError.aborted(SITE_RACE);
-    if (isUniqueViolation(err)) throw APIError.aborted(DEFAULT_RACE);
+    // A Registered site moved to a country where another customer has the same registration number: that
+    // is what is said, not a default made elsewhere at the same moment (CDB#27).
+    if (isUniqueViolation(err) && constraintOf(err) === CUSTOMER_ICO_UNIQUE) throw APIError.alreadyExists(ICO_TAKEN);
+    if (isUniqueViolation(err) && (constraintOf(err) ?? "customer_site_one_default") === "customer_site_one_default") throw APIError.aborted(DEFAULT_RACE);
+    if (isUniqueViolation(err)) throw APIError.aborted(OTHER_CLASH);
     throw err;
   }
 };

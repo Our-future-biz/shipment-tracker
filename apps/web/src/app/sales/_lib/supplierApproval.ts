@@ -111,3 +111,18 @@ export function approvalStatusChanged(
   const was = new Map(before.map((a) => [a.threadId, a.status]));
   return before.length !== after.length || after.some((a) => was.get(a.threadId) !== a.status);
 }
+
+/**
+ * Where the companies a quote's sending waits on stand, in one text: its customer and the suppliers
+ * of its buying lines, each with its Company approval status ("-" for none on the list). The quote
+ * page reads the quote again when this changes, so the server's own send gate (quote.sendBlocked,
+ * which wins over the page's checks) follows a manager's answer without a reload (SAL-1140).
+ */
+export function quoteApprovalKey(
+  customerId: string | undefined,
+  lines: readonly Pick<SupplierLine, "supplierCustomerId">[],
+  approvals: ReadonlyMap<string, Pick<ApprovalAnswer, "status">>,
+): string {
+  const ids = [...new Set([customerId, ...lines.map((l) => l.supplierCustomerId)].filter((id): id is string => !!id))].sort();
+  return ids.map((id) => `${id}:${approvals.get(id)?.status ?? "-"}`).join(",");
+}

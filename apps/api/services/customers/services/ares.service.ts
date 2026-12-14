@@ -63,14 +63,17 @@ export function parseAres(json: AresResponse, ico: string): AresResult {
   const orientacni = adresa.cisloOrientacni ? `${adresa.cisloOrientacni}${adresa.cisloOrientacniPismeno ?? ""}` : "";
   const houseNumber = adresa.cisloDomovni ? `${adresa.cisloDomovni}${orientacni ? "/" + orientacni : ""}` : "";
   // villages without street names are addressed by the part of the municipality
-  const streetName = adresa.nazevUlice ?? (adresa.nazevCastiObce !== adresa.nazevObce ? adresa.nazevCastiObce : adresa.nazevObce);
+  const partName = adresa.nazevCastiObce !== adresa.nazevObce ? adresa.nazevCastiObce : undefined;
+  const streetName = adresa.nazevUlice ?? partName ?? adresa.nazevObce;
 
   return {
     ico: json.ico ?? ico,
     dic: json.dic ?? "",
     companyName: clean(json.obchodniJmeno ?? json.nazev),
     legalForm: json.pravniForma ?? "",
-    registeredAddress: [adresa.nazevUlice, houseNumber, adresa.nazevObce, adresa.psc]
+    // The part of the municipality stands in for the street there too: "Ostroh, 18, Poustka, 35002", not
+    // "18, Poustka, 35002" (CDB#17). Where it is the municipality itself it is not written twice.
+    registeredAddress: [adresa.nazevUlice ?? partName, houseNumber, adresa.nazevObce, adresa.psc]
       .filter(Boolean)
       .join(", "),
     city: adresa.nazevObce ?? "",

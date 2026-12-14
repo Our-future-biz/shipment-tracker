@@ -60,12 +60,16 @@ export interface CustomerLedger {
 
 /**
  * Why the `unconverted` invoices are left out of the totals: ČNB publishes no rate for their currency -
- * or, when today's rates could not be loaded (only CZK is known then), that they could not be.
+ * or, when today's rates could not be loaded (only CZK is known then), that they could not be. When it
+ * is the customer's own currency (`fx`) that has no rate, every other currency is left out for that, so
+ * that is the currency named, not the invoices', which have one (CDB#23).
  */
-export function unconvertedReason(unconverted: InvoiceSummary["unconverted"], ratesUnavailable: boolean): string {
-  return ratesUnavailable
-    ? "Today's exchange rates could not be loaded"
-    : `ČNB publishes no rate for ${unconverted.map((u) => u.currency).join(", ")}`;
+export function unconvertedReason(unconverted: InvoiceSummary["unconverted"], ratesUnavailable: boolean, fx?: InvoiceFx): string {
+  if (ratesUnavailable) return "Today's exchange rates could not be loaded";
+  const own = fx?.currency || "CZK";
+  const hasRate = (c: string) => c === "CZK" || !!fx?.rates[c];
+  if (fx && !hasRate(own) && unconverted.every((u) => hasRate(u.currency))) return `ČNB publishes no rate for ${own}, the customer's currency`;
+  return `ČNB publishes no rate for ${unconverted.map((u) => u.currency).join(", ")}`;
 }
 
 const numberKey = (n: string) => n.trim().toUpperCase();

@@ -9,6 +9,8 @@ import { CustomerHoverCard } from "@/components/CustomerHoverCard";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { EMPTY, LINK } from "@/styles/ui";
+import { useToast } from "@/lib/toast";
+import { partyCommit, refusedCustomerMessage } from "./partyCommit";
 
 // Minimum characters before the customer database is queried — typing one or two
 // letters would match most of the database and isn't worth a round trip.
@@ -37,19 +39,22 @@ export function CustomerCell({ name, customerId, textStyle, onChange, locked = f
   const query = useDebounced(draft.trim(), 250);
   const justSelected = useRef(false);
 
-  // The shipment's Customer is someone with the Customer role (K13), as on the detail page; a shipper or
-  // consignee may be anyone. The server refuses any other Customer too.
-  const kind = customersOnly ? "customers" : undefined;
+  const toast = useToast();
   const enabled = editing && query.length >= MIN_QUERY;
+  // Every company is looked up, suppliers too, so a supplier's name typed as the Customer is told apart from
+  // a name not in the database (SHP-0168).
   const { data, isFetching } = useQuery({
-    queryKey: ["customers", "lookup", query, kind ?? "all"],
-    queryFn: () => api.customers.customerList({ search: query, kind }),
+    queryKey: ["customers", "lookup", query, "all"],
+    queryFn: () => api.customers.customerList({ search: query }),
     enabled,
     staleTime: 60_000,
   });
   const matches = enabled ? (data?.data ?? []) : [];
+  // The shipment's Customer is someone with the Customer role (K13), as on the detail page; a shipper or
+  // consignee may be anyone. The server refuses any other Customer too.
+  const pickable = customersOnly ? matches.filter((c) => c.roles.includes("customer")) : matches;
 
-  const options = matches.slice(0, 8).map((c) => ({ key: c.id, value: c.companyName, id: c.id }));
+  const options = pickable.slice(0, 8).map((c) => ({ key: c.id, value: c.companyName, id: c.id }));
 
   const startEdit = () => {
     setDraft(name);
@@ -57,19 +62,21 @@ export function CustomerCell({ name, customerId, textStyle, onChange, locked = f
     setEditing(true);
   };
 
-  // Leaving the field keeps whatever was typed: an exact name match links that
-  // customer, an unchanged value keeps the existing link, anything else unlinks.
+  // Leaving the field keeps whatever was typed: an unchanged value keeps the existing link, an exact name
+  // match links that customer, anything else unlinks - but a supplier's name as the Customer is refused.
   const commitFreeText = () => {
     if (justSelected.current) {
       justSelected.current = false;
       setEditing(false);
       return;
     }
-    const typed = draft.trim();
-    const match = matches.find((c) => c.companyName.toLowerCase() === typed.toLowerCase());
-    const id = match ? match.id : typed === name ? (customerId ?? null) : null;
+    const result = partyCommit(draft, { name, customerId }, matches, customersOnly);
     setEditing(false);
-    if (typed !== name || id !== (customerId ?? null)) onChange(typed, id);
+    if (result.kind === "refuse") {
+      toast.warning(refusedCustomerMessage(result.companyName));
+      return;
+    }
+    if (result.name !== name || result.customerId !== (customerId ?? null)) onChange(result.name, result.customerId);
   };
 
   if (editing) {

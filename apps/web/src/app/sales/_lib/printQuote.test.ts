@@ -120,4 +120,17 @@ describe("a selling line on the customer document", () => {
     expect(sellingLineLabel({ ...kg, unitPrice: 0 }, "EUR")).toBe("Air freight PRG → ORD");
     expect(sellingLineLabel({ ...kg, description: "" }, "EUR")).toBe("Air freight (2.10 EUR per chargeable kg × 640 kg)");
   });
+
+  it("prints the out-of-gauge measures on an open top or flat rack (SAL-2834)", () => {
+    const data = { serviceType: "Sea FCL", commodity: "Machine", containers: [{ qty: 1, type: "40' FR" }, { qty: 1, type: "40' HC" }], oog: { inGauge: false, length: 1250, width: 300, height: 280 } };
+    const { html } = quoteDocument("Q1", data, exchange, company, usersIn, noWhere);
+    expect(html).toContain(`<td style="text-align:right">1250×300×280</td>`);
+    // The standard box beside it has no such measures.
+    expect(html!.match(/1250×300×280/g)).toHaveLength(1);
+  });
+
+  it("lets a long word break in its cell, so the table keeps to the page (SAL-1583)", () => {
+    const { html } = quoteDocument("Q1", { commodity: "X".repeat(154) }, exchange, company, usersIn, noWhere);
+    expect(html).toMatch(/th, td \{[^}]*overflow-wrap: anywhere/);
+  });
 });

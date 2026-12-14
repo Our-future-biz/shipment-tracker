@@ -358,6 +358,17 @@ describe("list", () => {
     expect(byJob).not.toHaveBeenCalled();
   });
 
+  // SAL-0048: the main (top-bar) search finds a quote by a later shipment's job number too.
+  it("the main search asks which quotes a searched job number's shipments name", async () => {
+    const byJob = vi.mocked(shipments._internalQuoteReferencesByJob);
+    byJob.mockClear();
+    byJob.mockResolvedValue({ references: ["QCZ26110502"] });
+    repository.list.mockClear();
+    await salesQuoteService.searchMain(martin, "CZAIR00001812", 10);
+    expect(byJob).toHaveBeenCalledWith({ jobNumber: "czair00001812" });
+    expect(repository.list.mock.calls[0]![1]).toMatchObject({ searchReferences: [["QCZ26110502"]] });
+  });
+
   it("adopts what waits and matches the owner texts before it reads the list", async () => {
     await salesQuoteService.list(martin, {});
     const order = [repository.adoptPending, repository.unexaminedOwnerLabels, repository.list].map((step) => step.mock.invocationCallOrder[0]);
@@ -1496,6 +1507,13 @@ describe("setOwner", () => {
     expect(repository.withLockedQuote).not.toHaveBeenCalled();
   });
 
+  it("refuses a warehouse account, which is never anybody's person (SAL#18)", async () => {
+    const floor = "0d5f0a43-52a1-4d0e-9a39-0c6f3b1f6a99";
+    usersList.mockResolvedValue({ users: [...USERS, user(floor, "Floor", "floor@forwarder.cz", "warehouse")] });
+    await expect(salesQuoteService.setOwner(manager, REF, floor)).rejects.toMatchObject({ code: "invalid_argument" });
+    expect(repository.withLockedQuote).not.toHaveBeenCalled();
+  });
+
   it("fails when the users cannot be read: an owner is chosen only from users that were", async () => {
     usersList.mockRejectedValue(new Error("auth is unreachable"));
     await expect(salesQuoteService.setOwner(manager, REF, U_JANA)).rejects.toThrow("auth is unreachable");
@@ -2280,7 +2298,7 @@ describe("road transport", () => {
 describe("the warehouse inquiry of pieces of 12.5 t or more", () => {
   const INQ = "7c1d4c2e-1b0a-4f43-8a52-2b7a1c9d0e11";
   const heavy = { anyOver2t: true, pieces: { "12500": 2 } };
-  const withData = (extra: Record<string, unknown>) => quote({ data: { ...(quote().data as Record<string, unknown>), serviceType: "Sea LCL", heavyPieces: heavy, ...extra } });
+  const withData = (extra: Record<string, unknown>) => quote({ data: { ...(quote().data as Record<string, unknown>), serviceType: "Sea LCL", weight: 26000, heavyPieces: heavy, ...extra } });
   const pending = {
     id: INQ,
     status: "pending",
@@ -2335,6 +2353,17 @@ describe("the warehouse inquiry of pieces of 12.5 t or more", () => {
     stored = withData({});
     await expect(salesQuoteService.inquireWarehouse(martin, REF, { pieces: 1.5, grossWeightKg: 13000 })).rejects.toMatchObject({ code: "invalid_argument" });
     expect(repository.writeLifecycle).not.toHaveBeenCalled();
+  });
+
+  it("refuses a quote that is not Sea LCL, or whose cargo is under 12.5 t in all (SAL#20)", async () => {
+    stored = withData({ serviceType: "Air Freight" });
+    await expect(salesQuoteService.inquireWarehouse(martin, REF, { pieces: 1, grossWeightKg: 13000 })).rejects.toMatchObject({ code: "failed_precondition" });
+    stored = withData({ weight: 9000 });
+    await expect(salesQuoteService.inquireWarehouse(martin, REF, { pieces: 1, grossWeightKg: 13000 })).rejects.toMatchObject({ code: "failed_precondition" });
+    // The package lines' weight counts when they have one: 2 x 7 t is 14 t in all.
+    stored = withData({ weight: 0, packages: [{ qty: 2, weight: 7000 }] });
+    await expect(salesQuoteService.inquireWarehouse(martin, REF, { pieces: 1, grossWeightKg: 14000 })).resolves.toMatchObject({ quoteNumber: REF });
+    expect(repository.writeLifecycle).toHaveBeenCalledTimes(1);
   });
 
   it("takes a question from the revision of a Won quote, whose prices stay open, and puts the approved fee to its Pricing", async () => {

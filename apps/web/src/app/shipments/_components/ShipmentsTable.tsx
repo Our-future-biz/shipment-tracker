@@ -29,7 +29,7 @@ import { ListCapNotice } from "@/components/ListCapNotice";
 import Link from "next/link";
 import { canChangeShipmentDetails, canChangeShipmentField, isApprovedByLocked, isCreditCheckLocked, SALES_REFERENCE_LOCKED_HINT, salesReferenceLocked } from "@/lib/shipmentEditRule";
 import { CUSTOMS_PROCEDURE_LOCKED_HINT, customsProcedureLocked } from "@/lib/customsOffices";
-import { COLUMNS, COLUMN_MAP, getCellConditionalStyle, getFilteredStatusOptions, getRowConditionalStyle, getShipmentUrgency, gridFilterOptions, isFixedColumn, withFixedColumns, type CellStyle } from "@/lib/columnConfig";
+import { COLUMNS, COLUMN_MAP, cellMatchesFilter, getCellConditionalStyle, getFilteredStatusOptions, getRowConditionalStyle, getShipmentUrgency, gridFilterOptions, isFixedColumn, withFixedColumns, type CellStyle } from "@/lib/columnConfig";
 import { useAuth, useCanChangeCustomsOffice } from "@/lib/auth/AuthContext";
 import { useColumnView } from "@/hooks/useColumnView";
 import { DEFAULT_SHIPMENT_COLUMNS, SHIPMENT_DEFAULTS_VERSION } from "@/hooks/useColumnPrefs";
@@ -66,8 +66,8 @@ import { BillingReleaseDialog } from "./BillingReleaseDialog";
 import { statusLabel } from "@/lib/shipmentStatus";
 import { CANCELLED_STATUS, loadTypeLabel } from "@/lib/enums";
 import { downloadCsv } from "@/lib/csv";
+import { selectedRows } from "./selectedRows";
 import { businessToday } from "@/lib/date";
-import { foldIncludes } from "@/lib/fold";
 import { BTN, BTN_GHOST, BTN_PRIMARY, BTN_SM, CARD, EMPTY, HINT, ICON_BTN, ICON_BTN_GHOST, LINK, PAGE_TITLE } from "@/styles/ui";
 
 // --- Props ---
@@ -353,6 +353,12 @@ export const ShipmentsTable = ({
   });
   const unreadBy = useMemo(() => new Map((unreadData?.unread ?? []).map((u) => [u.shipmentId, u.unread])), [unreadData]);
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
+  // The ticked shipments as last seen, so a tick kept across searches still exports (SHP-0138).
+  const selectedSeen = useRef(new Map<string, ShipmentItem>());
+  const handleSelectionChange = (keys: React.Key[], rows: ShipmentItem[]) => {
+    for (const row of rows) if (row) selectedSeen.current.set(row.id, row);
+    setSelectedKeys(keys);
+  };
 
   // Per-column filters, persisted in the URL as ?f.<colKey>=<value>
   const [filters, setFilters] = useState<ColFilter[]>(() => {
@@ -513,7 +519,9 @@ export const ShipmentsTable = ({
         : shipments;
     if (activeFilters.length === 0) return quickRows;
     return quickRows.filter((s) =>
-      activeFilters.every((f) => foldIncludes(cellText(s, f.key, peopleNames), f.value)),
+      activeFilters.every((f) =>
+        cellMatchesFilter(cellText(s, f.key, peopleNames), f.key === "status" ? s.status : null, f.value),
+      ),
     );
   }, [shipments, activeFilters, quickColumn, quick, peopleNames]);
 
@@ -1135,8 +1143,10 @@ export const ShipmentsTable = ({
             size="small"
             icon={<DownloadOutlined />}
             onClick={() => {
-              const set = new Set(selectedKeys.map(String));
-              exportShipmentsCsv(shipments.filter((s) => set.has(s.id)), visible, peopleNames);
+              const { rows, missing } = selectedRows(selectedKeys, shipments, selectedSeen.current);
+              exportShipmentsCsv(rows, visible, peopleNames);
+              // Say so rather than leave a ticked shipment out without a word (SHP-0138).
+              if (missing > 0) toast.warning(`${missing} of the ${selectedKeys.length} selected could not be exported: show them in the list and export again`);
             }}
           >
             Export CSV
@@ -1178,7 +1188,7 @@ export const ShipmentsTable = ({
               pagination={false}
               rowSelection={{
                 selectedRowKeys: selectedKeys,
-                onChange: setSelectedKeys,
+                onChange: handleSelectionChange,
                 preserveSelectedRowKeys: true,
                 fixed: true,
                 columnWidth: TICK_BOX_WIDTH,

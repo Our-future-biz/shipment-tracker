@@ -74,7 +74,7 @@ export function followupsOfCreditNote(
 ): NewInvoiceFollowupOutboxRecord[] {
   return rowsOf(creditNote, original.shipmentId, actor, [
     { kind: "customer_invoice", payload: customerEntry(creditNote, "Credited") },
-    { kind: "mark_credited", payload: { invoiceNumbers: [original.number, ...partialCreditNoteNumbers] } },
+    { kind: "mark_credited", payload: { invoiceNumbers: [original.number, ...partialCreditNoteNumbers], customerId: original.customerId } },
     { kind: "status_after_credit", payload: { shipmentId: original.shipmentId } },
     receivableState(original),
   ]);
@@ -86,7 +86,7 @@ export function followupsOfCreditNote(
  */
 export function followupsOfCancellation(invoice: InvoiceRecord, actor: FollowupActor): NewInvoiceFollowupOutboxRecord[] {
   return rowsOf(invoice, invoice.shipmentId, actor, [
-    { kind: "mark_credited", payload: { invoiceNumbers: [invoice.number], status: "Cancelled" } },
+    { kind: "mark_credited", payload: { invoiceNumbers: [invoice.number], status: "Cancelled", customerId: invoice.customerId } },
     { kind: "status_after_credit", payload: { shipmentId: invoice.shipmentId } },
   ]);
 }
@@ -233,7 +233,12 @@ export async function sendFollowup(row: InvoiceFollowupOutboxRecord): Promise<vo
     case "mark_credited":
       // Cancelled for an invoice withdrawn on its issue day; Credited otherwise (the rows from before carry no status).
       await customers.invoiceMarkCredited(
-        { invoiceNumbers: payload.invoiceNumbers as string[], ...(payload.status === "Cancelled" ? { status: "Cancelled" as const } : {}) },
+        {
+          invoiceNumbers: payload.invoiceNumbers as string[],
+          ...(payload.status === "Cancelled" ? { status: "Cancelled" as const } : {}),
+          // Rows written before CDB-1428 name no customer.
+          ...(typeof payload.customerId === "string" && payload.customerId ? { customerId: payload.customerId } : {}),
+        },
         { authData },
       );
       return;

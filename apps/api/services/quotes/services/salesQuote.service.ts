@@ -31,15 +31,15 @@ import { salesQuoteRepository, type NewSalesQuote, type SalesQuoteFilter, type S
 import type { SalesQuoteRecord } from "../schemas/quote.schema";
 import { matchOwnerLabel } from "../utils/ownerMatch.utils";
 import { keepNotedValidTo } from "../lib/tariffOvernight";
-import { carryKeys, closedCarryKeys, isPlainObject, isWonRevision, newDocument } from "../utils/quoteDocument.utils";
+import { carryKeys, closedCarryKeys, costLinesProblem, isPlainObject, isWonRevision, newDocument } from "../utils/quoteDocument.utils";
 import { customerIdOf, linkForSave, refreshCopies, withRefresh } from "../utils/customerLinks.utils";
 import { tryCustomerRefs } from "../lib/customerRefs";
 import { linkedSupplierIds, supplierGate, type LinkedSupplierState, customerGate, linkedCustomerIds } from "../utils/supplierApproval.utils";
 import { fclProfitGateMessage } from "../utils/fclProfit.utils";
 import { shippingTermsGateMessage } from "../utils/shippingTerms.utils";
-import { tariffDirectionGateMessage, tariffUpdateGateMessage, withoutRoadUpdates } from "../utils/tariffDirection.utils";
+import { keepWaitingTariffUpdates, tariffDirectionGateMessage, tariffUpdateGateMessage, withoutRoadUpdates } from "../utils/tariffDirection.utils";
 import { columnFiltersOf } from "../utils/quoteColumnFilters.utils";
-import { approvedPricing, inquiryGateMessage, MAX_INQUIRY_NOTE, MAX_INQUIRY_PIECES, MAX_PRICE_PER_PIECE, MIN_REJECT_REASON, readInquiry } from "../utils/warehouseInquiry.utils";
+import { approvedPricing, inquiryAskProblem, inquiryGateMessage, MAX_INQUIRY_NOTE, MAX_INQUIRY_PIECES, MAX_PRICE_PER_PIECE, MIN_REJECT_REASON, readInquiry } from "../utils/warehouseInquiry.utils";
 import { fxWriteFor, mayStampFx, type StoredFx } from "../lib/quoteFx";
 import { approvalBasisOf, formatMargin, freightModeGateMessage, guardrailModeOf, marginGateMessage, roadMargin, type MarginContext } from "../lib/roadMargin";
 import { marginsFor } from "./marginRates";
@@ -72,10 +72,11 @@ import {
   type LifecycleContext,
   type StatusChange,
 } from "../utils/quoteLifecycle.utils";
-import { searchTokens } from "../utils/quoteSearch.utils";
+import { isJobNumberWord, searchTokens, unescapeLike } from "../utils/quoteSearch.utils";
 import { holdsSending, shownDocument, STATES_UNAVAILABLE, toItem, type LinkedStates } from "../utils/salesQuoteItem.utils";
 import { ownerBackfillService } from "./ownerBackfill.service";
 import { companyUsers } from "../../../lib/companyUsers";
+import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
 import { companyPeople, peopleOf, withCaller, type People } from "../lib/people";
 import { coLoadingServiceOf, nextSailingsAnswer, nextSailingsUnavailable } from "../lib/nextSailings";
 
@@ -369,6 +370,9 @@ const notFound = () => APIError.notFound("Quote not found");
 // person (data.customerContactId) - which must be a contact of that customer - with their name,
 // e-mail and phone. `stored`: the document the quote had before, if any. Asked before any write.
 async function linkedDocument(data: Record<string, unknown>, stored: Record<string, unknown> | null): Promise<Record<string, unknown>> {
+  // A buying or selling line without its type is refused before anything is asked or written.
+  const lines = costLinesProblem(data);
+  if (lines) throw APIError.invalidArgument(lines);
   const customerId = customerIdOf(data);
   const refs = customerId ? await tryCustomerRefs([customerId]) : null;
   const linked = linkForSave(data, stored, refs);
@@ -392,13 +396,34 @@ const conflict = () => APIError.aborted("the quote was changed by someone else s
 // A "Shipment (job no.)" column filter finds a quote by any shipment that names it: the quote keeps
 // only its first shipment's job number, so the shipments service says which quotes the others name.
 async function withShipmentReferences(filter: SalesQuoteFilter): Promise<SalesQuoteFilter> {
-  if (!filter.columns?.some((f) => f.key === "shipment")) return filter;
+  const withSearch = await withSearchShipmentReferences(filter);
+  if (!filter.columns?.some((f) => f.key === "shipment")) return withSearch;
   const columns = await Promise.all(
     filter.columns.map(async (f) =>
       f.key === "shipment" ? { ...f, references: (await shipments._internalQuoteReferencesByJob({ jobNumber: f.text })).references } : f,
     ),
   );
-  return { ...filter, columns };
+  return { ...withSearch, columns };
+}
+
+// The search (the list's and the main one) finds a quote by any shipment that names it too, as the
+// column filter does (SAL#4). Asked only for the words that can be part of a job number (a digit in
+// them): a search by a customer's name does not ask the shipments service at all. When it does not
+// answer, the quote is still found by its own text, logged rather than failing the search.
+async function withSearchShipmentReferences(filter: SalesQuoteFilter): Promise<SalesQuoteFilter> {
+  const words = filter.search ?? [];
+  if (!words.some(isJobNumberWord)) return filter;
+  try {
+    const searchReferences = await Promise.all(
+      words.map(async (word) =>
+        isJobNumberWord(word) ? (await shipments._internalQuoteReferencesByJob({ jobNumber: unescapeLike(word) })).references : [],
+      ),
+    );
+    return { ...filter, searchReferences };
+  } catch (err) {
+    log.warn("the shipments naming the searched job numbers could not be read", { error: err instanceof Error ? err.message : String(err) });
+    return filter;
+  }
 }
 
 // Where the suppliers a quote is linked to stand, by id (the caller's company: the request's login).
@@ -627,8 +652,10 @@ class SalesQuoteService {
    * - the same quotes the list holds for this user, read the same way - and how many in all.
    */
   async searchMain(actor: Actor, search: string, limit: number): Promise<SearchQuotesResponse> {
-    const filter = filterOf(actor, { search });
-    if (!filter.search?.length) return { items: [], total: 0 };
+    const own = filterOf(actor, { search });
+    if (!own.search?.length) return { items: [], total: 0 };
+    // By a later shipment's job number too, as the list's search (SAL-0048: missed here at first).
+    const filter = await withSearchShipmentReferences(own);
     await this.catchUp(actor.companyID);
     const at = new Date();
     const people = await companyPeople(actor);
@@ -728,7 +755,8 @@ class SalesQuoteService {
     // An open quote names its customer and contact as the Customer Database has them now, so an
     // editor's older copy cannot bring back a name that changed since it was loaded. Nor does it drop
     // the last valid day the night noted on its tariff lines without a new version (mock council S2-6 / M4).
-    const document = closed ? data : keepNotedValidTo(await linkedDocument(data, storedData), storedData);
+    // Nor a new tariff rate its lines still wait for (SAL#10).
+    const document = closed ? data : keepWaitingTariffUpdates(keepNotedValidTo(await linkedDocument(data, storedData), storedData), storedData);
     // Under the reference as stored: the page may still hold one from before a change of letters.
     const saved = await salesQuoteRepository.saveDocument(
       companyID,
@@ -1047,6 +1075,8 @@ class SalesQuoteService {
       if (pricingClosed(quote)) {
         throw APIError.failedPrecondition("A quote that was sent cannot ask the warehouse - revise it");
       }
+      const askProblem = inquiryAskProblem(quote.data);
+      if (askProblem) throw APIError.failedPrecondition(askProblem);
       const current = readInquiry(quote.data);
       if (current?.status === "pending") {
         const asker = shownInquiry(current, people.emails).requestedByName;
@@ -1314,6 +1344,11 @@ class SalesQuoteService {
     const users = await companyUsers();
     const owner = ownerUserId === null ? null : users.find((u) => u.id === ownerUserId);
     if (owner === undefined) throw APIError.invalidArgument("not a user of this company");
+    // A warehouse account works on the floor only and is never anybody's person: not offered by the
+    // web, refused here as requireUserEmail refuses it everywhere else (SAL#18).
+    if (owner?.role === WAREHOUSE_ROLE) {
+      throw APIError.invalidArgument(`${owner.displayName || owner.email} has a warehouse account, which works in the warehouse only - pick another user of the company`);
+    }
     const people = await withCaller(peopleOf(users), actor);
     const ctx = contextOf(actor, at, people);
     const result = await salesQuoteRepository.withLockedQuote(actor.companyID, quoteNumber, async (quote, tx) => {

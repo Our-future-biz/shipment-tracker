@@ -125,7 +125,7 @@ function LimitsForm({ settings }: { settings: ClaimTimeLimitsSettings }) {
               const asGeneral = isGeneralPractice(draft, settings.generalPractice, key);
               return (
                 <tr key={key}>
-                  <td className={`${CELL} font-semibold text-slate-900`}>{label}</td>
+                  <td className={`${CELL} font-semibold !text-slate-900`}>{label}</td>
                   <td className={CELL}>
                     <span className="flex items-center gap-2">
                       <WholeNumberInput
@@ -148,7 +148,8 @@ function LimitsForm({ settings }: { settings: ClaimTimeLimitsSettings }) {
                       <span className={HINT}>months</span>
                     </span>
                   </td>
-                  <td className={`${CELL} whitespace-nowrap ${asGeneral ? "text-slate-500" : "text-amber-700"}`} title={asGeneral ? "As general practice" : "Changed from general practice"}>
+                  {/* "!": TD carries text-slate-700, which would win over a plain colour class (SHP-3086). */}
+                  <td className={`${CELL} whitespace-nowrap ${asGeneral ? "!text-slate-500" : "!text-amber-700"}`} title={asGeneral ? "As general practice" : "Changed from general practice"}>
                     {daysText(general.noticeDays)} · {monthsText(general.suitMonths)}
                   </td>
                 </tr>

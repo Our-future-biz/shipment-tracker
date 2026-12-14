@@ -173,3 +173,25 @@ describe("a job's history", () => {
     expect(rows[2]!.who).toBe("u1");
   });
 });
+
+describe("a remeasurement's customer told (SHP-1853)", () => {
+  const informedId = "5519a1b2-0c3d-4e5f-8a9b-0123456789ab";
+  it("says told, with when Operations were informed, not the informed entry's id", () => {
+    const rows = historyRows([
+      {
+        entries: [
+          entry({ id: "t1", field: "remeasurementCustomerTold", label: "Remeasurement: customer told", oldValue: null, newValue: informedId }),
+          entry({ id: informedId, field: "remeasurementInformed", label: "Remeasurement: Operations informed", oldValue: null, newValue: "{}", changedAt: "2026-11-18T09:00:00.000Z" }),
+        ],
+        namesKnown: true,
+      },
+    ]);
+    expect(rows[0]?.to).toBe("Told (remeasurement of 18.11.2026 10:00)");
+  });
+
+  it("says told when that entry is not among those read", () => {
+    const rows = historyRows([{ entries: [entry({ field: "remeasurementCustomerTold", label: "Remeasurement: customer told", oldValue: null, newValue: informedId })], namesKnown: true }]);
+    expect(rows[0]?.to).toBe("Told");
+    expect(rows[0]?.to).not.toContain(informedId);
+  });
+});

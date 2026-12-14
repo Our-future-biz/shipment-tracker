@@ -45,6 +45,11 @@ describe("warehouse sections", () => {
     await expect(warehouseService.patchSection(SHIPMENT, "job", COMPANY, [{ key: "notes", value: "x", expected: "" }])).rejects.toThrow("Shipment not found");
     expect(sections.patchKeys).not.toHaveBeenCalled();
   });
+
+  it("refuses reading a section by an id that is not a shipment's, before it reaches SQL (SHP-2589)", async () => {
+    await expect(warehouseService.getSection("abc", "job", COMPANY)).rejects.toMatchObject({ code: "invalid_argument", message: "Not a shipment id" });
+    expect(sections.findByShipmentAndSection).not.toHaveBeenCalled();
+  });
 });
 
 // Owl Council 2, M6 / T2: once the company works in Warehouse Concept, a job that is a position there

@@ -46,6 +46,23 @@ import { customerDeleteRefusal, type CustomerUses } from "../lib/customerInUse";
 import { billingCurrencies } from "../lib/billingCurrencies";
 import { supplierTermsService } from "./supplierTerms.service";
 
+/**
+ * The currencies a customer is billed in: those the Customer Database offers (the web's CURRENCIES,
+ * apps/web/src/lib/enums.ts; keep the two in step). Any three letters were taken, so "XYZ" became a
+ * customer's currency and its invoices in EUR were left out of what it owes and of the credit check (CDB#23).
+ */
+export const CUSTOMER_CURRENCIES: readonly string[] = ["CZK", "USD", "EUR", "GBP", "CHF", "CNY", "JPY"];
+
+/**
+ * Refuses a currency the app does not offer among those being set. One the customer already has is
+ * kept, so an older record with another currency can still be saved without changing it.
+ */
+export function assertCustomerCurrencies(next: { currency: string; secondaryCurrencies: string[] }, current: { currency: string; secondaryCurrencies: string[] }): void {
+  const had = new Set([current.currency, ...current.secondaryCurrencies].map((c) => c.trim().toUpperCase()));
+  const unknown = [next.currency, ...next.secondaryCurrencies].find((c) => !CUSTOMER_CURRENCIES.includes(c) && !had.has(c));
+  if (unknown) throw APIError.invalidArgument(`"${unknown}" is not a currency the app bills in (${CUSTOMER_CURRENCIES.join(", ")})`);
+}
+
 /** A company outside the Czech Republic, typed in by hand: there is no registry to read it from. */
 export interface ManualCustomerInput {
   /** ISO 3166-1 alpha-2, not CZ. */
@@ -662,7 +679,9 @@ class CustomerService {
             if (locked.roles || union.length > current.roles.length) locked.roles = union;
           }
           if (locked.currency !== undefined || locked.secondaryCurrencies !== undefined) {
-            Object.assign(locked, billingCurrencies(locked.currency ?? current.currency, locked.secondaryCurrencies ?? current.secondaryCurrencies));
+            const billing = billingCurrencies(locked.currency ?? current.currency, locked.secondaryCurrencies ?? current.secondaryCurrencies);
+            assertCustomerCurrencies(billing, current);
+            Object.assign(locked, billing);
           }
           // Renamed, or given another VAT number, after a clear screening (Test Council S2-14): that screening was of
           // the old details, so its result comes off and the company is due to be screened again. Who screened it,

@@ -49,6 +49,7 @@ import { api, apiErrorMessage } from "@/lib/api";
 import { useQuoteMarginInquiry } from "@/hooks/useMarginInquiries";
 import { businessToday } from "@/lib/date";
 import { fmtMoney, moneyInputParser } from "@/lib/money";
+import { cbmInputParser } from "@/app/sales/_lib/cbmInput";
 import { useToast } from "@/lib/toast";
 import { CustomerAccountTypeBadge } from "@/app/customers/_components/CustomerAccountTypeBadge";
 import { GeoFlag, GeoSelect } from "@/components/GeoSelect";
@@ -56,7 +57,7 @@ import { useRouteWhere } from "@/hooks/usePlaceSearch";
 import { NewSupplierFromQuote } from "@/components/SupplierPicker";
 import { useSupplierApprovals } from "@/hooks/useSupplierApprovals";
 import { useSupplierDirectory } from "@/hooks/useSupplierDirectory";
-import { customerSendBlock, supplierSendBlock } from "../../_lib/supplierApproval";
+import { customerSendBlock, quoteApprovalKey, supplierSendBlock } from "../../_lib/supplierApproval";
 import type { SalesQuoteData, PackageLine, QuoteContainerLine, CostLine, TariffUpdate } from "../../_lib/types";
 import type { QuoteProblem } from "../../_lib/quoteProblem";
 import { SERVICE_TYPES, DIRECTIONS, serviceTypeLabel } from "../../_lib/types";
@@ -327,6 +328,17 @@ export function QuoteWorkflow() {
   const { canManageSales } = useSalesPermissions();
   const supplierDirectory = useSupplierDirectory();
   const supplierApprovals = useSupplierApprovals();
+  // A manager answered for the quote's customer or one of its suppliers while the quote is open: the
+  // quote is read again (as for a margin answer above), so the server's send gate (quote.sendBlocked,
+  // which wins over the page's own checks below) follows the answer without a reload (SAL-1140).
+  // The first key, before the list is read, is only remembered.
+  const approvalKey = supplierApprovals.hasLoaded ? quoteApprovalKey(draft.customerId, draft.buyingLines ?? [], supplierApprovals.byId) : null;
+  const seenApprovals = useRef<string | null>(null);
+  useEffect(() => {
+    if (approvalKey === null || !quote) return;
+    if (seenApprovals.current !== null && seenApprovals.current !== approvalKey && quote.sendBlocked) void act(() => api.quotes.salesQuoteGet(ref));
+    seenApprovals.current = approvalKey;
+  }, [approvalKey, quote, act, ref]);
 
   // The step "Save & continue" goes to once the out-of-gauge cargo is confirmed, while that is asked.
   const [confirmCargoTo, setConfirmCargoTo] = useState<SectionKey | null>(null);
@@ -1685,7 +1697,8 @@ export function QuoteWorkflow() {
                     className="!w-full"
                     aria-label="Volume of the shipment in cbm"
                     min={0}
-                    parser={moneyInputParser}
+                    // A lone comma in cbm is the decimal mark: "3,456" is 3.456 cbm (SAL-0674).
+                    parser={cbmInputParser}
                     value={draft.cbm}
                     suffix="cbm"
                     placeholder="Total"

@@ -84,6 +84,24 @@ describe.skipIf(!url)("quote customer links (database)", () => {
     expect(await repo.renameCustomer(writer, company, ACME, { name: "ACME Logistics s.r.o.", label: "KEY ACCOUNT" })).toEqual([]);
   });
 
+  // CDB-2332: a renamed supplier's name reaches the buying lines linked to it, on open quotes only.
+  it("renames a linked supplier on the buying lines of open quotes, leaving the other lines and quotes", async () => {
+    const lines = [
+      { type: "Ocean freight", supplier: "ACME", supplierCustomerId: ACME.toUpperCase(), amount: 100 },
+      { type: "THC", supplier: "Typed carrier", amount: 50 },
+      "not a line",
+    ];
+    await insert("Q-SUP", "draft", { customerId: OTHER, buyingLines: lines });
+    await insert("Q-SUP-SENT", "quoted", { customerId: OTHER, buyingLines: lines });
+    expect(await repo.renameSupplier(writer, company, ACME, "ACME Shipping")).toHaveLength(1);
+    const data = (await row("Q-SUP")).data as { buyingLines: unknown[] };
+    expect(data.buyingLines).toEqual([{ ...lines[0] as object, supplier: "ACME Shipping" }, lines[1], lines[2]]);
+    expect(((await row("Q-SUP-SENT")).data as { buyingLines: unknown[] }).buyingLines).toEqual(lines);
+    // Again: nothing differs, nothing is written; a blank name writes nothing.
+    expect(await repo.renameSupplier(writer, company, ACME, "ACME Shipping")).toEqual([]);
+    expect(await repo.renameSupplier(writer, company, ACME, "  ")).toEqual([]);
+  });
+
   it("never blanks the customer's name out, and keeps the account type when none is given", async () => {
     expect(await repo.renameCustomer(writer, company, ACME, { name: "  ", label: "RISK" })).toEqual([]);
     expect((await row("Q-DRAFT")).data).toMatchObject({ customerName: "ACME", customerLabel: "STANDARD" });

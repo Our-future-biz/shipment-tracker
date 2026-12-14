@@ -21,24 +21,33 @@ export function JobDismissedCutoffs({ shipmentId, jobNumber, className = "" }: {
   const toast = useToast();
   const { dismissals } = useCutoffDismissals(shipmentId, manager);
   const [open, setOpen] = useState(false);
-  if (!manager || dismissals.length === 0) return null;
+  if (!manager) return null;
+  const dialog = (
+    <DismissCutoffDialog
+      open={open}
+      job={{ id: shipmentId, jobNumber }}
+      cutoffs={[]}
+      onClose={() => setOpen(false)}
+      onDone={(what) => {
+        const said = cutoffsToast(jobNumber, what);
+        if (said.tone === "success") toast.success(said.text);
+        else toast.info(said.text);
+      }}
+    />
+  );
+  // The last dismissal taken back empties the line, but the open dialog stays until it is closed, in the same
+  // place so it keeps what it says: "taken back", "Nothing is dismissed" and a Done that tells the page (SHP-1014).
   return (
-    <div className={`${HINT} ${className}`}>
-      Dismissed cut-off{dismissals.length === 1 ? "" : "s"}: {dismissals.map(dismissalTitle).join(" · ")} ·{" "}
-      <button type="button" className={LINK} onClick={() => setOpen(true)}>
-        Take back…
-      </button>
-      <DismissCutoffDialog
-        open={open}
-        job={{ id: shipmentId, jobNumber }}
-        cutoffs={[]}
-        onClose={() => setOpen(false)}
-        onDone={(what) => {
-          const said = cutoffsToast(jobNumber, what);
-          if (said.tone === "success") toast.success(said.text);
-          else toast.info(said.text);
-        }}
-      />
-    </div>
+    <>
+      {dismissals.length > 0 && (
+        <div className={`${HINT} ${className}`}>
+          Dismissed cut-off{dismissals.length === 1 ? "" : "s"}: {dismissals.map(dismissalTitle).join(" · ")} ·{" "}
+          <button type="button" className={LINK} onClick={() => setOpen(true)}>
+            Take back…
+          </button>
+        </div>
+      )}
+      {dialog}
+    </>
   );
 }

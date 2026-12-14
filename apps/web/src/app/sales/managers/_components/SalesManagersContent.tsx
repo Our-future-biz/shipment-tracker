@@ -272,13 +272,17 @@ function SalesManagersCockpit() {
     router.replace(salesManagersHref({ tab: next.tab ?? tab, mode: next.mode ?? mode }), { scroll: false });
   const setMode = (next: SalesCockpitMode) => go({ mode: next });
   const { cockpit, isLoading, isError } = useSalesManagersCockpit(mode, tab === "cockpit");
-  // The list of questions is read only where it is shown. The tab's count is the cockpit's
-  // Awaiting approval there - the same mode, the same figure as the tile.
-  const { inquiries } = useMarginInquiries({ enabled: tab === "inquiries" });
+  // The tab's count is the cockpit's Awaiting approval where the cockpit is shown and loaded - the
+  // same mode, the same figure as the tile. On every other tab, and while the cockpit loads, it is
+  // counted from the list of questions, read for that: the cockpit is not read on another tab, and
+  // its 0 hid the questions waiting there (SAL#28).
+  const fromCockpit = tab === "cockpit" && cockpit !== null;
+  const { inquiries } = useMarginInquiries({ enabled: !fromCockpit });
   // Selling amounts waiting are counted too; they belong to a shipment, not a freight mode of a quote.
   const { waiting: sellingAmountsWaiting } = useSellingAmountRequests();
   const inquiriesWaiting =
-    (tab === "inquiries" ? inquiries.filter((r) => r.inquiry.status === "pending" && inCockpitMode(r.serviceType, mode)).length : (cockpit?.tiles.awaitingApproval ?? 0)) + sellingAmountsWaiting;
+    (fromCockpit ? (cockpit?.tiles.awaitingApproval ?? 0) : inquiries.filter((r) => r.inquiry.status === "pending" && inCockpitMode(r.serviceType, mode)).length) +
+    sellingAmountsWaiting;
   // New suppliers waiting for a manager, counted on their tab (they have no freight mode).
   const { waiting: suppliersWaiting } = useSupplierApprovals();
   // Partial credit notes and issue-day invoice changes waiting for a manager, counted on their tab
@@ -301,7 +305,9 @@ function SalesManagersCockpit() {
 
   const renderCard = (key: CockpitCardKey) => (
     <CockpitCard<SalesCockpitRow>
-      card={CARDS[key]}
+      // While the cockpit loads the card says nothing under its spinner: "Nothing urgent in Sales."
+      // showed through it before any answer came (SAL#32).
+      card={isLoading ? { ...CARDS[key], empty: "" } : CARDS[key]}
       list={cockpit?.[key]}
       isLoading={isLoading}
       isError={isError}

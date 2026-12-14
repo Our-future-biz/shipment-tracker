@@ -44,6 +44,20 @@ const LEGAL_FORM_MAP: Record<string, string> = {
   "211": "Státní podnik",
   "421": "Odštěpný závod zahraniční osoby",
   "101": "Fyzická osoba podnikatel",
+  // More of the ČSÚ legal-form codes ARES sends: a spolek and the other common ones showed as a bare number (CDB#17).
+  "105": "Fyzická osoba podnikající dle jiných zákonů",
+  "107": "Zemědělský podnikatel (fyzická osoba)",
+  "117": "Nadace",
+  "118": "Nadační fond",
+  "141": "Obecně prospěšná společnost (o.p.s.)",
+  "145": "Společenství vlastníků jednotek (SVJ)",
+  "205": "Družstvo",
+  "325": "Organizační složka státu",
+  "331": "Příspěvková organizace",
+  "706": "Spolek",
+  "736": "Pobočný spolek",
+  "801": "Obec",
+  "932": "Evropská společnost (SE)",
 };
 
 export function legalFormText(code: string): string {

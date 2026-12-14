@@ -3048,6 +3048,17 @@ describe("the prepayment stop", () => {
 
   beforeEach(() => inStock());
 
+  it("releases neither the cargo nor the House B/L of a cancelled job, a manager's reason or a paid job included (SHP-2326)", async () => {
+    inStock({ status: "Cancelled Shipment" });
+    const cancelled = { code: "failed_precondition", message: "This shipment is cancelled: nothing is released on it" };
+    for (const role of ["user", "manager"]) {
+      await expect(releaseBol(role, "Customer sent the payment proof")).rejects.toMatchObject(cancelled);
+      await expect(release(role, "Customer sent the payment proof")).rejects.toMatchObject(cancelled);
+    }
+    await expect(shipmentService.releaseHouseBol(SHIPMENT, COMPANY, USER)).rejects.toMatchObject(cancelled);
+    nothingWritten();
+  });
+
   it("refuses a user Warehouse Released on an unpaid prepayment job, naming the invoice, and writes nothing", async () => {
     check.mockResolvedValue(UNPAID);
     await expect(release("user")).rejects.toMatchObject({

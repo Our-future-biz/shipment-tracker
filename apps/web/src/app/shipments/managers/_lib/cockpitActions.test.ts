@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CUTOFF_KEYS } from "@/lib/managerActions";
-import { NUDGE_NEEDS_HANDLED_BY, canNudge, cutoffsToast, dismissableCutoffs, handOverJob, handOverToast, hasActions, nudgeToast, ticksStillListed } from "./cockpitActions";
+import { NUDGE_NEEDS_HANDLED_BY, canNudge, coveredCutoffs, cutoffsToast, dismissableCutoffs, dismissedNote, handOverJob, handOverToast, hasActions, nudgeToast, offeredCutoffs, ticksStillListed } from "./cockpitActions";
 
 const tag = (text: string, urgent = true, kind: string | undefined = "cutoff") => ({ text, urgent, kind });
 
@@ -166,5 +166,42 @@ describe("Shipments → Managers: what is said after an action", () => {
     // A word a newer dialog might say is not guessed at.
     expect(cutoffsToast("CZ00000053", "moved" as never).text).toBe("Missed cut-offs of CZ00000053 changed: the signals are read again");
     expect(cutoffsToast("CZ00000053").text).not.toContain("dismissed");
+  });
+});
+
+describe("Shipments → Managers: what the missed cut-offs' dialog offers (SHP-2989)", () => {
+  const cutoffs = [
+    { key: "closingDate", label: "Closing missed · 16.11. 10:00" },
+    { key: "vgmClosing", label: "VGM overdue 2 days" },
+  ];
+  const standing = [{ cutoff: "closingDate" }];
+
+  it("does not offer a cut-off a standing dismissal covers, though the page behind still tags it", () => {
+    expect(offeredCutoffs(cutoffs, standing, {}).map((c) => c.key)).toEqual(["vgmClosing"]);
+    expect(coveredCutoffs(cutoffs, standing, {}).map((c) => c.key)).toEqual(["closingDate"]);
+  });
+
+  it("does not offer one dismissed while it is open, nor call it covered", () => {
+    expect(offeredCutoffs(cutoffs, [], { vgmClosing: "d1" }).map((c) => c.key)).toEqual(["closingDate"]);
+    expect(coveredCutoffs(cutoffs, [{ cutoff: "vgmClosing" }], { vgmClosing: "d1" })).toEqual([]);
+  });
+
+  it("offers them all when nothing is dismissed", () => {
+    expect(offeredCutoffs(cutoffs, [], {})).toEqual(cutoffs);
+  });
+});
+
+describe("Shipments → Managers: what is said after Dismiss cut-off (SHP-2989)", () => {
+  const answer = { id: "d1", cutoff: "closingDate" as const, cutoffDate: "2026-11-16", reason: "Went on the next vessel", dismissedByName: "Eva Nová", dismissedAt: "2026-11-17T09:00:00Z" };
+
+  it("says dismissed when this click made it", () => {
+    expect(dismissedNote(answer, "Went on the next vessel", [])).toBe("Closing 16.11.2026 dismissed: it gives no signal while it keeps this date.");
+  });
+
+  it("says whose dismissal stands, and that the reason typed was not saved, when one stood already", () => {
+    const text = dismissedNote(answer, "Carrier accepted it late", []);
+    expect(text).toContain("was dismissed already by Eva Nová");
+    expect(text).toContain("the reason you typed was not saved");
+    expect(dismissedNote(answer, "Went on the next vessel", ["d1"])).toContain("dismissed already");
   });
 });

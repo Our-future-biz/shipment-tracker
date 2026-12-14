@@ -189,6 +189,20 @@ export function historyWho(entry: Pick<Entry, "userId" | "userName" | "userEmail
   return { who: "A user no longer known", hint: entry.userId };
 }
 
+// The server's key of a "Remeasurement: customer told" entry (shipments lib/remeasureNotice). Its value is the id of
+// the "Operations informed" entry it answers, which no one reads.
+const REMEASURE_CUSTOMER_TOLD = "remeasurementCustomerTold";
+
+/**
+ * What a "customer told" became: told, of the remeasurement informed at that time when its entry is among those read,
+ * rather than the entry's bare id (SHP-1853).
+ */
+export function customerToldValue(informedId: string | null | undefined, madeAt: ReadonlyMap<string, string>): string {
+  const at = madeAt.get((informedId ?? "").trim());
+  const when = at ? businessDateTime(at) : "";
+  return when ? `Told (remeasurement of ${when})` : "Told";
+}
+
 export interface HistoryRow {
   id: string;
   label: string;
@@ -232,6 +246,8 @@ export const mergesSaves = (field: string): boolean => TYPED_FIELDS.has(field);
  */
 export function historyRows(pages: readonly Pick<interfaces.ShipmentHistoryPage, "entries" | "namesKnown">[]): HistoryRow[] {
   const rows: HistoryRow[] = [];
+  // When each entry was made, by its id: a "customer told" names the remeasurement it answers by that entry's id.
+  const madeAt = new Map(pages.flatMap((page) => page.entries.map((e) => [e.id, e.changedAt] as const)));
   let newer: { entry: Entry; row: HistoryRow } | null = null;
   for (const page of pages) {
     for (const e of page.entries) {
@@ -258,7 +274,7 @@ export function historyRows(pages: readonly Pick<interfaces.ShipmentHistoryPage,
         id: e.id,
         label: historyLabel(e),
         from: historyValue(e.oldValue, e.field),
-        to: historyValue(e.newValue, e.field),
+        to: e.field === REMEASURE_CUSTOMER_TOLD ? customerToldValue(e.newValue, madeAt) : historyValue(e.newValue, e.field),
         cut: e.cut,
         who,
         whoHint: hint,

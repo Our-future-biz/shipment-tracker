@@ -60,17 +60,22 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
   const [savedLimit, setSavedLimit] = useState(creditLimit);
   const [storedLimit, setStoredLimit] = useState(creditLimit);
   const [saving, setSaving] = useState(false);
+  // What is typed in the field. Text that reads as no number ("abc") must not count as an emptied
+  // field, which means "no limit" (CDB-1288).
+  const [typed, setTyped] = useState("");
 
   // The stored limit changed underneath the editor (our own save landing, or an edit elsewhere): start again from it.
   if (storedLimit !== creditLimit) {
     setStoredLimit(creditLimit);
     setSavedLimit(creditLimit);
     setDraft(creditLimit || null);
+    setTyped("");
   }
 
   // An emptied field means "no limit", which is stored as 0.
   const nextLimit = draft ?? 0;
-  const dirty = nextLimit !== savedLimit;
+  const notANumber = /[^\d\s.,-]/.test(typed) || (typed.trim() !== "" && !/\d/.test(typed));
+  const dirty = !notANumber && nextLimit !== savedLimit;
   const fillPct = Math.max(0, Math.min(100, utilization ?? 0));
 
   const handleSave = async () => {
@@ -80,6 +85,7 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
       const { customer: updated } = await updateCustomer({ creditLimit: nextLimit });
       setSavedLimit(updated.creditLimit);
       setDraft(updated.creditLimit || null);
+      setTyped("");
       toast.success("Credit limit saved");
     } catch (err) {
       toast.error(`Failed to save the credit limit: ${apiErrorMessage(err)}`);
@@ -130,6 +136,8 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
               id={inputId}
               className="!w-44"
               min={0}
+              // The most the server stores (CDB#22): a larger figure is held here, not refused on save.
+              max={999999999999.99}
               controls={false}
               parser={moneyInputParser}
               placeholder="0"
@@ -137,6 +145,8 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
               value={draft}
               disabled={saving || !canManage}
               title={canManage ? undefined : "Only a manager can change the credit limit"}
+              status={notANumber ? "error" : undefined}
+              onInput={setTyped}
               onChange={setDraft}
               onPressEnter={handleSave}
             />
@@ -144,6 +154,7 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
               Save
             </Button>
           </div>
+          {notANumber && <div className="mt-1 text-xs text-red-600">Type the limit as a number, or empty the field for no limit.</div>}
         </div>
       </div>
     </SectionCard>

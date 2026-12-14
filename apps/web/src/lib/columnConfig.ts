@@ -379,7 +379,8 @@ export const CLEARABLE_DROPDOWNS: ReadonlySet<string> = new Set(["serviceName"])
  * the list in alphabetical order.
  */
 export function gridFilterOptions(key: string, held: () => readonly string[]): string[] {
-  const options = key === "loadType" ? LOAD_TYPE_FILTER_OPTIONS : (COLUMN_MAP.get(key)?.options ?? []);
+  // The "---" between the import and export statuses separates them in an edit list; as a filter value it finds nothing.
+  const options = (key === "loadType" ? LOAD_TYPE_FILTER_OPTIONS : (COLUMN_MAP.get(key)?.options ?? [])).filter((o) => o !== "---");
   if (!CLEARABLE_DROPDOWNS.has(key)) return options;
   const seen = new Set(options.map((o) => fold(o.trim())));
   const typed = new Map<string, string>();
@@ -389,6 +390,19 @@ export function gridFilterOptions(key: string, held: () => readonly string[]): s
     if (text && !seen.has(folded) && !typed.has(folded)) typed.set(folded, text);
   }
   return [...options, ...[...typed.values()].sort((a, b) => a.localeCompare(b))];
+}
+
+/**
+ * Whether a row passes a grid filter: what the cell shows (`shown`) contains the filter's text, or the stored
+ * value (`stored`) does. A Shipment Status shows without its direction ("Billing") while the filter offers the
+ * stored choices ("Billing [EXP]"), so picking one has to be matched against the stored value too, or it never
+ * finds a row (SHP-0099).
+ */
+export function cellMatchesFilter(shown: string, stored: string | null | undefined, filter: string): boolean {
+  const s = fold(shown);
+  const q = fold(filter.trim());
+  if (s.includes(q)) return true;
+  return !!stored && fold(stored).includes(q);
 }
 
 // Columns that can never be hidden or removed (Internal Reference).
@@ -748,8 +762,12 @@ export function getComputedValue(key: string, rowData: Record<string, string>): 
       return kg > 0 ? String(Number(kg.toFixed(2))) : "";
     }
     case "totalVolumeCbm": {
-      if (dims.volumeCbm > 0) return dims.volumeCbm.toFixed(3);
-      return rowData["totalVolumeCbm"] || "";
+      // As a number, without trailing zeros: the server keeps four decimals, so 12.5 came back as "12.5000"
+      // (SHP-0043). A value that is not a number is shown as typed.
+      if (dims.volumeCbm > 0) return String(Number(dims.volumeCbm.toFixed(3)));
+      const stored = (rowData["totalVolumeCbm"] || "").trim();
+      const n = Number(stored);
+      return stored && Number.isFinite(n) ? String(Number(n.toFixed(4))) : stored;
     }
     case "freightTon": {
       const weightTons = dims.weightKg > 0 ? dims.weightKg / 1000 : parseFloat(rowData["totalWeightTons"] || "0") || 0;

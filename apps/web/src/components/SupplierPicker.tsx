@@ -155,7 +155,10 @@ export function SupplierPicker({
       variant={plain ? "borderless" : undefined}
       // plain text is no Tab stop either: the row's other fields are not, until it opens
       tabIndex={plain ? -1 : undefined}
-      value={value.name}
+      // A linked line shows the company's name as the Customer Database holds it now: a supplier renamed
+      // there keeps its old name in the line's stored text, which the quote's customer events don't rewrite
+      // (CDB#14). The first keystroke unlinks it, so what is typed is the line's own text again.
+      value={linkedCompany?.companyName || value.name}
       options={typing ? options : []}
       popupMatchSelectWidth={320}
       onFocus={() => {

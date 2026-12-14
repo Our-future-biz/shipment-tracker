@@ -32,9 +32,10 @@ describe("withOverweight", () => {
     expect(withOverweight({ ...dense, sellingLines: [priced], overweightReason: "In the freight" })).toEqual({ overweightReason: undefined });
   });
 
-  it("takes the line at 0 and the reason away once the quote is not overweight; a priced line stays", () => {
+  it("takes the line at 0 away once the quote is not overweight, keeping the reason; a priced line stays", () => {
     const light = { ...dense, weight: 1500 };
-    expect(withOverweight({ ...light, sellingLines: [freight, overweightLine(dense)], overweightReason: "x" })).toEqual({ sellingLines: [freight], overweightReason: undefined });
+    expect(withOverweight({ ...light, sellingLines: [freight, overweightLine(dense)], overweightReason: "x" })).toEqual({ sellingLines: [freight] });
+    expect(withOverweight({ ...light, sellingLines: [freight], overweightReason: "x" })).toBeNull();
     expect(withOverweight({ ...light, sellingLines: [{ ...overweightLine(dense), amount: 80 }] })).toBeNull();
     expect(withOverweight({ ...light, sellingLines: [freight] })).toBeNull();
   });
@@ -53,5 +54,17 @@ describe("overweightUnexplained", () => {
     expect(unpricedOverweight(overweightLine(dense))).toBe(true);
     expect(unpricedOverweight({ ...overweightLine(dense), amount: 80 })).toBe(false);
     expect(unpricedOverweight(freight)).toBe(false);
+  });
+});
+
+describe("withOverweight while a weight is typed over (SAL-0590)", () => {
+  it("keeps the reason through the figures on the way, so the surcharge does not come back at 0", () => {
+    let quote: SalesQuoteData = { ...dense, sellingLines: [freight], overweightReason: "TEST dohoda" };
+    for (const weight of [1, 11, 110, 1100, 11000]) {
+      quote = { ...quote, weight };
+      quote = { ...quote, ...withOverweight(quote) };
+    }
+    expect(quote.overweightReason).toBe("TEST dohoda");
+    expect(quote.sellingLines).toEqual([freight]);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLEARABLE_DROPDOWNS, COLUMN_MAP, computeDimensionTotals, dateTimeUpdate, getRowConditionalStyle, gridFilterOptions, incotermOptionsFor, joinDateTime, splitDateTime, summarizeDimensions, waitsForOriginalBl, getComputedValue, getCellConditionalStyle } from "./columnConfig";
+import { CLEARABLE_DROPDOWNS, cellMatchesFilter, COLUMN_MAP, computeDimensionTotals, dateTimeUpdate, getRowConditionalStyle, gridFilterOptions, incotermOptionsFor, joinDateTime, splitDateTime, summarizeDimensions, waitsForOriginalBl, getComputedValue, getCellConditionalStyle } from "./columnConfig";
 
 describe("summarizeDimensions", () => {
   it("writes each line in the unit it was typed in", () => {
@@ -146,5 +146,34 @@ describe("Invoice Value colour (QA SHP-0085)", () => {
   it("is green for the per-currency total the cell shows, red only when nothing shows", () => {
     expect(getCellConditionalStyle("commercialInvoiceValue", "1,200.00 EUR", {})?.backgroundColor).toBe("rgba(34, 197, 94, 0.12)");
     expect(getCellConditionalStyle("commercialInvoiceValue", "", {})?.backgroundColor).toBe("rgba(244, 63, 94, 0.12)");
+  });
+});
+
+describe("Total Volume In CBM (SHP-0043)", () => {
+  it("shows the stored volume without the server's trailing zeros", () => {
+    expect(getComputedValue("totalVolumeCbm", { totalVolumeCbm: "12.5000" })).toBe("12.5");
+    expect(getComputedValue("totalVolumeCbm", { totalVolumeCbm: "24.3350" })).toBe("24.335");
+    expect(getComputedValue("totalVolumeCbm", { totalVolumeCbm: "3.0000" })).toBe("3");
+    expect(getComputedValue("totalVolumeCbm", { totalVolumeCbm: "" })).toBe("");
+  });
+});
+
+describe("cellMatchesFilter (SHP-0099)", () => {
+  it("finds a status picked with its direction, which the cell shows without it", () => {
+    expect(cellMatchesFilter("Billing", "Billing [EXP]", "Billing [EXP]")).toBe(true);
+    expect(cellMatchesFilter("Billing", "Billing [IMP]", "Billing [EXP]")).toBe(false);
+    expect(cellMatchesFilter("Billing", "Billing [IMP]", "billing")).toBe(true);
+  });
+
+  it("matches the shown text alone when there is no stored value", () => {
+    expect(cellMatchesFilter("Želený", null, "zeleny")).toBe(true);
+    expect(cellMatchesFilter("Other", undefined, "zeleny")).toBe(false);
+  });
+});
+
+describe("gridFilterOptions: no separator", () => {
+  it("never offers the \"---\" separator of the status list as a filter value", () => {
+    expect(gridFilterOptions("status", () => [])).not.toContain("---");
+    expect(gridFilterOptions("status", () => []).length).toBeGreaterThan(5);
   });
 });

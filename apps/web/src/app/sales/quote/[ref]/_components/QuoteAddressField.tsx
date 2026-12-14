@@ -67,6 +67,9 @@ export function QuoteAddressField({ label, type, customerId, value, onChange }: 
         value={value || undefined}
         onChange={(v?: string) => onChange(v ?? "")}
         options={[...(stray ? [{ value, label: value }] : []), ...options.map(({ value: text, label: name }) => ({ value: text, label: name }))]}
+        // A long address wraps in the open list instead of being cut to one line, readable only on
+        // hover (SAL-0422); the chosen one in the box stays one line.
+        optionRender={(option) => <span className="whitespace-normal break-words">{option.label}</span>}
         notFoundContent={<span className="text-slate-500">No {kind} address of the customer matches</span>}
       />
       {stray && <span className="text-[11px] text-amber-700">Not one of the customer&apos;s {kind} addresses in the Customer Database: pick one of them.</span>}

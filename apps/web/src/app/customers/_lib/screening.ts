@@ -3,6 +3,7 @@
 // server judges; this only says it first. Pure.
 
 import type { PillTone } from "@/components/Pill";
+import { addDays, businessDayOf } from "@/lib/date";
 
 export type ScreeningResult = "clear" | "possible_match" | "match";
 export type ScreeningState = "clear" | "due" | "none" | "possible_match" | "match";
@@ -25,6 +26,9 @@ export const SCREENING_NOTE_MAX = 500;
 export const SCREENING_LISTS_DEFAULT = "EU, UN, OFAC";
 
 const isResult = (value: unknown): value is ScreeningResult => typeof value === "string" && (SCREENING_RESULTS as readonly string[]).includes(value);
+// The Prague day a screening was made on, as the server counts it: one made between midnight and
+// 02:00 there is still the day before in UTC, which made the card a day early (CDB#12).
+const dayOf = (at: string) => businessDayOf(at) || at.slice(0, 10);
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 
 /**
@@ -36,15 +40,13 @@ export function screeningState(last: { result: string; at: string; changedSince?
   if (!last || !last.at || !isResult(last.result)) return "none";
   if (last.result !== "clear") return last.result;
   if (last.changedSince) return "due";
-  return daysBetween(last.at.slice(0, 10), today) > SCREENING_VALID_DAYS ? "due" : "clear";
+  return daysBetween(dayOf(last.at), today) > SCREENING_VALID_DAYS ? "due" : "clear";
 }
 
 /** The day a clear screening runs out (YYYY-MM-DD), for "valid until"; null for none, a hit, or one the company has changed since. */
 export function screeningValidUntil(last: { result: string; at: string; changedSince?: boolean } | null | undefined): string | null {
   if (!last || last.result !== "clear" || !last.at || last.changedSince) return null;
-  const day = new Date(`${last.at.slice(0, 10)}T00:00:00Z`);
-  day.setUTCDate(day.getUTCDate() + SCREENING_VALID_DAYS);
-  return day.toISOString().slice(0, 10);
+  return addDays(dayOf(last.at), SCREENING_VALID_DAYS);
 }
 
 /** A screening on record that matched: setting it back to clear is a manager's. */

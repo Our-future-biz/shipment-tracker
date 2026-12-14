@@ -10,6 +10,8 @@ import { EditableLink } from "@/components/EditableLink";
 import { ShipmentDetailsEditableContext } from "./EditableCell";
 import { EMPTY, LABEL, ROW } from "./detailStyles";
 import { LINK } from "@/styles/ui";
+import { useToast } from "@/lib/toast";
+import { partyCommit, refusedCustomerMessage } from "@/app/shipments/_components/partyCommit";
 
 interface CustomerLinkFieldProps {
   label: string;
@@ -30,6 +32,7 @@ export function CustomerLinkField({ label, name, customerId, onChange, customers
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(name);
   const justSelected = useRef(false);
+  const toast = useToast();
 
   // The shipment's Customer is someone with the Customer role (K13); a shipper or consignee may be anyone.
   const linkable = customersOnly ? customers.filter((c) => c.roles.includes("customer")) : customers;
@@ -51,13 +54,16 @@ export function CustomerLinkField({ label, name, customerId, onChange, customers
       setEditing(false);
       return;
     }
-    const typed = draft.trim();
     // The name as it was keeps its link, also to a company since left without the Customer role (K13). A
-    // typed name links only a company that could have been picked: never a supplier as the Customer.
-    const match = linkable.find((c) => c.companyName.toLowerCase() === typed.toLowerCase());
-    const id = typed === name.trim() && customerId ? customerId : match ? match.id : null;
-    onChange(typed, id);
+    // typed name links only a company that could have been picked: never a supplier as the Customer, whose
+    // exact name is refused rather than saved unlinked (SHP-0168).
+    const result = partyCommit(draft, { name, customerId }, customers, customersOnly);
     setEditing(false);
+    if (result.kind === "refuse") {
+      toast.warning(refusedCustomerMessage(result.companyName));
+      return;
+    }
+    onChange(result.name, result.customerId);
   };
 
   return (

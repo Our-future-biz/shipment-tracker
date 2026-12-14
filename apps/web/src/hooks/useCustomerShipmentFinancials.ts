@@ -27,7 +27,9 @@ export function useCustomerShipmentFinancials(customerId: string, shipmentIds: r
     placeholderData: keepPreviousData,
   });
   const byShipment = new Map((query.data?.items ?? []).map((item) => [item.shipmentId, item]));
-  return { byShipment, isLoading: query.isLoading, isError: query.isError };
+  // While another set's figures stand in (keepPreviousData), the rows asked for now are still loading:
+  // isLoading alone is false then, and their cells showed the "missing rate" dash (CDB#10).
+  return { byShipment, isLoading: query.isLoading || query.isPlaceholderData, isError: query.isError };
 }
 
 // The most shipments one request takes (the server's limit).

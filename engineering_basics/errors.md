@@ -86,7 +86,7 @@ Repositories do not wrap queries in try/catch. The service that knows what a con
 - `constraintOf(err)`: which constraint, by its name in the schema.
 - `isExclusionViolation(err)`: an EXCLUDE constraint refused it (23P01), for example two bookings of one dock at once.
 - `isDeadlock(err)`: Postgres aborted this statement to break a deadlock (40P01).
-- `isBadIdError(err)`: Postgres refused a text that is not a uuid in a uuid column (22P02). Services do not catch it: `badIdGuard` (`lib/badIdGuard.ts`, registered by auth, customers and shipments) answers it as `notFound("No record has this id")` on exposed endpoints.
+- `isBadIdError(err)`: Postgres refused a text that is not a uuid in a uuid column (22P02). Services do not catch it: `badIdGuard` (`lib/badIdGuard.ts`, registered by auth, customers, invoicing, sales, shipments and warehouse) answers it as `notFound("No record has this id")` on exposed endpoints.
 
 ```typescript
 // services/customers/services/customer.service.ts

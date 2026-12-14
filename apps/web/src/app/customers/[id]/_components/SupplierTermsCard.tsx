@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Alert, Button, Input, InputNumber, Select, Switch } from "antd";
+import { Alert, Button, Input, Select, Switch } from "antd";
 import { EditOutlined, LockOutlined } from "@ant-design/icons";
+import { DecimalInput } from "@/components/DecimalInput";
 import { SectionCard } from "@/components/SectionCard";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import { useCustomer } from "@/hooks/useCustomers";
@@ -126,7 +127,7 @@ export function SupplierTermsCard({ customer }: SupplierTermsCardProps) {
           <label className="flex flex-col gap-1">
             <span className={LABEL_TEXT}>Payment days (we pay within)</span>
             {editing ? (
-              <InputNumber
+              <DecimalInput
                 aria-label="Payment days"
                 min={0}
                 max={365}

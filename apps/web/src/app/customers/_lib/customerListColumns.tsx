@@ -7,6 +7,7 @@ import { CustomerRoleBadges } from "../_components/CustomerRoleBadges";
 import { SupplierRatingStars } from "../_components/SupplierRatingStars";
 import { SUPPLIER_STATUSES, shownStatus } from "@/lib/supplierStatus";
 import { SalesOwnerText } from "../_components/SalesOwnerText";
+import { UserNameText } from "../_components/UserNameText";
 import { CUSTOMER_LABELS, CUSTOMER_ROLE_LABELS, CUSTOMER_STATUSES, PAYMENT_TERMS } from "./constants";
 import { hasSupplierRole, type ListView } from "./customerListViews";
 import { fmtMoney, marginPct } from "./customerMoney";
@@ -109,7 +110,15 @@ export const CUSTOMER_LIST_COLUMNS: CustomerListColumn[] = [
     key: "supplierRatingBy",
     title: "Rated",
     width: 200,
-    render: (c) => (ratedBy(c) ? <span className="text-xs text-slate-500">{ratedBy(c)}</span> : EMPTY_CELL),
+    // Who rated by name, as the Sales Owner column shows its user (CDB#18); the export keeps the e-mail.
+    render: (c) =>
+      c.supplierRatingBy ? (
+        <span className="text-xs text-slate-500">
+          <UserNameText email={c.supplierRatingBy} /> · {day(c.supplierRatingAt)}
+        </span>
+      ) : (
+        EMPTY_CELL
+      ),
     text: ratedBy,
   },
   {

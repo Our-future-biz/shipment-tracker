@@ -52,10 +52,13 @@ export function ShipmentPicker({ value, onChange }: ShipmentPickerProps) {
   const [typed, setTyped] = useState("");
   // The request waits until typing pauses.
   const search = useDebounced(typed, 300);
-  const { shipments, total, isLoading, isError } = useShipments({ search });
+  const { shipments: found, total, isLoading, isSearching, isError } = useShipments({ search });
+  // While a search is typed or on its way, the rows of the one before are not offered as its answer (SHP-0245).
+  const searching = isLoading || isSearching || typed !== search;
+  const shipments = searching ? [] : found;
 
   let emptyText = "No shipments match";
-  if (isLoading) emptyText = "Searching…";
+  if (searching) emptyText = "Searching…";
   if (isError) emptyText = "Could not load shipments";
 
   return (
@@ -70,15 +73,15 @@ export function ShipmentPicker({ value, onChange }: ShipmentPickerProps) {
       onSearch={setTyped}
       // The box empties itself when the list closes; the search has to go with it.
       onOpenChange={(open) => !open && setTyped("")}
-      loading={isLoading}
+      loading={searching}
       value={value ? { value: value.id, label: shipmentLabel(value) } : undefined}
-      onChange={(picked?: { value: string; label: ReactNode }) => onChange(shipments.find((shipment) => shipment.id === picked?.value) ?? null)}
+      onChange={(picked?: { value: string; label: ReactNode }) => onChange(found.find((shipment) => shipment.id === picked?.value) ?? null)}
       options={shipments.map((shipment) => ({ value: shipment.id, label: shipmentLabel(shipment), title: shipmentText(shipment) }))}
       notFoundContent={emptyText}
       popupRender={(menu) => (
         <>
           {menu}
-          {total > shipments.length && (
+          {!searching && total > shipments.length && (
             <div className="border-t border-slate-100 px-3 py-1.5 text-xs text-slate-400">
               Showing the newest {shipments.length} of {total.toLocaleString("en-US")} - type to find another.
             </div>

@@ -6,8 +6,10 @@ import { useRouter } from "next/navigation";
 import { LoadingOutlined, PlusOutlined } from "@ant-design/icons";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useLoadingPlans } from "@/hooks/useLoadingPlans";
+import { useUsers } from "@/hooks/useUsers";
 import type { interfaces } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/date";
+import { userByEmail } from "@/lib/people";
 import { resultWords } from "@/app/loading-planner/_lib/cargoTools";
 import { formatKg } from "@/app/loading-planner/_lib/units";
 import { BTN_BAR, EMPTY_STATE, LINK, TD, TH } from "@/styles/ui";
@@ -39,6 +41,9 @@ interface LoadingPlansCardProps {
 // that starts with the job's cargo. A plan never changes the job.
 export function LoadingPlansCard({ kind, id, newPlanKey, onlyWithPlans = false, beforeNewPlan, title = "Loading plans", newLabel = "New loading plan", jobWord = kind, onUsePlan, useLabel = "Use" }: LoadingPlansCardProps) {
   const { plans, isLoading, isError } = useLoadingPlans({ kind, id });
+  // A plan stores who saved it by e-mail; the card shows the user's name, the e-mail on hover, as
+  // people are shown elsewhere. The e-mail while the users load, or for one who is no user (SHP-0818).
+  const { users } = useUsers();
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   if (onlyWithPlans && plans.length === 0) return null;
@@ -104,7 +109,10 @@ export function LoadingPlansCard({ kind, id, newPlanKey, onlyWithPlans = false, 
                   <td className={`${TD} text-right tabular-nums`}>{formatKg(plan.weightKg)}</td>
                   <td className={TD}>
                     {formatDateTime(plan.updatedAt)}
-                    <span className="text-slate-500"> · {plan.updatedBy}</span>
+                    <span className="text-slate-500" title={plan.updatedBy || undefined}>
+                      {" · "}
+                      {userByEmail(plan.updatedBy, users)?.displayName.trim() || plan.updatedBy}
+                    </span>
                   </td>
                   {onUsePlan && (
                     <td className={`${TD} text-right`}>

@@ -286,6 +286,15 @@ describe("unconvertedReason", () => {
   it("says the rates could not be loaded when only CZK is known for that", () => {
     expect(unconvertedReason(unconverted, true)).toBe("Today's exchange rates could not be loaded");
   });
+
+  it("names the customer's own currency when that is the one without a rate (CDB#23)", () => {
+    const rates = { CZK: 1, EUR: 25, GBP: 29 };
+    expect(unconvertedReason([{ currency: "EUR", amount: 100, count: 1 }], false, { currency: "XYZ", rates })).toBe(
+      "ČNB publishes no rate for XYZ, the customer's currency",
+    );
+    expect(unconvertedReason(unconverted, false, { currency: "CZK", rates: { CZK: 1 } })).toBe("ČNB publishes no rate for EUR, GBP");
+    expect(unconvertedReason(unconverted, false, { currency: "EUR", rates: { CZK: 1, EUR: 25 } })).toBe("ČNB publishes no rate for EUR, GBP");
+  });
 });
 
 describe("fx", () => {

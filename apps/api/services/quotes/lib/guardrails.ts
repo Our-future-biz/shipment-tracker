@@ -1,6 +1,6 @@
 // The margin guardrails of Sales (Council Outlay 6, decided 3 Nov 2026): a floor per freight mode,
 // a minimum % and a minimum CZK, judged on the whole quote (D1, D2). Road keeps Trucking's floor
-// (D3). For the modes priced by the box the CZK minimum is per container. Pure.
+// (D3). For Sea FCL, priced by the box, the CZK minimum is per container. Pure.
 
 export interface GuardrailFloor {
   percent: number;
@@ -20,8 +20,13 @@ export const GUARDRAIL_MODES = ["Road", "Sea FCL", "Sea LCL", "Sea Break Bulk", 
 export type GuardrailMode = (typeof GUARDRAIL_MODES)[number];
 /** The modes Sales sets (Road is Trucking's). */
 export const SALES_GUARDRAIL_MODES: readonly GuardrailMode[] = ["Sea FCL", "Sea LCL", "Sea Break Bulk", "Air", "Rail"];
-/** Modes whose CZK minimum is per container. */
-export const PER_CONTAINER_MODES: readonly GuardrailMode[] = ["Sea FCL", "Rail"];
+/**
+ * Modes whose CZK minimum is per container. Not Rail: a Rail quote has no container lines (only a
+ * Sea FCL quote takes them), so "per container" there was always one container - the Guardrails
+ * tab promised a floor that grew with the boxes while the check never did (SAL-2785). Rail's
+ * minimum is per quote, as it was always applied.
+ */
+export const PER_CONTAINER_MODES: readonly GuardrailMode[] = ["Sea FCL"];
 
 /** The starting floors (D2), until a manager changes them. */
 export const DEFAULT_GUARDRAILS: Record<Exclude<GuardrailMode, "Road">, { percent: number; minAmountCzk: number }> = {

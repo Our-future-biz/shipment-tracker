@@ -1,6 +1,7 @@
 import { businessDayOf } from "@/lib/date";
 import { fmtMoney, roundCents } from "@/lib/money";
-import type { SalesQuote } from "./salesQuote";
+import { statusLines, type SalesQuote } from "./salesQuote";
+import { isSentQuote, type QuoteStatus } from "./types";
 
 /**
  * The month (YYYY-MM) whose ČNB average converts a quote in the Sales Report: when it was sent, or
@@ -57,4 +58,23 @@ export function inMonthRange(month: string, [from, to]: [string, string]): boole
 export function tileCzk(amount: number): { value: string; exact?: string } {
   if (!roundCents(amount)) return { value: "—" };
   return { value: fmtMoney(Math.round(amount), "CZK"), exact: fmtMoney(amount, "CZK", true) };
+}
+
+// The statuses that prove the customer got the quote (the server's SENT_EVIDENCE in
+// apps/api/services/quotes/utils/quoteLifecycle.utils.ts). Not Lost: a quote may be lost straight from Draft.
+const SENT_EVIDENCE: readonly QuoteStatus[] = ["quoted", "feedback", "won", "expired", "replaced"];
+
+/**
+ * Whether a quote counts as sent in the Sales Report (Quotes Sent, Won, Lost, margin, hit rate): it
+ * is in a status of a quote that went out, and a Lost one only when something says it went out
+ * first - a sent date, or a line of its history in a status that proves it (as the server's
+ * wasEverSent reads it). A quote lost straight from Draft never reached the customer (SAL-2876).
+ */
+export function wentToCustomer(q: Pick<SalesQuote, "status" | "firstSentAt" | "sentAt" | "data">): boolean {
+  if (!isSentQuote(q.status)) return false;
+  if (q.status !== "lost") return true;
+  if (q.firstSentAt || q.sentAt) return true;
+  const proves = (status: QuoteStatus | undefined) => !!status && SENT_EVIDENCE.includes(status);
+  // A Won a shipment made proves nothing: no sending was invented for it.
+  return statusLines(q.data).some((l) => proves(l.from) || (proves(l.status) && !(l.status === "won" && l.shipmentId)));
 }

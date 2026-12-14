@@ -159,6 +159,18 @@ const searchedText = (today: string, owners: ListOwner[]) => {
       AS d("customerName" text, "serviceType" text, direction text, origin text, destination text, commodity text, incoterm text))`;
 };
 
+// A search as SQL: every word occurs in the quote's searched text, or - for a word some shipments'
+// job numbers contain - the quote is one those shipments name (SAL#4). The words without such
+// shipments are looked for together (LIKE ALL builds the text once); a word with them on its own.
+const searchMatches = (words: string[], references: string[][], today: string, owners: ListOwner[]): SQL => {
+  const plain = words.filter((_, i) => !references[i]?.length);
+  const named = words.flatMap((word, i) => {
+    const refs = references[i];
+    return refs?.length ? [or(sql`${searchedText(today, owners)} LIKE ${`%${word}%`}`, inArray(PLAIN_NUMBER, refs.map(plainSalesReference)))!] : [];
+  });
+  return and(plain.length ? sql`${searchedText(today, owners)} LIKE ALL (${textArray(plain.map((word) => `%${word}%`))})` : undefined, ...named)!;
+};
+
 // A column's text as the list shows it, for "Filter by column": dates as DD.MM.YYYY, the sent date
 // on the day in Prague. A cargo readiness that is no date counts as empty, as the list shows it.
 const COLUMN_TEXT: Record<QuoteFilterColumn, SQL> = {
@@ -233,6 +245,12 @@ export interface SalesQuoteFilter {
   hasShipment?: boolean;
   /** Words that all have to occur in the quote's searched text, as searchTokens makes them. */
   search?: string[];
+  /**
+   * Per word of `search` (same index): the quotes named by a shipment whose job number contains
+   * that word, as the shipments service answered. A quote keeps only its first shipment's job
+   * number, so a search by a later one's finds the quote through these (SAL#4).
+   */
+  searchReferences?: string[][];
   /** "Filter by column" rows, every one kept (quoteColumnFilters.utils). */
   columns?: QuoteColumnFilter[];
 }
@@ -1019,9 +1037,7 @@ class SalesQuoteRepository extends TenantRepository<typeof quoteTable> {
         : undefined,
       filter.hasShipment === undefined ? undefined : filter.hasShipment ? isNotNull(quoteTable.shipmentId) : isNull(quoteTable.shipmentId),
       // LIKE ALL: the searched text of a row is built once, then every word is looked for in it.
-      filter.search?.length
-        ? sql`${searchedText(today, owners)} LIKE ALL (${textArray(filter.search.map((word) => `%${word}%`))})`
-        : undefined,
+      filter.search?.length ? searchMatches(filter.search, filter.searchReferences ?? [], today, owners) : undefined,
       ...(filter.columns ?? []).map(columnMatches),
     );
   }

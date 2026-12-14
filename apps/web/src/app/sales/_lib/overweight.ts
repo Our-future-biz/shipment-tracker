@@ -42,7 +42,11 @@ export function overweightLine(data: SalesQuoteData): CostLine {
  * The selling lines and the reason as the cargo has them: an overweight quote gets the surcharge
  * line at 0 - unless it has one, or it was removed with a reason; a priced surcharge needs no
  * reason. A quote no longer overweight loses the line while it is still at 0 (a priced one is
- * Sales' own to keep or remove) and the reason. Null when nothing changes.
+ * Sales' own to keep or remove), but keeps the reason: this runs on every keystroke, and typing
+ * 1 000 kg over with 1 100 passes 1, 11 and 110 - each "not overweight" for a moment - which
+ * dropped the reason and put the line back at 0 once the weight was whole again (SAL-0590). A
+ * reason on a quote that is not overweight asks nothing and is printed nowhere. Null when nothing
+ * changes.
  */
 export function withOverweight(data: SalesQuoteData): Pick<SalesQuoteData, "sellingLines" | "overweightReason"> | null {
   const selling = data.sellingLines ?? [];
@@ -51,9 +55,7 @@ export function withOverweight(data: SalesQuoteData): Pick<SalesQuoteData, "sell
     if (!line) return data.overweightReason ? null : { sellingLines: [...selling, overweightLine(data)] };
     return data.overweightReason && !unpriced(line) ? { overweightReason: undefined } : null;
   }
-  const keep = line && unpriced(line) ? selling.filter((l) => !isSurcharge(l)) : null;
-  if (!keep && !data.overweightReason) return null;
-  return { ...(keep ? { sellingLines: keep } : {}), overweightReason: undefined };
+  return line && unpriced(line) ? { sellingLines: selling.filter((l) => !isSurcharge(l)) } : null;
 }
 
 /** Whether leaving Pricing asks why there is no surcharge: overweight, its line still at 0, and no reason given. */

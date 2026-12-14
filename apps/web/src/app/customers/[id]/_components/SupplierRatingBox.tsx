@@ -5,10 +5,12 @@ import { Popover, Tooltip } from "antd";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import { useCustomer } from "@/hooks/useCustomers";
 import { useSupplierRating } from "@/hooks/useSupplierRating";
+import { useUsers } from "@/hooks/useUsers";
 import { apiErrorMessage } from "@/lib/api";
 import { businessDayOf, formatDate } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { SupplierRatingStars } from "../../_components/SupplierRatingStars";
+import { personName } from "../../_lib/personName";
 import { SupplierRatingEditor } from "./SupplierRatingEditor";
 import { LABEL_TEXT } from "@/styles/ui";
 
@@ -33,7 +35,9 @@ export function SupplierRatingBox({ customer }: SupplierRatingBoxProps) {
     setOpen(false);
   };
   const rated = customer.supplierRating !== null;
-  const by = rated ? [customer.supplierRatingBy, customer.supplierRatingAt ? formatDate(businessDayOf(customer.supplierRatingAt)) : ""].filter(Boolean).join(" · ") : "";
+  const { users } = useUsers();
+  // Who rated by name, not by the e-mail it is stored by (CDB#18).
+  const by = rated ? [personName(customer.supplierRatingBy, users), customer.supplierRatingAt ? formatDate(businessDayOf(customer.supplierRatingAt)) : ""].filter(Boolean).join(" · ") : "";
   const reasonId = `supplier-rating-reason-${customer.id}`;
 
   const save = (rating: number | null, reason: string) =>
@@ -64,7 +68,8 @@ export function SupplierRatingBox({ customer }: SupplierRatingBoxProps) {
 
   if (!canRateSupplier) {
     return (
-      <Tooltip title={tooltip}>
+      // The tooltip opens on focus as well as on hover: reaching the box with Tab showed nothing (CDB#8).
+      <Tooltip title={tooltip} trigger={["hover", "focus"]}>
         {/* Focusable, so the keyboard reaches its tooltip (the reason, who may change it). */}
         <div
           role="group"
@@ -85,7 +90,8 @@ export function SupplierRatingBox({ customer }: SupplierRatingBoxProps) {
       onOpenChange={(next) => !saving && setOpen(next)}
       trigger="click"
       placement="bottomRight"
-      title={`Supplier rating · ${customer.companyName}`}
+      // A long company name wraps within the editor's width instead of stretching the popover (CDB#9).
+      title={<span className="block w-[340px] max-w-full whitespace-normal break-words">{`Supplier rating · ${customer.companyName}`}</span>}
       destroyOnHidden
       afterOpenChange={(isOpen) => {
         if (!isOpen && refocus.current) trigger.current?.focus();
@@ -102,7 +108,7 @@ export function SupplierRatingBox({ customer }: SupplierRatingBoxProps) {
         />
       }
     >
-      <Tooltip title={open ? undefined : tooltip ?? "Rate this supplier"}>
+      <Tooltip title={open ? undefined : tooltip ?? "Rate this supplier"} trigger={["hover", "focus"]}>
         <button
           ref={trigger}
           type="button"

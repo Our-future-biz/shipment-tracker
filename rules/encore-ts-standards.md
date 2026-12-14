@@ -82,7 +82,7 @@ call (`expose: false`) are not held to it.
 export default new Service("customers", { middlewares: [warehouseRoleGuard, badIdGuard] });
 ```
 
-- **An id that is not a record's id.** auth, customers and shipments also register `badIdGuard`
+- **An id that is not a record's id.** auth, customers, invoicing, sales, shipments and warehouse also register `badIdGuard`
   (`lib/badIdGuard.ts`), after `warehouseRoleGuard`. On an exposed endpoint it answers Postgres's
   refusal of a text that is not a uuid in a uuid column (22P02, `isBadIdError` in `lib/db/errors.ts`)
   as `notFound("No record has this id")`, as an id of the right form that names nothing is, instead

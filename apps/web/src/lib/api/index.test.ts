@@ -70,3 +70,29 @@ describe("a request of the page", () => {
     expect(localStorage.getItem("auth_token")).toBeNull();
   });
 });
+
+describe("the error shown for a refused request", () => {
+  beforeEach(() => {
+    vi.stubGlobal("window", { location: { pathname: "/customers/1", href: "/customers/1" } });
+    vi.stubGlobal("localStorage", fakeStorage());
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads Encore's too-long text as a plain sentence (CDB#16)", async () => {
+    const { APIError, ErrCode, apiErrorMessage } = await loadPage();
+    const err = new APIError(400, {
+      code: ErrCode.InvalidArgument,
+      message: "unable to decode request body: invalid value: length too long (got 308, expected at most 300) at line 1 column 325",
+    });
+    expect(apiErrorMessage(err)).toBe("A text is too long: 308 characters where at most 300 are allowed. Shorten it and try again.");
+  });
+
+  it("keeps every other message as the server wrote it", async () => {
+    const { APIError, ErrCode, apiErrorMessage } = await loadPage();
+    expect(apiErrorMessage(new APIError(404, { code: ErrCode.NotFound, message: "quote QCZ1 not found" }))).toBe("quote QCZ1 not found");
+    expect(apiErrorMessage(new APIError(400, { code: ErrCode.InvalidArgument, message: "unable to decode request body: unexpected end of JSON input" }))).toBe(
+      "unable to decode request body: unexpected end of JSON input",
+    );
+    expect(apiErrorMessage(new Error("offline"))).toBe("the server could not be reached");
+  });
+});

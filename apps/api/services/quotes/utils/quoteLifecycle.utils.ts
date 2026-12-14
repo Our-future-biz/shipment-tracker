@@ -723,8 +723,8 @@ export function wasEverSent(state: LifecycleState, timeline: unknown): boolean {
 /**
  * The lifecycle keys of the JSON document that restate a column state, for readers that still
  * look into the document: what to set and which keys to remove. A key without a value is
- * removed, validityDays always (the validity is a date now). The win probability of a status
- * this code does not know is left as stored.
+ * removed, validityDays always (the validity is a date now). A Replaced quote's win probability
+ * is 0; that of a status this code does not know is left as stored.
  */
 export function mirrorOf(state: LifecycleState): { set: Record<string, unknown>; remove: string[] } {
   const set: Record<string, unknown> = { quoteStatus: state.status };
@@ -744,6 +744,9 @@ export function mirrorOf(state: LifecycleState): { set: Record<string, unknown>;
     else set[key] = value;
   }
   if (isSettableStatus(state.status)) set.winProbability = WIN_PROBABILITY[state.status];
+  // A Replaced quote is no longer in play - its revision is: it keeps no chance of its own, instead
+  // of the Feedback 60% it was revised from (SAL#27).
+  else if (state.status === "replaced") set.winProbability = 0;
   return { set, remove };
 }
 

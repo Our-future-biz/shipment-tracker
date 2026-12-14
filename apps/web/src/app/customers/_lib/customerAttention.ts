@@ -159,7 +159,7 @@ export function buildCustomerAttention(input: AttentionInput): AttentionItem[] {
       key: "invoices-not-counted",
       severity: "warning",
       title: "Invoices not counted",
-      detail: `${unconvertedReason(summary.unconverted, ratesUnavailable)}; the open invoices in ${summary.unconverted.map((u) => u.currency).join(", ")} are left out of the outstanding sum and the credit check.`,
+      detail: `${unconvertedReason(summary.unconverted, ratesUnavailable, { currency, rates })}; the open invoices in ${summary.unconverted.map((u) => u.currency).join(", ")} are left out of the outstanding sum and the credit check.`,
       meta: summary.unconverted.map((u) => fmtMoney(u.amount, u.currency)).join(" + "),
       tab: "finance",
     });

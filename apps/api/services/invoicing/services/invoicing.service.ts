@@ -41,7 +41,7 @@ import { generatedInvoiceRepository } from "../repositories/generatedInvoice.rep
 import { sellingCostRepository } from "../repositories/sellingCost.repository";
 import { customsInvoiceLineRepository, customsInvoiceRepository } from "../repositories/customsInvoice.repository";
 import { quoteCostImportRepository } from "../repositories/quoteCostImport.repository";
-import { startBilling, startingBillingCurrency } from "./billingStart.service";
+import { startBilling, startingBillingCurrency, startOrFollowBilling } from "./billingStart.service";
 import { quoteFixedChanged } from "../utils/quoteCostImport.utils";
 import { truckingLinesRepository } from "../repositories/truckingLines.repository";
 import { isQuoteAnchor, sameCostCodes } from "../utils/truckingLines.utils";
@@ -925,6 +925,11 @@ class InvoicingService {
   /** Starts a shipment's billing in its customer's default currency (services/billingStart). */
   async startBilling(companyId: string, shipmentId: string): Promise<void> {
     await startBilling(companyId, shipmentId);
+  }
+
+  /** A shipment got its customer, or a new one: its billing starts, or follows the new customer's currency while nothing is priced (SHP-0540). */
+  async startOrFollowBilling(companyId: string, shipmentId: string): Promise<void> {
+    await startOrFollowBilling(companyId, shipmentId);
   }
 
   async upsertBillingSettings(shipmentId: string, companyId: string, input: BillingSettingsInput): Promise<BillingSettingsItem> {

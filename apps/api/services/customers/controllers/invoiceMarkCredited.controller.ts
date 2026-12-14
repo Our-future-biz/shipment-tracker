@@ -11,6 +11,11 @@ interface InvoiceMarkCreditedRequest {
   invoiceNumbers: (string & MinLen<1> & MaxLen<100>)[] & MaxLen<500>;
   /** Cancelled for an invoice withdrawn on its issue day; Credited when left out */
   status?: "Credited" | "Cancelled";
+  /**
+   * The customer the invoice was issued to: only that customer's entries change, so another customer's typed entry
+   * with the same number stays as it is (CDB-1428). Left out by requests queued before it was sent.
+   */
+  customerId?: string & MaxLen<100>;
 }
 
 interface InvoiceMarkCreditedResponse {
@@ -23,6 +28,6 @@ interface InvoiceMarkCreditedResponse {
 export const invoiceMarkCredited = api(
   { expose: false, auth: true, method: "POST", path: "/internal/customer-invoices/credited" },
   async (req: InvoiceMarkCreditedRequest): Promise<InvoiceMarkCreditedResponse> => ({
-    updated: await invoiceService.markCredited(getAuthData()!.companyID, req.invoiceNumbers, req.status ?? "Credited"),
+    updated: await invoiceService.markCredited(getAuthData()!.companyID, req.invoiceNumbers, req.status ?? "Credited", req.customerId),
   }),
 );

@@ -16,7 +16,8 @@ interface WarehouseInquiryAskRequest {
   /** The shipment's gross weight, kg. */
   grossWeightKg: number & Min<0>;
   /** What the warehouse should know. */
-  note?: string & MaxLen<1000>;
+  // MaxLen counts bytes and a Czech letter takes two: the limit in characters is the service's (SAL#12).
+  note?: string & MaxLen<4000>;
 }
 
 // Any user of the company (Sales): the question goes to the warehouse managers.
@@ -44,7 +45,8 @@ interface WarehouseInquiryDecideRequest {
   /** Approved: the extra handling per piece, EUR. */
   priceEurPerPiece?: number | null;
   /** Rejected: why (required); approved: optional. */
-  comment?: string & MaxLen<1000>;
+  // MaxLen counts bytes and a Czech letter takes two: the limit in characters is the service's (SAL#12).
+  comment?: string & MaxLen<4000>;
 }
 
 // A warehouse manager approves with a price per piece, or rejects with a reason.

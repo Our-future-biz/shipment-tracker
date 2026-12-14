@@ -83,3 +83,22 @@ export function carryKeys(): string[] {
 export function closedCarryKeys(stored: Record<string, unknown>, incoming: Record<string, unknown>): string[] {
   return [...new Set([...PROTECTED_KEYS, ...Object.keys(stored), ...Object.keys(incoming)])];
 }
+
+/**
+ * Why the document's buying or selling lines cannot be stored, or null when they can: each side is a
+ * list, and each line an object whose `type` (the charge's label) is text. The Sales page reads
+ * every line's type, and a line without one sent straight to the API broke the quote's page.
+ */
+export function costLinesProblem(data: Record<string, unknown>): string | null {
+  for (const [key, side] of [
+    ["buyingLines", "buying"],
+    ["sellingLines", "selling"],
+  ] as const) {
+    const value = data[key];
+    if (value === undefined || value === null) continue;
+    if (!Array.isArray(value)) return `${key} must be a list of ${side} lines`;
+    const at = value.findIndex((line) => !isPlainObject(line) || typeof line.type !== "string");
+    if (at >= 0) return `${side} line ${at + 1} has no type (the charge it is)`;
+  }
+  return null;
+}

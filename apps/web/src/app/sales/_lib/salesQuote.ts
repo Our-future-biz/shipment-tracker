@@ -17,6 +17,8 @@ export type SalesQuote = Pick<
   interfaces.SalesQuoteItem,
   "quoteNumber" | "createdAt" | "updatedAt" | "ownerUserId" | "ownerName" | "sentAt" | "validUntil" | "lastContactAt" | "followUpDue" | "shipmentId" | "shipmentJobNumber"
 > & {
+  /** When the quote first went to the customer; null for one never sent (or sent before the date was kept). Optional: older callers build quotes without it. */
+  firstSentAt?: string | null;
   data: SalesQuoteData;
   /** The status to show: "expired" for a Quoted or Feedback quote whose validity has passed. */
   status: QuoteStatus;
@@ -27,7 +29,19 @@ export type SalesQuote = Pick<
 };
 
 export function asData(d: unknown): SalesQuoteData {
-  return d && typeof d === "object" && !Array.isArray(d) ? (d as SalesQuoteData) : {};
+  if (!d || typeof d !== "object" || Array.isArray(d)) return {};
+  const data = d as SalesQuoteData;
+  // A cost line stored without its charge type (written straight to the API, never from a screen)
+  // reads as one with none: every screen takes a line's type for text, and the quote page fell over
+  // on it (SAL#31). Only such a document is copied; any other is the stored object itself.
+  const typed = (lines: unknown) => !Array.isArray(lines) || lines.every((l) => l && typeof l === "object" && typeof (l as CostLine).type === "string");
+  if (typed(data.buyingLines) && typed(data.sellingLines)) return data;
+  const fix = (lines: CostLine[]) => lines.filter((l) => l && typeof l === "object").map((l) => (typeof l.type === "string" ? l : { ...l, type: "" }));
+  return {
+    ...data,
+    ...(Array.isArray(data.buyingLines) ? { buyingLines: fix(data.buyingLines) } : {}),
+    ...(Array.isArray(data.sellingLines) ? { sellingLines: fix(data.sellingLines) } : {}),
+  };
 }
 
 /**
@@ -44,6 +58,47 @@ export function unsavedChanges(base: SalesQuoteData, draft: SalesQuoteData): Par
   return changed;
 }
 
+// A line's value without its key order: the server hands lines back with their keys sorted (jsonb), the
+// page keeps them in the order it wrote them, so comparing JSON text called every line "changed here"
+// and Re-apply took this tab's whole list over the other tab's lines (SAL-0759, checked in the app).
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => sameValue(x, b[i]));
+  }
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    const ra = a as Record<string, unknown>;
+    const rb = b as Record<string, unknown>;
+    // A key holding undefined is the same as no key (JSON drops it).
+    const keys = new Set([...Object.keys(ra), ...Object.keys(rb)]);
+    return [...keys].every((k) => sameValue(ra[k], rb[k]));
+  }
+  return false;
+}
+
+/**
+ * The kept-aside changes (`changes`, made against `base`) as they go on top of `latest`, the newer
+ * stored version: a list of lines (buying, selling, containers, packages) changed here is re-applied
+ * line by line - each line changed here replaces its line of `latest`, every other line stays as
+ * `latest` has it - so a line changed only in the other tab (an 11 % profit on the ocean freight)
+ * is not put back as this page had it (SAL-0759). That works while the three lists have the same
+ * lines; once a line was added or removed on either side, they cannot be matched, and the list
+ * goes on as this page had it. Every other key goes on as it was changed here.
+ */
+export function rebaseChanges(base: SalesQuoteData, changes: Partial<SalesQuoteData>, latest: SalesQuoteData): Partial<SalesQuoteData> {
+  const out: Record<string, unknown> = { ...changes };
+  const was = base as Record<string, unknown>;
+  const now = latest as Record<string, unknown>;
+  for (const [key, mine] of Object.entries(changes)) {
+    const before = was[key];
+    const theirs = now[key];
+    if (!Array.isArray(mine) || !Array.isArray(before) || !Array.isArray(theirs)) continue;
+    if (mine.length !== before.length || theirs.length !== before.length) continue;
+    out[key] = mine.map((line, i) => (sameValue(line, before[i]) ? theirs[i] : line));
+  }
+  return out as Partial<SalesQuoteData>;
+}
+
 export function toSalesQuote(item: interfaces.SalesQuoteItem): SalesQuote {
   return {
     quoteNumber: item.quoteNumber,
@@ -55,6 +110,7 @@ export function toSalesQuote(item: interfaces.SalesQuoteItem): SalesQuote {
     ownerUserId: item.ownerUserId,
     ownerName: item.ownerName,
     sentAt: item.sentAt,
+    firstSentAt: item.firstSentAt,
     validUntil: item.validUntil,
     lastContactAt: item.lastContactAt,
     followUpDue: item.followUpDue,
@@ -778,7 +834,9 @@ export function fxClause(data: SalesQuoteData, totals: QuoteTotals): string {
   const currency = quoteCurrency(data);
   const foreign = (data.sellingLines ?? []).some((l) => (l.currency || currency) !== currency);
   if (!foreign || !totals.fixingDate) return "";
-  const buffer = totals.roePct !== 100 ? ` (+${Math.round((totals.roePct - 100) * 1000) / 1000} %)` : "";
+  // The sign as the adjustment has it: an ROE of 98 % reads "(-2 %)", not "(+-2 %)" (SAL-1297).
+  const adjustment = Math.round((totals.roePct - 100) * 1000) / 1000;
+  const buffer = adjustment ? ` (${adjustment > 0 ? "+" : ""}${adjustment} %)` : "";
   return `Charges in other currencies converted to ${currency} at the ČNB rate of ${formatDate(totals.fixingDate)}${buffer}. Rates subject to ROE fluctuation; final amounts at the ČNB rate on the invoice date.`;
 }
 

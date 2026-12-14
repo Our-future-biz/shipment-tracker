@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api, clientForBody } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import type { SalesQuoteData } from "@/app/sales/_lib/types";
-import { asData, followStored, unsavedChanges } from "@/app/sales/_lib/salesQuote";
+import { asData, followStored, rebaseChanges, unsavedChanges } from "@/app/sales/_lib/salesQuote";
 import { quoteProblem, type QuoteProblem } from "@/app/sales/_lib/quoteProblem";
 import { customerCopiesUnsaved, followStoredCustomer } from "@/app/sales/_lib/quoteCustomer";
 import { invalidateQuoteLists } from "./useSalesQuotes";
@@ -66,6 +66,9 @@ export function useSalesQuoteDraft(ref: string) {
   const [syncedAt, setSyncedAt] = useState(0);
   // Changes kept aside when the latest version was loaded after a conflict, to re-apply on top.
   const [pending, setPending] = useState<Partial<SalesQuoteData> | null>(null);
+  // The stored document those changes were made against: they are re-applied line by line on top of
+  // the latest version, so a line only the other change touched stays as it has it (rebaseChanges).
+  const pendingBase = useRef<SalesQuoteData>({});
 
   // The working copy behind the rendered state. The autosave timer, the unload handlers and a
   // request that finishes after the page was left need the latest values, not those of a past render.
@@ -357,6 +360,7 @@ export function useSalesQuoteDraft(ref: string) {
       const s = session.current;
       if (keepChanges && s.revision !== s.savedRevision) {
         const changes = unsavedChanges(s.base, s.draft);
+        pendingBase.current = s.base;
         setPending(Object.keys(changes).length ? changes : null);
       } else {
         setPending(null);
@@ -370,7 +374,7 @@ export function useSalesQuoteDraft(ref: string) {
 
   // The kept-aside changes, applied to the latest version as if typed again (they are then saved).
   const reapply = useCallback(() => {
-    if (pending) change(pending);
+    if (pending) change(rebaseChanges(pendingBase.current, pending, session.current.draft));
     setPending(null);
   }, [pending, change]);
   const dismissPending = useCallback(() => setPending(null), []);

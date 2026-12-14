@@ -23,6 +23,29 @@ function readStorage(key: string): string | null | undefined {
 // sign-in or a sign-out in this page.
 let pageToken: string | null | undefined = typeof window === "undefined" ? undefined : (readStorage(KEY) ?? null);
 
+// The user whose session ended in this page (signed out, or refused by the server with a 401) while
+// the page stays: a quote page keeps what was typed and says "sign in again (in a new tab), then
+// Retry". A sign-in of that same user in another tab is then this page's session again; anybody
+// else's still makes the page load again (SAL-0365, SAL-1307).
+let endedUser: string | null = null;
+
+/**
+ * The user a token is of: the `sub` of its payload, read without checking the signature - only the
+ * server trusts a token, this only tells whether the token another tab stored is the same person's.
+ * Null for anything that cannot be read so.
+ */
+export function tokenUser(token: string | null | undefined): string | null {
+  const payload = token?.split(".")[1];
+  if (!payload) return null;
+  try {
+    const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(payload.length / 4) * 4, "="));
+    const sub: unknown = JSON.parse(json)?.sub;
+    return typeof sub === "string" && sub ? sub : null;
+  } catch {
+    return null;
+  }
+}
+
 // False when this page's sign-in could not be stored (storage full or refused): no other tab ever
 // had that token, so what the storage holds says nothing about it.
 let tokenShared = true;
@@ -37,6 +60,7 @@ export function sessionToken(): string | null {
 /** A sign-in in this page: the token is this page's, and the next pages' too. */
 export function startSession(token: string): void {
   pageToken = token;
+  endedUser = null;
   try {
     localStorage.setItem(KEY, token);
     tokenShared = true;
@@ -52,6 +76,8 @@ export function startSession(token: string): void {
  */
 export function dropSessionToken(): void {
   const mine = sessionToken();
+  // Whose session it was: a sign-in of that same user in another tab is taken over (pageSessionChanged).
+  endedUser = tokenUser(mine) ?? endedUser;
   pageToken = null;
   try {
     if (localStorage.getItem(KEY) === mine) localStorage.removeItem(KEY);
@@ -113,6 +139,13 @@ export function pageSessionChanged(): boolean {
   const token = readStorage(KEY);
   const company = readStorage(ACTING_COMPANY_KEY);
   if (token === undefined || company === undefined) return false;
+  // This page's session ended and the same user signed in again in another tab, for the same
+  // company: the page works on in that session, so its Retry sends what is still unsaved.
+  if (sessionToken() === null && endedUser !== null && token !== null && tokenUser(token) === endedUser && company === actingCompanyId()) {
+    pageToken = token;
+    tokenShared = true;
+    endedUser = null;
+  }
   return !sessionStillStored(
     { token: sessionToken(), company: actingCompanyId() },
     { token, company },

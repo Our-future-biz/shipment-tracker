@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 // The server's own job totals (invoicing lib/jobCostTotals: the customer's Shipments tab, the Money tab): pure, so they
 // run here beside the Costs tab's, and the two cannot drift apart unseen.
 import { jobCostTotals } from "../../../../../../api/services/invoicing/lib/jobCostTotals";
-import { computeCosts, qtyOrOne, realCounts, type BuyingRow, type SellingRow } from "./costsCalc";
+import { clearsHandEstimate, computeCosts, manualEstimateClosed, qtyOrOne, realCounts, type BuyingRow, type SellingRow } from "./costsCalc";
 
 const buy = (over: Partial<BuyingRow>): BuyingRow => ({
   id: "b1",
@@ -320,5 +320,35 @@ describe("the Costs tab and the server's job totals (lib/jobCostTotals)", () => 
     expect([web.missingCurrencies, web.unconvertibleRowCount, server.missingCurrencies]).toEqual([[], 0, []]);
     // Only the estimate beside a real cost is left out on the tab, and said to be.
     expect([web.estimateMissingCurrencies, web.estimateLeftOutCount]).toEqual([["JPY"], 1]);
+  });
+});
+
+describe("the Report's figures (SHP-1193)", () => {
+  it("shows a real cost of 0 with no selling as 0.00, not as nothing", () => {
+    expect(computeCosts([buy({ realAmount: "0", realQty: "1" })], [], "CZK", rates).hasAny).toBe(true);
+  });
+
+  it("has nothing to show while no amount is filled in", () => {
+    expect(computeCosts([buy({ estQty: "1", realQty: "1" })], [sell({ qty: "1" })], "CZK", rates).hasAny).toBe(false);
+    expect(computeCosts([], [], "CZK", rates).hasAny).toBe(false);
+  });
+
+  it("counts a selling line of 0 on the invoice, not one left off it", () => {
+    expect(computeCosts([], [sell({ amount: "0" })], "CZK", rates).hasAny).toBe(true);
+    expect(computeCosts([], [sell({ amount: "0", invoice: false })], "CZK", rates).hasAny).toBe(false);
+  });
+});
+
+describe("a buying line added by hand once the quote's lines are in (SHP-1102)", () => {
+  it("closes its Estimated cells once its amount is cleared, a Qty left behind or not", () => {
+    expect(manualEstimateClosed(true, "")).toBe(true);
+    expect(manualEstimateClosed(true, "120.00")).toBe(false);
+    expect(manualEstimateClosed(false, "")).toBe(false);
+  });
+
+  it("takes the Qty with a cleared amount", () => {
+    expect(clearsHandEstimate(true, "  ")).toBe(true);
+    expect(clearsHandEstimate(true, "5")).toBe(false);
+    expect(clearsHandEstimate(false, "")).toBe(false);
   });
 });

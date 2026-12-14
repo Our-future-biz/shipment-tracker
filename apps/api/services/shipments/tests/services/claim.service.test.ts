@@ -25,6 +25,8 @@ const history = vi.hoisted(() => ({ create: vi.fn() }));
 const shipments = vi.hoisted(() => ({ mayChangeDetails: vi.fn() }));
 const limits = vi.hoisted(() => ({ of: vi.fn() }));
 const lookup = vi.hoisted(() => ({ userEmailOf: vi.fn(), companyUsers: vi.fn() }));
+const invoicing = vi.hoisted(() => ({ _internalLiveSupplierInvoices: vi.fn() }));
+vi.mock("~encore/clients", () => ({ invoicing }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("../../repositories/shipmentClaim.repository", () => ({ shipmentClaimRepository: claims }));
@@ -36,7 +38,7 @@ vi.mock("../../../../lib/companyUsers", () => lookup);
 
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import { GENERAL_PRACTICE, TIME_LIMITS_OFF } from "../../lib/claimTimeLimits";
-import { CLAIM_DELETE_REFUSAL, CLAIM_EDIT_REFUSAL, CARGO_ONLY_REFUSAL, CLAIM_CHANGED_MEANWHILE, COST_ONLY_REFUSAL, OWNER_NOT_A_USER, claimService } from "../../services/claim.service";
+import { CLAIM_DELETE_REFUSAL, CLAIM_EDIT_REFUSAL, CARGO_ONLY_REFUSAL, CLAIM_CHANGED_MEANWHILE, COST_ONLY_REFUSAL, OWNER_NOT_A_USER, SUPPLIER_INVOICE_UNKNOWN, claimService } from "../../services/claim.service";
 import { TRUCKING_CLAIM_REFUSAL } from "../../lib/costClaim";
 
 const SHIPMENT = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
@@ -99,6 +101,8 @@ beforeEach(() => {
   claims.openCargoClaimsByShipmentIds.mockResolvedValue([]);
   lookup.userEmailOf.mockResolvedValue("eva@firma.cz");
   lookup.companyUsers.mockResolvedValue([{ id: JAN, email: "jan@firma.cz", displayName: "Jan" }]);
+  // Every invoice asked about is a live one of the company, unless a test says otherwise.
+  invoicing._internalLiveSupplierInvoices.mockImplementation(async ({ ids }: { ids: string[] }) => ({ ids }));
 });
 
 describe("who may", () => {
@@ -325,6 +329,24 @@ describe("a claim on costs", () => {
     expect(written()).toEqual({ supplierInvoiceId: INVOICE, claimAmount: "120.50", claimCurrency: "EUR" });
     await claimService.update(operator, SHIPMENT, CLAIM, { supplierInvoiceId: "", claimAmount: "", claimCurrency: "" });
     expect(written()).toEqual({ supplierInvoiceId: null, claimAmount: null, claimCurrency: "" });
+  });
+
+  it("refuses a supplier invoice that is not a live one of the company, and asks only about a newly named one (SHP-2375)", async () => {
+    invoicing._internalLiveSupplierInvoices.mockResolvedValue({ ids: [] });
+    await expect(claimService.update(operator, SHIPMENT, CLAIM, { supplierInvoiceId: INVOICE })).rejects.toMatchObject({ code: "invalid_argument", message: SUPPLIER_INVOICE_UNKNOWN });
+    await expect(claimService.create(operator, SHIPMENT, "cost", { supplierInvoiceId: INVOICE.toUpperCase() })).rejects.toMatchObject({ code: "invalid_argument", message: SUPPLIER_INVOICE_UNKNOWN });
+    expect(invoicing._internalLiveSupplierInvoices).toHaveBeenCalledWith({ ids: [INVOICE] });
+    expect(claims.updateClaim).not.toHaveBeenCalled();
+    expect(claims.insertClaim).not.toHaveBeenCalled();
+    // The invoice the claim names already (gone since) stays named while its other fields are saved.
+    invoicing._internalLiveSupplierInvoices.mockClear();
+    claims.findClaim.mockResolvedValue({ ...costClaim, supplierInvoiceId: INVOICE });
+    await claimService.update(operator, SHIPMENT, CLAIM, { supplierInvoiceId: INVOICE, reason: "Charged twice" });
+    expect(invoicing._internalLiveSupplierInvoices).not.toHaveBeenCalled();
+    // Invoicing not answering: refused as unavailable, not saved unchecked.
+    claims.findClaim.mockResolvedValue(costClaim);
+    invoicing._internalLiveSupplierInvoices.mockRejectedValue(new Error("down"));
+    await expect(claimService.update(operator, SHIPMENT, CLAIM, { supplierInvoiceId: INVOICE })).rejects.toMatchObject({ code: "unavailable" });
   });
 
   it("refuses a bad invoice id, amount, currency or status before anything is read or written", async () => {

@@ -61,6 +61,13 @@ async function userEmails(): Promise<Map<string, string>> {
   }
 }
 
+// Who takes a task created without naming an assignee: whoever creates it - but a superadmin working
+// as another company is none of its users, and a task given to them showed "Unknown user" there:
+// it is left to nobody instead, for the company to pick up (SAL#25).
+export function defaultAssignee(actor: Pick<Actor, "userID" | "role">, emails: Map<string, string>): string | null {
+  return actor.role === "superadmin" && !emails.has(actor.userID) ? null : actor.userID;
+}
+
 // The filter a request asks for. "me" is whoever asks.
 function filterOf(actor: Actor, request: FollowupTaskListRequest): FollowupTaskFilter {
   const assignee = request.assignee || "all";
@@ -192,7 +199,7 @@ class FollowupTaskService {
     };
   }
 
-  // A new task. Whoever creates it without naming an assignee takes it; null assigns it to nobody.
+  // A new task. Whoever creates it without naming an assignee takes it (defaultAssignee); null assigns it to nobody.
   async create(actor: Actor, fields: FollowupTaskFields & { type: string }): Promise<FollowupTaskItem> {
     await this.ensureLegacyImported(actor.companyID);
     const values = plainValues(fields);
@@ -206,7 +213,7 @@ class FollowupTaskService {
     const quoteNumber = asked && (await this.quoteReference(asked));
     const task = await followupTaskRepository.createForCompany(actor.companyID, {
       ...values,
-      assigneeUserId: fields.assigneeUserId === undefined ? actor.userID : fields.assigneeUserId,
+      assigneeUserId: fields.assigneeUserId === undefined ? defaultAssignee(actor, emails) : fields.assigneeUserId,
       quoteNumber,
       createdBy: actor.userID,
     });

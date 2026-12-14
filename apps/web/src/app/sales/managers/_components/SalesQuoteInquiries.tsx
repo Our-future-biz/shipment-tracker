@@ -9,7 +9,8 @@ import { LINK_CLASS } from "@/components/linkClass";
 import { DecimalInput } from "@/components/DecimalInput";
 import { Pill } from "@/components/Pill";
 import { apiErrorMessage } from "@/lib/api";
-import { formatDateTime } from "@/lib/date";
+// Times in Prague, as the Cockpit and the margin panel give them, not the browser's (SAL#29).
+import { businessDateTime } from "@/lib/date";
 import { formatAmount } from "@/lib/money";
 import { formatPercent } from "@/lib/number";
 import { useMarginInquiries, type MarginInquiryRow } from "@/hooks/useMarginInquiries";
@@ -186,11 +187,11 @@ export function SalesQuoteInquiries({ mode }: { mode: SalesCockpitMode }) {
                       </td>
                       <td className={`${CELL} whitespace-nowrap`}>
                         {i.requestedByName || "—"}
-                        <div className="text-[11px] text-slate-400 tabular-nums">{formatDateTime(i.requestedAt)}</div>
+                        <div className="text-[11px] text-slate-400 tabular-nums">{businessDateTime(i.requestedAt)}</div>
                         {i.status === "pending" && (
                           <div className={`text-[11px] tabular-nums ${i.escalated ? "font-semibold text-red-600" : "text-slate-400"}`}>
                             waiting {officeTime(i.waitedOfficeMinutes)}
-                            {i.needsBy ? ` · needs it by ${formatDateTime(i.needsBy)}` : ""}
+                            {i.needsBy ? ` · needs it by ${businessDateTime(i.needsBy)}` : ""}
                           </div>
                         )}
                         <div className="text-[11px] text-slate-400">{i.notifyName ? `told: ${i.notifyName}` : "told: the admins"}</div>
@@ -218,8 +219,9 @@ export function SalesQuoteInquiries({ mode }: { mode: SalesCockpitMode }) {
                           <div>
                             <AnswerPill row={r} />
                             <div className="text-[11px] text-slate-400 mt-1 tabular-nums">
-                              {i.status === "withdrawn" ? "by whoever asked" : `${i.decidedByName || "—"} · ${formatDateTime(i.decidedAt)}`}
-                              {i.selfDecision ? " · self-approval" : ""}
+                              {i.status === "withdrawn" ? "by whoever asked" : `${i.decidedByName || "—"} · ${businessDateTime(i.decidedAt)}`}
+                              {/* As the quote's history says it, for an approval and a rejection alike (SAL#30). */}
+                              {i.selfDecision ? " · self-decision" : ""}
                               {i.answerSeenAt ? " · seen by Sales" : ""}
                             </div>
                             {i.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap">{i.comment}</div>}

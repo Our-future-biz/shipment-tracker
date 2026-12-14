@@ -12,13 +12,14 @@ interface StartShipmentBillingResponse {
 
 /**
  * Internal API of the shipments service: a shipment got its customer (created with one, or linked
- * to one), so its billing starts in the customer's default currency - unless it has billing
- * settings or an invoice already.
+ * to one), so its billing starts in the customer's default currency. With billing settings already
+ * it follows the new customer's currency while nothing is on its billing yet - no cost, charge or
+ * invoice (SHP-0540); once anything is, it stays.
  */
 export const _internalShipmentBillingStart = api(
   { expose: false, auth: true, method: "POST", path: "/internal/invoicing/shipments/:shipmentId/billing-start" },
   async ({ shipmentId }: StartShipmentBillingRequest): Promise<StartShipmentBillingResponse> => {
-    await invoicingService.startBilling(getAuthData()!.companyID, shipmentId);
+    await invoicingService.startOrFollowBilling(getAuthData()!.companyID, shipmentId);
     return { ok: true };
   },
 );

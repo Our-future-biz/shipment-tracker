@@ -6,6 +6,7 @@ import {
   PROTECTED_KEYS,
   carryKeys,
   closedCarryKeys,
+  costLinesProblem,
   isPlainObject,
   newDocument,
   stripProtected,
@@ -141,5 +142,22 @@ describe("closedCarryKeys", () => {
     const keys = closedCarryKeys({ origin: "Halifax", buyingLines: [] }, { origin: "Prague", commodity: "Parts" });
     expect(keys).toEqual(expect.arrayContaining([...PROTECTED_KEYS, "origin", "buyingLines", "commodity"]));
     expect(new Set(keys).size).toBe(keys.length);
+  });
+});
+
+describe("costLinesProblem", () => {
+  const line = { type: "Ocean freight", description: "", currency: "EUR", amount: 100 };
+
+  it("takes lines that each have a type, an empty one included, and a document without lines", () => {
+    expect(costLinesProblem({})).toBeNull();
+    expect(costLinesProblem({ buyingLines: [line], sellingLines: [{ ...line, type: "" }] })).toBeNull();
+    expect(costLinesProblem({ buyingLines: null })).toBeNull();
+  });
+
+  it("refuses a line without a type, a line that is no object, and a side that is no list", () => {
+    const { type: _type, ...untyped } = line;
+    expect(costLinesProblem({ buyingLines: [line, untyped] })).toBe("buying line 2 has no type (the charge it is)");
+    expect(costLinesProblem({ sellingLines: ["x"] })).toBe("selling line 1 has no type (the charge it is)");
+    expect(costLinesProblem({ sellingLines: { 0: line } })).toBe("sellingLines must be a list of selling lines");
   });
 });

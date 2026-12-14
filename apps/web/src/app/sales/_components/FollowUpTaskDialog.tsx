@@ -118,10 +118,15 @@ export function FollowUpTaskDialog({
   onClose,
 }: FollowUpTaskDialogProps) {
   const { user } = useAuth();
-  const { users } = useUsers();
+  const { users, loaded } = useUsers();
   const [type, setType] = useState<TaskType>(TASK_TYPES.find((known) => known === task?.type) ?? "Call");
   const [dueDate, setDueDate] = useState(task?.dueDate ?? null);
-  const [assigneeUserId, setAssigneeUserId] = useState(task ? task.assigneeUserId : (user?.id ?? null));
+  // The assignee picked; undefined while a new task keeps the default: whoever creates it - but not a
+  // superadmin working as another company, who is none of its users: their task would show
+  // "Unknown user" there, so it starts unassigned (SAL#25, as the server's defaultAssignee).
+  const [pickedAssignee, setAssigneeUserId] = useState<string | null | undefined>(task ? task.assigneeUserId : undefined);
+  const visiting = user?.role === "superadmin" && loaded && !users.some((u) => u.id === user.id);
+  const assigneeUserId = pickedAssignee !== undefined ? pickedAssignee : visiting ? null : (user?.id ?? null);
   const [customer, setCustomer] = useState<TaskCustomer>({ id: task?.customerId ?? null, label: task?.customerLabel ?? "" });
   const [contact, setContact] = useState(task?.contact ?? "");
   // A task keeps only the reference of its quote.

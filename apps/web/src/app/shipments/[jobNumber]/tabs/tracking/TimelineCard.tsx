@@ -12,7 +12,7 @@ import { FULL_LOAD } from "@/lib/enums";
 import { EMPTY, EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { RecordedBy } from "./RecordedBy";
 import { CELL_LINE, CELL_TEXT, DATE_TEXT, GROUP_BAND, GROUP_GAP, MAIN_TEXT, TABLE, TABLE_BOX, TBODY, TROW } from "./trackingUi";
-import { customerStates, type CustomerState } from "./trackingText";
+import { customerStates, nothingPlanned, type CustomerState } from "./trackingText";
 import { Bi } from "@/app/haulier/_components/Bi";
 import { LEG_TITLES, TEXT, plannedPassed, stateText, stepText } from "@/app/track/[token]/statusText";
 
@@ -206,7 +206,7 @@ export function TimelineCard({ shipment, milestones, actualsOnly, customerView, 
   const rows = actualsOnly ? milestones.filter((m) => m.state === "done") : milestones;
   // Worked out over the whole list, as the link does: which step is next depends on the steps before it.
   const shownForCustomer = customerStates(milestones);
-  const nothingDated = milestones.every((m) => !m.planned && !m.actual && !m.detail);
+  const nothingDated = nothingPlanned(milestones);
   const columns = customerView ? 3 : 4;
 
   return (

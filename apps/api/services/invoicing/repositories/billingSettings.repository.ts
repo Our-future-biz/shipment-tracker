@@ -54,6 +54,19 @@ class BillingSettingsRepository extends TenantRepository<typeof t> {
       .onConflictDoNothing({ target: [t.companyId, t.shipmentId] });
   }
 
+  /**
+   * The billing currency moved from `from` to `to`, only while it is still `from` (a save at the same moment wins):
+   * a shipment's billing following its new customer before anything is priced (SHP-0540). True when written.
+   */
+  async followCurrency(shipmentId: string, companyId: string, from: string, to: string): Promise<boolean> {
+    const rows = await this.db
+      .update(t)
+      .set({ billingCurrency: to, updatedAt: new Date() })
+      .where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), eq(t.billingCurrency, from), isNull(t.deletedAt)))
+      .returning({ id: t.id });
+    return rows.length > 0;
+  }
+
   async softDeleteForShipment(shipmentId: string, companyId: string): Promise<void> {
     await this.db
       .update(t)

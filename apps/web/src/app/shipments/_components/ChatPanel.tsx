@@ -598,6 +598,9 @@ export const ChatThread = ({ source }: { source: ChatSource }) => {
                 }
                 if (e.key === "Escape") {
                   e.preventDefault();
+                  // Closes the mention list only: handed up, the Drawer around the chat closed too and the
+                  // message being written was lost (SHP-2018).
+                  e.stopPropagation();
                   setMentionDismissed(true);
                   return;
                 }

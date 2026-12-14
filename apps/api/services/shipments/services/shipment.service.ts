@@ -26,7 +26,7 @@ import { EXCEPTIONS_CLOSED_BY, eventsFromChanges, heldFieldChanges, lastEventOf,
 import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
 import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackingEvent.repository";
 import { invalidContainerNumber, invoiceValueByCurrency, isValidContainerNumber, matchContainerRows, normalizeContainerNumber, projectCargo } from "../lib/cargoProjection";
-import { CANCELLED_STATUS, actionStamp, cancelReasonRefusal, isCancelling, cfsDefault, exportBolDefaults, isCreditApproval, isCreditApproved, listedChoice, numberFieldsRefusal, startingStateDefaults, startingStatusFor, statusForDirection } from "../lib/fieldDefaults";
+import { CANCELLED_RELEASE, CANCELLED_STATUS, actionStamp, cancelReasonRefusal, isCancelledStatus, isCancelling, cfsDefault, exportBolDefaults, isCreditApproval, isCreditApproved, listedChoice, numberFieldsRefusal, startingStateDefaults, startingStatusFor, statusForDirection } from "../lib/fieldDefaults";
 import { USER_ID_COLUMNS, USER_ID_FIELDS, linkedUser, mayNameUser } from "../lib/userLinks";
 import { quoteLinksService } from "./quoteLinks.service";
 import { needsAttentionService } from "./needsAttention.service";
@@ -1824,6 +1824,8 @@ class ShipmentService {
     // release a manager approved on request (lib/releaseRequest), for whoever makes it. The app's own writes (no
     // role: Trucking, the gate, Invoicing) are never stopped.
     const releaseChecked = role !== undefined && setsWarehouseRelease(existing, shipmentData);
+    // A person does not release the cargo of a job that is (or this write makes) Cancelled Shipment (SHP-2326).
+    if (releaseChecked && isCancelledStatus("status" in shipmentData ? shipmentData.status : existing.status)) throw APIError.failedPrecondition(CANCELLED_RELEASE);
     const releaseGate = role !== undefined && releaseChecked ? await this.releaseGate(id, companyId, "warehouse_released", role, extras.paymentOverrideReason) : null;
     const releaseOverride = releaseGate?.override ?? null;
     // Whether the turn looks at Warehouse Released again: a person's write of a date into it.
@@ -2197,8 +2199,10 @@ class ShipmentService {
   async releaseHouseBol(id: string, companyId: string, userId: string, person?: { role: string; paymentOverrideReason?: string }): Promise<ShipmentItem> {
     const existing = await shipmentRepository.getByIdForCompany(id, companyId);
     if (!existing) throw APIError.notFound("Shipment not found");
-    const notReleasedYet: StillHolds = ({ houseBolRelease }) => {
+    const notReleasedYet: StillHolds = ({ houseBolRelease, status }) => {
       if (houseBolRelease.trim()) throw APIError.failedPrecondition(`The House BoL was already released (${houseBolRelease.trim()})`);
+      // A cancelled job releases nothing: checked here too, in the write's turn, for a cancel landing meanwhile (SHP-2326).
+      if (isCancelledStatus(status)) throw APIError.failedPrecondition(CANCELLED_RELEASE);
     };
     notReleasedYet(existing);
     const gate = person ? await this.releaseGate(id, companyId, "house_bol", person.role, person.paymentOverrideReason) : null;

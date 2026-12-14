@@ -69,6 +69,24 @@ export function heldContainers(base: ContainerLine[], server: ContainerLine[], a
 
 // Centred columns with room between them, like the cargo tables.
 const COLS = "grid grid-cols-[1.1fr_1.1fr_1fr_0.7fr_1.1fr_1.1fr_1fr_36px] gap-3 items-center";
+// A read-mode cell fills the row's height, its text centred in it: an empty one (no seal yet) had no
+// height, so a double-click on it fell to the row and opened Container Number instead (SHP-0897).
+const READ_CELL = "self-stretch content-center text-[13px] text-slate-700";
+
+/** The row's cell nearest a point across it, for a double-click that lands between two cells. */
+function nearestField(row: HTMLElement, x: number): HTMLElement | undefined {
+  let best: HTMLElement | undefined;
+  let bestDistance = Infinity;
+  for (const cell of row.querySelectorAll<HTMLElement>(":scope > [data-field]")) {
+    const { left, right } = cell.getBoundingClientRect();
+    const distance = x < left ? left - x : x > right ? x - right : 0;
+    if (distance < bestDistance) {
+      best = cell;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
 
 export function ContainerDetailsTab({
   shipment,
@@ -487,10 +505,10 @@ export function ContainerDetailsTab({
                     readOnly
                       ? undefined
                       : (e) => {
-                          const field = (e.target as HTMLElement).closest<HTMLElement>("[data-field]")?.dataset.field as
-                            | Field
-                            | undefined;
-                          openRow(i, field ?? "containerNumber");
+                          // A double-click in the gap between two cells opens the column nearest to it, not
+                          // Container Number (SHP-0897).
+                          const hit = (e.target as HTMLElement).closest<HTMLElement>("[data-field]") ?? nearestField(e.currentTarget, e.clientX);
+                          openRow(i, (hit?.dataset.field as Field | undefined) ?? "containerNumber");
                         }
                   }
                 >
@@ -516,12 +534,12 @@ export function ContainerDetailsTab({
                       </Tooltip>
                     )}
                   </span>
-                  <span data-field="sealNumber" className="text-[13px] text-slate-700 px-2 text-center truncate">{c.sealNumber}</span>
-                  <span data-field="type" className="text-[13px] text-slate-700 px-2 text-center truncate">{c.type}</span>
-                  <span data-field="packages" className="text-[13px] text-slate-700 px-2 text-center tabular-nums">{c.packages}</span>
-                  <span data-field="packageType" className="text-[13px] text-slate-700 px-2 text-center truncate">{c.packageType}</span>
-                  <span data-field="grossWeight" className="text-[13px] text-slate-700 px-2 text-center tabular-nums">{c.grossWeight}</span>
-                  <span data-field="volume" className="text-[13px] text-slate-700 px-2 text-center tabular-nums">{c.volume}</span>
+                  <span data-field="sealNumber" className={`${READ_CELL} px-2 text-center truncate`}>{c.sealNumber}</span>
+                  <span data-field="type" className={`${READ_CELL} px-2 text-center truncate`}>{c.type}</span>
+                  <span data-field="packages" className={`${READ_CELL} px-2 text-center tabular-nums`}>{c.packages}</span>
+                  <span data-field="packageType" className={`${READ_CELL} px-2 text-center truncate`}>{c.packageType}</span>
+                  <span data-field="grossWeight" className={`${READ_CELL} px-2 text-center tabular-nums`}>{c.grossWeight}</span>
+                  <span data-field="volume" className={`${READ_CELL} px-2 text-center tabular-nums`}>{c.volume}</span>
                   {rowMenu(c, i, true)}
                 </div>
               ),

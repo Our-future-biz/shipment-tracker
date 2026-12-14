@@ -146,7 +146,9 @@ const byLabel = new Map(CHARGE_CODES.map((c) => [c.label.toLowerCase(), c.code])
  * key as its code. Anything else - text typed before the catalogue - is kept as it was given.
  */
 export function toChargeCode(value: string): string {
-  const typed = value.trim();
+  // A row stored without its category (a line sent to the API without a type) is read as none, not
+  // a crash of the page that shows it (SAL#31).
+  const typed = typeof value === "string" ? value.trim() : "";
   if (byCode.has(typed)) return typed;
   const lower = typed.toLowerCase();
   return ALIASES[lower] ?? byLabel.get(lower) ?? typed;
@@ -154,7 +156,7 @@ export function toChargeCode(value: string): string {
 
 /** What a category reads as: the label of its code, or the stored text itself. */
 export function chargeLabel(value: string): string {
-  return byCode.get(toChargeCode(value))?.label ?? value;
+  return byCode.get(toChargeCode(value))?.label ?? (typeof value === "string" ? value : "");
 }
 
 const SEA_MODES: readonly ChargeMode[] = ["Sea FCL", "Sea LCL", "Sea Break Bulk"];

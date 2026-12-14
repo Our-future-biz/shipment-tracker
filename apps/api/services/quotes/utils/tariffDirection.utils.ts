@@ -38,6 +38,26 @@ export function tariffUpdateGateMessage(data: unknown): string | null {
   return `${waiting.length === 1 ? "A tariff has" : `${waiting.length} tariffs have`} a new rate — approve it in Pricing, or pick another tariff, before the quote goes out`;
 }
 
+/**
+ * The document a save writes, with the new tariff rates that still wait in it (SAL#10). A save of
+ * the editor's copy takes its tariffUpdates as sent - approving a rate takes it off in the same change
+ * as the lines it prices, and a rate whose lines are gone waits no more - but a rate the stored quote
+ * has, and that the saved lines still wait for (tariffUpdateGateMessage's rule), stays: a document
+ * sent without it would otherwise let a quote priced from a lapsed tariff go out.
+ */
+export function keepWaitingTariffUpdates(incoming: Record<string, unknown>, stored: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(stored.tariffUpdates)) return incoming;
+  const sent = Array.isArray(incoming.tariffUpdates) ? incoming.tariffUpdates : [];
+  const sentRefs = new Set(sent.filter(isPlainObject).map((u) => text(u.oldRef)));
+  const linesOf = (side: unknown) => (Array.isArray(side) ? side.filter(isPlainObject) : []);
+  const buyingRefs = new Set(linesOf(incoming.buyingLines).map((line) => text(line.tariffRef)));
+  const hasRoadLine = [...linesOf(incoming.buyingLines), ...linesOf(incoming.sellingLines)].some((line) => text(line.tariffRef).startsWith("trucking:"));
+  const kept = stored.tariffUpdates
+    .filter(isPlainObject)
+    .filter((u) => !sentRefs.has(text(u.oldRef)) && (u.kind === "road" ? hasRoadLine : buyingRefs.has(text(u.oldRef))));
+  return kept.length ? { ...incoming, tariffUpdates: [...sent, ...kept] } : incoming;
+}
+
 /** Why the quote can't go out for its lines priced in another Trade Direction than it has now; null when none is. */
 export function tariffDirectionGateMessage(data: unknown): string | null {
   if (!isPlainObject(data) || !Array.isArray(data.buyingLines)) return null;

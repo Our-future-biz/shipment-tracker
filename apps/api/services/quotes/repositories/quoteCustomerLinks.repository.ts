@@ -87,7 +87,9 @@ class QuoteCustomerLinksRepository {
     return db.transaction(async (tx) => {
       await takeTurn(tx, `quotes-customer:${companyId}:${customerId}`);
       const copies = await current();
-      return copies ? this.renameCustomer(tx, companyId, customerId, copies) : [];
+      if (!copies) return [];
+      const renamed = await this.renameCustomer(tx, companyId, customerId, copies);
+      return [...new Set([...renamed, ...(await this.renameSupplier(tx, companyId, customerId, copies.name))])];
     });
   }
 
@@ -123,6 +125,33 @@ class QuoteCustomerLinksRepository {
       .update(quoteTable)
       .set({ data: withValues(sql`${quoteTable.data}`, values) })
       .where(and(openQuotes(companyId), eq(quoteTable.customerId, customerId), or(...Object.entries(values).map(([key, value]) => differs(key, value)))))
+      .returning({ id: quoteTable.id });
+    return rows.map((r) => r.id);
+  }
+
+  /**
+   * The customer is also a supplier: the buying lines of open quotes linked to it (supplierCustomerId)
+   * take its current name, in one statement (CDB-2332: a renamed supplier kept its old name on Draft
+   * quotes). A blank name changes nothing. Returns the ids of the quotes changed.
+   */
+  async renameSupplier(writer: Writer, companyId: string, customerId: string, name: string): Promise<string[]> {
+    const supplier = name.trim();
+    if (!supplier) return [];
+    const id = customerId.toLowerCase();
+    const stale = sql`lower(e->>'supplierCustomerId') = ${id} AND e->>'supplier' IS DISTINCT FROM ${supplier}::text`;
+    const rows = await writer
+      .update(quoteTable)
+      .set({
+        data: sql`jsonb_set(${quoteTable.data}, '{buyingLines}', (
+          SELECT jsonb_agg(CASE WHEN ${stale} THEN e || jsonb_build_object('supplier', ${supplier}::text) ELSE e END ORDER BY n)
+          FROM jsonb_array_elements(${quoteTable.data}->'buyingLines') WITH ORDINALITY AS t(e, n)
+        ))`,
+      })
+      .where(and(
+        openQuotes(companyId),
+        sql`jsonb_typeof(${quoteTable.data}->'buyingLines') = 'array'`,
+        sql`EXISTS (SELECT 1 FROM jsonb_array_elements(${quoteTable.data}->'buyingLines') AS t(e) WHERE ${stale})`,
+      ))
       .returning({ id: quoteTable.id });
     return rows.map((r) => r.id);
   }

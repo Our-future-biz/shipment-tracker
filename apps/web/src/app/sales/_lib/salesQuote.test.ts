@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CostLine, SalesQuoteData } from "./types";
 import type { QuoteTotals } from "./salesQuote";
 import { chargeBasis } from "@/lib/chargeBasis";
-import { baseRef, computeCargo, cyAtDestination, cyAtOrigin, cyTermsOf, fxNote, hasReefer, isReeferType, reeferMissing, followStored, followUpLines, quoteProfitIn, quoteFamily, lineRate, revisionRoot, routingMissing, routingNeeds, withLineBasis, withRate, withBasis, basisChangeNote, basisMismatches, basisOffered, basisUnits, computeTotals, isAirQuote, perBasisText, CONTAINER_UNIT, KG_UNIT, WM_UNIT, type SalesQuote, isDraftQuote } from "./salesQuote";
+import { baseRef, computeCargo, fxClause as fxClauseOf, cyAtDestination, cyAtOrigin, cyTermsOf, fxNote, hasReefer, isReeferType, reeferMissing, followStored, followUpLines, quoteProfitIn, quoteFamily, lineRate, revisionRoot, routingMissing, routingNeeds, withLineBasis, withRate, withBasis, basisChangeNote, basisMismatches, basisOffered, basisUnits, computeTotals, isAirQuote, perBasisText, CONTAINER_UNIT, KG_UNIT, WM_UNIT, type SalesQuote, isDraftQuote } from "./salesQuote";
 
 const quote = (quoteNumber: string): SalesQuote => ({ quoteNumber }) as SalesQuote;
 
@@ -519,5 +519,16 @@ describe("isDraftQuote (User Council S20)", () => {
     expect(isDraftQuote({ quoteStatus: "revised" })).toBe(true);
     expect(isDraftQuote({ quoteStatus: "ready_to_send" })).toBe(false);
     expect(isDraftQuote({ quoteStatus: "won" })).toBe(false);
+  });
+});
+
+describe("fxClause (SAL-1297)", () => {
+  const data: SalesQuoteData = { currency: "EUR", sellingLines: [{ type: "THC", description: "THC", currency: "CZK", amount: 5000 }] };
+  const at = (roePct: number) => fxClauseOf(data, { roePct, fixingDate: "2026-12-11" } as QuoteTotals);
+
+  it("names the adjustment with its own sign", () => {
+    expect(at(98)).toContain("ČNB rate of 11.12.2026 (-2 %).");
+    expect(at(102)).toContain("ČNB rate of 11.12.2026 (+2 %).");
+    expect(at(100)).toContain("ČNB rate of 11.12.2026.");
   });
 });

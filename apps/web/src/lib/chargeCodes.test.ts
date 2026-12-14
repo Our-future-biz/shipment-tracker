@@ -63,4 +63,9 @@ describe("toChargeCode / chargeLabel", () => {
     expect(toChargeCode("Ocean freight")).toBe("ocean_freight");
     expect(chargeLabel("handling")).toBe("Handling");
   });
+
+  it("read a category that is missing as none, without failing (SAL#31)", () => {
+    expect(toChargeCode(undefined as unknown as string)).toBe("");
+    expect(chargeLabel(undefined as unknown as string)).toBe("");
+  });
 });

@@ -13,6 +13,7 @@ const repo = vi.hoisted(() => ({
   softDeleteTyped: vi.fn(),
   applyReceivable: vi.fn(),
   entriesOfIssued: vi.fn(),
+  setStatusByNumbers: vi.fn(),
 }));
 vi.mock("../repositories/customerInvoice.repository", () => ({ customerInvoiceRepository: repo }));
 const customers = vi.hoisted(() => ({ requireLive: vi.fn() }));
@@ -248,5 +249,19 @@ describe("the customer's list as Accounts Receivable reads it", () => {
     repo.entriesOfIssued.mockResolvedValue(new Map());
     await invoiceService.statusesOfIssued(COMPANY, [{ invoiceId: INVOICE, number: "2026-117", customerId: CUSTOMER }], { readOnly: true });
     expect(repo.entriesOfIssued).toHaveBeenLastCalledWith(COMPANY, [{ invoiceId: INVOICE, number: "2026-117", customerId: CUSTOMER }], { readOnly: true });
+  });
+});
+
+describe("markCredited", () => {
+  it("changes the credited customer's entries only (CDB-1428)", async () => {
+    repo.setStatusByNumbers.mockResolvedValue(1);
+    expect(await invoiceService.markCredited(COMPANY, ["2026-117"], "Credited", CUSTOMER)).toBe(1);
+    expect(repo.setStatusByNumbers).toHaveBeenLastCalledWith(COMPANY, ["2026-117"], "Credited", CUSTOMER);
+  });
+
+  it("a request queued before the customer was sent still marks the number company-wide", async () => {
+    repo.setStatusByNumbers.mockResolvedValue(2);
+    await invoiceService.markCredited(COMPANY, ["2026-117"], "Cancelled");
+    expect(repo.setStatusByNumbers).toHaveBeenLastCalledWith(COMPANY, ["2026-117"], "Cancelled", undefined);
   });
 });

@@ -258,10 +258,13 @@ function CostClaimFields({ claim, values, set, invoiceOptions, firstInput, decis
           showSearch
           optionFilterProp="label"
           onChange={(v: string) => pickInvoice(v)}
-          notFoundContent={<span className={HINT}>No buying line here has an invoice number yet</span>}
+          notFoundContent={<span className={HINT}>No supplier invoice matches</span>}
         />
         <span className={HINT}>
-          {linked ? (
+          {/* "None" is always on offer, so the list is never empty: with nothing else in it, say why here (SHP-1421). */}
+          {options.length === 1 ? (
+            "No buying line here has an invoice number yet."
+          ) : linked ? (
             <>
               While the claim is open, this invoice&apos;s payment is held on{" "}
               <Link href={apInvoiceHref(linked)} className={LINK} target="_blank">

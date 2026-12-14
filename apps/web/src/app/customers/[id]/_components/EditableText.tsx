@@ -4,8 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Input } from "antd";
 
+// The -mx-1 hands the button back the room its px-1 takes, so it may be that much wider than its box:
+// capped at 100% it was 8 px short of the plain text and wrapped a name that fits (CDB#15).
 const TRIGGER_CLASS = [
-  "inline-block max-w-full bg-transparent border-0 px-1 -mx-1 rounded text-left [overflow-wrap:anywhere]",
+  "inline-block max-w-[calc(100%+0.5rem)] bg-transparent border-0 px-1 -mx-1 rounded text-left [overflow-wrap:anywhere]",
   "cursor-pointer transition-colors hover:bg-slate-100",
 ].join(" ");
 

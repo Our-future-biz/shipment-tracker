@@ -112,7 +112,8 @@ export function QuoteNextSailings({ serviceId, direction, nextSailings, onPick, 
                       {arrivalWords(s, formatDate) && <span className="block text-[11px] text-slate-500">{arrivalWords(s, formatDate)}</span>}
                     </td>
                     <td className={TD}>{s.fill ? <BoxFillChip fill={s.fill} /> : "—"}</td>
-                    <td className={`${TD} tabular-nums ${over ? "font-semibold text-red-600" : ""}`}>{freeWords(s.free)}</td>
+                    {/* The red on a span of its own: on the cell it met TD's text-slate-700, and the slate won (SAL-0615). */}
+                    <td className={`${TD} tabular-nums`}>{over ? <span className="font-semibold text-red-600">{freeWords(s.free)}</span> : freeWords(s.free)}</td>
                   </tr>
                 );
               })}

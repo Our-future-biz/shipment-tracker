@@ -13,7 +13,7 @@ import {
 } from "@ant-design/icons";
 import { useMutation } from "@tanstack/react-query";
 import { useShipmentAttachments, type AttachmentItem } from "@/hooks/useShipmentAttachments";
-import { api, apiFileUrl } from "@/lib/api";
+import { api, apiErrorMessage, apiFileUrl } from "@/lib/api";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { PreviewButton } from "@/components/PreviewButton";
 import { isDangerousShipment } from "@/lib/cargo";
@@ -134,8 +134,10 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
   const [confirmDelete, setConfirmDelete] = useState<AttachmentFile | null>(null);
   const deleteAttachment = useMutation({
     mutationFn: (attachmentId: string) => api.shipments.attachmentDelete(shipment.id, attachmentId),
-    onSuccess: refreshDocuments,
-    onError: (e) => toast.error(e instanceof Error && e.message ? e.message : "Could not delete the document"),
+    onError: (e) => toast.error(apiErrorMessage(e)),
+    // Read again either way: a delete refused as "Attachment not found" means the file is already gone (someone
+    // else removed it), and the list kept showing it (SHP-1927).
+    onSettled: () => refreshDocuments(),
   });
 
   // Saves the given lines: Add to list on one line, or Add to list all on every waiting one.

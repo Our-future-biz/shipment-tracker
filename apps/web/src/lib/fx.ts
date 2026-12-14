@@ -12,8 +12,12 @@ import { ratesReadState, useFxRatesToday } from "@/hooks/useFx";
 /** CZK per 1 unit of a currency; CZK itself is 1, a currency without a rate is absent (never 1). */
 export type Rates = Record<string, number>;
 
-/** Converts between currencies through CZK; null when either side has no rate. */
+/**
+ * Converts between currencies through CZK; null when either side has no rate. An amount already in
+ * the target currency needs no rate: it stays as it is even when no rates are in (CDB-1329).
+ */
 export function convert(amount: number, from: string, to: string, rates: Rates): number | null {
+  if ((from || "CZK") === (to || "CZK")) return amount;
   const f = !from || from === "CZK" ? 1 : rates[from];
   const t = !to || to === "CZK" ? 1 : rates[to];
   if (!f || !t) return null;

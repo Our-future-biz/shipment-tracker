@@ -284,6 +284,15 @@ describe("create", () => {
     expect(salesQuoteGet).toHaveBeenCalledWith({ quoteNumber: REF });
   });
 
+  it("leaves a superadmin's task in another company to nobody, and gives a superadmin of the company theirs (SAL#25)", async () => {
+    const visiting: Actor = { userID: randomUUID(), companyID: martin.companyID, role: "superadmin" };
+    const created = await followupTaskService.create(visiting, { type: "Call" });
+    expect(handedOver()[0]).toMatchObject({ assigneeUserId: null, createdBy: visiting.userID });
+    expect(created).toMatchObject({ assigneeUserId: null, assigneeName: "" });
+    await followupTaskService.create({ ...martin, role: "superadmin" }, { type: "Call" });
+    expect(handedOver()[1]).toMatchObject({ assigneeUserId: U_MARTIN });
+  });
+
   it("assigns the task to nobody when the request says so", async () => {
     const created = await followupTaskService.create(martin, { type: "Call", assigneeUserId: null });
     expect(handedOver()[0]).toMatchObject({ assigneeUserId: null });

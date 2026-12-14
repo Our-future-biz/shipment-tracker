@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COMBINING_MARKS, FINAL_SIGMA, FOLD_FROM, FOLD_TO, SIGMA, escapeLike, foldDiacritics, searchTokens } from "../../utils/quoteSearch.utils";
+import { COMBINING_MARKS, FINAL_SIGMA, FOLD_FROM, FOLD_TO, SIGMA, escapeLike, foldDiacritics, isJobNumberWord, searchTokens, unescapeLike } from "../../utils/quoteSearch.utils";
 
 describe("the fold constants", () => {
   it("pair every letter with a stroke with one plain ASCII letter", () => {
@@ -104,5 +104,19 @@ describe("searchTokens", () => {
     // The cut must not leave half an escape at the end: Postgres refuses such a pattern.
     expect(searchTokens(`${"x".repeat(49)}%%`)).toEqual([`${"x".repeat(49)}\\%`]);
     expect(searchTokens(`${"x".repeat(49)}😀😀`)).toEqual([`${"x".repeat(49)}😀`]);
+  });
+});
+
+describe("the search words asked of the shipments service (SAL#4)", () => {
+  it("are the words a job number can contain, without their LIKE escapes", () => {
+    const [job, name, short] = searchTokens("CZAIR00000114 Škoda 12");
+    expect(isJobNumberWord(job)).toBe(true);
+    expect(unescapeLike(job)).toBe("czair00000114");
+    expect(isJobNumberWord(name)).toBe(false);
+    expect(isJobNumberWord(short)).toBe(false);
+  });
+
+  it("undo exactly what escapeLike adds", () => {
+    expect(unescapeLike(escapeLike("a_1%\\b"))).toBe("a_1%\\b");
   });
 });

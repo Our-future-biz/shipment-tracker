@@ -101,11 +101,13 @@ export function FinanceTab({ customerId, onSelectTab }: FinanceTabProps) {
                     message="This customer has more invoices than can be read at once: the figures and the list below may leave some out."
                   />
                 )}
-                {summary.unconverted.length > 0 && (
+                {/* Not while the rates are still loading: every invoice in another currency is "unconverted"
+                    until they are in, so the warning showed under the spinner (CDB#21). */}
+                {!ratesLoading && summary.unconverted.length > 0 && (
                   <Alert
                     type="warning"
                     showIcon
-                    message={unconvertedReason(summary.unconverted, ratesError)}
+                    message={unconvertedReason(summary.unconverted, ratesError, { currency, rates })}
                     description={`${summary.unconverted.map((u) => fmtMoney(u.amount, u.currency)).join(" + ")} is left out of the totals below.`}
                   />
                 )}

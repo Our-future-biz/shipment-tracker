@@ -634,6 +634,10 @@ describe("newQuote", () => {
     expect(newQuote(ctx).entry).toEqual({ kind: "status", status: "draft", at: "2026-10-10T10:00:00.000Z", user: "martin@forwarder.cz", userId: "user-1" });
   });
 
+  it("mirrors a win probability of 0 for a Replaced quote (SAL#27)", () => {
+    expect(mirrorOf({ ...newQuote(ctx).state, status: "replaced" }).set).toMatchObject({ quoteStatus: "replaced", winProbability: 0 });
+  });
+
   it("mirrors into the keys the document of a new quote always had", () => {
     expect(mirrorOf(newQuote(ctx).state).set).toEqual({ quoteStatus: "draft", winProbability: 10, salesOwner: "martin@forwarder.cz" });
   });

@@ -81,8 +81,11 @@ class CustomerInvoiceRepository extends TenantRepository<typeof customerInvoiceT
     });
   }
 
-  /** Sets the status of the company's live entries with these invoice numbers; returns how many changed. */
-  async setStatusByNumbers(companyId: string, invoiceNumbers: string[], status: InvoiceStatus): Promise<number> {
+  /**
+   * Sets the status of the company's live entries with these invoice numbers, of `customerId` alone when it is given
+   * (another customer may have typed an entry with the same number); returns how many changed.
+   */
+  async setStatusByNumbers(companyId: string, invoiceNumbers: string[], status: InvoiceStatus, customerId?: string): Promise<number> {
     if (!invoiceNumbers.length) return 0;
     const rows = await this.db
       .update(customerInvoiceTable)
@@ -90,6 +93,7 @@ class CustomerInvoiceRepository extends TenantRepository<typeof customerInvoiceT
       .where(and(
         eq(customerInvoiceTable.companyId, companyId),
         inArray(customerInvoiceTable.invoiceNumber, invoiceNumbers),
+        customerId ? eq(customerInvoiceTable.customerId, customerId) : undefined,
         isNull(customerInvoiceTable.deletedAt),
       ))
       .returning({ id: customerInvoiceTable.id });

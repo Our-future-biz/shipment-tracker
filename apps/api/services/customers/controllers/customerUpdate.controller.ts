@@ -1,5 +1,5 @@
 import { api } from "encore.dev/api";
-import type { MaxLen, Min, MinLen } from "encore.dev/validate";
+import type { Max, MaxLen, Min, MinLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { customerService } from "../services/customer.service";
 import type { CustomerItem, CustomerLabel, CustomerLanguage, CustomerRole, CustomerStatus, RiskLevelOverride } from "../interfaces/interfaces";
@@ -16,7 +16,8 @@ interface CustomerUpdateRequest {
   /** A user of the company, or null for no owner. The owner's name is looked up from the user. */
   salesOwnerUserId?: string | null;
   label?: CustomerLabel;
-  creditLimit?: number & Min<0>;
+  /** At most what the column's numeric(14,2) holds: a bigger one is refused here, not by the database as a 500 (CDB#22). */
+  creditLimit?: number & Min<0> & Max<999999999999.99>;
   currency?: string & MaxLen<3>;
   /** The whole set (at most 2), replacing the current one; [] for none. */
   secondaryCurrencies?: (string & MaxLen<3>)[];

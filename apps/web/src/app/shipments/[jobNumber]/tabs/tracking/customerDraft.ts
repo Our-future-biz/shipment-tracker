@@ -145,13 +145,31 @@ export function draftValues(
   };
 }
 
-/** The wording with its placeholders filled in; a line left with nothing to say loses its stray marks ("Dear ,", "sailing: ."). */
+// Where a placeholder had nothing to fill in, while the stray marks around it are cleaned up.
+const EMPTY = "\u0000";
+
+/**
+ * The wording with its placeholders filled in; a line left with nothing to say loses its stray marks ("Dear ,",
+ * "sailing: .", and "due to arrive on ." with no ETA: "due to arrive." - SHP-1802).
+ */
 export function fillDraft(text: DraftText, values: DraftValues): DraftText {
-  const fill = (s: string) => s.replace(/\{(\w+)\}/g, (whole, key: string) => (key in values ? values[key as keyof DraftValues] : whole));
+  const fill = (s: string) => s.replace(/\{(\w+)\}/g, (whole, key: string) => (key in values ? values[key as keyof DraftValues] || EMPTY : whole));
+  // An empty placeholder before "." or ",": it goes, with a word that led up to it ("on", "to", "na") or a colon.
+  const tidy = (s: string) => s.replace(/(?: (?:on|to|na)| *:)? *\u0000+ *(?=[.,])/g, "").replace(/\u0000/g, "");
   return {
-    subject: fill(text.subject).replace(/ · $/, "").trim(),
-    message: fill(text.message).replace(/ +,/g, ",").replace(/: +\./g, ".").replace(/\n{3,}/g, "\n\n"),
+    subject: tidy(fill(text.subject)).replace(/ · $/, "").trim(),
+    message: tidy(fill(text.message)).replace(/ +,/g, ",").replace(/: +\./g, ".").replace(/\n{3,}/g, "\n\n"),
   };
+}
+
+/**
+ * Why a notice cannot be marked as told yet: an arrival notice or an ETA change with no ETA, a delivery advice
+ * with no planned delivery, would tell the customer no date at all (SHP-1802). Null when nothing is missing.
+ */
+export function missingDateOf(kind: NoticeKindValue, values: Pick<DraftValues, "eta" | "delivery">): string | null {
+  if ((kind === "arrival_notice" || kind === "eta_change") && !values.eta.trim()) return "This job has no ETA yet, so the notice gives the customer no arrival date. Add the ETA in Shipment Details first.";
+  if (kind === "delivery_advice" && !values.delivery.trim()) return "This job has no planned delivery date yet, so the notice gives the customer no date. Add it in Shipment Details first.";
+  return null;
 }
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

@@ -1990,7 +1990,8 @@ export function ShipmentDetailContent() {
                     profit: <RoRow key="profit" label="Profit" value={amount(costs.totals.sellTotal - costs.totals.buyTotal)} />,
                     quoteValidity: <RoRow key="quoteValidity" label="Quote Validity" value={validUntil && formatDate(validUntil)} />,
                     validityStatus: <RoRow key="validityStatus" label="Validity Status" value={validity} />,
-                    salesPerson: <RoRow key="salesPerson" label="Sales Person" value={costsQuote?.ownerName} />,
+                    // The quote's owner is kept by e-mail: shown by name, as the Shipment Overview does (SHP-0644).
+                    salesPerson: <PersonRoRow key="salesPerson" label="Sales Person" value={costsQuote?.ownerName} />,
                   };
                   const allKeys = [...QUOTE_L, ...QUOTE_R].map((f) => f.key);
                   const shown = new Set(visibleCardKeys("quote", allKeys));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TrackingTaxDate } from "@/hooks/useShipmentTracking";
-import { clockStatus, composePlace, customerStateName, customerStates, detentionLineOn, freeTimeWords, mayLieAhead, mayRecordKind, movedDaysLabel, noticeKindOfMoved, noticeWords, readFactWords, taxDateParts } from "./trackingText";
+import { clockStatus, composePlace, customerStateName, customerStates, detentionLineOn, freeTimeWords, mayLieAhead, mayRecordKind, movedDaysLabel, nothingPlanned, noticeKindOfMoved, noticeWords, readFactWords, taxDateParts } from "./trackingText";
 
 describe("a moved date's mark", () => {
   it("is signed", () => {
@@ -181,5 +181,23 @@ describe("an event's place", () => {
 
   it("never exceeds what the server keeps", () => {
     expect(composePlace("x".repeat(150), "y".repeat(150))).toHaveLength(200);
+  });
+});
+
+describe("the Timeline's Nothing planned yet (SHP-1482)", () => {
+  const row = (key: string, over: Partial<{ planned: string | null; actual: string | null; detail: string }> = {}) => ({ key, planned: null, actual: null, detail: "", ...over });
+
+  it("shows on a new job whose only detail is the customs status", () => {
+    expect(nothingPlanned([row("departed"), row("customs", { detail: "Waiting For Commercial Paperwork" }), row("arrived")])).toBe(true);
+  });
+
+  it("does not show once a date is planned or happened", () => {
+    expect(nothingPlanned([row("departed", { planned: "2026-12-20" }), row("customs", { detail: "Waiting For Commercial Paperwork" })])).toBe(false);
+    expect(nothingPlanned([row("departed", { actual: "2026-12-10" })])).toBe(false);
+    expect(nothingPlanned([row("customs", { planned: "2026-12-20", detail: "Urgent" })])).toBe(false);
+  });
+
+  it("does not show while another row has a detail of its own", () => {
+    expect(nothingPlanned([row("vessel", { detail: "MSC ANNA 123E" })])).toBe(false);
   });
 });

@@ -930,6 +930,12 @@ class SupplierInvoiceService {
     return (await this.invoicesOfShipment(companyId, shipmentId)).filter((h) => !!h.paidOn).map((h) => h.invoiceNumber);
   }
 
+  /** Of these ids, those of the company's live supplier invoices (lower case): a claim on costs names one of them (SHP-2375). */
+  async liveInvoiceIds(companyId: string, ids: string[]): Promise<string[]> {
+    const wanted = [...new Set(ids.filter(isUuid).map((id) => id.toLowerCase()))];
+    return [...(await repo.liveIds(companyId, wanted))].map((id) => id.toLowerCase());
+  }
+
   /**
    * Before a deleted job's lines go (the shipment-deleted subscription): they leave their invoices as deleted lines
    * do, so an approved invoice that now bills less waits to be approved again. The delete is refused while an

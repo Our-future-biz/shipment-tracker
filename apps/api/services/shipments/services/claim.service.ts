@@ -1,5 +1,6 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
+import { invoicing } from "~encore/clients";
 import { isRealYmd } from "../../../lib/businessDate";
 import { companyUsers, userEmailOf } from "../../../lib/companyUsers";
 import { iso } from "../../../lib/db/serialize";
@@ -65,6 +66,8 @@ export const CLAIM_DELETE_REFUSAL = "Only a manager can delete a claim";
 export const COST_ONLY_REFUSAL = "Only a claim on costs has a supplier invoice";
 export const CARGO_ONLY_REFUSAL = "Only a claim on the shipment has an owner, an insurer's notice or a settled amount";
 export const OWNER_NOT_A_USER = "The owner must be an active user of the company";
+export const SUPPLIER_INVOICE_UNKNOWN = "The supplier invoice is not one of your company's: pick it from the list";
+export const SUPPLIER_INVOICES_NOT_KNOWN = "The supplier invoices could not be read just now, so the one picked can't be checked: try again in a moment";
 export const OWNERS_NOT_KNOWN = "The company's users could not be read just now, so the owner can't be checked: try again in a moment";
 export const CLAIM_CHANGED_MEANWHILE = "This claim was changed meanwhile: open it again and save once more";
 
@@ -212,6 +215,23 @@ function checkKind(kind: ClaimKind, parts: ReturnType<typeof split>): void {
   if (kind === "cost" && fillsCargoFields({ ...parts.cargo, ownerUserId: parts.ownerUserId })) throw APIError.invalidArgument(CARGO_ONLY_REFUSAL);
 }
 
+/**
+ * The supplier invoice a claim on costs names is a live one of the company, not just any id of the right form
+ * (SHP-2375). Only a newly named one is asked about: one the claim names already stays named even when it is gone
+ * (merged on linking a supplier), so its other fields can still be saved.
+ */
+async function assertSupplierInvoice(companyId: string, supplierInvoiceId: string | null | undefined, named?: string | null): Promise<void> {
+  if (!supplierInvoiceId || supplierInvoiceId === (named ?? "").toLowerCase()) return;
+  let live: string[];
+  try {
+    ({ ids: live } = await invoicing._internalLiveSupplierInvoices({ ids: [supplierInvoiceId] }));
+  } catch (err) {
+    log.warn(err, "whether the supplier invoice of a claim is the company's could not be read", { companyId });
+    throw APIError.unavailable(SUPPLIER_INVOICES_NOT_KNOWN);
+  }
+  if (!live.includes(supplierInvoiceId)) throw APIError.invalidArgument(SUPPLIER_INVOICE_UNKNOWN);
+}
+
 /** The owner a cargo claim is given: an active user of the company by id ("" for nobody), kept with their e-mail. */
 async function ownerOf(ownerUserId: string): Promise<Pick<ClaimFields, "ownerUserId" | "ownerName">> {
   const id = ownerUserId.trim().toLowerCase();
@@ -320,6 +340,7 @@ class ClaimService {
     // A claim can only be raised on one of the company's own live shipments; a cargo claim by the job's people or a manager.
     const shipment = await liveShipment(shipmentId, actor.companyID);
     await assertMayEdit(kind, shipment, actor);
+    await assertSupplierInvoice(actor.companyID, parts.columns.supplierInvoiceId);
     const status = (parts.status ?? "open") as AnyClaimStatus;
     // A new cargo claim is looked after by whoever raised it, unless somebody is named. When who
     // raised it can't be read it is nobody's: an owner can be named afterwards.
@@ -353,6 +374,7 @@ class ClaimService {
     // The stored claim's kind decides the door - and its owner as stored: whoever is named it now may change it.
     await assertMayEdit(existing.kind, shipment, actor, existing);
     checkKind(existing.kind, parts);
+    await assertSupplierInvoice(actor.companyID, parts.columns.supplierInvoiceId, existing.supplierInvoiceId);
     const owner = existing.kind === "cargo" && parts.ownerUserId !== undefined ? await ownerOf(parts.ownerUserId) : {};
     const status = parts.status as AnyClaimStatus | undefined;
     const data: ClaimFields = { ...parts.text, ...parts.columns, ...owner, ...(status !== undefined ? { status } : {}) };

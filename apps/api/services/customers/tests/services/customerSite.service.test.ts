@@ -96,6 +96,15 @@ describe("adding a site", () => {
     });
   });
 
+  it("says another customer has the registration number, not that a default was made, when the country clashes (CDB#27)", async () => {
+    customers.getByIdForCompany.mockResolvedValue({ id: "c1" });
+    addresses.createWithSeat.mockRejectedValueOnce(Object.assign(new Error("Failed query"), { cause: { code: "23505", constraint: "customer_company_country_ico_unique" } }));
+    await expect(customerSiteService.create(COMPANY, "c1", { label: "Seat", postcode: "1010", country: "AT" })).rejects.toMatchObject({
+      code: "already_exists",
+      message: "Another customer in that country has the same registration number",
+    });
+  });
+
   it("used for loading only is a Pickup address", async () => {
     customers.getByIdForCompany.mockResolvedValue({ id: "c1" });
     addresses.createWithSeat.mockResolvedValue(addressRow({ types: ["Pickup"] }));

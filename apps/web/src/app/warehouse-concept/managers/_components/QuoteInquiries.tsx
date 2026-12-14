@@ -25,6 +25,11 @@ const CELL = `${TD} !px-4 !py-3 !align-top`;
 
 type Answering = { key: string; approve: boolean };
 
+// The most extra handling per piece the server takes (its MAX_PRICE_PER_PIECE). The field has no
+// max of its own: antd's max trimmed 100001 to 100000 when the field was left, so Save approval sent
+// a price nobody typed (SAL#11). A price over it is refused here, with the reason, instead.
+const MAX_PRICE_PER_PIECE = 100000;
+
 function AnswerPill({ i }: { i: WarehouseInquiryItem["inquiry"] }) {
   if (i.status === "approved")
     return <Pill tone="green">Approved · EUR {nf(i.priceEurPerPiece ?? 0, 2)} per piece</Pill>;
@@ -54,6 +59,8 @@ export function QuoteInquiries() {
         setAnswering(null);
       })
       .catch((e) => toast.error(errorMessage(e, "Could not save the answer")));
+
+  const priceTooHigh = price !== null && price > MAX_PRICE_PER_PIECE;
 
   const empty = isError ? "Could not load the inquiries." : isLoading ? "Loading…" : view === "waiting" ? "Nothing waiting for the warehouse." : "No answers in the last 30 days.";
 
@@ -156,15 +163,19 @@ export function QuoteInquiries() {
                               <DecimalInput
                                 autoFocus
                                 min={0}
-                                max={100000}
                                 precision={2}
+                                status={priceTooHigh ? "error" : undefined}
                                 value={price}
                                 onChange={(v) => setPrice(v)}
                                 aria-label="Extra handling per piece in EUR"
                                 className="!w-[180px]"
                                 placeholder="e.g. 650"
                               />
-                              {price !== null && <span className={`ml-2 ${HINT}`}>= EUR {nf(price * i.pieces, 2)} for {i.pieces} colli</span>}
+                              {priceTooHigh ? (
+                                <span className={`ml-2 ${HINT} !text-red-600`}>At most EUR {nf(MAX_PRICE_PER_PIECE, 2)} per piece</span>
+                              ) : (
+                                price !== null && <span className={`ml-2 ${HINT}`}>= EUR {nf(price * i.pieces, 2)} for {i.pieces} colli</span>
+                              )}
                             </label>
                             <label className="block flex-1 min-w-[240px]">
                               <span className={`block ${LABEL_TEXT} mb-1`}>Comment for Sales (optional)</span>
@@ -180,7 +191,7 @@ export function QuoteInquiries() {
                             <div className="flex gap-2">
                               <button
                                 type="button"
-                                disabled={price === null || decide.isPending}
+                                disabled={price === null || priceTooHigh || decide.isPending}
                                 onClick={() => save(x, true)}
                                 className={BTN_PRIMARY}
                               >

@@ -13,7 +13,7 @@ import { serviceTypeLabel } from "../_lib/types";
 import { HINT, TD, TH } from "@/styles/ui";
 
 // Sales Settings → Guardrails (Council Outlay 6): the margin floor of each freight mode, a minimum %
-// and a minimum CZK (per container for Sea FCL and Rail), judged on the whole quote. A quote below
+// and a minimum CZK (per container for Sea FCL), judged on the whole quote. A quote below
 // its floor can't be sent, or Won without being sent, until a manager approves its margin. Road's
 // floor is Trucking's and is shown here only. Everybody sees the floors; those who manage Sales
 // change them.

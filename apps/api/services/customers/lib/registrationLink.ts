@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { businessDay } from "../../../lib/businessDate";
 
 // A company's link to register itself: 32 random bytes in the URL, only their SHA-256 stored. Pure, so it
 // is unit-tested.
@@ -51,7 +52,8 @@ export function termsUrlOf(text: string): string | null {
 
 /** The note filed under the company once it is approved. */
 export function termsNote(r: { contactFirstName: string; contactLastName: string; termsName: string; termsUrl: string; termsAcceptedAt: Date }): string {
-  return `Registered through a registration link. ${r.contactFirstName} ${r.contactLastName} accepted "${r.termsName}" (${r.termsUrl}) on ${r.termsAcceptedAt.toISOString().slice(0, 10)}.`;
+  // The day is Prague's, not UTC's: terms accepted at 00:30 on 14 December read "on 2026-12-14" (CDB#13).
+  return `Registered through a registration link. ${r.contactFirstName} ${r.contactLastName} accepted "${r.termsName}" (${r.termsUrl}) on ${businessDay(r.termsAcceptedAt)}.`;
 }
 
 // How many registry look-ups one link may make in a rolling hour: a form needs a few, and the link is public.

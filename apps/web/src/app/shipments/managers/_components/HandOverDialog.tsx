@@ -165,7 +165,7 @@ function Dialog({ jobs, people, note, title: named, onClose, onDone, coverOnly =
               </table>
             </div>
           )}
-          {result.changed > 0 && <div className={HINT}>The hand-over and its reason are in each job&apos;s history; whoever now covers a job is told under the bell.</div>}
+          {result.changed > 0 && <div className={HINT}>The hand-over and its reason are in each job&apos;s history; whoever now covers a job with open to-dos is told under the bell.</div>}
         </div>
       </Modal>
     );

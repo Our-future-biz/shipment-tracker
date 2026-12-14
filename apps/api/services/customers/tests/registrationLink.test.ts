@@ -48,4 +48,10 @@ describe("the terms", () => {
       'Registered through a registration link. Jan Novák accepted "Austromar Terms and Conditions" (https://a.cz/t) on 2026-11-09.',
     );
   });
+
+  it("dates the accepted terms by the Prague day, not the UTC one (CDB#13)", () => {
+    // 00:30 on 14 December in Prague is still 13 December in UTC.
+    const note = termsNote({ contactFirstName: "Jan", contactLastName: "Novák", termsName: "Terms", termsUrl: "https://a.cz/t", termsAcceptedAt: new Date("2026-12-13T23:30:00Z") });
+    expect(note).toContain("on 2026-12-14.");
+  });
 });

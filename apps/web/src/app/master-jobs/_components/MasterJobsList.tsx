@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { DatePicker, Tooltip } from "antd";
@@ -118,6 +118,20 @@ export function MasterJobsList({ masterJobs, isLoading, isError, creating, onCre
     else params.delete(key);
     const qs = params.toString();
     router.replace(qs ? `/master-jobs?${qs}` : "/master-jobs", { scroll: false });
+  };
+
+  // "Clear filters" starts the ETD picker afresh: a range typed in it, with the cursor still there, was otherwise
+  // handed in by the picker as it lost focus, after the clear, and the filter came back (SHP-2605). A change from a
+  // picker that was cleared away is not taken.
+  const pickerGeneration = useRef(0);
+  const [picker, setPicker] = useState(0);
+  const clearFilters = () => {
+    pickerGeneration.current += 1;
+    setPicker(pickerGeneration.current);
+    // The box empties too: a search pasted in one go was typed over the empty address, so the cleared
+    // (empty) address brought it back (found checking SHP-2605).
+    setTyped({ over: "", text: "" });
+    router.replace("/master-jobs", { scroll: false });
   };
 
   const openHref = (id: string) => {
@@ -260,19 +274,21 @@ export function MasterJobsList({ masterJobs, isLoading, isError, creating, onCre
       filters={
         <>
           <DatePicker.RangePicker
+            key={picker}
             className="w-56"
             placeholder={["ETD from", "ETD to"]}
             format="DD.MM.YYYY"
             aria-label="ETD"
             value={etdFrom || etdTo ? [etdFrom ? dayjs(etdFrom) : null, etdTo ? dayjs(etdTo) : null] : null}
-            onChange={(range) =>
+            onChange={(range) => {
+              if (picker !== pickerGeneration.current) return;
               setFilter(
                 "etd",
                 range && (range[0] || range[1])
                   ? `${range[0]?.format("YYYY-MM-DD") ?? ""},${range[1]?.format("YYYY-MM-DD") ?? ""}`
                   : "",
-              )
-            }
+              );
+            }}
           />
           {/* A square button, as on Invoicing, so setting a filter keeps the bar on one row. */}
           {filtered && (
@@ -280,7 +296,7 @@ export function MasterJobsList({ masterJobs, isLoading, isError, creating, onCre
               <button
                 type="button"
                 aria-label="Clear filters"
-                onClick={() => router.replace("/master-jobs", { scroll: false })}
+                onClick={clearFilters}
                 className={TOOLBAR_BUTTON_CLASS}
               >
                 <ClearOutlined />

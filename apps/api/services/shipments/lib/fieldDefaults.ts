@@ -121,6 +121,12 @@ export function actionStamp(actor: string, at: Date): string {
 // A cancelled shipment stays in the grid but drops out of every count, deadline and warning.
 export const CANCELLED_STATUS = "Cancelled Shipment";
 
+/** Whether a job's status is Cancelled Shipment. */
+export const isCancelledStatus = (status: string | null | undefined): boolean => (status ?? "").trim() === CANCELLED_STATUS;
+
+// A cancelled job's cargo and House B/L are not released: nobody ships on it (SHP-2326).
+export const CANCELLED_RELEASE = "This shipment is cancelled: nothing is released on it";
+
 // Why a job is cancelled (Council Outlay 11, D22): the write that cancels it says so - by a person
 // or by the app. Changing the reason of a job already cancelled, or un-cancelling one, asks nothing
 // (the reason stays on record).

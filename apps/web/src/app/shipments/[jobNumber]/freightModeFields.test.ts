@@ -42,6 +42,13 @@ describe("a job page's rows by freight mode (user council O17)", () => {
     expect(shown.some((f) => f.key === "containerNumber")).toBe(false);
   });
 
+  it("leave an empty Seal Number out of an air job, as the container's number and type (SHP-2157)", () => {
+    const rows = [{ key: "sealNumber", label: "Seal Number", ro: true }];
+    expect(fieldsForMode(rows, "Air Freight", none)).toEqual([]);
+    expect(fieldsForMode(rows, "Air Freight", (k) => (k === "sealNumber" ? "S123" : ""))).toHaveLength(1);
+    expect(fieldsForMode(rows, "Sea Freight", none)).toHaveLength(1);
+  });
+
   it("keep a row's other settings (read-only, highlight) under its air name", () => {
     const rows = [{ key: "masterBolType", label: "Master BoL Type", ro: true, highlight: true }];
     expect(fieldsForMode(rows, "Air Freight", none)).toEqual([{ key: "masterBolType", label: "MAWB Type", ro: true, highlight: true }]);

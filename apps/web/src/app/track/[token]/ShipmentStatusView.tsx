@@ -32,36 +32,40 @@ function Row({ m, today }: { m: interfaces.PublicMilestone; today: string }) {
   return (
     <li className="flex items-start gap-3 px-4 py-3">
       <span aria-hidden className={`mt-1 size-3 shrink-0 rounded-full border-2 ${DOT[m.state]}`} />
-      <div className="min-w-0 flex-1">
-        <div className="font-medium text-slate-900">
-          <Bi text={stepText(m.label)} />
+      {/* On a phone the date goes under the step, not beside it: two languages beside each other left the step's
+          name and state a narrow column broken word by word (SHP-1770). From sm up, the date sits on the right. */}
+      <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-start sm:gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="font-medium text-slate-900">
+            <Bi text={stepText(m.label)} />
+          </div>
+          {/* Printed beside the dot, so a phone shows it too, in the words the staff's customer-view preview uses
+              (User Council E2): never "late", and "Still to come" for a step with no planned day yet (Q15). */}
+          <div className={`text-[12px] font-medium ${STATE_TEXT[m.state]}`}>
+            <Bi text={stateText(m.state, !!m.planned, passed)} />
+          </div>
+          {m.place && <div className={HINT}>{m.place}</div>}
+          {m.detail && <div className={HINT}>{m.detail}</div>}
         </div>
-        {/* Printed beside the dot, so a phone shows it too, in the words the staff's customer-view preview uses
-            (User Council E2): never "late", and "Still to come" for a step with no planned day yet (Q15). */}
-        <div className={`text-[12px] font-medium ${STATE_TEXT[m.state]}`}>
-          <Bi text={stateText(m.state, !!m.planned, passed)} />
+        <div className="text-[13px] tabular-nums sm:max-w-[50%] sm:shrink-0 sm:text-right">
+          {m.actual ? (
+            <span className="font-medium text-slate-900">{formatDate(m.actual)}</span>
+          ) : m.planned && passed ? (
+            <span className="text-slate-700">{formatDate(m.planned)}</span>
+          ) : m.planned ? (
+            <span className="text-slate-700">
+              <Bi text={TEXT.planned} /> {formatDate(m.planned)}
+              {/* on a phone its own line, so the step's name keeps its room */}
+              {m.state === "unconfirmed" && (
+                <span className="block">
+                  <Bi text={TEXT.notConfirmed} />
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className={EMPTY}>—</span>
+          )}
         </div>
-        {m.place && <div className={HINT}>{m.place}</div>}
-        {m.detail && <div className={HINT}>{m.detail}</div>}
-      </div>
-      <div className="shrink-0 text-right text-[13px] tabular-nums">
-        {m.actual ? (
-          <span className="font-medium text-slate-900">{formatDate(m.actual)}</span>
-        ) : m.planned && passed ? (
-          <span className="text-slate-700">{formatDate(m.planned)}</span>
-        ) : m.planned ? (
-          <span className="text-slate-700">
-            <Bi text={TEXT.planned} /> {formatDate(m.planned)}
-            {/* on a phone its own line, so the step's name keeps its room */}
-            {m.state === "unconfirmed" && (
-              <span className="block">
-                <Bi text={TEXT.notConfirmed} />
-              </span>
-            )}
-          </span>
-        ) : (
-          <span className={EMPTY}>—</span>
-        )}
       </div>
     </li>
   );

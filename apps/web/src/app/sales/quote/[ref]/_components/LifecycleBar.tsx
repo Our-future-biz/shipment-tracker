@@ -83,8 +83,9 @@ export function LifecycleBar({ quote, sendBlocked, validityWarning, onChange, hr
     return key === "draft" || visited.has(key);
   };
   // A quote that expired by its date is still stored as Quoted or Feedback, with that status's
-  // probability; what is shown goes with the status that is shown.
-  const winProb = (current === quote.status ? data.winProbability : undefined) ?? def?.winProbability ?? 0;
+  // probability; what is shown goes with the status that is shown. A Replaced quote is out of play -
+  // its revision is - whatever an older document stored for the status it was revised from (SAL#27).
+  const winProb = current === "replaced" ? 0 : ((current === quote.status ? data.winProbability : undefined) ?? def?.winProbability ?? 0);
   // What the server lets the quote be set to now, in its order. Revised is not among them here: a
   // revision is a new quote, made only when the user clicks Revise in the quote's toolbar.
   const targets = quote.allowedTransitions.flatMap((key) => (key === "revised" ? [] : (SETTABLE_QUOTE_STATUSES.find((status) => status === key) ?? [])));

@@ -93,14 +93,15 @@ export function ApprovalChatDrawer({ threadId, onClose }: ApprovalChatDrawerProp
             {chat.messages.length === 0 && <span className={HINT}>No messages yet.</span>}
             {chat.messages.map((m) =>
               m.isSystem ? (
-                <div key={m.id} className="text-center text-[12px] text-slate-500">
+                // A long word (a link, a pasted reference) breaks inside the bubble instead of running out of it (CDB#20).
+                <div key={m.id} className="text-center text-[12px] text-slate-500 [overflow-wrap:anywhere]">
                   {m.text}
                   <span className="block text-[11px] text-slate-400 tabular-nums">{formatDateTime(m.at)}</span>
                 </div>
               ) : (
                 <div key={m.id} className={`max-w-[85%] rounded-lg px-3 py-2 text-[13px] ${m.mine ? "self-end bg-indigo-50" : "self-start bg-slate-100"}`}>
                   <div className="text-[11px] font-semibold text-slate-600">{m.author || "A colleague"}</div>
-                  <div className="whitespace-pre-wrap text-slate-900">{m.text}</div>
+                  <div className="whitespace-pre-wrap text-slate-900 [overflow-wrap:anywhere]">{m.text}</div>
                   <div className="text-[11px] text-slate-400 tabular-nums">{formatDateTime(m.at)}</div>
                 </div>
               ),
