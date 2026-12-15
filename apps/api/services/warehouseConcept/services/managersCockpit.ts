@@ -9,7 +9,7 @@ import { DEFAULT_FREE_DAYS, dayNo, pragueDate } from "./storage";
 import { customsClock, customsRegime, type CustomsClockInfo } from "./warehouseStockCustoms";
 import { isTripSource } from "./tripSource";
 import { FLOOR_WRITE_LOST_EVENT } from "./correction";
-import { CUSTOMS_GATE, customsHolds } from "./overrideCustoms";
+import { CUSTOMS_GATE, customsHolds, transitPassesCustoms } from "./overrideCustoms";
 import {
   ARRIVED_NOT_RECEIVED_ATTENTION_HOURS,
   ARRIVED_NOT_RECEIVED_URGENT_HOURS,
@@ -281,7 +281,8 @@ export function recordSignals(m: Item, today: string, now: Date, ctx: RecordCont
     out.push(attention(`Ready for release, no pick-up booked · ${left}`, 400));
   }
   const underCustoms = m.visit === "výdej" && !isDomestic(m.handling) && m.customsStatus !== CUSTOMS_CLEARED;
-  if (underCustoms && !m.impRelease && !m.gateOut && (!m.mrn.trim() || m.mrn.trim() === "—")) {
+  // T1 cargo leaving under its departure MRN waits for no arrival MRN, as in the Gate Log (needsAttention; WHC-1253).
+  if (underCustoms && !m.impRelease && !m.gateOut && (!m.mrn.trim() || m.mrn.trim() === "—") && !transitPassesCustoms(m)) {
     const asked = lastEvent(m, "mrnRequested");
     const waited = asked ? hoursSince(asked.at, now) : null;
     const answer = waited !== null && waited >= MRN_REQUEST_HOURS ? `, no answer for ${hoursText(waited)}` : "";

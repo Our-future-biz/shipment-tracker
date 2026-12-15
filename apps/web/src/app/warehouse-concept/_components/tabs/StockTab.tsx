@@ -266,6 +266,8 @@ function StockOnHand() {
     { key: "customs", title: "Customs", width: 150, text: (l) => l.customs, filterOptions: CUSTOMS, render: (_, l) => <StatusTag value={l.customs} tones={CUSTOMS_TONES} /> },
     customsDeadlineCol,
     { key: "consol", title: "Consol", width: 130, text: (l) => l.consol, render: (_, l) => mono(l.consol) },
+    // Hidden at first, but searched: the search box offers marks (WHC-1438).
+    { key: "marks", title: "Marks", width: 180, defaultVisible: false, text: (l) => l.marks, render: (_, l) => dim(l.marks) },
     {
       key: "status",
       title: "Status",

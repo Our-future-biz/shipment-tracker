@@ -17,6 +17,13 @@ describe("the stock count on the phone", () => {
     expect(expectedOfScan({ expected }, "WCZ0009", "m9")).toBeNull();
   });
 
+  it("knows a House job with dashes from the scan without them (WHC-1531)", () => {
+    const dashed = [{ lineId: "l3", movementId: null, job: "TEST-CNT-1", customer: "Acme", pieces: 1, location: "A-03-1" }];
+    expect(expectedOfScan({ expected: dashed }, "TESTCNT1", null)?.lineId).toBe("l3");
+    expect(expectedOfScan({ expected: dashed }, "test-cnt-1", null)?.lineId).toBe("l3");
+    expect(expectedOfScan({ expected: dashed }, "", null)).toBeNull();
+  });
+
   it("words each scan", () => {
     expect(scanWords(line({}))).toBe("WCZ0001: in its place, A-01-1");
     expect(scanWords(line({ state: "moved", foundLocation: "A-07" }))).toBe("WCZ0001: moved - recorded at A-01-1, found at A-07");

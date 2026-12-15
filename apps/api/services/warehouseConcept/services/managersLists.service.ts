@@ -13,8 +13,8 @@ import { STALE_PENDING_MINUTES } from "./shipmentOutbox.service";
 /** How many of the newest counts the "missing after count" list reads. */
 const COUNTS_READ = 60;
 
-/** The month asked (YYYY-MM), else this month in Prague. */
-const monthOf = (month: string | undefined, now: Date): string => (/^\d{4}-\d{2}$/.test(month ?? "") ? month! : pragueDate(now).slice(0, 7));
+/** The month asked (YYYY-MM, months 01-12), else this month in Prague: "2026-13" is no month (WHC-2062) and is not read as one. */
+export const monthOf = (month: string | undefined, now: Date): string => (/^\d{4}-(0[1-9]|1[0-2])$/.test(month ?? "") ? month! : pragueDate(now).slice(0, 7));
 
 // The lists on Warehouse Concept → Managers beside the cockpit: the month's waivers and gate-out
 // overrides, what a stock count did not find, and the hand-overs that failed for good. Read only.

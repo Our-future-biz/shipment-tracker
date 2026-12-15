@@ -38,6 +38,15 @@ function fit(doc: jsPDF, text: string, maxWidth: number) {
   return `${t.trimEnd()}...`;
 }
 
+// The reference in the header: shrunk from 24 pt to 16 pt until it fits, so a long one (WALKIN-261215-001)
+// prints whole and walk-ins of one day stay apart; only a reference too long even at 16 pt is cut.
+export function fitHeaderRef(doc: jsPDF, text: string, maxWidth: number) {
+  let size = 24;
+  doc.setFontSize(size);
+  while (size > 16 && doc.getTextWidth(text) > maxWidth) doc.setFontSize(--size);
+  return fit(doc, text, maxWidth);
+}
+
 function drawLabel(doc: jsPDF, m: GateMovement, qr: string, piece?: { n: number; total: number }) {
   const ref = labelRef(m);
 
@@ -47,8 +56,7 @@ function drawLabel(doc: jsPDF, m: GateMovement, qr: string, piece?: { n: number;
   doc.text(TERMS.warehouseRef.toUpperCase(), MARGIN, 11);
   doc.setTextColor(0);
   doc.setFont("courier", "bold");
-  doc.setFontSize(24);
-  doc.text(fit(doc, plain(ref), W - MARGIN * 2), W / 2, 21, { align: "center" });
+  doc.text(fitHeaderRef(doc, plain(ref), W - MARGIN * 2), W / 2, 21, { align: "center" });
   doc.setLineWidth(0.6);
   doc.line(MARGIN, 25, W - MARGIN, 25);
 

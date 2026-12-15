@@ -13,6 +13,7 @@ import { formatDateTime } from "@/lib/date";
 import { containerNumberInput, isValidContainerNumber, normalizeContainerNumber } from "@/lib/container";
 import type { interfaces } from "@/lib/api/client";
 import { Badge } from "@/components/Badge";
+import { DecimalInput } from "@/components/DecimalInput";
 import { HINT, LABEL_TEXT, REF, TD, TH } from "@/styles/ui";
 import {
   EXPECTED_FILE_BYTES,
@@ -20,9 +21,7 @@ import {
   OUTER_PACKINGS,
   VISUAL_FLAGS,
   errorMessage,
-  hasSurvey,
   requiredSurveyPhase,
-  surveyPhaseKey,
   type SurveyPhaseKey,
 } from "../../_lib/gate";
 import { blankLine, blankSurvey, lineFilled, pickInput, pieceCount, surveyPhotoCheck, type SurveyInput, type SurveyLine } from "../../_lib/survey";
@@ -35,6 +34,7 @@ import { ReasonModal } from "./ReleaseGatesPanel";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { isManager } from "../../_lib/gate";
 import { EVIDENCE_REASON_MIN, evidenceLocked } from "../../_lib/steps";
+import { storedSurveyFor } from "../../_lib/surveyEvidence";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const ACCEPT = "image/*,application/pdf,.tif,.tiff,.doc,.docx,.xls,.xlsx,.txt,.csv";
@@ -71,16 +71,18 @@ export function SurveyTab({ m, saveSurvey }: SurveyTabProps) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const photosRef = useRef<HTMLDivElement>(null);
 
-  const findStored = (c: string, p: SurveyPhaseKey) => m.surveys.find((s) => s.container === c && surveyPhaseKey(s.phase) === p);
-  const stored = findStored(container, phase);
-  const [draft, setDraft] = useState<SurveyInput>(stored ? pickInput(stored) : blankSurvey(container, phase));
+  // Once the cargo has left, a container with no survey of a pass shows the pass surveyed at position level (WHC-0984).
+  const stored = storedSurveyFor(m, container, phase);
+  // Seeded from the stored survey, saved for the container on screen (a position-level one shown for it included).
+  const draftOf = () => (stored ? { ...pickInput(stored), container } : blankSurvey(container, phase));
+  const [draft, setDraft] = useState<SurveyInput>(draftOf);
   // A fresh draft when switching container or pass (set while rendering, React's way of resetting
   // state on a change); own saves echo back the same values and don't reset it.
   const formKey = `${container}|${phase}`;
   const [draftFor, setDraftFor] = useState(formKey);
   if (draftFor !== formKey) {
     setDraftFor(formKey);
-    setDraft(stored ? pickInput(stored) : blankSurvey(container, phase));
+    setDraft(draftOf());
   }
   const lineKeys = useListKeys(draft.lines.length);
 
@@ -108,7 +110,8 @@ export function SurveyTab({ m, saveSurvey }: SurveyTabProps) {
     else setDraft(next);
   };
 
-  const surveyedCount = m.containers.filter((c) => hasSurvey(m, c.number, phase)).length;
+  const surveyed = (number: string) => !!storedSurveyFor(m, number, phase);
+  const surveyedCount = m.containers.filter((c) => surveyed(c.number)).length;
   const containerPhotos = files.filter((f) => isImage(f) && f.container === container).length;
   const photoCheck = surveyPhotoCheck(draft.lines, containerPhotos);
   const flagCount = photoCheck.flags;
@@ -219,7 +222,7 @@ export function SurveyTab({ m, saveSurvey }: SurveyTabProps) {
           <div className="flex items-center gap-3 flex-wrap px-4 py-2 border-b border-slate-100 bg-amber-50 text-[13px] text-amber-900" role="note">
             <span>
               {evidenceReason === null
-                ? "This survey is evidence of cargo that has left: it is no longer changed, except by a manager with a reason."
+                ? `This survey${stored.container !== container ? " (made at position level, before the cargo was stuffed)" : ""} is evidence of cargo that has left: it is no longer changed, except by a manager with a reason.`
                 : `Being corrected by a manager — reason: ${evidenceReason}. Every change is kept in History.`}
             </span>
             {manager && evidenceReason === null && (
@@ -285,7 +288,7 @@ export function SurveyTab({ m, saveSurvey }: SurveyTabProps) {
                 {draft.lines.map((l, i) => (
                   <tr key={lineKeys.keys[i]}>
                     <td className={TD}>
-                      <InputNumber
+                      <DecimalInput
                         size="small"
                         min={0}
                         controls={false}
@@ -414,7 +417,7 @@ export function SurveyTab({ m, saveSurvey }: SurveyTabProps) {
       <ContainerDialog
         open={dialogOpen}
         containers={m.containers}
-        surveyed={(number) => hasSurvey(m, number, phase)}
+        surveyed={surveyed}
         phase={phase}
         current={container}
         onClose={() => setDialogOpen(false)}
@@ -610,7 +613,7 @@ function FileCard({ movementId, file, onOpen, onDelete }: { movementId: string; 
       <button
         type="button"
         onClick={onOpen}
-        title={`Preview ${file.fileName}`}
+        title={file.uploadedBy ? `Preview ${file.fileName} · uploaded by ${file.uploadedBy}` : `Preview ${file.fileName}`}
         aria-label={`Preview ${file.fileName}`}
         // The focus ring is drawn around the card (a ring, not an outline, which the picture inside would cover).
         className="flex flex-col w-full p-0 border-0 bg-transparent text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 rounded-lg"
@@ -636,6 +639,11 @@ function FileCard({ movementId, file, onOpen, onDelete }: { movementId: string; 
             {file.fileName.replace(/\.[^.]+$/, "")}
           </span>
           <span className="block tabular-nums text-slate-400">{fmtSize(file.fileSize)}</span>
+          {file.uploadedBy && (
+            <span className="block text-slate-500 truncate" title={`Uploaded by ${file.uploadedBy}`}>
+              by {file.uploadedBy}
+            </span>
+          )}
         </span>
       </button>
       <button

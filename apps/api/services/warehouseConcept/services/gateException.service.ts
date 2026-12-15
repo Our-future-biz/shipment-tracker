@@ -10,7 +10,7 @@ import { gateMovementTable, type GateEvent, type GateReleaseLine } from "../sche
 import type { Tx } from "../repositories/warehouseSection.repository";
 import type { GateExceptionInput } from "../interfaces/gate.interfaces";
 import { gateMovementService } from "./gateMovement.service";
-import { EXCEPTION_GATE, EXCEPTION_TYPES, openExceptionsNote, setExceptionLineSql } from "./osd";
+import { EXCEPTION_GATE, EXCEPTION_TYPES, exceptionOpenedLabel, openExceptionsNote, setExceptionLineSql } from "./osd";
 import { openedByTally } from "./containerRules";
 import { openedByReceipt } from "./positionReceipt";
 import { isManager, userName } from "./users";
@@ -141,7 +141,7 @@ export async function openExceptionInTx(tx: Tx, id: string, companyId: string, b
   const events: GateEvent[] = [
     {
       kind: "exceptionOpened",
-      label: `Exception: ${f.type} ${f.pieces} colli${m.impRelease ? "" : " — cargo on hold"}`,
+      label: exceptionOpenedLabel(f.type, f.pieces, held),
       at,
       by,
       ...(f.detail ? { detail: f.detail } : {}),

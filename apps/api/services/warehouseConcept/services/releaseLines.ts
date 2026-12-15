@@ -51,6 +51,13 @@ export function blNotAwaited(f: BlFacts): string | null {
 const dmy = (day: string) => (/^\d{4}-\d{2}-\d{2}/.test(day) ? `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}` : day);
 const BL_AWAITED = "original, telex release or delivery order awaited — recorded in Shipments";
 
+/**
+ * The note of a new import record's waiting B/L line. One linked to a shipment follows it, so it is born with
+ * the note the shipment's facts give a waiting line (WHC-1259: it said "original or telex awaited", and a
+ * refresh leaves a waiting line as it is, so the full note never came).
+ */
+export const blPendingNote = (linked: boolean): string => (linked ? BL_AWAITED : "original or telex awaited");
+
 /** The B/L line as the shipment's facts make it. */
 export function blLineFromShipment(f: BlFacts): GateReleaseLine {
   const parts = [

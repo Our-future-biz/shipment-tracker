@@ -456,6 +456,20 @@ class GateMovementRepository {
       .where(and(eq(gateMovementTable.companyId, companyId), inArray(gateMovementTable.id, ids)));
   }
 
+  /**
+   * The linked shipment's customs procedure as last read (shipmentCustomsMode), written only when it differs. Bookkeeping:
+   * no History line and updatedAt left as it is, so a person's edit or Refresh guarded by it is not turned away. Null when
+   * it was the same (or the record is not live).
+   */
+  async setShipmentCustomsMode(id: string, companyId: string, mode: NonNullable<GateMovementRecord["shipmentCustomsMode"]>): Promise<GateMovementRecord | null> {
+    const [row] = await db
+      .update(gateMovementTable)
+      .set({ shipmentCustomsMode: mode })
+      .where(and(byId(id), liveRow(companyId), sql`${gateMovementTable.shipmentCustomsMode} IS DISTINCT FROM ${mode}`))
+      .returning();
+    return row ?? null;
+  }
+
   async create(data: NewGateMovementRecord, tx: Tx | typeof db = db) {
     const [row] = await tx.insert(gateMovementTable).values(data).returning();
     return row!;

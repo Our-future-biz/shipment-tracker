@@ -17,6 +17,7 @@ import type { ServiceActor } from "../../../lib/outbox/serviceIdentity";
 import { isIsoDate, pragueDate, pragueDayStart } from "./storage";
 import { CARRIED_OVER_EVENT, carriedAgainLabel, carryAgain, lastWorkedDay, ownStampDays, withoutGateDays, type CarryAgain, type GateDays } from "./switchOver";
 import { warehouseSwitchService } from "./warehouseSwitch.service";
+import { customsModeOf } from "./shipmentProcedure";
 import type { Shipment } from "./warehouseImport.service";
 
 // Customs follow: the customs status of a gate record linked to a shipment follows the
@@ -247,6 +248,18 @@ export async function followCustoms(
     // `notRead` (the caller's): the records whose shipment did not answer - in time, or at all (Test Council S3-Q6).
     if (!f || !f.ok) opts.notRead?.add(m.id);
     if (!f) continue; // not answered in time: read again next time
+    // The shipment's customs procedure as read, kept for the "differs from shipment" mark (mock test WHC-2420): the
+    // one-record read answers it from the row, not from a live call. Only when it changed; no History line.
+    if (f.ok) {
+      const mode = customsModeOf(f.shipment.customsProcedure);
+      if (mode !== m.shipmentCustomsMode) {
+        const row = await gateMovementRepository.setShipmentCustomsMode(m.id, companyId, mode);
+        if (row) {
+          changed.set(m.id, row);
+          m.shipmentCustomsMode = row.shipmentCustomsMode;
+        }
+      }
+    }
     const settled = !!m.impRelease || !!m.leftAt;
     // Other names than the shipment's: its records follow it (read again under the shipment's
     // turn, so this read being older than an event applied meanwhile does no harm). Once per shipment.

@@ -21,6 +21,7 @@ import type { GateMovementRecord, GateTransportLeg } from "../schemas/gateMoveme
 import { CORRECTION_DISMISSED_EVENT, FLOOR_WRITE_LOST_EVENT, correctionNeeded } from "./correction";
 import { mayNeedCorrectingDetail } from "./voidNotice";
 import { takeBackQueued } from "./voidTakeBack";
+import { carriedDayKeptEvent, gateInCarriedOver } from "./carriedGateIn";
 import { queueTakeBack, takesDaysBack, voidedDayOnShipment } from "./voidTakeBack.service";
 import { TYPED_DAY_STAMP } from "./positionReceipt";
 import { RELEASE_TIME_EVENT, releaseDayGoesToShipment, releaseTimeRefusal } from "./releaseTime";
@@ -219,8 +220,11 @@ class GateAdminService {
       const sent = owed.some((r) => (r.kind === "received" || r.kind === "released") && r.status === "sent" && r.payload.dayKept !== "true" && r.payload.takenBack !== "true");
       const sending = !sent && owed.some(inFlight);
       const plateOnly = !sent && !sending && owed.some((r) => r.status === "sent" && (r.kind === "plate" || (r.kind === "released" && !!r.payload.plateNumber)));
-      // Stamps from before the outbox wrote to the shipment directly: no row, but it was sent.
-      const legacy = noOutboxYet && cleared.some(writesBack);
+      // Stamps from before the outbox wrote to the shipment directly: no row, but it was sent. Not a gate-in only
+      // carried over from Shipments: it has no row because it wrote nothing - the day was set there (WHC-2479).
+      const carried = !!m.shipmentId && gateInCarriedOver(kind, m);
+      const legacy = noOutboxYet && !carried && cleared.some(writesBack);
+      if (carried && m.gateIn) events.push(carriedDayKeptEvent(pragueDate(m.gateIn), at, by));
       if (cancelled.length) {
         events.push({ kind: "shipmentUpdateCancelled", label: "Shipment update cancelled — the stamp was voided", at, by, detail: what });
       }

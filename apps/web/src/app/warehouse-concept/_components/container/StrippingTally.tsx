@@ -3,11 +3,12 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
-import { Alert, Checkbox, Dropdown, Input, InputNumber, Modal, Select, Tooltip } from "antd";
+import { Alert, Checkbox, Dropdown, Input, Modal, Select, Tooltip } from "antd";
 import { DeleteOutlined, DownOutlined } from "@ant-design/icons";
 import { useGateLog, useCreateGateException } from "@/hooks/useGateLog";
 import type { useWarehouseContainer, WarehouseContainer, ContainerHouse } from "@/hooks/useWarehouseRecords";
 import { useToast } from "@/lib/toast";
+import { DecimalInput } from "@/components/DecimalInput";
 import { uuid } from "@/lib/uuid";
 import { formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
@@ -137,7 +138,7 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
             suggestion.type === "Damaged" ? (
               <span className="inline-flex flex-wrap items-center gap-2">
                 Record a Damaged exception? Damaged colli
-                <InputNumber
+                <DecimalInput
                   size="small"
                   min={1}
                   precision={0}
@@ -230,7 +231,7 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
                       ) : (
                         <>
                           <td className={TD}>
-                            <InputNumber
+                            <DecimalInput
                               size="small"
                               min={0}
                               precision={0}

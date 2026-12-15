@@ -16,6 +16,8 @@ import {
 import { useGateMovement, type GateMovement, type LineSettlement } from "@/hooks/useGateLog";
 import { useToast } from "@/lib/toast";
 import { RELEASE_TIME_REASON_MIN, releaseStampedAt, releaseTimeProblem } from "../../_lib/releaseTime";
+import { freeDaysOnLeave } from "../../_lib/freeDays";
+import { shipmentProcedureDiffering } from "../../_lib/procedureMark";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { formatDate, formatDateTime } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
@@ -801,7 +803,7 @@ function StorageSection({ m, save }: { m: GateMovement; save: Save }) {
         </FieldRow>
       )}
       <FieldRow label="Free days">
-        <FreeDaysInput value={m.freeDays} onSave={(v) => save({ freeDays: v })} />
+        <FreeDaysInput value={m.freeDays} onSave={(v) => Promise.resolve(save({ freeDays: v }, { rethrow: true }))} />
       </FieldRow>
       {s.started && (
         <FieldRow label="Last free day">
@@ -838,6 +840,7 @@ function CustomsDocuments({ m, save }: { m: GateMovement; save: Save }) {
     </Tooltip>
   );
   const two = hasDepartureMrn(m);
+  const shipmentMode = shipmentProcedureDiffering(m);
   // An export position coming in shows the declaration's MRN copied from the shipment too (Owl Council 2, C5).
   const showDeparture = showsDepartureMrn(m);
   return (
@@ -847,6 +850,14 @@ function CustomsDocuments({ m, save }: { m: GateMovement; save: Save }) {
           readOnly(m.customsMode)
         ) : (
           <InlineSelect key={`mode-${shown}`} value={m.customsMode} options={CUSTOMS_MODES} clearable={false} onSave={(v) => v && v !== m.customsMode && change({ customsMode: v })} />
+        )}
+        {/* As the Read me promises (WHC-2420): the shipment's procedure as Shipments holds it now, or as last read (see procedureMark). */}
+        {shipmentMode && (
+          <Tooltip
+            title={`${shipmentMode.exact ? "The shipment's customs procedure as the gate last read it from Shipments (within a few minutes)." : "As the record's History last noted it from the shipment."} The procedure is never copied again: a manager changes it here, with a reason.`}
+          >
+            <span className="block text-[11px] text-amber-700">differs from shipment ({shipmentMode.mode})</span>
+          </Tooltip>
         )}
       </FieldRow>
       {/* Export cargo leaves in a container under this MRN: the container's gate-out asks for it (Owl Council 2, C5). */}
@@ -986,8 +997,9 @@ function MoveReceiptDayEarlier({ m, save }: { m: GateMovement; save: Save }) {
   );
 }
 
-// Free days of this record; empty = the default (7). Saved on leaving the field.
-function FreeDaysInput({ value, onSave }: { value: number | null; onSave: (v: number | null) => void }) {
+// Free days of this record; empty = the default (7). Saved on leaving the field, read from the text in the box (the box
+// rounds and clamps only after the blur); a refused save puts the stored figure back (WHC-0568, WHC-1811).
+function FreeDaysInput({ value, onSave }: { value: number | null; onSave: (v: number | null) => Promise<unknown> }) {
   const [draft, setDraft] = useState<number | null>(value);
   useEffect(() => setDraft(value), [value]);
   return (
@@ -1004,8 +1016,10 @@ function FreeDaysInput({ value, onSave }: { value: number | null; onSave: (v: nu
         value={draft}
         className="!text-[13px] -ml-[7px] hover:!bg-slate-50 w-[110px] tabular-nums font-medium"
         onChange={(v) => setDraft(v == null ? null : Number(v))}
-        onBlur={() => {
-          if (draft !== value) onSave(draft);
+        onBlur={(e) => {
+          const n = freeDaysOnLeave(e.target.value, value);
+          setDraft(n);
+          if (n !== value) onSave(n).catch(() => setDraft(value));
         }}
         onPressEnter={(e) => (e.target as HTMLInputElement).blur()}
       />

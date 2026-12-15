@@ -112,7 +112,8 @@ class ChargesToBillService {
     if (!UUID.test(shipmentId) || !UUID.test(movementId)) throw APIError.invalidArgument(BAD_IDS);
     if (!isChargeKey(key)) throw APIError.invalidArgument(NO_SUCH_CHARGE);
     if (!(await warehouseSwitchService.switched(companyId))) throw APIError.failedPrecondition(NOT_SWITCHED_YET);
-    const row = await gateMovementRepository.findById(movementId, companyId);
+    // Live or archived: an archived record is refused in its own words below, not as one of another shipment (WHC-1905).
+    const row = await gateMovementRepository.findByIdAny(movementId, companyId);
     if (!row || row.shipmentId !== shipmentId) throw APIError.notFound("This gate record is not of the shipment");
     if (row.deletedAt) throw APIError.failedPrecondition("The gate record is archived");
     const [m] = await gateMovementService.itemsFor([row], companyId);
@@ -159,7 +160,8 @@ class ChargesToBillService {
     if (!isChargeKey(key)) throw APIError.invalidArgument(NO_SUCH_CHARGE);
     // A company still on the live Warehouse: its prototype or carry-over records write no real selling line (S4-16).
     if (!(await warehouseSwitchService.switched(companyId))) throw APIError.failedPrecondition(NOT_SWITCHED_YET);
-    const row = await gateMovementRepository.findById(movementId, companyId);
+    // Live or archived: an archived record is refused in its own words below, not as one of another shipment (WHC-1905).
+    const row = await gateMovementRepository.findByIdAny(movementId, companyId);
     if (!row || row.shipmentId !== shipmentId) throw APIError.notFound("This gate record is not of the shipment");
     if (row.deletedAt) throw APIError.failedPrecondition("The gate record is archived");
     const [m] = await gateMovementService.itemsFor([row], companyId);

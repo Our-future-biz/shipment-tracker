@@ -18,12 +18,12 @@ export const warehouseSettingsGet = api(
 interface WarehouseSettingsUpdateRequest {
   /** The version read (0 when none is saved yet); a save on top of a newer one is refused. */
   expectedVersion: number;
-  /** Message types to change; the ones left out stay as stored. */
-  supplierEmail?: {
-    vgm?: SupplierRecipientsItem;
-    survey?: SupplierRecipientsItem;
-    remeasurement?: SupplierRecipientsItem;
-  };
+  /**
+   * Message types to change, by type: vgm, survey, remeasurement; the ones left out stay as stored.
+   * A map, not three named fields: any other key reaches the service, which refuses it as an unknown
+   * message type (WHC-2132), where named fields had it dropped unseen by the request's decoding.
+   */
+  supplierEmail?: Record<string, SupplierRecipientsItem>;
   docks?: DockSettingsItem;
   /** The variance tolerance in percent, 0 to 50. */
   tolerancePct?: number;

@@ -1,0 +1,1 @@
+ALTER TABLE "warehouse_gate_movement" ADD COLUMN "shipment_customs_mode" text;

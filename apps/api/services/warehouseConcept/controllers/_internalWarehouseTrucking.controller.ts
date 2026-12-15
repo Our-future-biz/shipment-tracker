@@ -108,10 +108,16 @@ interface ExceptionsForShipmentsResponse {
   exceptions: ShipmentException[];
 }
 
-/** Read-only: the OS&D exceptions (Damaged / Short / Over) of the shipments' positions, for Trucking's consignment page. */
+/**
+ * Read-only: the OS&D exceptions (Damaged / Short / Over) of the shipments' positions, for Trucking's consignment page.
+ * Nothing for a company that does not work in Warehouse Concept today (switched, its cut-over day come): its records
+ * here are a prototype, not its warehouse (mock tests WHC-2364 / WHC-1096) - as the operations-facts read.
+ */
 export const _internalWarehouseExceptionsForShipments = api(
   { expose: false, auth: true, method: "POST", path: "/internal/warehouse/exceptions-for-shipments" },
   async ({ shipmentIds }: ExceptionsForShipmentsRequest): Promise<ExceptionsForShipmentsResponse> => {
-    return { exceptions: await truckingExceptionsService.forShipments(getAuthData()!.companyID, shipmentIds) };
+    const companyId = getAuthData()!.companyID;
+    if (!(await warehouseSwitchService.switched(companyId))) return { exceptions: [] };
+    return { exceptions: await truckingExceptionsService.forShipments(companyId, shipmentIds) };
   },
 );

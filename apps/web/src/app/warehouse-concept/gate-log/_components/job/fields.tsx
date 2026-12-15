@@ -138,12 +138,15 @@ export function InlineTime({ value, onSave, className = "" }: { value: string; o
 /**
  * The figure an inline number box saves when it is left. The text in the box decides: the box hands over only values within
  * its range, so a "-5" typed left the last valid figure in the draft and was read as no change (group run 9 Dec, WC-0318).
- * A figure below 0 is 0; text that reads as no figure at all ("abc", "-") keeps the draft, so a slip never wipes the figure.
+ * A figure below 0 is 0 and an emptied box is 0; text that reads as no figure at all ("abc", "-") keeps the saved figure, so
+ * a slip never wipes it. The saved figure, not the draft: the box already handed over "no figure" for "abc", so the draft
+ * was empty and "abc" saved 0 (mock-test run 15 Dec, WHC-0543).
  */
-export function figureOnLeave(typed: string, draft: number | null): number {
-  const text = typed.trim() ? decimalInputText(typed, 0) : "";
+export function figureOnLeave(typed: string, saved: number | null): number {
+  if (!typed.trim()) return 0;
+  const text = decimalInputText(typed, 0);
   const read = text === "" ? NaN : Number(text);
-  return Math.max(0, Number.isFinite(read) ? read : (draft ?? 0));
+  return Math.max(0, Number.isFinite(read) ? read : (saved ?? 0));
 }
 
 export function InlineNumber({
@@ -170,7 +173,7 @@ export function InlineNumber({
         className={`${inlineClass} w-[110px] tabular-nums font-medium`}
         onChange={(v) => setDraft(v == null ? null : Number(v))}
         onBlur={(e) => {
-          const n = figureOnLeave(e.target.value, draft);
+          const n = figureOnLeave(e.target.value, value);
           if (n !== value) onSave(n);
           else setDraft(value);
         }}

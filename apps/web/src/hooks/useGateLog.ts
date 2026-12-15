@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { APIError, ErrCode, type controllers, type interfaces } from "@/lib/api/client";
 import { useFilePreview } from "./useFilePreview";
@@ -301,6 +301,17 @@ export type GateException = interfaces.GateExceptionItem;
 
 export type GateFile = interfaces.GateFileItem;
 
+/**
+ * After a file is removed: its list, and the movement, whose History has the "File removed" line (WHC-0995). The movement
+ * is read again exactly, so its other reads kept under its key (the unsent lines) are not fetched again.
+ */
+export function refreshAfterFileRemoved(queryClient: QueryClient, movementId: string) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: gateKeys.files(movementId) }),
+    queryClient.invalidateQueries({ queryKey: gateKeys.one(movementId), exact: true }),
+  ]);
+}
+
 // Photos and documents of a movement. Uploads send base64; content comes back the same way.
 export const useGateFiles = (movementId: string) => {
   const queryClient = useQueryClient();
@@ -316,7 +327,7 @@ export const useGateFiles = (movementId: string) => {
   const remove = useMutation({
     // `reason`: a manager's, needed once the cargo has left (Owl Council 2, C6).
     mutationFn: ({ fileId, reason }: { fileId: string; reason?: string }) => api.warehouseConcept.gateFileDelete(movementId, fileId, reason ? { reason } : {}),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
+    onSuccess: () => refreshAfterFileRemoved(queryClient, movementId),
   });
 
   return { files: query.data?.files ?? [], isLoading: query.isLoading, upload, remove };

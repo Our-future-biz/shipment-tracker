@@ -55,6 +55,12 @@ export function expectedOf(lines: readonly CountableLine[], zone: string): Stock
 }
 
 /**
+ * A label's code or a job as compared: upper case, without blanks and the separators a scanner or a
+ * typist drops (dashes, dots, slashes), as the phone reads a scan - so "TESTCNT1" is job "TEST-CNT-1" (WHC-1531).
+ */
+export const codeKey = (v: string | null | undefined): string => (v ?? "").toUpperCase().replace(/[\s\-\u2010-\u2015./]+/g, "");
+
+/**
  * The stock line a scanned label stands for: the line on hand of the gate record the label was read
  * as (`movementId`), else the line on hand whose job is the code. null for a label no line on hand has.
  */
@@ -64,8 +70,8 @@ export function lineOfScan(lines: readonly CountableLine[], code: string, moveme
     const byMovement = onHand.find((l) => l.movementId === movementId);
     if (byMovement) return byMovement;
   }
-  const c = code.trim().toUpperCase();
-  return (c && onHand.find((l) => l.job.trim().toUpperCase() === c)) || null;
+  const c = codeKey(code);
+  return (c && onHand.find((l) => codeKey(l.job) === c)) || null;
 }
 
 // ---- a job with more than one stock line (Test Council S5-20) ----
@@ -74,8 +80,8 @@ export function lineOfScan(lines: readonly CountableLine[], code: string, moveme
 
 /** The lines on hand a typed code may stand for: every line on hand of that job. */
 export function linesOfCode(lines: readonly CountableLine[], code: string): CountableLine[] {
-  const c = code.trim().toUpperCase();
-  return c ? lines.filter((l) => lineOnHand(l) && l.job.trim().toUpperCase() === c) : [];
+  const c = codeKey(code);
+  return c ? lines.filter((l) => lineOnHand(l) && codeKey(l.job) === c) : [];
 }
 
 /**
@@ -125,7 +131,7 @@ export function scanLine(
 
 /** The count's lines with a scan added: the same stock line (or, for an unknown label, the same code) scanned again replaces the earlier scan. */
 export function withScan(lines: readonly StockCountLine[], scan: StockCountLine): StockCountLine[] {
-  const same = (l: StockCountLine) => (scan.lineId ? l.lineId === scan.lineId : !l.lineId && l.code.toUpperCase() === scan.code.toUpperCase());
+  const same = (l: StockCountLine) => (scan.lineId ? l.lineId === scan.lineId : !l.lineId && codeKey(l.code) === codeKey(scan.code));
   return [...lines.filter((l) => !same(l)), scan];
 }
 

@@ -10,7 +10,10 @@ vi.mock("~encore/clients", () => ({
   quotes: { salesQuoteGet: vi.fn() },
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
   // The company works in Warehouse Concept (LTL is refused otherwise: Owl Council 3, D6); a test says when it does not.
-  warehouseConcept: { _internalWarehouseSwitchState: vi.fn(async () => ({ mode: "concept", cutoverDay: "", switched: true })) },
+  warehouseConcept: {
+    _internalWarehouseSwitchState: vi.fn(async () => ({ mode: "concept", cutoverDay: "", switched: true })),
+    _internalWarehouseExceptionsForShipments: vi.fn(async () => ({ exceptions: [] as unknown[] })),
+  },
 }));
 vi.mock("../db/db", async () => (await import("./truckingFakes")).dbModule);
 vi.mock("../../../lib/outbox/serviceIdentity", async () => (await import("./truckingFakes")).serviceIdentityModule);
@@ -39,7 +42,7 @@ vi.mock("../repositories/tariff.repository", () => ({ tariffRepository: { findVe
 vi.mock("../services/cover.service", () => ({ tripCoverOf: vi.fn(async () => ({ goodsCzk: 0, limitCzk: 1_000_000, missing: 0, over: false, unknown: false, released: null })) }));
 vi.mock("../services/fuelIndex.service", () => ({ fuelIndexService: { list: vi.fn(async () => []) } }));
 
-import { customers, quotes, shipments } from "~encore/clients";
+import { customers, quotes, shipments, warehouseConcept } from "~encore/clients";
 import { consignmentService, countsOf, tariffRefusal, type ConsignmentCreateInput } from "../services/consignment.service";
 import { shipmentChangesService } from "../services/shipmentChanges.service";
 import { tripService } from "../services/trip.service";
@@ -1991,5 +1994,38 @@ describe("the POD check", () => {
     const d = await consignmentService.voidStamp(manager, c.id, "podReceived", "Wrong file");
     expect(d.podCheck).toBeNull();
     expect(row(c.id)).toMatchObject({ podCheckedAt: null, podCondition: null, podRemarks: "" });
+  });
+});
+
+// Mock test WHC-1096: the "Warehouse exceptions (read-only)" card shows on every consignment, so an FTL job's
+// Damaged/Short exceptions at our warehouse are read too - not only an LTL one's.
+describe("the warehouse exceptions on the consignment page", () => {
+  it("are read for an FTL consignment, oldest first as the warehouse gives them", async () => {
+    const { c } = await seed({ scope: "FTL" } as Partial<TruckingConsignmentRecord>);
+    const noted = [
+      { id: "x1", shipmentId: SHIPMENT, kind: "Damaged", pieces: 2, note: "TEST", status: "open", createdAt: "2026-10-14T08:00:00.000Z" },
+      { id: "x2", shipmentId: SHIPMENT, kind: "Short", pieces: 1, note: "", status: "resolved", createdAt: "2026-10-14T09:00:00.000Z" },
+    ];
+    vi.mocked(warehouseConcept._internalWarehouseExceptionsForShipments).mockResolvedValueOnce({ exceptions: noted } as never);
+    const page = await consignmentService.get(user, c.id);
+    expect(warehouseConcept._internalWarehouseExceptionsForShipments).toHaveBeenCalledWith({ shipmentIds: [SHIPMENT] });
+    expect(page.warehouseExceptions.map((w) => [w.kind, w.pieces, w.status])).toEqual([
+      ["Damaged", 2, "open"],
+      ["Short", 1, "resolved"],
+    ]);
+  });
+
+  it("are shown as the warehouse answers them: the Live/Concept switch is the warehouse's own check", async () => {
+    const { c } = await seed({ scope: "FTL" } as Partial<TruckingConsignmentRecord>);
+    vi.mocked(warehouseConcept._internalWarehouseSwitchState).mockClear();
+    vi.mocked(warehouseConcept._internalWarehouseExceptionsForShipments).mockResolvedValueOnce({ exceptions: [] } as never);
+    expect((await consignmentService.get(user, c.id)).warehouseExceptions).toEqual([]);
+    expect(warehouseConcept._internalWarehouseSwitchState).not.toHaveBeenCalled();
+  });
+
+  it("are none when the warehouse cannot be read", async () => {
+    const { c } = await seed({ scope: "FTL" } as Partial<TruckingConsignmentRecord>);
+    vi.mocked(warehouseConcept._internalWarehouseExceptionsForShipments).mockRejectedValueOnce(new Error("down"));
+    expect((await consignmentService.get(user, c.id)).warehouseExceptions).toEqual([]);
   });
 });

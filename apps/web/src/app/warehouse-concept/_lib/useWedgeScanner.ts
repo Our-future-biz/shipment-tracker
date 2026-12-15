@@ -60,9 +60,9 @@ export function useScanOpen(target: ScanTarget) {
     async (raw: string, movements?: GateMovement[]): Promise<ScanOpenResult> => {
       const list =
         movements ??
-        (
-          await queryClient.ensureQueryData(gateListQuery)
-        ).movements;
+        // networkMode "always": offline the read fails at once (the caller says so) instead of
+        // pausing until the network is back and then opening a job by itself (WHC-0300).
+        (await queryClient.ensureQueryData({ ...gateListQuery, networkMode: "always" })).movements;
       // Floor mode: a container number opens the container's tally / stuffing list.
       const container = target === "floor" ? scannedContainer(raw, list) : null;
       if (container) {

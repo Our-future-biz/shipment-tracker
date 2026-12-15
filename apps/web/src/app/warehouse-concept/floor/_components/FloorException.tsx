@@ -8,6 +8,7 @@ import type { GateMovement } from "@/hooks/useGateLog";
 import { useToast } from "@/lib/toast";
 import { formatDateTime } from "@/lib/date";
 import { requiredSurveyPhase, surveyPhaseKey } from "@/app/warehouse-concept/gate-log/_lib/gate";
+import { cargoHeld, exceptionRecordedText, recordExceptionLabel } from "@/app/warehouse-concept/gate-log/_lib/exceptionHold";
 import { EXCEPTION_GATE, EXCEPTION_TYPES } from "@/app/warehouse-concept/gate-log/_components/job/ExceptionsPanel";
 import { useFloorQueue } from "../_lib/useFloorQueue";
 import { Chip, FloorCard, Stepper, bigDanger } from "./floorUi";
@@ -73,7 +74,7 @@ export function FloorException({ m, onBack, prefill }: { m: GateMovement; onBack
         },
       });
       if (res.type === "sent") {
-        toast.success(res.outcome === "already_recorded" ? res.notice || "Already recorded" : `${form.type} recorded — the cargo is on hold until it is resolved`);
+        toast.success(res.outcome === "already_recorded" ? res.notice || "Already recorded" : exceptionRecordedText(form.type, cargoHeld(m)));
         onBack();
       } else if (res.type === "queued") {
         toast.info(`${form.type} kept on the phone — waiting to send`);
@@ -172,7 +173,7 @@ export function FloorException({ m, onBack, prefill }: { m: GateMovement; onBack
       <div className="fixed inset-x-0 bottom-0 z-10 border-t border-slate-200 bg-white/95 px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3">
         <div className="mx-auto max-w-[560px]">
           <button type="button" className={bigDanger} disabled={busy || photoBusy || !!m.archivedAt || form.pieces < 1} onClick={record}>
-            {busy ? "Recording…" : "Record — cargo on hold"}
+            {busy ? "Recording…" : recordExceptionLabel(cargoHeld(m))}
           </button>
         </div>
       </div>

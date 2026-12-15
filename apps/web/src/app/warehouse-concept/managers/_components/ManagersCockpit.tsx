@@ -97,9 +97,10 @@ const signalsColumn = {
   title: "Signals",
   key: "tags",
   render: (_: unknown, r: CockpitRow) => (
-    <div className="flex flex-wrap gap-1.5">
+    <div className="flex min-w-0 flex-wrap gap-1.5">
+      {/* "anywhere", not break-words: a long reason with no space wraps instead of running past the card (WHC-1952). */}
       {r.tags.map((t, i) => (
-        <Badge key={i} tone={t.urgent ? "r" : "a"} className="max-w-full !whitespace-normal break-words">
+        <Badge key={i} tone={t.urgent ? "r" : "a"} className="min-w-0 max-w-full !whitespace-normal [overflow-wrap:anywhere]">
           {t.text}
         </Badge>
       ))}

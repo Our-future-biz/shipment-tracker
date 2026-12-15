@@ -2,6 +2,7 @@
 // and the count's words. The server keeps the count and judges each scan; this only says it. Pure.
 
 import type { interfaces } from "@/lib/api/client";
+import { normalizeScan } from "../../_lib/worklist";
 
 type Count = interfaces.StockCountItem;
 type Line = interfaces.StockCountLineItem;
@@ -18,8 +19,9 @@ export function expectedOfScan(count: Pick<Count, "expected">, code: string, mov
     const byMovement = count.expected.find((e) => e.movementId === movementId);
     if (byMovement) return byMovement;
   }
-  const c = code.trim().toUpperCase();
-  return count.expected.find((e) => e.job.trim().toUpperCase() === c) ?? null;
+  // Both sides as a scan is read (no dashes, dots, slashes or blanks): "TESTCNT1" is job "TEST-CNT-1" (WHC-1531).
+  const c = normalizeScan(code);
+  return (c && count.expected.find((e) => normalizeScan(e.job) === c)) || null;
 }
 
 /** The line a scan left, in words. */

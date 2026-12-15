@@ -10,7 +10,7 @@ import { formatDate, formatDateTime } from "@/lib/date";
 import { Badge } from "@/app/warehouse-concept/gate-log/_lib/gate";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
 import { CONTAINER_STATUSES, CONTAINER_STATUS_TONE, EQUIPMENT_TYPES, KIND_LABEL, containerKind, fillPct } from "@/app/warehouse-concept/_lib/containerPlan";
-import { sealShown } from "@/app/warehouse-concept/_lib/containerSeam";
+import { kgWords, sealShown } from "@/app/warehouse-concept/_lib/containerSeam";
 import { ContainerFormModal, type ContainerFormMode } from "../container/containerForm";
 import { FromMasterJobModal } from "../container/FromMasterJobModal";
 import { FillBar } from "../container/FillBar";
@@ -167,7 +167,8 @@ export function ContainersTab() {
       align: "right",
       defaultVisible: false,
       text: (c) => (c.vgm.sent ? String(c.vgm.sent.kg) : ""),
-      render: (_, c) => (c.vgm.sent ? c.vgm.sentDiffers ? <Badge tone="r" title="The box weighs another figure now — send the VGM again">{nf(c.vgm.sent.kg)} kg · changed</Badge> : dim(`${nf(c.vgm.sent.kg)} kg`) : dim("")),
+      // As the VGM card and the record say it, to the tenth of a kg (WHC-1698).
+      render: (_, c) => (c.vgm.sent ? c.vgm.sentDiffers ? <Badge tone="r" title="The box weighs another figure now — send the VGM again">{kgWords(c.vgm.sent.kg)} · changed</Badge> : dim(kgWords(c.vgm.sent.kg)) : dim("")),
     },
     { key: "plate", title: TERMS.plate, width: 110, defaultVisible: false, text: (c) => c.plate, render: (_, c) => dim(c.plate) },
     { key: "note", title: "Note", width: 220, defaultVisible: false, text: (c) => c.note, render: (_, c) => dim(c.note) },

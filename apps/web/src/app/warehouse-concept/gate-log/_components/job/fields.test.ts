@@ -21,6 +21,15 @@ describe("figureOnLeave", () => {
     expect(figureOnLeave(".", 12)).toBe(12);
   });
 
+  it("text that is no figure keeps the saved figure, not the emptied draft (WHC-0543)", () => {
+    // InlineNumber passes the saved value: the box had already handed over no figure for "abc".
+    expect(figureOnLeave("abc", 500)).toBe(500);
+  });
+
+  it("an emptied box is 0 even when a figure was saved", () => {
+    expect(figureOnLeave("", 500)).toBe(0);
+  });
+
   it("an emptied box is 0, as before (the box hands over no figure, so the draft is empty)", () => {
     expect(figureOnLeave("", null)).toBe(0);
     expect(figureOnLeave("  ", null)).toBe(0);

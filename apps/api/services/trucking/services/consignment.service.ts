@@ -470,7 +470,9 @@ class ConsignmentService {
       listEvents(actor.companyID, { consignmentId: c.id }),
       c.scope === "LTL" ? this.ltlContext(actor.companyID, [c.id]) : Promise.resolve(null),
       exceptionRepository.forConsignments(actor.companyID, [c.id]),
-      c.scope === "LTL" ? warehouseExceptionsOf(c.shipmentId) : Promise.resolve([]),
+      // Every scope (WHC-1096): an FTL job's position can carry Damaged/Short exceptions too, and the card shows on
+      // every consignment. Only the clean-POD check (hubNotedDamageOrRefuse) stays LTL's.
+      warehouseExceptionsOf(c.shipmentId),
       consignmentRepository.legRealCosts(actor.companyID, [c.id]),
       this.holidaysAround(actor.companyID, today()),
     ]);
@@ -2592,7 +2594,10 @@ export function countsOf(items: ConsignmentListItem[], day: string, flags: ViewF
   };
 }
 
-/** The Warehouse's OSD exceptions of a job (read-only); [] when the warehouse cannot be read. */
+/**
+ * The Warehouse's OSD exceptions of a job (read-only); [] when the warehouse cannot be read. The warehouse itself answers
+ * [] for a company whose warehouse is not Warehouse Concept (its records there are a prototype: WHC-2364 / WHC-1096).
+ */
 async function warehouseExceptionsOf(shipmentId: string): Promise<WarehouseExceptionItem[]> {
   try {
     return (await warehouseConcept._internalWarehouseExceptionsForShipments({ shipmentIds: [shipmentId] })).exceptions;

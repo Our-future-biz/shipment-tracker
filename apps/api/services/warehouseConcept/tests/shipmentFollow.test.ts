@@ -167,6 +167,38 @@ describe("customs status follows the shipment", () => {
     expect(shipmentGet).toHaveBeenCalledTimes(2);
   });
 
+  // Mock test WHC-2420: the shipment's customs procedure, kept on the record as read, for the "differs from shipment"
+  // mark - written by the import, the follow and Refresh; the one-record read answers it from the row, with no call.
+  it("keeps the shipment's customs procedure as read, without a History line or a live read per open", async () => {
+    const c = randomUUID();
+    const s = randomUUID();
+    shipmentData.set(s, { customsStatus: "Paperwork Verified", tradeDirection: "Import", customsProcedure: "t1" });
+    const [r] = await warehouseImportService.importShipments(c, user, [s]);
+    const id = r!.movementId!;
+    shipmentGet.mockClear();
+    let m = await gateMovementService.get(id, c);
+    expect(m).toMatchObject({ customsMode: "T1", shipmentCustomsMode: "T1" });
+    expect(shipmentGet).not.toHaveBeenCalled();
+    // Changed in Shipments alone: the follow on opening keeps it, the record's own procedure stays (S3-Q2).
+    await gateMovementRepository.markShipmentChecked([id], c, new Date(Date.now() - 60 * 60_000));
+    shipmentData.set(s, { customsStatus: "Paperwork Verified", tradeDirection: "Import", customsProcedure: "T2L" });
+    const before = (await gateMovementRepository.findById(id, c))!;
+    await gateMovementService.followShipments(c, { id });
+    m = await gateMovementService.get(id, c);
+    expect(m).toMatchObject({ customsMode: "T1", shipmentCustomsMode: "T2L" });
+    expect(m.events).toHaveLength(before.events.length);
+    expect(m.updatedAt).toBe(before.updatedAt.toISOString());
+    expect(shipmentGet).toHaveBeenCalledTimes(1);
+    // Opened again: no live read.
+    await gateMovementService.get(id, c);
+    expect(shipmentGet).toHaveBeenCalledTimes(1);
+    // Refresh from shipment keeps it too, not named among the changes.
+    shipmentData.set(s, { customsStatus: "Paperwork Verified", tradeDirection: "Import", customsProcedure: "" });
+    const refreshed = await warehouseImportService.refreshFromShipment(id, c, user);
+    expect(refreshed.movement).toMatchObject({ customsMode: "T1", shipmentCustomsMode: "SCP" });
+    expect(refreshed.changed).toEqual([]);
+  });
+
   it("follows in the list too", async () => {
     const { c, s, id } = await linked();
     shipmentData.set(s, { customsStatus: "Under Customs Clearance" });

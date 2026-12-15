@@ -17,12 +17,13 @@ import type {
   GateVisit,
   WarehouseImportResult,
 } from "../interfaces/gate.interfaces";
-import { CUSTOMS_CLEARED, CUSTOMS_MODES, CUSTOMS_STATUSES, customsLine, isCustomsStatus } from "./customs";
+import { CUSTOMS_CLEARED, CUSTOMS_STATUSES, customsLine, isCustomsStatus } from "./customs";
 import { cleanMrn, copiedMrnFollows, MRN_FROM_SHIPMENT } from "./overrideCustoms";
 import { clearedBy } from "./customsClearedBy";
 import { BL_GATE, blFollowsShipment, blLineDiffers, blLineFromShipment } from "./releaseLines";
 import { DEFAULT_CHECKLIST, defaultReleaseGates, gateMovementService, isDomestic, normalizeLegs, visitOfHandling } from "./gateMovement.service";
 import { PICKUP_PIN_GATE } from "./pickupPin";
+import { customsModeOf } from "./shipmentProcedure";
 import { EXCEPTION_GATE } from "./osd";
 import { isManager, userName } from "./users";
 import { syncStockForMovement } from "./warehouseStockSync";
@@ -92,8 +93,7 @@ export function gateFieldsFromShipment(s: ShipmentMappingInput): {
   if (/^full/i.test(load) && box) operationType = handling === "Export" ? "FCL stuffing" : "FCL stripping";
   else if (/consol/i.test(load)) operationType = "LCL consolidation";
   else if (/project/i.test(load) || /^full/i.test(load)) operationType = "Cargo storage";
-  const procedure = (s.customsProcedure ?? "").trim().toLowerCase();
-  const customsMode = CUSTOMS_MODES.find((m) => m.toLowerCase() === procedure) ?? "SCP";
+  const customsMode = customsModeOf(s.customsProcedure);
   const customsStatus = isCustomsStatus(s.customsStatus) ? s.customsStatus : CUSTOMS_STATUSES[0]!;
   return { handling, visit: handling === "Import" ? "výdej" : "příjem", operationType, customsMode, customsStatus };
 }
@@ -176,6 +176,8 @@ export function linkedRecord(companyId: string, task: Pick<WarehouseTaskRecord, 
     gateRef: task.taskId,
     warehouseTaskId: task.id,
     ...g,
+    // The shipment's procedure as read, for the "differs from shipment" mark (WHC-2420); Domestic's g.customsMode is SCP by rule.
+    shipmentCustomsMode: customsModeOf(s.customsProcedure),
     ...copiedFields(s),
     // The shipment's dangerous-goods mark and the UN numbers its cargo lines name (Owl Council 2, T8).
     ...importedDangerous(copiedDangerous(s)),
@@ -402,6 +404,9 @@ class WarehouseImportService {
     // manager's to change, with a reason (Owl Council 2, C1) - but anybody may edit it in Shipments, and Refresh
     // (any user) then put T1 on the record, where a first departure MRN passes the Customs line. A procedure that
     // differs from the shipment's is kept and said, as the gate's own figures are.
+    // Kept as read for the "differs from shipment" mark (WHC-2420): bookkeeping, not named among the changes.
+    const shipmentMode = customsModeOf(shipment.customsProcedure);
+    if (shipmentMode !== m.shipmentCustomsMode) changes.shipmentCustomsMode = shipmentMode;
     if (procedureDiffers(m, mapped.customsMode)) differs.push(`customs procedure: gate ${shown(m.customsMode)}, shipment ${shown(mapped.customsMode)} (a manager changes it here, with a reason)`);
     if (!hasStamp(m)) {
       if (mapped.operationType !== m.operationType) {

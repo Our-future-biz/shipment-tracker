@@ -178,7 +178,7 @@ export function WarehouseSettingsView() {
         </Card>
 
         <Card title="Docks and hours" extra="The Dock Schedule grid and dock utilisation in Reports">
-          <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_auto] gap-4 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto_auto] gap-4 items-start">
             <Field label="Docks">
               <Select
                 mode="tags"
@@ -297,7 +297,7 @@ function AddressSelect({ label, value, disabled, onChange }: { label: string; va
       tagRender={({ value: v, closable, onClose }) => {
         const ok = isEmailAddress(String(v));
         return (
-          <Tag color={ok ? undefined : "red"} closable={closable} onClose={onClose} className="my-0.5 me-1" title={ok ? undefined : "Not an e-mail address"}>
+          <Tag color={ok ? undefined : "red"} closable={closable} onClose={onClose} className="my-0.5 me-1 max-w-full whitespace-normal break-all" title={ok ? undefined : "Not an e-mail address"}>
             {String(v)}
           </Tag>
         );
@@ -322,7 +322,8 @@ function RecipientsRow({
   const problem = recipientsProblem(value);
   const ccDup = normaliseList(value.cc).ok.filter((a) => normaliseList(value.to).ok.includes(a));
   return (
-    <div className="py-3 first:pt-0 last:pb-0 grid grid-cols-1 md:grid-cols-[170px_1fr_1fr] gap-3 items-start">
+    // Side by side only from lg: at 768 px the long address tags overflowed into Cc (WHC-2116).
+    <div className="py-3 first:pt-0 last:pb-0 grid grid-cols-1 lg:grid-cols-[170px_1fr_1fr] gap-3 items-start">
       <div>
         <div className="text-[13px] font-bold text-slate-900">{label}</div>
         <div className="flex items-center gap-2 mt-1">
@@ -338,7 +339,7 @@ function RecipientsRow({
         <AddressSelect label={`${label} Cc`} value={value.cc} disabled={disabled} onChange={(cc) => onChange({ cc })} />
       </Field>
       {(problem || ccDup.length > 0) && (
-        <div className="md:col-start-2 md:col-span-2 text-[12px]">
+        <div className="lg:col-start-2 lg:col-span-2 text-[12px]">
           {problem && <span className="text-red-600">{problem}</span>}
           {ccDup.length > 0 && <span className="text-slate-500"> {ccDup.join(", ")} is in To already — kept in To only.</span>}
         </div>

@@ -532,6 +532,12 @@ export interface GateMovementItem {
   archiveReason: string;
   /** When the linked shipment's customs status was last read; null when never. */
   shipmentCheckedAt: string | null;
+  /**
+   * The linked shipment's customs procedure as the gate last read it (shipment follow, Refresh from shipment, import),
+   * for the "differs from shipment" mark by the record's Customs procedure (mock test WHC-2420). Null for a record not
+   * linked or Domestic, and for one whose shipment was not read since this was kept.
+   */
+  shipmentCustomsMode?: string | null;
   /** Shipment update still owed by a stamp; null when everything reached the shipment. */
   shipmentUpdate: GateShipmentUpdateState | null;
   /**

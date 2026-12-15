@@ -11,6 +11,15 @@ export const SURVEY_REPLACED_EVENT = "surveyReplaced";
 /** The record's evidence is locked: its cargo was released, or left stuffed in a container. */
 export const evidenceLocked = (m: { impRelease?: Date | string | null; leftAt?: Date | string | null }): boolean => !!m.impRelease || !!m.leftAt;
 
+/**
+ * The survey of a pass ("receipt" / "release") made at position level, with no container - export cargo is
+ * surveyed so at receipt, before it is stuffed. Once the cargo has left, it is the earlier survey of that pass
+ * for each container too (WHC-0984: a container's "first" survey of a locked pass went through unlocked).
+ */
+export function positionSurveyOf<S extends { container: string; phase: string }>(surveys: S[], key: "receipt" | "release"): S | undefined {
+  return surveys.find((e) => !e.container && (/^Release/.test(e.phase) ? "release" : "receipt") === key);
+}
+
 /** Why this person cannot change `what` (e.g. "This photo") now, or null. */
 export function evidenceLockRefusal(what: string, c: { locked: boolean; isManager: boolean; reason: string | null | undefined }): { denied: string } | { refused: string } | null {
   if (!c.locked) return null;

@@ -47,6 +47,7 @@ import { gateEditedEvent, gateEditedKeys } from "./shipmentCopy";
 import { companyUsers } from "../../../lib/companyUsers";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { shipmentReader } from "./shipmentReader";
+import { comparesShipmentProcedure } from "./shipmentProcedure";
 import { pickupPinKey } from "./pinKey";
 import { inputMessage } from "./inputError";
 import { assertShipmentExists } from "../../../lib/shipmentRefs";
@@ -90,8 +91,8 @@ import { positionLifecycle } from "./lifecycle";
 import { countedText, exportReceiptFacts, exportReceiptShort, RECEIPT_SHORT_NOTE, RECEIPT_FIRST, RECEIPT_STAMP, receiptDateMoveRefusal, TYPED_DAY_STAMP, receiptMissing, receiptSuggestions, suggestionsNotice, tallyFirst, tallyMissing, type ReceiptFacts } from "./positionReceipt";
 import { correctionNeeded } from "./correction";
 import { checkEditEvents, customsEditEvents, legEditEvents } from "./gateEditEvents";
-import { BL_FROM_SHIPMENT, BL_GATE, blFollowsShipment, ownerChangeEvent, ownerChangeRefusal } from "./releaseLines";
-import { evidenceLocked, evidenceLockRefusal, SURVEY_REPLACED_EVENT } from "./evidenceLock";
+import { BL_FROM_SHIPMENT, BL_GATE, blPendingNote, blFollowsShipment, ownerChangeEvent, ownerChangeRefusal } from "./releaseLines";
+import { evidenceLocked, evidenceLockRefusal, positionSurveyOf, SURVEY_REPLACED_EVENT } from "./evidenceLock";
 import {
   backToPendingLabel,
   isSettlementNote,
@@ -222,11 +223,13 @@ export const normalizeLegs = (legs: GateTransportLeg[] | null | undefined): Gate
 // Outbound cargo of a position linked to a shipment also waits for the pick-up PIN
 // (`pickupPin`): that line is set only by the PIN check at the gate.
 export function defaultReleaseGates(handling: string, operationType: string, customsStatus: string, pickupPin = false): GateReleaseLine[] {
-  const gates = baseReleaseGates(handling, operationType, customsStatus);
+  const gates = baseReleaseGates(handling, operationType, customsStatus, pickupPin);
   return pickupPin && !isDomestic(handling) ? [...gates, pickupPinLine()] : gates;
 }
 
-function baseReleaseGates(handling: string, operationType: string, customsStatus: string): GateReleaseLine[] {
+// `linked`: outbound cargo of a position linked to a shipment (the pick-up PIN case). An import one's B/L line
+// follows the shipment (blFollowsShipment), so it is born with the shipment's note (blPendingNote).
+function baseReleaseGates(handling: string, operationType: string, customsStatus: string, linked = false): GateReleaseLine[] {
   // Domestic: nothing customs-related (no Customs, B/L, MRN or VGM line); the exceptions hold is
   // added by the exceptions themselves, as for every position.
   if (isDomestic(handling)) {
@@ -237,7 +240,7 @@ function baseReleaseGates(handling: string, operationType: string, customsStatus
   }
   if (!isFcl(operationType)) {
     return [
-      { g: "B/L / release order", s: handling === "Import" ? "Pending" : "OK", note: handling === "Import" ? "original or telex awaited" : "export — n/a" },
+      { g: "B/L / release order", s: handling === "Import" ? "Pending" : "OK", note: handling === "Import" ? blPendingNote(linked) : "export — n/a" },
       customsLine(customsStatus),
       { g: "Charges", s: "OK", note: "nothing disputed" },
       { g: "Storage settled", s: "OK", note: "within free time" },
@@ -458,6 +461,8 @@ function toItem(
     expReceipt: iso(m.expReceipt),
     archivedAt: iso(deletedAt),
     shipmentCheckedAt: iso(shipmentCheckedAt),
+    // The shipment's procedure as the gate last read it (mock test WHC-2420), from the row: no live call per read.
+    shipmentCustomsMode: comparesShipmentProcedure(m) ? (m.shipmentCustomsMode ?? null) : null,
     shipmentUpdate: shipmentUpdateState(outbox),
     correctionNeeded: correctionNeeded(m.events),
     createdAt: m.createdAt.toISOString(),
@@ -1565,7 +1570,9 @@ class GateMovementService {
     };
     if (requestId && storedOf(m)?.requestId === requestId) return answer(storedOf(m));
     // A pass already surveyed, of cargo that has left: saving over it is a manager's act with a reason (Owl Council 2, C6).
-    const earlier = storedOf(m);
+    // Once the cargo has left, the pass surveyed at position level (no container, as export cargo is surveyed at
+    // receipt) is that pass for each container too: a container's first survey is not a fresh one (WHC-0984).
+    const earlier = storedOf(m) ?? (survey.container && evidenceLocked(m) ? positionSurveyOf(m.surveys, key) : undefined);
     const lockRefusal = evidenceLockRefusal(`The survey (${passName})`, { locked: !!earlier && evidenceLocked(m), isManager: isManagerRole(opts.role ?? "user"), reason: opts.evidenceReason });
     if (lockRefusal) throw "denied" in lockRefusal ? APIError.permissionDenied(lockRefusal.denied) : APIError.failedPrecondition(lockRefusal.refused);
 
@@ -1609,7 +1616,7 @@ class GateMovementService {
             at: now.toISOString(),
             by,
             detail: [
-              `was ${earlier.damaged} damaged, ${earlier.lost} lost${earlier.surveyedBy ? ` by ${earlier.surveyedBy}` : ""}${earlier.surveyedAt ? ` at ${stampText(new Date(earlier.surveyedAt))}` : ""}`,
+              `was ${earlier.container !== survey.container ? "(position level) " : ""}${earlier.damaged} damaged, ${earlier.lost} lost${earlier.surveyedBy ? ` by ${earlier.surveyedBy}` : ""}${earlier.surveyedAt ? ` at ${stampText(new Date(earlier.surveyedAt))}` : ""}`,
               `now ${record.damaged} damaged, ${record.lost} lost`,
               (opts.evidenceReason ?? "").trim() && evidenceLocked(m) ? `reason: ${(opts.evidenceReason ?? "").trim()}` : "",
             ]

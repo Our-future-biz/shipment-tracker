@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Checkbox, Input, InputNumber, Modal, Select } from "antd";
+import { Checkbox, Input, Modal, Select } from "antd";
 import { WarningOutlined } from "@ant-design/icons";
 import { useGateFilePreview, useGateFiles, useGateMovement, type GateException, type GateFile, type GateMovement } from "@/hooks/useGateLog";
 import { useToast } from "@/lib/toast";
+import { DecimalInput } from "@/components/DecimalInput";
 import { formatDateTime } from "@/lib/date";
 import { Badge, errorMessage, isManager, surveyPhaseKey } from "../../_lib/gate";
 import { mayResolveHold, resolveHoldHint, shipmentOwnerOf } from "../../_lib/owner";
+import { cargoHeld, exceptionRecordedText, recordExceptionLabel } from "../../_lib/exceptionHold";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useUsers } from "@/hooks/useUsers";
 import { userByEmail } from "@/lib/people";
@@ -50,6 +52,7 @@ export function ExceptionList({ m, onResolve, resolveHint }: { m: GateMovement; 
   const byId = new Map(files.map((f) => [f.id, f]));
   const list = [...m.exceptions].sort((a, b) => (a.status === b.status ? b.createdAt.localeCompare(a.createdAt) : a.status === "open" ? -1 : 1));
   if (!list.length) return <div className={HINT}>No damage, short or over recorded.</div>;
+  const held = cargoHeld(m);
   return (
     <>
       {preview.modal}
@@ -65,7 +68,7 @@ export function ExceptionList({ m, onResolve, resolveHint }: { m: GateMovement; 
                   {e.pieces} colli
                 </span>
                 {e.container && <span className={`${REF} text-slate-500`}>{e.container}</span>}
-                <Badge tone={open ? "r" : "g"}>{open ? "Open — on hold" : "Resolved"}</Badge>
+                <Badge tone={open ? "r" : "g"}>{open ? (held ? "Open — on hold" : "Open") : "Resolved"}</Badge>
                 {open && onResolve && (
                   <button type="button" className={`${btnInline} ml-auto`} onClick={() => onResolve(e)}>
                     Resolve…
@@ -141,7 +144,7 @@ export function ExceptionsPanel({
     <Section
       title="Damage / short / over"
       icon={<WarningOutlined />}
-      extra={openCount > 0 ? <Badge tone="r">On hold — {openCount} open</Badge> : m.exceptions.length ? <Badge tone="g">None open</Badge> : undefined}
+      extra={openCount > 0 ? <Badge tone="r">{cargoHeld(m) ? `On hold — ${openCount} open` : `${openCount} open`}</Badge> : m.exceptions.length ? <Badge tone="g">None open</Badge> : undefined}
     >
       {offers.length > 0 && (
         <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-700 flex flex-wrap items-center gap-2">
@@ -175,7 +178,7 @@ export function ExceptionsPanel({
         onSubmit={(input) =>
           createException
             .mutateAsync(input)
-            .then(() => toast.success(`${input.type} recorded — the cargo is on hold until it is resolved`))
+            .then(() => toast.success(exceptionRecordedText(input.type, cargoHeld(m))))
             .catch((e) => {
               toast.error(errorMessage(e, "Failed to record the exception"));
               throw e;
@@ -231,12 +234,13 @@ function CreateExceptionModal({
   // Photos of this movement, those of the chosen container first.
   const photos = [...files].sort((a, b) => Number(b.container === container) - Number(a.container === container) || Number(isImage(b)) - Number(isImage(a)));
   const valid = !!type && (pieces ?? 0) >= 1 && Number.isInteger(pieces);
+  const held = cargoHeld(m);
 
   return (
     <Modal
       open={!!prefill}
       title={prefill?.surveyPhase ? "Record exception from the survey" : "Record exception"}
-      okText="Record — cargo on hold"
+      okText={recordExceptionLabel(held)}
       okButtonProps={{ danger: true, disabled: !valid }}
       confirmLoading={saving}
       onCancel={onClose}
@@ -256,10 +260,14 @@ function CreateExceptionModal({
       destroyOnHidden
       width={560}
     >
-      <p className={`${HINT} mt-0`}>
-        While it is open the cargo is on hold: the release gate &ldquo;{EXCEPTION_GATE}&rdquo; is Blocked and the WH release is refused until someone resolves it with a
-        note.
-      </p>
+      {held ? (
+        <p className={`${HINT} mt-0`}>
+          While it is open the cargo is on hold: the release gate &ldquo;{EXCEPTION_GATE}&rdquo; is Blocked and the WH release is refused until someone resolves it with a
+          note.
+        </p>
+      ) : (
+        <p className={`${HINT} mt-0`}>The cargo is already released or has left the warehouse, so this exception does not put it on hold. Resolve it with a note once it is settled.</p>
+      )}
       <div className="grid grid-cols-2 gap-3">
         <label className="flex flex-col gap-1">
           <span className={LABEL_TEXT}>Type</span>
@@ -267,7 +275,8 @@ function CreateExceptionModal({
         </label>
         <label className="flex flex-col gap-1">
           <span className={LABEL_TEXT}>Colli</span>
-          <InputNumber min={1} precision={0} value={pieces} onChange={(v) => setPieces(v == null ? null : Number(v))} suffix="colli" className="!w-full" />
+          {/* DecimalInput reads a Czech "2,5" as 2.5 (rounded to whole colli), where antd's own parser made it 25. */}
+          <DecimalInput min={1} precision={0} value={pieces} onChange={(v) => setPieces(v == null ? null : Number(v))} suffix="colli" className="!w-full" />
         </label>
         {m.containers.length > 0 && (
           <label className="flex flex-col gap-1 col-span-2">

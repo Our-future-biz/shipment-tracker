@@ -3,11 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Button, Drawer, Input, Modal, Segmented, Select, Spin, Tabs, Tooltip } from "antd";
+import { Button, Drawer, Input, Modal, Segmented, Select, Spin, Tabs, Tooltip, type GetRef } from "antd";
 import { PlusOutlined, DeleteOutlined, MobileOutlined, PrinterOutlined, QuestionCircleOutlined } from "@ant-design/icons";
 import { AppGrid, type AppGridColumn } from "@/components/AppGrid";
 import { useCopyJobSearch, useCopyQuotes, useCreatePosition, useWarehouse } from "@/hooks/useWarehouse";
 import { useDebounced } from "@/hooks/useDebounced";
+import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { useUsers } from "@/hooks/useUsers";
 import { userByEmail, type PickableUser } from "@/lib/people";
 import { useGateLog, type GateMovement } from "@/hooks/useGateLog";
@@ -539,6 +540,8 @@ export const WarehouseView = () => {
   const [removeRows, setRemoveRows] = useState<{ rows: PositionRow[]; clear: () => void } | null>(null);
   const [removing, setRemoving] = useState(false);
   const [removeReason, setRemoveReason] = useState("");
+  // antd's Modal takes the focus when it opens, after autoFocus, so the reason gets the cursor here.
+  const reasonFocus = useFocusOnOpen<GetRef<typeof Input.TextArea>>();
   // Positions whose gate record has stamps: removed only by a manager, with a reason.
   const stampedTasks = useMemo(() => new Set(movements.flatMap((mv) => (mv.warehouseTaskId && hasAnyStamp(mv) ? [mv.warehouseTaskId] : []))), [movements]);
   const removeStamped = removeRows ? removeRows.rows.filter((r) => stampedTasks.has(r.task.id)).length : 0;
@@ -712,6 +715,7 @@ export const WarehouseView = () => {
           onOk={handleRemove}
           width={460}
           destroyOnHidden
+          afterOpenChange={reasonFocus.afterOpenChange}
         >
           <p className="text-[13px] text-slate-700 mt-0">
             Remove {removeRows?.rows.length ?? 0} position{removeRows?.rows.length === 1 ? "" : "s"} from the warehouse? Their warehouse references are retired and
@@ -724,7 +728,7 @@ export const WarehouseView = () => {
                   {removeStamped} of them {removeStamped === 1 ? "has" : "have"} gate stamps — give a reason; it is logged on the archived record.
                 </p>
                 <Input.TextArea
-                  autoFocus
+                  ref={reasonFocus.ref}
                   autoSize={{ minRows: 2, maxRows: 5 }}
                   placeholder="Reason (required)"
                   value={removeReason}

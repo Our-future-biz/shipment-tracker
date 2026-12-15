@@ -163,6 +163,10 @@ export const gateMovementTable = pgTable(
     handling: text("handling").$type<GateHandling>().notNull().default("Import"),
     operationType: text("operation_type").$type<GateOperationType>().notNull().default("LCL consolidation"),
     customsMode: text("customs_mode").$type<GateCustomsMode>().notNull().default("SCP"),
+    // The linked shipment's customs procedure as the gate last read it (shipment follow, Refresh, import), mapped as
+    // customsModeOf maps it: the "differs from shipment" mark by Customs procedure (mock test WHC-2420). Bookkeeping
+    // only - the record's own customsMode is never copied from it. Null until first read (or no shipment).
+    shipmentCustomsMode: text("shipment_customs_mode").$type<GateCustomsMode>(),
     customer: text("customer").notNull().default(""),
     customerRef: text("customer_ref").notNull().default(""),
     customerContact: text("customer_contact").notNull().default(""),

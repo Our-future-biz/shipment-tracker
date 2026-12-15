@@ -16956,13 +16956,11 @@ export namespace controllers {
         expectedVersion: number
 
         /**
-         * Message types to change; the ones left out stay as stored.
+         * Message types to change, by type: vgm, survey, remeasurement; the ones left out stay as stored.
+         * A map, not three named fields: any other key reaches the service, which refuses it as an unknown
+         * message type (WHC-2132), where named fields had it dropped unseen by the request's decoding.
          */
-        supplierEmail?: {
-            vgm?: interfaces.SupplierRecipientsItem
-            survey?: interfaces.SupplierRecipientsItem
-            remeasurement?: interfaces.SupplierRecipientsItem
-        }
+        supplierEmail?: { [key: string]: interfaces.SupplierRecipientsItem }
 
         docks?: interfaces.DockSettingsItem
         /**
@@ -22035,6 +22033,13 @@ export namespace interfaces {
          * When the linked shipment's customs status was last read; null when never.
          */
         shipmentCheckedAt: string | null
+
+        /**
+         * The linked shipment's customs procedure as Shipments holds it now, for the "differs from shipment" mark by the
+         * record's Customs procedure (mock test WHC-2420). Sent only by the one-record read (and the actions answering
+         * with it) of a linked, non-Domestic record; null there when Shipments could not be read just now.
+         */
+        shipmentCustomsMode?: string | null
 
         /**
          * Shipment update still owed by a stamp; null when everything reached the shipment.

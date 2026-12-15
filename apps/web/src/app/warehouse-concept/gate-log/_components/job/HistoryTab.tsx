@@ -98,7 +98,7 @@ export function HistoryTab({ m, onVoid, manager = false }: { m: GateMovement; on
                     <li key={`${e.index}`} className="py-1.5 text-[13px] flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                       <span className="tabular-nums text-slate-400 w-[42px] shrink-0">{hhmm(e.at)}</span>
                       <Badge tone={CATEGORY_TONE[e.category]}>{CATEGORY_LABEL[e.category]}</Badge>
-                      <span className="font-semibold text-slate-900">{e.label}</span>
+                      <span className="min-w-0 font-semibold text-slate-900 [overflow-wrap:anywhere]">{e.label}</span>
                       {e.by && <span className="text-slate-500">· {e.by}</span>}
                       {step && (
                         <Tooltip title={blocked ?? undefined}>
@@ -109,7 +109,8 @@ export function HistoryTab({ m, onVoid, manager = false }: { m: GateMovement; on
                           </span>
                         </Tooltip>
                       )}
-                      {e.detail && <div className={`basis-full pl-[50px] ${HINT} whitespace-pre-wrap break-words`}>{e.detail}</div>}
+                      {/* "anywhere", not break-words: a long word with no space lowers the line's least width and wraps (WHC-1422). */}
+                      {e.detail && <div className={`basis-full min-w-0 pl-[50px] ${HINT} whitespace-pre-wrap [overflow-wrap:anywhere]`}>{e.detail}</div>}
                     </li>
                   );
                 })}

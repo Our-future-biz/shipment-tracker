@@ -217,7 +217,8 @@ export function FloorPosition({ id }: { id: string }) {
           done={receiptDone}
           onBack={back}
           onException={(p) => {
-            setReceiptDone(null);
+            // receiptDone stays until back(): the view follows the URL a render later, and without it the
+            // stamped step showed "receipt gone", which sent the hand back to the position (WHC-0739).
             setDamagePrefill(p);
             setView("damage");
           }}

@@ -19,6 +19,14 @@ export function openExceptionsNote(open: OpenException[]): string {
   return `${open.length} open: ${parts.join(", ")}`.slice(0, 500);
 }
 
+/**
+ * The History line of a new exception. "Cargo on hold" only while the cargo is still held here:
+ * not after the WH release, and not once it has left the warehouse (WHC-2410).
+ */
+export function exceptionOpenedLabel(type: string, pieces: number, held: boolean): string {
+  return `Exception: ${type} ${pieces} colli${held ? " — cargo on hold" : ""}`;
+}
+
 const t = gateMovementTable;
 const lineJson = (line: GateReleaseLine) => sql`${JSON.stringify(line)}::jsonb`;
 

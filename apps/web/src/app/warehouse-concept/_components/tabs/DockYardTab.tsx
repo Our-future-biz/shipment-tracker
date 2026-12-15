@@ -210,9 +210,10 @@ function DockSchedule() {
   const legacy = !!editing?.slot && !editing.slot.movementId;
   const positionOptions = useMemo(() => {
     const opts = movements.map((m) => ({ value: m.id, label: positionLabel(m) }));
-    // A slot's position that is no longer in the Gate Log (archived) keeps its label.
+    // A slot's position that is no longer in the Gate Log (archived) keeps its label. The server finds no
+    // position to take the customer from then, so the slot's own party (the position's customer) names it (WHC-1597).
     const s = editing?.slot;
-    if (s?.movementId && !byId.has(s.movementId)) opts.unshift({ value: s.movementId, label: `${s.positionRef || s.reference} · ${s.customer || "—"} · archived` });
+    if (s?.movementId && !byId.has(s.movementId)) opts.unshift({ value: s.movementId, label: `${s.positionRef || s.reference} · ${s.customer || s.party || "—"} · archived` });
     return opts;
   }, [movements, byId, editing]);
   const durationOptions = useMemo(() => {

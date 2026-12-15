@@ -503,9 +503,12 @@ export function GateJobView({ id }: { id: string }) {
                 />
               ))}
             </div>
-            <button type="button" className={btnDefault} onClick={() => setPrintOpen(true)}>
-              <PrinterOutlined /> Print labels
-            </button>
+            {/* The server logs no print on an archived record, so it is not offered there (WHC-0577). */}
+            {!archived && (
+              <button type="button" className={btnDefault} onClick={() => setPrintOpen(true)}>
+                <PrinterOutlined /> Print labels
+              </button>
+            )}
             {archived ? (
               manager && (
                 <button type="button" className={btnDefault} onClick={() => setDialog("restore")}>
