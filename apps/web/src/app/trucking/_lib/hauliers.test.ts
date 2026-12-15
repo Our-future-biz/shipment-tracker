@@ -65,6 +65,7 @@ describe("quick filters", () => {
     issues: [],
     insuranceValidTo: "2027-06-30",
     licenceValidTo: null,
+    licenceUnlimited: true,
     adrCapable: false,
     vehicleTypes: [],
     preferredLaneCount: 0,
@@ -140,6 +141,8 @@ describe("a haulier's approval (Owl Council 3, D17, H5)", () => {
     expect(approvalProblem(p(), { manager: true, dirty: false })).toBe("Before it is approved: the insurance certificate, the road transport licence (koncese)");
     expect(approvalProblem(p({ certificates: [cert("INSURANCE"), cert("LICENCE")], adrCapable: true }), { manager: true, dirty: false })).toBe("Before it is approved: the ADR certificate");
     expect(approvalProblem(p({ certificates: [cert("INSURANCE"), cert("LICENCE")] }), { manager: true, dirty: false })).toBeNull();
+    // Four eyes (TRC-1414): the server's word when this manager prepared the profile since its last approval.
+    expect(approvalProblem(p({ certificates: [cert("INSURANCE"), cert("LICENCE")] }), { manager: true, dirty: false, selfApproval: "You prepared this profile" })).toBe("You prepared this profile");
     expect(approvalProblem(p({ certificates: [cert("INSURANCE"), cert("LICENCE")], vetted: {}, approval: { at: "x", by: "Petr", legacy: false } }), { manager: true, dirty: false })).toMatch(/nothing changed/);
   });
 

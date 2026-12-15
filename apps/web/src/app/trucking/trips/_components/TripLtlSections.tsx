@@ -69,7 +69,7 @@ export const TripLtlSections = ({ trip }: TripLtlSectionsProps) => {
             <TripFillBars fill={trip.fill} capacity={capacity} />
             <div className={`${HINT} tabular-nums`}>
               {formatQty(trip.fill.palletPlaces)}
-              {capacity ? ` of ${formatQty(capacity.palletPlaces)}` : ""} pallet places
+              {capacity && capacity.palletPlaces > 0 ? ` of ${formatQty(capacity.palletPlaces)}` : ""} pallet places
             </div>
             {trip.warnings.length > 0 ? (
               <ul className="m-0 list-none rounded-md bg-amber-50 px-2.5 py-1.5 text-[12px] text-amber-800" aria-label="Warnings">

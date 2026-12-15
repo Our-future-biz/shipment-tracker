@@ -5,7 +5,7 @@ import { Alert, Button, Checkbox, Input, Modal, Select } from "antd";
 import { apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
 import type { ConsignmentDetail, ConsignmentUpdate } from "@/hooks/useTruckingConsignments";
-import { consignmentFormProblems, fixedDayMissing, formFromDetail, toUpdateRequest, type ConsignmentForm } from "../../_lib/consignmentForm";
+import { consignmentFormProblems, customerPriceMissing, fixedDayMissing, formFromDetail, toUpdateRequest, type ConsignmentForm } from "../../_lib/consignmentForm";
 import { isVersionConflict } from "../../_lib/saveConflict";
 import { PROMISE_CAUSE_HINT, PROMISE_CAUSE_OPTIONS, type PromiseCause } from "../../_lib/promise";
 import { ConsignmentFormFields } from "../../_components/ConsignmentFormFields";
@@ -33,7 +33,13 @@ export const ConsignmentEditModal = ({ c, limited, onClose, onSave }: Consignmen
   // An older Express fixed date one without its agreed day saves without it; Needs attention asks for it (mock council R24).
   const dayMissing = fixedDayMissing(c);
   // The job and quote are fixed; their checks do not apply here.
-  const problems = useMemo(() => consignmentFormProblems({ ...form, source: "new" }, { limited, fixedDateMissingAllowed: dayMissing }), [form, limited, dayMissing]);
+  // After the pick-up a Road consignment with no customer price is still priced (its job came back from another department).
+  const priceOpen = !limited || customerPriceMissing(c);
+  // An internal one's hidden sell price is neither checked nor sent: the Internal tariff prices it (D20).
+  const problems = useMemo(
+    () => consignmentFormProblems({ ...form, source: "new" }, { limited, fixedDateMissingAllowed: dayMissing, internal: c.internal }),
+    [form, limited, dayMissing, c.internal],
+  );
 
   // The first promise is kept: a change that may move the promised day asks why, and the customer is to be told (Owl Council 3, D11).
   const before = useMemo(() => formFromDetail(c), [c]);
@@ -52,7 +58,7 @@ export const ConsignmentEditModal = ({ c, limited, onClose, onSave }: Consignmen
     setRefusal(null);
     try {
       await onSave({
-        ...toUpdateRequest(form, c.version, reprice),
+        ...toUpdateRequest(form, c.version, reprice, c.internal),
         ...(askReason && promiseReason.trim() ? { promiseReason: promiseReason.trim(), ...(promiseCause ? { promiseCause } : {}) } : {}),
       });
       onClose();
@@ -70,16 +76,24 @@ export const ConsignmentEditModal = ({ c, limited, onClose, onSave }: Consignmen
           Customer <b>{c.customerName}</b> · job {c.jobNumber}
           {c.quoteNumber ? ` · quote ${c.quoteNumber}` : ""}
         </div>
-        {limited && <Alert type="info" showIcon message="Picked up — only the references and notes for the driver can change now." />}
+        {limited && !priceOpen && <Alert type="info" showIcon message="Picked up — only the references and notes for the driver can change now." />}
+        {limited && priceOpen && (
+          <Alert type="warning" showIcon message="Picked up and no customer price yet — only the price, the references and the notes for the driver can change now. Price it from the tariff or the quote, or give the agreed price." />
+        )}
         {!limited && dayMissing && !form.fixedDeliveryDate && form.serviceLevel === c.serviceLevel && (
           <Alert type="warning" showIcon message="No fixed delivery date agreed with the customer yet. Give it when it is known; this edit saves without it." />
         )}
-        <ConsignmentFormFields form={form} onChange={setForm} limited={limited} />
+        <ConsignmentFormFields form={form} onChange={setForm} limited={limited} priceOpen={priceOpen} internalDepartment={c.internal ? c.department || "another department" : null} />
         {/* An agreed price is saved as typed; only a tariff or quote price is priced again (mock test run F2). */}
-        {!limited && form.priceSource === "MANUAL" && (
+        {priceOpen && !c.internal && form.priceSource === "MANUAL" && (
           <div className="text-[12px] text-slate-600">A changed agreed price is saved as the new price; the job&apos;s selling costs follow.</div>
         )}
-        {!limited && form.priceSource !== "MANUAL" && (
+        {priceOpen && c.internal && (
+          <Checkbox checked={reprice} onChange={(e) => setReprice(e.target.checked)}>
+            Price again from the Internal tariff (the stored price is kept otherwise; with no Internal tariff price it is left without one)
+          </Checkbox>
+        )}
+        {priceOpen && !c.internal && form.priceSource !== "MANUAL" && (
           <Checkbox checked={reprice} onChange={(e) => setReprice(e.target.checked)}>
             Price again from the {form.priceSource === "QUOTE" ? "quote" : "tariff"} (the stored price is kept otherwise; the job&apos;s selling costs follow)
           </Checkbox>

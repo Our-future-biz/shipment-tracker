@@ -63,6 +63,7 @@ import {
   cleanInvoiceInput,
   cleanReason,
   currentStatus,
+  claimsDecidedSince,
   FIGURES_CHANGED,
   figuresChanged,
   FOUR_EYES,
@@ -330,7 +331,9 @@ function toInvoice({ invoice: r, lines }: StoredInvoice, profile: HaulierProfile
   const payParty = party ? stricterIdentity(party, approvedIdentity(profile)) : approvedIdentity(profile);
   // The POD and the delivery exceptions as they are now, not as on the day the invoice was typed (Test Council S6-01).
   const proofs = credit ? [] : proofsOfLines(extras.proofs, lines);
-  const savedHolds = r.holdReasons ?? [];
+  // An open invoice's figures were worked out at its save: a claim decided since is said here, not only by Approve refusing it (TRC-2871).
+  const claimsMoved = open && !credit && extras.claims ? claimsDecidedSince(lines, extras.claims) : null;
+  const savedHolds = [...(r.holdReasons ?? []), ...(claimsMoved ? [claimsMoved] : [])];
   const screening = extras.screenings.get(r.haulierCustomerId);
   // A hit only: a screening that cannot be read just now is asked again at Mark paid, never shown on every invoice (Test Council S10-02).
   const screened = screening && screening !== "unread" ? screeningStop(screening, r.haulierName || "The haulier") : null;
@@ -519,7 +522,13 @@ class HaulierInvoiceService {
 
   private async profile(companyId: string, customerId: string): Promise<HaulierProfile | null> {
     const stored = await haulierRepository.find(companyId, customerId);
-    return stored ? toProfile(stored) : null;
+    if (!stored) return null;
+    const profile = toProfile(stored);
+    // The bank-change hold names the user, not the login e-mail the Customer Database keeps (TRC-2158, TRC-2795);
+    // the stored text stays when the name cannot be read.
+    if (!profile.bankAccountsChangedAt || !profile.bankAccountsChangedByUserId) return profile;
+    const name = await userName(profile.bankAccountsChangedByUserId);
+    return name ? { ...profile, bankAccountsChangedBy: name } : profile;
   }
 
   /**
@@ -1151,8 +1160,9 @@ class HaulierInvoiceService {
     const companyId = actor.companyID;
     const cur = await this.load(companyId, id);
     if (cur.invoice.status === "APPROVED") throw APIError.failedPrecondition("The invoice is already approved");
-    if (!APPROVABLE.includes(cur.invoice.status)) throw APIError.failedPrecondition(`An invoice that is ${cur.invoice.status.toLowerCase().replace("_", " ")} cannot be approved`);
+    // An invoice with no lines is always a draft: its own reason first, or "draft cannot be approved" hides it (TRC-2140).
     if (!cur.lines.length) throw APIError.failedPrecondition("The invoice has no lines");
+    if (!APPROVABLE.includes(cur.invoice.status)) throw APIError.failedPrecondition(`An invoice that is ${cur.invoice.status.toLowerCase().replace("_", " ")} cannot be approved`);
     if (cur.invoice.kind === "CREDIT_NOTE") return this.approveCredit(actor, cur, why);
     // The VAT register read now (Owl Council 3, D14 (b)); out of reach, the check of the last 7 days still counts.
     const registerRead = await refreshHaulierVat([cur.invoice.haulierCustomerId]);

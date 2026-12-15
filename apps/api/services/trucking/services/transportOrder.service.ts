@@ -7,7 +7,7 @@ import { inTx } from "../db/db";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
 import { legRepository } from "../repositories/leg.repository";
-import { appendEvent } from "../repositories/event.repository";
+import { appendEvent, listEvents } from "../repositories/event.repository";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
 import type { StoredOrderCopy, TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/truckingConsignment.schema";
 import type { DocLanguageCode, FileDownload, LegKind, TripDetail, TruckingSettings } from "../interfaces/interfaces";
@@ -17,6 +17,7 @@ import { emailConfigured, sendMail, type MailResult } from "../../../lib/email";
 import { appUrl } from "../../../lib/appUrl";
 import {
   cleanPin,
+  cleanReason,
   cleanRecipients,
   consignmentStatus,
   fillOrderText,
@@ -55,6 +56,7 @@ import { tripService } from "./trip.service";
 import { deliverDue } from "./truckingOutbox.service";
 import { settingsService } from "./settings.service";
 import { ltlTrips } from "./ltlTrips";
+import { depotSitesOf } from "./depotSites";
 
 // The transport order (print, send - recorded only while e-mail is off - and a confirmation the
 // user records) and the CMR. The Pick-up PIN is typed by the user for each print or send: it goes
@@ -248,6 +250,9 @@ export async function haulierOf(companyId: string, haulierId: string, as?: CallA
     email: contact?.email ?? "",
   };
 }
+
+/** How often a haulier's download of the same order on the same place is written to the history. */
+const DOWNLOAD_LOGGED_EVERY_MS = 60 * 60_000;
 
 class TransportOrderService {
   // The trip, its consignment and whether a transport order may go out now (else failed_precondition).
@@ -514,7 +519,8 @@ class TransportOrderService {
       );
     }
     const onTrip = await consignmentRepository.findByTrip(companyId, trip.id);
-    const text = typeof note === "string" ? note.trim().slice(0, 1000) : "";
+    // Who confirmed and how, as the dialog asks for it (3 to 500 characters).
+    const text = cleanReason(note, "who confirmed, and how");
     const by = await userName(actor.userID);
     const now = new Date();
     await inTx(async (tx) => {
@@ -605,15 +611,27 @@ class TransportOrderService {
     const cover = coverRefusal(await tripCoverOf(companyId, trip, consignments), trip.haulierName);
     if (cover) throw APIError.failedPrecondition(cover);
     if (haulier.detail.issues.some((i) => i.code === "screening_unread")) throw APIError.failedPrecondition(`${trip.haulierName}: ${SCREENING_UNREAD}`);
+    // Nor for a customer its screening found since the booking, as on an FTL order (mock-test run system-28).
+    const live = consignments.filter((c) => !c.cancelledAt);
+    const screened = await screeningsOf(live.map((c) => c.customerId));
+    for (const c of live) {
+      const stop = screeningStop(screened.get(c.customerId), c.customerName || "The customer");
+      if (stop) throw APIError.failedPrecondition(`${c.ref}: ${stop}`);
+    }
     return { trip, settings, haulier, docLegs, consignments };
   }
 
   /** An LTL trip's legs in stop order with their consignments, as the transport order prints them. */
-  private async docLegsOf(trip: TruckingTripRecord): Promise<{ docLegs: DocLeg[]; consignments: TruckingConsignmentRecord[] }> {
+  private async docLegsOf(trip: TruckingTripRecord, as?: CallAs): Promise<{ docLegs: DocLeg[]; consignments: TruckingConsignmentRecord[] }> {
     const legs = inStopOrder(await legRepository.forTrips(trip.companyId, [trip.id]), trip.stopOrder);
     const consignments = await consignmentRepository.findMany(trip.companyId, [...new Set(legs.map((l) => l.consignmentId))]);
     const byId = new Map(consignments.map((c) => [c.id, c]));
-    const docLegs = legs.map((l): DocLeg => ({ kind: l.kind as LegKind, toText: l.toText, toPostcode: l.toPostcode, consignment: byId.get(l.consignmentId)! }));
+    // A line haul's depot stop prints with its street, from the partner's site (mock-test run system-28).
+    const depots = await depotSitesOf(
+      legs.filter((l) => l.kind === "LINEHAUL").map((l) => ({ depotSiteId: l.depotSiteId, haulierCustomerId: byId.get(l.consignmentId)?.partnerHaulierCustomerId ?? null })),
+      as,
+    );
+    const docLegs = legs.map((l): DocLeg => ({ kind: l.kind as LegKind, toText: l.toText, toPostcode: l.toPostcode, depot: l.depotSiteId ? depots.get(l.depotSiteId) : null, consignment: byId.get(l.consignmentId)! }));
     return { docLegs, consignments };
   }
 
@@ -641,12 +659,17 @@ class TransportOrderService {
       const c = contactsShown(found) ? found : consignmentWithoutContacts(found);
       bytes = await this.build(trip, c, lang, null, null, haulier, settings.vehicleTypes, our, true);
     } else {
-      const { docLegs: legs, consignments } = await this.docLegsOf(trip);
+      const { docLegs: legs, consignments } = await this.docLegsOf(trip, as);
       if (!legs.length) throw APIError.failedPrecondition("The trip has no legs yet");
       const hidden = new Set(consignments.filter((x) => !contactsShown(x)).map((x) => x.ref));
       const docLegs = legs.map((l) => (hidden.has(l.consignment.ref) ? { ...l, consignment: consignmentWithoutContacts(l.consignment) } : l));
       bytes = await this.buildLtl(trip, docLegs, lang, null, haulier, settings, our, true);
     }
+    // One history line an hour per place it is taken from: a haulier downloading again and again does not flood the trip's history (TRC-1012).
+    const loggedLately = (await listEvents(companyId, { tripId: trip.id })).some(
+      (e) => e.kind === "transport_order_printed" && (e.payload as { facts?: { via?: string } } | null)?.facts?.via === via && Date.now() - e.at.getTime() < DOWNLOAD_LOGGED_EVERY_MS,
+    );
+    if (loggedLately) return pdfFile(`${trip.ref}.pdf`, bytes);
     await inTx((tx) =>
       appendEvent(tx, companyId, {
         kind: "transport_order_printed",
@@ -807,7 +830,7 @@ class TransportOrderService {
     const liveTrip = trip && !trip.cancelledAt ? trip : null;
     const carrier = liveTrip ? (await haulierOf(actor.companyID, liveTrip.haulierCustomerId)).party : null;
     const bytes = await buildCmrPdf(
-      cmrDoc({ issuedAt: new Date(), carrier, plates: liveTrip ? platesText(liveTrip.tractorPlate, liveTrip.trailerPlate) : "", consignment: c }),
+      cmrDoc({ issuedAt: new Date(), carrier, plates: liveTrip ? platesText(liveTrip.tractorPlate, liveTrip.trailerPlate) : "", plannedPickupDate: liveTrip?.plannedPickupDate ?? null, consignment: c }),
     );
     const by = await userName(actor.userID);
     await inTx((tx) =>

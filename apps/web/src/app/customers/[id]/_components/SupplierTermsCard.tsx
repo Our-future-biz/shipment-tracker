@@ -36,6 +36,8 @@ const draftOf = (c: CustomerItem, fromTrucking: boolean): SupplierTermsInput => 
   fromTrucking,
   bankAccountConfirmation: "",
   bankAccountConfirmedBy: "",
+  // The company as the editor read it: a save after someone else's is refused, not written over theirs (TRC-1486).
+  updatedAt: c.updatedAt,
 });
 
 // What a haulier's save still lacks, as the server would refuse it: Trucking pays by the days, in CZK or EUR.

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Alert, Button, Input, InputNumber, Spin } from "antd";
+import { Alert, Button, Input, Popconfirm, Spin } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import { SectionCard } from "@/components/SectionCard";
 import { apiErrorMessage } from "@/lib/api";
@@ -14,7 +14,7 @@ import { HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { useUnsavedGuard } from "@/app/warehouse-concept/_lib/useUnsavedGuard";
 import { TERMS } from "../../_lib/glossary";
 import { isTruckingManager } from "../../_lib/roles";
-import { CONFLICT_TEXT, isVersionConflict } from "../../_lib/saveConflict";
+import { CONFLICT_TEXT, followRecord, isVersionConflict, type HeldDraft } from "../../_lib/saveConflict";
 import { EMPTY_HUB, MARGIN_FLOOR_HINT, NO_SAFETY_ADVISER, settingsProblems, TEXT_PLACEHOLDERS, waitingFreeOf, waitingFreeTimeOf, type SettingsDraft } from "../../_lib/settings";
 import { FuelIndexSection } from "./FuelIndexSection";
 import { HubSection } from "./HubSection";
@@ -42,20 +42,25 @@ const draftOf = (s: TruckingSettings): SettingsDraft => ({
   carrierConditionsText: s.carrierConditions?.text ?? "",
 });
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const heldOf = (s: TruckingSettings): HeldDraft<SettingsDraft> => ({ draft: draftOf(s), version: s.version });
 
 export const TruckingSettingsView = () => {
   const toast = useToast();
   const { user } = useAuth();
   const { settings, isLoading, isError, reload, save, isSaving, clearNow, isClearing } = useTruckingSettings();
-  const [draft, setDraft] = useState<SettingsDraft | null>(null);
+  // The draft with the version it was started from: a save sends that version, so another manager's save meanwhile
+  // answers a conflict instead of being overwritten (mock test TRC-2538).
+  const [held, setHeld] = useState<HeldDraft<SettingsDraft> | null>(null);
+  const draft = held?.draft ?? null;
+  const startFrom = (s: TruckingSettings) => setHeld(heldOf(s));
   const [conflict, setConflict] = useState(false);
 
   // Settings as read (set while rendering, not in an effect): newer stored settings replace the
-  // draft only while nothing is edited here.
+  // draft only while nothing is edited here (followRecord).
   const [seen, setSeen] = useState<TruckingSettings | null>(null);
   if (settings && settings !== seen) {
     setSeen(settings);
-    if (!draft || !seen || same(draft, draftOf(seen))) setDraft(draftOf(settings));
+    setHeld(!held || !seen ? heldOf(settings) : followRecord(held, heldOf(seen), heldOf(settings)));
   }
 
   const dirty = !!draft && !!settings && !same(draft, draftOf(settings));
@@ -70,7 +75,7 @@ export const TruckingSettingsView = () => {
       </div>
     );
   }
-  if (isError || !settings || !draft) {
+  if (isError || !settings || !held || !draft) {
     return (
       <div className="p-10 text-center text-slate-500">
         The Trucking settings could not be read — reload the page.{" "}
@@ -82,13 +87,19 @@ export const TruckingSettingsView = () => {
   }
 
   const canEdit = isTruckingManager(user);
-  const set = <K extends keyof SettingsDraft>(key: K, value: SettingsDraft[K]) => setDraft((d) => (d ? { ...d, [key]: value } : d));
+  // Empty conditions are none (the server's rule): orders fall back to the SSL terms and hauliers accept nothing (TRC-2523).
+  const conditions = settings.carrierConditions;
+  const conditionsSet = !!conditions?.text?.trim();
+  const conditionsBy = `${conditions?.savedBy ? ` by ${conditions.savedBy}` : ""}${conditions?.savedAt ? ` on ${businessDateTime(conditions.savedAt)}` : ""}`;
+  const emptiesConditions = conditionsSet && !draft.carrierConditionsText.trim();
+  const set = <K extends keyof SettingsDraft>(key: K, value: SettingsDraft[K]) => setHeld((h) => (h ? { ...h, draft: { ...h.draft, [key]: value } } : h));
 
   const handleSave = async () => {
     try {
       const { waitingFreeMinutes, ...rest } = draft;
-      const res = await save({ ...rest, waitingFreeTime: waitingFreeTimeOf(waitingFreeMinutes), version: settings.version });
-      setDraft(draftOf(res.settings));
+      // The version the draft was started from, not the newest read: a save of someone else meanwhile is a conflict.
+      const res = await save({ ...rest, waitingFreeTime: waitingFreeTimeOf(waitingFreeMinutes), version: held.version });
+      startFrom(res.settings);
       setConflict(false);
       toast.success("Trucking settings saved");
     } catch (e) {
@@ -100,10 +111,10 @@ export const TruckingSettingsView = () => {
   const handleReload = async () => {
     const res = await reload();
     if (!res.data) return;
-    setDraft(draftOf(res.data.settings));
+    startFrom(res.data.settings);
     setConflict(false);
   };
-  const handleDiscard = () => setDraft(draftOf(settings));
+  const handleDiscard = () => startFrom(settings);
 
   return (
     <div className="bg-slate-50 min-h-full">
@@ -202,7 +213,7 @@ export const TruckingSettingsView = () => {
           <div className="grid grid-cols-2 gap-3 max-w-[420px]">
             {(["LTL", "FTL"] as const).map((scope) => (
               <TruckingField key={scope} label={`${scope} (minutes)`}>
-                <InputNumber
+                <DecimalInput
                   aria-label={`Free waiting time ${scope} in minutes`}
                   min={0}
                   precision={0}
@@ -232,9 +243,11 @@ export const TruckingSettingsView = () => {
             onChange={(e) => set("carrierConditionsText", e.target.value)}
           />
           <p className={`mb-0 mt-2 ${HINT}`}>
-            {settings.carrierConditions?.version
-              ? `Version ${settings.carrierConditions.version}${settings.carrierConditions.savedBy ? `, saved by ${settings.carrierConditions.savedBy}` : ""}${settings.carrierConditions.savedAt ? ` on ${businessDateTime(settings.carrierConditions.savedAt)}` : ""}. `
-              : "None yet: orders refer to the SSL terms until the lawyer's text is pasted here. "}
+            {conditionsSet && conditions?.version
+              ? `Version ${conditions.version}${conditions.savedBy ? `, saved by ${conditions.savedBy}` : ""}${conditions.savedAt ? ` on ${businessDateTime(conditions.savedAt)}` : ""}. `
+              : conditions?.version
+                ? `None: emptied in version ${conditions.version}${conditionsBy}. Orders refer to the SSL terms until the lawyer's text is pasted here. `
+                : "None yet: orders refer to the SSL terms until the lawyer's text is pasted here. "}
             Hauliers accept the conditions when they confirm an order, and the version they accepted is kept. A changed text is saved as the next version.
           </p>
         </SectionCard>
@@ -284,9 +297,17 @@ export const TruckingSettingsView = () => {
 
         {canEdit && (
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="primary" onClick={handleSave} loading={isSaving} disabled={!dirty || problems.length > 0}>
-              Save changes
-            </Button>
+            <Popconfirm
+              disabled={!emptiesConditions}
+              title="Save without carrier conditions?"
+              description="Orders will refer to the SSL terms, and hauliers accept no conditions of ours at Confirm."
+              okText="Save without them"
+              onConfirm={() => void handleSave()}
+            >
+              <Button type="primary" onClick={emptiesConditions ? undefined : handleSave} loading={isSaving} disabled={!dirty || problems.length > 0}>
+                Save changes
+              </Button>
+            </Popconfirm>
             <Button onClick={handleDiscard} disabled={!dirty || isSaving}>
               Discard
             </Button>

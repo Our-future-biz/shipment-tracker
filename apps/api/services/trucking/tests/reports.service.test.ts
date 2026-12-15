@@ -31,6 +31,7 @@ const repo = vi.hoisted(() => ({
   internalGroups: vi.fn(),
   chargedExceptions: vi.fn(),
   claimTargets: vi.fn(),
+  cancelledCharges: vi.fn(),
 }));
 const claimsFile = vi.hoisted(() => ({ claimsFor: vi.fn() }));
 vi.mock("../lib/haulierClaims", () => ({ haulierClaims: claimsFile }));
@@ -171,14 +172,17 @@ beforeEach(() => {
   vi.mocked(holidays._internalHolidaysCzNational).mockResolvedValue({ dates: [] });
   rates.eurRate.mockResolvedValue({ rate: 25, date: "2026-10-20" });
   repo.claimTargets.mockResolvedValue([]);
+  repo.cancelledCharges.mockResolvedValue([]);
   screening.screeningsOf.mockImplementation(async (ids: string[]) => new Map(ids.map((id) => [id, "clear"])));
 });
 
 describe("Trucking report", () => {
   it("works the report out of the grouped rows of the company and period", async () => {
     const r = await reportsService.report(C, { from: "2026-10-01", to: "2026-10-30" }, NOW);
-    const scope = { companyId: C, period: { from: "2026-10-01", to: "2026-10-30" }, factors: DEFAULT_SETTINGS.factors, floor: DEFAULT_SETTINGS.marginFloor };
+    // The EUR exception charged to a customer counts in its consignment's sell at its delivery day's rate (TRC-2870).
+    const scope = { companyId: C, period: { from: "2026-10-01", to: "2026-10-30" }, factors: DEFAULT_SETTINGS.factors, floor: DEFAULT_SETTINGS.marginFloor, eurRates: { "2026-10-20": 25 } };
     expect(repo.deliveredGroups).toHaveBeenCalledWith(scope);
+    expect(repo.marginGroups).toHaveBeenCalledWith(scope);
     expect(repo.fillTrips).toHaveBeenCalledWith(C, scope.period);
     expect(gaps.lastIn).toHaveBeenCalledWith(C, "2026-10-01", "2026-10-30", 50);
     // Holidays from the oldest day a figure needs (an open POD of September) to today.
@@ -218,6 +222,13 @@ describe("Trucking report", () => {
     });
   });
 
+  it("adds the cancellation charges of the Road consignments cancelled in the period to the department's sell and cost (TRC-2923)", async () => {
+    repo.cancelledCharges.mockResolvedValue([{ week: "2026-10-19", consignments: 1, sellCzk: 1000, costCzk: 1500 }]);
+    const r = await reportsService.report(C, { from: "2026-10-01", to: "2026-10-30" }, NOW);
+    expect(repo.cancelledCharges).toHaveBeenCalledWith(expect.objectContaining({ companyId: C, period: { from: "2026-10-01", to: "2026-10-30" } }));
+    expect(r.department).toMatchObject({ externalSellCzk: 11000, haulierCostCzk: 11500, resultCzk: 3500 });
+  });
+
   // Review of system-26: an accepted claim was left in a trip's estimate until the haulier's invoice came - a claim counts once, in the cost.
   it("takes the claims accepted in the jobs' claims files off the estimates, and reports without them when the files cannot be read", async () => {
     const T1 = "00000000-0000-0000-0000-0000000000d1";
@@ -225,7 +236,7 @@ describe("Trucking report", () => {
     repo.claimTargets.mockResolvedValue([{ kind: "TRIP", id: T1 }, { kind: "PARTNER_LEG", id: L1 }]);
     claimsFile.claimsFor.mockResolvedValue(new Map([[T1, { accepted: 1_200, open: 0 }], [L1, { accepted: 0, open: 300 }]]));
     await reportsService.report(C, { from: "2026-10-01", to: "2026-10-30" }, NOW);
-    const scope = { companyId: C, period: { from: "2026-10-01", to: "2026-10-30" }, factors: DEFAULT_SETTINGS.factors, floor: DEFAULT_SETTINGS.marginFloor };
+    const scope = { companyId: C, period: { from: "2026-10-01", to: "2026-10-30" }, factors: DEFAULT_SETTINGS.factors, floor: DEFAULT_SETTINGS.marginFloor, eurRates: { "2026-10-20": 25 } };
     expect(claimsFile.claimsFor).toHaveBeenCalledWith(C, [{ kind: "TRIP", id: T1 }, { kind: "PARTNER_LEG", id: L1 }]);
     // Only what is accepted is taken off; an open claim holds the invoice, not the estimate.
     expect(repo.deliveredGroups).toHaveBeenCalledWith({ ...scope, acceptedClaims: { [T1]: 1_200 } });

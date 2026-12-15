@@ -338,6 +338,11 @@ export async function loadWorkbookTables(buffer: Buffer): Promise<SheetTable[]> 
   } catch {
     throw new UnreadableFileError("The file could not be opened as an Excel workbook. Open it in Excel, save it as .xlsx and try again.");
   }
+  // ExcelJS does not throw when xl/workbook.xml is missing: it returns a workbook without sheets,
+  // which no real Excel file is.
+  if (wb.worksheets.length === 0) {
+    throw new UnreadableFileError("The file could not be opened as an Excel workbook. Open it in Excel, save it as .xlsx and try again.");
+  }
   return wb.worksheets.map((ws) => {
     const rows: unknown[][] = [];
     const rowCount = Math.min(ws.rowCount, MAX_ROWS);

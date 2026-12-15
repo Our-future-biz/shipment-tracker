@@ -177,6 +177,14 @@ export const truckingSpeaksForRoad = (jobId: string, facts: HandoverFacts): bool
   !!facts.trucking?.issuesRead && (facts.trucking.byJob.get(jobId)?.consignments.length ?? 0) > 0;
 
 /**
+ * Whether Trucking itself says a consignment of the job is delivered late ("Late: promised …", issue kind `late`),
+ * its issues read whole: then the job's own "Planned delivery … passed, not delivered" says it a second time and gives
+ * way (TRC-2737). Only that one: the job's other delivery tags ("Delivery tomorrow, no plate number") stay.
+ */
+export const truckingSaysLateDelivery = (jobId: string, facts: HandoverFacts): boolean =>
+  !!facts.trucking?.issuesRead && (facts.trucking.byJob.get(jobId)?.consignments ?? []).some((c) => c.issues.some((i) => i.kind === "late"));
+
+/**
  * What step 2's two warehouse tags mean, and the Warehouse cockpit's words of the same meaning
  * (warehouseConcept/services/managersCockpit.ts recordSignals; tests/managersCockpitHandover.test.ts
  * checks that file still says them):

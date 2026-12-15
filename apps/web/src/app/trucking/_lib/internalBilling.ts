@@ -1,4 +1,5 @@
 import type { InternalCharge, InternalMonth } from "@/hooks/useTruckingMoney";
+import type { ConsignmentDetail } from "@/hooks/useTruckingConsignments";
 import { businessDayOf } from "@/lib/date";
 import type { ActionState, StatusChip } from "./consignments";
 
@@ -40,9 +41,20 @@ export function closeMonthState(month: Pick<InternalMonth, "status" | "month">, 
   return { allowed: true, reason: "" };
 }
 
-/** What an internal consignment is charged in its month: its charges there, summed (adjustments included). */
-export function consignmentInternalAmount(charges: readonly Pick<InternalCharge, "consignmentId" | "amount" | "notPriced">[], consignmentId: string): { amount: number; notPriced: boolean } | null {
-  const own = charges.filter((c) => c.consignmentId === consignmentId);
-  if (!own.length) return null;
-  return { amount: own.reduce((sum, c) => sum + c.amount, 0), notPriced: own.some((c) => c.notPriced) };
+/** An internal consignment's price as its Money card shows it; `charged` = written in the internal ledger. */
+export interface InternalPriceShown {
+  amount: number;
+  notPriced: boolean;
+  charged: boolean;
+}
+
+/**
+ * What an internal consignment's Money card shows (Owl Council 3, D20): its charges in the internal ledger, every month
+ * together (an exception charged in a later month counts too, as on the job's one internal line), once any is written;
+ * before that its price from the Internal tariff at booking; null when it has neither.
+ */
+export function internalPriceShown(p: ConsignmentDetail["internalPrice"] | undefined): InternalPriceShown | null {
+  if (!p) return null;
+  if (p.charged) return { ...p.charged, charged: true };
+  return p.bookedCzk === null ? null : { amount: p.bookedCzk, notPriced: false, charged: false };
 }

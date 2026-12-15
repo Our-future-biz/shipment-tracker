@@ -286,7 +286,31 @@ export function readSettings(stored: Partial<TruckingSettingsInput> | null): Tru
 export function settingsChanges(before: TruckingSettingsInput, after: TruckingSettingsInput): Record<string, { before: unknown; after: unknown }> {
   const changes: Record<string, { before: unknown; after: unknown }> = {};
   for (const key of Object.keys(after) as (keyof TruckingSettingsInput)[]) {
-    if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) changes[key] = { before: before[key], after: after[key] };
+    if (sameValue(before[key], after[key])) continue;
+    changes[key] = { before: before[key], after: after[key] };
   }
   return changes;
+}
+
+/**
+ * The same value whatever the order of an object's keys: the stored jsonb comes back in Postgres' key order, the
+ * cleaned input in the code's, so a save of the very same settings was a change (TRC-2540). Arrays keep their order.
+ */
+const sameValue = (a: unknown, b: unknown) => JSON.stringify(sortedKeys(a)) === JSON.stringify(sortedKeys(b));
+const sortedKeys = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(sortedKeys)
+    : v && typeof v === "object"
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((k) => [k, sortedKeys((v as Record<string, unknown>)[k])]),
+        )
+      : v;
+
+/** A vehicle type chosen for a trip: one of the trucking settings, and switched on there. */
+export function assertVehicleInUse(types: readonly VehicleTypeSetting[], code: string): void {
+  const v = types.find((x) => x.code === code);
+  if (!v) throw APIError.invalidArgument("Unknown vehicle type");
+  if (!v.active) throw APIError.failedPrecondition(`Vehicle type ${v.label} is switched off in the trucking settings`);
 }

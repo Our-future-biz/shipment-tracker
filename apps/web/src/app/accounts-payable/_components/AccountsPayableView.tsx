@@ -14,6 +14,7 @@ import { downloadCsv } from "@/lib/csv";
 import { businessToday } from "@/lib/date";
 import { formatAmount } from "@/lib/money";
 import { useSupplierInvoices } from "@/hooks/useSupplierInvoices";
+import { useTruckingAccess } from "@/hooks/useTruckingAccess";
 import { useTableControls } from "@/hooks/useTableControls";
 import { matchesTableFilters } from "@/lib/tableModel";
 import { replaceSearchParams } from "@/lib/urlParams";
@@ -70,6 +71,10 @@ export function AccountsPayableView() {
   // Haulier invoices only when the server includes them (a superadmin, or a company switched on to Trucking: D17, T6); never with AP actions.
   const hauliers = useMemo(() => (data?.haulier.status === "included" ? data.haulier.invoices : []), [data]);
   const allRows = useMemo(() => mergeRows(data?.invoices ?? [], hauliers), [data, hauliers]);
+  // Trucking closed to the company's people (paused, or before its day): the hint says who records a payment then.
+  const truckingAccess = useTruckingAccess();
+  // Said only from an answer read: a failed read is no proof that Trucking is closed.
+  const truckingClosed = !truckingAccess.isLoading && !truckingAccess.isError && !truckingAccess.allowed && !truckingAccess.open;
   const suppliers = useMemo(() => supplierOptions(allRows, data?.expected ?? []), [allRows, data]);
   const invoiceFilters = invoiceControls.filters;
   const expectedFilters = expectedControls.filters;
@@ -231,7 +236,7 @@ export function AccountsPayableView() {
         {/* What the list leaves out, said so nobody takes a missing invoice for one that does not exist. */}
         <div className={HINT}>
           Amounts are without VAT, per currency, as the invoices bill the jobs.
-          {data && ` ${haulierBlockHint(data.haulier.status)}`}
+          {data && ` ${haulierBlockHint(data.haulier.status, truckingClosed)}`}
         </div>
 
         <PayableDrawer id={openId} onClose={() => setParams({ invoice: null })} />

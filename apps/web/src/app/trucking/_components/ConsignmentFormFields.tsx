@@ -22,11 +22,19 @@ interface ConsignmentFormFieldsProps {
   onChange: (form: ConsignmentForm) => void;
   /** After the pick-up only references and notes change. */
   limited?: boolean;
+  /**
+   * The job's department when it is another department's (billed internally): no sell price is asked - the server
+   * prices the consignment from the Internal tariff (Owl Council 3, D20). null/absent for a Road job.
+   */
+  internalDepartment?: string | null;
+  /** The sell price may be given although the rest is `limited`: a Road consignment with no customer price after the pick-up (D20). */
+  priceOpen?: boolean;
 }
 
 // The fields of a consignment, shared by Create and Edit: service level and pick-up date, both
 // stops (the customer's sites offered), the load and where the sell price comes from.
-export const ConsignmentFormFields = ({ form, onChange, limited = false }: ConsignmentFormFieldsProps) => {
+export const ConsignmentFormFields = ({ form, onChange, limited = false, internalDepartment = null, priceOpen = false }: ConsignmentFormFieldsProps) => {
+  const priceLocked = limited && !priceOpen;
   const { settings } = useTruckingSettings();
   const { sites } = useCustomerSites(form.customerId ?? "");
   const { hauliers } = useHauliers();
@@ -159,26 +167,39 @@ export const ConsignmentFormFields = ({ form, onChange, limited = false }: Consi
 
       <ConsignmentLoadFields load={form.load} disabled={limited} onChange={(l) => onChange(withLoad(form, l))} />
 
-      <fieldset className="m-0 flex min-w-0 flex-col gap-3 rounded-xl border border-slate-200 p-3">
-        <legend className={`px-1 ${LABEL_TEXT}`}>Sell price</legend>
-        <Radio.Group aria-label="Sell price" disabled={limited} value={form.priceSource} options={priceOptions} onChange={(e) => set("priceSource", e.target.value)} />
-        {form.priceSource === "MANUAL" && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[160px_100px_1fr]">
-            <TruckingField label="Total">
-              <DecimalInput aria-label="Agreed total" className="w-full" min={0} disabled={limited} value={form.manualTotal} onChange={(v) => set("manualTotal", v)} />
-            </TruckingField>
-            <TruckingField label="Currency">
-              <Select aria-label="Currency" disabled={limited} value={form.manualCurrency} options={CURRENCIES.map((c) => ({ value: c, label: c }))} onChange={(c) => set("manualCurrency", c)} />
-            </TruckingField>
-            <TruckingField label="Why not the tariff">
-              <Input aria-label="Why not the tariff" disabled={limited} maxLength={300} value={form.manualReason} onChange={(e) => set("manualReason", e.target.value)} />
-            </TruckingField>
-          </div>
-        )}
-        <p className={`m-0 ${HINT}`}>
-          The price is stored with the consignment and written to the job&apos;s selling costs. Below the {TERMS.marginFloor.toLowerCase()} it can be saved, but the transport order waits for a manager&apos;s approval.
-        </p>
-      </fieldset>
+      {internalDepartment !== null ? (
+        <fieldset className="m-0 flex min-w-0 flex-col gap-3 rounded-xl border border-slate-200 p-3">
+          <legend className={`px-1 ${LABEL_TEXT}`}>Internal price</legend>
+          <p className={`m-0 ${HINT}`}>
+            The job belongs to {internalDepartment || "another department"}: no customer price. The consignment is priced from the {TERMS.internalTariff.toLowerCase()} when it is saved, and the{" "}
+            {TERMS.marginFloor.toLowerCase()} is checked on that price; it is charged to the department at the POD check, in the monthly {TERMS.internalStatement.toLowerCase()}. When the{" "}
+            {TERMS.internalTariff.toLowerCase()} gives no price (it prices Czech pick-up and delivery postcodes only, on a service level), the consignment is still booked, without a price:
+            Needs attention says so, no {TERMS.marginFloor.toLowerCase()} is checked, and the internal charge is &quot;Not priced&quot; at the POD check until a manager adds an{" "}
+            {TERMS.internalTariff.toLowerCase()} and it is priced again.
+          </p>
+        </fieldset>
+      ) : (
+        <fieldset className="m-0 flex min-w-0 flex-col gap-3 rounded-xl border border-slate-200 p-3">
+          <legend className={`px-1 ${LABEL_TEXT}`}>Sell price</legend>
+          <Radio.Group aria-label="Sell price" disabled={priceLocked} value={form.priceSource} options={priceOptions} onChange={(e) => set("priceSource", e.target.value)} />
+          {form.priceSource === "MANUAL" && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[160px_100px_1fr]">
+              <TruckingField label="Total">
+                <DecimalInput aria-label="Agreed total" className="w-full" min={0} disabled={priceLocked} value={form.manualTotal} onChange={(v) => set("manualTotal", v)} />
+              </TruckingField>
+              <TruckingField label="Currency">
+                <Select aria-label="Currency" disabled={priceLocked} value={form.manualCurrency} options={CURRENCIES.map((c) => ({ value: c, label: c }))} onChange={(c) => set("manualCurrency", c)} />
+              </TruckingField>
+              <TruckingField label="Why not the tariff">
+                <Input aria-label="Why not the tariff" disabled={priceLocked} maxLength={300} value={form.manualReason} onChange={(e) => set("manualReason", e.target.value)} />
+              </TruckingField>
+            </div>
+          )}
+          <p className={`m-0 ${HINT}`}>
+            The price is stored with the consignment and written to the job&apos;s selling costs. Below the {TERMS.marginFloor.toLowerCase()} it can be saved, but the transport order waits for a manager&apos;s approval.
+          </p>
+        </fieldset>
+      )}
     </div>
   );
 };

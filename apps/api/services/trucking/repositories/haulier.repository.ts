@@ -10,6 +10,7 @@ import {
 import type { HaulierProfileInput } from "../interfaces/interfaces";
 import { TenantRepository } from "../../../lib/db/repository";
 import { appendEvent, type TruckingEventInput } from "./event.repository";
+import { truckingEventTable } from "../schemas/truckingEvent.schema";
 
 const p = truckingHaulierProfileTable;
 const l = truckingPreferredLaneTable;
@@ -74,6 +75,25 @@ class HaulierRepository extends TenantRepository<typeof truckingHaulierProfileTa
       .where(and(eq(l.companyId, companyId), inArray(l.profileId, profiles.map((x) => x.id)), isNull(l.deletedAt)))
       .orderBy(asc(l.createdAt), asc(l.id));
     return profiles.map((profile) => ({ profile, lanes: lanes.filter((x) => x.profileId === profile.id) }));
+  }
+
+  /**
+   * The haulier's approvals, profile saves and certificate uploads, oldest first: whom the four-eyes check of an
+   * approval reads as having prepared it.
+   */
+  async preparationEvents(companyId: string, customerId: string) {
+    const e = truckingEventTable;
+    return db
+      .select({ kind: e.kind, byUserId: e.byUserId, changes: sql<Record<string, unknown> | null>`${e.payload}->'changes'`, at: e.at })
+      .from(e)
+      .where(
+        and(
+          eq(e.companyId, companyId),
+          eq(e.customerId, customerId),
+          inArray(e.kind, ["haulier_approved", "profile_created", "profile_updated", "haulier_certificate_added"]),
+        ),
+      )
+      .orderBy(asc(e.at), asc(e.id));
   }
 
   /** Every live profile of the company with its number of live lanes. */

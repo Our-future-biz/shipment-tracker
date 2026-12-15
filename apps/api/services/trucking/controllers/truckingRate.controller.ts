@@ -8,6 +8,6 @@ import type { RateRequest, RateResponse } from "../interfaces/interfaces";
 export const truckingRate = api(
   { expose: true, auth: true, method: "POST", path: "/trucking/rate" },
   async (req: RateRequest): Promise<RateResponse> => {
-    return rateService.rate(getAuthData()!.companyID, req);
+    return rateService.rateOffered(getAuthData()!.companyID, req);
   },
 );

@@ -18,7 +18,7 @@ export interface GoItem {
 }
 
 export interface GoChecklist {
-  /** The day it is read for: the cut-over day, else today (YYYY-MM-DD) */
+  /** The day it is read for: the cut-over day while it is ahead, else today (YYYY-MM-DD) */
   day: string;
   /** Nothing left "todo" */
   ready: boolean;
@@ -75,15 +75,21 @@ const HAULIERS = tab("hauliers");
 const TARIFFS = tab("tariffs");
 const TRIPS = tab("trips");
 
+/**
+ * The day the list is read for: the cut-over day while it is still ahead, else today - once the day has passed, the
+ * price lists that count are today's, not those of a day gone by (TRC-0139).
+ */
+export const goDay = (mode: string, cutoverDay: string, today: string) => (mode === "on" && cutoverDay && cutoverDay > today ? cutoverDay : today);
+
 export function goChecklist(f: GoFacts): GoChecklist {
   const s = f.switch;
-  const day = s.mode === "on" && s.cutoverDay ? s.cutoverDay : f.today;
-  const on = (when: string) => (s.mode === "on" && s.cutoverDay ? `on ${czDay(s.cutoverDay)}` : when);
+  const day = goDay(s.mode, s.cutoverDay, f.today);
+  const on = (when: string) => (day !== f.today ? `on ${czDay(day)}` : when);
   const items: GoItem[] = [];
 
   items.push(
     s.mode === "on"
-      ? item("switch", "Trucking switched on", "ok", `From ${czDay(day)}.`, SETTINGS)
+      ? item("switch", "Trucking switched on", "ok", `From ${czDay(s.cutoverDay || day)}.`, SETTINGS)
       : // The first step, not the last (Test Council S13-04): the list can only turn green once the switch is On for the day ahead.
         item(
           "switch",
@@ -120,7 +126,7 @@ export function goChecklist(f: GoFacts): GoChecklist {
     s.mode !== "on"
       ? item("finance", "Finance named", "todo", `Name who does the finance work with the switch: ${FINANCE_WORK} are Trucking pages, open to pilot people only.`, SETTINGS)
       : !finance.length
-        ? item("finance", "Finance named", "todo", `Nobody is named for the finance work: ${FINANCE_WORK} are Trucking pages, open to pilot people only. Tick Finance beside them on the pilot list.`, SETTINGS, financeGone)
+        ? item("finance", "Finance named", "todo", `Nobody is named for the finance work: ${FINANCE_WORK} are Trucking pages, open to pilot people only. Name them under Finance (of the pilot people) on the Company switch card.`, SETTINGS, financeGone)
         : !financeManagers
           ? item("finance", "Finance named", "warn", `${finance.length} named, none a manager: approving a payment, Mark paid and the Pohoda export are a manager's.`, SETTINGS, financeGone)
           : item("finance", "Finance named", financeGone.length ? "warn" : "ok", `${finance.length} named for the finance work, ${financeManagers} of them a manager.`, SETTINGS, financeGone),

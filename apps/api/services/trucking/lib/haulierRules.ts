@@ -131,6 +131,8 @@ export const NOTHING_VETTED: VettedFields = {
 
 const vettedLaneKey = (l: VettedFields["preferredLanes"][number]) =>
   [l.originPostcodeFrom, l.originPostcodeTo, l.destPostcodeFrom, l.destPostcodeTo, l.serviceKind, l.note].join("|");
+/** Where a lane runs and for which service, its note left out. */
+const laneWhere = (l: VettedFields["preferredLanes"][number]) => [l.originPostcodeFrom, l.originPostcodeTo, l.destPostcodeFrom, l.destPostcodeTo, l.serviceKind].join("|");
 const sameLanes = (a: VettedFields["preferredLanes"], b: VettedFields["preferredLanes"]) => {
   const x = a.map(vettedLaneKey).sort();
   const y = b.map(vettedLaneKey).sort();
@@ -213,7 +215,11 @@ export function vettedProfile(p: HaulierProfile, eurRate: number | null = null):
     // A profile taken as approved when the approval step came in kept its ADR tick with nothing behind
     // it (Test Council S10-12): for ADR it counts once the ADR certificate is on file, or a manager approves it.
     adrCapable: v.adrCapable && p.adrCapable === true && (!p.approval?.legacy || (p.certificates ?? []).some((x) => x.kind === "ADR")),
-    preferredLanes: v.preferredLanes.map((l, i) => ({ id: `vetted-${i}`, ...l })),
+    // An approved lane counts only while it is still typed: one removed or changed since is a change for the worse
+    // and counts at once (TRC-1841); a lane added or changed waits for a manager.
+    preferredLanes: v.preferredLanes
+      .map((l, i) => ({ id: `vetted-${i}`, ...l }))
+      .filter((l) => (p.preferredLanes ?? []).some((t) => laneWhere(t) === laneWhere(l))),
   };
 }
 
@@ -323,6 +329,60 @@ export function renewalRefusal(p: Pick<HaulierProfile, "approval" | "certificate
   const stale = kinds.filter((kind) => !p.certificates.some((c) => c.kind === kind && c.uploadedAt > since));
   if (!stale.length) return null;
   return `Changed since the approval of ${formatDay(businessDay(new Date(since)))}: attach the new ${stale.map((k) => CERTIFICATE_LABELS[k]).join(", ")} first — the one on file is from before the change`;
+}
+
+/** The profile fields a manager approves (VettedFields): a save that changed one of them prepared the approval. */
+const APPROVED_FIELDS = [
+  "insurer",
+  "insurancePolicyNo",
+  "insuranceLimit",
+  "insuranceCurrency",
+  "insuranceValidTo",
+  "licenceNo",
+  "licenceValidTo",
+  "licenceUnlimited",
+  "adrCapable",
+  "preferredLanes",
+] as const;
+
+/** A haulier event as the four-eyes check reads it, oldest first. */
+export interface HaulierPreparationEvent {
+  kind: string;
+  byUserId: string | null;
+  /** payload.changes: the fields the save changed */
+  changes: Record<string, unknown> | null | undefined;
+  at: Date;
+}
+
+/**
+ * Who prepared what a manager approves now (four eyes, as a buy price raised or an invoice above the limit): each
+ * user who, since the last approval, saved a change of the insurance, licence, ADR or preferred lanes, or attached a
+ * certificate. A copy of the Customer Database's terms changes none of these and prepares nothing. `legacyApprovedAt`:
+ * the approval of a profile approved before approvals were written as events (none of them then).
+ */
+export function haulierPreparers(events: readonly HaulierPreparationEvent[], legacyApprovedAt: Date | null): Set<string> {
+  const lastApproval = events.reduce<Date | null>((at, e) => (e.kind === "haulier_approved" && (!at || e.at > at) ? e.at : at), null) ?? legacyApprovedAt;
+  const out = new Set<string>();
+  for (const e of events) {
+    if (!e.byUserId || (lastApproval && e.at <= lastApproval)) continue;
+    const prepared =
+      e.kind === "haulier_certificate_added" ||
+      ((e.kind === "profile_created" || e.kind === "profile_updated") && APPROVED_FIELDS.some((f) => f in (e.changes ?? {})));
+    if (prepared) out.add(e.byUserId);
+  }
+  return out;
+}
+
+export const SELF_APPROVAL_REFUSAL =
+  "You prepared this profile since its last approval (changed its insurance, licence, ADR or preferred lanes, or attached a certificate): another manager approves it";
+
+/**
+ * Why this caller may not approve the haulier, or null: a manager or admin never approves what they prepared
+ * themselves. A superadmin may, so a company with a single manager is not stuck.
+ */
+export function selfApprovalRefusal(role: string, userId: string, preparers: ReadonlySet<string>): string | null {
+  if (role === "superadmin") return null;
+  return preparers.has(userId) ? SELF_APPROVAL_REFUSAL : null;
 }
 
 export function haulierStatus(issues: HaulierIssue[]): HaulierStatus {

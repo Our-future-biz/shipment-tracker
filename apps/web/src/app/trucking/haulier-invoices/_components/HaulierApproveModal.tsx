@@ -19,7 +19,8 @@ interface HaulierApproveModalProps {
 // that is decided here (Owl Council 3, F8): recharged to the customer under its charge code, claimed
 // back from the haulier, or absorbed.
 export const HaulierApproveModal = ({ invoice, onClose, onApprove }: HaulierApproveModalProps) => {
-  const above = aboveExpected(invoice.lines);
+  // A credit note is approved without a difference: the server never reads one for it (TRC-2223).
+  const above = invoice.kind === "CREDIT_NOTE" ? 0 : aboveExpected(invoice.lines);
   const [reason, setReason] = useState("");
   const [action, setAction] = useState<DifferenceAction | null>(null);
   const [chargeCode, setChargeCode] = useState<string | null>(null);

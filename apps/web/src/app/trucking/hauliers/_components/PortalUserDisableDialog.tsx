@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Button, Input, Modal } from "antd";
+import { Button, Input, Modal, type GetRef } from "antd";
 import { LABEL_TEXT, MODAL_TITLE } from "@/styles/ui";
+import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 
 const MIN_REASON = 3;
 const MAX_REASON = 500;
@@ -18,11 +19,12 @@ interface PortalUserDisableDialogProps {
 // Disable… a portal user with the reason the log keeps; laid out like ConfirmModal.
 export const PortalUserDisableDialog = ({ userName, loading, onClose, onConfirm }: PortalUserDisableDialogProps) => {
   const [reason, setReason] = useState("");
+  const focus = useFocusOnOpen<GetRef<typeof Input.TextArea>>();
   const trimmed = reason.trim();
   const valid = trimmed.length >= MIN_REASON && trimmed.length <= MAX_REASON;
 
   return (
-    <Modal open={userName !== null} onCancel={loading ? undefined : onClose} footer={null} width={440} closable={false} destroyOnHidden afterClose={() => setReason("")}>
+    <Modal open={userName !== null} onCancel={loading ? undefined : onClose} footer={null} width={440} closable={false} destroyOnHidden afterClose={() => setReason("")} afterOpenChange={focus.afterOpenChange}>
       <div className="flex items-start gap-3">
         <div className="w-9 h-9 rounded-full flex items-center justify-center text-base shrink-0 bg-red-100">⛔</div>
         <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
@@ -32,7 +34,7 @@ export const PortalUserDisableDialog = ({ userName, loading, onClose, onConfirm 
             <span className={LABEL_TEXT}>Reason (required)</span>
             <Input.TextArea
               aria-label="Reason for disabling"
-              autoFocus
+              ref={focus.ref}
               autoSize={{ minRows: 3, maxRows: 8 }}
               maxLength={MAX_REASON}
               showCount

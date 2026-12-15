@@ -10,6 +10,7 @@ vi.mock("~encore/clients", () => ({
   customers: {
     customerGet: vi.fn(async () => ({ customer: null })),
     contactList: vi.fn(async () => ({ data: [] })),
+    customerSiteList: vi.fn(async () => ({ data: [] })),
     _internalHaulierList: vi.fn(),
     // Every haulier screened and clear unless a test says otherwise (Test Council S10-Q1).
     _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })),
@@ -41,7 +42,10 @@ vi.mock("../repositories/tariff.repository", () => ({ tariffRepository: { list: 
 vi.mock("../services/haulier.service", async (orig) => ({ ...(await orig<object>()), haulierService: { get: vi.fn() } }));
 vi.mock("../services/rate.service", () => ({ rateService: { rate: vi.fn() }, eurRate: vi.fn() }));
 vi.mock("../services/settings.service", async () => ({ settingsService: { get: vi.fn(async () => (await import("./truckingFakes")).settings()) } }));
-vi.mock("../services/truckingOutbox.service", () => ({ deliverDue: vi.fn(async () => ({ sent: 0, retry: 0, failed: 0 })) }));
+vi.mock("../services/truckingOutbox.service", () => ({
+  deliverDue: vi.fn(async () => ({ sent: 0, retry: 0, failed: 0 })),
+  addUnsentReasons: vi.fn(async (_companyId: string, items: unknown[]) => items),
+}));
 vi.mock("../storage/documentBucket", () => ({ truckingDocumentBucket: { upload: vi.fn(async () => undefined), remove: vi.fn(async () => undefined), download: vi.fn() } }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
 vi.mock("../lib/transportOrderPdf", () => ({ buildTransportOrderPdf: vi.fn(async () => new Uint8Array([37, 80, 68, 70])) }));
@@ -49,7 +53,7 @@ vi.mock("../lib/ltlTransportOrderPdf", () => ({ buildLtlTransportOrderPdf: vi.fn
 
 import { truckingDocumentBucket } from "../storage/documentBucket";
 import { customers } from "~encore/clients";
-import { portalOrderService, ORDER_NOT_FOUND } from "../services/portalOrder.service";
+import { portalOrderService, CONFIRM_BEFORE_DEPARTED, ORDER_NOT_FOUND } from "../services/portalOrder.service";
 import type { PortalCaller } from "../services/portalAuth.service";
 import { haulierService } from "../services/haulier.service";
 import { consignmentRepository } from "../repositories/consignment.repository";
@@ -308,7 +312,18 @@ describe("order views", () => {
     const { trip: t } = await run("LINEHAUL", [a]);
     const order = await portalOrderService.get(eva, t.id);
     expect(order).toMatchObject({ kind: "LINEHAUL", from: "Sklad Brandýs, 250 01 Brandýs nad Labem" });
-    expect(order.stops[0]).toMatchObject({ kind: "DELIVERY", name: "Bravo depot, 602 00 Brno", contact: "", notes: "", deliveredAt: null, podUploaded: false });
+    expect(order.stops[0]).toMatchObject({ kind: "DELIVERY", name: "Bravo depot", postcode: "602 00", city: "Brno", contact: "", notes: "", deliveredAt: null, podUploaded: false });
+  });
+
+  it("a line haul's depot stop carries the street of the partner's depot site (mock-test run system-28)", async () => {
+    const a = await ltl({ partnerHaulierCustomerId: HAULIER2 });
+    const { trip: t, legs } = await run("LINEHAUL", [a]);
+    const siteId = "00000000-0000-0000-0000-0000000d0001";
+    store.ltlLegs.find((l) => l.id === legs[0]!.id)!.depotSiteId = siteId;
+    vi.mocked(customers.customerSiteList).mockResolvedValueOnce({ data: [{ id: siteId, street: "Depotní 7", postcode: "60200", city: "Brno" }] } as never);
+    const order = await portalOrderService.get(eva, t.id);
+    expect(order.stops[0]).toMatchObject({ name: "Bravo depot", street: "Depotní 7", postcode: "602 00", city: "Brno" });
+    expect(vi.mocked(customers.customerSiteList).mock.calls.at(-1)?.[0]).toEqual({ customerId: HAULIER2 });
   });
 
   it("a delivery run: one delivery stop per consignment", async () => {
@@ -572,6 +587,20 @@ describe("stamps through the trucking services' own checks", () => {
     await expect(portalOrderService.delivered(eva, t.id, "00000000-0000-0000-0000-00000000ffff", { at: null, receiverName: "" })).rejects.toMatchObject({ code: "not_found" });
   });
 
+  it("Departed waits for the Confirm and for an order changed to be sent again; Arrived for the departure (mock-test run system-28)", async () => {
+    const a = await ltl();
+    gateIn(a.id);
+    const { trip: t } = await run("DELIVERY_RUN", [a]);
+    await expect(portalOrderService.stamp(eva, t.id, { kind: "DEPARTED", at: null })).rejects.toMatchObject({ code: "failed_precondition", message: CONFIRM_BEFORE_DEPARTED });
+    await expect(portalOrderService.stamp(eva, t.id, { kind: "ARRIVED", at: null })).rejects.toMatchObject({ message: "Stamp the departure first" });
+    expect(tripOf(t.id).departedAt ?? null).toBeNull();
+    Object.assign(tripOf(t.id), { confirmedAt: new Date("2026-10-14T09:00:00Z"), status: "CONFIRMED", orderChangedAt: new Date("2026-10-15T09:00:00Z"), orderChanges: ["delivery"] });
+    await expect(portalOrderService.stamp(eva, t.id, { kind: "DEPARTED", at: null })).rejects.toMatchObject({ message: ORDER_CHANGED_HAULIER });
+    Object.assign(tripOf(t.id), { orderChangedAt: null, orderChanges: [] });
+    const departed = await portalOrderService.stamp(eva, t.id, { kind: "DEPARTED", at: null });
+    expect(departed.stamps.departed).toBe("2026-10-15T10:00:00.000Z");
+  });
+
   it("pick-up run: Loaded picks up every consignment of the run; Departed, then Arrived", async () => {
     const a = await ltl();
     const b = await ltl();
@@ -590,7 +619,7 @@ describe("stamps through the trucking services' own checks", () => {
 
   it("line haul: cannot depart before our warehouse's gate-in of its goods; Loaded is the warehouse's", async () => {
     const a = await ltl();
-    const { trip: t } = await run("LINEHAUL", [a]);
+    const { trip: t } = await run("LINEHAUL", [a], { confirmedAt: new Date("2026-10-14T09:00:00Z"), status: "CONFIRMED" });
     await expect(portalOrderService.stamp(eva, t.id, { kind: "LOADED", at: null })).rejects.toMatchObject({ message: "Loading at our warehouse is stamped by the warehouse" });
     await expect(portalOrderService.stamp(eva, t.id, { kind: "DEPARTED", at: null })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining(`gate-in of ${a.ref}`) });
     gateIn(a.id);
@@ -605,7 +634,7 @@ describe("stamps through the trucking services' own checks", () => {
     const a = await ltl();
     const b = await ltl();
     const { trip: t } = await run("DELIVERY_RUN", [a, b]);
-    await expect(portalOrderService.stamp(eva, t.id, { kind: "DEPARTED", at: null })).rejects.toMatchObject({ message: expect.stringContaining("gate-in") });
+    await expect(portalOrderService.stamp(eva, t.id, { kind: "DEPARTED", at: null })).rejects.toMatchObject({ message: CONFIRM_BEFORE_DEPARTED });
     await expect(portalOrderService.delivered(eva, t.id, a.id, { at: null, receiverName: "" })).rejects.toMatchObject({ message: expect.stringContaining("no gate-in") });
     gateIn(a.id);
     gateIn(b.id);

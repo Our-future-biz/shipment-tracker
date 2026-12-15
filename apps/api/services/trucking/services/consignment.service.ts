@@ -30,6 +30,7 @@ import type {
   ConsignmentStatus,
   ConsignmentView,
   HubAddress,
+  InternalPriceView,
   LegKind,
   PriceLine,
   PriceSnapshot,
@@ -95,7 +96,9 @@ import {
   type ConsignmentFacts,
   type PodCheckValues,
 } from "../lib/consignmentRules";
-import { detail, eventItem, factsOf, listItem, moneyOf, type BookingMoney } from "../lib/consignmentView";
+import { chargedExceptionsCzk, detail, eventItem, factsOf, listItem, moneyOf, type BookingMoney } from "../lib/consignmentView";
+import { internalRepository } from "../repositories/internal.repository";
+import { unreversed } from "../lib/internalBilling";
 import { haulierClaims, type ClaimTarget } from "../lib/haulierClaims";
 import { buyCosts, consignmentSourceRef, differenceLabel, internalSourceRef, legSourceRef, noCosts, partnerLegCosts, sellCosts, tripSourceRef } from "../lib/truckingLinks";
 import { departmentPlan, isInternalDepartment, ROAD_DEPARTMENT, type DepartmentPlan } from "../lib/internalRules";
@@ -113,7 +116,7 @@ import { tariffRepository } from "../repositories/tariff.repository";
 import { fuelIndexService } from "./fuelIndex.service";
 import { formatDay } from "../lib/format";
 import { LINK_DAYS_AFTER_PICKUP, linkExpiry } from "../lib/haulierToken";
-import { carriedApproval, quoteBookingRefusal, quoteCoverKey, quoteLaneRefusal, quoteRefusal, quoteSellLines, type QuoteFacts } from "../lib/quoteRules";
+import { carriedApproval, quoteBookingRefusal, quoteCoverKey, quoteLaneRefusal, quoteRefusal, quoteSellLines, quoteStateRefusal, type QuoteFacts } from "../lib/quoteRules";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { isManager, requireManager } from "../lib/roles";
 import { userName } from "../lib/users";
@@ -184,16 +187,48 @@ export function tariffRefusal(reason: string): string {
   return reason;
 }
 
+/** Why the Internal tariff cannot price a lane: it prices CZ → CZ on a service level only (a Sea Export truck to Hamburg is not). */
+export const INTERNAL_NEEDS_TARIFF = "the Internal tariff prices Czech pick-up and delivery postcodes on a service level only";
+
+/**
+ * The notice of an internal consignment booked or priced again with no Internal tariff price (Owl Council 3, D20: never the
+ * customer's price instead). It is booked all the same - a booking for another department is not refused for want of a
+ * tariff - and its charge is "Not priced" at the POD check, as before, until a manager adds an Internal tariff.
+ */
+export function internalNotPricedNotice(consignmentId: string, jobNumber: string, why: string, at: Date): ConsignmentNotice {
+  return {
+    key: `internal-price:${consignmentId}`,
+    code: "INTERNAL_NOT_PRICED",
+    text: `Job ${jobNumber} belongs to another department and the Internal tariff gives no price: ${why}. The internal charge is "Not priced" at the POD check unless a manager adds or activates an Internal tariff under Tariffs - then Edit → Price again`,
+    at: at.toISOString(),
+  };
+}
+
 /**
  * The fields of a create or an update, checked; the fixed delivery date is kept only for Express
  * fixed date - and while the level is not known yet: priced from a quote with no level of its own,
  * the consignment takes the quote's, which may be Express fixed date. The level the price gives
  * then decides (price): the day is checked for Express fixed date and ignored for the others.
  */
-function fieldsOf(input: ConsignmentFields, olderAdrAsStored = false): ConsignmentFields {
-  const f = cleanFields(input, olderAdrAsStored);
+function fieldsOf(input: ConsignmentFields, olderAdrAsStored = false, storedAdrClass: string | null = null): ConsignmentFields {
+  const f = cleanFields(input, olderAdrAsStored, storedAdrClass);
   const levelFromQuote = !f.serviceLevel && f.price.source === "QUOTE";
   return { ...f, fixedDeliveryDate: f.serviceLevel === FIXED_LEVEL || levelFromQuote ? (input.fixedDeliveryDate ?? null) : null };
+}
+
+/** A quote's approval carried to the booking names the manager as the booking's own approvals do: the quote keeps the e-mail. */
+async function namedApproval<T extends { byUserId: string; byName: string }>(a: T | null): Promise<T | null> {
+  return a ? { ...a, byName: (await userName(a.byUserId)) || a.byName } : null;
+}
+
+/**
+ * A level switched off in Settings is not booked, nor moved to: the screen offers only the active ones. A consignment
+ * already on one keeps it (an edit that leaves the level is not asked), and is priced and planned on it as ever.
+ */
+async function assertLevelOffered(companyId: string, level: ServiceLevelCode | null): Promise<void> {
+  if (!level) return;
+  const setting = (await settingsService.get(companyId)).serviceLevels?.find((l) => l.code === level);
+  if (setting && !setting.active) throw APIError.failedPrecondition(`Service level ${setting.label || level} is not offered: it is switched off in Settings`);
 }
 
 // One live consignment per quote, however it is priced (decision 10): from the quote, or at an
@@ -247,6 +282,12 @@ interface Priced {
   /** The quote itself, when priced from one: its manager's margin approval carries (Owl Council 3, S10) */
   quote?: QuoteFacts;
 }
+
+/**
+ * A booking's price: from its source, or - an internal one the Internal tariff cannot price (D20) - none, with why
+ * (`notPriced`): it is booked with no sell, no margin or floor is checked, and a notice says so.
+ */
+type BookingPrice = Priced | (Omit<Priced, "sell"> & { sell: null; notPriced: string });
 
 /** An outbox row owed by a change, sent as `actor`. */
 export const owed = <K extends TruckingOutboxKind>(
@@ -445,8 +486,44 @@ class ConsignmentService {
     const targets = new Map<string, ClaimTarget>();
     for (const r of rows) if (r.scope !== "LTL" && r.tripId) targets.set(r.tripId, { kind: "TRIP", id: r.tripId });
     for (const l of legs.filter((x) => ids.has(x.consignmentId))) targets.set(l.tripId ?? l.id, l.tripId ? { kind: "TRIP", id: l.tripId } : { kind: "PARTNER_LEG", id: l.id });
-    const [cancelledTrips, acceptedClaims] = await Promise.all([tripRepository.chargedCancelledFor(companyId, [...ids]), this.acceptedClaims(companyId, [...targets.values()])]);
-    return { cancelledTrips, acceptedClaims, tripOf };
+    const [cancelledTrips, acceptedClaims, chargedExceptions] = await Promise.all([
+      tripRepository.chargedCancelledFor(companyId, [...ids]),
+      this.acceptedClaims(companyId, [...targets.values()]),
+      this.exceptionCharges(companyId, rows),
+    ]);
+    return { cancelledTrips, acceptedClaims, tripOf, chargedExceptionsCzk: chargedExceptions };
+  }
+
+  /**
+   * What the customers of these Road bookings are charged for their delivery exceptions, CZK by consignment (BookingMoney):
+   * EUR at the ČNB rate of the delivery day, as the Reports count it (of today before the delivery). An amount with no
+   * rate is left out of the margin and logged. An internal booking's exceptions are in the internal ledger.
+   */
+  private async exceptionCharges(companyId: string, rows: TruckingConsignmentRecord[]): Promise<Map<string, number>> {
+    const road = rows.filter((r) => !r.internal);
+    const charged = (await exceptionRepository.forConsignments(companyId, road.map((r) => r.id)))
+      .filter((e) => e.decision === "CHARGE_CUSTOMER" && (e.amount ?? 0) > 0)
+      .map((e) => ({ consignmentId: e.consignmentId, amount: e.amount ?? 0, currency: e.currency }));
+    if (!charged.length) return new Map();
+    const dayOf = new Map(road.map((r) => [r.id, businessDay(r.deliveredAt ?? new Date())]));
+    const days = [...new Set(charged.filter((e) => e.currency === "EUR").map((e) => dayOf.get(e.consignmentId)!))];
+    const rates = new Map(await Promise.all(days.map(async (day) => [day, await eurRate(day).then((r) => r?.rate ?? null, () => null)] as const)));
+    const { czk, unconverted } = chargedExceptionsCzk(charged, dayOf, rates);
+    if (unconverted.length) log.warn("trucking: an EUR exception charge has no ČNB rate; the margin leaves it out", { companyId, consignmentIds: unconverted });
+    return czk;
+  }
+
+  /**
+   * An internal consignment's price (D20): from the Internal tariff at booking, and its charges in the ledger, every month
+   * together (the job's one internal line: an exception charged in a later month counts too); null for a Road one.
+   */
+  private async internalPrice(c: TruckingConsignmentRecord): Promise<InternalPriceView | null> {
+    if (!c.internal) return null;
+    const rows = await internalRepository.chargesForConsignment(c.companyId, c.id);
+    return {
+      bookedCzk: c.sell?.internal ? c.sell.totalCzk : null,
+      charged: rows.length ? { amount: roundToStep(rows.reduce((sum, r) => sum + r.amount, 0), 0.01), notPriced: unreversed(rows).some((r) => r.notPriced) } : null,
+    };
   }
 
   private async acceptedClaims(companyId: string, targets: ClaimTarget[]): Promise<Map<string, number>> {
@@ -486,12 +563,13 @@ class ConsignmentService {
     const screening = screened ? { customer: screened.get(c.customerId), haulier: liveShown ? screened.get(liveShown.haulierCustomerId) : undefined, haulierName: liveShown?.haulierName ?? "" } : undefined;
     // What the New exception and Decide dialogs ask, by the rules the exceptions are recorded and decided by: worked out
     // here, with the page they open from.
-    const [noShow, shownExceptions, more] = await Promise.all([
+    const [noShow, shownExceptions, more, internalPrice] = await Promise.all([
       noShowChoice(actor.companyID, c),
       Promise.all(
         exceptions.map(async (e) => ({ ...exceptionItem(e), claimAgainst: e.decision === "PENDING" && !e.closedAt ? await claimAgainstShown(actor.companyID, c, e) : null })),
       ),
       this.bookingMoney(actor.companyID, [c], legs, ltl?.tripOf ?? new Map()),
+      this.internalPrice(c),
     ]);
     const page = detail(
       c,
@@ -519,7 +597,9 @@ class ConsignmentService {
       screening,
       more,
     );
-    return { ...page, noShowChoice: noShow };
+    // "Not sent to the job" in its Needs attention, as the list has it.
+    const [shown] = await addUnsentReasons(actor.companyID, [{ ...page, noShowChoice: noShow, internalPrice }]);
+    return shown!;
   }
 
   /**
@@ -628,8 +708,8 @@ class ConsignmentService {
    * The sell price of a consignment from its source; Express fixed date promises the day agreed at
    * booking (Q13). `fixedMissingAllowed`: an older one with no agreed day yet (fixedDeliveryOf).
    */
-  async price(companyId: string, customerId: string, f: ConsignmentFields, consignmentId?: string, fixedMissingAllowed = false): Promise<Priced> {
-    const priced = await this.sourcePrice(companyId, customerId, f, consignmentId);
+  async price(companyId: string, customerId: string, f: ConsignmentFields, consignmentId?: string, fixedMissingAllowed = false, internal = false): Promise<BookingPrice> {
+    const priced: BookingPrice = internal ? await this.internalSourcePrice(companyId, f) : await this.sourcePrice(companyId, customerId, f, consignmentId);
     if (priced.serviceLevel !== FIXED_LEVEL) return priced;
     return { ...priced, promisedDate: fixedDeliveryOf(priced.serviceLevel, f.fixedDeliveryDate, f.pickupDate, fixedMissingAllowed) };
   }
@@ -661,7 +741,85 @@ class ConsignmentService {
     };
   }
 
+  /**
+   * An internal consignment's price (Owl Council 3, D20): from the Internal tariff at booking, rated as its charge is
+   * at the POD check (internalBillingService.price: the same request on the pick-up date). The margin and the floor
+   * are on it; the customer's price is not asked, and nothing falls back to the customer's sell list. When the
+   * Internal tariff cannot price it (a lane outside CZ, no level, no Internal tariff, the rating failing) there is no
+   * price and why (`notPriced`): the booking is not refused for it - its charge is "Not priced" at the POD check, as
+   * before. Only a real input error (invalid_argument, a level not in the settings) is refused.
+   */
+  private async internalSourcePrice(companyId: string, f: ConsignmentFields): Promise<BookingPrice> {
+    const level = f.serviceLevel;
+    const none = async (why: string, estBuyCzk: number | null = null): Promise<BookingPrice> => ({
+      sell: null,
+      notPriced: why,
+      estBuyCzk,
+      serviceLevel: level,
+      promisedDate: await this.promiseFor(companyId, level, f.pickupDate, f.pickupTime),
+      chargeableKg: null,
+    });
+    if (!level || !bothCz(f)) return none(INTERNAL_NEEDS_TARIFF);
+    let rated: Awaited<ReturnType<typeof rateService.rate>>;
+    try {
+      rated = await rateService.rate(companyId, { ...rateRequestOf(f, null, level, scopeOf(f)), includeInternal: true }, ["BUY", "INTERNAL"]);
+    } catch (err) {
+      if (err instanceof APIError && err.code === ErrCode.InvalidArgument) throw err;
+      log.warn(err, "trucking: an internal consignment could not be rated from the Internal tariff");
+      return none("the Internal tariff could not be rated");
+    }
+    const result = rated.results[0];
+    if (!result) throw APIError.failedPrecondition("That service level is not in the trucking settings");
+    const side = result.internal ?? { reason: `No internal ${scopeOf(f)} tariff` };
+    if (!isPriced(side)) return { ...(await none(side.reason, result.buy[0]?.totalCzk ?? null)), serviceLevel: result.serviceLevel, promisedDate: result.promisedDate };
+    return {
+      sell: { ...snapshotOf(side, result.serviceLevel, rated.ratedAt), internal: true },
+      estBuyCzk: result.buy[0]?.totalCzk ?? null,
+      serviceLevel: result.serviceLevel,
+      promisedDate: result.promisedDate,
+      chargeableKg: side.chargeable.basis === "KG" ? side.chargeable.quantity : null,
+    };
+  }
+
+  /**
+   * A quote a consignment names while priced otherwise (the tariff, an agreed price): it is still this customer's,
+   * not lost, not replaced and sent (TRC-2801: a draft quote was tied to the new job). Its lane, validity and margin
+   * are asked only when it prices the consignment (quotePrice).
+   */
+  private async assertQuoteNamable(customerId: string, quoteNumber: string | null): Promise<void> {
+    if (!quoteNumber) return;
+    let quote;
+    try {
+      ({ quote } = await quotes.salesQuoteGet({ quoteNumber }));
+    } catch (err) {
+      if (err instanceof APIError && err.code === ErrCode.NotFound) throw bad(`Quote ${quoteNumber} not found`);
+      throw err;
+    }
+    const refusal = quoteStateRefusal(quote, customerId);
+    if (refusal) throw APIError.failedPrecondition(refusal);
+  }
+
   // The cheapest usable buy price for an agreed sell price, for the margin; null when it cannot be rated.
+  /**
+   * The buy estimate of a full truck going back to Booked when `haulierId` is taken off it (its trip cancelled or
+   * swapped): the first haulier offered for its lane that was never taken off the booking, as Plan trip suggests -
+   * not the price of the one taken off (TRC-2835). Rated, with no other haulier offered (every one taken off, or none
+   * priced): null, the margin unknown until a haulier is planned - never the old haulier's price. The stored estimate
+   * only when the rating fails (and for a booking that is not rated here).
+   */
+  async estimateWithout(companyId: string, c: TruckingConsignmentRecord, haulierId: string): Promise<number | null> {
+    if (c.scope === "LTL" || !c.serviceLevel || !bothCz(c)) return c.estBuyCzk;
+    try {
+      const events = await listEvents(companyId, { consignmentId: c.id });
+      const takenOff = new Set([haulierId, ...events.filter((e) => e.kind === "trip_cancelled" && !!e.customerId).map((e) => e.customerId!)]);
+      const rated = await rateService.rate(companyId, rateRequestOf(c, c.customerId, c.serviceLevel, "FTL"));
+      return rated.results[0]?.buy.find((b) => !!b.ownerCustomerId && !takenOff.has(b.ownerCustomerId))?.totalCzk ?? null;
+    } catch (err) {
+      log.warn(err, "trucking: the next buy estimate could not be rated; the booking keeps its estimate", { companyId, consignmentId: c.id });
+      return c.estBuyCzk;
+    }
+  }
+
   private async cheapestBuy(companyId: string, customerId: string, f: ConsignmentFields): Promise<number | null> {
     if (!bothCz(f) || !f.serviceLevel) return null;
     try {
@@ -860,6 +1018,7 @@ class ConsignmentService {
     const f = fieldsOf(input);
     // Refused before anything is priced or a job is made (a level taken from the quote is checked with its price).
     fixedDeliveryOf(f.serviceLevel, f.fixedDeliveryDate, f.pickupDate);
+    await assertLevelOffered(companyId, f.serviceLevel);
     const ltl = f.scope === "LTL" ? cleanLtlChoice(f) : null;
     // LTL only for a company whose warehouse works in Warehouse Concept (Owl Council 3, D6): refused before a job is made.
     if (ltl) await assertLtlWarehouse();
@@ -870,15 +1029,22 @@ class ConsignmentService {
       throw APIError.failedPrecondition(`${customerName}: its sanctions screening found ${screening === "match" ? "a match" : "a possible match"} - a manager clears it in the Customer Database first`);
     }
     const existingJob = input.shipmentId ? await this.job(companyId, input.shipmentId, input.customerId) : null;
-    const priced = await this.price(companyId, input.customerId, f);
+    // Another department's job: priced from the Internal tariff, whatever sell price the form names (D20).
+    const internalJob = !!existingJob && isInternalDepartment(existingJob.department);
+    // No Internal tariff price is no refusal: booked with no sell, a notice says so (D20).
+    const priced = await this.price(companyId, input.customerId, f, undefined, false, internalJob);
     // A quote priced from was checked with its price; one named at another price is checked here.
-    if (priced.sell.source !== "QUOTE") await this.assertQuoteFree(companyId, f.quoteNumber);
+    if (priced.sell?.source !== "QUOTE") {
+      await this.assertQuoteNamable(input.customerId, f.quoteNumber);
+      await this.assertQuoteFree(companyId, f.quoteNumber);
+    }
     const { marginFloor, hub } = await settingsService.get(companyId);
-    const margin = marginOf(priced.sell.totalCzk, priced.estBuyCzk, marginFloor);
+    // No sell (an internal booking not priced): no margin, so no floor either (marginOf).
+    const margin = marginOf(priced.sell?.totalCzk ?? null, priced.estBuyCzk, marginFloor);
     const belowFloor = margin.belowFloor;
     // A margin a manager approved on the quote is not asked again when it is the same or better (Owl Council 3, S10).
     // Not the approval of the person booking: that would be their own margin (Test Council S8-03).
-    const carried = belowFloor && priced.quote ? carriedApproval(priced.quote, margin.marginCzk, [actor.userID]) : null;
+    const carried = await namedApproval(belowFloor && priced.quote ? carriedApproval(priced.quote, margin.marginCzk, [actor.userID]) : null);
     const by = await userName(actor.userID);
     // A domestic-only order gets its Road / Domestic job first (another database: no shared transaction).
     const job = existingJob ?? { department: ROAD_DEPARTMENT, ...(await shipments._internalShipmentCreateRoad({
@@ -939,7 +1105,7 @@ class ConsignmentService {
           : {}),
         chargeableKg: priced.chargeableKg,
         sell: priced.sell,
-        sellCzk: priced.sell.totalCzk,
+        sellCzk: priced.sell?.totalCzk ?? null,
         estBuyCzk: priced.estBuyCzk,
         belowFloor,
         ...(carried ? { marginApproval: carried } : {}),
@@ -955,10 +1121,13 @@ class ConsignmentService {
         byName: by,
         payload: {
           changes: {},
-          summary: `Created ${ref}${ltl ? " (groupage)" : ""} for job ${job.jobNumber}: ${routeText(f.pickup, f.delivery)}, ${money(priced.sell.total, priced.sell.currency)} (${priced.sell.source.toLowerCase()})`,
-          facts: { source: priced.sell.source, belowFloor, jobCreated: !input.shipmentId, scope: row.scope, internal, department: job.department, ...(carried ? { marginApprovalFromQuote: carried.byName } : {}) },
+          summary: `Created ${ref}${ltl ? " (groupage)" : ""} for job ${job.jobNumber}: ${routeText(f.pickup, f.delivery)}, ${
+            priced.sell ? `${money(priced.sell.total, priced.sell.currency)} (${priced.sell.source.toLowerCase()})` : `not priced from the Internal tariff (${priced.notPriced})`
+          }`,
+          facts: { source: priced.sell?.source ?? null, belowFloor, jobCreated: !input.shipmentId, scope: row.scope, internal, department: job.department, ...(carried ? { marginApprovalFromQuote: carried.byName } : {}) },
         },
       });
+      if (!priced.sell) await consignmentRepository.addNotice(tx, companyId, row.id, internalNotPricedNotice(row.id, job.jobNumber, priced.notPriced, now));
       if (ltl) await legRepository.insertMany(tx, newLegs(companyId, row, ltl, hub));
       if (!internal) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, row, "costs", sellCosts(row))]);
       if (jobWasDated) await truckingOutboxRepository.enqueue(tx, companyId, [owed(actor, row, "delivered", { actualDeliveryDate: "" })]);
@@ -994,16 +1163,27 @@ class ConsignmentService {
     // as it stands: a note after the pick-up, the job's moved pick-up date (Test Council S10-11).
     const orderOut = !!c.pickedUpAt || !!c.gateInAt || !!(trip && !trip.cancelledAt && trip.orderSentAt);
     const olderAdr = orderOut && !!c.load.adr && !(c.load.adrShippingName && c.load.adrTunnelCode && c.load.adrQuantity);
-    const f = fieldsOf({ ...input, scope: input.scope ?? c.scope }, olderAdr);
+    // The ADR class stored is kept as it is, even one the class list would refuse now (booked before it was checked).
+    const f = fieldsOf({ ...input, scope: input.scope ?? c.scope }, olderAdr, c.load.adr ? c.load.adrClass : null);
     if (f.scope !== c.scope) throw APIError.failedPrecondition("FTL / LTL cannot change: cancel the consignment and book it again");
+    if (f.serviceLevel !== c.serviceLevel) await assertLevelOffered(companyId, f.serviceLevel);
     const ltl = c.scope === "LTL" ? cleanLtlChoice(f) : null;
     const legPlan = ltl ? await this.ltlLegPlan(companyId, c, f, ltl) : null;
+    // The job's department: followed before the POD, frozen after it (decision 8). Read first: an internal
+    // consignment is priced from the Internal tariff (D20).
+    const plan = departmentPlan(c, await this.departmentOf(c));
+    const department = plan.kind === "refresh" || plan.kind === "fill" ? plan.department : c.department;
+    const internal = plan.kind === "refresh" ? plan.internal : c.internal;
     // A changed agreed price is the new price: taken as "Price again" takes one (mock test run F2).
     // Its costs push goes the way a reprice's does, so a lower price after the customer invoice is
-    // still a credit owed through Invoicing's difference lines (Y1 / P1).
-    const repriced = input.reprice || agreedPriceChanged(f.price, c.sell);
-    if (c.pickedUpAt || c.gateInAt) {
-      if (repriced) throw APIError.failedPrecondition("After the pick-up the price cannot change");
+    // still a credit owed through Invoicing's difference lines (Y1 / P1). An internal consignment has
+    // no agreed price: its Internal tariff price changes on "Price again" only.
+    const repriced = input.reprice || (!internal && agreedPriceChanged(f.price, c.sell));
+    const afterPickup = !!(c.pickedUpAt || c.gateInAt);
+    if (afterPickup) {
+      // A Road consignment with no customer price (its job came back from another department, D20) is priced after the
+      // pick-up too - "Price again" or an agreed price - or it could never be billed; every other price stays.
+      if (repriced && !customerPriceMissing({ ...c, internal })) throw APIError.failedPrecondition("After the pick-up the price cannot change");
       if (lockedPart(f, f.price) !== lockedPart(storedFields(c), f.price)) throw APIError.failedPrecondition("After the pick-up only notes and references can change");
     } else if (!repriced) {
       // A quote's price kept on an edit still covers only what the quote was priced for (Test Council S12-03).
@@ -1013,8 +1193,11 @@ class ConsignmentService {
     // the day is still missing, and Needs attention asks for it (mock council R24, X-4). One moved to
     // Express fixed date gives the day.
     const fixedMissingAllowed = c.serviceLevel === FIXED_LEVEL && !c.promisedDate;
-    const priced = repriced ? await this.price(companyId, c.customerId, f, c.id, fixedMissingAllowed) : null;
-    const level = priced?.serviceLevel ?? f.serviceLevel;
+    const priced = repriced ? await this.price(companyId, c.customerId, f, c.id, fixedMissingAllowed, internal) : null;
+    // The job changed sides in this edit and nothing priced it again: the price its new side takes (D20).
+    const flip = internal !== c.internal && !priced ? await this.flipPrice(c, internal, f, new Date()) : null;
+    // After the pick-up the level stays as stored (lockedPart above): a price given then changes no promise.
+    const level = afterPickup ? f.serviceLevel : (priced?.serviceLevel ?? f.serviceLevel);
     // Express fixed date: the agreed day is edited like the other fields; after the pick-up it stays
     // as stored (checked above with the rest), so an older one without a date keeps its notes editable.
     const fixed = c.pickedUpAt || c.gateInAt ? (f.fixedDeliveryDate ?? null) : fixedDeliveryOf(level, f.fixedDeliveryDate, f.pickupDate, fixedMissingAllowed);
@@ -1024,12 +1207,12 @@ class ConsignmentService {
     const dateMoved = f.pickupDate !== c.pickupDate || f.pickupTime !== c.pickupTime || level !== c.serviceLevel || fixedMoved;
     // A plain agreed-price change is priced again for its costs only: the promised day stays as it is, as no job is
     // told of a new one (mock test run F2, m2). "Price again" or a moved date or level promises anew.
-    const promisedAgain = input.reprice || dateMoved;
+    const promisedAgain = (input.reprice && !afterPickup) || dateMoved;
     let promisedDate = priced && promisedAgain ? priced.promisedDate : dateMoved ? await this.promiseFor(companyId, level, f.pickupDate, f.pickupTime, fixed) : c.promisedDate;
     // LTL after the gate-in: the date counts from the confirmed gate-in (the level may have changed).
     if (ltl && c.promisedFinal && c.gateInAt) promisedDate = level === c.serviceLevel ? c.promisedDate : await this.promiseFromGateIn(companyId, level, c.gateInAt, c.promisedDate);
     const { marginFloor, hub } = await settingsService.get(companyId);
-    const sell = priced?.sell ?? c.sell;
+    const sell = priced?.sell ?? (flip && "sell" in flip.values ? (flip.values.sell ?? null) : c.sell);
     const estBuyCzk = priced ? priced.estBuyCzk : c.estBuyCzk;
     const liveTrip = trip && !trip.cancelledAt ? trip : null;
     const editMargin = marginOf(sell?.totalCzk ?? null, liveTrip?.buyCzk ?? estBuyCzk, marginFloor);
@@ -1038,12 +1221,9 @@ class ConsignmentService {
     // Not the approval of who booked it or planned its live trip - the edit's margin counts that trip's
     // buy price - as the Approve button refuses the same two (Test Council S8-03); nor of who makes this
     // edit, who is the last to price it, as the Approve button refuses that person too (Test Council S8-Q1).
-    const carriedOnEdit =
-      belowFloor && !c.marginApproval && priced?.quote ? carriedApproval(priced.quote, editMargin.marginCzk, [c.createdByUserId, liveTrip?.createdByUserId, actor.userID]) : null;
-    // The job's department: followed before the POD, frozen after it (decision 8).
-    const plan = departmentPlan(c, await this.departmentOf(c));
-    const department = plan.kind === "refresh" || plan.kind === "fill" ? plan.department : c.department;
-    const internal = plan.kind === "refresh" ? plan.internal : c.internal;
+    const carriedOnEdit = await namedApproval(
+      belowFloor && !c.marginApproval && priced?.quote ? carriedApproval(priced.quote, editMargin.marginCzk, [c.createdByUserId, liveTrip?.createdByUserId, actor.userID]) : null,
+    );
     const values: ConsignmentValues = {
       // The quote as Sales numbers it now; the same quote sent as it read before a rename keeps the stored number.
       quoteNumber: priced?.quoteNumber ?? (f.quoteNumber && c.quoteNumber && sameSalesReference(f.quoteNumber, c.quoteNumber) ? c.quoteNumber : f.quoteNumber),
@@ -1062,7 +1242,7 @@ class ConsignmentService {
           ? (c.promisedTime ?? null)
           : promisedHour(level, promisedDate, f.delivery),
       ...(ltl ? { selfDelivered: ltl.selfDelivered, lastMile: ltl.lastMile, partnerHaulierCustomerId: ltl.partnerHaulierCustomerId } : {}),
-      ...(priced ? { sell: priced.sell, sellCzk: priced.sell.totalCzk, estBuyCzk: priced.estBuyCzk, chargeableKg: priced.chargeableKg } : {}),
+      ...(priced ? { sell: priced.sell, sellCzk: priced.sell?.totalCzk ?? null, estBuyCzk: priced.estBuyCzk, chargeableKg: priced.chargeableKg } : (flip?.values ?? {})),
       belowFloor,
       ...(carriedOnEdit ? { marginApproval: carriedOnEdit } : {}),
       department,
@@ -1098,7 +1278,10 @@ class ConsignmentService {
     // A quote the consignment names from now on is held to one consignment per quote (one priced
     // from the quote was checked with its price).
     const namesNewQuote = !!values.quoteNumber && !(c.quoteNumber && sameSalesReference(values.quoteNumber, c.quoteNumber));
-    if (namesNewQuote && priced?.sell.source !== "QUOTE") await this.assertQuoteFree(companyId, values.quoteNumber ?? null, id);
+    if (namesNewQuote && priced?.sell?.source !== "QUOTE") {
+      await this.assertQuoteNamable(c.customerId, values.quoteNumber ?? null);
+      await this.assertQuoteFree(companyId, values.quoteNumber ?? null, id);
+    }
     if (plan.kind === "frozen") await this.warnFrozenDepartment(c, plan.department, await userName(actor.userID));
     if (!Object.keys(changes).length && !priced) return this.get(actor, id);
     if (legPlan?.refusal && legPlan.changed) throw APIError.failedPrecondition(legPlan.refusal);
@@ -1114,6 +1297,10 @@ class ConsignmentService {
       const row = await consignmentRepository.update(tx, companyId, id, values, { version: c.version, live: true });
       if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
       const owes: TruckingOutboxInput[] = [];
+      if (flip?.notice) await consignmentRepository.addNotice(tx, companyId, id, flip.notice);
+      // Priced again: the notice that asked for this price goes; an internal one the Internal tariff still cannot price says so.
+      if (priced?.sell) await consignmentRepository.removeNotices(tx, companyId, id, [internal ? `internal-price:${id}` : `customer-price:${id}`]);
+      else if (priced) await consignmentRepository.addNotice(tx, companyId, id, internalNotPricedNotice(id, c.jobNumber, priced.notPriced, new Date()));
       if (internal !== c.internal) owes.push(...(await this.costsAfterFlip(tx, actor, row, liveTrip, partners)));
       else if (priced && !internal) owes.push(owed(actor, row, "costs", sellCosts(row)));
       // LTL with every leg still open: the legs are drawn again from the new route and choice.
@@ -1156,7 +1343,9 @@ class ConsignmentService {
         payload: {
           changes,
           summary: priced
-            ? `${input.reprice ? "Repriced" : "Agreed price changed"}: ${money(priced.sell.total, priced.sell.currency)} (${priced.sell.source.toLowerCase()})`
+            ? priced.sell
+              ? `${input.reprice ? "Repriced" : "Agreed price changed"}: ${money(priced.sell.total, priced.sell.currency)} (${priced.sell.source.toLowerCase()})`
+              : `Repriced: not priced from the Internal tariff (${priced.notPriced})`
             : `Changed ${Object.keys(changes).join(", ")}${linkExpiresAt ? `; the haulier's link is valid until ${formatDay(addDays(f.pickupDate, LINK_DAYS_AFTER_PICKUP))}` : ""}${
                 resend.length ? `; the transport order is to be sent again${c.confirmedAt ? " and the haulier's confirmation is cleared" : ""}` : ""
               }`,
@@ -1229,7 +1418,8 @@ class ConsignmentService {
     const at = new Date().toISOString();
     await inTx(async (tx) => {
       const promiseChanges = (c.promiseChanges ?? []).map((x) => (x.toldAt ? x : { ...x, toldAt: at, toldBy: by }));
-      const row = await consignmentRepository.update(tx, actor.companyID, id, { promiseChanges }, { version: c.version, live: true });
+      // Not only a live one: that the customer was told stays worth recording after a cancel.
+      const row = await consignmentRepository.update(tx, actor.companyID, id, { promiseChanges }, { version: c.version });
       if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
       await appendEvent(tx, actor.companyID, {
         kind: "consignment_updated",
@@ -1271,6 +1461,44 @@ class ConsignmentService {
       log.warn(err, "trucking: the names of a consignment's delivery partners were not read", { consignmentId: c.id });
       return null;
     }
+  }
+
+  /**
+   * The price a consignment takes when its job changes sides (Road ↔ another department, D20), worked out before the
+   * transaction (no call under the job's locks, services/lockOrder.ts). Internal now: the Internal tariff's price, the
+   * margin on it; when no Internal tariff prices it the price stays and a notice says so, as a department change in
+   * Shipments cannot be refused. The customer's again after an Internal tariff price (that price is never sold): priced
+   * again from the customer's source (`f.price`: the tariff, the quote, an agreed price), as the Internal side is; only
+   * when that fails it has no price and a notice asks for one, which Edit → Price again then gives - after the pick-up
+   * too (update). `f`: the fields to price.
+   */
+  private async flipPrice(c: TruckingConsignmentRecord, internal: boolean, f: ConsignmentFields, at: Date): Promise<{ values: ConsignmentValues; notice: ConsignmentNotice | null }> {
+    if (internal) {
+      let why: string;
+      try {
+        const p = await this.internalSourcePrice(c.companyId, f);
+        if (p.sell) return { values: { sell: p.sell, sellCzk: p.sell.totalCzk, chargeableKg: p.chargeableKg ?? c.chargeableKg }, notice: null };
+        why = p.notPriced;
+      } catch (err) {
+        if (!(err instanceof APIError)) log.warn(err, "trucking: an internal consignment's price could not be worked out", { consignmentId: c.id });
+        why = err instanceof APIError ? err.message : "the Internal tariff could not be rated";
+      }
+      return {
+        values: {},
+        notice: { key: `internal-price:${c.id}`, code: "INTERNAL_NOT_PRICED", text: `Job ${c.jobNumber} moved to another department: ${why}. Until then the margin counts the customer's price - Edit → Price again`, at: at.toISOString() },
+      };
+    }
+    if (!c.sell?.internal) return { values: {}, notice: null };
+    try {
+      const p = await this.sourcePrice(c.companyId, c.customerId, f, c.id);
+      return { values: { sell: p.sell, sellCzk: p.sell.totalCzk, chargeableKg: p.chargeableKg ?? c.chargeableKg }, notice: null };
+    } catch (err) {
+      if (!(err instanceof APIError)) log.warn(err, "trucking: a consignment back with Road could not be priced from the customer's source", { consignmentId: c.id });
+    }
+    return {
+      values: { sell: null, sellCzk: null },
+      notice: { key: `customer-price:${c.id}`, code: "CUSTOMER_PRICE_NEEDED", text: `Job ${c.jobNumber} is billed to the customer again: the consignment has no customer price yet - Edit → Price again`, at: at.toISOString() },
+    };
   }
 
   /**
@@ -1354,12 +1582,21 @@ class ConsignmentService {
     // does (refreshDepartments never throws): the next read tries again.
     const partners = flips ? await this.partnerNamesFor(c, plan.internal) : NO_PARTNERS;
     if (!partners) return false;
+    // The price the new side takes (D20), worked out before the transaction, with the margin against the floor on it.
+    const flip = flips ? await this.flipPrice(c, plan.internal, storedFields(c), new Date()) : null;
+    const priceValues: ConsignmentValues = {};
+    if (flip && "sell" in flip.values) {
+      const { marginFloor } = await settingsService.get(companyId);
+      const sellCzk = flip.values.sellCzk ?? null;
+      Object.assign(priceValues, flip.values, { belowFloor: marginOf(sellCzk, liveTrip?.buyCzk ?? c.estBuyCzk, marginFloor).belowFloor });
+    }
     return inTx(async (tx) => {
       // A flip settles an LTL consignment's trips again: their consignments and the trips first (services/lockOrder.ts).
       if (c.scope === "LTL" && plan.kind === "refresh" && plan.internal !== c.internal && !(await this.lockWithLtlTrips(tx, companyId, c, false))) return false;
-      const values: ConsignmentValues = plan.kind === "refresh" ? { department: plan.department, internal: plan.internal } : { department: plan.department };
+      const values: ConsignmentValues = plan.kind === "refresh" ? { department: plan.department, internal: plan.internal, ...priceValues } : { department: plan.department };
       const row = await consignmentRepository.update(tx, companyId, c.id, values, plan.kind === "refresh" ? { version: c.version, stampEmpty: "podReceived" } : { version: c.version, live: true });
       if (!row) return false;
+      if (flip?.notice) await consignmentRepository.addNotice(tx, companyId, c.id, flip.notice);
       const flipped = plan.kind === "refresh" && plan.internal !== c.internal;
       const side = row.internal ? "billed internally" : "billed to the customer";
       await appendEvent(tx, companyId, {
@@ -2345,6 +2582,8 @@ class ConsignmentService {
             payload: { changes: {}, summary: `Job ${c.jobNumber} was deleted in Shipments; the goods are already picked up, so the consignment is kept` },
           });
         }
+        // Kept with no job to bill: Needs attention says so until a manager clears it (written once, by its key).
+        if (!cancelled) await consignmentRepository.addNotice(tx, companyId, c.id, jobDeletedNotice(c.id, c.jobNumber, new Date()));
       });
     }
     await inTx((tx) => truckingOutboxRepository.cancelForShipment(tx, companyId, shipmentId, "the job was deleted in Shipments"));
@@ -2352,6 +2591,22 @@ class ConsignmentService {
 }
 
 // ---- helpers ----------------------------------------------------------------------------------------
+
+/**
+ * A Road consignment with no customer price: none at all, or the Internal tariff's kept from when its job was another
+ * department's (that price is never sold, D20). It may be priced after the pick-up too (update), or it could never be billed.
+ */
+export function customerPriceMissing(c: Pick<TruckingConsignmentRecord, "internal" | "sell">): boolean {
+  return !c.internal && (!c.sell || !!c.sell.internal);
+}
+
+/** The notice a consignment kept after its job was deleted in Shipments puts in Needs attention (once per consignment). */
+export const jobDeletedNotice = (consignmentId: string, jobNumber: string, at: Date): ConsignmentNotice => ({
+  key: `job-deleted:${consignmentId}`,
+  code: "JOB_DELETED",
+  text: `Job ${jobNumber} was deleted in Shipments after the pick-up: the consignment has no job to bill - put it on a job and bill it, then clear this`,
+  at: at.toISOString(),
+});
 
 /**
  * The hour the delivery is promised by: an Express level's own (10:00, 12:00), or an Express fixed

@@ -33,7 +33,16 @@ export interface DocLeg {
   /** The far end of a line haul (the partner's depot) as stored on the leg */
   toText: string;
   toPostcode: string;
+  /** A line haul's depot site as the Customer Database has it now (its street); null or left out when it could not be read */
+  depot?: DepotSite | null;
   consignment: DocConsignment;
+}
+
+/** A partner's depot site: its address as the partner's Sites tab has it. */
+export interface DepotSite {
+  street: string;
+  postcode: string;
+  city: string;
 }
 
 export interface DocTrip {
@@ -71,9 +80,20 @@ export function hubStop(h: HubAddress): StopInput {
   };
 }
 
-/** A partner's depot as a stop, from what the leg stores ("Beta depot, 602 00 Brno"). */
-export function depotStop(text: string, postcode: string): StopInput {
-  return { ...hubStop({ name: text, street: "", postcode, city: "", country: "CZ" }), postcode };
+/**
+ * A partner's depot as a stop. The leg stores "Beta depot, 602 00 Brno" (ltl.service depotOf): the name
+ * is what comes before the address, so the address is not printed twice. The street comes from the
+ * depot site when it was read and still has the leg's postcode (a site moved since keeps the leg's place).
+ */
+export function depotStop(text: string, postcode: string, site?: DepotSite | null): StopInput {
+  const comma = text.lastIndexOf(", ");
+  const tail = comma >= 0 ? text.slice(comma + 2) : "";
+  const shown = showPostcode(postcode);
+  const split = !!postcode && tail.startsWith(shown);
+  const name = split ? text.slice(0, comma) : text;
+  const city = split ? tail.slice(shown.length).trim() : "";
+  const same = !!site && site.postcode === postcode;
+  return { ...hubStop({ name, street: same ? site.street : "", postcode, city: same && site.city ? site.city : city, country: "CZ" }), postcode };
 }
 
 /** The summed load of the legs (ADR: the first ADR consignment's). */
@@ -116,7 +136,7 @@ export function capacityText(cap: TripCapacity | null, fill: TripFill, lang: Doc
 /** Where a trip starts and ends: a pick-up run ends at our warehouse, a line haul ends at the depot, a delivery run has many ends. */
 export function tripEnds(kind: LtlTripKind, legs: DocLeg[], hub: StopInput): { from: StopInput; to: StopInput | null } {
   if (kind === "PICKUP_RUN") return { from: legs[0]?.consignment.pickup ?? hub, to: hub };
-  if (kind === "LINEHAUL") return { from: hub, to: legs[0] ? depotStop(legs[0].toText, legs[0].toPostcode) : null };
+  if (kind === "LINEHAUL") return { from: hub, to: legs[0] ? depotStop(legs[0].toText, legs[0].toPostcode, legs[0].depot) : null };
   return { from: hub, to: null };
 }
 
@@ -176,8 +196,8 @@ export function manifestDoc(i: ManifestInput): ManifestDoc {
     vehicleText: vehicleText(i.vehicle?.label ?? null, i.vehicle?.tailLift ?? false, i.language),
     plates: platesText(i.trip.tractorPlate, i.trip.trailerPlate),
     driver: joinNonEmpty([i.trip.driverName, i.trip.driverPhone]),
-    from: docStop(ends.from),
-    to: ends.to ? docStop(ends.to) : null,
+    from: docStop(ends.from, null, i.language),
+    to: ends.to ? docStop(ends.to, null, i.language) : null,
     rows,
     totals: totalsOf(i.legs.map((l) => l.consignment.load)),
     capacityText: capacityText(i.capacity, i.fill, i.language),
@@ -249,20 +269,20 @@ export function ltlTransportOrderDoc(i: LtlTransportOrderInput): LtlTransportOrd
   });
   const stops: TransportOrderStop[] = i.legs.map((l) => {
     const c = l.consignment;
-    const at = l.kind === "PICKUP" ? c.pickup : l.kind === "LINEHAUL" ? depotStop(l.toText, l.toPostcode) : c.delivery;
+    const at = l.kind === "PICKUP" ? c.pickup : l.kind === "LINEHAUL" ? depotStop(l.toText, l.toPostcode, l.depot) : c.delivery;
     // When to load and unload by, as the FTL order says it (Owl Council 3, R5 · S2): the pick-up day
     // and time at a pick-up, the unload-by at the consignee; a line haul's depot stop has its own trip day.
     const stop =
       l.kind === "PICKUP"
-        ? docStop(at, loadingText(c.pickupDate, c.pickupTime))
+        ? docStop(at, loadingText(c.pickupDate, c.pickupTime, i.language), i.language)
         : l.kind === "DELIVERY"
-          ? docStop(deliveryStopOf(at, c), unloadByText(c))
-          : docStop(at);
+          ? docStop(deliveryStopOf(at, c), unloadByText(c, i.language), i.language)
+          : docStop(at, null, i.language);
     return { ...stop, kind: l.kind === "PICKUP" ? "PICKUP" : "DELIVERY", consignmentRef: c.ref, load: docLoad(c.load) };
   });
   return {
     ...base,
-    delivery: docStop(ends.to ?? hub),
+    delivery: docStop(ends.to ?? hub, null, i.language),
     load,
     terms: transportOrderTerms(i.language, { adr: load.adr, paymentDays: i.paymentDays, pinPrinted: !!i.pickupPin, ...i.terms }),
     stops,

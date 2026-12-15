@@ -17,6 +17,7 @@ import { tripService } from "./trip.service";
 import { settingsService } from "./settings.service";
 import { ltlTrips } from "./ltlTrips";
 import { ltlService } from "./ltl.service";
+import { depotSitesOf } from "./depotSites";
 
 // The LTL papers: the manifest (nakládací list) of a run or line haul, and the 100×150 mm piece
 // labels of consignments. Each print is logged.
@@ -46,9 +47,11 @@ class LtlDocumentService {
     const [haulier, our, loads] = await Promise.all([haulierOf(companyId, trip.haulierCustomerId), ourCompany(), ltlTrips.loads(companyId, [trip], settings)]);
     const view = loads.get(trip.id)!;
     const vehicle = settings.vehicleTypes.find((v) => v.code === trip.vehicleTypeCode) ?? null;
+    // A line haul's depot prints with its street, from the partner's site (mock-test run system-28).
+    const depots = await depotSitesOf(legs.filter((l) => l.kind === "LINEHAUL").map((l) => ({ depotSiteId: l.depotSiteId, haulierCustomerId: byId.get(l.consignmentId)?.partnerHaulierCustomerId ?? null })));
     const docLegs: DocLeg[] = legs
       .filter((l) => byId.has(l.consignmentId))
-      .map((l) => ({ kind: l.kind as LegKind, toText: l.toText, toPostcode: l.toPostcode, consignment: byId.get(l.consignmentId)! }));
+      .map((l) => ({ kind: l.kind as LegKind, toText: l.toText, toPostcode: l.toPostcode, depot: l.depotSiteId ? depots.get(l.depotSiteId) : null, consignment: byId.get(l.consignmentId)! }));
     const bytes = await buildManifestPdf(
       manifestDoc({
         language: language as DocLanguageCode,

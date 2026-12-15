@@ -14,6 +14,8 @@ vi.mock("~encore/clients", () => ({
   // The switch-over's fence: which jobs have their warehouse work in Warehouse Concept (none, unless a test says so).
   warehouseConcept: { _internalSwitchedJobs: vi.fn(async () => ({ shipmentIds: [] as string[], today: "" })) },
   holidays: { _internalHolidaysCzNational: vi.fn() },
+  // Trucking's consignments of the job still in work, asked before a cancel or a customer change (none, unless a test says so).
+  trucking: { _internalTruckingJobConsignments: vi.fn() },
 }));
 // The signed-in user, when there is one: the role decides whether the Warehouse Concept's plate is asked for.
 const signedIn = vi.hoisted(() => ({ role: null as string | null }));
@@ -89,7 +91,7 @@ vi.mock("../../repositories/shipmentReleaseRequest.repository", () => ({ shipmen
 vi.mock("../../repositories/shipmentPushOutbox.repository", () => ({ shipmentPushOutboxRepository: { enqueue: vi.fn(), claimDue: vi.fn(), markSent: vi.fn(), markRetry: vi.fn(), markFailed: vi.fn() } }));
 
 import log from "encore.dev/log";
-import { auth, customers, holidays, invoicing, quotes, warehouse, warehouseConcept } from "~encore/clients";
+import { auth, customers, holidays, invoicing, quotes, trucking, warehouse, warehouseConcept } from "~encore/clients";
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import type { QuoteSyncResult } from "../../interfaces/interfaces";
 import { cargoDimensionRepository } from "../../repositories/cargoDimension.repository";
@@ -230,6 +232,7 @@ beforeEach(() => {
   vi.mocked(cargoItemRepository.listByShipmentId).mockResolvedValue([]);
   vi.mocked(cargoDimensionRepository.listByShipmentId).mockResolvedValue([]);
   vi.mocked(warehouse._internalPickupPlates).mockResolvedValue({ plates: [] });
+  vi.mocked(trucking._internalTruckingJobConsignments).mockResolvedValue({ consignments: [] });
   salesQuoteGet.mockResolvedValue(quote());
   vi.mocked(auth.usersList).mockResolvedValue({ users: MEMBERS } as never);
   vi.mocked(auth.userLookup).mockImplementation(
@@ -800,6 +803,27 @@ describe("update", () => {
 
   describe("the Internal Reference's letters", () => {
     const renamedTo = () => repository.renameJobNumber.mock.calls.map((call) => call[3]);
+
+    // TRC-2927 / TRC-2928: Trucking printed the old number on labels and the transport order.
+    it("owes Trucking the new number in the rename's turn - whoever's write renamed it - and sends it after the commit", async () => {
+      const pushes = vi.mocked(shipmentPushOutboxRepository);
+      pushes.claimDue.mockResolvedValue([]);
+      stored.set(SHIPMENT, row({ jobNumber: "CZROAD00000035", freightMode: "Road Freight", loadType: "Full Load", salesNumber: "" }));
+      await shipmentService.update(SHIPMENT, COMPANY, { loadType: "Project Shipment" } as never, USER, undefined, "master_job");
+      expect(stored.get(SHIPMENT)!.jobNumber).toBe("CZPROJECT00000035");
+      expect(pushes.enqueue).toHaveBeenCalledWith(TX, [
+        {
+          companyId: COMPANY,
+          shipmentId: SHIPMENT,
+          target: "trucking",
+          changes: { jobNumber: { from: "CZROAD00000035", to: "CZPROJECT00000035" } },
+          actingUserId: USER,
+          actingRole: "user",
+        },
+      ]);
+      expect(pushes.claimDue).toHaveBeenCalledWith(expect.any(Number), SHIPMENT);
+    });
+
     // The shipment row as the write in the turn finds it: `meanwhile` was saved by a parallel write
     // after this update read the shipment.
     const savedMeanwhile = (meanwhile: Record<string, unknown>) =>
@@ -1938,6 +1962,22 @@ describe("Customer's PIC is a contact of the shipment's customer", () => {
     await update({ customerId: CUSTOMER, customer: "Alfa", customerPic: "Jana Malá" });
     expect(customers.contactList).toHaveBeenCalledWith({ customerId: CUSTOMER });
     expect(written()).toMatchObject({ customerPic: "Jana Malá" });
+  });
+
+  // TRC-2678: the consignment kept the old customer on a job of another one.
+  it("refuses another customer while Trucking has a consignment of the job for the old one in work", async () => {
+    const OLD = "00000000-0000-0000-0000-00000000a1fa";
+    stored.set(SHIPMENT, row({ customerId: OLD, customer: "Alfa", customerPic: "" }));
+    vi.mocked(trucking._internalTruckingJobConsignments).mockResolvedValue({ consignments: [{ ref: "TCZ2026000043", customerId: OLD, customerName: "Alfa", delivered: false }] });
+    await expect(update({ customerId: CUSTOMER, customer: "Gama" })).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Consignment TCZ2026000043 in Trucking is for Alfa: cancel it in Trucking first, then change the job's customer",
+    });
+    expect(repository.updateForCompany).not.toHaveBeenCalled();
+    // Once it is cancelled (or delivered) in Trucking, the customer changes.
+    vi.mocked(trucking._internalTruckingJobConsignments).mockResolvedValue({ consignments: [] });
+    await update({ customerId: CUSTOMER, customer: "Gama" });
+    expect(written()).toMatchObject({ customerId: CUSTOMER });
   });
 
   it("starts the billing of a shipment linked to a customer in the customer's currency, once per new customer", async () => {
@@ -3559,6 +3599,39 @@ describe("step 6: the B/L dates, the cancel reason and the users' ids", () => {
     }
     expect(repository.updateForCompany).not.toHaveBeenCalled();
     expect(shipmentAuditRepository.create).not.toHaveBeenCalled();
+  });
+
+  // TRC-2676: a job cancelled here left its consignment and trip ordered in Trucking.
+  it("refuses to cancel a job Trucking still has a consignment of in work, naming it, and writes nothing", async () => {
+    stored.set(SHIPMENT, row({ status: "Booking Confirmation Pending [IMP]", cancelReason: "" }));
+    vi.mocked(trucking._internalTruckingJobConsignments).mockResolvedValue({ consignments: [{ ref: "TCZ2026000048", customerId: "c-alfa", customerName: "Alfa", delivered: false }] });
+    await expect(update({ status: "Cancelled Shipment", cancelReason: "Customer cancelled" }, "manager")).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Cancel consignment TCZ2026000048 in Trucking first: it is still in work on this job",
+    });
+    expect(trucking._internalTruckingJobConsignments).toHaveBeenCalledWith({ shipmentId: SHIPMENT }, { authData: { userID: "", companyID: COMPANY, role: "user" } });
+    expect(repository.updateForCompany).not.toHaveBeenCalled();
+    // Any other write does not ask Trucking.
+    vi.mocked(trucking._internalTruckingJobConsignments).mockClear();
+    await update({ pol: "Hamburg" }, "manager");
+    expect(trucking._internalTruckingJobConsignments).not.toHaveBeenCalled();
+  });
+
+  // Trucking is a proof of concept: it must not block work elsewhere (CLAUDE.md), so a Trucking that cannot be asked lets the write through.
+  it("cancels the job, with a warning logged, when Trucking can't say whether it has the job's consignments", async () => {
+    stored.set(SHIPMENT, row({ status: "Booking Confirmation Pending [IMP]", cancelReason: "" }));
+    vi.mocked(trucking._internalTruckingJobConsignments).mockRejectedValue(APIError.unavailable("down"));
+    await update({ status: "Cancelled Shipment", cancelReason: "Customer cancelled" }, "manager");
+    expect(written()).toMatchObject({ status: "Cancelled Shipment" });
+    expect(log.warn).toHaveBeenCalled();
+  });
+
+  // A delivered one not billed yet holds only a new customer (lib/truckingHold, tested there).
+  it("cancels a job whose only consignment is delivered but not billed yet", async () => {
+    stored.set(SHIPMENT, row({ status: "Booking Confirmation Pending [IMP]", cancelReason: "" }));
+    vi.mocked(trucking._internalTruckingJobConsignments).mockResolvedValue({ consignments: [{ ref: "TCZ2026000050", customerId: "c-alfa", customerName: "Alfa", delivered: true }] });
+    await update({ status: "Cancelled Shipment", cancelReason: "Customer cancelled" }, "manager");
+    expect(written()).toMatchObject({ status: "Cancelled Shipment" });
   });
 
   it("cancels with the reason stored trimmed, the status and the reason each a line in the history", async () => {

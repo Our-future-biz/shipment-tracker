@@ -164,10 +164,17 @@ export const HaulierView = ({ customerId }: HaulierViewProps) => {
       else toast.error(`Could not save the haulier: ${apiErrorMessage(e)}`);
     }
   };
+  // A draft whose fields nobody else changed survives the reload on the new version (followRecord); one whose
+  // fields were changed elsewhere takes the newer record, or its save would be refused again.
   const handleReload = async () => {
+    const before = heldOf(seen ?? haulier);
     const res = await reload();
     if (!res.data) return;
-    setHeld(heldOf(res.data.haulier));
+    const next = heldOf(res.data.haulier);
+    setHeld((h) => {
+      const followed = h ? followRecord(h, before, next) : next;
+      return followed.version === next.version ? followed : next;
+    });
     setConflict(false);
   };
   const handleBlockConfirm = async (reason: string) => {

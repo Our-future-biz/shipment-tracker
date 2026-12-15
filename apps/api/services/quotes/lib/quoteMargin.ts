@@ -117,6 +117,13 @@ export function quoteMargin(data: unknown, ctx: QuoteRates): QuoteMargin | null 
   const czk = rateOf(to, data, ctx);
   if (czk === null) missing.add(to);
   const inCzk = (amount: number) => (czk === null ? 0 : roundCents(amount * czk));
+  // Every line in CZK: the CZK figures are their own sums, not taken there and back through the quote's
+  // currency, which leaves a few hellers on each line (TRC-1867: 464.95 CZK for 465). A selling line
+  // still carries the ROE % as it does in the quote's currency.
+  const allCzk = to !== "CZK" && [...sellingLines, ...buyingLines].every((line) => line.currency === "CZK");
+  const czkSum = (lines: Record<string, unknown>[], selling: boolean) => roundCents(lines.reduce((n, line) => n + roundCents(lineAmount(line) * (selling ? roe : 1)), 0));
+  const sellingCzk = allCzk ? czkSum(sellingLines, true) : inCzk(selling);
+  const buyingCzk = allCzk ? czkSum(buyingLines, false) : inCzk(buying);
   const needed = [...missing].sort();
   const problem = !needed.length
     ? null
@@ -124,14 +131,14 @@ export function quoteMargin(data: unknown, ctx: QuoteRates): QuoteMargin | null 
       ? `Today's ČNB rates could not be loaded (${needed.join(", ")} needed) - try again in a moment`
       : needed.map((c) => `No ČNB rate for ${c} on ${ctx.today}`).join("; ");
   const empty = !sellingLines.length && !buyingLines.length;
-  const marginCzk = problem || empty ? null : inCzk(profit);
+  const marginCzk = problem || empty ? null : allCzk ? roundCents(sellingCzk - buyingCzk) : inCzk(profit);
   return {
     currency: to,
     selling,
     buying,
     profit,
-    sellingCzk: inCzk(selling),
-    buyingCzk: inCzk(buying),
+    sellingCzk,
+    buyingCzk,
     marginCzk,
     marginPercent: marginCzk !== null && selling !== 0 ? Math.round((profit / selling) * 1000) / 10 : null,
     problem,

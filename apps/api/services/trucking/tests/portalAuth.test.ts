@@ -411,6 +411,16 @@ describe("the session every portal endpoint checks", () => {
     await expect(portalAuthService.authenticate(b.session)).rejects.toMatchObject({ code: "unauthenticated" });
   });
 
+  it("a session the block already ended is told the company is blocked, not just to log in again", async () => {
+    await active();
+    const { session } = await login();
+    portalStore.sessions[0]!.revokedAt = new Date();
+    hauliers.find.mockResolvedValue({ profile: { blocked: true }, lanes: [] });
+    await expect(portalAuthService.authenticate(session)).rejects.toMatchObject({ code: "permission_denied", message: HAULIER_BLOCKED });
+    hauliers.find.mockResolvedValue({ profile: { blocked: false }, lanes: [] });
+    await expect(portalAuthService.authenticate(session)).rejects.toMatchObject({ code: "unauthenticated", message: LOG_IN_AGAIN });
+  });
+
   it("a session stays with its haulier: another haulier's user gets their own haulier", async () => {
     const other = await portalUserService.create(manager, HAULIER2, { email: "ola@gama.cz", name: "Ola", phone: "" });
     await portalAuthService.setPassword({ token: tokenOf(other.inviteLink), password: PASSWORD });

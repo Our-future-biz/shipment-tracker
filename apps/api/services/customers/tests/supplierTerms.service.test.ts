@@ -72,6 +72,24 @@ const fullRow = () => ({
 });
 
 describe("a supplier's terms and checks", () => {
+  // Mock test TRC-1486: two editors open the terms; the second save, made from the older terms, would drop the account
+  // the first one added. Sent with the company's updatedAt as read, it is refused when the company changed since.
+  it("refuse a save made from terms someone changed meanwhile, before Trucking gets anything", async () => {
+    const read = new Date("2026-12-15T10:40:00.123Z");
+    current = company({ supplierPaymentDays: 30, supplierCurrency: "CZK", supplierBankAccounts: ["19-2000145399/0800", "5000000003/0800"], updatedAt: new Date("2026-12-15T10:41:00.456Z") });
+    await expect(supplierTermsService.set("co", "c1", MANAGER, input({ paymentDays: 20, currency: "CZK", bankAccounts: ["19-2000145399/0800"], updatedAt: read.toISOString() }))).rejects.toMatchObject({
+      code: "aborted",
+      message: "These terms were changed by someone else. Reload and try again.",
+    });
+    expect(termsSet).not.toHaveBeenCalled();
+    expect(written).toBeUndefined();
+    // Read after that save: it goes through.
+    current = { ...current, updatedAt: read };
+    await supplierTermsService.set("co", "c1", MANAGER, input({ paymentDays: 20, currency: "CZK", bankAccounts: ["19-2000145399/0800", "5000000003/0800"], updatedAt: read.toISOString() }));
+    expect(written).toMatchObject({ supplierPaymentDays: 20, supplierBankAccounts: ["19-2000145399/0800", "5000000003/0800"] });
+    await expect(supplierTermsService.set("co", "c1", MANAGER, input({ updatedAt: "yesterday" }))).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
   it("are a manager's to change, before anything is read", async () => {
     for (const role of ["user", ""]) {
       await expect(supplierTermsService.set("co", "c1", { userID: "u2", role }, input())).rejects.toThrow(/Only a manager/);

@@ -35,3 +35,13 @@ export function followRecord<D>(held: HeldDraft<D>, before: HeldDraft<D>, next: 
   if (held.version === before.version && sameDraft(next.draft, before.draft)) return { draft: held.draft, version: next.version };
   return held;
 }
+
+/**
+ * What a form holds after Reload on a conflict: the draft carried onto the newer record when that
+ * record changed none of the form's fields (another change only bumped the version), otherwise
+ * the newer record itself, so the next save cannot conflict again.
+ */
+export function reloadedRecord<D>(held: HeldDraft<D>, before: HeldDraft<D>, next: HeldDraft<D>): HeldDraft<D> {
+  const followed = followRecord(held, before, next);
+  return followed.version === next.version ? followed : next;
+}

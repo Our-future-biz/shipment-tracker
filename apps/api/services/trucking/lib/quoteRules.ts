@@ -38,10 +38,14 @@ const isNumber = (v: unknown): v is number => typeof v === "number" && Number.is
 /** "602 00" / "60200" → "60200" (spaces dropped, capitals). */
 const postcodeKey = (p: unknown) => (typeof p === "string" ? p.replace(/\s+/g, "").toUpperCase() : "");
 
-/** Why a consignment may not be priced from the quote, or null. */
-export function quoteRefusal(q: QuoteFacts, use: QuoteUse): string | null {
+/**
+ * Why a consignment may not name the quote at all, whatever prices it, or null: the quote is another customer's,
+ * lost, replaced or not sent yet (a draft). The first part of `quoteRefusal`; a consignment priced from the tariff
+ * or at an agreed price that names a quote is held to it too (TRC-2801: a draft quote was tied to a new job).
+ */
+export function quoteStateRefusal(q: Pick<QuoteFacts, "quoteNumber" | "customerId" | "status" | "effectiveStatus" | "data">, customerId: string): string | null {
   const name = `Quote ${q.quoteNumber}`;
-  if (q.customerId !== use.customerId) return `${name} is for another customer`;
+  if (q.customerId !== customerId) return `${name} is for another customer`;
   if (q.status === "lost" || q.effectiveStatus === "lost") return `${name} is lost`;
   const data = isObject(q.data) ? q.data : {};
   // Replaced: sent, then revised - the revision (data.replacedBy, the server's key) is the quote now.
@@ -50,6 +54,15 @@ export function quoteRefusal(q: QuoteFacts, use: QuoteUse): string | null {
     return `${name} was replaced by its revision${revision}: price from that one`;
   }
   if (!PRICEABLE_QUOTE_STATUSES.includes(q.status)) return `${name} has not been sent to the customer: only a quoted or won quote can price a consignment`;
+  return null;
+}
+
+/** Why a consignment may not be priced from the quote, or null. */
+export function quoteRefusal(q: QuoteFacts, use: QuoteUse): string | null {
+  const name = `Quote ${q.quoteNumber}`;
+  const state = quoteStateRefusal(q, use.customerId);
+  if (state) return state;
+  const data = isObject(q.data) ? q.data : {};
   if (q.effectiveStatus === "expired" || (q.validUntil !== null && q.validUntil < use.today)) return `${name} is no longer valid (valid until ${q.validUntil ?? "—"})`;
   if (!isObject(data.roadPricing) || !isObject(data.roadPricing.sell)) return `${name} was not priced from the trucking tariffs`;
   if (q.roadMargin?.needsApproval) return `${name} has a margin below the floor that no manager approved`;

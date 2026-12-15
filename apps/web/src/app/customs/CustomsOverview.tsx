@@ -5,7 +5,7 @@ import { ContainerOutlined, EnvironmentOutlined, InboxOutlined, SwapOutlined, Tr
 import { PartyContactLink } from "@/app/shipments/[jobNumber]/_components/PartyContactLink";
 import { DetailCard } from "@/app/shipments/[jobNumber]/ShipmentDetailContent";
 import { type ShipmentItem } from "@/hooks/useShipments";
-import { useWarehouseSection } from "@/hooks/useWarehouseSection";
+import { useJobPickupSection } from "@/hooks/useJobPickupSection";
 import { truckingLines } from "./_lib/truckingLines";
 import { formatDate, formatDateTime } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
@@ -228,7 +228,8 @@ export function CustomsShipmentInfo({ shipment }: { shipment: ShipmentItem }) {
     c.grossWeight,
     c.volume,
   ]);
-  const { data: pickup, isLoading: pickupLoading, isError: pickupFailed } = useWarehouseSection(shipment.id, "pickup");
+  // The live pick-up of the job: the Warehouse Concept's for a Concept position, where Trucking writes its trucks (TRC-2716).
+  const { data: pickup, isLoading: pickupLoading, isError: pickupFailed } = useJobPickupSection(shipment.id);
 
   return (
     <>

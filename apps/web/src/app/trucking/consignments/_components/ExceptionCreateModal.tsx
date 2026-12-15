@@ -86,7 +86,8 @@ export const ExceptionCreateModal = ({ c, freeMinutes, onClose, onCreate }: Exce
           )}
           {counted && (
             <TruckingField label="Colli">
-              <InputNumber aria-label="Colli" min={1} precision={0} value={pieces} onChange={(v) => setPieces(v ?? null)} className="w-full" />
+              {/* DecimalInput reads a decimal comma: "1,5" is 1.5 and rounds to 2 colli, never 15 (TRC-1912). */}
+              <DecimalInput aria-label="Colli" min={1} precision={0} value={pieces} onChange={(v) => setPieces(v ?? null)} className="w-full" />
             </TruckingField>
           )}
           {waiting && (

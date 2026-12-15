@@ -198,6 +198,9 @@ describe("a road quote", () => {
     await expect(checkQuote(found, TODAY)).resolves.toBe(false);
     expect(truckingApi._internalTruckingVersionsValid).toHaveBeenCalledWith({ ids: ["sv1", "bv1"], date: TODAY }, { authData });
     expect(truckingApi._internalTruckingRate).toHaveBeenCalledWith(expect.objectContaining({ serviceLevels: ["EXPRESS"], pickupDate: TODAY }), { authData });
+    // Every named level, not only the offered ones: a quote priced on a level switched off since is still
+    // checked against its tariffs (not kept untouched, its road lines not removed).
+    expect(truckingApi._internalTruckingRate.mock.calls[0][0]).not.toHaveProperty("offeredOnly");
     // Nothing moved: nothing is written.
     expect(repository.saveDocument).not.toHaveBeenCalled();
   });

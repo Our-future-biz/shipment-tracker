@@ -140,8 +140,12 @@ export function validateVersion(v: TariffVersionInput, ctx: ValidationContext): 
     if (!isAmount(m.amount)) out.push(err("The minimum charge is not a number", where));
     else if (m.amount < 0) out.push(err("The minimum charge is negative", where));
   }
+  // One row per surcharge code: the calculator applies every row, so a repeated code would charge it twice.
+  const seenSurcharge = new Set<string>();
   for (const s of v.surcharges) {
     const where = `Surcharge ${s.code}`;
+    if (seenSurcharge.has(s.code)) out.push(err(`Surcharge ${s.code} is listed twice: keep one row`, where));
+    seenSurcharge.add(s.code);
     if (!isAmount(s.value)) out.push(err("The value is not a number", where));
     else if (s.value < 0) out.push(err("The value is negative", where));
     if (s.min !== null && (!isAmount(s.min) || s.min < 0)) out.push(err("The minimum must be a number, 0 or more", where));

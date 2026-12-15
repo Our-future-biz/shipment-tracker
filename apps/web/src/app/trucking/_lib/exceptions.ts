@@ -57,6 +57,15 @@ const no = (reason: string): ActionState => ({ allowed: false, reason });
 /** The decisions a user may choose: a manager any; anyone else only to absorb it at no cost. */
 export const decisionChoices = (manager: boolean): Exclude<ExceptionDecision, "PENDING">[] => (manager ? ["CHARGE_CUSTOMER", "CLAIM_HAULIER", "ABSORB"] : ["ABSORB"]);
 
+/**
+ * Why a plain user cannot decide this exception at all, or null: one that carries an amount is a manager's to decide
+ * (charge it, claim it or absorb a cost above 0), as the server holds - the dialog says so up front and offers no
+ * decision, instead of a Save the server refuses.
+ */
+export function decideManagerOnly(manager: boolean, amount: number | null): string | null {
+  return !manager && (amount ?? 0) > 0 ? "Only a manager can decide an exception with an amount: ask a manager to decide it" : null;
+}
+
 /** Whether this decision may be saved by this user (the server holds the same rules). */
 export function decisionState(decision: ExceptionDecision, amount: number | null, manager: boolean, reason: string): ActionState {
   if (decision === "PENDING") return no("Choose a decision");

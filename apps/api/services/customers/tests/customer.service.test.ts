@@ -36,12 +36,15 @@ const uses = vi.hoisted(() => ({
   shipments: vi.fn(async () => ({ count: 0 })),
   openQuotes: vi.fn(async () => ({ count: 0 })),
   unpaidInvoices: vi.fn(async () => ({ count: 0 })),
+  // Trucking: its trips, partner deliveries and haulier invoices still open (mock test TRC-1496)
+  trucking: vi.fn(async () => ({ openTrips: 0, openLegs: 0, unpaidInvoices: 0 })),
 }));
 vi.mock("~encore/clients", () => ({
   auth: { userLookup, usersList, departmentList },
   shipments: { _internalCustomerShipmentCount: uses.shipments },
   quotes: { _internalCustomerOpenQuoteCount: uses.openQuotes },
   invoicing: { _internalCustomerUnpaidCount: uses.unpaidInvoices },
+  trucking: { _internalHaulierOpenWork: uses.trucking },
 }));
 const logger = vi.hoisted(() => ({ warn: vi.fn(), error: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: logger }));
@@ -539,6 +542,26 @@ describe("deleting a customer that shipments or quotes still name", () => {
       message: "Could not check whether Alfa s.r.o. still has shipments, open quotes or unpaid invoices, so it was not deleted: try again in a moment",
     });
     expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
+  });
+
+  it("is refused while Trucking has open trips or unpaid haulier invoices of it (TRC-1496)", async () => {
+    customers.getByIdForCompany.mockResolvedValue(live({ roles: ["haulier"] }));
+    uses.trucking.mockResolvedValueOnce({ openTrips: 1, openLegs: 0, unpaidInvoices: 2 });
+    await expect(customerService.softDelete("c1", COMPANY)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Alfa s.r.o. can't be deleted while it has 1 open trip in Trucking and has 2 haulier invoices not paid or rejected in Trucking: set it Inactive instead, or first finish or cancel the trip in Trucking",
+    });
+    expect(uses.trucking).toHaveBeenCalledWith({ customerId: "c1" });
+    expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
+  });
+
+  it("goes ahead, logged, when Trucking can't be asked: a proof of concept never blocks the Customer Database (a soft delete can be restored)", async () => {
+    customers.getByIdForCompany.mockResolvedValue(live({ roles: ["haulier"] }));
+    customers.softDeleteWithChildren.mockResolvedValue(live({ deletedAt: now }));
+    uses.trucking.mockRejectedValueOnce(new Error("trucking down"));
+    await customerService.softDelete("c1", COMPANY);
+    expect(customers.softDeleteWithChildren).toHaveBeenCalledWith("c1", COMPANY);
+    expect(logger.warn).toHaveBeenCalledWith(expect.any(Error), expect.stringContaining("deleted without that check"), { customerId: "c1" });
   });
 
   it("goes ahead when nothing names it any more", async () => {

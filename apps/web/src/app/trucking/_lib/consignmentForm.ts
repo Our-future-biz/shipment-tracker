@@ -149,6 +149,19 @@ function stopFrom(siteId: string | null | undefined, postcode: string | null | u
   return { ...emptyStop(), ...fallback, postcode: pscDigits(postcode ?? "") };
 }
 
+/** The department of Trucking's own jobs (Shipments). */
+const ROAD_DEPARTMENT = "Road Department";
+
+/**
+ * The job's department when it is another department's - a consignment on it is billed internally and priced from
+ * the Internal tariff (Owl Council 3, D20) - else null. A job without a department is Trucking's own, as the server
+ * counts it (lib/internalRules isInternalDepartment).
+ */
+export function internalDepartmentOf(department: string | null | undefined): string | null {
+  const d = (department ?? "").trim();
+  return d !== "" && d.toLowerCase() !== ROAD_DEPARTMENT.toLowerCase() ? d : null;
+}
+
 /**
  * The order of an existing job: its customer, pick-up and delivery (sites when the job names them). The
  * delivery's contact, telephone and notes also come from the job: the consignee's Contact, Delivery Phone and
@@ -256,7 +269,7 @@ export function formFromDetail(c: ConsignmentDetail): ConsignmentForm {
     quoteNumber: c.quoteNumber,
     serviceLevel: c.serviceLevel,
     pickupDate: c.pickupDate,
-    pickupTime: null,
+    pickupTime: c.pickupTime ?? null,
     fixedDeliveryDate: c.serviceLevel === FIXED_LEVEL ? c.promisedDate : null,
     pickup: strip(c.pickup),
     delivery: strip(c.delivery),
@@ -346,7 +359,7 @@ function stopProblems(label: string, s: StopInput): string[] {
 /** The tunnel restriction codes of ADR 8.6.4, as the server takes them (Test Council S10-16: B1000C and C5000D were refused). */
 export const ADR_TUNNEL_CODES: readonly string[] = ["B", "B1000C", "B/D", "B/E", "C", "C5000D", "C/D", "C/E", "D", "D/E", "E", "-"];
 
-export function consignmentFormProblems(f: ConsignmentForm, opts: { limited?: boolean; fixedDateMissingAllowed?: boolean } = {}): string[] {
+export function consignmentFormProblems(f: ConsignmentForm, opts: { limited?: boolean; fixedDateMissingAllowed?: boolean; internal?: boolean } = {}): string[] {
   const out: string[] = [];
   if (f.source === "job" && !f.shipmentId) out.push("Pick the job");
   if (f.source === "quote" && !f.quoteNumber) out.push("Pick the quote");
@@ -372,6 +385,8 @@ export function consignmentFormProblems(f: ConsignmentForm, opts: { limited?: bo
   if (adrAsked && !ADR_TUNNEL_CODES.includes(adrDocument[1]!.toUpperCase().replace(/[()]/g, ""))) out.push("ADR: the tunnel code, like D/E or C5000D (- for none)");
   if (adrAsked && !adrDocument[2]) out.push("ADR: the quantity");
   if (l.adr && f.scope === "LTL") out.push("Dangerous goods (ADR) go FTL only");
+  // Another department's job asks no sell price (its fields are hidden): the server prices it from the Internal tariff (D20).
+  if (opts.internal) return out;
   if (f.priceSource === "QUOTE" && !f.quoteNumber) out.push("A price from the quote needs the quote");
   if (f.priceSource === "MANUAL") {
     if (f.manualTotal == null || !(f.manualTotal > 0)) out.push("Agreed price: the total");
@@ -379,6 +394,12 @@ export function consignmentFormProblems(f: ConsignmentForm, opts: { limited?: bo
   }
   return out;
 }
+
+/**
+ * A Road consignment with no customer price: none, or the Internal tariff's kept from when its job was another
+ * department's (never sold, Owl Council 3, D20). Its price may be given after the pick-up too, as the server takes it.
+ */
+export const customerPriceMissing = (c: Pick<ConsignmentDetail, "internal" | "sell">): boolean => !c.internal && (!c.sell || !!c.sell.internal);
 
 /** An Express fixed date consignment stored without its agreed day (booked before it was asked; mock council R24). */
 export const fixedDayMissing = (c: Pick<ConsignmentDetail, "serviceLevel" | "promisedDate">): boolean => c.serviceLevel === FIXED_LEVEL && !c.promisedDate;
@@ -399,16 +420,23 @@ export function missingSellListNote(f: Pick<ConsignmentForm, "priceSource" | "sc
   return `No Standard ${f.scope} sell tariff: add one under Tariffs or pick Agreed price.`;
 }
 
-/** The price the request carries. */
-function priceOf(f: ConsignmentForm): ConsignmentCreate["price"] {
+/**
+ * The price the request carries. Another department's job (`internal`) carries the plain tariff source whatever the
+ * hidden fields hold: the server prices it from the Internal tariff, and a half-filled agreed price would be refused.
+ */
+function priceOf(f: ConsignmentForm, internal = false): ConsignmentCreate["price"] {
+  if (internal) return { source: "TARIFF" };
   if (f.priceSource === "MANUAL") return { source: "MANUAL", total: f.manualTotal ?? 0, currency: f.manualCurrency, reason: f.manualReason.trim() };
   return { source: f.priceSource };
 }
 
 const trimStop = (s: StopInput): StopInput => ({ ...s, name: s.name.trim(), street: s.street.trim(), city: s.city.trim(), postcode: s.country === "CZ" ? pscDigits(s.postcode) : s.postcode.trim() });
 
-/** The create request; call only when consignmentFormProblems is empty. A new domestic order has no job yet. */
-export function toCreateRequest(f: ConsignmentForm): ConsignmentCreate {
+/**
+ * The create request; call only when consignmentFormProblems is empty. A new domestic order has no job yet. `internal`:
+ * the job is another department's (no sell price is asked, priceOf).
+ */
+export function toCreateRequest(f: ConsignmentForm, internal = false): ConsignmentCreate {
   return {
     shipmentId: f.source === "new" ? null : f.shipmentId,
     customerId: f.customerId ?? "",
@@ -419,7 +447,7 @@ export function toCreateRequest(f: ConsignmentForm): ConsignmentCreate {
     pickup: trimStop(f.pickup),
     delivery: trimStop(f.delivery),
     load: f.load,
-    price: priceOf(f),
+    price: priceOf(f, internal),
     fixedDeliveryDate: f.serviceLevel === FIXED_LEVEL ? f.fixedDeliveryDate : null,
     ...ltlFields(f),
   };
@@ -436,8 +464,8 @@ function ltlFields(f: ConsignmentForm): Pick<ConsignmentCreate, "scope" | "selfD
  * agreed price is sent as it reads and the server takes it when it changed (mock test run F2): there
  * is nothing to price it again from, so `reprice` is never sent with it.
  */
-export function toUpdateRequest(f: ConsignmentForm, version: number, reprice: boolean): ConsignmentUpdate {
-  const c = toCreateRequest(f);
+export function toUpdateRequest(f: ConsignmentForm, version: number, reprice: boolean, internal = false): ConsignmentUpdate {
+  const c = toCreateRequest(f, internal);
   return {
     quoteNumber: c.quoteNumber,
     serviceLevel: c.serviceLevel,
@@ -448,7 +476,7 @@ export function toUpdateRequest(f: ConsignmentForm, version: number, reprice: bo
     load: c.load,
     price: c.price,
     version,
-    reprice: reprice && f.priceSource !== "MANUAL",
+    reprice: reprice && (internal || f.priceSource !== "MANUAL"),
     scope: c.scope,
     selfDelivered: c.selfDelivered,
     lastMile: c.lastMile,

@@ -11,7 +11,6 @@ import { useToast } from "@/lib/toast";
 import { useTruckingSettings } from "@/hooks/useTrucking";
 import { useConsignment, useConsignmentDocuments, useTrip, type ConsignmentDetail, type DocumentUpload, type Leg, type PodCheckInput, type StampKind, type TruckingDocument } from "@/hooks/useTruckingConsignments";
 import { useConsignmentControl, type DeliveryException } from "@/hooks/useTruckingControl";
-import { useInternalCharges } from "@/hooks/useTruckingMoney";
 import { Badge } from "@/components/Badge";
 import { LifecycleStrip } from "@/app/warehouse-concept/_components/LifecycleStrip";
 import { useUrlParam } from "@/hooks/useUrlParam";
@@ -20,7 +19,7 @@ import { CARD, LABEL_TEXT, LINK, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles
 import { LINK_BTN, LINK_BTN_PRIMARY } from "../../_lib/linkButtons";
 import { CONSIGNMENT_STATUS_CHIP, STAMP_LABELS, consignmentActions, haulierHitText, consignmentLifecycle, jobCostsHref, reasonsBesideNotices, stampOf, statusRank, tripHref, type ActionState } from "../../_lib/consignments";
 import { isExceptionOpen, offersHaulierExtra } from "../../_lib/exceptions";
-import { consignmentInternalAmount, monthOf } from "../../_lib/internalBilling";
+import { internalPriceShown } from "../../_lib/internalBilling";
 import { podWait } from "../../_lib/podMissing";
 import { POD_TO_CHECK_PREFIX, haulierPodWord, hubNotedDamage, podCheckText } from "../../_lib/podCheck";
 import { replacePodCheckOffered } from "../../_lib/podReplace";
@@ -110,16 +109,14 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   const { user } = useAuth();
   const { settings } = useTruckingSettings();
   const { consignment: c, isLoading, error, update, cancel, returnToSender, undoReturn, stopTimes, approveMargin, promiseTold, clearNotice, stamp, checkPod, voidStamp, planTrip, setLegPartner } = useConsignment(consignmentId);
-  const { trip } = useTrip(c?.tripId ?? null);
+  // A cancelled consignment keeps the trip cancelled with it, for its lifecycle and History.
+  const { trip } = useTrip(c?.tripId ?? c?.lastTripId ?? null);
   const { documents, isLoading: docsLoading, upload, replacePod } = useConsignmentDocuments(consignmentId);
   const [tab, setTab] = useUrlParam<Tab>("tab", TABS, "overview");
   const [dialog, setDialog] = useState<Dialog>(null);
   const [tripDialog, setTripDialog] = useState<TripDialog>(null);
   const [avizaceTextOpen, setAvizaceTextOpen] = useState(false);
   const { recordAvizace, createException, decideException, changeHaulierExtra, closeException, addPhoto } = useConsignmentControl(consignmentId);
-  // An internal consignment's price is its charge in the month it was delivered (Prague).
-  const deliveredMonth = c?.internal ? monthOf(c.stamps.delivered?.at) : "";
-  const { charges: internalCharges } = useInternalCharges(deliveredMonth || null);
 
   if (isLoading) {
     return (
@@ -171,8 +168,12 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
       .catch(fail("Could not upload the file"));
 
   const ltl = c.scope === "LTL";
-  // A partner delivery is set until the goods leave our warehouse.
-  const partnerOpen = ltl && c.status !== "CANCELLED" && statusRank(c.status) < statusRank("ON_LINEHAUL");
+  // A partner delivery is set until the goods leave our warehouse; after that a manager may still change the given
+  // partner's price, with a reason (the server's buy-price lock), until it is ready to bill.
+  const partnerPriceOnly = ltl && statusRank(c.status) >= statusRank("ON_LINEHAUL");
+  const partnerGiven = c.legs.some((l) => l.kind === "DELIVERY" && !!l.haulierCustomerId);
+  const partnerOpen =
+    ltl && c.status !== "CANCELLED" && (!partnerPriceOnly || (isTruckingManager(user) && partnerGiven && c.status !== "READY_TO_BILL"));
   const legsTimeline = <ConsignmentLegsTimeline c={c} onPartner={partnerOpen ? (leg) => setDialog({ kind: "partner", leg }) : null} />;
 
   const tabs: { key: Tab; label: string; count?: number }[] = [
@@ -206,8 +207,9 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
   ];
   const cancelledEvent = c.status === "CANCELLED" ? c.events.find((e) => /cancel/i.test(e.kind)) : undefined;
   const podWaiting = c.status === "DELIVERED" ? podWait(stampOf(c.stamps, "delivered")?.at, c.podReceivedAt, businessToday(), c.daysOff) : null;
-  const internalPrice = c.internal ? consignmentInternalAmount(internalCharges, c.id) : null;
-  const internalDepartment = internalCharges.find((x) => x.consignmentId === c.id)?.department || "another department";
+  // An internal consignment's price: its charges of every month once written, else the Internal tariff's at booking (D20).
+  const internalPrice = c.internal ? internalPriceShown(c.internalPrice) : null;
+  const internalDepartment = c.department || "another department";
   const handleExceptionAction = (exception: DeliveryException, action: ExceptionAction) => setDialog({ kind: "exception", action, exception });
   // The POD to check has its own line with the button below.
   const otherAttention = reasonsBesideNotices(c).filter((r) => !r.startsWith(POD_TO_CHECK_PREFIX));
@@ -288,9 +290,12 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
               </Dropdown>
             )}
             <ConsignmentStepBar c={c} actions={actions} onStep={handleStep} onVoid={(kind) => setDialog({ kind: "void", stamp: kind })} />
-            <button type="button" className={btnDefault} onClick={() => setDialog({ kind: "upload" })}>
-              <UploadOutlined /> Upload {TERMS.pod}…
-            </button>
+            {/* A cancelled consignment moved no goods: no POD (the server refuses one too). */}
+            {c.status !== "CANCELLED" && (
+              <button type="button" className={btnDefault} onClick={() => setDialog({ kind: "upload" })}>
+                <UploadOutlined /> Upload {TERMS.pod}…
+              </button>
+            )}
             <Dropdown trigger={["click"]} menu={{ items: moreItems }}>
               <button type="button" className={btnDefault}>
                 Actions <DownOutlined className="text-[10px]" />
@@ -463,7 +468,8 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
       )}
       {dialog?.kind === "upload" && (
         <DocumentUploadModal
-          defaultKind="POD"
+          defaultKind={c.status === "CANCELLED" ? "OTHER" : "POD"}
+          podAllowed={c.status !== "CANCELLED"}
           // The upload closes its dialog after it has moved on to "Stamp POD received?": that offer stays.
           onClose={() => setDialog((d) => (d?.kind === "upload" ? null : d))}
           onUpload={doUpload}
@@ -576,6 +582,7 @@ export const ConsignmentView = ({ consignmentId }: ConsignmentViewProps) => {
         <PartnerLegModal
           c={c}
           leg={dialog.leg}
+          priceOnly={partnerPriceOnly}
           onClose={close}
           onSave={(req) =>
             setLegPartner({ legId: dialog.leg.id, req })

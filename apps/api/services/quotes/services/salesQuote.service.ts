@@ -980,9 +980,10 @@ class SalesQuoteService {
 
     const at = new Date();
     // Trucking's internal rating: its public one is open to Trucking Concept's users only (Owl Council 3, T1).
-    const rated = await trucking._internalTruckingRate(rateRequestOf(request.road, request.serviceLevel, stored.customerId, businessDay(at)));
+    // Only a level Trucking offers (switched on) is priced (TRC-1900); the overnight check leaves it out.
+    const rated = await trucking._internalTruckingRate({ ...rateRequestOf(request.road, request.serviceLevel, stored.customerId, businessDay(at)), offeredOnly: true });
     const result = rated.results.find((r) => r.serviceLevel === request.serviceLevel);
-    if (!result) throw APIError.invalidArgument(`The service level ${request.serviceLevel} is not set up in Trucking`);
+    if (!result) throw APIError.invalidArgument(`The service level ${request.serviceLevel} is not set up or is switched off in Trucking`);
     const choice = choosePricing(result, request.haulierCustomerId);
     if (!choice.ok) throw APIError.invalidArgument(choice.reason);
     const { sell, buy } = choice;

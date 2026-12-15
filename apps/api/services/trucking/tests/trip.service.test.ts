@@ -28,7 +28,10 @@ vi.mock("../services/settings.service", async () => {
   const { settings } = await import("./truckingFakes");
   return { settingsService: { get: vi.fn(async () => settings()), vehicleCodes: vi.fn(async () => settings().vehicleTypes.map((v) => v.code)) } };
 });
-vi.mock("../services/truckingOutbox.service", () => ({ deliverDue: vi.fn(async () => ({ sent: 0, retry: 0, failed: 0 })) }));
+vi.mock("../services/truckingOutbox.service", () => ({
+  deliverDue: vi.fn(async () => ({ sent: 0, retry: 0, failed: 0 })),
+  addUnsentReasons: vi.fn(async (_companyId: string, items: unknown[]) => items),
+}));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
 vi.mock("../repositories/haulierInvoice.repository", () => ({ haulierInvoiceRepository: { targetUses: vi.fn(async () => []), lockHaulier: vi.fn(async () => undefined) } }));
 // The exceptions are loaded only when a swap records a no-show (Test Council S9-04); their own tests are exception.service.test.ts.

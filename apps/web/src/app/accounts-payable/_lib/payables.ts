@@ -34,9 +34,13 @@ export const HAULIER_UNAVAILABLE =
   "Trucking's haulier invoices could not be read just now, and its haulier rows in Expected may be left out too: they are missing from these lists. Open the page again in a moment.";
 
 /** What the line under the list says of Trucking's haulier invoices, by what the server could read of them. */
-export function haulierBlockHint(status: HaulierBlockStatus): string {
+export function haulierBlockHint(status: HaulierBlockStatus, truckingClosed = false): string {
   if (status === "hidden") return "Haulier invoices from Trucking are not included: they are kept in Trucking, and shown here once Trucking has been switched on for this company.";
-  if (status === "included") return "Haulier invoices from Trucking are listed with their own status and amount with VAT, and never added to the totals; they are approved and paid in Trucking.";
+  if (status === "included") {
+    const base = "Haulier invoices from Trucking are listed with their own status and amount with VAT, and never added to the totals; they are approved and paid in Trucking.";
+    // Switched Off (a pause) or before its cut-over day, Trucking lets only superadmins in: nobody else can record a payment there (TRC-2722).
+    return truckingClosed ? `${base} Trucking is not open to the company's people now (switched off, or before its cut-over day): until it is, a superadmin approves them and records their payment.` : base;
+  }
   return HAULIER_UNAVAILABLE;
 }
 

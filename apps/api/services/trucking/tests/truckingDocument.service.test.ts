@@ -68,6 +68,15 @@ describe("one POD per consignment (decision 13)", () => {
     expect(store.documents.map((d) => d.kind)).toEqual(["POD", "CMR"]);
   });
 
+  it("refuses a POD on a cancelled consignment, which moved no goods; other documents are still filed (TRC-0633)", async () => {
+    const c = await consignment();
+    Object.assign(store.consignments.find((x) => x.id === c.id)!, { status: "CANCELLED", cancelledAt: new Date() });
+    await expect(truckingDocumentService.upload(user, c.id, { kind: "POD", fileName: "pod.pdf", fileBase64: PDF })).rejects.toMatchObject({ code: "failed_precondition" });
+    expect(truckingDocumentBucket.upload).not.toHaveBeenCalled();
+    await truckingDocumentService.upload(user, c.id, { kind: "OTHER", fileName: "note.pdf", fileBase64: PDF });
+    expect(store.documents.map((d) => d.kind)).toEqual(["OTHER"]);
+  });
+
   it("the history names the document in words, not its kind's code (T9)", async () => {
     const c = await consignment();
     await truckingDocumentService.upload(user, c.id, { kind: "ADR_DOCUMENT", fileName: "adr.pdf", fileBase64: PDF });

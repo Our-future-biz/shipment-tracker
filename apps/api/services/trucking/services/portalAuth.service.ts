@@ -83,14 +83,21 @@ class PortalAuthService {
   /**
    * The caller of a portal endpoint from its X-Portal-Session header. A missing, malformed,
    * unknown, expired or revoked session - and a disabled user - get the same 401. A blocked
-   * haulier ends its users' sessions and is told so. Slides the session's expiry.
+   * haulier ends its users' sessions and is told so, also on a session the block already ended.
+   * Slides the session's expiry.
    */
   async authenticate(token: unknown): Promise<PortalCaller> {
     const again = () => APIError.unauthenticated(LOG_IN_AGAIN);
     if (!looksLikeToken(token)) throw again();
     const session = await portalRepository.sessionByHash(hashToken(token));
     const now = new Date();
-    if (!session || !tokenMatches(session.tokenHash, token) || session.revokedAt) throw again();
+    if (!session || !tokenMatches(session.tokenHash, token)) throw again();
+    if (session.revokedAt) {
+      // Blocking a haulier ends its sessions at once; its user is told why, not just sent to log in.
+      const owner = await portalRepository.findUser(session.companyId, session.userId);
+      if (owner && (await this.haulierBlocked(owner.companyId, owner.haulierCustomerId))) throw APIError.permissionDenied(HAULIER_BLOCKED);
+      throw again();
+    }
     if (session.expiresAt.getTime() <= now.getTime() || session.absoluteExpiresAt.getTime() <= now.getTime()) throw again();
     const user = await portalRepository.findUser(session.companyId, session.userId);
     if (!user || user.status !== "ACTIVE" || !user.passwordHash) {

@@ -46,6 +46,7 @@ import { assess, haulierService, toProfile } from "./haulier.service";
 import { consignmentService, manualSnapshot, owed, rateRequestOf, snapshotOf } from "./consignment.service";
 import { rateService } from "./rate.service";
 import { settingsService } from "./settings.service";
+import { assertVehicleInUse } from "../lib/settingsRules";
 import { deliverDue } from "./truckingOutbox.service";
 import { ltlTrips } from "./ltlTrips";
 import { lockJob, lockTripCargo } from "./lockOrder";
@@ -196,7 +197,7 @@ class TripService {
     const price = cleanPrice(input.price, false) as TripPriceInput;
     const settings = await settingsService.get(companyId);
     const vehicleTypeCode = input.vehicleTypeCode ? String(input.vehicleTypeCode) : null;
-    if (vehicleTypeCode && !settings.vehicleTypes.some((v) => v.code === vehicleTypeCode)) throw bad("Unknown vehicle type");
+    if (vehicleTypeCode) assertVehicleInUse(settings.vehicleTypes, vehicleTypeCode);
 
     const candidates = await this.candidates(companyId, c);
     const suggested = candidates[0]?.ownerCustomerId ?? null;
@@ -315,9 +316,8 @@ class TripService {
     if (trip.cancelledAt) throw APIError.failedPrecondition("The trip is cancelled");
     if (!Number.isInteger(input.version) || input.version !== trip.version) throw APIError.aborted(TRIP_CONFLICT);
     const vehicleTypeCode = input.vehicleTypeCode ? String(input.vehicleTypeCode) : null;
-    if (vehicleTypeCode && vehicleTypeCode !== trip.vehicleTypeCode && !(await settingsService.vehicleCodes(companyId)).includes(vehicleTypeCode)) {
-      throw bad("Unknown vehicle type");
-    }
+    // A trip keeps a vehicle type switched off after it was chosen; a new choice must be in use.
+    if (vehicleTypeCode && vehicleTypeCode !== trip.vehicleTypeCode) assertVehicleInUse((await settingsService.get(companyId)).vehicleTypes, vehicleTypeCode);
     const values = {
       vehicleTypeCode,
       tractorPlate: normalisePlate(input.tractorPlate),
@@ -529,6 +529,8 @@ class TripService {
     }
     const by = await userName(actor.userID);
     const { marginFloor } = await settingsService.get(companyId);
+    // Back to Booked, its buy estimate is the next haulier's, not the one taken off (rated before the locks).
+    const estBuyCzk = c && !c.cancelledAt ? await consignmentService.estimateWithout(companyId, c, trip.haulierCustomerId) : null;
     await inTx(async (tx) => {
       const now = new Date();
       // The job's consignments before the trip, as the haulier's Confirm on its link and every stamp take them
@@ -550,7 +552,7 @@ class TripService {
           tx,
           companyId,
           c.id,
-          { tripId: null, confirmedAt: null, confirmedBy: null, status: "BOOKED", belowFloor: marginOf(c.sellCzk, c.estBuyCzk, marginFloor).belowFloor },
+          { tripId: null, confirmedAt: null, confirmedBy: null, status: "BOOKED", estBuyCzk, belowFloor: marginOf(c.sellCzk, estBuyCzk, marginFloor).belowFloor },
           { tripId: id, beforePickup: true },
         );
         if (!back) throw APIError.aborted("The consignment was picked up or changed meanwhile. Reload and try again.");

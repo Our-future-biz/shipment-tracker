@@ -7,7 +7,7 @@ import {
   type TruckingTariffRecord,
   type TruckingTariffVersionRecord,
 } from "../schemas/truckingTariff.schema";
-import type { TariffSide, TariffScope, ValidationFinding } from "../interfaces/interfaces";
+import type { TariffSide, TariffScope, TariffVersionInput, ValidationFinding } from "../interfaces/interfaces";
 import { TenantRepository } from "../../../lib/db/repository";
 import { isExclusionViolation, isUniqueViolation } from "../../../lib/db/errors";
 import { activationPlan } from "../lib/tariffRules";
@@ -170,7 +170,15 @@ class TariffRepository extends TenantRepository<typeof truckingTariffTable> {
   async activate(
     companyId: string,
     versionId: string,
-    values: { validFrom: string; validTo: string | null; findings: ValidationFinding[]; warningCount: number; errorCount: number; activatedBy: string },
+    values: {
+      validFrom: string;
+      validTo: string | null;
+      input: TariffVersionInput;
+      findings: ValidationFinding[];
+      warningCount: number;
+      errorCount: number;
+      activatedBy: string;
+    },
     event: TruckingEventInput,
   ): Promise<ActivateResult> {
     try {
@@ -195,6 +203,7 @@ class TariffRepository extends TenantRepository<typeof truckingTariffTable> {
           .set({
             validFrom: values.validFrom,
             validTo: values.validTo,
+            input: values.input,
             findings: values.findings,
             warningCount: values.warningCount,
             errorCount: values.errorCount,

@@ -7,7 +7,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { businessDateTime } from "@/lib/date";
 import { downloadDataUrl, formatFileSize } from "@/lib/files";
 import { useToast } from "@/lib/toast";
-import { fetchHaulierCertificate, type HaulierCertificateKind, type HaulierDetail } from "@/hooks/useTrucking";
+import { fetchHaulierCertificate, useHaulierSelfApproval, type HaulierCertificateKind, type HaulierDetail } from "@/hooks/useTrucking";
 import { HINT, LINK } from "@/styles/ui";
 import { approvalProblem, approvalText, CERTIFICATE_LABELS, latestCertificates, neededCertificates } from "../../_lib/hauliers";
 import { fileDataUrl } from "../../_lib/tariffUpload";
@@ -26,7 +26,7 @@ interface HaulierApprovalCardProps {
 const KINDS: HaulierCertificateKind[] = ["INSURANCE", "LICENCE", "ADR"];
 
 // The haulier's approval (Owl Council 3, D17, H5): any user prepares the profile and attaches its insurance
-// certificate, licence (koncese) and - for ADR - the ADR certificate; a manager approves it, and only then do its
+// certificate, licence (koncese) and - for ADR - the ADR certificate; a manager who did not prepare it approves it, and only then do its
 // insurance, licence, ADR and preferred lanes count. A change after that waits for a new approval.
 export const HaulierApprovalCard = ({ haulier, manager, dirty, addCertificate, approve, busy }: HaulierApprovalCardProps) => {
   const toast = useToast();
@@ -34,7 +34,8 @@ export const HaulierApprovalCard = ({ haulier, manager, dirty, addCertificate, a
   const p = haulier.profile;
   const latest = latestCertificates(p.certificates);
   const needed = neededCertificates(p);
-  const problem = approvalProblem(p, { manager, dirty });
+  const selfApproval = useHaulierSelfApproval(haulier.customerId, p.version, { enabled: manager });
+  const problem = approvalProblem(p, { manager, dirty, selfApproval });
 
   const handleUpload = async (kind: HaulierCertificateKind, file: File | undefined) => {
     if (!file) return;
@@ -122,7 +123,8 @@ export const HaulierApprovalCard = ({ haulier, manager, dirty, addCertificate, a
             );
           })}
         </ul>
-        <p className={`m-0 ${HINT}`}>Any user prepares the profile and attaches its certificates; a manager checks them against the profile and approves it.</p>
+        <p className={`m-0 ${HINT}`}>Any user prepares the profile and attaches its certificates; another manager checks them against the profile and approves it — never the one
+          who prepared it since the last approval (a superadmin may).</p>
       </div>
       <Modal
         open={confirming}

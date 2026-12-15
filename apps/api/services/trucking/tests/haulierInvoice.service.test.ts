@@ -14,7 +14,10 @@ vi.mock("~encore/clients", () => ({
 }));
 vi.mock("../db/db", () => ({ db: {}, inTx: async <T>(work: (tx: unknown) => Promise<T>) => work({ fake: "tx" }) }));
 vi.mock("../storage/documentBucket", () => ({ truckingDocumentBucket: { upload: vi.fn(async () => undefined), remove: vi.fn(async () => undefined), download: vi.fn(async () => Buffer.from("%PDF-1.4 x")) } }));
-vi.mock("../services/truckingOutbox.service", () => ({ deliverDue: vi.fn(async () => ({ sent: 0, retry: 0, failed: 0 })) }));
+vi.mock("../services/truckingOutbox.service", () => ({
+  deliverDue: vi.fn(async () => ({ sent: 0, retry: 0, failed: 0 })),
+  addUnsentReasons: vi.fn(async (_companyId: string, items: unknown[]) => items),
+}));
 vi.mock("../services/settings.service", () => ({ settingsService: { get: vi.fn(), vehicleCodes: vi.fn(async () => []) } }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
 
@@ -917,7 +920,8 @@ describe("no automatic approval after a bank-account change or a reprice (decisi
     mem.profiles.set(H, profile({ bankAccountsChangedAt: daysAgo(5), bankAccountsChangedBy: "Petr", bankAccountsChangedByUserId: OTHER }));
     const inv = await haulierInvoiceService.create(user, invoice());
     expect(inv).toMatchObject({ status: "NEEDS_APPROVAL", difference: 0, approval: null });
-    expect(inv.holdReasons).toEqual([expect.stringContaining("bank accounts were changed by Petr")]);
+    // Named as the user is now (userName), not by the text the Customer Database stored (TRC-2158).
+    expect(inv.holdReasons).toEqual([expect.stringContaining("bank accounts were changed by Jana Nováková")]);
     // An account added before the confirmation was asked: the manager is told it is not recorded.
     expect(inv.holdReasons[0]).toContain("(how the account was confirmed is not recorded)");
     expect(mem.outbox).toHaveLength(0);

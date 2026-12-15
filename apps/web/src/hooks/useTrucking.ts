@@ -82,6 +82,9 @@ export function useHaulier(customerId: string, { enabled = true } = {}) {
     queryFn: () => api.trucking.truckingHaulierGet(customerId),
     enabled: enabled && !!customerId,
     retry: false,
+    // Back on the tab, a block or stamp saved by someone else meanwhile is read, so the page's draft follows it
+    // (followRecord) instead of being saved on an old version and refused (mock test TRC-1482).
+    refetchOnWindowFocus: true,
   });
 
   // Every change answers with the haulier as stored now; the list shows its status, and Ready for the go counts the
@@ -145,6 +148,20 @@ export function useHaulier(customerId: string, { enabled = true } = {}) {
 export const fetchHaulierCertificate = (customerId: string, certificateId: string) => api.trucking.truckingHaulierCertificateFile(customerId, certificateId);
 
 export type HaulierCertificateKind = "INSURANCE" | "LICENCE" | "ADR";
+
+/**
+ * Why the signed-in manager may not approve the haulier: they prepared its profile since the last approval (four eyes,
+ * mock test TRC-1414); null when they may. Read again for each version of the saved profile.
+ */
+export function useHaulierSelfApproval(customerId: string, version: number, { enabled = true } = {}) {
+  const query = useQuery({
+    queryKey: [...truckingKeys.haulier(customerId), "approval-check", version],
+    queryFn: () => api.trucking.truckingHaulierApprovalCheck(customerId),
+    enabled: enabled && !!customerId && version > 0,
+    retry: false,
+  });
+  return query.data?.selfApproval ?? null;
+}
 
 /**
  * The company switch (Owl Council 3, T6 · D5): whether the company works in Trucking, from which day, and its pilot

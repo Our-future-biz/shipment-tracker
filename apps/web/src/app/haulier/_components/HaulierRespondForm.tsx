@@ -57,8 +57,9 @@ export const HaulierRespondForm = ({ order, busy, onRespond }: HaulierRespondFor
           <textarea className={PORTAL_INPUT} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} />
         </label>
       )}
-      {problem && (name || reason) && (
-        <p className="mb-0 mt-2 text-[13px] text-red-600">
+      {/* Said whenever it keeps the button greyed out; red once something was typed. */}
+      {problem && (
+        <p className={`mb-0 mt-2 text-[13px] ${name || reason ? "text-red-600" : "text-slate-500"}`}>
           <Bi text={problem} />
         </p>
       )}

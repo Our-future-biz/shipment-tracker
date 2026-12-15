@@ -19,16 +19,25 @@ const pragueTime = (iso: string) =>
   new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Prague", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(iso));
 const pragueDay = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Prague" }).format(new Date(iso));
 
-/** "16 Oct 2026, 08:00–12:00", "16 Oct 2026, from 08:00", "" when there is no window. */
-export function windowText(from: string | null, to: string | null): string {
+/** A day as a Czech document prints it ("16. 10. 2026"); English and bilingual ones keep "16 Oct 2026". */
+const docDay = (ymd: string, language: DocLanguage): string => {
+  if (language !== "cs") return formatDay(ymd);
+  const [y, m, d] = ymd.split("-");
+  return `${Number(d)}. ${Number(m)}. ${y}`;
+};
+/** "from" and "by" in a Czech document's own words; English for the others, as before. */
+const fromWord = (language: DocLanguage) => (language === "cs" ? "od" : "from");
+const byWord = (language: DocLanguage) => (language === "cs" ? "do" : "by");
+
+/** "16 Oct 2026, 08:00–12:00", "16 Oct 2026, from 08:00", "" when there is no window; in Czech "16. 10. 2026, od 08:00". */
+export function windowText(from: string | null, to: string | null, language: DocLanguage = "en"): string {
   if (!from && !to) return "";
+  const day = (iso: string) => docDay(pragueDay(iso), language);
   if (from && to) {
     const sameDay = pragueDay(from) === pragueDay(to);
-    return sameDay
-      ? `${formatDay(pragueDay(from))}, ${pragueTime(from)}–${pragueTime(to)}`
-      : `${formatDay(pragueDay(from))} ${pragueTime(from)} – ${formatDay(pragueDay(to))} ${pragueTime(to)}`;
+    return sameDay ? `${day(from)}, ${pragueTime(from)}–${pragueTime(to)}` : `${day(from)} ${pragueTime(from)} – ${day(to)} ${pragueTime(to)}`;
   }
-  return from ? `${formatDay(pragueDay(from))}, from ${pragueTime(from)}` : `${formatDay(pragueDay(to!))}, by ${pragueTime(to!)}`;
+  return from ? `${day(from)}, ${fromWord(language)} ${pragueTime(from)}` : `${day(to!)}, ${byWord(language)} ${pragueTime(to!)}`;
 }
 
 /** What says when the haulier unloads (Owl Council 3, R5 · S2, D9). */
@@ -47,14 +56,16 @@ export interface UnloadFacts {
  * an Express fixed date's agreed day as the day itself ("21 Oct 2026", User Council Q13); "by
  * 1 Dec 2026" for the others; null without a promised day.
  */
-export function unloadByText(c: UnloadFacts): string | null {
+export function unloadByText(c: UnloadFacts, language: DocLanguage = "en"): string | null {
   if (!c.promisedDate) return null;
-  if (c.promisedTime) return `${formatDay(c.promisedDate)}, by ${c.promisedTime}`;
-  return c.serviceLevel === "EXP_FIXED" || c.serviceLevel === "EXP_SAMEDAY" ? formatDay(c.promisedDate) : `by ${formatDay(c.promisedDate)}`;
+  const day = docDay(c.promisedDate, language);
+  if (c.promisedTime) return `${day}, ${byWord(language)} ${c.promisedTime}`;
+  return c.serviceLevel === "EXP_FIXED" || c.serviceLevel === "EXP_SAMEDAY" ? day : `${byWord(language)} ${day}`;
 }
 
 /** The loading day and the time agreed at booking, when the stop has no window (R5): "16 Oct 2026, 08:00". */
-export const loadingText = (pickupDate: string, pickupTime?: string | null): string => `${formatDay(pickupDate)}${pickupTime ? `, ${pickupTime}` : ""}`;
+export const loadingText = (pickupDate: string, pickupTime?: string | null, language: DocLanguage = "en"): string =>
+  `${docDay(pickupDate, language)}${pickupTime ? `, ${pickupTime}` : ""}`;
 
 /** The delivery stop as the haulier is held to it: the window agreed with the consignee (avizace) replaces the stop's own. */
 export function deliveryStopOf<S extends Pick<StopInput, "windowFrom" | "windowTo">>(stop: S, c: UnloadFacts): S {
@@ -87,8 +98,8 @@ export function printedUnloadBy(delivery: Pick<StopInput, "windowFrom" | "window
  * A stop's window as printed ("21 Oct 2026, by 14:00" - its "by" time is the window's end); with
  * none, `fallback`: the loading day and time, or the unload-by (loadingText, unloadByText).
  */
-export const stopWindowText = (s: Pick<StopInput, "windowFrom" | "windowTo">, fallback: string | null = null): string =>
-  windowText(s.windowFrom, s.windowTo) || (fallback ?? "");
+export const stopWindowText = (s: Pick<StopInput, "windowFrom" | "windowTo">, fallback: string | null = null, language: DocLanguage = "en"): string =>
+  windowText(s.windowFrom, s.windowTo, language) || (fallback ?? "");
 
 const joinNonEmpty = (parts: (string | null | undefined)[], sep = ", ") => parts.map((p) => (p ?? "").trim()).filter(Boolean).join(sep);
 
@@ -96,14 +107,14 @@ const joinNonEmpty = (parts: (string | null | undefined)[], sep = ", ") => parts
 const printedPostcode = (postcode: string, country: string) => (country === "CZ" ? showPostcode(postcode) : postcode);
 
 /** A stop as printed; `when` (loadingText, unloadByText) is said on a stop with no window. */
-export function docStop(s: StopInput, when: string | null = null): DocStop {
+export function docStop(s: StopInput, when: string | null = null, language: DocLanguage = "en"): DocStop {
   return {
     name: s.name,
     street: s.street,
     postcode: printedPostcode(s.postcode, s.country),
     city: s.city,
     country: s.country,
-    windowText: stopWindowText(s, when),
+    windowText: stopWindowText(s, when, language),
     contact: joinNonEmpty([s.contactName, s.contactPhone]),
     reference: s.reference,
     notes: s.notes,
@@ -276,8 +287,8 @@ export function transportOrderDoc(i: TransportOrderInput): TransportOrderDoc {
     jobNumber: i.consignment.jobNumber,
     plannedPickupDate: i.trip.plannedPickupDate,
     // When to load and unload by, always (Owl Council 3, R5 · S2).
-    pickup: docStop(i.consignment.pickup, loadingText(i.trip.plannedPickupDate, i.consignment.pickupTime)),
-    delivery: docStop(deliveryStopOf(i.consignment.delivery, i.consignment), unloadByText(i.consignment)),
+    pickup: docStop(i.consignment.pickup, loadingText(i.trip.plannedPickupDate, i.consignment.pickupTime, i.language), i.language),
+    delivery: docStop(deliveryStopOf(i.consignment.delivery, i.consignment), unloadByText(i.consignment, i.language), i.language),
     load,
     vehicleText: vehicleText(i.vehicle?.label ?? null, i.vehicle?.tailLift ?? false, i.language),
     plates: platesText(i.trip.tractorPlate, i.trip.trailerPlate),
@@ -296,13 +307,16 @@ export interface CmrInput {
   issuedAt: Date;
   carrier: DocParty | null;
   plates: string;
-  consignment: { ref: string; jobNumber: string; pickup: StopInput; delivery: StopInput; load: LoadInput };
+  /** The trip's planned pick-up day, when it is planned: box 4's date on a pick-up with no window */
+  plannedPickupDate?: string | null;
+  consignment: { ref: string; jobNumber: string; pickup: StopInput; delivery: StopInput; load: LoadInput; pickupDate?: string | null; pickupTime?: string | null };
 }
 
 /** The consignment note: sender and consignee are the pick-up and delivery places. Printed in both languages. */
 export function cmrDoc(i: CmrInput): CmrDoc {
   const c = i.consignment;
   const load = docLoad(c.load);
+  const pickupDay = i.plannedPickupDate ?? c.pickupDate ?? null;
   const instructions = joinNonEmpty(
     [
       c.delivery.avizaceRequired ? "Avizace před doručením / Call the consignee before delivery" : "",
@@ -321,7 +335,8 @@ export function cmrDoc(i: CmrInput): CmrDoc {
     sender: stopParty(c.pickup),
     consignee: stopParty(c.delivery),
     carrier: i.carrier,
-    placeOfTakingOver: docStop(c.pickup),
+    // Box 4 is "place and date of taking over": a pick-up with no window says the loading day (TRC-0657).
+    placeOfTakingOver: docStop(c.pickup, pickupDay ? loadingText(pickupDay, c.pickupTime) : null),
     placeOfDelivery: docStop(c.delivery),
     load,
     documentsAttached: load.adr ? "Přepravní doklad ADR / ADR transport document" : "",

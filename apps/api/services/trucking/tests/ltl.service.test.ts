@@ -10,7 +10,14 @@ vi.mock("../storage/documentBucket", () => ({ truckingDocumentBucket: { upload: 
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({
-  customers: { customerGet: vi.fn(), customerSiteList: vi.fn(), contactList: vi.fn(async () => ({ data: [] })), _internalHaulierList: vi.fn() },
+  customers: {
+    customerGet: vi.fn(),
+    customerSiteList: vi.fn(),
+    contactList: vi.fn(async () => ({ data: [] })),
+    _internalHaulierList: vi.fn(),
+    // Every customer screened and clear unless a test says otherwise: an LTL order reads them at the send (mock-test run system-28).
+    _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })),
+  },
   invoicing: { invoiceProfileGet: vi.fn(async () => ({ profile: null })) },
   sales: { prefGet: vi.fn(async () => ({ value: null })) },
   shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn() },
@@ -44,7 +51,10 @@ vi.mock("../repositories/tariff.repository", () => ({ tariffRepository: { list: 
 vi.mock("../services/haulier.service", async (orig) => ({ ...(await orig<object>()), haulierService: { get: vi.fn() } }));
 vi.mock("../services/rate.service", () => ({ rateService: { rate: vi.fn() }, eurRate: vi.fn() }));
 vi.mock("../services/settings.service", () => ({ settingsService: { get: vi.fn(), vehicleCodes: vi.fn(async () => ["van", "solo_72", "tautliner_136"]) } }));
-vi.mock("../services/truckingOutbox.service", () => ({ deliverDue: vi.fn(async () => ({ sent: 0, retry: 0, failed: 0 })) }));
+vi.mock("../services/truckingOutbox.service", () => ({
+  deliverDue: vi.fn(async () => ({ sent: 0, retry: 0, failed: 0 })),
+  addUnsentReasons: vi.fn(async (_companyId: string, items: unknown[]) => items),
+}));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") }));
 vi.mock("../../../lib/email", () => ({ emailConfigured: vi.fn(() => false), sendMail: vi.fn(async () => ({ sent: false, error: "E-mail sending is disabled", providerId: "" })) }));
 vi.mock("../lib/ltlTransportOrderPdf", () => ({ buildLtlTransportOrderPdf: vi.fn(async () => new Uint8Array([37, 80, 68, 70])) }));
@@ -489,6 +499,28 @@ describe("transport order, our warehouse and the trip's stamps", () => {
     await consignmentService.approveMargin(manager, a.id, "new customer, worth it");
     const file = await transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" });
     expect(file.fileName).toBe(`${trip.ref}.pdf`);
+  });
+
+  it("refuses the order of a run carrying a customer its screening found since the booking, as on FTL (mock-test run system-28)", async () => {
+    const a = await ltl();
+    const trip = await pickupRun([legOf(a.id, "PICKUP")], manual(600));
+    const hit = (async ({ customerIds }: { customerIds: string[] }) => ({
+      parties: customerIds.map((id) => ({ id, companyName: "", result: id === CUSTOMER ? "match" : "clear", screenedAt: new Date().toISOString() })),
+    })) as never;
+    vi.mocked(customers._internalScreeningOf).mockImplementation(hit);
+    try {
+      await expect(transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" })).rejects.toMatchObject({
+        code: "failed_precondition",
+        message: expect.stringMatching(new RegExp(`^${a.ref}: .*its sanctions screening found a match`)),
+      });
+      await expect(transportOrderService.pdf(user, trip.id, { pickupPin: null, language: "en" })).rejects.toMatchObject({ code: "failed_precondition" });
+      expect(store.trips.find((t) => t.id === trip.id)!.orderSentAt ?? null).toBeNull();
+    } finally {
+      vi.mocked(customers._internalScreeningOf).mockReset();
+      vi.mocked(customers._internalScreeningOf).mockImplementation((async ({ customerIds }: { customerIds: string[] }) => ({
+        parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })),
+      })) as never);
+    }
   });
 
   it("cancels a trip until the truck leaves: legs back to planning, lines removed, the warehouse told", async () => {

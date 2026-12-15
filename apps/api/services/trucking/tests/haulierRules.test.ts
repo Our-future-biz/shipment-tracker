@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
-import { cleanLane, cleanProfileInput, defaultProfile, formatDay, haulierIssues, haulierStatus, lowerCover, normaliseCzPostcode, vettedOf, vettedProfile } from "../lib/haulierRules";
+import { cleanLane, cleanProfileInput, defaultProfile, formatDay, haulierIssues, haulierPreparers, haulierStatus, lowerCover, normaliseCzPostcode, SELF_APPROVAL_REFUSAL, selfApprovalRefusal, vettedOf, vettedProfile } from "../lib/haulierRules";
 import type { HaulierProfile, HaulierProfileInput, PreferredLaneInput } from "../interfaces/interfaces";
 
 const TODAY = "2026-10-15";
@@ -273,5 +273,38 @@ describe("approving a changed insurance, licence or ADR", () => {
     // ADR switched off needs no certificate; a first approval is approvalRefusal's.
     expect(renewalRefusal(profile(old, false), ["ADR"])).toBeNull();
     expect(renewalRefusal({ approval: null, certificates: [], adrCapable: false }, ["insurance"])).toBeNull();
+  });
+});
+
+describe("haulierPreparers and selfApprovalRefusal (mock test TRC-1414: four eyes on the approval)", () => {
+  const at = (iso: string) => new Date(iso);
+  const saved = (byUserId: string, when: string, changes: Record<string, unknown> = { insuranceValidTo: {} }, kind = "profile_updated") => ({ kind, byUserId, changes, at: at(when) });
+
+  it("counts who changed what is approved or attached a certificate since the last approval", () => {
+    const events = [
+      saved("a", "2026-10-01T08:00:00Z", { licenceNo: {} }, "profile_created"),
+      { kind: "haulier_approved", byUserId: "b", changes: {}, at: at("2026-10-02T08:00:00Z") },
+      saved("c", "2026-10-03T08:00:00Z", { preferredLanes: {} }),
+      { kind: "haulier_certificate_added", byUserId: "d", changes: {}, at: at("2026-10-04T08:00:00Z") },
+      // Only the notes, or the Customer Database's terms copied in: nothing the approval covers
+      saved("e", "2026-10-05T08:00:00Z", { notes: {} }),
+      saved("f", "2026-10-05T09:00:00Z", { bankAccounts: {}, paymentDays: {} }),
+    ];
+    expect([...haulierPreparers(events, null)].sort()).toEqual(["c", "d"]);
+    // Never approved: everyone who prepared it so far
+    expect([...haulierPreparers(events.filter((e) => e.kind !== "haulier_approved"), null)].sort()).toEqual(["a", "c", "d"]);
+  });
+
+  it("reads a profile approved before approvals were events from its approval time", () => {
+    const events = [saved("a", "2026-09-01T08:00:00Z"), saved("b", "2026-10-03T08:00:00Z")];
+    expect([...haulierPreparers(events, at("2026-10-01T00:00:00Z"))]).toEqual(["b"]);
+  });
+
+  it("refuses a manager or admin who prepared it, never a superadmin", () => {
+    const preparers = new Set(["m"]);
+    expect(selfApprovalRefusal("manager", "m", preparers)).toBe(SELF_APPROVAL_REFUSAL);
+    expect(selfApprovalRefusal("admin", "m", preparers)).toBe(SELF_APPROVAL_REFUSAL);
+    expect(selfApprovalRefusal("manager", "x", preparers)).toBeNull();
+    expect(selfApprovalRefusal("superadmin", "m", preparers)).toBeNull();
   });
 });

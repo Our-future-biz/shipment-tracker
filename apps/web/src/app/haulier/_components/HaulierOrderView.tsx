@@ -7,7 +7,7 @@ import { businessDateTime, formatDate } from "@/lib/date";
 import { usePublicTransportOrder } from "@/hooks/useTruckingConsignments";
 import { formatMoney, formatQty } from "@/app/trucking/_lib/tariffs";
 import { HINT, KPI_VALUE, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles/ui";
-import { LINK_INVALID, LINK_POD_RULE, ORDER_CHANGED, PUBLIC_STATUS, canRespond, canUploadPod } from "../_lib/publicOrder";
+import { LINK_ASK_DISPATCHER, LINK_INVALID, LINK_POD_RULE, ORDER_CHANGED, PUBLIC_STATUS, canRespond, canUploadPod } from "../_lib/publicOrder";
 import { PORTAL_BADGE_TONE } from "../_lib/portalStyles";
 import { Bi } from "./Bi";
 import { HaulierPodForm } from "./HaulierPodForm";
@@ -38,7 +38,18 @@ export const HaulierOrderView = ({ token }: HaulierOrderViewProps) => {
   if (!order) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
-        <p className="m-0 max-w-sm text-center text-[14px] text-slate-700">{isNotFound(error) ? <Bi text={LINK_INVALID} /> : apiErrorMessage(error)}</p>
+        {isNotFound(error) ? (
+          <div className="max-w-sm text-center">
+            <p className="m-0 text-[14px] text-slate-700">
+              <Bi text={LINK_INVALID} />
+            </p>
+            <p className={`mb-0 mt-2 ${HINT}`}>
+              <Bi text={LINK_ASK_DISPATCHER} />
+            </p>
+          </div>
+        ) : (
+          <p className="m-0 max-w-sm text-center text-[14px] text-slate-700">{apiErrorMessage(error)}</p>
+        )}
       </main>
     );
   }

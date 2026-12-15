@@ -29,6 +29,9 @@ import { fuelIndexService } from "./fuelIndex.service";
 import { customerNames } from "./tariff.service";
 import { vettedProfile } from "../lib/haulierRules";
 
+/** Why an FTL rate with dangerous goods leaves a haulier out. */
+export const NOT_ADR_CAPABLE = "Not approved as ADR-capable: dangerous goods go only with an ADR-capable haulier";
+
 /** Days of extra (company-uploaded) holidays fetched after the pickup: enough for D4 over Christmas. */
 const HOLIDAY_WINDOW_DAYS = 45;
 
@@ -56,7 +59,7 @@ class RateService {
    * Tariffs, fuel index and ČNB rate are those of the pickup date. What could not be priced on
    * the `gapSides` is recorded as a coverage gap (a caller that asks only for buy prices names BUY).
    */
-  async rate(companyId: string, raw: RateRequest, gapSides: readonly TariffSide[] = ["SELL", "BUY", "INTERNAL"]): Promise<RateResponse> {
+  async rate(companyId: string, raw: RateRequest, gapSides: readonly TariffSide[] = ["SELL", "BUY", "INTERNAL"], offeredOnly = false): Promise<RateResponse> {
     const req = cleanRateRequest(raw);
     const day = req.pickupDate;
     const [settings, tariffs, fuel, extraHolidays] = await Promise.all([
@@ -130,9 +133,9 @@ class RateService {
       return base;
     };
 
-    const levels = req.serviceLevels
-      ? settings.serviceLevels.filter((l) => req.serviceLevels!.includes(l.code))
-      : settings.serviceLevels.filter((l) => l.active);
+    // Named levels are priced even when switched off since, so a consignment booked on one is still planned and
+    // billed; the calculator and Sales name only offered ones (rateOffered).
+    const levels = settings.serviceLevels.filter((l) => (req.serviceLevels ? req.serviceLevels.includes(l.code) && (l.active || !offeredOnly) : l.active));
 
     const results = levels.map((level): RateLevelResult => {
       const sell = sellOn(level.code);
@@ -148,6 +151,12 @@ class RateService {
         const { status, issues } = assess(profile, today, screenings.get(owner));
         if (status === "blocked") {
           excluded.push({ customerId: owner, name, issues });
+          continue;
+        }
+        // Dangerous goods go FTL only with a haulier a manager approved as ADR-capable, as Plan trip refuses any
+        // other: never suggested, listed with why (mock-test run system-28).
+        if (req.scope === "FTL" && req.extras.adr && !(profile && vettedProfile(profile).adrCapable)) {
+          excluded.push({ customerId: owner, name, issues: [{ code: "not_approved", severity: "block", message: NOT_ADR_CAPABLE }, ...issues] });
           continue;
         }
         // A preferred lane counts once a manager approved it (Owl Council 3, D17, H5).
@@ -168,6 +177,14 @@ class RateService {
     });
     await this.recordGaps(companyId, gapsOf(req, results).filter((g) => gapSides.includes(g.side)));
     return { request: req, ratedAt: new Date().toISOString(), results };
+  }
+
+  /**
+   * The rate calculator's and Sales' rating: only the service levels offered (switched on in Settings),
+   * even when one switched off is named (TRC-1900).
+   */
+  async rateOffered(companyId: string, raw: RateRequest): Promise<RateResponse> {
+    return this.rate(companyId, raw, undefined, true);
   }
 
   /** Coverage gaps for Reports; a failure to record one never fails the pricing (logged). */

@@ -38,7 +38,7 @@ import { clockApplies } from "./detentionClock";
 import { isCreditApproved } from "./fieldDefaults";
 import { NO_CLAIM_FACTS, claimSignals, type ClaimFacts } from "./managersCockpitClaims";
 import { workingDayEnd } from "./managersCockpitExtra";
-import { NO_HANDOVER_FACTS, handoverLine, handoverSignals, stepTwoWarehouseTagStays, truckingSpeaksForRoad, type HandoverFacts } from "./managersCockpitHandover";
+import { NO_HANDOVER_FACTS, handoverLine, handoverSignals, stepTwoWarehouseTagStays, truckingSaysLateDelivery, truckingSpeaksForRoad, type HandoverFacts } from "./managersCockpitHandover";
 import { highLoadAbove, type TeamFacts } from "./managersCockpitTeam";
 import { personEmail } from "./shipmentEditRule";
 import { attentionFlags, workingDaysSince, type AttentionFacts, type AttentionRules, type AttentionShipment } from "./trackingAttention";
@@ -1182,7 +1182,8 @@ export function jobSignals(
     ...cargoReadySignals(job, cargoIsIn, day.today, input.closingsDismissed(job.id)),
     ...mawbSignals(job, day.today, day.holidays),
     ...rolledSignals(timeline),
-    ...deliverySignals(job, day),
+    // Where Trucking says the late delivery itself ("Late: promised …"), not the job's "Planned delivery … passed" too (TRC-2737).
+    ...deliverySignals(job, day).filter((s) => s.rank !== OPS_RANK.deliveryPassed || !truckingSaysLateDelivery(job.id, handover)),
     // Step 2's own, but not where the warehouse or Trucking says the same itself (lib/managersCockpitHandover).
     ...warehouseSignals(job, day).filter((s) => stepTwoWarehouseTagStays(s, job.id, handover)),
     ...(truckingSpeaksForRoad(job.id, handover) ? [] : roadSignals(job, timeline, day)),

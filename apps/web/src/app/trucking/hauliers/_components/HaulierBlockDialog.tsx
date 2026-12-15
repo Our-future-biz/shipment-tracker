@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Button, Input, Modal } from "antd";
+import { Button, Input, Modal, type GetRef } from "antd";
 import { LABEL_TEXT, MODAL_TITLE } from "@/styles/ui";
+import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 
 const MIN_REASON = 3;
 const MAX_REASON = 500;
@@ -20,12 +21,13 @@ interface HaulierBlockDialogProps {
 // Block… / Unblock… with the reason the log keeps; laid out like ConfirmModal, with a required reason.
 export const HaulierBlockDialog = ({ open, mode, companyName, loading, onClose, onConfirm }: HaulierBlockDialogProps) => {
   const [reason, setReason] = useState("");
+  const focus = useFocusOnOpen<GetRef<typeof Input.TextArea>>();
   const trimmed = reason.trim();
   const valid = trimmed.length >= MIN_REASON && trimmed.length <= MAX_REASON;
   const block = mode === "block";
 
   return (
-    <Modal open={open} onCancel={loading ? undefined : onClose} footer={null} width={440} closable={false} destroyOnHidden afterClose={() => setReason("")}>
+    <Modal open={open} onCancel={loading ? undefined : onClose} footer={null} width={440} closable={false} destroyOnHidden afterClose={() => setReason("")} afterOpenChange={focus.afterOpenChange}>
       <div className="flex items-start gap-3">
         <div className={`w-9 h-9 rounded-full flex items-center justify-center text-base shrink-0 ${block ? "bg-red-100" : "bg-indigo-100"}`}>
           {block ? "⛔" : "ℹ️"}
@@ -41,7 +43,7 @@ export const HaulierBlockDialog = ({ open, mode, companyName, loading, onClose, 
             <span className={LABEL_TEXT}>Reason (required)</span>
             <Input.TextArea
               aria-label={block ? "Reason for blocking" : "Reason for unblocking"}
-              autoFocus
+              ref={focus.ref}
               autoSize={{ minRows: 3, maxRows: 8 }}
               maxLength={MAX_REASON}
               showCount

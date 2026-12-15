@@ -123,6 +123,8 @@ class TruckingDocumentService {
     const companyId = actor.companyID;
     const { c } = await consignmentService.load(companyId, consignmentId);
     const kind = documentKind(input.kind);
+    // A cancelled consignment moved no goods: no POD (other documents may still be filed).
+    if (kind === "POD" && c.cancelledAt) throw APIError.failedPrecondition("The consignment is cancelled: it has no proof of delivery");
     // A POD and the ADR transport document are a photo or a PDF.
     const file = checkUpload(input.fileName, input.fileBase64, kind === "POD" || kind === "ADR_DOCUMENT");
     if (kind === "POD" && (await truckingDocumentRepository.hasPod(companyId, c.id))) throw APIError.failedPrecondition(POD_ON_FILE);

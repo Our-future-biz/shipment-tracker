@@ -94,7 +94,8 @@ export const TruckingReadme = () => (
         scorecard. Managers keep the money decisions, and nobody approves the margin of a consignment they booked or a trip they planned. The Consignments tab tiles count open FTL consignments without a haulier and today&apos;s pick-ups and
         deliveries, and each opens exactly the consignments it counts; its chips show what needs attention, POD missing and ready to bill. The Trips tab
         lists every trip with its haulier, vehicle and order, with tiles for <b>Planned</b> (the transport order not recorded as sent yet), <b>Ordered, not confirmed</b> and <b>In transit today</b>. The
-        tab bar counts the work waiting: consignments that need attention and trips not confirmed yet. A margin below the floor says{" "}
+        tab bar counts the work waiting, in red: consignments that need attention, trips not confirmed yet and haulier invoices that need approval or are
+        blocked; it also shows how many hauliers are on file and how many tariffs there are. A margin below the floor says{" "}
         <b>Needs approval</b> or <b>Approved</b> in words. Times are shown in Prague time everywhere.
       </p>
     </Part>
@@ -337,7 +338,9 @@ export const TruckingReadme = () => (
       <p>
         <b>Until the cut-over day only superadmins get in.</b> So the superadmins do the getting ready: they set Trucking up and they book, send and check
         the five real orders of step 5 themselves, on the real company. Two superadmins do it together, so nobody approves their own work — a haulier is
-        prepared by one and approved by the other, and so is a buy price raised or an invoice above 50,000 CZK. Finance sees the haulier costs and
+        prepared by one and approved by the other, and so is a buy price raised or an invoice above 50,000 CZK. The app refuses a manager or admin who
+        changed a haulier&apos;s insurance, licence, ADR or preferred lanes, or attached its certificate, since its last approval; a superadmin is let
+        through, so a company with a single manager is not stuck, and the two superadmins keep to it themselves. Finance sees the haulier costs and
         invoices of those orders in Accounts Payable from the moment the company is switched On, also before the day.
       </p>
       <p>

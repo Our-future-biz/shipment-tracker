@@ -234,7 +234,7 @@ describe("LTL consignments", () => {
     expect(consignmentActions(ltl("AT_HUB"), null, false).delivered.reason).toBe("Waits for the goods to leave our warehouse: the gate-out, or the delivery run's departure");
     expect(consignmentActions(ltl("OUT_FOR_DELIVERY"), null, false).delivered.allowed).toBe(true);
     expect(consignmentActions(ltl("ON_LINEHAUL"), null, false).delivered.allowed).toBe(true);
-    expect(consignmentActions(ltl("AT_HUB", { permissions: MANAGER }), null, false).cancel.reason).toMatch(/Picked up/);
+    expect(consignmentActions(ltl("AT_HUB", { permissions: MANAGER }), null, false).cancel.reason).toMatch(/At our warehouse/);
   });
 
   it("have their own next step and no confirmed stamp", () => {
@@ -321,5 +321,18 @@ describe("the Consignments list with none to show", () => {
     expect(consignmentsEmptyText({ filtered: true, search: "TCZ2026" })).toBe("No consignment matches this search.");
     expect(consignmentsEmptyText({ filtered: true, search: "" })).toBe("No consignments match this filter.");
     expect(consignmentsEmptyText({ filtered: false, search: "" })).toMatch(/^No consignments yet/);
+  });
+});
+
+describe("sending the order again after Return to sender (mock-test run system-28)", () => {
+  const changed = { ...trip({ status: "IN_TRANSIT" }), orderChanged: { changes: ["delivery"], at: "2026-12-14T10:00:00Z" } };
+
+  it("offers Record as sent again on a picked-up consignment whose order changed", () => {
+    expect(consignmentActions(consignment("PICKED_UP"), changed, false).sendOrder).toEqual({ allowed: true, reason: "" });
+  });
+
+  it("still refuses it after the pick-up when nothing changed, and once delivered", () => {
+    expect(consignmentActions(consignment("PICKED_UP"), trip({ status: "IN_TRANSIT" }), false).sendOrder.reason).toBe("Already picked up");
+    expect(consignmentActions(consignment("DELIVERED"), changed, false).sendOrder.reason).toBe("Already delivered");
   });
 });

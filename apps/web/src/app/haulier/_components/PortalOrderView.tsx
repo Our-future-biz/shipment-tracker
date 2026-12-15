@@ -130,10 +130,15 @@ export const PortalOrderView = ({ id }: PortalOrderViewProps) => {
             </div>
           )}
         </div>
-        <button type="button" disabled={pdfBusy} onClick={handlePdf} className={`${PORTAL_SECONDARY} mt-3`}>
-          <Bi text={{ cs: "Stáhnout přepravní příkaz (PDF)", en: "Download the transport order (PDF)" }} />
-        </button>
-        {pdfError && <p className="mb-0 mt-2 text-[13px] text-red-600">{pdfError}</p>}
+        {/* A partner delivery has no transport order of its own; the server refuses its PDF. */}
+        {order.kind !== "PARTNER_DELIVERY" && (
+          <>
+            <button type="button" disabled={pdfBusy} onClick={handlePdf} className={`${PORTAL_SECONDARY} mt-3`}>
+              <Bi text={{ cs: "Stáhnout přepravní příkaz (PDF)", en: "Download the transport order (PDF)" }} />
+            </button>
+            {pdfError && <p className="mb-0 mt-2 text-[13px] text-red-600">{pdfError}</p>}
+          </>
+        )}
       </PortalCard>
 
       {order.stops.map((stop, i) => (

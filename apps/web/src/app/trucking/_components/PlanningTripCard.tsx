@@ -110,7 +110,8 @@ export const PlanningTripCard = ({ trip, vehicleLabel, avizaceWarning, legDraggi
         </span>
         <span>
           {formatQty(trip.fill.palletPlaces)}
-          {trip.capacity ? ` of ${formatQty(trip.capacity.palletPlaces)}` : ""} pallet places
+          {/* A vehicle without pallet places (TripFillBars shows no bar then) gives no "of 0". */}
+          {trip.capacity && trip.capacity.palletPlaces > 0 ? ` of ${formatQty(trip.capacity.palletPlaces)}` : ""} pallet places
         </span>
         <span className="ml-auto font-semibold text-slate-700">{trip.buyTotalCzk != null ? formatMoney(trip.buyTotalCzk, "CZK") : "Not priced"}</span>
       </div>

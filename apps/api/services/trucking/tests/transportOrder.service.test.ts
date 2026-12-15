@@ -326,6 +326,20 @@ describe("transport order: the document", () => {
     expect(portal).toMatchObject({ summary: `Transport order ${record.ref} downloaded in the haulier portal`, facts: { via: "PORTAL" } });
   });
 
+  it("a haulier downloading its copy again and again gets one history line an hour per place, not one per download (TRC-1012)", async () => {
+    const { trip } = await planned();
+    await transportOrderService.send(user, trip.id, { pickupPin: null, language: "en", to: [], note: "" });
+    const record = store.trips.find((t) => t.id === trip.id)!;
+    const as = { userID: "", companyID: record.companyId, role: "user" };
+    const downloads = () => eventsOf("transport_order_printed").filter((e) => (e.payload as { facts: { via?: string } }).facts.via);
+    for (let i = 0; i < 5; i++) await transportOrderService.haulierCopy(record, as, "the haulier (link)", "LINK");
+    await transportOrderService.haulierCopy(record, as, "Petr (Bravo Trans)", "PORTAL");
+    expect(downloads().map((e) => (e.payload as { facts: { via: string } }).facts.via)).toEqual(["LINK", "PORTAL"]);
+    vi.setSystemTime(new Date("2026-10-15T11:01:00Z"));
+    await transportOrderService.haulierCopy(record, as, "the haulier (link)", "LINK");
+    expect(downloads()).toHaveLength(3);
+  });
+
   it("a portal user who never set a password does not take the link off the order (Test Council S10-08)", async () => {
     const { trip } = await planned();
     const { portalRepository } = await import("../repositories/portal.repository");
@@ -495,6 +509,8 @@ describe("transport order: send and confirm", () => {
     const { trip, c } = await planned();
     await expect(transportOrderService.confirm(user, trip.id, "")).rejects.toMatchObject({ message: "Send the transport order first" });
     await transportOrderService.send(user, trip.id, { pickupPin: null, language: "cs", to: [], note: "" });
+    // Who confirmed and how is required, as the dialog asks (mock test TRC-0936).
+    await expect(transportOrderService.confirm(user, trip.id, " ok ")).rejects.toMatchObject({ code: "invalid_argument" });
     const t = await transportOrderService.confirm(user, trip.id, "Called dispatcher");
     expect(t).toMatchObject({ status: "CONFIRMED", transportOrder: { confirmedVia: "USER" } });
     expect(store.consignments.find((x) => x.id === c.id)).toMatchObject({ status: "CONFIRMED", confirmedBy: "Jana Nováková" });
@@ -571,7 +587,7 @@ describe("the one lock order: the job's consignments before the trip (Test Counc
     expect(firstCall(consignmentRepository.forShipmentLocked)).toBeLessThan(firstCall(tripRepository.update));
 
     vi.clearAllMocks();
-    await transportOrderService.confirm(user, trip.id, "");
+    await transportOrderService.confirm(user, trip.id, "Called dispatcher");
     expect(vi.mocked(consignmentRepository.forShipmentLocked).mock.calls[0]![2]).toBe(SHIPMENT);
     expect(firstCall(consignmentRepository.forShipmentLocked)).toBeLessThan(firstCall(tripRepository.update));
   });
@@ -583,7 +599,7 @@ describe("the one lock order: the job's consignments before the trip (Test Counc
     const stale = structuredClone(store.consignments.find((x) => x.id === c.id)!);
     Object.assign(store.consignments.find((x) => x.id === c.id)!, { pickedUpAt: new Date("2026-10-15T09:59:00Z"), pickedUpBy: "Jana Nováková", status: "PICKED_UP" });
     vi.mocked(consignmentRepository.findByTrip).mockResolvedValueOnce(stale);
-    const t = await transportOrderService.confirm(user, trip.id, "");
+    const t = await transportOrderService.confirm(user, trip.id, "Called dispatcher");
     expect(t).toMatchObject({ status: "IN_TRANSIT", transportOrder: { confirmedVia: "USER" } });
     expect(store.consignments.find((x) => x.id === c.id)).toMatchObject({ status: "PICKED_UP", confirmedBy: "Jana Nováková" });
   });
@@ -727,8 +743,8 @@ describe("the unload-by an order really printed (Review 4, B-1; Test Council S9-
   it("a send keeps the window's end on the copy when the delivery stop has a window, not the promised day", async () => {
     const { trip } = await planned({ promisedDate: "2026-10-19", delivery: deliveryWith({ windowFrom: "2026-10-20T06:00:00Z", windowTo: "2026-10-20T10:00:00Z" }) });
     await send(trip.id);
-    // 20 Oct, 08:00-12:00 Prague (CEST): the order prints the window and no "by 19 Oct".
-    expect(sentDoc().delivery.windowText).toContain("20 Oct 2026");
+    // 20 Oct, 08:00-12:00 Prague (CEST): the order prints the window and no "by 19 Oct" - in Czech, as the order is (TRC-0858).
+    expect(sentDoc().delivery.windowText).toBe("20. 10. 2026, 08:00–12:00");
     expect(store.trips[0]!.orderCopies!.at(-1)).toMatchObject({ unloadBy: "2026-10-20", unloadByTime: "12:00" });
   });
 

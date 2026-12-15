@@ -12,10 +12,14 @@ import { buyLabel, marginBlocks, marginText, type ActionState } from "../../_lib
 import { promisedText } from "../../_lib/planning";
 import { promiseCauseText } from "../../_lib/promise";
 import { TERMS } from "../../_lib/glossary";
+import type { InternalPriceShown } from "../../_lib/internalBilling";
 import { formatPsc } from "../../_lib/hauliers";
 import { formatMoney, formatQty } from "../../_lib/tariffs";
 
 type Stop = ConsignmentDetail["pickup"];
+
+/** What the sell counted in the margin (sellCzk) holds on top of the booking's price, CZK; 0 when nothing. */
+const sellOnTop = (c: ConsignmentDetail) => (c.sellCzk != null && c.sell ? Math.round((c.sellCzk - c.sell.totalCzk) * 100) / 100 : 0);
 
 // The body of each card: its rows under the card's title bar.
 const BODY = "px-4 py-3";
@@ -36,11 +40,21 @@ interface ConsignmentStatusCardsProps {
   levelLabel: string;
   approveMargin: ActionState;
   onApproveMargin: () => void;
-  /** An internal consignment's charge in its month of delivery; null until delivered and priced. */
-  internalPrice: { amount: number; notPriced: boolean } | null;
+  /** An internal consignment's price: its charges in the internal ledger once written, else the Internal tariff's at booking (internalPriceShown) */
+  internalPrice: InternalPriceShown | null;
   /** Records that the customer was told the promised day moved (Owl Council 3, D11) */
   onPromiseTold?: () => void;
 }
+
+/** "ADR UN 1203 cl. 3 PG II · Petrol (D/E) · 200 l": every ADR detail saved on the load. */
+const adrText = (l: ConsignmentDetail["load"]) =>
+  [
+    `${TERMS.adr} UN ${l.adrUn} cl. ${l.adrClass}${l.adrPackingGroup ? ` PG ${l.adrPackingGroup}` : ""}`,
+    [l.adrShippingName, l.adrTunnelCode ? `(${l.adrTunnelCode})` : ""].filter(Boolean).join(" "),
+    l.adrQuantity ?? "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 const promiseWords = (date: string | null, time: string | null) => (date ? `${formatDate(date)}${time ? ` by ${time}` : ""}` : "—");
 
@@ -113,7 +127,7 @@ export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onA
           <Line
             k="Extras"
             v={
-              [l.adr ? `${TERMS.adr} UN ${l.adrUn} cl. ${l.adrClass}${l.adrPackingGroup ? ` PG ${l.adrPackingGroup}` : ""}` : "", l.nonStackable ? "non-stackable" : "", l.tailLift ? TERMS.tailLift.toLowerCase() : "", l.b2c ? "B2C" : ""]
+              [l.adr ? adrText(l) : "", l.nonStackable ? "non-stackable" : "", l.tailLift ? TERMS.tailLift.toLowerCase() : "", l.b2c ? "B2C" : ""]
                 .filter(Boolean)
                 .join(", ") || "None"
             }
@@ -128,7 +142,7 @@ export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onA
               k="Internal price"
               v={
                 internalPrice
-                  ? `${formatMoney(internalPrice.amount, "CZK")}${internalPrice.notPriced ? " · Not priced" : ""}`
+                  ? `${formatMoney(internalPrice.amount, "CZK")}${internalPrice.notPriced ? " · Not priced" : internalPrice.charged ? " · charged" : ` · ${TERMS.internalTariff.toLowerCase()} at booking, charged at the POD check`}`
                   : `Priced from the ${TERMS.internalTariff.toLowerCase()} on delivery`
               }
               tone={internalPrice?.notPriced ? "text-red-600" : ""}
@@ -136,18 +150,32 @@ export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onA
           ) : (
             <Line k="Sell" v={c.sell ? `${formatMoney(c.sell.total, c.sell.currency)}${c.sell.currency !== "CZK" ? ` (${formatMoney(c.sell.totalCzk, "CZK")})` : ""}` : "Not priced"} />
           )}
-          <Line k={buyLabel(c)} v={c.buyCzk != null ? formatMoney(c.buyCzk, "CZK") : ltl ? "With the trips' shares" : "With the trip"} />
+          {/* What the customer is charged on top of the booking's price (a return, a cancelled truck, delivery exceptions): in the margin too. */}
+          {!c.internal && c.sell && sellOnTop(c) !== 0 && <Line k="Customer charges" v={`${sellOnTop(c) > 0 ? "+" : ""}${formatMoney(sellOnTop(c), "CZK")}`} />}
+          <Line
+            k={buyLabel(c)}
+            v={
+              c.buyCzk != null
+                ? trip?.toPay && trip.toPay.currency !== "CZK"
+                  ? `${formatMoney(trip.toPay.total, trip.toPay.currency)} (${formatMoney(c.buyCzk, "CZK")})`
+                  : formatMoney(c.buyCzk, "CZK")
+                : ltl
+                  ? "With the trips' shares"
+                  : "With the trip"
+            }
+          />
           <Line k="Margin" v={marginText(c)} tone={marginBlocks(c) ? "text-red-600" : c.belowFloor ? "text-amber-700" : "text-emerald-700"} />
         </div>
         {c.belowFloor && (
           <div className={`mt-2 rounded-md px-2.5 py-1.5 text-[12px] ${c.marginApproved ? "bg-amber-50 text-amber-800" : "bg-red-50 text-red-700"}`}>
-            {c.marginApproval ? (
+            {c.marginApproved && c.marginApproval ? (
               <>
                 Below the {TERMS.marginFloor.toLowerCase()} — approved by {c.marginApproval.byName} on {businessDateTime(c.marginApproval.at)} at {formatMoney(c.marginApproval.marginCzk, "CZK")}: “{c.marginApproval.reason}”
               </>
             ) : (
               <>
                 <span className="font-semibold">Below the {TERMS.marginFloor.toLowerCase()}</span> — needs a manager&apos;s approval before the transport order goes out.
+                {c.marginApproval && ` The earlier approval at ${formatMoney(c.marginApproval.marginCzk, "CZK")} no longer covers it.`}
                 <Tooltip title={approveMargin.allowed ? undefined : approveMargin.reason}>
                   <span className="mt-1.5 flex">
                     <button type="button" className={btnInline} disabled={!approveMargin.allowed} onClick={onApproveMargin}>

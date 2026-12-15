@@ -257,7 +257,8 @@ export function cleanDecision(input: DecisionInput, current: { amount: number | 
   const amount = cleanAmount(input.amount) ?? current.amount;
   const currency = input.currency ? cleanCurrency(input.currency) : current.currency;
   if ((decision === "CHARGE_CUSTOMER" || decision === "CLAIM_HAULIER") && !(amount && amount > 0)) throw bad("Give the amount (above 0)");
-  if (!manager && (decision !== "ABSORB" || (amount ?? 0) > 0)) {
+  // An exception already carrying an amount (a tariff's waiting charge) is a cost: absorbing it, even sent as 0, is a manager's.
+  if (!manager && (decision !== "ABSORB" || (amount ?? 0) > 0 || (current.amount ?? 0) > 0)) {
     throw APIError.permissionDenied("Only a manager can charge the customer, claim from the haulier or absorb a cost");
   }
   const haulierExtra = cleanAmount(input.haulierExtra ?? null);

@@ -157,6 +157,9 @@ describe("delivery exceptions", () => {
     expect(() => cleanDecision(ask("ABSORB"), current, false)).toThrow(/Only a manager/);
     expect(cleanDecision(ask("ABSORB", 0), { ...current, amount: null }, false)).toMatchObject({ decision: "ABSORB", amount: 0 });
     expect(cleanDecision(ask("ABSORB"), { ...current, amount: null }, false).decision).toBe("ABSORB");
+    // A plain user sending 0 does not wipe an amount the exception already carries (mock-test run system-28).
+    expect(() => cleanDecision(ask("ABSORB", 0), { ...current, amount: 450 }, false)).toThrow(/Only a manager/);
+    expect(cleanDecision(ask("ABSORB", 0), { ...current, amount: 0 }, false)).toMatchObject({ decision: "ABSORB", amount: 0 });
     expect(() => cleanDecision(ask("CHARGE_CUSTOMER"), { ...current, amount: null }, true)).toThrow(/amount/);
     expect(() => cleanDecision(ask("PENDING"), current, true)).toThrow(/decision/);
     expect(() => cleanDecision({ ...ask("ABSORB", 0), reason: "" }, current, true)).toThrow(/reason/);

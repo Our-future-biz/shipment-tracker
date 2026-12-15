@@ -28,6 +28,7 @@ import { roundToStep } from "./rateEngine";
 // floor, the haulier's status and the day.
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
+const round2 = (n: number) => roundToStep(n, 0.01);
 
 /** The facts a consignment's status and stamp rules are worked out from. */
 export const factsOf = (c: TruckingConsignmentRecord, trip: TruckingTripRecord | null): ConsignmentFacts => ({
@@ -54,9 +55,36 @@ export interface BookingMoney {
   acceptedClaims?: ReadonlyMap<string, number>;
   /** The trips of the LTL legs: an accepted claim on a run is shared over its legs as its price is */
   tripOf?: ReadonlyMap<string, TruckingTripRecord>;
+  /**
+   * What the customers of Road bookings are charged for their delivery exceptions (CHARGE_CUSTOMER), CZK by
+   * consignment id (chargedExceptionsCzk): part of the sell, as the job's selling lines and the Reports have it
+   */
+  chargedExceptionsCzk?: ReadonlyMap<string, number>;
 }
 
-const round2 = (n: number) => roundToStep(n, 0.01);
+/**
+ * The delivery exceptions charged to customers, CZK by consignment: EUR at the ČNB rate of `dayOf` the consignment (its
+ * delivery day, the Reports' rule). An EUR amount whose day has no rate is left out and named in `unconverted`, never
+ * counted as 0.
+ */
+export function chargedExceptionsCzk(
+  charged: readonly { consignmentId: string; amount: number; currency: "CZK" | "EUR" }[],
+  dayOf: ReadonlyMap<string, string>,
+  eurRates: ReadonlyMap<string, number | null>,
+): { czk: Map<string, number>; unconverted: string[] } {
+  const czk = new Map<string, number>();
+  const unconverted: string[] = [];
+  for (const e of charged) {
+    const rate = e.currency === "CZK" ? 1 : (eurRates.get(dayOf.get(e.consignmentId) ?? "") ?? null);
+    if (rate === null) {
+      unconverted.push(e.consignmentId);
+      continue;
+    }
+    czk.set(e.consignmentId, round2((czk.get(e.consignmentId) ?? 0) + e.amount * rate));
+  }
+  return { czk, unconverted };
+}
+
 /** CZK per unit of a price: 1 for a CZK one or one at 0. */
 const czkPerUnit = (p: { total: number; totalCzk: number } | null) => (p && p.total ? p.totalCzk / p.total : 1);
 
@@ -107,13 +135,15 @@ const customerChargeCzk = (c: TruckingConsignmentRecord, trip: TruckingTripRecor
 /**
  * The margin of a consignment now, and whether an approval covers it. The buy is worked out as the Reports do: real
  * where an approved haulier invoice covers it, else the estimate less the claims accepted against it (else the
- * estimate from pricing), with the booking's cancelled trucks' charges; the sell is the booking's and what its
- * customer is charged on its trucks. `more`: what the service read for it (BookingMoney); without it the cancelled
- * trucks and the claims are not counted.
+ * estimate from pricing), with the booking's cancelled trucks' charges; the sell is the booking's, what its
+ * customer is charged on its trucks and - a Road booking - for its delivery exceptions (an internal one's are in the
+ * internal ledger). `more`: what the service read for it (BookingMoney); without it the cancelled trucks, the claims
+ * and the exceptions are not counted.
  */
 export function moneyOf(c: TruckingConsignmentRecord, trip: TruckingTripRecord | null, floor: MarginFloor, legs: TruckingLegRecord[] = [], real: LegRealCost[] = [], more: BookingMoney = {}) {
   const buy = haulierCostOf(costPartsOf(c, trip, legs, real, more), c.estBuyCzk);
-  const sellCzk = c.sellCzk === null ? null : round2(c.sellCzk + customerChargeCzk(c, trip, more));
+  const exceptionsCzk = c.internal ? 0 : (more.chargedExceptionsCzk?.get(c.id) ?? 0);
+  const sellCzk = c.sellCzk === null ? null : round2(c.sellCzk + customerChargeCzk(c, trip, more) + exceptionsCzk);
   const m = marginOf(sellCzk, buy.buyCzk, floor);
   const approved = m.belowFloor && approvalCovers(c.marginApproval, m.marginCzk);
   return { sellCzk, ...buy, ...m, marginApproved: approved };
@@ -248,7 +278,7 @@ export function detail(
   holidays: readonly string[] = [],
   screening?: ScreeningFacts,
   more: BookingMoney = {},
-): Omit<ConsignmentDetail, "noShowChoice"> {
+): Omit<ConsignmentDetail, "noShowChoice" | "internalPrice"> {
   const item = listItem(c, trip, floor, today, now, legs, exceptions.filter((e) => !e.closedAt).length, real, holidays, screening, more);
   const own = ownMargin(viewer.userId, c, trip) || !!viewer.priced;
   const stamps: Record<StampKind, { at: string; by: string } | null> = {
@@ -260,6 +290,7 @@ export function detail(
   const ltl = c.scope === "LTL";
   return {
     ...item,
+    lastTripId: c.cancelledAt && trip?.cancelledAt && trip.cancelledConsignmentId === c.id ? trip.id : null,
     selfDelivered: c.selfDelivered,
     lastMile: ltl ? c.lastMile : null,
     partnerHaulierCustomerId: c.partnerHaulierCustomerId,
@@ -270,6 +301,8 @@ export function detail(
     promisedFinal: ltl && c.serviceLevel !== "EXP_FIXED" ? c.promisedFinal : c.promisedDate !== null,
     firstPromise: c.firstPromisedDate ? { date: c.firstPromisedDate, time: c.firstPromisedTime ?? null } : null,
     promiseChanges: c.promiseChanges ?? [],
+    pickupTime: c.pickupTime ?? null,
+    department: c.department,
     pickup: c.pickup,
     delivery: c.delivery,
     load: c.load,

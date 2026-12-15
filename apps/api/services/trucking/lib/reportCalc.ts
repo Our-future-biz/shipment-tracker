@@ -70,6 +70,18 @@ export interface MarginGroup {
   belowFloor: number;
 }
 
+/**
+ * The cancellation charges of the Road consignments cancelled in a week (Monday, Prague, of the day they were
+ * cancelled; TRC-2923): what the customers are charged and what the hauliers are, CZK. The margin tables count
+ * them; the department result and the weekly trend add them too.
+ */
+export interface CancelledCharges {
+  week: string;
+  consignments: number;
+  sellCzk: number;
+  costCzk: number;
+}
+
 /** Delivered (Prague day) → POD received (Prague day), counted. */
 export interface PodPair {
   deliveredDay: string;
@@ -666,6 +678,7 @@ export function departmentResult(
   charged: HaulierAmount[] = [],
   eur: Map<string, number | null> = new Map(),
   claims: HaulierAmount[] = [],
+  cancelled: CancelledCharges[] = [],
 ): DepartmentResult {
   let unconvertedAmounts = 0;
   const inCzk = (rows: HaulierAmount[]) =>
@@ -674,10 +687,11 @@ export function departmentResult(
       if (v === null) unconvertedAmounts += 1;
       return v ?? 0;
     });
-  const externalSellCzk = money(sum(groups.filter((g) => !g.internal), (g) => g.sellCzk));
+  // A cancelled Road consignment's cancellation charges are sold and bought as a delivered one's are (TRC-2923).
+  const externalSellCzk = money(sum(groups.filter((g) => !g.internal), (g) => g.sellCzk) + sum(cancelled, (c) => c.sellCzk));
   const exceptionChargesCzk = money(inCzk(charged));
   const internalChargesCzk = money(sum(internal, (g) => g.amountCzk));
-  const haulierCostCzk = money(sum(groups, (g) => g.costCzk));
+  const haulierCostCzk = money(sum(groups, (g) => g.costCzk) + sum(cancelled, (c) => c.costCzk));
   const haulierClaimsCzk = money(inCzk(claims));
   return {
     externalSellCzk,
@@ -691,4 +705,28 @@ export function departmentResult(
       .map((g) => ({ department: g.department, amountCzk: money(g.amountCzk), consignments: g.consignments }))
       .sort((a, b) => b.amountCzk - a.amountCzk || a.department.localeCompare(b.department, "cs")),
   };
+}
+
+/** A week of the weekly trend as the repository reads it (delivered consignments). */
+export interface TrendWeek {
+  week: string;
+  delivered: number;
+  promised: number;
+  onTime: number;
+  sellCzk: number;
+  costCzk: number;
+  margined: number;
+}
+
+/**
+ * The weekly trend with the cancellation charges added to the week the consignment was cancelled in: sell, cost and
+ * the consignments margined, as the margin tables count them (TRC-2923). Delivered and on time stay the deliveries'.
+ */
+export function withCancelledCharges(weeks: TrendWeek[], cancelled: CancelledCharges[]): TrendWeek[] {
+  const byWeek = new Map(weeks.map((w) => [w.week, { ...w }]));
+  for (const c of cancelled) {
+    const w = byWeek.get(c.week) ?? { week: c.week, delivered: 0, promised: 0, onTime: 0, sellCzk: 0, costCzk: 0, margined: 0 };
+    byWeek.set(c.week, { ...w, sellCzk: w.sellCzk + c.sellCzk, costCzk: w.costCzk + c.costCzk, margined: w.margined + c.consignments });
+  }
+  return [...byWeek.values()].sort((a, b) => a.week.localeCompare(b.week));
 }

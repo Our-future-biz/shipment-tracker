@@ -31,7 +31,7 @@ export interface WorklistFilter {
 }
 
 /**
- * The search in the database: every word typed, in the ref, job number, customer, reference, cities,
+ * The search in the database: every word typed, in the ref, job number, customer, pick-up and delivery references, cities,
  * postcodes, and the ref or haulier of a live trip it is on; a job number by its digits whatever its
  * letters (CZ00000023 finds CZROAD00000023). Without regard to accents or case, by the app's one
  * shared search (lib/db/textSearch): "Plzen" finds Plzeň, "zelezarny" finds Železárny (Test Council S9-06).
@@ -48,6 +48,7 @@ export function searchClause(search: string): SQL | null {
     c.jobNumber,
     c.customerName,
     sql`${c.pickup}->>'reference'`,
+    sql`${c.delivery}->>'reference'`,
     sql`${c.pickup}->>'city'`,
     sql`${c.pickup}->>'postcode'`,
     sql`${c.delivery}->>'city'`,

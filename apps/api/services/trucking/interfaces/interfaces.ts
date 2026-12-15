@@ -265,6 +265,8 @@ export interface HaulierListItem {
   issues: HaulierIssue[];
   insuranceValidTo: string | null;
   licenceValidTo: string | null;
+  /** An approved licence with no end date: "No end date" in the list. False when there is no licence at all (e.g. a profile made only by a block). */
+  licenceUnlimited: boolean;
   adrCapable: boolean;
   vehicleTypes: string[];
   preferredLaneCount: number;
@@ -612,6 +614,16 @@ export interface RateRequest {
   includeInternal: boolean;
 }
 
+/** The internal rating's request (Sales, through ~encore/clients). */
+export interface InternalRateRequest extends RateRequest {
+  /**
+   * true = only the service levels offered (switched on in Settings), as the rate calculator: Sales'
+   * road pricing. Unset = every named level, even one switched off since, as the nightly quote tariff
+   * check re-rates a quote priced on it (its buy price still followed, its road lines kept).
+   */
+  offeredOnly?: boolean;
+}
+
 export interface PriceLine {
   code: string;
   label: string;
@@ -926,6 +938,11 @@ export interface PriceSnapshot {
   overrideReason: string | null;
   /** The engine's findings when it was priced (PricedSide.findings); absent when none */
   findings?: string[];
+  /**
+   * An internal consignment's price from the Internal tariff, worked out at booking (Owl Council 3, D20): its margin
+   * and floor are on it; never the customer's price. Absent on every other price.
+   */
+  internal?: boolean;
 }
 
 /** Why a notice is on a consignment. */
@@ -938,7 +955,11 @@ export type ConsignmentNoticeCode =
   // Test Council S8-Q3: a trip cancelled after the haulier confirmed it - the charges are recorded, or none
   | "CANCELLED_AFTER_CONFIRM"
   // Test Council S6-Q5: a job taken out of Billing by a voided POD
-  | "OUT_OF_BILLING";
+  | "OUT_OF_BILLING"
+  // A job deleted in Shipments after the pick-up: the consignment is kept with no job to bill
+  | "JOB_DELETED"
+  // A job back with Road after an Internal tariff price (D20): the consignment needs a customer price
+  | "CUSTOMER_PRICE_NEEDED";
 
 /** Something that needs someone's look and no state shows; it stays in Needs attention until a manager clears it. */
 export interface ConsignmentNotice {
@@ -1032,7 +1053,15 @@ export interface TakenOffHaulier {
   summary: string;
 }
 
+/** An internal consignment's price: booked from the Internal tariff, and charged in the ledger (ConsignmentDetail.internalPrice). */
+export interface InternalPriceView {
+  bookedCzk: number | null;
+  charged: { amount: number; notPriced: boolean } | null;
+}
+
 export interface ConsignmentDetail extends ConsignmentListItem {
+  /** A cancelled FTL consignment: the trip cancelled with it (tripId is null then), for its lifecycle and History; else null */
+  lastTripId: string | null;
   /** LTL: the customer brings the goods to our warehouse (no pick-up leg) */
   selfDelivered: boolean;
   /** LTL only (null for FTL) */
@@ -1056,6 +1085,16 @@ export interface ConsignmentDetail extends ConsignmentListItem {
   firstPromise: { date: string; time: string | null } | null;
   /** Each move of the promise after the first, with its reason and whether the customer was told */
   promiseChanges: PromiseChange[];
+  /** The agreed pick-up time "HH:MM"; null = any time that day (the promised delivery day is worked out from it) */
+  pickupTime: string | null;
+  /** The job's department as last read from Shipments ("" when none); another department's job is billed internally */
+  department: string;
+  /**
+   * An internal consignment's price (Owl Council 3, D20); null for a Road consignment. `bookedCzk`: from the Internal
+   * tariff at booking, the margin's sell (null for one booked before internal consignments were priced so). `charged`:
+   * its charges in the internal ledger, every month together - the job's one internal line; null before any is written.
+   */
+  internalPrice: InternalPriceView | null;
   pickup: Stop;
   delivery: Stop;
   /** When the stop contacts were removed after the retention period (Owl Council 3, D29); null while kept */

@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Input, Modal } from "antd";
+import { Input, Modal, type GetRef } from "antd";
+import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 
 interface TruckingTextModalProps {
   title: string;
@@ -22,6 +23,7 @@ interface TruckingTextModalProps {
 export const TruckingTextModal = ({ title, hint, placeholder, okText, danger, minLength = 3, onClose, onSubmit }: TruckingTextModalProps) => {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const focus = useFocusOnOpen<GetRef<typeof Input.TextArea>>();
   const ready = text.trim().length >= minLength;
 
   const handleOk = async () => {
@@ -37,9 +39,9 @@ export const TruckingTextModal = ({ title, hint, placeholder, okText, danger, mi
   };
 
   return (
-    <Modal open title={title} okText={okText} okButtonProps={{ danger, disabled: !ready }} confirmLoading={busy} onOk={handleOk} onCancel={onClose} destroyOnHidden>
+    <Modal open title={title} okText={okText} okButtonProps={{ danger, disabled: !ready }} confirmLoading={busy} onOk={handleOk} onCancel={onClose} destroyOnHidden afterOpenChange={focus.afterOpenChange}>
       <div className="mb-2 text-[13px] text-slate-600">{hint}</div>
-      <Input.TextArea autoFocus aria-label={placeholder} autoSize={{ minRows: 3, maxRows: 6 }} maxLength={500} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} />
+      <Input.TextArea ref={focus.ref} aria-label={placeholder} autoSize={{ minRows: 3, maxRows: 6 }} maxLength={500} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} />
     </Modal>
   );
 };

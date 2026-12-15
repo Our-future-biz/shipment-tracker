@@ -118,10 +118,12 @@ export interface CoverageGap {
 
 /** The Trucking department's result for the period (internal billing included). */
 export interface DepartmentResult {
+  /** Road consignments delivered in the period, and the cancellation charges of those cancelled in it (TRC-2923) */
   externalSellCzk: number;
   /** Delivery exceptions charged to Road customers (CZK; EUR at the delivery day's ČNB rate) */
   exceptionChargesCzk: number;
   internalChargesCzk: number;
+  /** Of the consignments delivered in the period, and the cancellation charges of the Road ones cancelled in it */
   haulierCostCzk: number;
   /**
    * Claimed from hauliers (damage, delays) in the period, CZK: for information only. A claim counts once, in the

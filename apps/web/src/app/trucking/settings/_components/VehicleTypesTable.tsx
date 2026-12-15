@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Input, InputNumber, Switch, Tooltip } from "antd";
+import { Button, Input, Switch, Tooltip } from "antd";
 import { Table } from "@/components/Table";
 import { DecimalInput } from "@/components/DecimalInput";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
@@ -81,7 +81,7 @@ export const VehicleTypesTable = ({ types, savedCodes, disabled, onChange }: Veh
             key: "pp",
             title: "Pallet places",
             render: (_, t, i) => (
-              <InputNumber aria-label={`Vehicle type ${i + 1} pallet places`} value={t.palletPlaces} min={0} precision={0} disabled={disabled} onChange={(v) => patch(i, { palletPlaces: v ?? 0 })} className="w-[80px]" />
+              <DecimalInput aria-label={`Vehicle type ${i + 1} pallet places`} value={t.palletPlaces} min={0} precision={0} disabled={disabled} onChange={(v) => patch(i, { palletPlaces: v ?? 0 })} className="w-[80px]" />
             ),
           },
           {

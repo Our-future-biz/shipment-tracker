@@ -26,6 +26,8 @@ interface SupplierTermsSetRequest {
   bankAccountConfirmation?: string & MaxLen<300>;
   /** Who confirmed it (a name): needed when an account is added. */
   bankAccountConfirmedBy?: string & MaxLen<120>;
+  /** The company's updatedAt as read: a save on top of a change made meanwhile is refused (aborted). */
+  updatedAt: string & MaxLen<40>;
 }
 
 interface SupplierTermsSetResponse {

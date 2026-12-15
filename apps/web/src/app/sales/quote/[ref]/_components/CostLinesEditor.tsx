@@ -27,6 +27,7 @@ import {
   withRate,
   type LivePricing,
 } from "@/app/sales/_lib/salesQuote";
+import { truckingLineQty } from "@/app/sales/_lib/truckingLineQty";
 import { LockedAmountInput } from "./LockedAmountInput";
 import { MiniButton, RemoveLineButton } from "./QuoteButtons";
 import { LINE_TD_CLASS, LINE_TH_CLASS, LINE_TH_RIGHT_CLASS, LineBlock, LineBlockEmpty, LineTable } from "./LineBlock";
@@ -278,6 +279,8 @@ export function CostLinesEditor({
               const tag = lineTag?.(l);
               const action = lineAction?.(l, i);
               const note = noteFor(notes[lineKeys.keys[i] ?? ""], l);
+              // A trucking tariff's line shows what the tariff priced it by ("300 kg × 5.00"), not a lump sum.
+              const trucking = truckingLineQty(l);
               return (
                 <tr key={lineKeys.keys[i]} className={lineWarn?.(i) ? "bg-amber-50" : undefined}>
                   <td className={LINE_TD_CLASS}>
@@ -345,46 +348,58 @@ export function CostLinesEditor({
                     {converted === null ? "no rate" : fmtMoney(converted, currency)}
                   </td>
                   <td className={LINE_TD_CLASS}>
-                    <InputNumber
-                      size="small"
-                      className="!w-full"
-                      aria-label="Quantity"
-                      min={0}
-                      // Per W/M: the cargo's weight / measure, 3 decimals as Cargo details shows it;
-                      // per chargeable kg: the chargeable weight; per container: the number of containers.
-                      precision={l.basis === "wm" ? 3 : 2}
-                      // Never typed: per unit the cargo sets it, and a lump sum is charged once - its
-                      // amount is the whole line and it goes to the job as 1, so a quantity typed on it
-                      // did nothing (mock council S2-2). A heavy-cargo fee still shows its pieces.
-                      disabled
-                      title={
-                        l.basis === "wm"
-                          ? "Weight / measure from Cargo details"
-                          : l.basis === "kg"
-                            ? "Chargeable weight (kg) from Cargo details"
-                            : l.basis === "container"
-                              ? "Number of containers from Cargo details"
-                              : "A lump sum: its amount is the whole line, charged once"
-                      }
-                      parser={moneyInputParser}
-                      value={perUnitBasis(l.basis) ? l.value : ((quantityOf?.(l) ? quantityOf(l)!.value : l.value) ?? 1)}
-                    />
+                    {trucking ? (
+                      <span className="block px-1 text-[13px] text-slate-700 tabular-nums whitespace-nowrap" title="As the trucking tariff priced it">
+                        {trucking.quantity}
+                      </span>
+                    ) : (
+                      <InputNumber
+                        size="small"
+                        className="!w-full"
+                        aria-label="Quantity"
+                        min={0}
+                        // Per W/M: the cargo's weight / measure, 3 decimals as Cargo details shows it;
+                        // per chargeable kg: the chargeable weight; per container: the number of containers.
+                        precision={l.basis === "wm" ? 3 : 2}
+                        // Never typed: per unit the cargo sets it, and a lump sum is charged once - its
+                        // amount is the whole line and it goes to the job as 1, so a quantity typed on it
+                        // did nothing (mock council S2-2). A heavy-cargo fee still shows its pieces.
+                        disabled
+                        title={
+                          l.basis === "wm"
+                            ? "Weight / measure from Cargo details"
+                            : l.basis === "kg"
+                              ? "Chargeable weight (kg) from Cargo details"
+                              : l.basis === "container"
+                                ? "Number of containers from Cargo details"
+                                : "A lump sum: its amount is the whole line, charged once"
+                        }
+                        parser={moneyInputParser}
+                        value={perUnitBasis(l.basis) ? l.value : ((quantityOf?.(l) ? quantityOf(l)!.value : l.value) ?? 1)}
+                      />
+                    )}
                   </td>
                   <td className={LINE_TD_CLASS}>
-                    <Select
-                      size="small"
-                      className="w-full"
-                      aria-label="Basis"
-                      // As Quantity: `undefined` when open, so a closed quote's lock still applies.
-                      disabled={basisOf?.(l) !== undefined || undefined}
-                      title={basisOf?.(l) !== undefined ? "The same as its buying line" : undefined}
-                      value={basisOf?.(l) ?? l.basis ?? "lumpsum"}
-                      // Per container only on a quote with containers, per chargeable kg only on air, W/M not on air (or a line that has it already).
-                      options={basisOptions(quote, { basis: basisOf?.(l) ?? l.basis })}
-                      popupMatchSelectWidth={false}
-                      // The line keeps its total: the rate is the lump sum ÷ the new quantity, or rate × quantity the lump sum.
-                      onChange={(basis: ChargeBasis) => onChange(lines.map((x, j) => (j === i ? withBasis(x, basis, quote) : x)))}
-                    />
+                    {trucking ? (
+                      <span className="block px-1 text-[13px] text-slate-700 tabular-nums whitespace-nowrap" title="The trucking tariff's unit price">
+                        {trucking.rate}
+                      </span>
+                    ) : (
+                      <Select
+                        size="small"
+                        className="w-full"
+                        aria-label="Basis"
+                        // As Quantity: `undefined` when open, so a closed quote's lock still applies.
+                        disabled={basisOf?.(l) !== undefined || undefined}
+                        title={basisOf?.(l) !== undefined ? "The same as its buying line" : undefined}
+                        value={basisOf?.(l) ?? l.basis ?? "lumpsum"}
+                        // Per container only on a quote with containers, per chargeable kg only on air, W/M not on air (or a line that has it already).
+                        options={basisOptions(quote, { basis: basisOf?.(l) ?? l.basis })}
+                        popupMatchSelectWidth={false}
+                        // The line keeps its total: the rate is the lump sum ÷ the new quantity, or rate × quantity the lump sum.
+                        onChange={(basis: ChargeBasis) => onChange(lines.map((x, j) => (j === i ? withBasis(x, basis, quote) : x)))}
+                      />
+                    )}
                   </td>
                   <td className={`${LINE_TD_CLASS} !pl-0`}>
                     <RemoveLineButton

@@ -183,7 +183,8 @@ export function renewalProblem(p: Pick<interfaces.HaulierProfile, "approval" | "
  * not a manager, unsaved changes (it approves what is saved), insurance and licence not filled in, a certificate it
  * needs missing, or a changed insurance, licence or ADR without its new certificate.
  */
-export function approvalProblem(p: interfaces.HaulierProfile, opts: { manager: boolean; dirty: boolean }): string | null {
+/** `selfApproval`: the server's word when the manager prepared the profile since its last approval (four eyes). */
+export function approvalProblem(p: interfaces.HaulierProfile, opts: { manager: boolean; dirty: boolean; selfApproval?: string | null }): string | null {
   if (!opts.manager) return "Only a manager approves a haulier";
   if (p.version === 0) return "Save the profile first";
   if (opts.dirty) return "Save your changes first: the approval is of the profile as saved";
@@ -193,6 +194,7 @@ export function approvalProblem(p: interfaces.HaulierProfile, opts: { manager: b
   for (const kind of neededCertificates(p)) if (!p.certificates.some((c) => c.kind === kind)) missing.push(`the ${certificateName(kind)}`);
   if (missing.length) return `Before it is approved: ${missing.join(", ")}`;
   if (p.vetted && !p.pendingApproval.length) return "Approved as it is: nothing changed since";
+  if (opts.selfApproval) return opts.selfApproval;
   return renewalProblem(p);
 }
 

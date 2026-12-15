@@ -34,6 +34,7 @@ const ORDER_STATUS: Record<string, BiText> = {
   IN_TRANSIT: { cs: "Na cestě", en: "In transit" },
   DONE: { cs: "Hotovo", en: "Done" },
   CANCELLED: { cs: "Zrušeno", en: "Cancelled" },
+  REJECTED: { cs: "Odmítnuto", en: "Rejected" },
   PLANNED: { cs: "Naplánováno", en: "Planned" },
   PICKED_UP: { cs: "Naloženo", en: "Picked up" },
   AT_HUB: { cs: "Ve skladu", en: "At the warehouse" },
@@ -82,9 +83,11 @@ export function stampProblem(
   if (order.confirmation.status === "REJECTED") return REJECTED_TEXT;
   const done = stampAt(order.stamps, kind);
   if (done) return { cs: `Zaznamenáno ${formatAt(done)}.`, en: `Stamped ${formatAt(done)}.` };
-  // Loaded comes after Confirm, and never on an order that changed and is not sent again (Test Council S10-15, S10-01).
-  if (kind === "LOADED" && order.orderChanged) return ORDER_CHANGED;
-  if (kind === "LOADED" && order.confirmation.status === "AWAITING") return { cs: "Nejdřív potvrďte objednávku.", en: "Confirm the order first." };
+  // Loaded and Departed come after Confirm, and never on an order that changed and is not sent again
+  // (Test Council S10-15, S10-01; Departed: mock-test run system-28).
+  const afterConfirm = kind === "LOADED" || kind === "DEPARTED";
+  if (afterConfirm && order.orderChanged) return ORDER_CHANGED;
+  if (afterConfirm && order.confirmation.status === "AWAITING") return { cs: "Nejdřív potvrďte objednávku.", en: "Confirm the order first." };
   if (kind === "ARRIVED" && !order.stamps.departed) return { cs: "Nejdřív zaznamenejte odjezd.", en: "Stamp the departure first." };
   return null;
 }

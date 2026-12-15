@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { AGREED, blockedLeftOut, firstOffered, planPicked, takenOffBy, tariffsPriceLane, vehicleOptions, vehicleWarning, warningsOf } from "./planTrip";
+import { AGREED, blockedLeftOut, firstOffered, offeredForLoad, planPicked, takenOffBy, tariffsPriceLane, vehicleOptions, vehicleWarning, warningsOf } from "./planTrip";
 
 const issue = (code: interfaces.HaulierIssueCode, severity: "block" | "warn", message: string = code): interfaces.HaulierIssue => ({ code, severity, message });
 
@@ -119,5 +119,18 @@ describe("Plan trip: the buy tariffs are asked for a CZ lane only (T1)", () => {
     expect(tariffsPriceLane(lane("CZ", "DE"))).toBe(false);
     expect(tariffsPriceLane(lane("AT", "CZ"))).toBe(false);
     expect(tariffsPriceLane(lane("CZ", "CZ"))).toBe(true);
+  });
+});
+
+describe("the agreed-price picker for dangerous goods (mock-test run system-28)", () => {
+  const h = (customerId: string, status: "ok" | "warning" | "blocked", adrCapable: boolean) => ({ customerId, status, adrCapable });
+  const list = [h("adr", "ok", true), h("plain", "ok", false), h("blocked-adr", "blocked", true), h("warned", "warning", false)];
+
+  it("offers only the ADR-capable hauliers that are not blocked for an ADR load", () => {
+    expect(offeredForLoad(list, true).map((x) => x.customerId)).toEqual(["adr"]);
+  });
+
+  it("offers every haulier that is not blocked otherwise", () => {
+    expect(offeredForLoad(list, false).map((x) => x.customerId)).toEqual(["adr", "plain", "warned"]);
   });
 });

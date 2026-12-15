@@ -6,6 +6,7 @@ import { businessMoment } from "@/lib/date";
 import type { ConsignmentDetail } from "@/hooks/useTruckingConsignments";
 import {
   consignmentFormProblems,
+  customerPriceMissing,
   emptyConsignmentForm,
   fixedDayMissing,
   fixedDeliveryTime,
@@ -119,6 +120,24 @@ describe("requests", () => {
     expect(req.price).toEqual({ source: "MANUAL", total: 5000, currency: "EUR", reason: "spot price" });
   });
 
+  // Review of the fixes: another department's job hides the sell price, so a half-filled agreed price left in the
+  // form neither stops the booking nor reaches the server (the Internal tariff prices it, D20).
+  it("neither checks nor sends the hidden sell price of another department's job", () => {
+    const half = { ...valid(), priceSource: "MANUAL" as const, manualTotal: null, manualReason: "" };
+    expect(consignmentFormProblems(half)).toEqual(expect.arrayContaining(["Agreed price: the total"]));
+    expect(consignmentFormProblems(half, { internal: true })).toEqual([]);
+    expect(consignmentFormProblems({ ...valid(), priceSource: "QUOTE", quoteNumber: null }, { internal: true })).toEqual([]);
+    expect(toCreateRequest(half, true).price).toEqual({ source: "TARIFF" });
+    expect(toUpdateRequest(half, 3, true, true)).toMatchObject({ price: { source: "TARIFF" }, reprice: true });
+  });
+
+  it("knows a Road consignment with no customer price, which may be priced after the pick-up", () => {
+    expect(customerPriceMissing({ internal: false, sell: null })).toBe(true);
+    expect(customerPriceMissing({ internal: false, sell: { internal: true } as ConsignmentDetail["sell"] })).toBe(true);
+    expect(customerPriceMissing({ internal: false, sell: { source: "TARIFF" } as ConsignmentDetail["sell"] })).toBe(false);
+    expect(customerPriceMissing({ internal: true, sell: null })).toBe(false);
+  });
+
   it("updates without the job and customer, with the version and reprice", () => {
     const req = toUpdateRequest(valid(), 3, true);
     expect(req).toMatchObject({ version: 3, reprice: true });
@@ -221,6 +240,14 @@ describe("Express fixed date", () => {
     const detail = { ...toCreateRequest(valid()), scope: "FTL", serviceLevel: "EXP_FIXED", promisedDate: "2026-10-21", sell: null, load: valid().load } as unknown as ConsignmentDetail;
     expect(formFromDetail(detail).fixedDeliveryDate).toBe("2026-10-21");
     expect(formFromDetail({ ...detail, serviceLevel: "D1" }).fixedDeliveryDate).toBeNull();
+  });
+
+  it("keeps the pick-up time in Edit, so saving a note sends it back unchanged (TRC-0321)", () => {
+    const detail = { ...toCreateRequest(valid()), scope: "FTL", serviceLevel: "D1", pickupTime: "14:00", sell: null, load: valid().load } as unknown as ConsignmentDetail;
+    const form = formFromDetail(detail);
+    expect(form.pickupTime).toBe("14:00");
+    expect(toUpdateRequest(form, 2, false).pickupTime).toBe("14:00");
+    expect(formFromDetail({ ...detail, pickupTime: null }).pickupTime).toBeNull();
   });
 });
 

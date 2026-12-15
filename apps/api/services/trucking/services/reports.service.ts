@@ -10,7 +10,7 @@ import { haulierRepository } from "../repositories/haulier.repository";
 import type { FileDownload, HaulierStatus, TruckingSettings } from "../interfaces/interfaces";
 import type { CoverageGap, TruckingMonthEnd, TruckingReport } from "../interfaces/reports.interfaces";
 import { accrualRows, accrualTotals, monthBounds, monthOf, trendWeeks } from "../lib/monthEnd";
-import { buildKpis, departmentResult, haulierScores, marginTables, resolvePeriod, type FillTrip, type HaulierAmount, type ReportPeriod } from "../lib/reportCalc";
+import { buildKpis, departmentResult, haulierScores, marginTables, resolvePeriod, withCancelledCharges, type FillTrip, type HaulierAmount, type ReportPeriod } from "../lib/reportCalc";
 import { buildReportWorkbook } from "../lib/reportWorkbook";
 import { coverageGapItem } from "../lib/rateGaps";
 import { findZone } from "../lib/rateEngine";
@@ -36,9 +36,9 @@ class ReportsService {
     if ("error" in period) throw APIError.invalidArgument(period.error);
     const today = businessDay(now);
     const settings = await settingsService.get(companyId);
-    const scope = await this.withClaims({ companyId, period, factors: settings.factors, floor: settings.marginFloor });
+    const scope = await this.withRates(await this.withClaims({ companyId, period, factors: settings.factors, floor: settings.marginFloor }));
     const r = reportsRepository;
-    const [delivered, margins, podPairs, perf, costs, failedReasons, podOpen, fillRows, exceptions, claims, invoicesBlocked, invoiceDifferences, internal, charged, gaps, zoneOf, takenOff, pickups, answers, noShows] =
+    const [delivered, margins, podPairs, perf, costs, failedReasons, podOpen, fillRows, exceptions, claims, invoicesBlocked, invoiceDifferences, internal, charged, gaps, zoneOf, takenOff, pickups, answers, noShows, cancelled] =
       await Promise.all([
         r.deliveredGroups(scope),
         r.marginGroups(scope),
@@ -60,6 +60,7 @@ class ReportsService {
         r.pickupPerf(companyId, period),
         r.orderAnswers(companyId, period, today),
         r.noShows(companyId, period),
+        r.cancelledCharges(scope),
       ]);
 
     const haulierIds = [...new Set([...perf, ...costs, ...podOpen, ...claims, ...invoicesBlocked, ...invoiceDifferences, ...takenOff, ...pickups, ...answers, ...noShows].map((x) => x.haulierId).filter((x): x is string => !!x))];
@@ -75,7 +76,7 @@ class ReportsService {
       ...marginTables(margins, levelLabels, zoneOf),
       hauliers: haulierScores({ perf, costs, podPairs, claims, invoicesBlocked, invoiceDifferences, takenOff, pickups, answers, noShows, holidays, eur, names: hauliers.names, statuses: hauliers.statuses }),
       coverageGaps: gaps,
-      department: departmentResult(delivered, internal, charged, eur, claims),
+      department: departmentResult(delivered, internal, charged, eur, claims, cancelled),
     };
   }
 
@@ -90,12 +91,15 @@ class ReportsService {
     if (!bounds) throw APIError.invalidArgument("The month must be YYYY-MM");
     const settings = await settingsService.get(companyId);
     const weeks = trendWeeks(today);
-    const scope = await this.withClaims({ companyId, period: { from: weeks[0]!, to: today }, factors: settings.factors, floor: settings.marginFloor });
-    const [sources, podsOut, weekly] = await Promise.all([
+    const scope = await this.withRates(await this.withClaims({ companyId, period: { from: weeks[0]!, to: today }, factors: settings.factors, floor: settings.marginFloor }));
+    const [sources, podsOut, delivered, cancelled] = await Promise.all([
       reportsRepository.accrualSources(companyId, bounds.to),
       reportsRepository.podsOut(companyId, bounds.to),
       reportsRepository.weeklyTrend(scope),
+      reportsRepository.cancelledCharges(scope),
     ]);
+    // The cancellation charges in the week they were cancelled, as the margin tables and the department result count them.
+    const weekly = withCancelledCharges(delivered, cancelled);
     const accruals = accrualRows(sources);
     // A partner's name is not on its delivery: the Customer Database gives it.
     const unnamed = [...new Set(accruals.filter((a) => !a.haulierName && a.haulierId).map((a) => a.haulierId!))];
@@ -150,6 +154,17 @@ class ReportsService {
       log.warn(err, "trucking reports: the claims files could not be read; the estimates keep the accepted claims in", { companyId: scope.companyId });
       return scope;
     }
+  }
+
+  /**
+   * The scope with the ČNB EUR rate of each delivery day an EUR exception charged to a Road customer is from: those
+   * charges are part of the consignment's sell (its margin), as the job's selling lines have them. A day without a
+   * rate leaves its charge out of the margin, as the department result leaves it out.
+   */
+  private async withRates(scope: ReportScope): Promise<ReportScope> {
+    const rates = await this.eurRates(await reportsRepository.chargedExceptions(scope.companyId, scope.period));
+    const known = [...rates].filter((e): e is [string, number] => e[1] !== null);
+    return known.length ? { ...scope, eurRates: Object.fromEntries(known) } : scope;
   }
 
   /** The period's coverage gaps; none (logged) when they cannot be read. */

@@ -10,6 +10,7 @@ import {
   czkOf,
   daysToPodKpi,
   departmentResult,
+  withCancelledCharges,
   exceptionRateKpi,
   firstAttemptKpi,
   haulierScores,
@@ -469,7 +470,34 @@ describe("department result", () => {
     expect(departmentResult([group({ sellCzk: 10000, costCzk: 6000 })], [], [], new Map(), claims)).toMatchObject({ haulierClaimsCzk: 700, resultCzk: 4000 });
   });
 
+  it("adds the cancellation charges of the Road consignments cancelled in the period to the sell and the haulier cost (TRC-2923)", () => {
+    const cancelled = [
+      { week: "2026-10-05", consignments: 1, sellCzk: 1000, costCzk: 1500 },
+      { week: "2026-10-12", consignments: 2, sellCzk: 600, costCzk: 0 },
+    ];
+    expect(departmentResult([group({ sellCzk: 10000, costCzk: 6000 })], [], [], new Map(), [], cancelled)).toMatchObject({
+      externalSellCzk: 11600,
+      haulierCostCzk: 7500,
+      resultCzk: 4100,
+    });
+  });
+
   it("counts an adjustment that takes a charge back (negative amount)", () => {
     expect(departmentResult([], [{ department: "Air", amountCzk: -500, consignments: 0 }])).toMatchObject({ internalChargesCzk: -500, resultCzk: -500 });
+  });
+});
+
+describe("withCancelledCharges (TRC-2923)", () => {
+  const week = (w: string, over: Partial<Parameters<typeof withCancelledCharges>[0][number]> = {}) => ({ week: w, delivered: 2, promised: 2, onTime: 1, sellCzk: 10000, costCzk: 8000, margined: 2, ...over });
+
+  it("adds the cancellation charges to the week they were cancelled in, as consignments margined, deliveries untouched", () => {
+    const out = withCancelledCharges([week("2026-10-05")], [{ week: "2026-10-05", consignments: 1, sellCzk: 1000, costCzk: 1500 }]);
+    expect(out).toEqual([week("2026-10-05", { sellCzk: 11000, costCzk: 9500, margined: 3 })]);
+  });
+
+  it("opens a week with nothing delivered, kept in order", () => {
+    const out = withCancelledCharges([week("2026-10-12")], [{ week: "2026-10-05", consignments: 1, sellCzk: 1000, costCzk: 1500 }]);
+    expect(out.map((w) => w.week)).toEqual(["2026-10-05", "2026-10-12"]);
+    expect(out[0]).toEqual({ week: "2026-10-05", delivered: 0, promised: 0, onTime: 0, sellCzk: 1000, costCzk: 1500, margined: 1 });
   });
 });

@@ -1,6 +1,6 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
-import { auth, invoicing, quotes, shipments } from "~encore/clients";
+import { auth, invoicing, quotes, shipments, trucking } from "~encore/clients";
 import { customerRepository } from "../repositories/customer.repository";
 import type { CustomerListFilters } from "../repositories/customer.repository";
 import type { CustomerRecord, NewCustomerRecord } from "../schemas/customer.schema";
@@ -402,21 +402,35 @@ async function assertNotInDatabase(companyId: string, number: string, country: s
 }
 
 /**
- * What still names the customer, counted by the services that own it. One that can't be asked
- * refuses the delete: a customer is never deleted on a guess.
+ * What still names the customer, counted by the services that own it. Shipments, Sales or Invoicing not
+ * answering refuses the delete: a customer is never deleted on a guess. Trucking (a proof of concept) not
+ * answering does not: it counts as having nothing of it.
  */
 async function usesOf(customer: CustomerRecord): Promise<CustomerUses> {
-  try {
-    const [held, open, unpaid] = await Promise.all([
-      shipments._internalCustomerShipmentCount({ customerId: customer.id }),
-      quotes._internalCustomerOpenQuoteCount({ customerId: customer.id }),
-      invoicing._internalCustomerUnpaidCount({ customerId: customer.id }),
-    ]);
-    return { shipments: held.count, openQuotes: open.count, unpaidInvoices: unpaid.count };
-  } catch (err) {
+  const counts = Promise.all([
+    shipments._internalCustomerShipmentCount({ customerId: customer.id }),
+    quotes._internalCustomerOpenQuoteCount({ customerId: customer.id }),
+    invoicing._internalCustomerUnpaidCount({ customerId: customer.id }),
+  ]).catch((err: unknown) => {
     log.warn(err, "a customer's shipments, open quotes and unpaid invoices could not be counted; it is not deleted", { customerId: customer.id });
     throw APIError.unavailable(`Could not check whether ${customer.companyName} still has shipments, open quotes or unpaid invoices, so it was not deleted: try again in a moment`);
-  }
+  });
+  // Its trips, partner deliveries and haulier invoices in Trucking (mock test TRC-1496): asked of every company, as one
+  // whose haulier role was taken away may still have them. All 0 when Trucking has nothing of it. Trucking is a proof of
+  // concept and must not block the Customer Database: when it cannot be reached the delete goes on as if it had nothing
+  // (logged) - a soft delete, restored if it was wrong.
+  const road = trucking._internalHaulierOpenWork({ customerId: customer.id }).catch((err: unknown) => {
+    log.warn(err, "a company's open trips and haulier invoices in Trucking could not be counted; deleted without that check", { customerId: customer.id });
+    return { openTrips: 0, openLegs: 0, unpaidInvoices: 0 };
+  });
+  const [[held, open, unpaid], work] = await Promise.all([counts, road]);
+  return {
+    shipments: held.count,
+    openQuotes: open.count,
+    unpaidInvoices: unpaid.count,
+    truckingTrips: work.openTrips + work.openLegs,
+    haulierInvoices: work.unpaidInvoices,
+  };
 }
 
 /**
@@ -738,8 +752,8 @@ class CustomerService {
   }
 
   // Its contacts go with it; the one customer event tells the copies of both. Refused while live
-  // shipments or open quotes name it - they would be left with a deleted company - and while it still
-  // owes an invoice (Council Outlay 10 D24).
+  // shipments or open quotes name it - they would be left with a deleted company - while it still
+  // owes an invoice (Council Outlay 10 D24), and while Trucking has open trips or unpaid invoices of it as a haulier.
   async softDelete(id: string, companyId: string): Promise<void> {
     const customer = await this.requireLive(id, companyId);
     const refusal = customerDeleteRefusal(customer.companyName, await usesOf(customer));

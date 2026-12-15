@@ -1947,6 +1947,8 @@ describe("road transport", () => {
         serviceLevels: ["D1"],
         includeBuy: true,
         includeInternal: false,
+        // Only a level Trucking offers: the overnight check does not ask for this.
+        offeredOnly: true,
       });
       await price({ road: { ...ROAD, pickupDate: "2026-10-20", pickupTime: "14:00" } });
       expect(truckingRate).toHaveBeenLastCalledWith(expect.objectContaining({ pickupDate: "2026-10-20", pickupTime: "14:00" }));

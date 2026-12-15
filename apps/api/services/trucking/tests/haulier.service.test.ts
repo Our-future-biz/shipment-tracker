@@ -6,7 +6,8 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 // Screened clear unless a test says otherwise (Owl Council 3, C7).
 vi.mock("~encore/clients", () => ({ customers: { _internalHaulierList: vi.fn(), _internalScreeningOf: vi.fn(async ({ customerIds }: { customerIds: string[] }) => ({ parties: customerIds.map((id) => ({ id, companyName: "", result: "clear", screenedAt: new Date().toISOString() })) })) } }));
-const repo = vi.hoisted(() => ({ find: vi.fn(), listWithLaneCounts: vi.fn(), save: vi.fn() }));
+const repo = vi.hoisted(() => ({ find: vi.fn(), listWithLaneCounts: vi.fn(), save: vi.fn(), preparationEvents: vi.fn(), openWork: vi.fn() }));
+vi.mock("../repositories/haulierOpenWork.repository", () => ({ haulierOpenWorkRepository: { openWork: repo.openWork } }));
 const portal = vi.hoisted(() => ({ revokeSessionsOfHaulier: vi.fn(async () => undefined) }));
 vi.mock("../repositories/portal.repository", () => ({ portalRepository: portal }));
 vi.mock("../repositories/haulier.repository", () => ({ haulierRepository: repo }));
@@ -103,6 +104,7 @@ beforeEach(() => {
   }));
   repo.find.mockResolvedValue(null);
   repo.listWithLaneCounts.mockResolvedValue([]);
+  repo.preparationEvents.mockResolvedValue([]);
 });
 
 afterEach(() => vi.useRealTimers());
@@ -344,8 +346,9 @@ describe("Trucking's copy of the Customer Database's terms (Council Outlay 7, st
     repo.save.mockResolvedValue(record({ version: 5 }));
     // The haulier role given to a supplier whose account was added before the confirmation was asked: none recorded.
     const stamp = { at: "2026-11-04T09:00:00.000Z", byUserId: U, by: "anna@example.com", how: "", confirmedBy: "" };
-    await haulierService.setTermsFromCustomers(C, H, terms, stamp, { userId: U, name: "x" });
-    expect(repo.save.mock.calls[0][3]).toMatchObject({ bankAccountsChangedAt: new Date(stamp.at), bankAccountsChangedBy: "anna@example.com", bankAccountsConfirmation: "" });
+    await haulierService.setTermsFromCustomers(C, H, terms, stamp, { userId: U, name: "Anna Malá" });
+    // The user's name is kept, not the login e-mail the Customer Database sends (TRC-2158).
+    expect(repo.save.mock.calls[0][3]).toMatchObject({ bankAccountsChangedAt: new Date(stamp.at), bankAccountsChangedBy: "Anna Malá", bankAccountsConfirmation: "" });
     expect(repo.save.mock.calls[0][5].payload.summary).toContain("(how the account was confirmed is not recorded)");
 
     repo.save.mockReset();
@@ -385,6 +388,16 @@ describe("Trucking's copy of the Customer Database's terms (Council Outlay 7, st
       bankAccountsConfirmedBy: "Jana",
       bankChangeHoldUntil: "2026-10-31T08:00:00.000Z",
     });
+  });
+});
+
+describe("what a haulier still has open, for the Customer Database's delete (mock test TRC-1496)", () => {
+  it("is counted in the caller's company; an id that is no haulier's has nothing", async () => {
+    repo.openWork.mockResolvedValue({ openTrips: 1, openLegs: 0, unpaidInvoices: 2 });
+    expect(await haulierService.openWork(C, H)).toEqual({ openTrips: 1, openLegs: 0, unpaidInvoices: 2 });
+    expect(repo.openWork).toHaveBeenCalledWith(C, H);
+    expect(await haulierService.openWork(C, "not-an-id")).toEqual({ openTrips: 0, openLegs: 0, unpaidInvoices: 0 });
+    expect(repo.openWork).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -504,6 +517,27 @@ describe("approval with the certificates (Owl Council 3, D17, H5)", () => {
     repo.find.mockResolvedValue({ profile: record(), lanes: [] });
     expect(await haulierService.certificateFile(C, H, "cert-LICENCE")).toMatchObject({ fileName: "LICENCE.pdf", contentType: "application/pdf" });
     await expect(haulierService.certificateFile(C, H, "nope")).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  // Mock test TRC-1414: the manager who prepared the profile approved it themselves.
+  it("is refused to the manager who prepared the profile since its last approval, and said so before they try; a superadmin may", async () => {
+    const M = "00000000-0000-0000-0000-0000000000b1";
+    const OTHER = "00000000-0000-0000-0000-0000000000b2";
+    repo.find.mockResolvedValue({ profile: prepared({ certificates: (record() as Record<string, unknown>).certificates }), lanes: [] });
+    repo.save.mockResolvedValue(record({ version: 5 }));
+    repo.preparationEvents.mockResolvedValue([
+      { kind: "profile_created", byUserId: M, changes: { insuranceValidTo: { before: null, after: "2027-06-30" } }, at: new Date("2026-10-14T08:00:00Z") },
+      { kind: "haulier_certificate_added", byUserId: M, changes: {}, at: new Date("2026-10-14T08:05:00Z") },
+    ]);
+    await expect(haulierService.approve(C, M, "manager", H, 4)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/^You prepared this profile/) });
+    await expect(haulierService.approve(C, M, "admin", H, 4)).rejects.toMatchObject({ code: "failed_precondition" });
+    expect(await haulierService.selfApprovalCheck(C, M, "manager", H)).toMatch(/another manager approves it$/);
+    expect(repo.save).not.toHaveBeenCalled();
+    // Another manager approves it; so may a superadmin who prepared it (a company with one manager is not stuck).
+    expect(await haulierService.selfApprovalCheck(C, OTHER, "manager", H)).toBeNull();
+    await haulierService.approve(C, OTHER, "manager", H, 4);
+    await haulierService.approve(C, M, "superadmin", H, 4);
+    expect(repo.save).toHaveBeenCalledTimes(2);
   });
 
   it("an approval from before certificates were kept asks for the missing ones, without stopping the haulier", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closeMonthState, consignmentInternalAmount, monthLabel, monthOf, monthTotal } from "./internalBilling";
+import { closeMonthState, internalPriceShown, monthLabel, monthOf, monthTotal } from "./internalBilling";
 
 describe("months", () => {
   it("read as words", () => {
@@ -41,13 +41,12 @@ describe("closing a month", () => {
 });
 
 describe("internal price of a consignment", () => {
-  it("sums its charges and adjustments of the month", () => {
-    const charges = [
-      { consignmentId: "c1", amount: 2400, notPriced: false },
-      { consignmentId: "c1", amount: -400, notPriced: false },
-      { consignmentId: "c2", amount: 900, notPriced: false },
-    ];
-    expect(consignmentInternalAmount(charges, "c1")).toEqual({ amount: 2000, notPriced: false });
-    expect(consignmentInternalAmount(charges, "c3")).toBeNull();
+  it("shows the ledger's charges of every month once written, else the price booked from the Internal tariff (TRC-2287, TRC-2908)", () => {
+    // Delivered in November at 0, an exception of 300 charged in December: the server sums every month.
+    expect(internalPriceShown({ bookedCzk: 10_000, charged: { amount: 300, notPriced: false } })).toEqual({ amount: 300, notPriced: false, charged: true });
+    expect(internalPriceShown({ bookedCzk: 10_000, charged: null })).toEqual({ amount: 10_000, notPriced: false, charged: false });
+    expect(internalPriceShown({ bookedCzk: null, charged: { amount: 0, notPriced: true } })).toEqual({ amount: 0, notPriced: true, charged: true });
+    expect(internalPriceShown({ bookedCzk: null, charged: null })).toBeNull();
+    expect(internalPriceShown(null)).toBeNull();
   });
 });

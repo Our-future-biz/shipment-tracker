@@ -123,6 +123,12 @@ describe("validation findings", () => {
     expect(postcodeGaps({ zones: [] })).toEqual([["10000", "79999"]]);
   });
 
+  it("refuses the same surcharge code twice: the calculator would charge both rows (mock-test run system-28)", () => {
+    const toll = (value: number) => ({ code: "TOLL" as const, calc: "PCT" as const, value, min: null, onBasePlusSurcharges: false });
+    expect(messages(input({ surcharges: [toll(10), toll(5)] }))).toEqual(["error: Surcharge TOLL is listed twice: keep one row @ Surcharge TOLL"]);
+    expect(messages(input({ surcharges: [toll(10)] }))).toEqual([]);
+  });
+
   it("warns about a fuel-index surcharge when no fuel index is set", () => {
     const v = input({ surcharges: [{ code: "FUEL", calc: "FUEL_INDEX", value: 0, min: null, onBasePlusSurcharges: false }] });
     expect(messages(v, { fuelMonthCount: 0, activeInput: null })).toEqual(["warning: A surcharge follows the fuel index, but no fuel index month is set: it will be 0 % @ Surcharges"]);

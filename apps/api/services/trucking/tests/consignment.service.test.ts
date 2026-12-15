@@ -432,7 +432,8 @@ describe("create and price sources", () => {
         quote({ roadMargin: { needsApproval: false }, data: { ...data, marginApproval, roadPricing: { ...data.roadPricing, buy: { ...data.roadPricing.buy, total: buy, totalCzk: buy } } } });
       vi.mocked(quotes.salesQuoteGet).mockResolvedValueOnce(low(approval) as never);
       const ok = await consignmentService.create(user, input({ ...asQuote, serviceLevel: null }));
-      expect(ok).toMatchObject({ belowFloor: true, marginApproved: true, marginApproval: { byName: "boss@ourfuture.biz", reason: "Approved on quote QCZ20261010001: Strategic lane" } });
+      // Named by the manager's display name (users mock), not the e-mail the quote keeps (TRC-0426).
+      expect(ok).toMatchObject({ belowFloor: true, marginApproved: true, marginApproval: { byName: "Jana Nováková", reason: "Approved on quote QCZ20261010001: Strategic lane" } });
       expect(ok.needsAttention).not.toContain("Margin below the floor: needs a manager's approval");
       // Worse than approved: asked again.
       store.consignments = [];
@@ -1015,6 +1016,18 @@ describe("update", () => {
     await expect(consignmentService.update(user, c.id, fields({ ...same, load: load({ weightKg: 6000 }) }))).rejects.toMatchObject({ code: "failed_precondition" });
     const d = await consignmentService.update(user, c.id, fields({ delivery: stop({ city: "Brno", postcode: "602 00", notes: "Gate 4", reference: "PO-9" }) }));
     expect(d.delivery).toMatchObject({ notes: "Gate 4", reference: "PO-9", id: "s2" });
+  });
+
+  it("keeps an ADR class stored before the class list was checked, refusing only a new class the ADR does not have", async () => {
+    const doc = { adr: true, adrUn: "0336", adrPackingGroup: "" as const, adrShippingName: "FIREWORKS", adrTunnelCode: "E", adrQuantity: "10 boxes" };
+    const { c } = await seed({ pickedUpAt: new Date(), status: "PICKED_UP", load: load({ ...doc, adrClass: "1.4X" }) });
+    const delivery = stop({ city: "Brno", postcode: "602 00", notes: "Gate 4" });
+    const d = await consignmentService.update(user, c.id, fields({ delivery, load: load({ ...doc, adrClass: "1.4x" }) }));
+    expect(d.delivery).toMatchObject({ notes: "Gate 4" });
+    await expect(consignmentService.update(user, c.id, fields({ delivery, version: row(c.id).version, load: load({ ...doc, adrClass: "1.4Q" }) }))).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: expect.stringContaining("The ADR class must be one of"),
+    });
   });
 
   it("a change after the order was sent clears the haulier's confirmation and asks to send it again (Owl Council 3, R5 · S2)", async () => {

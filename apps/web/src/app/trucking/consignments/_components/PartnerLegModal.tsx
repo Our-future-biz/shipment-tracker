@@ -24,6 +24,8 @@ const AT_HUB = "__hub__";
 interface PartnerLegModalProps {
   c: ConsignmentDetail;
   leg: Leg;
+  /** The goods left our warehouse: only the given partner's price may change (a manager's, with a reason). */
+  priceOnly?: boolean;
   onClose: () => void;
   /** Rejects to keep the dialog open. */
   onSave: (req: LegPartnerRequest) => Promise<unknown>;
@@ -32,7 +34,7 @@ interface PartnerLegModalProps {
 // The partner delivery of an LTL consignment: which partner haulier delivers it, from which of its
 // depots (its Customer Database delivery sites, or it collects at our warehouse — then no line haul)
 // and the price — the partner's buy tariff (scope LTL) per consignment, or agreed with a reason.
-export const PartnerLegModal = ({ c, leg, onClose, onSave }: PartnerLegModalProps) => {
+export const PartnerLegModal = ({ c, leg, priceOnly = false, onClose, onSave }: PartnerLegModalProps) => {
   const { hauliers, isLoading: hauliersLoading, isError: hauliersError, refetch: refetchHauliers } = useHauliers();
   const [haulierId, setHaulierId] = useState<string | null>(leg.haulierCustomerId ?? c.partnerHaulierCustomerId);
   // A partner already set with no depot collects at our warehouse.
@@ -63,7 +65,7 @@ export const PartnerLegModal = ({ c, leg, onClose, onSave }: PartnerLegModalProp
     // Until the hauliers are read a rating is not known: nothing is saved before it can be confirmed (m24).
     ...(hauliersLoading ? ["Wait for the haulier list"] : []),
     ...(hauliersError ? ["Read the haulier list again"] : []),
-    ...(needsConfirmation(pickedRating) && confirmedFor !== haulierId ? ["Confirm the 0-star partner"] : []),
+    ...(!priceOnly && needsConfirmation(pickedRating) && confirmedFor !== haulierId ? ["Confirm the 0-star partner"] : []),
     ...(depot ? [] : ["Pick the depot"]),
     ...priceProblems(price),
     ...(reasonProblem ? [reasonProblem] : []),
@@ -90,6 +92,7 @@ export const PartnerLegModal = ({ c, leg, onClose, onSave }: PartnerLegModalProp
           {TERMS.partnerNetwork}: the partner delivers to {c.delivery.name}, {formatPsc(c.delivery.postcode)} {c.delivery.city}. From a depot other than our warehouse a {TERMS.lineHaul.toLowerCase()} takes the
           goods there first.
         </p>
+        {priceOnly && <Alert type="info" showIcon message="The goods left our warehouse: the partner and its depot stay, only the partner's price can still change." />}
         {leg.buy && (
           <div className={HINT}>
             Now: {formatMoney(leg.buy.total, leg.buy.currency)} ({leg.buy.source === "MANUAL" ? "agreed" : leg.buy.tariffName})
@@ -99,6 +102,7 @@ export const PartnerLegModal = ({ c, leg, onClose, onSave }: PartnerLegModalProp
           <Select
             showSearch
             aria-label="Partner haulier"
+            disabled={priceOnly}
             optionFilterProp="label"
             value={haulierId ?? undefined}
             options={partners.map((h) => ({ value: h.customerId, label: `${pickName(h)}${h.status === "warning" ? " (warning)" : ""}`, rating: h.rating }))}
@@ -110,12 +114,12 @@ export const PartnerLegModal = ({ c, leg, onClose, onSave }: PartnerLegModalProp
           />
         </TruckingField>
         {hauliersError && <HaulierListError onRetry={() => refetchHauliers()} />}
-        <HaulierRatingNote customerId={haulierId} rating={pickedRating} reason={picked?.ratingReason} confirmed={confirmedFor === haulierId} onConfirm={(on) => setConfirmation({ pick: haulierId, confirmedFor: on ? haulierId : null })} />
+        {!priceOnly && <HaulierRatingNote customerId={haulierId} rating={pickedRating} reason={picked?.ratingReason} confirmed={confirmedFor === haulierId} onConfirm={(on) => setConfirmation({ pick: haulierId, confirmedFor: on ? haulierId : null })} />}
         <TruckingField label="Depot" hint="The partner's delivery sites in the Customer Database">
           <Select
             aria-label="Depot"
             loading={sitesLoading}
-            disabled={!haulierId}
+            disabled={!haulierId || priceOnly}
             value={depot ?? undefined}
             placeholder={haulierId && !sitesLoading && !depots.length ? "No delivery site — add one in the Customer Database" : undefined}
             options={[

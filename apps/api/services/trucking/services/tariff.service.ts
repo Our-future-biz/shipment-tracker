@@ -220,7 +220,9 @@ class TariffService {
       t.id,
       {
         validFrom: input.validFrom,
-        validTo: input.validTo,
+        // The column refuses a valid-to before valid-from; the input keeps it, so its error finding is
+        // shown on the draft and blocks activation.
+        validTo: input.validTo !== null && input.validTo < input.validFrom ? null : input.validTo,
         input,
         ...checked,
         serviceLevels: versionLevels(input),
@@ -291,7 +293,8 @@ class TariffService {
     const result = await tariffRepository.activate(
       companyId,
       id,
-      { validFrom, validTo, ...checked, activatedBy: by },
+      // The stored input takes the day it is activated from, so the card and the template agree with the header.
+      { validFrom, validTo, input, ...checked, activatedBy: by },
       {
         kind: "tariff_version_activated",
         customerId: tariff.ownerCustomerId,

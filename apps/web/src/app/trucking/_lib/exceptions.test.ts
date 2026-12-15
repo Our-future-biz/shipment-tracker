@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chargeableWaitingBlocks, claimAgainstState, closeState, decideState, decisionChoices, decisionState, exceptionChip, exceptionDraftProblems, extraChangeProblem, haulierExtraProblem, isExceptionOpen, offersHaulierExtra, waitingText } from "./exceptions";
+import { chargeableWaitingBlocks, claimAgainstState, closeState, decideManagerOnly, decideState, decisionChoices, decisionState, exceptionChip, exceptionDraftProblems, extraChangeProblem, haulierExtraProblem, isExceptionOpen, offersHaulierExtra, waitingText } from "./exceptions";
 
 describe("exception open / closed", () => {
   it("is open until decided and closed", () => {
@@ -43,6 +43,15 @@ describe("exception decisions per role", () => {
     expect(decisionState("CLAIM_HAULIER", 0, true, "broken pallet").reason).toBe("Enter the amount");
     expect(decisionState("CLAIM_HAULIER", 1200, true, "").reason).toBe("Give the reason");
     expect(decisionState("PENDING", 0, true, "x").allowed).toBe(false);
+  });
+});
+
+describe("an exception with an amount, opened by a plain user (review of the fixes)", () => {
+  it("is a manager's to decide: the dialog says so up front instead of a Save the server refuses", () => {
+    expect(decideManagerOnly(false, 800)).toBe("Only a manager can decide an exception with an amount: ask a manager to decide it");
+    expect(decideManagerOnly(false, 0)).toBeNull();
+    expect(decideManagerOnly(false, null)).toBeNull();
+    expect(decideManagerOnly(true, 800)).toBeNull();
   });
 });
 

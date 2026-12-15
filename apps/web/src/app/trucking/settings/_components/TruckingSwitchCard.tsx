@@ -43,14 +43,17 @@ export function TruckingSwitchCard() {
     setFinance(current.finance.map((p) => p.id));
     setEveryone(current.mode === "on" && current.pilot.length === 0);
   }, [current]);
-  const options = useMemo(
-    () =>
-      users
-        .filter((u) => PILOT_ROLES.includes(u.role))
-        .map((u) => ({ value: u.id.toLowerCase(), label: `${u.displayName || u.email} (${u.role})` }))
-        .sort((a, b) => a.label.localeCompare(b.label)),
-    [users],
-  );
+  const options = useMemo(() => {
+    const working = users
+      .filter((u) => PILOT_ROLES.includes(u.role))
+      .map((u) => ({ value: u.id.toLowerCase(), label: `${u.displayName || u.email} (${u.role})` }));
+    // A person still on the list whose role no longer works in Trucking keeps their name, never a bare user id (TRC-0079).
+    const known = new Set(working.map((o) => o.value));
+    const kept = [...(current?.pilot ?? []), ...(current?.finance ?? [])]
+      .filter((p) => !known.has(p.id.toLowerCase()) && known.add(p.id.toLowerCase()))
+      .map((p) => ({ value: p.id.toLowerCase(), label: `${p.name} (no longer can work in Trucking)` }));
+    return [...working, ...kept].sort((a, b) => a.label.localeCompare(b.label));
+  }, [users, current]);
   const handleSave = () =>
     save({
       mode,

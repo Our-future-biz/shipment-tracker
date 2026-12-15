@@ -2,7 +2,7 @@ import log from "encore.dev/log";
 import { customers } from "~encore/clients";
 import { businessDay } from "../../../lib/businessDate";
 import { companyUsersWithRoles } from "../../../lib/companyUsers";
-import { goChecklist, type GoChecklist } from "../lib/goChecklist";
+import { goChecklist, goDay, type GoChecklist } from "../lib/goChecklist";
 import { tariffRepository } from "../repositories/tariff.repository";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { fuelIndexService } from "./fuelIndex.service";
@@ -13,12 +13,12 @@ import { userName } from "../lib/users";
 
 /**
  * Ready for the go (Owl Council 3, step 8): the company's checklist read from what is set up now - the switch and its
- * pilot desk, the hauliers, the price lists valid on the cut-over day, the settings. Read only.
+ * pilot desk, the hauliers, the price lists valid on the cut-over day (today once it has passed), the settings. Read only.
  */
 export async function goChecklistOf(companyId: string, now = new Date()): Promise<GoChecklist> {
   const today = businessDay(now);
   const sw = await truckingSwitchService.get(companyId, now);
-  const day = sw.mode === "on" && sw.cutoverDay ? sw.cutoverDay : today;
+  const day = goDay(sw.mode, sw.cutoverDay, today);
   const [users, hauliers, sell, buy, settings, fuel, linkRuns] = await Promise.all([
     sw.pilot.length || sw.finance.length ? companyUsersWithRoles().catch(() => []) : Promise.resolve([]),
     // Judged for the cut-over day, as the price lists are (Test Council S13-05).

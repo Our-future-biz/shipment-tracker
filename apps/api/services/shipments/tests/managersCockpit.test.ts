@@ -57,6 +57,7 @@ import { handoverFactsOf } from "../lib/managersCockpitHandover";
 import type { TeamFacts, TeamJobFacts } from "../lib/managersCockpitTeam";
 import { attentionFlags, type AttentionFacts } from "../lib/trackingAttention";
 import { freightKindOf } from "../lib/trackingEvents";
+import type { TruckingIssueKind } from "../../trucking/interfaces/interfaces";
 
 // November 2026, the days these tests stand on:
 //   Mon 16 · Tue 17 (a public holiday) · Wed 18 · Thu 19 · Fri 20 · Sat 21 · Sun 22 · Mon 23 · Tue 24 · Wed 25
@@ -2538,7 +2539,14 @@ describe("the warehouse and Trucking", () => {
   const trucking = (over: Partial<OpsCockpitJob> = {}) => job({ tradeDirection: "Domestic", freightMode: "Road Freight", ...over });
   const tagsOf = (c: ReturnType<typeof cockpit>) => [...c.urgent.rows, ...c.attention.rows].map((r) => [r.jobNumber, r.tags.map((t) => t.text)]);
   const record = (ref: string, text: string, urgent = true) => ({ id: `r-${ref}`, ref, lifecycle: "Expected", signals: [{ text, urgent }] });
-  const consignment = (ref: string, text: string, urgent = true) => ({ id: `c-${ref}`, ref, status: "Ordered", pickupDate: "2026-11-17", deliveryDate: null, issues: [{ kind: "not_picked_up" as const, text, urgent, since: null }] });
+  const consignment = (ref: string, text: string, urgent = true, kind: TruckingIssueKind = "not_picked_up") => ({
+    id: `c-${ref}`,
+    ref,
+    status: "Ordered",
+    pickupDate: "2026-11-17",
+    deliveryDate: null,
+    issues: [{ kind, text, urgent, since: null }],
+  });
   const warehouseOf = (shipments: { shipmentId: string; records?: ReturnType<typeof record>[]; updatesWaiting?: number | null; updatesFailed?: number | null }[], notKnown: string[] = []) => ({
     shipments: shipments.map((s) => ({ records: [], updatesWaiting: 0, updatesFailed: 0, ...s })),
     notKnown,
@@ -2637,6 +2645,34 @@ describe("the warehouse and Trucking", () => {
       const all = jobs();
       const c = cockpit(all, { handover: handoverFactsOf(warehouseOf([]), truckingOf(inPlay(...all), ["the company's holidays (POD missing counted on public holidays only)"])) });
       expect(c.urgent.total + c.attention.total).toBe(0);
+    });
+
+    it("gives one tag for one late delivery: Trucking's 'Late: promised …', not the job's 'Planned delivery … passed' too (TRC-2737)", () => {
+      const late = trucking({ plannedDeliveryDate: "2026-11-16" });
+      const other = trucking({ plannedDeliveryDate: "2026-11-16" });
+      const notLate = trucking({ plannedDeliveryDate: "2026-11-16" });
+      const c = cockpit([late, other, notLate], {
+        handover: handoverFactsOf(
+          warehouseOf([]),
+          truckingOf([
+            { shipmentId: late.id, consignments: [consignment("TCZ00032", "Late: promised Mon 16.11., not delivered", true, "late")] },
+            // Trucking speaks for this job's truck, but does not say it is late (its promise moved): the job's own tag stays.
+            { shipmentId: notLate.id, consignments: [{ ...consignment("TCZ00033", ""), issues: [] }] },
+          ]),
+        ),
+      });
+      expect(tagsOf(c)).toEqual([
+        // A job Trucking has nothing of keeps its own.
+        [other.jobNumber, ["Planned delivery 16.11. passed, not delivered"]],
+        [notLate.jobNumber, ["Planned delivery 16.11. passed, not delivered"]],
+        [late.jobNumber, ["Trucking · TCZ00032: Late: promised Mon 16.11., not delivered"]],
+      ]);
+    });
+
+    it("keeps the job's 'Delivery tomorrow, no plate number' on a job Trucking speaks for", () => {
+      const tomorrow = trucking({ plannedDeliveryDate: "2026-11-19", plateNumber: "" });
+      const c = cockpit([tomorrow], { handover: handoverFactsOf(warehouseOf([]), truckingOf([{ shipmentId: tomorrow.id, consignments: [{ ...consignment("TCZ00034", ""), issues: [] }] }])) });
+      expect(tagsOf(c)).toEqual([[tomorrow.jobNumber, ["Delivery tomorrow, no plate number"]]]);
     });
   });
 

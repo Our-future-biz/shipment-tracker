@@ -548,6 +548,24 @@ export function dueDateNote(statedDueDate: string | null, dueDate: string | null
 }
 export const FIGURES_CHANGED = "The expected amounts changed since the invoice was saved (a claim was decided or a price changed): open the invoice and save it again";
 
+/**
+ * The lines of an open invoice whose accepted claims are no longer those it was saved with (mock test TRC-2871): a claim
+ * decided in the job's claims file since. `claims`: target id → accepted, in the price's currency, as read now; a line
+ * priced in EUR on a CZK invoice turns it at the line's own rate, as the save did. Approve refuses such an invoice
+ * (FIGURES_CHANGED); this says so on the invoice before anyone tries.
+ */
+export function claimsDecidedSince(
+  lines: { targetId: string; targetRef: string; claimed: number; rate?: number | null }[],
+  claims: Map<string, { accepted: number }>,
+): string | null {
+  const moved = lines.filter((l) => {
+    const accepted = Math.round((claims.get(l.targetId)?.accepted ?? 0) * 100) / 100;
+    return cents(l.rate ? accepted * l.rate : accepted) !== cents(l.claimed);
+  });
+  if (!moved.length) return null;
+  return `${moved.map((l) => l.targetRef).join(", ")}: a claim was decided since the invoice was saved, so the expected amount changed: press Check again before it is approved`;
+}
+
 /** The expected and claimed amounts a line was saved with, against those worked out now. */
 export function figuresChanged(
   saved: { targetId: string; expected: number; claimed: number }[],

@@ -20,6 +20,7 @@ import {
   emptyConsignmentForm,
   formFromQuote,
   formFromShipment,
+  internalDepartmentOf,
   missingSellListNote,
   toCreateRequest,
   type ConsignmentForm,
@@ -53,11 +54,14 @@ export const ConsignmentCreateModal = ({ shipment, onClose, onCreated }: Consign
   // the screen, so it never stands under an order it no longer describes (User Council T2).
   const [refusal, setRefusal] = useState<{ form: ConsignmentForm; text: string } | null>(null);
   const shownRefusal = refusal && refusal.form === form ? refusal.text : null;
-  const problems = useMemo(() => consignmentFormProblems(form), [form]);
   // A tariff price with no sell list is said at once, not first on Create (mock council S6-5); the
   // Trucking page has the tariffs read already, so this is no extra call there.
   const { tariffs, isLoading: tariffsLoading, isError: tariffsError } = useTariffs();
-  const sellListNote = missingSellListNote(form, tariffsLoading || tariffsError ? null : tariffs);
+  // A job of another department is priced from the Internal tariff: no sell price is asked (D20).
+  const internalDepartment = form.source === "job" ? internalDepartmentOf(pickedShipment?.department) : null;
+  // The hidden sell price of another department's job is not checked (nor sent: toCreateRequest).
+  const problems = useMemo(() => consignmentFormProblems(form, { internal: internalDepartment !== null }), [form, internalDepartment]);
+  const sellListNote = internalDepartment === null ? missingSellListNote(form, tariffsLoading || tariffsError ? null : tariffs) : null;
 
   // Only the latest pick fills the form: a slow answer for an earlier pick is dropped.
   const pickSeq = useRef(0);
@@ -129,7 +133,7 @@ export const ConsignmentCreateModal = ({ shipment, onClose, onCreated }: Consign
   const handleCreate = async () => {
     setRefusal(null);
     try {
-      const res = await create(toCreateRequest(form));
+      const res = await create(toCreateRequest(form, internalDepartment !== null));
       const c = res.consignment;
       if (c.belowFloor && !c.marginApproved) toast.warning(`${c.ref} saved below the margin floor — a manager must approve it before the transport order goes out`);
       else toast.success(`${c.ref} booked on job ${c.jobNumber}`);
@@ -189,7 +193,7 @@ export const ConsignmentCreateModal = ({ shipment, onClose, onCreated }: Consign
             )}
             {sellListNote && <Alert type="info" showIcon message={sellListNote} />}
             <div className={prefilling ? "pointer-events-none opacity-60" : undefined}>
-              <ConsignmentFormFields form={form} onChange={setForm} />
+              <ConsignmentFormFields form={form} onChange={setForm} internalDepartment={internalDepartment} />
             </div>
           </>
         )}

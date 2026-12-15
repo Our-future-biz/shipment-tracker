@@ -156,7 +156,7 @@ export const stampOf = (stamps: Stamps, kind: StampKind) => stamps[kind] ?? null
 
 /** The lifecycle as the shared strip draws it (the Warehouse's LifecycleStrip): every step, done or not, with its time. */
 export function consignmentLifecycle(
-  c: Pick<ConsignmentDetail, "status" | "createdAt" | "stamps" | "tripId" | "podReceivedAt"> & Partial<Pick<ConsignmentDetail, "scope" | "gateInAt" | "legs">>,
+  c: Pick<ConsignmentDetail, "status" | "createdAt" | "stamps" | "tripId" | "podReceivedAt"> & Partial<Pick<ConsignmentDetail, "scope" | "gateInAt" | "legs" | "lastTripId">>,
   trip?: Pick<TripDetail, "transportOrder"> | null,
 ): interfaces.GatePositionLifecycle {
   const rank = statusRank(c.status);
@@ -176,9 +176,12 @@ export function consignmentLifecycle(
     POD_RECEIVED: stampOf(c.stamps, "podReceived")?.at ?? c.podReceivedAt,
     READY_TO_BILL: null,
   };
-  const steps = flow.map((stage) => {
-    // A cancelled consignment keeps what it reached: its stamps, and a trip it still had.
-    const done = rank >= 0 ? statusRank(stage) <= rank : stage === "BOOKED" || (stage === "PLANNED" && !!c.tripId) || !!reachedAt[stage];
+  // A cancelled consignment keeps what it reached: its stamps, and the trip it still had (or was cancelled with) - and
+  // every step before the furthest one reached.
+  const reached = (stage: (typeof flow)[number]) => stage === "BOOKED" || (stage === "PLANNED" && (!!c.tripId || !!c.lastTripId)) || !!reachedAt[stage];
+  const furthest = rank >= 0 ? -1 : Math.max(...flow.map((stage, i) => (reached(stage) ? i : -1)));
+  const steps = flow.map((stage, i) => {
+    const done = rank >= 0 ? statusRank(stage) <= rank : i <= furthest;
     return { stage, label: CONSIGNMENT_STATUS_CHIP[stage].label, at: done ? reachedAt[stage] : null, done };
   });
   return {
@@ -369,7 +372,9 @@ export function consignmentActions(
     editLimited: pickedUp,
     planTrip: cancelled ? no("The consignment is cancelled") : c.status !== "BOOKED" || (c.tripId && liveTrip) ? no("Already on a trip") : yes,
     printOrder: order,
-    sendOrder: order.allowed && rank > statusRank("CONFIRMED") ? no("Already picked up") : order,
+    // After the pick-up only an order that changed (Return to sender, a new delivery place) goes out again;
+    // the server keeps the haulier's confirmation on that send.
+    sendOrder: order.allowed && rank > statusRank("CONFIRMED") && !orderChanged ? no("Already picked up") : order,
     recordConfirmation: cancelled ? no("The consignment is cancelled") : recordConfirmation,
     pickedUp: cancelled ? no("The consignment is cancelled") : pickedUpState,
     delivered: cancelled ? no("The consignment is cancelled") : delivered,
@@ -407,6 +412,8 @@ function ltlActions(c: Pick<ConsignmentDetail, "status" | "belowFloor" | "margin
 
   let cancel = yes;
   if (cancelled) cancel = no("Already cancelled");
+  // At our warehouse ranks after Picked up, but goods the customer brought in were never picked up.
+  else if (c.status === "AT_HUB") cancel = no("At our warehouse — it can no longer be cancelled");
   else if (pickedUp) cancel = no("Picked up — it can no longer be cancelled");
   else if (!c.permissions.canCancel) cancel = no("At our warehouse — it can no longer be cancelled");
 

@@ -23,7 +23,7 @@ vi.mock("../services/fuelIndex.service", () => ({ fuelIndexService: fuel }));
 vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "") }));
 
 import { customers, fx, holidays } from "~encore/clients";
-import { rateService } from "../services/rate.service";
+import { NOT_ADR_CAPABLE, rateService } from "../services/rate.service";
 import { DEFAULT_SETTINGS } from "../lib/settingsRules";
 import type { PricedSide, RateRequest, TariffVersionInput, Unpriced } from "../interfaces/interfaces";
 import { vettedOf } from "../lib/haulierRules";
@@ -186,6 +186,20 @@ describe("rate calculator", () => {
     expect(fx.fxResolve).toHaveBeenCalledWith({ currency: "EUR", date: "2026-10-15" });
   });
 
+  it("for dangerous goods on FTL offers only the hauliers approved as ADR-capable, listing the others with why (mock-test run system-28)", async () => {
+    hauliers.findMany.mockResolvedValue([profile(H1, { adrCapable: true }), profile(H2), profile(H3, { blocked: true, blockReason: "Late twice" })]);
+    const adr = { ...request().extras, adr: true };
+    const [ftl] = (await rateService.rate(C, request({ scope: "FTL", extras: adr }))).results;
+    expect(ftl.buy.map((b) => b.ownerName)).toEqual(["Alfa"]);
+    expect(ftl.excluded.find((x) => x.customerId === H2)?.issues[0]).toEqual({ code: "not_approved", severity: "block", message: NOT_ADR_CAPABLE });
+    expect(ftl.excluded.map((x) => x.name)).toEqual(["Bravo", "Cyril"]);
+    // Goods that are not dangerous, and groupage (which warns about ADR, never blocks), keep every usable haulier.
+    const [plain] = (await rateService.rate(C, request({ scope: "FTL" }))).results;
+    expect(plain.buy.map((b) => b.ownerName)).toEqual(["Bravo", "Alfa"]);
+    const [ltl] = (await rateService.rate(C, request({ extras: adr }))).results;
+    expect(ltl.buy.map((b) => b.ownerName)).toEqual(["Bravo", "Alfa"]);
+  });
+
   it("never offers a haulier the sanctions screening found (Owl Council 3, C7)", async () => {
     vi.mocked(customers._internalScreeningOf).mockResolvedValueOnce({
       parties: [
@@ -339,5 +353,31 @@ describe("rate calculator", () => {
     const res = await rateService.rate(C, request());
     expect(res.request).toMatchObject({ fromPostcode: "11000", toPostcode: "60200" });
     expect(res.ratedAt).toBe("2026-10-15T10:00:00.000Z");
+  });
+});
+
+describe("minor fixes of the system-28 mock-test run", () => {
+  it("stops pinning a haulier whose approved preferred lane was removed or changed since (TRC-1841)", async () => {
+    const alfa = profile(H1, {}, [lane]);
+    hauliers.findMany.mockResolvedValue([{ ...alfa, lanes: [] }, profile(H2)]);
+    const [removed] = (await rateService.rate(C, request())).results;
+    expect(removed.buy.map((b) => [b.ownerName, b.preferred])).toEqual([["Bravo", false], ["Alfa", false]]);
+    // Changed to another lane: the old one no longer counts, the new one waits for a manager.
+    hauliers.findMany.mockResolvedValue([{ ...alfa, lanes: [{ ...lane, destPostcodeFrom: "70000", destPostcodeTo: "79999" }] }, profile(H2)]);
+    const [changed] = (await rateService.rate(C, request())).results;
+    expect(changed.buy[0]).toMatchObject({ ownerName: "Bravo", preferred: false });
+    // Only its note changed: still the approved lane.
+    hauliers.findMany.mockResolvedValue([{ ...alfa, lanes: [{ ...lane, note: "Mondays" }] }, profile(H2)]);
+    const [noted] = (await rateService.rate(C, request())).results;
+    expect(noted.buy[0]).toMatchObject({ ownerName: "Alfa", preferred: true });
+  });
+
+  it("never prices a service level switched off in Settings for the calculator or Sales, even when named (TRC-1900)", async () => {
+    const levels = DEFAULT_SETTINGS.serviceLevels.map((l) => (l.code === "D1" ? { ...l, active: false } : l));
+    settings.get.mockResolvedValue({ ...DEFAULT_SETTINGS, serviceLevels: levels, version: 0, updatedAt: null, updatedBy: null });
+    expect((await rateService.rateOffered(C, request({ serviceLevels: ["D1"] }))).results).toEqual([]);
+    expect((await rateService.rateOffered(C, request({ serviceLevels: null }))).results.map((r) => r.serviceLevel)).not.toContain("D1");
+    // A consignment booked on it before it was switched off is still rated (planning, billing).
+    expect((await rateService.rate(C, request({ serviceLevels: ["D1"] }))).results.map((r) => r.serviceLevel)).toEqual(["D1"]);
   });
 });

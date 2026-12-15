@@ -647,16 +647,16 @@ export const HaulierInvoiceView = ({ invoiceId }: HaulierInvoiceViewProps) => {
       )}
       {dialog === "unpay" && (
         <TruckingTextModal
-          title={`Take back the payment of ${inv.invoiceNumber}`}
-          hint="For a payment noted by mistake. The invoice stays approved; the reason is kept."
+          title={`Take back the ${credit ? "settlement" : "payment"} of ${inv.invoiceNumber}`}
+          hint={credit ? "For a settlement noted by mistake. The credit note stays approved; the reason is kept." : "For a payment noted by mistake. The invoice stays approved; the reason is kept."}
           placeholder="Reason (required)"
           okText="Take it back"
           danger
           onClose={() => setDialog(null)}
           onSubmit={(reason) =>
             markUnpaid(reason)
-              .then(() => toast.success(`${inv.invoiceNumber}: payment taken back`))
-              .catch(fail("Could not take the payment back"))
+              .then(() => toast.success(`${inv.invoiceNumber}: ${credit ? "settlement" : "payment"} taken back`))
+              .catch(fail(`Could not take the ${credit ? "settlement" : "payment"} back`))
           }
         />
       )}

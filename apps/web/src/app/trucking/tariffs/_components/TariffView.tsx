@@ -11,7 +11,7 @@ import { CountChip, SectionCard } from "@/components/SectionCard";
 import { apiErrorMessage, isNotFound } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useToast } from "@/lib/toast";
-import { fetchTariffTemplate, useTariff, useTruckingSettings, type TariffDetail, type TariffUpdate, type TariffVersionSummary } from "@/hooks/useTrucking";
+import { fetchTariffTemplate, useTariff, useTruckingSettings, type TariffDetail, type TariffVersionSummary } from "@/hooks/useTrucking";
 import { useUnsavedGuard } from "@/app/warehouse-concept/_lib/useUnsavedGuard";
 import { HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { TERMS } from "../../_lib/glossary";
@@ -23,14 +23,10 @@ import { TariffDownloadButton } from "./TariffDownloadButton";
 import { TariffVersionsTable } from "./TariffVersionsTable";
 import { BackLink } from "@/components/BackLink";
 import { sentence } from "../../_lib/format";
+import { tariffHeaderChanges, type TariffHeaderDraft } from "../../_lib/tariffHeader";
 import { SUPPLIER_NOT_IN_USE } from "@/lib/supplierStatus";
 
-/** What the header form edits; the discount may be empty while typing (the save checks it). */
-interface TariffDraft {
-  name: string;
-  discountPercent: number | null;
-  zoneBy: NonNullable<TariffUpdate["zoneBy"]>;
-}
+type TariffDraft = TariffHeaderDraft;
 
 const draftOf = (t: TariffDetail): TariffDraft => ({ name: t.name, discountPercent: t.discountPercent, zoneBy: t.zoneBy });
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -54,6 +50,8 @@ export const TariffView = ({ tariffId }: TariffViewProps) => {
   const { tariff, isLoading, error, save, isSaving, activate, isActivating, discard, isDiscarding } = useTariff(tariffId);
   const { settings } = useTruckingSettings();
   const [draft, setDraft] = useState<TariffDraft | null>(null);
+  // The tariff the draft was taken from: a save sends only what was changed since (TRC-1713).
+  const [base, setBase] = useState<TariffDraft | null>(null);
   const [activating, setActivating] = useState<TariffVersionSummary | null>(null);
   const [discarding, setDiscarding] = useState<TariffVersionSummary | null>(null);
 
@@ -61,7 +59,10 @@ export const TariffView = ({ tariffId }: TariffViewProps) => {
   const [seen, setSeen] = useState<TariffDetail | null>(null);
   if (tariff && tariff !== seen) {
     setSeen(tariff);
-    if (!draft || !seen || same(draft, draftOf(seen))) setDraft(draftOf(tariff));
+    if (!draft || !seen || same(draft, draftOf(seen))) {
+      setDraft(draftOf(tariff));
+      setBase(draftOf(tariff));
+    }
   }
   const dirty = !!draft && !!tariff && !same(draft, draftOf(tariff));
   useUnsavedGuard(dirty, "trucking-tariff");
@@ -102,10 +103,9 @@ export const TariffView = ({ tariffId }: TariffViewProps) => {
 
   const handleSave = async () => {
     try {
-      const req: TariffUpdate = { name: draft.name.trim(), zoneBy: draft.zoneBy };
-      if (isDiscount && draft.discountPercent != null) req.discountPercent = draft.discountPercent;
-      const res = await save(req);
+      const res = await save(tariffHeaderChanges(draft, base ?? draftOf(tariff), isDiscount));
       setDraft(draftOf(res.tariff));
+      setBase(draftOf(res.tariff));
       toast.success("Tariff saved");
     } catch (e) {
       toast.error(`Could not save the tariff: ${apiErrorMessage(e)}`);

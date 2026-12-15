@@ -21,6 +21,8 @@ import { HaulierFilterBubbles } from "./HaulierFilterBubbles";
 import { HaulierQuickChips } from "./HaulierQuickChips";
 import { HaulierStatusChip } from "./HaulierStatusChip";
 import { LOADING_TEXT, byText } from "../_lib/format";
+import { managerOnlyReason } from "../_lib/roles";
+import { useAuth } from "@/lib/auth/AuthContext";
 
 const HAULIER_ROLE: interfaces.CustomerRole[] = ["haulier"];
 const STATUSES: HaulierStatus[] = ["blocked", "warning", "ok"];
@@ -90,7 +92,7 @@ const buildColumns = (vehicleLabel: (code: string) => string): AppGridColumn<Hau
     title: "Licence valid to",
     text: (h) => formatDate(h.licenceValidTo),
     sorter: (a, b) => byDate(a.licenceValidTo, b.licenceValidTo),
-    render: (_, h) => formatDate(h.licenceValidTo) || (h.hasProfile ? <span className="text-slate-500">No end date</span> : <span className={EMPTY}>—</span>),
+    render: (_, h) => formatDate(h.licenceValidTo) || (h.licenceUnlimited ? <span className="text-slate-500">No end date</span> : <span className={EMPTY}>—</span>),
   },
   { key: "adr", title: "ADR", text: (h) => (h.adrCapable ? "Yes" : "No"), filterOptions: ["Yes", "No"], render: (_, h) => (h.adrCapable ? "Yes" : <span className="text-slate-500">No</span>) },
   { key: "vehicles", title: "Vehicle types", text: (h) => h.vehicleTypes.map(vehicleLabel).join(", ") },
@@ -104,6 +106,9 @@ export const TruckingHauliersTab = () => {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  // The server lets only a manager add a supplier (assertMayGiveRoles), so a plain user is told why up front.
+  const addReason = managerOnlyReason(user, "add a haulier");
   const { hauliers, isLoading } = useHauliers();
   const { settings } = useTruckingSettings();
   // Only the create call: the dialog needs no customer list.
@@ -166,9 +171,10 @@ export const TruckingHauliersTab = () => {
         emptyText={isLoading ? LOADING_TEXT : hauliers.length ? "No hauliers match this filter." : "No hauliers yet. Add one, or give a company the Haulier role in the Customer Database."}
         resetKey={`${activeStatus ?? ""}|${activeChip?.id ?? ""}`}
         actions={
-          <Tooltip title="Adds a company to the Customer Database with the Haulier role. A company already there gets the Haulier role in the CRM card of its Customer Database page.">
+          <Tooltip title={addReason || "Adds a company to the Customer Database with the Haulier role. A company already there gets the Haulier role in the CRM card of its Customer Database page."}>
             <button
               type="button"
+              disabled={!!addReason}
               onClick={() => setAddOpen(true)}
               className={BTN_PRIMARY}
             >

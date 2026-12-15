@@ -7,7 +7,7 @@ import { useToast } from "@/lib/toast";
 import { useTruckingSettings } from "@/hooks/useTrucking";
 import { useTrip, type TripDetail, type TripUpdate } from "@/hooks/useTruckingConsignments";
 import { TERMS } from "../../_lib/glossary";
-import { TRIP_CONFLICT_TEXT, followRecord, isVersionConflict, type HeldDraft } from "../../_lib/saveConflict";
+import { TRIP_CONFLICT_TEXT, followRecord, isVersionConflict, reloadedRecord, type HeldDraft } from "../../_lib/saveConflict";
 import { TruckingField } from "../../_components/TruckingField";
 import { limitCzechPhone } from "@/lib/phone";
 
@@ -63,7 +63,8 @@ export const TripVehicleForm = ({ trip, readOnly }: TripVehicleFormProps) => {
   const handleReload = async () => {
     const res = await reload();
     if (!res.data) return;
-    setHeld(heldOf(res.data.trip));
+    // What was typed stays when the newer trip changed no vehicle field (Save again then goes through).
+    setHeld(reloadedRecord(held, heldOf(trip), heldOf(res.data.trip)));
     setConflict(false);
   };
   const handleDiscard = () => {

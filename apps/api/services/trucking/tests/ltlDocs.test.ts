@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
-import { capacityText, labelDocs, ltlTransportOrderDoc, manifestDoc, type DocConsignment, type DocLeg } from "../lib/ltlDocs";
+import { capacityText, depotStop, labelDocs, ltlTransportOrderDoc, manifestDoc, type DocConsignment, type DocLeg } from "../lib/ltlDocs";
 import { partnerLegCosts, tripJobCosts } from "../lib/truckingLinks";
 import { capacityOf, tripFill } from "../lib/ltlRules";
 import { DEFAULT_VEHICLE_TYPES } from "../lib/settingsRules";
@@ -72,8 +72,10 @@ describe("LTL documents", () => {
       legs: [{ kind: "LINEHAUL", toText: "Gama depot, 702 00 Ostrava", toPostcode: "70200", consignment: consignment("TCZ2026000003") }],
     });
     expect(lh.tripKindLabel).toBe("Linková přeprava");
-    expect(lh.to?.name).toBe("Gama depot, 702 00 Ostrava");
+    // The name without the address, which is printed once (mock-test run system-28).
+    expect(lh.to?.name).toBe("Gama depot");
     expect(lh.to?.postcode).toBe("702 00");
+    expect(lh.to?.city).toBe("Ostrava");
   });
 
   it("labels: one per piece with n / N, or one per consignment", () => {
@@ -151,5 +153,39 @@ describe("costs of LTL trips and partner deliveries", () => {
     const p = partnerLegCosts({ id: "leg-1", buy }, "TCZ2026000001", { id: "h2", name: "Gama" });
     expect(p.sourceRef).toBe("trucking:leg:leg-1");
     expect(p.buying[0]).toMatchObject({ description: "TCZ2026000001 partner delivery · Agreed price", amount: 450, vendor: "Gama", haulierId: "h2" });
+  });
+});
+
+describe("a line haul's depot stop (mock-test run system-28)", () => {
+  it("prints the depot's street from its site, and its name without the address", () => {
+    expect(depotStop("Gama Trans Ostrava hub, 702 00 Ostrava", "70200", { street: "Depotní 7", postcode: "70200", city: "Ostrava" })).toMatchObject({
+      name: "Gama Trans Ostrava hub",
+      street: "Depotní 7",
+      postcode: "70200",
+      city: "Ostrava",
+    });
+  });
+
+  it("keeps the leg's place when the site cannot be read or has moved since", () => {
+    expect(depotStop("Gama depot, 702 00 Ostrava", "70200")).toMatchObject({ name: "Gama depot", street: "", city: "Ostrava" });
+    expect(depotStop("Gama depot, 702 00 Ostrava", "70200", { street: "Nová 1", postcode: "60200", city: "Brno" })).toMatchObject({ street: "", postcode: "70200", city: "Ostrava" });
+  });
+
+  it("shows the street on a line haul's transport order stop", () => {
+    const doc = ltlTransportOrderDoc({
+      language: "en",
+      issuedAt: new Date("2026-10-15T08:00:00Z"),
+      ourCompany: EMPTY_PARTY,
+      haulier: EMPTY_PARTY,
+      paymentDays: 30,
+      trip: { ...trip, kind: "LINEHAUL" },
+      vehicle: null,
+      hub,
+      legs: [{ kind: "LINEHAUL", toText: "Gama depot, 702 00 Ostrava", toPostcode: "70200", depot: { street: "Depotní 7", postcode: "70200", city: "Ostrava" }, consignment: consignment("TCZ2026000003") }],
+      pickupPin: null,
+      podLink: null,
+    });
+    expect(doc.stops[0]).toMatchObject({ name: "Gama depot", street: "Depotní 7", city: "Ostrava" });
+    expect(doc.delivery).toMatchObject({ name: "Gama depot", street: "Depotní 7" });
   });
 });

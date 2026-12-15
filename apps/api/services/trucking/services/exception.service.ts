@@ -464,6 +464,8 @@ class ExceptionService {
   async addPhoto(actor: Actor, id: string, input: { fileName: unknown; fileBase64: unknown }): Promise<DeliveryException> {
     const companyId = actor.companyID;
     const e = await this.load(companyId, id);
+    // As the page has it: a closed exception takes no more photos (a close in between changes its version: conflict).
+    if (e.closedAt) throw APIError.failedPrecondition("The exception is closed");
     const file = checkUpload(input.fileName, input.fileBase64, true);
     const by = await userName(actor.userID);
     const key = await storeFile(companyId, e.consignmentId, file);

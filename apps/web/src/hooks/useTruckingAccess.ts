@@ -22,7 +22,7 @@ export const isTruckingClosed = (err: unknown): boolean => !!err && typeof err =
  * pilot person of a company a superadmin switched on, from its cut-over day. Asked once and kept a while; "no"
  * while it loads or when it can't be read, so nothing of Trucking shows by mistake.
  */
-export function useTruckingAccess(): { allowed: boolean; open: boolean; cutoverDay: string; isLoading: boolean } {
+export function useTruckingAccess(): { allowed: boolean; open: boolean; cutoverDay: string; isLoading: boolean; isError: boolean } {
   const { user } = useAuth();
   const query = useQuery({
     queryKey: TRUCKING_ACCESS_KEY,
@@ -40,6 +40,8 @@ export function useTruckingAccess(): { allowed: boolean; open: boolean; cutoverD
     open: query.data?.open ?? false,
     cutoverDay: query.data?.cutoverDay ?? "",
     isLoading: !superadmin && !!user && query.isLoading,
+    // The switch could not be read: nothing is known of it, so a screen says nothing about it being closed.
+    isError: !superadmin && query.isError,
   };
 }
 

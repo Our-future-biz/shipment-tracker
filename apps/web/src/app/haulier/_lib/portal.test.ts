@@ -100,7 +100,12 @@ describe("Loaded waits for the Confirm, and for the new order after a change (Te
     expect(stampProblem(awaiting, "LOADED", at)?.en).toBe("Confirm the order first.");
     expect(stampProblem(confirmed, "LOADED", at)).toBeNull();
     expect(stampProblem({ ...confirmed, orderChanged: true }, "LOADED", at)?.en).toMatch(/This order was changed/);
-    // Departed and Arrived keep their own rules.
-    expect(stampProblem(awaiting, "DEPARTED", at)).toBeNull();
+  });
+
+  it("Departed waits for the Confirm and the new order too; Arrived for the departure (mock-test run system-28)", () => {
+    expect(stampProblem(awaiting, "DEPARTED", at)?.en).toBe("Confirm the order first.");
+    expect(stampProblem({ ...confirmed, orderChanged: true }, "DEPARTED", at)?.en).toMatch(/This order was changed/);
+    expect(stampProblem(confirmed, "DEPARTED", at)).toBeNull();
+    expect(stampProblem(confirmed, "ARRIVED", at)?.en).toBe("Stamp the departure first.");
   });
 });

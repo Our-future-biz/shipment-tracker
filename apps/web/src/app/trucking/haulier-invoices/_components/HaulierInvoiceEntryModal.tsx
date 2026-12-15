@@ -9,6 +9,8 @@ import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
 import { formatFileSize } from "@/lib/files";
 import { useHaulier, useHauliers } from "@/hooks/useTrucking";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { bankHoldWarnings } from "../../_lib/bankHold";
 import { EMPTY, HINT, REF } from "@/styles/ui";
 import { HaulierOptionLabel } from "../../_components/HaulierOptionLabel";
 import { useInvoiceCandidates, type HaulierInvoiceCreate, type InvoiceCandidate } from "@/hooks/useTruckingMoney";
@@ -64,6 +66,7 @@ interface HaulierInvoiceEntryModalProps {
 // Our due date counts the haulier's agreed days from the day we received the invoice (D12).
 export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEntryModalProps) => {
   const { hauliers } = useHauliers();
+  const { user } = useAuth();
   const [haulierId, setHaulierId] = useState<string | null>(null);
   const { targets, isLoading: candidatesLoading, isError: candidatesError } = useInvoiceCandidates(haulierId);
   const { haulier } = useHaulier(haulierId ?? "", { enabled: !!haulierId });
@@ -99,7 +102,11 @@ export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEn
   const typedAll = lines.length > 0 && lines.every((l) => l.invoiced != null) && header.totalNet != null;
   const paymentDays = haulier?.profile.paymentDays ?? null;
   const payBy = ourDueDay(receivedOn, paymentDays);
-  const warnings = paperWarnings({ hasFile: !!file, duzp, dic: haulier?.dic ?? "", currency: header.currency, totalGross: header.totalGross });
+  // The bank-account hold is said before the save too, as the server will hold the invoice for it (TRC-2795).
+  const warnings = [
+    ...paperWarnings({ hasFile: !!file, duzp, dic: haulier?.dic ?? "", currency: header.currency, totalGross: header.totalGross }),
+    ...bankHoldWarnings(haulier?.profile, user?.id, Date.now()),
+  ];
   const fileProblem = file ? uploadProblem(file, { imagesAndPdfOnly: true }) : null;
   const problems = [...entryProblems(haulierId, effectiveHeader, lines), ...(fileProblem ? [fileProblem] : [])];
   // By the identity the server will read (Review 3, minor 4): the one the haulier was approved with when today's would switch the register's rules off.

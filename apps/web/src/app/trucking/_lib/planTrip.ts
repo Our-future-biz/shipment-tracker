@@ -18,6 +18,14 @@ export function blockedLeftOut<H extends Haulier>(hauliers: readonly H[], listed
   return hauliers.filter((h) => h.status === "blocked" && !apart.has(h.customerId)).sort((a, b) => a.companyName.localeCompare(b.companyName, "cs"));
 }
 
+/**
+ * The hauliers the agreed-price picker offers: not blocked and, for dangerous goods, approved as
+ * ADR-capable - Plan trip refuses any other on the server (mock-test run system-28).
+ */
+export function offeredForLoad<H extends Pick<interfaces.HaulierListItem, "status" | "adrCapable">>(hauliers: readonly H[], adr: boolean): H[] {
+  return hauliers.filter((h) => h.status !== "blocked" && (!adr || h.adrCapable));
+}
+
 type VehicleType = Pick<interfaces.VehicleTypeSetting, "code" | "label">;
 
 /** A vehicle type to pick, or a heading over some (antd Select's option groups). */

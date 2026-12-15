@@ -4,6 +4,7 @@ import { customers } from "~encore/clients";
 import { checkUpload } from "../lib/truckingFiles";
 import { servedFileType } from "../../../lib/fileType";
 import { haulierRepository, type StoredProfile } from "../repositories/haulier.repository";
+import type { HaulierOpenWorkCounts } from "../repositories/haulierOpenWork.repository";
 import { portalRepository } from "../repositories/portal.repository";
 import type {
   FileDownload,
@@ -23,7 +24,9 @@ import { isUuid } from "../../../lib/uuid";
 import {
   approvalIssues,
   approvalRefusal,
+  haulierPreparers,
   renewalRefusal,
+  selfApprovalRefusal,
   bankConfirmationNote,
   CERTIFICATE_LABELS,
   LEGACY_APPROVER,
@@ -296,8 +299,10 @@ class HaulierService {
         city: h.city,
         hasProfile: !!profile,
         ...assess(profile, day, screenings.get(h.id)),
-        insuranceValidTo: approved?.insuranceValidTo ?? null,
-        licenceValidTo: approved && !approved.licenceUnlimited ? approved.licenceValidTo : null,
+        // A cleared cover or licence counts as none (vettedProfile), so its old end date is not listed beside it.
+        insuranceValidTo: approved?.insuranceLimit == null ? null : approved.insuranceValidTo,
+        licenceValidTo: approved?.licenceNo && !approved.licenceUnlimited ? approved.licenceValidTo : null,
+        licenceUnlimited: !!approved?.licenceNo && approved.licenceUnlimited,
         adrCapable: approved?.adrCapable ?? false,
         vehicleTypes: profile?.vehicleTypes ?? [],
         preferredLaneCount: stored?.laneCount ?? 0,
@@ -368,11 +373,13 @@ class HaulierService {
       const stampKnown = !bankChange || cur.bankAccountsChangedAt === new Date(bankChange.at).toISOString();
       if (stored && !Object.keys(changes).length && stampKnown) return;
       const { preferredLanes: _lanes, ...values } = next;
+      // The user's name, as the rest of Trucking shows people; the Customer Database keeps the login e-mail (TRC-2158).
+      const changedBy = !bankChange?.byUserId ? "" : bankChange.byUserId === by.userId ? by.name : await userName(bankChange.byUserId);
       const stamp = bankChange
         ? {
             bankAccountsChangedAt: new Date(bankChange.at),
             bankAccountsChangedByUserId: bankChange.byUserId,
-            bankAccountsChangedBy: bankChange.by || null,
+            bankAccountsChangedBy: changedBy || bankChange.by || null,
             bankAccountsConfirmation: bankChange.how.trim(),
             bankAccountsConfirmedBy: bankChange.confirmedBy.trim(),
           }
@@ -408,6 +415,18 @@ class HaulierService {
   async termsList(companyId: string): Promise<(HaulierTerms & { customerId: string; bankAccountsChange: BankAccountsChange | null })[]> {
     const profiles = await haulierRepository.listWithLaneCounts(companyId);
     return profiles.map(({ profile: r }) => ({ customerId: r.customerId, ...storedTerms(r) }));
+  }
+
+  /**
+   * What the haulier still has open here - trips not done, partner deliveries not done, invoices not paid - for the
+   * Customer Database, which does not delete it meanwhile (mock test TRC-1496). All 0 when the company has nothing in Trucking.
+   */
+  async openWork(companyId: string, customerId: string): Promise<HaulierOpenWorkCounts> {
+    if (!isUuid(customerId)) return { openTrips: 0, openLegs: 0, unpaidInvoices: 0 };
+    // Loaded here, not at the top: only the Customer Database's delete check needs it, and the many
+    // test suites that stand in for haulier.repository then need no stand-in for this read too.
+    const { haulierOpenWorkRepository } = await import("../repositories/haulierOpenWork.repository");
+    return haulierOpenWorkRepository.openWork(companyId, customerId);
   }
 
   // ---- approval with the certificates (Owl Council 3, D17, H5) --------------------------------------
@@ -481,6 +500,9 @@ class HaulierService {
     const cur = toProfile(stored);
     const refusal = approvalRefusal(cur);
     if (refusal) throw APIError.failedPrecondition(refusal);
+    // Four eyes: who prepared the profile since its last approval does not approve it (a superadmin may).
+    const own = selfApprovalRefusal(role, userId, await this.preparers(companyId, customerId, stored));
+    if (own) throw APIError.failedPrecondition(own);
     // A changed insurance, licence or ADR is approved on its NEW certificate (Test Council S7-19).
     const renewal = renewalRefusal(cur, pendingChanges(cur.vetted, vettedOf(cur)));
     if (renewal) throw APIError.failedPrecondition(renewal);
@@ -511,6 +533,22 @@ class HaulierService {
     return await this.detail(company, await haulierRepository.find(companyId, customerId));
   }
 
+  /**
+   * Why the caller may not approve the haulier because they prepared it themselves, or null: the Approve button says
+   * so before the manager tries. Null when no profile is saved yet (nothing to approve).
+   */
+  async selfApprovalCheck(companyId: string, userId: string, role: string, customerId: string): Promise<string | null> {
+    if (!isUuid(customerId)) throw APIError.notFound("Haulier not found");
+    const stored = await haulierRepository.find(companyId, customerId);
+    if (!stored) return null;
+    return selfApprovalRefusal(role, userId, await this.preparers(companyId, customerId, stored));
+  }
+
+  /** Who saved a change of what is approved, or attached a certificate, since the haulier's last approval. */
+  private async preparers(companyId: string, customerId: string, stored: StoredProfile): Promise<Set<string>> {
+    return haulierPreparers(await haulierRepository.preparationEvents(companyId, customerId), stored.profile.approvedAt ?? null);
+  }
+
   /** Manager only: keeps the haulier off trips until unblocked, with the reason. */
   async block(companyId: string, userId: string, role: string, customerId: string, reason: string): Promise<HaulierDetail> {
     requireManager(role, "block a haulier");
@@ -523,8 +561,8 @@ class HaulierService {
   async unblock(companyId: string, userId: string, role: string, customerId: string, reason: string): Promise<HaulierDetail> {
     requireManager(role, "unblock a haulier");
     const why = typeof reason === "string" ? reason.trim() : "";
-    if (!why) throw APIError.invalidArgument("Give a reason for lifting the block");
-    if (why.length > MAX_REASON) throw APIError.invalidArgument(`The reason can be at most ${MAX_REASON} characters long`);
+    // The same rule as a block and as the Unblock… dialog: 3 characters at least.
+    if (why.length < 3 || why.length > MAX_REASON) throw APIError.invalidArgument(`Give a reason for lifting the block (3 to ${MAX_REASON} characters)`);
     return this.setBlocked(companyId, userId, customerId, false, why);
   }
 

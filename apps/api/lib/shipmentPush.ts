@@ -14,6 +14,10 @@
 //   shipment.etaWarehouse ↔ etaWarehouse (a copy only, never edited at the gate), and
 //   shipment.plateNumber ↔ plate.
 // A write that came from Trucking or the gate (appWrite) owes nothing, so a change never loops.
+//
+// The job number is owed to Trucking apart from those fields: Shipments renames a job itself (its
+// letters follow the Freight Mode and Load Type), whoever's write caused it, and Trucking's
+// consignments then take the number the job has at that moment - read from Shipments, not this copy.
 
 export type PushedField = "pickupDate" | "plateNumber" | "estimatedArrival" | "etaWarehouse";
 export type PushTarget = "trucking" | "warehouse";
@@ -30,6 +34,8 @@ export interface ShipmentChanges {
   plateNumber?: FieldChange;
   estimatedArrival?: FieldChange;
   etaWarehouse?: FieldChange;
+  /** The job was renamed (Trucking reads the job's number now instead of taking `to`). */
+  jobNumber?: FieldChange;
 }
 
 /** The shipment's fields each side keeps, by the shipment's names for them. */
@@ -150,9 +156,12 @@ export function gateDecisions(m: GateState, changes: ShipmentChanges): { eta?: P
 export function parseShipmentChanges(raw: unknown): ShipmentChanges {
   const out: ShipmentChanges = {};
   if (!raw || typeof raw !== "object") return out;
-  for (const field of ["pickupDate", "plateNumber", "estimatedArrival", "etaWarehouse"] as const) {
+  for (const field of ["pickupDate", "plateNumber", "estimatedArrival", "etaWarehouse", "jobNumber"] as const) {
     const c = (raw as Record<string, unknown>)[field] as { from?: unknown; to?: unknown } | undefined;
     if (c && typeof c.from === "string" && typeof c.to === "string") out[field] = { from: c.from, to: c.to };
   }
   return out;
 }
+
+/** What a job's rename owes Trucking: its consignments follow the job's number. */
+export const jobNumberChanges = (from: string, to: string): ShipmentChanges => ({ jobNumber: { from, to } });

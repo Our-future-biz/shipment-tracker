@@ -6,7 +6,7 @@ import type { NewShipmentPushOutboxRecord, ShipmentPushOutboxRecord } from "../s
 import { deliverOutboxRow, runOutboxDelivery, type OutboxHandlers } from "../../../lib/outbox/outboxDelivery";
 import { actingAuthNow } from "../../../lib/outbox/shipmentUpdateAs";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
-import { parseShipmentChanges, pushesOwed } from "../../../lib/shipmentPush";
+import { jobNumberChanges, parseShipmentChanges, pushesOwed } from "../../../lib/shipmentPush";
 import type { Tx } from "../db/db";
 
 // A person's change of a shipment, sent to Trucking's jobs and the gate records of the shipment
@@ -41,6 +41,24 @@ export async function owePushes(
   if (!rows.length) return false;
   await shipmentPushOutboxRepository.enqueue(tx, rows);
   return true;
+}
+
+/**
+ * Stores, in the rename's write turn, that Trucking's consignments of the job follow its new number.
+ * Owed whoever's write renamed it (the letters follow the Freight Mode and Load Type - a person's
+ * edit, a master job's save, the one-off rename): Trucking never renames a job, so nothing loops.
+ * Trucking reads the job's number when the row arrives, so of two renames the later one wins.
+ */
+export async function oweJobNumberPush(
+  tx: Tx,
+  row: { companyId: string; shipmentId: string; userId: string; role?: string },
+  from: string,
+  to: string,
+): Promise<void> {
+  if (from === to) return;
+  await shipmentPushOutboxRepository.enqueue(tx, [
+    { companyId: row.companyId, shipmentId: row.shipmentId, target: "trucking", changes: jobNumberChanges(from, to), actingUserId: row.userId, actingRole: row.role ?? "user" },
+  ]);
 }
 
 // Sent as the user who made the change; one who has left since is replaced by the company's service identity.

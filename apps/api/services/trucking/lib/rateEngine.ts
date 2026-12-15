@@ -350,6 +350,12 @@ export function rateOnVersion(
       fuel: () => fuelIndexFor(fuel, s.pickupDate),
     });
     if (x.calc === "FUEL_INDEX") findings.push(...fuelFindings(fuel, s.pickupDate));
+    // A per-pallet surcharge on a load given only by weight comes to 0: say so on the line and as a
+    // finding, so the price is not taken as complete (TRC-1775).
+    if (x.calc === "PER_PALLET" && s.palletPlaces <= 0 && line.amount === 0) {
+      line.label = `${line.label} — not charged: give the pallet places`;
+      findings.push(`${SURCHARGE_LABEL[x.code]} is charged per pallet place: give the pallet places`);
+    }
     line.amount = roundToStep(line.amount, step);
     if (x.calc !== "PCT" && x.calc !== "FUEL_INDEX") amountSurcharges = clean(amountSurcharges + line.amount);
     lines.push(line);

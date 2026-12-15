@@ -10,10 +10,12 @@ import { businessToday } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { useFuelIndex } from "@/hooks/useTrucking";
 import { HINT, TD, TH } from "@/styles/ui";
-import { formatPercent } from "../../_lib/tariffs";
+import { formatQty } from "../../_lib/tariffs";
 import { TruckingField } from "../../_components/TruckingField";
 
 const monthLabel = (month: string) => dayjs(`${month}-01`).format("MMMM YYYY");
+/** The figure as entered, up to 2 decimals ("8.25 %"): prices use it so, never the one-decimal rounding (TRC-2549). */
+const fuelPercent = (p: number) => `${formatQty(p)} %`;
 
 interface FuelIndexSectionProps {
   canEdit: boolean;
@@ -33,7 +35,7 @@ export const FuelIndexSection = ({ canEdit }: FuelIndexSectionProps) => {
     if (percent == null) return;
     try {
       await setMonth({ month, percent });
-      toast.success(`Fuel index for ${monthLabel(month)} set to ${formatPercent(percent)}`);
+      toast.success(`Fuel index for ${monthLabel(month)} set to ${fuelPercent(percent)}`);
       setPercent(null);
     } catch (e) {
       toast.error(`Could not set the fuel index: ${apiErrorMessage(e)}`);
@@ -60,7 +62,7 @@ export const FuelIndexSection = ({ canEdit }: FuelIndexSectionProps) => {
                   {months.map((m) => (
                     <tr key={m.month} className="[&:last-child>td]:border-b-0">
                       <td className={TD}>{monthLabel(m.month)}</td>
-                      <td className={`${TD} text-right font-semibold tabular-nums`}>{formatPercent(m.percent)}</td>
+                      <td className={`${TD} text-right font-semibold tabular-nums`}>{fuelPercent(m.percent)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -82,7 +84,7 @@ export const FuelIndexSection = ({ canEdit }: FuelIndexSectionProps) => {
                   className="w-full"
                 />
               </TruckingField>
-              <TruckingField label="Fuel surcharge (%)" hint={current ? `Now ${formatPercent(current.percent)}` : "Not set yet"}>
+              <TruckingField label="Fuel surcharge (%)" hint={current ? `Now ${fuelPercent(current.percent)}` : "Not set yet"}>
                 <DecimalInput aria-label="Fuel surcharge percent" min={0} max={100} step={0.1} value={percent} onChange={(v) => setPercent(v ?? null)} className="w-full" />
               </TruckingField>
             </div>

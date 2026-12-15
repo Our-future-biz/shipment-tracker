@@ -23,7 +23,7 @@ import { HaulierOptionLabel } from "../../_components/HaulierOptionLabel";
 import { HaulierListError } from "../../_components/HaulierListError";
 import { HaulierRatingNote } from "../../_components/HaulierRatingNote";
 import { bestFirst, confirmationOnPick, needsConfirmation, notInUseOf, pickable, pickName, ratingsOf, reasonsOf, type PickConfirmation } from "../../_lib/haulierRating";
-import { AGREED, BLOCKED_SHOWN, blockedLeftOut, firstOffered, planPicked, takenOffBy, tariffsPriceLane, vehicleOptions, vehicleWarning, warningsOf } from "../../_lib/planTrip";
+import { AGREED, BLOCKED_SHOWN, blockedLeftOut, firstOffered, offeredForLoad, planPicked, takenOffBy, tariffsPriceLane, vehicleOptions, vehicleWarning, warningsOf } from "../../_lib/planTrip";
 
 /** The lane of a consignment as the rate engine prices it: FTL, its level, buy side only. */
 export const planRateRequest = (c: ConsignmentDetail): RateRequest => ({
@@ -92,7 +92,8 @@ export const PlanTripModal = ({ c, onClose, onPlan }: PlanTripModalProps) => {
   const agreed = picked === AGREED;
   // Picked by name: best first. The priced candidates above keep the engine's order (preferred, then cheapest).
   // "Not in use" hauliers are left out (D16), except the one already picked, which says so (as a priced one does).
-  const usable = bestFirst(pickable(hauliers.filter((h) => h.status !== "blocked"), agreedHaulier));
+  // Dangerous goods: only the hauliers approved as ADR-capable (the server refuses any other at Plan trip).
+  const usable = bestFirst(pickable(offeredForLoad(hauliers, c.load.adr), agreedHaulier));
   const notInUse = notInUseOf(hauliers);
   const ratings = ratingsOf(hauliers);
   const reasons = reasonsOf(hauliers);
@@ -194,7 +195,7 @@ export const PlanTripModal = ({ c, onClose, onPlan }: PlanTripModalProps) => {
 
       {agreed && (
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <TruckingField label={TERMS.haulier} hint={`Blocked hauliers are not offered${blocked.length ? " — listed below with why" : excluded.length ? " — listed above with why" : ""}`}>
+          <TruckingField label={TERMS.haulier} hint={`Blocked hauliers${c.load.adr ? " and, for dangerous goods, those not approved as ADR-capable" : ""} are not offered${blocked.length ? " — listed below with why" : excluded.length ? " — listed above with why" : ""}`}>
             <Select
               showSearch
               aria-label="Haulier"
@@ -255,7 +256,8 @@ export const PlanTripModal = ({ c, onClose, onPlan }: PlanTripModalProps) => {
       {hauliersError && <HaulierListError onRetry={() => refetchHauliers()} />}
       <HaulierRatingNote customerId={pickedHaulier} rating={pickedRating} reason={pickedHaulier ? reasons.get(pickedHaulier) : ""} confirmed={confirmedFor === pickedHaulier} onConfirm={(on) => setConfirmation({ pick: pickedHaulier, confirmedFor: on ? pickedHaulier : null })} />
 
-      {!agreed && picked && candidates.length > 0 && picked !== candidates[0]?.ownerCustomerId && (
+      {/* Against the haulier Suggested above: the engine's first not taken off this booking. */}
+      {!agreed && picked && candidates.length > 0 && picked !== offered && (
         <div className={`mt-2 ${HINT}`}>Not the suggested haulier — the change is logged on the trip.</div>
       )}
 

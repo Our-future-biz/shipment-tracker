@@ -72,6 +72,8 @@ export const TripPanel = ({ trip, actions, manager = false, linkToTrip = false, 
   const { settings } = useTruckingSettings();
   const conditions = conditionsLine(trip, settings?.carrierConditions?.text ? settings.carrierConditions.version : 0, businessDateTime);
   const closed = trip.status === "CANCELLED" || trip.status === "DONE";
+  // A return to the sender's charge from the haulier is paid on top of its price (in toPay), even with no extras.
+  const returnCharge = trip.charges?.kind === "RETURNED" ? trip.charges.haulier : null;
   const waiting: ActionState = { allowed: false, reason: "Loading…" };
   const print = actions?.printOrder ?? waiting;
   const send = actions?.sendOrder ?? waiting;
@@ -199,8 +201,16 @@ export const TripPanel = ({ trip, actions, manager = false, linkToTrip = false, 
         {trip.buy ? <PriceSnapshotTable price={trip.buy} /> : <p className="m-0 text-[13px] text-slate-500">No buy price.</p>}
         {/* Paid on top of the price (waiting time, a second delivery): the haulier's invoice is matched against price + these.
             The total is the server's (chargedPrice): it also holds a return's charge, and a cancelled trip pays its cancellation charge only. */}
-        {trip.buy && trip.extras.length > 0 && trip.status !== "CANCELLED" && (
+        {trip.buy && (trip.extras.length > 0 || !!returnCharge) && trip.status !== "CANCELLED" && (
           <div className="mt-3 flex flex-col gap-1 text-[13px] text-slate-700" aria-label="Extras paid to the haulier">
+            {returnCharge && (
+              <div className="flex justify-between gap-4">
+                <span>
+                  Return to sender <span className="text-slate-400">· charge, {trip.charges?.by}</span>
+                </span>
+                <span className="tabular-nums">{formatMoney(returnCharge.amount, returnCharge.currency)}</span>
+              </div>
+            )}
             {trip.extras.map((x, i) => (
               <div key={i} className="flex justify-between gap-4">
                 <span>

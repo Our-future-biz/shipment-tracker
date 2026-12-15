@@ -17,6 +17,9 @@ export const PUBLIC_STATUS: Record<PublicTransportOrder["status"], BiText & { to
 
 export const LINK_INVALID: BiText = { cs: "Tento odkaz již neplatí.", en: "This link is no longer valid." };
 
+/** What a haulier does with a link that no longer works. */
+export const LINK_ASK_DISPATCHER: BiText = { cs: "Požádejte dispečera o nový odkaz.", en: "Ask your dispatcher for a new link." };
+
 /** Confirm / reject is asked once, while the order waits for it. */
 export const canRespond = (o: Pick<PublicTransportOrder, "status">) => o.status === "AWAITING_CONFIRMATION";
 

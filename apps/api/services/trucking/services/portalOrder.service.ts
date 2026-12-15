@@ -25,6 +25,7 @@ import { ltlService } from "./ltl.service";
 import { assertConfirmable, CONFIRM_BEFORE_POD, conditionsOf, recordAnswer, type ConfirmInput } from "./publicOrder.service";
 import { cleanConfirmDetails, ORDER_CHANGED_HAULIER, ORDER_ON_HOLD_HAULIER } from "../lib/consignmentRules";
 import { haulierHit } from "./screeningRead";
+import { depotSitesOf } from "./depotSites";
 import { settingsService } from "./settings.service";
 import { transportOrderService } from "./transportOrder.service";
 import { assertNoPod, insertDocument, POD_ON_FILE_HAULIER, withStoredFile } from "./truckingDocument.service";
@@ -46,6 +47,8 @@ interface OrderStop {
   c: TruckingConsignmentRecord;
   kind: "PICKUP" | "DELIVERY";
   place: StopInput;
+  /** A line haul's drop: its leg, whose depot site gives the street (view) */
+  leg?: TruckingLegRecord;
 }
 
 /** An order as loaded: a trip with its stops, or a partner delivery (its leg and consignment). */
@@ -103,7 +106,7 @@ function stopsOf(kind: PortalOrderKind, consignments: TruckingConsignmentRecord[
     const c = byId.get(l.consignmentId);
     if (!c) return [];
     if (kind === "PICKUP_RUN") return [{ c, kind: "PICKUP", place: c.pickup }];
-    if (kind === "LINEHAUL") return [{ c, kind: "DELIVERY", place: depotStop(l.toText, l.toPostcode) }];
+    if (kind === "LINEHAUL") return [{ c, kind: "DELIVERY", place: depotStop(l.toText, l.toPostcode), leg: l }];
     return [{ c, kind: "DELIVERY", place: c.delivery }];
   });
 }
@@ -212,6 +215,7 @@ async function historyOf(o: Loaded): Promise<{ at: string; text: string }[]> {
 }
 
 export const CONFIRM_BEFORE_LOADED = "Confirm the transport order first: Loaded can be stamped once the order is confirmed.";
+export const CONFIRM_BEFORE_DEPARTED = "Confirm the transport order first: Departed can be stamped once the order is confirmed.";
 
 class PortalOrderService {
   /** The order `id` (a trip or a partner delivery leg) if it is the caller's; the same 404 for anything else. */
@@ -269,18 +273,20 @@ class PortalOrderService {
   }
 
   async get(caller: PortalCaller, id: string): Promise<PortalOrder> {
-    return this.view(await this.load(caller, id));
+    return this.view(await this.load(caller, id), await actingFor(caller.user));
   }
 
-  private async view(o: Loaded): Promise<PortalOrder> {
+  private async view(o: Loaded, as: Awaited<ReturnType<typeof actingFor>>): Promise<PortalOrder> {
     const companyId = (o.trip ?? o.stops[0]!.c).companyId;
     const cs = consignmentsOf(o);
-    const [pods, settings, history, ltl] = await Promise.all([
+    const [pods, settings, history, ltl, depots] = await Promise.all([
       truckingDocumentRepository.withPod(companyId, cs.map((c) => c.id)),
       settingsService.get(companyId),
       historyOf(o),
       // Every leg of the groupage consignments and its trip, not only this order's: what a stop offers is worked out from them.
       consignmentService.ltlContext(companyId, cs.filter((c) => c.scope === "LTL").map((c) => c.id)),
+      // A line haul's depot with its street, from the partner's site (mock-test run system-28).
+      depotSitesOf(o.stops.flatMap((s) => (s.leg ? [{ depotSiteId: s.leg.depotSiteId, haulierCustomerId: s.c.partnerHaulierCustomerId }] : [])), as),
     ]);
     const t = o.trip;
     const vehicle = t ? settings.vehicleTypes.find((v) => v.code === t.vehicleTypeCode) : null;
@@ -291,13 +297,14 @@ class PortalOrderService {
       ...base,
       stops: o.stops.map((s): PortalStop => {
         const lineHaul = o.kind === "LINEHAUL";
+        const at = s.leg?.depotSiteId ? depotStop(s.leg.toText, s.leg.toPostcode, depots.get(s.leg.depotSiteId)) : s.place;
         // When to load and unload by, as the transport order prints it (Owl Council 3, R5 · S2).
         const place =
           s.kind === "PICKUP"
-            ? docStop(s.place, loadingText(s.c.pickupDate, s.c.pickupTime))
+            ? docStop(at, loadingText(s.c.pickupDate, s.c.pickupTime))
             : s.kind === "DELIVERY" && !lineHaul
-              ? docStop(deliveryStopOf(s.place, s.c), unloadByText(s.c))
-              : docStop(s.place);
+              ? docStop(deliveryStopOf(at, s.c), unloadByText(s.c))
+              : docStop(at);
         return {
           consignmentRef: s.c.ref,
           consignmentId: s.c.id,
@@ -386,6 +393,12 @@ class PortalOrderService {
       }
       for (const c of open) await consignmentService.stampChecked(actor, c.id, "pickedUp", input.at ?? null, who);
     } else if (input.kind === "DEPARTED" || input.kind === "ARRIVED") {
+      // Departed, as Loaded, comes after Confirm and never on an order changed and not sent again: before it there
+      // is no plate, no driver and no accepted conditions (mock-test run system-28). Arrived needs the departure.
+      if (input.kind === "DEPARTED" && !trip.departedAt) {
+        if (trip.orderChangedAt) throw APIError.failedPrecondition(ORDER_CHANGED_HAULIER);
+        if (!trip.confirmedAt) throw APIError.failedPrecondition(CONFIRM_BEFORE_DEPARTED);
+      }
       await ltlService.tripStampChecked(actor, trip.id, input.kind === "DEPARTED" ? "departed" : "arrived", input.at ?? null, { by: caller.who });
     } else {
       throw APIError.invalidArgument("The stamp must be LOADED, DEPARTED or ARRIVED");

@@ -62,7 +62,8 @@ import { mainSearchNumber } from "../../../lib/mainSearch";
 import { iso } from "../../../lib/db/serialize";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { billOfLadingKey } from "../../../lib/billOfLading";
-import { deliverShipmentPushes, owePushes } from "./shipmentPush.service";
+import { deliverShipmentPushes, oweJobNumberPush, owePushes } from "./shipmentPush.service";
+import { assertNoTruckingHold } from "./truckingHold.service";
 import { isUuid } from "../../../lib/uuid";
 import { publicFields } from "../lib/rows";
 import { bookedDimensionsFromQuote } from "../lib/bookedDimensions";
@@ -1750,6 +1751,8 @@ class ShipmentService {
       dangerousFromAdr(cargoDimensions, after("dangerous")),
       customsOfficeForProcedure(after("customsProcedure"), after("customsOffice")),
     );
+    // Trucking does not follow a job's cancel or a new customer: refused while it has a consignment of the job in work.
+    await assertNoTruckingHold(companyId, id, existing, shipmentData);
 
     // The Internal Reference's letters follow the Freight Mode and Load Type, the number kept
     // (CZFCL00000023 → CZLCL00000023) - until the reference is final: invoice numbers carry it
@@ -1901,7 +1904,9 @@ class ShipmentService {
       for (const h of extras.history ?? []) await audit(h.field, h.oldValue, h.newValue);
       if (saved && extras.alongside) await extras.alongside(tx);
       if (saved) pushesOwed = await owePushes(tx, { companyId, shipmentId: id, userId, role }, existing, saved, Object.keys(shipmentData), byPerson);
-      const named = saved && lettersMayFollow ? await this.followLetters(tx, companyId, userId, saved, booksNow) : saved;
+      const named = saved && lettersMayFollow ? await this.followLetters(tx, companyId, userId, saved, booksNow, role) : saved;
+      // A rename owes Trucking's consignments the new number (renameInTurn): sent with the rest after the commit.
+      if (saved && named && named.jobNumber !== saved.jobNumber) pushesOwed = true;
       // Booked, the reference is final for good: a Booking Number cleared later keeps it (mock council R13).
       if (named && bookingMakesFinal(existing, named)) {
         await shipmentRepository.markJobNumberFinal(tx, id, companyId);
@@ -1928,8 +1933,8 @@ class ShipmentService {
     if (updated && (updated.customer !== existing.customer || updated.customerPic !== existing.customerPic)) {
       await this.tellParties(companyId, updated);
     }
-    // The quote shows its shipment's reference (a changed Sales Number tells it below). Trucking and
-    // the warehouse keep the reference they copied: theirs is for their own modules.
+    // The quote shows its shipment's reference (a changed Sales Number tells it below). Trucking's
+    // consignments follow it through the push outbox (renameInTurn); the warehouse keeps the reference it copied.
     if (updated && updated.jobNumber !== existing.jobNumber && !salesNumberChanged) {
       await this.tellQuote(companyId, updated.salesNumber.trim());
     }
@@ -1951,24 +1956,28 @@ class ShipmentService {
   // Mode and Load Type as they are now, an edit of the other one saved meanwhile included - unless
   // the row says the reference is final (Invoicing took it, or a booking was saved, while the edit
   // was on its way). `booksNow`: this very write gave the first Booking Number, which doesn't stop it.
-  private async followLetters(tx: Tx, companyId: string, userId: string, row: ShipmentRecord, booksNow: boolean): Promise<ShipmentRecord> {
+  private async followLetters(tx: Tx, companyId: string, userId: string, row: ShipmentRecord, booksNow: boolean, role?: string): Promise<ShipmentRecord> {
     if (referenceIsFinal(booksNow ? { ...row, bookingNumber: "" } : row)) return row;
     const next = jobNumberFor(row.jobNumber, row.freightMode, row.loadType);
     if (next === row.jobNumber) return row;
-    return (await this.renameInTurn(tx, companyId, userId, row, next)) ?? row;
+    return (await this.renameInTurn(tx, companyId, userId, row, next, role)) ?? row;
   }
 
-  // Renames the reference inside the shipment's write turn, with a line in its history.
+  // Renames the reference inside the shipment's write turn, with a line in its history. Trucking's
+  // consignments of the job are owed the new number in the same turn (they print it on labels,
+  // the transport order and the CMR); the caller sends what is owed after the commit.
   private async renameInTurn(
     tx: Tx,
     companyId: string,
     userId: string,
     row: Pick<ShipmentReference, "id" | "jobNumber" | "freightMode" | "loadType">,
     next: string,
+    role?: string,
   ): Promise<ShipmentRecord | null> {
     const renamed = await shipmentRepository.renameJobNumber(tx, companyId, row, next);
     if (renamed) {
       await shipmentAuditRepository.create({ companyId, shipmentId: row.id, userId, field: "jobNumber", oldValue: row.jobNumber, newValue: next }, tx);
+      await oweJobNumberPush(tx, { companyId, shipmentId: row.id, userId, role }, row.jobNumber, renamed.jobNumber);
     }
     return renamed;
   }
@@ -2473,8 +2482,8 @@ class ShipmentService {
    * invoice number, the job is marked Invoiced, it has a Booking Number (Q33), or an invoice was
    * issued for it before the shipment kept its own flag. Invoicing is asked a few shipments at a time, right before they are renamed;
    * each rename is worked out again under the shipment's write turn, from the row as it is then.
-   * Each rename is audited as the user who ran it; the quote follows (Trucking and the warehouse
-   * keep the reference they copied). Safe to run again.
+   * Each rename is audited as the user who ran it; the quote and Trucking's consignments follow (the
+   * warehouse keeps the reference it copied). Safe to run again.
    */
   async normalizeReferences(companyId: string, userId: string): Promise<ReferenceNormalizeResult> {
     const rows = await shipmentRepository.referencesOf(companyId);
@@ -2515,6 +2524,8 @@ class ShipmentService {
       }
     }
     for (const salesNumber of quotesToTell) await this.tellQuote(companyId, salesNumber);
+    // Trucking's consignments of the renamed jobs follow their numbers (owed in each rename's turn). Never throws.
+    if (renamed > 0) await deliverShipmentPushes();
     return { checked: rows.length, renamed, keptInvoiced };
   }
 

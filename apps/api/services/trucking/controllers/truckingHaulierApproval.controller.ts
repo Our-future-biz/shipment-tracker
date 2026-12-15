@@ -47,6 +47,25 @@ export const truckingHaulierApprove = api(
   },
 );
 
+interface HaulierApprovalCheckRequest {
+  customerId: string;
+}
+
+interface HaulierApprovalCheckResponse {
+  /** Why the caller may not approve the haulier because they prepared it since its last approval (four eyes); null when they may */
+  selfApproval: string | null;
+}
+
+// Manager: whether the caller prepared the haulier's profile since its last approval - the Approve button says so
+// (a superadmin may approve all the same).
+export const truckingHaulierApprovalCheck = api(
+  { expose: true, auth: true, method: "GET", path: "/trucking/hauliers/:customerId/approval-check" },
+  async ({ customerId }: HaulierApprovalCheckRequest): Promise<HaulierApprovalCheckResponse> => {
+    const { userID, companyID, role } = requireRole("superadmin", "admin", "manager");
+    return { selfApproval: await haulierService.selfApprovalCheck(companyID, userID, role, customerId) };
+  },
+);
+
 interface HaulierVatCheckRequest {
   customerId: string;
 }

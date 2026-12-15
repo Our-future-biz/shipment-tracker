@@ -19,6 +19,8 @@ export const DOCUMENT_KIND_LABELS: Record<DocumentKind, string> = {
 
 interface DocumentUploadModalProps {
   defaultKind: DocumentKind;
+  /** False on a cancelled consignment: it has no POD to offer. */
+  podAllowed?: boolean;
   onClose: () => void;
   /** Rejects to keep the dialog open (the caller reports the error). */
   onUpload: (req: DocumentUpload) => Promise<unknown>;
@@ -26,7 +28,7 @@ interface DocumentUploadModalProps {
 
 // Adds a document to a consignment (up to 10 MB). A POD must be a photo or a PDF; uploading one
 // does not stamp POD received by itself — the page offers it afterwards.
-export const DocumentUploadModal = ({ defaultKind, onClose, onUpload }: DocumentUploadModalProps) => {
+export const DocumentUploadModal = ({ defaultKind, podAllowed = true, onClose, onUpload }: DocumentUploadModalProps) => {
   const [kind, setKind] = useState<DocumentKind>(defaultKind);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -49,7 +51,7 @@ export const DocumentUploadModal = ({ defaultKind, onClose, onUpload }: Document
     <Modal open title="Upload document" okText="Upload" okButtonProps={{ disabled: !file || !!problem }} confirmLoading={busy} onOk={handleOk} onCancel={onClose} destroyOnHidden>
       <div className="flex flex-col gap-3">
         <TruckingField label="Kind">
-          <Select aria-label="Document kind" value={kind} options={(Object.keys(DOCUMENT_KIND_LABELS) as DocumentKind[]).map((k) => ({ value: k, label: DOCUMENT_KIND_LABELS[k] }))} onChange={setKind} />
+          <Select aria-label="Document kind" value={kind} options={(Object.keys(DOCUMENT_KIND_LABELS) as DocumentKind[]).filter((k) => podAllowed || k !== "POD").map((k) => ({ value: k, label: DOCUMENT_KIND_LABELS[k] }))} onChange={setKind} />
         </TruckingField>
         <TruckingField label="File" hint={kind === "POD" ? "A photo or a PDF, up to 10 MB" : "Up to 10 MB"}>
           <input

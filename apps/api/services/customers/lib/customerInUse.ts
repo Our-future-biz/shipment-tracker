@@ -6,14 +6,18 @@ export interface CustomerUses {
   openQuotes: number;
   /** Issued invoices billed to it with something left to pay (Finance → Accounts Receivable). */
   unpaidInvoices: number;
+  /** As a haulier in Trucking: its trips and partner deliveries not done and not cancelled. */
+  truckingTrips: number;
+  /** As a haulier in Trucking: its invoices and credit notes not rejected and not paid or settled. */
+  haulierInvoices: number;
 }
 
 const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
- * Why the customer can't be deleted yet - its live shipments and open quotes would name a deleted
- * company, and an unpaid invoice is still to be collected from it - with what to do instead; null
- * when nothing holds it.
+ * Why the customer can't be deleted yet - its live shipments, open quotes and open trips in Trucking would
+ * name a deleted company, an unpaid invoice is still to be collected from it, and a haulier invoice of it
+ * is still to be paid or rejected - with what to do instead; null when nothing holds it.
  */
 export function customerDeleteRefusal(companyName: string, uses: CustomerUses): string | null {
   const held: string[] = [];
@@ -26,9 +30,14 @@ export function customerDeleteRefusal(companyName: string, uses: CustomerUses): 
     held.push(counted(uses.openQuotes, "open quote", "open quotes"));
     todo.push(`mark ${uses.openQuotes === 1 ? "the quote" : "the quotes"} Lost`);
   }
+  if (uses.truckingTrips > 0) {
+    held.push(`${counted(uses.truckingTrips, "open trip", "open trips")} in Trucking`);
+    todo.push(`finish or cancel ${uses.truckingTrips === 1 ? "the trip" : "the trips"} in Trucking`);
+  }
   const owes = uses.unpaidInvoices > 0 ? `still owes ${counted(uses.unpaidInvoices, "invoice", "invoices")}` : "";
-  if (!held.length && !owes) return null;
-  const why = [held.length ? `has ${held.join(" and ")}` : "", owes].filter(Boolean).join(" and ");
+  const owed = uses.haulierInvoices > 0 ? `has ${counted(uses.haulierInvoices, "haulier invoice", "haulier invoices")} not paid or rejected in Trucking` : "";
+  if (!held.length && !owes && !owed) return null;
+  const why = [held.length ? `has ${held.join(" and ")}` : "", owes, owed].filter(Boolean).join(" and ");
   const instead = todo.length ? `set it Inactive instead, or first ${todo.join(" and ")}` : "set it Inactive instead";
   return `${companyName} can't be deleted while it ${why}: ${instead}`;
 }

@@ -29,7 +29,7 @@ export const CustomerConsignmentsCard = ({ customerId, companyName }: CustomerCo
       ) : isError ? (
         <div className="text-[13px] text-red-600">The consignments could not be loaded.</div>
       ) : own.length === 0 ? (
-        <div className="text-[13px] text-slate-500">No consignments yet. Book one in Trucking → Consignments → Create new, or from a job&apos;s Trucking tab.</div>
+        <div className="text-[13px] text-slate-500">No consignments yet. Book one in Trucking → Consignments → Create new (from a job or a quote).</div>
       ) : (
         <div>
           {own.slice(0, SHOWN).map((c) => (

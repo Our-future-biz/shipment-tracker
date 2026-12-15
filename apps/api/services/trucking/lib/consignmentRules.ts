@@ -199,21 +199,42 @@ const PACKING_GROUPS = ["", "I", "II", "III"] as const;
  */
 export const ADR_TUNNEL_CODES: readonly string[] = ["B", "B1000C", "B/D", "B/E", "C", "C5000D", "C/D", "C/E", "D", "D/E", "E", "-"];
 
+/** The ADR classes (ADR 2.2), class 2 and class 1 with their divisions; class 1 may carry its compatibility group ("1.4S"). */
+export const ADR_CLASSES: readonly string[] = ["1", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "2", "2.1", "2.2", "2.3", "3", "4.1", "4.2", "4.3", "5.1", "5.2", "6.1", "6.2", "7", "8", "9"];
+/** A class of the ADR; class 1 divisions may carry their compatibility group (ADR 2.2.1.1.6: A-H, J, K, L, N, S). */
+const isMainAdrClass = (v: string) => ADR_CLASSES.includes(v) || /^1\.[1-6][A-HJKLNS]$/.test(v);
+/** A class, written with its subsidiary risks in brackets as the transport document gives them: "3 (6.1)", "8 (3, 6.1)". */
+const SUBSIDIARY = /^(\S+?)\s*\(([^()]+)\)$/;
+const isAdrClass = (v: string) => {
+  const m = SUBSIDIARY.exec(v);
+  if (!m) return isMainAdrClass(v);
+  const subsidiaries = m[2].split(",").map((x) => x.trim());
+  return isMainAdrClass(m[1]) && subsidiaries.every((x) => ADR_CLASSES.includes(x));
+};
+/** The class as compared with the one stored: case and spaces aside. */
+const sameAdrClass = (a: string, b: string) => a.replace(/\s+/g, "").toUpperCase() === b.replace(/\s+/g, "").toUpperCase();
+
 /**
- * The load as stored; ADR needs a UN number (4 digits) and a class. `olderAdrAsStored`: an ADR load
+ * The load as stored; ADR needs a UN number (4 digits) and a class of the ADR. `olderAdrAsStored`: an ADR load
  * booked before the shipping name, tunnel code and quantity were asked (27 Nov) whose order is out
  * already is saved as it stands - else not even a note could be saved on it after the pick-up, and
  * its job's moved pick-up date never arrived (Test Council S10-11). Before the order goes out, and
  * when any of the three is typed, all three are asked as ever.
  */
-export function cleanLoad(l: LoadInput, olderAdrAsStored = false): LoadInput {
+export function cleanLoad(l: LoadInput, olderAdrAsStored = false, storedAdrClass: string | null = null): LoadInput {
   if (!l || typeof l !== "object") throw bad("The load is required");
   const adr = l.adr === true;
   const adrUn = adr ? text(l.adrUn, "The UN number", 10).replace(/^UN\s*/i, "") : "";
-  const adrClass = adr ? text(l.adrClass, "The ADR class", 10) : "";
+  const adrClass = adr ? text(l.adrClass, "The ADR class", 20).toUpperCase() : "";
   const adrPackingGroup = adr ? (text(l.adrPackingGroup, "The packing group", 3).toUpperCase() as LoadInput["adrPackingGroup"]) : "";
   if (adr && !/^\d{4}$/.test(adrUn)) throw bad("ADR goods need the UN number, 4 digits like 1203");
   if (adr && !adrClass) throw bad("ADR goods need the ADR class");
+  // Checked on a new class only: a consignment booked before the list was checked keeps the class it has,
+  // so it can still be edited (a note after the pick-up, as olderAdrAsStored).
+  const keptClass = storedAdrClass !== null && sameAdrClass(adrClass, storedAdrClass);
+  if (adr && !keptClass && !isAdrClass(adrClass)) {
+    throw bad("The ADR class must be one of 1 (or 1.1 to 1.6, with a compatibility group like 1.4S), 2, 3, 4.1, 4.2, 4.3, 5.1, 5.2, 6.1, 6.2, 7, 8 or 9, subsidiary risks in brackets like 3 (6.1)");
+  }
   if (!PACKING_GROUPS.includes(adrPackingGroup)) throw bad("The packing group must be I, II or III");
   // What the ADR transport document says (ADR 5.4.1, Owl Council 3, C3).
   const adrShippingName = adr ? text(l.adrShippingName, "The proper shipping name", 200) : "";
@@ -279,7 +300,7 @@ export function agreedPriceChanged(price: ConsignmentPriceInput, stored: Pick<Pr
 }
 
 /** The consignment fields of a create or an update, checked and normalised; throws invalid_argument. */
-export function cleanFields(f: ConsignmentFields, olderAdrAsStored = false): ConsignmentFields {
+export function cleanFields(f: ConsignmentFields, olderAdrAsStored = false, storedAdrClass: string | null = null): ConsignmentFields {
   if (typeof f.pickupDate !== "string" || !isRealYmd(f.pickupDate)) throw bad("The pick-up date must be a date like 2026-12-31");
   const pickupTime = f.pickupTime === null || f.pickupTime === undefined || f.pickupTime === "" ? null : String(f.pickupTime).trim();
   if (pickupTime !== null && !HHMM.test(pickupTime)) throw bad("The pick-up time must be a time like 14:30");
@@ -289,7 +310,7 @@ export function cleanFields(f: ConsignmentFields, olderAdrAsStored = false): Con
   const price = cleanPrice(f.price, true);
   if (price.source === "TARIFF" && !serviceLevel) throw bad("Pricing from the tariff needs a service level");
   if (price.source === "QUOTE" && !quoteNumber) throw bad("Pricing from a quote needs the quote number");
-  const load = cleanLoad(f.load, olderAdrAsStored);
+  const load = cleanLoad(f.load, olderAdrAsStored, storedAdrClass);
   const delivery = cleanStop(f.delivery, "delivery");
   // A B2C delivery is always announced (avizace) to the consignee.
   if (load.b2c) delivery.avizaceRequired = true;

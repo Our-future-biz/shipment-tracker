@@ -45,7 +45,15 @@ export interface SupplierTermsInput {
   bankAccountConfirmation?: string;
   /** Who confirmed it (a name): needed when an account is added. */
   bankAccountConfirmedBy?: string;
+  /**
+   * The company's updatedAt (ISO) as the editor read it: a save on top of a change made meanwhile is refused, so a
+   * newer save - an account just added - is not overwritten (mock test TRC-1486). The app's editor always sends it.
+   */
+  updatedAt?: string;
 }
+
+/** A save made from terms older than the stored ones. */
+export const TERMS_CONFLICT = "These terms were changed by someone else. Reload and try again.";
 
 export interface TermsActor {
   userID: string;
@@ -217,6 +225,8 @@ class SupplierTermsService {
   async set(companyId: string, customerId: string, actor: TermsActor, input: SupplierTermsInput): Promise<CustomerItem> {
     if (!canManageSupplierTerms(actor.role)) throw APIError.permissionDenied("Only a manager can change a supplier's payment terms and VAT / bank details");
     const terms = cleanTerms(input, businessDay(new Date()));
+    const readAt = input.updatedAt === undefined ? null : Date.parse(input.updatedAt);
+    if (readAt !== null && Number.isNaN(readAt)) throw APIError.invalidArgument("updatedAt must be the time the company was read");
     const by = await userEmailOf(actor.userID);
     // A haulier's first save here starts from what Trucking holds (K1): an account Trucking already lists is
     // not new, and when it was added there stays known. Read before the row is locked (see above).
@@ -226,6 +236,8 @@ class SupplierTermsService {
     const readCopy = copyRead ? await truckingTermsOf(customerId) : null;
     const row = await customerRepository.updateLocked(customerId, companyId, async (customer) => {
       if (!isSupplier(customer.roles)) throw APIError.invalidArgument("Only a supplier has supplier terms: give the company a role other than Customer first");
+      // Checked under the lock: the editor started from the company as it is stored now (the stamp every write of it moves).
+      if (readAt !== null && customer.updatedAt.getTime() !== readAt) throw APIError.aborted(TERMS_CONFLICT);
       const haulier = customer.roles.includes("haulier");
       const sent = haulier ? haulierTerms(terms) : null;
       // Re-checked under the lock: saved meanwhile, it no longer starts from Trucking's copy; made a haulier

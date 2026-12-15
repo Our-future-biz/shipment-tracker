@@ -6052,6 +6052,7 @@ export namespace trucking {
             this.truckingFuelIndexSet = this.truckingFuelIndexSet.bind(this)
             this.truckingHaulierBlock = this.truckingHaulierBlock.bind(this)
             this.truckingHaulierApprove = this.truckingHaulierApprove.bind(this)
+            this.truckingHaulierApprovalCheck = this.truckingHaulierApprovalCheck.bind(this)
             this.truckingHaulierVatCheck = this.truckingHaulierVatCheck.bind(this)
             this.truckingHaulierCertificateAdd = this.truckingHaulierCertificateAdd.bind(this)
             this.truckingHaulierCertificateFile = this.truckingHaulierCertificateFile.bind(this)
@@ -6665,6 +6666,14 @@ export namespace trucking {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/hauliers/${encodeURIComponent(customerId)}/approve`, JSON.stringify(params))
             return await resp.json() as interfaces.TruckingHaulierResponse
+        }
+
+        /**
+         * Manager: whether the caller prepared the haulier's profile since its last approval (four eyes).
+         */
+        public async truckingHaulierApprovalCheck(customerId: string): Promise<controllers.HaulierApprovalCheckResponse> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/hauliers/${encodeURIComponent(customerId)}/approval-check`)
+            return await resp.json() as controllers.HaulierApprovalCheckResponse
         }
 
         /**
@@ -15208,6 +15217,11 @@ export namespace controllers {
          * Who confirmed it (a name): needed when an account is added.
          */
         bankAccountConfirmedBy?: string
+
+        /**
+         * The company's updatedAt as read: a save on top of a change made meanwhile is refused (aborted).
+         */
+        updatedAt: string
     }
 
     export interface SupplierTermsSetResponse {
@@ -15825,6 +15839,13 @@ export namespace controllers {
          * The profile's version read: an approval of values changed meanwhile is refused
          */
         version: number
+    }
+
+    export interface HaulierApprovalCheckResponse {
+        /**
+         * Why the caller may not approve the haulier because they prepared it since its last approval (four eyes); null when they may
+         */
+        selfApproval: string | null
     }
 
     export interface TruckingHaulierListRequest {
@@ -19753,7 +19774,23 @@ export namespace interfaces {
         summary: string
     }
 
+    /**
+     * An internal consignment's price: booked from the Internal tariff, and charged in the ledger (ConsignmentDetail.internalPrice).
+     */
+    export interface InternalPriceView {
+        bookedCzk: number | null
+        charged: {
+            amount: number
+            notPriced: boolean
+        } | null
+    }
+
     export interface ConsignmentDetail {
+        /**
+         * A cancelled FTL consignment: the trip cancelled with it (tripId is null then), for its lifecycle and History; else null
+         */
+        lastTripId: string | null
+
         /**
          * LTL: the customer brings the goods to our warehouse (no pick-up leg)
          */
@@ -19799,6 +19836,23 @@ export namespace interfaces {
          * Each move of the promise after the first, with its reason and whether the customer was told
          */
         promiseChanges: PromiseChange[]
+
+        /**
+         * The agreed pick-up time "HH:MM"; null = any time that day (the promised delivery day is worked out from it)
+         */
+        pickupTime: string | null
+
+        /**
+         * The job's department as last read from Shipments ("" when none); another department's job is billed internally
+         */
+        department: string
+
+        /**
+         * An internal consignment's price (Owl Council 3, D20); null for a Road consignment. `bookedCzk`: from the Internal
+         * tariff at booking, the margin's sell (null for one booked before internal consignments were priced so). `charged`:
+         * its charges in the internal ledger, every month together - the job's one internal line; null before any is written.
+         */
+        internalPrice: InternalPriceView | null
 
         pickup: Stop
         delivery: Stop
@@ -20213,7 +20267,7 @@ export namespace interfaces {
     /**
      * Why a notice is on a consignment.
      */
-    export type ConsignmentNoticeCode = "PRICE_CHANGE_AFTER_INVOICE" | "HAULIER_CREDIT" | "INTERNAL_NOT_PRICED" | "RETURNED_TO_SENDER" | "DELIVERED_ACROSS_MONTHS" | "CANCELLED_AFTER_CONFIRM" | "OUT_OF_BILLING"
+    export type ConsignmentNoticeCode = "PRICE_CHANGE_AFTER_INVOICE" | "HAULIER_CREDIT" | "INTERNAL_NOT_PRICED" | "RETURNED_TO_SENDER" | "DELIVERED_ACROSS_MONTHS" | "CANCELLED_AFTER_CONFIRM" | "OUT_OF_BILLING" | "JOB_DELETED" | "CUSTOMER_PRICE_NEEDED"
 
     export type ConsignmentPriceInput = {
         source: "TARIFF"
@@ -22950,6 +23004,11 @@ export namespace interfaces {
         issues: HaulierIssue[]
         insuranceValidTo: string | null
         licenceValidTo: string | null
+        /**
+         * An approved licence with no end date: "No end date" in the list. False when there is no licence at all (e.g. a profile made only by a block).
+         */
+        licenceUnlimited: boolean
+
         adrCapable: boolean
         vehicleTypes: string[]
         preferredLaneCount: number
@@ -26739,6 +26798,12 @@ export namespace interfaces {
          * The engine's findings when it was priced (PricedSide.findings); absent when none
          */
         findings?: string[]
+
+        /**
+         * An internal consignment's price from the Internal tariff, worked out at booking (Owl Council 3, D20): its margin
+         * and floor are on it; never the customer's price. Absent on every other price.
+         */
+        internal?: boolean
     }
 
     /**
