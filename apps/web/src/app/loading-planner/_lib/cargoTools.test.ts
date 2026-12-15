@@ -114,6 +114,15 @@ describe("a plan of a sailing's box (Council Outlay 14, C1)", () => {
     expect(boxVerdict([{ container: { name: "40' FR" } }], 0, sailing)).toMatch(/^This plan uses other equipment than the sailing's 1 × 40' HC/);
     expect(boxVerdict([hc, hc], 0, { containerType: "40' HC", containerCount: 2 })).toBeNull();
   });
+
+  it("says plainly when the planner has no container of the sailing's type, instead of asking to nominate it (COL-2556)", () => {
+    const hc = { container: { name: "40' HC" } };
+    const words = boxVerdict([hc], 0, { containerType: "20' HOT", containerCount: 1 });
+    expect(words).toBe("The Loading Planner has no 20' HOT container type, so it cannot judge the sailing's 1 × 20' HOT. This plan uses the equipment the planner has.");
+    expect(words).not.toMatch(/nominate/);
+    // Nothing planned: still nothing to say.
+    expect(boxVerdict([], 0, { containerType: "20' RF", containerCount: 1 })).toBeNull();
+  });
 });
 
 describe("a box plan against its sailing's cargo", () => {

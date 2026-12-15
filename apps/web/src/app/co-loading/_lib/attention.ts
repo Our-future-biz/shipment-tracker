@@ -151,17 +151,21 @@ export function waterAttention(s: AttentionSailing): AttentionFlag[] {
   return [...screeningHitFlag(s), ...flags, ...notToldFlag(s)];
 }
 
+/** Counted shipments marked Short-shipped that are still in the box: what the board's server counts as `shortShipped`. */
+export const shortShippedOf = (rows: readonly { counted: boolean; loadState?: string }[]): number => rows.filter((r) => r.counted && r.loadState === "short_shipped").length;
+
 /**
  * A sailing's marks, the most pressing first. `today` is YYYY-MM-DD. `boxCostsSet` only for
  * managers (the others never learn whether costs are set): undefined leaves that mark out.
- * A sailing that has left is done: it gets no marks, but for a stage left behind its date and a
- * party that matched in screening.
+ * A sailing that has left gets the marks of a box on the water (waterAttention), as the board
+ * shows them: a party that matched in screening, short-shipped cargo still on it and customers not
+ * told - so its own page says what the board says. A stage left behind its date comes first.
  */
 export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet?: boolean): AttentionFlag[] {
   // Its date has passed and its stage was not moved on: the one thing a sailing that has left may still need (C3).
   // Red: until its date or its stage is moved, nothing can be moved onto it and no quote offers it (Owl Council 2, L5).
   if (stageBehind(s, today)) return [{ key: "stage", tone: "red", text: `Departure date passed, still ${SAILING_STAGE_LABEL[stageOf(s)].toLowerCase()}` }, ...screeningHitFlag(s), ...notToldFlag(s)];
-  if (sailingDeparted(s, today)) return screeningHitFlag(s);
+  if (sailingDeparted(s, today)) return waterAttention(s);
   const flags: AttentionFlag[] = [...screeningHitFlag(s)];
   const fill = s.fill ?? null;
   const over = [fill?.volume, fill?.weight].some((m) => m && (m.state === "over" || m.state === "beyond"));

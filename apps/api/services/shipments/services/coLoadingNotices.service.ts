@@ -23,25 +23,39 @@ class CoLoadingNoticesService {
     return row;
   }
 
-  /** Who told these shipments' customers, as the lists read it: the name behind each notice's writer. */
-  private async told(shipmentIds: string[], kind: string, companyId: string): Promise<ToldNotice[]> {
+  /**
+   * Who told these shipments' customers, as the lists read it: the name behind each notice's writer;
+   * and the id of each shipment's latest notice of the kind, which a recording judged on this read
+   * hands on (shipmentCustomerNotice.repository createForShipments).
+   */
+  private async told(shipmentIds: string[], kind: string, companyId: string): Promise<{ told: ToldNotice[]; latest: Map<string, string> }> {
     const notices = await noticeRepo.ofKind(shipmentIds, kind, companyId);
     const names = new Map<string, string>();
     for (const id of new Set(notices.flatMap((n) => n.toldById ?? []))) names.set(id, await userNameOf(id).catch(() => ""));
-    return notices.map((n) => ({ shipmentId: n.shipmentId, toldAt: n.createdAt, toldByName: n.toldById ? (names.get(n.toldById) ?? "") : "", channel: n.channel }));
+    const latest = new Map<string, string>();
+    // The latest first (ofKind): the first of each shipment is its latest.
+    for (const n of notices) if (!latest.has(n.shipmentId)) latest.set(n.shipmentId, n.id);
+    return { told: notices.map((n) => ({ shipmentId: n.shipmentId, toldAt: n.createdAt, toldByName: n.toldById ? (names.get(n.toldById) ?? "") : "", channel: n.channel })), latest };
   }
 
-  async list(id: string, companyId: string): Promise<SailingCustomerNotices> {
-    const sailing = await this.sailing(id, companyId);
+  /** The lists as they stand, with the latest notice of each kind each shipment had when they were read. */
+  private async read(sailing: { id: string; stage: string }, companyId: string): Promise<{ notices: SailingCustomerNotices; latest: Record<"sailed" | "rolled", Map<string, string>> }> {
     const links = (await logRepo.noticeLinks(sailing.id, companyId)).map((l) => ({ ...l, movedTo: [l.movedToVessel, l.movedToVoyage].filter(Boolean).join(" ") }));
     const ids = [...new Set(links.map((l) => l.shipmentId))];
     const [sailed, rolled] = await Promise.all([this.told(ids, "sailed", companyId), this.told(ids, "rolled", companyId)]);
     return {
-      // Nobody is told a sailing has sailed before it has: the list opens with the stage Departed.
-      hasSailed: stageHasLeft(sailing.stage),
-      sailed: sailedRows(links, sailed, CANCELLED_STATUS),
-      rolled: rolledRows(links, rolled, CANCELLED_STATUS),
+      notices: {
+        // Nobody is told a sailing has sailed before it has: the list opens with the stage Departed.
+        hasSailed: stageHasLeft(sailing.stage),
+        sailed: sailedRows(links, sailed.told, CANCELLED_STATUS),
+        rolled: rolledRows(links, rolled.told, CANCELLED_STATUS),
+      },
+      latest: { sailed: sailed.latest, rolled: rolled.latest },
     };
+  }
+
+  async list(id: string, companyId: string): Promise<SailingCustomerNotices> {
+    return (await this.read(await this.sailing(id, companyId), companyId)).notices;
   }
 
   /**
@@ -49,7 +63,9 @@ class CoLoadingNoticesService {
    * together or none. All are checked first; a shipment already told it sailed is told again without
    * harm - the latest word stands. One already told it was rolled, since that move, is not recorded
    * again: a double click or a retry after a timeout would put a second notice on the shipment and a
-   * second entry in the customer's Communication log (Test Council S1-12). Sailed and rolled are no
+   * second entry in the customer's Communication log (Test Council S1-12). Two recordings at the
+   * same moment take turns on the shipments' rows, and the second writes nothing on a shipment told
+   * since it read the list: neither kind is written twice, nor the Communication log. Sailed and rolled are no
    * kinds the Communication log takes, nor a checklist tick's (lib/customerNotice): the notices are
    * all there is to write.
    */
@@ -59,7 +75,7 @@ class CoLoadingNoticesService {
     const note = (input.note ?? "").trim();
     if (note.length > NOTICE_NOTE_MAX) throw APIError.invalidArgument(`Keep the note to ${NOTICE_NOTE_MAX} characters.`);
     const sailing = await this.sailing(id, actor.companyID);
-    const now = await this.list(sailing.id, actor.companyID);
+    const { notices: now, latest } = await this.read(sailing, actor.companyID);
     if (input.kind === "sailed" && !now.hasSailed) throw APIError.failedPrecondition("This sailing is not set to Departed yet: set its stage first.");
     const rows = input.kind === "sailed" ? now.sailed : now.rolled;
     const asked = [...new Set(input.shipmentIds)];
@@ -74,13 +90,14 @@ class CoLoadingNoticesService {
       const row = rows.find((r) => r.shipmentId === shipmentId)!;
       return { shipmentId, kind, channel, toldTo: row.customer.trim(), subject: noticeSubject(kind, name, row).trim(), note, toldById: actor.userID };
     });
-    if (!(await noticeRepo.createForShipments(actor.companyID, notices))) throw APIError.notFound("A ticked shipment was not found: nothing was recorded. Read the list again.");
+    const written = await noticeRepo.createForShipments(actor.companyID, notices, latest[kind]);
+    if (!written) throw APIError.notFound("A ticked shipment was not found: nothing was recorded. Read the list again.");
     // A customer told that their cargo was rolled is news sales must find in the customer's own
     // Communication log (Owl Council 2, S2), as a notice written on the shipment's page is
     // (customerNotice.service). Best effort: the notices stand either way.
     if (kind === "rolled") {
       const customerOf = new Map((await logRepo.noticeLinks(sailing.id, actor.companyID)).map((l) => [l.shipmentId, l.customerId]));
-      for (const n of notices) {
+      for (const n of written) {
         const customerId = customerOf.get(n.shipmentId);
         if (!customerId) continue;
         const jobNumber = rows.find((r) => r.shipmentId === n.shipmentId)?.jobNumber ?? "";

@@ -2,6 +2,7 @@
 // sailing" on the service's page. For an import whose vessel is not known yet, the Vessel is the week
 // it sails ("WEEK 44"), and then the Voyage may be left out. Pure, so it is tested without the database.
 
+import { isRealYmd } from "../../../lib/businessDate";
 import { sailingDetailChanges } from "./coLoadingBoxCosts";
 
 /**
@@ -192,10 +193,10 @@ export function sailingFactChanges(before: SailingStored, facts: SailingFacts, c
   return out;
 }
 
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** More than two years before or after today (both YYYY-MM-DD). */
 const farFrom = (day: string, today: string) => Math.abs(Date.parse(`${day}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) > 2 * 366 * 86_400_000;
-const notADay = (day: string) => !ISO_DAY.test(day) || Number.isNaN(Date.parse(`${day}T00:00:00Z`));
+// A day that does not exist (31 February) is no date either: Date.parse would roll it into March, and the database refuse it.
+const notADay = (day: string) => !isRealYmd(day);
 
 /**
  * Why these details cannot be saved, in words for the form; null when they can. `today` is
@@ -214,6 +215,17 @@ export function sailingDetailsProblem(d: SailingDetails, today: string, stored: 
   if (d.cutoffDate !== null && departure !== null && d.cutoffDate > departure) return "The cut-off cannot be after the departure date.";
   return null;
 }
+
+/**
+ * The cut-off a sailing gets as it leaves on `departure` (YYYY-MM-DD): that day, when its cut-off
+ * was after it - the cut-off is never after the departure date - and null when it stays as it is.
+ */
+export function cutoffOnLeaving(cutoffDate: string | null, departure: string): string | null {
+  return cutoffDate !== null && cutoffDate > departure ? departure : null;
+}
+
+/** Why the departure date of a sailing that has left is not cleared. */
+export const DEPARTURE_KEPT = "This sailing has left: its departure date is the day it left and cannot be cleared. Change it to another day instead.";
 
 /** What "Edit sailing" may do to a sailing: the facts to save and the changes it records. */
 export type SailingEdit = { invalid: string } | { denied: string } | { changes: SailingChangeNote[]; facts: SailingFacts };
@@ -248,6 +260,9 @@ export function sailingEdit(
   if ("error" in checked) return { invalid: checked.error };
   const problem = sailingDetailsProblem(details, context.today, stored);
   if (problem) return { invalid: problem };
+  // Once it has left, its departure date is the day it left, which leaving required: it is moved, never cleared.
+  if (details.departureDate === null && stored.departureDate !== null && stored.stage !== undefined && stageHasLeft(stored.stage))
+    return { invalid: DEPARTURE_KEPT };
   const moving = sailingDetailChanges(stored, details);
   const typeChanged = checked.facts.containerType !== stored.containerType;
   const boxChanged = typeChanged || moving.some((c) => c.kind === "containers");
@@ -306,20 +321,35 @@ const BOX_IS_FOR: Record<string, string> = {
 };
 
 /**
- * Why a shipment is an odd one in a box of a service of this mode, or null when it belongs there:
- * another mode of transport, or - in a consolidation box - a shipment with a container of its own
- * (Full Load) or a project shipment. Linking or moving such a shipment in is refused (Council Review 7,
+ * The Trade Direction of a shipment that goes the other way than its service ("Export" in an import
+ * box), or null: only an Import or Export shipment in an import or export box is judged - one
+ * with none, or with another (Cross Trade, Domestic), is not. Both read trimmed and in any case.
+ */
+export function otherDirection(serviceDirection: string | null | undefined, tradeDirection: string | null | undefined): "Import" | "Export" | null {
+  const mine = (tradeDirection ?? "").trim().toLowerCase();
+  const box = (serviceDirection ?? "").trim().toLowerCase();
+  if ((mine !== "import" && mine !== "export") || (box !== "import" && box !== "export") || mine === box) return null;
+  return mine === "import" ? "Import" : "Export";
+}
+
+/**
+ * Why a shipment is an odd one in a box of a service of this mode and direction, or null when it
+ * belongs there: another mode of transport; an export shipment in an import box or the other way
+ * round (otherDirection); or - in a consolidation box - a shipment with a container of its own (Full
+ * Load) or a project shipment. Linking or moving such a shipment in is refused (Council Review 7,
  * K3); one that became odd after it was linked is remarked on.
  * Both are read trimmed and in any case, as a job number's letters (lib/jobNumber) and the list's mode
  * filter read them: a value typed before it was a list may differ in either.
  * The web holds the same rule (app/co-loading/_lib/boxUtilization.ts oddInBox).
  */
-export function oddInBox(serviceMode: string, shipment: { freightMode: string; loadType: string }): string | null {
+export function oddInBox(serviceMode: string, shipment: { freightMode: string; loadType: string; tradeDirection?: string | null }, serviceDirection: string | null | undefined): string | null {
   const same = (value: string, name: string) => value.trim().toLowerCase() === name.toLowerCase();
   const mode = shipment.freightMode.trim();
   const wanted: Record<string, string> = { sea_lcl: "Sea Freight", sea_fcl: "Sea Freight", air: "Air Freight", rail: "Rail Freight", road: "Road Freight" };
   const want = wanted[serviceMode];
   if (want && mode && !same(mode, want)) return mode;
+  const direction = otherDirection(serviceDirection, shipment.tradeDirection);
+  if (direction) return direction;
   if (serviceMode === "sea_lcl") return ["Full Load", "Project Shipment"].find((load) => same(shipment.loadType, load)) ?? null;
   return null;
 }
@@ -333,18 +363,24 @@ export interface ShipmentToLink {
   /** Its mode of transport and load type ("Sea Freight", "Full Load"): what kind of box it belongs in. */
   freightMode?: string;
   loadType?: string;
+  /** Its Trade Direction ("Import", "Export"): an import box takes no export shipment, nor the other way round. */
+  tradeDirection?: string;
   /** The sailing it is linked to now (its vessel and voyage), or null. */
   onSailing: { id: string; name: string } | null;
 }
 
 /**
  * Why a shipment cannot be linked to the sailing, or null when it can: only the service's own
- * shipments (its Service Name, trimmed and in any case), and a shipment is on one sailing at a time.
+ * shipments (its Service Name, trimmed and in any case), going the service's way (`serviceDirection`,
+ * "import" or "export"), and a shipment is on one sailing at a time.
  */
-export function linkRefusal(shipment: ShipmentToLink, serviceName: string, sailingId: string, serviceMode?: string): string | null {
-  // Only the shipments the box is for go in (Council Review 7, K3): another mode of transport, or a
-  // full load or project shipment in a consolidation box, is refused - its own freight is not the box's.
-  const odd = serviceMode && shipment.freightMode !== undefined ? oddInBox(serviceMode, { freightMode: shipment.freightMode, loadType: shipment.loadType ?? "" }) : null;
+export function linkRefusal(shipment: ShipmentToLink, serviceName: string, sailingId: string, serviceMode?: string, serviceDirection?: string): string | null {
+  // Only the shipments the box is for go in (Council Review 7, K3): another mode of transport, an
+  // export in an import box (or the other way round), or a full load or project shipment in a
+  // consolidation box, is refused - its own freight is not the box's.
+  const odd = serviceMode && shipment.freightMode !== undefined ? oddInBox(serviceMode, { freightMode: shipment.freightMode, loadType: shipment.loadType ?? "", tradeDirection: shipment.tradeDirection }, serviceDirection) : null;
+  if (odd && serviceDirection && odd === otherDirection(serviceDirection, shipment.tradeDirection))
+    return `${shipment.jobNumber} is an ${odd.toLowerCase()} shipment: only ${serviceDirection.trim().toLowerCase()} shipments go on this sailing.`;
   if (odd) return `${shipment.jobNumber} is ${odd}: ${BOX_IS_FOR[serviceMode!] ?? "this box is not for it"}.`;
   const own = serviceName.trim().toLowerCase();
   if (!own || shipment.serviceName.trim().toLowerCase() !== own) {

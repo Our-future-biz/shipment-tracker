@@ -203,6 +203,13 @@ describe("a shipment of another kind than the box is for", () => {
     // Read trimmed and in any case, as the server reads them.
     expect(oddInBox("sea_lcl", { freightMode: " sea freight ", loadType: "consolidation" })).toBeNull();
     expect(oddInBox("sea_lcl", { freightMode: "SEA FREIGHT", loadType: " full load" })).toBe("Full Load");
+    // A shipment going the other way than the box (the server's otherDirection).
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", tradeDirection: "Export" }, "import")).toBe("Export");
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", tradeDirection: " import " }, "Export")).toBe("Import");
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", tradeDirection: "Import" }, "import")).toBeNull();
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", tradeDirection: "Cross Trade" }, "import")).toBeNull();
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", tradeDirection: "Export" }, null)).toBeNull();
+    expect(oddInBox("sea_lcl", { freightMode: "Air Freight", tradeDirection: "Export" }, "import")).toBe("Air Freight");
   });
 
   it("is not among the shipments waiting for a box, nor is a cancelled one", () => {

@@ -15,6 +15,7 @@ vi.mock("../repositories/locationPick.repository", () => ({ locationPickReposito
 
 import { orgUnitService } from "../services/orgUnit.service";
 import { CARRIER_PORT_CODES, CARRIER_PORT_NAMES, carrierCodeWhere, carrierPortsNamed, seaPortText } from "../../../lib/geo/carrierPorts";
+import { ENGLISH_PLACE_NAMES, placesNamedInEnglish } from "../../../lib/geo/placeAliases";
 
 const JAN = { companyId: "86f202b1-7449-441b-9c5b-5bf4d89f8d88", userId: "11111111-1111-4111-8111-111111111111" };
 
@@ -83,6 +84,29 @@ describe("the location seed: which places are seaports", () => {
     for (const code of Object.values(CARRIER_PORT_CODES)) expect(ports.has(code), code).toBe(true);
   });
 
+  it("holds every place an English name is given for, under names the search would not find by it", () => {
+    const named = new Map<string, string[]>();
+    for (const r of sql.matchAll(/^\t\(\d+, '([A-Z]{2}[A-Z0-9]{3})', '[A-Z]{2}', '(?:[^']|'')*', '((?:[^']|'')*)'/gm)) named.set(r[1]!, [...(named.get(r[1]!) ?? []), r[2]!.toLowerCase()]);
+    // As the search reads name_ascii: the name starts with the text, or a word of it does, or a name in brackets.
+    const found = (name: string, typed: string) => name.startsWith(typed) || name.includes(` ${typed}`) || name.includes(`(${typed}`);
+    for (const [code, names] of Object.entries(ENGLISH_PLACE_NAMES)) {
+      expect(named.has(code), code).toBe(true);
+      for (const english of names) expect(named.get(code)!.some((n) => found(n, english.toLowerCase())), `${code} ${english}`).toBe(false);
+    }
+  });
+
+});
+
+describe("places known by an English name (Prague for Praha)", () => {
+  it("are found by the start of that name, in any case", () => {
+    expect(placesNamedInEnglish("Prague")).toEqual(["CZPRG"]);
+    expect(placesNamedInEnglish("prag")).toEqual(["CZPRG"]);
+    expect(placesNamedInEnglish("Vienna")).toEqual(["ATVIE"]);
+    expect(placesNamedInEnglish("munich")).toEqual(["DEMUC"]);
+    expect(placesNamedInEnglish("Kiev")).toEqual(["UAIEV"]);
+    expect(placesNamedInEnglish("Praha")).toEqual([]);
+    expect(placesNamedInEnglish("  ")).toEqual([]);
+  });
 });
 
 describe("carrier port codes", () => {

@@ -4,16 +4,17 @@ import { useState, type ReactNode } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Spin } from "antd";
 import { BackLink } from "@/components/BackLink";
-import { useCoLoadingSailing, useCoLoadingService, useSailingEarnings, useSailingMasterJob, useSailingScreening, useSailingUtilization } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingSailing, useCoLoadingService, useSailingEarnings, useSailingMasterJob, useSailingNotices, useSailingScreening, useSailingUtilization } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { businessToday, formatDate } from "@/lib/date";
 import { BTN, CARD, EMPTY, LABEL_TEXT, PAGE_TITLE, REF } from "@/styles/ui";
 import { containersWords, fillOfBox } from "../_lib/boxUtilization";
 import { arrivalWords, SAILING_TABS, quoteBackOf, sailingTabOf, sailingTabsFor, sailingTitle } from "../_lib/sailings";
-import { canManageServices } from "../_lib/services";
+import { canManageServices, closedLine } from "../_lib/services";
 import { profitGlance, sailingProfitOf } from "../_lib/earnings";
-import { sailingAttention } from "../_lib/attention";
+import { sailingAttention, shortShippedOf } from "../_lib/attention";
+import { notToldOf } from "../_lib/sailingLog";
 import { AttentionChips } from "./AttentionChips";
 import { BoxFillChip } from "./BoxFillChip";
 import { EditSailingModal } from "./EditSailingModal";
@@ -85,11 +86,21 @@ export function CoLoadingSailingPage() {
   // The carrier's ETA or the ATA once the sailing's Master Job carries one (Test Council S2-12): the arrival in the header.
   const { data: masterJob } = useSailingMasterJob(sailing?.id ?? "");
   const arrival = sailing ? arrivalWords(sailing, formatDate, masterJob?.masterJob) : "";
+  // Customers not told yet, as the board counts them (Owl Council 2, S2): marked in the header too. Left out while not read.
+  const { notices } = useSailingNotices(sailing?.id ?? "");
   // What needs a look on this sailing, on every tab (Council Outlay 14, A7). Managers also hear of a box with no costs close to departure.
   const flags =
     sailing && box
       ? sailingAttention(
-          { ...sailing, fill: fillOfBox(box), cancelled: box.notCounted, dangerous: box.rows.filter((r) => r.counted && r.dangerous).length, screening: screening ?? null },
+          {
+            ...sailing,
+            fill: fillOfBox(box),
+            cancelled: box.notCounted,
+            dangerous: box.rows.filter((r) => r.counted && r.dangerous).length,
+            screening: screening ?? null,
+            notTold: notices ? notToldOf(notices) : undefined,
+            shortShipped: shortShippedOf(box.rows),
+          },
           businessToday(),
           isManager && earnings ? sailingProfitOf(sailing.id, earnings).boxCostsSet : undefined,
         )
@@ -187,6 +198,13 @@ export function CoLoadingSailingPage() {
               </div>
             </div>
 
+            {/* A closed service's sailing says so on every tab, in the words its tabs use. */}
+            {service?.closedAt && (
+              <p role="status" className="m-0 mt-2.5 text-[13px] text-slate-700">
+                <span className="font-semibold">The service is closed:</span> nothing changes until a manager reopens it. {closedLine(service, formatDate)}.
+              </p>
+            )}
+
             {flags.length > 0 && (
               <div className="mt-2.5 flex flex-wrap items-center gap-2">
                 <span className={LABEL_TEXT}>Needs a look</span>
@@ -234,6 +252,7 @@ export function CoLoadingSailingPage() {
               serviceLabel={service.name}
               serviceName={service.serviceName}
               serviceMode={service.mode}
+              serviceDirection={service.direction}
               closed={!!service.closedAt}
             />
             </div>

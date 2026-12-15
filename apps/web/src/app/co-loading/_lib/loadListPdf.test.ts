@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { loadListOf } from "./loadList";
-import { buildLoadListPdf, cellLines, CUT_MARK } from "./loadListPdf";
+import { LOAD_LIST_COLUMNS, loadListOf } from "./loadList";
+import { buildLoadListPdf, cellLines, CUT_MARK, headingLines, twoLines } from "./loadListPdf";
 
 // What the PDF draws, as its page content holds it before it is compressed: Helvetica text stands there as written.
 const drawn = (doc: ReturnType<typeof buildLoadListPdf>) => (doc.internal as unknown as { pages: (string[] | undefined)[] }).pages.flatMap((p) => p ?? []).join("\n");
@@ -46,5 +46,51 @@ describe("the load list PDF (Council Outlay 14, A8)", () => {
     expect(cut.at(-2)).toBe(`line ${cut.length - 1}`);
     expect(cellLines(lines.slice(0, 12))).toEqual(lines.slice(0, 12));
     expect(cellLines(lines.slice(0, 5), 4)).toEqual(["line 1", "line 2", "line 3", CUT_MARK]);
+  });
+});
+
+describe("the load list PDF's headings and facts (COL-1824, COL-1873)", () => {
+  it("keeps up to two lines, and marks a third as cut", () => {
+    expect(twoLines(["one"])).toEqual(["one"]);
+    expect(twoLines(["not on a container of the", "master job"])).toEqual(["not on a container of the", "master job"]);
+    expect(twoLines(["a", "b,", "c"])).toEqual(["a", "b..."]);
+  });
+
+  it("wraps every heading into its column, in two lines at most", () => {
+    const doc = buildLoadListPdf(loadListOf(sailing, "Import", [], [row], "2026-11-25"));
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(6.5);
+    const measure = (text: string) => doc.getTextWidth(text);
+    const split = (text: string, width: number, size: number) => {
+      doc.setFontSize(size);
+      const lines = doc.splitTextToSize(text, width) as string[];
+      doc.setFontSize(6.5);
+      return lines;
+    };
+    const headings = headingLines(measure, split);
+    // "WEIGHT (KG)" and "VOLUME (CBM)" no longer fit one line of their column: they wrap instead of printing over the next.
+    expect(headings[7]!.lines).toEqual(["WEIGHT", "(KG)"]);
+    expect(headings[8]!.lines).toEqual(["VOLUME", "(CBM)"]);
+    headings.forEach(({ lines, size }, i) => {
+      expect(lines.length).toBeLessThanOrEqual(2);
+      // No word is broken inside: every line is made of whole words of the heading (the fix test-run saw "COLL/I", "PACKAGE/S").
+      const words = LOAD_LIST_COLUMNS[i]!.toUpperCase().split(/\s+/);
+      lines.forEach((line) => line.split(/\s+/).forEach((w) => expect(words).toContain(w.replace(/\.\.\.$/, ""))));
+      expect(size).toBeLessThanOrEqual(6.5);
+    });
+    // Each line drawn by itself (a PDF writes its brackets escaped).
+    expect(drawn(doc)).toContain("(\\(CBM\\)) Tj");
+  });
+
+  it("prints the second line of a long fact instead of cutting it unsaid", () => {
+    const list = loadListOf(sailing, "Import", [], [row], "2026-11-25");
+    const fact = "not on a container of the master job, linked to the sailing by hand";
+    const doc = buildLoadListPdf({ ...list, facts: [...list.facts, ["Container", fact]] });
+    // The value takes two lines of a fact's quarter of the page; the second is printed too.
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.5);
+    const lines = doc.splitTextToSize(fact, 277 / 4 - 4) as string[];
+    expect(lines.length).toBe(2);
+    expect(drawn(doc)).toContain(`(${lines[1]}) Tj`);
   });
 });

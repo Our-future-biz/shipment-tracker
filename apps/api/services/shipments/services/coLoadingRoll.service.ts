@@ -678,7 +678,8 @@ class CoLoadingDepartureService {
       unmarkedSeen: input.unmarkedSeen,
       departureDate: day || undefined,
       screeningReason: input.screeningReason,
-      clearAtd: input.clearAtd === true,
+      // Left out stays left out: a set-back of a sailing that has left is refused without the answer (stale page).
+      clearAtd: input.clearAtd,
     });
     if (input.clearAtd) return { ...sailing, atd: await this.clear(sailing.id, before?.departureDate ?? null, actor) };
     if (!writeAtd) return sailing;

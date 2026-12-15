@@ -30,7 +30,7 @@ class ShipmentCustomerNoticeRepository extends TenantRepository<typeof t> {
       .select()
       .from(t)
       .where(and(eq(t.companyId, companyId), inArray(t.shipmentId, [...shipmentIds]), eq(t.kind, kind), isNull(t.deletedAt)))
-      .orderBy(desc(t.createdAt))
+      .orderBy(desc(t.createdAt), desc(t.id))
       .limit(2000);
   }
 
@@ -38,21 +38,38 @@ class ShipmentCustomerNoticeRepository extends TenantRepository<typeof t> {
    * Writes these notices together, all or none (a sailing's customers told at once, Council Outlay
    * 14, C6): one insert in one transaction, so a failure leaves none of them written and a second
    * try writes no copy. Each keeps the dates of its shipment as they stand (lib/customerNotice
-   * datesToTell). Only the company's live shipments take one: false, with nothing written, when one
-   * of them is not found.
+   * datesToTell). Only the company's live shipments take one: null, with nothing written, when one
+   * of them is not found. The shipments' rows are locked first, so two recordings of the same
+   * shipments take turns. With `seenLatest` - the id of each shipment's latest notice of that kind
+   * as the caller read it, none for none - a shipment whose latest notice is another one by then was
+   * told meanwhile (a double click, a colleague): it gets no second one. Answers the notices written.
    */
-  async createForShipments(companyId: string, notices: readonly NoticeToWrite[]): Promise<boolean> {
-    if (notices.length === 0) return true;
+  async createForShipments(companyId: string, notices: readonly NoticeToWrite[], seenLatest?: ReadonlyMap<string, string>): Promise<NoticeToWrite[] | null> {
+    if (notices.length === 0) return [];
     return this.db.transaction(async (tx) => {
       const ids = [...new Set(notices.map((n) => n.shipmentId))];
       const shipments = await tx
         .select({ id: shipmentTable.id, estimatedArrival: shipmentTable.estimatedArrival, etaWarehouse: shipmentTable.etaWarehouse, plannedDeliveryDate: shipmentTable.plannedDeliveryDate })
         .from(shipmentTable)
-        .where(and(eq(shipmentTable.companyId, companyId), inArray(shipmentTable.id, ids), isNull(shipmentTable.deletedAt)));
-      if (shipments.length !== ids.length) return false;
+        .where(and(eq(shipmentTable.companyId, companyId), inArray(shipmentTable.id, ids), isNull(shipmentTable.deletedAt)))
+        // Always in the same order, so two recordings of overlapping shipments never wait on each other in a circle.
+        .orderBy(shipmentTable.id)
+        .for("update");
+      if (shipments.length !== ids.length) return null;
+      let toWrite = [...notices];
+      if (seenLatest) {
+        const latest = await tx
+          .selectDistinctOn([t.shipmentId, t.kind], { shipmentId: t.shipmentId, kind: t.kind, id: t.id })
+          .from(t)
+          .where(and(eq(t.companyId, companyId), inArray(t.shipmentId, ids), inArray(t.kind, [...new Set(notices.map((n) => n.kind))]), isNull(t.deletedAt)))
+          .orderBy(t.shipmentId, t.kind, desc(t.createdAt), desc(t.id));
+        const now = new Map(latest.map((r) => [`${r.shipmentId}|${r.kind}`, r.id]));
+        toWrite = toWrite.filter((n) => (now.get(`${n.shipmentId}|${n.kind}`) ?? null) === (seenLatest.get(n.shipmentId) ?? null));
+      }
+      if (toWrite.length === 0) return [];
       const byId = new Map(shipments.map((s) => [s.id, s]));
-      await tx.insert(t).values(notices.map((n) => ({ ...n, companyId, ...datesToTell(byId.get(n.shipmentId)!) })));
-      return true;
+      await tx.insert(t).values(toWrite.map((n) => ({ ...n, companyId, ...datesToTell(byId.get(n.shipmentId)!) })));
+      return toWrite;
     });
   }
 

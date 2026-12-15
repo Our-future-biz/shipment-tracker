@@ -753,6 +753,23 @@ describe("Test Council S1: the board's slipped sailings, export boxes on the wat
     expect(back?.departureDate).toBe("2026-11-25");
   });
 
+  it("moves a cut-off after the day it left to that day, in the same turn, recorded as Edit sailing records it", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId, { stage: "closed", cutoffDate: "2026-11-24", departureDate: "2026-11-26" });
+    const stage = { kind: "stage", oldAmount: null, newAmount: null, oldNote: "Closed for cargo", newNote: "Departed" };
+    const row = await repo.setStageRecorded(s.id, companyId, "departed", EVA, () => stage, { cancelledStatus: "Cancelled Shipment", markLoaded: () => false, departureOnLeaving: "2026-11-22" });
+    expect(row).toMatchObject({ stage: "departed", departureDate: "2026-11-22", cutoffDate: "2026-11-22" });
+    expect((await recordOf(s.id, companyId)).map((c) => [c.kind, c.oldNote, c.newNote, c.changedByName])).toEqual([
+      ["cutoff", "2026-11-24", "2026-11-22", "Eva Malá"],
+      ["departure", "2026-11-26", "2026-11-22", "Eva Malá"],
+      ["stage", "Closed for cargo", "Departed", "Eva Malá"],
+    ]);
+    // A cut-off on or before the day it left stays, and nothing more is recorded.
+    const kept = await newSailing(companyId, { stage: "closed", cutoffDate: "2026-11-20", departureDate: "2026-11-26" });
+    expect(await repo.setStageRecorded(kept.id, companyId, "departed", EVA, () => stage, { cancelledStatus: "Cancelled Shipment", markLoaded: () => false, departureOnLeaving: "2026-11-22" })).toMatchObject({ cutoffDate: "2026-11-20" });
+    expect((await recordOf(kept.id, companyId)).map((c) => c.kind)).toEqual(["departure", "stage"]);
+  });
+
   it("starts a link to a sailing that has left with the mark its judge gives, by the one who links (S1-07)", async () => {
     const companyId = randomUUID();
     const s = await newSailing(companyId, { stage: "departed" });

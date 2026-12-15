@@ -40,7 +40,7 @@ interface CoLoadingServiceCreateRequest {
   mode: string & MaxLen<20>;
   origin?: string & MaxLen<200>;
   destination?: string & MaxLen<200>;
-  note?: string & MaxLen<1000>;
+  note?: string & MaxLen<4000>;
 }
 
 // A new service, with New Service, by a manager. A name the company has already is refused.
@@ -108,7 +108,7 @@ export const coLoadingServiceMoney = api(
 interface ServiceMoneyRequest {
   id: string;
   /** One container's Origin Costs, Ocean Freight and Destination Costs; null for none */
-  defaultBoxCosts: ({ kind: string & MaxLen<20>; amount: number | null; currency: string & MaxLen<3>; note: string & MaxLen<300> }[] & MaxLen<3>) | null;
+  defaultBoxCosts: ({ kind: string & MaxLen<20>; amount: number | null; currency: string & MaxLen<3>; note: string & MaxLen<800> }[] & MaxLen<3>) | null;
   /** In EUR per W/M; null for none */
   minEarningPerWm: number | null;
 }

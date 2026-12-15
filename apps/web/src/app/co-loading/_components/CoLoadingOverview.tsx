@@ -154,7 +154,8 @@ export function CoLoadingOverview() {
                     {s.closedAt && <Pill tone="slate">Closed</Pill>}
                   </span>
                   <span className={`block ${HINT} mt-1`}>{tileLine(s)}</span>
-                  {s.note && <span className={`block ${HINT} mt-0.5`}>{s.note}</span>}
+                  {/* A long unbroken word (a link, a reference) wraps instead of running out of the tile. */}
+                  {s.note && <span className={`block ${HINT} mt-0.5 [overflow-wrap:anywhere]`}>{s.note}</span>}
                   {s.closedAt && <span className={`block ${HINT} mt-0.5`}>{closedLine(s, formatDate)} · hidden from users</span>}
                   {/* Two open services of one lane (Test Council S1-13): a manager closes one. */}
                   {!s.closedAt && sameLaneWords(s) && <span className="mt-0.5 block text-[12px] font-medium text-red-600">{sameLaneWords(s)}</span>}

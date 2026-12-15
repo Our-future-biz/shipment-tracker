@@ -129,7 +129,7 @@ describe("a sailing's customers told together (Council Outlay 14, C6)", () => {
   it("writes one notice on each shipment, each with the dates its shipment holds", async () => {
     const a = await newShipment({ estimatedArrival: "2026-12-09", etaWarehouse: "2026-12-12" });
     const b = await newShipment({ companyId: a.companyId, jobNumber: "CZ00000002", estimatedArrival: "2026-12-20" });
-    expect(await shipmentCustomerNoticeRepository.createForShipments(a.companyId, [sailed(a.id), sailed(b.id, "Sailed on WEEK 51")])).toBe(true);
+    expect(await shipmentCustomerNoticeRepository.createForShipments(a.companyId, [sailed(a.id), sailed(b.id, "Sailed on WEEK 51")])).toHaveLength(2);
     const told = await shipmentCustomerNoticeRepository.ofKind([a.id, b.id], "sailed", a.companyId);
     expect(told.map((n) => [n.shipmentId, n.subject, n.etaPod, n.etaWarehouse, n.toldById]).sort()).toEqual(
       [
@@ -143,8 +143,8 @@ describe("a sailing's customers told together (Council Outlay 14, C6)", () => {
     const a = await newShipment();
     const deleted = await newShipment({ companyId: a.companyId, jobNumber: "CZ00000002", deletedAt: new Date() });
     const foreign = await newShipment();
-    expect(await shipmentCustomerNoticeRepository.createForShipments(a.companyId, [sailed(a.id), sailed(deleted.id)])).toBe(false);
-    expect(await shipmentCustomerNoticeRepository.createForShipments(a.companyId, [sailed(a.id), sailed(foreign.id)])).toBe(false);
+    expect(await shipmentCustomerNoticeRepository.createForShipments(a.companyId, [sailed(a.id), sailed(deleted.id)])).toBeNull();
+    expect(await shipmentCustomerNoticeRepository.createForShipments(a.companyId, [sailed(a.id), sailed(foreign.id)])).toBeNull();
     expect(await shipmentCustomerNoticeRepository.ofKind([a.id, deleted.id, foreign.id], "sailed", a.companyId)).toEqual([]);
     expect(await shipmentCustomerNoticeRepository.ofKind([foreign.id], "sailed", foreign.companyId)).toEqual([]);
   });
@@ -154,6 +154,24 @@ describe("a sailing's customers told together (Council Outlay 14, C6)", () => {
     const b = await newShipment({ companyId: a.companyId, jobNumber: "CZ00000002" });
     await expect(shipmentCustomerNoticeRepository.createForShipments(a.companyId, [sailed(a.id), { ...sailed(b.id), channel: "pigeon" }])).rejects.toThrow();
     expect(await shipmentCustomerNoticeRepository.ofKind([a.id, b.id], "sailed", a.companyId)).toEqual([]);
+  });
+
+  it("writes no second notice on a shipment told since the caller read it, also when two recordings run at once", async () => {
+    const a = await newShipment();
+    const b = await newShipment({ companyId: a.companyId, jobNumber: "CZ00000002" });
+    // Both callers read the lists with nobody told yet, and record at the same moment.
+    const seen = new Map<string, string>();
+    const both = await Promise.all([
+      shipmentCustomerNoticeRepository.createForShipments(a.companyId, [sailed(a.id, "one"), sailed(b.id, "one")], seen),
+      shipmentCustomerNoticeRepository.createForShipments(a.companyId, [sailed(a.id, "two"), sailed(b.id, "two")], seen),
+    ]);
+    expect(both.map((w) => w?.length).sort()).toEqual([0, 2]);
+    expect(await shipmentCustomerNoticeRepository.ofKind([a.id, b.id], "sailed", a.companyId)).toHaveLength(2);
+    // One who read the notice now there tells the customer again: the latest word stands.
+    const [latest] = await shipmentCustomerNoticeRepository.ofKind([a.id], "sailed", a.companyId);
+    expect(await shipmentCustomerNoticeRepository.createForShipments(a.companyId, [sailed(a.id, "three")], new Map([[a.id, latest!.id]]))).toHaveLength(1);
+    // Another kind is judged by its own latest notice.
+    expect(await shipmentCustomerNoticeRepository.createForShipments(a.companyId, [{ ...sailed(a.id, "rolled"), kind: "rolled" }], new Map())).toHaveLength(1);
   });
 
   it("reads the notices of one kind, of these shipments, in the company, the latest first", async () => {

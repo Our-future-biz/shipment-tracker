@@ -1,15 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, InputNumber } from "antd";
+import { Button, type GetRef, type InputNumber } from "antd";
 import { AppModal } from "@/components/AppModal";
+import { DecimalInput } from "@/components/DecimalInput";
 import { useCoLoadingInlandWeight } from "@/hooks/useCoLoadingServices";
+import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-
-const MIN_KG = 1000;
-const MAX_KG = 50000;
+import { inlandWeightProblem } from "../_lib/figures";
 
 interface InlandWeightModalProps {
   open: boolean;
@@ -23,6 +23,7 @@ interface InlandWeightModalProps {
 export function InlandWeightModal({ open, onClose, service }: InlandWeightModalProps) {
   const save = useCoLoadingInlandWeight(service.id);
   const message = useMessages();
+  const focus = useFocusOnOpen<GetRef<typeof InputNumber>>();
   const [kg, setKg] = useState<number | null>(service.inlandWeightKg);
   useEffect(() => {
     if (open) setKg(service.inlandWeightKg);
@@ -31,7 +32,7 @@ export function InlandWeightModal({ open, onClose, service }: InlandWeightModalP
   }, [open]);
 
   // Not clamped by the box itself: a figure out of range is said to be, never quietly changed to another (group run 9 Dec, LP-216).
-  const outOfRange = kg !== null && (kg < MIN_KG || kg > MAX_KG);
+  const problem = inlandWeightProblem(kg);
 
   const handleSave = async () => {
     try {
@@ -47,6 +48,7 @@ export function InlandWeightModal({ open, onClose, service }: InlandWeightModalP
     <AppModal
       open={open}
       onClose={save.isPending ? () => undefined : onClose}
+      afterOpenChange={focus.afterOpenChange}
       title="Inland weight"
       subtitle={`The most cargo a box of "${service.name}" may carry on the leg between the port and the hub.`}
       footer={
@@ -54,7 +56,7 @@ export function InlandWeightModal({ open, onClose, service }: InlandWeightModalP
           <Button onClick={onClose} disabled={save.isPending}>
             Cancel
           </Button>
-          <Button type="primary" loading={save.isPending} disabled={kg === service.inlandWeightKg || outOfRange} onClick={handleSave}>
+          <Button type="primary" loading={save.isPending} disabled={kg === service.inlandWeightKg || problem !== null} onClick={handleSave}>
             Save
           </Button>
         </div>
@@ -63,18 +65,20 @@ export function InlandWeightModal({ open, onClose, service }: InlandWeightModalP
       <div className="flex flex-col gap-3">
         <label className="flex max-w-[260px] flex-col gap-1.5">
           <span className={LABEL_TEXT}>Inland weight (kg)</span>
-          <InputNumber
-            autoFocus
+          {/* Typed the Czech way too ("24 000"); a figure out of range or with decimals is said, never changed (COL-1284). */}
+          <DecimalInput
+            ref={focus.ref}
             aria-label="Inland weight in kg"
-            precision={0}
             controls={false}
             placeholder="none"
             value={kg}
             onChange={setKg}
             className="!w-full"
           />
-          {outOfRange ? (
-            <span className="text-[12px] text-red-600">The inland weight is from 1,000 to 50,000 kg.</span>
+          {problem ? (
+            <span className="text-[12px] text-red-600" role="alert">
+              {problem}
+            </span>
           ) : (
             <span className={HINT}>From 1,000 to 50,000 kg. Leave it empty for no inland limit.</span>
           )}

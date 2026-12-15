@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Button, Checkbox, Dropdown, Input, Modal, Radio, Space, Spin, Tooltip } from "antd";
+import { Button, Checkbox, Dropdown, Input, Modal, Radio, Space, Spin, Tooltip, type InputRef } from "antd";
 import {
   CopyOutlined,
   DisconnectOutlined,
@@ -16,6 +16,7 @@ import {
 } from "@ant-design/icons";
 import { apiErrorMessage } from "@/lib/api";
 import { useDebounced } from "@/hooks/useDebounced";
+import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { useShipments, type ShipmentItem } from "@/hooks/useShipments";
 import { useCoLoadingSailings, useSailingCandidates, useSailingMasterJob, useSailingRemoved, useSailingShipmentFacts, useSailingShipmentLinks, useSailingUtilization, type CoLoadingSailing } from "@/hooks/useCoLoadingServices";
 import { linkedCount } from "@/app/shipments/_components/MasterJobDialog";
@@ -60,6 +61,7 @@ export function SailingShipmentsTab({
   serviceLabel,
   serviceName,
   serviceMode,
+  serviceDirection,
   closed,
 }: {
   sailing: CoLoadingSailing;
@@ -68,9 +70,11 @@ export function SailingShipmentsTab({
   serviceName: string;
   /** The service's mode of transport: a shipment of another kind is remarked on before it is linked. */
   serviceMode: string;
+  /** The service's direction (import or export): a shipment going the other way is not for this box. */
+  serviceDirection: string;
   closed: boolean;
 }) {
-  const { shipments: linked, isLoading, isError } = useShipments({ sailing: sailing.id });
+  const { shipments: linked, isLoading, isError } = useShipments({ sailing: sailing.id, fresh: true });
   const { link, unlink, move, moveMany, unlinkMany, mark } = useSailingShipmentLinks(sailing.id);
   // Several at once (Council Outlay 14, A9): ticked rows are moved or removed together, with one reason.
   const [ticked, setTicked] = useState<string[]>([]);
@@ -383,7 +387,7 @@ export function SailingShipmentsTab({
               const fact = factsOf.get(s.id);
               const differs = fact ? differsWords(fact) : "";
               return (
-              <tr key={s.id} className={`${part && !part.counted ? "text-slate-400" : ""} ${isTicked ? "bg-indigo-50/60" : ""}`}>
+              <tr key={s.id} className={`${part && !part.counted ? "[&>td]:!text-slate-400" : ""} ${isTicked ? "bg-indigo-50/60" : ""}`}>
                 <td className={TD}>
                   <Checkbox
                     aria-label={`Tick ${s.jobNumber}`}
@@ -647,6 +651,7 @@ export function SailingShipmentsTab({
         sailingName={name}
         serviceName={serviceName}
         serviceMode={serviceMode}
+        serviceDirection={serviceDirection}
         box={box}
         onClose={() => setPicking(false)}
         lateStage={linkNeedsReason(sailing) ? SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase() : null}
@@ -666,6 +671,7 @@ function LinkSailingShipmentsModal({
   sailingName,
   serviceName,
   serviceMode,
+  serviceDirection,
   box,
   cutoff,
   lateStage,
@@ -683,6 +689,7 @@ function LinkSailingShipmentsModal({
   sailingName: string;
   serviceName: string;
   serviceMode: string;
+  serviceDirection: string;
   /** The box as it stands, to warn before a link would overfill it; null while it is read. */
   box: BoxUtilization | null;
   onClose: () => void;
@@ -700,6 +707,7 @@ function LinkSailingShipmentsModal({
   const [cargoOf, setCargoOf] = useState<Record<string, { weightKg: number; volumeCbm: number; odd: string | null; jobNumber: string; screening: ShipmentScreening | null }>>({});
   const [linking, setLinking] = useState(false);
   const search = useDebounced(query, 300);
+  const focus = useFocusOnOpen<InputRef>();
   const results = useSailingCandidates(serviceName, search, open);
   const candidates = results.candidates;
   // The parties' sanctions screening beside each shipment offered, before it goes in the box (Test Council S2-Q2): carried on the list itself.
@@ -708,7 +716,7 @@ function LinkSailingShipmentsModal({
     setSelected((prev) => (prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id]));
     // What the box will count of it: its Dimensions lines first, then its typed totals.
     const { weightKg, volumeCbm } = boxCargoOf(s);
-    setCargoOf((prev) => ({ ...prev, [s.id]: { weightKg, volumeCbm, odd: oddInBox(serviceMode, s), jobNumber: s.jobNumber, screening: s.screening ?? null } }));
+    setCargoOf((prev) => ({ ...prev, [s.id]: { weightKg, volumeCbm, odd: oddInBox(serviceMode, s, serviceDirection), jobNumber: s.jobNumber, screening: s.screening ?? null } }));
   };
   // A warning only: the overflow is the user's decision.
   const warning = box
@@ -750,6 +758,7 @@ function LinkSailingShipmentsModal({
       open={open}
       title={<span className={MODAL_TITLE}>Link shipments to {sailingName}</span>}
       onCancel={close}
+      afterOpenChange={focus.afterOpenChange}
       width={820}
       destroyOnHidden
       footer={
@@ -775,7 +784,7 @@ function LinkSailingShipmentsModal({
           time.
         </p>
         <Input
-          autoFocus
+          ref={focus.ref}
           allowClear
           prefix={<SearchOutlined className="text-slate-400" />}
           placeholder="Search job number, customer, shipper, consignee, Port of Loading, Port of Discharge…"
@@ -874,10 +883,10 @@ function LinkSailingShipmentsModal({
                     </td>
                     <td
                       className={`${TD} truncate ${!s.customer && party ? "!text-slate-400" : ""}`}
-                      title={[party, oddInBox(serviceMode, s)].filter(Boolean).join(" · ") || undefined}
+                      title={[party, oddInBox(serviceMode, s, serviceDirection)].filter(Boolean).join(" · ") || undefined}
                     >
                       {party || EMPTY_CELL}
-                      {oddInBox(serviceMode, s) && <span className="ml-1.5 text-[11px] font-medium text-amber-700">{oddInBox(serviceMode, s)}</span>}
+                      {oddInBox(serviceMode, s, serviceDirection) && <span className="ml-1.5 text-[11px] font-medium text-amber-700">{oddInBox(serviceMode, s, serviceDirection)}</span>}
                     </td>
                     <td
                       className={`${TD} truncate tabular-nums`}

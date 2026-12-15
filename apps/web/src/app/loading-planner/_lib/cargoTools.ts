@@ -3,6 +3,7 @@
 // is the linked job's. Pure, so they are tested without React.
 
 import { isBlank, newDraftLine, type DraftLine } from "./cargoForm";
+import { CONTAINERS } from "./containers";
 import { toMm, type DimUnit } from "./units";
 
 /** A unit load of a usual size: picking it fills a line's name and sizes; the weight and the colli stay the user's. */
@@ -137,13 +138,16 @@ export function resultWords(result: { equipment: { name: string; count: number }
 
 /**
  * What a plan of a sailing's box says about the sailing's containers: null while the plan needs no
- * more than the sailing has (or holds no cargo), else the sentence. `nominatedType` is the
- * planner's name of the sailing's container type; null when the planner has no such type.
+ * more than the sailing has (or holds no cargo), else the sentence. A sailing whose container type
+ * the planner does not have (a 20' HOT, a 20' RF) is said to be so plainly: nominating it could not
+ * judge the box (COL-2556).
  */
 export function boxVerdict(loads: readonly { container: { name: string } }[], notLoaded: number, sailing: { containerType: string; containerCount: number }): string | null {
   const has = `${sailing.containerCount} × ${sailing.containerType}`;
   const needs = loads.length;
   if (needs === 0 && notLoaded === 0) return null;
+  if (!CONTAINERS.some((c) => c.name === sailing.containerType))
+    return `The Loading Planner has no ${sailing.containerType} container type, so it cannot judge the sailing's ${has}. This plan uses the equipment the planner has.`;
   const other = loads.filter((l) => l.container.name !== sailing.containerType).length;
   if (other > 0) return `This plan uses other equipment than the sailing's ${has}: nominate the sailing's container type to judge its box.`;
   if (needs > sailing.containerCount) return `The cargo needs ${needs} × ${sailing.containerType}; the sailing has ${has}.`;

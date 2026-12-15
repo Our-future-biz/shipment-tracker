@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkSailingInput, isSailingStage, LINK_REASON_MAX, linkReasonRefusal, linkRefusal, SAILING_STAGES, stageChange, stageHasLeft, moveRefusal, oddInBox, sailingDetailsProblem, sailingEdit, sailingRemovalRefusal, shipmentFactsDiff, SAILING_CONTAINER_TYPES, sailingWeek, checkSailingFacts, VESSEL_MAX } from "../lib/coLoadingSailing";
+import { checkSailingInput, cutoffOnLeaving, DEPARTURE_KEPT, isSailingStage, otherDirection, LINK_REASON_MAX, linkReasonRefusal, linkRefusal, SAILING_STAGES, stageChange, stageHasLeft, moveRefusal, oddInBox, sailingDetailsProblem, sailingEdit, sailingRemovalRefusal, shipmentFactsDiff, SAILING_CONTAINER_TYPES, sailingWeek, checkSailingFacts, VESSEL_MAX } from "../lib/coLoadingSailing";
 
 const PORTS = { pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC" };
 // A sailing made without them has one container and no cut-off.
@@ -77,33 +77,51 @@ describe("linking a shipment to a sailing", () => {
 
 describe("a shipment of another kind than the box is for", () => {
   it("belongs in a sea consolidation box when it is sea freight and not a full load", () => {
-    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "Consolidation" })).toBeNull();
-    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "" })).toBeNull();
-    expect(oddInBox("sea_lcl", { freightMode: "", loadType: "" })).toBeNull();
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "Consolidation" }, "import")).toBeNull();
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "" }, "import")).toBeNull();
+    expect(oddInBox("sea_lcl", { freightMode: "", loadType: "" }, "import")).toBeNull();
   });
 
   it("is remarked on by its mode of transport, or by having a container of its own", () => {
-    expect(oddInBox("sea_lcl", { freightMode: "Air Freight", loadType: "Consolidation" })).toBe("Air Freight");
-    expect(oddInBox("sea_lcl", { freightMode: "Road Freight", loadType: "Full Load" })).toBe("Road Freight");
-    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "Full Load" })).toBe("Full Load");
-    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "Project Shipment" })).toBe("Project Shipment");
+    expect(oddInBox("sea_lcl", { freightMode: "Air Freight", loadType: "Consolidation" }, "import")).toBe("Air Freight");
+    expect(oddInBox("sea_lcl", { freightMode: "Road Freight", loadType: "Full Load" }, "import")).toBe("Road Freight");
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "Full Load" }, "import")).toBe("Full Load");
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "Project Shipment" }, "import")).toBe("Project Shipment");
   });
 
   it("reads the Freight Mode and the Load Type trimmed and in any case, as a job number's letters do", () => {
-    expect(oddInBox("sea_lcl", { freightMode: " SEA FREIGHT ", loadType: "Consolidation" })).toBeNull();
-    expect(oddInBox("sea_lcl", { freightMode: "sea freight", loadType: "consolidation" })).toBeNull();
-    expect(oddInBox("air", { freightMode: "air freight", loadType: "" })).toBeNull();
-    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: " full load " })).toBe("Full Load");
-    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "PROJECT SHIPMENT" })).toBe("Project Shipment");
+    expect(oddInBox("sea_lcl", { freightMode: " SEA FREIGHT ", loadType: "Consolidation" }, "import")).toBeNull();
+    expect(oddInBox("sea_lcl", { freightMode: "sea freight", loadType: "consolidation" }, "import")).toBeNull();
+    expect(oddInBox("air", { freightMode: "air freight", loadType: "" }, "import")).toBeNull();
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: " full load " }, "import")).toBe("Full Load");
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "PROJECT SHIPMENT" }, "import")).toBe("Project Shipment");
     expect(linkRefusal({ jobNumber: "CZLCL00000001", serviceName: "ISHA", freightMode: "sea freight", loadType: "Consolidation", onSailing: null }, "ISHA", "s1", "sea_lcl")).toBeNull();
   });
 
+  it("is an export shipment in an import box, or the other way round: linking it is refused, and one linked is remarked on (COL-2565)", () => {
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "Consolidation", tradeDirection: "Export" }, "import")).toBe("Export");
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "Consolidation", tradeDirection: " import " }, "export")).toBe("Import");
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "Consolidation", tradeDirection: "IMPORT" }, "import")).toBeNull();
+    // No Trade Direction, or one that is neither (Cross Trade), is not judged; nor is a box whose direction is not known.
+    for (const tradeDirection of ["", "Cross Trade", "Domestic", undefined]) expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "", tradeDirection }, "import"), String(tradeDirection)).toBeNull();
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "", tradeDirection: "Export" }, "")).toBeNull();
+    // Another mode is still named first, and a full load in an LCL box after the direction.
+    expect(oddInBox("sea_lcl", { freightMode: "Air Freight", loadType: "", tradeDirection: "Export" }, "import")).toBe("Air Freight");
+    expect(oddInBox("sea_lcl", { freightMode: "Sea Freight", loadType: "Full Load", tradeDirection: "Export" }, "import")).toBe("Export");
+    expect(otherDirection("export", "Import")).toBe("Import");
+    const lcl = { jobNumber: "CZLCL00000299", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "Consolidation", onSailing: null };
+    expect(linkRefusal({ ...lcl, tradeDirection: "Export" }, "ISHA", "s1", "sea_lcl", "import")).toBe("CZLCL00000299 is an export shipment: only import shipments go on this sailing.");
+    expect(linkRefusal({ ...lcl, tradeDirection: "Import" }, "ISHA", "s1", "sea_lcl", "export")).toBe("CZLCL00000299 is an import shipment: only export shipments go on this sailing.");
+    expect(linkRefusal({ ...lcl, tradeDirection: "Import" }, "ISHA", "s1", "sea_lcl", "import")).toBeNull();
+    expect(linkRefusal({ ...lcl, tradeDirection: "" }, "ISHA", "s1", "sea_lcl", "import")).toBeNull();
+  });
+
   it("goes by the service's own mode", () => {
-    expect(oddInBox("sea_fcl", { freightMode: "Sea Freight", loadType: "Full Load" })).toBeNull();
-    expect(oddInBox("air", { freightMode: "Air Freight", loadType: "" })).toBeNull();
-    expect(oddInBox("air", { freightMode: "Sea Freight", loadType: "Consolidation" })).toBe("Sea Freight");
-    expect(oddInBox("road", { freightMode: "Road Freight", loadType: "Full Load" })).toBeNull();
-    expect(oddInBox("rail", { freightMode: "Road Freight", loadType: "" })).toBe("Road Freight");
+    expect(oddInBox("sea_fcl", { freightMode: "Sea Freight", loadType: "Full Load" }, "import")).toBeNull();
+    expect(oddInBox("air", { freightMode: "Air Freight", loadType: "" }, "import")).toBeNull();
+    expect(oddInBox("air", { freightMode: "Sea Freight", loadType: "Consolidation" }, "import")).toBe("Sea Freight");
+    expect(oddInBox("road", { freightMode: "Road Freight", loadType: "Full Load" }, "import")).toBeNull();
+    expect(oddInBox("rail", { freightMode: "Road Freight", loadType: "" }, "import")).toBe("Road Freight");
   });
 });
 
@@ -136,6 +154,15 @@ describe("what Edit sailing changes", () => {
     expect(sailingDetailsProblem({ containerCount: 1, cutoffDate: null, departureDate: "2028-11-01" }, TODAY)).toBeNull();
     for (const count of [0, 21, 1.5, Number.NaN]) expect(sailingDetailsProblem({ containerCount: count, cutoffDate: null }, TODAY), String(count)).toContain("from 1 to 20");
     for (const day of ["14.12.2026", "2026-13-40", "soon", ""]) expect(sailingDetailsProblem({ containerCount: 1, cutoffDate: day }, TODAY), day).toBe("The cut-off is not a date.");
+  });
+
+  it("refuses a day that does not exist, which the database would refuse with a 500 (COL-2436)", () => {
+    for (const day of ["2026-02-31", "2026-02-29", "2026-04-31"]) {
+      expect(sailingDetailsProblem({ containerCount: 1, cutoffDate: day }, TODAY), day).toBe("The cut-off is not a date.");
+      expect(sailingDetailsProblem({ containerCount: 1, cutoffDate: null, departureDate: day }, TODAY), day).toBe("The departure date is not a date.");
+      expect(checkSailingInput({ vessel: "WEEK 44", ...PORTS, departureDate: day }, TODAY), day).toEqual({ error: "The departure date is not a date." });
+    }
+    expect(sailingDetailsProblem({ containerCount: 1, cutoffDate: "2028-02-29" }, TODAY)).toBeNull();
   });
 
   it("checks the cut-off against the stored departure date when none is sent", () => {
@@ -229,6 +256,28 @@ describe("Edit sailing, judged on the sailing as it is", () => {
     expect(sailingEdit(left, { containerCount: 1, cutoffDate: null, departureDate: "2026-11-20", hub: "Brno (CZBRQ)" }, anyone)).toHaveProperty("changes");
     // Still Open or Closed for cargo with its date passed (it slipped): anyone moves it.
     expect(sailingEdit({ ...left, stage: "closed" }, { containerCount: 1, cutoffDate: null, departureDate: "2026-11-27" }, anyone)).toHaveProperty("changes");
+  });
+
+  it("never clears the departure date of a sailing that has left, for anyone: leaving required it", () => {
+    for (const stage of ["departed", "arrived", "devanned"]) {
+      const left = { ...stored, departureDate: "2026-11-20", stage };
+      expect(sailingEdit(left, { containerCount: 1, cutoffDate: null, departureDate: null }, anyone), stage).toEqual({ invalid: DEPARTURE_KEPT });
+      expect(sailingEdit(left, { containerCount: 1, cutoffDate: null, departureDate: null }, { ...anyone, mayMoveCosts: true }), stage).toEqual({ invalid: DEPARTURE_KEPT });
+    }
+    expect(DEPARTURE_KEPT).toBe("This sailing has left: its departure date is the day it left and cannot be cleared. Change it to another day instead.");
+    // Left out, it stays; before it has left, it may be cleared; a stage not known is not judged.
+    expect(sailingEdit({ ...stored, departureDate: "2026-11-20", stage: "departed" }, { containerCount: 1, cutoffDate: null }, anyone)).toHaveProperty("changes");
+    expect(sailingEdit({ ...stored, departureDate: "2026-11-20", stage: "closed" }, { containerCount: 1, cutoffDate: null, departureDate: null }, anyone)).toMatchObject({ changes: [expect.objectContaining({ kind: "departure" })] });
+    expect(sailingEdit({ ...stored, departureDate: "2026-11-20" }, { containerCount: 1, cutoffDate: null, departureDate: null }, anyone)).toHaveProperty("changes");
+  });
+});
+
+describe("the cut-off of a sailing that leaves", () => {
+  it("moves to the day it left when it was after it, and stays otherwise", () => {
+    expect(cutoffOnLeaving("2026-11-25", "2026-11-22")).toBe("2026-11-22");
+    expect(cutoffOnLeaving("2026-11-22", "2026-11-22")).toBeNull();
+    expect(cutoffOnLeaving("2026-11-20", "2026-11-22")).toBeNull();
+    expect(cutoffOnLeaving(null, "2026-11-22")).toBeNull();
   });
 });
 

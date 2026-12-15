@@ -10,7 +10,7 @@ import type { interfaces } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
-import { toTell } from "../_lib/sailingLog";
+import { notToldOf, toTell } from "../_lib/sailingLog";
 
 type Row = interfaces.SailingNoticeRow;
 const CHANNELS = [
@@ -132,7 +132,7 @@ export function CustomersToldCard({ sailingId }: { sailingId: string }) {
         </p>
       </SectionCard>
     );
-  const open = (notices.hasSailed ? toTell(notices.sailed).length : 0) + toTell(notices.rolled).length;
+  const open = notToldOf(notices);
   return (
     <SectionCard title="Customers to tell" bodyClassName="p-0" extra={open > 0 ? <CountChip count={open} /> : undefined}>
       <h3 className="m-0 border-b border-slate-100 bg-slate-50 px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Sailed</h3>

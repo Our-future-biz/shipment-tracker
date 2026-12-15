@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, InputNumber } from "antd";
+import { Button, InputNumber, type GetRef } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { useCoLoadingTransit } from "@/hooks/useCoLoadingServices";
+import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
+import { afterSeaDays, transitProblem } from "../_lib/figures";
 
 interface TransitDaysModalProps {
   open: boolean;
@@ -21,6 +23,7 @@ interface TransitDaysModalProps {
 export function TransitDaysModal({ open, onClose, service }: TransitDaysModalProps) {
   const save = useCoLoadingTransit(service.id);
   const message = useMessages();
+  const focus = useFocusOnOpen<GetRef<typeof InputNumber>>();
   const [sea, setSea] = useState<number | null>(service.transitDays);
   const [hub, setHub] = useState<number | null>(service.hubDays);
   useEffect(() => {
@@ -31,11 +34,18 @@ export function TransitDaysModal({ open, onClose, service }: TransitDaysModalPro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   const unchanged = sea === service.transitDays && hub === service.hubDays;
-  const problem = sea === null && hub !== null ? "Give the days at sea first: the days to the hub count from the arrival." : null;
+  // Out of range is said, never changed to the limit (COL-2599).
+  const problem = transitProblem(sea, hub);
+  // Emptying Days at sea empties Days to the hub too: its field is greyed out then (COL-1893).
+  const handleSea = (value: number | null) => {
+    const next = afterSeaDays(value, hub);
+    setSea(next.sea);
+    setHub(next.hub);
+  };
 
   const handleSave = async () => {
     try {
-      await save.mutateAsync({ transitDays: sea, hubDays: sea === null ? null : hub });
+      await save.mutateAsync({ transitDays: sea, hubDays: hub });
       message.success(sea === null ? `No transit days on "${service.name}" any more` : `Transit days of "${service.name}" saved`);
       onClose();
     } catch (err) {
@@ -47,6 +57,7 @@ export function TransitDaysModal({ open, onClose, service }: TransitDaysModalPro
     <AppModal
       open={open}
       onClose={save.isPending ? () => undefined : onClose}
+      afterOpenChange={focus.afterOpenChange}
       title="Transit days"
       subtitle={`How long a sailing of "${service.name}" takes to arrive, and until its cargo is available at the hub.`}
       footer={
@@ -64,17 +75,21 @@ export function TransitDaysModal({ open, onClose, service }: TransitDaysModalPro
         <div className="flex flex-wrap gap-4">
           <label className="flex w-[200px] flex-col gap-1.5">
             <span className={LABEL_TEXT}>Days at sea</span>
-            <InputNumber autoFocus aria-label="Days at sea" min={0} max={120} precision={0} controls={false} placeholder="not known" value={sea} onChange={setSea} className="!w-full" />
+            <InputNumber ref={focus.ref} aria-label="Days at sea" precision={0} controls={false} placeholder="not known" value={sea} onChange={handleSea} className="!w-full" />
             <span className={HINT}>Departure to the port of discharge</span>
           </label>
           <label className="flex w-[200px] flex-col gap-1.5">
             <span className={LABEL_TEXT}>Days to the hub</span>
-            <InputNumber aria-label="Days to the hub" min={0} max={60} precision={0} controls={false} placeholder="not known" value={hub} onChange={setHub} className="!w-full" disabled={sea === null} />
+            <InputNumber aria-label="Days to the hub" precision={0} controls={false} placeholder="not known" value={hub} onChange={setHub} className="!w-full" disabled={sea === null} />
             {/* Calendar days, as every service's figure has meant; a hub day on a weekend or a holiday moves to the next working day (Test Council S2-09, Review money minor 7). */}
             <span className={HINT}>Port of discharge to available at the hub; a weekend or holiday moves it to the next working day</span>
           </label>
         </div>
-        {problem && <p className="m-0 text-[13px] text-red-600">{problem}</p>}
+        {problem && (
+          <p className="m-0 text-[13px] text-red-600" role="alert">
+            {problem}
+          </p>
+        )}
         <p className={`${HINT} m-0`}>Every sailing with a departure date then shows its ETA at the port and the day its cargo is available at the hub — on the board, the sailing, the schedule and a Sea LCL quote. Leave both empty for none.</p>
       </div>
     </AppModal>

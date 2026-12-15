@@ -108,6 +108,11 @@ export interface ShipmentQueryParams {
   refetchInterval?: number;
   /** False to not load the list (yet), e.g. while the dialog that shows it is closed. */
   enabled?: boolean;
+  /**
+   * True: read anew on every showing and on coming back to the window - for a list other people change while it is
+   * open (a Co-Loading sailing's Linked shipments: moved or removed from another tab). The app's default otherwise.
+   */
+  fresh?: boolean;
 }
 
 // Fields that trigger automation when changed
@@ -452,6 +457,7 @@ export const useShipments = (params: ShipmentQueryParams = {}) => {
     placeholderData: (prev) => prev,
     refetchInterval: params.refetchInterval,
     enabled: params.enabled ?? true,
+    ...(params.fresh ? { staleTime: 0, refetchOnWindowFocus: true } : {}),
   });
 
   const shipments: ShipmentItem[] = useMemo(() => query.data?.data ?? [], [query.data]);

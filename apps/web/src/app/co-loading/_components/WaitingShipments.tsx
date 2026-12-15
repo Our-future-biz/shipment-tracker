@@ -18,9 +18,21 @@ import { cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, sailingsInOrder, sai
 // The morning's question, answered without opening a sailing. Linking is the sailing page's own call,
 // so the server holds to the same rules; a box past its cut-off or over its limit is remarked on,
 // never refused. Nothing is linked while the service is closed.
-export function WaitingShipments({ serviceId, serviceName, serviceMode, closed }: { serviceId: string; serviceName: string; serviceMode: string; closed: boolean }) {
+export function WaitingShipments({
+  serviceId,
+  serviceName,
+  serviceMode,
+  serviceDirection,
+  closed,
+}: {
+  serviceId: string;
+  serviceName: string;
+  serviceMode: string;
+  serviceDirection: string;
+  closed: boolean;
+}) {
   const { waiting: all, total, isLoading, isError, error } = useWaitingShipments(serviceName);
-  const waiting = useMemo(() => waitingForBox(all, serviceMode), [all, serviceMode]);
+  const waiting = useMemo(() => waitingForBox(all, serviceMode, serviceDirection), [all, serviceMode, serviceDirection]);
   const { sailings, isLoading: sailingsLoading, isError: sailingsFailed, error: sailingsError } = useCoLoadingSailings(serviceId);
   const today = businessToday();
   const coming = useMemo(() => sailingsInOrder(sailings, today).coming, [sailings, today]);

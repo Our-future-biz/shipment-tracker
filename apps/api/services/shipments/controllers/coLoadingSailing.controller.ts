@@ -138,7 +138,7 @@ interface CoLoadingSailingLinkRequest {
   /** At most 200 (lib/coLoadingSailing LINK_AT_ONCE_MAX): more is refused, never cut short */
   shipmentIds: string[] & MaxLen<200>;
   /** Why they still go on a sailing that is closed for cargo or at a later stage; asked only then */
-  reason?: string & MaxLen<300>;
+  reason?: string & MaxLen<1200>;
   /** On a sailing that has left, needed: the mark they start with, "loaded" or "short_shipped"; a Loaded one takes the day it left as its ATD (Review R1-m5). On one still to come, they start Booked */
   loadState?: string & MaxLen<20>;
 }
@@ -170,10 +170,10 @@ interface CoLoadingSailingStageRequest {
   leaveMasterJobIds?: string[] & MaxLen<200>;
   /** With actualDeparture: the houses of the Master Job on no sailing that sailed in this box, as the caller says: they get the ATD through the Master Job (Review R1-M2) */
   sailedInBoxIds?: string[] & MaxLen<200>;
-  /** On a manager's set-back of a sailing that has left: clear the ATD where it is still its departure date (Test Council S1-08) */
+  /** On a manager's set-back of a sailing that has left: clear the ATD where it is still its departure date (Test Council S1-08). Such a set-back must send true or false; left out, it is refused (the page did not know the sailing had left) */
   clearAtd?: boolean;
   /** A manager's reason to close it for cargo or let it leave while a party aboard matched in sanctions screening, kept in its record (Test Council S2-Q2) */
-  screeningReason?: string & MaxLen<300>;
+  screeningReason?: string & MaxLen<1200>;
 }
 
 // Sets the sailing's stage by hand (Council Outlay 14, C3): open, closed (for cargo), departed, arrived or devanned.
@@ -235,7 +235,7 @@ export const coLoadingSailingLoadStates = api(
 // the service is closed; once the sailing is no longer Open, the reason is asked (Owl Council 2, C11).
 export const coLoadingSailingUnlinkShipment = api(
   { expose: true, auth: true, method: "DELETE", path: "/co-loading/sailings/:id/shipments/:shipmentId" },
-  async ({ id, shipmentId, reason, leaveMasterJob }: { id: string; shipmentId: string; reason?: string & MaxLen<300>; leaveMasterJob?: boolean }): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> => {
+  async ({ id, shipmentId, reason, leaveMasterJob }: { id: string; shipmentId: string; reason?: string & MaxLen<1200>; leaveMasterJob?: boolean }): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> => {
     return coLoadingRollService.remove(id, [shipmentId], reason, leaveMasterJob === true, getAuthData()!, true);
   },
 );
@@ -306,7 +306,7 @@ interface CoLoadingSailingMoveRequest {
   /** Another sailing of the same service */
   toSailingId: string;
   /** Why the shipment is left behind here */
-  reason: string & MaxLen<300>;
+  reason: string & MaxLen<1200>;
   /** Also write the new sailing's vessel, voyage, departure and cut-off to the shipment */
   copyFacts?: boolean;
   /** Also take the shipment off the Master Job of the sailing it leaves, where it is on it */
@@ -330,7 +330,7 @@ interface CoLoadingSailingMoveSeveralRequest {
   /** Another sailing of the same service */
   toSailingId: string & MaxLen<40>;
   /** Why they are left behind here: needed, at most 300 characters */
-  reason: string & MaxLen<400>;
+  reason: string & MaxLen<1200>;
   /** Also write the new sailing's vessel, voyage, departure and cut-off to the shipments */
   copyFacts?: boolean;
   /** Also take the shipments off the Master Job of the sailing they leave, where they are on it */
@@ -351,7 +351,7 @@ export const coLoadingSailingMoveShipments = api(
 // asked (Owl Council 2, C11).
 export const coLoadingSailingUnlinkShipments = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/remove-shipments" },
-  async ({ id, shipmentIds, reason, leaveMasterJob }: { id: string; shipmentIds: string[] & MaxLen<200>; reason?: string & MaxLen<300>; leaveMasterJob?: boolean }): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> => {
+  async ({ id, shipmentIds, reason, leaveMasterJob }: { id: string; shipmentIds: string[] & MaxLen<200>; reason?: string & MaxLen<1200>; leaveMasterJob?: boolean }): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> => {
     return coLoadingRollService.remove(id, shipmentIds, reason, leaveMasterJob === true, getAuthData()!);
   },
 );

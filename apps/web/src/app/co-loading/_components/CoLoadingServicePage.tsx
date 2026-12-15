@@ -179,7 +179,7 @@ export function CoLoadingServicePage() {
               {/* The service month by month (Owl Council 2, M4): managers only, as its money. */}
               {isManager && <ServiceMonthsCard serviceId={service.id} />}
               <ServiceFillersCard serviceId={service.id} serviceName={service.name} />
-              {service.serviceName && <WaitingShipments serviceId={service.id} serviceName={service.serviceName} serviceMode={service.mode} closed={!!service.closedAt} />}
+              {service.serviceName && <WaitingShipments serviceId={service.id} serviceName={service.serviceName} serviceMode={service.mode} serviceDirection={service.direction} closed={!!service.closedAt} />}
               {service.serviceName ? (
                 <CoLoadingServiceShipments serviceName={service.serviceName} closed={!!service.closedAt} />
               ) : (

@@ -105,7 +105,8 @@ export function useCoLoadingSettings() {
     mutationFn: (waitingFrom: string | null) => api.shipments.coLoadingSettingsWaitingFrom({ waitingFrom }),
     onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments", "co-loading-waiting"] })]),
   });
-  return { settings: query.data ?? null, isLoading: query.isLoading, isError: query.isError, save, saveChecklist, saveWaitingFrom };
+  // `refetch`: Settings reads them anew each time it opens, so a colleague's change since shows (COL-0209); `isFetching` while it does.
+  return { settings: query.data ?? null, isLoading: query.isLoading, isFetching: query.isFetching, isError: query.isError, refetch: query.refetch, save, saveChecklist, saveWaitingFrom };
 }
 
 /**
@@ -402,17 +403,24 @@ export function useShipmentSailing(shipmentId: string, kind = "") {
     retry: (failures, err) => !isNotFound(err) && failures < 1,
   });
   const settle = () => afterShipmentSailingWrite(qc);
-  const link = useMutation({ mutationFn: (input: { sailingId: string; reason?: string }) => api.shipments.coLoadingSailingLinkShipments(input.sailingId, { shipmentIds: [shipmentId], reason: input.reason }), onSuccess: settle });
+  // A refusal reads the sailings again too: one closed for cargo meanwhile then asks for the reason at once.
+  const link = useMutation({
+    mutationFn: (input: { sailingId: string; reason?: string }) => api.shipments.coLoadingSailingLinkShipments(input.sailingId, { shipmentIds: [shipmentId], reason: input.reason }),
+    onSuccess: settle,
+    onError: settle,
+  });
   // `leaveMasterJob`: off the sailing's Master Job too (Test Council S1-01, S2-06), as Remove from sailing asks.
   const unlink = useMutation({
     mutationFn: (input: { sailingId: string; reason?: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingUnlinkShipment(input.sailingId, shipmentId, { reason: input.reason, leaveMasterJob: input.leaveMasterJob }),
     onSuccess: settle,
+    onError: settle,
   });
   // From the shipment's own page a move is a roll with all of it (Owl Council 2, L4): the new sailing's vessel and dates, and off the old sailing's Master Job.
   const move = useMutation({
     mutationFn: (input: { fromSailingId: string; toSailingId: string; reason: string }) =>
       api.shipments.coLoadingSailingMoveShipment(input.fromSailingId, shipmentId, { toSailingId: input.toSailingId, reason: input.reason, copyFacts: true, leaveMasterJob: true }),
     onSuccess: settle,
+    onError: settle,
   });
   // A failed first read is said (isLoadingError); a failed refresh keeps the sailing as last read.
   return { place: query.data ?? null, isLoading: query.isLoading, isError: query.isLoadingError, error: query.error, link, unlink, move };
@@ -455,15 +463,21 @@ export const afterMark = (qc: QueryClient, sailingId: string, state: string) =>
 export function useSailingShipmentLinks(sailingId: string) {
   const qc = useQueryClient();
   const settle = () => invalidateAfterSailingLinks(qc, sailingId);
+  // A link, a removal or a move refused - often because the sailing was closed for cargo meanwhile ("say why") - reads the
+  // sailing and its shipments again, so the page shows its stage as it is now and the dialog asks for the reason at once,
+  // instead of the same refusal until the page is reloaded.
+  const refused = () => invalidateAfterSailingLinks(qc, sailingId);
   // `loadState`: on a sailing that has left, the mark the links start with (Test Council S1-07).
   const link = useMutation({
     mutationFn: (input: { shipmentIds: string[]; reason?: string; loadState?: "loaded" | "short_shipped" }) => api.shipments.coLoadingSailingLinkShipments(sailingId, input),
     onSuccess: settle,
+    onError: refused,
   });
   // `reason`: asked once the sailing is no longer Open (Owl Council 2, C11). `leaveMasterJob`: off its Master Job too (Test Council S1-01, S2-06).
   const unlink = useMutation({
     mutationFn: (input: { shipmentId: string; reason?: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingUnlinkShipment(sailingId, input.shipmentId, { reason: input.reason, leaveMasterJob: input.leaveMasterJob }),
     onSuccess: settle,
+    onError: refused,
   });
   // Where shipments stand in the box, marked by hand (Owl Council 2, L1): what it leaves stale, see afterMark.
   const mark = useMutation({
@@ -476,15 +490,18 @@ export function useSailingShipmentLinks(sailingId: string) {
     mutationFn: (input: { shipmentId: string; toSailingId: string; reason: string } & RollOptions) =>
       api.shipments.coLoadingSailingMoveShipment(sailingId, input.shipmentId, { toSailingId: input.toSailingId, reason: input.reason, copyFacts: input.copyFacts, leaveMasterJob: input.leaveMasterJob }),
     onSuccess: settleAll,
+    onError: settleAll,
   });
   // Several at once, all or none (Council Outlay 14, A9).
   const moveMany = useMutation({
     mutationFn: (input: { shipmentIds: string[]; toSailingId: string; reason: string } & RollOptions) => api.shipments.coLoadingSailingMoveShipments(sailingId, input),
     onSuccess: settleAll,
+    onError: settleAll,
   });
   const unlinkMany = useMutation({
     mutationFn: (input: { shipmentIds: string[]; reason?: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingUnlinkShipments(sailingId, input),
     onSuccess: settleAll,
+    onError: settleAll,
   });
   return { link, unlink, move, moveMany, unlinkMany, mark };
 }

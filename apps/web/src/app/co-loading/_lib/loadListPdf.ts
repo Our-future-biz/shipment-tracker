@@ -40,10 +40,48 @@ const toHelvetica = (v: string) =>
 
 /** The height of a line of a row, in mm. */
 const LINE_H = 3.4;
+/** The headings' row: two lines of small bold capitals, so a narrow column's heading wraps instead of printing over the next (COL-1824). */
+const HEAD_LINE_H = 2.7;
+const HEAD_H = 2 * HEAD_LINE_H + 3.2;
 /** The most lines a row may have and still fit on a page under the headings (the footer kept clear). */
-const MAX_LINES = Math.floor((PAGE_H - 16 - MARGIN - 7 - 2.6) / LINE_H);
+const MAX_LINES = Math.floor((PAGE_H - 16 - MARGIN - HEAD_H - 2.6) / LINE_H);
 /** What stands at the end of a cell cut short: the reader sees that more was there. */
 export const CUT_MARK = "… (cut)";
+
+/**
+ * A heading's lines, or a sailing fact's: the first two as split to the column, the second ending in "..." when more
+ * was there - a fact such as "not on a container of the master job" is no longer cut after "master" unsaid (COL-1873).
+ */
+export function twoLines(lines: readonly string[]): string[] {
+  if (lines.length <= 2) return [...lines];
+  // Three dots, not the one sign: the PDF's own Helvetica has no "…".
+  return [lines[0]!, `${lines[1]!.replace(/[\s.,;:]+$/, "")}...`];
+}
+
+/** The headings' font size, and the smallest it may shrink to so a long word still fits its column. */
+export const HEAD_SIZE = 6.5;
+const HEAD_SIZE_MIN = 4.5;
+
+/**
+ * The headings of the table as the PDF prints them: each in the size at which its longest word fits its column
+ * (so "COLLI" or "PACKAGES" is never broken inside the word), then split to the column's width.
+ * `measure`: a text's width in mm at HEAD_SIZE; `split`: jsPDF's splitTextToSize at the given size.
+ */
+export const headingLines = (
+  measure: (text: string) => number,
+  split: (text: string, width: number, size: number) => string[],
+): { lines: string[]; size: number }[] =>
+  LOAD_LIST_COLUMNS.map((title, i) => {
+    const text = title.toUpperCase();
+    const room = WIDTHS[i]! - 3;
+    const widest = Math.max(...text.split(/\s+/).map(measure));
+    const size = widest > room ? Math.max(HEAD_SIZE_MIN, Math.floor(((HEAD_SIZE * room) / widest) * 10) / 10) : HEAD_SIZE;
+    return { lines: twoLines(split(text, room, size)), size };
+  });
+
+/** The mm a line of a sailing fact's value takes, and the room under a line of facts for its labels and gap. */
+const FACT_LINE_H = 4;
+const FACT_ROW_GAP = 6;
 
 /**
  * A cell's lines as its row prints them: all of them - the row grows to the longest cell, so a long
@@ -100,24 +138,43 @@ export function buildLoadListPdf(lists: LoadList | readonly LoadList[], fonts?: 
   doc.text(clean(`Made on ${list.madeOn}`), MARGIN + WIDTH, MARGIN + 6, { align: "right" });
   let y = MARGIN + 14;
   const factW = WIDTH / 4;
-  list.facts.forEach(([label, value], i) => {
-    const x = MARGIN + (i % 4) * factW;
-    if (i > 0 && i % 4 === 0) y += 10;
-    font("bold", 6.5, MUTED);
-    doc.text(clean(label.toUpperCase()), x, y);
-    font("bold", 9.5);
-    doc.text(doc.splitTextToSize(clean(value || "—"), factW - 4)[0] ?? "", x, y + 4.5);
-  });
-  y += 11;
+  // Up to two lines of each fact's value; a line of facts is as high as its longest, and the table moves down with it.
+  font("bold", 9.5);
+  const factValues = list.facts.map(([, value]) => twoLines(doc.splitTextToSize(clean(value || "—"), factW - 4) as string[]));
+  for (let start = 0; start < list.facts.length; start += 4) {
+    const lineCount = Math.max(1, ...factValues.slice(start, start + 4).map((v) => v.length));
+    list.facts.slice(start, start + 4).forEach(([label], k) => {
+      const x = MARGIN + k * factW;
+      font("bold", 6.5, MUTED);
+      doc.text(clean(label.toUpperCase()), x, y);
+      font("bold", 9.5);
+      factValues[start + k]!.forEach((line, n) => doc.text(line, x, y + 4.5 + n * FACT_LINE_H));
+    });
+    y += lineCount * FACT_LINE_H + FACT_ROW_GAP;
+  }
+  y += 1;
 
   // ── The table: headings on every page, a row as high as its longest cell ──
   const xs = WIDTHS.reduce<number[]>((acc, w, i) => [...acc, (acc[i - 1] ?? MARGIN) + (i > 0 ? WIDTHS[i - 1]! : 0)], []);
   const head = () => {
     doc.setFillColor(HEAD);
-    doc.rect(MARGIN, y, WIDTH, 7, "F");
-    font("bold", 6.5, MUTED);
-    LOAD_LIST_COLUMNS.forEach((title, i) => doc.text(clean(title.toUpperCase()), RIGHT.has(i) ? xs[i]! + WIDTHS[i]! - 1.5 : xs[i]! + 1.5, y + 4.6, { align: RIGHT.has(i) ? "right" : "left" }));
-    y += 7;
+    doc.rect(MARGIN, y, WIDTH, HEAD_H, "F");
+    font("bold", HEAD_SIZE, MUTED);
+    const headings = headingLines(
+      (text) => doc.getTextWidth(clean(text)),
+      (text, width, size) => {
+        doc.setFontSize(size);
+        const lines = doc.splitTextToSize(clean(text), width) as string[];
+        doc.setFontSize(HEAD_SIZE);
+        return lines;
+      },
+    );
+    headings.forEach(({ lines, size }, i) => {
+      doc.setFontSize(size);
+      lines.forEach((line, n) => doc.text(line, RIGHT.has(i) ? xs[i]! + WIDTHS[i]! - 1.5 : xs[i]! + 1.5, y + 3.6 + n * HEAD_LINE_H, { align: RIGHT.has(i) ? "right" : "left" }));
+    });
+    doc.setFontSize(HEAD_SIZE);
+    y += HEAD_H;
   };
   const drawRow = (cells: string[], bold = false) => {
     font(bold ? "bold" : "normal", 7.5);

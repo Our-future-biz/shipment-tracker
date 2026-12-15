@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Input, Modal, Select, Space } from "antd";
+import { Button, Input, Modal, Select, Space, type InputRef } from "antd";
 import { GeoSelect } from "@/components/GeoSelect";
 import { apiErrorMessage } from "@/lib/api";
 import { DROPDOWN_OPTIONS, SERVICE_NAME_HINTS } from "@/lib/columnConfig";
 import { useCoLoadingSailings, type CoLoadingService, type CoLoadingServiceNew } from "@/hooks/useCoLoadingServices";
+import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { HINT, LABEL_TEXT, MODAL_TITLE } from "@/styles/ui";
 import { DIRECTION_OPTIONS, FREQUENCY_OPTIONS, MODE_OPTIONS } from "../_lib/services";
 
@@ -69,6 +70,7 @@ export function NewServiceModal({
   const editing = !!service;
   const [form, setForm] = useState<CoLoadingServiceNew>(service ? formOf(service) : EMPTY);
   const [laneLocked, setLaneLocked] = useState(false);
+  const focus = useFocusOnOpen<InputRef>();
   const [error, setError] = useState<string | null>(null);
   // A change answers what the form last said was wrong, so that line goes until the next try.
   const set = <K extends keyof CoLoadingServiceNew>(key: K, value: CoLoadingServiceNew[K]) => {
@@ -122,6 +124,7 @@ export function NewServiceModal({
       open={open}
       title={<span className={MODAL_TITLE}>{editing ? "Edit service" : "New Service"}</span>}
       onCancel={close}
+      afterOpenChange={focus.afterOpenChange}
       width={560}
       destroyOnHidden
       footer={
@@ -138,7 +141,7 @@ export function NewServiceModal({
         {field(
           "Name",
           <Input
-            autoFocus
+            ref={focus.ref}
             value={form.name}
             maxLength={80}
             placeholder="e.g. Import from Ningbo"

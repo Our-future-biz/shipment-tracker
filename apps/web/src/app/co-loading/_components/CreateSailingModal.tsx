@@ -1,15 +1,20 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, Input, InputNumber, Modal, Select, Space } from "antd";
+import { Button, Input, InputNumber, Modal, Select, Space, type InputRef } from "antd";
 import { GeoSelect } from "@/components/GeoSelect";
 import { apiErrorMessage } from "@/lib/api";
 import { containerTypeOptions } from "@/lib/cargo";
 import type { CoLoadingSailing, CoLoadingSailingNew } from "@/hooks/useCoLoadingServices";
+import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { HINT, LABEL_TEXT, MODAL_TITLE } from "@/styles/ui";
+import { containersProblem } from "../_lib/figures";
 import { sailingFormError, sailingWeek, voyageNeeded } from "../_lib/sailings";
 
-const EMPTY: CoLoadingSailingNew = {
+/** The form: as the sailing is sent, but an emptied Containers field stays empty - never taken as 1 (COL-2480). */
+type Form = Omit<CoLoadingSailingNew, "containerCount"> & { containerCount: number | null };
+
+const EMPTY: Form = {
   vessel: "",
   voyage: "",
   pol: "",
@@ -42,7 +47,10 @@ export function CreateSailingModal({
   onCreate: (input: CoLoadingSailingNew) => Promise<CoLoadingSailing>;
   saving: boolean;
 }) {
-  const [form, setForm] = useState<CoLoadingSailingNew>(EMPTY);
+  const [form, setForm] = useState<Form>(EMPTY);
+  const focus = useFocusOnOpen<InputRef>();
+  // Out of range or empty is said under the field and Create waits, as Edit sailing does - never changed to 1 or 20.
+  const countProblem = containersProblem(form.containerCount);
   const [error, setError] = useState<string | null>(null);
   // Each opening starts from the last sailing as it is then (Council Outlay 14, A4): only the user's own changes follow.
   useEffect(() => {
@@ -51,7 +59,7 @@ export function CreateSailingModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   // A change answers what the form last said was wrong, so that line goes until the next try.
-  const set = <K extends keyof CoLoadingSailingNew>(key: K, value: CoLoadingSailingNew[K]) => {
+  const set = <K extends keyof Form>(key: K, value: Form[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
     setError(null);
   };
@@ -66,8 +74,9 @@ export function CreateSailingModal({
   const save = async () => {
     const missing = sailingFormError(form);
     if (missing) return setError(missing);
+    if (form.containerCount === null || countProblem) return;
     try {
-      await onCreate(form);
+      await onCreate({ ...form, containerCount: form.containerCount });
       close();
     } catch (err) {
       setError(apiErrorMessage(err));
@@ -87,12 +96,13 @@ export function CreateSailingModal({
       open={open}
       title={<span className={MODAL_TITLE}>Create new sailing</span>}
       onCancel={close}
+      afterOpenChange={focus.afterOpenChange}
       width={560}
       destroyOnHidden
       footer={
         <Space>
           <Button onClick={close}>Cancel</Button>
-          <Button type="primary" loading={saving} onClick={save}>
+          <Button type="primary" loading={saving} disabled={countProblem !== null} onClick={save}>
             Create sailing
           </Button>
         </Space>
@@ -108,7 +118,7 @@ export function CreateSailingModal({
           {field(
             "Vessel",
             <Input
-              autoFocus
+              ref={focus.ref}
               value={form.vessel}
               maxLength={100}
               placeholder="e.g. MSC Anna, or WEEK 44"
@@ -177,14 +187,13 @@ export function CreateSailingModal({
             "Containers",
             <InputNumber
               aria-label="Number of containers"
-              min={1}
-              max={20}
               precision={0}
               value={form.containerCount}
-              onChange={(v) => set("containerCount", v ?? 1)}
+              onChange={(v) => set("containerCount", v)}
+              status={countProblem ? "error" : undefined}
               className="!w-full"
             />,
-            "How many of that type, 1 to 20. Box utilization adds their capacity up.",
+            countProblem ? <span className="text-red-600">{countProblem}</span> : "How many of that type, 1 to 20. Box utilization adds their capacity up.",
           )}
           {field(
             "Cut-off (optional)",

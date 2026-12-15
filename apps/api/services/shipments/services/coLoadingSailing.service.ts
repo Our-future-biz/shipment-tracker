@@ -96,7 +96,10 @@ export interface StageOptions {
   departureDate?: string;
   /** A manager's reason to go ahead with a screening match aboard, kept in the sailing's record (Test Council S2-Q2 (b)). */
   screeningReason?: string;
-  /** The Actual Departure is cleared with this change (Test Council S1-08): only a set-back of a sailing that has left. */
+  /**
+   * The Actual Departure is cleared with this change (Test Council S1-08): only a set-back of a sailing that has left.
+   * Such a set-back must say true or false: left out, it is refused, as the caller did not know the sailing had left.
+   */
   clearAtd?: boolean;
 }
 
@@ -226,12 +229,12 @@ const storedCost = (r: { containerNo: number; kind: string; amount: string | nul
  * The fill of a sailing's containers together, on this service, holding these shipments, planned to the company's share of their volume. A cancelled
  * one is listed, not counted; one of another kind than the box is for is counted and remarked on.
  */
-const fillOf = (sailing: { containerType: string; containerCount: number }, service: { mode: string; inlandWeightKg: number | null }, planningPct: number, shipments: LinkedCargo[]) => {
+const fillOf = (sailing: { containerType: string; containerCount: number }, service: { mode: string; direction: string; inlandWeightKg: number | null }, planningPct: number, shipments: LinkedCargo[]) => {
   const one = containerCapacity(sailing.containerType, planningPct / 100);
   return boxUtilization(
     sailing.containerType,
     one && capacityOf(sailing.containerCount, one),
-    shipments.map((s) => ({ ...s, cancelled: s.status === CANCELLED_STATUS, odd: oddInBox(service.mode, s) })),
+    shipments.map((s) => ({ ...s, cancelled: s.status === CANCELLED_STATUS, odd: oddInBox(service.mode, s, service.direction) })),
     { planningPct, inlandWeightKg: service.inlandWeightKg, containers: sailing.containerCount },
   );
 };
@@ -559,7 +562,7 @@ class CoLoadingSailingService {
    */
   private async earningsOf(
     rows: readonly CoLoadingSailingRecord[],
-    services: readonly { id: string; mode: string; inlandWeightKg: number | null; direction?: string }[],
+    services: readonly { id: string; mode: string; inlandWeightKg: number | null; direction: string }[],
     companyId: string,
     more: { booked?: boolean; cargo?: ReadonlyMap<string, LinkedCargo[]> } = {},
   ): Promise<{ row: CoLoadingSailingRecord; fullPct: number | null; earnings: SailingEarnings }[]> {
@@ -788,6 +791,10 @@ class CoLoadingSailingService {
         const refusal = stageMoveRefusal(now, stage, { unmarked, markLoaded, isManager, unmarkedSeen: opts.unmarkedSeen, screeningHits, screeningReason: reason });
         if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
         if (refusal) throw APIError.failedPrecondition(refusal.refused);
+        // A set-back of a sailing that has left asks whether its ATD is cleared (S1-08): a call that says nothing
+        // either way was judged on the sailing before it left, so it is refused for the page to read it again and ask.
+        if (stageHasLeft(now) && !stageHasLeft(stage) && opts.clearAtd === undefined)
+          throw APIError.failedPrecondition("This sailing has left meanwhile: read it again and say whether to clear its actual departure as it is set back. Nothing was changed.");
         const leaving = isLeaving(now, stage);
         if (opts.departureDate && !leaving) throw APIError.invalidArgument("The actual departure is written when the sailing leaves: set it to Departed, Arrived or Devanned from Open or Closed for cargo.");
         if (leaving && !opts.departureDate && nowRow && !nowRow.departureDate) throw APIError.invalidArgument("This sailing has no departure date: give the day it left.");
@@ -890,7 +897,7 @@ class CoLoadingSailingService {
         // The waiting shipments' Service Names come trimmed and lower-cased as the service's page reads them (shipment.repository serviceNameKey).
         const own = s.serviceName.trim().toLowerCase();
         // Of its Service Name, and of the kind its box is for: a full load or an air job waits for no LCL box.
-        const mine = own ? waiting.filter((w) => w.serviceName === own && !oddInBox(s.mode, w)) : [];
+        const mine = own ? waiting.filter((w) => w.serviceName === own && !oddInBox(s.mode, w, s.direction)) : [];
         // Two open services of one lane count the same shipments twice (Test Council S1-13): the other one is named (coLoadingServiceService list).
         return { id: s.id, name: s.name, frequency: s.frequency, waiting: mine.reduce((n, w) => n + w.shipments, 0), ...(s.sameLaneAs ? { sameLaneAs: s.sameLaneAs } : {}) };
       }),
@@ -1001,12 +1008,12 @@ class CoLoadingSailingService {
       coLoadingServiceService.planningVolumePct(companyId),
     ]);
     const own = shipment.serviceName.trim().toLowerCase();
-    const services = own ? open.filter((s) => s.serviceName.trim().toLowerCase() === own && !oddInBox(s.mode, shipment)) : [];
+    const services = own ? open.filter((s) => s.serviceName.trim().toLowerCase() === own && !oddInBox(s.mode, shipment, s.direction)) : [];
     const coming = await repo.comingOfServices(services.map((s) => s.id), companyId, today());
     // A closed service's sailing still shows on its shipment: it stays in the app.
     const onService = on ? (services.find((s) => s.id === on.serviceId) ?? (await coLoadingServiceService.get(on.serviceId, companyId))) : null;
     const cargo = await repo.boxShipmentsOf([...new Set([...(on ? [on.id] : []), ...coming.map((c) => c.id)])], companyId);
-    const withFill = (r: CoLoadingSailingRecord, service: { name: string; mode: string; inlandWeightKg: number | null; transitDays: number | null; hubDays: number | null }) => ({
+    const withFill = (r: CoLoadingSailingRecord, service: { name: string; mode: string; direction: string; inlandWeightKg: number | null; transitDays: number | null; hubDays: number | null }) => ({
       ...toItem(r, service),
       serviceLabel: service.name,
       fill: boxFillOf(fillOf(r, service, planningPct, cargo.get(r.id) ?? [])),
@@ -1048,7 +1055,7 @@ class CoLoadingSailingService {
     // A shipment the box is not for stays out of the next box too (K3): it is taken off, not moved on.
     const service = await coLoadingServiceService.get(from.serviceId, actor.companyID);
     const [moved] = isUuid(shipmentId) ? await repo.shipmentsToLink([shipmentId], actor.companyID) : [];
-    const odd = moved ? oddInBox(service.mode, moved) : null;
+    const odd = moved ? oddInBox(service.mode, moved, service.direction) : null;
     if (moved && odd) throw APIError.failedPrecondition(`${moved.jobNumber} is ${odd}: it cannot go on another sailing of this service. Remove it from this one instead.`);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
     const outcome = isUuid(shipmentId) ? await repo.move(from.id, toSailingId, shipmentId, actor.companyID, by, reason.trim(), this.moveJudged(reason, day)) : "not_on_it";
@@ -1099,7 +1106,7 @@ class CoLoadingSailingService {
    * back within its limits is told about again once cargo takes it over. All the boxes in two reads.
    * Best effort: what was saved stays saved.
    */
-  private async marksUpToDate(sailings: readonly CoLoadingSailingRecord[], services: readonly { id: string; mode: string; inlandWeightKg: number | null }[], companyId: string): Promise<void> {
+  private async marksUpToDate(sailings: readonly CoLoadingSailingRecord[], services: readonly { id: string; mode: string; direction: string; inlandWeightKg: number | null }[], companyId: string): Promise<void> {
     if (sailings.length === 0) return;
     try {
       const [cargo, planningPct] = await Promise.all([repo.boxShipmentsOf(sailings.map((s) => s.id), companyId), coLoadingServiceService.planningVolumePct(companyId)]);
@@ -1227,7 +1234,7 @@ class CoLoadingSailingService {
     // A shipment the box is not for stays out of the next box too (K3): none is moved while one of them is such.
     const service = await coLoadingServiceService.get(from.serviceId, actor.companyID);
     const odd = (await repo.shipmentsToLink(ids, actor.companyID)).flatMap((s) => {
-      const why = oddInBox(service.mode, s);
+      const why = oddInBox(service.mode, s, service.direction);
       return why ? [`${s.jobNumber} is ${why}`] : [];
     });
     if (odd.length > 0) throw APIError.failedPrecondition(`${odd.join(", ")}: ${odd.length === 1 ? "it" : "they"} cannot go on another sailing of this service. Remove ${odd.length === 1 ? "it" : "them"} from this one instead. Nothing was moved.`);
@@ -1289,7 +1296,7 @@ class CoLoadingSailingService {
     const found = await repo.shipmentsToLink(ids.filter(isUuid), actor.companyID);
     if (found.length !== ids.length) throw APIError.notFound("A shipment to link was not found.");
     const onSailing = new Map((await repo.sailingsOf(ids, actor.companyID)).map((l) => [l.shipmentId, { id: l.sailingId, name: [l.vessel, l.voyage].filter(Boolean).join(" ") }]));
-    const refusals = found.flatMap((s) => linkRefusal({ ...s, onSailing: onSailing.get(s.id) ?? null }, service.serviceName, sailingId, service.mode) ?? []);
+    const refusals = found.flatMap((s) => linkRefusal({ ...s, onSailing: onSailing.get(s.id) ?? null }, service.serviceName, sailingId, service.mode, service.direction) ?? []);
     if (refusals.length > 0) throw APIError.failedPrecondition(refusals.join(" "));
     const outcome = await repo.link(sailing.id, ids, actor.companyID, { id: actor.userID, name: await userNameOf(actor.userID) }, (now) => {
       const refused = linkReasonRefusal(now.stage, reason) ?? linkMarkRefusal(now.stage, loadState);

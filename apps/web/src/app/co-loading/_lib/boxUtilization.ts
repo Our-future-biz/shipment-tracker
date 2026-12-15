@@ -225,20 +225,32 @@ export function overfillWarning(box: BoxUtilization, added: AddedCargo): string 
  * (Full Load) or a project shipment. Such a shipment is not linked. Both are read trimmed and in any
  * case, as the server reads them: the server holds the same rule (lib/coLoadingSailing oddInBox).
  */
-export function oddInBox(serviceMode: string, shipment: { freightMode?: string | null; loadType?: string | null }): string | null {
+export function oddInBox(
+  serviceMode: string,
+  shipment: { freightMode?: string | null; loadType?: string | null; tradeDirection?: string | null },
+  serviceDirection?: string | null,
+): string | null {
   const same = (value: string, name: string) => value.trim().toLowerCase() === name.toLowerCase();
   const mode = (shipment.freightMode ?? "").trim();
   const load = shipment.loadType ?? "";
   const wanted: Record<string, string> = { sea_lcl: "Sea Freight", sea_fcl: "Sea Freight", air: "Air Freight", rail: "Rail Freight", road: "Road Freight" };
   const want = wanted[serviceMode];
   if (want && mode && !same(mode, want)) return mode;
+  // An import shipment in an export box, or the other way round (the server refuses it: lib/coLoadingSailing otherDirection).
+  const trade = (shipment.tradeDirection ?? "").trim().toLowerCase();
+  const box = (serviceDirection ?? "").trim().toLowerCase();
+  const sides = ["import", "export"];
+  if (sides.includes(trade) && sides.includes(box) && trade !== box) return trade === "import" ? "Import" : "Export";
   if (serviceMode === "sea_lcl") return ["Full Load", "Project Shipment"].find((name) => same(load, name)) ?? null;
   return null;
 }
 
 /** The shipments of a list still waiting for a box: not the cancelled ones, nor those of another kind than the box is for. */
-export const waitingForBox = <T extends { status?: string | null; freightMode?: string | null; loadType?: string | null }>(shipments: readonly T[], serviceMode: string): T[] =>
-  shipments.filter((s) => s.status !== CANCELLED_STATUS && !oddInBox(serviceMode, s));
+export const waitingForBox = <T extends { status?: string | null; freightMode?: string | null; loadType?: string | null; tradeDirection?: string | null }>(
+  shipments: readonly T[],
+  serviceMode: string,
+  serviceDirection?: string | null,
+): T[] => shipments.filter((s) => s.status !== CANCELLED_STATUS && !oddInBox(serviceMode, s, serviceDirection));
 
 /** Why the picked shipments cannot be linked as they are: some are not what the box is for (the server refuses them: Council Review 7, K3). null when none is odd. */
 export function oddWarning(kinds: string[]): string | null {

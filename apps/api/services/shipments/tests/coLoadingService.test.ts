@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   canManageServices,
@@ -7,15 +8,51 @@ import {
   closedServiceError,
   CO_LOADING_MANAGER_ROLES,
   NAME_MAX,
+  NOTE_MAX,
   serviceEditProblem,
   servicesSeenBy,
 } from "../lib/coLoadingService";
+import { LINK_REASON_MAX, MOVE_REASON_MAX } from "../lib/coLoadingSailing";
+import { REMOVAL_REASON_MAX, SCREENING_REASON_MAX } from "../lib/coLoadingLoadState";
+import { TYPED_NAME_MAX } from "../lib/coLoadingScreening";
+import { SCREENING_LISTS_MAX, SCREENING_NOTE_MAX } from "../../../lib/screening";
 
 describe("a Co-Loading Concept service", () => {
   it("is saved trimmed, the optional fields empty when left out", () => {
     expect(checkServiceInput({ name: "  Import   from Ningbo ", serviceName: " ISHA ", frequency: "bi_weekly", direction: "import", mode: "sea_lcl", origin: " Ningbo (CNNGB) " })).toEqual({
       values: { name: "Import from Ningbo", serviceName: "ISHA", frequency: "bi_weekly", direction: "import", mode: "sea_lcl", origin: "Ningbo (CNNGB)", destination: "", note: "" },
     });
+  });
+
+  it("takes a note of 1,000 characters, Czech ones too, and refuses a longer one in words (COL-0037)", () => {
+    const service = { name: "A", serviceName: "ISHA", frequency: "weekly", direction: "import", mode: "air" };
+    const czech = "Příliš žluťoučký kůň úpěl ďábelské ódy. ".repeat(25).slice(0, NOTE_MAX);
+    expect(Buffer.byteLength(czech)).toBeGreaterThan(NOTE_MAX);
+    expect(checkServiceInput({ ...service, note: czech })).toMatchObject({ values: { note: czech.trim() } });
+    expect(checkServiceInput({ ...service, note: `${czech}x` })).toEqual({ error: "The note can be at most 1,000 characters." });
+  });
+
+  it("lets the API take every Co-Loading text its rule counts in characters, however many bytes each character is (COL-0037)", () => {
+    // Encore's MaxLen counts bytes: a Czech letter is two, so a limit of as many bytes as characters refuses Czech text the rule takes.
+    const source = (file: string) => readFileSync(new URL(`../controllers/${file}`, import.meta.url), "utf8");
+    // `field` as declared: "note?" for an optional one.
+    const maxLen = (file: string, field: string) => [...source(file).matchAll(new RegExp(`\\b${field.replace("?", "\\?")}: string & MaxLen<(\\d+)>`, "g"))].map((m) => Number(m[1]));
+    const fields: [string, string, number][] = [
+      ["coLoadingService.controller.ts", "note?", NOTE_MAX],
+      // One box cost's note, a default of the service's: the box costs' own rule (lib/coLoadingBoxCosts) takes 200 characters.
+      ["coLoadingService.controller.ts", "note", 200],
+      ["coLoadingSailing.controller.ts", "reason?", Math.max(LINK_REASON_MAX, REMOVAL_REASON_MAX)],
+      ["coLoadingSailing.controller.ts", "reason", MOVE_REASON_MAX],
+      ["coLoadingSailing.controller.ts", "screeningReason?", SCREENING_REASON_MAX],
+      ["coLoadingScreening.controller.ts", "name", TYPED_NAME_MAX],
+      ["coLoadingScreening.controller.ts", "lists", SCREENING_LISTS_MAX],
+      ["coLoadingScreening.controller.ts", "note?", SCREENING_NOTE_MAX],
+    ];
+    for (const [file, field, chars] of fields) {
+      const limits = maxLen(file, field);
+      expect(limits.length, `${file} ${field}`).toBeGreaterThan(0);
+      for (const bytes of limits) expect(bytes, `${file} ${field}`).toBeGreaterThanOrEqual(4 * chars);
+    }
   });
 
   it("needs a name, a Service Name, a frequency, a direction and a mode it knows", () => {

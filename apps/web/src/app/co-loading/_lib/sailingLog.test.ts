@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { afterChecklistSave, checklistTexts, noteChangedMeanwhile, noteEditorOnRead, noteRequest, toTell } from "./sailingLog";
+import type { interfaces } from "@/lib/api/client";
+import { afterChecklistSave, checklistTexts, notToldOf, noteChangedMeanwhile, noteEditorOnRead, noteRequest, toTell } from "./sailingLog";
 
 describe("the customers still to tell (Council Outlay 14, C6)", () => {
   it("are the rows nobody has told yet", () => {
@@ -12,6 +13,13 @@ describe("the customers still to tell (Council Outlay 14, C6)", () => {
     expect(toTell(rows).map((r) => r.shipmentId)).toEqual(["a", "c"]);
     expect(toTell([{ shipmentId: "b", told }])).toEqual([]);
     expect(toTell([])).toEqual([]);
+  });
+
+  it("are counted as the board counts them: the rolled ones, and the sailed ones once the sailing has left (COL-2295)", () => {
+    const told = { at: "2026-11-24T09:00:00Z", byName: "Eva", channel: "email" };
+    const rows = (...t: (typeof told | null)[]) => t.map((x, i) => ({ shipmentId: String(i), told: x })) as unknown as interfaces.SailingNoticeRow[];
+    expect(notToldOf({ hasSailed: true, sailed: rows(null, told, null), rolled: rows(null) })).toBe(3);
+    expect(notToldOf({ hasSailed: false, sailed: rows(null), rolled: rows(told) })).toBe(0);
   });
 });
 

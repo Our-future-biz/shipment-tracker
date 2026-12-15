@@ -140,6 +140,24 @@ describe("a stage change (Test Council S1-Q2, S1-12, S2-08)", () => {
     expect(log.warn).toHaveBeenCalledWith(expect.any(Error), "Co-Loading: the service's transit days could not be read; the sailing is answered with no arrival", { serviceId: SERVICE });
   });
 
+  it("refuses a set-back of a sailing that has left when the call does not say whether to clear the ATD: the page judged it before it left (stale page)", async () => {
+    // The page still showed Closed for cargo, so it sent the stage alone; a colleague had set it to Departed meanwhile.
+    const seen = underLock(sailing({ stage: "departed" }));
+    await expect(service.setStage(SAILING, "open", MANAGER)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "This sailing has left meanwhile: read it again and say whether to clear its actual departure as it is set back. Nothing was changed.",
+    });
+    expect(seen.change).toBeNull();
+    // A page that knows it has left and asked sends the answer, either way.
+    underLock(sailing({ stage: "arrived" }));
+    expect((await service.setStage(SAILING, "closed", MANAGER, { clearAtd: false })).stage).toBe("closed");
+    // A plain user is still told it is a manager's step, and a sailing that has not left needs no answer.
+    underLock(sailing({ stage: "departed" }));
+    await expect(service.setStage(SAILING, "closed", USER)).rejects.toMatchObject({ code: "permission_denied" });
+    underLock(sailing({ stage: "closed" }));
+    expect((await service.setStage(SAILING, "open", USER)).stage).toBe("open");
+  });
+
   it("clears the ATD only with a set-back of a sailing that has left", async () => {
     underLock(sailing({ stage: "departed" }));
     await expect(service.setStage(SAILING, "arrived", MANAGER, { clearAtd: true })).rejects.toMatchObject({ code: "invalid_argument", message: "The actual departure is cleared only when a sailing that has left is set back." });

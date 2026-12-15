@@ -15,7 +15,7 @@ import { coLoadingBoxCostRepository } from "./coLoadingBoxCost.repository";
 import { coLoadingPartyScreeningRepository } from "./coLoadingPartyScreening.repository";
 import { serviceNameKey, waitingForBox } from "./shipment.repository";
 import type { BoxShipment } from "../lib/boxUtilization";
-import { stageHasLeft, type SailingDetails, type SailingFacts } from "../lib/coLoadingSailing";
+import { cutoffOnLeaving, stageHasLeft, type SailingDetails, type SailingFacts } from "../lib/coLoadingSailing";
 import type { ShipmentParties } from "../lib/coLoadingScreening";
 
 /** A change of a sailing that moves its box costs, as the record of changes keeps it (lib/coLoadingBoxCosts sailingDetailChanges). */
@@ -148,11 +148,11 @@ class CoLoadingSailingRepository {
     return row ?? null;
   }
 
-  /** The company's live shipments of these ids, as linking judges them: reference and Service Name. */
-  async shipmentsToLink(shipmentIds: string[], companyId: string): Promise<{ id: string; jobNumber: string; serviceName: string; freightMode: string; loadType: string }[]> {
+  /** The company's live shipments of these ids, as linking judges them: reference, Service Name and what kind of shipment it is. */
+  async shipmentsToLink(shipmentIds: string[], companyId: string): Promise<{ id: string; jobNumber: string; serviceName: string; freightMode: string; loadType: string; tradeDirection: string }[]> {
     if (shipmentIds.length === 0) return [];
     return db
-      .select({ id: shipmentTable.id, jobNumber: shipmentTable.jobNumber, serviceName: shipmentTable.serviceName, freightMode: shipmentTable.freightMode, loadType: shipmentTable.loadType })
+      .select({ id: shipmentTable.id, jobNumber: shipmentTable.jobNumber, serviceName: shipmentTable.serviceName, freightMode: shipmentTable.freightMode, loadType: shipmentTable.loadType, tradeDirection: shipmentTable.tradeDirection })
       .from(shipmentTable)
       .where(and(eq(shipmentTable.companyId, companyId), inArray(shipmentTable.id, shipmentIds), isNull(shipmentTable.deletedAt)));
   }
@@ -207,7 +207,8 @@ class CoLoadingSailingRepository {
    * in the same turn, by the one who sets the stage. A cancelled shipment (`cancelledStatus`) is
    * not counted and keeps its mark. `departureOnLeaving`: the day it left, which becomes its
    * departure date in the same turn when the change makes it leave (Test Council S1-Q2 (b)) - the
-   * date moved is recorded as Edit sailing records it. `judge` also sees the whole row. The sailing
+   * date moved is recorded as Edit sailing records it, and so is the cut-off, moved to that day when it
+   * was after it. `judge` also sees the whole row. The sailing
    * as it is now; null when it is not found.
    */
   async setStageRecorded(
@@ -233,13 +234,16 @@ class CoLoadingSailingRepository {
       }
       const leaving = stageHasLeft(stage) && !stageHasLeft(now.stage);
       const departure = leaving && marks.departureOnLeaving && marks.departureOnLeaving !== now.departureDate ? marks.departureOnLeaving : null;
+      // A day it left before its cut-off takes the cut-off with it, as Edit sailing keeps it never after the departure date.
+      const cutoff = departure ? cutoffOnLeaving(now.cutoffDate, departure) : null;
       const [row] = await tx
         .update(sailings)
-        .set({ stage, ...(departure ? { departureDate: departure } : {}), updatedAt: new Date() })
+        .set({ stage, ...(departure ? { departureDate: departure } : {}), ...(cutoff ? { cutoffDate: cutoff } : {}), updatedAt: new Date() })
         .where(live)
         .returning();
       await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: change.kind, oldAmount: null, newAmount: null, oldNote: change.oldNote, newNote: change.newNote, changedById: by.id, changedByName: by.name });
       if (departure) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "departure", oldAmount: null, newAmount: null, oldNote: now.departureDate ?? "", newNote: departure, changedById: by.id, changedByName: by.name });
+      if (cutoff) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "cutoff", oldAmount: null, newAmount: null, oldNote: now.cutoffDate ?? "", newNote: cutoff, changedById: by.id, changedByName: by.name });
       return row ?? null;
     });
   }
@@ -576,14 +580,14 @@ class CoLoadingSailingRepository {
   /**
    * The company's live shipments still waiting for a box (shipment.repository waitingForBox: on no
    * sailing, not cancelled, not yet departed, made since the day the waiting lists count from),
-   * counted by Service Name - read as a service's page reads it (serviceNameKey) - mode and load
-   * type: what each service's waiting shipments are worked out from. One with no Service Name
+   * counted by Service Name - read as a service's page reads it (serviceNameKey) - mode, load
+   * type and Trade Direction: what each service's waiting shipments are worked out from. One with no Service Name
    * belongs to no service.
    */
-  async waitingByKind(companyId: string): Promise<{ serviceName: string; freightMode: string; loadType: string; shipments: number }[]> {
+  async waitingByKind(companyId: string): Promise<{ serviceName: string; freightMode: string; loadType: string; tradeDirection: string; shipments: number }[]> {
     const name = sql<string>`${serviceNameKey()}`;
     return db
-      .select({ serviceName: name, freightMode: shipmentTable.freightMode, loadType: shipmentTable.loadType, shipments: count() })
+      .select({ serviceName: name, freightMode: shipmentTable.freightMode, loadType: shipmentTable.loadType, tradeDirection: shipmentTable.tradeDirection, shipments: count() })
       .from(shipmentTable)
       .where(
         and(
@@ -595,7 +599,7 @@ class CoLoadingSailingRepository {
       )
       // Grouped by the first column's position: the key's characters to trim go as a parameter, so
       // the same expression written again in GROUP BY would carry another one, and Postgres refuses it.
-      .groupBy(sql`1`, shipmentTable.freightMode, shipmentTable.loadType);
+      .groupBy(sql`1`, shipmentTable.freightMode, shipmentTable.loadType, shipmentTable.tradeDirection);
   }
 
   /** Moves the shipment from one sailing to another in one turn: moveMany of one. */

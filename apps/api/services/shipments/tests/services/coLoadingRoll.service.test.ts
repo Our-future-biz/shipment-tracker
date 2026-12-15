@@ -493,7 +493,7 @@ describe("Departed with the actual departure (Owl Council 2, L13; Test Council S
 
   it("sets the stage by the sailing's own rules - the day it left becomes its departure date - then writes the day to the Master Job and to each loaded shipment in none", async () => {
     const answer = await departure.setStage(FROM, "departed", input({ unmarkedSeen: 0 }), USER);
-    expect(sailings.setStage).toHaveBeenCalledWith(FROM, "departed", USER, { markLoaded: true, unmarkedSeen: 0, departureDate: "2026-11-25", screeningReason: undefined, clearAtd: false });
+    expect(sailings.setStage).toHaveBeenCalledWith(FROM, "departed", USER, { markLoaded: true, unmarkedSeen: 0, departureDate: "2026-11-25", screeningReason: undefined, clearAtd: undefined });
     // The Master Job carries it to its houses, as the one who set it: their rule holds.
     expect(masterJobs.update.mock.calls).toEqual([[MCZ, COMPANY, { actualDeparture: "2026-11-25" }, "u-user", { userID: "u-user", role: "user" }]]);
     expect(shipments.update.mock.calls).toEqual([[B, COMPANY, { actualDeparture: "2026-11-25" }, "u-user", "user"]]);
@@ -570,6 +570,15 @@ describe("Departed with the actual departure (Owl Council 2, L13; Test Council S
     sailings.setStage.mockRejectedValue(APIError.failedPrecondition("2 shipments are not marked"));
     await expect(departure.setStage(FROM, "departed", input(), USER)).rejects.toMatchObject({ code: "failed_precondition" });
     expect(masterJobs.update).not.toHaveBeenCalled();
+  });
+
+  it("passes a set-back with no word on the ATD on as none, so a stale page's set-back is refused, not taken as \"keep it\"", async () => {
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-25" }));
+    sailings.setStage.mockResolvedValue({ id: FROM, stage: "closed" });
+    await departure.setStage(FROM, "closed", { markLoaded: false }, MANAGER);
+    expect(sailings.setStage).toHaveBeenLastCalledWith(FROM, "closed", MANAGER, expect.objectContaining({ clearAtd: undefined }));
+    await departure.setStage(FROM, "closed", { markLoaded: false, clearAtd: false }, MANAGER);
+    expect(sailings.setStage).toHaveBeenLastCalledWith(FROM, "closed", MANAGER, expect.objectContaining({ clearAtd: false }));
   });
 
   it("clears on a manager's set-back the ATD that is still the sailing's departure date (S1-08)", async () => {

@@ -8,13 +8,13 @@ import { coLoadingSailingService } from "../services/coLoadingSailing.service";
 interface TypedScreeningRecordRequest {
   id: string;
   /** The party's name as it is typed on the sailing's shipments (no Customer Database company picked). */
-  name: string & MaxLen<300>;
+  name: string & MaxLen<1200>;
   /** "clear", "possible_match" or "match". */
   result: string & MaxLen<20>;
   /** The lists it was checked against: "EU, UN, OFAC". */
-  lists: string & MaxLen<200>;
+  lists: string & MaxLen<800>;
   /** Who or what matched; why it is clear after a match. */
-  note?: string & MaxLen<500>;
+  note?: string & MaxLen<2000>;
 }
 
 // Records a sanctions screening of a party typed by hand on the sailing's shipments, on its Screening

@@ -7,6 +7,13 @@ import type { interfaces } from "@/lib/api/client";
 /** The rows not told yet: what the tick-all ticks, and what the count says is still to do. */
 export const toTell = <T extends Pick<interfaces.SailingNoticeRow, "told">>(rows: readonly T[]): T[] => rows.filter((r) => r.told === null);
 
+/**
+ * How many customers are still to tell on a sailing, as the board counts them: of the shipments rolled on from it and,
+ * once it has left, of those that sailed. Customers to tell's count and the sailing's header mark both say this.
+ */
+export const notToldOf = (n: Pick<interfaces.SailingCustomerNotices, "hasSailed" | "sailed" | "rolled">): number =>
+  (n.hasSailed ? toTell(n.sailed).length : 0) + toTell(n.rolled).length;
+
 export type ChecklistDirection = "import" | "export";
 
 /** The two lists of checklist steps as their boxes hold them: one step per line. */

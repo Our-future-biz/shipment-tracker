@@ -245,8 +245,9 @@ export function BoxUtilizationTab({ sailingId, onOpenShipments }: BoxUtilization
               <tbody>
                 {box.rows.map((row) => {
                   const notes = rowNotes(row);
+                  // A row not counted (cancelled) is grey: set on its cells, as TD's own text colour would win over the row's.
                   return (
-                    <tr key={row.shipmentId} className={row.counted ? "" : "text-slate-400"}>
+                    <tr key={row.shipmentId} className={row.counted ? "" : "[&>td]:!text-slate-400"}>
                       <td className={`${TD} !pl-4`}>
                         <Link href={`/shipments/${row.shipmentId}`} className={`${REF} ${LINK} font-semibold`}>
                           {row.jobNumber || "(no number yet)"}

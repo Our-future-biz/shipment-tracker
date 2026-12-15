@@ -44,6 +44,8 @@ export interface CoLoadingServiceValues {
 }
 
 export const NAME_MAX = 80;
+/** The most characters a service's note takes. The API takes four times as many bytes, so a Czech note is judged by its characters here. */
+export const NOTE_MAX = 1000;
 
 const isOneOf = <T extends string>(list: readonly T[], value: string): value is T => (list as readonly string[]).includes(value);
 
@@ -57,6 +59,8 @@ export function checkServiceInput(input: CoLoadingServiceInput): { values: CoLoa
   if (!isOneOf(CO_LOADING_FREQUENCIES, input.frequency)) return { error: "Pick the frequency." };
   if (!isOneOf(CO_LOADING_DIRECTIONS, input.direction)) return { error: "Pick Import or Export." };
   if (!isOneOf(CO_LOADING_MODES, input.mode)) return { error: "Pick the mode of transport." };
+  const note = (input.note ?? "").trim();
+  if (note.length > NOTE_MAX) return { error: `The note can be at most ${NOTE_MAX.toLocaleString("en-US")} characters.` };
   return {
     values: {
       name,
@@ -66,7 +70,7 @@ export function checkServiceInput(input: CoLoadingServiceInput): { values: CoLoa
       mode: input.mode,
       origin: (input.origin ?? "").trim(),
       destination: (input.destination ?? "").trim(),
-      note: (input.note ?? "").trim(),
+      note,
     },
   };
 }

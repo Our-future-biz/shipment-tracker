@@ -127,6 +127,9 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
     try {
       await send({ stage: next });
     } catch (err) {
+      // Refused in the server's words - e.g. a colleague set the sailing to Departed meanwhile, and setting it back
+      // asks about its ATD (stale-set-back). useSailingStage reads the sailing again on a refusal, so the next pick is
+      // judged on its stage as it is now and a manager's set-back opens its question.
       message.error(apiErrorMessage(err));
     }
   };
@@ -152,6 +155,7 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
         if (unanswered) return setError(`Say whether ${asks.offSailing.length === 1 ? "it" : "they"} sailed in this box.`);
         await send({ stage: asked.stage, ...plan.send, screeningReason: needsReason ? reason.trim() : undefined });
       } else if (asked.kind === "back") {
+        // Always true or false from a page that knows the sailing has left: the server refuses a set-back that does not say (stale-set-back).
         await send({ stage: asked.stage, clearAtd: clearAtd && toClear.length > 0 });
       } else {
         await send({ stage: asked.stage, screeningReason: reason.trim() });

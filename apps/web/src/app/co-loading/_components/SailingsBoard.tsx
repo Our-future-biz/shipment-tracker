@@ -109,7 +109,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
                         {arrivalWords(s, formatDate) && <span className="block text-[11px] text-slate-500">{arrivalWords(s, formatDate)}</span>}
                       </td>
                       <td className={TD}>{s.fill ? <BoxFillChip fill={s.fill} /> : "—"}</td>
-                      <td className={`${TD} whitespace-nowrap tabular-nums ${(s.free.cbm ?? 0) < 0 || (s.free.kg ?? 0) < 0 ? "font-semibold text-red-600" : ""}`}>{freeWords(s.free)}</td>
+                      <td className={`${TD} whitespace-nowrap tabular-nums ${(s.free.cbm ?? 0) < 0 || (s.free.kg ?? 0) < 0 ? "font-semibold !text-red-600" : ""}`}>{freeWords(s.free)}</td>
                       <td className={`${TD} text-right tabular-nums`}>{s.fill ? s.fill.shipments : "—"}</td>
                       <td className={TD}>
                         <AttentionChips flags={flags} quiet="In order" />

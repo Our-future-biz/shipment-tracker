@@ -27,6 +27,8 @@ interface AppModalProps {
   maskClosable?: boolean;
   /** false: the dialog can't be closed for now - no close button, Esc does nothing (while it saves). */
   closable?: boolean;
+  /** Called once the dialog has opened or closed: e.g. to put the cursor in its first field (useFocusOnOpen). */
+  afterOpenChange?: (open: boolean) => void;
 }
 
 export function AppModal({
@@ -40,6 +42,7 @@ export function AppModal({
   destroyOnHidden = true,
   maskClosable = true,
   closable = true,
+  afterOpenChange,
 }: AppModalProps) {
   return (
     <Modal
@@ -61,6 +64,7 @@ export function AppModal({
       width={SIZE_MAP[size]}
       footer={footer}
       destroyOnHidden={destroyOnHidden}
+      afterOpenChange={afterOpenChange}
       classNames={{ footer: "!border-t !border-slate-200 !pt-3" }}
     >
       {children}

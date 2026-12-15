@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byCutoff, freeWords, linkScreeningWarning, sailingAttention, serviceAttention, shipmentScreeningMark, shipmentScreeningMarks, tickedScreeningRead, tickedScreenings, waterAttention } from "./attention";
+import { byCutoff, freeWords, linkScreeningWarning, sailingAttention, serviceAttention, shipmentScreeningMark, shipmentScreeningMarks, shortShippedOf, tickedScreeningRead, tickedScreenings, waterAttention } from "./attention";
 
 const TODAY = "2026-11-24";
 const meter = (pct: number, state: "room" | "nearly_full" | "over" | "beyond" = "room") => ({ pct, state });
@@ -83,6 +83,18 @@ describe("customers not told, and the boxes on the water (Owl Council 2, S2, L6)
       { key: "told", tone: "amber", text: "3 customers not told" },
     ]);
     expect(waterAttention({ cutoffDate: null, departureDate: "2026-11-12", stage: "arrived", shortShipped: 0, notTold: 0 })).toEqual([]);
+  });
+
+  it("gives a sailing that has left, on its own page, the marks the board gives it on the water (COL-2295)", () => {
+    const left = { cutoffDate: null, departureDate: "2026-11-12", stage: "departed", shortShipped: 1, notTold: 2 };
+    expect(sailingAttention(left, TODAY)).toEqual(waterAttention(left));
+    expect(texts(sailingAttention(left, TODAY))).toEqual(["1 short-shipped shipment still on it", "2 customers not told"]);
+    // Not read yet: no mark rather than a 0.
+    expect(sailingAttention({ ...left, shortShipped: 0, notTold: undefined }, TODAY)).toEqual([]);
+  });
+
+  it("counts the short-shipped shipments still counted in the box", () => {
+    expect(shortShippedOf([{ counted: true, loadState: "short_shipped" }, { counted: false, loadState: "short_shipped" }, { counted: true, loadState: "loaded" }, { counted: true }])).toBe(1);
   });
 });
 

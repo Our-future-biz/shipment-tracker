@@ -5,6 +5,7 @@ import { departmentTable, branchTable, countryTable } from "../schemas/orgUnit.s
 import { locationTable } from "../schemas/location.schema";
 import type { Place } from "../../../lib/geo/place";
 import { CARRIER_PORT_NAMES, carrierCodeWhere, carrierPortsNamed } from "../../../lib/geo/carrierPorts";
+import { placesNamedInEnglish } from "../../../lib/geo/placeAliases";
 
 class DepartmentRepository extends TenantRepository<typeof departmentTable> {
   constructor() {
@@ -171,7 +172,8 @@ class LocationRepository {
    * only: by air or road CNSHA is the Hongqiao airport, and keeps the release's name and place
    * (mock council S4-2). By sea a carrier code also comes before its port's own code, as the one
    * B/Ls and carriers use (mock council S4-Q1 / R16: "Shanghai" offers CNSHA first, then CNSGH).
-   * `query` is ASCII-folded by the caller, matching `name_ascii`.
+   * A place is also found by its English name where the release gives another (lib/geo/placeAliases:
+   * "Prague" finds Praha, CZPRG), in every picker. `query` is ASCII-folded by the caller, matching `name_ascii`.
    */
   async search(query: string, countryCode: string | null, limit: number, pickedBy?: { companyId: string; userId: string }, seaports = false) {
     const prefix = `${query}%`;
@@ -187,18 +189,23 @@ class LocationRepository {
     const carrierList = sql.join(carrierCodes.map((c) => sql`${c}`), sql`, `);
     const carrierPorts = carrierCodes.length ? sql` OR code IN (${carrierList})` : sql``;
     const carrierFirst = carrierCodes.length ? sql` CASE WHEN p.code IN (${carrierList}) THEN 0 ELSE 1 END,` : sql``;
+    // A place known by an English name the release does not give it ("Prague" for Praha), by every picker; ranked as a name typed in full.
+    const englishCodes = placesNamedInEnglish(query.replace(/\\([\\%_])/g, "$1"));
+    const englishList = sql.join(englishCodes.map((c) => sql`${c}`), sql`, `);
+    const englishNamed = englishCodes.length ? sql` OR code IN (${englishList})` : sql``;
+    const englishRank = englishCodes.length ? sql` WHEN p.code IN (${englishList}) THEN 1` : sql``;
     const name = seaports ? shownName("name") : sql`name`;
     const nameAscii = seaports ? shownName("name_ascii") : sql`name_ascii`;
     const subdivision = seaports ? shownSubdivision() : sql`subdivision_name`;
     const result = await db.execute<Place & Record<string, unknown>>(sql`
       SELECT p.code, p.country_code AS "countryCode", p.name, p.subdivision_name AS "subdivisionName" FROM (
         SELECT DISTINCT ON (code) code, country_code, ${name} AS name, ${nameAscii} AS name_ascii, ${subdivision} AS subdivision_name${seaportColumn} FROM location
-        WHERE (code ILIKE ${prefix} OR name_ascii ILIKE ${prefix} OR name_ascii ILIKE ${`% ${query}%`} OR name_ascii ILIKE ${`%(${query}%`}${carrierPorts}) ${inCountry}
+        WHERE (code ILIKE ${prefix} OR name_ascii ILIKE ${prefix} OR name_ascii ILIKE ${`% ${query}%`} OR name_ascii ILIKE ${`%(${query}%`}${carrierPorts}${englishNamed}) ${inCountry}
         ORDER BY code, id
       ) p
       ${picks}
       ORDER BY ${portsFirst}${carrierFirst} COALESCE(lp.picks, 0) DESC,
-        CASE WHEN p.code ILIKE ${query} THEN 0 WHEN p.name_ascii ILIKE ${query} THEN 1 WHEN p.name_ascii ILIKE ${prefix} THEN 2 ELSE 3 END,
+        CASE WHEN p.code ILIKE ${query} THEN 0 WHEN p.name_ascii ILIKE ${query} THEN 1${englishRank} WHEN p.name_ascii ILIKE ${prefix} THEN 2 ELSE 3 END,
         length(p.name), p.name, p.code
       LIMIT ${limit}`);
     return result.rows;

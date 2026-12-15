@@ -660,6 +660,19 @@ describe("only what the box is for goes on a sailing", () => {
     expect(repo.link).not.toHaveBeenCalled();
   });
 
+  it("refuses linking an export shipment to an import box, and marks one linked already in its earnings (COL-2565)", async () => {
+    const importBox = { id: SERVICE, mode: "sea_lcl", direction: "import", inlandWeightKg: null, serviceName: "ISHA", closedAt: null };
+    services.requireOpen.mockResolvedValue(importBox);
+    services.get.mockResolvedValue(importBox);
+    const out = { id: "00000000-0000-4000-8000-00000000cccc", jobNumber: "CZLCL00000777", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "Consolidation", tradeDirection: "Export" };
+    repo.shipmentsToLink.mockResolvedValue([out]);
+    repo.sailingsOf.mockResolvedValue([]);
+    await expect(service.linkShipments(SAILING, [out.id], MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: "CZLCL00000777 is an export shipment: only import shipments go on this sailing." });
+    expect(repo.link).not.toHaveBeenCalled();
+    repo.boxShipments.mockResolvedValue([shipment({ tradeDirection: "Export" }), shipment()]);
+    expect((await service.earnings(SAILING, COMPANY)).rows.map((r) => r.odd)).toEqual(["Export", null]);
+  });
+
   it("refuses moving such a shipment on to another sailing", async () => {
     const full = { id: "00000000-0000-4000-8000-00000000bbbb", jobNumber: "CZFCL00000001", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "Full Load" };
     repo.get.mockImplementation(async (id: string) => sailing({ id }));
@@ -772,7 +785,7 @@ describe("linking shipments to a sailing", () => {
       under("arrived", 0);
       await expect(service.setStage(SAILING, "departed", USER)).rejects.toMatchObject({ code: "permission_denied" });
       under("departed", 0);
-      expect((await service.setStage(SAILING, "closed", MANAGER)).stage).toBe("closed");
+      expect((await service.setStage(SAILING, "closed", MANAGER, { clearAtd: false })).stage).toBe("closed");
       // Before it has left, anyone sets it back.
       under("closed", 2);
       expect((await service.setStage(SAILING, "open", USER)).stage).toBe("open");
