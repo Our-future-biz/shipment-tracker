@@ -83,8 +83,9 @@ export function useHaulier(customerId: string, { enabled = true } = {}) {
     enabled: enabled && !!customerId,
     retry: false,
     // Back on the tab, a block or stamp saved by someone else meanwhile is read, so the page's draft follows it
-    // (followRecord) instead of being saved on an old version and refused (mock test TRC-1482).
-    refetchOnWindowFocus: true,
+    // (followRecord) instead of being saved on an old version and refused (mock test TRC-1482). Always: `true` skips
+    // data read within the last minute (Providers' staleTime).
+    refetchOnWindowFocus: "always",
   });
 
   // Every change answers with the haulier as stored now; the list shows its status, and Ready for the go counts the

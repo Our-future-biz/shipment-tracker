@@ -72,7 +72,7 @@ class ReportsService {
     return {
       from: period.from,
       to: period.to,
-      kpis: buildKpis({ delivered, podPairs, podOpen, fillTrips, exceptions, failedReasons, holidays, levelLabels, haulierNames: hauliers.names }, today),
+      kpis: buildKpis({ delivered, cancelled, podPairs, podOpen, fillTrips, exceptions, failedReasons, holidays, levelLabels, haulierNames: hauliers.names }, today),
       ...marginTables(margins, levelLabels, zoneOf),
       hauliers: haulierScores({ perf, costs, podPairs, claims, invoicesBlocked, invoiceDifferences, takenOff, pickups, answers, noShows, holidays, eur, names: hauliers.names, statuses: hauliers.statuses }),
       coverageGaps: gaps,

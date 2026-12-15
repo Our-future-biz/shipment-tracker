@@ -114,7 +114,8 @@ export const TruckingSettingsView = () => {
     startFrom(res.data.settings);
     setConflict(false);
   };
-  const handleDiscard = () => startFrom(settings);
+  // After a conflict the newest settings are read, as Reload does: the ones held here may still be the old ones.
+  const handleDiscard = () => (conflict ? void handleReload() : startFrom(settings));
 
   return (
     <div className="bg-slate-50 min-h-full">

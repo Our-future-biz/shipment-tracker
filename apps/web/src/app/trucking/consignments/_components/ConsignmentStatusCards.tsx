@@ -19,7 +19,7 @@ import { formatMoney, formatQty } from "../../_lib/tariffs";
 type Stop = ConsignmentDetail["pickup"];
 
 /** What the sell counted in the margin (sellCzk) holds on top of the booking's price, CZK; 0 when nothing. */
-const sellOnTop = (c: ConsignmentDetail) => (c.sellCzk != null && c.sell ? Math.round((c.sellCzk - c.sell.totalCzk) * 100) / 100 : 0);
+const sellOnTop = (c: ConsignmentDetail) => (c.status !== "CANCELLED" && c.sellCzk != null && c.sell ? Math.round((c.sellCzk - c.sell.totalCzk) * 100) / 100 : 0);
 
 // The body of each card: its rows under the card's title bar.
 const BODY = "px-4 py-3";
@@ -148,10 +148,12 @@ export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onA
               tone={internalPrice?.notPriced ? "text-red-600" : ""}
             />
           ) : (
-            <Line k="Sell" v={c.sell ? `${formatMoney(c.sell.total, c.sell.currency)}${c.sell.currency !== "CZK" ? ` (${formatMoney(c.sell.totalCzk, "CZK")})` : ""}` : "Not priced"} />
+            <Line k={c.status === "CANCELLED" ? "Booking price (not charged)" : "Sell"} v={c.sell ? `${formatMoney(c.sell.total, c.sell.currency)}${c.sell.currency !== "CZK" ? ` (${formatMoney(c.sell.totalCzk, "CZK")})` : ""}` : "Not priced"} />
           )}
           {/* What the customer is charged on top of the booking's price (a return, a cancelled truck, delivery exceptions): in the margin too. */}
           {!c.internal && c.sell && sellOnTop(c) !== 0 && <Line k="Customer charges" v={`${sellOnTop(c) > 0 ? "+" : ""}${formatMoney(sellOnTop(c), "CZK")}`} />}
+          {/* Cancelled: only what is charged all the same - its cancelled trucks and delivery exceptions (TRC-2870). */}
+          {c.status === "CANCELLED" && !c.internal && <Line k="Charged to the customer" v={formatMoney(c.sellCzk ?? 0, "CZK")} />}
           <Line
             k={buyLabel(c)}
             v={
@@ -159,9 +161,11 @@ export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onA
                 ? trip?.toPay && trip.toPay.currency !== "CZK"
                   ? `${formatMoney(trip.toPay.total, trip.toPay.currency)} (${formatMoney(c.buyCzk, "CZK")})`
                   : formatMoney(c.buyCzk, "CZK")
-                : ltl
-                  ? "With the trips' shares"
-                  : "With the trip"
+                : c.status === "CANCELLED"
+                  ? "Nothing to pay"
+                  : ltl
+                    ? "With the trips' shares"
+                    : "With the trip"
             }
           />
           <Line k="Margin" v={marginText(c)} tone={marginBlocks(c) ? "text-red-600" : c.belowFloor ? "text-amber-700" : "text-emerald-700"} />

@@ -20,6 +20,7 @@ import { customers } from "~encore/clients";
 import { haulierService } from "../services/haulier.service";
 import type { HaulierProfileInput } from "../interfaces/interfaces";
 import { vettedOf } from "../lib/haulierRules";
+import { userName } from "../lib/users";
 
 const C = "00000000-0000-0000-0000-000000000001";
 const U = "00000000-0000-0000-0000-000000000002";
@@ -301,13 +302,14 @@ describe("Trucking's copy of the Customer Database's terms (Council Outlay 7, st
       vatUnreliable: true,
       bankAccountsChangedAt: new Date(change.at),
       bankAccountsChangedByUserId: U,
-      bankAccountsChangedBy: "jana@ourfuture.biz",
+      // The name, not the login e-mail the Customer Database sends (TRC-2158).
+      bankAccountsChangedBy: "Jana Nováková",
       bankAccountsConfirmation: "Called back +420 601 222 333 from our framework agreement",
       bankAccountsConfirmedBy: "Petr Novák",
     });
     expect(event).toMatchObject({
       kind: "profile_updated",
-      byName: "jana@ourfuture.biz",
+      byName: "Jana Nováková",
       payload: {
         changes: { paymentDays: { before: 30, after: 45 }, vatUnreliable: { before: false, after: true } },
         summary: expect.stringContaining("changed in the Customer Database"),
@@ -346,9 +348,9 @@ describe("Trucking's copy of the Customer Database's terms (Council Outlay 7, st
     repo.save.mockResolvedValue(record({ version: 5 }));
     // The haulier role given to a supplier whose account was added before the confirmation was asked: none recorded.
     const stamp = { at: "2026-11-04T09:00:00.000Z", byUserId: U, by: "anna@example.com", how: "", confirmedBy: "" };
-    await haulierService.setTermsFromCustomers(C, H, terms, stamp, { userId: U, name: "Anna Malá" });
-    // The user's name is kept, not the login e-mail the Customer Database sends (TRC-2158).
-    expect(repo.save.mock.calls[0][3]).toMatchObject({ bankAccountsChangedAt: new Date(stamp.at), bankAccountsChangedBy: "Anna Malá", bankAccountsConfirmation: "" });
+    await haulierService.setTermsFromCustomers(C, H, terms, stamp, { userId: U, name: "anna@example.com" });
+    // The user's name is looked up: the Customer Database sends the login e-mail for both (TRC-2158).
+    expect(repo.save.mock.calls[0][3]).toMatchObject({ bankAccountsChangedAt: new Date(stamp.at), bankAccountsChangedBy: "Jana Nováková", bankAccountsConfirmation: "" });
     expect(repo.save.mock.calls[0][5].payload.summary).toContain("(how the account was confirmed is not recorded)");
 
     repo.save.mockReset();
@@ -378,12 +380,15 @@ describe("Trucking's copy of the Customer Database's terms (Council Outlay 7, st
 
   it("shows the change and the end of the 30-day hold on the profile", async () => {
     repo.find.mockResolvedValue({
-      profile: record({ bankAccountsChangedAt: new Date("2026-10-01T08:00:00Z"), bankAccountsChangedBy: "Petr", bankAccountsChangedByUserId: U, bankAccountsConfirmation: "called back", bankAccountsConfirmedBy: "Jana" }),
+      profile: record({ bankAccountsChangedAt: new Date("2026-10-01T08:00:00Z"), bankAccountsChangedBy: "petr@example.com", bankAccountsChangedByUserId: U, bankAccountsConfirmation: "called back", bankAccountsConfirmedBy: "Jana" }),
       lanes: [],
     });
+    // Kept as a login e-mail before: the name is shown, the stored text when the user cannot be read (TRC-2158).
+    vi.mocked(userName).mockResolvedValueOnce("");
+    expect((await haulierService.get(C, H)).profile.bankAccountsChangedBy).toBe("petr@example.com");
     expect((await haulierService.get(C, H)).profile).toMatchObject({
       bankAccountsChangedAt: "2026-10-01T08:00:00.000Z",
-      bankAccountsChangedBy: "Petr",
+      bankAccountsChangedBy: "Jana Nováková",
       bankAccountsConfirmation: "called back",
       bankAccountsConfirmedBy: "Jana",
       bankChangeHoldUntil: "2026-10-31T08:00:00.000Z",

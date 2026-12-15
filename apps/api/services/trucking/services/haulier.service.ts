@@ -262,6 +262,9 @@ class HaulierService {
 
   private async detail(company: HaulierCompanyItem, stored: StoredProfile | null, as?: CallAs): Promise<HaulierDetail> {
     const profile = withIdentityChange(stored ? toProfile(stored) : defaultProfile(company.id), company);
+    // Changes saved before kept the login e-mail: the name is shown (TRC-2158, TRC-2795), the stored text when it cannot be
+    // read. Not for the haulier portal, which never shows who changed them.
+    if (!as && profile.bankAccountsChangedAt && profile.bankAccountsChangedByUserId) profile.bankAccountsChangedBy = (await userName(profile.bankAccountsChangedByUserId)) || profile.bankAccountsChangedBy;
     const screening = (await screeningsOf([company.id], as)).get(company.id);
     return {
       customerId: company.id,
@@ -373,8 +376,9 @@ class HaulierService {
       const stampKnown = !bankChange || cur.bankAccountsChangedAt === new Date(bankChange.at).toISOString();
       if (stored && !Object.keys(changes).length && stampKnown) return;
       const { preferredLanes: _lanes, ...values } = next;
-      // The user's name, as the rest of Trucking shows people; the Customer Database keeps the login e-mail (TRC-2158).
-      const changedBy = !bankChange?.byUserId ? "" : bankChange.byUserId === by.userId ? by.name : await userName(bankChange.byUserId);
+      // The user's name, as the rest of Trucking shows people; the Customer Database sends the login e-mail (TRC-2158).
+      const saverName = (await userName(by.userId)) || by.name;
+      const changedBy = !bankChange?.byUserId ? "" : bankChange.byUserId === by.userId ? saverName : await userName(bankChange.byUserId);
       const stamp = bankChange
         ? {
             bankAccountsChangedAt: new Date(bankChange.at),
@@ -389,7 +393,7 @@ class HaulierService {
       const saved = await haulierRepository.save(companyId, customerId, cur.version, { ...values, ...stamp }, null, {
         kind: stored ? "profile_updated" : "profile_created",
         byUserId: by.userId || null,
-        byName: by.name,
+        byName: saverName,
         payload: {
           changes,
           summary: `Payment terms and VAT / bank details changed in the Customer Database${vatBank.length ? `: ${vatBank.join(", ")}` : ""}${confirmation}`,

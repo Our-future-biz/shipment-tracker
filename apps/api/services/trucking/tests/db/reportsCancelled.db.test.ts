@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { db } from "../../db/db";
 import { reportsRepository, type ReportScope } from "../../repositories/reports.repository";
 import { truckingConsignmentTable, truckingTripTable, type NewTruckingConsignmentRecord, type NewTruckingTripRecord } from "../../schemas/truckingConsignment.schema";
+import { truckingExceptionTable, type NewTruckingExceptionRecord } from "../../schemas/avizace.schema";
 import { DEFAULT_SETTINGS } from "../../lib/settingsRules";
 
 // The cancellation charges of a cancelled Road booking (TRC-2923): the margin tables count them, and the department
@@ -74,7 +75,7 @@ describe("the Reports' cancellation charges of a cancelled booking (TRC-2923)", 
     const company = randomUUID();
     const booking = await cancelledBooking(company);
     await cancelledTruck(company, booking, 1_500, 1_000);
-    expect(await reportsRepository.cancelledCharges(scope(company))).toEqual([{ week: "2026-11-23", consignments: 1, sellCzk: 1_000, costCzk: 1_500 }]);
+    expect(await reportsRepository.cancelledCharges(scope(company))).toEqual([{ week: "2026-11-23", consignments: 1, sellCzk: 1_000, exceptionsCzk: 0, costCzk: 1_500 }]);
     const [customer] = (await reportsRepository.marginGroups(scope(company))).filter((g) => g.dim === "customer");
     expect(customer).toMatchObject({ consignments: 1, sellCzk: 1_000, buyCzk: 1_500 });
   });
@@ -98,5 +99,20 @@ describe("the Reports' cancellation charges of a cancelled booking (TRC-2923)", 
     const booking = await cancelledBooking(company, { cancelledAt: new Date("2026-12-01T10:00:00Z") });
     await cancelledTruck(company, booking, 1_500, 1_000);
     expect(await reportsRepository.cancelledCharges(scope(company))).toEqual([]);
+  });
+
+  it("counts the delivery exceptions its customer is charged, with no cancelled truck too, and the department's line for them (TRC-2870)", async () => {
+    const company = randomUUID();
+    const booking = await cancelledBooking(company);
+    const exception = { companyId: company, consignmentId: booking.id, kind: "WAITING_TIME", cause: "CUSTOMER", decision: "CHARGE_CUSTOMER", decisionReason: "agreed", decidedAt: new Date("2026-11-25T11:00:00Z") };
+    await db.insert(truckingExceptionTable).values([
+      { ...exception, amount: 500, currency: "CZK" },
+      { ...exception, amount: 10, currency: "EUR" },
+    ] as NewTruckingExceptionRecord[]);
+    const q = { ...scope(company), eurRates: { "2026-11-25": 24 } };
+    expect(await reportsRepository.cancelledCharges(q)).toEqual([{ week: "2026-11-23", consignments: 1, sellCzk: 740, exceptionsCzk: 740, costCzk: 0 }]);
+    const [customer] = (await reportsRepository.marginGroups(q)).filter((g) => g.dim === "customer");
+    expect(customer).toMatchObject({ consignments: 1, sellCzk: 740, buyCzk: 0 });
+    expect((await reportsRepository.chargedExceptions(company, PERIOD)).map((x) => [x.currency, x.day, x.amount]).sort()).toEqual([["CZK", "2026-11-25", 500], ["EUR", "2026-11-25", 10]]);
   });
 });

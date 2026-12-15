@@ -115,6 +115,8 @@ export function costPartsOf(c: TruckingConsignmentRecord, trip: TruckingTripReco
         ? [{ estCzk: ftlEst(trip), real: realOf((r) => r.tripId === trip.id) }]
         : [];
   const cancelled = cancelledFor(c, more).flatMap((t) => (t.charges?.kind === "CANCELLED" && t.charges.haulier ? [{ estCzk: t.charges.haulier.amountCzk, real: realOf((r) => r.tripId === t.id) }] : []));
+  // A cancelled booking costs only what its cancelled trucks charge: nothing else is driven (TRC-2870).
+  if (c.cancelledAt) return cancelled;
   if (!cancelled.length) return live;
   // A cancelled truck's charge is paid on top of the transport: with no live part priced yet (the booking waits for
   // its next truck), on top of the estimate from pricing - not in its place.
@@ -138,11 +140,20 @@ const customerChargeCzk = (c: TruckingConsignmentRecord, trip: TruckingTripRecor
  * estimate from pricing), with the booking's cancelled trucks' charges; the sell is the booking's, what its
  * customer is charged on its trucks and - a Road booking - for its delivery exceptions (an internal one's are in the
  * internal ledger). `more`: what the service read for it (BookingMoney); without it the cancelled trucks, the claims
- * and the exceptions are not counted.
+ * and the exceptions are not counted. A cancelled booking counts only what is charged for it all the same - its
+ * cancelled trucks and its delivery exceptions, as the Reports do - and no margin when nothing is (TRC-2870).
  */
 export function moneyOf(c: TruckingConsignmentRecord, trip: TruckingTripRecord | null, floor: MarginFloor, legs: TruckingLegRecord[] = [], real: LegRealCost[] = [], more: BookingMoney = {}) {
-  const buy = haulierCostOf(costPartsOf(c, trip, legs, real, more), c.estBuyCzk);
   const exceptionsCzk = c.internal ? 0 : (more.chargedExceptionsCzk?.get(c.id) ?? 0);
+  if (c.cancelledAt) {
+    const cost = haulierCostOf(costPartsOf(c, trip, legs, real, more), null);
+    const sold = round2(customerChargeCzk(c, trip, more) + exceptionsCzk);
+    if (!sold && !cost.buyCzk) return { sellCzk: null, ...cost, buyCzk: null, marginCzk: null, marginPercent: null, belowFloor: false, marginApproved: false };
+    const buyCzk = cost.buyCzk ?? 0;
+    // Nothing is left to approve on it: never below the floor, as in the margin tables.
+    return { sellCzk: sold, ...cost, buyCzk, ...marginOf(sold, buyCzk, floor), belowFloor: false, marginApproved: false };
+  }
+  const buy = haulierCostOf(costPartsOf(c, trip, legs, real, more), c.estBuyCzk);
   const sellCzk = c.sellCzk === null ? null : round2(c.sellCzk + customerChargeCzk(c, trip, more) + exceptionsCzk);
   const m = marginOf(sellCzk, buy.buyCzk, floor);
   const approved = m.belowFloor && approvalCovers(c.marginApproval, m.marginCzk);

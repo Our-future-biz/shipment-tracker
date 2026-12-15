@@ -132,25 +132,38 @@ function deliveredCtes(companyId: string, p: ReportPeriod, f: ChargeableFactors,
 }
 
 /**
- * One row per Road consignment cancelled in the period (by the Prague day it was cancelled) with cancellation charges
- * recorded on its cancelled full trucks: sell what the customer is charged, cost what the haulier is (TRC-2923). A
- * cancelled consignment is never in `dc` (delivered, not cancelled), and a delivered one's cancelled trucks are in its
- * own sell and cost (deliveredCtes, legCost.sql), so nothing is counted twice. Shared by the margin tables, the
- * department result and the weekly trend (cancelledCharges), so the three agree. Rows with nothing charged are left out.
+ * One row per Road consignment cancelled in the period (by the Prague day it was cancelled) with something charged for it
+ * all the same: sell what the customer is charged - for its cancelled full trucks and its delivery exceptions (exc_czk,
+ * EUR at the cancellation day's ČNB rate; TRC-2870) - cost what the hauliers of those trucks are, real where invoiced
+ * (TRC-2923). A cancelled consignment is never in `dc` (delivered, not cancelled), and a delivered one's cancelled
+ * trucks are in its own sell and cost (deliveredCtes, legCost.sql), so nothing is counted twice. Shared by the margin
+ * tables, the Margin figure, the department result and the weekly trend (cancelledCharges), so they agree. Rows with
+ * nothing charged are left out.
  */
-function cancelledCharged(companyId: string, p: ReportPeriod): SQL {
+function cancelledCharged(companyId: string, p: ReportPeriod, eurRates?: Record<string, number>): SQL {
+  const ids = sql`SELECT c.id FROM trucking_consignment c
+    WHERE c.company_id = ${companyId} AND c.deleted_at IS NULL AND c.cancelled_at IS NOT NULL AND NOT c.internal AND ${inPeriod(sql`c.cancelled_at`, p)}`;
   return sql`
     SELECT * FROM (
-      SELECT c.customer_id, max(c.customer_name) AS customer_name, max(coalesce(c.pickup->>'postcode', '')) AS from_pc,
-        max(coalesce(c.delivery->>'postcode', '')) AS to_pc, max(coalesce(c.service_level, '')) AS service_level,
-        max(${pragueDay(sql`c.cancelled_at`)}) AS cancelled_day,
-        sum(coalesce((t.charges->'customer'->>'amountCzk')::numeric, 0)) AS sell_czk,
-        sum(coalesce((t.charges->'haulier'->>'amountCzk')::numeric, 0)) AS cost_czk
+      SELECT c.customer_id, c.customer_name, coalesce(c.pickup->>'postcode', '') AS from_pc, coalesce(c.delivery->>'postcode', '') AS to_pc,
+        coalesce(c.service_level, '') AS service_level, ${pragueDay(sql`c.cancelled_at`)} AS cancelled_day,
+        coalesce(trucks.sell_czk, 0) + coalesce(exc.czk, 0) AS sell_czk, coalesce(exc.czk, 0) AS exc_czk, coalesce(cost.czk, 0) AS cost_czk
       FROM trucking_consignment c
-      JOIN trucking_trip t ON t.company_id = c.company_id AND t.deleted_at IS NULL AND t.kind = 'FTL' AND t.cancelled_at IS NOT NULL
-        AND t.charges->>'kind' = 'CANCELLED' AND t.charges->>'consignmentId' = c.id::text
-      WHERE c.company_id = ${companyId} AND c.deleted_at IS NULL AND c.cancelled_at IS NOT NULL AND NOT c.internal AND ${inPeriod(sql`c.cancelled_at`, p)}
-      GROUP BY c.id, c.customer_id
+      LEFT JOIN LATERAL (
+        SELECT sum((t.charges->'customer'->>'amountCzk')::numeric) AS sell_czk FROM trucking_trip t
+        WHERE t.company_id = c.company_id AND t.deleted_at IS NULL AND t.kind = 'FTL' AND t.cancelled_at IS NOT NULL
+          AND t.charges->>'kind' = 'CANCELLED' AND t.charges->>'consignmentId' = c.id::text AND jsonb_typeof(t.charges->'customer') = 'object'
+      ) trucks ON true
+      LEFT JOIN LATERAL (
+        SELECT sum(CASE WHEN e.currency = 'CZK' THEN e.amount ELSE e.amount * (${JSON.stringify(eurRates ?? {})}::jsonb ->> ${pragueDay(sql`c.cancelled_at`)})::numeric END) AS czk
+        FROM trucking_exception e
+        WHERE e.company_id = c.company_id AND e.consignment_id = c.id AND e.deleted_at IS NULL AND e.decision = 'CHARGE_CUSTOMER'
+      ) exc ON true
+      LEFT JOIN (
+        -- Its cancelled full trucks only (no leg): the legs of a cancelled booking are not driven.
+        SELECT consignment_id, sum(coalesce(real_czk, est_czk)) AS czk FROM (${legCostParts(companyId, ids)}) parts WHERE leg_id IS NULL GROUP BY consignment_id
+      ) cost ON cost.consignment_id = c.id
+      WHERE c.id IN (${ids})
     ) charged WHERE sell_czk <> 0 OR cost_czk <> 0`;
 }
 
@@ -245,7 +258,7 @@ class ReportsRepository {
    */
   async marginGroups(q: ReportScope): Promise<MarginGroup[]> {
     const out = await rows(sql`${deliveredCtes(q.companyId, q.period, q.factors, q.floor, q.acceptedClaims, q.eurRates)},
-      cx AS (${cancelledCharged(q.companyId, q.period)}),
+      cx AS (${cancelledCharged(q.companyId, q.period, q.eurRates)}),
       m AS (
         SELECT customer_id, customer_name, from_pc, to_pc, service_level, sell_czk, cost_czk, below_floor FROM d
         WHERE NOT internal AND sell_czk IS NOT NULL AND cost_czk IS NOT NULL
@@ -277,11 +290,11 @@ class ReportsRepository {
    * Prague) of the day they were cancelled: the department result adds them to its sell and haulier cost, the weekly
    * trend to its week's, as the margin tables count them (TRC-2923).
    */
-  async cancelledCharges(q: Pick<ReportScope, "companyId" | "period">): Promise<CancelledCharges[]> {
+  async cancelledCharges(q: Pick<ReportScope, "companyId" | "period" | "eurRates">): Promise<CancelledCharges[]> {
     const out = await rows(sql`
-      SELECT (date_trunc('week', cancelled_day::date))::date::text AS week, count(*) AS consignments, sum(sell_czk) AS sell_czk, sum(cost_czk) AS cost_czk
-      FROM (${cancelledCharged(q.companyId, q.period)}) cx GROUP BY 1 ORDER BY 1`);
-    return out.map((r) => ({ week: String(r.week), consignments: n(r.consignments), sellCzk: n(r.sell_czk), costCzk: n(r.cost_czk) }));
+      SELECT (date_trunc('week', cancelled_day::date))::date::text AS week, count(*) AS consignments, sum(sell_czk) AS sell_czk, sum(exc_czk) AS exc_czk, sum(cost_czk) AS cost_czk
+      FROM (${cancelledCharged(q.companyId, q.period, q.eurRates)}) cx GROUP BY 1 ORDER BY 1`);
+    return out.map((r) => ({ week: String(r.week), consignments: n(r.consignments), sellCzk: n(r.sell_czk), exceptionsCzk: n(r.exc_czk), costCzk: n(r.cost_czk) }));
   }
 
   /** Delivered day → POD day of the period's delivered consignments that have their POD, per delivering haulier. */
@@ -415,14 +428,15 @@ class ReportsRepository {
 
   /**
    * Delivery exceptions charged to the customer (CHARGE_CUSTOMER) of Road consignments delivered in
-   * the period, per currency and delivery day; an internal job's charge is in the internal ledger.
+   * the period, and of those cancelled in it (their job keeps the charge, TRC-2870), per currency and the day they were
+   * delivered or cancelled; an internal job's charge is in the internal ledger.
    */
   async chargedExceptions(companyId: string, period: ReportPeriod): Promise<HaulierAmount[]> {
     const out = await rows(sql`
-      SELECT e.currency, ${pragueDay(sql`c.delivered_at`)} AS day, count(*) AS n, sum(coalesce(e.amount, 0)) AS amount
+      SELECT e.currency, ${pragueDay(sql`coalesce(c.cancelled_at, c.delivered_at)`)} AS day, count(*) AS n, sum(coalesce(e.amount, 0)) AS amount
       FROM trucking_exception e JOIN trucking_consignment c ON c.id = e.consignment_id AND c.company_id = e.company_id
       WHERE e.company_id = ${companyId} AND e.deleted_at IS NULL AND e.decision = 'CHARGE_CUSTOMER'
-        AND c.deleted_at IS NULL AND c.cancelled_at IS NULL AND NOT c.internal AND ${inPeriod(sql`c.delivered_at`, period)}
+        AND c.deleted_at IS NULL AND NOT c.internal AND ${inPeriod(sql`coalesce(c.cancelled_at, c.delivered_at)`, period)}
       GROUP BY 1, 2`);
     return out.map((r) => ({ haulierId: "", currency: String(r.currency), day: String(r.day), n: n(r.n), amount: n(r.amount) }));
   }

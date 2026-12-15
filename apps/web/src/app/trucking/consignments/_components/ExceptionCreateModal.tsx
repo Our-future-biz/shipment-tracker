@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Input, InputNumber, Modal, Radio, Select } from "antd";
+import { Input, Modal, Radio, Select } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import type { ExceptionCause, ExceptionCreate, ExceptionCurrency, ExceptionKind, FailedReason } from "@/hooks/useTruckingControl";
 import type { ConsignmentDetail } from "@/hooks/useTruckingConsignments";
@@ -92,7 +92,7 @@ export const ExceptionCreateModal = ({ c, freeMinutes, onClose, onCreate }: Exce
           )}
           {waiting && (
             <TruckingField label="Minutes waited" hint={waitingText(waitingMinutes, freeMinutes)}>
-              <InputNumber aria-label="Minutes waited" min={1} precision={0} step={15} value={waitingMinutes} onChange={(v) => setWaitingMinutes(v ?? null)} className="w-full" />
+              <DecimalInput aria-label="Minutes waited" min={1} precision={0} step={15} value={waitingMinutes} onChange={(v) => setWaitingMinutes(v ?? null)} className="w-full" />
             </TruckingField>
           )}
           {noShow ? (

@@ -258,6 +258,29 @@ describe("an internal consignment is priced from the Internal tariff at booking 
     });
   });
 
+  it("booked unpriced for another department, then back with Road: priced from the customer's source, the internal notice gone (TRC-2908)", async () => {
+    vi.mocked(rateService.rate).mockResolvedValue(rated({ reason: "No internal FTL tariff" }));
+    const d = await consignmentService.create(user, input());
+    expect(store.consignments[0]!.notices).toHaveLength(1);
+    jobs("Road Department");
+    expect(await consignmentService.get(user, d.id)).toMatchObject({ internal: false, sellCzk: 12_000 });
+    expect(store.consignments[0]!.notices).toEqual([]);
+    // And to the other department again, still with no Internal tariff: its notice is back, the other one never shown.
+    jobs("Ocean Department");
+    await consignmentService.get(user, d.id);
+    expect(store.consignments[0]!.notices.map((n) => n.code)).toEqual(["INTERNAL_NOT_PRICED"]);
+  });
+
+  it("back with Road and no customer price either: only the notice that asks for the customer's price is left", async () => {
+    const nothing = rated({ reason: "No internal FTL tariff" });
+    nothing.results[0] = { ...nothing.results[0]!, sell: { reason: "No Standard FTL sell list" } } as RateLevelResult;
+    vi.mocked(rateService.rate).mockResolvedValue(nothing);
+    const d = await consignmentService.create(user, input());
+    jobs("Road Department");
+    await consignmentService.get(user, d.id);
+    expect(store.consignments[0]!.notices.map((n) => n.code)).toEqual(["CUSTOMER_PRICE_NEEDED"]);
+  });
+
   it("an internal consignment priced again with no Internal tariff price is left without one, and the notice says so", async () => {
     const d = await consignmentService.create(user, input());
     vi.mocked(rateService.rate).mockResolvedValue(rated({ reason: "No internal FTL tariff" }));
@@ -297,6 +320,14 @@ describe("an exception charged to the customer is part of the sell (TRC-2870)", 
     const internal = await seed({ internal: true, department: "Ocean Department", shipmentId: OCEAN_JOB });
     exception(internal.id, {});
     expect((await consignmentService.get(user, internal.id)).sellCzk).toBe(12_000);
+  });
+
+  it("a cancelled consignment counts only what is charged all the same: its exceptions, never the booking's price", async () => {
+    const charged = await seed({ status: "CANCELLED", cancelledAt: new Date("2026-12-15T09:00:00Z") });
+    exception(charged.id, {});
+    expect(await consignmentService.get(user, charged.id)).toMatchObject({ sellCzk: 800, buyCzk: 0, marginCzk: 800, belowFloor: false });
+    const free = await seed({ status: "CANCELLED", cancelledAt: new Date("2026-12-15T09:00:00Z") });
+    expect(await consignmentService.get(user, free.id)).toMatchObject({ sellCzk: null, buyCzk: null, marginCzk: null, belowFloor: false });
   });
 
   it("counts EUR at the delivery day's ČNB rate, and leaves out one with no rate rather than counting it as 0 CZK", () => {
@@ -357,7 +388,7 @@ describe("a job deleted in Shipments after the pick-up (TRC-2925)", () => {
     const { consignments } = await consignmentService.list(user, { view: "attention" });
     expect(consignments.map((c) => c.id)).toContain(picked.id);
     expect(consignments.find((c) => c.id === picked.id)!.needsAttention).toContain(
-      "Job CZ00000042 was deleted in Shipments after the pick-up: the consignment has no job to bill - put it on a job and bill it, then clear this",
+      "Job CZ00000042 was deleted in Shipments after the pick-up: the consignment has no job to bill and cannot be moved to another one - charge it by hand on the right job in Shipments, then a manager clears this",
     );
   });
 });

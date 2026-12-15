@@ -78,7 +78,10 @@ export interface MarginGroup {
 export interface CancelledCharges {
   week: string;
   consignments: number;
+  /** Everything the customers are charged, the delivery exceptions included */
   sellCzk: number;
+  /** Of it the delivery exceptions: the department result counts those apart (chargedExceptions) */
+  exceptionsCzk: number;
   costCzk: number;
 }
 
@@ -162,6 +165,8 @@ export interface InternalGroup {
 
 export interface ReportInput {
   delivered: DeliveredGroup[];
+  /** What cancelled Road consignments are charged all the same: in the Margin figure, as in the margin tables */
+  cancelled?: CancelledCharges[];
   podPairs: PodPair[];
   podOpen: PodOpen[];
   fillTrips: FillTrip[];
@@ -441,13 +446,15 @@ export function costPerPalletKpi(groups: DeliveredGroup[]): TruckingKpi {
   };
 }
 
-export function marginKpi(groups: DeliveredGroup[]): TruckingKpi {
+export function marginKpi(groups: DeliveredGroup[], cancelled: CancelledCharges[] = []): TruckingKpi {
   const road = groups.filter((g) => !g.internal);
   const internal = sum(groups.filter((g) => g.internal), (g) => g.delivered);
-  const sell = sum(road, (g) => g.marginSellCzk);
-  const buy = sum(road, (g) => g.marginBuyCzk);
-  const n = sum(road, (g) => g.margined);
-  const notPriced = sum(road, (g) => g.delivered) - n;
+  const margined = sum(road, (g) => g.margined);
+  const cancelledN = sum(cancelled, (c) => c.consignments);
+  const sell = sum(road, (g) => g.marginSellCzk) + sum(cancelled, (c) => c.sellCzk);
+  const buy = sum(road, (g) => g.marginBuyCzk) + sum(cancelled, (c) => c.costCzk);
+  const n = margined + cancelledN;
+  const notPriced = sum(road, (g) => g.delivered) - margined;
   const below = sum(road, (g) => g.belowFloor);
   return {
     key: "margin",
@@ -456,13 +463,14 @@ export function marginKpi(groups: DeliveredGroup[]): TruckingKpi {
     unit: "%",
     n,
     measured:
-      "Σ (sell − haulier cost) ÷ Σ sell of the Road consignments delivered in the period (internal billing left out). Haulier cost as in Cost per kg (real where invoiced and approved, else estimate). The floor is the one in the Trucking settings.",
+      "Σ (sell − haulier cost) ÷ Σ sell of the Road consignments delivered in the period, and what those cancelled in it are charged all the same (internal billing left out). Haulier cost as in Cost per kg (real where invoiced and approved, else estimate). The floor is the one in the Trucking settings.",
     notMeasured: notes(!n && "No Road consignment delivered in this period has both a sell price and a cost", n > 0 && sell <= 0 && "The sell prices add up to 0", notPriced > 0 && `${notPriced} without a sell price or a cost are not counted`),
     breakdown: [
       part("Margin", sell - buy, "CZK", n, 2),
       part("Below the floor", below, "consignments", n, 0),
       part("Internal (left out)", internal, "consignments", internal, 0),
       part("Not priced", notPriced, "consignments", notPriced, 0),
+      ...(cancelledN ? [part("Cancelled, with charges", cancelledN, "consignments", cancelledN, 0)] : []),
     ],
   };
 }
@@ -519,7 +527,7 @@ export function buildKpis(input: ReportInput, today: string): TruckingKpi[] {
     lineHaulFillKpi(input.fillTrips),
     costPerKgKpi(input.delivered),
     costPerPalletKpi(input.delivered),
-    marginKpi(input.delivered),
+    marginKpi(input.delivered, input.cancelled),
     exceptionRateKpi(input.exceptions, delivered),
     avizaceDoneKpi(input.delivered),
   ];
@@ -688,7 +696,7 @@ export function departmentResult(
       return v ?? 0;
     });
   // A cancelled Road consignment's cancellation charges are sold and bought as a delivered one's are (TRC-2923).
-  const externalSellCzk = money(sum(groups.filter((g) => !g.internal), (g) => g.sellCzk) + sum(cancelled, (c) => c.sellCzk));
+  const externalSellCzk = money(sum(groups.filter((g) => !g.internal), (g) => g.sellCzk) + sum(cancelled, (c) => c.sellCzk - c.exceptionsCzk));
   const exceptionChargesCzk = money(inCzk(charged));
   const internalChargesCzk = money(sum(internal, (g) => g.amountCzk));
   const haulierCostCzk = money(sum(groups, (g) => g.costCzk) + sum(cancelled, (c) => c.costCzk));

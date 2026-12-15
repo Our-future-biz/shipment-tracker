@@ -263,6 +263,21 @@ describe("margin", () => {
     expect(marginKpi([group({ internal: true, delivered: 3 })]).value).toBeNull();
   });
 
+  it("counts what cancelled consignments are charged all the same, as the margin tables and the trend do (TRC-2448)", () => {
+    const cancelled = [{ week: "2026-12-14", consignments: 2, sellCzk: 2_000, exceptionsCzk: 300, costCzk: 1_000 }];
+    const k = marginKpi([group({ delivered: 5, margined: 4, marginSellCzk: 8_000, marginBuyCzk: 6_000, sellCzk: 8_000 })], cancelled);
+    expect(k).toMatchObject({ value: 30, n: 6 });
+    expect(part(k, "Margin")).toMatchObject({ value: 3_000 });
+    expect(part(k, "Not priced")).toMatchObject({ value: 1 });
+    expect(part(k, "Cancelled, with charges")).toMatchObject({ value: 2 });
+  });
+
+  it("the department result counts a cancelled consignment's exceptions once, beside its cancellation charges (TRC-2870)", () => {
+    const cancelled = [{ week: "2026-12-14", consignments: 1, sellCzk: 1_300, exceptionsCzk: 300, costCzk: 500 }];
+    const d = departmentResult([], [], [{ haulierId: "", currency: "CZK", day: "2026-12-15", n: 1, amount: 300 }], new Map(), [], cancelled);
+    expect(d).toMatchObject({ externalSellCzk: 1_000, exceptionChargesCzk: 300, haulierCostCzk: 500, resultCzk: 800 });
+  });
+
   it("builds the tables per customer, lane (with zones) and service level, biggest sell first", () => {
     const zoneOf = (pc: string) => ({ "11000": "1", "60200": "4" })[pc] ?? null;
     const t = marginTables(
@@ -472,8 +487,8 @@ describe("department result", () => {
 
   it("adds the cancellation charges of the Road consignments cancelled in the period to the sell and the haulier cost (TRC-2923)", () => {
     const cancelled = [
-      { week: "2026-10-05", consignments: 1, sellCzk: 1000, costCzk: 1500 },
-      { week: "2026-10-12", consignments: 2, sellCzk: 600, costCzk: 0 },
+      { week: "2026-10-05", consignments: 1, sellCzk: 1000, exceptionsCzk: 0, costCzk: 1500 },
+      { week: "2026-10-12", consignments: 2, sellCzk: 600, exceptionsCzk: 0, costCzk: 0 },
     ];
     expect(departmentResult([group({ sellCzk: 10000, costCzk: 6000 })], [], [], new Map(), [], cancelled)).toMatchObject({
       externalSellCzk: 11600,
@@ -491,12 +506,12 @@ describe("withCancelledCharges (TRC-2923)", () => {
   const week = (w: string, over: Partial<Parameters<typeof withCancelledCharges>[0][number]> = {}) => ({ week: w, delivered: 2, promised: 2, onTime: 1, sellCzk: 10000, costCzk: 8000, margined: 2, ...over });
 
   it("adds the cancellation charges to the week they were cancelled in, as consignments margined, deliveries untouched", () => {
-    const out = withCancelledCharges([week("2026-10-05")], [{ week: "2026-10-05", consignments: 1, sellCzk: 1000, costCzk: 1500 }]);
+    const out = withCancelledCharges([week("2026-10-05")], [{ week: "2026-10-05", consignments: 1, sellCzk: 1000, exceptionsCzk: 0, costCzk: 1500 }]);
     expect(out).toEqual([week("2026-10-05", { sellCzk: 11000, costCzk: 9500, margined: 3 })]);
   });
 
   it("opens a week with nothing delivered, kept in order", () => {
-    const out = withCancelledCharges([week("2026-10-12")], [{ week: "2026-10-05", consignments: 1, sellCzk: 1000, costCzk: 1500 }]);
+    const out = withCancelledCharges([week("2026-10-12")], [{ week: "2026-10-05", consignments: 1, sellCzk: 1000, exceptionsCzk: 0, costCzk: 1500 }]);
     expect(out.map((w) => w.week)).toEqual(["2026-10-05", "2026-10-12"]);
     expect(out[0]).toEqual({ week: "2026-10-05", delivered: 0, promised: 0, onTime: 0, sellCzk: 1000, costCzk: 1500, margined: 1 });
   });

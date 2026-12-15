@@ -24,6 +24,9 @@ export const useSupplierTerms = (customerId: string) => {
       queryClient.invalidateQueries({ queryKey: truckingKeys.haulierList() });
       queryClient.invalidateQueries({ queryKey: ["supplier-costs", customerId] });
     },
+    // Refused, most often because someone else saved meanwhile: the company is read again before the caller hears of it, so
+    // the next edit starts from the stored terms and is not refused over and over (TRC-1486).
+    onError: () => queryClient.invalidateQueries({ queryKey: ["customer", customerId] }),
   });
   return { saveTerms: mutation.mutateAsync, saving: mutation.isPending };
 };

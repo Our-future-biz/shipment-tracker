@@ -166,9 +166,10 @@ describe("a line haul's depot stop (mock-test run system-28)", () => {
     });
   });
 
-  it("keeps the leg's place when the site cannot be read or has moved since", () => {
+  it("keeps the leg's place when the site cannot be read, and prints the site's whole address when it was changed since (TRC-1100)", () => {
     expect(depotStop("Gama depot, 702 00 Ostrava", "70200")).toMatchObject({ name: "Gama depot", street: "", city: "Ostrava" });
-    expect(depotStop("Gama depot, 702 00 Ostrava", "70200", { street: "Nová 1", postcode: "60200", city: "Brno" })).toMatchObject({ street: "", postcode: "70200", city: "Ostrava" });
+    expect(depotStop("Gama depot, 702 00 Ostrava", "70200", { street: "Nová 1", postcode: "60200", city: "Brno" })).toMatchObject({ name: "Gama depot", street: "Nová 1", postcode: "60200", city: "Brno" });
+    expect(depotStop("Gama depot, 702 00 Ostrava", "70200", { street: "Nová 1", postcode: "", city: "" })).toMatchObject({ street: "", postcode: "70200", city: "Ostrava" });
   });
 
   it("shows the street on a line haul's transport order stop", () => {

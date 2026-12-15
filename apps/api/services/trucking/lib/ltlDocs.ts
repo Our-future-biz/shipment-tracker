@@ -82,8 +82,9 @@ export function hubStop(h: HubAddress): StopInput {
 
 /**
  * A partner's depot as a stop. The leg stores "Beta depot, 602 00 Brno" (ltl.service depotOf): the name
- * is what comes before the address, so the address is not printed twice. The street comes from the
- * depot site when it was read and still has the leg's postcode (a site moved since keeps the leg's place).
+ * is what comes before the address, so the address is not printed twice. The address is the depot site's
+ * as it is now when it was read - whole, so a depot whose postcode was corrected since never prints the new
+ * street with the old town, nor no street at all (TRC-1100); else the leg's, which keeps no street.
  */
 export function depotStop(text: string, postcode: string, site?: DepotSite | null): StopInput {
   const comma = text.lastIndexOf(", ");
@@ -92,8 +93,8 @@ export function depotStop(text: string, postcode: string, site?: DepotSite | nul
   const split = !!postcode && tail.startsWith(shown);
   const name = split ? text.slice(0, comma) : text;
   const city = split ? tail.slice(shown.length).trim() : "";
-  const same = !!site && site.postcode === postcode;
-  return { ...hubStop({ name, street: same ? site.street : "", postcode, city: same && site.city ? site.city : city, country: "CZ" }), postcode };
+  const at = site?.postcode ? { street: site.street, postcode: site.postcode, city: site.city || (site.postcode === postcode ? city : "") } : { street: "", postcode, city };
+  return { ...hubStop({ name, ...at, country: "CZ" }), postcode: at.postcode };
 }
 
 /** The summed load of the legs (ADR: the first ADR consignment's). */

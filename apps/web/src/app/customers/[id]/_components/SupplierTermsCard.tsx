@@ -9,6 +9,7 @@ import type { CustomerItem } from "@/hooks/useCustomers";
 import { useCustomer } from "@/hooks/useCustomers";
 import { useSupplierTerms, type SupplierTermsInput } from "@/hooks/useSupplierTerms";
 import { apiErrorMessage } from "@/lib/api";
+import { ErrCode, isAPIError } from "@/lib/api/client";
 import { businessDateTime, businessDayOf, businessToday, formatDate } from "@/lib/date";
 import { CURRENCIES } from "@/lib/enums";
 import { useToast } from "@/lib/toast";
@@ -55,6 +56,8 @@ export function SupplierTermsCard({ customer }: SupplierTermsCardProps) {
   const { canEditSupplierTerms, supplierTermsFromTrucking, supplierTermsUnavailable } = useCustomer(customer.id);
   const { saveTerms, saving } = useSupplierTerms(customer.id);
   const [draft, setDraft] = useState<SupplierTermsInput | null>(null);
+  // Someone else saved meanwhile: said on the card until the editor starts again from what is stored (TRC-1486).
+  const [conflict, setConflict] = useState(false);
   const terms = customer.supplierTerms;
   const haulier = customer.roles.includes("haulier");
   const editing = draft !== null;
@@ -72,23 +75,35 @@ export function SupplierTermsCard({ customer }: SupplierTermsCardProps) {
   const onHold = haulier && holdUntil !== null && holdUntil.getTime() > Date.now();
   const currencies = haulier ? HAULIER_CURRENCIES : [...CURRENCIES];
 
+  const startEdit = () => {
+    setConflict(false);
+    setDraft(draftOf(customer, supplierTermsFromTrucking));
+  };
+  const stopEdit = () => {
+    setConflict(false);
+    setDraft(null);
+  };
+
   const handleSave = () => {
     if (!draft) return;
     // The confirmation goes with a save that adds an account only.
     const input = added ? draft : { ...draft, bankAccountConfirmation: undefined, bankAccountConfirmedBy: undefined };
     saveTerms(input).then(
       () => {
-        setDraft(null);
+        stopEdit();
         toast.success(haulier ? "Saved, and copied to Trucking" : "Saved");
       },
-      (err: unknown) => toast.error(`Not saved: ${apiErrorMessage(err)}`),
+      (err: unknown) => {
+        if (isAPIError(err) && err.code === ErrCode.Aborted) setConflict(true);
+        else toast.error(`Not saved: ${apiErrorMessage(err)}`);
+      },
     );
   };
 
   const extra = canEdit ? (
     editing ? (
       <span className="flex gap-2">
-        <Button size="small" onClick={() => setDraft(null)} disabled={saving}>
+        <Button size="small" onClick={stopEdit} disabled={saving}>
           Cancel
         </Button>
         <Button size="small" type="primary" onClick={handleSave} loading={saving} disabled={!!missing} title={missing ?? undefined}>
@@ -96,7 +111,7 @@ export function SupplierTermsCard({ customer }: SupplierTermsCardProps) {
         </Button>
       </span>
     ) : (
-      <Button size="small" icon={<EditOutlined />} onClick={() => setDraft(draftOf(customer, supplierTermsFromTrucking))}>
+      <Button size="small" icon={<EditOutlined />} onClick={startEdit}>
         Edit
       </Button>
     )
@@ -119,6 +134,19 @@ export function SupplierTermsCard({ customer }: SupplierTermsCardProps) {
             showIcon
             message="Trucking's copy of these terms could not be read"
             description="They are not saved in the Customer Database yet, and Trucking may hold more than is shown here. Reload the page in a moment to see and edit them."
+          />
+        )}
+        {conflict && (
+          <Alert
+            type="error"
+            showIcon
+            message="Not saved: these terms or the company were changed by someone else"
+            description="Reload shows what is stored now; what you typed here is dropped."
+            action={
+              <Button size="small" onClick={startEdit}>
+                Reload
+              </Button>
+            }
           />
         )}
         {haulierProblem && <Alert type="error" showIcon message={haulierProblem} />}

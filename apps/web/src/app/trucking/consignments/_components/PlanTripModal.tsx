@@ -171,7 +171,11 @@ export const PlanTripModal = ({ c, onClose, onPlan }: PlanTripModalProps) => {
               </span>
             </Radio>
           ))}
-          {result && !candidates.length && <div className="text-[13px] text-amber-700">No haulier has a buy tariff for this lane — plan it at an agreed price.</div>}
+          {result && !candidates.length && (
+            <div className="text-[13px] text-amber-700">
+              {excluded.length ? "No haulier with a buy tariff for this lane can be offered — why is listed below. Another one can be planned at an agreed price." : "No haulier has a buy tariff for this lane — plan it at an agreed price."}
+            </div>
+          )}
           <Radio value={AGREED} className="!m-0 rounded-lg border border-slate-200 px-3 py-2">
             <span className="font-semibold text-slate-900">Another haulier at an agreed price</span>
           </Radio>

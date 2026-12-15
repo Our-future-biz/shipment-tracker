@@ -223,7 +223,7 @@ describe("Trucking report", () => {
   });
 
   it("adds the cancellation charges of the Road consignments cancelled in the period to the department's sell and cost (TRC-2923)", async () => {
-    repo.cancelledCharges.mockResolvedValue([{ week: "2026-10-19", consignments: 1, sellCzk: 1000, costCzk: 1500 }]);
+    repo.cancelledCharges.mockResolvedValue([{ week: "2026-10-19", consignments: 1, sellCzk: 1000, exceptionsCzk: 0, costCzk: 1500 }]);
     const r = await reportsService.report(C, { from: "2026-10-01", to: "2026-10-30" }, NOW);
     expect(repo.cancelledCharges).toHaveBeenCalledWith(expect.objectContaining({ companyId: C, period: { from: "2026-10-01", to: "2026-10-30" } }));
     expect(r.department).toMatchObject({ externalSellCzk: 11000, haulierCostCzk: 11500, resultCzk: 3500 });

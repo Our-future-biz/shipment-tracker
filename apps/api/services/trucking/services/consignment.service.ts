@@ -496,7 +496,7 @@ class ConsignmentService {
 
   /**
    * What the customers of these Road bookings are charged for their delivery exceptions, CZK by consignment (BookingMoney):
-   * EUR at the ČNB rate of the delivery day, as the Reports count it (of today before the delivery). An amount with no
+   * EUR at the ČNB rate of the delivery day - of the day it was cancelled for a cancelled one - as the Reports count it (of today before either). An amount with no
    * rate is left out of the margin and logged. An internal booking's exceptions are in the internal ledger.
    */
   private async exceptionCharges(companyId: string, rows: TruckingConsignmentRecord[]): Promise<Map<string, number>> {
@@ -505,7 +505,7 @@ class ConsignmentService {
       .filter((e) => e.decision === "CHARGE_CUSTOMER" && (e.amount ?? 0) > 0)
       .map((e) => ({ consignmentId: e.consignmentId, amount: e.amount ?? 0, currency: e.currency }));
     if (!charged.length) return new Map();
-    const dayOf = new Map(road.map((r) => [r.id, businessDay(r.deliveredAt ?? new Date())]));
+    const dayOf = new Map(road.map((r) => [r.id, businessDay(r.deliveredAt ?? r.cancelledAt ?? new Date())]));
     const days = [...new Set(charged.filter((e) => e.currency === "EUR").map((e) => dayOf.get(e.consignmentId)!))];
     const rates = new Map(await Promise.all(days.map(async (day) => [day, await eurRate(day).then((r) => r?.rate ?? null, () => null)] as const)));
     const { czk, unconverted } = chargedExceptionsCzk(charged, dayOf, rates);
@@ -1297,6 +1297,8 @@ class ConsignmentService {
       const row = await consignmentRepository.update(tx, companyId, id, values, { version: c.version, live: true });
       if (!row) throw APIError.aborted(CONSIGNMENT_CONFLICT);
       const owes: TruckingOutboxInput[] = [];
+      // The other side's price notice does not ask any more once the job changed sides.
+      if (internal !== c.internal) await consignmentRepository.removeNotices(tx, companyId, id, [otherSidePriceNotice(id, internal)]);
       if (flip?.notice) await consignmentRepository.addNotice(tx, companyId, id, flip.notice);
       // Priced again: the notice that asked for this price goes; an internal one the Internal tariff still cannot price says so.
       if (priced?.sell) await consignmentRepository.removeNotices(tx, companyId, id, [internal ? `internal-price:${id}` : `customer-price:${id}`]);
@@ -1485,10 +1487,11 @@ class ConsignmentService {
       }
       return {
         values: {},
-        notice: { key: `internal-price:${c.id}`, code: "INTERNAL_NOT_PRICED", text: `Job ${c.jobNumber} moved to another department: ${why}. Until then the margin counts the customer's price - Edit → Price again`, at: at.toISOString() },
+        notice: { key: `internal-price:${c.id}`, code: "INTERNAL_NOT_PRICED", text: `Job ${c.jobNumber} moved to another department: ${why}. ${c.sell ? "Until then the margin counts the customer's price" : "It has no price until then"} - Edit → Price again`, at: at.toISOString() },
       };
     }
-    if (!c.sell?.internal) return { values: {}, notice: null };
+    // The customer's price kept all along stays; an Internal tariff price, or none (booked unpriced), is priced now.
+    if (c.sell ? !c.sell.internal : c.sellCzk !== null) return { values: {}, notice: null };
     try {
       const p = await this.sourcePrice(c.companyId, c.customerId, f, c.id);
       return { values: { sell: p.sell, sellCzk: p.sell.totalCzk, chargeableKg: p.chargeableKg ?? c.chargeableKg }, notice: null };
@@ -1596,6 +1599,7 @@ class ConsignmentService {
       const values: ConsignmentValues = plan.kind === "refresh" ? { department: plan.department, internal: plan.internal, ...priceValues } : { department: plan.department };
       const row = await consignmentRepository.update(tx, companyId, c.id, values, plan.kind === "refresh" ? { version: c.version, stampEmpty: "podReceived" } : { version: c.version, live: true });
       if (!row) return false;
+      if (flips) await consignmentRepository.removeNotices(tx, companyId, c.id, [otherSidePriceNotice(c.id, plan.internal)]);
       if (flip?.notice) await consignmentRepository.addNotice(tx, companyId, c.id, flip.notice);
       const flipped = plan.kind === "refresh" && plan.internal !== c.internal;
       const side = row.internal ? "billed internally" : "billed to the customer";
@@ -2600,11 +2604,14 @@ export function customerPriceMissing(c: Pick<TruckingConsignmentRecord, "interna
   return !c.internal && (!c.sell || !!c.sell.internal);
 }
 
+/** The key of the price notice that no longer applies once the job is `internal` (or Road's again): the other side's. */
+const otherSidePriceNotice = (consignmentId: string, internal: boolean) => (internal ? `customer-price:${consignmentId}` : `internal-price:${consignmentId}`);
+
 /** The notice a consignment kept after its job was deleted in Shipments puts in Needs attention (once per consignment). */
 export const jobDeletedNotice = (consignmentId: string, jobNumber: string, at: Date): ConsignmentNotice => ({
   key: `job-deleted:${consignmentId}`,
   code: "JOB_DELETED",
-  text: `Job ${jobNumber} was deleted in Shipments after the pick-up: the consignment has no job to bill - put it on a job and bill it, then clear this`,
+  text: `Job ${jobNumber} was deleted in Shipments after the pick-up: the consignment has no job to bill and cannot be moved to another one - charge it by hand on the right job in Shipments, then a manager clears this`,
   at: at.toISOString(),
 });
 
