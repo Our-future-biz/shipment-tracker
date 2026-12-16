@@ -12,23 +12,20 @@ const NO_NOTICES: TruckingBellNotice[] = [];
 
 /**
  * The Trucking bell (Owl Council 3, M7): transport orders the haulier rejected, or has not confirmed
- * by 14:00 the day before the pick-up - the user's own, every one for a manager. Asked only for who
- * sees the Concept modules (`enabled`); the server refuses everybody else.
+ * by 14:00 the day before the pick-up - the user's own, every one for a manager.
  */
-export function useTruckingBell(enabled: boolean) {
+export function useTruckingBell() {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: BELL_KEY,
     queryFn: async () => (await api.trucking.truckingBell()).notices,
-    enabled,
     refetchInterval: 60_000,
   });
   const read = useMutation({
     mutationFn: (ids: string[]) => api.trucking.truckingBellRead({ ids }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: BELL_KEY }),
   });
-  // Switched off, the cached notices go too: the bell keeps no Trucking line that opens a page now closed (TRC-0175).
-  return { notices: enabled ? (query.data ?? NO_NOTICES) : NO_NOTICES, hasLoaded: enabled && query.data !== undefined, markRead: read.mutate };
+  return { notices: query.data ?? NO_NOTICES, hasLoaded: query.data !== undefined, markRead: read.mutate };
 }
 
 /** The mobile the user gives the hauliers on the transport order (M7). */

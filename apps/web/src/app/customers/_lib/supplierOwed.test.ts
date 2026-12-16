@@ -91,8 +91,7 @@ describe("what we owe a supplier", () => {
     expect(res.counts.untracked).toBe(2);
   });
 
-  it("says when a haulier's Trucking invoices are left out, or could not be read (E-10)", () => {
-    expect(supplierOwed(costs({ haulierInvoices: { ...NO_INVOICES, status: "hidden" } })).haulierInvoices).toBe("hidden");
+  it("says when a haulier's Trucking invoices could not be read (E-10)", () => {
     expect(supplierOwed(costs({ haulierInvoices: { ...NO_INVOICES, status: "unavailable" } })).haulierInvoices).toBe("unavailable");
     expect(supplierOwed(costs({ haulierInvoices: { ...NO_INVOICES, status: "included", truncated: true } })).invoicesTruncated).toBe(true);
   });

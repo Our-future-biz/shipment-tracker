@@ -188,7 +188,6 @@ import { QuoteShipmentsDialog } from "./_components/QuoteShipmentsDialog";
 import { QuotePriceTile } from "./_components/QuotePriceTile";
 import { useQuoteShipments } from "@/hooks/useQuoteShipments";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 import { limitCzechPhone } from "@/lib/phone";
 import { CargoDimensionAdrFields } from "@/app/shipments/[jobNumber]/tabs/CargoDimensionAdrFields";
 import { CARD, LABEL_TEXT } from "@/styles/ui";
@@ -245,8 +244,6 @@ function blankRoutingTitle(data: SalesQuoteData): string {
 }
 
 export function QuoteWorkflow() {
-  const seesTrucking = useCanUseTrucking();
-  const truckingOn = seesTrucking;
   const { user } = useAuth();
   // The reference in the address: what the quote is loaded and saved by. The page names the quote by
   // its reference as stored (`ref` below), which takes the letters of its Freight Mode while it is open.
@@ -978,8 +975,7 @@ export function QuoteWorkflow() {
   const destinationTerminals = seaFreight && cyAtDestination(cyTerms);
 
   // Road transport: the card shows on a Road quote and on any quote with lines priced from a tariff.
-  // Road pricing from the trucking tariffs only while the company has the Trucking Concept.
-  const showRoad = truckingOn && isRoadQuote(draft);
+  const showRoad = isRoadQuote(draft);
   const road = draft.road ?? roadInputDefaults(draft);
   const roadProblems = roadInputProblems(road, businessToday());
   const roadMargin = quote.roadMargin ?? null;
@@ -2458,16 +2454,14 @@ export function QuoteWorkflow() {
         onMarkSent={markSent}
         onClose={() => setModal(null)}
       />
-      {truckingOn && (
-        <QuoteRoadPriceDrawer
-          open={modal === "roadPrice"}
-          road={road}
-          customerId={draft.customerId ?? null}
-          previousLevel={draft.roadPricing?.serviceLevel ?? null}
-          onConfirm={priceRoad}
-          onClose={() => setModal(null)}
-        />
-      )}
+      <QuoteRoadPriceDrawer
+        open={modal === "roadPrice"}
+        road={road}
+        customerId={draft.customerId ?? null}
+        previousLevel={draft.roadPricing?.serviceLevel ?? null}
+        onConfirm={priceRoad}
+        onClose={() => setModal(null)}
+      />
       <RailTariffsDrawer
         open={railLine !== null}
         quote={draft}

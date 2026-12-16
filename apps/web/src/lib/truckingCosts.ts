@@ -34,17 +34,10 @@ interface TagContext {
   tripRefs: ReadonlyMap<string, string>;
   /** The job's shipment id, for rows without a page of their own */
   shipmentId: string;
-  /** False when the company has Trucking hidden: the tag says what the row is, without a link. */
-  linkable?: boolean;
 }
 
 /** The tag of a Trucking cost row: what it comes from and a link to where it changes; null for a row of the job's own. */
 export function truckingCostTag(sourceRef: string | null | undefined, ctx: TagContext): TruckingCostTag | null {
-  const tag = truckingCostTagWithLink(sourceRef, ctx);
-  return tag && ctx.linkable === false ? { ...tag, href: null, title: "Kept by Trucking" } : tag;
-}
-
-function truckingCostTagWithLink(sourceRef: string | null | undefined, ctx: TagContext): TruckingCostTag | null {
   if (!isTruckingCost(sourceRef)) return null;
   const ref = parseTruckingRef(sourceRef);
   const kept = "Kept by Trucking";

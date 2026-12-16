@@ -60,9 +60,8 @@ export const CUSTOMER_ROLE_LABELS: Record<interfaces.CustomerRole, string> = {
 
 const CUSTOMER_ROLE_OPTIONS = CUSTOMER_ROLES.map((role) => ({ value: role, label: CUSTOMER_ROLE_LABELS[role] }));
 
-/** The roles a user can see and pick: the Haulier role belongs to the Trucking Concept, shown to those who see the concepts. */
-export const customerRoleOptions = (canSeeConcepts: boolean) =>
-  canSeeConcepts ? CUSTOMER_ROLE_OPTIONS : CUSTOMER_ROLE_OPTIONS.filter((o) => o.value !== "haulier");
+/** The roles a user can see and pick. */
+export const customerRoleOptions = () => CUSTOMER_ROLE_OPTIONS;
 
 export const CUSTOMER_SITE_KINDS = ["loading", "delivery", "both"] as const satisfies readonly interfaces.CustomerSiteKind[];
 

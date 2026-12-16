@@ -61,7 +61,7 @@ export const POHODA_EXPORT_KEYS: readonly QueryKey[] = [truckingKeys.all, suppli
 
 export const invalidateAfterPohodaExport = (queryClient: QueryClient) => invalidateAll(queryClient, POHODA_EXPORT_KEYS);
 
-/** Ready for the go reads the settings, the fuel index, the hauliers and their approvals: each save of those reads it again. */
+/** The setup checklist reads the settings, the fuel index, the hauliers and their approvals: each save of those reads it again. */
 export const invalidateGoChecklist = (queryClient: QueryClient) => queryClient.invalidateQueries({ queryKey: truckingKeys.goChecklist() });
 
 /** "Clear now" takes the contacts and drivers out of old bookings and trips: those are read again, and the checklist. */
@@ -69,7 +69,7 @@ export const RETENTION_RUN_KEYS: readonly QueryKey[] = [truckingKeys.consignment
 
 export const invalidateAfterRetentionRun = (queryClient: QueryClient) => invalidateAll(queryClient, RETENTION_RUN_KEYS);
 
-/** A haulier's profile, block, certificate or approval changed: its status is on the list, and Ready for the go counts the hauliers. */
+/** A haulier's profile, block, certificate or approval changed: its status is on the list, and the setup checklist counts the hauliers. */
 export const haulierChangeKeys = (): readonly QueryKey[] => [truckingKeys.haulierList(), truckingKeys.goChecklist()];
 
 /**
@@ -88,11 +88,6 @@ export const haulierVatCheckKeys = (customerId: string): readonly QueryKey[] => 
 export const invalidateAfterHaulierChange = (queryClient: QueryClient) => invalidateAll(queryClient, haulierChangeKeys());
 
 export const invalidateAfterHaulierVatCheck = (queryClient: QueryClient, customerId: string) => invalidateAll(queryClient, haulierVatCheckKeys(customerId));
-
-/** The company switch saved: who gets in changes, and Ready for the go reads the switch. */
-export const SWITCH_SAVE_KEYS: readonly QueryKey[] = [truckingKeys.access(), truckingKeys.goChecklist()];
-
-export const invalidateAfterSwitchSave = (queryClient: QueryClient) => invalidateAll(queryClient, SWITCH_SAVE_KEYS);
 
 /**
  * A company's sanctions screening recorded in the Customer Database: Trucking reads it (Owl Council 3, step 5 part 3) -

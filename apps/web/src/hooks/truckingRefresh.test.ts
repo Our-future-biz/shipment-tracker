@@ -8,7 +8,6 @@ import {
   invalidateAfterHaulierVatCheck,
   invalidateAfterPohodaExport,
   invalidateAfterRetentionRun,
-  invalidateAfterSwitchSave,
   invalidateAfterTruckingWrite,
   invalidateGoChecklist,
   SCREENING_TRUCKING_KEYS,
@@ -32,8 +31,6 @@ const SCREENS = [
   truckingKeys.report("2026-11-01", "2026-11-30"),
   truckingKeys.bell(),
   truckingKeys.goChecklist(),
-  truckingKeys.companySwitch(),
-  truckingKeys.access(),
   truckingKeys.haulier("h1"),
   truckingKeys.haulierList(),
   truckingKeys.pohodaExports(),
@@ -65,9 +62,6 @@ describe("a consignment or trip write", () => {
     ]) {
       expect(stale(key), JSON.stringify(key)).toBe(true);
     }
-    // Who gets in, and the switch, are not a trip's business.
-    expect(stale(truckingKeys.access())).toBe(false);
-    expect(stale(truckingKeys.companySwitch())).toBe(false);
   });
 });
 
@@ -89,27 +83,23 @@ describe("a haulier invoice or credit note write", () => {
     expect(stale(truckingKeys.pohodaNotExported())).toBe(true);
     expect(stale(truckingKeys.report("2026-11-01", "2026-11-30"))).toBe(true);
     expect(stale(supplierInvoiceKeys.list)).toBe(true);
-    expect(stale(truckingKeys.access())).toBe(false);
   });
 });
 
-describe("Ready for the go", () => {
-  it("is read again after a settings or fuel-index save, Clear now, a haulier change and a switch save", async () => {
-    for (const write of [invalidateGoChecklist, invalidateAfterRetentionRun, invalidateAfterHaulierChange, invalidateAfterSwitchSave]) {
+describe("the setup checklist", () => {
+  it("is read again after a settings or fuel-index save, Clear now, and a haulier change", async () => {
+    for (const write of [invalidateGoChecklist, invalidateAfterRetentionRun, invalidateAfterHaulierChange]) {
       const { qc, stale } = holding(SCREENS);
       await write(qc);
       expect(stale(truckingKeys.goChecklist()), write.name).toBe(true);
     }
   });
 
-  it("Clear now reads the bookings and trips again; the switch reads who gets in again", async () => {
+  it("Clear now reads the bookings and trips again", async () => {
     const cleared = holding(SCREENS);
     await invalidateAfterRetentionRun(cleared.qc);
     expect(cleared.stale(truckingKeys.consignment("c1"))).toBe(true);
     expect(cleared.stale(truckingKeys.trip("t1"))).toBe(true);
-    const switched = holding(SCREENS);
-    await invalidateAfterSwitchSave(switched.qc);
-    expect(switched.stale(truckingKeys.access())).toBe(true);
   });
 });
 

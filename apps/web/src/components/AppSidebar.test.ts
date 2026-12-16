@@ -104,11 +104,11 @@ describe("the menu", () => {
     expect(flyoutAfterArrival("/shipments", navGroupHolding(visibleNavItems({ role: "user" }), "/shipments/managers"))).toBeNull();
   });
 
-  it("shows the normal Warehouse to everyone, Warehouse Concept to the office roles and Trucking Concept to superadmins only", () => {
+  it("shows the normal Warehouse to everyone, Warehouse Concept and Trucking Concept to the office roles", () => {
     for (const role of ["user", "manager", "admin"]) {
       expect(labels(role)).toContain("Warehouse");
       expect(labels(role)).toContain("Warehouse Concept");
-      expect(labels(role)).not.toContain("Trucking Concept");
+      expect(labels(role)).toContain("Trucking Concept");
     }
     expect(labels("superadmin")).toEqual(expect.arrayContaining(["Warehouse", "Warehouse Concept", "Trucking Concept"]));
   });
@@ -139,8 +139,6 @@ describe("the menu", () => {
     expect(conceptOf("user")?.children).toBeUndefined();
     // The floor account has no office menu entry for it.
     expect(conceptOf("warehouse")).toBeUndefined();
-    // Trucking Concept is not part of it: it has its own switch (below).
-    expect(menu("admin").map((i) => i.label)).not.toContain("Trucking Concept");
   });
 
   it("has no separate Warehouse Managers item", () => {
@@ -390,13 +388,11 @@ describe("the menu", () => {
   });
 });
 
-// Owl Council 3, T6: Trucking's own company switch - a pilot person of a company switched on sees it in the menu.
 describe("Trucking Concept in the menu", () => {
-  it("shows for a pilot person, and for nobody else but a superadmin", () => {
-    for (const role of ["admin", "manager", "user"]) {
-      expect(visibleNavItems({ role, truckingAllowed: true }).map((i) => i.label)).toContain("Trucking Concept");
-      expect(visibleNavItems({ role, truckingAllowed: false }).map((i) => i.label)).not.toContain("Trucking Concept");
+  it("shows Trucking to admin, manager and user with no pilot flag", () => {
+    for (const role of ["superadmin", "admin", "manager", "user"]) {
+      expect(visibleNavItems({ role }).map((i) => i.label)).toContain("Trucking Concept");
     }
-    expect(visibleNavItems({ role: "superadmin" }).map((i) => i.label)).toContain("Trucking Concept");
+    expect(visibleNavItems({ role: "warehouse" }).map((i) => i.label)).not.toContain("Trucking Concept");
   });
 });

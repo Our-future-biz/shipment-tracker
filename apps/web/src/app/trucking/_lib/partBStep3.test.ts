@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { noShowState, noShowTripLabel } from "./exceptions";
 import { PROMISE_CAUSE_OPTIONS, promiseCauseText } from "./promise";
-import { switchSaveWarning } from "./switchText";
 import { WORKLIST_PAGE, badgeListRequest } from "./tabs";
 import { orderCopyText } from "./transportOrder";
-import { owedRowLinked } from "../../customers/_lib/supplierOwed";
-import { TRUCKING_NOT_OPEN, isTruckingClosed } from "@/hooks/useTruckingAccess";
 
 // Test Council system-26, fix step 3, the desk (slices S9 and S13): what the screens say, without React.
 
@@ -44,32 +41,6 @@ describe("who asked for the move (Test Council S9-Q1)", () => {
   });
 });
 
-describe("the switch card before a save that would surprise (Test Council S13-02)", () => {
-  const current = { mode: "on", cutoverDay: "2027-01-11" };
-
-  it("holds On with nobody named until “Everyone in the company” is ticked", () => {
-    expect(switchSaveWarning({ mode: "off", cutoverDay: "" }, { mode: "on", cutoverDay: "", pilot: [], everyone: false })).toMatchObject({ blocks: true });
-    expect(switchSaveWarning({ mode: "off", cutoverDay: "" }, { mode: "on", cutoverDay: "", pilot: [], everyone: true })).toBeNull();
-    expect(switchSaveWarning({ mode: "off", cutoverDay: "" }, { mode: "on", cutoverDay: "", pilot: ["u1"], everyone: false })).toBeNull();
-  });
-
-  it("warns, without holding, when the cut-over day moves later; says nothing for an earlier day", () => {
-    const later = switchSaveWarning(current, { mode: "on", cutoverDay: "2027-01-20", pilot: ["u1"], everyone: false });
-    expect(later).toMatchObject({ blocks: false, text: expect.stringContaining("from 11.01.2027 to 20.01.2027") });
-    expect(switchSaveWarning(current, { mode: "on", cutoverDay: "2027-01-04", pilot: ["u1"], everyone: false })).toBeNull();
-  });
-
-  // Test Council X-Q1 (c): Off saved at once and said nothing of the work in flight (this case pinned "says nothing for Off").
-  it("Off with the company set to On says what happens to the open work, and holds until a reason is given", () => {
-    const off = { mode: "off", cutoverDay: "", pilot: [], everyone: false };
-    expect(switchSaveWarning(current, off)).toMatchObject({ blocks: true, text: expect.stringContaining("Open consignments and trips stay as they are") });
-    expect(switchSaveWarning(current, { ...off, note: " no " })).toMatchObject({ blocks: true });
-    expect(switchSaveWarning(current, { ...off, note: "Pilot paused over the holidays" })).toMatchObject({ blocks: false, text: expect.stringContaining("haulier links and the portal keep working") });
-    // Off saved again over Off: nothing is in flight to speak of.
-    expect(switchSaveWarning({ mode: "off", cutoverDay: "2027-01-11" }, off)).toBeNull();
-  });
-});
-
 describe("the Trucking tab's badge (Test Council S9-14)", () => {
   it("asks what the Consignments tab's first page asks on that tab - one read for both - and one row elsewhere", () => {
     expect(badgeListRequest("consignments")).toEqual({ page: 1, pageSize: WORKLIST_PAGE });
@@ -90,23 +61,6 @@ describe("a copy of an order sent (Test Council S9-12, S9-13)", () => {
 
   it("says when the copy could not be kept", () => {
     expect(orderCopyText({ ...copy, kept: false })).toContain("the documents store did not answer when it was sent");
-  });
-});
-
-describe("“What we owe” on a haulier's page (Test Council S13-03)", () => {
-  it("links a haulier invoice into Trucking only for someone who works there; a shipment's cost always", () => {
-    expect(owedRowLinked({ source: "haulier-invoice" }, false)).toBe(false);
-    expect(owedRowLinked({ source: "haulier-invoice" }, true)).toBe(true);
-    expect(owedRowLinked({ source: "cost" }, false)).toBe(true);
-  });
-});
-
-describe("a call refused because Trucking closed (Test Council S13-08)", () => {
-  it("is told apart from every other failure", () => {
-    expect(isTruckingClosed({ message: TRUCKING_NOT_OPEN })).toBe(true);
-    expect(isTruckingClosed(new Error(TRUCKING_NOT_OPEN))).toBe(true);
-    expect(isTruckingClosed(new Error("The trip was changed by someone else. Reload and try again."))).toBe(false);
-    expect(isTruckingClosed(null)).toBe(false);
   });
 });
 

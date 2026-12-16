@@ -5,7 +5,6 @@ import { useCustomerNotes } from "@/hooks/useCustomerNotes";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import { useHaulier } from "@/hooks/useTrucking";
 import { useSupplierUsage } from "@/hooks/useSupplierUsage";
-import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 import { addDays, businessToday, formatDate } from "@/lib/date";
 import { SUPPLIER_RULES } from "../../_lib/supplierAttention";
 import { EMPTY_CELL } from "../../_lib/customerTable";
@@ -28,9 +27,7 @@ const HAULIER_STATUS: Record<string, TileContent> = {
 export function SupplierSnapshotTiles({ customer, onSelectTab }: SupplierSnapshotTilesProps) {
   const { notes, isLoading: notesLoading, isError: notesError } = useCustomerNotes(customer.id);
   const tariffs = useSupplierTariffs(customer);
-  // Trucking's check comes from Trucking Concept, whose server answers only who sees the concepts (Owl Council 3, T1).
-  const seesTrucking = useCanUseTrucking();
-  const isHaulier = customer.roles.includes("haulier") && seesTrucking;
+  const isHaulier = customer.roles.includes("haulier");
   const { haulier, isLoading: haulierLoading } = useHaulier(customer.id, { enabled: isHaulier });
   const usage = useSupplierUsage(customer.id);
 

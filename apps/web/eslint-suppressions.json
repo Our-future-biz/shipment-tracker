@@ -632,11 +632,6 @@
       "count": 1
     }
   },
-  "src/app/trucking/_lib/partBStep3.test.ts": {
-    "import/no-restricted-paths": {
-      "count": 1
-    }
-  },
   "src/app/trucking/_lib/planning.ts": {
     "import/no-restricted-paths": {
       "count": 1

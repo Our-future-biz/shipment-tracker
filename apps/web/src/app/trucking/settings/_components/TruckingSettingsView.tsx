@@ -32,7 +32,6 @@ import { RetentionSection } from "./RetentionSection";
 import { ServiceLevelsTable } from "./ServiceLevelsTable";
 import { TruckingField } from "../../_components/TruckingField";
 import { VehicleTypesTable } from "./VehicleTypesTable";
-import { TruckingSwitchCard } from "./TruckingSwitchCard";
 import { GoChecklistCard } from "./GoChecklistCard";
 import { BackLink } from "@/components/BackLink";
 
@@ -145,7 +144,6 @@ export const TruckingSettingsView = () => {
           />
         )}
 
-        <TruckingSwitchCard />
         <GoChecklistCard />
 
         <SectionCard title={`${TERMS.serviceLevel}s`} bodyClassName="p-0">

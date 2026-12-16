@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 import { tripHref, tripLabel } from "@/lib/tripSource";
 import { PILL_CLASS } from "./Pill";
 
@@ -11,13 +10,12 @@ interface TripMarkerProps {
 }
 
 // "From trip LCZ…" next to data a Trucking trip filled (a transport leg, a pick-up row, the gate
-// figures). A link to the trip when its id is known and the company has Trucking — it is changed
+// figures). A link to the trip when its id is known — it is changed
 // there, not here.
 export function TripMarker({ x, className = "" }: TripMarkerProps) {
-  const seesTrucking = useCanUseTrucking();
   const label = tripLabel(x);
   if (!label) return null;
-  const href = seesTrucking ? tripHref(x) : null;
+  const href = tripHref(x);
   // In the shape of every pill (PILL_CLASS), in the app's indigo.
   const cls = `${PILL_CLASS} bg-indigo-100 text-indigo-700 ${className}`;
   return href ? (

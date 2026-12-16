@@ -37,7 +37,6 @@ import { isTruckingCost, parseTruckingRef, truckingCostTag } from "@/lib/truckin
 import { TruckingCostTagLink } from "@/components/TruckingCostTagLink";
 import { ProfitVsEstimate } from "@/components/ProfitVsEstimate";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 import { isDetailsManager } from "@/lib/shipmentEditRule";
 import { SupplierPicker, type SupplierValue } from "@/components/SupplierPicker";
 import { CostPaidCell } from "./CostPaidCell";
@@ -244,7 +243,6 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   // Rows, rates and totals come from the shared hook, so the Quote card on the detail page
   // shows exactly the same figures as this tab.
   const { data, costsLoading, billingCur, fx, rates, ratesLoading, ratesError, buyRows, sellRows, totals: t } = useCostsData(shipment);
-  const seesTrucking = useCanUseTrucking();
 
   // Rows Trucking writes (a consignment's sell, its trips' buy, …) are kept by Trucking: shown
   // read-only here (plain text, so screen readers and the keyboard reach them), tagged with the
@@ -275,11 +273,8 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     const parsed = parseTruckingRef(ref);
     return parsed?.kind === "trip" || parsed?.kind === "trip-charges" ? [parsed.id] : [];
   }))];
-  // Trucking Concept is for superadmins only: everyone else still sees the rows (they are costs),
-  // tagged without a link, and nothing is asked of Trucking.
-  const truckingOn = seesTrucking;
-  const { consignments: jobConsignments } = useConsignments({ shipmentId: shipment.id }, { enabled: truckingOn && truckingRefs.size > 0 });
-  const tripRefs = useTripRefs(truckingOn ? tripIds : []);
+  const { consignments: jobConsignments } = useConsignments({ shipmentId: shipment.id }, { enabled: truckingRefs.size > 0 });
+  const tripRefs = useTripRefs(tripIds);
   // A master job's share of its own costs (Master Jobs → Costs Breakdown), and the selling row of a
   // share sold on at cost, are read-only here too, tagged with the master job and linked to it, where they change.
   // A master job's demurrage taken off the invoice is sold for nothing: only a manager may (the
@@ -314,7 +309,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   // (the server refuses to move them), on both sides.
   const ownRow = (r: { id: string }) => !truckingRefs.has(r.id) && !masterJobRows.has(r.id);
   const truckingTagOf = (id: string) =>
-    truckingCostTag(truckingRefs.get(id), { consignments: jobConsignments, tripRefs, shipmentId: shipment.id, linkable: truckingOn }) ??
+    truckingCostTag(truckingRefs.get(id), { consignments: jobConsignments, tripRefs, shipmentId: shipment.id }) ??
     (masterJobRows.has(id) ? masterJobTag : null);
 
   // Costs feed the shipment's totals (list rows, the customer's rollups), so those refresh too.

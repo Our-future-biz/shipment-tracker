@@ -1,7 +1,6 @@
 "use client";
 
 import { useCustomer } from "@/hooks/useCustomers";
-import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 import { CustomerAttentionCard } from "../_components/CustomerAttentionCard";
 import { CustomerCompanyAnalysisCard } from "../_components/CustomerCompanyAnalysisCard";
 import { CustomerCreditSummaryCard } from "../_components/CustomerCreditSummaryCard";
@@ -31,7 +30,6 @@ interface OverviewTabProps {
 // also one that is a customer too, gets its Trucking check, the tariffs we hold and its rating history.
 export function OverviewTab({ customerId, onSelectTab }: OverviewTabProps) {
   const { customer } = useCustomer(customerId);
-  const seesTrucking = useCanUseTrucking();
 
   if (!customer) return null;
   const supplierOnly = isSupplierOnly(customer.roles);
@@ -58,9 +56,8 @@ export function OverviewTab({ customerId, onSelectTab }: OverviewTabProps) {
         <CustomerMainContactCard customerId={customerId} onSelectTab={onSelectTab} />
         {/* Who checked the company against the sanctions lists, when, and what they found (Owl Council 2, C9). */}
         <CustomerScreeningCard customer={customer} />
-        {/* Only for a company we subcontract trucking to; its profile lives in Trucking. Shown to everyone (D3) until
-            Trucking Concept's server answered only who sees the concepts (Owl Council 3, T1): to them, until the company switch. */}
-        {customer.roles.includes("haulier") && seesTrucking && <CustomerHaulierCard customerId={customerId} />}
+        {/* Only for a company we subcontract trucking to; its profile lives in Trucking. */}
+        {customer.roles.includes("haulier") && <CustomerHaulierCard customerId={customerId} />}
         {supplier && <CustomerSupplierTariffsCard customer={customer} />}
         {supplier && <CustomerSupplierRatingHistoryCard customerId={customerId} />}
         {!supplierOnly && <CustomerCreditSummaryCard customerId={customerId} onSelectTab={onSelectTab} />}

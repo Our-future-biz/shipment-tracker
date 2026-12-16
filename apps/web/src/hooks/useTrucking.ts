@@ -2,9 +2,9 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { controllers, interfaces } from "@/lib/api/client";
+import type { interfaces } from "@/lib/api/client";
 import { truckingKeys } from "./truckingKeys";
-import { invalidateAfterHaulierChange, invalidateAfterHaulierVatCheck, invalidateAfterRetentionRun, invalidateAfterSwitchSave, invalidateGoChecklist } from "./truckingRefresh";
+import { invalidateAfterHaulierChange, invalidateAfterHaulierVatCheck, invalidateAfterRetentionRun, invalidateGoChecklist } from "./truckingRefresh";
 
 // Trucking settings and hauliers (Phase 1). Request shapes are taken from the client methods, so
 // they follow the API when the client is regenerated.
@@ -14,8 +14,6 @@ export type TruckingSettingsUpdate = Parameters<typeof api.trucking.truckingSett
 export type HaulierListItem = interfaces.HaulierListItem;
 export type HaulierDetail = interfaces.HaulierDetail;
 export type HaulierUpdate = Parameters<typeof api.trucking.truckingHaulierUpdate>[1];
-export type TruckingSwitch = interfaces.TruckingSwitchItem;
-export type TruckingSwitchSet = controllers.TruckingSwitchSetRequest;
 export type GoChecklist = interfaces.GoChecklist;
 
 export function useTruckingSettings() {
@@ -29,7 +27,7 @@ export function useTruckingSettings() {
     refetchOnWindowFocus: true,
   });
 
-  // Ready for the go reads the settings (conditions, ADR, e-mail, insurance line): read again after a save.
+  // The setup checklist reads the settings (conditions, ADR, e-mail, insurance line): read again after a save.
   const update = useMutation({
     mutationFn: (req: TruckingSettingsUpdate) => api.trucking.truckingSettingsUpdate(req),
     onSuccess: (res) => {
@@ -88,7 +86,7 @@ export function useHaulier(customerId: string, { enabled = true } = {}) {
     refetchOnWindowFocus: "always",
   });
 
-  // Every change answers with the haulier as stored now; the list shows its status, and Ready for the go counts the
+  // Every change answers with the haulier as stored now; the list shows its status, and the setup checklist counts the
   // hauliers, so both are refreshed too.
   const onChanged = (res: { haulier: HaulierDetail }) => {
     queryClient.setQueryData(truckingKeys.haulier(customerId), res);
@@ -164,24 +162,7 @@ export function useHaulierSelfApproval(customerId: string, version: number, { en
   return query.data?.selfApproval ?? null;
 }
 
-/**
- * The company switch (Owl Council 3, T6 · D5): whether the company works in Trucking, from which day, and its pilot
- * desk. Read by everybody who reaches the settings; saved by a superadmin, which changes who gets in.
- */
-export function useTruckingSwitch() {
-  const queryClient = useQueryClient();
-  const query = useQuery({ queryKey: truckingKeys.companySwitch(), queryFn: async () => (await api.trucking.truckingSwitchGet()).switch });
-  const save = useMutation({
-    mutationFn: async (req: TruckingSwitchSet) => (await api.trucking.truckingSwitchSet(req)).switch,
-    onSuccess: (saved) => {
-      queryClient.setQueryData(truckingKeys.companySwitch(), saved);
-      return invalidateAfterSwitchSave(queryClient);
-    },
-  });
-  return { current: query.data ?? null, error: query.error, reload: query.refetch, save: save.mutateAsync, isSaving: save.isPending };
-}
-
-/** Ready for the go (Owl Council 3, step 8): read only, worked out on the server from what is set up. */
+/** Setup checklist (Owl Council 3, step 8): read only, worked out on the server from what is set up. */
 export function useGoChecklist() {
   const query = useQuery({ queryKey: truckingKeys.goChecklist(), queryFn: async () => (await api.trucking.truckingGoChecklist()).checklist });
   return { checklist: query.data ?? null, isLoading: query.isLoading, error: query.error, reload: query.refetch };
@@ -238,7 +219,7 @@ export function useTariff(id: string) {
   });
 
   // A version change moves the statuses of the others too (the previous one gets its end date),
-  // so the tariff, the list and every version read are refreshed - and Ready for the go, which counts the price lists.
+  // so the tariff, the list and every version read are refreshed - and the setup checklist, which counts the price lists.
   const refresh = () => Promise.all([queryClient.invalidateQueries({ queryKey: truckingKeys.tariffs() }), invalidateGoChecklist(queryClient)]);
 
   const update = useMutation({
@@ -289,7 +270,7 @@ export function useFuelIndex() {
     queryKey: truckingKeys.fuelIndex(),
     queryFn: () => api.trucking.truckingFuelIndexList(),
   });
-  // Ready for the go says whether the fuel index is set: read again after a save.
+  // The setup checklist says whether the fuel index is set: read again after a save.
   const set = useMutation({
     mutationFn: (req: FuelIndexSet) => api.trucking.truckingFuelIndexSet(req),
     onSuccess: (res) => {

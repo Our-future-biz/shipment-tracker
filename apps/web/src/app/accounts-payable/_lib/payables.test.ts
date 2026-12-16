@@ -450,7 +450,8 @@ describe("what the page says of Trucking's haulier invoices", () => {
     expect(HAULIER_UNAVAILABLE).toMatch(/could not be read just now/);
     expect(HAULIER_UNAVAILABLE).toMatch(/Expected/);
     expect(HAULIER_UNAVAILABLE).not.toMatch(/switched on/);
-    expect(haulierBlockHint("hidden")).toMatch(/once Trucking has been switched on/);
     expect(haulierBlockHint("included")).toMatch(/never added to the totals/);
+    // Nobody is told to ask a superadmin: Trucking is open to every office role.
+    expect(haulierBlockHint("included")).not.toMatch(/superadmin|switched/);
   });
 });

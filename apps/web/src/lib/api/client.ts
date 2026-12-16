@@ -6123,10 +6123,7 @@ export namespace trucking {
             this.truckingConsignmentReturnUndo = this.truckingConsignmentReturnUndo.bind(this)
             this.truckingConsignmentStopTimes = this.truckingConsignmentStopTimes.bind(this)
             this.truckingTransportOrderCopy = this.truckingTransportOrderCopy.bind(this)
-            this.truckingAccess = this.truckingAccess.bind(this)
             this.truckingGoChecklist = this.truckingGoChecklist.bind(this)
-            this.truckingSwitchGet = this.truckingSwitchGet.bind(this)
-            this.truckingSwitchSet = this.truckingSwitchSet.bind(this)
             this.truckingBell = this.truckingBell.bind(this)
             this.truckingBellRead = this.truckingBellRead.bind(this)
             this.truckingMyContact = this.truckingMyContact.bind(this)
@@ -7327,16 +7324,6 @@ export namespace trucking {
          * The Trucking bell (Owl Council 3, M7): the transport orders the haulier rejected, or has not
          * confirmed by 14:00 the day before the pick-up - the user's own, or every one for a manager.
          */
-        /**
-         * What the signed-in person may do with Trucking (the menu, the module's pages): answered for everybody signed in,
-         * so it stands outside the module's guard (encore.service.ts lets this one path through).
-         */
-        public async truckingAccess(): Promise<interfaces.TruckingAccess> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/access`)
-            return await resp.json() as interfaces.TruckingAccess
-        }
-
         public async truckingGoChecklist(): Promise<{
     checklist: interfaces.GoChecklist
 }> {
@@ -7344,26 +7331,6 @@ export namespace trucking {
             const resp = await this.baseClient.callTypedAPI("GET", `/trucking/go-checklist`)
             return await resp.json() as {
     checklist: interfaces.GoChecklist
-}
-        }
-
-        public async truckingSwitchGet(): Promise<{
-    switch: interfaces.TruckingSwitchItem
-}> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/trucking/switch`)
-            return await resp.json() as {
-    switch: interfaces.TruckingSwitchItem
-}
-        }
-
-        public async truckingSwitchSet(params: controllers.TruckingSwitchSetRequest): Promise<{
-    switch: interfaces.TruckingSwitchItem
-}> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PUT", `/trucking/switch`, JSON.stringify(params))
-            return await resp.json() as {
-    switch: interfaces.TruckingSwitchItem
 }
         }
 
@@ -16187,38 +16154,6 @@ export namespace controllers {
          * The trip's version read; stale = 409
          */
         version: number
-    }
-
-    export interface TruckingSwitchSetRequest {
-        /**
-         * off | on
-         */
-        mode: string
-
-        /**
-         * YYYY-MM-DD (Prague day) from which the company works in Trucking; empty = from now.
-         */
-        cutoverDay?: string
-
-        /**
-         * The pilot people (user ids); empty = every admin, manager and user of the company - then `everyone` must say so.
-         */
-        pilotUserIds?: string[]
-
-        /**
-         * On with nobody named: yes, the whole company (Test Council S13-02: never an empty list left by accident).
-         */
-        everyone?: boolean
-
-        /**
-         * Who of them does the finance work: haulier invoices, approvals above 50,000 CZK, Mark paid, the Pohoda export (Test Council X-Q2).
-         */
-        financeUserIds?: string[]
-
-        /**
-         * Why, kept with the change.
-         */
-        note?: string
     }
 
     export interface TruckingBellReadRequest {
@@ -26089,7 +26024,7 @@ export namespace interfaces {
         truncated: boolean
 
         haulier: {
-            status: "included" | "hidden" | "unavailable"
+            status: "included" | "unavailable"
             invoices: PayableHaulierItem[]
             truncated: boolean
         }
@@ -31560,11 +31495,10 @@ export namespace interfaces {
     }
 
     /**
-     * Whether a haulier's Trucking invoices are in What we owe. included: they are; hidden: the caller does not see the
-     * Trucking Concept (superadmins only), so they are left out; unavailable: Trucking could not be read; none: the
-     * supplier is no haulier.
+     * Whether a haulier's Trucking invoices are in What we owe. included: they are; unavailable: Trucking could not be
+     * read; none: the supplier is no haulier.
      */
-    export type SupplierHaulierInvoicesStatus = "included" | "hidden" | "unavailable" | "none"
+    export type SupplierHaulierInvoicesStatus = "included" | "unavailable" | "none"
 
     /**
      * One change of a supplier's rating, as it was made.
@@ -33132,107 +33066,11 @@ export namespace interfaces {
 
     export interface GoChecklist {
         /**
-         * The day it is read for: the cut-over day, else today (YYYY-MM-DD)
-         */
-        day: string
-
-        /**
          * Nothing left "todo"
          */
         ready: boolean
 
         items: GoItem[]
-    }
-
-    /**
-     * What the signed-in person may do with Trucking, for the menu and the pages.
-     */
-    export interface TruckingAccess {
-        /**
-         * They work in Trucking: a superadmin, or a pilot person of a company switched on whose cut-over day has come.
-         */
-        allowed: boolean
-
-        /**
-         * Their company works in Trucking today (some screens elsewhere follow the company, not the person).
-         */
-        open: boolean
-
-        mode: string
-        cutoverDay: string
-        /**
-         * The company was switched On at some time (whatever its cut-over day, also when it is Off again now): what
-         * finance reads of Trucking - haulier invoices, haulier costs to expect - follows this, not `open`, so the
-         * rehearsal's orders and the unpaid invoices of a paused pilot do not drop out of Accounts Payable (Test Council S13-Q2).
-         */
-        everOn: boolean
-    }
-
-    /**
-     * A pilot person as the switch card shows them.
-     */
-    export interface PilotPerson {
-        id: string
-        name: string
-        /**
-         * No longer a user of the company with a role that works in Trucking: kept on the list, without access
-         */
-        gone: boolean
-
-        /**
-         * Does the finance work of the pilot: haulier invoices, approvals above 50,000 CZK, Mark paid, the Pohoda export (Test Council X-Q2)
-         */
-        finance: boolean
-    }
-
-    /**
-     * One change of a company's switch, newest last.
-     */
-    export interface TruckingSwitchEvent {
-        at: string
-        by: string
-        mode: string
-        cutoverDay: string
-        /**
-         * The pilot people as they were set: their names ("" list = all the company's people)
-         */
-        people: string[]
-
-        /**
-         * Of them, who does the finance work (Test Council X-Q2); absent on a change made before finance was named
-         */
-        finance?: string[]
-
-        note: string
-    }
-
-    /**
-     * A company's switch as the screens read it.
-     */
-    export interface TruckingSwitchItem {
-        mode: string
-        cutoverDay: string
-        /**
-         * The company works in Trucking today (On and the cut-over day has come).
-         */
-        open: boolean
-
-        /**
-         * The named pilot people; none = all the company's admins, managers and users.
-         */
-        pilot: PilotPerson[]
-
-        /**
-         * Who does the finance work of the pilot (Test Council X-Q2): each is a pilot person - on the list above when one is named.
-         */
-        finance: PilotPerson[]
-
-        updatedBy: string
-        updatedAt: string | null
-        /**
-         * Its changes, newest first.
-         */
-        events: TruckingSwitchEvent[]
     }
 
     export interface TruckingBellNotice {

@@ -55,8 +55,6 @@ export interface NavItem {
   description?: string;
   // If set, the item only shows for these roles.
   roles?: string[];
-  // Shown too to a pilot person of a company switched on to Trucking (Owl Council 3, T6).
-  truckingPilot?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -125,8 +123,7 @@ const NAV_ITEMS: NavItem[] = [
     roles: ["superadmin", "admin", "manager", "user"],
     children: [{ path: "/warehouse-concept/managers", label: "Managers", roles: MANAGER_ROLES }],
   },
-  // Trucking Concept: superadmins, and a company's pilot people once a superadmin switched it on and its cut-over day has come.
-  { path: "/trucking", label: "Trucking Concept", icon: TruckIcon, roles: ["superadmin"], truckingPilot: true },
+  { path: "/trucking", label: "Trucking Concept", icon: TruckIcon, roles: ["superadmin", "admin", "manager", "user"] },
   {
     path: "/calendar",
     label: "Calendar",
@@ -141,14 +138,13 @@ const NAV_ITEMS: NavItem[] = [
   { path: "/loading-planner", label: "Loading Planner", icon: ShippingContainerIcon },
 ];
 
-/** The menu's user: the role, and whether they work in Trucking (a pilot person of a company switched on) - false when not known. */
-export type NavUser = { role: string; truckingAllowed?: boolean };
+/** The menu's user: the role. */
+export type NavUser = { role: string };
 
 /** Hide role-restricted items the user can't access. */
-export function navItemVisible(item: Pick<NavItem, "roles" | "truckingPilot">, user: NavUser | null): boolean {
+export function navItemVisible(item: Pick<NavItem, "roles">, user: NavUser | null): boolean {
   if (!item.roles) return true;
   if (user == null) return false;
-  if (item.truckingPilot && user.truckingAllowed) return true;
   return item.roles.includes(user.role);
 }
 

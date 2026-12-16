@@ -52,8 +52,8 @@ export interface OwedHaulierInvoiceTotal {
   untracked: number;
 }
 
-/** Whether a haulier's Trucking invoices are in it; "hidden" for someone who does not see the Trucking Concept. */
-export type OwedHaulierInvoicesStatus = "included" | "hidden" | "unavailable" | "none";
+/** Whether a haulier's Trucking invoices are in it. */
+export type OwedHaulierInvoicesStatus = "included" | "unavailable" | "none";
 
 export interface OwedCosts {
   owed: readonly OwedCostLine[];
@@ -156,12 +156,6 @@ const invoiceItem = (i: OwedHaulierInvoiceLine): OwedItem => ({
   currency: i.currency,
   vat: "with",
 });
-
-/**
- * Whether a row of "What we owe" links to where it is kept (Test Council S13-03): a shipment's cost always; a
- * haulier invoice only for someone who works in Trucking - the others were sent to "This page is not available".
- */
-export const owedRowLinked = (r: Pick<OwedItem, "source">, canUseTrucking: boolean): boolean => r.source !== "haulier-invoice" || canUseTrucking;
 
 // Most overdue first, then by due day (unknown last), then the oldest.
 const byUrgency = (a: OwedItem, b: OwedItem) =>

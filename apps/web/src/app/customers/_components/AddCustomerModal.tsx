@@ -16,7 +16,6 @@ import { CustomerInfoRow } from "../[id]/_components/CustomerInfoRow";
 import { CONTACT_ROLES, customerRoleOptions } from "../_lib/constants";
 import { ICO_LENGTH, lookupStepOf, MIN_NAME_LENGTH, nameSearchHelpOf } from "../_lib/companyLookup";
 import { useCanManageCustomers } from "@/lib/auth/AuthContext";
-import { useTruckingInCompany } from "@/hooks/useTruckingAccess";
 import { NewCustomerSalesOwner } from "./NewCustomerSalesOwner";
 import { LABEL_TEXT, MODAL_TITLE } from "@/styles/ui";
 
@@ -80,13 +79,12 @@ export function AddCustomerModal({
   defaultRoles: givenRoles = CUSTOMER_ONLY,
   newSupplier,
 }: AddCustomerModalProps) {
-  const truckingInCompany = useTruckingInCompany();
   const isManager = useCanManageCustomers();
   // A supplier role is a manager's decision; the server refuses anyone else - but for a supplier added
   // from a quote, which then waits for a manager's approval.
   const canGiveRoles = isManager || !!newSupplier;
   const defaultRoles = newSupplier ? NO_ROLES : givenRoles;
-  const roleOptions = customerRoleOptions(truckingInCompany).filter((o) => !newSupplier || o.value !== "customer");
+  const roleOptions = customerRoleOptions().filter((o) => !newSupplier || o.value !== "customer");
   const toast = useToast();
   const submitting = useRef(false);
   const [manualForm] = Form.useForm<ManualCustomerValues>();
@@ -357,7 +355,7 @@ export function AddCustomerModal({
         {canGiveRoles && (
           <Form.Item
             label="Roles"
-            extra={`${truckingInCompany ? "A haulier is a company we subcontract trucking to. " : ""}A rail operator, a first / last mile haulier (container trucking to and from ports and terminals) and a shipping line are suppliers whose tariffs are kept under Tariffs. A co-loader is a consolidator we hand LCL (groupage) cargo to. A company can have several roles.`}
+            extra={`A haulier is a company we subcontract trucking to. A rail operator, a first / last mile haulier (container trucking to and from ports and terminals) and a shipping line are suppliers whose tariffs are kept under Tariffs. A co-loader is a consolidator we hand LCL (groupage) cargo to. A company can have several roles.`}
             validateStatus={roles.length === 0 ? "error" : undefined}
             help={roles.length === 0 ? "Choose at least one role" : undefined}
             className="!mb-3"

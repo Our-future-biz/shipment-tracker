@@ -6,7 +6,6 @@ import { BellOutlined, SearchOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 import { useWarehouseHandovers } from "@/hooks/useWarehouseHandovers";
 import { useToast } from "@/lib/toast";
 import { useNoticeboard } from "@/hooks/useNoticeboard";
@@ -294,10 +293,8 @@ export function NotificationBell() {
   const handovers = useWarehouseHandovers();
   const handoversFailed = handovers.shipmentUpdatesFailed + handovers.truckingFailed;
   // Trucking Concept: a transport order rejected, or not confirmed by 14:00 the day before (Owl Council 3, M7) -
-  // for who sent it and the managers; asked only for who sees the concept modules.
-  // Trucking's own bell lines for whoever works in Trucking (a superadmin, or a pilot person of a company switched on, T6).
-  const seesTrucking = useCanUseTrucking();
-  const { notices: truckingNotices, markRead: markTruckingRead } = useTruckingBell(seesTrucking);
+  // for who sent it and the managers.
+  const { notices: truckingNotices, markRead: markTruckingRead } = useTruckingBell();
   // Customer invoices overdue on the user's jobs or customers, and late ones paid (D18).
   const { data: receivablesForMe } = useReceivableNotices();
   const receivableNotices = receivablesForMe?.notices ?? NO_RECEIVABLE_NOTICES;

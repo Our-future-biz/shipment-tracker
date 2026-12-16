@@ -12,7 +12,6 @@ import { EditableText } from "./EditableText";
 import { SELECT_PROPS, SELECT_WRAPPER_CLASS } from "./inlineSelect";
 import { useCustomerEdits } from "./useCustomerEdits";
 import { useCanManageCustomers } from "@/lib/auth/AuthContext";
-import { useTruckingInCompany } from "@/hooks/useTruckingAccess";
 
 const toOptions = (values: readonly string[]) => values.map((value) => ({ value, label: value }));
 
@@ -26,26 +25,21 @@ interface CustomerCrmCardProps {
 // The CRM fields of a customer: roles (customer / haulier / rail operator / first / last mile haulier / shipping line), status, account type
 // and website (currency and payment terms are on the Finance tab). Every change saves itself.
 export function CustomerCrmCard({ customer }: CustomerCrmCardProps) {
-  const truckingInCompany = useTruckingInCompany();
   const { shown, save } = useCustomerEdits(customer);
   // The account type is a manager's decision; the server refuses anyone else.
   const canManage = useCanManageCustomers();
   const toast = useToast();
 
-  // Roles the user cannot see (Haulier without the Trucking Concept) are kept as they are.
-  const roleOptions = customerRoleOptions(truckingInCompany);
-  const shownRoles = shown.roles.filter((r) => roleOptions.some((o) => o.value === r));
+  const roleOptions = customerRoleOptions();
   const supplierOnly = isSupplierOnly(shown.roles);
-  const hiddenRoles = shown.roles.filter((r) => !shownRoles.includes(r));
 
   // A company always has at least one role, so the last one cannot be removed.
   const handleRolesChange = (picked: interfaces.CustomerRole[]) => {
-    const roles = [...picked, ...hiddenRoles];
-    if (roles.length === 0) {
+    if (picked.length === 0) {
       toast.error("A company needs at least one role");
       return;
     }
-    save({ roles });
+    save({ roles: picked });
   };
 
   return (
@@ -60,7 +54,7 @@ export function CustomerCrmCard({ customer }: CustomerCrmCardProps) {
               aria-label="Roles"
               disabled={!canManage}
               title={canManage ? undefined : "Only a manager can change the roles"}
-              value={shownRoles}
+              value={shown.roles}
               options={roleOptions}
               onChange={handleRolesChange}
             />

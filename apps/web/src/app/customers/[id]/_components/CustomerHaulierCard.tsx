@@ -6,7 +6,6 @@ import { useHaulier } from "@/hooks/useTrucking";
 import { formatDate } from "@/lib/date";
 import { HaulierIssueList } from "@/app/trucking/_components/HaulierIssueList";
 import { HaulierStatusChip } from "@/app/trucking/_components/HaulierStatusChip";
-import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 import { LINK } from "@/styles/ui";
 import { haulierApprovedDates } from "../../_lib/haulierApproved";
 
@@ -20,11 +19,9 @@ const TOP_ISSUES = 3;
 // that leads to the haulier page in Trucking, where its profile is kept — not a list of its own.
 export function CustomerHaulierCard({ customerId }: CustomerHaulierCardProps) {
   const { haulier, isLoading, error } = useHaulier(customerId);
-  // Trucking itself is a concept module: the way there only for those who see it.
-  const seesTrucking = useCanUseTrucking();
   // The approved insurance and licence, as the Hauliers list and the status read them (TRC-1490).
   const approved = haulier ? haulierApprovedDates(haulier.profile) : null;
-  const link = seesTrucking && (
+  const link = (
     <Link href={`/trucking/hauliers/${customerId}`} className={`text-xs font-semibold whitespace-nowrap ${LINK}`}>
       Open in Trucking
     </Link>

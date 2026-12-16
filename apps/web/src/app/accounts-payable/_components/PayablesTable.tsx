@@ -1,6 +1,5 @@
 "use client";
 
-import { useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Tooltip } from "antd";
@@ -14,7 +13,6 @@ import { PayableLines } from "./PayableLines";
 import { MarkPills } from "./MarkPills";
 import { haulierChip, haulierInvoiceHref, statusChip, type PayableRow } from "../_lib/payables";
 import { shownColumns } from "@/lib/tableModel";
-import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 
 // The invoices of a tab: one row per supplier invoice (D1), opened to its lines; Trucking's haulier invoices
 // beside them once the company works in Trucking (D17, T6), read-only, a click opening them in Trucking for who works there.
@@ -39,8 +37,8 @@ function Jobs({ jobs }: { jobs: string[] }) {
   );
 }
 
-// `linkTrucking`: the person works in Trucking (T6), so a haulier invoice opens there; for anybody else it is read here only.
-const columnsFor = (linkTrucking: boolean): ColumnsType<PayableRow> => [
+// A haulier invoice opens in Trucking.
+const columns: ColumnsType<PayableRow> = [
   {
     title: "Supplier",
     key: "supplier",
@@ -69,12 +67,10 @@ const columnsFor = (linkTrucking: boolean): ColumnsType<PayableRow> => [
     sorter: (a, b) => numberOf(a).localeCompare(numberOf(b)),
     render: (_, r) => (
       <span className="whitespace-nowrap">
-        {r.source === "haulier" && linkTrucking ? (
+        {r.source === "haulier" ? (
           <Link href={haulierInvoiceHref(r.haulier.id)} className={`${REF} font-semibold ${LINK}`} onClick={(e) => e.stopPropagation()}>
             {r.haulier.invoiceNumber || "—"}
           </Link>
-        ) : r.source === "haulier" ? (
-          <span className={`${REF} font-semibold text-slate-900`}>{r.haulier.invoiceNumber || "—"}</span>
         ) : (
           <span className={`${REF} font-semibold text-slate-900`}>{r.invoice.invoiceNumber || "—"}</span>
         )}
@@ -177,8 +173,6 @@ interface PayablesTableProps {
 
 export function PayablesTable({ rows, loading, emptyText, resetKey, visible, onOpen }: PayablesTableProps) {
   const router = useRouter();
-  const linkTrucking = useCanUseTrucking();
-  const columns = useMemo(() => columnsFor(linkTrucking), [linkTrucking]);
   return (
     <DataTable<PayableRow>
       resizeKey="accounts-payable:invoices"
@@ -195,8 +189,8 @@ export function PayablesTable({ rows, loading, emptyText, resetKey, visible, onO
       }}
       onRow={(r) => ({
         // The expand arrow and the links stop their own clicks; anywhere else opens the invoice.
-        onClick: () => (r.source === "ap" ? onOpen(r.invoice.id) : linkTrucking ? router.push(haulierInvoiceHref(r.haulier.id)) : undefined),
-        className: r.source === "ap" || linkTrucking ? "cursor-pointer" : "",
+        onClick: () => (r.source === "ap" ? onOpen(r.invoice.id) : router.push(haulierInvoiceHref(r.haulier.id))),
+        className: "cursor-pointer",
       })}
     />
   );

@@ -8,15 +8,13 @@ import { SectionCard } from "@/components/SectionCard";
 import { KPI_VALUE, LABEL_TEXT, LINK } from "@/styles/ui";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import { useSupplierCosts } from "@/hooks/useSupplierCosts";
-import { useCanUseTrucking } from "@/hooks/useTruckingAccess";
 import { chargeLabel } from "@/lib/chargeCodes";
 import { businessDayOf, formatDate } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
-import { owedRowLinked, supplierOwed, type OwedFigures, type OwedItem, type OwedTotal } from "../../_lib/supplierOwed";
+import { supplierOwed, type OwedFigures, type OwedItem, type OwedTotal } from "../../_lib/supplierOwed";
 import { EMPTY_CELL, TABLE_PAGINATION } from "../../_lib/customerTable";
 
-// The server says whether a haulier's Trucking invoices are included: only for those who see the Trucking
-// Concept (E12; Council Review 5, C-1).
+// The server says whether a haulier's Trucking invoices are included (E12; Council Review 5, C-1).
 interface SupplierOwedCardProps {
   customer: CustomerItem;
 }
@@ -28,34 +26,24 @@ const dayOf = (r: OwedItem) => formatDate(r.source === "cost" ? businessDayOf(r.
 
 // What we owe a supplier (Council Outlay 7, step 6b; Council Review 5): the invoices received and not paid,
 // per currency, with what is overdue, from the shipments' Costs Breakdown lines linked to it and, for a
-// haulier, its approved Trucking invoices (read by the server, for those who see the Trucking Concept); what
+// haulier, its approved Trucking invoices (read by the server); what
 // is expected (no invoice yet) and what came before payments were noted here, each apart and not counted.
 // Lines that only name it as typed text are named, not counted. Everyone who sees the supplier's page sees
 // it; nothing is netted or converted, and figures without VAT are never added to those with it.
 export function SupplierOwedCard({ customer }: SupplierOwedCardProps) {
   const { costs, isLoading, isError } = useSupplierCosts(customer.id);
-  // A haulier invoice opens in Trucking, which only its pilot people can open: everybody else sees the row without
-  // a link, as Accounts Payable shows it (Test Council S13-03).
-  const canUseTrucking = useCanUseTrucking();
   const owed = supplierOwed(costs);
   const withInvoices = owed.haulierInvoices === "included";
-  // A haulier whose Trucking invoices this user does not see: what is shown is the shipment costs only (E-10).
-  const invoicesLeftOut = owed.haulierInvoices === "hidden";
   const nothing = !isLoading && !owed.owed.length && !owed.expected.length && !owed.untracked.length;
 
   const refColumn = {
     title: "Job",
     key: "ref",
-    render: (_: unknown, r: OwedItem) =>
-      owedRowLinked(r, canUseTrucking) ? (
-        <Link href={r.href} className={`${r.source === "cost" ? "tabular-nums" : ""} font-semibold whitespace-nowrap ${LINK}`}>
-          {r.ref}
-        </Link>
-      ) : (
-        <span className="font-semibold whitespace-nowrap" title="Kept in Trucking">
-          {r.ref}
-        </span>
-      ),
+    render: (_: unknown, r: OwedItem) => (
+      <Link href={r.href} className={`${r.source === "cost" ? "tabular-nums" : ""} font-semibold whitespace-nowrap ${LINK}`}>
+        {r.ref}
+      </Link>
+    ),
   };
   const chargeColumn = {
     title: "Charge",
@@ -119,8 +107,7 @@ export function SupplierOwedCard({ customer }: SupplierOwedCardProps) {
             Received and not paid, per currency and never converted. Shipment costs are as typed in Costs Breakdown (without VAT){withInvoices ? ", haulier invoices with VAT" : ""}.
           </p>
 
-          {nothing && <span className="text-sm text-slate-500">{invoicesLeftOut ? "Nothing owed and nothing expected on the shipment costs." : "Nothing owed and nothing expected."}</span>}
-          {invoicesLeftOut && <div className="text-xs text-slate-500">Trucking&apos;s haulier invoices are not included here.</div>}
+          {nothing && <span className="text-sm text-slate-500">Nothing owed and nothing expected.</span>}
           {owed.totals.length > 0 && (
             <div className="flex flex-wrap gap-3">
               {owed.totals.map((t) => (

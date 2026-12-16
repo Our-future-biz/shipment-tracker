@@ -3,11 +3,7 @@
 
 export const truckingKeys = {
   all: ["trucking"] as const,
-  /** Whether the signed-in person works in Trucking: kept apart from "trucking", so refreshing Trucking's data never asks it again. */
-  access: () => ["trucking-access"] as const,
-  /** The company switch and its pilot desk (Owl Council 3, T6). */
-  companySwitch: () => [...truckingKeys.all, "switch"] as const,
-  /** Ready for the go (Owl Council 3, step 8): read from the switch, the hauliers, the price lists, the settings and the fuel index. */
+  /** The setup checklist (Owl Council 3, step 8): read from the hauliers, the price lists, the settings and the fuel index. */
   goChecklist: () => [...truckingKeys.all, "go-checklist"] as const,
   /** The bell, worked out live from the trips' orders and the customers' price lists. */
   bell: () => [...truckingKeys.all, "bell"] as const,

@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { formatDate } from "@/lib/date";
 import { useGoChecklist } from "@/hooks/useTrucking";
 import { Badge } from "@/components/Badge";
 import { SectionCard } from "@/components/SectionCard";
@@ -15,13 +14,12 @@ const STATE: Record<interfaces.GoItem["state"], { tone: "g" | "a" | "r"; label: 
   todo: { tone: "r", label: "To do" },
 };
 
-// Ready for the go (Owl Council 3, step 8): what must be true before the company's Trucking pilot starts, read from
-// what is set up - the switch and its pilot desk, the hauliers, the price lists valid on the cut-over day, the
-// settings. "To do" holds the go; "Look at" is to decide on. Read only.
+// Setup checklist (Owl Council 3, step 8): what must be set up for Trucking to work, read from what is there - the
+// hauliers, the price lists valid today, the settings. "To do" is still missing; "Look at" is to decide on. Read only.
 export function GoChecklistCard() {
   const { checklist: list, isLoading, error, reload } = useGoChecklist();
   return (
-    <SectionCard title="Ready for the go">
+    <SectionCard title="Setup checklist">
       {isLoading && <span className={HINT}>Reading what is set up…</span>}
       {!!error && !list && <TruckingLoadError what="the checklist" error={error} onRetry={() => void reload()} />}
       {list && (
@@ -29,8 +27,7 @@ export function GoChecklistCard() {
           <div className="flex items-center gap-2 flex-wrap mb-3">
             <Badge tone={list.ready ? "g" : "r"}>{list.ready ? "Ready" : "Not ready"}</Badge>
             <span className="text-[13px] text-slate-700">
-              Read for {formatDate(list.day)}
-              {list.ready ? ": nothing is left to do. Look at the yellow ones before the go." : ": the red ones hold the go."}
+              {list.ready ? "Nothing is left to do. Look at the yellow ones." : "The red ones are still to do."}
             </span>
           </div>
           <ul className="list-none m-0 p-0">
