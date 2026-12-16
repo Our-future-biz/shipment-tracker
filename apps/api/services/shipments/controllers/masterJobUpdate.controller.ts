@@ -31,7 +31,6 @@ interface MasterJobUpdateRequest {
   actualDeparture?: string;
   actualArrival?: string;
   etaWarehouse?: string;
-  warehouseReceivedDate?: string;
   equipment?: string;
   vgmClosing?: string;
   siClosing?: string;

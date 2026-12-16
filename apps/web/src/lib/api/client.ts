@@ -12378,7 +12378,6 @@ export namespace controllers {
         actualDeparture?: string
         actualArrival?: string
         etaWarehouse?: string
-        warehouseReceivedDate?: string
         equipment?: string
         vgmClosing?: string
         siClosing?: string
@@ -24520,7 +24519,6 @@ export namespace interfaces {
         actualDeparture: string | null
         actualArrival: string | null
         etaWarehouse: string | null
-        warehouseReceivedDate: string | null
         /**
          * Booked equipment, e.g. "2 x 40' HC, 1 x 20' GP" (master job only).
          */

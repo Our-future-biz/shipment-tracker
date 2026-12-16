@@ -220,7 +220,6 @@ export function MasterJobsList({ masterJobs, isLoading, isError, creating, onCre
     textColumn("masterBolType", (m) => m.masterBolType, { hidden: true }),
     textColumn("equipment", (m) => m.equipment, { hidden: true, title: "Equipment" }),
     dateColumn("etaWarehouse", (m) => m.etaWarehouse, { hidden: true }),
-    dateColumn("warehouseReceivedDate", (m) => m.warehouseReceivedDate, { hidden: true }),
     dateColumn("closingDate", (m) => m.closingDate, { hidden: true, time: (m) => m.closingTime }),
     dateColumn("vgmClosing", (m) => m.vgmClosing, { hidden: true, time: (m) => m.vgmClosingTime }),
     dateColumn("siClosing", (m) => m.siClosing, { hidden: true, time: (m) => m.siClosingTime }),

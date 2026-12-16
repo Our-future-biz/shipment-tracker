@@ -28,7 +28,7 @@ import {
   type MasterContainer,
 } from "../lib/masterJobSync";
 import type { MasterJobRecord, NewMasterJobRecord } from "../schemas/masterJob.schema";
-import { isDetailsManager, isOpenToPerson, touchesDetails, warehouseDatesRefusal } from "../lib/shipmentEditRule";
+import { isDetailsManager, isOpenToPerson, touchesDetails } from "../lib/shipmentEditRule";
 import type { ShipmentRecord } from "../schemas/shipment.schema";
 import type { MasterJobContainerRecord } from "../schemas/masterJobContainer.schema";
 import type { ContainerRecord } from "../schemas/container.schema";
@@ -308,13 +308,6 @@ class MasterJobService {
       throw APIError.failedPrecondition(`Load Type is already ${existing.loadType} and can't be changed`);
     }
     const clean: Record<string, unknown> = { ...data };
-    // Only the warehouse writes Warehouse Received, at each house's own gate: a person's change is refused, and the
-    // day sent back as it is stored is dropped - it is never copied onto the houses.
-    if ("warehouseReceivedDate" in clean) {
-      const byWarehouse = editor ? warehouseDatesRefusal({ warehouseReceivedDate: existing.warehouseReceivedDate }, { warehouseReceivedDate: clean.warehouseReceivedDate }) : null;
-      if (byWarehouse) throw APIError.failedPrecondition(byWarehouse);
-      delete clean.warehouseReceivedDate;
-    }
     // The same Load Type sent back is no change: it is not written onto the houses again, where it
     // would turn a house of another filling (linked before the rule) into this one.
     if (existing.loadType.trim() && clean.loadType === existing.loadType) delete clean.loadType;

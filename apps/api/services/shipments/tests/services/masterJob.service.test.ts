@@ -35,10 +35,11 @@ import { shipmentRepository } from "../../repositories/shipment.repository";
 import { containerRepository } from "../../repositories/container.repository";
 import { masterJobContainerRepository } from "../../repositories/masterJobContainer.repository";
 import { masterJobHouseKindsRepository } from "../../repositories/masterJobHouseKinds.repository";
-import { WAREHOUSE_DATES_BY_WAREHOUSE } from "../../lib/shipmentEditRule";
+import { getTableColumns } from "drizzle-orm";
+import { MASTER_JOB_SYNCED_FIELDS } from "../../lib/masterJobSync";
+import { masterJobTable } from "../../schemas/masterJob.schema";
 import { MASTER_JOB_PEOPLE_REFUSAL, masterJobService } from "../../services/masterJob.service";
 import { shipmentService } from "../../services/shipment.service";
-import { addDays, businessDay } from "../../../../lib/businessDate";
 
 const repository = vi.mocked(masterJobRepository);
 const customerGet = vi.mocked(customers.customerGet);
@@ -292,23 +293,9 @@ describe("a save that writes onto the houses", () => {
     expect(shipmentService.update).toHaveBeenCalledTimes(2);
   });
 
-  it("refuses a person setting a master job's Warehouse Received day, whatever the role, and writes nothing", async () => {
-    const today = businessDay(new Date());
-    for (const editor of [user, { userID: USER, role: "manager" }, { userID: USER, role: "superadmin" }]) {
-      await expect(save({ warehouseReceivedDate: addDays(today, -1) }, editor), editor.role).rejects.toMatchObject({ code: "failed_precondition", message: WAREHOUSE_DATES_BY_WAREHOUSE });
-    }
-    repository.getByIdForCompany.mockResolvedValue(record({ warehouseReceivedDate: addDays(today, -2) }) as never);
-    await expect(save({ warehouseReceivedDate: "" }, { userID: USER, role: "manager" })).rejects.toMatchObject({ code: "failed_precondition" });
-    expect(repository.updateForCompany).not.toHaveBeenCalled();
-    expect(shipmentService.update).not.toHaveBeenCalled();
-  });
-
-  it("takes the day sent back as stored for no change, and never copies it onto the houses", async () => {
-    const day = addDays(businessDay(new Date()), -2);
-    repository.getByIdForCompany.mockResolvedValue(record({ warehouseReceivedDate: day }) as never);
-    await save({ warehouseReceivedDate: day, hub: "Prague (CZPRG)" }, user);
-    expect(repository.updateForCompany.mock.calls[0]![2]).not.toHaveProperty("warehouseReceivedDate");
-    for (const call of vi.mocked(shipmentService.update).mock.calls) expect(call[2]).toEqual({ hub: "Prague (CZPRG)" });
+  it("keeps no Warehouse Received of its own: each house's is set at its own gate, and none is copied onto the houses", () => {
+    expect(getTableColumns(masterJobTable)).not.toHaveProperty("warehouseReceivedDate");
+    expect(MASTER_JOB_SYNCED_FIELDS).not.toContain("warehouseReceivedDate");
   });
 
   it("checks every house on its own, before a caller writes anything", async () => {

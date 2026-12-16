@@ -42,7 +42,6 @@ export const masterJobTable = pgTable(
     actualDeparture: date("actual_departure", { mode: "string" }),
     actualArrival: date("actual_arrival", { mode: "string" }),
     etaWarehouse: date("eta_warehouse", { mode: "string" }),
-    warehouseReceivedDate: date("warehouse_received_date", { mode: "string" }),
     // Booked equipment as read from the booking confirmation, e.g. "2 x 40' HC, 1 x 20' GP".
     // The container list itself needs numbers, which come later with the MBL.
     equipment: text("equipment").notNull().default(""),

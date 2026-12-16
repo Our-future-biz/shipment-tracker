@@ -1,0 +1,1 @@
+ALTER TABLE "master_job" DROP COLUMN "warehouse_received_date";
