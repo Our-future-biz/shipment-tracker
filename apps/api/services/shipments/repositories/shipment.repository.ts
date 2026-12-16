@@ -438,11 +438,12 @@ export function sailingMatch(sailing: string | undefined): SQL | undefined {
 /**
  * What the Due in list reads, by the two dates a shipment carries (written back by the
  * warehouse Gate Log). "in" holds the ones not yet received whose ETA Warehouse/HUB is less
- * than 7 days away (or passed).
+ * than 7 days away (or passed), and not cancelled: no cargo comes on a cancelled job.
  */
 const WAREHOUSE_PREDICATES = {
   in: sql`${shipmentTable.warehouseReceivedDate} IS NULL
     AND ${shipmentTable.warehouseReleasedDate} IS NULL
+    AND ${NOT_CANCELLED}
     AND ${shipmentTable.etaWarehouse} IS NOT NULL
     AND ${shipmentTable.etaWarehouse} < ${TODAY} + 7`,
 } as const;
@@ -1014,9 +1015,9 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
   }
 
   /**
-   * The jobs due at the warehouse: not received, not released, ETA Warehouse/HUB set and less than 7 days
-   * away or passed (the plain list's "in" rule, on the Prague business day), earliest first (a total order, so
-   * pages of it do not overlap).
+   * The jobs due at the warehouse: not received, not released, not cancelled, ETA Warehouse/HUB set and less
+   * than 7 days away or passed (on the Prague business day), earliest first (a total order, so pages of it do
+   * not overlap).
    */
   async dueInForCompany(companyId: string, limit: number, offset = 0): Promise<ShipmentRecord[]> {
     return this.db

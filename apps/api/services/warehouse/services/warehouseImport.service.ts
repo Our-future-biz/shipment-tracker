@@ -28,7 +28,7 @@ import { EXCEPTION_GATE } from "./osd";
 import { isManager, userName } from "./users";
 import { syncStockForMovement } from "./warehouseStockSync";
 import { copiedCargo, copiedDangerous, importedDangerous, refreshedDangerous } from "./copiedCargo";
-import { carriedReceivedDay, importRefusal } from "./switchOver";
+import { carriedReceivedDay, importRefusal } from "./importRules";
 import { pragueDayStart } from "./storage";
 import { COPIED_FIELD_LABELS, followKeeps } from "./shipmentCopy";
 import { tripFiguresOf } from "./tripSource";
@@ -157,7 +157,7 @@ export function linkedRecord(companyId: string, task: Pick<WarehouseTaskRecord, 
     by,
     detail: `${g.handling} · ${g.operationType} · ${g.customsMode}`,
   };
-  // Cargo the live Warehouse already received comes in with that day (Owl Council 2, M6 / T5: it came
+  // Cargo the shipment already has as received comes in with that day (Owl Council 2, M6 / T5: it came
   // in as Expected, and the Warehouse's own receipt then wrote a new received date over the shipment's).
   // Outbound cargo: the day is its "Received in warehouse" - its free time runs from it, and a count
   // on the phone keeps it. Inbound cargo: the day is its gate-in, so the receipt still to be counted
@@ -248,8 +248,8 @@ class WarehouseImportService {
 
   /**
    * Adds one shipment to the warehouse (the "Add" of one job): read from Shipments as the caller, which
-   * answers not_found unless it is the caller's company's. Cargo the warehouse already released is not
-   * brought in (Owl Council 2, M6 / T5); one already a position keeps it. `created` false: it was in
+   * answers not_found unless it is the caller's company's. A cancelled shipment, or cargo the warehouse
+   * already released, is not brought in (importRules); one already a position keeps it. `created` false: it was in
    * the warehouse already, and its position is answered.
    */
   async createForShipment(companyId: string, userId: string, shipmentId: string): Promise<{ task: WarehouseTaskItem; created: boolean }> {
@@ -278,7 +278,7 @@ class WarehouseImportService {
         results.push({ ...base, outcome: "failed", reason: reasonOf(f.error) });
         continue;
       }
-      // Cargo the warehouse already released is not brought in (M6 / T5); one already a position keeps it.
+      // A cancelled shipment, or cargo the warehouse already released, is not brought in (importRules); one already a position keeps it.
       const refusal = importRefusal(f.shipment);
       if (refusal && !(await warehouseTaskRepository.findLiveForShipment(companyId, shipmentId))) {
         results.push({ ...base, jobNumber: f.shipment.jobNumber ?? "", outcome: "failed", reason: refusal });

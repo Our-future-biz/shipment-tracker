@@ -137,7 +137,7 @@ export const REMEASURE_ATTENTION_HOURS = 24;
 export const REMEASURE_ATTENTION_AIR_OFFICE_HOURS = 4;
 /**
  * A19 (X4): a remeasurement Warehouse informed about that differs from the shipment is a
- * warning to check Cargo Details by hand for this many calendar days after it was informed, unless Cargo Details - as the shipment shows them,
+ * warning to accept or check its lines in Cargo Details for this many calendar days after it was informed, unless Cargo Details - as the shipment shows them,
  * the way the Alerts tab judges it (lib/remeasureMatch) - come to match it first.
  */
 export const REMEASURE_WAREHOUSE_DAYS = 7;

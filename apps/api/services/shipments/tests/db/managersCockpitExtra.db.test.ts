@@ -252,14 +252,14 @@ describe("the step 2 signals, read from the database", () => {
     expect(out.byJob.get(busy.id)!.map((s) => s.text)).toEqual([
       "Dangerous goods: no MSDS, no Dangerous Goods Declaration · Closing on Fri 20.11.",
       "Document change waiting for approval since 13.11. 09:00",
-      "Remeasured in Warehouse: check Cargo Details by hand · informed 17.11. 09:00",
+      "Remeasured in Warehouse: accept or check its lines in Cargo Details · informed 17.11. 09:00",
       "Status unchanged since 05.11.",
       `Master Job ${consol.mczNumber}: Closing on Fri 20.11. · SI not confirmed, BoL draft not approved, cargo not received`,
     ]);
     expect(out.masterJobRows.map((r) => [r.id, r.number, r.customer, r.signals.map((s) => s.text)])).toEqual([[empty.id, empty.mczNumber, "Globex Ltd", ["No shipment linked · ETD on Sat 21.11."]]]);
   });
 
-  it("reads a remeasurement from Warehouse as a warning to check Cargo Details by hand, until the shipment as it shows matches it (X4, Y4)", async () => {
+  it("reads a remeasurement from Warehouse as a warning to accept or check its lines in Cargo Details, until the shipment as it shows matches it (X4, Y4)", async () => {
     const companyId = randomUUID();
     const differs = await newJob(companyId, { pcs: "10", totalWeightTons: "1.0000", totalVolumeCbm: "5.0000" });
     // Cargo Details saves lines, not Pcs or Total Weight - and a job made from a quote never stores a Pcs.
@@ -281,7 +281,7 @@ describe("the step 2 signals, read from the database", () => {
       });
     }
     const out = await extraSignals([differs, lines, stale], { companyId, now: NOW, today: TODAY, holidays: [] });
-    const warning = [["Remeasured in Warehouse: check Cargo Details by hand · informed 16.11. 09:00", false]];
+    const warning = [["Remeasured in Warehouse: accept or check its lines in Cargo Details · informed 16.11. 09:00", false]];
     expect(out.notKnown).toEqual([]);
     expect(out.byJob.get(differs.id)!.map((s) => [s.text, s.urgent])).toEqual(warning);
     // The lines say what the warehouse measured: nothing left to check.

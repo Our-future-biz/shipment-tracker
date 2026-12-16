@@ -17,6 +17,8 @@ const FIELD_TITLES: ReadonlyMap<string, string> = (() => {
     if (col.apiField) titles.set(col.apiField, col.title);
     titles.set(col.key, col.title);
   }
+  // Kept on the job but in no column: what Document Reading read off its House B/L.
+  titles.set("houseBlFigures", "House B/L figures");
   return titles;
 })();
 

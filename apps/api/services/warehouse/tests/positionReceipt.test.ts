@@ -148,7 +148,7 @@ describe("receipt of loose import cargo (Q19)", () => {
   });
 
   // Owner's decision (run 5): the typed day reaches the shipment as Warehouse Received, so a release request there is
-  // not refused as "not received in the warehouse yet".
+  // not refused as "the warehouse has not received the cargo yet".
   it("sends a typed Received in warehouse day to the linked shipment; a cleared one is taken back", async () => {
     const { c, id, shipmentId } = await loosePosition();
     const day = pragueDate(new Date());

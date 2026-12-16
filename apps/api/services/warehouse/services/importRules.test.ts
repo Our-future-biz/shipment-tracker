@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { carriedReceivedDay, importRefusal } from "./switchOver";
+import { carriedReceivedDay, importRefusal } from "./importRules";
 
-// Owl Council 2, step 8 (M6 / T2 / T5): the import's rules. Pure; the import itself is tested with
-// the database (tests/switchOver.test.ts).
+// The import's rules. Pure; the import itself is tested with the database (tests/switchOver.test.ts).
 
 describe("bringing a shipment in", () => {
   it("refuses one the warehouse already released, naming the day", () => {
@@ -11,6 +10,13 @@ describe("bringing a shipment in", () => {
     expect(importRefusal({ warehouseReceivedDate: "2026-11-10", warehouseReleasedDate: null })).toBeNull();
     expect(importRefusal({ warehouseReleasedDate: "  " })).toBeNull();
     expect(importRefusal({})).toBeNull();
+  });
+
+  it("refuses a cancelled shipment: no cargo comes to the warehouse on it", () => {
+    expect(importRefusal({ status: "Cancelled Shipment" })).toBe("The shipment is cancelled — there is no cargo to bring in");
+    expect(importRefusal({ status: " Cancelled Shipment ", warehouseReceivedDate: "2026-11-10" })).toBe("The shipment is cancelled — there is no cargo to bring in");
+    expect(importRefusal({ status: "Booked" })).toBeNull();
+    expect(importRefusal({ status: null })).toBeNull();
   });
 
   it("carries the day the warehouse received it, when it has a real one", () => {

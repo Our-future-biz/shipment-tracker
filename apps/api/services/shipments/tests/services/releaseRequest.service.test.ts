@@ -146,7 +146,7 @@ describe("asking a manager to release", () => {
     shipments.getByIdForCompany.mockResolvedValue(shipment({ warehouseReleasedDate: "2026-11-17" }));
     await expect(requests.ask(user, SHIPMENT, { what: "warehouse", reason: "Truck is waiting" })).rejects.toThrow("Warehouse Released is already set (2026-11-17)");
     shipments.getByIdForCompany.mockResolvedValue(shipment({ warehouseReceivedDate: null }));
-    await expect(requests.ask(user, SHIPMENT, { what: "warehouse", reason: "Truck is waiting" })).rejects.toThrow("not received in the warehouse yet");
+    await expect(requests.ask(user, SHIPMENT, { what: "warehouse", reason: "Truck is waiting" })).rejects.toThrow("The warehouse has not received the cargo yet");
     expect(service.prepaymentRefusal).not.toHaveBeenCalled();
     expect(repo.create).not.toHaveBeenCalled();
   });
@@ -345,7 +345,7 @@ describe("answering a request", () => {
     });
     repo.get.mockResolvedValue(request({ what: "warehouse" }));
     shipments.getByIdForCompany.mockResolvedValue(shipment({ warehouseReceivedDate: null }));
-    await expect(requests.decide(manager, ID, { approve: true, comment: "It is fine" }, NOW)).rejects.toThrow("The cargo was not received in the warehouse yet: fill in Warehouse Received first: reject the request instead");
+    await expect(requests.decide(manager, ID, { approve: true, comment: "It is fine" }, NOW)).rejects.toThrow("The warehouse has not received the cargo yet: reject the request instead");
     shipments.getByIdForCompany.mockResolvedValue(null);
     await expect(requests.decide(manager, ID, { approve: true, comment: "It is fine" }, NOW)).rejects.toMatchObject({ code: "not_found" });
     expect(repo.answer).not.toHaveBeenCalled();

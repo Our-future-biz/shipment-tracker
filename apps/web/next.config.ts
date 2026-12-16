@@ -44,13 +44,15 @@ const nextConfig: NextConfig = {
     optimizePackageImports: ["@phosphor-icons/react"],
   },
   // The old Warehouse addresses. Redirects run before any page matches, so /warehouse/in (the plain
-  // Warehouse's old page) is never taken for a position's [taskId]. An old /warehouse/<shipmentId>
-  // link is told apart from a position's only by its id: that page (app/warehouse/[taskId]) does it.
+  // Warehouse's old page) is never taken for a position's [taskId], and its job pages
+  // (/warehouse/in/<shipmentId>) open the job in Warehouse. An old /warehouse/<shipmentId> link is
+  // told apart from a position's only by its id: that page (app/warehouse/[taskId]) does it.
   async redirects() {
     return [
       { source: "/warehouse-concept", destination: "/warehouse", permanent: true },
       { source: "/warehouse-concept/:path*", destination: "/warehouse/:path*", permanent: true },
       { source: "/warehouse/:old(in|stock|out)", destination: "/warehouse", permanent: true },
+      { source: "/warehouse/:old(in|stock|out)/:id", destination: "/warehouse/shipment/:id", permanent: true },
     ];
   },
   async headers() {

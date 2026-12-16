@@ -1,5 +1,5 @@
 import type { GateEvent } from "../schemas/gateMovement.schema";
-import { CARRIED_OVER_EVENT } from "./switchOver";
+import { CARRIED_OVER_EVENT } from "./importRules";
 import { takeBackSettledEvent } from "./voidTakeBack";
 
 /**

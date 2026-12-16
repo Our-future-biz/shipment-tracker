@@ -79,7 +79,7 @@ describe("nothingToRelease", () => {
 
   it("refuses Warehouse Released already set, and cargo never received: no manager's reason gets past that", () => {
     expect(nothingToRelease({ ...held, warehouseReleasedDate: "2026-11-17" }, "warehouse")).toBe("Warehouse Released is already set (2026-11-17)");
-    expect(nothingToRelease({ ...held, warehouseReceivedDate: null }, "warehouse")).toBe("The cargo was not received in the warehouse yet: fill in Warehouse Received first");
+    expect(nothingToRelease({ ...held, warehouseReceivedDate: null }, "warehouse")).toBe("The warehouse has not received the cargo yet");
     expect(nothingToRelease({ ...held, warehouseReceivedDate: null }, "house_bol")).toBeNull();
   });
 });

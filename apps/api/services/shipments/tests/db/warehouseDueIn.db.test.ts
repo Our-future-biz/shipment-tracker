@@ -6,11 +6,12 @@ vi.mock("~encore/clients", () => ({ auth: {}, customers: {}, invoicing: {}, quot
 vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
 
 import { db } from "../../db/db";
+import { CANCELLED_STATUS } from "../../lib/fieldDefaults";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { warehouseDueIn } from "../../services/warehouseDueIn.service";
 
-// The jobs due at the warehouse, against the shipments database: not received, not released, ETA Warehouse set and
-// less than 7 days from the Prague day (or passed). Runs only under the Encore test runner
+// The jobs due at the warehouse, against the shipments database: not received, not released, not cancelled, ETA
+// Warehouse set and less than 7 days from the Prague day (or passed). Runs only under the Encore test runner
 // (SHIPMENTS_DB_TESTS=1, services/shipments/tests/db).
 
 let jobs = 0;
@@ -53,6 +54,13 @@ describe("the jobs due at the warehouse", () => {
     await newShipment(company, {});
     await newShipment(company, { etaWarehouse: await pragueDay(1), deletedAt: new Date() });
     await newShipment(other, { etaWarehouse: await pragueDay(1) });
+    expect(await idsOf(company)).toEqual([due]);
+  });
+
+  it("leaves out a cancelled job: nothing comes to the warehouse on it", async () => {
+    const company = randomUUID();
+    const due = await newShipment(company, { etaWarehouse: await pragueDay(1) });
+    await newShipment(company, { etaWarehouse: await pragueDay(1), status: CANCELLED_STATUS, cancelReason: "Customer withdrew" });
     expect(await idsOf(company)).toEqual([due]);
   });
 

@@ -56,13 +56,15 @@ export function goChecklist(f: GoFacts): GoChecklist {
 
   const agreed = f.contractLists.filter((c) => c.binding);
   const notAgreed = f.contractLists.filter((c) => !c.binding).map((c) => `${c.name}: no version valid today`);
-  // A customer without a list of its own is priced from the Standard list, so none is a warning, not a stop.
+  // The go waits for at least one customer on prices agreed with it; the others are priced from the Standard
+  // list while one is valid, else by hand.
+  const othersPriced = f.standardSell ? "customers are priced from the Standard list" : "with no Standard list valid either, every customer is priced by hand (Agreed price)";
   items.push(
     item(
       "customers",
       "Customers' prices agreed",
-      !f.contractLists.length ? "warn" : notAgreed.length ? "warn" : "ok",
-      f.contractLists.length ? `${agreed.length} of ${f.contractLists.length} customer FTL price lists valid today.` : "No customer has an FTL price list of its own: customers are priced from the Standard list.",
+      agreed.length ? "ok" : "todo",
+      agreed.length ? `${agreed.length} of ${f.contractLists.length} customer FTL price lists valid today.` : `No customer has an FTL price list of its own valid today: ${othersPriced}.`,
       TARIFFS,
       notAgreed,
     ),
@@ -107,7 +109,7 @@ export function goChecklist(f: GoFacts): GoChecklist {
   items.push(
     f.adrAdviser
       ? item("adr", "ADR safety adviser", "ok", "Named: ADR orders can go out with the ADR document.", SETTINGS)
-      : item("adr", "ADR safety adviser", "warn", "Not named: no ADR order can be sent. Dangerous goods go FTL only (D28).", SETTINGS),
+      : item("adr", "ADR safety adviser", "warn", "Not named: no ADR order can be sent. Fine while no dangerous goods are carried (D28).", SETTINGS),
   );
 
   items.push(

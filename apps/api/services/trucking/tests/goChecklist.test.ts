@@ -56,14 +56,27 @@ describe("ready for the go", () => {
     expect(goChecklist(ready({ fuelByIndex: false })).items.some((i) => i.key === "fuel")).toBe(false);
   });
 
-  it("counts the customers' lists valid today, and warns of a Standard list, buy prices or an Insurance line missing or set", () => {
+  it("is ready on one customer's own list valid today, and holds the go while no customer has one", () => {
     const f = ready({ contractLists: [{ name: "Alza FTL", binding: true }, { name: "Bosch FTL", binding: false }] });
-    expect(stateOf(f, "customers")).toMatchObject({ state: "warn", lines: ["Bosch FTL: no version valid today"] });
-    expect(stateOf(ready({ contractLists: [] }), "customers").state).toBe("warn");
+    expect(stateOf(f, "customers")).toMatchObject({ state: "ok", detail: "1 of 2 customer FTL price lists valid today.", lines: ["Bosch FTL: no version valid today"] });
+    expect(stateOf(ready({ contractLists: [{ name: "Alza FTL", binding: true }] }), "customers").state).toBe("ok");
+    expect(stateOf(ready({ contractLists: [{ name: "Bosch FTL", binding: false }] }), "customers")).toMatchObject({ state: "todo", lines: ["Bosch FTL: no version valid today"] });
+    expect(stateOf(ready({ contractLists: [] }), "customers").state).toBe("todo");
+    expect(goChecklist(ready({ contractLists: [] })).ready).toBe(false);
+  });
+
+  it("says customers without their own list are priced from the Standard list only while one is valid", () => {
+    expect(stateOf(ready({ contractLists: [] }), "customers").detail).toMatch(/priced from the Standard list/);
+    const noStandard = stateOf(ready({ contractLists: [], standardSell: false }), "customers").detail;
+    expect(noStandard).not.toMatch(/priced from the Standard list/);
+    expect(noStandard).toMatch(/by hand/);
+  });
+
+  it("warns of a Standard list, buy prices or an Insurance line missing or set", () => {
     expect(stateOf(ready({ standardSell: false }), "standard").state).toBe("warn");
     expect(stateOf(ready({ buyLists: 0 }), "buy").state).toBe("warn");
     expect(stateOf(ready({ insuranceLists: ["Alza FTL"] }), "insurance")).toMatchObject({ state: "warn", lines: ["Alza FTL"] });
-    expect(stateOf(ready({ adrAdviser: false }), "adr").state).toBe("warn");
+    expect(stateOf(ready({ adrAdviser: false }), "adr")).toMatchObject({ state: "warn", detail: "Not named: no ADR order can be sent. Fine while no dangerous goods are carried (D28)." });
     expect(stateOf(ready({ emailConfigured: false }), "email").state).toBe("warn");
     // Only "todo" holds the go.
     expect(goChecklist(ready({ standardSell: false, buyLists: 0, adrAdviser: false, emailConfigured: false })).ready).toBe(true);

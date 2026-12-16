@@ -91,7 +91,7 @@ export function nothingToRelease(
 ): string | null {
   if (what === "house_bol") return shipment.houseBolRelease.trim() ? `The House BoL was already released (${shipment.houseBolRelease.trim()})` : null;
   if ((shipment.warehouseReleasedDate ?? "").trim()) return `Warehouse Released is already set (${shipment.warehouseReleasedDate})`;
-  return (shipment.warehouseReceivedDate ?? "").trim() ? null : "The cargo was not received in the warehouse yet: fill in Warehouse Received first";
+  return (shipment.warehouseReceivedDate ?? "").trim() ? null : "The warehouse has not received the cargo yet";
 }
 
 /**

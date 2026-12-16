@@ -760,17 +760,17 @@ describe("A19: the warehouse's remeasurement", () => {
   describe("from Warehouse (X4)", () => {
     const fromWarehouse = (wall: string, matchesCargoDetails = false) => ({ at: at(wall), verdict: "differs" as const, matchesCargoDetails });
 
-    it("is ATTENTION to check Cargo Details by hand after the same wait - never URGENT, however long", () => {
-      expect(REMEASURED_IN_WAREHOUSE).toBe("Remeasured in Warehouse: check Cargo Details by hand");
+    it("is ATTENTION to accept or check the lines in Cargo Details after the same wait - never URGENT, however long", () => {
+      expect(REMEASURED_IN_WAREHOUSE).toBe("Remeasured in Warehouse: accept or check its lines in Cargo Details");
       expect(told(fact({ informed: fromWarehouse("2026-11-17 10:00") }))).toEqual([
-        { rank: 38, text: "Remeasured in Warehouse: check Cargo Details by hand · informed 17.11. 10:00", urgent: false, area: "details", kind: "remeasurement" },
+        { rank: 38, text: "Remeasured in Warehouse: accept or check its lines in Cargo Details · informed 17.11. 10:00", urgent: false, area: "details", kind: "remeasurement" },
       ]);
       expect(told(fact({ informed: fromWarehouse("2026-11-17 10:00") }), {}, minutes(NOW, -1))).toEqual([]);
       // 48 hours on: still a warning.
-      expect(tags(told(fact({ informed: fromWarehouse("2026-11-14 10:00") })))).toEqual([["Remeasured in Warehouse: check Cargo Details by hand · informed 14.11. 10:00", false]]);
+      expect(tags(told(fact({ informed: fromWarehouse("2026-11-14 10:00") })))).toEqual([["Remeasured in Warehouse: accept or check its lines in Cargo Details · informed 14.11. 10:00", false]]);
       // By air with the Closing tomorrow: still a warning - nothing on Cargo Details can clear it but the figures.
       expect(tags(told(fact({ informed: fromWarehouse("2026-11-16 09:00") }), { freightMode: "Air Freight", tradeDirection: "Export", closingDate: day(1) }))).toEqual([
-        ["Remeasured in Warehouse: check Cargo Details by hand · informed 16.11. 09:00", false],
+        ["Remeasured in Warehouse: accept or check its lines in Cargo Details · informed 16.11. 09:00", false],
       ]);
     });
 
@@ -796,7 +796,7 @@ describe("A19: the warehouse's remeasurement", () => {
 
   it("counts an acceptance only for the remeasurement it accepted: a later one that differs waits again", () => {
     const f = fact({ informed: differs("2026-11-16 10:00"), acceptedAt: at("2026-11-13 10:00"), costsCheckedAt: at("2026-11-13 11:00") });
-    expect(tags(told(f))).toEqual([["Remeasured in Warehouse: check Cargo Details by hand · informed 16.11. 10:00", false]]);
+    expect(tags(told(f))).toEqual([["Remeasured in Warehouse: accept or check its lines in Cargo Details · informed 16.11. 10:00", false]]);
     // Accepted at the very moment it was informed counts as accepted.
     expect(told(fact({ informed: differs("2026-11-16 10:00"), acceptedAt: at("2026-11-16 10:00"), costsCheckedAt: at("2026-11-16 10:05") }))).toEqual([]);
   });
@@ -809,12 +809,12 @@ describe("A19: the warehouse's remeasurement", () => {
     const informedAgain = (remeasured: typeof L) =>
       fact({ informed: { ...differs("2026-11-16 10:00"), remeasured }, acceptedAt: at("2026-11-15 10:00"), acceptedFigures: L, costsCheckedAt: at("2026-11-15 11:00") });
     expect(told(informedAgain(L))).toEqual([]);
-    expect(tags(told(informedAgain({ ...L, weightKg: 260 })))).toEqual([["Remeasured in Warehouse: check Cargo Details by hand · informed 16.11. 10:00", false]]);
+    expect(tags(told(informedAgain({ ...L, weightKg: 260 })))).toEqual([["Remeasured in Warehouse: accept or check its lines in Cargo Details · informed 16.11. 10:00", false]]);
     // Nothing known of what the acceptance took (an older reader): as before, only an acceptance after it counts.
     expect(tags(told(fact({ informed: { ...differs("2026-11-16 10:00"), remeasured: L }, acceptedAt: at("2026-11-15 10:00"), costsCheckedAt: at("2026-11-15 11:00") })))).toEqual([
-      ["Remeasured in Warehouse: check Cargo Details by hand · informed 16.11. 10:00", false],
+      ["Remeasured in Warehouse: accept or check its lines in Cargo Details · informed 16.11. 10:00", false],
     ]);
-    // From Warehouse alike: the figures it told were accepted, nothing to check by hand.
+    // From Warehouse alike: the figures it told were accepted, nothing left to check.
     const fromWarehouse = fact({ informed: { ...differs("2026-11-16 10:00"), remeasured: L }, acceptedAt: at("2026-11-15 10:00"), acceptedFigures: L, costsCheckedAt: at("2026-11-15 11:00") });
     expect(remeasureOpen(fromWarehouse, NOW)).toBe(false);
     expect(told(fromWarehouse)).toEqual([]);

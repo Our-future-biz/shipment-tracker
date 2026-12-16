@@ -8,6 +8,7 @@ describe("next.config redirects", () => {
         { source: "/warehouse-concept", destination: "/warehouse", permanent: true },
         { source: "/warehouse-concept/:path*", destination: "/warehouse/:path*", permanent: true },
         { source: "/warehouse/:old(in|stock|out)", destination: "/warehouse", permanent: true },
+        { source: "/warehouse/:old(in|stock|out)/:id", destination: "/warehouse/shipment/:id", permanent: true },
       ]),
     );
   });
@@ -18,5 +19,6 @@ describe("next.config redirects", () => {
     expect(at("/warehouse-concept")).toBeGreaterThanOrEqual(0);
     expect(at("/warehouse-concept")).toBeLessThan(at("/warehouse-concept/:path*"));
     expect(at("/warehouse-concept/:path*")).toBeLessThan(at("/warehouse/:old(in|stock|out)"));
+    expect(at("/warehouse/:old(in|stock|out)")).toBeLessThan(at("/warehouse/:old(in|stock|out)/:id"));
   });
 });

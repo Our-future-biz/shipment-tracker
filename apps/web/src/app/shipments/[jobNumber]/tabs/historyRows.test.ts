@@ -60,6 +60,8 @@ describe("a job's history", () => {
     expect(historyLabel(entry({ field: "cargoDimensions" }))).toBe("Dimensions");
     expect(historyLabel(entry({ field: "commercialInvoices" }))).toBe("Commercial invoices");
     expect(historyLabel(entry({ field: "pickupSiteNote" }))).toBe("Pickup site note");
+    // kept on the job, in no column: Document Reading's figures of its House B/L
+    expect(historyLabel(entry({ field: "houseBlFigures" }))).toBe("House B/L figures");
   });
 
   it("rounds a figure nobody typed to three decimals, in a list and alone (x5)", () => {

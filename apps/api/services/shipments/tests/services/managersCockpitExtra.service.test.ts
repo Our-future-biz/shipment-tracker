@@ -189,7 +189,7 @@ describe("the reads of the cockpit's step 2 signals", () => {
       "Customs Office change waiting for approval since 13.11. 11:00",
       "Status unchanged since 02.11.",
     ]);
-    expect(texts(out.byJob.get("c"))).toEqual(["Import Instructions from the customer not answered since 13.11. 14:00", "Remeasured in Warehouse: check Cargo Details by hand · informed 16.11. 10:00"]);
+    expect(texts(out.byJob.get("c"))).toEqual(["Import Instructions from the customer not answered since 13.11. 14:00", "Remeasured in Warehouse: accept or check its lines in Cargo Details · informed 16.11. 10:00"]);
     expect(texts(out.byJob.get("d"))).toEqual(["Under Customs Clearance since 10.11."]);
     for (const signals of out.byJob.values()) {
       for (const s of signals) expect(s).toMatchObject({ kind: expect.any(String), area: expect.any(String), rank: expect.any(Number), urgent: expect.any(Boolean) });
@@ -236,7 +236,7 @@ describe("the reads of the cockpit's step 2 signals", () => {
     );
     const out = await extraSignals([job("same"), job("other")], CTX);
     expect(out.byJob.get("same")).toBeUndefined();
-    expect(texts(out.byJob.get("other"))).toEqual(["Remeasured in Warehouse: check Cargo Details by hand · informed 13.11. 10:00"]);
+    expect(texts(out.byJob.get("other"))).toEqual(["Remeasured in Warehouse: accept or check its lines in Cargo Details · informed 13.11. 10:00"]);
   });
 
   // A Sea Full Load job with no volume typed, the warehouse measured 20 m³: charged per container,
@@ -262,9 +262,9 @@ describe("the reads of the cockpit's step 2 signals", () => {
       CTX,
     );
     expect(out.byJob.get("full")).toBeUndefined();
-    expect(texts(out.byJob.get("lcl"))).toEqual(["Remeasured in Warehouse: check Cargo Details by hand · informed 13.11. 10:00"]);
-    expect(texts(out.byJob.get("kept"))).toEqual(["Remeasured in Warehouse: check Cargo Details by hand · informed 13.11. 10:00"]);
-    expect(texts(out.byJob.get("unread"))).toEqual(["Remeasured in Warehouse: check Cargo Details by hand · informed 13.11. 10:00"]);
+    expect(texts(out.byJob.get("lcl"))).toEqual(["Remeasured in Warehouse: accept or check its lines in Cargo Details · informed 13.11. 10:00"]);
+    expect(texts(out.byJob.get("kept"))).toEqual(["Remeasured in Warehouse: accept or check its lines in Cargo Details · informed 13.11. 10:00"]);
+    expect(texts(out.byJob.get("unread"))).toEqual(["Remeasured in Warehouse: accept or check its lines in Cargo Details · informed 13.11. 10:00"]);
   });
 
   it("jobChargeOf: the job's charge only when the row carries its Load Type", () => {
@@ -278,7 +278,7 @@ describe("the reads of the cockpit's step 2 signals", () => {
   describe("a remeasurement from Warehouse (X4, Y4)", () => {
     const fromWarehouse = (weightKg: number) => JSON.stringify({ colli: 10, weightKg, volumeCbm: 5, comparedWith: "declared", source: "warehouse" });
     const old = JSON.stringify({ colli: 10, weightKg: 1000, volumeCbm: 5 });
-    const WARNING = { rank: 38, text: "Remeasured in Warehouse: check Cargo Details by hand · informed 16.11. 10:00", urgent: false, area: "details", kind: "remeasurement" };
+    const WARNING = { rank: 38, text: "Remeasured in Warehouse: accept or check its lines in Cargo Details · informed 16.11. 10:00", urgent: false, area: "details", kind: "remeasurement" };
     const stored = { pcs: "10", totalWeightTons: "1.0000", totalVolumeCbm: "5.0000" };
     // 10 pieces of 120 kg, 100 × 100 × 50 cm: 1,200 kg and 5 m³ - what the warehouse remeasured.
     const line = (shipmentId: string, over = {}) => ({ shipmentId, pieces: "10", lengthCm: "100", widthCm: "100", heightCm: "50", weightPerPcKg: "120", volumePerPcM3: "", ...over });

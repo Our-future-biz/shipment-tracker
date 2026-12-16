@@ -672,8 +672,8 @@ export function importInstructionSignals(job: Pick<ExtraJob, "estimatedArrival" 
 
 // ─── A19: the warehouse's remeasurement ────────────────────────────
 
-/** The text of a remeasurement from Warehouse that differs: Cargo Details are to be checked by hand. */
-export const REMEASURED_IN_WAREHOUSE = "Remeasured in Warehouse: check Cargo Details by hand";
+/** The text of a remeasurement from Warehouse that differs: Cargo Details show its lines, to accept or check. */
+export const REMEASURED_IN_WAREHOUSE = "Remeasured in Warehouse: accept or check its lines in Cargo Details";
 
 /**
  * Whether the latest acceptance settles the latest Inform Operations: it was made at or after it, or
@@ -691,8 +691,8 @@ export function informedAccepted(fact: Pick<RemeasureFact, "informed" | "accepte
 }
 
 /**
- * Whether the latest remeasurement is one from Warehouse that still asks for Cargo Details
- * to be checked by hand, whatever they say now: it differs from the shipment, nobody accepted it
+ * Whether the latest remeasurement is one from Warehouse that still asks for its lines to be accepted
+ * or checked in Cargo Details, whatever they say now: it differs from the shipment, nobody accepted it
  * (informedAccepted), and it was informed less than REMEASURE_WAREHOUSE_DAYS calendar days
  * ago. Only then does it matter whether Cargo Details match it now (`matchesCargoDetails`), so only
  * for such a job does services/managersCockpitExtra.service read the Cargo Details rows.
@@ -708,7 +708,7 @@ export function remeasureOpen(fact: Pick<RemeasureFact, "informed" | "acceptedAt
  * The warehouse remeasured the cargo (lib/remeasureNotice, lib/remeasureAccept):
  *  - its last Inform Operations differs from the shipment and nobody has accepted it since - nor
  *    before, of the same figures (informedAccepted): ATTENTION "Remeasured in Warehouse:
- *    check Cargo Details by hand" after 24 hours (by air after 4 office hours), never URGENT, until
+ *    accept or check its lines in Cargo Details" after 24 hours (by air after 4 office hours), never URGENT, until
  *    Cargo Details match the informed figures or REMEASURE_WAREHOUSE_DAYS days have passed since it
  *    was informed;
  *  - it was accepted and Costs Breakdown's quantities were not marked checked for longer than a
