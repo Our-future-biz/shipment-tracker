@@ -37,7 +37,7 @@
 - Commits:
   - use `git commit -F <file>`, with a message ending in `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`;
   - author e-mail `68337429+mojzisko@users.noreply.github.com` (already configured);
-  - no Groupon or Jira mentions anywhere.
+  - text in the repo and in commits is only about this app.
 - After an endpoint, table, subscription or cron change, run `pnpm inventory` and commit `engineering_basics/inventory.md`.
 - A new DB test folder goes into `test:db` in `apps/api/package.json`, otherwise `lib/tests/testDbScript.test.ts` fails.
 - After fixing a web lint violation that `apps/web/eslint-suppressions.json` lists, run `pnpm --filter web lint:prune`.
