@@ -294,6 +294,8 @@ export interface ShipmentItem extends ShipmentStep6Fields {
   warehouseReceivedDate: string | null;
   warehouseReleasedDate: string | null;
   warehouseReference: string;
+  /** The Colli, kg and m³ of the shipment's own House B/L as Document Reading read them (JSON); "" until read. */
+  houseBlFigures: string;
   warehouseTruck: string;
   plateNumber: string;
   /** The License Plates entered in the Pick-up tab (kept by the warehouse service), comma-separated; read-only here. */

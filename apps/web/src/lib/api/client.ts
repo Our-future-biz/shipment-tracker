@@ -3580,6 +3580,7 @@ export namespace shipments {
             this.shipmentHandOverJobs = this.shipmentHandOverJobs.bind(this)
             this.shipmentHandledByCount = this.shipmentHandledByCount.bind(this)
             this.shipmentHistory = this.shipmentHistory.bind(this)
+            this.shipmentHouseBlFiguresSet = this.shipmentHouseBlFiguresSet.bind(this)
             this.shipmentLinkMasterJob = this.shipmentLinkMasterJob.bind(this)
             this.shipmentLinksNormalize = this.shipmentLinksNormalize.bind(this)
             this.shipmentList = this.shipmentList.bind(this)
@@ -5122,6 +5123,16 @@ export namespace shipments {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/shipments/${encodeURIComponent(shipmentId)}/history`, undefined, {query})
             return await resp.json() as interfaces.ShipmentHistoryPage
+        }
+
+        /**
+         * Document Reading puts the House B/L's Colli, kg and m³ on the shipment whose own House B/L it read. Only for
+         * who may change the shipment's details (Handled By, Holiday Cover, a manager).
+         */
+        public async shipmentHouseBlFiguresSet(id: string, params: controllers.HouseBlFiguresRequest): Promise<controllers.HouseBlFiguresResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("PUT", `/shipments/${encodeURIComponent(id)}/house-bl-figures`, JSON.stringify(params))
+            return await resp.json() as controllers.HouseBlFiguresResponse
         }
 
         /**
@@ -14329,6 +14340,21 @@ export namespace controllers {
          * `shipmentIds` are read from it; more than 1,000 entries are refused, as the list is.
          */
         shown?: { [key: string]: HandOverShownPeople }
+    }
+
+    export interface HouseBlFiguresRequest {
+        /**
+         * The figures as Document Reading writes them (JSON); "" clears them.
+         */
+        value: string
+        /**
+         * The figures the caller read: saved differently meanwhile, nothing is written.
+         */
+        expected: string
+    }
+
+    export interface HouseBlFiguresResponse {
+        houseBlFigures: string
     }
 
     export interface ShipmentHistoryRequest {
@@ -30590,6 +30616,10 @@ export namespace interfaces {
         warehouseReceivedDate: string | null
         warehouseReleasedDate: string | null
         warehouseReference: string
+        /**
+         * The Colli, kg and m³ of the shipment's own House B/L as Document Reading read them (JSON); "" until read.
+         */
+        houseBlFigures: string
         warehouseTruck: string
         plateNumber: string
         /**

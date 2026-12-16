@@ -3,11 +3,8 @@ import { freightKindOf } from "../../_components/taskDefinitions";
 import type { CargoFigures } from "./RemeasureCompare";
 
 // The Colli, weight and volume of the shipment's own House B/L, as Document Reading read it (owner's answer
-// 22 Nov), kept in the warehouse's job section (house_bl_figures) apart from the warehouse's remeasured
-// lines: the Warehouse tab shows them as "Bill Of Lading Details" beside the remeasured figures, never as
-// one of them. Pure.
-
-export const HOUSE_BL_KEY = "house_bl_figures";
+// 22 Nov), kept on the shipment (houseBlFigures) apart from the warehouse's remeasured lines: the Warehouse
+// tab shows them as "Bill Of Lading Details" beside the remeasured figures, never as one of them. Pure.
 
 /** The figures as kept: the House B/L they are of, and when they were read. */
 export interface HouseBlFigures extends CargoFigures {

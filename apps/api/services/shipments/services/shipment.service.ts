@@ -64,6 +64,7 @@ import { billOfLadingKey } from "../../../lib/billOfLading";
 import { deliverShipmentPushes, oweBillingFollow, oweJobNumberPush, owePushes } from "./shipmentPush.service";
 import { assertNoTruckingHold } from "./truckingHold.service";
 import { isUuid } from "../../../lib/uuid";
+import { checkHouseBlFigures } from "../lib/houseBlFigures";
 import { publicFields } from "../lib/rows";
 import { bookedDimensionsFromQuote } from "../lib/bookedDimensions";
 import { jobPortText } from "../lib/jobPorts";
@@ -2273,6 +2274,33 @@ class ShipmentService {
       );
     });
     return (await this.getById(id, actor.companyID))!;
+  }
+
+  /**
+   * Document Reading's House B/L figures on the shipment (C4). `expected`: the figures as the caller read
+   * them - figures saved meanwhile are not written over. An empty value clears them. Who may change the
+   * shipment's details; one history line per change.
+   */
+  async setHouseBlFigures(id: string, actor: { companyID: string; userID: string; role: string }, value: string, expected: string): Promise<string> {
+    if (!isUuid(id)) throw APIError.notFound("Shipment not found");
+    const existing = await shipmentRepository.getByIdForCompany(id, actor.companyID);
+    if (!existing) throw APIError.notFound("Shipment not found");
+    await this.assertMayChangeDetails(existing, actor.userID, actor.role);
+    checkHouseBlFigures(value);
+    await shipmentRepository.writeTurn(id, actor.companyID, async (tx) => {
+      const current = await shipmentRepository.getInTurn(tx, id, actor.companyID);
+      if (!current) throw APIError.notFound("Shipment not found");
+      if (current.houseBlFigures !== expected) {
+        throw APIError.aborted("Changed meanwhile: Bill Of Lading details — someone else saved this. Reload to see the latest and save again.");
+      }
+      if (current.houseBlFigures === value) return;
+      await shipmentRepository.setHouseBlFiguresInTurn(tx, id, actor.companyID, value);
+      await shipmentAuditRepository.create(
+        { companyId: actor.companyID, shipmentId: id, userId: actor.userID, field: "houseBlFigures", oldValue: current.houseBlFigures || null, newValue: value || null },
+        tx,
+      );
+    });
+    return value;
   }
 
   // The shipment's containers and cargo dimension lines as Cargo Details shows them (getById), read

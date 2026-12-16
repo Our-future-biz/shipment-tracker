@@ -5,8 +5,7 @@ import { rowKey } from "@/app/shipments/_lib/rowKey";
 import { Input, Button, AutoComplete, Select, Checkbox, Tooltip } from "antd";
 import { CargoDimensionAdrFields } from "./CargoDimensionAdrFields";
 import { CheckPill, CHECK_PILL_CLASS, type CheckAgainst } from "@/app/shipments/_components/CargoCheck";
-import { useWarehouseSection } from "@/hooks/useWarehouseSection";
-import { HOUSE_BL_KEY, heldToHouseBl, houseBlDeclaredFigures, readHouseBlFigures } from "./warehouse/houseBlFigures";
+import { heldToHouseBl, houseBlDeclaredFigures, readHouseBlFigures } from "./warehouse/houseBlFigures";
 import { ContainerTabs } from "@/app/shipments/_components/ContainerTabs";
 import { PlusOutlined } from "@ant-design/icons";
 import { RowActionsMenu } from "@/app/shipments/_components/RowActionsMenu";
@@ -545,14 +544,9 @@ export function CargoDetailsTab({
   // figures are the whole box's. Nothing declared ("/ —") until a B/L was read. Its Description likewise. A road, air
   // or container-less consolidation has no master's box: checked as before (heldToHouseBl, review of system-23).
   const held = heldToHouseBl(shipment, containers.length);
-  const { data: warehouseJob } = useWarehouseSection(held ? shipment.id : "", "job");
-  const houseBlText = (warehouseJob as Record<string, unknown> | null)?.[HOUSE_BL_KEY];
   const houseBlDeclared = useMemo(
-    () =>
-      held
-        ? houseBlDeclaredFigures(readHouseBlFigures(typeof houseBlText === "string" ? houseBlText : undefined, shipment.houseBolNumber))
-        : null,
-    [held, houseBlText, shipment.houseBolNumber],
+    () => (held ? houseBlDeclaredFigures(readHouseBlFigures(shipment.houseBlFigures, shipment.houseBolNumber)) : null),
+    [held, shipment.houseBlFigures, shipment.houseBolNumber],
   );
 
   // Everything one tab shows: its lines, their totals and how they compare with what the

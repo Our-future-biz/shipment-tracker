@@ -15,6 +15,13 @@
       "when": 1797413923043,
       "tag": "0001_fast_rawhide_kid",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797439680605,
+      "tag": "0002_tiny_venom",
+      "breakpoints": true
     }
   ]
 }

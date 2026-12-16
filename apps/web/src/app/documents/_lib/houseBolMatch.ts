@@ -77,8 +77,8 @@ export function houseBolOnWrite<S>(houseBol: string, lookup: HouseBolLookup<S>):
 
 // ─── The House B/L of the shipment written into (owner's answer 22 Nov) ─────────────────────────
 // When the House B/L read is the shipment's own, the shipment keeps its Colli, Total Weight and Total
-// Volume: the B/L's go to its Warehouse tab as its Bill Of Lading Details (the warehouse's job section,
-// house_bl_figures), shown beside the warehouse's remeasured figures - never one of them. Worked out from the
+// Volume: the B/L's go to its Warehouse tab as its Bill Of Lading Details (the shipment's
+// houseBlFigures), shown beside the warehouse's remeasured figures - never one of them. Worked out from the
 // House B/L the review holds as it is shown and written, never kept in the review's fields: those keep the
 // shipment's values, so a House B/L edited to another sets the figures against them again (review of system-23).
 

@@ -44,7 +44,7 @@ import { SectionCard } from "@/components/SectionCard";
 import { BTN, BTN_PRIMARY, CARD, CARD_BAR, CARD_ICON, CARD_TITLE, HINT, LABEL_TEXT, LINK, REF } from "@/styles/ui";
 import { FieldReviewTable } from "./FieldReviewTable";
 import { HouseBolMatchCard } from "./HouseBolMatchCard";
-import { HOUSE_BL_KEY, readHouseBlFigures } from "@/app/shipments/[jobNumber]/tabs/warehouse/houseBlFigures";
+import { readHouseBlFigures } from "@/app/shipments/[jobNumber]/tabs/warehouse/houseBlFigures";
 import {
   BL_FIGURES,
   HOUSE_BOL,
@@ -1042,13 +1042,12 @@ export function DocumentReadingWorkflow() {
       return false;
     }
     try {
-      const { section } = await api.warehouse.warehouseSectionGet(shipmentId, "job");
-      const saved = (section?.data as Record<string, unknown> | undefined)?.[HOUSE_BL_KEY];
-      const savedText = typeof saved === "string" ? saved : "";
+      const { shipment: current } = await api.shipments.shipmentGet(shipmentId);
+      const savedText = current.houseBlFigures;
       const figures = blFiguresOver(approved, readHouseBlFigures(savedText, houseBol), houseBol);
       const value = JSON.stringify({ houseBol, ...figures, readAt: new Date().toISOString() });
-      await api.warehouse.warehouseSectionPatch(shipmentId, "job", { changes: [{ key: HOUSE_BL_KEY, value, expected: savedText }] });
-      queryClient.invalidateQueries({ queryKey: ["warehouse-section", shipmentId, "job"] });
+      await api.shipments.shipmentHouseBlFiguresSet(shipmentId, { value, expected: savedText });
+      queryClient.invalidateQueries({ queryKey: ["shipments"] });
       toast.success(`The House B/L's Colli, weight and volume are ${jobNumber}'s Bill Of Lading Details in its Warehouse tab.`);
       return true;
     } catch (err) {

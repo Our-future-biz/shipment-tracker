@@ -903,6 +903,14 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       .orderBy(asc(shipmentTable.createdAt), asc(shipmentTable.id));
   }
 
+  /** In the shipment's write turn: its House B/L figures become `value`. */
+  async setHouseBlFiguresInTurn(tx: Tx, id: string, companyId: string, value: string): Promise<void> {
+    await tx
+      .update(shipmentTable)
+      .set({ houseBlFigures: value, updatedAt: new Date() })
+      .where(and(eq(shipmentTable.id, id), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)));
+  }
+
   /** A live shipment as it is inside its write turn: what every write before the turn was taken left. Null when there is none. */
   async getInTurn(tx: Tx, id: string, companyId: string): Promise<ShipmentRecord | null> {
     const [row] = await tx

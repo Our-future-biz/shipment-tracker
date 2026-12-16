@@ -1,0 +1,1 @@
+ALTER TABLE "shipment" ADD COLUMN "house_bl_figures" text DEFAULT '' NOT NULL;
