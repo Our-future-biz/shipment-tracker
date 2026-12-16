@@ -4,22 +4,20 @@ import { and, eq } from "drizzle-orm";
 
 // Test Council S3-04, Shipments' side, against the shipments database: a stamp voided at the Warehouse Concept
 // gate takes back the day it wrote - emptied only while the shipment still holds exactly that day, as the app's
-// own write (the fence still refuses every person's change on a switched job), with a line in the job's history.
+// own write (every person's change of the two dates is refused, on any job), with a line in the job's history.
 // Runs only under `encore test` (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).
-const { switched } = vi.hoisted(() => ({ switched: new Set<string>() }));
 vi.mock("~encore/clients", () => ({
   auth: { usersList: async () => ({ users: [] }) },
   customers: {},
   invoicing: { openInvoiceCount: async () => ({ count: 0 }), _internalPaidSupplierInvoices: async () => ({ invoiceNumbers: [] }), _internalInvoicedShipments: async () => ({ shipmentIds: [] }) },
   quotes: {},
-  // Every job a test names is a position in Warehouse Concept of a switched company.
-  warehouseConcept: { _internalConceptPickupPlates: async () => ({ jobs: [] }), _internalSwitchedJobs: async ({ shipmentIds }: { shipmentIds: string[] }) => ({ shipmentIds: shipmentIds.filter((id) => switched.has(id)) }) },
+  warehouseConcept: { _internalConceptPickupPlates: async () => ({ jobs: [] }) },
 }));
 vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async () => ({ userID: "svc" }) }));
 
 import { db } from "../../db/db";
-import { SWITCHED_JOB } from "../../lib/warehouseFence";
+import { WAREHOUSE_DATES_BY_WAREHOUSE } from "../../lib/shipmentEditRule";
 import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { shipmentService } from "../../services/shipment.service";
@@ -31,7 +29,6 @@ let jobs = 9700;
 const newJob = async (days: { warehouseReceivedDate?: string; warehouseReleasedDate?: string }) => {
   const companyId = randomUUID();
   const [row] = await db.insert(shipmentTable).values({ companyId, jobNumber: `CZTB${jobs++}`, tradeDirection: "Import", freightMode: "Sea Freight", ...days }).returning();
-  switched.add(row!.id);
   return { id: row!.id, companyId, createdAt: row!.createdAt };
 };
 const jobOf = async (id: string) => (await db.select().from(shipmentTable).where(eq(shipmentTable.id, id)))[0]!;
@@ -40,8 +37,8 @@ const historyOf = (id: string, field: string) => db.select().from(shipmentAuditT
 describe("a voided gate stamp takes its day back on the shipment", () => {
   it("empties Warehouse Released only while the shipment still holds the voided stamp's day, with a line in its history", async () => {
     const job = await newJob({ warehouseReceivedDate: "2026-11-20", warehouseReleasedDate: "2026-11-27" });
-    // What "correct it in Shipments" ran into: a person's change is refused on a switched job, a manager's too.
-    await expect(shipmentService.update(job.id, job.companyId, { warehouseReleasedDate: "" }, MANAGER, "manager")).rejects.toMatchObject({ code: "failed_precondition", message: SWITCHED_JOB });
+    // What "correct it in Shipments" ran into: a person's change is refused, a manager's too.
+    await expect(shipmentService.update(job.id, job.companyId, { warehouseReleasedDate: "" }, MANAGER, "manager")).rejects.toMatchObject({ code: "failed_precondition", message: WAREHOUSE_DATES_BY_WAREHOUSE });
     // Another day than the shipment holds (a later stamp set its own meanwhile): it stays.
     await expect(takeBackWarehouseDay(job.companyId, job.id, MANAGER, "released", "2026-11-26")).resolves.toEqual({ takenBack: false, holds: "2026-11-27" });
     expect((await jobOf(job.id)).warehouseReleasedDate).toBe("2026-11-27");

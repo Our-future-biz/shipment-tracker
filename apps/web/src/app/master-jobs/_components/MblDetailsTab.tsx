@@ -41,7 +41,7 @@ import { kgFromTons, tonsFromKg } from "../_lib/mblWeight";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { personShown } from "@/app/shipments/_lib/personNames";
 import { usePeopleNames } from "@/app/shipments/_lib/usePeopleNames";
-import { canChangeShipmentDetails } from "@/lib/shipmentEditRule";
+import { canChangeShipmentDetails, WAREHOUSE_DATES_BY_WAREHOUSE } from "@/lib/shipmentEditRule";
 
 // Load Type is chosen once; the server refuses switching it, so the row stops being editable.
 function LockedLoadType({ value }: { value: string }) {
@@ -289,8 +289,8 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
           ],
           [
             { key: "etaWarehouse", label: "ETA Warehouse/HUB", row: <FieldRow label="ETA Warehouse/HUB" fieldKey="etaWarehouse" value={mj.etaWarehouse} onCommit={handleCommit} styleFor={styleFor} synced /> },
-            // The warehouse's actual date right under its estimate.
-            { key: "warehouseReceivedDate", label: "Warehouse Received", row: <FieldRow label="Warehouse Received" fieldKey="warehouseReceivedDate" value={mj.warehouseReceivedDate} onCommit={handleCommit} styleFor={styleFor} synced /> },
+            // The warehouse's actual date right under its estimate: set at each house's own gate, shown here only.
+            { key: "warehouseReceivedDate", label: "Warehouse Received", row: <ReadOnlyRow label="Warehouse Received" value={formatDate(mj.warehouseReceivedDate)} title={WAREHOUSE_DATES_BY_WAREHOUSE} /> },
             { key: "closingDate", label: "Closing Date (Cargo Closing)", row: <FieldRow label="Closing Date (Cargo Closing)" fieldKey="closingDate" value={joinDateTime(mj.closingDate, mj.closingTime)} onCommit={handleCommit} styleFor={styleFor} synced /> },
             { key: "vgmClosing", label: "VGM Closing", row: <FieldRow label="VGM Closing" fieldKey="vgmClosing" value={joinDateTime(mj.vgmClosing, mj.vgmClosingTime)} onCommit={handleCommit} styleFor={styleFor} synced /> },
             { key: "siClosing", label: "SI Closing", row: <FieldRow label="SI Closing" fieldKey="siClosing" value={joinDateTime(mj.siClosing, mj.siClosingTime)} onCommit={handleCommit} styleFor={styleFor} synced /> },

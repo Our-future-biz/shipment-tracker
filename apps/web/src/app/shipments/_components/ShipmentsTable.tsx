@@ -27,7 +27,7 @@ import {
 import { getFieldValue, buildRowData, useShipmentMutations, type ShipmentItem } from "@/hooks/useShipments";
 import { ListCapNotice } from "@/components/ListCapNotice";
 import Link from "next/link";
-import { canChangeShipmentDetails, canChangeShipmentField, isApprovedByLocked, isCreditCheckLocked, SALES_REFERENCE_LOCKED_HINT, salesReferenceLocked } from "@/lib/shipmentEditRule";
+import { canChangeShipmentDetails, canChangeShipmentField, isApprovedByLocked, isCreditCheckLocked, SALES_REFERENCE_LOCKED_HINT, salesReferenceLocked, WAREHOUSE_DATE_FIELDS, WAREHOUSE_DATES_BY_WAREHOUSE } from "@/lib/shipmentEditRule";
 import { CUSTOMS_PROCEDURE_LOCKED_HINT, customsProcedureLocked } from "@/lib/customsOffices";
 import { COLUMNS, COLUMN_MAP, cellMatchesFilter, getCellConditionalStyle, getFilteredStatusOptions, getRowConditionalStyle, getShipmentUrgency, gridFilterOptions, isFixedColumn, withFixedColumns, type CellStyle } from "@/lib/columnConfig";
 import { useAuth, useCanChangeCustomsOffice } from "@/lib/auth/AuthContext";
@@ -687,7 +687,7 @@ export const ShipmentsTable = ({
         if (col.key === "commercialInvoice" || col.key === "commercialInvoiceValue") {
           const shown = col.key === "commercialInvoiceValue" ? record.civByCurrency || val : val;
           if (invoiceCellMode(viewReadonly, col.key) === "text") {
-            return shown ? <FadeText className="text-slate-700" style={textStyle}>{shown}</FadeText> : <span className={EMPTY}>{"\u2014"}</span>;
+            return shown ? <FadeText className="text-slate-700" style={textStyle} title={WAREHOUSE_DATE_FIELDS.has(col.key) ? WAREHOUSE_DATES_BY_WAREHOUSE : undefined}>{shown}</FadeText> : <span className={EMPTY}>{"\u2014"}</span>;
           }
           return (
             <button
@@ -716,7 +716,7 @@ export const ShipmentsTable = ({
         if (col.readonly || viewReadonly?.includes(col.key)) {
           const shown = col.key === "loadType" ? loadTypeLabel(val, record.freightMode) : val;
           // One line that fades out at the column's edge, whole on hover, as the editable cells (mock test S21-058).
-          return shown ? <FadeText className="text-slate-700" style={textStyle}>{shown}</FadeText> : <span className={EMPTY}>{"\u2014"}</span>;
+          return shown ? <FadeText className="text-slate-700" style={textStyle} title={WAREHOUSE_DATE_FIELDS.has(col.key) ? WAREHOUSE_DATES_BY_WAREHOUSE : undefined}>{shown}</FadeText> : <span className={EMPTY}>{"\u2014"}</span>;
         }
         // A T1 shipment with its Customs Office chosen keeps its procedure, unless a manager changes
         // it (the server refuses anyone else, as in the shipment's cards).

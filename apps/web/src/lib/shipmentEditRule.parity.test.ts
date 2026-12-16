@@ -14,6 +14,14 @@ describe("the screens' rule and the server's", () => {
     expect([...web.DEPARTMENT_FIELDS].sort()).toEqual([...api.DEPARTMENT_FIELDS].sort());
   });
 
+  it("say the same about the warehouse dates, and keep both in the departments' fields (a save echoing them is no detail edit)", () => {
+    expect(web.WAREHOUSE_DATES_BY_WAREHOUSE).toBe(api.WAREHOUSE_DATES_BY_WAREHOUSE);
+    for (const key of web.WAREHOUSE_DATE_FIELDS) {
+      expect(api.DEPARTMENT_FIELDS.has(key)).toBe(true);
+      expect(api.warehouseDatesRefusal({}, { [key]: "2026-11-10" })).toBe(web.WAREHOUSE_DATES_BY_WAREHOUSE);
+    }
+  });
+
   it("agree on who may take the credit check back", () => {
     for (const role of ROLES)
       for (const creditCheck of CHECKS) {

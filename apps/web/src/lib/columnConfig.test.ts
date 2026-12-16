@@ -177,3 +177,11 @@ describe("gridFilterOptions: no separator", () => {
     expect(gridFilterOptions("status", () => []).length).toBeGreaterThan(5);
   });
 });
+
+describe("the warehouse dates", () => {
+  it("are read-only in every grid: only the warehouse writes them, ETA Warehouse stays editable", () => {
+    expect(COLUMN_MAP.get("warehouseReceivedDate")!.readonly).toBe(true);
+    expect(COLUMN_MAP.get("warehouseReleasedDate")!.readonly).toBe(true);
+    expect(COLUMN_MAP.get("etaWarehouse")!.readonly).toBeFalsy();
+  });
+});

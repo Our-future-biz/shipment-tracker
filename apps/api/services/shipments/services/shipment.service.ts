@@ -8,7 +8,6 @@ import { coLoadingSailingService } from "./coLoadingSailing.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { quoteCoLoadingServiceId } from "../lib/coLoadingService";
 import { auth, customers, invoicing, quotes, warehouseConcept } from "~encore/clients";
-import { changesWarehouseDates, SWITCHED_JOB } from "../lib/warehouseFence";
 import { asCompany } from "../../../lib/internalCall";
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
 import type { Tx } from "../db/db";
@@ -90,8 +89,7 @@ import {
   isInvoicedStatus,
   isOpenToPerson,
   touchesDetails,
-  warehouseReceivedRefusal,
-  warehouseReleaseRefusal,
+  warehouseDatesRefusal,
 } from "../lib/shipmentEditRule";
 import { dangerousFromAdr, normalizeCargoDimensions, normalizeStops } from "../lib/roadFreight";
 import { detailRowChanges, type DetailRowLists } from "../lib/detailRowsAudit";
@@ -634,25 +632,6 @@ function cancelLineOfNew(data: { status?: string | null; cancelReason?: string |
   return cancelled && creatorUserId && data.cancelReason ? { userId: creatorUserId, reason: data.cancelReason } : null;
 }
 
-const WAREHOUSE_DATES = { warehouseReceivedDate: "Warehouse Received", warehouseReleasedDate: "Warehouse Released" } as const;
-
-// A person's write of the warehouse dates (lib/shipmentEditRule): each a real day, trimmed so a
-// padded one can't slip past the check of today; Warehouse Received under the warehouse's rule,
-// Warehouse Released only after it. The app's own writes aren't asked: their stamps keep their rules.
-function assertWarehouseDates(existing: ShipmentRecord, data: Partial<NewShipmentRecord>, role: string): void {
-  for (const key of Object.keys(WAREHOUSE_DATES) as (keyof typeof WAREHOUSE_DATES)[]) {
-    const value = data[key];
-    if (typeof value !== "string") continue;
-    const day = value.trim();
-    if (day && !isRealYmd(day)) throw APIError.invalidArgument(`${WAREHOUSE_DATES[key]} must be a date as "YYYY-MM-DD"`);
-    data[key] = day || null;
-  }
-  const received = warehouseReceivedRefusal(existing, data, role, businessDay(new Date()));
-  if (received) throw APIError.permissionDenied(received);
-  const release = warehouseReleaseRefusal(existing, data);
-  if (release) throw APIError.failedPrecondition(release);
-}
-
 /** A classified document of a shipment and its customs review ("" | approved | declined). */
 type ShipmentDocument = { documentType: string; customsStatus: string };
 
@@ -1146,21 +1125,6 @@ class ShipmentService {
   }
 
   /** The customs status the shipment shows, which follows its paperwork. */
-  /**
-   * Whether the job's warehouse work is in Warehouse Concept today (the caller's company is switched
-   * and the job is a position there): asked only when a person changes its warehouse dates. When
-   * Warehouse Concept can't be asked the save goes as before - a fence that fails must not stop the
-   * live Warehouse's work.
-   */
-  private async isSwitchedJob(shipmentId: string): Promise<boolean> {
-    try {
-      return (await warehouseConcept._internalSwitchedJobs({ shipmentIds: [shipmentId] })).shipmentIds.includes(shipmentId);
-    } catch (err) {
-      log.warn(err, "whether the job's warehouse work is in Warehouse Concept could not be asked: its warehouse dates are saved as before", { shipmentId });
-      return false;
-    }
-  }
-
   async customsStatusOf(shipment: { id: string; customsStatus: string }, companyId: string): Promise<string> {
     return (await this.customsStatusesOf([shipment], companyId)).get(shipment.id)!;
   }
@@ -1672,10 +1636,10 @@ class ShipmentService {
     assertBlDates(shipmentData, existing);
     await this.assertLoadTypeFitsMasterJob(existing, shipmentData);
     await this.assertModeFitsMasterJob(existing, shipmentData);
-    if (role !== undefined) assertWarehouseDates(existing, shipmentData, role);
-    // The switch-over's fence: a job whose warehouse work is in Warehouse Concept has its dates set at the gate there.
-    if (role !== undefined && changesWarehouseDates(existing, shipmentData as Record<string, unknown>) && (await this.isSwitchedJob(id))) {
-      throw APIError.failedPrecondition(SWITCHED_JOB);
+    // Only the warehouse writes the two dates, at its gate (its outbox is an app write, no role): a person's change is refused.
+    if (role !== undefined) {
+      const byWarehouse = warehouseDatesRefusal(existing, shipmentData);
+      if (byWarehouse) throw APIError.failedPrecondition(byWarehouse);
     }
     if (shipmentData.shippingLine !== undefined) shipmentData.carrierCode = carrierCodeOf(shipmentData.shippingLine);
     clearStaleTimes(shipmentData, existing);

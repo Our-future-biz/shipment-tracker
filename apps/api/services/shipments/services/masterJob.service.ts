@@ -1,11 +1,9 @@
 import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
-import { customers, invoicing, warehouseConcept } from "~encore/clients";
+import { customers, invoicing } from "~encore/clients";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { shipmentCommentRepository } from "../repositories/shipmentComment.repository";
 import { resplitNeeded, resplitNotice } from "../lib/masterJobResplit";
-import { SWITCHED_JOB } from "../lib/warehouseFence";
-import { receivedDayFence } from "../lib/masterJobReceived";
 import { isUuid } from "../../../lib/uuid";
 import { masterJobRepository } from "../repositories/masterJob.repository";
 import { masterJobContainerRepository } from "../repositories/masterJobContainer.repository";
@@ -30,9 +28,8 @@ import {
   type MasterContainer,
 } from "../lib/masterJobSync";
 import type { MasterJobRecord, NewMasterJobRecord } from "../schemas/masterJob.schema";
-import { isDetailsManager, isOpenToPerson, touchesDetails, warehouseReceivedRefusal } from "../lib/shipmentEditRule";
+import { isDetailsManager, isOpenToPerson, touchesDetails, warehouseDatesRefusal } from "../lib/shipmentEditRule";
 import type { ShipmentRecord } from "../schemas/shipment.schema";
-import { businessDay } from "../../../lib/businessDate";
 import type { MasterJobContainerRecord } from "../schemas/masterJobContainer.schema";
 import type { ContainerRecord } from "../schemas/container.schema";
 import type {
@@ -87,7 +84,6 @@ const DATE_FIELDS = new Set([
   "actualDeparture",
   "actualArrival",
   "etaWarehouse",
-  "warehouseReceivedDate",
   "vgmClosing",
   "siClosing",
   "amsDeadline",
@@ -95,40 +91,6 @@ const DATE_FIELDS = new Set([
 ]);
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-
-// Warehouse Received set on a master job is written onto its houses, so a person's save keeps the
-// shipment's rule for it (lib/shipmentEditRule): on the master job itself (a house linked later
-// takes its date), and on each house as it stands - one received or released already included.
-function assertWarehouseReceived(
-  masterJob: Pick<MasterJobRecord, "warehouseReceivedDate">,
-  data: Record<string, unknown>,
-  houses: readonly Pick<ShipmentRecord, "jobNumber" | "warehouseReceivedDate" | "warehouseReleasedDate">[],
-  role: string,
-): void {
-  if (!("warehouseReceivedDate" in data)) return;
-  const asked = { warehouseReceivedDate: (data.warehouseReceivedDate as string | null) ?? null };
-  const today = businessDay(new Date());
-  const own = warehouseReceivedRefusal(masterJob, asked, role, today);
-  if (own) throw APIError.permissionDenied(own);
-  for (const house of houses) {
-    const refusal = warehouseReceivedRefusal(house, asked, role, today);
-    if (refusal) throw APIError.permissionDenied(`${house.jobNumber}: ${refusal}`);
-  }
-}
-
-/**
- * The houses among `ids` whose warehouse work is in Warehouse Concept (a switched company's jobs that
- * are positions there). None when Warehouse Concept cannot be asked: the master job saves as before.
- */
-async function switchedHouses(ids: readonly string[]): Promise<Set<string>> {
-  if (!ids.length) return new Set();
-  try {
-    return new Set((await warehouseConcept._internalSwitchedJobs({ shipmentIds: [...ids] })).shipmentIds);
-  } catch (err) {
-    log.warn(err, "master job: whether its houses' warehouse work is in Warehouse Concept could not be asked");
-    return new Set();
-  }
-}
 
 /** A house as the master job's item tells its houses: its Load Type and Freight Mode, and whether it is cancelled. */
 type HouseKind = { loadType: string | null; freightMode: string | null; status: string | null };
@@ -346,6 +308,13 @@ class MasterJobService {
       throw APIError.failedPrecondition(`Load Type is already ${existing.loadType} and can't be changed`);
     }
     const clean: Record<string, unknown> = { ...data };
+    // Only the warehouse writes Warehouse Received, at each house's own gate: a person's change is refused, and the
+    // day sent back as it is stored is dropped - it is never copied onto the houses.
+    if ("warehouseReceivedDate" in clean) {
+      const byWarehouse = editor ? warehouseDatesRefusal({ warehouseReceivedDate: existing.warehouseReceivedDate }, { warehouseReceivedDate: clean.warehouseReceivedDate }) : null;
+      if (byWarehouse) throw APIError.failedPrecondition(byWarehouse);
+      delete clean.warehouseReceivedDate;
+    }
     // The same Load Type sent back is no change: it is not written onto the houses again, where it
     // would turn a house of another filling (linked before the rule) into this one.
     if (existing.loadType.trim() && clean.loadType === existing.loadType) delete clean.loadType;
@@ -387,16 +356,6 @@ class MasterJobService {
       );
     }
     if (editor && touchesDetails(synced)) await this.assertMayChangeHouses(houses, editor);
-    if (editor) assertWarehouseReceived(existing, clean, houses, editor.role);
-    // A house whose warehouse work is in Warehouse Concept has its Warehouse Received day set at its
-    // own gate (Owl Council 2, L9: one received day copied onto every house would mark a house the
-    // tally found "not arrived" as received). The day is refused here for such a house, never copied.
-    const switched = "warehouseReceivedDate" in synced ? await switchedHouses(houses.map((h) => h.id)) : new Set<string>();
-    // Emptying the Master Job's day goes through - it is what this refusal tells the user to do - and is not
-    // written onto the switched houses: each keeps the day its own gate set (Test Council S5-11).
-    const { fenced, keep } = "warehouseReceivedDate" in synced ? receivedDayFence(houses, switched, synced.warehouseReceivedDate as string | null) : { fenced: [], keep: new Set<string>() };
-    if (fenced.length) throw APIError.failedPrecondition(`${fenced.map((h) => h.jobNumber).join(", ")}: ${SWITCHED_JOB}. Leave Warehouse Received empty on the master job.`);
-
     // The Load Type names the reference (lib/masterJobNumber), in the same write. It locks once
     // set, so a master job goes from its plain MCZ to its letters only once.
     if (data.loadType) clean.mczNumber = masterJobNumberFor(existing.mczNumber, data.loadType);
@@ -405,11 +364,7 @@ class MasterJobService {
     if (houses.length > 0) {
       for (const house of houses) {
         // The synced keys are shipment columns; blanks clear them (null on a date).
-        // (A switched house is left out of a clear of Warehouse Received: its own gate's day stays - S5-11.)
-        const { warehouseReceivedDate: _own, ...rest } = synced as Record<string, unknown>;
-        const forHouse = keep.has(house.id) ? rest : synced;
-        if (Object.keys(forHouse).length === 0) continue;
-        await shipmentService.update(house.id, companyId, forHouse as ShipmentUpdateData, userId, undefined, "master_job");
+        await shipmentService.update(house.id, companyId, synced as ShipmentUpdateData, userId, undefined, "master_job");
       }
     }
     return this.itemOf(row, companyId);
@@ -627,9 +582,8 @@ class MasterJobService {
     // takes are theirs, as a master job's save is: the gate and Trucking get the fields they keep - an
     // ETA Warehouse/HUB copied from the new master job reaches the gate record (shipmentService.update's pushes).
     // A place the house has by the master job's code keeps its own text (mock council S4-7).
-    // A house whose warehouse work is in Warehouse Concept keeps its own Warehouse Received day (Owl Council 2, L9).
+    // A house keeps its own Warehouse Received day: it is set at the house's own gate, never copied from the master job.
     const data = linkedHouseData(syncedShipmentData(row), shipment);
-    if ("warehouseReceivedDate" in data && (await switchedHouses([shipmentId])).has(shipmentId)) delete data.warehouseReceivedDate;
     await this.applyToHouse(shipmentId, companyId, userId, data, containers, "master_job");
   }
 

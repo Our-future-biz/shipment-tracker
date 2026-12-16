@@ -5,10 +5,10 @@ import { dayOf, gateWroteDay, holdsVoidedDay, TAKE_BACK_FIELD, type WarehouseDay
 import { shipmentService } from "./shipment.service";
 
 // The gate takes back a day a voided stamp wrote (Test Council S3-04). A void at the gate used to leave the
-// day on the shipment and say "correct it in Shipments" - which the fence (lib/warehouseFence) refuses every
-// person on a switched job. So the gate asks here, as the manager who voided: the day is emptied only while the
+// day on the shipment and say "correct it in Shipments" - which no person may do (the warehouse dates are the
+// warehouse's alone, lib/shipmentEditRule). So the gate asks here, as the manager who voided: the day is emptied only while the
 // shipment still holds exactly the voided stamp's day, checked again in the shipment's own write turn - a day
-// another stamp or a person set meanwhile stays. The app's own write: not asked the fence, and it owes the
+// another stamp or a person set meanwhile stays. The app's own write: not held to that, and it owes the
 // gate nothing back. The change is a line in the shipment's history like any other.
 
 class DayChangedMeanwhile extends Error {

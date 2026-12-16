@@ -150,12 +150,12 @@ export function FieldRow({ label, fieldKey, value, onCommit, synced, id, styleFo
 
 // A read-only row in the shipment's RoRow look: a black value that fades out when too long.
 // A code (the MCZ number) takes the REF look of the editable codes.
-export function ReadOnlyRow({ label, value, code }: { label: string; value?: React.ReactNode; code?: boolean }) {
+export function ReadOnlyRow({ label, value, code, title }: { label: string; value?: React.ReactNode; code?: boolean; title?: string }) {
   return (
     <div className={ROW}>
       <span className={LABEL}>{label}</span>
       {value ? (
-        <FadeText className={`flex-1 ${code ? REF_VALUE : "text-slate-900 tabular-nums"}`}>{value}</FadeText>
+        <FadeText className={`flex-1 ${code ? REF_VALUE : "text-slate-900 tabular-nums"}`} title={title}>{value}</FadeText>
       ) : (
         <span className={`flex-1 min-w-0 ${EMPTY}`}>—</span>
       )}

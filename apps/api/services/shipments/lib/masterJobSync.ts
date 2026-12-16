@@ -21,7 +21,6 @@ export const MASTER_JOB_SYNCED_FIELDS = [
   "actualDeparture",
   "actualArrival",
   "etaWarehouse",
-  "warehouseReceivedDate",
   // From the booking confirmation.
   "bookingNumber",
   "closingDate",

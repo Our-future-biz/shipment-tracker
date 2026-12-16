@@ -13,6 +13,11 @@ export const SALES_REFERENCE_LOCKED_HINT = "This shipment is invoiced: its Sales
 /** Whether a role is a manager's, who may do what a regular user may not. */
 export const isDetailsManager = (role: string): boolean => MANAGER_ROLES.includes(role);
 
+/** Why a person can't type the warehouse dates. The words of the server's WAREHOUSE_DATES_BY_WAREHOUSE (shipments lib/shipmentEditRule). */
+export const WAREHOUSE_DATES_BY_WAREHOUSE = "Warehouse Received and Released are set by the warehouse at the gate";
+/** The two dates only the warehouse writes, at its gate: shown read-only everywhere, with the sentence above on hover. */
+export const WAREHOUSE_DATE_FIELDS: ReadonlySet<string> = new Set(["warehouseReceivedDate", "warehouseReleasedDate"]);
+
 /** The fields the other departments keep up, whoever the shipment's people are. */
 export const DEPARTMENT_FIELDS: ReadonlySet<string> = new Set([
   // Customs

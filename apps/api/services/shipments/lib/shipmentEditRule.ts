@@ -5,7 +5,7 @@
 // is in the web's lib/shipmentEditRule, which makes the screens read-only to match.
 
 import { isCreditApproved } from "./fieldDefaults";
-import { receivedDateRefusal } from "../../../lib/warehouseReceivedRule";
+import { dayOf } from "./warehouseFence";
 
 const MANAGER_ROLES = ["superadmin", "admin", "manager"];
 
@@ -149,33 +149,23 @@ export function creditCheckLockRefusal(existing: { creditCheck: string }, data: 
 
 type WarehouseDates = { warehouseReceivedDate?: string | null; warehouseReleasedDate?: string | null };
 
-/** The cargo is released from the warehouse only once it was received there. */
-export const RELEASED_BEFORE_RECEIVED = "The cargo was not received in the warehouse yet: fill in Warehouse Received before Warehouse Released";
+/** Why a person can't type the warehouse dates: the warehouse sets them at its gate, where the checks on a receipt and a release are made. */
+export const WAREHOUSE_DATES_BY_WAREHOUSE = "Warehouse Received and Released are set by the warehouse at the gate";
 
-// The dates as they are, and as a write leaves them ("" for none).
-const dateBefore = (existing: WarehouseDates, key: keyof WarehouseDates) => existing[key] ?? "";
-const dateAfter = (existing: WarehouseDates, data: WarehouseDates, key: keyof WarehouseDates) => (key in data ? (data[key] ?? "") : dateBefore(existing, key));
+const WAREHOUSE_DATE_KEYS = ["warehouseReceivedDate", "warehouseReleasedDate"] as const;
+
+/** Whether a save changes the job's Warehouse Received or Warehouse Released day. A day sent back as it is stored is no change. */
+export function changesWarehouseDates(existing: WarehouseDates, data: Record<string, unknown>): boolean {
+  return WAREHOUSE_DATE_KEYS.some((key) => key in data && dayOf(data[key]) !== dayOf(existing[key]));
+}
 
 /**
- * Why a person may not make this change to Warehouse Received, or null when they may: the
- * Warehouse Concept's rule for its own received date (lib/warehouseReceivedRule). At user level
- * never a day still to come (`today`, the Prague business day), not moved later or cleared once
- * set, and not changed once the cargo is released from the warehouse; a manager, an admin and a
- * superadmin may do all. The app's own writes (the Warehouse Concept's and Trucking's updates, a
- * master job's sync) carry stamps made under their own rules and aren't asked.
+ * Why a person may not make this change, or null when they may (owner decision, 16 Dec 2026): only the warehouse
+ * writes the two dates, for every job. ETA Warehouse is the plan and stays editable. The warehouse's own delivery
+ * (the gate's outbox, an app write with no role) is never asked.
  */
-export function warehouseReceivedRefusal(existing: WarehouseDates, data: WarehouseDates, role: string, today: string): string | null {
-  const [before, after] = [dateBefore(existing, "warehouseReceivedDate"), dateAfter(existing, data, "warehouseReceivedDate")];
-  if (after === before) return null;
-  return receivedDateRefusal(before, after, !!dateBefore(existing, "warehouseReleasedDate"), role, today, "Warehouse Received");
-}
-
-/** Why a person may not set this Warehouse Released, or null when they may: only with Warehouse Received filled in, whoever asks. */
-export function warehouseReleaseRefusal(existing: WarehouseDates, data: WarehouseDates): string | null {
-  const released = dateAfter(existing, data, "warehouseReleasedDate");
-  if (!released || released === dateBefore(existing, "warehouseReleasedDate")) return null;
-  return dateAfter(existing, data, "warehouseReceivedDate") ? null : RELEASED_BEFORE_RECEIVED;
-}
+export const warehouseDatesRefusal = (existing: WarehouseDates, data: Record<string, unknown>): string | null =>
+  changesWarehouseDates(existing, data) ? WAREHOUSE_DATES_BY_WAREHOUSE : null;
 
 /**
  * Why a person may not make this company the shipment's Customer, or null when they may: the Customer is a

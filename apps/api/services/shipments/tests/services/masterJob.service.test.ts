@@ -7,8 +7,6 @@ vi.mock("~encore/clients", () => ({
   customers: { customerGet: vi.fn() },
   // The master job's split as Invoicing has it, read after a house left it (Test Council S1-Q4).
   invoicing: { _internalMasterJobShipmentLeft: vi.fn(), invoicingMasterJobCosts: vi.fn() },
-  // Which houses' warehouse work is in Warehouse Concept (Owl Council 2, L9); none unless a test says so.
-  warehouseConcept: { _internalSwitchedJobs: vi.fn() },
 }));
 // The line asking to process the split again goes into the leaving house's chat.
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: vi.fn() } }));
@@ -27,7 +25,7 @@ vi.mock("../../services/shipment.service", () => ({ shipmentService: { update: v
 // The company's users and the signed-in one's e-mail, which the auth service answers.
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: vi.fn(), userEmailOf: vi.fn() }));
 
-import { customers, invoicing, warehouseConcept } from "~encore/clients";
+import { customers, invoicing } from "~encore/clients";
 import { shipmentCommentRepository } from "../../repositories/shipmentComment.repository";
 import { resplitNotice } from "../../lib/masterJobResplit";
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
@@ -37,6 +35,7 @@ import { shipmentRepository } from "../../repositories/shipment.repository";
 import { containerRepository } from "../../repositories/container.repository";
 import { masterJobContainerRepository } from "../../repositories/masterJobContainer.repository";
 import { masterJobHouseKindsRepository } from "../../repositories/masterJobHouseKinds.repository";
+import { WAREHOUSE_DATES_BY_WAREHOUSE } from "../../lib/shipmentEditRule";
 import { MASTER_JOB_PEOPLE_REFUSAL, masterJobService } from "../../services/masterJob.service";
 import { shipmentService } from "../../services/shipment.service";
 import { addDays, businessDay } from "../../../../lib/businessDate";
@@ -267,7 +266,7 @@ describe("a save that writes onto the houses", () => {
   });
 
   it("keeps the departments' own fields open, and a save not reaching the houses free", async () => {
-    await save({ etaWarehouse: "2026-11-20", warehouseReceivedDate: addDays(businessDay(new Date()), -1) }, user);
+    await save({ etaWarehouse: "2026-11-20" }, user);
     // Equipment stays on the master job.
     await save({ equipment: "40HC" }, user);
     expect(shipmentService.mayChangeDetails).not.toHaveBeenCalled();
@@ -293,67 +292,23 @@ describe("a save that writes onto the houses", () => {
     expect(shipmentService.update).toHaveBeenCalledTimes(2);
   });
 
-  it("holds Warehouse Received to the warehouse's rule, on the master job and on every house, writing nothing when refused", async () => {
+  it("refuses a person setting a master job's Warehouse Received day, whatever the role, and writes nothing", async () => {
     const today = businessDay(new Date());
-    await expect(save({ warehouseReceivedDate: addDays(today, 1) }, user)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("can't be a day still to come") });
-    // CZ2 has left the warehouse already: its date is settled.
-    vi.mocked(shipmentRepository.findByMasterJobId).mockResolvedValue([
-      { ...house("CZ1", "a@x.cz"), warehouseReceivedDate: null, warehouseReleasedDate: null },
-      { ...house("CZ2", "b@x.cz"), warehouseReceivedDate: addDays(today, -3), warehouseReleasedDate: today },
-    ] as never);
-    await expect(save({ warehouseReceivedDate: addDays(today, -4) }, user)).rejects.toMatchObject({
-      code: "permission_denied",
-      message: "CZ2: The cargo was released: only a manager changes Warehouse Received now",
-    });
+    for (const editor of [user, { userID: USER, role: "manager" }, { userID: USER, role: "superadmin" }]) {
+      await expect(save({ warehouseReceivedDate: addDays(today, -1) }, editor), editor.role).rejects.toMatchObject({ code: "failed_precondition", message: WAREHOUSE_DATES_BY_WAREHOUSE });
+    }
+    repository.getByIdForCompany.mockResolvedValue(record({ warehouseReceivedDate: addDays(today, -2) }) as never);
+    await expect(save({ warehouseReceivedDate: "" }, { userID: USER, role: "manager" })).rejects.toMatchObject({ code: "failed_precondition" });
     expect(repository.updateForCompany).not.toHaveBeenCalled();
     expect(shipmentService.update).not.toHaveBeenCalled();
-    await save({ warehouseReceivedDate: addDays(today, -4) }, { userID: USER, role: "manager" });
-    expect(shipmentService.update).toHaveBeenCalledTimes(2);
   });
 
-  // Owl Council 2, L9: one received day copied onto every house would mark a house the warehouse's
-  // tally found "not arrived" as received.
-  it("never writes Warehouse Received onto a house whose warehouse work is in Warehouse Concept", async () => {
-    const today = businessDay(new Date());
-    vi.mocked(shipmentRepository.findByMasterJobId).mockResolvedValue([
-      { ...house("CZ1", "a@x.cz"), warehouseReceivedDate: null, warehouseReleasedDate: null },
-      { ...house("CZ2", "b@x.cz"), warehouseReceivedDate: null, warehouseReleasedDate: null },
-    ] as never);
-    vi.mocked(warehouseConcept._internalSwitchedJobs).mockResolvedValue({ shipmentIds: ["CZ2"] } as never);
-    await expect(save({ warehouseReceivedDate: addDays(today, -1) }, { userID: USER, role: "manager" })).rejects.toMatchObject({
-      code: "failed_precondition",
-      message: expect.stringMatching(/^CZ2: This job's warehouse work is in Warehouse Concept.*Leave Warehouse Received empty on the master job\.$/),
-    });
-    expect(repository.updateForCompany).not.toHaveBeenCalled();
-    expect(shipmentService.update).not.toHaveBeenCalled();
-    // Other fields of the master job are written as before.
-    await save({ hub: "Prague (CZPRG)" }, user);
-    expect(shipmentService.update).toHaveBeenCalledTimes(2);
-    // Warehouse Concept not answering: the master job saves as before.
-    vi.mocked(warehouseConcept._internalSwitchedJobs).mockRejectedValue(new Error("down"));
-    await save({ warehouseReceivedDate: addDays(today, -1) }, { userID: USER, role: "manager" });
-    expect(shipmentService.update).toHaveBeenCalledTimes(4);
-  });
-
-  // Test Council S5-11: the refusal says "leave Warehouse Received empty on the master job", and emptying it was refused too.
-  it("lets the master job's Warehouse Received be emptied, and leaves a switched house's own day as its gate set it", async () => {
-    const today = businessDay(new Date());
-    vi.mocked(shipmentRepository.findByMasterJobId).mockResolvedValue([
-      { ...house("CZ1", "a@x.cz"), warehouseReceivedDate: addDays(today, -2), warehouseReleasedDate: null },
-      { ...house("CZ2", "b@x.cz"), warehouseReceivedDate: addDays(today, -1), warehouseReleasedDate: null },
-    ] as never);
-    vi.mocked(warehouseConcept._internalSwitchedJobs).mockResolvedValue({ shipmentIds: ["CZ2"] } as never);
-    await save({ warehouseReceivedDate: "" }, { userID: USER, role: "manager" });
-    expect(repository.updateForCompany).toHaveBeenCalledTimes(1);
-    // The house not switched is cleared with the master job; the switched one is not written at all.
-    expect(vi.mocked(shipmentService.update).mock.calls.map((c) => [c[0], c[2]])).toEqual([["CZ1", { warehouseReceivedDate: null }]]);
-    // With another field in the same save, the switched house takes that field only.
-    vi.mocked(shipmentService.update).mockClear();
-    await save({ warehouseReceivedDate: "", hub: "Prague (CZPRG)" }, { userID: USER, role: "manager" });
-    expect(vi.mocked(shipmentService.update).mock.calls.map((c) => [c[0], Object.keys(c[2] as object).sort()])).toEqual([
-      ["CZ1", ["hub", "warehouseReceivedDate"]],
-      ["CZ2", ["hub"]],
-    ]);
+  it("takes the day sent back as stored for no change, and never copies it onto the houses", async () => {
+    const day = addDays(businessDay(new Date()), -2);
+    repository.getByIdForCompany.mockResolvedValue(record({ warehouseReceivedDate: day }) as never);
+    await save({ warehouseReceivedDate: day, hub: "Prague (CZPRG)" }, user);
+    expect(repository.updateForCompany.mock.calls[0]![2]).not.toHaveProperty("warehouseReceivedDate");
+    for (const call of vi.mocked(shipmentService.update).mock.calls) expect(call[2]).toEqual({ hub: "Prague (CZPRG)" });
   });
 
   it("checks every house on its own, before a caller writes anything", async () => {

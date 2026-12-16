@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { changesWarehouseDates, gateWroteDay, holdsVoidedDay, isWarehouseDayKind, TAKE_BACK_FIELD } from "../lib/warehouseFence";
+import { gateWroteDay, holdsVoidedDay, isWarehouseDayKind, TAKE_BACK_FIELD } from "../lib/warehouseFence";
 
-// Test Council S3-04: a stamp voided at the gate takes its own day back - nobody can correct it in Shipments on a switched job.
+// Test Council S3-04: a stamp voided at the gate takes its own day back - nobody can correct it in Shipments: the warehouse dates are the warehouse's alone.
 // Review of fix step 4, Minor 2: a void never empties a day a person typed, though it be the stamp's own day.
 describe("a day the gate's own delivery wrote", () => {
   const since = new Date("2026-11-27T08:00:00Z");
@@ -38,24 +38,5 @@ describe("the day a voided gate stamp takes back", () => {
     expect(isWarehouseDayKind("received")).toBe(true);
     expect(isWarehouseDayKind("released")).toBe(true);
     expect(isWarehouseDayKind("etaWarehouse")).toBe(false);
-  });
-});
-
-// Owl Council 2, M6 / T2: the fence asks Warehouse Concept only when a save changes a warehouse date.
-
-describe("a save that changes the job's warehouse dates", () => {
-  const job = { warehouseReceivedDate: "2026-11-10", warehouseReleasedDate: null };
-
-  it("is one that sets, moves or clears Warehouse Received or Warehouse Released", () => {
-    expect(changesWarehouseDates(job, { warehouseReleasedDate: "2026-11-20" })).toBe(true);
-    expect(changesWarehouseDates(job, { warehouseReceivedDate: "2026-11-09" })).toBe(true);
-    expect(changesWarehouseDates(job, { warehouseReceivedDate: "" })).toBe(true);
-    expect(changesWarehouseDates(job, { warehouseReceivedDate: null })).toBe(true);
-  });
-
-  it("is not one that leaves them out or sends them back as they are, however written", () => {
-    expect(changesWarehouseDates(job, { vessel: "SEASPAN" })).toBe(false);
-    expect(changesWarehouseDates(job, { warehouseReceivedDate: " 2026-11-10 ", warehouseReleasedDate: "" })).toBe(false);
-    expect(changesWarehouseDates(job, { warehouseReceivedDate: "2026-11-10T00:00:00.000Z", warehouseReleasedDate: null })).toBe(false);
   });
 });

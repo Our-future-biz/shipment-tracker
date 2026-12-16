@@ -1,19 +1,10 @@
-// The switch-over's fence (Owl Council 2, M6 / T2): once a company works in Warehouse Concept, the
-// warehouse dates of a job that is a position there are set at its gate - a person's edit of them
-// in Shipments (the live Warehouse's In / Stock / Out pages write them too) would be a second hand
-// on the same dates. The app's own writes (the gate's) are never asked. Pure.
-
-const DATES = ["warehouseReceivedDate", "warehouseReleasedDate"] as const;
+// What Warehouse Concept's delivery into Shipments needs: the take-back of a voided gate day. People never write
+// the two warehouse dates (lib/shipmentEditRule WAREHOUSE_DATES_BY_WAREHOUSE). Pure.
 
 const day = (v: unknown): string => (typeof v === "string" ? v.trim().slice(0, 10) : "");
 
-/** Whether a save changes the job's Warehouse Received or Warehouse Released day. */
-export function changesWarehouseDates(existing: Partial<Record<(typeof DATES)[number], string | null>>, data: Record<string, unknown>): boolean {
-  return DATES.some((key) => key in data && day(data[key]) !== day(existing[key]));
-}
-
 // The one way a day goes back once the gate wrote it (Test Council S3-04): a stamp voided at the gate takes
-// back its own day - the fence refuses every person, so "correct it in Shipments" could not be done.
+// back its own day - no person may write it, so "correct it in Shipments" could not be done.
 export type WarehouseDayKind = "received" | "released";
 export const TAKE_BACK_FIELD = { received: "warehouseReceivedDate", released: "warehouseReleasedDate" } as const;
 export const isWarehouseDayKind = (v: unknown): v is WarehouseDayKind => v === "received" || v === "released";
@@ -39,6 +30,3 @@ export const GATE_WRITE_SLACK_MS = 60_000;
 export function gateWroteDay(last: { newValue: string | null; changedAt: Date } | null | undefined, voidedDay: string, since: Date): boolean {
   return !!last && !!day(voidedDay) && day(last.newValue) === day(voidedDay) && last.changedAt.getTime() >= since.getTime() - GATE_WRITE_SLACK_MS;
 }
-
-/** Why a person cannot change them on a switched job. The words of Warehouse Concept's SWITCHED_JOB (services/switchOver). */
-export const SWITCHED_JOB = "This job's warehouse work is in Warehouse Concept — its warehouse dates and details are set there";

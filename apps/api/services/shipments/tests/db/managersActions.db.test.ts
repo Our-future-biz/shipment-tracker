@@ -29,6 +29,7 @@ import { shipmentNoteTable } from "../../schemas/shipmentNote.schema";
 import { shipmentReleaseOverrideTable } from "../../schemas/shipmentReleaseOverride.schema";
 import { shipmentReleaseRequestTable } from "../../schemas/shipmentReleaseRequest.schema";
 import { shipmentTable, type NewShipmentRecord } from "../../schemas/shipment.schema";
+import { WAREHOUSE_DATES_BY_WAREHOUSE } from "../../lib/shipmentEditRule";
 import { cutoffDismissalsOf } from "../../services/cutoffDismissal.service";
 import { shipmentService } from "../../services/shipment.service";
 
@@ -436,23 +437,21 @@ describe("a release let through by an approved request (the shipment service's o
     for (const id of [first, second]) expect((await requestNow(id)).usedAt).toBeNull();
   });
 
-  it("an approval nobody used is closed by the release made without it: clearing Warehouse Released and setting it again does not ride on it", async () => {
+  // Warehouse Released is written only by the warehouse (lib/shipmentEditRule WAREHOUSE_DATES_BY_WAREHOUSE): a person's
+  // release is refused before the prepayment stop is asked, so it neither passes the stop nor closes an approval.
+  it("a person's Warehouse Released is refused whoever they are, and leaves the approval as it was", async () => {
     releaseCheck.mockResolvedValue(UNPAID);
     const companyId = randomUUID();
     const job = await newJob(companyId, { warehouseReceivedDate: "2026-11-10" });
     const requestId = await approvedFor(companyId, job.id, "warehouse");
-    const setReleased = (role: string, day: string, paymentOverrideReason?: string) =>
-      shipmentService.update(job.id, companyId, { warehouseReleasedDate: day }, USER, role, undefined, undefined, { paymentOverrideReason });
-    // A manager releases it with a reason of their own: the approval is not used - and is closed.
-    await expect(setReleased("manager", "2026-11-17", "Customer sent the payment proof")).resolves.toBeTruthy();
-    // The manager's own reason for the approval stays (m19); the closing says why.
-    expect(await requestNow(requestId)).toMatchObject({ status: "closed", closedWhy: "released", comment: "Agreed with the owner", usedAt: null, decidedById: MANAGER, decidedByName: "Eva Malá" });
-    expect((await historyOf(job.id, "releaseRequest")).map((h) => h.newValue)).toContain("Warehouse Released approval closed unused: released without it");
-    // Cleared, and set again by a user: the stop holds, the old approval lets nothing through.
-    await expect(setReleased("manager", "")).resolves.toBeTruthy();
-    await expect(setReleased("user", "2026-11-18")).rejects.toThrow("A manager can release it with a reason");
+    for (const role of ["manager", "user"]) {
+      await expect(
+        shipmentService.update(job.id, companyId, { warehouseReleasedDate: "2026-11-17" }, USER, role, undefined, undefined, { paymentOverrideReason: "Customer sent the payment proof" }),
+      ).rejects.toMatchObject({ code: "failed_precondition", message: WAREHOUSE_DATES_BY_WAREHOUSE });
+    }
+    expect(await requestNow(requestId)).toMatchObject({ status: "approved", usedAt: null });
     expect((await jobNow(job.id)).warehouseReleasedDate).toBeNull();
-    expect(await overridesOf(job.id)).toHaveLength(1);
+    expect(await overridesOf(job.id)).toHaveLength(0);
   });
 
   it("a request still waiting is closed by the release made without it, in the same turn, with a line in the job's history", async () => {

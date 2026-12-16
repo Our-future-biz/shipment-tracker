@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canChangeShipmentDetails, canChangeShipmentField, isApprovedByLocked, isCreditCheckLocked } from "./shipmentEditRule";
+import { canChangeShipmentDetails, canChangeShipmentField, isApprovedByLocked, isCreditCheckLocked, WAREHOUSE_DATE_FIELDS, WAREHOUSE_DATES_BY_WAREHOUSE } from "./shipmentEditRule";
 
 const eva = { role: "user", email: "eva@firma.cz" };
 const hers = { personInCharge: "eva@firma.cz", holidayCover: "" };
@@ -74,5 +74,12 @@ describe("the credit check once it is approved", () => {
 
   it("stays open to a user until it is approved", () => {
     for (const creditCheck of ["Red", "Yellow", "", null]) expect(isCreditCheckLocked(as("user"), { creditCheck })).toBe(false);
+  });
+});
+
+describe("the warehouse dates", () => {
+  it("are the two the warehouse writes at its gate, with the server's sentence", () => {
+    expect([...WAREHOUSE_DATE_FIELDS].sort()).toEqual(["warehouseReceivedDate", "warehouseReleasedDate"]);
+    expect(WAREHOUSE_DATES_BY_WAREHOUSE).toBe("Warehouse Received and Released are set by the warehouse at the gate");
   });
 });

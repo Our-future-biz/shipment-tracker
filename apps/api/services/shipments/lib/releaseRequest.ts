@@ -83,7 +83,7 @@ export function decideRefusal(request: { requestedById: string }, actor: { userI
 /**
  * Why there is nothing (left) to ask for, or null: the House BoL is released already, Warehouse
  * Released is set already - or the cargo was never received, which no manager's reason gets past
- * (lib/shipmentEditRule RELEASED_BEFORE_RECEIVED), so a request would only wait to be refused.
+ * (a release with no receipt is not one the warehouse makes), so a request would only wait to be refused.
  */
 export function nothingToRelease(
   shipment: { houseBolRelease: string; warehouseReleasedDate: string | null; warehouseReceivedDate: string | null },
