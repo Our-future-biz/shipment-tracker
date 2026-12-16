@@ -178,7 +178,7 @@ describe("the warehouse's Inform Operations on the Alerts tab", () => {
     const acceptance = (id: string, changedAt: string, after: object) => ({ id, userId: "u2", changedAt: new Date(changedAt), oldValue: "{}", newValue: JSON.stringify({ ...after, lines: "[]" }) });
     history([informed("a1", { colli: 1, weightKg: 300, volumeCbm: 0.96 }, found)], [
       acceptance("x3", "2026-11-18T12:00:00Z", found),
-      acceptance("x2", "2026-11-18T10:00:00Z", { ...found, weightKg: 400 }),
+      acceptance("x2", "2026-11-18T10:00:00Z", { ...found, weightKg: 480 }),
       acceptance("x1", "2026-11-17T10:00:00Z", found),
     ]);
     const [item] = await alertService.remeasureInformed("s1", "c1");

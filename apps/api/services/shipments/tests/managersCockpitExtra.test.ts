@@ -757,7 +757,7 @@ describe("A19: the warehouse's remeasurement", () => {
     expect(told(fact({}))).toEqual([]);
   });
 
-  describe("from Warehouse (X4), whose lines Accept does not read", () => {
+  describe("from Warehouse (X4)", () => {
     const fromWarehouse = (wall: string, matchesCargoDetails = false) => ({ at: at(wall), verdict: "differs" as const, matchesCargoDetails });
 
     it("is ATTENTION to check Cargo Details by hand after the same wait - never URGENT, however long", () => {

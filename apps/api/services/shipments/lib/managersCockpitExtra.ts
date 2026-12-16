@@ -132,7 +132,7 @@ export interface ImportInstructionFact {
 export interface RemeasureFact {
   /**
    * The latest Inform Operations and how its figures stood to the shipment's; null when there was
-   * none. Warehouse's lines are not read by "Accept remeasurement".
+   * none.
    * `matchesCargoDetails`: the shipment as it shows now - its Cargo Details rows, the stored
    * figures filling in - says what it informed of, as the Alerts tab judges it (lib/remeasureMatch
    * matchesNow); left out or false when that is not known. `remeasured`: the figures it told, held
@@ -672,7 +672,7 @@ export function importInstructionSignals(job: Pick<ExtraJob, "estimatedArrival" 
 
 // ─── A19: the warehouse's remeasurement ────────────────────────────
 
-/** The text of a remeasurement from Warehouse: its "Accept" is not on Cargo Details, so the figures are typed by hand. */
+/** The text of a remeasurement from Warehouse that differs: Cargo Details are to be checked by hand. */
 export const REMEASURED_IN_WAREHOUSE = "Remeasured in Warehouse: check Cargo Details by hand";
 
 /**
@@ -707,8 +707,7 @@ export function remeasureOpen(fact: Pick<RemeasureFact, "informed" | "acceptedAt
 /**
  * The warehouse remeasured the cargo (lib/remeasureNotice, lib/remeasureAccept):
  *  - its last Inform Operations differs from the shipment and nobody has accepted it since - nor
- *    before, of the same figures (informedAccepted): "Accept remeasurement" reads only the
- *    Warehouse's own lines, so it cannot be cleared there - ATTENTION "Remeasured in Warehouse:
+ *    before, of the same figures (informedAccepted): ATTENTION "Remeasured in Warehouse:
  *    check Cargo Details by hand" after 24 hours (by air after 4 office hours), never URGENT, until
  *    Cargo Details match the informed figures or REMEASURE_WAREHOUSE_DAYS days have passed since it
  *    was informed;

@@ -82,9 +82,10 @@ class AlertService {
       // so the figures still differ after it and the Warehouse tab offered Inform Again, while Accept
       // refuses the same lines as accepted already - the Alert stood for good. As Shipments → Managers
       // judges it (lib/managersCockpitExtra informedAccepted).
+      // Settling is strict (tolerance 0): only the same figures count as accepted, whatever the inform's own tolerance.
       const lastBefore = acceptances.filter((a) => a.changedAt < r.changedAt).at(-1);
       const settledBy =
-        acceptances.find((a) => a.changedAt >= r.changedAt && remeasureVerdict(readFigures(a.newValue), remeasured, charge) === "matches") ??
+        acceptances.find((a) => a.changedAt >= r.changedAt && remeasureVerdict(readFigures(a.newValue), remeasured, charge, 0) === "matches") ??
         (lastBefore && sameRemeasuredFigures(readFigures(lastBefore.newValue), remeasured) ? lastBefore : undefined);
       // The first time somebody said the customer was told of this very remeasurement.
       const told = tolds.filter((t) => t.newValue === r.id).sort((a, b) => a.changedAt.getTime() - b.changedAt.getTime())[0];

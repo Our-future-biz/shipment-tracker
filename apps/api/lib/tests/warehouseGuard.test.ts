@@ -67,7 +67,7 @@ describe("Trucking's guard", () => {
 
   it("is gone: no switch, no pilot guard, no access endpoint; warehouseRoleGuard stays on the service", () => {
     expect(service).toMatch(/middlewares: \[warehouseRoleGuard\]/);
-    expect(service).not.toMatch(/truckingGuard|truckingSwitch|callRefusal|ACCESS_PATH|NOT_OPEN/);
+    expect(service).not.toMatch(/truckingConceptGuard|truckingSwitch|callRefusal|ACCESS_PATH|NOT_OPEN/);
     expect(existsSync(join(TRUCKING, "services/truckingSwitch.service.ts"))).toBe(false);
     expect(existsSync(join(TRUCKING, "lib/switchOver.ts"))).toBe(false);
     expect(controllers).not.toContain("truckingSwitch.controller.ts");

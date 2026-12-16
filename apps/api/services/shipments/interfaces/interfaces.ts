@@ -792,8 +792,7 @@ export interface RemeasureInformedItem {
   /** "dimensions": the shipment's cargo dimension lines (Shipments → Warehouse); "declared": its Pcs, weight and volume (Warehouse). */
   comparedWith: string;
   /**
-   * Which warehouse informed: the Warehouse, whose remeasured lines Cargo Details shows and accepts,
-   * or Warehouse, whose lines stay in Warehouse.
+   * Which warehouse informed: always "warehouse".
    */
   source: RemeasureSource;
   verdict: "differs" | "matches" | "unknown";
@@ -810,7 +809,7 @@ export interface RemeasureInformedItem {
   nowMatches: boolean;
 }
 
-/** The warehouse a remeasurement comes from: the Warehouse, or the Warehouse prototype. */
+/** The warehouse a remeasurement comes from: only the Warehouse. */
 export type RemeasureSource = "warehouse";
 
 /** The warehouse's "Cargo has been remeasured" notice, as posted to a shipment's chat. */

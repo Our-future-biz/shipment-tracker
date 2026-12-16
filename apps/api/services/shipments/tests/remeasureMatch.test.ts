@@ -84,10 +84,13 @@ describe("matchesNow", () => {
   // figures are rounded the same before the two are compared.
   it("rounds the remeasured figures as a shipment stores them, to 0.1 kg and 0.001 m³", () => {
     // 7 × 13.25 kg = 92.75 kg and 48.5104 m³ informed; Cargo Details took over 92.8 kg and 48.510 m³.
-    const informed = warehouse({ colli: 7, weightKg: 92.75, volumeCbm: 48.5104 });
+    // Tolerance 0: only rounding can make 92.75 kg match the 92.8 kg stored.
+    const informed = JSON.stringify({ colli: 7, weightKg: 92.75, volumeCbm: 48.5104, comparedWith: "dimensions", tolerance: 0 });
     const shown = (pcs: string, tons: string, cbm: string) => shownCargo({ pcs, totalWeightTons: tons, totalVolumeCbm: cbm }, NO_ROWS);
     expect(matchesNow(shown("7", "0.0928", "48.5100"), informed)).toBe(true);
-    // Another piece is another figure (a tenth of a kilo or a litre is within the tolerance).
+    // Another tenth of a kilo, or another litre, or another piece is another figure.
+    expect(matchesNow(shown("7", "0.0927", "48.5100"), informed)).toBe(false);
+    expect(matchesNow(shown("7", "0.0928", "48.5120"), informed)).toBe(false);
     expect(matchesNow(shown("8", "0.0928", "48.5100"), informed)).toBe(false);
   });
 
