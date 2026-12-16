@@ -635,7 +635,6 @@ export const WarehouseView = () => {
   return (
     <div className="bg-slate-50 min-h-full px-8 py-6">
       <div className="max-w-[1400px] mx-auto">
-        <DueInList />
         <AppGrid<PositionRow>
           title="Warehouse"
           subHeader={
@@ -643,6 +642,8 @@ export const WarehouseView = () => {
               {moduleTabs}
               <FilterBubbles active={activeBubble?.id ?? null} counts={bubbleCounts} onSelect={setBubble} />
               <QuickChips active={activeChip} counts={chipCounts} onSelect={setChip} />
+              {/* The jobs due in that are no positions yet: under the tiles, above the positions' toolbar. */}
+              <DueInList />
             </>
           }
           searchPlaceholder="Search warehouse ref, customer, job no.…"

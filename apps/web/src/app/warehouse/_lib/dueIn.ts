@@ -7,3 +7,9 @@ export function dueInView(count: number, truncated: boolean) {
     notice: truncated ? (count ? "More jobs are due than are listed here." : "More jobs are due, but none could be listed here yet.") : null,
   };
 }
+
+/** A Due in row's job number opens the job. */
+export const dueInJobHref = (shipmentId: string) => `/shipments/${encodeURIComponent(shipmentId)}`;
+
+/** The list scrolls inside this height (px): one list holds up to 500 jobs, unpaged. */
+export const DUE_IN_HEIGHT = 320;

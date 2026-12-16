@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Button } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Table } from "@/components/Table";
@@ -12,8 +13,8 @@ import { apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import type { interfaces } from "@/lib/api/client";
-import { BTN_PRIMARY, BTN_SM, EMPTY, HINT } from "@/styles/ui";
-import { dueInView } from "../_lib/dueIn";
+import { BTN_PRIMARY, BTN_SM, EMPTY, HINT, LINK, REF } from "@/styles/ui";
+import { DUE_IN_HEIGHT, dueInJobHref, dueInView } from "../_lib/dueIn";
 import { ImportOutcomeTag } from "./ShipmentImportPicker";
 
 type Job = interfaces.WarehouseDueInShipment;
@@ -23,9 +24,9 @@ type ImportResult = interfaces.WarehouseImportResult;
 const IMPORT_MAX = 200;
 
 /**
- * The jobs due at the warehouse (not received, ETA Warehouse less than 7 days away or passed) that are not
- * positions yet. "Bring in" makes each an expected position, so its pick-up can be arranged before the cargo
- * arrives. Collapses to one line while nothing is due.
+ * The jobs due at the warehouse (not received, not cancelled, ETA Warehouse less than 7 days away or passed) that
+ * are not positions yet. "Bring in" makes each an expected position, so its pick-up can be arranged before the cargo
+ * arrives. Collapses to one line while nothing is due; a long list scrolls inside the card.
  */
 export function DueInList() {
   const due = useWarehouseDueIn();
@@ -36,12 +37,12 @@ export function DueInList() {
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<Record<string, ImportResult>>({});
 
-  if (due.isError) return <div className={`${HINT} mb-3`}>Could not load the jobs due in: {apiErrorMessage(due.error)}</div>;
+  if (due.isError) return <div className={`${HINT} mt-3`}>Could not load the jobs due in: {apiErrorMessage(due.error)}</div>;
   const jobs = due.data?.jobs ?? [];
   // Collapsed to one line while empty (and while loading).
   if (due.isLoading) return null;
   const view = dueInView(jobs.length, !!due.data?.truncated);
-  if (view.empty) return <div className={`${HINT} mb-3`}>Due in: Nothing is due in the next 7 days.</div>;
+  if (view.empty) return <div className={`${HINT} mt-3`}>Due in: Nothing is due in the next 7 days.</div>;
 
   const bringIn = async () => {
     setBusy(true);
@@ -73,17 +74,27 @@ export function DueInList() {
           Bring in{picked.length ? ` (${picked.length})` : ""}
         </Button>
       }
-      className="mb-4"
+      className="mt-4"
     >
       <Table<Job>
         size="small"
         rowKey="shipmentId"
         pagination={false}
         sticky={false}
+        scroll={{ y: DUE_IN_HEIGHT }}
         dataSource={jobs}
         rowSelection={{ selectedRowKeys: picked, onChange: (keys) => setPicked(keys.map(String)), getCheckboxProps: () => ({ disabled: busy }) }}
         columns={[
-          { title: "Job", dataIndex: "jobNumber", key: "job" },
+          {
+            title: "Job",
+            dataIndex: "jobNumber",
+            key: "job",
+            render: (v: string, j: Job) => (
+              <Link href={dueInJobHref(j.shipmentId)} className={`${REF} font-semibold ${LINK}`}>
+                {v}
+              </Link>
+            ),
+          },
           { title: "Customer", dataIndex: "customerName", key: "customer", render: (v: string) => v || <span className={EMPTY}>—</span> },
           { title: "ETA Warehouse", dataIndex: "etaWarehouse", key: "eta", render: (v: string) => formatDate(v) },
           { title: "Cargo", dataIndex: "dimensionsSummary", key: "cargo", render: (v: string) => v || <span className={EMPTY}>—</span> },

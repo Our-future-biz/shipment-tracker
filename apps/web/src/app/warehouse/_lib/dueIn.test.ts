@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dueInView } from "./dueIn";
+import { DUE_IN_HEIGHT, dueInJobHref, dueInView } from "./dueIn";
 
 describe("the Due in list's state", () => {
   it("says nothing is due only when nothing more is due", () => {
@@ -11,5 +11,16 @@ describe("the Due in list's state", () => {
   it("marks a cut list with + and a notice, and a whole one with neither", () => {
     expect(dueInView(3, true)).toMatchObject({ title: "Due in (3+)", empty: false, notice: "More jobs are due than are listed here." });
     expect(dueInView(3, false)).toMatchObject({ title: "Due in (3)", notice: null });
+  });
+});
+
+describe("a Due in row", () => {
+  it("links its job number to the shipment", () => {
+    expect(dueInJobHref("8a3f0c52-0000-4000-8000-000000000001")).toBe("/shipments/8a3f0c52-0000-4000-8000-000000000001");
+  });
+
+  it("scrolls inside a capped height, since one list holds up to 500 jobs", () => {
+    expect(DUE_IN_HEIGHT).toBeGreaterThan(0);
+    expect(DUE_IN_HEIGHT).toBeLessThanOrEqual(400);
   });
 });
