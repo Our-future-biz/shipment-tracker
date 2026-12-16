@@ -1021,15 +1021,17 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
 
   /**
    * The jobs due at the warehouse: not received, not released, ETA Warehouse/HUB set and less than 7 days
-   * away or passed (the plain list's "in" rule, on the Prague business day), earliest first.
+   * away or passed (the plain list's "in" rule, on the Prague business day), earliest first (a total order, so
+   * pages of it do not overlap).
    */
-  async dueInForCompany(companyId: string, limit: number): Promise<ShipmentRecord[]> {
+  async dueInForCompany(companyId: string, limit: number, offset = 0): Promise<ShipmentRecord[]> {
     return this.db
       .select()
       .from(shipmentTable)
       .where(and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), WAREHOUSE_PREDICATES.in))
-      .orderBy(asc(shipmentTable.etaWarehouse), asc(shipmentTable.jobNumber))
-      .limit(limit);
+      .orderBy(asc(shipmentTable.etaWarehouse), asc(shipmentTable.jobNumber), asc(shipmentTable.id))
+      .limit(limit)
+      .offset(offset);
   }
 
   /**

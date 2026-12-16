@@ -1,0 +1,9 @@
+/** What the Due in list shows for `count` listed jobs, `truncated`: more are due than are listed. */
+export function dueInView(count: number, truncated: boolean) {
+  return {
+    title: `Due in (${count}${truncated ? "+" : ""})`,
+    // "Nothing is due" is said only when nothing more is due either.
+    empty: count === 0 && !truncated,
+    notice: truncated ? (count ? "More jobs are due than are listed here." : "More jobs are due, but none could be listed here yet.") : null,
+  };
+}

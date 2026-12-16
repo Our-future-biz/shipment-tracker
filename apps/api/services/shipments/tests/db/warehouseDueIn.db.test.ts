@@ -66,4 +66,17 @@ describe("the jobs due at the warehouse", () => {
     expect(out.truncated).toBe(true);
     expect((await warehouseDueIn(company, 3)).truncated).toBe(false);
   });
+
+  it("pages by offset in a stable order, with no job on two pages", async () => {
+    const company = randomUUID();
+    const ids: string[] = [];
+    // The same ETA for all: the order falls to job number, then id.
+    const day = await pragueDay(1);
+    for (let i = 0; i < 5; i++) ids.push(await newShipment(company, { etaWarehouse: day }));
+    const one = await warehouseDueIn(company, 2, 0);
+    const two = await warehouseDueIn(company, 2, 2);
+    const three = await warehouseDueIn(company, 2, 4);
+    expect([...one.shipments, ...two.shipments, ...three.shipments].map((s) => s.shipmentId)).toEqual(ids);
+    expect([one.truncated, two.truncated, three.truncated]).toEqual([true, true, false]);
+  });
 });

@@ -13,6 +13,7 @@ import { formatDate } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import type { interfaces } from "@/lib/api/client";
 import { BTN_PRIMARY, BTN_SM, EMPTY, HINT } from "@/styles/ui";
+import { dueInView } from "../_lib/dueIn";
 import { ImportOutcomeTag } from "./ShipmentImportPicker";
 
 type Job = interfaces.WarehouseDueInShipment;
@@ -39,7 +40,8 @@ export function DueInList() {
   const jobs = due.data?.jobs ?? [];
   // Collapsed to one line while empty (and while loading).
   if (due.isLoading) return null;
-  if (!jobs.length) return <div className={`${HINT} mb-3`}>Due in: Nothing is due in the next 7 days.</div>;
+  const view = dueInView(jobs.length, !!due.data?.truncated);
+  if (view.empty) return <div className={`${HINT} mb-3`}>Due in: Nothing is due in the next 7 days.</div>;
 
   const bringIn = async () => {
     setBusy(true);
@@ -65,7 +67,7 @@ export function DueInList() {
 
   return (
     <AppCard
-      title={`Due in (${jobs.length}${due.data?.truncated ? "+" : ""})`}
+      title={view.title}
       extra={
         <Button className={`${BTN_PRIMARY} ${BTN_SM}`} disabled={!picked.length} loading={busy} onClick={() => void bringIn()}>
           Bring in{picked.length ? ` (${picked.length})` : ""}
@@ -92,7 +94,7 @@ export function DueInList() {
             } },
         ]}
       />
-      {due.data?.truncated && <div className={`${HINT} mt-2`}>More jobs are due than are listed; bring these in to see the rest.</div>}
+      {view.notice && <div className={`${HINT} mt-2`}>{view.notice}</div>}
     </AppCard>
   );
 }
