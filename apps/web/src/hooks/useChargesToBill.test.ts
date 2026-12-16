@@ -26,25 +26,23 @@ describe("warehouse charges to bill", () => {
     expect(toAcceptCount([{ movementId: "a", ref: "WCZ1", left: false, charges: [row(), row({ dismissed }), row({ sameCode }), row({ accepted: onSelling })] }])).toBe(1);
   });
 
-  it("says what is left beside the card's title, and that it is read-only before the cut-over (S4-16)", () => {
+  it("says what is left beside the card's title", () => {
     const of = (...charges: PositionCharges["charges"]) => [{ movementId: "a", ref: "WCZ1", left: false, charges }];
-    expect(chargesSummary(of(row(), row({ dismissed })), true)).toBe("1 to add");
-    expect(chargesSummary(of(row({ accepted: onSelling })), true)).toBe("all on the job’s Selling");
-    expect(chargesSummary(of(row({ accepted: onSelling }), row({ sameCode })), true)).toBe("nothing left to add");
-    expect(chargesSummary(of(row()), false)).toBe("read-only until the warehouse works in Warehouse Concept");
+    expect(chargesSummary(of(row(), row({ dismissed })))).toBe("1 to add");
+    expect(chargesSummary(of(row({ accepted: onSelling })))).toBe("all on the job’s Selling");
+    expect(chargesSummary(of(row({ accepted: onSelling }), row({ sameCode })))).toBe("nothing left to add");
   });
 });
 
 // Review of system-26: a failed read showed nothing, as if there were nothing to bill.
 describe("how the charges card shows", () => {
-  const base = { allowed: true, shipmentId: "s1", isError: false, hasData: true, shown: 2 };
+  const base = { shipmentId: "s1", isError: false, hasData: true, shown: 2 };
   it("lists the charges, and shows nothing while loading or with nothing to bill", () => {
     expect(chargesCardState(base)).toBe("list");
     expect(chargesCardState({ ...base, hasData: false, shown: 0 })).toBe("hidden");
     expect(chargesCardState({ ...base, shown: 0 })).toBe("hidden");
   });
-  it("shows nothing for who may not open Warehouse Concept, or without a job", () => {
-    expect(chargesCardState({ ...base, allowed: false, isError: true, hasData: false })).toBe("hidden");
+  it("shows nothing without a job", () => {
     expect(chargesCardState({ ...base, shipmentId: null, isError: true, hasData: false })).toBe("hidden");
   });
   it("says the read failed (with Retry) when no answer is kept, and keeps a kept answer through a failed refetch", () => {
@@ -101,10 +99,9 @@ describe("a withdrawn charge", () => {
   it("is said beside the card's title, with where to change it", () => {
     const of = (...charges: PositionCharges["charges"]) => [{ movementId: "a", ref: "WCZ1", left: false, charges }];
     expect(withdrawnCount(of(withdrawn, row()))).toBe(1);
-    expect(chargesSummary(of(withdrawn), true)).toBe("1 to change on Costs Breakdown");
-    expect(chargesSummary(of(withdrawn, row()), true)).toBe("1 to add · 1 to change on Costs Breakdown");
-    expect(chargesSummary(of(withdrawn, row({ accepted: line })), true)).toBe("all on the job’s Selling · 1 to change on Costs Breakdown");
-    expect(chargesSummary(of(withdrawn), false)).toBe("read-only until the warehouse works in Warehouse Concept · 1 to change on Costs Breakdown");
+    expect(chargesSummary(of(withdrawn))).toBe("1 to change on Costs Breakdown");
+    expect(chargesSummary(of(withdrawn, row()))).toBe("1 to add · 1 to change on Costs Breakdown");
+    expect(chargesSummary(of(withdrawn, row({ accepted: line })))).toBe("all on the job’s Selling · 1 to change on Costs Breakdown");
   });
 });
 

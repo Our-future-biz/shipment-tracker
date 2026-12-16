@@ -47,7 +47,7 @@ const SUBS = ["kpis", "throughput", "utilisation", "quality", "library"] as cons
 
 export function ReportsTab() {
   const [chosen, setSub] = useUrlParam<Sub>("sub", SUBS, "kpis");
-  // The slim scope (Owl Council 2, M7): a switched company's people have no lane verdicts, saved
+  // The slim scope (Owl Council 2, M7): a company's own people have no lane verdicts, saved
   // reports, hand-typed claims register or dock KPI.
   const { user } = useAuth();
   const slim = isSlimScope(user);
@@ -87,8 +87,7 @@ export function ReportsTab() {
 // One line on the link with Shipments and on storage, both as they are now (not the period):
 // shipment updates the gate still owes (amber / red when not zero) and the cargo by free time.
 // Also on the managers' cockpit (Warehouse Concept → Managers), from its own figures.
-// `linked`: offers the way to the Gate Log (not to someone who cannot open it).
-export function HealthLine({ report, linked = true }: { report: Pick<Report, "shipmentUpdates" | "storage">; linked?: boolean }) {
+export function HealthLine({ report }: { report: Pick<Report, "shipmentUpdates" | "storage"> }) {
   const u = report.shipmentUpdates;
   const st = report.storage;
   const tone = u.failed > 0 ? "border-red-200 bg-red-50 text-red-700" : u.pending > 0 ? "border-amber-200 bg-amber-50 text-amber-700" : "border-slate-200 bg-white text-slate-700";
@@ -97,7 +96,7 @@ export function HealthLine({ report, linked = true }: { report: Pick<Report, "sh
       <span>
         <b>Shipment updates now:</b> {u.pending} pending · {u.failed} failed
         {u.oldestPendingAt ? ` · oldest pending since ${formatDateTime(u.oldestPendingAt)}` : ""}
-        {linked && u.pending + u.failed > 0 && (
+        {u.pending + u.failed > 0 && (
           <Link href="/warehouse-concept?tab=gatelog" className={`${LINK} ml-2 font-semibold`}>
             Open the Gate Log
           </Link>

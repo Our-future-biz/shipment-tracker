@@ -298,7 +298,7 @@ export function ContainerDetail({ id }: { id: string }) {
         }}
       >
         {voiding === "gateOut" && kind === "export" && (
-          <p className="text-xs text-amber-700 mt-0">The houses that left with it come back into the warehouse. The released date this gate-out set on their shipments is taken back by the gate (when the company works in Warehouse Concept).</p>
+          <p className="text-xs text-amber-700 mt-0">The houses that left with it come back into the warehouse. The released date this gate-out set on their shipments is taken back by the gate.</p>
         )}
       </ReasonModal>
 

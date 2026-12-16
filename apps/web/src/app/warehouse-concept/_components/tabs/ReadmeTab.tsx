@@ -3,7 +3,6 @@
 import type { ReactNode } from "react";
 import { SectionCard } from "@/components/SectionCard";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { canSeeConcepts } from "@/lib/concepts";
 import { EMPTY, TD, TH } from "@/styles/ui";
 import { GLOSSARY, TERMS } from "../../_lib/glossary";
 import { isSlimScope, readmeDockParts, readmeReportParts } from "../../_lib/slimScope";
@@ -24,22 +23,10 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
 
 export function ReadmeTab() {
   const { user } = useAuth();
-  const prototype = canSeeConcepts(user);
   const slim = isSlimScope(user);
   return (
     <div className="flex flex-col gap-4">
       <Part title="What the Warehouse module is">
-        {/* The prototype box is a superadmin's; a switched company's people work here (Owl Council 2, M6). */}
-        {prototype ? (
-          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
-            <b>Warehouse Concept is a prototype</b>, seen by superadmins only. The live warehouse everyone works in is <b>Warehouse</b> in the menu (In
-            Warehouse · Stock · Out Warehouse), and the Warehouse tab of a job in Shipments belongs to it — except the <b>Pick-up</b> of a job that is a
-            position here, which is this module&apos;s (see &ldquo;Remeasurement / Release and pick-up&rdquo; below). Both modules set the same received and
-            released dates on a linked job, so work each job in one of them only.
-          </p>
-        ) : (
-          <p>Your company works in Warehouse Concept.</p>
-        )}
         <p>
           The Warehouse module runs our CFS warehouse: cargo comes in, is checked, stored and released. Each lot of cargo is a <b>position</b> with its own{" "}
           <b>{TERMS.warehouseRef}</b>: WCZ, the year and a six-digit number that rises with every new position, imported or created (WCZ2026000001,

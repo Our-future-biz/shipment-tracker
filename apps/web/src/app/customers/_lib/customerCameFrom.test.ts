@@ -50,7 +50,7 @@ describe("what the way back is called", () => {
   });
 
   it("is the name in the user's own menu", () => {
-    expect(cameFromLabel("/warehouse-concept/managers/?tab=approvals", { role: "admin" })).toBe("Warehouse Managers");
+    expect(cameFromLabel("/warehouse-concept/managers/?tab=approvals", { role: "admin" })).toBe("Managers");
   });
 
   it("falls back to a plain name for a page outside the menu", () => {

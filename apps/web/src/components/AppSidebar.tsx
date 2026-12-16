@@ -12,7 +12,6 @@ import {
   CaretLeftIcon,
   CaretRightIcon,
   ChartLineUpIcon,
-  ClipboardTextIcon,
   CurrencyCircleDollarIcon,
   FileMagnifyingGlassIcon,
   HardDrivesIcon,
@@ -31,7 +30,6 @@ import { useSidebarState } from "@/hooks/useSidebarState";
 import { confirmLeave } from "@/app/warehouse-concept/_lib/useUnsavedGuard";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useNavUser } from "@/hooks/useNavUser";
-import { SWITCHED_ROLES } from "@/lib/concepts";
 import { SALES_NAV, type SalesNavItem } from "@/app/sales/_lib/tabs";
 import { TARIFF_NAV } from "@/app/tariffs/_lib/tariffPages";
 import { ContainerHookIcon } from "@/components/icons/ContainerHookIcon";
@@ -57,10 +55,6 @@ export interface NavItem {
   description?: string;
   // If set, the item only shows for these roles.
   roles?: string[];
-  // Roles that see it too once their company is switched to Warehouse Concept.
-  switchedRoles?: string[];
-  // Not shown once the company is switched (its page is then listed elsewhere).
-  notWhenSwitched?: boolean;
   // Shown too to a pilot person of a company switched on to Trucking (Owl Council 3, T6).
   truckingPilot?: boolean;
 }
@@ -122,20 +116,15 @@ const NAV_ITEMS: NavItem[] = [
       { path: "/warehouse/out", label: "Out Warehouse", description: "Shipments released from the warehouse, with their truck." },
     ],
   },
-  // Warehouse Concept: superadmins, and a company's own people once the company is switched to it (Gate Log
-  // is a tab of it). It opens its own page; its Managers cockpit is a page of its own under it.
+  // Warehouse Concept: every office role (Gate Log is a tab of it). It opens its own page; its Managers
+  // cockpit is a page of its own under it. The floor account has no menu.
   {
     path: "/warehouse-concept",
     label: "Warehouse Concept",
     icon: PackageIcon,
-    roles: ["superadmin"],
-    // Once the company is switched to it (Owl Council 2, M6), its own people work in it too.
-    switchedRoles: [...SWITCHED_ROLES],
+    roles: ["superadmin", "admin", "manager", "user"],
     children: [{ path: "/warehouse-concept/managers", label: "Managers", roles: MANAGER_ROLES }],
   },
-  // The same page for admins and managers, who don't see the rest of the concept module - until
-  // their company is switched: then it is under Warehouse Concept, as a superadmin has it.
-  { path: "/warehouse-concept/managers", label: "Warehouse Managers", icon: ClipboardTextIcon, roles: ["admin", "manager"], notWhenSwitched: true },
   // Trucking Concept: superadmins, and a company's pilot people once a superadmin switched it on and its cut-over day has come.
   { path: "/trucking", label: "Trucking Concept", icon: TruckIcon, roles: ["superadmin"], truckingPilot: true },
   {
@@ -152,27 +141,15 @@ const NAV_ITEMS: NavItem[] = [
   { path: "/loading-planner", label: "Loading Planner", icon: ShippingContainerIcon },
 ];
 
-/**
- * The menu's user: the role, whether their company is switched to Warehouse Concept, and whether they work in
- * Trucking (a pilot person of a company switched on) - false when not known. `warehouseUnknown`: the switch
- * could not be read and no answer is kept.
- */
-export type NavUser = { role: string; warehouseSwitched?: boolean; warehouseUnknown?: boolean; truckingAllowed?: boolean };
-
-/**
- * Whether the menu lists Warehouse Concept as for a switched company. A switch that could not be read counts as
- * switched here (review of system-26): the item stays, and the module's page says the switch could not be read,
- * with Retry - a failed read must not take the module away from a switched company's people.
- */
-const menuSwitched = (user: NavUser | null) => !!user?.warehouseSwitched || !!user?.warehouseUnknown;
+/** The menu's user: the role, and whether they work in Trucking (a pilot person of a company switched on) - false when not known. */
+export type NavUser = { role: string; truckingAllowed?: boolean };
 
 /** Hide role-restricted items the user can't access. */
-export function navItemVisible(item: Pick<NavItem, "roles" | "switchedRoles" | "notWhenSwitched" | "truckingPilot">, user: NavUser | null): boolean {
-  if (item.notWhenSwitched && menuSwitched(user)) return false;
+export function navItemVisible(item: Pick<NavItem, "roles" | "truckingPilot">, user: NavUser | null): boolean {
   if (!item.roles) return true;
   if (user == null) return false;
   if (item.truckingPilot && user.truckingAllowed) return true;
-  return item.roles.includes(user.role) || (menuSwitched(user) && !!item.switchedRoles?.includes(user.role));
+  return item.roles.includes(user.role);
 }
 
 // The items `user`'s role lets them see, each still with every page under it.
@@ -336,8 +313,7 @@ export function navLooks({ open, selected }: NavGroups, holding: string | null) 
 
 /**
  * What `user`'s menu calls the page at `pathname`: its submenu item when it has one, otherwise its
- * item. The item `user` sees comes first (an admin's Warehouse Managers, a superadmin's Managers
- * under Warehouse Concept); a page their menu does not list takes the name it has in anyone's
+ * item. The item `user` sees comes first; a page their menu does not list takes the name it has in anyone's
  * (Shipments' Managers is "Managers" for a plain user too, as Sales' is).
  */
 export function navLabelOf(pathname: string, user: NavUser | null): string | null {

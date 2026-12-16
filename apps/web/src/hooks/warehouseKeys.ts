@@ -78,9 +78,6 @@ export const chargesToBillKeys = {
   of: (shipmentId: string) => [...warehouseTaskKeys.all, "charges-to-bill", shipmentId] as const,
 };
 
-/** The company's switch-over (Warehouse Concept → Settings). */
-export const warehouseSwitchKey = ["warehouse-concept-switch"] as const;
-
 /** The gate's hand-overs to Shipments and Trucking that failed for good (the bell, managers). */
 export const handoversForMeKey = ["warehouse-concept-handovers-for-me"] as const;
 

@@ -104,10 +104,10 @@ describe("the menu", () => {
     expect(flyoutAfterArrival("/shipments", navGroupHolding(visibleNavItems({ role: "user" }), "/shipments/managers"))).toBeNull();
   });
 
-  it("shows the normal Warehouse to everyone and the concepts to superadmins only", () => {
+  it("shows the normal Warehouse to everyone, Warehouse Concept to the office roles and Trucking Concept to superadmins only", () => {
     for (const role of ["user", "manager", "admin"]) {
       expect(labels(role)).toContain("Warehouse");
-      expect(labels(role)).not.toContain("Warehouse Concept");
+      expect(labels(role)).toContain("Warehouse Concept");
       expect(labels(role)).not.toContain("Trucking Concept");
     }
     expect(labels("superadmin")).toEqual(expect.arrayContaining(["Warehouse", "Warehouse Concept", "Trucking Concept"]));
@@ -129,36 +129,23 @@ describe("the menu", () => {
     expect(concept?.children).toEqual([{ path: "/warehouse-concept/managers", label: "Managers", roles: ["superadmin", "admin", "manager"] }]);
   });
 
-  // Owl Council 2, M6: once a company is switched to Warehouse Concept, its own people work in it.
-  it("shows Warehouse Concept to a switched company's people, with Managers for its managers only", () => {
-    const menu = (role: string, warehouseSwitched: boolean) => visibleNavItems({ role, warehouseSwitched });
-    const conceptOf = (role: string, switched: boolean) => menu(role, switched).find((i) => i.label === "Warehouse Concept");
-    for (const role of ["admin", "manager", "user"]) {
-      expect(conceptOf(role, false), role).toBeUndefined();
-      expect(conceptOf(role, true)?.path, role).toBe("/warehouse-concept");
-    }
-    expect(conceptOf("manager", true)?.children?.map((c) => c.label)).toEqual(["Managers"]);
+  it("shows Warehouse Concept to admin, manager and user with no switch read, Managers under it for managers only", () => {
+    const menu = (role: string) => visibleNavItems({ role });
+    const conceptOf = (role: string) => menu(role).find((i) => i.label === "Warehouse Concept");
+    for (const role of ["superadmin", "admin", "manager", "user"]) expect(conceptOf(role)?.path, role).toBe("/warehouse-concept");
+    expect(conceptOf("manager")?.children?.map((c) => c.label)).toEqual(["Managers"]);
+    expect(conceptOf("admin")?.children?.map((c) => c.label)).toEqual(["Managers"]);
     // A plain user has no Managers page: the section is a plain item for them.
-    expect(conceptOf("user", true)?.children).toBeUndefined();
-    // The admins' own "Warehouse Managers" item goes once the page is under Warehouse Concept.
-    expect(menu("admin", false).map((i) => i.label)).toContain("Warehouse Managers");
-    expect(menu("admin", true).map((i) => i.label)).not.toContain("Warehouse Managers");
-    expect(navGroupHolding(menu("admin", true), "/warehouse-concept/managers")).toBe("/warehouse-concept");
-    // Trucking Concept is not part of the warehouse's switch: it has its own (below).
-    expect(menu("admin", true).map((i) => i.label)).not.toContain("Trucking Concept");
-    // A superadmin's menu is the same either way.
-    expect(menu("superadmin", true).map((i) => i.label)).toEqual(menu("superadmin", false).map((i) => i.label));
+    expect(conceptOf("user")?.children).toBeUndefined();
+    // The floor account has no office menu entry for it.
+    expect(conceptOf("warehouse")).toBeUndefined();
+    // Trucking Concept is not part of it: it has its own switch (below).
+    expect(menu("admin").map((i) => i.label)).not.toContain("Trucking Concept");
   });
 
-  // Review of system-26: a failed first read of the switch took Warehouse Concept out of a switched company's menu.
-  it("keeps Warehouse Concept in the menu while the switch could not be read, its page saying so", () => {
-    const unknown = (role: string) => visibleNavItems({ role, warehouseSwitched: false, warehouseUnknown: true });
-    for (const role of ["admin", "manager", "user", "warehouse"]) expect(unknown(role).map((i) => i.label), role).toContain("Warehouse Concept");
-    // The managers' page is then under it, as for a switched company - not listed twice.
-    expect(unknown("admin").map((i) => i.label)).not.toContain("Warehouse Managers");
-    expect(navGroupHolding(unknown("admin"), "/warehouse-concept/managers")).toBe("/warehouse-concept");
-    expect(navItemVisible({ roles: ["superadmin"], switchedRoles: ["user"] }, { role: "user", warehouseUnknown: true })).toBe(true);
-    expect(navItemVisible({ roles: ["admin"], notWhenSwitched: true }, { role: "admin", warehouseUnknown: true })).toBe(false);
+  it("has no separate Warehouse Managers item", () => {
+    for (const role of ["superadmin", "admin", "manager", "user"]) expect(visibleNavItems({ role }).map((i) => i.label), role).not.toContain("Warehouse Managers");
+    expect(navGroupHolding(visibleNavItems({ role: "admin" }), "/warehouse-concept/managers")).toBe("/warehouse-concept");
   });
 
   it("gives every section a page of its own: Sales, Tariffs and Finance list their pages there", () => {
@@ -208,8 +195,8 @@ describe("the menu", () => {
     expect(navGroupHolding(items, "/tariffs/shipping-lines")).toBe("/tariffs");
     expect(navGroupHolding(items, "/invoicing")).toBe("/finance");
     expect(navGroupHolding(items, "/calendar")).toBe("/calendar");
-    // An admin's Warehouse Managers is a page of its own; a superadmin finds it under Warehouse Concept.
-    expect(navGroupHolding(visibleNavItems({ role: "admin" }), "/warehouse-concept/managers")).toBeNull();
+    // The managers' page is under Warehouse Concept for an admin as for a superadmin.
+    expect(navGroupHolding(visibleNavItems({ role: "admin" }), "/warehouse-concept/managers")).toBe("/warehouse-concept");
     expect(navGroupHolding(visibleNavItems({ role: "superadmin" }), "/warehouse-concept/managers")).toBe("/warehouse-concept");
     expect(navLabelOf("/warehouse-concept/gate-log/", { role: "superadmin" })).toBe("Warehouse Concept");
   });
@@ -334,18 +321,8 @@ describe("the menu", () => {
     }
   });
 
-  it("gives admins and managers the warehouse managers' page, and nobody else a second link to it", () => {
-    for (const role of ["admin", "manager"]) {
-      expect(visibleNavItems({ role }).find((i) => i.label === "Warehouse Managers")?.path).toBe("/warehouse-concept/managers");
-    }
-    for (const role of ["user", "superadmin"]) {
-      expect(visibleNavItems({ role }).map((i) => i.label)).not.toContain("Warehouse Managers");
-    }
-  });
-
   it("names a page as the user's own menu does", () => {
-    for (const role of ["admin", "manager"]) expect(navLabelOf("/warehouse-concept/managers/", { role })).toBe("Warehouse Managers");
-    expect(navLabelOf("/warehouse-concept/managers/", { role: "superadmin" })).toBe("Managers");
+    for (const role of ["admin", "manager", "superadmin"]) expect(navLabelOf("/warehouse-concept/managers/", { role })).toBe("Managers");
     expect(navLabelOf("/warehouse-concept/", { role: "superadmin" })).toBe("Warehouse Concept");
     expect(navLabelOf("/shipments/", { role: "user" })).toBe("Shipments");
     for (const role of ["user", "manager", "admin", "superadmin"]) {
@@ -410,11 +387,6 @@ describe("the menu", () => {
     expect(navItemVisible({ roles: ["admin"] }, { role: "user" })).toBe(false);
     expect(navItemVisible({}, { role: "user" })).toBe(true);
     expect(navItemVisible({ roles: ["superadmin"] }, null)).toBe(false);
-    // The switch adds roles to an item that names them, and hides an item that says so.
-    expect(navItemVisible({ roles: ["superadmin"], switchedRoles: ["user"] }, { role: "user", warehouseSwitched: true })).toBe(true);
-    expect(navItemVisible({ roles: ["superadmin"], switchedRoles: ["user"] }, { role: "user" })).toBe(false);
-    expect(navItemVisible({ roles: ["superadmin"] }, { role: "user", warehouseSwitched: true })).toBe(false);
-    expect(navItemVisible({ roles: ["admin"], notWhenSwitched: true }, { role: "admin", warehouseSwitched: true })).toBe(false);
   });
 });
 

@@ -22,8 +22,6 @@ import { shipmentsManagersHref } from "@/app/shipments/managers/_lib/cockpitAddr
 import { useCustomsOfficeApprovals } from "@/hooks/useCustomsOfficeRequests";
 import { useDocumentChangeApprovals } from "@/hooks/useDocumentChangeRequests";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { warehouseManagersView } from "@/lib/concepts";
-import { useCanSeeWarehouseConcept } from "@/hooks/useWarehouseMode";
 import { CARD, EMPTY, HEADING, HINT, LINK, REF } from "@/styles/ui";
 
 // The warehouse managers' cockpit (Council Outlay 5, steps 1 to 3): the Positions quick filters as
@@ -66,25 +64,19 @@ const dash = <span className={EMPTY}>—</span>;
 
 const PRAGUE_TIME = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Prague", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
-// `linked`: the reference leads to the record. Not for an admin or a manager who sees only this page
-// of Warehouse Concept (isWarehouseManagerOnly): the records are superadmin pages, so it is plain text.
-const refColumn = (linked: boolean) => ({
+const refColumn = {
   title: TERMS.warehouseRef,
   key: "ref",
   width: 170,
   render: (_: unknown, r: CockpitRow) => (
     <div className="min-w-0">
-      {linked ? (
-        <Link href={rowHref(r)} className={`${REF} font-bold ${LINK}`}>
-          {r.ref}
-        </Link>
-      ) : (
-        <span className={`${REF} font-bold text-slate-900`}>{r.ref}</span>
-      )}
+      <Link href={rowHref(r)} className={`${REF} font-bold ${LINK}`}>
+        {r.ref}
+      </Link>
       {r.sub && <div className={`tabular-nums ${HINT} truncate`}>{r.sub}</div>}
     </div>
   ),
-});
+};
 
 const directionColumn = {
   title: TERMS.direction,
@@ -109,13 +101,13 @@ const signalsColumn = {
 };
 
 // In a card the direction sits under the reference, so the signals keep the width and wrap.
-const cardColumns = (linked: boolean): ColumnsType<CockpitRow> => [
+const cardColumns: ColumnsType<CockpitRow> = [
   {
-    ...refColumn(linked),
+    ...refColumn,
     width: 160,
     render: (v: unknown, r: CockpitRow) => (
       <div className="flex flex-col items-start gap-1">
-        {refColumn(linked).render(v, r)}
+        {refColumn.render(v, r)}
         {directionColumn.render(v, r)}
       </div>
     ),
@@ -123,8 +115,8 @@ const cardColumns = (linked: boolean): ColumnsType<CockpitRow> => [
   signalsColumn,
 ];
 
-const dialogColumns = (linked: boolean): ColumnsType<CockpitRow> => [
-  refColumn(linked),
+const dialogColumns: ColumnsType<CockpitRow> = [
+  refColumn,
   { title: "Customer", dataIndex: "customer", width: 180, render: (v: string) => v || dash },
   directionColumn,
   { title: TERMS.lifecycle, dataIndex: "lifecycle", width: 140, render: (v: string) => v || dash },
@@ -136,7 +128,7 @@ const dialogColumns = (linked: boolean): ColumnsType<CockpitRow> => [
 const TILE = "flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 bg-white text-[13px] !text-slate-600";
 const TILE_LOOK: CockpitTileLook = { link: `${TILE} hover:border-slate-300 hover:bg-slate-50 transition-colors`, plain: TILE };
 
-function Tiles({ cockpit, isLoading, isError, linked }: { cockpit: Cockpit | null; isLoading: boolean; isError: boolean; linked: boolean }) {
+function Tiles({ cockpit, isLoading, isError }: { cockpit: Cockpit | null; isLoading: boolean; isError: boolean }) {
   const valueOf = (key: TileKey): string =>
     // The money as Shipments → Managers writes it: "20,350 CZK" (user council M17).
     tileValue(cockpit, { isLoading, isError }, ({ tiles: t }) => (key === "chargeable" ? `${t.chargeable}${t.chargeable ? ` · est. ${nf(t.chargeableCzk)} CZK` : ""}` : String(t[key])));
@@ -151,7 +143,7 @@ function Tiles({ cockpit, isLoading, isError, linked }: { cockpit: Cockpit | nul
           label,
           value,
           hot: t.danger && !!cockpit && cockpit.tiles[t.key] > 0,
-          href: linked ? `/warehouse-concept?view=${t.chip}` : undefined,
+          href: `/warehouse-concept?view=${t.chip}`,
           ariaLabel: `${label}: ${value} — open in Positions`,
           hint: chipOf(t.chip).hint,
         };
@@ -162,7 +154,7 @@ function Tiles({ cockpit, isLoading, isError, linked }: { cockpit: Cockpit | nul
 
 // What the warehouse owes Shipments, Trucking and the suppliers and has not delivered: red when
 // something failed for good, amber when it only waits too long.
-function DeliveryLine({ cockpit, linked }: { cockpit: Cockpit; linked: boolean }) {
+function DeliveryLine({ cockpit }: { cockpit: Cockpit }) {
   const d = cockpit.delivery;
   const failed = d.truckingFailed + d.supplierEmailsFailed > 0;
   const waiting = d.shipmentUpdatesWaiting + d.truckingWaiting > 0;
@@ -177,7 +169,7 @@ function DeliveryLine({ cockpit, linked }: { cockpit: Cockpit; linked: boolean }
       </span>
       <span>
         <b>Supplier e-mails failed</b> (last {d.supplierEmailDays} days): {plural(d.supplierEmailsFailed, "position")}
-        {linked && d.supplierEmailsFailed > 0 && (
+        {d.supplierEmailsFailed > 0 && (
           <Link href="/warehouse-concept?tab=remeasurement" className={`${LINK} ml-2 font-semibold`}>
             Open Remeasurement / Release
           </Link>
@@ -187,7 +179,7 @@ function DeliveryLine({ cockpit, linked }: { cockpit: Cockpit; linked: boolean }
   );
 }
 
-function AuditLine({ cockpit, linked }: { cockpit: Cockpit; linked: boolean }) {
+function AuditLine({ cockpit }: { cockpit: Cockpit }) {
   const a = cockpit.audit;
   const parts = [
     `${plural(a.overrides, "override")}${a.overridesPastCustoms ? ` (${a.overridesPastCustoms} past Customs)` : ""}`,
@@ -201,7 +193,7 @@ function AuditLine({ cockpit, linked }: { cockpit: Cockpit; linked: boolean }) {
     <CockpitNote tight>
       <b>Last {a.days} days:</b>
       <span>{parts.join(" · ")}</span>
-      {linked && any && (
+      {any && (
         <Link href="/warehouse-concept?tab=gatelog" className={`${LINK} ml-2 font-semibold`}>
           Open the Gate Log
         </Link>
@@ -247,28 +239,20 @@ function ApprovalsMoved({ waiting, partial, loading }: { waiting: number; partia
 // the approvals that moved to Shipments → Managers (?tab=approvals: the count and the way there).
 type PageTab = "cockpit" | "inquiries" | "approvals";
 const PAGE_TABS: readonly PageTab[] = ["cockpit", "inquiries", "approvals"];
-// An admin or a manager gets no Cockpit tab (Owl Council 2, M9): the cockpit reads Warehouse Concept's
-// own records only, and nobody but a superadmin works there yet. "Nothing urgent in the warehouse"
-// would be a false calm while the real cargo sits in the normal Warehouse. The two tabs that are in
-// daily use stay: Sales' heavy-piece questions and the way to the approvals.
-const MANAGER_ONLY_TABS: readonly PageTab[] = ["inquiries", "approvals"];
+// A plain user (no menu entry, only by address) gets no Cockpit tab: the server reads the cockpit for
+// superadmins, admins and managers only. The two tabs left are Sales' heavy-piece questions and the way to the approvals.
+const NO_COCKPIT_TABS: readonly PageTab[] = ["inquiries", "approvals"];
+const COCKPIT_ROLES = ["superadmin", "admin", "manager"];
 
 export function ManagersCockpit() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { user } = useAuth();
-  // An admin or a manager came here for the approvals and sees nothing else of Warehouse Concept:
-  // the page still opens on Approvals for them - it leads on to Shipments → Managers, where the
-  // approvals are answered now - and what leads into the concept module is plain text.
-  // That holds only while their company is not switched to Warehouse Concept (Test Council X-03):
-  // once it is, its managers get the Cockpit and the month's Waivers as a superadmin has them.
-  const view = warehouseManagersView(user, useCanSeeWarehouseConcept().allowed);
-  const managerOnly = !view.cockpit;
-  const linked = view.linked;
+  const managerOnly = !COCKPIT_ROLES.includes(user?.role ?? "");
   const defaultTab: PageTab = managerOnly ? "approvals" : "cockpit";
   const asked = searchParams.get("tab");
-  const tabs = managerOnly ? MANAGER_ONLY_TABS : PAGE_TABS;
+  const tabs = managerOnly ? NO_COCKPIT_TABS : PAGE_TABS;
   const tab: PageTab = tabs.find((t) => t === asked) ?? defaultTab;
   const setTab = (next: PageTab) => router.replace(next === defaultTab ? pathname : `${pathname}?tab=${next}`);
   const { waiting: inquiriesWaiting } = useWarehouseInquiries();
@@ -279,15 +263,12 @@ export function ManagersCockpit() {
   const [openCard, setOpenCard] = useState<CockpitCardKey | null>(null);
 
   // A row opens its record; its Warehouse ref is a link, so the keyboard reaches it too.
-  const rowProps = (r: CockpitRow) =>
-    linked
-      ? {
-          onClick: (e: React.MouseEvent) => {
-            if ((e.target as HTMLElement).closest("a")) return;
-            router.push(rowHref(r));
-          },
-        }
-      : {};
+  const rowProps = (r: CockpitRow) => ({
+    onClick: (e: React.MouseEvent) => {
+      if ((e.target as HTMLElement).closest("a")) return;
+      router.push(rowHref(r));
+    },
+  });
 
   const rowKey = (r: CockpitRow) => `${r.kind}:${r.id}`;
 
@@ -300,9 +281,9 @@ export function ManagersCockpit() {
       isError={isError}
       loadFailed="Could not load the warehouse."
       onShowAll={() => setOpenCard(key)}
-      columns={cardColumns(linked)}
+      columns={cardColumns}
       rowKey={rowKey}
-      rowClassName={linked ? "cursor-pointer" : undefined}
+      rowClassName="cursor-pointer"
       onRow={rowProps}
     />
   );
@@ -315,22 +296,16 @@ export function ManagersCockpit() {
         <PageHeader
           title="Managers"
           breadcrumb={
-            linked ? (
-              <Link href="/warehouse-concept" className={LINK}>
-                Warehouse Concept
-              </Link>
-            ) : (
-              "Warehouse Concept"
-            )
+            <Link href="/warehouse-concept" className={LINK}>
+              Warehouse Concept
+            </Link>
           }
           extra={
             <span className="flex items-center gap-3 text-[12px] text-slate-500">
               {cockpit && <span>Updated {PRAGUE_TIME.format(new Date(cockpit.asOf))} · Prague time</span>}
-              {linked && (
-                <Link href="/warehouse-concept?tab=reports" className={LINK}>
-                  Reports
-                </Link>
-              )}
+              <Link href="/warehouse-concept?tab=reports" className={LINK}>
+                Reports
+              </Link>
             </span>
           }
         />
@@ -366,7 +341,7 @@ export function ManagersCockpit() {
           <ApprovalsMoved waiting={approvalsWaiting} partial={officesFailed || documentsFailed} loading={officesLoading || documentsLoading} />
         ) : (
           <>
-        <Tiles cockpit={cockpit} isLoading={isLoading} isError={isError} linked={linked} />
+        <Tiles cockpit={cockpit} isLoading={isLoading} isError={isError} />
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {renderCard("urgent")}
@@ -375,16 +350,16 @@ export function ManagersCockpit() {
 
         {cockpit && (
           <>
-            <HealthLine report={cockpit} linked={linked} />
-            <DeliveryLine cockpit={cockpit} linked={linked} />
-            <AuditLine cockpit={cockpit} linked={linked} />
+            <HealthLine report={cockpit} />
+            <DeliveryLine cockpit={cockpit} />
+            <AuditLine cockpit={cockpit} />
           </>
         )}
 
-        <WaiverList linked={linked} />
+        <WaiverList />
         {/* Test Council S5-14 and S5-Q5 (c): the boxes let out on a manager's word, and what a stock count missed. */}
         <GateOutOverrides />
-        <MissingAfterCount linked={linked} />
+        <MissingAfterCount />
           </>
         )}
       </div>
@@ -393,9 +368,9 @@ export function ManagersCockpit() {
         card={openCard ? CARDS[openCard] : null}
         list={openList}
         onClose={() => setOpenCard(null)}
-        columns={dialogColumns(linked)}
+        columns={dialogColumns}
         rowKey={rowKey}
-        rowClassName={linked ? "cursor-pointer" : undefined}
+        rowClassName="cursor-pointer"
         onRow={rowProps}
       />
     </div>

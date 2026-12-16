@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isSlimScope, readmeDockParts, readmeReportParts, SLIM_HIDDEN_DOCK_SUBS, SLIM_HIDDEN_REPORT_SUBS, slimSub, slimTabs } from "./slimScope";
 
-// Owl Council 2, M7: what a switched company's people do not see of Warehouse Concept.
+// Owl Council 2, M7: what a company's own people do not see of Warehouse Concept.
 describe("the slim scope", () => {
   it("is for everybody but a superadmin", () => {
     expect(isSlimScope({ role: "superadmin" })).toBe(false);

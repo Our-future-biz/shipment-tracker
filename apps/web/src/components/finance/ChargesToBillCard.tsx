@@ -18,7 +18,6 @@ import {
   type PositionCharges,
   type SetAsideHow,
 } from "@/hooks/useChargesToBill";
-import { useCanSeeWarehouseConcept } from "@/hooks/useWarehouseMode";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDateTime } from "@/lib/date";
@@ -31,7 +30,7 @@ import { HINT } from "@/styles/ui";
 // may be charged: storage comes priced by the storage clock; stripping, stuffing, re-weighing,
 // labels and a survey come with what was done, and the one adding them gives the price. "Add to
 // Selling" writes an ordinary selling line on the job, ticked for the invoice - once per charge.
-// Shown only to who may open Warehouse Concept, and only when there is something to bill - or
+// Shown only when there is something to bill - or
 // when the charges could not be read, which it says with Retry (shown as nothing, it read as "nothing to bill").
 //
 // Test Council S4-05: the card proposed what the job's Selling already held (the quote's CFS
@@ -39,8 +38,6 @@ import { HINT } from "@/styles/ui";
 // now shows the job's lines of the same charge code beside it and is then not counted as "to add";
 // and it can be set aside - "already billed" or "not chargeable", with who and why in the gate
 // record's History - and proposed again.
-// Test Council S4-16: for a company that does not work in Warehouse Concept yet (a superadmin's
-// prototype or carry-over records on a real job) the card is read-only; the server refuses too.
 
 const DISMISS_REASON_MIN = 5;
 const DISMISS_WORDS: Record<string, string> = { billed: "Already billed", not_chargeable: "Not chargeable" };
@@ -57,10 +54,9 @@ export function ChargesToBillCard({
   movementId?: string;
   className?: string;
 }) {
-  const { allowed } = useCanSeeWarehouseConcept();
-  const { positions, invoicingRead, switched, isError, hasData, retry, accept, acceptingKey, dismiss, dismissingKey } = useChargesToBill(shipmentId, allowed);
+  const { positions, invoicingRead, isError, hasData, retry, accept, acceptingKey, dismiss, dismissingKey } = useChargesToBill(shipmentId);
   const shown = movementId ? positions.filter((p) => p.movementId === movementId) : positions;
-  const state = chargesCardState({ allowed, shipmentId, isError, hasData, shown: shown.length });
+  const state = chargesCardState({ shipmentId, isError, hasData, shown: shown.length });
   if (state === "hidden") return null;
   if (state === "error") {
     return (
@@ -79,13 +75,8 @@ export function ChargesToBillCard({
 
   return (
     <div className={className}>
-    <SectionCard title="Warehouse charges to bill" extra={<span className={HINT}>{chargesSummary(shown, switched)}</span>} bodyClassName="p-0">
-      {!switched && (
-        <p className="m-0 px-4 pt-3 text-[13px] text-amber-700">
-          This company&rsquo;s warehouse is the live one now. These lines come from its Warehouse Concept records: nothing is added to the job&rsquo;s Selling from here while it does not work there.
-        </p>
-      )}
-      {switched && !invoicingRead && <p className="m-0 px-4 pt-3 text-[13px] text-amber-700">Invoicing could not be asked what is on the job already — nothing can be added right now. Reload in a moment.</p>}
+    <SectionCard title="Warehouse charges to bill" extra={<span className={HINT}>{chargesSummary(shown)}</span>} bodyClassName="p-0">
+      {!invoicingRead && <p className="m-0 px-4 pt-3 text-[13px] text-amber-700">Invoicing could not be asked what is on the job already — nothing can be added right now. Reload in a moment.</p>}
       <ul className="m-0 list-none p-0 divide-y divide-slate-100">
         {shown.flatMap((p) =>
           p.charges.map((c) => (
@@ -94,7 +85,7 @@ export function ChargesToBillCard({
               position={p}
               charge={c}
               many={shown.length > 1}
-              canAdd={invoicingRead && switched}
+              canAdd={invoicingRead}
               adding={acceptingKey === `${p.movementId}:${c.key}`}
               busy={acceptingKey !== null || dismissingKey !== null}
               accept={accept}

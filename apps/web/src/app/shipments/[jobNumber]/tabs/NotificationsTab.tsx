@@ -8,7 +8,6 @@ import { apiFileUrl } from "@/lib/api";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import { customerToldWords, remeasureSettled, useShipmentAlerts, type RemeasureInformed } from "@/hooks/useShipmentAlerts";
-import { useCanSeeWarehouseConcept } from "@/hooks/useWarehouseMode";
 import { remeasurementHref } from "@/app/warehouse-concept/_components/remeasurementLinks";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { formatDateTime } from "@/lib/date";
@@ -102,8 +101,6 @@ const OPEN_IN = "shrink-0 flex items-center gap-1.5 text-[13px] font-semibold te
 // neither shows nor accepts them, so its alert leads to Warehouse Concept's Remeasurement for those
 // who see the concept modules, and for everyone else only says where the lines are.
 function RemeasuredAlert({ informed, toTellId, shipmentId, onOpen }: { informed: RemeasureInformed; toTellId: string | null; shipmentId: string; onOpen: () => void }) {
-  // A superadmin, or anybody of a company switched to Warehouse Concept (Owl Council 2, M6).
-  const { allowed: canSeeConcepts } = useCanSeeWarehouseConcept();
   const fromConcept = informed.source === "warehouseConcept";
   const against = informed.comparedWith === "declared" ? "declared" : "Cargo Details";
   // Settled since (council finding K3): accepted, or the shipment matches it now - said, in grey, and no new alert.
@@ -148,21 +145,13 @@ function RemeasuredAlert({ informed, toTellId, shipmentId, onOpen }: { informed:
       </button>
     );
   }
-  if (canSeeConcepts) {
-    return (
-      <Link href={remeasurementHref(shipmentId)} className={`${ALERT_LINK} no-underline`}>
-        {content}
-        <span className={OPEN_IN}>
-          Open in Warehouse Concept <RightOutlined className="text-[10px]" />
-        </span>
-      </Link>
-    );
-  }
   return (
-    <div className={ALERT_ROW} title="Remeasured in Warehouse Concept: Cargo Details shows and accepts only the Warehouse's remeasurement">
+    <Link href={remeasurementHref(shipmentId)} className={`${ALERT_LINK} no-underline`}>
       {content}
-      <span className={`shrink-0 ${HINT}`}>In Warehouse Concept</span>
-    </div>
+      <span className={OPEN_IN}>
+        Open in Warehouse Concept <RightOutlined className="text-[10px]" />
+      </span>
+    </Link>
   );
 }
 

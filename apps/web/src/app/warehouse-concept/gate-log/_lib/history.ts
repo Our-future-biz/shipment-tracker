@@ -134,10 +134,10 @@ export function isCurrentStamp(m: Pick<interfaces.GateMovementItem, StampEventKi
 
 /**
  * What the form of a void says about the shipment (Test Council S3-04): the gate takes back the day the stamp set
- * there - "correct it in Shipments" could not be done once the company works in Warehouse Concept.
+ * there - "correct it in Shipments" cannot be done, as the warehouse dates are set here only.
  */
 export const VOID_TAKES_DAY_BACK =
-  "If this stamp already set the shipment's warehouse date, the gate takes that day back on the shipment — when the company works in Warehouse Concept. Otherwise the shipment is not changed.";
+  "If this stamp already set the shipment's warehouse date, the gate takes that day back on the shipment. Otherwise the shipment is not changed.";
 
 /**
  * The title of the notice a void answers with: the gate takes the day back (nothing to do), or - for what a void

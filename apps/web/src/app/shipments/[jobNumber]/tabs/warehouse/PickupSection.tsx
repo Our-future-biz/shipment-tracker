@@ -8,7 +8,6 @@ import type { Messages } from "@/lib/toast";
 import { SectionChangedError, useWarehouseSection } from "@/hooks/useWarehouseSection";
 import { warehouseTaskKeys } from "@/hooks/warehouseKeys";
 import { api, apiErrorMessage } from "@/lib/api";
-import { useCanSeeWarehouseConcept } from "@/hooks/useWarehouseMode";
 import { RowActionsMenu } from "@/app/shipments/_components/RowActionsMenu";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { rowKey } from "@/app/shipments/_lib/rowKey";
@@ -44,15 +43,13 @@ const driverInput = (text: string) => text.replace(/[^\p{L}\s'.-]/gu, "");
  * user council 20 Nov 2026: per job until the Concept opens).
  */
 export function PickupSection({ ownerId, messageApi, reference }: { ownerId: string; messageApi: Messages; /** The job's number, named in the pick-up advice. */ reference: string }) {
-  // A superadmin, or anybody of a company switched to Warehouse Concept (Owl Council 2, M6).
-  const { allowed: canSeeConcept } = useCanSeeWarehouseConcept();
   // This shipment's positions only; the Concept's screens refresh it with every position change.
   const positions = useQuery({
     queryKey: warehouseTaskKeys.byShipment(ownerId),
     queryFn: () => api.warehouseConcept.warehouseList({ shipmentId: ownerId }),
-    enabled: canSeeConcept && !!ownerId,
+    enabled: !!ownerId,
   });
-  const home = pickupHome({ canSeeConcept, isLoading: positions.isLoading, isError: positions.isError, positions: positions.data?.tasks });
+  const home = pickupHome({ isLoading: positions.isLoading, isError: positions.isError, positions: positions.data?.tasks });
 
   if (home.kind === "checking") {
     return (

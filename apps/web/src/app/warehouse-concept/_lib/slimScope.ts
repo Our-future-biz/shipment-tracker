@@ -1,11 +1,11 @@
 import { canSeeConcepts, type ConceptUser } from "@/lib/concepts";
 
-// The slim scope (Owl Council 2, M7: "go live with the minimum"). A company switched to Warehouse
-// Concept works with positions and the gate job, labels, the receipt, the stripping tally, the
+// The slim scope (Owl Council 2, M7: "go live with the minimum"). A company's own people work in Warehouse
+// Concept with positions and the gate job, labels, the receipt, the stripping tally, the
 // release gates, damage / short / over, the storage clock and the write-back to the shipment. What
 // is typed by hand and proves nothing yet is not shown to its people: the labour and equipment
 // roster, the saved reports, the hand-typed claims register, the lane verdicts and the dock KPI. A
-// superadmin still sees all of it (the prototype). Hidden on the screens only - nothing is deleted,
+// superadmin still sees all of it (the preview). Hidden on the screens only - nothing is deleted,
 // and the pages come back by taking a line out of here. Pure.
 
 /** Whether `user` works in the slim scope: everybody but a superadmin. */

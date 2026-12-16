@@ -387,7 +387,7 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
       <ReasonModal
         open={!!voidFor}
         title={`Void the tally of ${voidFor?.positionRef || voidFor?.gateRef || ""}`}
-        hint="The house goes back to not tallied; a tick-off is undone (its received date set by the tally is cleared). What the tick still owed the shipment is cancelled; a received date it already set there is taken back by the gate (when the company works in Warehouse Concept). Logged."
+        hint="The house goes back to not tallied; a tick-off is undone (its received date set by the tally is cleared). What the tick still owed the shipment is cancelled; a received date it already set there is taken back by the gate. Logged."
         okText="Void tally"
         danger
         onClose={() => setVoidFor(null)}

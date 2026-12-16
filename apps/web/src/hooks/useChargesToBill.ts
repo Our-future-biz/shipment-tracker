@@ -9,8 +9,7 @@ import { round2 } from "@/lib/money";
 import { chargesToBillKeys, gateKeys } from "./warehouseKeys";
 
 // "Charges to bill" of a job (Owl Council 2, F5): what the warehouse did that may be charged, as
-// proposed selling lines Operations accept. Read from Warehouse Concept, so only who may open it
-// (a superadmin, or a company switched to it) asks - the caller says so with `enabled`.
+// proposed selling lines Operations accept. Read from Warehouse Concept; the caller says with `enabled` whether to ask.
 
 export type ChargeToBill = controllers.ChargeToBill;
 export type PositionCharges = controllers.PositionCharges;
@@ -38,7 +37,7 @@ export function useChargesToBill(shipmentId: string | null | undefined, enabled 
   const accept = useMutation({
     mutationFn: (req: ChargeAcceptRequest) => api.warehouseConcept.warehouseChargeAccept(id, req),
     onSuccess: (res, req) => {
-      queryClient.setQueryData(chargesToBillKey(id), { positions: res.positions, invoicingRead: res.invoicingRead, switched: res.switched, selling: res.selling });
+      queryClient.setQueryData(chargesToBillKey(id), { positions: res.positions, invoicingRead: res.invoicingRead, selling: res.selling });
       // The job's Costs Breakdown shows the new selling line; the job's totals (Shipments lists, the
       // customer's rollups) and what Invoicing works out from its lines (the queue, the preview) move with it.
       void queryClient.invalidateQueries({ queryKey: invoicingKey(id) });
@@ -60,8 +59,6 @@ export function useChargesToBill(shipmentId: string | null | undefined, enabled 
   return {
     positions: query.data?.positions ?? [],
     invoicingRead: query.data?.invoicingRead ?? true,
-    /** The company works in Warehouse Concept now; until then the card is read-only (Test Council S4-16). */
-    switched: query.data?.switched ?? false,
     /** The job's selling lines, for the release gates' "invoiced" tick. */
     selling: query.data?.selling ?? [],
     dismiss: dismiss.mutateAsync,
@@ -102,10 +99,9 @@ export const withdrawnCount = (positions: readonly PositionCharges[]): number =>
 export const toAcceptCount = (positions: readonly PositionCharges[]): number => positions.reduce((n, p) => n + p.charges.filter(chargeToAdd).length, 0);
 
 /** The card's summary beside its title; a withdrawn line still billing is always said. */
-export function chargesSummary(positions: readonly PositionCharges[], switched: boolean): string {
+export function chargesSummary(positions: readonly PositionCharges[]): string {
   const withdrawn = withdrawnCount(positions);
   const change = withdrawn ? `${withdrawn} to change on Costs Breakdown` : "";
-  if (!switched) return ["read-only until the warehouse works in Warehouse Concept", change].filter(Boolean).join(" · ");
   const open = toAcceptCount(positions);
   const live = positions.flatMap((p) => p.charges).filter((c) => !c.withdrawn);
   const state = open > 0 ? `${open} to add` : !live.length ? "" : live.every((c) => c.accepted) ? "all on the job’s Selling" : "nothing left to add";
@@ -113,12 +109,12 @@ export function chargesSummary(positions: readonly PositionCharges[], switched: 
 }
 
 /**
- * How the card shows (Test Council review): nothing for who may not open Warehouse Concept, a job
+ * How the card shows (Test Council review): nothing for a job
  * with no gate record, while it loads or when there is nothing to bill; but a read that failed with no
  * answer kept says so with Retry - shown as nothing, it read as "nothing to bill".
  */
-export function chargesCardState(p: { allowed: boolean; shipmentId: string | null | undefined; isError: boolean; hasData: boolean; shown: number }): "hidden" | "error" | "list" {
-  if (!p.allowed || !p.shipmentId) return "hidden";
+export function chargesCardState(p: { shipmentId: string | null | undefined; isError: boolean; hasData: boolean; shown: number }): "hidden" | "error" | "list" {
+  if (!p.shipmentId) return "hidden";
   if (p.isError && !p.hasData) return "error";
   return p.shown > 0 ? "list" : "hidden";
 }

@@ -13,7 +13,7 @@ import { monthLabel, monthOf, shiftMonth } from "../_lib/waiverMonth";
 // only listed on that count - it stayed on hand, releasable, and nobody was asked to look. Here is the
 // list to work through: find the cargo (the next count that scans it takes it off the list), or confirm
 // it gone on its stock line. Nothing is held by it.
-export function MissingAfterCount({ linked }: { /** Rows link to their gate record (not for who sees only this page). */ linked: boolean }) {
+export function MissingAfterCount() {
   const { rows, isLoading, isError } = useMissingAfterCount();
   return (
     <Card title="Missing after a stock count" bodyClassName="p-0" extra={rows.length > 0 ? <span className="font-semibold text-slate-700">{rows.length}</span> : undefined}>
@@ -42,7 +42,7 @@ export function MissingAfterCount({ linked }: { /** Rows link to their gate reco
                 {rows.map((r) => (
                   <tr key={r.lineId}>
                     <td className={`${TD} whitespace-nowrap`}>
-                      {linked && r.movementId ? (
+                      {r.movementId ? (
                         <Link href={`/warehouse-concept/gate-log/${r.movementId}`} className={`${LINK} ${REF}`}>
                           {r.job || "—"}
                         </Link>

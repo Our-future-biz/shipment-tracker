@@ -1,8 +1,7 @@
 // Which pick-up a job's Warehouse tab → Pick-up keeps (owner decision Q17, user council 20 Nov
-// 2026, built per job): a shipment with a Warehouse Concept position, seen by a user who may see
-// the Concept, has its live pick-up and server-made PIN in the Concept - the one its gate checks -
-// and the normal Warehouse's pick-up of that job is shown read-only. Every other job, and every
-// user who can't see the Concept, keeps the normal Warehouse's pick-up as before. The Customs page's
+// 2026, built per job): a shipment with a Warehouse Concept position has its live pick-up and
+// server-made PIN in the Concept - the one its gate checks - and the normal Warehouse's pick-up of
+// that job is shown read-only. Every other job keeps the normal Warehouse's pick-up as before. The Customs page's
 // Trucking card (hooks/useJobPickupSection) shows the same pick-up by the same rule. Pure, so it is
 // tested without React.
 
@@ -18,7 +17,6 @@ export type PickupHome =
   | { kind: "concept"; positionRef: string };
 
 export interface PickupHomeInput {
-  canSeeConcept: boolean;
   isLoading: boolean;
   isError: boolean;
   /** The job's Warehouse Concept positions as the API lists them; undefined while none were read. */
@@ -41,8 +39,7 @@ export function filledPickupRows(json: string | undefined): Record<string, strin
   }
 }
 
-export function pickupHome({ canSeeConcept, isLoading, isError, positions }: PickupHomeInput): PickupHome {
-  if (!canSeeConcept) return { kind: "basic", checkFailed: false };
+export function pickupHome({ isLoading, isError, positions }: PickupHomeInput): PickupHome {
   // Positions read once decide, also while a later refetch fails: a failed background read must
   // not bring the old editable pick-up back on a job whose live one is the Concept's.
   if (positions) {

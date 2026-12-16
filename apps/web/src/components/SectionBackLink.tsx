@@ -8,7 +8,7 @@ import { navGroupHolding, visibleNavItems } from "./AppSidebar";
 /**
  * The way back from one of a section's pages (Sales > Quotes) to the section's own page, its tiles:
  * named after the section as your menu shows it. Nothing on the section's own page, or on a page
- * your menu doesn't list under a section (an admin's Warehouse Managers is an item of its own).
+ * your menu doesn't list under a section.
  */
 export function SectionBackLink({ className = "" }: { className?: string }) {
   const pathname = usePathname().replace(/\/$/, "");

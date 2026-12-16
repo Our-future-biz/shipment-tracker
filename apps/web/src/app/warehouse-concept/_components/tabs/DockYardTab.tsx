@@ -66,7 +66,7 @@ const SUBS = ["schedule", "yard", "resources"] as const satisfies readonly Sub[]
 
 export function DockYardTab() {
   const [chosen, setSub] = useUrlParam<Sub>("sub", SUBS, "schedule");
-  // The slim scope (Owl Council 2, M7): a switched company's people have no labour and equipment roster.
+  // The slim scope (Owl Council 2, M7): a company's own people have no labour and equipment roster.
   const { user } = useAuth();
   const tabs = slimTabs<{ key: Sub; label: string }>(
     [

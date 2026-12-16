@@ -7485,7 +7485,6 @@ export namespace warehouse {
             this.warehouseEnsureRefs = this.warehouseEnsureRefs.bind(this)
             this.warehouseInformOperations = this.warehouseInformOperations.bind(this)
             this.warehouseList = this.warehouseList.bind(this)
-            this.warehouseMode = this.warehouseMode.bind(this)
             this.warehouseSectionGet = this.warehouseSectionGet.bind(this)
             this.warehouseSectionPatch = this.warehouseSectionPatch.bind(this)
             this.warehouseSectionUpsert = this.warehouseSectionUpsert.bind(this)
@@ -7542,16 +7541,6 @@ export namespace warehouse {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/inform-operations/${encodeURIComponent(shipmentId)}`, JSON.stringify(params))
             return await resp.json() as controllers.WarehouseInformOperationsResponse
-        }
-
-        /**
-         * Which warehouse the caller's company works in (the switch-over, Owl Council 2, M6): the menu and
-         * the Shipments' Warehouse tab ask it. Answered for everybody signed in.
-         */
-        public async warehouseMode(): Promise<controllers.WarehouseModeResponse> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-mode`)
-            return await resp.json() as controllers.WarehouseModeResponse
         }
 
         public async warehouseList(params: controllers.WarehouseListRequest): Promise<controllers.WarehouseListResponse> {
@@ -7712,8 +7701,6 @@ export namespace warehouseConcept {
             this.warehouseChargesToBill = this.warehouseChargesToBill.bind(this)
             this.warehouseChargeAccept = this.warehouseChargeAccept.bind(this)
             this.warehouseChargeDismiss = this.warehouseChargeDismiss.bind(this)
-            this.warehouseSwitchGet = this.warehouseSwitchGet.bind(this)
-            this.warehouseSwitchSet = this.warehouseSwitchSet.bind(this)
             this.warehouseManagersCockpit = this.warehouseManagersCockpit.bind(this)
             this.warehousePositionCreate = this.warehousePositionCreate.bind(this)
             this.warehousePositionMarkSent = this.warehousePositionMarkSent.bind(this)
@@ -8750,33 +8737,6 @@ export namespace warehouseConcept {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/managers/gate-out-overrides`, undefined, {query})
             return await resp.json() as controllers.GateOutOverridesResponse
-        }
-
-        /**
-         * The switch-over (Owl Council 2, M6 / T2 / T5): which warehouse the company works in, with its
-         * cut-over day and the history of its changes.
-         */
-        public async warehouseSwitchGet(): Promise<{
-    switch: services.WarehouseSwitchItem
-}> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/switch`)
-            return await resp.json() as {
-    switch: services.WarehouseSwitchItem
-}
-        }
-
-        /**
-         * Superadmins only: sets the company's switch, with a note of why.
-         */
-        public async warehouseSwitchSet(params: controllers.WarehouseSwitchSetRequest): Promise<{
-    switch: services.WarehouseSwitchItem
-}> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PUT", `/warehouse-concept/switch`, JSON.stringify(params))
-            return await resp.json() as {
-    switch: services.WarehouseSwitchItem
-}
         }
 
         /**
@@ -11351,40 +11311,6 @@ export namespace controllers {
         read?: boolean
     }
 
-    export interface WarehouseModeResponse {
-        /**
-         * live | concept
-         */
-        mode: string
-
-        /**
-         * YYYY-MM-DD from which the company works in Warehouse Concept; "" = from the day it was set.
-         */
-        cutoverDay: string
-
-        /**
-         * The company works in Warehouse Concept today.
-         */
-        switched: boolean
-    }
-
-    export interface WarehouseSwitchSetRequest {
-        /**
-         * live | concept
-         */
-        mode: string
-
-        /**
-         * YYYY-MM-DD (Prague day) from which the company works in Warehouse Concept; empty = from now.
-         */
-        cutoverDay?: string
-
-        /**
-         * Why, kept with the change.
-         */
-        note?: string
-    }
-
     /**
      * A warehouse charge a gate record may bill.
      */
@@ -11476,10 +11402,6 @@ export namespace controllers {
          * False when Invoicing could not be asked what is accepted already: nothing can be added then.
          */
         invoicingRead: boolean
-        /**
-         * The company works in Warehouse Concept now; false = the list is read-only.
-         */
-        switched: boolean
         /**
          * The job's selling lines, the warehouse's own first: what an "invoiced" tick of a release line may name.
          */
@@ -35119,48 +35041,6 @@ export namespace interfaces {
 }
 
 export namespace services {
-    /**
-     * A company's switch between the live Warehouse and Warehouse Concept, as the screens read it.
-     */
-    export interface WarehouseSwitchItem {
-        /**
-         * live | concept
-         */
-        mode: string
-
-        /**
-         * YYYY-MM-DD (Prague); "" = from the day it was set.
-         */
-        cutoverDay: string
-
-        /**
-         * The company works in Warehouse Concept today (the mode is Concept and the cut-over day has come).
-         */
-        switched: boolean
-
-        updatedBy: string
-        updatedAt: string | null
-        /**
-         * Its changes, newest first.
-         */
-        events: {
-            at: string
-            by: string
-            mode: string
-            cutoverDay: string
-            note: string
-        }[]
-
-        /**
-         * The company's positions that still hold or expect cargo: shown before the switch is changed.
-         */
-        positions: {
-            open: number
-            inStock: number
-            expected: number
-        }
-    }
-
     export interface AnnouncementAttachmentContent {
         fileName: string
         fileType: string
