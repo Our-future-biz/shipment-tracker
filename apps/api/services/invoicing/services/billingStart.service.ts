@@ -86,9 +86,12 @@ async function untouchedCurrency(previousCustomerId: string | null | undefined):
  * the currency follows the new customer's default: it was made from the old customer's, nobody priced anything in
  * it, and the new customer would otherwise be billed in the old one's currency without a word (SHP-0540). Only a
  * currency still the old customer's default (`previousCustomerId`; CZK without one) follows: another one was picked
- * by hand, and stays. The ROE starts again at 1 with the new currency - the stored one was the old currency's. Once
- * anything is on the billing, the currency stays, as before; a line that lands while the currency moves puts it
- * back, with its ROE (the line was typed in the old one). A customer that can't be read leaves it as it is.
+ * by hand, and stays. The ROE starts again at 1 with the new currency - the stored one was the old currency's. The
+ * move is written only while the settings still hold the currency and ROE read here: a save of either at the same
+ * moment wins. Once anything is on the billing, the currency stays, as before. A line found on it right after the
+ * move puts the currency back, with its ROE (the line was typed in the old one); that second look is not in one
+ * transaction with the move, so it narrows the race with a line landing meanwhile but does not close it. A customer
+ * that can't be read leaves it as it is.
  */
 export async function startOrFollowBilling(companyId: string, shipmentId: string, previousCustomerId?: string | null): Promise<void> {
   const settings = await billingSettingsRepository.getByShipmentId(shipmentId, companyId);
@@ -97,7 +100,12 @@ export async function startOrFollowBilling(companyId: string, shipmentId: string
   if (settings.billingCurrency !== (await untouchedCurrency(previousCustomerId))) return;
   const billingCurrency = await startingBillingCurrency(companyId, shipmentId);
   if (!billingCurrency || billingCurrency === settings.billingCurrency) return;
-  const moved = await billingSettingsRepository.followCurrency(shipmentId, companyId, { billingCurrency: settings.billingCurrency }, { billingCurrency, roe: "1" });
+  const moved = await billingSettingsRepository.followCurrency(
+    shipmentId,
+    companyId,
+    { billingCurrency: settings.billingCurrency, roe: settings.roe },
+    { billingCurrency, roe: "1" },
+  );
   // The check above and the write are two steps: something priced between them was priced in the old currency.
   if (moved && (await billingInUse(companyId, shipmentId))) {
     await billingSettingsRepository.followCurrency(shipmentId, companyId, { billingCurrency, roe: "1" }, { billingCurrency: settings.billingCurrency, roe: settings.roe });

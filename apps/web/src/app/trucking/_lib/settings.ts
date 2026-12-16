@@ -1,5 +1,7 @@
 import type { interfaces } from "@/lib/api/client";
+import type { TruckingSettings, TruckingSettingsUpdate } from "@/hooks/useTrucking";
 import { isValidPsc } from "./hauliers";
+import { followRecord, type HeldDraft } from "./saveConflict";
 
 // Checks of the Trucking settings, the same limits the server holds them to.
 
@@ -136,3 +138,42 @@ export function retentionRunText(run: interfaces.RetentionRun | null, when: (iso
     .map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
   return `Last run ${when(run.at)} by ${run.by}: ${parts.length ? `personal data removed from ${parts.join(", ")}` : "nothing was due"}.`;
 }
+
+// ---- the settings form's draft and its save (mock test TRC-2538) ---------------------------------
+
+/** The form's draft of the settings as read. */
+export const settingsDraftOf = (s: TruckingSettings): SettingsDraft => ({
+  serviceLevels: structuredClone(s.serviceLevels),
+  vehicleTypes: structuredClone(s.vehicleTypes),
+  factors: { ...s.factors },
+  marginFloor: { ...s.marginFloor },
+  transportOrder: { ...s.transportOrder },
+  // Settings saved before Phase 5 have no hub yet.
+  hub: { ...EMPTY_HUB, ...s.hub },
+  waitingFreeMinutes: waitingFreeOf(s),
+  adrSafetyAdviser: { ...NO_SAFETY_ADVISER, ...s.adrSafetyAdviser },
+  carrierConditionsText: s.carrierConditions?.text ?? "",
+});
+
+/** The settings as read, held as a draft with their version. */
+export const heldSettingsOf = (s: TruckingSettings): HeldDraft<SettingsDraft> => ({ draft: settingsDraftOf(s), version: s.version });
+
+/**
+ * What the form holds once `next` is read after `seen`: the first read starts it; a newer one replaces the draft only
+ * while nothing is edited here, and an edited draft keeps the version it was started from (followRecord).
+ */
+export function heldSettingsAfterRead(held: HeldDraft<SettingsDraft> | null, seen: TruckingSettings | null, next: TruckingSettings): HeldDraft<SettingsDraft> {
+  return !held || !seen ? heldSettingsOf(next) : followRecord(held, heldSettingsOf(seen), heldSettingsOf(next));
+}
+
+/**
+ * The save of the held draft, with the version the draft was started from, not the newest read: another manager's
+ * save meanwhile then answers a conflict instead of being written over.
+ */
+export function settingsSaveRequest(held: HeldDraft<SettingsDraft>): TruckingSettingsUpdate {
+  const { waitingFreeMinutes, ...rest } = held.draft;
+  return { ...rest, waitingFreeTime: waitingFreeTimeOf(waitingFreeMinutes), version: held.version };
+}
+
+/** What Discard does: after a conflict it reads the newest settings, as Reload does (those held may be the old ones); else it starts again from the settings read. */
+export const settingsDiscard = (conflict: boolean): "reload" | "restart" => (conflict ? "reload" : "restart");

@@ -14,8 +14,18 @@ import { HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { useUnsavedGuard } from "@/app/warehouse-concept/_lib/useUnsavedGuard";
 import { TERMS } from "../../_lib/glossary";
 import { isTruckingManager } from "../../_lib/roles";
-import { CONFLICT_TEXT, followRecord, isVersionConflict, type HeldDraft } from "../../_lib/saveConflict";
-import { EMPTY_HUB, MARGIN_FLOOR_HINT, NO_SAFETY_ADVISER, settingsProblems, TEXT_PLACEHOLDERS, waitingFreeOf, waitingFreeTimeOf, type SettingsDraft } from "../../_lib/settings";
+import { CONFLICT_TEXT, isVersionConflict, type HeldDraft } from "../../_lib/saveConflict";
+import {
+  heldSettingsAfterRead,
+  heldSettingsOf,
+  MARGIN_FLOOR_HINT,
+  settingsDiscard,
+  settingsDraftOf,
+  settingsProblems,
+  settingsSaveRequest,
+  TEXT_PLACEHOLDERS,
+  type SettingsDraft,
+} from "../../_lib/settings";
 import { FuelIndexSection } from "./FuelIndexSection";
 import { HubSection } from "./HubSection";
 import { RetentionSection } from "./RetentionSection";
@@ -29,20 +39,7 @@ import { BackLink } from "@/components/BackLink";
 // Trucking settings: service levels with their cut-offs, vehicle types, chargeable-weight factors,
 // the margin floor, the free waiting time and the transport-order e-mail. Everyone can see them; only a manager changes them.
 
-const draftOf = (s: TruckingSettings): SettingsDraft => ({
-  serviceLevels: structuredClone(s.serviceLevels),
-  vehicleTypes: structuredClone(s.vehicleTypes),
-  factors: { ...s.factors },
-  marginFloor: { ...s.marginFloor },
-  transportOrder: { ...s.transportOrder },
-  // Settings saved before Phase 5 have no hub yet.
-  hub: { ...EMPTY_HUB, ...s.hub },
-  waitingFreeMinutes: waitingFreeOf(s),
-  adrSafetyAdviser: { ...NO_SAFETY_ADVISER, ...s.adrSafetyAdviser },
-  carrierConditionsText: s.carrierConditions?.text ?? "",
-});
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const heldOf = (s: TruckingSettings): HeldDraft<SettingsDraft> => ({ draft: draftOf(s), version: s.version });
 
 export const TruckingSettingsView = () => {
   const toast = useToast();
@@ -52,7 +49,7 @@ export const TruckingSettingsView = () => {
   // answers a conflict instead of being overwritten (mock test TRC-2538).
   const [held, setHeld] = useState<HeldDraft<SettingsDraft> | null>(null);
   const draft = held?.draft ?? null;
-  const startFrom = (s: TruckingSettings) => setHeld(heldOf(s));
+  const startFrom = (s: TruckingSettings) => setHeld(heldSettingsOf(s));
   const [conflict, setConflict] = useState(false);
 
   // Settings as read (set while rendering, not in an effect): newer stored settings replace the
@@ -60,10 +57,10 @@ export const TruckingSettingsView = () => {
   const [seen, setSeen] = useState<TruckingSettings | null>(null);
   if (settings && settings !== seen) {
     setSeen(settings);
-    setHeld(!held || !seen ? heldOf(settings) : followRecord(held, heldOf(seen), heldOf(settings)));
+    setHeld(heldSettingsAfterRead(held, seen, settings));
   }
 
-  const dirty = !!draft && !!settings && !same(draft, draftOf(settings));
+  const dirty = !!draft && !!settings && !same(draft, settingsDraftOf(settings));
   useUnsavedGuard(dirty, "trucking-settings");
   const problems = useMemo(() => (draft ? settingsProblems(draft) : []), [draft]);
   const savedCodes = useMemo(() => new Set(settings?.vehicleTypes.map((v) => v.code) ?? []), [settings]);
@@ -96,9 +93,8 @@ export const TruckingSettingsView = () => {
 
   const handleSave = async () => {
     try {
-      const { waitingFreeMinutes, ...rest } = draft;
       // The version the draft was started from, not the newest read: a save of someone else meanwhile is a conflict.
-      const res = await save({ ...rest, waitingFreeTime: waitingFreeTimeOf(waitingFreeMinutes), version: held.version });
+      const res = await save(settingsSaveRequest(held));
       startFrom(res.settings);
       setConflict(false);
       toast.success("Trucking settings saved");
@@ -115,7 +111,7 @@ export const TruckingSettingsView = () => {
     setConflict(false);
   };
   // After a conflict the newest settings are read, as Reload does: the ones held here may still be the old ones.
-  const handleDiscard = () => (conflict ? void handleReload() : startFrom(settings));
+  const handleDiscard = () => (settingsDiscard(conflict) === "reload" ? void handleReload() : startFrom(settings));
 
   return (
     <div className="bg-slate-50 min-h-full">

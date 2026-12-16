@@ -268,6 +268,21 @@ export function buyLabel(c: BuyFacts): string {
   return `Buy (${source}, ${n.length > 1 ? "invoices" : "invoice"} ${n.join(", ")})`;
 }
 
+/**
+ * The Money card's buy, CZK, and the haulier's price in its foreign currency (the trip's toPay): beside the buy only
+ * when both are the same figure - the buy is the trip's price to pay as estimated. A cost from an approved invoice,
+ * accepted claims taken off or a cancelled truck's charge added make the buy another figure: the foreign price then
+ * goes on its own line (`haulierPrice`). Null buy without a buy.
+ */
+export function buyShown(c: BuyFacts, toPay: TripDetail["toPay"] | null | undefined): { buy: string | null; haulierPrice: string | null } {
+  if (c.buyCzk == null) return { buy: null, haulierPrice: null };
+  const czk = formatMoney(c.buyCzk, "CZK");
+  if (!toPay || toPay.currency === "CZK") return { buy: czk, haulierPrice: null };
+  const foreign = formatMoney(toPay.total, toPay.currency);
+  const same = buySource(c) === "estimate" && Math.abs(toPay.totalCzk - c.buyCzk) < 0.005;
+  return same ? { buy: `${foreign} (${czk})`, haulierPrice: null } : { buy: czk, haulierPrice: foreign };
+}
+
 /** Whether the margin stops the transport order: below the floor and not approved by a manager. */
 export const marginBlocks = (c: Pick<ConsignmentListItem, "belowFloor" | "marginApproved">) => c.belowFloor && !c.marginApproved;
 

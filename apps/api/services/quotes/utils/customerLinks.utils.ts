@@ -220,3 +220,25 @@ export function refreshCopies(doc: unknown, refs: CustomerRefs, options: { linkB
 export function withRefresh(doc: Record<string, unknown>, refresh: CopiesRefresh): Record<string, unknown> {
   return { ...doc, ...refresh.set };
 }
+
+/**
+ * The document with its buying lines' supplier copies taken from the Customer Database: a line linked to a
+ * supplier record (supplierCustomerId) gets the supplier's current name, as a rename of the supplier writes it
+ * (quoteCustomerLinks renameSupplier, which keeps the document version). So an editor that loaded the quote
+ * before the rename cannot bring the old name back with its save. A supplier not answered there (deleted, or
+ * of another company) keeps the name the line has. `renamed`: the suppliers some line named otherwise.
+ */
+export function withSupplierNames(doc: Record<string, unknown>, refs: CustomerRefs): { data: Record<string, unknown>; renamed: string[] } {
+  const lines = doc.buyingLines;
+  if (!Array.isArray(lines)) return { data: doc, renamed: [] };
+  const names = new Map(refs.customers.map((c) => [c.id, c.companyName.trim()]));
+  const renamed = new Set<string>();
+  const buyingLines = lines.map((line: unknown) => {
+    if (!isPlainObject(line)) return line;
+    const name = names.get(typeof line.supplierCustomerId === "string" ? line.supplierCustomerId.trim().toLowerCase() : "");
+    if (!name || line.supplier === name) return line;
+    renamed.add(String(line.supplierCustomerId).trim().toLowerCase());
+    return { ...line, supplier: name };
+  });
+  return renamed.size ? { data: { ...doc, buyingLines }, renamed: [...renamed] } : { data: doc, renamed: [] };
+}

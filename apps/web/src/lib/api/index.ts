@@ -14,12 +14,14 @@ export const apiFileUrl = (contentUrl: string, download = false): string =>
 
 // A 401 on a request that carried the token: the session is over (expired, signed out everywhere
 // by a new password, or the user was deactivated). The token is dropped and the login page opened
-// once, instead of every screen failing on its own.
-let sessionEnded = false;
-function endSession(): void {
-  if (sessionEnded) return;
-  sessionEnded = true;
-  dropSessionToken();
+// once per token, instead of every screen failing on its own. A late 401 of a token the page has
+// left since (it took over the same user's new sign-in, lib/auth/pageSession) ends nothing: only
+// the token the page works with now can end its session - again, when that one ends too.
+let endedToken: string | null = null;
+function endSession(token: string): void {
+  if (endedToken === token || sessionToken() !== token) return;
+  endedToken = token;
+  dropSessionToken({ pageStays: true });
   if (!window.location.pathname.startsWith("/login")) window.location.href = "/login";
 }
 
@@ -46,7 +48,7 @@ export const authFetcher: typeof fetch = async (input, init) => {
     withActingCompany(headers);
   }
   const res = await fetch(input, { ...init, headers });
-  if (res.status === 401 && token) endSession();
+  if (res.status === 401 && token) endSession(token);
   return res;
 };
 
@@ -79,12 +81,13 @@ export function apiErrorMessage(err: unknown): string {
 // Encore refuses a text longer than its MaxLen before the endpoint runs, in its decoder's words:
 // "unable to decode request body: ... length too long (got 308, expected at most 300) at line 1
 // column 325". Shown as a sentence instead (CDB#16); every other message stays the server's own.
-const TOO_LONG = /^unable to decode request body\b[\s\S]*\blength too long \(got (\d+), expected at most (\d+)\)/i;
+// Its figures are bytes, not the characters a field counts (a Czech letter takes two), so the
+// sentence names none.
+const TOO_LONG = /^unable to decode request body\b[\s\S]*\blength too long \(got \d+, expected at most \d+\)/i;
+export const TOO_LONG_MESSAGE = "A text is too long for the server (a letter with a diacritic counts twice). Shorten it and try again.";
 
 function plainDecodeError(message: string): string | null {
-  const tooLong = TOO_LONG.exec(message);
-  if (!tooLong) return null;
-  return `A text is too long: ${tooLong[1]} characters where at most ${tooLong[2]} are allowed. Shorten it and try again.`;
+  return TOO_LONG.test(message) ? TOO_LONG_MESSAGE : null;
 }
 
 // The server's word that what was asked for does not exist: an answer, where any other failure

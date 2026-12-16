@@ -7,7 +7,7 @@ import { CheckOutlined, CloseOutlined, EditOutlined, MessageOutlined, UndoOutlin
 import { useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api";
-import { formatDateTime } from "@/lib/date";
+import { businessDateTime } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { ApprovalChatDrawer } from "@/components/ApprovalChatDrawer";
 import { LINK_CLASS } from "@/components/linkClass";
@@ -146,7 +146,7 @@ export function SalesCompanyApprovals() {
                       </td>
                       <td className={`${CELL} whitespace-nowrap`}>
                         {a.requestedBy || "—"}
-                        <div className="text-[11px] text-slate-400 tabular-nums">{a.requestedAt ? formatDateTime(a.requestedAt) : ""}</div>
+                        <div className="text-[11px] text-slate-400 tabular-nums">{a.requestedAt ? businessDateTime(a.requestedAt) : ""}</div>
                         {a.registered && (
                           <div className="text-[11px] text-slate-500">
                             Registered by link · accepted{" "}
@@ -201,7 +201,7 @@ export function SalesCompanyApprovals() {
                             <AnswerPill item={a} />
                             <div className="text-[11px] text-slate-400 mt-1 tabular-nums">
                               {a.decidedBy || "—"}
-                              {a.decidedAt ? ` · ${formatDateTime(a.decidedAt)}` : ""}
+                              {a.decidedAt ? ` · ${businessDateTime(a.decidedAt)}` : ""}
                               {a.answerSeen ? " · seen" : ""}
                             </div>
                             {a.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap">{a.comment}</div>}

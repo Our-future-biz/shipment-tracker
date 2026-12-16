@@ -10,14 +10,17 @@ export interface CustomerUses {
   truckingTrips: number;
   /** As a haulier in Trucking: its invoices and credit notes not rejected and not paid or settled. */
   haulierInvoices: number;
+  /** As a haulier in Trucking: its trips done (or full trucks cancelled with its charge) and deliveries delivered that no invoice of it names yet. */
+  haulierNotInvoiced: number;
 }
 
 const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * Why the customer can't be deleted yet - its live shipments, open quotes and open trips in Trucking would
- * name a deleted company, an unpaid invoice is still to be collected from it, and a haulier invoice of it
- * is still to be paid or rejected - with what to do instead; null when nothing holds it.
+ * name a deleted company, an unpaid invoice is still to be collected from it, a haulier invoice of it is
+ * still to be paid or rejected, and its work done in Trucking is still to be invoiced (its invoice could not
+ * be entered for a deleted haulier) - with what to do instead; null when nothing holds it.
  */
 export function customerDeleteRefusal(companyName: string, uses: CustomerUses): string | null {
   const held: string[] = [];
@@ -36,8 +39,10 @@ export function customerDeleteRefusal(companyName: string, uses: CustomerUses): 
   }
   const owes = uses.unpaidInvoices > 0 ? `still owes ${counted(uses.unpaidInvoices, "invoice", "invoices")}` : "";
   const owed = uses.haulierInvoices > 0 ? `has ${counted(uses.haulierInvoices, "haulier invoice", "haulier invoices")} not paid or rejected in Trucking` : "";
-  if (!held.length && !owes && !owed) return null;
-  const why = [held.length ? `has ${held.join(" and ")}` : "", owes, owed].filter(Boolean).join(" and ");
+  const toInvoice =
+    uses.haulierNotInvoiced > 0 ? `has ${counted(uses.haulierNotInvoiced, "trip", "trips")} done in Trucking whose haulier invoice is not entered yet` : "";
+  if (!held.length && !owes && !owed && !toInvoice) return null;
+  const why = [held.length ? `has ${held.join(" and ")}` : "", owes, owed, toInvoice].filter(Boolean).join(" and ");
   const instead = todo.length ? `set it Inactive instead, or first ${todo.join(" and ")}` : "set it Inactive instead";
   return `${companyName} can't be deleted while it ${why}: ${instead}`;
 }

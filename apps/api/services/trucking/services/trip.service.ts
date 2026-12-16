@@ -32,6 +32,8 @@ import {
   orderChangesOf,
   promiseMove,
   promiseStateOf,
+  suggestedCandidate,
+  takenOffHauliers,
   TRIP_CANCEL_CAUSE_LABEL,
   tripStatus,
   truckingRefYear,
@@ -200,9 +202,18 @@ class TripService {
     if (vehicleTypeCode) assertVehicleInUse(settings.vehicleTypes, vehicleTypeCode);
 
     const candidates = await this.candidates(companyId, c);
-    const suggested = candidates[0]?.ownerCustomerId ?? null;
+    // Suggested as the dialog suggests it: the engine's first haulier never taken off this booking.
+    const takenOff = candidates.length ? takenOffHauliers(await listEvents(companyId, { consignmentId: c.id })) : new Set<string>();
+    const suggestion = suggestedCandidate(candidates, takenOff);
+    const suggested = suggestion?.ownerCustomerId ?? null;
     const haulierId = input.haulierCustomerId ?? suggested;
-    if (!haulierId) throw APIError.failedPrecondition("No haulier has a tariff price for this consignment: choose a haulier and give the agreed price");
+    if (!haulierId) {
+      throw APIError.failedPrecondition(
+        candidates.length
+          ? "Every haulier with a tariff price for this consignment was taken off it: choose a haulier"
+          : "No haulier has a tariff price for this consignment: choose a haulier and give the agreed price",
+      );
+    }
     const haulier = await haulierService.get(companyId, haulierId);
     if (haulier.status === "blocked") {
       const why = haulier.issues.filter((i) => i.severity === "block").map((i) => i.message);
@@ -226,7 +237,7 @@ class TripService {
     // Counted again from the planned pick-up: a different day is a move of the first promise (D11).
     const promise = promiseMove(promiseStateOf(c), { date: promisedDate, time: c.promisedTime ?? null, final: true }, "Counted again from the planned pick-up when the trip was planned", by, new Date());
     const changed = suggested !== null && haulierId !== suggested;
-    const suggestedName = changed ? (candidates[0]?.ownerName ?? "") : "";
+    const suggestedName = changed ? (suggestion?.ownerName ?? "") : "";
 
     const trip = await inTx(async (tx) => {
       // The job's consignments before the trip and its number (the one lock order, services/lockOrder.ts).

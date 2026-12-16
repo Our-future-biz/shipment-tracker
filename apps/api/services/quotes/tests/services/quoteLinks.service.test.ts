@@ -11,6 +11,7 @@ vi.mock("../../repositories/quoteCustomerLinks.repository", () => ({
     followCustomer: vi.fn(),
     followContact: vi.fn(),
     openWithCustomer: vi.fn(),
+    openBuyingLines: vi.fn(),
     applyCopies: vi.fn(),
   },
 }));
@@ -52,6 +53,7 @@ beforeEach(() => {
     return found ? ["q1"] : [];
   });
   links.openWithCustomer.mockResolvedValue([]);
+  links.openBuyingLines.mockResolvedValue([]);
   links.applyCopies.mockResolvedValue(true);
   refs.mockResolvedValue({ customers: [], contacts: [] });
 });
@@ -231,6 +233,32 @@ describe("normalize", () => {
     refs.mockRejectedValue(new Error("down"));
     await expect(quoteLinksService.normalize(COMPANY)).rejects.toThrow("down");
     expect(links.applyCopies).not.toHaveBeenCalled();
+  });
+
+  // A renamed supplier's event keeps the quotes' version, and a run from before linked suppliers' names followed.
+  it("gives the buying lines linked to a supplier its current name, read again under the supplier's turn", async () => {
+    const SUPPLIER = "6d1c3f0e-1a2b-4c3d-8e9f-000000000003";
+    const SAME = "6d1c3f0e-1a2b-4c3d-8e9f-000000000004";
+    links.openBuyingLines.mockResolvedValue([
+      { type: "Ocean freight", supplier: "Old Carrier", supplierCustomerId: SUPPLIER.toUpperCase() },
+      { type: "THC", supplier: "Up To Date", supplierCustomerId: SAME },
+      // Only typed, or a supplier deleted since: stays as it is.
+      { type: "Customs", supplier: "Typed s.r.o." },
+      { type: "Trucking", supplier: "Gone Haulier", supplierCustomerId: GONE },
+    ]);
+    refs.mockResolvedValue({
+      customers: [
+        { id: SUPPLIER, companyName: "New Carrier a.s.", label: "STANDARD" },
+        { id: SAME, companyName: "Up To Date", label: "STANDARD" },
+      ],
+      contacts: [],
+    });
+    await expect(quoteLinksService.normalize(COMPANY)).resolves.toEqual({ checked: 0, changed: 1, unmatched: [] });
+    expect(refs).toHaveBeenNthCalledWith(1, { customerIds: [SUPPLIER, SAME, GONE] });
+    expect(links.followCustomer).toHaveBeenCalledTimes(1);
+    expect(links.followCustomer).toHaveBeenCalledWith(COMPANY, SUPPLIER, expect.any(Function));
+    expect(refs).toHaveBeenLastCalledWith({ customerIds: [SUPPLIER] });
+    expect(written).toEqual([{ name: "New Carrier a.s.", label: "STANDARD" }]);
   });
 
   it("asks the Customer Database nothing when no open quote names a customer", async () => {

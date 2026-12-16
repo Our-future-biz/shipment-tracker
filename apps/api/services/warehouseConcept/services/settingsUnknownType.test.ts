@@ -1,25 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Mock test WHC-2132: the settings PATCH hands every supplier e-mail type it was sent to the service,
-// whose check refuses an unknown one ("Unknown message type") - none is dropped on the way. The Encore
-// runtime isn't loaded: api() hands back the handler; the service is replaced.
-vi.mock("encore.dev/api", () => ({ api: (_o: unknown, h: unknown) => h, APIError: {} }));
-vi.mock("../../../lib/rbac", () => ({ requireRole: () => ({ userID: "u1", companyID: "c1", role: "manager" }) }));
-vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: "c1", role: "manager" }) }));
-const { update } = vi.hoisted(() => ({ update: vi.fn(async () => ({ version: 2 })) }));
-vi.mock("./settings.service", () => ({ settingsService: { update } }));
+// Mock test WHC-2132: a supplier e-mail type the settings do not know is refused by the service ("Unknown message
+// type"), beside known ones too, and nothing of that save is kept. The controller passes the types it is sent on as
+// a map; Encore's request decoding is not run here, so this tests the service's own check. Its reads are replaced:
+// no database, no Encore runtime.
+vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
+vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
+vi.mock("../../../lib/email", () => ({ emailConfigured: () => false }));
+const { find, save } = vi.hoisted(() => ({ find: vi.fn(async () => null), save: vi.fn() }));
+vi.mock("../repositories/settings.repository", () => ({ settingsRepository: { find, save } }));
+vi.mock("./users", () => ({ isManager: (role: string) => ["superadmin", "admin", "manager"].includes(role), userName: vi.fn(async () => "Eva") }));
 
-import { warehouseSettingsUpdate } from "../controllers/settings.controller";
+import { settingsService } from "./settings.service";
 
-const run = warehouseSettingsUpdate as unknown as (req: unknown) => Promise<unknown>;
-
-describe("the warehouse settings PATCH", () => {
+describe("a supplier e-mail type the warehouse settings do not know", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("passes an unknown supplier e-mail type on to the service's check, beside the known ones", async () => {
+  it("is refused with the types there are, and the known one sent beside it is not saved either", async () => {
+    const vgm = { enabled: true, to: ["ops@supplier.cz"], cc: [] };
     const invoice = { enabled: false, to: [], cc: [] };
-    const vgm = { enabled: true, to: ["a@example.com"], cc: [] };
-    await run({ expectedVersion: 1, supplierEmail: { vgm, invoice } });
-    expect(update).toHaveBeenCalledWith("c1", "u1", "manager", 1, { supplierEmail: { vgm, invoice }, docks: undefined, tolerancePct: undefined });
+    await expect(settingsService.update("c1", "u1", "manager", 0, { supplierEmail: { vgm, invoice } as never })).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: 'Unknown message type "invoice" — use vgm, survey, remeasurement',
+    });
+    expect(find).toHaveBeenCalledWith("c1");
+    expect(save).not.toHaveBeenCalled();
   });
 });

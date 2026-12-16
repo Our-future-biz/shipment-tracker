@@ -570,7 +570,7 @@ export interface QuoteCustomerFields {
 export interface QuoteLinksNormalizeResult {
   /** Open quotes that name a customer record. */
   checked: number;
-  /** Quotes whose customer or contact copies were brought up to date, or whose contact got linked. */
+  /** Quotes whose customer, contact or supplier copies were brought up to date, or whose contact got linked. */
   changed: number;
   /**
    * What could not be linked, with how many quotes have each: "customer" = the record the quote

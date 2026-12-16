@@ -252,7 +252,15 @@ const settings = (billingCurrency: string, roe = "25.1") => ({ shipmentId: SHIPM
   it("moves the currency to the new customer's, with the ROE at 1, while the shipment has no cost, charge or invoice", async () => {
     await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
     expect(billingSettingsRepository.followCurrency).toHaveBeenCalledTimes(1);
-    expect(billingSettingsRepository.followCurrency).toHaveBeenCalledWith(SHIPMENT, COMPANY, { billingCurrency: "EUR" }, { billingCurrency: "CZK", roe: "1" });
+    expect(billingSettingsRepository.followCurrency).toHaveBeenCalledWith(SHIPMENT, COMPANY, { billingCurrency: "EUR", roe: "25.1" }, { billingCurrency: "CZK", roe: "1" });
+  });
+
+  it("moves only while the settings still hold the ROE read, so a ROE saved at the same moment stays", async () => {
+    vi.mocked(billingSettingsRepository.getByShipmentId).mockResolvedValue(settings("EUR", "25.4"));
+    vi.mocked(billingSettingsRepository.followCurrency).mockResolvedValue(false);
+    await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
+    expect(billingSettingsRepository.followCurrency).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(billingSettingsRepository.followCurrency).mock.calls[0]![2]).toEqual({ billingCurrency: "EUR", roe: "25.4" });
   });
 
   it("keeps a currency picked by hand: one that is not the old customer's default, or not CZK without an old customer", async () => {

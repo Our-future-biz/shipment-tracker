@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { closeMonthState, internalPriceShown, monthLabel, monthOf, monthTotal } from "./internalBilling";
+import { closeMonthState, internalPriceLine, internalPriceShown, monthLabel, monthOf, monthTotal } from "./internalBilling";
+import { formatMoney } from "./tariffs";
 
 describe("months", () => {
   it("read as words", () => {
@@ -48,5 +49,23 @@ describe("internal price of a consignment", () => {
     expect(internalPriceShown({ bookedCzk: null, charged: { amount: 0, notPriced: true } })).toEqual({ amount: 0, notPriced: true, charged: true });
     expect(internalPriceShown({ bookedCzk: null, charged: null })).toBeNull();
     expect(internalPriceShown(null)).toBeNull();
+  });
+});
+
+describe("the Money card's internal price line", () => {
+  const notPriced = [{ code: "INTERNAL_NOT_PRICED" as const }];
+
+  it("reads Not priced in red while the Internal tariff gives the booking no price and nothing is charged", () => {
+    expect(internalPriceLine(null, notPriced)).toEqual({ text: "Not priced — the Internal tariff gives no price", notPriced: true });
+  });
+
+  it("says it is priced on delivery when nothing tells it is not", () => {
+    expect(internalPriceLine(null, [{ code: "HAULIER_CREDIT" }])).toEqual({ text: "Priced from the internal tariff on delivery", notPriced: false });
+  });
+
+  it("shows the price once there is one: booked, charged, or charged not priced", () => {
+    expect(internalPriceLine({ amount: 10_000, notPriced: false, charged: false }, notPriced)).toEqual({ text: `${formatMoney(10_000, "CZK")} · internal tariff at booking, charged at the POD check`, notPriced: false });
+    expect(internalPriceLine({ amount: 300, notPriced: false, charged: true }, [])).toEqual({ text: `${formatMoney(300, "CZK")} · charged`, notPriced: false });
+    expect(internalPriceLine({ amount: 0, notPriced: true, charged: true }, [])).toEqual({ text: `${formatMoney(0, "CZK")} · Not priced`, notPriced: true });
   });
 });

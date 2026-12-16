@@ -22,10 +22,13 @@ interface SupplierTermsSetRequest {
    * a haulier whose terms Trucking holds is refused without it: it was made from values the page did not show.
    */
   fromTrucking?: boolean;
-  /** How an account added in this save was confirmed (e.g. called back on a number we already had): needed when one is added. */
-  bankAccountConfirmation?: string & MaxLen<300>;
-  /** Who confirmed it (a name): needed when an account is added. */
-  bankAccountConfirmedBy?: string & MaxLen<120>;
+  /**
+   * How an account added in this save was confirmed (e.g. called back on a number we already had): needed when one is
+   * added. At most 300 characters (the service says so): MaxLen counts bytes, and a Czech letter takes two.
+   */
+  bankAccountConfirmation?: string & MaxLen<1200>;
+  /** Who confirmed it (a name): needed when an account is added. At most 120 characters (the service), as above. */
+  bankAccountConfirmedBy?: string & MaxLen<480>;
   /** The company's updatedAt as read: a save on top of a change made meanwhile is refused (aborted). */
   updatedAt: string & MaxLen<40>;
 }

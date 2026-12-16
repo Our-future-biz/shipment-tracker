@@ -1,5 +1,5 @@
 import type { interfaces } from "@/lib/api/client";
-import { surveyPhaseKey, type SurveyPhaseKey } from "./gate";
+import { surveyPhaseKey, surveyTargets, type SurveyPhaseKey } from "./gate";
 import { evidenceLocked } from "./steps";
 
 type SurveyRecord = {
@@ -20,3 +20,11 @@ export function storedSurveyFor(m: SurveyRecord, container: string, phase: Surve
   if (own || !container || !evidenceLocked(m)) return own;
   return m.surveys.find((s) => !s.container && surveyPhaseKey(s.phase) === phase);
 }
+
+/**
+ * The containers (or the position, with none recorded) with no stored survey of the pass, as the Survey tab
+ * counts them: the job's Survey tab marker and floor mode's "missing" go by it, so a container of cargo that
+ * has left counts the pass surveyed at position level, as the tab shows it.
+ */
+export const unsurveyedTargets = (m: SurveyRecord & Pick<interfaces.GateMovementItem, "containers">, phase: SurveyPhaseKey): string[] =>
+  surveyTargets(m).filter((c) => !storedSurveyFor(m, c, phase));

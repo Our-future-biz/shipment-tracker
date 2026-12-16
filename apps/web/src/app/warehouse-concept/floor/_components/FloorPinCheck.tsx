@@ -110,7 +110,8 @@ export function FloorPinCheck({ m, onBack }: { m: GateMovement; onBack: () => vo
           </div>
         </FloorCard>
       )}
-      {msg && <div className={`rounded-xl border px-4 py-3 text-[16px] font-bold ${TONE_BOX[msg.tone]}`}>{msg.text}</div>}
+      {/* Once verified, only a match of this phone's own try: one verified elsewhere afterwards makes its "No match" stale. */}
+      {msg && (!verified || last?.result === "match") && <div className={`rounded-xl border px-4 py-3 text-[16px] font-bold ${TONE_BOX[msg.tone]}`}>{msg.text}</div>}
     </div>
   );
 }

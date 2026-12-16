@@ -8,7 +8,7 @@ import { LINK_CLASS } from "@/components/linkClass";
 import { Pill } from "@/components/Pill";
 import { apiErrorMessage } from "@/lib/api";
 import { chargeLabel } from "@/lib/chargeCodes";
-import { formatDateTime } from "@/lib/date";
+import { businessDateTime } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { useSellingAmountRequests } from "@/hooks/useSellingAmountRequests";
 import { BTN, BTN_DANGER, BTN_PRIMARY, CARD, CARD_BAR, CARD_TITLE, HINT, LABEL_TEXT, TD, TEXTAREA, TH } from "@/styles/ui";
@@ -110,7 +110,7 @@ export function SellingAmountRequests() {
                     <td className={`${CELL} max-w-[300px] whitespace-pre-wrap`}>{r.reason}</td>
                     <td className={`${CELL} whitespace-nowrap`}>
                       {r.requestedByName || "—"}
-                      <div className="text-[11px] text-slate-400 tabular-nums">{formatDateTime(r.requestedAt)}</div>
+                      <div className="text-[11px] text-slate-400 tabular-nums">{businessDateTime(r.requestedAt)}</div>
                     </td>
                     <td className={CELL}>
                       {r.status === "pending" ? (
@@ -129,7 +129,7 @@ export function SellingAmountRequests() {
                           <Pill tone={r.status === "approved" ? "green" : "red"}>{r.status === "approved" ? "Approved" : "Rejected"}</Pill>
                           <div className="text-[11px] text-slate-400 mt-1 tabular-nums">
                             {r.decidedByName || "—"}
-                            {r.decidedAt ? ` · ${formatDateTime(r.decidedAt)}` : ""}
+                            {r.decidedAt ? ` · ${businessDateTime(r.decidedAt)}` : ""}
                             {r.selfDecision ? " · self-approval" : ""}
                           </div>
                           {r.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap">{r.comment}</div>}

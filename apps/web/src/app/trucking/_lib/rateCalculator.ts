@@ -78,7 +78,11 @@ export function rateFormProblems(f: RateForm): string[] {
   return out;
 }
 
-/** The request the calculator sends: every active service level. */
+/**
+ * The request the calculator and Sales' road pricing send: every service level offered (switched on in
+ * Settings). Plan trip leaves offeredOnly unset, so a consignment booked on a level switched off since is
+ * still priced, as the server prices the trip it saves.
+ */
 export function toRateRequest(f: RateForm): RateRequest {
   return {
     fromPostcode: f.fromPsc,
@@ -96,6 +100,7 @@ export function toRateRequest(f: RateForm): RateRequest {
     serviceLevels: null,
     includeBuy: f.includeBuy,
     includeInternal: f.includeInternal,
+    offeredOnly: true,
   };
 }
 

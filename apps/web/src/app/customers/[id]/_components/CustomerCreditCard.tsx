@@ -7,6 +7,7 @@ import { useCustomer } from "@/hooks/useCustomers";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import { useToast } from "@/lib/toast";
 import { fmtMoney, moneyInputParser } from "../../_lib/customerMoney";
+import { creditLimitProblem } from "../../_lib/creditLimit";
 import type { KpiTone } from "./CustomerKpiTile";
 import { useCanManageCustomers } from "@/lib/auth/AuthContext";
 import { apiErrorMessage } from "@/lib/api";
@@ -75,7 +76,9 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
   // An emptied field means "no limit", which is stored as 0.
   const nextLimit = draft ?? 0;
   const notANumber = /[^\d\s.,-]/.test(typed) || (typed.trim() !== "" && !/\d/.test(typed));
-  const dirty = !notANumber && nextLimit !== savedLimit;
+  // A figure below 0 or above the most the server stores is said under the field and Save waits.
+  const limitProblem = notANumber ? null : creditLimitProblem(draft);
+  const dirty = !notANumber && !limitProblem && nextLimit !== savedLimit;
   const fillPct = Math.max(0, Math.min(100, utilization ?? 0));
 
   const handleSave = async () => {
@@ -135,9 +138,8 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
             <InputNumber<number>
               id={inputId}
               className="!w-44"
-              min={0}
-              // The most the server stores (CDB#22): a larger figure is held here, not refused on save.
-              max={999999999999.99}
+              // No min or max: antd's field clamps a figure out of range only on Enter, after the save
+              // has taken the figure from before, so one out of range is refused in words instead (limitProblem).
               controls={false}
               parser={moneyInputParser}
               placeholder="0"
@@ -145,7 +147,7 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
               value={draft}
               disabled={saving || !canManage}
               title={canManage ? undefined : "Only a manager can change the credit limit"}
-              status={notANumber ? "error" : undefined}
+              status={notANumber || limitProblem ? "error" : undefined}
               onInput={setTyped}
               // Leaving the field drops text that was no number: the field shows the saved limit again, and
               // the error goes with the text it was about (it stayed, with Save off, over an empty field).
@@ -161,6 +163,7 @@ export function CustomerCreditCard({ customer, outstanding, utilization }: Custo
             </Button>
           </div>
           {notANumber && <div className="mt-1 text-xs text-red-600">Type the limit as a number, or empty the field for no limit.</div>}
+          {limitProblem && <div className="mt-1 text-xs text-red-600">{limitProblem}</div>}
         </div>
       </div>
     </SectionCard>

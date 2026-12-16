@@ -12,7 +12,7 @@ import { useTruckingSwitch } from "@/hooks/useTrucking";
 import { Badge } from "@/components/Badge";
 import { SectionCard } from "@/components/SectionCard";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { FINANCE_WORK, PILOT_ROLES, financeLine, financeOnPilot, switchEventText, switchMeaning, switchSaveWarning } from "../../_lib/switchText";
+import { FINANCE_WORK, financeLine, financeOnPilot, switchEventText, switchMeaning, switchPeopleOptions, switchSaveWarning } from "../../_lib/switchText";
 import { TruckingLoadError } from "../../_components/TruckingLoadError";
 
 const day = (d: string) => (d ? dayjs(d).format("DD.MM.YYYY") : "");
@@ -25,7 +25,7 @@ export function TruckingSwitchCard() {
   const { user } = useAuth();
   const toast = useToast();
   const superadmin = user?.role === "superadmin";
-  const { users } = useUsers();
+  const { users, loaded } = useUsers();
   const { current, error, reload, save, isSaving } = useTruckingSwitch();
   const [mode, setMode] = useState("off");
   const [cutoverDay, setCutoverDay] = useState("");
@@ -43,17 +43,8 @@ export function TruckingSwitchCard() {
     setFinance(current.finance.map((p) => p.id));
     setEveryone(current.mode === "on" && current.pilot.length === 0);
   }, [current]);
-  const options = useMemo(() => {
-    const working = users
-      .filter((u) => PILOT_ROLES.includes(u.role))
-      .map((u) => ({ value: u.id.toLowerCase(), label: `${u.displayName || u.email} (${u.role})` }));
-    // A person still on the list whose role no longer works in Trucking keeps their name, never a bare user id (TRC-0079).
-    const known = new Set(working.map((o) => o.value));
-    const kept = [...(current?.pilot ?? []), ...(current?.finance ?? [])]
-      .filter((p) => !known.has(p.id.toLowerCase()) && known.add(p.id.toLowerCase()))
-      .map((p) => ({ value: p.id.toLowerCase(), label: `${p.name} (no longer can work in Trucking)` }));
-    return [...working, ...kept].sort((a, b) => a.label.localeCompare(b.label));
-  }, [users, current]);
+  // A person still on the list whose role no longer works in Trucking keeps their name, never a bare user id (TRC-0079).
+  const options = useMemo(() => switchPeopleOptions(users, [...(current?.pilot ?? []), ...(current?.finance ?? [])], loaded), [users, current, loaded]);
   const handleSave = () =>
     save({
       mode,

@@ -1,7 +1,7 @@
 import { api } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { rateService } from "../services/rate.service";
-import type { InternalRateRequest, RateResponse } from "../interfaces/interfaces";
+import type { TruckingRateRequest, RateResponse } from "../interfaces/interfaces";
 
 /**
  * Internal API for Sales: the rating of POST /trucking/rate, for the road part of a quote (the
@@ -13,7 +13,7 @@ import type { InternalRateRequest, RateResponse } from "../interfaces/interfaces
  */
 export const _internalTruckingRate = api(
   { expose: false, auth: true, method: "POST", path: "/internal/trucking/rate" },
-  async (req: InternalRateRequest): Promise<RateResponse> => {
+  async (req: TruckingRateRequest): Promise<RateResponse> => {
     const companyId = getAuthData()!.companyID;
     return req.offeredOnly === true ? rateService.rateOffered(companyId, req) : rateService.rate(companyId, req);
   },

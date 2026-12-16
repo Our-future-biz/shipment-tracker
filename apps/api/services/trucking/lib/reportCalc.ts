@@ -71,12 +71,15 @@ export interface MarginGroup {
 }
 
 /**
- * The cancellation charges of the Road consignments cancelled in a week (Monday, Prague, of the day they were
+ * The cancellation charges of the consignments cancelled in a week (Monday, Prague, of the day they were
  * cancelled; TRC-2923): what the customers are charged and what the hauliers are, CZK. The margin tables count
- * them; the department result and the weekly trend add them too.
+ * the Road ones; the department result and the weekly trend add them too, and the department result also what the
+ * hauliers charge for the internal ones.
  */
 export interface CancelledCharges {
   week: string;
+  /** Bookings billed internally (another department): only the hauliers' charges count, in the department result */
+  internal: boolean;
   consignments: number;
   /** Everything the customers are charged, the delivery exceptions included */
   sellCzk: number;
@@ -450,9 +453,10 @@ export function marginKpi(groups: DeliveredGroup[], cancelled: CancelledCharges[
   const road = groups.filter((g) => !g.internal);
   const internal = sum(groups.filter((g) => g.internal), (g) => g.delivered);
   const margined = sum(road, (g) => g.margined);
-  const cancelledN = sum(cancelled, (c) => c.consignments);
-  const sell = sum(road, (g) => g.marginSellCzk) + sum(cancelled, (c) => c.sellCzk);
-  const buy = sum(road, (g) => g.marginBuyCzk) + sum(cancelled, (c) => c.costCzk);
+  const roadCancelled = cancelled.filter((c) => !c.internal);
+  const cancelledN = sum(roadCancelled, (c) => c.consignments);
+  const sell = sum(road, (g) => g.marginSellCzk) + sum(roadCancelled, (c) => c.sellCzk);
+  const buy = sum(road, (g) => g.marginBuyCzk) + sum(roadCancelled, (c) => c.costCzk);
   const n = margined + cancelledN;
   const notPriced = sum(road, (g) => g.delivered) - margined;
   const below = sum(road, (g) => g.belowFloor);
@@ -695,8 +699,9 @@ export function departmentResult(
       if (v === null) unconvertedAmounts += 1;
       return v ?? 0;
     });
-  // A cancelled Road consignment's cancellation charges are sold and bought as a delivered one's are (TRC-2923).
-  const externalSellCzk = money(sum(groups.filter((g) => !g.internal), (g) => g.sellCzk) + sum(cancelled, (c) => c.sellCzk - c.exceptionsCzk));
+  // A cancelled Road consignment's cancellation charges are sold and bought as a delivered one's are (TRC-2923); an
+  // internal one's hauliers are paid as a delivered one's are, and the other department is billed internally.
+  const externalSellCzk = money(sum(groups.filter((g) => !g.internal), (g) => g.sellCzk) + sum(cancelled.filter((c) => !c.internal), (c) => c.sellCzk - c.exceptionsCzk));
   const exceptionChargesCzk = money(inCzk(charged));
   const internalChargesCzk = money(sum(internal, (g) => g.amountCzk));
   const haulierCostCzk = money(sum(groups, (g) => g.costCzk) + sum(cancelled, (c) => c.costCzk));
@@ -727,12 +732,13 @@ export interface TrendWeek {
 }
 
 /**
- * The weekly trend with the cancellation charges added to the week the consignment was cancelled in: sell, cost and
- * the consignments margined, as the margin tables count them (TRC-2923). Delivered and on time stay the deliveries'.
+ * The weekly trend with the Road cancellation charges added to the week the consignment was cancelled in: sell, cost
+ * and the consignments margined, as the margin tables count them (TRC-2923). Delivered and on time stay the
+ * deliveries'. Internal bookings are left out, as the trend leaves out delivered ones.
  */
 export function withCancelledCharges(weeks: TrendWeek[], cancelled: CancelledCharges[]): TrendWeek[] {
   const byWeek = new Map(weeks.map((w) => [w.week, { ...w }]));
-  for (const c of cancelled) {
+  for (const c of cancelled.filter((x) => !x.internal)) {
     const w = byWeek.get(c.week) ?? { week: c.week, delivered: 0, promised: 0, onTime: 0, sellCzk: 0, costCzk: 0, margined: 0 };
     byWeek.set(c.week, { ...w, sellCzk: w.sellCzk + c.sellCzk, costCzk: w.costCzk + c.costCzk, margined: w.margined + c.consignments });
   }

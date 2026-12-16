@@ -2,12 +2,10 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { pickupHome } from "@/lib/pickupHome";
 import { useCanSeeWarehouseConcept } from "./useWarehouseMode";
 import { useWarehouseSection } from "./useWarehouseSection";
 import { sectionKeys, warehouseTaskKeys } from "./warehouseKeys";
-
-/** Warehouse Concept keeps its truck references (TCZ…) among the positions; they are no position (as shipments' pickupHome). */
-const CONCEPT_TRUCK_TYPE = "Truck";
 
 /**
  * A job's pick-up as its Shipments → Warehouse → Pick-up shows it live, read only (the Customs page's Trucking card): the
@@ -23,7 +21,9 @@ export function useJobPickupSection(shipmentId: string) {
     queryFn: () => api.warehouseConcept.warehouseList({ shipmentId }),
     enabled: canSeeConcept && !!shipmentId,
   });
-  const inConcept = !!positions.data?.tasks.some((t) => t.type !== CONCEPT_TRUCK_TYPE);
+  // Which pick-up is the job's, by the rule its Pick-up tab follows.
+  const home = pickupHome({ canSeeConcept, isLoading: positions.isLoading, isError: positions.isError, positions: positions.data?.tasks });
+  const inConcept = home.kind === "concept";
   const concept = useQuery({
     queryKey: sectionKeys.ofShipment(shipmentId, "pickup"),
     queryFn: () => api.warehouseConcept.warehouseSectionGet(shipmentId, "pickup"),
@@ -31,5 +31,5 @@ export function useJobPickupSection(shipmentId: string) {
   });
   if (inConcept) return { data: (concept.data?.section?.data as unknown) ?? null, isLoading: concept.isLoading, isError: concept.isError };
   // Until the positions are read, the normal pick-up waits too: one card, never first the one and then the other.
-  return { data: basic.data, isLoading: basic.isLoading || positions.isLoading, isError: basic.isError };
+  return { data: basic.data, isLoading: basic.isLoading || home.kind === "checking", isError: basic.isError };
 }

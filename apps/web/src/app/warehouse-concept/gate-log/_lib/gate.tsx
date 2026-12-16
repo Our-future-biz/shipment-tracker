@@ -46,7 +46,7 @@ type SurveyState = Pick<interfaces.GateMovementItem, "gateIn" | "gateOut" | "imp
 export const requiredSurveyPhase = (m: SurveyState): SurveyPhaseKey | null =>
   m.impRelease || m.gateOut ? "release" : m.gateIn || m.expDraft || m.expReceipt ? "receipt" : null;
 // Every container (or the position itself when none is recorded) needs a survey for that pass.
-export const surveyTargets = (m: SurveyState) => (m.containers.length ? m.containers.map((c) => c.number) : [""]);
+export const surveyTargets = (m: Pick<SurveyState, "containers">) => (m.containers.length ? m.containers.map((c) => c.number) : [""]);
 export const hasSurvey = (m: SurveyState, container: string, phase: SurveyPhaseKey) =>
   m.surveys.some((s) => s.container === container && surveyPhaseKey(s.phase) === phase);
 export const OUTER_PACKINGS = ["Cartons", "Case", "Barrel", "Sack", "Pallets", "Unpacked"];

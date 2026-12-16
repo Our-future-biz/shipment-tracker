@@ -20,4 +20,10 @@ describe("the Plan trip dialog's rate request", () => {
     expect(planRateRequest(c(false, true)).extras.avizace).toBe(true);
     expect(planRateRequest(c(true, true)).extras.avizace).toBe(true);
   });
+
+  it("names the consignment's own level and asks for it even when switched off since, as the server's Plan trip prices it", () => {
+    const req = planRateRequest(c(false, false));
+    expect(req.serviceLevels).toEqual(["D1"]);
+    expect(req.offeredOnly).toBeUndefined();
+  });
 });

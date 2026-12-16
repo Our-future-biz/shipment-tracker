@@ -185,7 +185,7 @@ export function linkedRecord(companyId: string, task: Pick<WarehouseTaskRecord, 
     transportLegs: normalizeLegs([]),
     checklist: DEFAULT_CHECKLIST,
     // Import rows are outbound and linked to the task's shipment: they wait for the pick-up PIN.
-    releaseGates: defaultReleaseGates(g.handling, g.operationType, g.customsStatus, g.handling === "Import"),
+    releaseGates: defaultReleaseGates(g.handling, g.operationType, g.customsStatus, { pickupPin: g.handling === "Import", linked: true }),
     // …and that PIN stays required even if the task link goes away (see pickupShipmentId).
     pickupShipmentId: g.handling === "Import" ? (s.id ?? null) : null,
     events: [event, ...carriedEvent],
@@ -414,7 +414,8 @@ class WarehouseImportService {
         names.push(`operation type ${mapped.operationType} (release gates rebuilt)`);
         details.push(`operation type: ${shown(m.operationType)} → ${shown(mapped.operationType)}`);
         const pickup = m.releaseGates.find((g) => g.g === PICKUP_PIN_GATE);
-        gates = defaultReleaseGates(m.handling, mapped.operationType, customsStatus).map((line) => {
+        // Linked (its new B/L line waits with the shipment's note), without a Pick-up PIN line: the stored one is kept below.
+        gates = defaultReleaseGates(m.handling, mapped.operationType, customsStatus, { linked: !!m.shipmentId }).map((line) => {
           const old = m.releaseGates.find((x) => x.g === line.g);
           return old && line.g !== "Customs" ? { ...line, s: old.s, note: old.note } : line;
         });

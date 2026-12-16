@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatMoney } from "./tariffs";
 import type { ConsignmentDetail, ConsignmentStatus, TripDetail } from "@/hooks/useTruckingConsignments";
 import {
   consignmentsEmptyText,
@@ -15,6 +16,7 @@ import {
   loadText,
   marginState,
   buyLabel,
+  buyShown,
   buySource,
   marginText,
   nextStep,
@@ -204,6 +206,29 @@ describe("buy: real or estimate", () => {
     expect([buySource(estimate), buyLabel(estimate)]).toEqual(["estimate", "Buy (estimate)"]);
     const none = { buyCzk: null, buyReal: false, buyInvoiceNumbers: [] };
     expect([buySource(none), buyLabel(none)]).toEqual(["", "Buy"]);
+  });
+});
+
+describe("the Money card's buy and the haulier's foreign price", () => {
+  const eur = { total: 1000, currency: "EUR", totalCzk: 25_000 };
+  const estimate = (buyCzk: number | null) => ({ buyCzk, buyReal: false, buyInvoiceNumbers: [] });
+
+  it("puts the foreign price beside the buy when the buy is that price as estimated", () => {
+    expect(buyShown(estimate(25_000), eur)).toEqual({ buy: `${formatMoney(1000, "EUR")} (${formatMoney(25_000, "CZK")})`, haulierPrice: null });
+  });
+
+  it("shows the buy alone, the foreign price on its own line, when the buy is another figure", () => {
+    // Accepted claims taken off, or a cancelled truck's charge on top: not the trip's price.
+    expect(buyShown(estimate(28_875), eur)).toEqual({ buy: formatMoney(28_875, "CZK"), haulierPrice: formatMoney(1000, "EUR") });
+    expect(buyShown(estimate(24_000), eur)).toEqual({ buy: formatMoney(24_000, "CZK"), haulierPrice: formatMoney(1000, "EUR") });
+    // The real cost of an approved invoice, even at the same amount.
+    expect(buyShown({ buyCzk: 25_000, buyReal: true, buyInvoiceNumbers: ["FV 1"] }, eur)).toEqual({ buy: formatMoney(25_000, "CZK"), haulierPrice: formatMoney(1000, "EUR") });
+  });
+
+  it("shows the buy alone for a CZK price or no trip, and nothing without a buy", () => {
+    expect(buyShown(estimate(9_000), { total: 9_000, currency: "CZK", totalCzk: 9_000 })).toEqual({ buy: formatMoney(9_000, "CZK"), haulierPrice: null });
+    expect(buyShown(estimate(9_000), null)).toEqual({ buy: formatMoney(9_000, "CZK"), haulierPrice: null });
+    expect(buyShown(estimate(null), eur)).toEqual({ buy: null, haulierPrice: null });
   });
 });
 

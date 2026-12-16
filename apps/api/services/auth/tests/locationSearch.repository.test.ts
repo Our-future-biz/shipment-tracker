@@ -92,6 +92,18 @@ describe("locationRepository.search", () => {
     expect(params.filter((p) => p === "CNSHA").length).toBeGreaterThanOrEqual(2);
   });
 
+  it("ranks a place by its English name as a name typed in full only when the text is that whole name", async () => {
+    // "Ge" starts Genoa and Geneva: ranked with the names it starts, not before them.
+    await locationRepository.search("Ge", null, 30);
+    let { sql, params } = lastQuery();
+    expect(sql).toMatch(/THEN 1 WHEN p\.name_ascii ILIKE \$\d+ THEN 2 WHEN p\.code IN \(\$\d+, \$\d+\) THEN 2 ELSE 3 END/);
+    expect(params).toEqual(expect.arrayContaining(["ITGOA", "CHGVA"]));
+    await locationRepository.search("genoa", null, 30);
+    ({ sql, params } = lastQuery());
+    expect(sql).toMatch(/THEN 1 WHEN p\.code IN \(\$\d+\) THEN 1 WHEN p\.name_ascii ILIKE \$\d+ THEN 2 ELSE 3 END/);
+    expect(params).toContain("ITGOA");
+  });
+
   it("asks no carrier code for a text no port name of theirs starts with", async () => {
     await locationRepository.search("Hamburg", null, 30);
     expect(lastQuery().sql).not.toContain("OR code IN");

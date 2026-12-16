@@ -32,11 +32,14 @@ const repo = vi.hoisted(() => ({
   chargedExceptions: vi.fn(),
   claimTargets: vi.fn(),
   cancelledCharges: vi.fn(),
+  accrualSources: vi.fn(),
+  podsOut: vi.fn(),
+  weeklyTrend: vi.fn(),
 }));
 const claimsFile = vi.hoisted(() => ({ claimsFor: vi.fn() }));
 vi.mock("../lib/haulierClaims", () => ({ haulierClaims: claimsFile }));
 vi.mock("../repositories/portal.repository", () => ({ portalRepository: { revokeSessionsOfHaulier: vi.fn(async () => undefined) } }));
-vi.mock("../repositories/reports.repository", () => ({ reportsRepository: repo }));
+vi.mock("../repositories/reports.repository", () => ({ reportsRepository: repo, PODS_OUT_MAX: 500 }));
 const gaps = vi.hoisted(() => ({ lastIn: vi.fn() }));
 vi.mock("../repositories/rateGap.repository", () => ({ rateGapRepository: gaps }));
 const tariffs = vi.hoisted(() => ({ list: vi.fn(), bindingOn: vi.fn() }));
@@ -223,7 +226,7 @@ describe("Trucking report", () => {
   });
 
   it("adds the cancellation charges of the Road consignments cancelled in the period to the department's sell and cost (TRC-2923)", async () => {
-    repo.cancelledCharges.mockResolvedValue([{ week: "2026-10-19", consignments: 1, sellCzk: 1000, exceptionsCzk: 0, costCzk: 1500 }]);
+    repo.cancelledCharges.mockResolvedValue([{ week: "2026-10-19", internal: false, consignments: 1, sellCzk: 1000, exceptionsCzk: 0, costCzk: 1500 }]);
     const r = await reportsService.report(C, { from: "2026-10-01", to: "2026-10-30" }, NOW);
     expect(repo.cancelledCharges).toHaveBeenCalledWith(expect.objectContaining({ companyId: C, period: { from: "2026-10-01", to: "2026-10-30" } }));
     expect(r.department).toMatchObject({ externalSellCzk: 11000, haulierCostCzk: 11500, resultCzk: 3500 });
@@ -270,6 +273,18 @@ describe("Trucking report", () => {
     expect(r.marginByLane[0]!.label).toBe("110 00 → 602 00");
   });
 
+  it("reads the exceptions charged to customers once, for the rates and the department result", async () => {
+    await reportsService.report(C, { from: "2026-10-01", to: "2026-10-30" }, NOW);
+    expect(repo.chargedExceptions).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on without the EUR rates when the fx service fails: EUR exceptions are left out of the margins (logged)", async () => {
+    rates.eurRate.mockRejectedValueOnce(new Error("fx down"));
+    await reportsService.report(C, { from: "2026-10-01", to: "2026-10-30" }, NOW);
+    expect(repo.deliveredGroups).toHaveBeenCalledWith({ companyId: C, period: { from: "2026-10-01", to: "2026-10-30" }, factors: DEFAULT_SETTINGS.factors, floor: DEFAULT_SETTINGS.marginFloor });
+    expect(log.warn).toHaveBeenCalled();
+  });
+
   it("names no haulier it does not need", async () => {
     for (const m of [repo.podPairs, repo.haulierPerf, repo.haulierCosts, repo.podOpen, repo.claims]) m.mockResolvedValue([]);
     const r = await reportsService.report(C, { from: "2026-10-01", to: "2026-10-30" }, NOW);
@@ -298,5 +313,18 @@ describe("Trucking report export", () => {
     expect(dep.getRow(6).values).toEqual([undefined, "= Result", 4000]);
     expect(dep.getRow(7).values).toEqual([undefined, "Claimed from hauliers (in the haulier cost once taken off or credited)", 500]);
     expect(dep.getRow(10).values).toEqual([undefined, "Air", 3000, 2]);
+  });
+});
+
+describe("Trucking month-end", () => {
+  it("lists the accruals and PODs still out when the fx service fails, the EUR exceptions left out of the trend (logged)", async () => {
+    repo.accrualSources.mockResolvedValue([]);
+    repo.podsOut.mockResolvedValue([]);
+    repo.weeklyTrend.mockResolvedValue([]);
+    rates.eurRate.mockRejectedValue(new Error("fx down"));
+    const m = await reportsService.monthEnd(C, "2026-10", NOW);
+    expect(m).toMatchObject({ month: "2026-10", monthEnd: "2026-10-31", accruals: [], podsOut: [] });
+    expect(repo.weeklyTrend).toHaveBeenCalledWith(expect.not.objectContaining({ eurRates: expect.anything() }));
+    expect(log.warn).toHaveBeenCalled();
   });
 });

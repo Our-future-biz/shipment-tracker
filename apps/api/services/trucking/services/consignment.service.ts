@@ -985,6 +985,9 @@ class ConsignmentService {
     const { shipments: found } = await shipments._internalShipmentBasics({ ids: [shipmentId] });
     const job = found[0];
     if (!job) throw APIError.notFound("Job not found");
+    // Shipments holds a job's cancel while it has consignments in work, but lets it through when Trucking cannot be
+    // asked: a cancelled job takes no new consignment either way (TRC-2676).
+    if ((job.status ?? "").trim() === "Cancelled Shipment") throw APIError.failedPrecondition(`Job ${job.jobNumber} is cancelled in Shipments`);
     if (job.customerId && job.customerId !== customerId) throw APIError.failedPrecondition(`Job ${job.jobNumber} is for another customer`);
     // A job opened before the company's cut-over day finishes the old way (Owl Council 3, T6).
     const late = jobBeforeCutoverRefusal(await truckingSwitchService.of(companyId), {

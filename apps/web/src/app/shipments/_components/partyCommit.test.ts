@@ -20,6 +20,14 @@ describe("partyCommit", () => {
     expect(partyCommit("Haul Trans", { name: "Acme s.r.o.", customerId: "c1" }, all, true)).toEqual({ kind: "refuse", companyName: "Haul Trans" });
   });
 
+  it("leaves an unchanged, unlinked supplier's name as it is rather than refuse it", () => {
+    expect(partyCommit("Haul Trans", { name: "Haul Trans", customerId: null }, all, true)).toEqual({ kind: "set", name: "Haul Trans", customerId: null });
+  });
+
+  it("links an unchanged, unlinked name to the customer of that exact name", () => {
+    expect(partyCommit("Acme s.r.o.", { name: "Acme s.r.o.", customerId: null }, all, true)).toEqual({ kind: "set", name: "Acme s.r.o.", customerId: "c1" });
+  });
+
   it("links a supplier as a shipper or consignee", () => {
     expect(partyCommit("Haul Trans", { name: "", customerId: null }, all, false)).toEqual({ kind: "set", name: "Haul Trans", customerId: "s1" });
   });

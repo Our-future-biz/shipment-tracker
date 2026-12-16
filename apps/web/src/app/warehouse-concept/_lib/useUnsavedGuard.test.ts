@@ -51,14 +51,16 @@ function standInBrowser() {
   };
 }
 
-/** Until the popstate of a Back and the timers after it have run. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+/** Until the popstate of a Back and every timer it schedules have run: fake timers, so a busy machine
+ * cannot let the test look before the guard's own Back has landed. */
+const settle = () => vi.runAllTimersAsync();
 
 describe("the unsaved-changes guard and the Back button", () => {
   let browser: ReturnType<typeof standInBrowser>;
   let guardScreen: (screen: string) => () => void;
 
   beforeEach(async () => {
+    vi.useFakeTimers();
     browser = standInBrowser();
     vi.stubGlobal("window", browser.window);
     vi.stubGlobal("document", new EventTarget());
@@ -66,7 +68,10 @@ describe("the unsaved-changes guard and the Back button", () => {
     vi.resetModules();
     ({ guardScreen } = await import("./useUnsavedGuard"));
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   it("asks on Back after the screen was saved once and changed again", async () => {
     const saved = guardScreen("plan");

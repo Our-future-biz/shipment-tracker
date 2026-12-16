@@ -1,3 +1,4 @@
+import { APIError } from "encore.dev/api";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { containerRepository } from "../repositories/warehouseRecords.repository";
 import { stockCountRepository } from "../repositories/stockCount.repository";
@@ -13,8 +14,15 @@ import { STALE_PENDING_MINUTES } from "./shipmentOutbox.service";
 /** How many of the newest counts the "missing after count" list reads. */
 const COUNTS_READ = 60;
 
-/** The month asked (YYYY-MM, months 01-12), else this month in Prague: "2026-13" is no month (WHC-2062) and is not read as one. */
-export const monthOf = (month: string | undefined, now: Date): string => (/^\d{4}-(0[1-9]|1[0-2])$/.test(month ?? "") ? month! : pragueDate(now).slice(0, 7));
+/**
+ * The month asked (YYYY-MM, months 01-12); none asked is this month in Prague. Anything else is refused: "2026-13" is
+ * no month (WHC-2062), and answering it with this month's list showed a month nobody asked for under the one typed.
+ */
+export const monthOf = (month: string | undefined, now: Date): string => {
+  if (!month) return pragueDate(now).slice(0, 7);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw APIError.invalidArgument("Month must be YYYY-MM, 01–12");
+  return month;
+};
 
 // The lists on Warehouse Concept → Managers beside the cockpit: the month's waivers and gate-out
 // overrides, what a stock count did not find, and the hand-overs that failed for good. Read only.

@@ -32,7 +32,7 @@ import type { SalesQuoteRecord } from "../schemas/quote.schema";
 import { matchOwnerLabel } from "../utils/ownerMatch.utils";
 import { keepNotedValidTo } from "../lib/tariffOvernight";
 import { carryKeys, closedCarryKeys, costLinesProblem, isPlainObject, isWonRevision, newDocument } from "../utils/quoteDocument.utils";
-import { customerIdOf, linkForSave, refreshCopies, withRefresh } from "../utils/customerLinks.utils";
+import { customerIdOf, linkForSave, refreshCopies, withRefresh, withSupplierNames } from "../utils/customerLinks.utils";
 import { tryCustomerRefs } from "../lib/customerRefs";
 import { linkedSupplierIds, supplierGate, type LinkedSupplierState, customerGate, linkedCustomerIds } from "../utils/supplierApproval.utils";
 import { fclProfitGateMessage } from "../utils/fclProfit.utils";
@@ -368,16 +368,19 @@ const notFound = () => APIError.notFound("Quote not found");
 // A document as an editor sends it, with who it is for taken from the Customer Database as it is
 // now (linkForSave): the customer's name and account type by its id, and the picked contact
 // person (data.customerContactId) - which must be a contact of that customer - with their name,
-// e-mail and phone. `stored`: the document the quote had before, if any. Asked before any write.
+// e-mail and phone. Its buying lines linked to a supplier record take the supplier's current name
+// (withSupplierNames); when the Customer Database can't be read they keep the names sent.
+// `stored`: the document the quote had before, if any. Asked before any write.
 async function linkedDocument(data: Record<string, unknown>, stored: Record<string, unknown> | null): Promise<Record<string, unknown>> {
   // A buying or selling line without its type is refused before anything is asked or written.
   const lines = costLinesProblem(data);
   if (lines) throw APIError.invalidArgument(lines);
   const customerId = customerIdOf(data);
-  const refs = customerId ? await tryCustomerRefs([customerId]) : null;
+  const ids = [...(customerId ? [customerId] : []), ...linkedSupplierIds(data)];
+  const refs = ids.length ? await tryCustomerRefs(ids) : null;
   const linked = linkForSave(data, stored, refs);
   if (!linked.ok) throw linked.code === "invalid" ? APIError.invalidArgument(linked.message) : APIError.unavailable(linked.message);
-  return linked.data;
+  return refs ? withSupplierNames(linked.data, refs).data : linked.data;
 }
 
 // A won quote makes its customer Active. After the quote is written and outside its lock: the win stands

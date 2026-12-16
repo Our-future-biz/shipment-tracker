@@ -183,17 +183,27 @@ describe("a page whose session ended, signed in again in another tab (SAL-0365, 
     const page = await loadPage();
     page.sessionToken();
     // The server refused the token (a 401): the session ends, the page stays with its unsaved changes.
-    page.dropSessionToken();
+    page.dropSessionToken({ pageStays: true });
     localStorage.setItem("auth_token", jwt("user-ann", 2));
     expect(page.pageSessionChanged()).toBe(false);
     expect(page.sessionToken()).toBe(jwt("user-ann", 2));
+  });
+
+  it("is loaded again into the same user's new session after a sign-out or a stored token refused as it loaded: it kept nothing typed", async () => {
+    localStorage.setItem("auth_token", jwt("user-ann", 1));
+    const page = await loadPage();
+    page.sessionToken();
+    page.dropSessionToken();
+    localStorage.setItem("auth_token", jwt("user-ann", 2));
+    expect(page.pageSessionChanged()).toBe(true);
+    expect(page.sessionToken()).toBeNull();
   });
 
   it("is loaded again when somebody else signs in", async () => {
     localStorage.setItem("auth_token", jwt("user-ann", 1));
     const page = await loadPage();
     page.sessionToken();
-    page.dropSessionToken();
+    page.dropSessionToken({ pageStays: true });
     localStorage.setItem("auth_token", jwt("user-bob", 2));
     expect(page.pageSessionChanged()).toBe(true);
     expect(page.sessionToken()).toBeNull();

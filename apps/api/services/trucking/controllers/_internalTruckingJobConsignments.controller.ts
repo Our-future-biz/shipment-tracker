@@ -7,7 +7,7 @@ interface JobConsignmentsRequest {
 }
 
 interface JobConsignmentsResponse {
-  /** The job's consignments not cancelled and not Ready to bill (each says whether it is delivered); none when the company never used Trucking. */
+  /** The job's consignments not cancelled and not Ready to bill (each says whether it is delivered); none while the company does not work in Trucking (Off, or before its cut-over day). */
   consignments: LiveJobConsignment[];
 }
 

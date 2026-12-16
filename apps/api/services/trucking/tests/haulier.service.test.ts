@@ -398,10 +398,10 @@ describe("Trucking's copy of the Customer Database's terms (Council Outlay 7, st
 
 describe("what a haulier still has open, for the Customer Database's delete (mock test TRC-1496)", () => {
   it("is counted in the caller's company; an id that is no haulier's has nothing", async () => {
-    repo.openWork.mockResolvedValue({ openTrips: 1, openLegs: 0, unpaidInvoices: 2 });
-    expect(await haulierService.openWork(C, H)).toEqual({ openTrips: 1, openLegs: 0, unpaidInvoices: 2 });
+    repo.openWork.mockResolvedValue({ openTrips: 1, openLegs: 0, unpaidInvoices: 2, notInvoiced: 3 });
+    expect(await haulierService.openWork(C, H)).toEqual({ openTrips: 1, openLegs: 0, unpaidInvoices: 2, notInvoiced: 3 });
     expect(repo.openWork).toHaveBeenCalledWith(C, H);
-    expect(await haulierService.openWork(C, "not-an-id")).toEqual({ openTrips: 0, openLegs: 0, unpaidInvoices: 0 });
+    expect(await haulierService.openWork(C, "not-an-id")).toEqual({ openTrips: 0, openLegs: 0, unpaidInvoices: 0, notInvoiced: 0 });
     expect(repo.openWork).toHaveBeenCalledTimes(1);
   });
 });

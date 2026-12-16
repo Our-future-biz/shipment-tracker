@@ -138,14 +138,16 @@ function deliveredCtes(companyId: string, p: ReportPeriod, f: ChargeableFactors,
  * (TRC-2923). A cancelled consignment is never in `dc` (delivered, not cancelled), and a delivered one's cancelled
  * trucks are in its own sell and cost (deliveredCtes, legCost.sql), so nothing is counted twice. Shared by the margin
  * tables, the Margin figure, the department result and the weekly trend (cancelledCharges), so they agree. Rows with
- * nothing charged are left out.
+ * nothing charged are left out. A booking billed internally is a row too, marked `internal`: the margin tables, the
+ * Margin figure and the trend leave it out, as they leave out a delivered one, and the department result counts what
+ * its hauliers charge, as it counts a delivered one's haulier cost (and the booking's Money card shows it as buy).
  */
 function cancelledCharged(companyId: string, p: ReportPeriod, eurRates?: Record<string, number>): SQL {
   const ids = sql`SELECT c.id FROM trucking_consignment c
-    WHERE c.company_id = ${companyId} AND c.deleted_at IS NULL AND c.cancelled_at IS NOT NULL AND NOT c.internal AND ${inPeriod(sql`c.cancelled_at`, p)}`;
+    WHERE c.company_id = ${companyId} AND c.deleted_at IS NULL AND c.cancelled_at IS NOT NULL AND ${inPeriod(sql`c.cancelled_at`, p)}`;
   return sql`
     SELECT * FROM (
-      SELECT c.customer_id, c.customer_name, coalesce(c.pickup->>'postcode', '') AS from_pc, coalesce(c.delivery->>'postcode', '') AS to_pc,
+      SELECT c.customer_id, c.customer_name, coalesce(c.pickup->>'postcode', '') AS from_pc, coalesce(c.delivery->>'postcode', '') AS to_pc, c.internal,
         coalesce(c.service_level, '') AS service_level, ${pragueDay(sql`c.cancelled_at`)} AS cancelled_day,
         coalesce(trucks.sell_czk, 0) + coalesce(exc.czk, 0) AS sell_czk, coalesce(exc.czk, 0) AS exc_czk, coalesce(cost.czk, 0) AS cost_czk
       FROM trucking_consignment c
@@ -263,7 +265,7 @@ class ReportsRepository {
         SELECT customer_id, customer_name, from_pc, to_pc, service_level, sell_czk, cost_czk, below_floor FROM d
         WHERE NOT internal AND sell_czk IS NOT NULL AND cost_czk IS NOT NULL
         UNION ALL
-        SELECT customer_id, customer_name, from_pc, to_pc, service_level, sell_czk, cost_czk, false FROM cx
+        SELECT customer_id, customer_name, from_pc, to_pc, service_level, sell_czk, cost_czk, false FROM cx WHERE NOT internal
       )
       SELECT 'customer' AS dim, customer_id::text AS key, max(customer_name) AS label, count(*) AS consignments,
         sum(sell_czk) AS sell_czk, sum(cost_czk) AS buy_czk, count(*) FILTER (WHERE below_floor) AS below_floor
@@ -286,15 +288,23 @@ class ReportsRepository {
   }
 
   /**
-   * The cancellation charges of the Road consignments cancelled in the period (cancelledCharged), per week (Monday,
-   * Prague) of the day they were cancelled: the department result adds them to its sell and haulier cost, the weekly
-   * trend to its week's, as the margin tables count them (TRC-2923).
+   * The cancellation charges of the consignments cancelled in the period (cancelledCharged), per week (Monday, Prague)
+   * of the day they were cancelled, Road and internal apart: the department result adds the Road ones to its sell and
+   * every haulier charge to its haulier cost, the weekly trend the Road ones to its week's, as the margin tables count
+   * them (TRC-2923).
    */
   async cancelledCharges(q: Pick<ReportScope, "companyId" | "period" | "eurRates">): Promise<CancelledCharges[]> {
     const out = await rows(sql`
-      SELECT (date_trunc('week', cancelled_day::date))::date::text AS week, count(*) AS consignments, sum(sell_czk) AS sell_czk, sum(exc_czk) AS exc_czk, sum(cost_czk) AS cost_czk
-      FROM (${cancelledCharged(q.companyId, q.period, q.eurRates)}) cx GROUP BY 1 ORDER BY 1`);
-    return out.map((r) => ({ week: String(r.week), consignments: n(r.consignments), sellCzk: n(r.sell_czk), exceptionsCzk: n(r.exc_czk), costCzk: n(r.cost_czk) }));
+      SELECT (date_trunc('week', cancelled_day::date))::date::text AS week, internal, count(*) AS consignments, sum(sell_czk) AS sell_czk, sum(exc_czk) AS exc_czk, sum(cost_czk) AS cost_czk
+      FROM (${cancelledCharged(q.companyId, q.period, q.eurRates)}) cx GROUP BY 1, 2 ORDER BY 1, 2`);
+    return out.map((r) => ({
+      week: String(r.week),
+      internal: r.internal === true,
+      consignments: n(r.consignments),
+      sellCzk: n(r.sell_czk),
+      exceptionsCzk: n(r.exc_czk),
+      costCzk: n(r.cost_czk),
+    }));
   }
 
   /** Delivered day → POD day of the period's delivered consignments that have their POD, per delivering haulier. */

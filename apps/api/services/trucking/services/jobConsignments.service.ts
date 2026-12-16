@@ -1,4 +1,6 @@
+import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
+import { truckingOpen } from "../lib/switchOver";
 import { consignmentRepository } from "../repositories/consignment.repository";
 import { truckingSwitchService } from "./truckingSwitch.service";
 import type { TruckingConsignmentRecord } from "../schemas/truckingConsignment.schema";
@@ -29,9 +31,10 @@ export function heldBy(c: Pick<TruckingConsignmentRecord, "cancelledAt" | "deliv
 class JobConsignmentsService {
   async liveOf(companyId: string, shipmentId: string): Promise<LiveJobConsignment[]> {
     if (!isUuid(shipmentId)) return [];
-    // A company that never worked in Trucking has none (and its switch is the only read).
-    const s = await truckingSwitchService.of(companyId);
-    if (s.mode !== "on" && !s.everOn) return [];
+    // Only a company working in Trucking today holds a job: switched Off again after its pilot (or before its
+    // cut-over day) nobody but a superadmin could reach the consignment to cancel it, and a proof of concept
+    // must not block work in Shipments (CLAUDE.md). Its switch is the only read then.
+    if (!truckingOpen(await truckingSwitchService.of(companyId), businessDay(new Date()))) return [];
     const rows = await consignmentRepository.list(companyId, { shipmentId });
     return rows
       .map((c) => ({ c, held: heldBy(c) }))

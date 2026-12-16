@@ -75,12 +75,12 @@ describe("the Reports' cancellation charges of a cancelled booking (TRC-2923)", 
     const company = randomUUID();
     const booking = await cancelledBooking(company);
     await cancelledTruck(company, booking, 1_500, 1_000);
-    expect(await reportsRepository.cancelledCharges(scope(company))).toEqual([{ week: "2026-11-23", consignments: 1, sellCzk: 1_000, exceptionsCzk: 0, costCzk: 1_500 }]);
+    expect(await reportsRepository.cancelledCharges(scope(company))).toEqual([{ week: "2026-11-23", internal: false, consignments: 1, sellCzk: 1_000, exceptionsCzk: 0, costCzk: 1_500 }]);
     const [customer] = (await reportsRepository.marginGroups(scope(company))).filter((g) => g.dim === "customer");
     expect(customer).toMatchObject({ consignments: 1, sellCzk: 1_000, buyCzk: 1_500 });
   });
 
-  it("never counts a delivered booking's cancelled truck again, nor an internal booking, nor one cancelled with nothing charged", async () => {
+  it("never counts a delivered booking's cancelled truck again, nor one cancelled with nothing charged; an internal booking apart", async () => {
     const company = randomUUID();
     const delivered = await consignment(company, { sellCzk: 12_000, estBuyCzk: 9_000 });
     await cancelledTruck(company, delivered, 1_500, 1_000);
@@ -88,7 +88,9 @@ describe("the Reports' cancellation charges of a cancelled booking (TRC-2923)", 
     await cancelledTruck(company, internal, 800, 600);
     const free = await cancelledBooking(company);
     await cancelledTruck(company, free, 0, 0);
-    expect(await reportsRepository.cancelledCharges(scope(company))).toEqual([]);
+    // The internal booking's haulier charge is the department's cost (its Money card shows it as buy); the margin tables leave it out.
+    expect(await reportsRepository.cancelledCharges(scope(company))).toEqual([{ week: "2026-11-23", internal: true, consignments: 1, sellCzk: 600, exceptionsCzk: 0, costCzk: 800 }]);
+    expect((await reportsRepository.marginGroups(scope(company))).filter((g) => g.dim === "customer" && g.key === internal.customerId)).toEqual([]);
     // The delivered booking's cancelled truck is in its own week of the trend, once.
     const week = (await reportsRepository.weeklyTrend(scope(company))).find((w) => w.week === "2026-11-23");
     expect(week).toMatchObject({ delivered: 1, sellCzk: 13_000, margined: 1 });
@@ -110,7 +112,7 @@ describe("the Reports' cancellation charges of a cancelled booking (TRC-2923)", 
       { ...exception, amount: 10, currency: "EUR" },
     ] as NewTruckingExceptionRecord[]);
     const q = { ...scope(company), eurRates: { "2026-11-25": 24 } };
-    expect(await reportsRepository.cancelledCharges(q)).toEqual([{ week: "2026-11-23", consignments: 1, sellCzk: 740, exceptionsCzk: 740, costCzk: 0 }]);
+    expect(await reportsRepository.cancelledCharges(q)).toEqual([{ week: "2026-11-23", internal: false, consignments: 1, sellCzk: 740, exceptionsCzk: 740, costCzk: 0 }]);
     const [customer] = (await reportsRepository.marginGroups(q)).filter((g) => g.dim === "customer");
     expect(customer).toMatchObject({ consignments: 1, sellCzk: 740, buyCzk: 0 });
     expect((await reportsRepository.chargedExceptions(company, PERIOD)).map((x) => [x.currency, x.day, x.amount]).sort()).toEqual([["CZK", "2026-11-25", 500], ["EUR", "2026-11-25", 10]]);

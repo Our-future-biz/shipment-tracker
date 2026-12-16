@@ -41,7 +41,7 @@ describe("Domestic mapping and release gates", () => {
     expect(gateFieldsFromShipment({ tradeDirection: "Import", loadType: "Consolidation" })).toMatchObject({ handling: "Import", visit: "výdej", operationType: "LCL consolidation" });
     expect(gateFieldsFromShipment({ tradeDirection: "Export", loadType: "Full Load", freightMode: "Sea" })).toMatchObject({ handling: "Export", visit: "příjem", operationType: "FCL stuffing" });
     expect(gateFieldsFromShipment({ tradeDirection: "" })).toMatchObject({ handling: "Import", visit: "výdej" });
-    expect(defaultReleaseGates("Import", "LCL consolidation", "Paperwork Verified", true).map((g) => g.g)).toEqual([
+    expect(defaultReleaseGates("Import", "LCL consolidation", "Paperwork Verified", { pickupPin: true }).map((g) => g.g)).toEqual([
       "B/L / release order",
       "Customs",
       "Charges",
@@ -52,7 +52,7 @@ describe("Domestic mapping and release gates", () => {
   });
 
   it("has no customs-related release gate and no pick-up PIN line", () => {
-    const gates = defaultReleaseGates("Domestic", "LCL consolidation", "Paperwork Verified", true);
+    const gates = defaultReleaseGates("Domestic", "LCL consolidation", "Paperwork Verified", { pickupPin: true });
     expect(gates.map((g) => g.g)).toEqual(["Charges", "Storage settled"]);
     expect(gates.some((g) => CUSTOMS.test(g.g))).toBe(false);
     expect(gates.every((g) => g.s === "OK")).toBe(true);
@@ -63,7 +63,7 @@ describe("Domestic mapping and release gates", () => {
 
   // Its record is příjem: the výdej test came first and no Domestic record ever counted.
   it("needs attention when it is in and its release is blocked", () => {
-    const gates = defaultReleaseGates("Domestic", "LCL consolidation", "Paperwork Verified", true).map((g) => (g.g === "Charges" ? { ...g, s: "Pending" as const } : g));
+    const gates = defaultReleaseGates("Domestic", "LCL consolidation", "Paperwork Verified", { pickupPin: true }).map((g) => (g.g === "Charges" ? { ...g, s: "Pending" as const } : g));
     const inHouse = { visit: "příjem" as const, handling: "Domestic", mrn: "", customsStatus: "Paperwork Verified" as const, status: "In Warehouse" as const, overridden: false, releaseGates: gates, impRelease: null, gateOut: null, gateIn: new Date() };
     expect(needsAttention(inHouse)).toBe(true);
     // Not in yet, or released: nothing to look at.

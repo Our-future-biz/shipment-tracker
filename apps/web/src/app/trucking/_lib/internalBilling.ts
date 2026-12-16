@@ -2,6 +2,8 @@ import type { InternalCharge, InternalMonth } from "@/hooks/useTruckingMoney";
 import type { ConsignmentDetail } from "@/hooks/useTruckingConsignments";
 import { businessDayOf } from "@/lib/date";
 import type { ActionState, StatusChip } from "./consignments";
+import { TERMS } from "./glossary";
+import { formatMoney } from "./tariffs";
 
 // Internal billing: what Trucking charges the other departments for the consignments it carries
 // for their jobs, month by month (the month of delivery, Prague). A manager closes a month into one
@@ -57,4 +59,18 @@ export function internalPriceShown(p: ConsignmentDetail["internalPrice"] | undef
   if (!p) return null;
   if (p.charged) return { ...p.charged, charged: true };
   return p.bookedCzk === null ? null : { amount: p.bookedCzk, notPriced: false, charged: false };
+}
+
+/**
+ * The Money card's internal price line: the price shown (internalPriceShown), "Not priced" in red while the Internal
+ * tariff gives no price for the booking (its INTERNAL_NOT_PRICED notice) and nothing is charged yet, else that it is
+ * priced on delivery.
+ */
+export function internalPriceLine(shown: InternalPriceShown | null, notices: readonly Pick<ConsignmentDetail["notices"][number], "code">[]): { text: string; notPriced: boolean } {
+  if (shown) {
+    const how = shown.notPriced ? " · Not priced" : shown.charged ? " · charged" : ` · ${TERMS.internalTariff.toLowerCase()} at booking, charged at the POD check`;
+    return { text: `${formatMoney(shown.amount, "CZK")}${how}`, notPriced: shown.notPriced };
+  }
+  if (notices.some((n) => n.code === "INTERNAL_NOT_PRICED")) return { text: `Not priced — the ${TERMS.internalTariff} gives no price`, notPriced: true };
+  return { text: `Priced from the ${TERMS.internalTariff.toLowerCase()} on delivery`, notPriced: false };
 }

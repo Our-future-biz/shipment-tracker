@@ -5,7 +5,7 @@ import { departmentTable, branchTable, countryTable } from "../schemas/orgUnit.s
 import { locationTable } from "../schemas/location.schema";
 import type { Place } from "../../../lib/geo/place";
 import { CARRIER_PORT_NAMES, carrierCodeWhere, carrierPortsNamed } from "../../../lib/geo/carrierPorts";
-import { placesNamedInEnglish } from "../../../lib/geo/placeAliases";
+import { placesNamedInEnglish, placesWithEnglishName } from "../../../lib/geo/placeAliases";
 
 class DepartmentRepository extends TenantRepository<typeof departmentTable> {
   constructor() {
@@ -189,11 +189,16 @@ class LocationRepository {
     const carrierList = sql.join(carrierCodes.map((c) => sql`${c}`), sql`, `);
     const carrierPorts = carrierCodes.length ? sql` OR code IN (${carrierList})` : sql``;
     const carrierFirst = carrierCodes.length ? sql` CASE WHEN p.code IN (${carrierList}) THEN 0 ELSE 1 END,` : sql``;
-    // A place known by an English name the release does not give it ("Prague" for Praha), by every picker; ranked as a name typed in full.
-    const englishCodes = placesNamedInEnglish(query.replace(/\\([\\%_])/g, "$1"));
+    // A place known by an English name the release does not give it ("Prague" for Praha), by every picker; ranked as a
+    // name typed in full when the text is that whole name, else as a name the text starts ("Ge" for Genoa).
+    const typed = query.replace(/\\([\\%_])/g, "$1");
+    const englishCodes = placesNamedInEnglish(typed);
     const englishList = sql.join(englishCodes.map((c) => sql`${c}`), sql`, `);
     const englishNamed = englishCodes.length ? sql` OR code IN (${englishList})` : sql``;
-    const englishRank = englishCodes.length ? sql` WHEN p.code IN (${englishList}) THEN 1` : sql``;
+    const englishWhole = placesWithEnglishName(typed);
+    const englishStart = englishCodes.filter((c) => !englishWhole.includes(c));
+    const englishWholeRank = englishWhole.length ? sql` WHEN p.code IN (${sql.join(englishWhole.map((c) => sql`${c}`), sql`, `)}) THEN 1` : sql``;
+    const englishStartRank = englishStart.length ? sql` WHEN p.code IN (${sql.join(englishStart.map((c) => sql`${c}`), sql`, `)}) THEN 2` : sql``;
     const name = seaports ? shownName("name") : sql`name`;
     const nameAscii = seaports ? shownName("name_ascii") : sql`name_ascii`;
     const subdivision = seaports ? shownSubdivision() : sql`subdivision_name`;
@@ -205,7 +210,7 @@ class LocationRepository {
       ) p
       ${picks}
       ORDER BY ${portsFirst}${carrierFirst} COALESCE(lp.picks, 0) DESC,
-        CASE WHEN p.code ILIKE ${query} THEN 0 WHEN p.name_ascii ILIKE ${query} THEN 1${englishRank} WHEN p.name_ascii ILIKE ${prefix} THEN 2 ELSE 3 END,
+        CASE WHEN p.code ILIKE ${query} THEN 0 WHEN p.name_ascii ILIKE ${query} THEN 1${englishWholeRank} WHEN p.name_ascii ILIKE ${prefix} THEN 2${englishStartRank} ELSE 3 END,
         length(p.name), p.name, p.code
       LIMIT ${limit}`);
     return result.rows;

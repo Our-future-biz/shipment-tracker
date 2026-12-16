@@ -246,6 +246,11 @@ describe("create and price sources", () => {
     truckingSwitchService.forget();
   });
 
+  it("refuses a job cancelled in Shipments: its cancel may have gone through while Trucking could not be asked", async () => {
+    vi.mocked(shipments._internalShipmentBasics).mockResolvedValue({ shipments: [{ id: SHIPMENT, jobNumber: "CZ1", customerId: CUSTOMER, status: " Cancelled Shipment " }] } as never);
+    await expect(consignmentService.create(user, input())).rejects.toMatchObject({ code: "failed_precondition", message: "Job CZ1 is cancelled in Shipments" });
+  });
+
   it("refuses a job of another customer", async () => {
     vi.mocked(shipments._internalShipmentBasics).mockResolvedValue({ shipments: [{ id: SHIPMENT, jobNumber: "CZ1", customerId: HAULIER }] } as never);
     await expect(consignmentService.create(user, input())).rejects.toMatchObject({ code: "failed_precondition" });

@@ -7,7 +7,7 @@ import { CheckOutlined, CloseOutlined } from "@ant-design/icons";
 import { LINK_CLASS } from "@/components/linkClass";
 import { Pill } from "@/components/Pill";
 import { apiErrorMessage } from "@/lib/api";
-import { formatDate, formatDateTime } from "@/lib/date";
+import { businessDateTime, formatDate } from "@/lib/date";
 import { formatAmount } from "@/lib/money";
 import { useToast } from "@/lib/toast";
 import { useCreditNoteRequests } from "@/hooks/useCreditNoteRequests";
@@ -100,7 +100,7 @@ function AskedCell({ name, at }: { name: string; at: string }) {
   return (
     <td className={`${CELL} whitespace-nowrap`}>
       {name || "—"}
-      <div className="text-[11px] text-slate-400 tabular-nums">{formatDateTime(at)}</div>
+      <div className="text-[11px] text-slate-400 tabular-nums">{businessDateTime(at)}</div>
     </td>
   );
 }
@@ -319,11 +319,11 @@ function InvoiceChangeApprovals() {
                         <div>
                           <Pill tone={answered.tone}>{answered.label}</Pill>
                           {r.status === "expired" ? (
-                            <div className="text-[11px] text-slate-400 mt-1 tabular-nums">Not answered on the issue day{r.decidedAt ? ` · ${formatDateTime(r.decidedAt)}` : ""}</div>
+                            <div className="text-[11px] text-slate-400 mt-1 tabular-nums">Not answered on the issue day{r.decidedAt ? ` · ${businessDateTime(r.decidedAt)}` : ""}</div>
                           ) : (
                             <div className="text-[11px] text-slate-400 mt-1 tabular-nums">
                               {r.decidedByName || "—"}
-                              {r.decidedAt ? ` · ${formatDateTime(r.decidedAt)}` : ""}
+                              {r.decidedAt ? ` · ${businessDateTime(r.decidedAt)}` : ""}
                               {r.selfDecision ? (r.status === "approved" ? " · self-approval" : " · self-decision") : ""}
                             </div>
                           )}
@@ -444,7 +444,7 @@ function CreditNoteApprovals() {
                           {r.status === "approved" && r.creditNoteNumber && <div className="text-[12px] font-semibold text-slate-900 mt-1 tabular-nums">{r.creditNoteNumber}</div>}
                           <div className="text-[11px] text-slate-400 mt-1 tabular-nums">
                             {r.decidedByName || "—"}
-                            {r.decidedAt ? ` · ${formatDateTime(r.decidedAt)}` : ""}
+                            {r.decidedAt ? ` · ${businessDateTime(r.decidedAt)}` : ""}
                             {r.selfDecision ? " · self-approval" : ""}
                           </div>
                           {r.comment && <div className="text-[12px] text-slate-700 mt-1 max-w-[280px] whitespace-pre-wrap">{r.comment}</div>}

@@ -22,9 +22,9 @@ describe("rate calculator form", () => {
     expect(rateFormProblems({ ...ready, ldm: -1, pickupTime: "25:00" })).toEqual(["Pick-up time must be HH:MM", "Quantities cannot be negative"]);
   });
 
-  it("sends every active service level", () => {
+  it("sends every active service level, and asks for the offered ones only", () => {
     const req = toRateRequest(ready);
-    expect(req).toMatchObject({ fromPostcode: "11000", toPostcode: "60200", serviceLevels: null, includeBuy: true, includeInternal: false });
+    expect(req).toMatchObject({ fromPostcode: "11000", toPostcode: "60200", serviceLevels: null, includeBuy: true, includeInternal: false, offeredOnly: true });
   });
 });
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { DatePicker, Input, Segmented } from "antd";
+import { DatePicker, Input, InputNumber, Segmented } from "antd";
 import { Table } from "@/components/Table";
 import { DecimalInput } from "@/components/DecimalInput";
 import type { ColumnsType } from "antd/es/table";
@@ -10,6 +10,7 @@ import { useDebounced } from "@/hooks/useDebounced";
 import { useCollectionOffers, type CollectionHub } from "@/hooks/useCollectionTariffs";
 import { businessToday } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
+import { cbmInputParser } from "@/app/sales/_lib/cbmInput";
 import { collectionVersionHref } from "@/app/tariffs/_lib/collectionTariffs";
 import {
   collectionOffersRequest,
@@ -153,7 +154,8 @@ export const CollectionTariffsDrawer = ({ open, quote, hubs, quoteCurrency, toQu
           <DecimalInput aria-label="Weight (kg)" min={0} value={route.weightKg} onChange={(v) => set({ weightKg: v ?? null })} className="!w-full" />
         </TariffDrawerField>
         <TariffDrawerField label="Volume (m³)">
-          <DecimalInput aria-label="Volume (m³)" min={0} step={0.1} value={route.cbm} onChange={(v) => set({ cbm: v ?? null })} className="!w-full" />
+          {/* Read as the quote's own Volume: a lone comma is the decimal mark, so "3,456" is 3.456 m³ (SAL-0674), and it prices the offers. */}
+          <InputNumber<number> aria-label="Volume (m³)" min={0} step={0.1} parser={cbmInputParser} value={route.cbm} onChange={(v) => set({ cbm: v ?? null })} className="!w-full" />
         </TariffDrawerField>
         <TariffDrawerField label="Longest piece (cm)">
           <DecimalInput aria-label="Longest piece (cm)" min={0} value={route.longestCm} onChange={(v) => set({ longestCm: v ?? null })} className="!w-full" />

@@ -10,6 +10,7 @@ import { containerTypeOptions } from "@/lib/cargo";
 import { useMessages } from "@/lib/toast";
 import { formatDate } from "@/lib/date";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
+import { containersProblem } from "../_lib/figures";
 import { mayMoveDeparture, rebaseEdit, sailingEditOf, sailingFormError, sailingTitle, sailingWeek, voyageNeeded } from "../_lib/sailings";
 
 // The container types grouped by size, as Create new sailing offers them.
@@ -108,13 +109,15 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved 
   const needsVoyage = voyageNeeded(form.vessel);
   const wrongOrder = !!form.cutoffDate && !!form.departureDate && form.cutoffDate > form.departureDate;
   const count = form.containerCount;
+  // Out of range or empty is said under the field and Save waits, as Create new sailing does - never changed to 1 or 20.
+  const countProblem = containersProblem(count);
   // Costs of a container the sailing would no longer have are kept and not counted: said before saving.
   const dropped = count === null ? [] : costed.filter((n) => n > count);
   const typeChanged = form.containerType !== sailing.containerType;
   const busy = save.isPending || remove.isPending;
 
   const handleSave = async () => {
-    if (count === null) return;
+    if (count === null || countProblem) return;
     const missing = sailingFormError(form);
     if (missing) return setError(missing);
     try {
@@ -184,7 +187,7 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved 
             <Button onClick={onClose} disabled={busy}>
               Cancel
             </Button>
-            <Button type="primary" loading={save.isPending} disabled={count === null || same || wrongOrder || remove.isPending} onClick={handleSave}>
+            <Button type="primary" loading={save.isPending} disabled={countProblem !== null || same || wrongOrder || remove.isPending} onClick={handleSave}>
               Save
             </Button>
           </div>
@@ -216,9 +219,9 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 items-start">
           {field(
             "Containers",
-            <InputNumber aria-label="Number of containers" min={1} max={20} precision={0} value={count} onChange={(v) => set("containerCount", v)} disabled={locked} className="!w-full" />,
-            dropped.length > 0 ? `Container ${dropped.join(", ")} has box costs: they are kept but no longer counted, so the profit rises.` : "From 1 to 20. Box utilization adds their capacity up.",
-            dropped.length > 0 ? "amber" : "hint",
+            <InputNumber aria-label="Number of containers" precision={0} value={count} onChange={(v) => set("containerCount", v)} status={countProblem ? "error" : undefined} disabled={locked} className="!w-full" />,
+            countProblem ?? (dropped.length > 0 ? `Container ${dropped.join(", ")} has box costs: they are kept but no longer counted, so the profit rises.` : "From 1 to 20. Box utilization adds their capacity up."),
+            countProblem ? "red" : dropped.length > 0 ? "amber" : "hint",
           )}
           {field(
             "Cut-off",

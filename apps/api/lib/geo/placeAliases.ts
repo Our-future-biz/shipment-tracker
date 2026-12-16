@@ -38,3 +38,12 @@ export function placesNamedInEnglish(query: string): string[] {
     .filter(([, names]) => names.some((name) => name.toLowerCase().startsWith(q)))
     .map(([code]) => code);
 }
+
+/** The codes of the places whose English name is the whole typed text (any case): ranked as a name typed in full. */
+export function placesWithEnglishName(query: string): string[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  return Object.entries(ENGLISH_PLACE_NAMES)
+    .filter(([, names]) => names.some((name) => name.toLowerCase() === q))
+    .map(([code]) => code);
+}

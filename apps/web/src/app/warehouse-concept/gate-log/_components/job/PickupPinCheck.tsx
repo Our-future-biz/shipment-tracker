@@ -113,8 +113,9 @@ export function PickupPinCheck({ m, verifyPin }: { m: GateMovement; verifyPin: (
 
       {m.impRelease ? null : verified ? (
         <div className="mt-3 flex flex-col gap-2">
-          {/* The match just found stays shown above the closed check, so the clerk sees it (WHC-1319). */}
-          {msg && <div className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${TONE_BOX[msg.tone]}`}>{msg.text}</div>}
+          {/* The match just found stays shown above the closed check, so the clerk sees it (WHC-1319). Only a match: a
+              floor phone may have verified the PIN after this page's own try, whose "No match" no longer holds. */}
+          {msg && last?.result === "match" && <div className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${TONE_BOX[msg.tone]}`}>{msg.text}</div>}
           <div className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${TONE_BOX.g}`}>PIN verified — no further check needed.</div>
         </div>
       ) : (

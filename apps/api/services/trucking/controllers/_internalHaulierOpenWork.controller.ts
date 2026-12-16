@@ -13,6 +13,11 @@ interface HaulierOpenWorkResponse {
   openLegs: number;
   /** Its invoices and credit notes not rejected and not paid or settled */
   unpaidInvoices: number;
+  /**
+   * Its trips done, full trucks cancelled with a haulier cancellation charge and partner deliveries delivered that no
+   * invoice names yet: its invoice for them could not be entered once it is deleted
+   */
+  notInvoiced: number;
 }
 
 /**

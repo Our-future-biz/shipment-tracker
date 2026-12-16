@@ -2,7 +2,8 @@
 // 2026, built per job): a shipment with a Warehouse Concept position, seen by a user who may see
 // the Concept, has its live pick-up and server-made PIN in the Concept - the one its gate checks -
 // and the normal Warehouse's pick-up of that job is shown read-only. Every other job, and every
-// user who can't see the Concept, keeps the normal Warehouse's pick-up as before. Pure, so it is
+// user who can't see the Concept, keeps the normal Warehouse's pick-up as before. The Customs page's
+// Trucking card (hooks/useJobPickupSection) shows the same pick-up by the same rule. Pure, so it is
 // tested without React.
 
 /** Warehouse Concept keeps its truck references (TCZ…) in the positions table; they are not positions. */

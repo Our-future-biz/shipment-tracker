@@ -851,7 +851,7 @@ function CustomsDocuments({ m, save }: { m: GateMovement; save: Save }) {
         ) : (
           <InlineSelect key={`mode-${shown}`} value={m.customsMode} options={CUSTOMS_MODES} clearable={false} onSave={(v) => v && v !== m.customsMode && change({ customsMode: v })} />
         )}
-        {/* As the Read me promises (WHC-2420): the shipment's procedure as Shipments holds it now, or as last read (see procedureMark). */}
+        {/* As the Read me promises (WHC-2420): the shipment's procedure as the gate last read it (see procedureMark). */}
         {shipmentMode && (
           <Tooltip
             title={`${shipmentMode.exact ? "The shipment's customs procedure as the gate last read it from Shipments (within a few minutes)." : "As the record's History last noted it from the shipment."} The procedure is never copied again: a manager changes it here, with a reason.`}

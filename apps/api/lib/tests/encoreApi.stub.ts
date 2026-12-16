@@ -8,6 +8,7 @@ export const ErrCode = {
   AlreadyExists: "already_exists",
   PermissionDenied: "permission_denied",
   Unavailable: "unavailable",
+  DeadlineExceeded: "deadline_exceeded",
 } as const;
 
 export class APIError extends Error {

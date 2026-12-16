@@ -16,7 +16,8 @@ export type PartyCommit =
  * name links the company of that exact name that could have been picked. Otherwise it is kept as free text,
  * unlinked - except the shipment's Customer typed as the exact name of a supplier: the server refuses that
  * company as the Customer, and saving its name unlinked would drop the link to the real customer and get
- * round the rule without a word, so it is refused instead (SHP-0168).
+ * round the rule without a word, so it is refused instead (SHP-0168). A name left as it was is never
+ * refused: it was not typed, so clicking into the field and out again says nothing and changes nothing.
  */
 export function partyCommit(
   typed: string,
@@ -25,11 +26,12 @@ export function partyCommit(
   customersOnly: boolean,
 ): PartyCommit {
   const name = typed.trim();
-  if (name === current.name.trim() && current.customerId) return { kind: "set", name, customerId: current.customerId };
+  const unchanged = name === current.name.trim();
+  if (unchanged && current.customerId) return { kind: "set", name, customerId: current.customerId };
   const same = companies.filter((c) => c.companyName.trim().toLowerCase() === name.toLowerCase());
   const pickable = customersOnly ? same.filter((c) => c.roles.includes("customer")) : same;
   if (pickable[0]) return { kind: "set", name, customerId: pickable[0].id };
-  if (customersOnly && name && same[0]) return { kind: "refuse", companyName: same[0].companyName };
+  if (customersOnly && name && same[0] && !unchanged) return { kind: "refuse", companyName: same[0].companyName };
   return { kind: "set", name, customerId: null };
 }
 

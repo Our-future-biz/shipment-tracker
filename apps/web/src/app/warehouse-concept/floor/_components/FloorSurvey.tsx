@@ -6,20 +6,26 @@ import { useGateFiles, type GateMovement } from "@/hooks/useGateLog";
 import { useListKeys } from "@/hooks/useListKeys";
 import { useToast } from "@/lib/toast";
 import { formatDateTime } from "@/lib/date";
-import { INNER_FLAGS, OUTER_PACKINGS, VISUAL_FLAGS, hasSurvey, requiredSurveyPhase, surveyPhaseKey, surveyTargets, type SurveyPhaseKey } from "@/app/warehouse-concept/gate-log/_lib/gate";
+import { InfoRow } from "@/components/InfoRow";
+import { INNER_FLAGS, OUTER_PACKINGS, VISUAL_FLAGS, requiredSurveyPhase, surveyTargets, type SurveyPhaseKey } from "@/app/warehouse-concept/gate-log/_lib/gate";
+import { evidenceLocked } from "@/app/warehouse-concept/gate-log/_lib/steps";
 import { blankLine, blankSurvey, lineFilled, pickInput, surveyPhotoCheck, type SurveyInput, type SurveyLine } from "@/app/warehouse-concept/gate-log/_lib/survey";
+import { storedSurveyFor } from "@/app/warehouse-concept/gate-log/_lib/surveyEvidence";
 import { LABEL_TEXT, REF } from "@/styles/ui";
 import { useFloorQueue } from "../_lib/useFloorQueue";
 import { Chip, FloorCard, Stepper, bigDanger, bigDefault, bigPrimary } from "./floorUi";
 import { FloorBack } from "./FloorBack";
 import { CameraButton, useTakePhoto } from "./FloorPhotos";
 
+type Survey = GateMovement["surveys"][number];
+
 const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
 // The survey of the pass due now (receipt after the gate-in, release after the WH release or
 // gate-out), one container per screen. The same survey as the gate job's Survey tab; saved with
 // one button (kept on the phone and sent later when offline). Damaged or lost pieces offer to
-// record an exception, which puts the cargo on hold.
+// record an exception, which puts the cargo on hold. A pass already surveyed of cargo that has left
+// is evidence: shown as saved, not changed here (a manager corrects it on the Survey tab, with a reason).
 interface FloorSurveyProps {
   m: GateMovement;
   onBack: () => void;
@@ -29,8 +35,9 @@ interface FloorSurveyProps {
 export function FloorSurvey({ m, onBack, onRecordException }: FloorSurveyProps) {
   const phase = requiredSurveyPhase(m);
   const targets = surveyTargets(m);
-  const [container, setContainer] = useState(targets.find((c) => phase && !hasSurvey(m, c, phase)) ?? targets[0] ?? "");
-  const stored = phase ? m.surveys.find((s) => s.container === container && surveyPhaseKey(s.phase) === phase) : undefined;
+  // As the Survey tab shows them: once the cargo has left, a container with no survey of its own has the pass surveyed at position level.
+  const [container, setContainer] = useState(targets.find((c) => phase && !storedSurveyFor(m, c, phase)) ?? targets[0] ?? "");
+  const stored = phase ? storedSurveyFor(m, container, phase) : undefined;
   // Which container + pass was saved on this screen (survives the form's remount after the save).
   const [savedFor, setSavedFor] = useState<string | null>(null);
 
@@ -79,7 +86,7 @@ interface FloorSurveyFormProps extends FloorSurveyProps {
 function FloorSurveyForm({ m, phase, targets, container, onContainer, stored, saved, onSaved, onBack, onRecordException }: FloorSurveyFormProps) {
   const toast = useToast();
   const q = useFloorQueue();
-  const [draft, setDraft] = useState<SurveyInput>(() => (stored ? pickInput(stored) : blankSurvey(container, phase)));
+  const [draft, setDraft] = useState<SurveyInput>(() => (stored ? { ...pickInput(stored), container } : blankSurvey(container, phase)));
   const [saving, setSaving] = useState(false);
   const [shooting, setShooting] = useState(false);
   const { files } = useGateFiles(m.id);
@@ -117,15 +124,15 @@ function FloorSurveyForm({ m, phase, targets, container, onContainer, stored, sa
     }
   };
 
-  return (
-    <div className="flex flex-col gap-4">
+  const head = (
+    <>
       <FloorBack onBack={onBack} title={`Survey — ${phase === "release" ? "release" : "receipt"} pass`} />
 
       {targets.length > 1 && (
         <div className="flex flex-wrap gap-2" role="group" aria-label="Container">
           {targets.map((c) => (
             <Chip key={c} on={c === container} onClick={() => onContainer(c)}>
-              {hasSurvey(m, c, phase) ? "✓ " : ""}
+              {storedSurveyFor(m, c, phase) ? "✓ " : ""}
               {c || "Position"}
             </Chip>
           ))}
@@ -141,6 +148,22 @@ function FloorSurveyForm({ m, phase, targets, container, onContainer, stored, sa
         )}
         {stored ? ` · last saved ${formatDateTime(stored.surveyedAt)}${stored.surveyedBy ? ` · ${stored.surveyedBy}` : ""}` : ""}
       </div>
+    </>
+  );
+
+  // Evidence of cargo that has left: the server takes no save over it from the floor (no manager's reason comes with it).
+  if (stored && evidenceLocked(m)) {
+    return (
+      <div className="flex flex-col gap-4">
+        {head}
+        <StoredSurvey survey={stored} positionLevel={stored.container !== container} pieces={pieces} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      {head}
 
       {draft.lines.map((l, i) => (
         <FloorCard key={lineKeys.keys[i]} title={draft.lines.length > 1 ? `Line ${i + 1}` : "Packages"}>
@@ -258,5 +281,45 @@ function FloorSurveyForm({ m, phase, targets, container, onContainer, stored, sa
         </div>
       </div>
     </div>
+  );
+}
+
+interface StoredSurveyProps {
+  survey: Survey;
+  /** Made at position level, before the cargo was stuffed, and shown for the container. */
+  positionLevel: boolean;
+  pieces: number;
+}
+
+// A pass already surveyed, of cargo that has left, as it was saved: read only.
+function StoredSurvey({ survey, positionLevel, pieces }: StoredSurveyProps) {
+  const lineText = (l: Survey["lines"][number]) =>
+    [l.qty != null ? String(l.qty) : "", l.outerPacking, l.visual.join(", "), l.inner.join(", ")].filter(Boolean).join(" · ");
+  return (
+    <>
+      <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-[14px] text-slate-600">
+        This survey{positionLevel ? " (made at position level, before the cargo was stuffed)" : ""} is evidence of cargo that has left: it is no
+        longer changed here. A manager corrects it on the gate job&apos;s Survey tab, with a reason.
+      </div>
+      <FloorCard title="Packages">
+        {survey.lines.length ? (
+          survey.lines.map((l, i) => (
+            <InfoRow key={i} narrow label={survey.lines.length > 1 ? `Line ${i + 1}` : "Packages"}>
+              {lineText(l)}
+            </InfoRow>
+          ))
+        ) : (
+          <InfoRow narrow label="Packages" />
+        )}
+      </FloorCard>
+      <FloorCard title="Colli">
+        <InfoRow narrow label="Damaged">{pieces > 0 ? `${survey.damaged} of ${pieces}` : String(survey.damaged)}</InfoRow>
+        <InfoRow narrow label="Lost / missing">{pieces > 0 ? `${survey.lost} of ${pieces}` : String(survey.lost)}</InfoRow>
+      </FloorCard>
+      <FloorCard title="Notes">
+        <InfoRow narrow label="Driver">{survey.driverNote}</InfoRow>
+        <InfoRow narrow label="Warehouse">{survey.warehouseNote}</InfoRow>
+      </FloorCard>
+    </>
   );
 }

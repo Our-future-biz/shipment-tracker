@@ -23,10 +23,11 @@ function readStorage(key: string): string | null | undefined {
 // sign-in or a sign-out in this page.
 let pageToken: string | null | undefined = typeof window === "undefined" ? undefined : (readStorage(KEY) ?? null);
 
-// The user whose session ended in this page (signed out, or refused by the server with a 401) while
-// the page stays: a quote page keeps what was typed and says "sign in again (in a new tab), then
-// Retry". A sign-in of that same user in another tab is then this page's session again; anybody
-// else's still makes the page load again (SAL-0365, SAL-1307).
+// The user whose session a request's 401 ended while the page stays (lib/api's authFetcher): a quote
+// page keeps what was typed and says "sign in again (in a new tab), then Retry". A sign-in of that same
+// user in another tab is then this page's session again; anybody else's still makes the page load
+// again (SAL-0365, SAL-1307). A sign-out, or a stored token the server refused as the page loaded,
+// leaves nothing typed to keep: the page is loaded again into the next session, as before.
 let endedUser: string | null = null;
 
 /**
@@ -73,11 +74,12 @@ export function startSession(token: string): void {
 /**
  * This page's session is over: signed out, or refused by the server. The stored token goes with it
  * only while it is still this page's - one another tab signed in with since is that tab's session.
+ * `pageStays`: a request's 401 on a page that keeps what was typed, whose user's next sign-in in
+ * another tab it takes over (pageSessionChanged); a sign-out or a refused restore does not.
  */
-export function dropSessionToken(): void {
+export function dropSessionToken({ pageStays = false }: { pageStays?: boolean } = {}): void {
   const mine = sessionToken();
-  // Whose session it was: a sign-in of that same user in another tab is taken over (pageSessionChanged).
-  endedUser = tokenUser(mine) ?? endedUser;
+  endedUser = pageStays ? (tokenUser(mine) ?? endedUser) : null;
   pageToken = null;
   try {
     if (localStorage.getItem(KEY) === mine) localStorage.removeItem(KEY);

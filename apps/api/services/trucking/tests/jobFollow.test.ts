@@ -107,9 +107,12 @@ describe("a job's consignments still in work, for Shipments", () => {
     expect(consignmentRepository.list).not.toHaveBeenCalled();
   });
 
-  it("still lists them for a company switched Off again after its pilot", async () => {
-    vi.mocked(truckingSwitchService.of).mockResolvedValue({ mode: "off", cutoverDay: "", pilotUserIds: [], everOn: true });
+  it("holds nothing for a company switched Off again after its pilot, or before its cut-over day: nobody could cancel the consignment", async () => {
     vi.mocked(consignmentRepository.list).mockResolvedValue([row("TCZ1")] as never);
-    await expect(jobConsignmentsService.liveOf(COMPANY, SHIPMENT)).resolves.toHaveLength(1);
+    vi.mocked(truckingSwitchService.of).mockResolvedValue({ mode: "off", cutoverDay: "", pilotUserIds: [], everOn: true });
+    await expect(jobConsignmentsService.liveOf(COMPANY, SHIPMENT)).resolves.toEqual([]);
+    vi.mocked(truckingSwitchService.of).mockResolvedValue({ mode: "on", cutoverDay: "2999-01-01", pilotUserIds: [] });
+    await expect(jobConsignmentsService.liveOf(COMPANY, SHIPMENT)).resolves.toEqual([]);
+    expect(consignmentRepository.list).not.toHaveBeenCalled();
   });
 });

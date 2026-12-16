@@ -331,7 +331,12 @@ export function renewalRefusal(p: Pick<HaulierProfile, "approval" | "certificate
   return `Changed since the approval of ${formatDay(businessDay(new Date(since)))}: attach the new ${stale.map((k) => CERTIFICATE_LABELS[k]).join(", ")} first — the one on file is from before the change`;
 }
 
-/** The profile fields a manager approves (VettedFields): a save that changed one of them prepared the approval. */
+/**
+ * The profile fields a manager approves that a save of the profile changes (VettedFields but the VAT identity): a save
+ * that changed one of them prepared the approval. The VAT identity is changed in the Customer Database, not here, so
+ * it names no preparer: a manager who changed the DIČ there may approve the haulier on it, as the four eyes cover
+ * only what Trucking's own saves prepared.
+ */
 const APPROVED_FIELDS = [
   "insurer",
   "insurancePolicyNo",

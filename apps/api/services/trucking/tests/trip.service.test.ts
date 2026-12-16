@@ -190,6 +190,31 @@ describe("FTL trip: haulier and buy price", () => {
     expect((ev.payload as { summary: string }).summary).toContain("suggested haulier was Bravo Trans");
   });
 
+  it("suggests the engine's first haulier not taken off this booking, as the Plan trip dialog does", async () => {
+    const c = await booked();
+    store.events.push({ id: "e-off", at: new Date("2026-10-15T09:00:00Z"), kind: "trip_cancelled", consignmentId: c.id, tripId: "t-old", customerId: HAULIER, companyId: COMPANY, byUserId: null, byName: "", payload: { changes: {}, summary: "Swapped" } } as never);
+    await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: HAULIER2, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    const ev = eventsOf("trip_created")[0]!;
+    expect(ev.payload).toMatchObject({ facts: { suggestedHaulierId: HAULIER2, haulierCustomerId: HAULIER2, changedFromSuggestion: false } });
+    expect((ev.payload as { summary: string }).summary).not.toContain("suggested haulier");
+  });
+
+  it("with no haulier named, plans the first not taken off; with every one taken off, asks for a choice", async () => {
+    const c = await booked();
+    store.events.push({ id: "e-off", at: new Date("2026-10-15T09:00:00Z"), kind: "trip_cancelled", consignmentId: c.id, tripId: "t-old", customerId: HAULIER, companyId: COMPANY, byUserId: null, byName: "", payload: { changes: {}, summary: "Swapped" } } as never);
+    const { trip } = await tripService.createFtl(user, { consignmentId: c.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } });
+    expect(trip.haulierCustomerId).toBe(HAULIER2);
+
+    const other = await booked({ ref: "TCZ2026000002" });
+    for (const id of [HAULIER, HAULIER2]) {
+      store.events.push({ id: `e-${id}`, at: new Date("2026-10-15T09:00:00Z"), kind: "trip_cancelled", consignmentId: other.id, tripId: "t-old", customerId: id, companyId: COMPANY, byUserId: null, byName: "", payload: { changes: {}, summary: "Swapped" } } as never);
+    }
+    await expect(tripService.createFtl(user, { consignmentId: other.id, haulierCustomerId: null, vehicleTypeCode: null, price: { source: "TARIFF" } })).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Every haulier with a tariff price for this consignment was taken off it: choose a haulier",
+    });
+  });
+
   it("refuses a blocked haulier with its issues", async () => {
     const c = await booked();
     vi.mocked(haulierService.get).mockResolvedValue(

@@ -149,6 +149,17 @@ export function ownMargin(userId: string | null | undefined, c: { createdByUserI
   return c.createdByUserId === userId || trip?.createdByUserId === userId;
 }
 
+/** The hauliers taken off a booking (a trip of it cancelled or swapped), from its history, as the consignment page lists them. */
+export const takenOffHauliers = (events: readonly { kind: string; customerId: string | null }[]): Set<string> =>
+  new Set(events.filter((e) => e.kind === "trip_cancelled" && !!e.customerId).map((e) => e.customerId!));
+
+/**
+ * The haulier Plan trip suggests: the engine's first candidate that was never taken off this booking, as the
+ * dialog suggests it (its firstOffered); null when every one was, or none is priced. A pick of another is logged.
+ */
+export const suggestedCandidate = <T extends { ownerCustomerId: string | null }>(candidates: readonly T[], takenOff: ReadonlySet<string>): T | null =>
+  candidates.find((x) => !!x.ownerCustomerId && !takenOff.has(x.ownerCustomerId)) ?? null;
+
 const isoOrNull = (v: unknown, what: string): string | null => {
   if (v === null || v === undefined || v === "") return null;
   if (typeof v !== "string" || Number.isNaN(Date.parse(v))) throw bad(`${what} must be a date and time`);

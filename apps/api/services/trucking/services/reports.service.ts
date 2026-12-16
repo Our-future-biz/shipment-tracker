@@ -36,9 +36,9 @@ class ReportsService {
     if ("error" in period) throw APIError.invalidArgument(period.error);
     const today = businessDay(now);
     const settings = await settingsService.get(companyId);
-    const scope = await this.withRates(await this.withClaims({ companyId, period, factors: settings.factors, floor: settings.marginFloor }));
+    const { scope, charged } = await this.withRates(await this.withClaims({ companyId, period, factors: settings.factors, floor: settings.marginFloor }));
     const r = reportsRepository;
-    const [delivered, margins, podPairs, perf, costs, failedReasons, podOpen, fillRows, exceptions, claims, invoicesBlocked, invoiceDifferences, internal, charged, gaps, zoneOf, takenOff, pickups, answers, noShows, cancelled] =
+    const [delivered, margins, podPairs, perf, costs, failedReasons, podOpen, fillRows, exceptions, claims, invoicesBlocked, invoiceDifferences, internal, gaps, zoneOf, takenOff, pickups, answers, noShows, cancelled] =
       await Promise.all([
         r.deliveredGroups(scope),
         r.marginGroups(scope),
@@ -53,7 +53,6 @@ class ReportsService {
         r.invoicesBlocked(companyId),
         r.invoiceDifferences(companyId, period),
         r.internalGroups(companyId, period),
-        r.chargedExceptions(companyId, period),
         this.gaps(companyId, period),
         this.zones(companyId, today),
         r.takenOff(companyId, period),
@@ -91,7 +90,7 @@ class ReportsService {
     if (!bounds) throw APIError.invalidArgument("The month must be YYYY-MM");
     const settings = await settingsService.get(companyId);
     const weeks = trendWeeks(today);
-    const scope = await this.withRates(await this.withClaims({ companyId, period: { from: weeks[0]!, to: today }, factors: settings.factors, floor: settings.marginFloor }));
+    const { scope } = await this.withRates(await this.withClaims({ companyId, period: { from: weeks[0]!, to: today }, factors: settings.factors, floor: settings.marginFloor }));
     const [sources, podsOut, delivered, cancelled] = await Promise.all([
       reportsRepository.accrualSources(companyId, bounds.to),
       reportsRepository.podsOut(companyId, bounds.to),
@@ -159,12 +158,19 @@ class ReportsService {
   /**
    * The scope with the ČNB EUR rate of each delivery day an EUR exception charged to a Road customer is from: those
    * charges are part of the consignment's sell (its margin), as the job's selling lines have them. A day without a
-   * rate leaves its charge out of the margin, as the department result leaves it out.
+   * rate leaves its charge out of the margin, as the department result leaves it out. Rates that cannot be read are
+   * none (logged): the month-end's accruals and PODs still out never wait for them. The charged exceptions read come
+   * back too, for the department result.
    */
-  private async withRates(scope: ReportScope): Promise<ReportScope> {
-    const rates = await this.eurRates(await reportsRepository.chargedExceptions(scope.companyId, scope.period));
+  private async withRates(scope: ReportScope): Promise<{ scope: ReportScope; charged: HaulierAmount[] }> {
+    const charged = await reportsRepository.chargedExceptions(scope.companyId, scope.period);
+    const rates = await this.eurRates(charged).catch((err: unknown) => {
+      log.warn(err, "trucking reports: the ČNB EUR rates could not be read; EUR exceptions charged to customers are left out of the margins", { companyId: scope.companyId });
+      return null;
+    });
+    if (!rates) return { scope, charged };
     const known = [...rates].filter((e): e is [string, number] => e[1] !== null);
-    return known.length ? { ...scope, eurRates: Object.fromEntries(known) } : scope;
+    return { scope: known.length ? { ...scope, eurRates: Object.fromEntries(known) } : scope, charged };
   }
 
   /** The period's coverage gaps; none (logged) when they cannot be read. */

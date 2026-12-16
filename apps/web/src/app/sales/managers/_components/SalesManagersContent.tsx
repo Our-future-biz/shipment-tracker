@@ -305,9 +305,7 @@ function SalesManagersCockpit() {
 
   const renderCard = (key: CockpitCardKey) => (
     <CockpitCard<SalesCockpitRow>
-      // While the cockpit loads the card says nothing under its spinner: "Nothing urgent in Sales."
-      // showed through it before any answer came (SAL#32).
-      card={isLoading ? { ...CARDS[key], empty: "" } : CARDS[key]}
+      card={CARDS[key]}
       list={cockpit?.[key]}
       isLoading={isLoading}
       isError={isError}

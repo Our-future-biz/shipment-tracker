@@ -23,12 +23,12 @@ import { TariffDownloadButton } from "./TariffDownloadButton";
 import { TariffVersionsTable } from "./TariffVersionsTable";
 import { BackLink } from "@/components/BackLink";
 import { sentence } from "../../_lib/format";
-import { tariffHeaderChanges, type TariffHeaderDraft } from "../../_lib/tariffHeader";
+import { discardedHeader, tariffHeaderChanges, tariffHeaderOf, type TariffHeaderDraft } from "../../_lib/tariffHeader";
 import { SUPPLIER_NOT_IN_USE } from "@/lib/supplierStatus";
 
 type TariffDraft = TariffHeaderDraft;
 
-const draftOf = (t: TariffDetail): TariffDraft => ({ name: t.name, discountPercent: t.discountPercent, zoneBy: t.zoneBy });
+const draftOf = (t: TariffDetail): TariffDraft => tariffHeaderOf(t);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Where an owner's own page is: a haulier's in Trucking, a customer's in the Customer Database. */
@@ -110,6 +110,12 @@ export const TariffView = ({ tariffId }: TariffViewProps) => {
     } catch (e) {
       toast.error(`Could not save the tariff: ${apiErrorMessage(e)}`);
     }
+  };
+  // Back to the tariff as read now, which is the base of the next save too.
+  const handleDiscardChanges = () => {
+    const reset = discardedHeader(draftOf(tariff));
+    setDraft(reset.draft);
+    setBase(reset.base);
   };
   const handleActivate = async (validFrom: string) => {
     if (!activating) return;
@@ -216,7 +222,7 @@ export const TariffView = ({ tariffId }: TariffViewProps) => {
               <Button type="primary" onClick={handleSave} loading={isSaving} disabled={!dirty || problems.length > 0}>
                 Save changes
               </Button>
-              <Button onClick={() => setDraft(draftOf(tariff))} disabled={!dirty || isSaving}>
+              <Button onClick={handleDiscardChanges} disabled={!dirty || isSaving}>
                 Discard
               </Button>
               {dirty && !problems.length && <span className="text-xs text-amber-700">unsaved changes</span>}

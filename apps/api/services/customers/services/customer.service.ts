@@ -415,13 +415,13 @@ async function usesOf(customer: CustomerRecord): Promise<CustomerUses> {
     log.warn(err, "a customer's shipments, open quotes and unpaid invoices could not be counted; it is not deleted", { customerId: customer.id });
     throw APIError.unavailable(`Could not check whether ${customer.companyName} still has shipments, open quotes or unpaid invoices, so it was not deleted: try again in a moment`);
   });
-  // Its trips, partner deliveries and haulier invoices in Trucking (mock test TRC-1496): asked of every company, as one
+  // Its trips, partner deliveries, haulier invoices and work not invoiced yet in Trucking (mock test TRC-1496): asked of every company, as one
   // whose haulier role was taken away may still have them. All 0 when Trucking has nothing of it. Trucking is a proof of
   // concept and must not block the Customer Database: when it cannot be reached the delete goes on as if it had nothing
   // (logged) - a soft delete, restored if it was wrong.
   const road = trucking._internalHaulierOpenWork({ customerId: customer.id }).catch((err: unknown) => {
     log.warn(err, "a company's open trips and haulier invoices in Trucking could not be counted; deleted without that check", { customerId: customer.id });
-    return { openTrips: 0, openLegs: 0, unpaidInvoices: 0 };
+    return { openTrips: 0, openLegs: 0, unpaidInvoices: 0, notInvoiced: 0 };
   });
   const [[held, open, unpaid], work] = await Promise.all([counts, road]);
   return {
@@ -430,6 +430,7 @@ async function usesOf(customer: CustomerRecord): Promise<CustomerUses> {
     unpaidInvoices: unpaid.count,
     truckingTrips: work.openTrips + work.openLegs,
     haulierInvoices: work.unpaidInvoices,
+    haulierNotInvoiced: work.notInvoiced,
   };
 }
 
@@ -731,15 +732,16 @@ class CustomerService {
     await this.update(id, companyId, actorRole, {}, actorUserId, { addRoles: roles });
   }
 
-  // Written only by the shipments service, which owns the shipments these are computed from.
+  // Written only by the shipments service, which owns the shipments these are computed from. Not an edit of the
+  // company: its updatedAt stays (customerRepository.setRollups).
   async updateRollups(id: string, companyId: string, rollups: CustomerRollups): Promise<void> {
-    const values: Partial<NewCustomerRecord> = {
+    const values = {
       totalRevenue: rollups.totalRevenue,
       totalProfit: rollups.totalProfit,
       totalShipments: rollups.totalShipments,
       lastActivityDate: dateInput(rollups.lastActivityDate, "lastActivityDate") ?? null,
     };
-    if (!(await customerRepository.updateForCompany(id, companyId, values))) {
+    if (!(await customerRepository.setRollups(id, companyId, values))) {
       throw APIError.notFound("Customer not found");
     }
   }

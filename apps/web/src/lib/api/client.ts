@@ -6996,8 +6996,11 @@ export namespace trucking {
         /**
          * The rate calculator (any user; buy prices are visible to all users): sell, buy and internal
          * prices of a shipment for each service level, with the margin and the promised delivery date.
+         * The calculator and Sales' road pricing ask for the offered levels only (offeredOnly); Plan trip
+         * names the consignment's own level, which is priced even when switched off since, as the trip
+         * it saves is.
          */
-        public async truckingRate(params: interfaces.RateRequest): Promise<interfaces.RateResponse> {
+        public async truckingRate(params: interfaces.TruckingRateRequest): Promise<interfaces.RateResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/trucking/rate`, JSON.stringify(params))
             return await resp.json() as interfaces.RateResponse
@@ -22089,9 +22092,9 @@ export namespace interfaces {
         shipmentCheckedAt: string | null
 
         /**
-         * The linked shipment's customs procedure as Shipments holds it now, for the "differs from shipment" mark by the
-         * record's Customs procedure (mock test WHC-2420). Sent only by the one-record read (and the actions answering
-         * with it) of a linked, non-Domestic record; null there when Shipments could not be read just now.
+         * The linked shipment's customs procedure as the gate last read it (shipment follow, Refresh from shipment, import),
+         * for the "differs from shipment" mark by the record's Customs procedure (mock test WHC-2420). Null for a record not
+         * linked or Domestic, and for one whose shipment was not read since this was kept.
          */
         shipmentCustomsMode?: string | null
 
@@ -27239,7 +27242,7 @@ export namespace interfaces {
         checked: number
 
         /**
-         * Quotes whose customer or contact copies were brought up to date, or whose contact got linked.
+         * Quotes whose customer, contact or supplier copies were brought up to date, or whose contact got linked.
          */
         changed: number
 
@@ -28002,6 +28005,19 @@ export namespace interfaces {
         request: RateRequest
         ratedAt: string
         results: RateLevelResult[]
+    }
+
+    /**
+     * The rating's request: POST /trucking/rate, and the internal rating Sales calls through ~encore/clients.
+     */
+    export interface TruckingRateRequest extends RateRequest {
+        /**
+         * true = only the service levels offered (switched on in Settings): the rate calculator and Sales'
+         * road pricing. Unset = every named level, even one switched off since: Plan trip prices a consignment
+         * booked on it, and the nightly quote tariff check re-rates a quote priced on it (its buy price still
+         * followed, its road lines kept).
+         */
+        offeredOnly?: boolean
     }
 
     /**
@@ -32867,7 +32883,11 @@ export namespace interfaces {
          */
         personalDataClearedAt: string | null
         extras: { label: string; amount: number; currency: string; by: string }[]
-        toPay: { total: number; currency: string } | null
+        /**
+         * What the haulier is paid in all: the buy price, a return's charge and the extras (lib/tripCharges chargedPrice), and
+         * that in CZK at the price's rate; null = no buy price
+         */
+        toPay: { total: number; currency: string; totalCzk: number } | null
 
         /**
          * What the haulier and the customer are charged for a cancelled trip or a return (Owl Council 3, R7 · H6); null = none

@@ -21,7 +21,8 @@ import { CustomsDeadlineChip } from "@/app/warehouse-concept/_lib/customsDeadlin
 import { movementCustomsClock } from "@/app/warehouse-concept/_lib/customsClock";
 import { dockSlotText } from "@/app/warehouse-concept/_lib/worklist";
 import { missingRecordText } from "@/app/warehouse-concept/_lib/loadFailure";
-import { errorMessage, hasAnyStamp, hasSurvey, isManager, nf, requiredSurveyPhase, surveyTargets } from "../../_lib/gate";
+import { errorMessage, hasAnyStamp, isManager, nf, requiredSurveyPhase } from "../../_lib/gate";
+import { unsurveyedTargets } from "../../_lib/surveyEvidence";
 import { cargoLeg, gateSteps, isOutbound, MIN_REASON, releaseConfirmText, stampConfirmText, stampPrecheck, voidBlocked, voidsGateOutToo, type GateStep } from "../../_lib/steps";
 import { PrintLabelsModal } from "../PrintLabelsModal";
 import { btnDefault, btnPrimary } from "./fields";
@@ -350,9 +351,10 @@ export function GateJobView({ id }: { id: string }) {
   };
 
   // Survey is flagged red while a container (or the position) still lacks the survey pass due
-  // now, and ticked green once all are done; nothing is shown before the cargo arrives.
+  // now, and ticked green once all are done; nothing is shown before the cargo arrives. Counted as
+  // the Survey tab counts them: a container of cargo that has left has the pass surveyed at position level.
   const surveyPhase = requiredSurveyPhase(m);
-  const surveyDone = surveyPhase ? surveyTargets(m).every((c) => hasSurvey(m, c, surveyPhase)) : null;
+  const surveyDone = surveyPhase ? unsurveyedTargets(m, surveyPhase).length === 0 : null;
   const tabs: { key: Tab; label: string; count?: number; alert?: boolean; done?: boolean }[] = [
     { key: "overview", label: "Overview" },
     { key: "survey", label: "Survey", count: m.containers.length || undefined, alert: surveyDone === false, done: surveyDone === true },

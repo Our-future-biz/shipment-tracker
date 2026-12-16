@@ -222,13 +222,22 @@ export const normalizeLegs = (legs: GateTransportLeg[] | null | undefined): Gate
 // The Customs line follows the customs status: cargo is blocked by customs until cleared.
 // Outbound cargo of a position linked to a shipment also waits for the pick-up PIN
 // (`pickupPin`): that line is set only by the PIN check at the gate.
-export function defaultReleaseGates(handling: string, operationType: string, customsStatus: string, pickupPin = false): GateReleaseLine[] {
-  const gates = baseReleaseGates(handling, operationType, customsStatus, pickupPin);
+// `linked`: the record is linked to a shipment. Apart from `pickupPin`, because a rebuild of the gates (a new
+// direction, a new operation type) keeps the stored Pick-up PIN line itself, yet its new B/L line still follows
+// the shipment.
+export function defaultReleaseGates(
+  handling: string,
+  operationType: string,
+  customsStatus: string,
+  opts: { pickupPin?: boolean; linked?: boolean } = {},
+): GateReleaseLine[] {
+  const pickupPin = opts.pickupPin ?? false;
+  const gates = baseReleaseGates(handling, operationType, customsStatus, opts.linked ?? pickupPin);
   return pickupPin && !isDomestic(handling) ? [...gates, pickupPinLine()] : gates;
 }
 
-// `linked`: outbound cargo of a position linked to a shipment (the pick-up PIN case). An import one's B/L line
-// follows the shipment (blFollowsShipment), so it is born with the shipment's note (blPendingNote).
+// `linked`: a record linked to a shipment. An import one's B/L line follows the shipment (blFollowsShipment), so
+// it is born with the shipment's note (blPendingNote): a waiting line is not rewritten by the follow (blLineDiffers).
 function baseReleaseGates(handling: string, operationType: string, customsStatus: string, linked = false): GateReleaseLine[] {
   // Domestic: nothing customs-related (no Customs, B/L, MRN or VGM line); the exceptions hold is
   // added by the exceptions themselves, as for every position.
@@ -494,9 +503,10 @@ const DIRECTION_LOCKED = "Direction cannot change once a gate stamp is recorded"
 // The release gates of a position whose direction changes (before any stamp): the defaults of the
 // new handling, keeping the lines that follow something else — the "No open exceptions" hold of an
 // open exception and the Pick-up PIN line (dropped or added right after, as the link says).
-// Built on the stored gates in SQL, so an exception opened meanwhile keeps its hold.
-const rebuiltGatesSql = (handling: string, operationType: string, customsStatus: string) =>
-  sql`${JSON.stringify(defaultReleaseGates(handling, operationType, customsStatus))}::jsonb || COALESCE((SELECT jsonb_agg(x) FROM jsonb_array_elements(${t.releaseGates}) x
+// Built on the stored gates in SQL, so an exception opened meanwhile keeps its hold. `linked`: the
+// record is linked to a shipment after the save (its B/L line follows the shipment's note).
+export const rebuiltGatesSql = (handling: string, operationType: string, customsStatus: string, linked: boolean) =>
+  sql`${JSON.stringify(defaultReleaseGates(handling, operationType, customsStatus, { linked }))}::jsonb || COALESCE((SELECT jsonb_agg(x) FROM jsonb_array_elements(${t.releaseGates}) x
     WHERE x->>'g' IN (${EXCEPTION_GATE}, ${PICKUP_PIN_GATE})), '[]'::jsonb)`;
 // Short waits (30 ms each) a PIN check makes for a try held by a parallel right PIN.
 const PIN_BUSY_WAITS = 10;
@@ -1031,7 +1041,7 @@ class GateMovementService {
       updatedBy: by,
       ...(data.departureMrn ? { departureMrnBy: by } : {}),
       checklist: { ...DEFAULT_CHECKLIST, ...(data.checklist ?? {}) },
-      releaseGates: defaultReleaseGates(handling, operationType, customsStatus, pickupPin),
+      releaseGates: defaultReleaseGates(handling, operationType, customsStatus, { pickupPin, linked: !!task?.shipmentId }),
       pickupShipmentId: pickupPin ? task!.shipmentId : null,
       events,
       ...(walkIn
@@ -1326,7 +1336,7 @@ class GateMovementService {
         const rebuilt = await gateMovementRepository.conditionalUpdate(
           id,
           companyId,
-          { releaseGates: rebuiltGatesSql(patch.handling ?? m.handling, patch.operationType ?? m.operationType, patch.customsStatus ?? m.customsStatus) },
+          { releaseGates: rebuiltGatesSql(patch.handling ?? m.handling, patch.operationType ?? m.operationType, patch.customsStatus ?? m.customsStatus, !!shipmentLocked) },
           [{ kind: "releaseGatesRebuilt", label: `Release gates set for ${patch.handling ?? m.handling}`, at: new Date().toISOString(), by: patch.updatedBy ?? "", detail: `was ${m.handling}` }],
           sql`NOT ${hasStampSql}`,
           tx,

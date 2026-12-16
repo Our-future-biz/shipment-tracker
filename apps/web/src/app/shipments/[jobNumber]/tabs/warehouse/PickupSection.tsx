@@ -16,7 +16,7 @@ import { PickupSection as ConceptPickupSection } from "@/app/warehouse-concept/_
 import { BTN_BAR, BTN_BAR_PRIMARY, HINT, KPI_VALUE, LABEL_TEXT, REF } from "@/styles/ui";
 import { EMPTY } from "../../_components/detailStyles";
 import { TD_CELL, TH_CELL, rowLine } from "./warehouseUi";
-import { filledPickupRows, pickupHome } from "./pickupHome";
+import { filledPickupRows, pickupHome } from "@/lib/pickupHome";
 
 interface PickupSectionData {
   pin?: string;

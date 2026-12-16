@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const customers = vi.hoisted(() => ({
   getByIdForCompany: vi.fn(),
   updateForCompany: vi.fn(),
+  setRollups: vi.fn(),
   updateLocked: vi.fn(),
   softDeleteWithChildren: vi.fn(),
   listDeleted: vi.fn(),
@@ -37,7 +38,7 @@ const uses = vi.hoisted(() => ({
   openQuotes: vi.fn(async () => ({ count: 0 })),
   unpaidInvoices: vi.fn(async () => ({ count: 0 })),
   // Trucking: its trips, partner deliveries and haulier invoices still open (mock test TRC-1496)
-  trucking: vi.fn(async () => ({ openTrips: 0, openLegs: 0, unpaidInvoices: 0 })),
+  trucking: vi.fn(async () => ({ openTrips: 0, openLegs: 0, unpaidInvoices: 0, notInvoiced: 0 })),
 }));
 vi.mock("~encore/clients", () => ({
   auth: { userLookup, usersList, departmentList },
@@ -87,16 +88,19 @@ const lockedWrite = (stored: Record<string, unknown>, saved: unknown) =>
 const STORED = { companyName: "Alfa s.r.o.", dic: "CZ12345678", screeningResult: "", roles: ["customer"], currency: "CZK", secondaryCurrencies: [] };
 
 describe("customerService.updateRollups", () => {
-  it("stores the totals, an empty last activity as no date", async () => {
-    customers.updateForCompany.mockResolvedValue({ id: "c1" });
+  // Not an edit of the company: written so its updatedAt stays, or a supplier terms editor opened before a
+  // shipment of it was saved would be refused as changed by someone else.
+  it("stores the totals, an empty last activity as no date, without the edit's updatedAt", async () => {
+    customers.setRollups.mockResolvedValue(true);
     await customerService.updateRollups("c1", COMPANY, { totalRevenue: 10, totalProfit: 2, totalShipments: 1, lastActivityDate: "" });
-    expect(customers.updateForCompany).toHaveBeenCalledWith("c1", COMPANY, {
+    expect(customers.setRollups).toHaveBeenCalledWith("c1", COMPANY, {
       totalRevenue: 10, totalProfit: 2, totalShipments: 1, lastActivityDate: null,
     });
+    expect(customers.updateForCompany).not.toHaveBeenCalled();
   });
 
   it("reports a missing customer", async () => {
-    customers.updateForCompany.mockResolvedValue(null);
+    customers.setRollups.mockResolvedValue(false);
     await expect(
       customerService.updateRollups("x", COMPANY, { totalRevenue: 0, totalProfit: 0, totalShipments: 0, lastActivityDate: "2026-01-01" }),
     ).rejects.toThrow("Customer not found");
@@ -546,12 +550,22 @@ describe("deleting a customer that shipments or quotes still name", () => {
 
   it("is refused while Trucking has open trips or unpaid haulier invoices of it (TRC-1496)", async () => {
     customers.getByIdForCompany.mockResolvedValue(live({ roles: ["haulier"] }));
-    uses.trucking.mockResolvedValueOnce({ openTrips: 1, openLegs: 0, unpaidInvoices: 2 });
+    uses.trucking.mockResolvedValueOnce({ openTrips: 1, openLegs: 0, unpaidInvoices: 2, notInvoiced: 0 });
     await expect(customerService.softDelete("c1", COMPANY)).rejects.toMatchObject({
       code: "failed_precondition",
       message: "Alfa s.r.o. can't be deleted while it has 1 open trip in Trucking and has 2 haulier invoices not paid or rejected in Trucking: set it Inactive instead, or first finish or cancel the trip in Trucking",
     });
     expect(uses.trucking).toHaveBeenCalledWith({ customerId: "c1" });
+    expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
+  });
+
+  it("is refused while its trips done in Trucking are not invoiced yet", async () => {
+    customers.getByIdForCompany.mockResolvedValue(live({ roles: ["haulier"] }));
+    uses.trucking.mockResolvedValueOnce({ openTrips: 0, openLegs: 0, unpaidInvoices: 0, notInvoiced: 2 });
+    await expect(customerService.softDelete("c1", COMPANY)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Alfa s.r.o. can't be deleted while it has 2 trips done in Trucking whose haulier invoice is not entered yet: set it Inactive instead",
+    });
     expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
   });
 

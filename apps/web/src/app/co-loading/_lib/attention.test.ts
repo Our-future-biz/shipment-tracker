@@ -93,6 +93,13 @@ describe("customers not told, and the boxes on the water (Owl Council 2, S2, L6)
     expect(sailingAttention({ ...left, shortShipped: 0, notTold: undefined }, TODAY)).toEqual([]);
   });
 
+  it("drops the marks of the water once the sailing is Devanned, as the board does, but keeps a match in screening", () => {
+    const left = { cutoffDate: null, departureDate: "2026-11-12", shortShipped: 1, notTold: 2 };
+    expect(texts(sailingAttention({ ...left, stage: "arrived" }, TODAY))).toEqual(["1 short-shipped shipment still on it", "2 customers not told"]);
+    expect(sailingAttention({ ...left, stage: "devanned" }, TODAY)).toEqual([]);
+    expect(texts(sailingAttention({ ...left, stage: "devanned", screening: { unscreened: 1, hits: 1 } }, TODAY))).toEqual(["1 party matched in screening"]);
+  });
+
   it("counts the short-shipped shipments still counted in the box", () => {
     expect(shortShippedOf([{ counted: true, loadState: "short_shipped" }, { counted: false, loadState: "short_shipped" }, { counted: true, loadState: "loaded" }, { counted: true }])).toBe(1);
   });

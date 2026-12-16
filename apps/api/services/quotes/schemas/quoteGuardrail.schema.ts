@@ -13,7 +13,7 @@ export const quoteGuardrailTable = pgTable(
     /** The quote's freight mode as it stores it: "Sea FCL", "Air", ... */
     serviceType: text("service_type").notNull(),
     percent: doublePrecision("percent").notNull(),
-    /** CZK; per container for the modes priced by the box (Sea FCL, Rail). */
+    /** CZK; per container for the modes priced by the box (Sea FCL). */
     minAmountCzk: doublePrecision("min_amount_czk").notNull(),
     updatedBy: uuid("updated_by"),
   },

@@ -15,7 +15,7 @@ vi.mock("../repositories/locationPick.repository", () => ({ locationPickReposito
 
 import { orgUnitService } from "../services/orgUnit.service";
 import { CARRIER_PORT_CODES, CARRIER_PORT_NAMES, carrierCodeWhere, carrierPortsNamed, seaPortText } from "../../../lib/geo/carrierPorts";
-import { ENGLISH_PLACE_NAMES, placesNamedInEnglish } from "../../../lib/geo/placeAliases";
+import { ENGLISH_PLACE_NAMES, placesNamedInEnglish, placesWithEnglishName } from "../../../lib/geo/placeAliases";
 
 const JAN = { companyId: "86f202b1-7449-441b-9c5b-5bf4d89f8d88", userId: "11111111-1111-4111-8111-111111111111" };
 
@@ -106,6 +106,13 @@ describe("places known by an English name (Prague for Praha)", () => {
     expect(placesNamedInEnglish("Kiev")).toEqual(["UAIEV"]);
     expect(placesNamedInEnglish("Praha")).toEqual([]);
     expect(placesNamedInEnglish("  ")).toEqual([]);
+  });
+
+  it("are named in full only by the whole name, in any case", () => {
+    expect(placesWithEnglishName("genoa")).toEqual(["ITGOA"]);
+    expect(placesWithEnglishName(" Prague ")).toEqual(["CZPRG"]);
+    expect(placesWithEnglishName("Ge")).toEqual([]);
+    expect(placesWithEnglishName("")).toEqual([]);
   });
 });
 

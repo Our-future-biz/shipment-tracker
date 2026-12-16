@@ -1845,6 +1845,8 @@ class ShipmentService {
         // Decided on the row as it was read: one emptied in between would be released unasked - asked again instead.
         setsRelease = watchesRelease && setsWarehouseRelease(current, shipmentData);
         if (setsRelease && !releaseChecked) throw APIError.failedPrecondition(RELEASE_CHANGED_MEANWHILE);
+        // Checked again on the row as it is now, for a cancel landing meanwhile (as releaseHouseBol does).
+        if (setsRelease && isCancelledStatus("status" in shipmentData ? shipmentData.status : current.status)) throw APIError.failedPrecondition(CANCELLED_RELEASE);
       }
       // The gate's day goes only over an empty day or one the gate wrote itself: a person's day set meanwhile stays
       // (the rest of the write - the plate - still goes). Checked here, under the shipment's write lock.
@@ -2495,7 +2497,7 @@ class ShipmentService {
       else wanted.push(row);
     }
     const quotesToTell = new Set<string>();
-    let renamed = 0;
+    const renamedIds: string[] = [];
     for (let i = 0; i < wanted.length; i += NORMALIZE_CHUNK) {
       const chunk = wanted.slice(i, i + NORMALIZE_CHUNK);
       const { shipmentIds } = await invoicing._internalInvoicedShipments({ shipmentIds: chunk.map((row) => row.id) });
@@ -2518,15 +2520,16 @@ class ShipmentService {
           keptInvoiced.push(outcome.kept);
           continue;
         }
-        renamed++;
+        renamedIds.push(row.id);
         const salesNumber = outcome.renamed.salesNumber.trim();
         if (salesNumber) quotesToTell.add(salesNumber);
       }
     }
     for (const salesNumber of quotesToTell) await this.tellQuote(companyId, salesNumber);
-    // Trucking's consignments of the renamed jobs follow their numbers (owed in each rename's turn). Never throws.
-    if (renamed > 0) await deliverShipmentPushes();
-    return { checked: rows.length, renamed, keptInvoiced };
+    // Trucking's consignments of the renamed jobs follow their numbers (owed in each rename's turn). Only these
+    // jobs' rows are sent here, not other companies' due ones: those are the cron's. Never throws.
+    for (const id of renamedIds) await deliverShipmentPushes(id);
+    return { checked: rows.length, renamed: renamedIds.length, keptInvoiced };
   }
 
   // A shipment on a master job keeps its filling (lib/masterJobKind): its Load Type is the master

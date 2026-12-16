@@ -258,6 +258,15 @@ class QuoteCustomerLinksRepository {
     return rows.flatMap((r) => (r.customerId ? [{ id: r.id, quoteNumber: r.quoteNumber, customerId: r.customerId, doc: r.doc ?? {} }] : []));
   }
 
+  /** The buying lines of the company's open quotes, all in one list (the superadmin's run of their supplier names). */
+  async openBuyingLines(companyId: string): Promise<unknown[]> {
+    const rows = await db
+      .select({ lines: sql<unknown>`${quoteTable.data}->'buyingLines'` })
+      .from(quoteTable)
+      .where(and(openQuotes(companyId), sql`jsonb_typeof(${quoteTable.data}->'buyingLines') = 'array'`));
+    return rows.flatMap((r) => (Array.isArray(r.lines) ? r.lines : []));
+  }
+
   /**
    * Sets customer keys of one open quote - only while it still names the customer and the contact
    * it was read with (`expected`), so an edit saved meanwhile is never overwritten. Whether it was

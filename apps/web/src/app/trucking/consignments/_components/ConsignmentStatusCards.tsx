@@ -8,11 +8,11 @@ import { btnInline } from "@/components/buttons";
 import { Pill } from "@/components/Pill";
 import { SectionCard } from "@/components/SectionCard";
 import { EMPTY } from "@/styles/ui";
-import { buyLabel, marginBlocks, marginText, type ActionState } from "../../_lib/consignments";
+import { buyLabel, buyShown, marginBlocks, marginText, type ActionState } from "../../_lib/consignments";
 import { promisedText } from "../../_lib/planning";
 import { promiseCauseText } from "../../_lib/promise";
 import { TERMS } from "../../_lib/glossary";
-import type { InternalPriceShown } from "../../_lib/internalBilling";
+import { internalPriceLine, type InternalPriceShown } from "../../_lib/internalBilling";
 import { formatPsc } from "../../_lib/hauliers";
 import { formatMoney, formatQty } from "../../_lib/tariffs";
 
@@ -64,6 +64,9 @@ export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onA
   const l = c.load;
   const promised = promisedText(c);
   const ltl = c.scope === "LTL";
+  // An LTL trip's price is the whole run's, never this booking's share: its buy stands alone.
+  const buy = buyShown(c, ltl ? null : trip?.toPay);
+  const internalLine = internalPriceLine(internalPrice, c.notices);
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
       <SectionCard title={`Route · ${levelLabel}`} dense bodyClassName={BODY}>
@@ -138,15 +141,7 @@ export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onA
       <SectionCard title="Money" dense bodyClassName={BODY}>
         <div className="flex flex-col gap-0.5">
           {c.internal ? (
-            <Line
-              k="Internal price"
-              v={
-                internalPrice
-                  ? `${formatMoney(internalPrice.amount, "CZK")}${internalPrice.notPriced ? " · Not priced" : internalPrice.charged ? " · charged" : ` · ${TERMS.internalTariff.toLowerCase()} at booking, charged at the POD check`}`
-                  : `Priced from the ${TERMS.internalTariff.toLowerCase()} on delivery`
-              }
-              tone={internalPrice?.notPriced ? "text-red-600" : ""}
-            />
+            <Line k="Internal price" v={internalLine.text} tone={internalLine.notPriced ? "text-red-600" : ""} />
           ) : (
             <Line k={c.status === "CANCELLED" ? "Booking price (not charged)" : "Sell"} v={c.sell ? `${formatMoney(c.sell.total, c.sell.currency)}${c.sell.currency !== "CZK" ? ` (${formatMoney(c.sell.totalCzk, "CZK")})` : ""}` : "Not priced"} />
           )}
@@ -154,20 +149,8 @@ export const ConsignmentStatusCards = ({ c, trip, levelLabel, approveMargin, onA
           {!c.internal && c.sell && sellOnTop(c) !== 0 && <Line k="Customer charges" v={`${sellOnTop(c) > 0 ? "+" : ""}${formatMoney(sellOnTop(c), "CZK")}`} />}
           {/* Cancelled: only what is charged all the same - its cancelled trucks and delivery exceptions (TRC-2870). */}
           {c.status === "CANCELLED" && !c.internal && <Line k="Charged to the customer" v={formatMoney(c.sellCzk ?? 0, "CZK")} />}
-          <Line
-            k={buyLabel(c)}
-            v={
-              c.buyCzk != null
-                ? trip?.toPay && trip.toPay.currency !== "CZK"
-                  ? `${formatMoney(trip.toPay.total, trip.toPay.currency)} (${formatMoney(c.buyCzk, "CZK")})`
-                  : formatMoney(c.buyCzk, "CZK")
-                : c.status === "CANCELLED"
-                  ? "Nothing to pay"
-                  : ltl
-                    ? "With the trips' shares"
-                    : "With the trip"
-            }
-          />
+          <Line k={buyLabel(c)} v={buy.buy ?? (c.status === "CANCELLED" ? "Nothing to pay" : ltl ? "With the trips' shares" : "With the trip")} />
+          {buy.haulierPrice && <Line k="Haulier price" v={buy.haulierPrice} />}
           <Line k="Margin" v={marginText(c)} tone={marginBlocks(c) ? "text-red-600" : c.belowFloor ? "text-amber-700" : "text-emerald-700"} />
         </div>
         {c.belowFloor && (

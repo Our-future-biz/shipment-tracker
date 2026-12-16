@@ -36,6 +36,25 @@ export const SWITCH_OFF_REASON_MIN = 5;
 export const PILOT_ROLES: readonly string[] = ["admin", "manager", "user"];
 
 /**
+ * The people the switch card offers as pilot and finance people: the company's users who can work in Trucking, and
+ * each person still on the switch who is not one of them by name. Such a person is said to be no longer able to
+ * work in Trucking only once the users are read (`loaded`): an empty list before that, or after a failed read, says
+ * nothing about anybody.
+ */
+export function switchPeopleOptions(
+  users: readonly { id: string; role: string; displayName?: string | null; email: string }[],
+  onSwitch: readonly { id: string; name: string }[],
+  loaded: boolean,
+): { value: string; label: string }[] {
+  const working = users.filter((u) => PILOT_ROLES.includes(u.role)).map((u) => ({ value: u.id.toLowerCase(), label: `${u.displayName || u.email} (${u.role})` }));
+  const known = new Set(working.map((o) => o.value));
+  const kept = onSwitch
+    .filter((p) => !known.has(p.id.toLowerCase()) && known.add(p.id.toLowerCase()))
+    .map((p) => ({ value: p.id.toLowerCase(), label: loaded ? `${p.name} (no longer can work in Trucking)` : p.name }));
+  return [...working, ...kept].sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/**
  * What the switch card says before a save that would surprise (Test Council S13-02), or null: On with nobody
  * named opens Trucking to the whole company - it has to be ticked; a cut-over day moved later turns the jobs
  * opened since the first day into "old" jobs, which take no more consignments.

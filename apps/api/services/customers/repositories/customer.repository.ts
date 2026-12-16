@@ -108,6 +108,24 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
   }
 
   /**
+   * The totals the shipments service counts of the customer's shipments. Not an edit of the company: updatedAt
+   * stays, so the supplier terms editor (which refuses a save over a company changed since it was read) is not
+   * refused because a shipment of the company was saved. False when the customer is not live in this company.
+   */
+  async setRollups(
+    id: string,
+    companyId: string,
+    values: Pick<NewCustomerRecord, "totalRevenue" | "totalProfit" | "totalShipments" | "lastActivityDate">,
+  ): Promise<boolean> {
+    const rows = await this.db
+      .update(customerTable)
+      .set(values)
+      .where(and(eq(customerTable.id, id), eq(customerTable.companyId, companyId), isNull(customerTable.deletedAt)))
+      .returning({ id: customerTable.id });
+    return rows.length > 0;
+  }
+
+  /**
    * Active when it is not already, live, of this company and a customer: a supplier only keeps its "In use" /
    * "Not in use" as it was set. True when a row changed. `onlyProspect`: only from Prospect (an issued invoice, mock
    * council R11), an Inactive one stays so.

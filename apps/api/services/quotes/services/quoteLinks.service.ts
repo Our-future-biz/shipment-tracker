@@ -5,7 +5,8 @@ import type { QuoteLinksNormalizeResult } from "../interfaces/interfaces";
 import { readCustomerRefs } from "../lib/customerRefs";
 import { quoteCustomerLinksRepository } from "../repositories/quoteCustomerLinks.repository";
 import { salesQuoteRepository } from "../repositories/salesQuote.repository";
-import { CUSTOMER_KEYS, refreshCopies } from "../utils/customerLinks.utils";
+import { CUSTOMER_KEYS, refreshCopies, withSupplierNames } from "../utils/customerLinks.utils";
+import { linkedSupplierIds } from "../utils/supplierApproval.utils";
 
 const textOf = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
@@ -64,13 +65,15 @@ class QuoteLinksService {
   // of the company that names a customer record gets the customer's current name and account
   // type and its linked contact's current details; a contact name from before contacts were linked
   // is linked to the customer's contact it names (matchContact). A contact an editor typed by hand
-  // stays typed. Sent and decided quotes stay as they were sent.
+  // stays typed. The buying lines linked to a supplier record get the supplier's current name.
+  // Sent and decided quotes stay as they were sent.
   async normalize(companyId: string): Promise<QuoteLinksNormalizeResult> {
     // Quotes older code left without columns get them first: which quotes are open is read from the columns.
     await salesQuoteRepository.adoptPending(companyId);
     const quotes = await quoteCustomerLinksRepository.openWithCustomer(companyId);
+    const buyingLines = await quoteCustomerLinksRepository.openBuyingLines(companyId);
     // Without the Customer Database nothing can be decided: the run fails instead of guessing.
-    const refs = await readCustomerRefs(quotes.map((q) => q.customerId));
+    const refs = await readCustomerRefs([...quotes.map((q) => q.customerId), ...linkedSupplierIds({ buyingLines })]);
     const unmatched = new Map<string, { field: string; value: string; count: number }>();
     const note = (field: string, value: string) => {
       const key = `${field}\u0000${value}`;
@@ -78,7 +81,7 @@ class QuoteLinksService {
       entry.count += 1;
       unmatched.set(key, entry);
     };
-    let changed = 0;
+    const changed = new Set<string>();
     for (const quote of quotes) {
       const refresh = refreshCopies(quote.doc, refs, { linkByName: true });
       const customerName = textOf(refresh.set[CUSTOMER_KEYS.customerName]) || textOf(quote.doc[CUSTOMER_KEYS.customerName]);
@@ -86,11 +89,20 @@ class QuoteLinksService {
       if (refresh.unmatchedContact) note("customerContact", `${refresh.unmatchedContact} (${customerName || quote.customerId})`);
       if (!Object.keys(refresh.set).length) continue;
       // Written only while the quote still names what it was read with: an edit saved meanwhile wins.
-      if (await quoteCustomerLinksRepository.applyCopies(companyId, quote.id, { customerId: quote.customerId, doc: quote.doc }, refresh)) changed += 1;
+      if (await quoteCustomerLinksRepository.applyCopies(companyId, quote.id, { customerId: quote.customerId, doc: quote.doc }, refresh)) changed.add(quote.id);
+    }
+    // A supplier some line names otherwise is followed as a change of it is (customerChanged): its name is read
+    // again under its turn, so a rename delivered meanwhile is not undone.
+    for (const supplierId of withSupplierNames({ buyingLines }, refs).renamed) {
+      const renamed = await quoteCustomerLinksRepository.followCustomer(companyId, supplierId, async () => {
+        const current = (await readCustomerRefs([supplierId])).customers.find((c) => c.id === supplierId);
+        return current ? { name: current.companyName, label: current.label } : null;
+      });
+      for (const id of renamed) changed.add(id);
     }
     return {
       checked: quotes.length,
-      changed,
+      changed: changed.size,
       unmatched: [...unmatched.values()].sort((a, b) => b.count - a.count || a.field.localeCompare(b.field) || a.value.localeCompare(b.value)),
     };
   }

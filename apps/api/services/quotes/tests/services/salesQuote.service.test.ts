@@ -2620,6 +2620,34 @@ describe("who a quote is for (the Customer Database)", () => {
     expect(repository.saveDocument.mock.calls[0]![2].data).toEqual({ customerId: ACME, customerName: "ACME Logistics s.r.o.", customerLabel: "KEY ACCOUNT", ...PETR_NOW });
   });
 
+  // A supplier's rename keeps the quote's version: an editor that loaded the quote before it saves on that version.
+  it("saves the buying lines linked to a supplier with its current name, and keeps the names sent when it can't be read", async () => {
+    const SUPPLIER = "6d1c3f0e-1a2b-4c3d-8e9f-000000000005";
+    customerRefs.mockResolvedValue({
+      customers: [
+        { id: ACME, companyName: "ACME Logistics s.r.o.", label: "KEY ACCOUNT" },
+        { id: SUPPLIER, companyName: "New Carrier a.s.", label: "STANDARD" },
+      ],
+      contacts: [],
+    });
+    const lines = [
+      { type: "Ocean freight", supplier: "Old Carrier", supplierCustomerId: SUPPLIER },
+      { type: "Customs", supplier: "Typed s.r.o." },
+    ];
+    await salesQuoteService.save(martin, REF, { customerId: ACME, buyingLines: lines }, 3);
+    expect(customerRefs).toHaveBeenCalledWith({ customerIds: [ACME, SUPPLIER] });
+    expect(repository.saveDocument.mock.calls[0]![2].data).toMatchObject({
+      buyingLines: [{ ...lines[0], supplier: "New Carrier a.s." }, lines[1]],
+    });
+    // A quote without a customer record still asks for its suppliers.
+    await salesQuoteService.save(martin, REF, { buyingLines: lines }, 3);
+    expect(customerRefs).toHaveBeenLastCalledWith({ customerIds: [SUPPLIER] });
+    expect(repository.saveDocument.mock.calls[1]![2].data).toEqual({ buyingLines: [{ ...lines[0], supplier: "New Carrier a.s." }, lines[1]] });
+    customerRefs.mockRejectedValue(new Error("down"));
+    await salesQuoteService.save(martin, REF, { buyingLines: lines }, 3);
+    expect(repository.saveDocument.mock.calls[2]![2].data).toEqual({ buyingLines: lines });
+  });
+
   it("refuses a contact that is not one of the quote's customer, and writes nothing", async () => {
     await expect(salesQuoteService.save(martin, REF, { customerId: ACME, customerContactId: KAREL }, 3)).rejects.toMatchObject({ code: "invalid_argument" });
     expect(repository.saveDocument).not.toHaveBeenCalled();

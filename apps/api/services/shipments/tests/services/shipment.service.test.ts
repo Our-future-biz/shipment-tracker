@@ -1563,6 +1563,17 @@ describe("normalizeReferences", () => {
     expect(asked()).toEqual([["s-1", "s-2"]]);
   });
 
+  // The run is one company's request: it sends the renamed jobs' own rows, never another company's due ones.
+  it("sends Trucking only the renamed jobs' new numbers", async () => {
+    const pushes = vi.mocked(shipmentPushOutboxRepository);
+    pushes.claimDue.mockResolvedValue([]);
+    put("s-1", { jobNumber: "CZ00000001", freightMode: "Air Freight" });
+    put("s-2", { jobNumber: "CZAIR00000002", freightMode: "Air Freight" });
+    put("s-3", { jobNumber: "CZ00000003", freightMode: "Sea Freight", loadType: "Full Load" });
+    await normalize();
+    expect(pushes.claimDue.mock.calls.map((call) => call[1])).toEqual(["s-1", "s-3"]);
+  });
+
   it("keeps the reference of a job that is final: one Invoicing numbered, one marked Invoiced (by hand too), one booked, one with an invoice", async () => {
     put("s-1", { jobNumber: "CZ00000001", freightMode: "Air Freight", jobNumberFinal: true });
     put("s-2", { jobNumber: "CZ00000002", freightMode: "Air Freight", invoicingStatus: "Invoiced" });
@@ -3198,6 +3209,14 @@ describe("the prepayment stop", () => {
     nothingWritten();
   });
 
+  it("releases no cargo of a job cancelled between the release's read and its write turn (SHP-2326)", async () => {
+    for (const role of ["user", "manager"]) {
+      repository.getInTurn.mockResolvedValueOnce(row({ warehouseReceivedDate: earlier, warehouseReleasedDate: null, status: "Cancelled Shipment" }));
+      await expect(release(role, "Customer sent the payment proof")).rejects.toMatchObject({ code: "failed_precondition", message: "This shipment is cancelled: nothing is released on it" });
+    }
+    nothingWritten();
+  });
+
   it("records no override when another release got there first: this write sets no release from empty", async () => {
     check.mockResolvedValue(UNPAID);
     repository.getInTurn.mockResolvedValueOnce(row({ warehouseReceivedDate: earlier, warehouseReleasedDate: earlier }));
@@ -3623,7 +3642,18 @@ describe("step 6: the B/L dates, the cancel reason and the users' ids", () => {
     vi.mocked(trucking._internalTruckingJobConsignments).mockRejectedValue(APIError.unavailable("down"));
     await update({ status: "Cancelled Shipment", cancelReason: "Customer cancelled" }, "manager");
     expect(written()).toMatchObject({ status: "Cancelled Shipment" });
-    expect(log.warn).toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("trucking hold"), expect.objectContaining({ shipmentId: SHIPMENT }));
+    expect(log.error).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("trucking hold"), expect.anything());
+  });
+
+  // A broken endpoint is no outage: still let through, but logged as an error, so it is seen.
+  it("cancels the job too when Trucking's endpoint fails, logged as an error rather than a warning", async () => {
+    stored.set(SHIPMENT, row({ status: "Booking Confirmation Pending [IMP]", cancelReason: "" }));
+    vi.mocked(trucking._internalTruckingJobConsignments).mockRejectedValue(new APIError("internal", "the response could not be read"));
+    await update({ status: "Cancelled Shipment", cancelReason: "Customer cancelled" }, "manager");
+    expect(written()).toMatchObject({ status: "Cancelled Shipment" });
+    expect(log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("trucking hold"), expect.objectContaining({ shipmentId: SHIPMENT }));
+    expect(log.warn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("trucking hold"), expect.anything());
   });
 
   // A delivered one not billed yet holds only a new customer (lib/truckingHold, tested there).

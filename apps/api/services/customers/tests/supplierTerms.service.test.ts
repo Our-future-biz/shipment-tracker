@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
@@ -14,7 +15,7 @@ vi.mock("~encore/clients", () => ({
 const repo = vi.hoisted(() => ({ updateForCompany: vi.fn(), getByIdForCompany: vi.fn(), updateLocked: vi.fn() }));
 vi.mock("../repositories/customer.repository", () => ({ customerRepository: repo }));
 
-import { supplierTermsService } from "../services/supplierTerms.service";
+import { MAX_CONFIRMATION, MAX_CONFIRMED_BY, supplierTermsService } from "../services/supplierTerms.service";
 
 const MANAGER = { userID: "u1", role: "manager" };
 // Who changes a supplier's roles, as customerService.update reads them before the row is locked.
@@ -462,5 +463,17 @@ describe("the VAT register read automatically (Owl Council 3, D14 (b))", () => {
     expect(read).not.toHaveBeenCalled();
     current = haulier();
     await expect(supplierTermsService.checkRegister("co", [C1], by, async () => Promise.reject(new Error("timeout")))).rejects.toMatchObject({ code: "unavailable" });
+  });
+});
+
+// Encore's MaxLen counts bytes, the service's limits characters: the request must let through as many letters as the
+// service allows, a Czech one taking two bytes (up to four for any other).
+describe("the request's byte limits on the confirmation", () => {
+  const controller = readFileSync(new URL("../controllers/supplierTerms.controller.ts", import.meta.url), "utf8");
+  const bytesOf = (field: string) => Number(controller.match(new RegExp(`${field}\\?: string & MaxLen<(\\d+)>`))?.[1]);
+
+  it("take the longest text the service takes, in any letters", () => {
+    expect(bytesOf("bankAccountConfirmation")).toBeGreaterThanOrEqual(MAX_CONFIRMATION * 4);
+    expect(bytesOf("bankAccountConfirmedBy")).toBeGreaterThanOrEqual(MAX_CONFIRMED_BY * 4);
   });
 });

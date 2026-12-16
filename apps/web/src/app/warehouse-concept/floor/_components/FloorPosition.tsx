@@ -17,7 +17,8 @@ import { KpiTile } from "@/components/KpiTile";
 import { CARD, LABEL_TEXT, LINK, PAGE_TITLE, REF } from "@/styles/ui";
 import { TERMS, directionOf } from "@/app/warehouse-concept/_lib/glossary";
 import { dockSlotText, exceptionText, isOnHold } from "@/app/warehouse-concept/_lib/worklist";
-import { Badge, CUSTOMS_STATUS_TONE, STATUS_TONE, errorMessage, hasSurvey, hhmm, isManager, nf, requiredSurveyPhase, surveyTargets } from "@/app/warehouse-concept/gate-log/_lib/gate";
+import { Badge, CUSTOMS_STATUS_TONE, STATUS_TONE, errorMessage, hhmm, isManager, nf, requiredSurveyPhase } from "@/app/warehouse-concept/gate-log/_lib/gate";
+import { unsurveyedTargets } from "@/app/warehouse-concept/gate-log/_lib/surveyEvidence";
 import {
   cargoLeg,
   gateSteps,
@@ -122,7 +123,8 @@ export function FloorPosition({ id }: { id: string }) {
   // Domestic cargo leaves on its OUT leg once it has arrived (the line haul, not the pick-up truck).
   const leg = m.transportLegs.find((l) => l.leg === cargoLeg(m));
   const phase = requiredSurveyPhase(m);
-  const surveyDue = !!phase && surveyTargets(m).some((c) => !hasSurvey(m, c, phase));
+  // As the gate job's Survey tab counts it: a container of cargo that has left has the pass surveyed at position level.
+  const surveyDue = !!phase && unsurveyedTargets(m, phase).length > 0;
   const releaseNeedsServer = (kind: GateStampKind) => !isQueueableStamp(m, kind);
 
   const pick = (step: GateStep) => {

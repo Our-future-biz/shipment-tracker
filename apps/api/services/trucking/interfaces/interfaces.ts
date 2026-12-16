@@ -614,12 +614,13 @@ export interface RateRequest {
   includeInternal: boolean;
 }
 
-/** The internal rating's request (Sales, through ~encore/clients). */
-export interface InternalRateRequest extends RateRequest {
+/** The rating's request: POST /trucking/rate, and the internal rating Sales calls through ~encore/clients. */
+export interface TruckingRateRequest extends RateRequest {
   /**
-   * true = only the service levels offered (switched on in Settings), as the rate calculator: Sales'
-   * road pricing. Unset = every named level, even one switched off since, as the nightly quote tariff
-   * check re-rates a quote priced on it (its buy price still followed, its road lines kept).
+   * true = only the service levels offered (switched on in Settings): the rate calculator and Sales'
+   * road pricing. Unset = every named level, even one switched off since: Plan trip prices a consignment
+   * booked on it, and the nightly quote tariff check re-rates a quote priced on it (its buy price still
+   * followed, its road lines kept).
    */
   offeredOnly?: boolean;
 }
@@ -1202,8 +1203,11 @@ export interface TripDetail {
   personalDataClearedAt: string | null;
   /** What we pay the haulier on top of the buy price (waiting time, a second delivery: Owl Council 3, R8); [] = none */
   extras: { label: string; amount: number; currency: string; by: string }[];
-  /** What the haulier is paid in all: the buy price, a return's charge and the extras (lib/tripCharges chargedPrice); null = no buy price */
-  toPay: { total: number; currency: string } | null;
+  /**
+   * What the haulier is paid in all: the buy price, a return's charge and the extras (lib/tripCharges chargedPrice), and
+   * that in CZK at the price's rate; null = no buy price
+   */
+  toPay: { total: number; currency: string; totalCzk: number } | null;
   /** What the haulier and the customer are charged for a cancelled trip or a return (Owl Council 3, R7 · H6); null = none */
   charges: TripCharges | null;
   /** A manager may record charges now: a cancelled FTL trip, or one whose goods went back after loading */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tariffHeaderChanges, type TariffHeaderDraft } from "./tariffHeader";
+import { discardedHeader, tariffHeaderChanges, type TariffHeaderDraft } from "./tariffHeader";
 
 const base: TariffHeaderDraft = { name: "Standard", discountPercent: 5, zoneBy: "DESTINATION" };
 
@@ -16,5 +16,16 @@ describe("tariffHeaderChanges (TRC-1713)", () => {
     expect(tariffHeaderChanges({ ...base, discountPercent: 7 }, base, true)).toEqual({ discountPercent: 7 });
     expect(tariffHeaderChanges({ ...base, discountPercent: 7 }, base, false)).toEqual({});
     expect(tariffHeaderChanges({ ...base, discountPercent: null }, base, true)).toEqual({});
+  });
+});
+
+describe("Discard of the tariff header", () => {
+  it("takes the tariff as read now as the base too: a later save never writes back what another manager changed", () => {
+    // Read at "Standard"/DESTINATION; another manager moved the zone to ORIGIN; Discard here; a name typed; saved.
+    const now: TariffHeaderDraft = { ...base, zoneBy: "ORIGIN" };
+    const { draft, base: after } = discardedHeader(now);
+    expect(draft).toEqual(now);
+    expect(after).toEqual(now);
+    expect(tariffHeaderChanges({ ...draft, name: "Standard 2027" }, after, true)).toEqual({ name: "Standard 2027" });
   });
 });

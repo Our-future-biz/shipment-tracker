@@ -422,11 +422,12 @@ class HaulierService {
   }
 
   /**
-   * What the haulier still has open here - trips not done, partner deliveries not done, invoices not paid - for the
-   * Customer Database, which does not delete it meanwhile (mock test TRC-1496). All 0 when the company has nothing in Trucking.
+   * What the haulier still has open here - trips not done, partner deliveries not done, invoices not paid, work done
+   * but not invoiced yet - for the Customer Database, which does not delete it meanwhile (mock test TRC-1496). All 0
+   * when the company has nothing in Trucking.
    */
   async openWork(companyId: string, customerId: string): Promise<HaulierOpenWorkCounts> {
-    if (!isUuid(customerId)) return { openTrips: 0, openLegs: 0, unpaidInvoices: 0 };
+    if (!isUuid(customerId)) return { openTrips: 0, openLegs: 0, unpaidInvoices: 0, notInvoiced: 0 };
     // Loaded here, not at the top: only the Customer Database's delete check needs it, and the many
     // test suites that stand in for haulier.repository then need no stand-in for this read too.
     const { haulierOpenWorkRepository } = await import("../repositories/haulierOpenWork.repository");

@@ -249,15 +249,14 @@ export async function followCustoms(
     if (!f || !f.ok) opts.notRead?.add(m.id);
     if (!f) continue; // not answered in time: read again next time
     // The shipment's customs procedure as read, kept for the "differs from shipment" mark (mock test WHC-2420): the
-    // one-record read answers it from the row, not from a live call. Only when it changed; no History line.
+    // one-record read answers it from the row, not from a live call. Only when it changed; no History line. Bookkeeping,
+    // not a change of the record: it is not among the records changed (the catch-up's count, the stock re-sync, the
+    // list's reload), or the first follow after it came would report every linked record as changed.
     if (f.ok) {
       const mode = customsModeOf(f.shipment.customsProcedure);
       if (mode !== m.shipmentCustomsMode) {
         const row = await gateMovementRepository.setShipmentCustomsMode(m.id, companyId, mode);
-        if (row) {
-          changed.set(m.id, row);
-          m.shipmentCustomsMode = row.shipmentCustomsMode;
-        }
+        if (row) m.shipmentCustomsMode = row.shipmentCustomsMode;
       }
     }
     const settled = !!m.impRelease || !!m.leftAt;

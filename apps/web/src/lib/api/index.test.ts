@@ -69,6 +69,47 @@ describe("a request of the page", () => {
     expect(window.location.href).toBe("/login");
     expect(localStorage.getItem("auth_token")).toBeNull();
   });
+
+  // A token as the server signs it, naming its user in `sub`: the page takes over only that user's next sign-in.
+  const jwt = (sub: string, n: number) => `eyJhbGciOiJIUzI1NiJ9.${btoa(JSON.stringify({ sub, n })).replace(/=+$/, "")}.sig${n}`;
+
+  it("takes over the same user's next sign-in after each 401, not only the first", async () => {
+    vi.resetModules();
+    localStorage.setItem("auth_token", jwt("ann", 1));
+    const api = await import("./index");
+    const session = await import("@/lib/auth/pageSession");
+    fetchMock.mockResolvedValue(new Response("{}", { status: 401 }));
+    await api.authFetcher("http://api/quotes");
+    expect(session.sessionToken()).toBeNull();
+
+    // Ann signs in again in another tab: the page works on in that session...
+    localStorage.setItem("auth_token", jwt("ann", 2));
+    expect(session.pageSessionChanged()).toBe(false);
+    // ...until that one ends too: its 401 ends it again, and the next sign-in is taken over as well.
+    await api.authFetcher("http://api/quotes");
+    expect(session.sessionToken()).toBeNull();
+    expect(localStorage.getItem("auth_token")).toBeNull();
+    localStorage.setItem("auth_token", jwt("ann", 3));
+    expect(session.pageSessionChanged()).toBe(false);
+    expect(session.sessionToken()).toBe(jwt("ann", 3));
+  });
+
+  it("ends nothing on a late 401 of a token the page has left since", async () => {
+    vi.resetModules();
+    localStorage.setItem("auth_token", jwt("ann", 1));
+    const api = await import("./index");
+    const session = await import("@/lib/auth/pageSession");
+    let answer!: (res: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => (answer = resolve)));
+    const late = api.authFetcher("http://api/quotes");
+    session.dropSessionToken({ pageStays: true });
+    localStorage.setItem("auth_token", jwt("ann", 2));
+    expect(session.pageSessionChanged()).toBe(false);
+    answer(new Response("{}", { status: 401 }));
+    await late;
+    expect(session.sessionToken()).toBe(jwt("ann", 2));
+    expect(localStorage.getItem("auth_token")).toBe(jwt("ann", 2));
+  });
 });
 
 describe("the error shown for a refused request", () => {
@@ -84,7 +125,8 @@ describe("the error shown for a refused request", () => {
       code: ErrCode.InvalidArgument,
       message: "unable to decode request body: invalid value: length too long (got 308, expected at most 300) at line 1 column 325",
     });
-    expect(apiErrorMessage(err)).toBe("A text is too long: 308 characters where at most 300 are allowed. Shorten it and try again.");
+    // Encore's figures are bytes, not the characters the field counts: the sentence names none.
+    expect(apiErrorMessage(err)).toBe("A text is too long for the server (a letter with a diacritic counts twice). Shorten it and try again.");
   });
 
   it("keeps every other message as the server wrote it", async () => {

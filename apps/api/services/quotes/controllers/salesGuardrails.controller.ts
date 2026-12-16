@@ -7,7 +7,7 @@ import { quoteGuardrailRepository } from "../repositories/quoteGuardrail.reposit
 import { companyGuardrails } from "../services/marginRates";
 
 // Sales Settings → Guardrails (Council Outlay 6 D1-D3): the margin floor of each freight mode,
-// a minimum % and a minimum CZK (per container for Sea FCL and Rail). Everybody may read them -
+// a minimum % and a minimum CZK (per container for Sea FCL). Everybody may read them -
 // every quote is judged by them - and those who manage Sales change them. Road's is Trucking's
 // floor, shown here and set in Trucking.
 

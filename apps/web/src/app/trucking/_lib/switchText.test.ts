@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { financeLine, financeOnPilot, switchEventText, switchMeaning } from "./switchText";
+import { financeLine, financeOnPilot, switchEventText, switchMeaning, switchPeopleOptions } from "./switchText";
 
 // The company switch's words (Owl Council 3, T6).
 describe("the company switch in words", () => {
@@ -25,5 +25,27 @@ describe("the company switch in words", () => {
   it("says each change of it", () => {
     expect(switchEventText({ mode: "on", cutoverDay: "2027-01-11", people: ["Jana"], note: "Pilot desk" })).toBe("On from 11.01.2027, for Jana — Pilot desk");
     expect(switchEventText({ mode: "off", cutoverDay: "", people: [], note: "" })).toBe("Off");
+  });
+});
+
+describe("the people the switch card offers", () => {
+  const onSwitch = [{ id: "U1", name: "Jana" }, { id: "u2", name: "Petr" }];
+
+  it("names a person on the switch who can no longer work in Trucking, once the users are read", () => {
+    const users = [
+      { id: "u1", role: "manager", displayName: "Jana Nováková", email: "jana@x.cz" },
+      { id: "u2", role: "warehouse", displayName: "Petr", email: "petr@x.cz" },
+    ];
+    expect(switchPeopleOptions(users, onSwitch, true)).toEqual([
+      { value: "u1", label: "Jana Nováková (manager)" },
+      { value: "u2", label: "Petr (no longer can work in Trucking)" },
+    ]);
+  });
+
+  it("says nothing of anybody's role while the users are not read, or could not be", () => {
+    expect(switchPeopleOptions([], onSwitch, false)).toEqual([
+      { value: "u1", label: "Jana" },
+      { value: "u2", label: "Petr" },
+    ]);
   });
 });
