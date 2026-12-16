@@ -264,7 +264,6 @@ export const COLUMNS: ColumnDef[] = [
   { key: "cfs", title: "CFS", width: 160, type: "place", apiField: "cfs" },
   { key: "warehouseReceivedDate", title: "Warehouse Received", width: 150, type: "date", readonly: true, apiField: "warehouseReceivedDate" },
   { key: "warehouseReference", title: "Warehouse Reference", width: 160, type: "text", readonly: true, apiField: "warehouseReference" },
-  { key: "warehouseTruck", title: "Truck Reference", width: 150, type: "text", readonly: true, apiField: "warehouseTruck" },
   { key: "plateNumber", title: "Plate Number", width: 140, type: "text", apiField: "plateNumber" },
   // The Pick-up tab's rows (one or several plates): entered there, only shown here.
   { key: "licensePlate", title: "Pick-up Plate Number", width: 150, type: "text", readonly: true, apiField: "licensePlate" },

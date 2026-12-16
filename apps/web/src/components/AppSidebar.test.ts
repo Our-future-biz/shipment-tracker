@@ -104,23 +104,12 @@ describe("the menu", () => {
     expect(flyoutAfterArrival("/shipments", navGroupHolding(visibleNavItems({ role: "user" }), "/shipments/managers"))).toBeNull();
   });
 
-  it("shows the normal Warehouse to everyone, Warehouse Concept and Trucking Concept to the office roles", () => {
+  it("shows Warehouse Concept and Trucking Concept to the office roles", () => {
     for (const role of ["user", "manager", "admin"]) {
-      expect(labels(role)).toContain("Warehouse");
       expect(labels(role)).toContain("Warehouse Concept");
       expect(labels(role)).toContain("Trucking Concept");
     }
-    expect(labels("superadmin")).toEqual(expect.arrayContaining(["Warehouse", "Warehouse Concept", "Trucking Concept"]));
-  });
-
-  it("puts In Warehouse, Stock and Out Warehouse under Warehouse, which opens its overview", () => {
-    const warehouse = visibleNavItems({ role: "user" }).find((i) => i.label === "Warehouse");
-    expect(warehouse?.path).toBe("/warehouse");
-    expect(warehouse?.children?.map((c) => c.label)).toEqual(["In Warehouse", "Stock", "Out Warehouse"]);
-    expect(navActiveChild(warehouse!.children!, "/warehouse/stock")?.label).toBe("Stock");
-    // A shipment opened from a list keeps that list lit.
-    expect(navActiveChild(warehouse!.children!, "/warehouse/out/0b7c2e1a-1111-4111-8111-111111111111")?.label).toBe("Out Warehouse");
-    expect(navActiveChild(warehouse!.children!, "/warehouse")).toBeUndefined();
+    expect(labels("superadmin")).toEqual(expect.arrayContaining(["Warehouse Concept", "Trucking Concept"]));
   });
 
   it("puts Managers under Warehouse Concept, which opens its own page", () => {

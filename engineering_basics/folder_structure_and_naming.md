@@ -86,7 +86,7 @@ Which optional folders each service has:
 | Folder | Services |
 |---|---|
 | `topics.ts` | customers, quotes, shipments, warehouseConcept |
-| `subscriptions/` | customers, fx, invoicing, quotes, sales, shipments, trucking, warehouse, warehouseConcept |
+| `subscriptions/` | customers, fx, invoicing, quotes, sales, shipments, trucking, warehouseConcept |
 | `crons/` | fx, invoicing, shipments, trucking, warehouseConcept (quotes defines its two cron jobs in the controller files) |
 | `storage/` | invoicing, quotes, shipments, tariffs, trucking, warehouseConcept |
 | `utils/` | invoicing, quotes, sales (pure helpers named `*.utils.ts`; elsewhere they go in `lib/`) |

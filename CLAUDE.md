@@ -51,7 +51,7 @@ When a rule file and the code disagree, the code wins: fix the rule file in the 
 ## Product modules
 
 **Warehouse Concept**, **Trucking** and **Co-Loading** are product, for every company. There is no per-company switch.
-- Warehouse Concept: `services/warehouseConcept`, `app/warehouse-concept`. It is replacing the plain Warehouse (`services/warehouse`, `app/warehouse`; spec 2026-12-16), which is removed in this branch.
+- Warehouse Concept: `services/warehouseConcept`, `app/warehouse-concept`. It is the warehouse; the plain Warehouse it replaced is gone.
 - Trucking: `services/trucking`, `app/trucking`, and the haulier pages in `app/haulier`.
 
 Keep the security rules above in them like anywhere else.

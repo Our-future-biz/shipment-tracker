@@ -41,7 +41,6 @@ export const DEPARTMENT_FIELDS: ReadonlySet<string> = new Set([
   "warehouseReceivedDate",
   "warehouseReleasedDate",
   "warehouseReference",
-  "warehouseTruck",
   "plateNumber",
   // Invoicing
   "invoicingStatus",

@@ -686,11 +686,6 @@
       "count": 1
     }
   },
-  "src/app/warehouse/_components/WarehouseShipmentsView.tsx": {
-    "import/no-restricted-paths": {
-      "count": 1
-    }
-  },
   "src/components/AppSidebar.tsx": {
     "import/no-restricted-paths": {
       "count": 3

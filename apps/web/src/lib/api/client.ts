@@ -48,7 +48,6 @@ export default class Client {
     public readonly shipments: shipments.ServiceClient
     public readonly tariffs: tariffs.ServiceClient
     public readonly trucking: trucking.ServiceClient
-    public readonly warehouse: warehouse.ServiceClient
     public readonly warehouseConcept: warehouseConcept.ServiceClient
     private readonly options: ClientOptions
     private readonly target: string
@@ -77,7 +76,6 @@ export default class Client {
         this.shipments = new shipments.ServiceClient(base)
         this.tariffs = new tariffs.ServiceClient(base)
         this.trucking = new trucking.ServiceClient(base)
-        this.warehouse = new warehouse.ServiceClient(base)
         this.warehouseConcept = new warehouseConcept.ServiceClient(base)
     }
 
@@ -5177,7 +5175,6 @@ export namespace shipments {
                 status:        params.status,
                 statusBucket:  params.statusBucket,
                 tile:          params.tile,
-                warehouse:     params.warehouse,
             })
 
             // Now make the actual call to the API
@@ -7446,129 +7443,6 @@ export namespace trucking {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/trucking/trips/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as controllers.TruckingTripResponse
-        }
-    }
-}
-
-export namespace warehouse {
-
-    export class ServiceClient {
-        private baseClient: BaseClient
-
-        constructor(baseClient: BaseClient) {
-            this.baseClient = baseClient
-            this.searchWarehouse = this.searchWarehouse.bind(this)
-            this.warehouseCreate = this.warehouseCreate.bind(this)
-            this.warehouseDelete = this.warehouseDelete.bind(this)
-            this.warehouseEnsureRefs = this.warehouseEnsureRefs.bind(this)
-            this.warehouseInformOperations = this.warehouseInformOperations.bind(this)
-            this.warehouseList = this.warehouseList.bind(this)
-            this.warehouseSectionGet = this.warehouseSectionGet.bind(this)
-            this.warehouseSectionPatch = this.warehouseSectionPatch.bind(this)
-            this.warehouseSectionUpsert = this.warehouseSectionUpsert.bind(this)
-            this.warehouseTruckCreate = this.warehouseTruckCreate.bind(this)
-            this.warehouseUpdate = this.warehouseUpdate.bind(this)
-        }
-
-        /**
-         * The main search (the top bar) in the warehouse: the company's shipments' warehouse records whose
-         * reference (WHCZ…) holds what was typed - spaces left out, in any case, from 4 characters - or is
-         * that number with other letters or none, the newest first, each with its job and the Warehouse
-         * page it is on, and how many match in all. Every signed-in role, as for the Warehouse pages.
-         */
-        public async searchWarehouse(params: interfaces.SearchWarehouseRequest): Promise<interfaces.SearchWarehouseResponse> {
-            // Convert our params into the objects we need for the request
-            const query = makeRecord<string, string | string[]>({
-                limit: params.limit === undefined ? undefined : String(params.limit),
-                q:     params.q,
-            })
-
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/search/warehouse`, undefined, {query})
-            return await resp.json() as interfaces.SearchWarehouseResponse
-        }
-
-        public async warehouseCreate(params: controllers.WarehouseCreateRequest): Promise<controllers.WarehouseCreateResponse> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse`, JSON.stringify(params))
-            return await resp.json() as controllers.WarehouseCreateResponse
-        }
-
-        public async warehouseDelete(taskId: string): Promise<controllers.WarehouseDeleteResponse> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse/${encodeURIComponent(taskId)}`)
-            return await resp.json() as controllers.WarehouseDeleteResponse
-        }
-
-        /**
-         * A shipment gets its warehouse reference the moment it shows up in the warehouse;
-         * calling this again returns the reference it already has.
-         */
-        public async warehouseEnsureRefs(params: controllers.EnsureRefsRequest): Promise<controllers.EnsureRefsResponse> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-refs`, JSON.stringify(params))
-            return await resp.json() as controllers.EnsureRefsResponse
-        }
-
-        /**
-         * Inform Operations: records when, and posts "Cargo has been remeasured by the warehouse" with the
-         * shipment's and the saved remeasured figures to the shipment's chat, tagging its Person in Charge
-         * and Holiday Cover - together, or neither.
-         */
-        public async warehouseInformOperations(shipmentId: string, params: controllers.WarehouseInformOperationsRequest): Promise<controllers.WarehouseInformOperationsResponse> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/inform-operations/${encodeURIComponent(shipmentId)}`, JSON.stringify(params))
-            return await resp.json() as controllers.WarehouseInformOperationsResponse
-        }
-
-        public async warehouseList(params: controllers.WarehouseListRequest): Promise<controllers.WarehouseListResponse> {
-            // Convert our params into the objects we need for the request
-            const query = makeRecord<string, string | string[]>({
-                shipmentId: params.shipmentId,
-            })
-
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse`, undefined, {query})
-            return await resp.json() as controllers.WarehouseListResponse
-        }
-
-        public async warehouseSectionGet(shipmentId: string, section: string): Promise<controllers.WarehouseSectionGetResponse> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/sections/${encodeURIComponent(shipmentId)}/${encodeURIComponent(section)}`)
-            return await resp.json() as controllers.WarehouseSectionGetResponse
-        }
-
-        /**
-         * Saves changed fields of Shipment Details (notes, remeasured lines, "sent" marks). A field sent
-         * with the value the client last saw is refused with "Changed meanwhile … reload" (aborted) when
-         * someone else changed it since; different fields saved at the same time both stay.
-         */
-        public async warehouseSectionPatch(shipmentId: string, section: string, params: controllers.WarehouseSectionFieldsRequest): Promise<controllers.WarehouseSectionFieldsResponse> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/sections/${encodeURIComponent(shipmentId)}/${encodeURIComponent(section)}`, JSON.stringify(params))
-            return await resp.json() as controllers.WarehouseSectionFieldsResponse
-        }
-
-        public async warehouseSectionUpsert(shipmentId: string, section: string, params: controllers.WarehouseSectionUpsertRequest): Promise<controllers.WarehouseSectionUpsertResponse> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PUT", `/warehouse/sections/${encodeURIComponent(shipmentId)}/${encodeURIComponent(section)}`, JSON.stringify(params))
-            return await resp.json() as controllers.WarehouseSectionUpsertResponse
-        }
-
-        /**
-         * Shipments released from Stock leave on a truck. A new truck gets the next TCZ reference;
-         * the shipments put on it carry that reference.
-         */
-        public async warehouseTruckCreate(): Promise<controllers.TruckCreateResponse> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-trucks`)
-            return await resp.json() as controllers.TruckCreateResponse
-        }
-
-        public async warehouseUpdate(taskId: string, params: controllers.WarehouseUpdateRequest): Promise<controllers.WarehouseUpdateResponse> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/${encodeURIComponent(taskId)}`, JSON.stringify(params))
-            return await resp.json() as controllers.WarehouseUpdateResponse
         }
     }
 }
@@ -10939,17 +10813,6 @@ export namespace controllers {
 
     export interface EmailTemplatesSetRequest {
         templates: interfaces.EmailTemplate[]
-    }
-
-    export interface EnsureRefsRequest {
-        /**
-         * Shipments shown in a warehouse section; each gets its WHCZ reference.
-         */
-        shipmentIds: string[]
-    }
-
-    export interface EnsureRefsResponse {
-        refs: interfaces.WarehouseRef[]
     }
 
     export interface EquipmentListResponse {
@@ -14436,11 +14299,6 @@ export namespace controllers {
         sailing?: string
 
         /**
-         * Warehouse page filter: in | stock | out
-         */
-        warehouse?: string
-
-        /**
          * Customs page filter: urgent
          */
         customs?: string
@@ -14792,7 +14650,6 @@ export namespace controllers {
         warehouseReceivedDate?: string
         warehouseReleasedDate?: string
         warehouseReference?: string
-        warehouseTruck?: string
         plateNumber?: string
         plannedDeliveryDate?: string
         plannedDeliveryTime?: string
@@ -15294,10 +15151,6 @@ export namespace controllers {
          * What document reading got from the notice.
          */
         extracted: { [key: string]: string }
-    }
-
-    export interface TruckCreateResponse {
-        reference: string
     }
 
     export interface TruckingAvizaceRecordRequest {
@@ -16675,19 +16528,6 @@ export namespace controllers {
         task: interfaces.WarehouseConceptTaskItem
     }
 
-    export interface WarehouseCreateRequest {
-        taskId: string
-        shipmentId?: string
-    }
-
-    export interface WarehouseCreateResponse {
-        task: interfaces.WarehouseTaskItem
-    }
-
-    export interface WarehouseDeleteResponse {
-        ok: boolean
-    }
-
     export interface WarehouseImportRequest {
         /**
          * Shipments to bring into the warehouse (up to 200 per request; duplicates count once).
@@ -16700,21 +16540,6 @@ export namespace controllers {
          * One result per shipment, in the order sent.
          */
         results: interfaces.WarehouseImportResult[]
-    }
-
-    export interface WarehouseInformOperationsRequest {
-        /**
-         * When Operations were last informed, as the client saw it ("" = never); a changed one is refused.
-         */
-        expected: string
-    }
-
-    export interface WarehouseInformOperationsResponse {
-        section: interfaces.WarehouseSectionItem
-        /**
-         * E-mails of the people tagged in the shipment's chat (Person in Charge, Holiday Cover); empty when nobody is set.
-         */
-        tagged: string[]
     }
 
     export interface WarehouseInquiryAskRequest {
@@ -16762,14 +16587,6 @@ export namespace controllers {
          * YYYY-MM-DD (Prague), last day included; default today. At most 366 days.
          */
         to?: string
-    }
-
-    export interface WarehouseListRequest {
-        shipmentId?: string
-    }
-
-    export interface WarehouseListResponse {
-        tasks: interfaces.WarehouseTaskItem[]
     }
 
     export interface WarehousePositionCreateRequest {
@@ -16822,21 +16639,6 @@ export namespace controllers {
         reason?: string
     }
 
-    export interface WarehouseSectionFieldsRequest {
-        /**
-         * The fields to save (1–10). Fields not listed are left as stored.
-         */
-        changes: interfaces.WarehouseSectionChange[]
-    }
-
-    export interface WarehouseSectionFieldsResponse {
-        section: interfaces.WarehouseSectionItem
-    }
-
-    export interface WarehouseSectionGetResponse {
-        section: interfaces.WarehouseSectionItem | null
-    }
-
     export interface WarehouseSectionPatchRequest {
         /**
          * The fields to save (1–10), each with the value the client last saw in `expected` ("" = not
@@ -16847,18 +16649,6 @@ export namespace controllers {
 
     export interface WarehouseSectionPatchResponse {
         section: interfaces.WarehouseConceptSectionItem
-    }
-
-    export interface WarehouseSectionUpsertRequest {
-        data: any
-        /**
-         * The section's updatedAt as the page read it ("" = never saved): a section saved since is not written over (SHP-1307).
-         */
-        expectedUpdatedAt?: string
-    }
-
-    export interface WarehouseSectionUpsertResponse {
-        section: interfaces.WarehouseSectionItem
     }
 
     export interface WarehouseSettingsUpdateRequest {
@@ -16879,26 +16669,6 @@ export namespace controllers {
          * The variance tolerance in percent, 0 to 50.
          */
         tolerancePct?: number
-    }
-
-    export interface WarehouseUpdateRequest {
-        type?: string
-        priority?: string
-        status?: string
-        assignee?: string
-        /**
-         * yyyy-mm-dd; "" clears it
-         */
-        dueDate?: string
-
-        cargo?: string
-        weight?: string
-        notes?: string
-        data?: any
-    }
-
-    export interface WarehouseUpdateResponse {
-        task: interfaces.WarehouseTaskItem
     }
 
     export interface WriteOffRequest {
@@ -29895,52 +29665,6 @@ export namespace interfaces {
     }
 
     /**
-     * A shipment's warehouse record found by the main search, with its job.
-     */
-    export interface SearchWarehouseItem {
-        id: string
-        /**
-         * Its warehouse reference (WHCZ…).
-         */
-        reference: string
-
-        shipmentId: string
-        jobNumber: string
-        customer: string
-        /**
-         * Where the shipment is in the warehouse now, so the record opens on that page.
-         */
-        page: WarehousePage
-    }
-
-    /**
-     * GET /search/warehouse: the typed text and how many rows to give.
-     */
-    export interface SearchWarehouseRequest {
-        /**
-         * What was typed; a reference is looked for from 4 characters (spaces left out).
-         */
-        q: string
-
-        /**
-         * Rows to give: 5 when left out, 1 to 50.
-         */
-        limit?: number
-    }
-
-    export interface SearchWarehouseResponse {
-        /**
-         * The newest matching records, at most `limit`.
-         */
-        items: SearchWarehouseItem[]
-
-        /**
-         * How many records match in all.
-         */
-        total: number
-    }
-
-    /**
      * What changing the number did: written at once, or asked of a manager.
      */
     export interface SellingAmountChangeResult {
@@ -30478,13 +30202,6 @@ export namespace interfaces {
         sailing?: { id: string; serviceId: string; name: string } | null
 
         /**
-         * On the Warehouse pages' lists only (`warehouse` in | stock | out): the job is a position in Warehouse Concept - the
-         * company is switched and the job was brought in there (Test Council S4-Q3 c: the page says which jobs were not).
-         * Left out on every other list, and when Warehouse Concept could not be asked (not known, never "not brought in").
-         */
-        inWarehouseConcept?: boolean
-
-        /**
          * The parties' sanctions screening (Test Council S2-Q2), on the list of the shipments on no sailing only (`sailing`
          * "none": what Link shipments offers), so the picker needs no second request. Left out on every other list.
          */
@@ -30636,7 +30353,6 @@ export namespace interfaces {
          * The Colli, kg and m³ of the shipment's own House B/L as Document Reading read them (JSON); "" until read.
          */
         houseBlFigures: string
-        warehouseTruck: string
         plateNumber: string
         /**
          * The License Plates entered in the Pick-up tab (kept by the warehouse service), comma-separated; read-only here.
@@ -34531,16 +34247,6 @@ export namespace interfaces {
         audit: CockpitAudit
     }
 
-    /**
-     * The Warehouse page a shipment is on: In Warehouse, Stock or Out Warehouse.
-     */
-    export type WarehousePage = "in" | "stock" | "out"
-
-    export interface WarehouseRef {
-        shipmentId: string
-        reference: string
-    }
-
     export interface WarehouseReportSummary {
         throughput: ThroughputWeek[]
         topCustomers: TopCustomer[]
@@ -34566,31 +34272,6 @@ export namespace interfaces {
         frequency: string
         format: string
         distribution: string
-        createdAt: string
-        updatedAt: string
-    }
-
-    /**
-     * One field of a section to save (Shipment Details is saved field by field).
-     */
-    export interface WarehouseSectionChange {
-        key: string
-        /**
-         * The new text; "" clears the field.
-         */
-        value: string
-
-        /**
-         * The text the client last saw ("" = not set); when given, the save is refused if it changed since.
-         */
-        expected?: string
-    }
-
-    export interface WarehouseSectionItem {
-        id: string
-        shipmentId: string
-        section: string
-        data: any
         createdAt: string
         updatedAt: string
     }
@@ -34873,27 +34554,6 @@ export namespace interfaces {
          * WCZ refs that already have a manual line linked (no automatic line made — check them).
          */
         manualLineExists: string[]
-    }
-
-    export interface WarehouseTaskItem {
-        id: string
-        taskId: string
-        shipmentId: string | null
-        type: string
-        priority: string
-        status: string
-        assignee: string
-        /**
-         * yyyy-mm-dd, or null when not set
-         */
-        dueDate: string | null
-
-        cargo: string
-        weight: string
-        notes: string
-        data: any
-        createdAt: string
-        updatedAt: string
     }
 
     export interface WarehouseZoneInput {

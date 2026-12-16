@@ -4,7 +4,7 @@ Shipment Tracker is the freight-forwarding app of a small Czech forwarder: shipm
 
 It is a pnpm monorepo:
 
-- **`apps/api`**: the Encore.ts backend. It has 15 services, each but `extraction` with its own Postgres database through Drizzle ORM. The complete, generated list of services, databases, topics, cron jobs, buckets, secrets and public endpoints is in [Backend Inventory](inventory.md) (`pnpm inventory`). A service lives in `apps/api/services/<service>/` (controllers, services, repositories, schemas, interfaces, db/migrations, lib, tests). Shared code is in `apps/api/lib`.
+- **`apps/api`**: the Encore.ts backend. It has 14 services, each but `extraction` with its own Postgres database through Drizzle ORM. The complete, generated list of services, databases, topics, cron jobs, buckets, secrets and public endpoints is in [Backend Inventory](inventory.md) (`pnpm inventory`). A service lives in `apps/api/services/<service>/` (controllers, services, repositories, schemas, interfaces, db/migrations, lib, tests). Shared code is in `apps/api/lib`.
 - **`apps/web`**: the Next 15 single-page app (React 19, antd 5, Tailwind v4, @tanstack/react-query). Its API client is `apps/web/src/lib/api/client.ts`, which Encore generated once and which is now edited by hand.
 
 These docs describe how this codebase is written. Each one is checked against the code; when the code and a doc disagree, fix the doc.

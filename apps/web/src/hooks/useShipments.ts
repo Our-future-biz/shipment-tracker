@@ -77,8 +77,6 @@ export interface ShipmentQueryParams {
   statusBucket?: string;
   /** Overview tile filter, matched server-side. */
   tile?: string;
-  /** Warehouse page (in | stock | out), matched server-side. */
-  warehouse?: string;
   /** Customs page filter (urgent), matched server-side. */
   customs?: string;
   /** Handled By: a user's e-mail, or "nobody" for the jobs nobody handles; matched server-side. */
@@ -397,7 +395,6 @@ export const useShipments = (params: ShipmentQueryParams = {}) => {
   const search = params.search?.trim() || undefined;
   const statusBucket = params.statusBucket && params.statusBucket !== "all" ? params.statusBucket : undefined;
   const tile = params.tile && params.tile !== "all" ? params.tile : undefined;
-  const warehouse = params.warehouse || undefined;
   const customs = params.customs || undefined;
   const handledBy = params.handledBy?.trim() || undefined;
   const jobsOf = params.jobsOf?.trim() || undefined;
@@ -418,7 +415,6 @@ export const useShipments = (params: ShipmentQueryParams = {}) => {
       search ?? "",
       statusBucket ?? "",
       tile ?? "",
-      warehouse ?? "",
       customs ?? "",
       masterJobMcz ?? "",
       searchColumns?.join(",") ?? "",
@@ -431,7 +427,7 @@ export const useShipments = (params: ShipmentQueryParams = {}) => {
       sailing ?? "",
     ],
     queryFn: () =>
-      api.shipments.shipmentList({ limit: SHIPMENT_LIST_LIMIT, search, searchColumns, statusBucket, tile, warehouse, customs, masterJobMcz, handledBy, jobsOf, mode, direction, serviceName, sailing, invoicing }),
+      api.shipments.shipmentList({ limit: SHIPMENT_LIST_LIMIT, search, searchColumns, statusBucket, tile, customs, masterJobMcz, handledBy, jobsOf, mode, direction, serviceName, sailing, invoicing }),
     placeholderData: (prev) => prev,
     refetchInterval: params.refetchInterval,
     enabled: params.enabled ?? true,

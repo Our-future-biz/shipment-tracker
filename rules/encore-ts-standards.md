@@ -57,7 +57,7 @@ Services: `auth` (sign-in, users, companies, departments and branches, places, a
 `customers` (customer and supplier database), `shipments` (shipments, master jobs, tracking,
 customer links), `quotes` (sales quotes), `sales` (follow-up tasks, pipeline, managers' cockpit),
 `invoicing`, `fx` (ČNB exchange rates), `tariffs` (ocean, rail and collection tariffs),
-`trucking` (road transport by subcontracted hauliers, haulier portal), `warehouse`,
+`trucking` (road transport by subcontracted hauliers, haulier portal),
 `warehouseConcept` (gate log, warehouse tasks), `holidays`, `automation`, `extraction` (AI reading
 of documents), `loadingPlanner` (saved container loading plans).
 
@@ -82,7 +82,7 @@ call (`expose: false`) are not held to it.
 export default new Service("customers", { middlewares: [warehouseRoleGuard, badIdGuard] });
 ```
 
-- **An id that is not a record's id.** auth, customers, invoicing, sales, shipments and warehouse also register `badIdGuard`
+- **An id that is not a record's id.** auth, customers, invoicing, sales and shipments also register `badIdGuard`
   (`lib/badIdGuard.ts`), after `warehouseRoleGuard`. On an exposed endpoint it answers Postgres's
   refusal of a text that is not a uuid in a uuid column (22P02, `isBadIdError` in `lib/db/errors.ts`)
   as `notFound("No record has this id")`, as an id of the right form that names nothing is, instead
