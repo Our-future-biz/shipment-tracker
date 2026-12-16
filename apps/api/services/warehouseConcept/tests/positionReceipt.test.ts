@@ -13,7 +13,6 @@ import { warehouseImportService } from "../services/warehouseImport.service";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { pragueDate } from "../services/storage";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
-import { warehouseSwitchService } from "../services/warehouseSwitch.service";
 import { warehouseStockLineTable } from "../schemas/warehouseStock.schema";
 
 const { shipmentUpdate } = vi.hoisted(() => ({ shipmentUpdate: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({})) }));
@@ -151,7 +150,6 @@ describe("receipt of loose import cargo (Q19)", () => {
   // not refused as "not received in the warehouse yet".
   it("sends a typed Received in warehouse day to the linked shipment; a cleared one is taken back", async () => {
     const { c, id, shipmentId } = await loosePosition();
-    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     const day = pragueDate(new Date());
     await gateMovementService.update(id, c, user, { loadInDate: day });
     expect(shipmentUpdate).toHaveBeenCalledWith(expect.objectContaining({ shipmentId, warehouseReceivedDate: day }), expect.anything());
@@ -166,7 +164,6 @@ describe("receipt of loose import cargo (Q19)", () => {
   // shipment there, and its update still on its way went out after the delete.
   it("takes back the typed Received in warehouse day the shipment got when the record is deleted", async () => {
     const { c, id, shipmentId } = await loosePosition();
-    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     const day = pragueDate(new Date());
     await gateMovementService.update(id, c, user, { loadInDate: day });
     await gateMovementService.remove(id, c, user, "user");
@@ -187,7 +184,6 @@ describe("receipt of loose import cargo (Q19)", () => {
 
   it("takes back the typed day when the position is removed with its record", async () => {
     const { c, id, shipmentId } = await loosePosition();
-    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     const day = pragueDate(new Date());
     await gateMovementService.update(id, c, user, { loadInDate: day });
     const taskId = (await gateMovementService.get(id, c)).warehouseTaskId!;
@@ -275,8 +271,6 @@ describe("receipt of loose import cargo (Q19)", () => {
 
   it("voids the receipt (manager): the typed date it replaced comes back", async () => {
     const { c, id } = await loosePosition();
-    // The company works in Warehouse Concept: only then does a void take its day back (review of fix step 4, Minor 2).
-    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     await gateMovementRepository.update(id, c, { loadInDate: "2026-01-02" });
     await reweighService.record(id, c, user, { weighedKg: 1000 });
     await positionReceiptService.record(id, c, user, "user", { pieces: 10 });
@@ -285,7 +279,7 @@ describe("receipt of loose import cargo (Q19)", () => {
     expect(res.movement.receivedAt).toBeNull();
     expect(res.movement.loadInDate).toBe("2026-01-02");
     // The receipt's received date already reached the shipment: the gate takes it back there itself (Test Council
-    // S3-04 - this test pinned "not changed back, correct it in Shipments", which the fence refuses on a switched job).
+    // S3-04 - this test pinned "not changed back, correct it in Shipments", which the fence refuses on a job with a position).
     expect(res.movement.events.slice(-3).map((e) => e.kind)).toEqual(["positionReceiptVoided", "shipmentDayTakeBack", "shipmentUpdated"]);
     expect(res.movement.events.at(-1)).toMatchObject({ label: "Shipment updated: warehouse received date taken back" });
     expect(res.notice).toMatch(/the gate takes it back on the shipment/);
@@ -358,8 +352,6 @@ describe("receipt of loose import cargo (Q19)", () => {
   // Review of step 7: a second void looks only at the update of the receipt it voids.
   it("a second void does not warn about the update of an earlier receipt voided before", async () => {
     const { c, id } = await loosePosition();
-    // The company works in Warehouse Concept: only then does a void take its day back (review of fix step 4, Minor 2).
-    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     await reweighService.record(id, c, user, { weighedKg: 1000 });
     await positionReceiptService.record(id, c, user, "user", { pieces: 10 });
     const first = await positionReceiptService.voidReceipt(id, c, user, "manager", "wrong count");
@@ -379,8 +371,6 @@ describe("receipt of loose import cargo (Q19)", () => {
   // Review of the step 7 fixes: the day a manager moved earlier (R28) reached the shipment from this receipt too.
   it("a void takes the day back when only the manager's move of the receipt's day reached the shipment", async () => {
     const { c, id } = await loosePosition();
-    // The company works in Warehouse Concept: only then does a void take its day back (review of fix step 4, Minor 2).
-    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     await reweighService.record(id, c, user, { weighedKg: 1000 });
     // The receipt's own update is refused for good ...
     shipmentUpdate.mockRejectedValueOnce(APIError.notFound("Shipment not found"));

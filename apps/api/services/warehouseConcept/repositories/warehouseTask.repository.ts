@@ -117,7 +117,7 @@ class WarehouseTaskRepository {
     return row ?? null;
   }
 
-  /** The shipments among these that are live positions of the company (the switch-over's fence). Ids that are not uuids match nothing. */
+  /** The shipments among these that are live positions of the company (the fence). Ids that are not uuids match nothing. */
   async liveShipmentIdsAmong(companyId: string, shipmentIds: string[]): Promise<string[]> {
     const ids = [...new Set(shipmentIds.filter(isUuid))];
     if (!ids.length) return [];

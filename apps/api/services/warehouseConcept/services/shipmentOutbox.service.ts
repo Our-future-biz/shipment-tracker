@@ -12,7 +12,6 @@ import { shipments } from "~encore/clients";
 import { deliverGateEvents } from "./gateEvents.service";
 import { isReleasedMeanwhilePayload, isUncheckedPayload, overrideOfPayload, passBackOfPayload, releasedInShipmentsEvent, releasedPayloadToSend, uncheckedCauseOfPayload } from "./releasePayment";
 import { dayWritten, isTakeBackRow, quietTakeBack, stampStands, standingReleasedDay, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, type TakeBackResult } from "./voidTakeBack";
-import { takesDaysBack } from "./voidTakeBack.service";
 import { pragueDate } from "./storage";
 import { db } from "../db/db";
 
@@ -230,10 +229,9 @@ const handlers: OutboxHandlers<ShipmentOutboxRecord> = {
       ]);
     } else if (was === "cancelled") {
       // The stamp was voided while this update was on its way: the shipment got it anyway. A day it set is
-      // taken back by the gate (Test Council S3-04: nobody can correct it in Shipments on a switched job), as
+      // taken back by the gate (Test Council S3-04: nobody can correct it in Shipments on a job with a position), as
       // the user the row was sent as; a plate alone stays, named as before.
-      // (Only for a company that works in Warehouse Concept - review, Minor 2.)
-      const written = (await takesDaysBack(row.companyId)) ? dayWritten(row) : null;
+      const written = dayWritten(row);
       const at = new Date().toISOString();
       if (written) {
         await db.transaction(async (tx) => {

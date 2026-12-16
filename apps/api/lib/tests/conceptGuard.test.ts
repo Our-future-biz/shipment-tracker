@@ -5,48 +5,29 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("./encoreApi.stub"));
 vi.mock("~encore/auth", () => ({ getAuthData: () => null }));
 
-import { ROLES, seesConcepts } from "../rbac";
-import { warehouseConceptCallRefusal } from "../../services/warehouseConcept/services/switchOver";
+import { ROLES } from "../rbac";
 import { NOT_OPEN, OFF_SWITCH, truckingCallRefusal } from "../../services/trucking/lib/switchOver";
 
-// Warehouse Concept on the server (Owl Council 2, C2 / T1): the menu hid the module, the server
-// did not. One guard in the module's encore.service.ts stands before every endpoint the web can call,
-// and asks warehouseConceptCallRefusal (services/switchOver) with the company's switch.
+// Warehouse Concept on the server (Owl Council 2, C2 / T1): one guard in the module's encore.service.ts
+// stands before every endpoint the web can call. Every signed-in company role goes through (role
+// "warehouse" only to the floor endpoints); there is no switch to ask.
 
 const MODULE = join(__dirname, "../../services/warehouseConcept");
-const WAREHOUSE_NOT_OPEN = "Warehouse Concept is not open to your account.";
-
-describe("a call to Warehouse Concept's endpoints", () => {
-  it("goes through for a superadmin always, and for the company's own people only once it is switched", () => {
-    expect(seesConcepts("superadmin")).toBe(true);
-    expect(warehouseConceptCallRefusal("superadmin", false)).toBeNull();
-    for (const role of ROLES.filter((r) => r !== "superadmin")) {
-      expect(seesConcepts(role)).toBe(false);
-      expect(warehouseConceptCallRefusal(role, false), role).toBe(WAREHOUSE_NOT_OPEN);
-      expect(warehouseConceptCallRefusal(role, true), role).toBeNull();
-    }
-  });
-
-  it("is refused for nobody signed in and for a role it does not know, switched or not", () => {
-    for (const switched of [false, true]) {
-      expect(warehouseConceptCallRefusal(undefined, switched)).toBe(WAREHOUSE_NOT_OPEN);
-      expect(warehouseConceptCallRefusal(null, switched)).toBe(WAREHOUSE_NOT_OPEN);
-      expect(warehouseConceptCallRefusal("driver", switched)).toBe(WAREHOUSE_NOT_OPEN);
-    }
-  });
-});
 
 describe("Warehouse Concept's guard", () => {
   const service = readFileSync(join(MODULE, "encore.service.ts"), "utf8");
   const controllers = readdirSync(join(MODULE, "controllers")).filter((f) => f.endsWith(".ts"));
 
-  // Since the switch-over (Owl Council 2, M6) the rule is the module's own: a superadmin, or a
-  // company's people once the company is switched (services/switchOver, tested there).
-  it("stands before every exposed endpoint, asking the caller's role and the company's switch", () => {
+  it("stands before every exposed endpoint, refusing a call with nobody signed in", () => {
     expect(service).toMatch(/middleware\(\{ target: \{ expose: true \} \}/);
-    expect(service).toMatch(/warehouseConceptCallRefusal\(auth\?\.role, switched\)/);
-    expect(service).toMatch(/warehouseSwitchService\.switched\(auth\.companyID\)/);
-    expect(service).toMatch(/APIError\.permissionDenied\(refusal\)/);
+    expect(service).toMatch(/if \(!auth\) throw APIError\.permissionDenied\(/);
+    expect(service).toMatch(/APIError\.permissionDenied\(floorRefusal\)/);
+  });
+
+  it("lets every signed-in company role through without asking any switch", () => {
+    expect(service).not.toMatch(/warehouseSwitch|switched\(|warehouseConceptCallRefusal/);
+    expect(service).toMatch(/warehouseFloorRefusal\(/);
+    expect(service).toMatch(/answerFor\(/);
   });
 
   it("has no exposed endpoint that asks for no login: the guard reads the role from it", () => {

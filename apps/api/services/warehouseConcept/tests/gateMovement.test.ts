@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { defaultReleaseGates, gateMovementService, isArmed, needsAttention } from "../services/gateMovement.service";
-import { warehouseSwitchService } from "../services/warehouseSwitch.service";
 import { warehouseTaskRepository } from "../repositories/warehouseTask.repository";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { warehouseImportService } from "../services/warehouseImport.service";
@@ -535,8 +534,6 @@ describe("gate movement flow", () => {
 
   it("names the override recorded on the shipment when a release on prepayment is voided", async () => {
     const c = company();
-    // The company works in Warehouse Concept: only then does a void take its day back (review of fix step 4, Minor 2).
-    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     const shipmentId = randomUUID();
     const m = await linkedOutbound(c, shipmentId);
     releaseChecks.set(shipmentId, { prepaymentUnpaid: true, unpaid: [{ number: "FV2026001", leftToPay: 1200, currency: "EUR" }] });

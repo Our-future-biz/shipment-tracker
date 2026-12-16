@@ -1,0 +1,1 @@
+DROP TABLE "warehouse_switch" CASCADE;

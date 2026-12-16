@@ -12,7 +12,6 @@ import { gateMovementRepository } from "../repositories/gateMovement.repository"
 import { pragueDate } from "../services/storage";
 import { shipmentOutboxRepository } from "../repositories/shipmentOutbox.repository";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
-import { warehouseSwitchService } from "../services/warehouseSwitch.service";
 
 // The real shipments service needs an authenticated caller, so the clients are replaced here
 // and the test only checks what the gate sends back to the shipment (and as whom).
@@ -240,8 +239,6 @@ describe("shipment update outbox", () => {
 
   it("tells the manager when a stamp is voided while its update is on its way", async () => {
     const { c, row } = await inboundRow();
-    // The company works in Warehouse Concept: only then does a void take its day back (review of fix step 4, Minor 2).
-    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     shipmentUpdate.mockRejectedValueOnce(new Error("down"));
     await gateMovementService.stamp(row.id, c, user, "gateIn");
     await makeDue(row.id);

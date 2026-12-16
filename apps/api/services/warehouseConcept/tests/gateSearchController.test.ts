@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The main search's endpoint itself (Test Council W12): the Encore runtime isn't loaded, api() hands
-// back the handler and the signed-in user comes from a stubbed getAuthData. Whether the company is
-// switched is the service's guard's (encore.service.ts, conceptGuardCall.test.ts); this is the
+// back the handler and the signed-in user comes from a stubbed getAuthData. The service's guard
+// is in encore.service.ts (conceptGuardCall.test.ts); this is the
 // endpoint's own role check.
 const signedIn = vi.hoisted(() => ({ role: "superadmin" }));
 vi.mock("encore.dev/api", () => ({
@@ -23,7 +23,7 @@ const run = searchWarehouseConcept as unknown as (req: { q: string; limit?: numb
 describe("the main search's Warehouse Concept endpoint", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("answers a superadmin and a switched company's admins, managers and users, in their own company", async () => {
+  it("answers a superadmin and the company's admins, managers and users, in their own company", async () => {
     for (const role of ["superadmin", "admin", "manager", "user"]) {
       signedIn.role = role;
       await expect(run({ q: "WCZ2026000003", limit: 5 }), role).resolves.toEqual({ items: [], total: 0 });

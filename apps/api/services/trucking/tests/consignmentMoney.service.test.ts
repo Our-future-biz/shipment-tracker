@@ -16,7 +16,6 @@ vi.mock("~encore/clients", () => ({
   quotes: { salesQuoteGet: vi.fn() },
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
   warehouseConcept: {
-    _internalWarehouseSwitchState: vi.fn(async () => ({ mode: "concept", cutoverDay: "", switched: true })),
     _internalWarehouseExceptionsForShipments: vi.fn(async () => ({ exceptions: [] as unknown[] })),
   },
 }));

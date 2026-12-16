@@ -20,7 +20,7 @@ vi.mock("../../../lib/operationsNotice", () => notice);
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 // The Warehouse Concept's plates of the jobs whose live pick-up is the Concept's (mock council C2).
-const concept = vi.hoisted(() => ({ _internalConceptPickupPlates: vi.fn(), _internalSwitchedJobs: vi.fn(), _internalWarehouseSwitchState: vi.fn() }));
+const concept = vi.hoisted(() => ({ _internalConceptPickupPlates: vi.fn(), _internalSwitchedJobs: vi.fn() }));
 vi.mock("~encore/clients", () => ({ warehouseConcept: concept }));
 
 import { pickupLicensePlates, remeasuredFigures, taskChanges, toSection, warehouseService } from "../services/warehouse.service";
@@ -88,21 +88,9 @@ describe("the switch-over's fence", () => {
     expect(sections.upsert).not.toHaveBeenCalled();
   });
 
-  it("answers the company's switch for the screens, and Live when it can't be read", async () => {
-    concept._internalWarehouseSwitchState.mockResolvedValue({ mode: "concept", cutoverDay: "2026-12-01", switched: true });
-    expect(await warehouseService.mode()).toEqual({ mode: "concept", cutoverDay: "2026-12-01", switched: true });
-    concept._internalWarehouseSwitchState.mockRejectedValue(new Error("down"));
-    expect(await warehouseService.mode()).toEqual({ mode: "live", cutoverDay: "", switched: false });
-  });
-
-  // Test Council S4-11: "live" for a moment sent a switched company's people off their Concept pages.
-  it("answers the screens an error, not Live, when the switch can't be read", async () => {
-    concept._internalWarehouseSwitchState.mockResolvedValue({ mode: "concept", cutoverDay: "2026-12-01", switched: true });
-    expect(await warehouseService.modeForScreens()).toEqual({ mode: "concept", cutoverDay: "2026-12-01", switched: true });
-    concept._internalWarehouseSwitchState.mockResolvedValue({ mode: "live", cutoverDay: "", switched: false });
-    expect(await warehouseService.modeForScreens()).toEqual({ mode: "live", cutoverDay: "", switched: false });
-    concept._internalWarehouseSwitchState.mockRejectedValue(new Error("down"));
-    await expect(warehouseService.modeForScreens()).rejects.toMatchObject({ code: "unavailable" });
+  it("answers every company as switched to Warehouse Concept", async () => {
+    expect(await warehouseService.mode()).toEqual({ mode: "concept", cutoverDay: "", switched: true });
+    expect(await warehouseService.modeForScreens()).toEqual({ mode: "concept", cutoverDay: "", switched: true });
   });
 });
 
@@ -164,22 +152,6 @@ describe("Pick-up license plates", () => {
       ]),
     );
     expect(concept._internalConceptPickupPlates).toHaveBeenCalledWith({ companyId: COMPANY, shipmentIds: ["a", "b", "c", "d"] });
-  });
-
-  it("keeps this pick-up's plates for a user who doesn't see the Concept, even on a job with a Concept position (review of C2, R25)", async () => {
-    sections.findManyBySection.mockResolvedValue([
-      { shipmentId: "a", data: { rows: rows("OLD 1111") } },
-      { shipmentId: "c", data: { rows: rows("1AB 2345") } },
-    ]);
-    concept._internalConceptPickupPlates.mockResolvedValue({ jobs: [{ shipmentId: "a", licensePlate: "9GATE 99" }, { shipmentId: "d", licensePlate: "4EF 5678" }] });
-    const plates = await warehouseService.pickupPlates(["a", "c", "d"], COMPANY);
-    expect(plates).toEqual([
-      { shipmentId: "a", licensePlate: "OLD 1111" },
-      { shipmentId: "c", licensePlate: "1AB 2345" },
-    ]);
-    expect(concept._internalConceptPickupPlates).not.toHaveBeenCalled();
-    await warehouseService.pickupPlates(["a", "c", "d"], COMPANY, false);
-    expect(concept._internalConceptPickupPlates).not.toHaveBeenCalled();
   });
 
   it("keeps this pick-up's plates when the Concept doesn't answer", async () => {

@@ -119,19 +119,6 @@ class GateMovementRepository {
   }
 
   /**
-   * How many live records still hold or expect cargo (not released, not gone in a container), by
-   * their status: what the switch-over card shows before the company's switch is changed.
-   */
-  async openCountsByStatus(companyId: string): Promise<{ status: string; n: number }[]> {
-    const t = gateMovementTable;
-    return db
-      .select({ status: t.status, n: sql<number>`count(*)::int` })
-      .from(t)
-      .where(and(liveRow(companyId), isNull(t.impRelease), isNull(t.leftAt)))
-      .groupBy(t.status);
-  }
-
-  /**
    * The company's records, archived ones too, whose history holds an event of `kind` (the month's waiver
    * list reads them). `since`: only records changed since then - every event is appended with the row's
    * updated_at set, so a record with an event made since was changed since; the history of the others is

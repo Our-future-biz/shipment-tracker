@@ -350,12 +350,7 @@ class WarehouseService {
 
   /** The caller's company's switch between this Warehouse and Warehouse Concept, for the screens ("live" when it can't be asked). */
   async mode(): Promise<{ mode: string; cutoverDay: string; switched: boolean }> {
-    try {
-      return await warehouseConcept._internalWarehouseSwitchState();
-    } catch (err) {
-      log.warn(err, "warehouse: the company's warehouse switch could not be read; answered as live");
-      return { mode: "live", cutoverDay: "", switched: false };
-    }
+    return { mode: "concept", cutoverDay: "", switched: true };
   }
 
   /**
@@ -366,12 +361,7 @@ class WarehouseService {
    * fails; with none it shows the live Warehouse, as before.
    */
   async modeForScreens(): Promise<{ mode: string; cutoverDay: string; switched: boolean }> {
-    try {
-      return await warehouseConcept._internalWarehouseSwitchState();
-    } catch (err) {
-      log.warn(err, "warehouse: the company's warehouse switch could not be read for the screens");
-      throw APIError.unavailable("The company's warehouse switch could not be read — try again in a moment");
-    }
+    return { mode: "concept", cutoverDay: "", switched: true };
   }
 
   // A whole-section save (Pick-up). Shipment Details is saved field by field (patchSection): a

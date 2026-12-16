@@ -11,7 +11,6 @@ vi.mock("~encore/clients", () => ({
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
   // The company works in Warehouse Concept (LTL is refused otherwise: Owl Council 3, D6); a test says when it does not.
   warehouseConcept: {
-    _internalWarehouseSwitchState: vi.fn(async () => ({ mode: "concept", cutoverDay: "", switched: true })),
     _internalWarehouseExceptionsForShipments: vi.fn(async () => ({ exceptions: [] as unknown[] })),
   },
 }));

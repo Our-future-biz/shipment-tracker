@@ -154,19 +154,7 @@ export function takeBackSettledEvent(take: { which: TakeBackKind; day: string },
  */
 export const quietTakeBack = (row: Row, result: TakeBackResult): boolean => row.payload.maybe === "true" && !result.takenBack && "holds" in result && !result.typed;
 
-/**
- * What a void leaves on the record when the company does not work in Warehouse Concept (review, Minor 2): the
- * shipment's days are a person's there, so the void changes nothing and says so, as it did before fix step 4.
- */
-export function notChangedBack(which: TakeBackKind, from: string, at: string, by: string): { event: GateEvent; notice: string } {
-  const what = WHAT[which];
-  return {
-    event: { kind: "shipmentMayNeedCorrecting", label: "Shipment may need correcting", at, by, detail: `its ${what} was set from ${from} and is not changed back — correct it in Shipments if needed` },
-    notice: `The shipment is not changed back — its ${what} was (or is being) set from ${from}. Check it in Shipments and correct it if needed.`,
-  };
-}
-
-/** A day on its way at the moment of a void, for a company that works in Warehouse Concept: taken back when it lands. */
+/** A day on its way at the moment of a void: taken back when it lands. */
 export function takenBackWhenItLands(which: TakeBackKind, from: string, at: string, by: string): { event: GateEvent; notice: string } {
   const what = WHAT[which];
   return {

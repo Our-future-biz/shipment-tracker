@@ -4,7 +4,6 @@ import { eq } from "drizzle-orm";
 import { db } from "../db/db";
 import { gateMovementService } from "../services/gateMovement.service";
 import { containerService } from "../services/container.service";
-import { warehouseSwitchService } from "../services/warehouseSwitch.service";
 import { reweighService } from "../services/reweigh.service";
 import { warehouseRecordsService as records } from "../services/warehouseRecords.service";
 import { warehouseImportService } from "../services/warehouseImport.service";
@@ -247,8 +246,6 @@ describe("import stripping tally", () => {
   // Test Council S3-04: this test pinned "not changed back" - the gate now takes the day back on the shipment.
   it("takes the received day back on the shipment when a voided tick already reached it", async () => {
     const { c, box, houses } = await importContainer(1);
-    // The company works in Warehouse Concept: only then does a void take its day back (review of fix step 4, Minor 2).
-    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     const h = houses[0]!;
     await containerService.stamp(box.id, c, user, "user", "gateIn");
     await letUnload(box.id, c, user);

@@ -2,7 +2,6 @@ import { sql } from "drizzle-orm";
 import log from "encore.dev/log";
 import { shipments } from "~encore/clients";
 import { gateMovementRepository, overrideClearedWithLine, type GateMovementRow } from "../repositories/gateMovement.repository";
-import { shipmentOutboxRepository } from "../repositories/shipmentOutbox.repository";
 import { gateMovementTable, type GateMovementRecord } from "../schemas/gateMovement.schema";
 import { copiedDangerous, refreshedDangerous, type CopiedDangerous } from "./copiedCargo";
 import { CUSTOMS_CLEARED, customsLine, isCustomsStatus, setCustomsLineSql } from "./customs";
@@ -14,9 +13,6 @@ import { partiesChange } from "./gateParties";
 import { gateOwnFields } from "./shipmentCopy";
 import { gatePartiesService } from "./gateParties.service";
 import type { ServiceActor } from "../../../lib/outbox/serviceIdentity";
-import { isIsoDate, pragueDate, pragueDayStart } from "./storage";
-import { CARRIED_OVER_EVENT, carriedAgainLabel, carryAgain, lastWorkedDay, ownStampDays, withoutGateDays, type CarryAgain, type GateDays } from "./switchOver";
-import { warehouseSwitchService } from "./warehouseSwitch.service";
 import { customsModeOf } from "./shipmentProcedure";
 import type { Shipment } from "./warehouseImport.service";
 
@@ -121,44 +117,6 @@ async function fetchStatuses(shipmentIds: string[], budgetMs: number, authData?:
 // The shipments' dangerous-goods marks that came with one read of fetchStatuses, by the answer it gave (S5-04).
 const dangerousRead = new WeakMap<Map<string, Fetched>, Map<string, CopiedDangerous>>();
 
-type ShipmentGateRead = Promise<[{ received: string[]; released: string[] }, GateMovementRow[]]>;
-
-/**
- * The days this gate gave the shipment itself, as record `m`'s carry-over must leave them (review of Test Council
- * system-26): what the gate's outbox wrote to it, and the days its other records stand stamped on here - a split
- * pick-up's first truck released, the second still on the floor. Read once per shipment of one follow (`reads`).
- */
-async function gateDaysFor(companyId: string, m: GateMovementRow, reads: Map<string, ShipmentGateRead>): Promise<GateDays> {
-  const shipmentId = m.shipmentId!;
-  let read = reads.get(shipmentId);
-  if (!read) {
-    read = Promise.all([shipmentOutboxRepository.gateDaysOf(companyId, shipmentId), gateMovementRepository.listForShipments([shipmentId], companyId)]);
-    reads.set(shipmentId, read);
-  }
-  const [outbox, records] = await read;
-  const stamped = records.filter((r) => r.id !== m.id).map((r) => ownStampDays(r, pragueDate));
-  return {
-    received: [...outbox.received, ...stamped.map((d) => d.received).filter(Boolean)],
-    released: [...outbox.released, ...stamped.map((d) => d.released).filter(Boolean)],
-  };
-}
-
-/**
- * What record `m` still takes from its shipment (switchOver carryAgain), the gate's own days of the shipment left
- * out; null when nothing - also when those days could not be read: nothing is carried on a guess, the next
- * follow asks again.
- */
-async function carryFor(companyId: string, m: GateMovementRow, receivedDay: string, f: { warehouseReceivedDate: string; warehouseReleasedDate: string }, reads: Map<string, ShipmentGateRead>): Promise<CarryAgain | null> {
-  const position = { receivedDay, events: m.events, lastWorkedDay: lastWorkedDay(m.events, pragueDate) };
-  if (!carryAgain(position, f)) return null;
-  try {
-    return carryAgain(position, withoutGateDays(f, await gateDaysFor(companyId, m, reads)));
-  } catch (err) {
-    log.warn(err, "warehouse: the gate's own days of the shipment could not be read; nothing is carried over now", { movementId: m.id, shipmentId: m.shipmentId });
-    return null;
-  }
-}
-
 /**
  * The records a list call (and the cron) reads now: the ones followCustoms would pick with the
  * list's age and limit, chosen in SQL - not every record of the company loaded to keep 25.
@@ -237,12 +195,8 @@ export async function followCustoms(
 
   const fetched = await fetchStatuses([...new Set(due.map((m) => m.shipmentId!))], opts.budgetMs ?? BUDGET_MS, opts.authData);
   const at = new Date();
-  // The carry-over is kept up to date only for a company set to Warehouse Concept - its cut-over day
-  // to come or come (Test Council S4-03). A company on Live keeps its prototype records as they are.
-  const carriesOver = (await warehouseSwitchService.of(companyId)).mode === "concept";
   const checkedOnly: string[] = [];
   const partiesFollowed = new Set<string>();
-  const gateReads = new Map<string, ShipmentGateRead>();
   for (const m of due) {
     const f = fetched.get(m.shipmentId!);
     // `notRead` (the caller's): the records whose shipment did not answer - in time, or at all (Test Council S3-Q6).
@@ -292,52 +246,6 @@ export async function followCustoms(
     if (settled) {
       if (!changed.has(m.id)) checkedOnly.push(m.id);
       continue;
-    }
-    // What the live Warehouse did since the position was brought in (Test Council S4-03): its received
-    // day is taken in as the import takes it, and cargo it released meanwhile is no longer shown here.
-    // A day the gate gave the shipment itself - through another record of it above all - is not the live Warehouse's.
-    if (f.ok && carriesOver) {
-      const outbound = m.visit === "výdej";
-      const receivedDay = outbound ? (isIsoDate(m.loadInDate) ? m.loadInDate : "") : m.gateIn ? pragueDate(m.gateIn) : "";
-      const carry = await carryFor(companyId, m, receivedDay, f, gateReads);
-      if (carry) {
-        const received = carry.received ? (outbound ? { loadInDate: carry.received } : { gateIn: pragueDayStart(carry.received) }) : {};
-        const leftAt = carry.released ? pragueDayStart(carry.released) : null;
-        const row = await gateMovementRepository.conditionalUpdate(
-          m.id,
-          companyId,
-          {
-            ...received,
-            // Released by the live Warehouse: the record reads as left on that day, so its storage clock
-            // stops there and its stock line closes. Nothing is written back to the shipment.
-            ...(leftAt ? { impRelease: leftAt, gateOut: sql`COALESCE(${t.gateOut}, ${leftAt.toISOString()}::timestamptz)`, status: "Released" } : { status: "In Warehouse" }),
-            shipmentCheckedAt: at,
-          },
-          [
-            {
-              kind: CARRIED_OVER_EVENT,
-              label: carriedAgainLabel(carry),
-              at: at.toISOString(),
-              by: "Shipments",
-              detail: carry.worked
-                ? "The shipment's Warehouse Released day was set in the live Warehouse while the company worked there again — nothing is left here to release"
-                : leftAt
-                ? "The shipment's Warehouse Released day was set in the live Warehouse after this position was brought in — nothing is left here to release"
-                : "The shipment's Warehouse Received day was set in the live Warehouse after this position was brought in — count the cargo and note its location",
-            },
-          ],
-          // Only the record as it was read: a stamp or a receipt made here meanwhile stands.
-          // A position worked here before (review B-M1) may hold its own receipt; the History's length still guards it.
-          carry.worked
-            ? sql`${t.impRelease} IS NULL AND ${t.leftAt} IS NULL AND jsonb_array_length(${t.events}) = ${m.events.length}`
-            : sql`${t.impRelease} IS NULL AND ${t.leftAt} IS NULL AND ${t.receivedAt} IS NULL AND jsonb_array_length(${t.events}) = ${m.events.length}`,
-        );
-        if (row) {
-          changed.set(m.id, row);
-          if (leftAt) continue; // left: it takes nothing else from its shipment
-          Object.assign(m, { loadInDate: row.loadInDate, gateIn: row.gateIn, status: row.status, events: row.events });
-        }
-      }
     }
     // The shipment's ETA Warehouse/HUB comes with it too ("Expected today" goes by it): a record
     // imported before it was kept, or whose change from Shipments went missing, catches up here.

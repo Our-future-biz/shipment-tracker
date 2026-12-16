@@ -3,8 +3,8 @@ import { CARRIED_OVER_EVENT } from "./switchOver";
 import { takeBackSettledEvent } from "./voidTakeBack";
 
 /**
- * Whether the gate-in a void clears was only carried over from Shipments (warehouseImport, linkedRecord /
- * carryAgain: an inbound record takes the shipment's Warehouse Received day as its gate-in) and never
+ * Whether the gate-in a void clears was only carried over from Shipments (warehouseImport, linkedRecord:
+ * an inbound record takes the shipment's Warehouse Received day as its gate-in) and never
  * stamped here: the record was carried over and has no gate-in of its own in its History. Such a gate-in
  * wrote nothing to the shipment - the day was set in Shipments - so it has no outbox row and is not a
  * stamp from before the outbox (mock test WHC-2479).

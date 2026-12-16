@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayToTakeBack, dayWritten, isTakeBackRow, notChangedBack, quietTakeBack, stampStands, standingReleasedDay, TAKE_BACK_STAMP, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, takenBackWhenItLands } from "./voidTakeBack";
+import { dayToTakeBack, dayWritten, isTakeBackRow, quietTakeBack, stampStands, standingReleasedDay, TAKE_BACK_STAMP, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, takenBackWhenItLands } from "./voidTakeBack";
 
 // Test Council S3-04: a void left the stamp's day on the shipment and said "correct it in Shipments" - which
 // Shipments refuses every person on a job whose warehouse work is in Warehouse Concept. The gate now takes the
@@ -72,15 +72,8 @@ describe("a row that was tried and never settled as sent", () => {
   });
 });
 
-// Review of fix step 4, Minors 2, 5 and 8.
+// Review of fix step 4, Minors 5 and 8.
 describe("what a void may and may not do to the shipment", () => {
-  it("for a company that does not work in Warehouse Concept changes nothing, and says so as before", () => {
-    expect(notChangedBack("received", "this tally", "2026-11-28T08:00:00.000Z", "Jana")).toEqual({
-      event: { kind: "shipmentMayNeedCorrecting", label: "Shipment may need correcting", at: "2026-11-28T08:00:00.000Z", by: "Jana", detail: "its warehouse received date was set from this tally and is not changed back — correct it in Shipments if needed" },
-      notice: "The shipment is not changed back — its warehouse received date was (or is being) set from this tally. Check it in Shipments and correct it if needed.",
-    });
-  });
-
   it("says a day on its way is taken back when it lands", () => {
     expect(takenBackWhenItLands("released", "the container gate-out", "2026-11-28T08:00:00.000Z", "Jana").event).toMatchObject({
       kind: "shipmentDayTakeBack",

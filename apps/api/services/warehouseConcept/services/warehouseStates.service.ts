@@ -3,7 +3,6 @@ import { gateMovementRepository } from "../repositories/gateMovement.repository"
 import { gateExceptionRepository } from "../repositories/gateException.repository";
 import { reweighRepository } from "../repositories/reweigh.repository";
 import { warehouseSectionRepository } from "../repositories/warehouseSection.repository";
-import { warehouseSwitchService } from "./warehouseSwitch.service";
 import { settingsService } from "./settings.service";
 import { DEFAULT_TOLERANCE_PCT } from "./settingsRules";
 import { movementStorage } from "./storage";
@@ -18,7 +17,7 @@ import { houseContexts, isExportContainer } from "./houses";
 /** Where each shipment's cargo stands in the warehouse, for Co-Loading and the job's Costs. */
 export interface WarehouseStatesAnswer {
   states: ShipmentWarehouseState[];
-  /** The company works in Warehouse Concept (switched, and its cut-over day has come): only then is this its real warehouse. */
+  /** Always true: Warehouse is every company's warehouse. Kept only while Shipments still reads it. */
   switched: boolean;
   /** The company's tolerance on weight and volume, in percent. */
   tolerancePct: number;
@@ -43,7 +42,7 @@ class WarehouseStatesService {
    * only a caller asking about one or a few sets it. Read only.
    */
   async forShipments(companyId: string, shipmentIds: string[], checkPayment = false): Promise<WarehouseStatesAnswer> {
-    const [rows, switched, tolerancePct] = await Promise.all([gateMovementRepository.listForShipments(shipmentIds, companyId), warehouseSwitchService.switched(companyId), tolerancePctOf(companyId)]);
+    const [rows, tolerancePct] = await Promise.all([gateMovementRepository.listForShipments(shipmentIds, companyId), tolerancePctOf(companyId)]);
     const ids = rows.map((r) => r.id);
     const [exceptions, reweighs, sections, pickups, houses] = await Promise.all([
       gateExceptionRepository.listForMovements(ids, companyId),
@@ -82,8 +81,7 @@ class WarehouseStatesService {
       });
     }
     // The money, only where asked and only for cargo the lines call ready (S5-01): the newest record of each shipment decides, as warehouseStates does.
-    // (A company not switched yet is never told "ready", so nothing is asked of Invoicing for it.)
-    if (checkPayment && switched) {
+    if (checkPayment) {
       const newest = new Map<string, (typeof rows)[number]>();
       for (const r of rows) if (r.shipmentId && (!newest.has(r.shipmentId) || newest.get(r.shipmentId)!.createdAt < r.createdAt)) newest.set(r.shipmentId, r);
       for (const r of newest.values()) {
@@ -92,7 +90,7 @@ class WarehouseStatesService {
         if (x) x.payment = await pickupPayment({ id: r.id, shipmentId: r.shipmentId!, companyId });
       }
     }
-    return { states: warehouseStates(rows.map((r) => ({ ...r, ref: r.positionRef || r.gateRef })), short, extras), switched, tolerancePct };
+    return { states: warehouseStates(rows.map((r) => ({ ...r, ref: r.positionRef || r.gateRef })), short, extras), switched: true, tolerancePct };
   }
 }
 

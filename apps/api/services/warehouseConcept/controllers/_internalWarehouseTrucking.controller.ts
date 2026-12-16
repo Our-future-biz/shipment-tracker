@@ -1,14 +1,7 @@
-import { api, APIError } from "encore.dev/api";
+import { api } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { truckingExpectService } from "../services/truckingExpect.service";
 import { truckingExceptionsService, type ShipmentException } from "../services/truckingExceptions.service";
-import { warehouseSwitchService } from "../services/warehouseSwitch.service";
-import { TRIP_NOT_SWITCHED } from "../services/switchOver";
-
-/** A trip is announced only to a company whose warehouse works here today (Owl Council 3, D6); its cancel always goes through. */
-async function assertSwitched(companyId: string): Promise<void> {
-  if (!(await warehouseSwitchService.switched(companyId))) throw APIError.failedPrecondition(TRIP_NOT_SWITCHED);
-}
 
 // Internal API of the warehouse for Trucking (trips through our warehouse, the hub). Called as the
 // user who planned the trip; never stamps anything — Warehouse keeps owning the gate. Each call is
@@ -53,7 +46,6 @@ export const _internalWarehouseExpectArrival = api(
   { expose: false, auth: true, method: "POST", path: "/internal/warehouse/expect-arrival" },
   async (req: ExpectArrivalRequest): Promise<ExpectArrivalResponse> => {
     const { companyID, userID } = getAuthData()!;
-    await assertSwitched(companyID);
     return truckingExpectService.expectArrival(companyID, userID, req);
   },
 );
@@ -81,7 +73,6 @@ export const _internalWarehouseExpectDeparture = api(
   { expose: false, auth: true, method: "POST", path: "/internal/warehouse/expect-departure" },
   async (req: ExpectDepartureRequest): Promise<OkResponse> => {
     const { companyID, userID } = getAuthData()!;
-    await assertSwitched(companyID);
     return truckingExpectService.expectDeparture(companyID, userID, req);
   },
 );
@@ -110,14 +101,11 @@ interface ExceptionsForShipmentsResponse {
 
 /**
  * Read-only: the OS&D exceptions (Damaged / Short / Over) of the shipments' positions, for Trucking's consignment page.
- * Nothing for a company that does not work in Warehouse Concept today (switched, its cut-over day come): its records
- * here are a prototype, not its warehouse (mock tests WHC-2364 / WHC-1096) - as the operations-facts read.
  */
 export const _internalWarehouseExceptionsForShipments = api(
   { expose: false, auth: true, method: "POST", path: "/internal/warehouse/exceptions-for-shipments" },
   async ({ shipmentIds }: ExceptionsForShipmentsRequest): Promise<ExceptionsForShipmentsResponse> => {
     const companyId = getAuthData()!.companyID;
-    if (!(await warehouseSwitchService.switched(companyId))) return { exceptions: [] };
     return { exceptions: await truckingExceptionsService.forShipments(companyId, shipmentIds) };
   },
 );

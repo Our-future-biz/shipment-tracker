@@ -10,7 +10,6 @@ import { gateMovementRepository } from "../repositories/gateMovement.repository"
 import { pragueDate } from "../services/storage";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
 import { shipmentDayNow, typedInShipments } from "./shipmentFakes";
-import { warehouseSwitchService } from "../services/warehouseSwitch.service";
 
 // Test Council S3-04: a stamp voided after its day reached the shipment left that day there and said "correct
 // it in Shipments" - which Shipments refuses every person on a job whose warehouse work is in Warehouse Concept.
@@ -47,10 +46,8 @@ beforeEach(async () => {
 });
 
 // A linked import record, received by the typed date and every release line ticked, then released by the hand.
-async function released(switched = true) {
+async function released() {
   const c = randomUUID();
-  // Only a company that works in Warehouse Concept has its days taken back (review of fix step 4, Minor 2).
-  if (switched) await warehouseSwitchService.set(c, manager, "superadmin", { mode: "concept" });
   const shipmentId = randomUUID();
   const [r] = await warehouseImportService.importShipments(c, hand, [shipmentId]);
   const id = r!.movementId!;
@@ -139,20 +136,7 @@ describe("a voided stamp takes its day back on the shipment", () => {
     expect(m.events.find((e) => e.kind === "shipmentDayKept")).toMatchObject({ detail: expect.stringMatching(/ of this shipment stands released again — its day stays on the shipment$/) });
   });
 
-  // Review of fix step 4, Minor 2: a superadmin's trial on a company that still works in the live Warehouse
-  // emptied the day its people keep in Shipments.
-  it("changes nothing on the shipment of a company that does not work in Warehouse Concept, and says so as before", async () => {
-    const { c, id } = await released(false);
-    const res = await gateAdminService.voidStamp(id, c, manager, "manager", "impRelease", "released to the wrong truck");
-    expect(takeBack).not.toHaveBeenCalled();
-    expect(shipmentUpdate).toHaveBeenCalledTimes(1);
-    expect(res.notice).toBe("The shipment is not changed back — its warehouse released date was (or is being) set from this stamp. Check it in Shipments and correct it if needed.");
-    expect((await outboxOf(id)).map((r) => [r.stamp, r.status, r.payload.takenBack])).toEqual([["impRelease", "sent", undefined]]);
-    expect(res.movement.events.at(-1)).toMatchObject({ kind: "shipmentMayNeedCorrecting", detail: "its warehouse released date was set from this stamp and is not changed back — correct it in Shipments if needed" });
-    expect(res.movement.correctionNeeded).not.toBeNull();
-  });
-
-  // Review, Minor 2: for a switched company only a day this stamp's own delivery wrote - never one a person typed.
+  // Review, Minor 2: only a day this stamp's own delivery wrote - never one a person typed.
   it("leaves a day that was typed in Shipments, though it is the stamp's own day, and says whose it is", async () => {
     const { c, shipmentId, id, day } = await released();
     typedInShipments.add(`${shipmentId}:released`);
@@ -195,7 +179,6 @@ describe("a voided stamp takes its day back on the shipment", () => {
   // was lost): Shipments is asked, and a day that is not there leaves no line.
   it("asks quietly about a day that only may have reached the shipment", async () => {
     const c = randomUUID();
-    await warehouseSwitchService.set(c, manager, "superadmin", { mode: "concept" });
     const shipmentId = randomUUID();
     const [r] = await warehouseImportService.importShipments(c, hand, [shipmentId]);
     const id = r!.movementId!;

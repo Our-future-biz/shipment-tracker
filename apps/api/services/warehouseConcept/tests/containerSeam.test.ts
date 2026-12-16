@@ -345,7 +345,7 @@ describe("the seam in the warehouse (database)", () => {
     const mj = { id: randomUUID(), mczNumber: "MCZCONSOL00000032", tradeDirection: "Export", freightMode: "Sea Freight", bookingNumber: "BKG-78", masterBolNumber: "MEDU1234568", vessel: "MSC ANNA", voyage: "123E", pod: "", shippingLine: "MSC", containers: [{ containerNumber: "MSCU6119027", sealNumber: "", type: "40' HC", shipmentIds: [s1] }] };
     boxes.list = [mj];
     const box = await records.createFromMasterJob(c, user, "MCZCONSOL00000032", "MSCU6119027");
-    expect(await containerService.masterJobBoxes(c, [mj.id, "not-an-id"])).toEqual({ switched: false, boxes: [{ masterJobId: mj.id, number: "MSCU6119027", vgmSent: null, sentDiffers: false, gateOutAt: null }] });
+    expect(await containerService.masterJobBoxes(c, [mj.id, "not-an-id"])).toEqual({ boxes: [{ masterJobId: mj.id, number: "MSCU6119027", vgmSent: null, sentDiffers: false, gateOutAt: null }] });
     await gateMovementRepository.update(id, c, { visit: "příjem", handling: "Export", operationType: "Cargo storage", colli: 1, weightKg: 300, measureCbm: 1 });
     await gateMovementService.stamp(id, c, user, "expDraft");
     await gateMovementService.stamp(id, c, user, "expReceipt");
@@ -358,7 +358,7 @@ describe("the seam in the warehouse (database)", () => {
     await records.updateContainer(box.id, c, { tareKg: 2400 }, user);
     expect((await containerService.masterJobBoxes(c, [mj.id])).boxes[0]).toMatchObject({ vgmSent: { kg: 2600 }, sentDiffers: true });
     // Another company has no box of it.
-    expect(await containerService.masterJobBoxes(randomUUID(), [mj.id])).toEqual({ switched: false, boxes: [] });
+    expect(await containerService.masterJobBoxes(randomUUID(), [mj.id])).toEqual({ boxes: [] });
   });
 
   // Review of fix step 4: every load of the Containers tab read each Master Job ever used, gone-out boxes included.

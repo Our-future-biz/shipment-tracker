@@ -11,7 +11,6 @@ vi.mock("~encore/clients", () => ({
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
   // The company works in Warehouse Concept (LTL is refused otherwise: Owl Council 3, D6); a test says when it does not.
   warehouseConcept: {
-    _internalWarehouseSwitchState: vi.fn(async () => ({ mode: "concept", cutoverDay: "", switched: true })),
     _internalWarehouseExceptionsForShipments: vi.fn(async () => ({ exceptions: [] as unknown[] })),
   },
 }));
@@ -2035,10 +2034,8 @@ describe("the warehouse exceptions on the consignment page", () => {
 
   it("are shown as the warehouse answers them: the Live/Concept switch is the warehouse's own check", async () => {
     const { c } = await seed({ scope: "FTL" } as Partial<TruckingConsignmentRecord>);
-    vi.mocked(warehouseConcept._internalWarehouseSwitchState).mockClear();
     vi.mocked(warehouseConcept._internalWarehouseExceptionsForShipments).mockResolvedValueOnce({ exceptions: [] } as never);
     expect((await consignmentService.get(user, c.id)).warehouseExceptions).toEqual([]);
-    expect(warehouseConcept._internalWarehouseSwitchState).not.toHaveBeenCalled();
   });
 
   it("are none when the warehouse cannot be read", async () => {

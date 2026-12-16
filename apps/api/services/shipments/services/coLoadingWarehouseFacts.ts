@@ -89,8 +89,8 @@ export async function warehouseStatesOf(shipmentIds: readonly string[], role: st
  */
 export async function warehouseVgmOf(masterJobId: string, role: string): Promise<{ shown: boolean; boxes: WarehouseVgmBox[] }> {
   try {
-    const { boxes, switched } = await warehouseConcept._internalWarehouseBoxes({ masterJobIds: [masterJobId] });
-    const shown = warehouseShown(switched, role);
+    const { boxes } = await warehouseConcept._internalWarehouseBoxes({ masterJobIds: [masterJobId] });
+    const shown = warehouseShown(true, role);
     return { shown, boxes: shown ? boxes.map((b) => ({ number: b.number, vgmSent: b.vgmSent, sentDiffers: b.sentDiffers, gateOutAt: b.gateOutAt })) : [] };
   } catch (err) {
     log.warn(err, "co-loading: the warehouse's boxes of a master job could not be read; the VGM line is left out", { masterJobId });

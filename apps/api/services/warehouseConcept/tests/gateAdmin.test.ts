@@ -11,7 +11,6 @@ import { pragueDate } from "../services/storage";
 import { containerService } from "../services/container.service";
 import { gateFileService } from "../services/gateFile.service";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
-import { warehouseSwitchService } from "../services/warehouseSwitch.service";
 import { gateExceptionService } from "../services/gateException.service";
 import { EXCEPTION_GATE } from "../services/osd";
 
@@ -188,11 +187,9 @@ describe("voiding a stamp", () => {
   });
 
   // Test Council S3-04: the void left the day on the shipment and said "correct it in Shipments" - which the fence
-  // refuses every person on a switched job. The gate takes the day back itself (this test pinned the old words).
+  // refuses every person on a job with a position. The gate takes the day back itself (this test pinned the old words).
   it("voids the WH release with its gate-out and takes the released day back on the shipment", async () => {
     const { c, id } = await linked();
-    // The company works in Warehouse Concept: only then does a void take its day back (review of fix step 4, Minor 2).
-    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     // An override never clears Customs (Q18 (b)): the Customs line is ticked as well.
     const gates = (await gateMovementRepository.findById(id, c))!.releaseGates;
     // Loose import cargo is received before its WH release (Q19): the typed date, today.

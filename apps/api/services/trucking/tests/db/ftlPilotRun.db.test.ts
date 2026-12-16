@@ -92,7 +92,6 @@ const others = vi.hoisted(() => {
       fx: { fxResolve: ok({ rate: 25, date: "2026-11-27" }) },
       warehouseConcept: {
         _internalWarehouseExceptionsForShipments: ok({ exceptions: [] }),
-        _internalWarehouseSwitchState: ok({ mode: "concept", cutoverDay: "", switched: true }),
       },
       warehouse: {},
     },

@@ -9,12 +9,6 @@ interface ChargesToBillResponse {
   positions: PositionCharges[];
   /** False when Invoicing could not be asked what is accepted already: nothing can be added then. */
   invoicingRead: boolean;
-  /**
-   * The company works in Warehouse Concept now. False (still on the live Warehouse, or before its
-   * cut-over day): the list is read-only - nothing is added to a job's Selling from prototype or
-   * carry-over records (Test Council S4-16).
-   */
-  switched: boolean;
   /** The job's selling lines, the warehouse's own first: what an "invoiced" tick of a release line may name (Test Council S4-Q2). */
   selling: JobSellingPick[];
 }

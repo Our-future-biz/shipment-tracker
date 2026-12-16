@@ -22,7 +22,6 @@ vi.mock("../repositories/gateMovement.repository", () => ({
 }));
 vi.mock("../repositories/shipmentOutbox.repository", () => ({ shipmentOutboxRepository: {} }));
 vi.mock("./gateParties.service", () => ({ gatePartiesService: { follow: vi.fn() } }));
-vi.mock("./warehouseSwitch.service", () => ({ warehouseSwitchService: { of: vi.fn(async () => ({ mode: "live" })) } }));
 vi.mock("./customsClearedBy", () => ({ clearedBy: vi.fn() }));
 vi.mock("./warehouseImport.service", () => ({ warehouseImportService: { followShipment } }));
 

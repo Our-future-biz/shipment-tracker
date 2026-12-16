@@ -35,7 +35,7 @@ const box = { masterJobId: "mj-1", number: "MSCU6119027", vgmSent: { kg: 4442, b
 beforeEach(() => {
   vi.clearAllMocks();
   warehouseConcept._internalWarehouseStates.mockResolvedValue({ states: [state(A)], switched: true, tolerancePct: 7 });
-  warehouseConcept._internalWarehouseBoxes.mockResolvedValue({ boxes: [box], switched: true });
+  warehouseConcept._internalWarehouseBoxes.mockResolvedValue({ boxes: [box] });
 });
 
 describe("whether the warehouse is shown", () => {
@@ -74,9 +74,7 @@ describe("the VGM of a Master Job's boxes", () => {
     expect(warehouseConcept._internalWarehouseBoxes).toHaveBeenCalledWith({ masterJobIds: ["mj-1"] });
   });
 
-  it("shows nothing of a company not switched, and nothing - logged - when the warehouse does not answer", async () => {
-    warehouseConcept._internalWarehouseBoxes.mockResolvedValue({ boxes: [box], switched: false });
-    expect(await warehouseVgmOf("mj-1", "user")).toEqual({ shown: false, boxes: [] });
+  it("shows nothing - logged - when the warehouse does not answer", async () => {
     warehouseConcept._internalWarehouseBoxes.mockRejectedValue(new Error("unavailable"));
     expect(await warehouseVgmOf("mj-1", "superadmin")).toEqual({ shown: false, boxes: [] });
     expect(logged.warn).toHaveBeenCalledTimes(1);

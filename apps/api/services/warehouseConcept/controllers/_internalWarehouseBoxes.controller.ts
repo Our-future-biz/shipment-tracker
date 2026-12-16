@@ -11,8 +11,6 @@ interface WarehouseBoxesRequest {
 
 interface WarehouseBoxesResponse {
   boxes: WarehouseMasterJobBox[];
-  /** The company works in Warehouse Concept: only then are these its real boxes. */
-  switched: boolean;
 }
 
 // Internal API of the warehouse for Co-Loading (Test Council S5-Q4, answer (b)): the export boxes made

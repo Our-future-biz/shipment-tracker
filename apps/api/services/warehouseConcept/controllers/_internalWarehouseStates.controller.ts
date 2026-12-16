@@ -18,7 +18,7 @@ interface WarehouseStatesRequest {
 interface WarehouseStatesResponse {
   /** One line per shipment that has a live gate record; the others have none. */
   states: ShipmentWarehouseState[];
-  /** The company works in Warehouse Concept (switched, and its cut-over day has come): only then is this its real warehouse. */
+  /** Always true: Warehouse is every company's warehouse. Kept only while Shipments still reads it. */
   switched: boolean;
   /** The company's tolerance on weight and volume, in percent (a remeasurement beyond it is a variance). */
   tolerancePct: number;

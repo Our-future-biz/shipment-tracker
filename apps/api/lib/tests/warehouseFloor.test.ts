@@ -68,7 +68,6 @@ describe("a warehouse account inside Warehouse Concept", () => {
       "warehouseClaimList",
       "warehouseKpis",
       "warehouseSettingsUpdate",
-      "warehouseSwitchSet",
       "warehouseWaivers",
     ]) {
       expect(exposed, name).toContain(name);

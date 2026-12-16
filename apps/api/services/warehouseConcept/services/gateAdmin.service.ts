@@ -22,7 +22,7 @@ import { CORRECTION_DISMISSED_EVENT, FLOOR_WRITE_LOST_EVENT, correctionNeeded } 
 import { mayNeedCorrectingDetail } from "./voidNotice";
 import { takeBackQueued } from "./voidTakeBack";
 import { carriedDayKeptEvent, gateInCarriedOver } from "./carriedGateIn";
-import { queueTakeBack, takesDaysBack, voidedDayOnShipment } from "./voidTakeBack.service";
+import { queueTakeBack, voidedDayOnShipment } from "./voidTakeBack.service";
 import { TYPED_DAY_STAMP } from "./positionReceipt";
 import { RELEASE_TIME_EVENT, releaseDayGoesToShipment, releaseTimeRefusal } from "./releaseTime";
 import { pragueDate } from "./storage";
@@ -197,7 +197,7 @@ class GateAdminService {
     let notice = "";
     let published = 0;
     let takesBack = false;
-    const switched = !!m.shipmentId && (await takesDaysBack(companyId));
+    const onShipment = !!m.shipmentId;
     await db.transaction(async (tx) => {
       // Again under the locks (container, then position): a stuffed mark under way is seen.
       if (kind === "gateIn" || kind === "expDraft" || kind === "expReceipt") {
@@ -229,10 +229,8 @@ class GateAdminService {
         events.push({ kind: "shipmentUpdateCancelled", label: "Shipment update cancelled — the stamp was voided", at, by, detail: what });
       }
       // The day this stamp wrote to the shipment is taken back by the gate itself (Test Council S3-04: "correct it
-      // in Shipments" is refused there for every person once the company is switched) - voidTakeBack.
-      // Only for a company that works in Warehouse Concept: for any other the void changes nothing on the shipment
-      // and says so, as before (review, Minor 2).
-      const take = await queueTakeBack(tx, m, owed, { userId, role }, switched);
+      // in Shipments" is refused there for every person) - voidTakeBack.
+      const take = await queueTakeBack(tx, m, owed, { userId, role });
       if (take) takesBack = true;
       // A day only maybe on the shipment (its row was tried, never settled as sent) is asked for quietly.
       if (take && !take.maybe) {
@@ -244,7 +242,7 @@ class GateAdminService {
       const correcting = mayNeedCorrectingDetail(plateOnly ? "plate number" : what, {
         dateSet: (sent && !take) || plateOnly || legacy,
         sending,
-        takesBack: switched,
+        takesBack: onShipment,
         notes: sentNotes.map((r) => r.payload),
       });
       if (correcting) {
@@ -252,7 +250,7 @@ class GateAdminService {
         notice = take && !take.maybe ? `${notice} ${correcting.notice}` : correcting.notice;
         // A day only on its way is taken back when it lands (shipmentOutbox.service): nothing is left for a person
         // to correct, so the record gets no "may need correcting" with its Dismiss.
-        const onlyOnItsWay = switched && sending && !plateOnly && !legacy && !sentNotes.length;
+        const onlyOnItsWay = onShipment && sending && !plateOnly && !legacy && !sentNotes.length;
         events.push(
           onlyOnItsWay
             ? { kind: "shipmentDayTakeBack", label: `Shipment's ${what} is taken back`, at, by, detail: correcting.detail }

@@ -21,7 +21,6 @@ import { warehouseImportService } from "../services/warehouseImport.service";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
 import { gateMovementService } from "../services/gateMovement.service";
 import { addDays, pragueDate } from "../services/storage";
-import { warehouseSwitchService } from "../services/warehouseSwitch.service";
 import { reopenChargeableStorage } from "../services/storageSettled.service";
 
 /** 10:00 UTC of today's Prague day: 11:00 or 12:00 in Prague, far from either midnight. */
@@ -120,12 +119,10 @@ describe("charges to bill of a job (database)", () => {
     });
   });
 
-  // An outbound position of a shipment, received 12 days ago: 5 days over its 7 free. Its company works
-  // in Warehouse Concept (Test Council S4-16: before that, nothing is added to a job's Selling from here).
-  async function stored({ switched = true } = {}) {
+  // An outbound position of a shipment, received 12 days ago: 5 days over its 7 free.
+  async function stored() {
     const c = randomUUID();
     const shipmentId = randomUUID();
-    if (switched) await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept" });
     const [r] = await warehouseImportService.importShipments(c, user, [shipmentId]);
     const id = r!.movementId!;
     await gateMovementRepository.update(id, c, { loadInDate: addDays(pragueDate(new Date()), -11), measureCbm: 10, weightKg: 1000, status: "In Warehouse" });
@@ -157,20 +154,6 @@ describe("charges to bill of a job (database)", () => {
     expect(lines.accept).toHaveBeenCalledTimes(1);
   });
 
-  // Test Council S4-16: a company still on the live Warehouse holds prototype or carry-over records; "Add to
-  // Selling" wrote a real selling line from them.
-  it("is read-only for a company that does not work in Warehouse Concept yet", async () => {
-    const { c, shipmentId, id } = await stored({ switched: false });
-    expect(await chargesToBillService.forShipment(c, shipmentId)).toMatchObject({ switched: false, positions: [{ charges: [{ key: "storage" }] }] });
-    const refused = { code: "failed_precondition", message: expect.stringMatching(/still the live one/) };
-    await expect(chargesToBillService.accept(c, user, shipmentId, id, "storage")).rejects.toMatchObject(refused);
-    await expect(chargesToBillService.dismiss(c, user, shipmentId, id, "storage", { how: "billed", reason: "typed by hand" })).rejects.toMatchObject(refused);
-    expect(lines.accept).not.toHaveBeenCalled();
-    // A cut-over day still to come is "not yet" too.
-    await warehouseSwitchService.set(c, user, "superadmin", { mode: "concept", cutoverDay: addDays(pragueDate(new Date()), 3) });
-    await expect(chargesToBillService.accept(c, user, shipmentId, id, "storage")).rejects.toMatchObject(refused);
-  });
-
   // Test Council S4-05: the job's Selling already held the charge another way, and the card could only add it.
   it("shows what the job's Selling holds of the same charge code, and a proposal can be set aside and proposed again", async () => {
     const { c, shipmentId, id } = await stored();
@@ -179,7 +162,7 @@ describe("charges to bill of a job (database)", () => {
     vi.mocked(invoicing._internalWarehouseChargeList).mockImplementation(async () => ({ lines: lines.list, others }));
     try {
       const before = await chargesToBillService.forShipment(c, shipmentId);
-      expect(before).toMatchObject({ switched: true, positions: [{ charges: [{ key: "storage", sameCode: [{ description: "Storage Oct (live warehouse)", amount: 900 }], dismissed: null }] }] });
+      expect(before).toMatchObject({ positions: [{ charges: [{ key: "storage", sameCode: [{ description: "Storage Oct (live warehouse)", amount: 900 }], dismissed: null }] }] });
 
       await expect(chargesToBillService.dismiss(c, user, shipmentId, id, "storage", { how: "billed", reason: "x" })).rejects.toMatchObject({ code: "invalid_argument" });
       await expect(chargesToBillService.dismiss(c, user, randomUUID(), id, "storage", { how: "billed", reason: "typed by hand" })).rejects.toMatchObject({ code: "not_found" });

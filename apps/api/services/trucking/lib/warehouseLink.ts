@@ -1,5 +1,4 @@
 import { APIError } from "encore.dev/api";
-import log from "encore.dev/log";
 import { warehouseConcept } from "~encore/clients";
 import type { Actor } from "../../../lib/rbac";
 import { ltlWarehouseRefusal } from "./ltlRules";
@@ -97,14 +96,9 @@ export async function cancelExpected(input: CancelExpectedInput, as?: WarehouseC
   return warehouseConcept._internalWarehouseCancelExpected(input, authOf(as));
 }
 
-/** Whether the caller's company's warehouse works in Warehouse Concept today (its switch); null when it could not be read. */
+/** Every company's warehouse works in Warehouse Concept now; the later Trucking task removes this check. */
 export async function warehouseSwitched(): Promise<boolean | null> {
-  try {
-    return (await warehouseConcept._internalWarehouseSwitchState()).switched;
-  } catch (err) {
-    log.warn(err, "trucking: whether the company's warehouse works in Warehouse Concept could not be read");
-    return null;
-  }
+  return true;
 }
 
 /** Refuses LTL work (a booking, a trip, a partner's delivery) unless the caller's company is switched to Warehouse Concept (Owl Council 3, D6). */

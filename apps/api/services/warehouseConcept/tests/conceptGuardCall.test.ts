@@ -4,24 +4,29 @@ import { auth, shipments, warehouse, warehouseConcept } from "~encore/clients";
 
 // The guard of Warehouse Concept's exposed endpoints (encore.service.ts; Owl Council 2, C2 / T1),
 // asked through Encore itself: the call runs the service's middleware, as a call from the web does.
-// A company of its own, so the Gate Log read is empty whatever else the test database holds.
+// A company of its own with no switch of any kind, so the Gate Log read is empty whatever else the
+// test database holds.
 
 const as = (role: string) => ({ authData: { userID: randomUUID(), companyID: randomUUID(), role } });
 
 describe("a call to Warehouse Concept's exposed endpoints", () => {
-  it("is refused for a user, a manager and an admin of a company that is not switched to it", async () => {
-    for (const role of ["user", "manager", "admin"]) {
-      await expect(warehouseConcept.gateMovementList({}, as(role)), role).rejects.toMatchObject({
-        code: "permission_denied",
-        message: expect.stringContaining("Warehouse Concept is not open to your account."),
-      });
-      // An endpoint that names managers itself is behind the same guard.
-      await expect(warehouseConcept.warehouseManagersCockpit(as(role)), role).rejects.toMatchObject({ code: "permission_denied" });
+  it("goes through for a user, a manager, an admin and a superadmin, to the endpoint's own answer", async () => {
+    for (const role of ["user", "manager", "admin", "superadmin"]) {
+      expect(await warehouseConcept.gateMovementList({}, as(role)), role).toEqual({ movements: [] });
     }
   });
 
-  it("goes through for a superadmin, to the endpoint's own answer", async () => {
-    expect(await warehouseConcept.gateMovementList({}, as("superadmin"))).toEqual({ movements: [] });
+  it("lets a warehouse account reach a floor endpoint", async () => {
+    await expect(warehouseConcept.gateMovementStamp({ id: randomUUID(), kind: "gateIn" } as never, as("warehouse"))).rejects.not.toMatchObject({
+      message: expect.stringContaining("works in floor mode only"),
+    });
+  });
+
+  it("refuses a warehouse account a money endpoint, with the floor message", async () => {
+    await expect(warehouseConcept.warehouseChargeAccept({ shipmentId: randomUUID() } as never, as("warehouse"))).rejects.toMatchObject({
+      code: "permission_denied",
+      message: expect.stringContaining("A warehouse account works in floor mode only."),
+    });
   });
 
   it("leaves the endpoints other services call open to their users: a manager's Shipments → Managers reads through one", async () => {
@@ -81,26 +86,24 @@ describe("a warehouse account outside Warehouse Concept", () => {
   });
 
   it("still learns which warehouse its company works in", async () => {
-    expect(await warehouse.warehouseMode(as("warehouse"))).toEqual({ mode: "live", cutoverDay: "", switched: false });
+    expect(await warehouse.warehouseMode(as("warehouse"))).toEqual({ mode: "concept", cutoverDay: "", switched: true });
   });
 
   it("leaves everybody else where they were", async () => {
-    expect(await warehouse.warehouseMode(as("user"))).toMatchObject({ mode: "live" });
+    expect(await warehouse.warehouseMode(as("user"))).toMatchObject({ mode: "concept" });
     expect((await warehouse.warehouseList({}, as("user"))).tasks).toEqual([]);
   });
 });
 
 
-// Trucking's LTL trips announced to our warehouse (Owl Council 3, R1 · M3 · T2; decision D6): only to a
-// company whose warehouse works in Warehouse Concept. Asked through Encore, as Trucking's outbox calls.
+// Trucking's LTL trips announced to a company's warehouse (Owl Council 3, R1 · M3 · T2): asked through Encore,
+// as Trucking's outbox calls. A company with no switch is announced to like any other.
 describe("a Trucking trip announced to a company's warehouse", () => {
   const trip = { shipmentId: randomUUID(), tripRef: "LCZ26-0001", tripKind: "PICKUP_RUN", haulierName: "Rapid", plate: "1AB 2345", driver: "", driverPhone: "", expectedAt: "2026-10-15T08:00:00.000Z" };
 
-  it("is refused while the company's warehouse is the live one, and its withdrawal still goes through", async () => {
+  it("is never refused for want of a switch, and its withdrawal goes through", async () => {
     const who = as("user");
-    const refused = { code: "failed_precondition", message: "This company's warehouse does not work in Warehouse Concept — a Trucking trip is not announced here" };
-    await expect(warehouseConcept._internalWarehouseExpectArrival({ ...trip, pieces: 1, weightKg: 100, cbm: 1 }, who)).rejects.toMatchObject(refused);
-    await expect(warehouseConcept._internalWarehouseExpectDeparture({ ...trip, tripKind: "LINEHAUL" }, who)).rejects.toMatchObject(refused);
+    await expect(warehouseConcept._internalWarehouseExpectArrival({ ...trip, pieces: 1, weightKg: 100, cbm: 1 }, who)).rejects.not.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("does not work in Warehouse Concept") });
     expect(await warehouseConcept._internalWarehouseCancelExpected({ shipmentId: trip.shipmentId, tripRef: trip.tripRef }, who)).toEqual({ ok: true });
   });
 });

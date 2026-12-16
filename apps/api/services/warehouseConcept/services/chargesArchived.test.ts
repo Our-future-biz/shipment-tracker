@@ -12,7 +12,6 @@ vi.mock("~encore/clients", () => ({ invoicing: {}, shipments: {}, auth: {} }));
 const { findByIdAny, itemsFor } = vi.hoisted(() => ({ findByIdAny: vi.fn(), itemsFor: vi.fn() }));
 vi.mock("../repositories/gateMovement.repository", () => ({ gateMovementRepository: { findByIdAny, findById: vi.fn(async () => null) } }));
 vi.mock("./gateMovement.service", () => ({ gateMovementService: { itemsFor } }));
-vi.mock("./warehouseSwitch.service", () => ({ warehouseSwitchService: { switched: vi.fn(async () => true) } }));
 vi.mock("./users", () => ({ userName: vi.fn(async () => "Eva") }));
 
 import { chargesToBillService } from "./chargesToBill.service";

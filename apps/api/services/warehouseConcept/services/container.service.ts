@@ -28,7 +28,6 @@ import type {
   WarehouseMasterJobBox,
 } from "../interfaces/records.interfaces";
 import { isUuid } from "../../../lib/uuid";
-import { warehouseSwitchService } from "./warehouseSwitch.service";
 import { isArmed } from "./gateMovement.service";
 import {
   containerKind,
@@ -484,13 +483,11 @@ class ContainerService {
   /**
    * The export boxes made from these Master Jobs, with the VGM as sent (Test Council S5-Q4 (b)) and
    * whether the box weighs another figure now, worked out as the container page does: the desk's card
-   * said "VGM sent" with no word of a weight changed since. `switched`: only then are they the
-   * company's real boxes. Ids that are not uuids are left out. Read only.
+   * said "VGM sent" with no word of a weight changed since. Ids that are not uuids are left out. Read only.
    */
-  async masterJobBoxes(companyId: string, masterJobIds: string[]): Promise<{ boxes: WarehouseMasterJobBox[]; switched: boolean }> {
+  async masterJobBoxes(companyId: string, masterJobIds: string[]): Promise<{ boxes: WarehouseMasterJobBox[] }> {
     const ids = [...new Set(masterJobIds.filter(isUuid))];
-    const switched = await warehouseSwitchService.switched(companyId);
-    if (!ids.length) return { boxes: [], switched };
+    if (!ids.length) return { boxes: [] };
     const rows = await containerRepository.exportBoxesOfMasterJobs(companyId, ids);
     const stuffed = (await containerPositionRepository.listForContainers(rows.map((c) => c.id), companyId)).filter((l) => l.stuffedAt);
     const [movements, reweighs] = await Promise.all([
@@ -503,7 +500,7 @@ class ContainerService {
       const vgm = containerVgm(c, houses.map((m) => ({ movementId: m.id, ref: ref(m), gateKg: m.weightKg, reweighKg: reweighs.find((r) => r.movementId === m.id)?.weighedKg ?? null })));
       return { masterJobId: c.masterJobId!, number: c.number, vgmSent: vgm.sent, sentDiffers: vgm.sentDiffers, gateOutAt: iso(c.gateOutAt) };
     });
-    return { boxes, switched };
+    return { boxes };
   }
 
   async detail(id: string, companyId: string): Promise<WarehouseContainerItem> {
@@ -1541,7 +1538,6 @@ class ContainerService {
       if (kind === "gateOut" && containerKind(c.direction) === "export") {
         // The positions that left with this gate-out (same container, same time).
         const left = await this.leftWith(tx, c, companyId);
-        let mayNeedCorrecting = false;
         let takenBack = false;
         for (const m of left) {
           const owed = m.shipmentId ? await shipmentOutboxRepository.cancelForStamps(tx, m.id, companyId, [CONTAINER_GATE_OUT_STAMP]) : [];
@@ -1552,12 +1548,10 @@ class ContainerService {
           }
           // The day this gate-out wrote to the shipment is taken back by the gate itself (Test Council S3-04,
           // voidTakeBack); one on its way at this moment is taken back when it lands (shipmentOutbox.service).
-          // (Only for a company that works in Warehouse Concept; for any other nothing changes there - review, Minor 2.)
           const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "released", "the container gate-out", at, by);
           mEvents.push(...day.events);
           if (day.takesBack) takesBack.add(m.shipmentId!);
-          if (day.notChanged) mayNeedCorrecting = true;
-          else if (day.events.length) takenBack = true;
+          if (day.events.length) takenBack = true;
           const row = await gateMovementRepository.conditionalUpdate(
             m.id,
             companyId,
@@ -1573,11 +1567,6 @@ class ContainerService {
         if (takenBack) {
           notice = "The warehouse released date this gate-out set on the houses' shipments is taken back by the gate — nothing to correct in Shipments.";
           events.push({ kind: "shipmentDayTakeBack", label: "Shipments' warehouse released date is taken back", at, by, detail: "the released dates this gate-out sent are emptied on the shipments, unless a shipment holds another day by now" });
-        }
-        // A company that does not work in Warehouse Concept: nothing is changed on its shipments, as before (review, Minor 2).
-        if (mayNeedCorrecting) {
-          notice = "Shipments already updated from this gate-out are not changed back — check their warehouse released date in Shipments.";
-          events.push({ kind: "shipmentMayNeedCorrecting", label: "Shipments may need correcting", at, by, detail: "released dates already sent are not changed back" });
         }
       }
       const columnSql = { gateIn: ct.gateInAt, strippingStart: ct.strippingStartedAt, close: ct.closedAt, gateOut: ct.gateOutAt }[kind];
