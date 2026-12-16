@@ -443,6 +443,11 @@ Verdict: launch on Encore Cloud (§8.2). Move to self-hosting later only if the 
 
   Protect `main`, since it deploys production.
 - [ ] Create the platform superadmins and the first company with the scripts (§8.2 step 8). Never run `seed.ts` in production.
+- [ ] **Check the warehouse rename on staging** before you rely on the first deploy that has it. The service `warehouseConcept` became `warehouse`, and its database `warehouse` moved with it. On staging, check that:
+  1. a warehouse position created before the deploy is still listed after it;
+  2. a gate stamp still reaches Trucking (topic `warehouse-gate-stamped` → subscription `trucking-gate-stamped`);
+  3. the `warehouse-*` cron jobs run;
+  4. a gate file still opens (bucket `warehouse-gate-files`).
 
 **Should**
 
