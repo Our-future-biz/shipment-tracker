@@ -15,7 +15,7 @@ import { useCoverNotesBell, useCoverNotesMarkRead, useShipmentNotes, type Shipme
 import { businessToday, formatDate, formatDateTime } from "@/lib/date";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { AppModal } from "@/components/AppModal";
-import { RowActionsMenu } from "@/app/shipments/_components/RowActionsMenu";
+import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { CARD, CARD_BAR, CARD_ICON, CARD_TITLE, LABEL_TEXT, TD, TH } from "@/styles/ui";
 import { dueInfo, type DueTone } from "./noteDue";
 import { NOTE_DETAILS_MAX, freeCommentsMove } from "./noteDraft";

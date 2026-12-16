@@ -228,7 +228,7 @@ export function CustomsShipmentInfo({ shipment }: { shipment: ShipmentItem }) {
     c.grossWeight,
     c.volume,
   ]);
-  // The live pick-up of the job: the Warehouse Concept's for a Concept position, where Trucking writes its trucks (TRC-2716).
+  // The job's pick-up: Warehouse's, where Trucking writes its trucks; none while the job is not in the warehouse.
   const { data: pickup, isLoading: pickupLoading, isError: pickupFailed } = useJobPickupSection(shipment.id);
 
   return (

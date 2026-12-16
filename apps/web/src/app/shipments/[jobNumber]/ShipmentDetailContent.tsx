@@ -64,7 +64,7 @@ import { TrackingTab } from "./tabs/TrackingTab";
 import { TaxDateLockNote } from "./tabs/tracking/TaxDateLockNote";
 import { NotificationsTab } from "./tabs/NotificationsTab";
 import { useShipmentAlerts } from "@/hooks/useShipmentAlerts";
-import { WarehouseTab } from "./tabs/WarehouseTab";
+import { ShipmentWarehouseTab } from "@/components/warehouse/ShipmentWarehouseTab";
 import { CustomsProcedureRow } from "./_components/CustomsProcedureRow";
 import { CustomsTab } from "./tabs/CustomsTab";
 import { ApprovedByLockedContext, CancelOfferedContext, CreditCheckLockedContext, EditableCell, ShipmentDetailsEditableContext, FreightModeContext, ShipmentCustomerContext, ShipmentCustomerPicContext, ShipmentEmailSubjectContext, TradeDirectionContext } from "./_components/EditableCell";
@@ -130,10 +130,10 @@ import {
   releaseStopLikely,
   releaseStopNote,
   releaseStopOf,
-  WAREHOUSE_RELEASE_HREF,
   warnsOnGreen,
   type ReleaseStop,
 } from "@/lib/paymentWarnings";
+import { warehouseReleaseHref } from "@/lib/warehouseLinks";
 import { invalidateReleaseRequests, readReleaseRequests, useReleasePass } from "@/hooks/useReleaseRequests";
 
 /** `links` go with a value that names a record: a picked contact's id. */
@@ -781,7 +781,7 @@ function HouseBolReleaseRow({ words, shipmentId, releasedAt, warehouseReleased, 
           </Button>
         )}
         <AskManagerToRelease shipmentId={shipmentId} what="house_bol" released={!!releasedAt} className="mt-1" />
-        <AskManagerToRelease shipmentId={shipmentId} what="warehouse" released={!!warehouseReleased} label="Warehouse Released" releaseHref={WAREHOUSE_RELEASE_HREF} className="mt-1" />
+        <AskManagerToRelease shipmentId={shipmentId} what="warehouse" released={!!warehouseReleased} label="Warehouse Released" releaseHref={warehouseReleaseHref(shipmentId)} className="mt-1" />
       </div>
     </div>
   );
@@ -2157,7 +2157,7 @@ export function ShipmentDetailContent() {
 
         {activeTab === "documents" && <DocumentsTab shipment={shipment} />}
 
-        {activeTab === "warehouse" && <WarehouseTab shipment={shipment} />}
+        {activeTab === "warehouse" && <ShipmentWarehouseTab shipment={shipment} />}
 
         {activeTab === "tracking" && <TrackingTab shipment={shipment} onOpen={setActiveTab} />}
 

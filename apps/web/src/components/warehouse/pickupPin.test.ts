@@ -16,17 +16,12 @@ describe("who makes the pick-up PIN", () => {
 
 describe("the pick-up PIN control", () => {
   it("offers Generate PIN only to someone who may make it", () => {
-    expect(pinControl({ pinSet: false, readOnly: false, mayMake: true })).toBe("generate");
-    expect(pinControl({ pinSet: false, readOnly: false, mayMake: false })).toBe("askOperations");
+    expect(pinControl({ pinSet: false, mayMake: true })).toBe("generate");
+    expect(pinControl({ pinSet: false, mayMake: false })).toBe("askOperations");
   });
 
   it("offers New PIN only to someone who may make it", () => {
-    expect(pinControl({ pinSet: true, readOnly: false, mayMake: true })).toBe("remake");
-    expect(pinControl({ pinSet: true, readOnly: false, mayMake: false })).toBe("none");
-  });
-
-  it("shows nothing when the section is read only", () => {
-    expect(pinControl({ pinSet: false, readOnly: true, mayMake: true })).toBe("none");
-    expect(pinControl({ pinSet: true, readOnly: true, mayMake: true })).toBe("none");
+    expect(pinControl({ pinSet: true, mayMake: true })).toBe("remake");
+    expect(pinControl({ pinSet: true, mayMake: false })).toBe("none");
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickupHref } from "@/app/warehouse-concept/_lib/glossary";
+import { pickupHref } from "@/lib/warehouseLinks";
 import { WAREHOUSE_SUB_PARAM, warehouseSubTabOf } from "./subTab";
 
 describe("Warehouse tab sub-tab from the URL (mock council S10-5)", () => {

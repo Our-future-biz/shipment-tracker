@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { rowKey } from "@/app/shipments/_lib/rowKey";
+import { rowKey } from "@/lib/rowKey";
 import { Input, Button, AutoComplete, Select, Tooltip } from "antd";
 import { useMessages } from "@/lib/toast";
 import { PlusOutlined, WarningOutlined } from "@ant-design/icons";
-import { RowActionsMenu } from "@/app/shipments/_components/RowActionsMenu";
+import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { SHIPMENT_WRITE_KEY, type ShipmentItem } from "@/hooks/useShipments";
 import { useIsMutating } from "@tanstack/react-query";
 import { ConfirmModal } from "@/components/ConfirmModal";

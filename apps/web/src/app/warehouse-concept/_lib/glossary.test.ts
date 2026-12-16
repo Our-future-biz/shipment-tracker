@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DIRECTIONS, directionOf, directionOfHandling, directionOfVisit, GLOSSARY, handlingOfDirection, PIN_MADE_WHERE, pickupHref, releaseGatesText, TERMS } from "./glossary";
+import { pickupHref } from "@/lib/warehouseLinks";
+import { DIRECTIONS, directionOf, directionOfHandling, directionOfVisit, GLOSSARY, handlingOfDirection, PIN_MADE_WHERE, releaseGatesText, TERMS } from "./glossary";
 
 describe("direction mapping", () => {
   it("maps visits", () => {

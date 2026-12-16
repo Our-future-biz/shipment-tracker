@@ -29,11 +29,6 @@
       "count": 1
     }
   },
-  "src/app/co-loading/_lib/boxUtilization.ts": {
-    "import/no-restricted-paths": {
-      "count": 1
-    }
-  },
   "src/app/co-loading/_lib/screening.ts": {
     "import/no-restricted-paths": {
       "count": 1
@@ -134,7 +129,7 @@
   },
   "src/app/documents/_components/DocumentReadingWorkflow.tsx": {
     "import/no-restricted-paths": {
-      "count": 3
+      "count": 2
     }
   },
   "src/app/documents/_components/QuoteReading.tsx": {
@@ -243,11 +238,6 @@
       "count": 1
     }
   },
-  "src/app/master-jobs/_components/MasterJobContainers.tsx": {
-    "import/no-restricted-paths": {
-      "count": 2
-    }
-  },
   "src/app/master-jobs/_components/MasterJobCostsTab.tsx": {
     "no-restricted-imports": {
       "count": 2
@@ -255,7 +245,7 @@
   },
   "src/app/master-jobs/_components/MasterJobDocumentsTab.tsx": {
     "import/no-restricted-paths": {
-      "count": 3
+      "count": 2
     },
     "no-restricted-imports": {
       "count": 1
@@ -309,7 +299,7 @@
   },
   "src/app/sales/_components/FollowUpTasksCard.tsx": {
     "import/no-restricted-paths": {
-      "count": 2
+      "count": 1
     }
   },
   "src/app/sales/_components/PipelineTab.tsx": {
@@ -395,11 +385,6 @@
       "count": 2
     }
   },
-  "src/app/sales/quote/[ref]/_components/QuoteCargoLines.tsx": {
-    "import/no-restricted-paths": {
-      "count": 1
-    }
-  },
   "src/app/sales/quote/[ref]/_components/QuoteNextSailings.tsx": {
     "import/no-restricted-paths": {
       "count": 5
@@ -454,9 +439,6 @@
     }
   },
   "src/app/shipments/[jobNumber]/tabs/NotificationsTab.tsx": {
-    "import/no-restricted-paths": {
-      "count": 1
-    },
     "no-restricted-imports": {
       "count": 1
     }
@@ -482,19 +464,6 @@
     }
   },
   "src/app/shipments/[jobNumber]/tabs/tracking/customerDraft.ts": {
-    "import/no-restricted-paths": {
-      "count": 1
-    }
-  },
-  "src/app/shipments/[jobNumber]/tabs/warehouse/PickupSection.tsx": {
-    "import/no-restricted-paths": {
-      "count": 1
-    },
-    "no-restricted-imports": {
-      "count": 1
-    }
-  },
-  "src/app/shipments/[jobNumber]/tabs/warehouse/subTab.test.ts": {
     "import/no-restricted-paths": {
       "count": 1
     }
@@ -652,11 +621,6 @@
       "count": 1
     }
   },
-  "src/app/trucking/consignments/_components/ConsignmentExceptionsTab.tsx": {
-    "import/no-restricted-paths": {
-      "count": 1
-    }
-  },
   "src/app/trucking/consignments/_components/ConsignmentOverviewTab.tsx": {
     "import/no-restricted-paths": {
       "count": 1
@@ -702,11 +666,6 @@
       "count": 2
     }
   },
-  "src/app/warehouse-concept/_components/shipmentPart/WarehouseTab.tsx": {
-    "import/no-restricted-paths": {
-      "count": 1
-    }
-  },
   "src/app/warehouse-concept/_lib/dockDays.ts": {
     "import/no-restricted-paths": {
       "count": 1
@@ -723,11 +682,6 @@
     }
   },
   "src/app/warehouse-concept/managers/_components/ManagersCockpit.tsx": {
-    "import/no-restricted-paths": {
-      "count": 1
-    }
-  },
-  "src/app/warehouse/[shipmentId]/WarehouseShipmentContent.tsx": {
     "import/no-restricted-paths": {
       "count": 1
     }

@@ -1,6 +1,6 @@
 import type { interfaces } from "@/lib/api/client";
 import { CANCELLED_STATUS } from "@/lib/enums";
-import { shipmentCargoFigures } from "@/app/shipments/[jobNumber]/tabs/warehouse/remeasuredLines";
+import { shipmentCargoFigures } from "@/components/warehouse/remeasuredLines";
 
 // The words and figures of a sailing's Box utilization tab (Council Outlay 12). The server works
 // the fill out (lib/boxUtilization); here it is only put into words, the same on every screen that

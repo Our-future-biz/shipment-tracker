@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { Button, Spin } from "antd";
 import { BackLink } from "@/components/BackLink";
 import { useShipment } from "@/hooks/useShipment";
-import { WarehouseTab } from "@/app/shipments/[jobNumber]/tabs/WarehouseTab";
+import { ShipmentWarehouseTab } from "@/components/warehouse/ShipmentWarehouseTab";
 import { LINK, PAGE_TITLE, REF } from "@/styles/ui";
 import { WAREHOUSE_SECTIONS, type WarehouseSection } from "../_components/warehouseRules";
 
@@ -63,7 +63,7 @@ export function WarehouseShipmentContent({ section }: { section: WarehouseSectio
             </Link>
           </div>
         </div>
-        <WarehouseTab shipment={shipment} />
+        <ShipmentWarehouseTab shipment={shipment} />
       </div>
     </div>
   );

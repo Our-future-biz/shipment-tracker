@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Button, InputNumber } from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
-import { SavedMeanwhile } from "@/app/warehouse-concept/_components/shipmentPart/JobExtras";
+import { SavedMeanwhile } from "./SavedMeanwhile";
 import { Card } from "../tabs/shared";
 import { EMPTY_LINE, LINE_FIELDS, fieldInvalid, lineCbm, lineInvalid, linesTotals, parseLines, toNum, type LineField } from "../../_lib/cargoCompare";
 import type { JobDraft } from "./useJobDraft";

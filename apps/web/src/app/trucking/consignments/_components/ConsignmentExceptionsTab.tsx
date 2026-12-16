@@ -8,7 +8,7 @@ import type { DeliveryException } from "@/hooks/useTruckingControl";
 import { fetchTruckingDocument, type ConsignmentDetail } from "@/hooks/useTruckingConsignments";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { businessDateTime } from "@/lib/date";
-import { remeasurementHref } from "@/app/warehouse-concept/_components/remeasurementLinks";
+import { remeasurementHref } from "@/lib/warehouseLinks";
 import { btnDefault, btnPrimary } from "@/components/buttons";
 import { SectionCard } from "@/components/SectionCard";
 import { CARD, EMPTY, HINT, LINK, TD, TH } from "@/styles/ui";

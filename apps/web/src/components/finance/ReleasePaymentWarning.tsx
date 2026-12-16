@@ -317,7 +317,7 @@ export function AskManagerToRelease({
             <>
               {" · "}
               <Link href={releaseHref} className={LINK}>
-                Release it from Stock
+                Release it in Warehouse
               </Link>
             </>
           )}

@@ -1,22 +1,24 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Input, Button, Popconfirm, Select, Space } from "antd";
+import { Alert, Input, Button, Popconfirm, Select, Space, Spin } from "antd";
 import { DeleteOutlined } from "@ant-design/icons";
 import type { Messages } from "@/lib/toast";
 import { useGeneratePickupPin, useWarehouseSection } from "@/hooks/useWarehouseConceptSection";
-import { APIError } from "@/lib/api/client";
+import { useJobPosition } from "@/hooks/useJobPosition";
+import { useImportShipments } from "@/hooks/useWarehouse";
+import { apiErrorMessage } from "@/lib/api";
 import { formatDateTime } from "@/lib/date";
 import { splitPickupRows, type PickupRowData } from "@/lib/tripSource";
 import { TripMarker } from "@/components/TripMarker";
 import { useListKeys } from "@/hooks/useListKeys";
 import { Badge } from "@/components/Badge";
-import { EMPTY, KPI_VALUE, LABEL_TEXT, REF, TH } from "@/styles/ui";
-import { SaveStatus } from "./JobExtras";
+import { EMPTY, EMPTY_STATE, HINT, KPI_VALUE, LABEL_TEXT, REF, TH } from "@/styles/ui";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useWarehouseSettings } from "@/hooks/useWarehouseSettings";
-import { pickupAdvice } from "@/app/warehouse-concept/_lib/pickupAdvice";
-import { PIN_BY_OPERATIONS, mayMakePin, pinControl } from "@/app/warehouse-concept/_lib/pickupPin";
+import { pickupAdvice } from "./pickupAdvice";
+import { PIN_BY_OPERATIONS, mayMakePin, pinControl } from "./pickupPin";
+import { bringInOutcome, mayBringIn, NOT_BROUGHT_IN, PICKUP_NOT_SET_UP } from "./bringIn";
 
 // The PIN and its fields are written by the server only; this page sends the rows. The server
 // keeps the PIN hidden: it is shown once, in the answer to "Generate PIN", and afterwards only
@@ -44,6 +46,7 @@ const COLLECTION_OPTIONS = [
 const MAX_PIN_TRIES = 3;
 
 const emptyRow = () => ({ haulier: "", licensePlate: "", driver: "" });
+const FIELD_NAMES = { haulier: "Haulier", licensePlate: "License Plate", driver: "Driver" } as const;
 
 /** The stored rows split into the ones a Trucking trip filled and the ones people typed. */
 function storedRows(sectionData: unknown): { tripRows: PickupRowData[]; ownRows: Record<string, string>[] } {
@@ -58,7 +61,74 @@ function storedRows(sectionData: unknown): { tripRows: PickupRowData[]; ownRows:
   }
 }
 
-export function PickupSection({ ownerId, messageApi, readOnly = false, reference = "" }: { ownerId: string; messageApi: Messages; readOnly?: boolean; /** The job's number, named in the pick-up advice. */ reference?: string }) {
+/**
+ * The job's Warehouse tab → Pick-up. A job in the warehouse (a live position) has Warehouse's pick-up: the
+ * PIN its gate checks, who collects (the customer's "Ready for pick-up") and the trucks. A job not brought
+ * in yet has none: the office roles may bring it in from here, as from Warehouse's Due in list.
+ */
+export function PickupPart({ shipmentId, messageApi, reference }: { shipmentId: string; messageApi: Messages; /** The job's number, named in the pick-up advice. */ reference: string }) {
+  const job = useJobPosition(shipmentId);
+  if (job.isLoading) {
+    return (
+      <div className="flex justify-center py-8">
+        <Spin />
+      </div>
+    );
+  }
+  // Not read: nothing is said of the pick-up, never "not in the warehouse".
+  if (job.isError) return <Alert type="error" showIcon message="Could not check whether this job is in the warehouse — reload the page." />;
+  if (!job.position) return <NotBroughtIn shipmentId={shipmentId} messageApi={messageApi} />;
+  return (
+    <div className="flex flex-col gap-5">
+      <div className={HINT}>
+        {/* Worded for both directions: the gate checks the PIN only when import cargo is collected (mock council S10-6). */}
+        This job is warehouse position <span className={`${REF} text-slate-900`}>{job.position.taskId}</span>. When import cargo is collected, the gate
+        checks the pick-up and PIN entered here before it releases the cargo. The server makes the PIN (six digits) and shows it once — give it to the haulier.
+      </div>
+      <PickupSection ownerId={shipmentId} messageApi={messageApi} reference={reference} />
+    </div>
+  );
+}
+
+// A job not in the warehouse yet: no pick-up until it is brought in (an expected position before the cargo arrives).
+function NotBroughtIn({ shipmentId, messageApi }: { shipmentId: string; messageApi: Messages }) {
+  const { user } = useAuth();
+  const importShipments = useImportShipments();
+  const [busy, setBusy] = useState(false);
+  // The positions are read again after it (the import's own refresh): the pick-up then shows here.
+  const bringIn = async () => {
+    setBusy(true);
+    try {
+      const told = bringInOutcome((await importShipments([shipmentId])).results.find((r) => r.shipmentId === shipmentId));
+      messageApi[told.level](told.text);
+    } catch (e) {
+      messageApi.error(`${NOT_BROUGHT_IN}: ${apiErrorMessage(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className={`${EMPTY_STATE} flex flex-col items-center gap-3`}>
+      <span>{PICKUP_NOT_SET_UP}</span>
+      {mayBringIn(user?.role) && (
+        <Button type="primary" size="small" loading={busy} onClick={() => void bringIn()}>
+          Bring in
+        </Button>
+      )}
+    </div>
+  );
+}
+
+// Save state shown beside the rows: "Unsaved changes" while edited, "Saved HH:mm" after a save.
+function SaveStatus({ dirty, savedAt }: { dirty: boolean; savedAt: Date | null }) {
+  if (dirty) return <Badge tone="a">Unsaved changes</Badge>;
+  if (!savedAt) return null;
+  const hhmm = savedAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return <span className="text-[11px] text-emerald-600">Saved {hhmm}</span>;
+}
+
+// Warehouse's pick-up of a job in the warehouse: the PIN, who collects, and the trucks.
+function PickupSection({ ownerId, messageApi, reference }: { ownerId: string; messageApi: Messages; reference: string }) {
   const { data: sectionData, save, isSaving } = useWarehouseSection(ownerId, "pickup");
   const generate = useGeneratePickupPin(ownerId);
   // Operations make the PIN, and re-make it at any time (Owl Council 2, S8): a lost PIN used to wait
@@ -72,7 +142,7 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
   const pinSet = !!(section.pin || section.pinCreatedAt || shownPin);
   const pin = shownPin ?? section.pin ?? null;
   const locked = pinSet && (section.pinTries ?? 0) >= MAX_PIN_TRIES;
-  const control = pinControl({ pinSet, readOnly, mayMake });
+  const control = pinControl({ pinSet, mayMake });
   // Rows a Trucking trip filled ("From trip LCZ…") are read-only here and never sent back: the
   // server keeps them as stored. `rows` are the ones people type.
   // What is stored, read fresh on every refetch (Trucking fills trip rows meanwhile). The user's
@@ -103,7 +173,7 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
       setShownPin(res.pin || null);
       messageApi.success(locked ? "New PIN generated — give it to the haulier now (it is not shown again)" : "PIN generated — give it to the haulier now (it is not shown again)");
     } catch (e) {
-      messageApi.error(e instanceof APIError ? e.message : "Failed to generate the PIN");
+      messageApi.error(`Failed to generate the PIN: ${apiErrorMessage(e)}`);
     }
   };
 
@@ -119,8 +189,8 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
       setDraft(null);
       setSavedAt(new Date());
       messageApi.success("Saved");
-    } catch {
-      messageApi.error("Failed to save");
+    } catch (e) {
+      messageApi.error(`Failed to save: ${apiErrorMessage(e)}`);
     }
   };
   // Who collects is saved at once, with the rows as they stand on the page (the save takes both).
@@ -133,7 +203,7 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
       setSavedAt(new Date());
       messageApi.success(value === "customer" ? "Saved — the customer's tracking link says \"Ready for pick-up\" once the cargo is ready" : "Saved");
     } catch (e) {
-      messageApi.error(e instanceof APIError ? e.message : "Failed to save");
+      messageApi.error(`Failed to save: ${apiErrorMessage(e)}`);
     }
   };
 
@@ -171,7 +241,7 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
           )}
           {pinSet && !locked && <Badge tone="g">{pin ? "Set" : "Set — hidden"}</Badge>}
         </Space>
-        {pinSet && !pin && !readOnly && (
+        {pinSet && !pin && (
           <div className="text-[11px] text-slate-500 mt-1">
             {mayMake ? "The PIN is shown once. If it is lost, make a new one — the old one stops working." : "The PIN is shown once. If it is lost, operations make a new one."}
           </div>
@@ -192,7 +262,7 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
           className="!w-[280px]"
           value={byTrip ? "us" : collection}
           options={COLLECTION_OPTIONS}
-          disabled={readOnly || byTrip || isSaving}
+          disabled={byTrip || isSaving}
           onChange={(value) => void saveCollection(value)}
         />
         <div className="text-[11px] text-slate-500 mt-1">
@@ -208,13 +278,11 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
 
       <div className="flex justify-between mb-2">
         <strong className={LABEL_TEXT}>Pickup Details</strong>
-        {!readOnly && (
-          <Space size="small">
-            <SaveStatus dirty={dirty} savedAt={savedAt} />
-            <Button size="small" onClick={addRow}>+ Row</Button>
-            {dirty && <Button size="small" type="primary" onClick={handleSave} loading={isSaving}>Save</Button>}
-          </Space>
-        )}
+        <Space size="small">
+          <SaveStatus dirty={dirty} savedAt={savedAt} />
+          <Button size="small" onClick={addRow}>+ Row</Button>
+          {dirty && <Button size="small" type="primary" onClick={handleSave} loading={isSaving}>Save</Button>}
+        </Space>
       </div>
       <table className="w-full border-collapse text-[13px]">
         <thead>
@@ -245,18 +313,14 @@ export function PickupSection({ ownerId, messageApi, readOnly = false, reference
             <tr key={rowKeys.keys[idx]} className="border-b border-slate-100">
               {/* The PIN belongs to the pick-up, so every row carries it. */}
               <td className={`p-0.5 px-1.5 ${REF} text-indigo-600`}>{pin ?? ""}</td>
-              {["haulier", "licensePlate", "driver"].map((f) => (
+              {(["haulier", "licensePlate", "driver"] as const).map((f) => (
                 <td key={f} className="p-0.5">
-                  {readOnly ? (
-                    <span className={`block px-1.5 py-1 ${row[f] ? "text-slate-900" : EMPTY}`}>{row[f] || "—"}</span>
-                  ) : (
-                    <Input size="small" value={row[f] || ""} onChange={(e) => update(idx, f, e.target.value)} />
-                  )}
+                  <Input size="small" value={row[f] || ""} onChange={(e) => update(idx, f, e.target.value)} aria-label={`${FIELD_NAMES[f]} of row ${idx + 1}`} />
                 </td>
               ))}
               <td className="p-0.5">
-                {!readOnly && (rows.length > 1 || tripRows.length > 0) && (
-                  <Button type="text" size="small" danger icon={<DeleteOutlined className="text-[11px]" />} onClick={() => deleteRow(idx)} />
+                {(rows.length > 1 || tripRows.length > 0) && (
+                  <Button type="text" size="small" danger icon={<DeleteOutlined className="text-[11px]" />} aria-label={`Delete row ${idx + 1}`} onClick={() => deleteRow(idx)} />
                 )}
               </td>
             </tr>

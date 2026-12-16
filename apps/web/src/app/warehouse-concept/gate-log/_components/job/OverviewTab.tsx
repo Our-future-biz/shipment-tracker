@@ -46,7 +46,7 @@ import { StorageLine } from "@/app/warehouse-concept/_lib/storageText";
 import { conditionAndLocation, conditionNotGood } from "@/app/warehouse-concept/_lib/tallyCondition";
 import { CONTAINER_STATUS_TONE, KIND_LABEL, TALLY_LABEL, TALLY_TONE, containerKind } from "@/app/warehouse-concept/_lib/containerPlan";
 import { houseBoxSealShown } from "@/app/warehouse-concept/_lib/containerSeam";
-import { positionRemeasurementHref } from "@/app/warehouse-concept/_components/remeasurementLinks";
+import { positionRemeasurementHref } from "@/lib/warehouseLinks";
 import { ReweighSection, kgText } from "./ReweighSection";
 import { ChargesToBillCard } from "@/components/finance/ChargesToBillCard";
 import { CUSTOMS_FROM_SHIPMENT, customsFromShipment, isLooseImport, MIN_REASON, reweighMissing, type PinCheckResult } from "../../_lib/steps";

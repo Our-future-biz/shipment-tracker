@@ -15,7 +15,7 @@ import { inWarehouse } from "../../_lib/worklist";
 import { freeTimeSort, freeTimeText, freeTimeTone } from "../../_lib/storageText";
 import { Badge } from "../../gate-log/_lib/gate";
 import { isDomestic, isOutbound, leavesByRelease, waitingGates } from "../../gate-log/_lib/steps";
-import { positionRemeasurementHref } from "../remeasurementLinks";
+import { positionRemeasurementHref } from "@/lib/warehouseLinks";
 
 // Block G — when no position is open: the positions waiting for the warehouse here. Waiting for
 // remeasurement = cargo in the warehouse with no remeasured lines saved; waiting for release =

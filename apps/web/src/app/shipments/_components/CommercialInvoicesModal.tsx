@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { rowKey } from "@/app/shipments/_lib/rowKey";
+import { rowKey } from "@/lib/rowKey";
 import { AutoComplete, Button, Input, Modal } from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import type { ShipmentItem } from "@/hooks/useShipments";

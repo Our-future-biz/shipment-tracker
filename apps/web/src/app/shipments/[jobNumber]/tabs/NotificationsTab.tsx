@@ -8,7 +8,7 @@ import { apiFileUrl } from "@/lib/api";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import { customerToldWords, remeasureSettled, useShipmentAlerts, type RemeasureInformed } from "@/hooks/useShipmentAlerts";
-import { remeasurementHref } from "@/app/warehouse-concept/_components/remeasurementLinks";
+import { remeasurementHref } from "@/lib/warehouseLinks";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { formatDateTime } from "@/lib/date";
 import { BTN_GHOST, BTN_SM, HINT } from "@/styles/ui";
@@ -25,8 +25,8 @@ interface NotificationsTabProps {
 // (an approved one needs nothing, and is no alert), and the warehouse's Inform Operations whose
 // remeasured figures are more or less than the shipment's (one that matches is only its chat
 // message, under Notifications). Only the fact is told, newest first: a click leads to where the
-// whole of it is - Documents, Cargo Details with the Warehouse's remeasurement to accept, or
-// Warehouse Concept for a remeasurement of its own.
+// whole of it is - Documents, or Cargo Details with the warehouse's remeasurement to accept (and a
+// link to the job in Warehouse).
 // Beside them, Notifications: the shipment's chat messages.
 export function NotificationsTab({ shipment, onOpen }: NotificationsTabProps) {
   const { alerts: reviewed, remeasured, toTellId, isLoading, isError } = useShipmentAlerts(shipment.id);
@@ -96,10 +96,8 @@ const ALERT_LINK = `${ALERT_ROW} hover:bg-slate-50 border-0 bg-transparent curso
 const OPEN_IN = "shrink-0 flex items-center gap-1.5 text-[13px] font-semibold text-indigo-600";
 
 // One Inform Operations whose remeasured figures differ: by how much, from what to what, who told
-// and when. The Warehouse's opens Cargo Details, where its remeasurement can be accepted. Warehouse
-// Concept keeps its remeasured lines to itself (a prototype with its own database): Cargo Details
-// neither shows nor accepts them, so its alert leads to Warehouse Concept's Remeasurement for those
-// who see the concept modules, and for everyone else only says where the lines are.
+// and when. It opens Cargo Details, where the warehouse's remeasured lines (Warehouse's job section)
+// can be accepted, whichever warehouse screen told it; a link beside it opens the job in Warehouse.
 function RemeasuredAlert({ informed, toTellId, shipmentId, onOpen }: { informed: RemeasureInformed; toTellId: string | null; shipmentId: string; onOpen: () => void }) {
   const fromConcept = informed.source === "warehouseConcept";
   const against = informed.comparedWith === "declared" ? "declared" : "Cargo Details";
@@ -135,23 +133,22 @@ function RemeasuredAlert({ informed, toTellId, shipmentId, onOpen }: { informed:
     </>
   );
 
-  if (!fromConcept) {
-    return (
+  return (
+    <>
       <button type="button" onClick={onOpen} className={ALERT_LINK}>
         {content}
         <span className={OPEN_IN}>
           Open in Cargo Details <RightOutlined className="text-[10px]" />
         </span>
       </button>
-    );
-  }
-  return (
-    <Link href={remeasurementHref(shipmentId)} className={`${ALERT_LINK} no-underline`}>
-      {content}
-      <span className={OPEN_IN}>
-        Open in Warehouse Concept <RightOutlined className="text-[10px]" />
-      </span>
-    </Link>
+      <div className="flex justify-end px-3 pb-2">
+        <Link href={remeasurementHref(shipmentId)} className="no-underline">
+          <span className={`${OPEN_IN} hover:text-indigo-700`}>
+            Open in Warehouse <RightOutlined className="text-[10px]" />
+          </span>
+        </Link>
+      </div>
+    </>
   );
 }
 

@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Spin } from "antd";
-import { remeasurementHref } from "@/app/warehouse-concept/_components/remeasurementLinks";
+import { remeasurementHref } from "@/lib/warehouseLinks";
 
 // A shipment's warehouse part now lives in Warehouse → Remeasurement / Release; older links
 // land here and are sent on.

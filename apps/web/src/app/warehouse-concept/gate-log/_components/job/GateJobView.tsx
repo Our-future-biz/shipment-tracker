@@ -15,7 +15,7 @@ import { ConfirmModal } from "@/components/ConfirmModal";
 import type { controllers } from "@/lib/api/client";
 import { TERMS } from "@/app/warehouse-concept/_lib/glossary";
 import { useUrlParam } from "@/hooks/useUrlParam";
-import { positionRemeasurementHref } from "@/app/warehouse-concept/_components/remeasurementLinks";
+import { positionRemeasurementHref } from "@/lib/warehouseLinks";
 import { freeTimeText, storageHint } from "@/app/warehouse-concept/_lib/storageText";
 import { CustomsDeadlineChip } from "@/app/warehouse-concept/_lib/customsDeadline";
 import { movementCustomsClock } from "@/app/warehouse-concept/_lib/customsClock";

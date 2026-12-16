@@ -515,9 +515,7 @@ export const isOwnReleaseRequest = (r: Pick<ReleaseRequestFacts, "requestedById"
 /**
  * Where a request leads - an answer under the bell, a row of the Approvals tab: the job. Its Details show where
  * both releases stand (the House BoL Release row, with Warehouse Released's request under it); the shipment's
- * Warehouse tab shows neither. Warehouse Released itself is set from Warehouse → Stock (WAREHOUSE_RELEASE_HREF).
+ * Warehouse tab shows neither. Warehouse Released itself is set by the warehouse's release of the job
+ * (lib/warehouseLinks warehouseReleaseHref).
  */
 export const releaseRequestHref = (r: { shipmentId: string }): string => `/shipments/${r.shipmentId}`;
-
-/** Where the cargo is released from the warehouse: Stock → release to a truck. */
-export const WAREHOUSE_RELEASE_HREF = "/warehouse/stock";

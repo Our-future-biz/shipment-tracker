@@ -12,12 +12,11 @@ export const PIN_BY_OPERATIONS = "Operations make the PIN";
  * - "generate": no PIN yet, the user may make it → Generate PIN
  * - "remake": a PIN is set, the user may make it → New PIN
  * - "askOperations": no PIN yet, the user may not make it → the hint PIN_BY_OPERATIONS
- * - "none": read only, or a PIN is set and the user may not make it
+ * - "none": a PIN is set and the user may not make it
  */
 export type PinControl = "generate" | "remake" | "askOperations" | "none";
 
-export function pinControl({ pinSet, readOnly, mayMake }: { pinSet: boolean; readOnly: boolean; mayMake: boolean }): PinControl {
-  if (readOnly) return "none";
+export function pinControl({ pinSet, mayMake }: { pinSet: boolean; mayMake: boolean }): PinControl {
   if (!mayMake) return pinSet ? "none" : "askOperations";
   return pinSet ? "remake" : "generate";
 }

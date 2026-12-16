@@ -1,5 +1,4 @@
 import type { DeclaredFigures } from "@/lib/cargo";
-import { freightKindOf } from "../../_components/taskDefinitions";
 import type { CargoFigures } from "./RemeasureCompare";
 
 // The Colli, weight and volume of the shipment's own House B/L, as Document Reading read it (owner's answer
@@ -40,21 +39,6 @@ export function readHouseBlFigures(json: string | undefined, houseBol: string | 
   } catch {
     return null;
   }
-}
-
-/**
- * Whether a job's Cargo Details lines are held against its House B/L's figures (owner's answer 22 Nov): only on a
- * sea Consolidation with containers, whose container is the master's box, its figures the whole box's. A road
- * consolidation (Trucking's LTL jobs, roadJob.service), an air one or a sea one with no container has no
- * master's box: its lines are checked as before - its container's figures, or its own Colli, Total Weight and
- * Total Volume (review of system-23). The load type read in any case, as the server reads it (jobNumber same()),
- * how the job travels as everywhere on the page (freightKindOf); `containers`: the job's saved containers.
- */
-export function heldToHouseBl(
-  s: { loadType?: string | null; tradeDirection?: string | null; freightMode?: string | null; department?: string | null },
-  containers: number,
-): boolean {
-  return (s.loadType ?? "").trim().toLowerCase() === "consolidation" && freightKindOf(s.tradeDirection, s.freightMode, s.department) === "sea" && containers > 0;
 }
 
 /**

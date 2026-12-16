@@ -31,12 +31,7 @@ export const useWarehouse = () => {
     onSuccess: () => void invalidateAfterGateEvent(queryClient),
   });
 
-  // Several shipments in one request; one result per shipment (created / already / failed). Each
-  // new position brings a gate record, which the stock, sections and cockpit count.
-  const importMutation = useMutation({
-    mutationFn: (shipmentIds: string[]) => api.warehouseConcept.warehouseImport({ shipmentIds }),
-    onSettled: () => void invalidateAfterGateEvent(queryClient),
-  });
+  const importShipments = useImportShipments();
 
   return {
     tasks: query.data?.tasks ?? [],
@@ -46,9 +41,23 @@ export const useWarehouse = () => {
     createTask: createMutation.mutateAsync,
     updateTask: updateMutation.mutateAsync,
     deleteTask: deleteMutation.mutateAsync,
-    importShipments: importMutation.mutateAsync,
+    importShipments,
     isCreating: createMutation.isPending,
   };
+};
+
+/**
+ * Brings shipments into the warehouse: several in one request, one result per shipment (created / already /
+ * failed). Each new position brings a gate record, which the stock, sections and cockpit count. On its own, so
+ * a page that only brings a job in (the job's Warehouse tab → Pick-up) does not read every position.
+ */
+export const useImportShipments = () => {
+  const queryClient = useQueryClient();
+  const importMutation = useMutation({
+    mutationFn: (shipmentIds: string[]) => api.warehouseConcept.warehouseImport({ shipmentIds }),
+    onSettled: () => void invalidateAfterGateEvent(queryClient),
+  });
+  return importMutation.mutateAsync;
 };
 
 /** Shipments to copy a new position from (job search, debounced by the caller). */

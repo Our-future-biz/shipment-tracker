@@ -44,7 +44,7 @@ import { SectionCard } from "@/components/SectionCard";
 import { BTN, BTN_PRIMARY, CARD, CARD_BAR, CARD_ICON, CARD_TITLE, HINT, LABEL_TEXT, LINK, REF } from "@/styles/ui";
 import { FieldReviewTable } from "./FieldReviewTable";
 import { HouseBolMatchCard } from "./HouseBolMatchCard";
-import { readHouseBlFigures } from "@/app/shipments/[jobNumber]/tabs/warehouse/houseBlFigures";
+import { readHouseBlFigures } from "@/components/warehouse/houseBlFigures";
 import {
   BL_FIGURES,
   HOUSE_BOL,

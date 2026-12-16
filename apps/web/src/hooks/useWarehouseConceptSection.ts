@@ -20,6 +20,12 @@ export class SectionConflictError extends Error {
 
 export const SECTION_CONFLICT_TEXT = "Someone else saved this meanwhile — their version is shown, choose which to keep";
 
+/** Error text for a failed section save: a conflict asks to choose and save again, any other failure says the server's reason. */
+export function sectionSaveError(e: unknown, fallback = "Failed to save"): string {
+  if (e instanceof SectionConflictError) return SECTION_CONFLICT_TEXT;
+  return e instanceof APIError ? e.message : fallback;
+}
+
 export function useWarehouseSection(shipmentId: string, section: string) {
   const queryClient = useQueryClient();
   const key = sectionKeys.ofShipment(shipmentId, section);
@@ -33,7 +39,11 @@ export function useWarehouseSection(shipmentId: string, section: string) {
   // Whole-section save: Pick-up only (the server keeps its PIN fields).
   const mutation = useMutation({
     mutationFn: (data: unknown) => api.warehouseConcept.warehouseSectionUpsert(shipmentId, section, { data }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: key });
+      // Its plates are the shipment's Plate number and a column of the shipment grids.
+      if (section === "pickup") void queryClient.invalidateQueries({ queryKey: ["shipments"] });
+    },
   });
 
   // Field-by-field save (Shipment Details): only the listed keys are written, each only if it
@@ -69,6 +79,8 @@ export function useWarehouseSection(shipmentId: string, section: string) {
     data: (item?.data as unknown) ?? null,
     version: item?.version ?? 0,
     isLoading: query.isLoading,
+    /** The section could not be read: an empty `data` then says nothing about what it holds. */
+    isError: query.isError,
     save: mutation.mutateAsync,
     saveKeys: patch.mutateAsync,
     informOperations: inform.mutateAsync,

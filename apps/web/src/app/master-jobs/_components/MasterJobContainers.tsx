@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { rowKey } from "@/app/shipments/_lib/rowKey";
+import { rowKey } from "@/lib/rowKey";
 import { Button, Input, Select, Tooltip, type InputRef } from "antd";
 import { useMessages } from "@/lib/toast";
 import { apiErrorMessage } from "@/lib/api";
 import { ContainerOutlined, PlusOutlined, WarningOutlined } from "@ant-design/icons";
-import { RowActionsMenu } from "@/app/shipments/_components/RowActionsMenu";
+import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { CHECK_DIGIT_HINT, CONTAINER_NUMBER_HINT, containerType, containerTypeOptions } from "@/lib/cargo";
 import { containerCheckDigitOk, containerNumberInput, isValidContainerNumber, normalizeContainerNumber } from "@/lib/container";
 import type { MasterJobContainerLine, MasterJobShipmentItem } from "@/hooks/useMasterJobs";

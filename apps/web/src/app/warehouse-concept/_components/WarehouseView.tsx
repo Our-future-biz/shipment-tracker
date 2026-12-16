@@ -43,7 +43,7 @@ import { DueInList } from "./DueInList";
 import { ImportOutcomeTag, ShipmentImportPicker, type ImportMode } from "./ShipmentImportPicker";
 import { RemeasurementTab } from "./tabs/RemeasurementTab";
 import { SettingsLink } from "../settings/_components/SettingsLink";
-import { positionRemeasurementHref } from "./remeasurementLinks";
+import { positionRemeasurementHref } from "@/lib/warehouseLinks";
 import { reportBulk, runBulk } from "./tabs/shared";
 import { LifecycleChip } from "./LifecycleStrip";
 import { LIFECYCLE_VALUES, lifecycleText, stageOrder } from "../_lib/lifecycle";
@@ -616,6 +616,8 @@ export const WarehouseView = () => {
                 const params = new URLSearchParams(searchParams.toString());
                 params.delete("shipment");
                 params.delete("position");
+                // The shipment's Warehouse tab keeps its sub-tab in the URL too.
+                params.delete("sub");
                 router.replace(`${pathname}?${params.toString()}`, { scroll: false });
               }}
             />

@@ -1,14 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { rowKey } from "@/app/shipments/_lib/rowKey";
+import { rowKey } from "@/lib/rowKey";
 import { Input, Button, AutoComplete, Select, Checkbox, Tooltip } from "antd";
 import { CargoDimensionAdrFields } from "./CargoDimensionAdrFields";
 import { CheckPill, CHECK_PILL_CLASS, type CheckAgainst } from "@/app/shipments/_components/CargoCheck";
-import { heldToHouseBl, houseBlDeclaredFigures, readHouseBlFigures } from "./warehouse/houseBlFigures";
+import { houseBlDeclaredFigures, readHouseBlFigures } from "@/components/warehouse/houseBlFigures";
+import { heldToHouseBl } from "./heldToHouseBl";
 import { ContainerTabs } from "@/app/shipments/_components/ContainerTabs";
 import { PlusOutlined } from "@ant-design/icons";
-import { RowActionsMenu } from "@/app/shipments/_components/RowActionsMenu";
+import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { LoadingPlansCard } from "@/components/LoadingPlansCard";
 import { SectionCard } from "@/components/SectionCard";

@@ -33,7 +33,7 @@ import {
   documentTypeLabel,
 } from "@/lib/documentTypes";
 import { CARD } from "../_components/detailStyles";
-import { RowActionsMenu } from "../../_components/RowActionsMenu";
+import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { Pill } from "@/components/Pill";
 import { CountChip } from "@/components/SectionCard";

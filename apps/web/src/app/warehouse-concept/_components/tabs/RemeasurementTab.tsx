@@ -6,10 +6,9 @@ import { Alert, Spin } from "antd";
 import { useToast } from "@/lib/toast";
 import { useWarehouse } from "@/hooks/useWarehouse";
 import { useGateLog, useGateMovement, useGateMovementByTask } from "@/hooks/useGateLog";
-import { usePositionSection, type SentWhat } from "@/hooks/useWarehouseConceptSection";
+import { sectionSaveError, usePositionSection, type SentWhat } from "@/hooks/useWarehouseConceptSection";
 import type { interfaces } from "@/lib/api/client";
-import { WarehouseTab } from "@/app/warehouse-concept/_components/shipmentPart/WarehouseTab";
-import { sectionSaveError } from "@/app/warehouse-concept/_components/shipmentPart/JobExtras";
+import { ShipmentWarehouseTab } from "@/components/warehouse/ShipmentWarehouseTab";
 import { errorMessage } from "../../gate-log/_lib/gate";
 import { linesTotals, parseLines } from "../../_lib/cargoCompare";
 import { useUnsavedGuard } from "../../_lib/useUnsavedGuard";
@@ -220,15 +219,15 @@ function ShipmentOnlyPart({ shipmentId, onBack }: { shipmentId: string; onBack: 
         showIcon
         message={
           <span className="text-xs">
-            This shipment is not a warehouse position. Import it in{" "}
+            This shipment is not a warehouse position. Bring it in (Pick-up below, or{" "}
             <Link href="/warehouse-concept" className={LINK}>
               Positions → Create new
-            </Link>{" "}
-            to get the gate figures, exceptions and release here. Its pick-up and PIN are then made on the job&apos;s Warehouse tab → Pick-up.
+            </Link>
+            ) to get the gate figures, exceptions and release here. Its pick-up and PIN are then made on the job&apos;s Warehouse tab → Pick-up.
           </span>
         }
       />
-      <WarehouseTab shipment={shipment} />
+      <ShipmentWarehouseTab shipment={shipment} />
     </div>
   );
 }

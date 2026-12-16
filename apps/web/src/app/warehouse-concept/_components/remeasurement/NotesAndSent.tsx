@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { Button, Input, Modal } from "antd";
 import { MailOutlined } from "@ant-design/icons";
-import { SavedMeanwhile } from "@/app/warehouse-concept/_components/shipmentPart/JobExtras";
+import { SavedMeanwhile } from "./SavedMeanwhile";
 import type { SentWhat } from "@/hooks/useWarehouseConceptSection";
 import { formatDateTime } from "@/lib/date";
 import type { GateMovement } from "@/hooks/useGateLog";

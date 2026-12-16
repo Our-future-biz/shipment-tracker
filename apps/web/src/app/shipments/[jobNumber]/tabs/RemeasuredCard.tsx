@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Tooltip } from "antd";
 import { CheckCircleFilled, WarningOutlined } from "@ant-design/icons";
 import type { ShipmentItem } from "@/hooks/useShipments";
-import { SectionChangedError, useWarehouseSection } from "@/hooks/useWarehouseSection";
+import { SectionConflictError, useWarehouseSection } from "@/hooks/useWarehouseConceptSection";
 import { useRemeasureAcceptance } from "@/hooks/useRemeasureAcceptance";
 import { useMessages } from "@/lib/toast";
 import { apiErrorMessage } from "@/lib/api";
@@ -12,8 +12,8 @@ import { formatDateTime } from "@/lib/date";
 import { SectionCard } from "@/components/SectionCard";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { BTN_BAR_PRIMARY, HINT } from "@/styles/ui";
-import { TD_CELL, TH_CELL, TOTAL_CELL, rowLine } from "./warehouse/warehouseUi";
-import { RemeasureCompare, noFigures } from "./warehouse/RemeasureCompare";
+import { TD_CELL, TH_CELL, TOTAL_CELL, rowLine } from "@/components/warehouse/warehouseUi";
+import { RemeasureCompare, noFigures } from "@/components/warehouse/RemeasureCompare";
 import {
   ALREADY_ACCEPTED,
   alreadyAccepted,
@@ -24,11 +24,11 @@ import {
   remeasuredFigures,
   shipmentCargoFigures,
   unmeasuredReason,
-} from "./warehouse/remeasuredLines";
+} from "@/components/warehouse/remeasuredLines";
 
 // Cargo Details' view of the warehouse's remeasurement (owner decision, 18 Nov 2026): the lines the
-// warehouse saved (Warehouse → Shipment Details → Dimensions / Remeasurement), read-only, against
-// the dimension lines here, with the same Compared table. Accepting it is never automatic: who may
+// warehouse saved in Warehouse's job section (the job's Warehouse tab, or Warehouse → Remeasurement /
+// Release), read-only, against the dimension lines here, with the same Compared table. Accepting it is never automatic: who may
 // change the shipment's details clicks "Accept remeasurement", and since 22 Nov (owner's answer) that
 // only records it here - Cargo Details' lines, the shipment's Colli, Total Weight and Total Volume and
 // its container stay as they are; Alerts, Shipments → Managers and Costs Breakdown take the acceptance
@@ -74,7 +74,7 @@ export function RemeasuredCard({ shipment, readOnly }: { shipment: ShipmentItem;
       messageApi.success("Remeasurement accepted: recorded here, Cargo Details stays as it is");
     } catch (e) {
       setAsking(false);
-      messageApi.error(e instanceof SectionChangedError ? e.message : `Not accepted: ${apiErrorMessage(e)}`);
+      messageApi.error(e instanceof SectionConflictError ? e.message : `Not accepted: ${apiErrorMessage(e)}`);
     }
   };
 

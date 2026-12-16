@@ -15,7 +15,7 @@ import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
 import { Pill } from "@/components/Pill";
 import { ADD_BTN, CARD, CARD_BAR, CARD_ICON, CARD_TITLE, EMPTY, HINT, LINK, TD, TH } from "@/styles/ui";
 import { noticeWords } from "./tracking/trackingText";
-import { RowActionsMenu } from "@/app/shipments/_components/RowActionsMenu";
+import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { ClaimFormModal, type ClaimValues } from "./ClaimFormModal";
 import { claimAmountText, claimDeadlines, claimStatusOf, deadlineFromText, figureText, truckingDecisionLocked, type Claim } from "./claimValues";

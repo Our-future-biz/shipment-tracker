@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useMemo } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { replaceSearchParams } from "@/lib/urlParams";
-import { WAREHOUSE_SUB_PARAM, warehouseSubTabOf } from "./warehouse/subTab";
+import { WAREHOUSE_SUB_PARAM, warehouseSubTabOf } from "./subTab";
 import { Input, Button, Modal, Tooltip } from "antd";
 import { useMessages, type Messages } from "@/lib/toast";
 import { CheckCircleFilled, PlusOutlined, WarningOutlined } from "@ant-design/icons";
@@ -12,23 +12,23 @@ import type { interfaces } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
 import { NOT_STACKABLE, STACKABLE, adrUnText, dimensionLineVolume, dimensionTotals, hasAdr, isDangerousShipment, numberInput, shipmentStackability } from "@/lib/cargo";
-import { SectionChangedError, useWarehouseSection } from "@/hooks/useWarehouseSection";
+import { SectionConflictError, useWarehouseSection } from "@/hooks/useWarehouseConceptSection";
 import { useRemeasureAcceptance } from "@/hooks/useRemeasureAcceptance";
 import { apiErrorMessage } from "@/lib/api";
 import { informedText } from "@/lib/informOperations";
 import { SectionCard as Card, PillTabs } from "@/components/SectionCard";
+import { InfoRow } from "@/components/InfoRow";
 import { Pill } from "@/components/Pill";
-import { ADD_BTN, BTN_BAR, HINT, TD, TH } from "@/styles/ui";
-import { COLS2, EMPTY, LABEL, ROW, VALUE } from "../_components/detailStyles";
-import { RowActionsMenu } from "@/app/shipments/_components/RowActionsMenu";
+import { ADD_BTN, BTN_BAR, EMPTY, HINT, TD, TH } from "@/styles/ui";
+import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { ConfirmModal } from "@/components/ConfirmModal";
-import { rowKey } from "@/app/shipments/_lib/rowKey";
-import { TD_CELL, TH_CELL, TOTAL_CELL, rowLine } from "./warehouse/warehouseUi";
-import { PickupSection } from "./warehouse/PickupSection";
-import { JobNotes, ActionPushButtons } from "./warehouse/JobExtras";
-import { RemeasureCompare, noFigures } from "./warehouse/RemeasureCompare";
-import { remeasureBar, roundedFigures, shipmentCargoFigures, tidyNumber } from "./warehouse/remeasuredLines";
-import { readHouseBlFigures } from "./warehouse/houseBlFigures";
+import { rowKey } from "@/lib/rowKey";
+import { TD_CELL, TH_CELL, TOTAL_CELL, rowLine } from "./warehouseUi";
+import { PickupPart } from "./PickupPart";
+import { JobNotes, SentMarks } from "./JobExtras";
+import { RemeasureCompare, noFigures } from "./RemeasureCompare";
+import { remeasureBar, roundedFigures, shipmentCargoFigures, tidyNumber } from "./remeasuredLines";
+import { readHouseBlFigures } from "./houseBlFigures";
 
 interface JobSectionData {
   inform_operations_sent?: string;
@@ -49,14 +49,9 @@ function computeWM(weightTons?: string | null, volumeCbm?: string | null): strin
   return Math.max(w, v).toFixed(3);
 }
 
-// Label/value row, the same shape the detail cards use (detailStyles).
+// Label/value row: the app's InfoRow, the same shape the detail cards use.
 function Row({ label, value }: { label: string; value?: string | null }) {
-  return (
-    <div className={ROW}>
-      <span className={LABEL}>{label}</span>
-      <span className={value ? VALUE : `flex-1 min-w-0 ${EMPTY}`}>{value || "—"}</span>
-    </div>
-  );
+  return <InfoRow label={label}>{value}</InfoRow>;
 }
 
 const SUB_TABS = [
@@ -64,7 +59,13 @@ const SUB_TABS = [
   { key: "pickup", label: "Pick-up" },
 ];
 
-export function WarehouseTab({ shipment }: { shipment: ShipmentItem }) {
+/**
+ * A shipment's Warehouse tab - its Shipment Details (the warehouse's notes, remeasured lines and sent marks,
+ * kept in Warehouse's job section) and its Pick-up - on the shipment page and in Warehouse → Remeasurement /
+ * Release for a shipment that is no position. Warehouse's section is its position's for a job in the
+ * warehouse, else the shipment's own row (the server picks), so it works before the job is brought in.
+ */
+export function ShipmentWarehouseTab({ shipment }: { shipment: ShipmentItem }) {
   // A link may open the Pick-up straight away (`sub=pickup`, mock council S10-5); a click keeps the
   // URL in step, so a reload stays where the user is.
   const pathname = usePathname();
@@ -93,7 +94,7 @@ export function WarehouseTab({ shipment }: { shipment: ShipmentItem }) {
         <>
           {/* The rows of the shipment's own detail cards */}
           <Card title="Shipment details" extra={<ShipmentBadges shipment={shipment} />} bodyClassName="px-4 py-1.5">
-            <div className={COLS2}>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 2xl:gap-x-10">
               <div>
                 <Row label="Container #" value={shipment.containerNumber} />
                 <Row label="Colli" value={shipment.pcs} />
@@ -115,14 +116,14 @@ export function WarehouseTab({ shipment }: { shipment: ShipmentItem }) {
           <DimensionsEditor shipment={shipment} messageApi={messageApi} />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
             <JobNotes ownerId={shipment.id} messageApi={messageApi} />
-            <ActionPushButtons ownerId={shipment.id} messageApi={messageApi} />
+            <SentMarks ownerId={shipment.id} messageApi={messageApi} />
           </div>
         </>
       )}
 
       {subTab === "pickup" && (
         <Card title="Pick-up">
-          <PickupSection ownerId={shipment.id} messageApi={messageApi} reference={shipment.jobNumber ?? ""} />
+          <PickupPart shipmentId={shipment.id} messageApi={messageApi} reference={shipment.jobNumber ?? ""} />
         </Card>
       )}
     </div>
@@ -197,10 +198,10 @@ function DangerousGoodsDialog({ shipment, open, onClose }: { shipment: ShipmentI
   );
 }
 
-// ─── Dimensions / Remeasurement Editor (shipment-specific) ──────
-// The warehouse's own remeasured lines, kept in its job section (remeasure_rows, the same
-// JSON as in Warehouse Concept) and compared with the shipment's cargo dimensions, which
-// stay as Cargo Details holds them: the difference is what the customer is told about.
+// ─── Dimensions / Remeasurement Editor ──────────────────────────
+// The warehouse's own remeasured lines, kept in Warehouse's job section (remeasure_rows, the
+// lines Cargo Details accepts) and compared with the shipment's cargo dimensions, which stay
+// as Cargo Details holds them: the difference is what the customer is told about.
 
 const DIM_FIELDS = ["pieces", "lengthCm", "widthCm", "heightCm", "weightPerPcKg"] as const;
 type DimField = (typeof DIM_FIELDS)[number];
@@ -286,8 +287,8 @@ function DimensionsEditor({ shipment, messageApi }: { shipment: ShipmentItem; me
         // nothing typed meanwhile: the saved lines show again
         if (serializeRows(rowsRef.current) === value) setDirty(false);
       } catch (e) {
-        if (e instanceof SectionChangedError) {
-          // Someone else saved the lines meanwhile: theirs show, as a note saved meanwhile does.
+        if (e instanceof SectionConflictError) {
+          // Someone else saved the lines meanwhile: theirs show (the hook has read them again), as a note saved meanwhile does.
           setFailed(false);
           setDirty(false);
           messageApi.warning("Someone else saved the remeasured lines meanwhile — theirs are shown; enter your changes again");
@@ -422,11 +423,11 @@ function DimensionsEditor({ shipment, messageApi }: { shipment: ShipmentItem; me
     if (informingRef.current || informBlocked) return;
     informingRef.current = true;
     try {
-      const { tagged } = await inform(informedAt ?? "");
+      const { tagged } = await inform("");
       const told = informedText(tagged);
       messageApi[told.level](told.text);
     } catch (e) {
-      messageApi.error(e instanceof SectionChangedError ? e.message : `Operations not informed: ${apiErrorMessage(e)}`);
+      messageApi.error(`Operations not informed: ${apiErrorMessage(e)}`);
     } finally {
       informingRef.current = false;
     }

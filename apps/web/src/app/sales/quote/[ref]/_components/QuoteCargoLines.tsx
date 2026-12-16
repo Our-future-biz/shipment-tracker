@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { Checkbox, InputNumber, Select } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
-import { RowActionsMenu } from "@/app/shipments/_components/RowActionsMenu";
+import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { useListKeys } from "@/hooks/useListKeys";

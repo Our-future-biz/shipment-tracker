@@ -3,7 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { APIError, ErrCode, type controllers, type interfaces } from "@/lib/api/client";
-import { SectionChangedError } from "@/hooks/useWarehouseSection";
+import { SectionConflictError } from "@/hooks/useWarehouseConceptSection";
+import { sectionKeys } from "@/hooks/warehouseKeys";
 import { remeasureInformedKey } from "@/lib/informOperations";
 
 export type RemeasureAcceptance = interfaces.RemeasureAcceptance;
@@ -37,10 +38,10 @@ export function useRemeasureAcceptance(shipmentId: string) {
         return await api.shipments.shipmentRemeasureAccept(shipmentId, { expected });
       } catch (e) {
         await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["warehouse-section", shipmentId] }),
+          queryClient.invalidateQueries({ queryKey: sectionKeys.ofShipment(shipmentId, "job") }),
           queryClient.invalidateQueries({ queryKey: ["shipments"] }),
         ]);
-        if (e instanceof APIError && e.code === ErrCode.Aborted) throw new SectionChangedError(e.message);
+        if (e instanceof APIError && e.code === ErrCode.Aborted) throw new SectionConflictError(e.message);
         throw e;
       }
     },
