@@ -65,8 +65,6 @@ export type StopVerdict = { refusal: string } | { override: ReleaseOverride | nu
 
 export const MIN_OVERRIDE_REASON = 3;
 export const PAYMENT_UNCHECKED = "Whether the job is paid could not be checked: try again in a moment";
-/** A write that set Warehouse Released from empty, made on a row that has changed in between: asked again. */
-export const RELEASE_CHANGED_MEANWHILE = "This shipment's Warehouse Released was changed meanwhile: open it again and retry";
 
 const WHAT: Record<ReleaseKind, string> = {
   house_bol: "The House BoL can't be released",

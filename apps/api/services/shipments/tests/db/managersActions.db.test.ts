@@ -445,9 +445,7 @@ describe("a release let through by an approved request (the shipment service's o
     const job = await newJob(companyId, { warehouseReceivedDate: "2026-11-10" });
     const requestId = await approvedFor(companyId, job.id, "warehouse");
     for (const role of ["manager", "user"]) {
-      await expect(
-        shipmentService.update(job.id, companyId, { warehouseReleasedDate: "2026-11-17" }, USER, role, undefined, undefined, { paymentOverrideReason: "Customer sent the payment proof" }),
-      ).rejects.toMatchObject({ code: "failed_precondition", message: WAREHOUSE_DATES_BY_WAREHOUSE });
+      await expect(shipmentService.update(job.id, companyId, { warehouseReleasedDate: "2026-11-17" }, USER, role)).rejects.toMatchObject({ code: "failed_precondition", message: WAREHOUSE_DATES_BY_WAREHOUSE });
     }
     expect(await requestNow(requestId)).toMatchObject({ status: "approved", usedAt: null });
     expect((await jobNow(job.id)).warehouseReleasedDate).toBeNull();

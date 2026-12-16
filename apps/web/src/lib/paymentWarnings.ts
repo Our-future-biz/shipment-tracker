@@ -235,30 +235,6 @@ export function releaseStopNote(manager: boolean): string {
     : "This release is stopped for prepayment customers: a manager can release with a reason.";
 }
 
-// ── Warehouse Released set by hand (step 7): the same stop, on the field's own edit ──
-
-/** The field the prepayment stop guards when it is set by hand, in the grid or on the shipment's detail. */
-export const RELEASED_FIELD = "warehouseReleasedDate";
-
-/** The prepayment stop of an edit of Warehouse Released; null for any other field or any other refusal. */
-export const releasedEditStop = (fieldKey: string, err: unknown): ReleaseStop | null => (fieldKey === RELEASED_FIELD ? releaseStopOf(err) : null);
-
-/**
- * Where a stopped release goes when the edit cannot ask for a reason (the grid's inline cell): a user asks a manager
- * there (D16). Stock → release to truck only: the shipment's detail has no Warehouse Released field to release it
- * from (mock test S19-084 / S20-232; the owner parked adding one).
- */
-export const RELEASE_ELSEWHERE = "Release it from Stock → release to truck: there a manager gives a reason, and anyone else asks a manager to release it.";
-
-/**
- * The grid's error for a stopped Warehouse Released: the server's sentence, closed with a full stop when it has none
- * (it ends "(at least 3 characters)" - mock test retest S19-084), then where to release it.
- */
-export const releaseElsewhereText = (stop: ReleaseStop): string => {
-  const message = stop.message.trim();
-  return `${/[.!?]$/.test(message) || !message ? message : `${message}.`} ${RELEASE_ELSEWHERE}`.trim();
-};
-
 // ── "Ask a manager to release" (Council Outlay 11, D16): a user the stop refused asks, a manager decides ──
 //
 // Approving releases nothing: the approved request is a pass for that job and that release, good for 7 days and

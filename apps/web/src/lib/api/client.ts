@@ -14895,12 +14895,6 @@ export namespace controllers {
         quoteValidity?: string
         validityStatus?: string
         salesPerson?: string
-        /**
-         * A manager's reason (at least 3 characters) to set Warehouse Released, from empty, on a job on prepayment that is
-         * not paid - or whose payment could not be checked (lib/prepaymentStop). Recorded with the release; not stored on
-         * the shipment, and ignored by any other edit.
-         */
-        paymentOverrideReason?: string
     }
 
     export interface ShipmentUpdateResponse {

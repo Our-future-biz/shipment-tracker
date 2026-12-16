@@ -103,7 +103,7 @@ import { companyUsers, matchUser, requireUserEmail, userEmailOf, type CompanyUse
 import { PERSON_FIELDS, planPeopleNormalize, requireApprovedBy } from "../lib/people";
 import { assertTimes, clearStaleTimes } from "../lib/dateTimes";
 import { dropSharesOfLeftShipments } from "../lib/masterJobCosts";
-import { overrideLine, passOverride, prepaymentStop, RELEASE_CHANGED_MEANWHILE, setsWarehouseRelease, type PaymentCheck, type ReleaseKind, type ReleaseOverride } from "../lib/prepaymentStop";
+import { overrideLine, passOverride, prepaymentStop, setsWarehouseRelease, type PaymentCheck, type ReleaseKind, type ReleaseOverride } from "../lib/prepaymentStop";
 import { RELEASE_REQUEST_FIELD, WHAT_OF_KIND, approvedReason, closedLine, passDecidedSince, unusedLine } from "../lib/releaseRequest";
 import { shipmentReleaseOverrideRepository } from "../repositories/shipmentReleaseOverride.repository";
 import { shipmentReleaseRequestRepository } from "../repositories/shipmentReleaseRequest.repository";
@@ -223,10 +223,8 @@ export type ShipmentUpdateData = Partial<Omit<NewShipmentRecord, "customsPriorit
  */
 export type StillHolds = (current: ShipmentRecord) => void;
 
-/** What a release brings along to an update (the prepayment stop, lib/prepaymentStop). */
+/** What a release brings along to an update. */
 export interface ReleaseExtras {
-  /** A manager's reason to set Warehouse Released on a job on prepayment that is not paid. */
-  paymentOverrideReason?: string;
   /** The House BoL release's override, decided before the write (releaseHouseBol): recorded in its write turn. */
   houseBolOverride?: ReleaseOverride;
   /**
@@ -1640,6 +1638,10 @@ class ShipmentService {
     if (role !== undefined) {
       const byWarehouse = warehouseDatesRefusal(existing, shipmentData);
       if (byWarehouse) throw APIError.failedPrecondition(byWarehouse);
+      // A day sent back as it is stored is no change: it is not written, so no padded form or suffix reaches the column,
+      // the history or the Tracking facts.
+      delete shipmentData.warehouseReceivedDate;
+      delete shipmentData.warehouseReleasedDate;
     }
     if (shipmentData.shippingLine !== undefined) shipmentData.carrierCode = carrierCodeOf(shipmentData.shippingLine);
     clearStaleTimes(shipmentData, existing);
@@ -1785,32 +1787,14 @@ class ShipmentService {
     // gate the fields they keep (lib/shipmentPush); the app's own writes (theirs) owe nothing.
     const byPerson = role !== undefined || origin === "master_job";
 
-    // The prepayment stop (lib/prepaymentStop): a person's write that sets Warehouse Released from empty asks
-    // Invoicing whether the job is paid - only that write, so no other edit waits for it. A user is refused for a
-    // job on prepayment not paid; a manager's reason lets it through, recorded in the write's turn - and so does a
-    // release a manager approved on request (lib/releaseRequest), for whoever makes it. The app's own writes (no
-    // role: Trucking, the gate, Invoicing) are never stopped.
-    const releaseChecked = role !== undefined && setsWarehouseRelease(existing, shipmentData);
-    // A person does not release the cargo of a job that is (or this write makes) Cancelled Shipment (SHP-2326).
-    if (releaseChecked && isCancelledStatus("status" in shipmentData ? shipmentData.status : existing.status)) throw APIError.failedPrecondition(CANCELLED_RELEASE);
-    const releaseGate = role !== undefined && releaseChecked ? await this.releaseGate(id, companyId, "warehouse_released", role, extras.paymentOverrideReason) : null;
-    const releaseOverride = releaseGate?.override ?? null;
-    // Whether the turn looks at Warehouse Released again: a person's write of a date into it.
-    const watchesRelease = role !== undefined && !!(shipmentData.warehouseReleasedDate ?? "").trim();
-    const overrideBy = releaseOverride || extras.houseBolOverride ? await this.actorOf(userId) : "";
+    const overrideBy = extras.houseBolOverride ? await this.actorOf(userId) : "";
 
     let pushesOwed = false;
     const updated = await shipmentRepository.writeTurn(id, companyId, async (tx) => {
-      let setsRelease = false;
-      if (stillHolds || watchesRelease) {
+      if (stillHolds) {
         const current = await shipmentRepository.getInTurn(tx, id, companyId);
         if (!current) throw APIError.notFound("Shipment not found");
-        stillHolds?.(current);
-        // Decided on the row as it was read: one emptied in between would be released unasked - asked again instead.
-        setsRelease = watchesRelease && setsWarehouseRelease(current, shipmentData);
-        if (setsRelease && !releaseChecked) throw APIError.failedPrecondition(RELEASE_CHANGED_MEANWHILE);
-        // Checked again on the row as it is now, for a cancel landing meanwhile (as releaseHouseBol does).
-        if (setsRelease && isCancelledStatus("status" in shipmentData ? shipmentData.status : current.status)) throw APIError.failedPrecondition(CANCELLED_RELEASE);
+        stillHolds(current);
       }
       // The gate's day goes only over an empty day or one the gate wrote itself: a person's day set meanwhile stays
       // (the rest of the write - the plate - still goes). Checked here, under the shipment's write lock.
@@ -1848,10 +1832,6 @@ class ShipmentService {
       await this.writeTrackingFacts(tx, existing, shipmentData, userId, role !== undefined, origin);
       if (Object.keys(shipmentData).length === 0) return null;
       const saved = await shipmentRepository.updateForCompany(id, companyId, shipmentData, tx);
-      // A manager's release of an unpaid prepayment job is recorded with the release, or not at all.
-      if (saved && setsRelease && releaseOverride) await this.recordOverride(tx, saved, "warehouse_released", releaseOverride, userId, overrideBy);
-      // Released with the work not yet invoiced left unchecked (P10): said in the job's history, with the release.
-      if (saved && setsRelease && releaseGate?.uninvoicedUnchecked) await audit(PREPAYMENT_UNCHECKED_FIELD, null, PREPAYMENT_UNCHECKED_LINE);
       if (saved && extras.houseBolOverride) await this.recordOverride(tx, saved, "house_bol", extras.houseBolOverride, userId, overrideBy);
       // A request to a manager still waiting for a release this write makes - by whoever, the app too - has
       // nothing left to ask, and an approval of it nobody used must not let a later release through (a Warehouse
@@ -1860,7 +1840,7 @@ class ShipmentService {
       if (saved) {
         const released: ReleaseKind[] = [];
         if ((shipmentData.houseBolRelease ?? "").trim() && !(existing.houseBolRelease ?? "").trim()) released.push("house_bol");
-        if (role !== undefined ? setsRelease : setsWarehouseRelease(existing, shipmentData)) released.push("warehouse_released");
+        if (setsWarehouseRelease(existing, shipmentData)) released.push("warehouse_released");
         for (const kind of released) {
           const closed = await shipmentReleaseRequestRepository.closeUnused(tx, companyId, id, WHAT_OF_KIND[kind], new Date());
           if (closed.waiting) await audit(RELEASE_REQUEST_FIELD, null, closedLine(WHAT_OF_KIND[kind]));

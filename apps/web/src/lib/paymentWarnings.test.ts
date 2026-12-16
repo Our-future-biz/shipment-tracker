@@ -5,9 +5,6 @@ import {
   creditUnbilledLine,
   creditWarningLines,
   overrideReasonOk,
-  RELEASE_ELSEWHERE,
-  releasedEditStop,
-  releaseElsewhereText,
   releaseStopLikely,
   uninvoicedReleaseLine,
   releaseStopNote,
@@ -260,34 +257,6 @@ describe("the prepayment stop (step 7): told apart from other refusals", () => {
     expect(uninvoicedReleaseLine(check())).toBeNull();
     expect(releaseStopNote(false)).toBe("This release is stopped for prepayment customers: a manager can release with a reason.");
     expect(releaseStopNote(true)).toContain("as a manager you can release with a reason");
-  });
-});
-
-describe("Warehouse Released set by hand (step 7): the same stop on the field's edit", () => {
-  const unpaid =
-    "Warehouse Released can't be set: the job is on prepayment and not paid - an invoice is left to pay. As a manager you can release it all the same: give a reason (at least 3 characters)";
-  const err = (code: string, message: string) => Object.assign(new Error(message), { code });
-
-  it("is the stop only for Warehouse Released and only for the stop's refusal", () => {
-    expect(releasedEditStop("warehouseReleasedDate", err("failed_precondition", unpaid))).toEqual({ kind: "unpaid", message: unpaid });
-    expect(releasedEditStop("warehouseReceivedDate", err("failed_precondition", unpaid))).toBeNull();
-    expect(releasedEditStop("warehouseReleasedDate", err("failed_precondition", "changed meanwhile"))).toBeNull();
-    expect(releasedEditStop("warehouseReleasedDate", new TypeError("Failed to fetch"))).toBeNull();
-  });
-
-  it("tells the grid where a manager can give the reason, after the server's sentence", () => {
-    const text = releaseElsewhereText({ kind: "unpaid", message: unpaid });
-    expect(text.startsWith(unpaid)).toBe(true);
-    expect(text.endsWith(RELEASE_ELSEWHERE)).toBe(true);
-    // Not "or the shipment's detail": it has no Warehouse Released field (mock test S19-084 / S20-232).
-    expect(RELEASE_ELSEWHERE).toBe("Release it from Stock → release to truck: there a manager gives a reason, and anyone else asks a manager to release it.");
-  });
-
-  it("closes the server's sentence with a full stop before where to release it (retest S19-084)", () => {
-    const open = "As a manager you can release it all the same: give a reason (at least 3 characters)";
-    expect(releaseElsewhereText({ kind: "unpaid", message: open })).toBe(`${open}. ${RELEASE_ELSEWHERE}`);
-    expect(releaseElsewhereText({ kind: "unpaid", message: "Not paid." })).toBe(`Not paid. ${RELEASE_ELSEWHERE}`);
-    expect(releaseElsewhereText({ kind: "unpaid", message: "  " })).toBe(RELEASE_ELSEWHERE);
   });
 });
 

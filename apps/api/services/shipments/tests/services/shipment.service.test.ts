@@ -117,7 +117,7 @@ import { shipmentPushOutboxRepository } from "../../repositories/shipmentPushOut
 import { shipmentReleaseOverrideRepository } from "../../repositories/shipmentReleaseOverride.repository";
 import { shipmentCutoffDismissalRepository } from "../../repositories/shipmentCutoffDismissal.repository";
 import { shipmentReleaseRequestRepository } from "../../repositories/shipmentReleaseRequest.repository";
-import { PAYMENT_UNCHECKED, RELEASE_CHANGED_MEANWHILE } from "../../lib/prepaymentStop";
+import { PAYMENT_UNCHECKED } from "../../lib/prepaymentStop";
 
 const repository = vi.mocked(shipmentRepository);
 const links = vi.mocked(quoteLinksService);
@@ -2715,10 +2715,26 @@ describe("who may change a shipment's details", () => {
       expect(repository.updateForCompany).not.toHaveBeenCalled();
     });
 
-    it("accepts an update that sends the dates unchanged", async () => {
+    it("accepts an update that sends the dates unchanged, and writes neither them nor a history line or fact for them", async () => {
       atWarehouse(earlier, today);
-      await expect(asRole({ warehouseReceivedDate: earlier, warehouseReleasedDate: today }, "user")).resolves.toBeTruthy();
-      await expect(asRole({ warehouseReceivedDate: ` ${earlier}`, warehouseReleasedDate: `${today}T00:00:00.000Z` }, "manager")).resolves.toBeTruthy();
+      // Padded, ISO with a time, or with a suffix the date column would take for another day: all the stored day, none written.
+      const echoes = [
+        { warehouseReceivedDate: earlier, warehouseReleasedDate: today },
+        { warehouseReceivedDate: ` ${earlier}`, warehouseReleasedDate: `${today}T00:00:00.000Z` },
+        { warehouseReceivedDate: `${earlier} BC`, warehouseReleasedDate: `${today} BC` },
+      ];
+      for (const echo of echoes) {
+        vi.mocked(shipmentAuditRepository.create).mockClear();
+        repository.updateForCompany.mockClear();
+        await expect(asRole({ ...echo, etaWarehouse: addDays(today, 1) }, "user")).resolves.toBeTruthy();
+        const written = repository.updateForCompany.mock.calls[0]![2] as Record<string, unknown>;
+        expect(written).toMatchObject({ etaWarehouse: addDays(today, 1) });
+        expect(written).not.toHaveProperty("warehouseReceivedDate");
+        expect(written).not.toHaveProperty("warehouseReleasedDate");
+        const fields = vi.mocked(shipmentAuditRepository.create).mock.calls.map(([e]) => e.field);
+        expect(fields).not.toContain("warehouseReceivedDate");
+        expect(fields).not.toContain("warehouseReleasedDate");
+      }
       atWarehouse(null);
       await expect(asRole({ warehouseReceivedDate: "", warehouseReleasedDate: null }, "user")).resolves.toBeTruthy();
     });
@@ -3063,9 +3079,8 @@ describe("the main search in containers", () => {
 // Accounts Receivable step 7 (D20's later yes): a job on prepayment that is not paid is not released - the House BoL,
 // or Warehouse Released set from empty - unless a manager gives a reason, recorded with the release. The app's own
 // writes are never stopped, and Invoicing is asked only by a write that releases.
-// Warehouse Released is written only by the warehouse (Task 13): a person's release never reaches the stop, so the
-// tests below that set it through a role are skipped. The warehouse's own release (an app write) is checked at its gate.
-// TODO: delete the person path of this stop (releaseGate "warehouse_released", releaseChecked) and these tests with it.
+// Warehouse Released is written only by the warehouse: a person's release is refused before any stop, so the stop here
+// is the House BoL's. The warehouse's own release (an app write) is checked at its gate (warehouseConcept).
 describe("the prepayment stop", () => {
   const today = businessDay(new Date());
   const earlier = addDays(today, -3);
@@ -3082,8 +3097,7 @@ describe("the prepayment stop", () => {
   };
   const inStock = (over: Record<string, unknown> = {}) =>
     stored.set(SHIPMENT, row({ personInCharge: "", holidayCover: "", warehouseReceivedDate: earlier, warehouseReleasedDate: null, houseBolRelease: "", ...over }));
-  const release = (role: string | undefined, paymentOverrideReason?: string, data: Record<string, unknown> = { warehouseReleasedDate: today }) =>
-    shipmentService.update(SHIPMENT, COMPANY, data as never, USER, role, undefined, undefined, { paymentOverrideReason });
+  const release = (role: string | undefined, data: Record<string, unknown> = { warehouseReleasedDate: today }) => shipmentService.update(SHIPMENT, COMPANY, data as never, USER, role);
   const releaseBol = (role: string, paymentOverrideReason?: string) => shipmentService.releaseHouseBol(SHIPMENT, COMPANY, USER, { role, paymentOverrideReason });
   const nothingWritten = () => {
     expect(repository.updateForCompany).not.toHaveBeenCalled();
@@ -3092,98 +3106,12 @@ describe("the prepayment stop", () => {
 
   beforeEach(() => inStock());
 
-  it.skip("releases neither the cargo nor the House B/L of a cancelled job, a manager's reason or a paid job included (SHP-2326)", async () => {
+  it("releases not the House B/L of a cancelled job, a manager's reason or a paid job included (SHP-2326)", async () => {
     inStock({ status: "Cancelled Shipment" });
     const cancelled = { code: "failed_precondition", message: "This shipment is cancelled: nothing is released on it" };
-    for (const role of ["user", "manager"]) {
-      await expect(releaseBol(role, "Customer sent the payment proof")).rejects.toMatchObject(cancelled);
-      await expect(release(role, "Customer sent the payment proof")).rejects.toMatchObject(cancelled);
-    }
+    for (const role of ["user", "manager"]) await expect(releaseBol(role, "Customer sent the payment proof")).rejects.toMatchObject(cancelled);
     await expect(shipmentService.releaseHouseBol(SHIPMENT, COMPANY, USER)).rejects.toMatchObject(cancelled);
     nothingWritten();
-  });
-
-  it.skip("refuses a user Warehouse Released on an unpaid prepayment job, naming the invoice, and writes nothing", async () => {
-    check.mockResolvedValue(UNPAID);
-    await expect(release("user")).rejects.toMatchObject({
-      code: "failed_precondition",
-      message: "Warehouse Released can't be set: the job is on prepayment and not paid - FV2026-0012 (1,200.00 EUR left to pay). A manager can release it with a reason",
-    });
-    expect(check).toHaveBeenCalledWith({ shipmentId: SHIPMENT });
-    // A user's reason doesn't count.
-    await expect(release("user", "Paid by phone")).rejects.toMatchObject({ code: "failed_precondition" });
-    nothingWritten();
-  });
-
-  it.skip("refuses a manager without a reason (or a too short one), telling them to give one", async () => {
-    check.mockResolvedValue(UNPAID);
-    for (const reason of [undefined, "", "  ", "ok"]) {
-      await expect(release("manager", reason)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/FV2026-0012.*give a reason \(at least 3 characters\)/) });
-    }
-    nothingWritten();
-  });
-
-  it.skip("lets a manager release it with a reason, recorded in the release's own turn", async () => {
-    check.mockResolvedValue(UNPAID);
-    await expect(release("manager", "  Customer sent the payment proof  ")).resolves.toBeTruthy();
-    expect(repository.updateForCompany).toHaveBeenCalledWith(SHIPMENT, COMPANY, expect.objectContaining({ warehouseReleasedDate: today }), TX);
-    expect(overrides).toHaveBeenCalledTimes(1);
-    expect(overrides).toHaveBeenCalledWith(TX, {
-      companyId: COMPANY,
-      shipmentId: SHIPMENT,
-      kind: "warehouse_released",
-      reason: "Customer sent the payment proof",
-      invoices: [{ number: "FV2026-0012", leftToPay: 1200, currency: "EUR" }],
-      checked: true,
-      byUserId: USER,
-      by: JAN.email,
-    });
-    // A line in the shipment's history and a note on its Tracking tab, in the same turn.
-    expect(shipmentAuditRepository.create).toHaveBeenCalledWith(
-      expect.objectContaining({ shipmentId: SHIPMENT, field: "paymentOverride", oldValue: null, newValue: expect.stringContaining("reason: Customer sent the payment proof") }),
-      TX,
-    );
-    expect(shipmentTrackingEventRepository.add).toHaveBeenCalledWith(
-      expect.objectContaining({ shipmentId: SHIPMENT, kind: "note", source: "user", recordedById: USER, note: expect.stringContaining("FV2026-0012 (1,200.00 EUR left to pay)") }),
-      TX,
-    );
-  });
-
-  it.skip("never stops a job that is not on unpaid prepayment, and records no reason sent with it", async () => {
-    await expect(release("user")).resolves.toBeTruthy();
-    // Overdue debt of the customer stays a warning only.
-    inStock();
-    check.mockResolvedValue({ ...UNPAID, prepayment: false, customerOverdueCount: 2, prepaymentUnpaid: false });
-    await expect(release("user")).resolves.toBeTruthy();
-    inStock();
-    await expect(release("manager", "Not needed")).resolves.toBeTruthy();
-    expect(repository.updateForCompany).toHaveBeenCalledTimes(3);
-    expect(overrides).not.toHaveBeenCalled();
-    expect(shipmentAuditRepository.create).not.toHaveBeenCalledWith(expect.objectContaining({ field: "paymentOverride" }), TX);
-  });
-
-  it.skip("refuses when Invoicing can't be asked, and lets a manager release with a reason, recorded as unchecked", async () => {
-    check.mockRejectedValue(new APIError("unavailable", "invoicing down"));
-    await expect(release("user")).rejects.toMatchObject({ code: "failed_precondition", message: `${PAYMENT_UNCHECKED}. A manager can release it with a reason` });
-    await expect(release("manager")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining(PAYMENT_UNCHECKED) });
-    nothingWritten();
-    await expect(release("manager", "Cash at the counter")).resolves.toBeTruthy();
-    expect(overrides).toHaveBeenCalledWith(TX, expect.objectContaining({ kind: "warehouse_released", reason: "Cash at the counter", invoices: [], checked: false }));
-  });
-
-  it.skip("asks Invoicing only when the write sets Warehouse Released from empty", async () => {
-    check.mockResolvedValue(UNPAID);
-    await expect(release("user", undefined, { vessel: "SEASPAN" })).resolves.toBeTruthy();
-    await expect(release("user", undefined, { warehouseReleasedDate: "" })).resolves.toBeTruthy();
-    inStock({ warehouseReleasedDate: earlier });
-    // Cleared, or moved to another day once released: no release from empty.
-    await expect(release("user", undefined, { warehouseReleasedDate: "" })).resolves.toBeTruthy();
-    inStock({ warehouseReleasedDate: earlier });
-    await expect(release("user", undefined, { warehouseReleasedDate: today })).resolves.toBeTruthy();
-    inStock({ warehouseReleasedDate: earlier });
-    await expect(release("manager", undefined, { warehouseReceivedDate: addDays(earlier, -1) })).resolves.toBeTruthy();
-    expect(check).not.toHaveBeenCalled();
-    expect(overrides).not.toHaveBeenCalled();
   });
 
   it("never stops the app's own writes: the gate's, Trucking's, Invoicing's", async () => {
@@ -3191,29 +3119,6 @@ describe("the prepayment stop", () => {
     await expect(release(undefined)).resolves.toBeTruthy();
     await expect(shipmentService.releaseHouseBol(SHIPMENT, COMPANY, USER)).resolves.toBeTruthy();
     expect(check).not.toHaveBeenCalled();
-    expect(overrides).not.toHaveBeenCalled();
-  });
-
-  it.skip("asks again a release decided on a row whose Warehouse Released was emptied in between", async () => {
-    check.mockResolvedValue(UNPAID);
-    inStock({ warehouseReleasedDate: earlier });
-    repository.getInTurn.mockResolvedValueOnce(row({ warehouseReceivedDate: earlier, warehouseReleasedDate: null }));
-    await expect(release("user", undefined, { warehouseReleasedDate: today })).rejects.toMatchObject({ code: "failed_precondition", message: RELEASE_CHANGED_MEANWHILE });
-    nothingWritten();
-  });
-
-  it.skip("releases no cargo of a job cancelled between the release's read and its write turn (SHP-2326)", async () => {
-    for (const role of ["user", "manager"]) {
-      repository.getInTurn.mockResolvedValueOnce(row({ warehouseReceivedDate: earlier, warehouseReleasedDate: null, status: "Cancelled Shipment" }));
-      await expect(release(role, "Customer sent the payment proof")).rejects.toMatchObject({ code: "failed_precondition", message: "This shipment is cancelled: nothing is released on it" });
-    }
-    nothingWritten();
-  });
-
-  it.skip("records no override when another release got there first: this write sets no release from empty", async () => {
-    check.mockResolvedValue(UNPAID);
-    repository.getInTurn.mockResolvedValueOnce(row({ warehouseReceivedDate: earlier, warehouseReleasedDate: earlier }));
-    await expect(release("manager", "Customer sent the payment proof")).resolves.toBeTruthy();
     expect(overrides).not.toHaveBeenCalled();
   });
 
@@ -3237,40 +3142,11 @@ describe("the prepayment stop", () => {
     const approved = (over: Record<string, unknown> = {}) =>
       ({ id: PASS, what: "warehouse", status: "approved", reason: "customer pays on Friday", requestedByName: "Martin Koubek", decidedByName: "Jana Nováková", comment: "agreed with the owner", decidedAt: new Date(), usedAt: null, ...over }) as never;
     const REASON = "Asked by Martin Koubek: customer pays on Friday — approved by Jana Nováková: agreed with the owner";
-    const WAREHOUSE_REFUSAL = "Warehouse Released can't be set: the job is on prepayment and not paid - FV2026-0012 (1,200.00 EUR left to pay). A manager can release it with a reason";
 
     beforeEach(() => {
       check.mockResolvedValue(UNPAID);
       passes.usablePass.mockResolvedValue(approved());
       passes.use.mockResolvedValue(true);
-    });
-
-    it.skip("lets a user's Warehouse Released through as an override: the row, the history line and the Tracking note as a manager's own, the pass marked used in the same turn", async () => {
-      await expect(release("user")).resolves.toBeTruthy();
-      expect(passes.usablePass).toHaveBeenCalledTimes(1);
-      expect(passes.usablePass).toHaveBeenCalledWith(COMPANY, SHIPMENT, "warehouse", expect.any(Date));
-      // Good for 7 days from the manager's decision.
-      const since = passes.usablePass.mock.lastCall![3];
-      expect(Math.round((Date.now() - since.getTime()) / 86_400_000)).toBe(7);
-      expect(repository.updateForCompany).toHaveBeenCalledWith(SHIPMENT, COMPANY, expect.objectContaining({ warehouseReleasedDate: today }), TX);
-      expect(passes.use).toHaveBeenCalledTimes(1);
-      expect(passes.use).toHaveBeenCalledWith(TX, PASS, COMPANY, { usedAt: expect.any(Date), usedById: USER, usedByName: JAN.email }, expect.any(Date));
-      // The one releasing is who did it; the manager who allowed it is named in the reason.
-      expect(overrides).toHaveBeenCalledTimes(1);
-      expect(overrides).toHaveBeenCalledWith(TX, {
-        companyId: COMPANY,
-        shipmentId: SHIPMENT,
-        kind: "warehouse_released",
-        reason: REASON,
-        invoices: [{ number: "FV2026-0012", leftToPay: 1200, currency: "EUR" }],
-        checked: true,
-        byUserId: USER,
-        by: JAN.email,
-      });
-      expect(shipmentAuditRepository.create).toHaveBeenCalledWith(expect.objectContaining({ field: "paymentOverride", newValue: expect.stringContaining(`reason: ${REASON}`) }), TX);
-      expect(shipmentTrackingEventRepository.add).toHaveBeenCalledWith(expect.objectContaining({ kind: "note", note: expect.stringContaining(REASON) }), TX);
-      // Used before the override is recorded: a pass that is gone stops the turn first.
-      expect(passes.use.mock.invocationCallOrder[0]!).toBeLessThan(overrides.mock.invocationCallOrder[0]!);
     });
 
     it("lets the House BoL through the same way, for whoever on the job releases it", async () => {
@@ -3280,57 +3156,6 @@ describe("the prepayment stop", () => {
       expect(passes.use).toHaveBeenCalledWith(TX, PASS, COMPANY, { usedAt: expect.any(Date), usedById: USER, usedByName: JAN.email }, expect.any(Date));
       expect(overrides).toHaveBeenCalledWith(TX, expect.objectContaining({ kind: "house_bol", reason: REASON, checked: true, byUserId: USER }));
       expect(repository.updateForCompany).toHaveBeenCalledWith(SHIPMENT, COMPANY, expect.objectContaining({ houseBolRelease: expect.stringMatching(/^jan@firma\.cz — /) }), TX);
-    });
-
-    it.skip("refuses as before when there is none - never approved, used already, or run out (the read is bound to the last 7 days and to unused ones)", async () => {
-      passes.usablePass.mockResolvedValue(null);
-      await expect(release("user")).rejects.toMatchObject({ code: "failed_precondition", message: WAREHOUSE_REFUSAL });
-      await expect(releaseBol("user")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("The House BoL can't be released") });
-      expect(passes.use).not.toHaveBeenCalled();
-      nothingWritten();
-    });
-
-    it.skip("is used once: when it is gone by the time of the write - used by a release at the same moment, or just run out - the stop refuses after all and no override is recorded", async () => {
-      passes.use.mockResolvedValue(false);
-      await expect(release("user")).rejects.toMatchObject({ code: "failed_precondition", message: WAREHOUSE_REFUSAL });
-      expect(passes.use).toHaveBeenCalledTimes(1);
-      expect(overrides).not.toHaveBeenCalled();
-      expect(shipmentAuditRepository.create).not.toHaveBeenCalledWith(expect.objectContaining({ field: "paymentOverride" }), TX);
-    });
-
-    it.skip("refuses as before when the approved requests can't be read", async () => {
-      passes.usablePass.mockRejectedValue(new Error("the requests table is away"));
-      await expect(release("user")).rejects.toMatchObject({ code: "failed_precondition", message: WAREHOUSE_REFUSAL });
-      nothingWritten();
-    });
-
-    it.skip("is not looked for, and not used, by a manager's own override with a reason, nor on a job the stop does not hold", async () => {
-      await expect(release("manager", "Customer sent the payment proof")).resolves.toBeTruthy();
-      expect(overrides).toHaveBeenCalledWith(TX, expect.objectContaining({ reason: "Customer sent the payment proof", byUserId: USER }));
-      inStock();
-      check.mockResolvedValue(PAID);
-      await expect(release("user")).resolves.toBeTruthy();
-      expect(passes.usablePass).not.toHaveBeenCalled();
-      expect(passes.use).not.toHaveBeenCalled();
-    });
-
-    it.skip("lets through a manager who gives no reason of their own, too: the approval is the reason", async () => {
-      await expect(release("manager")).resolves.toBeTruthy();
-      expect(passes.use).toHaveBeenCalledTimes(1);
-      expect(overrides).toHaveBeenCalledWith(TX, expect.objectContaining({ reason: REASON }));
-    });
-
-    it.skip("is recorded as unchecked when Invoicing can't be asked, as a manager's own override is", async () => {
-      check.mockRejectedValue(new Error("timeout"));
-      await expect(release("user")).resolves.toBeTruthy();
-      expect(overrides).toHaveBeenCalledWith(TX, expect.objectContaining({ reason: REASON, invoices: [], checked: false }));
-    });
-
-    it.skip("is not used when another release got there first: this write sets no release from empty", async () => {
-      repository.getInTurn.mockResolvedValueOnce(row({ warehouseReceivedDate: earlier, warehouseReleasedDate: earlier }));
-      await expect(release("user")).resolves.toBeTruthy();
-      expect(passes.use).not.toHaveBeenCalled();
-      expect(overrides).not.toHaveBeenCalled();
     });
 
     it("is never touched by the app's own writes", async () => {
@@ -3346,44 +3171,15 @@ describe("the prepayment stop", () => {
     const closedLines = () => vi.mocked(shipmentAuditRepository.create).mock.calls.filter(([entry]) => entry.field === "releaseRequest").map(([entry]) => entry.newValue);
     const closes = (waiting: number, approved: number) => requests.closeUnused.mockResolvedValue({ waiting, approved });
 
-    it.skip("closes the waiting request in the release's own turn, with a line in the job's history - Warehouse Released set from empty", async () => {
-      closes(1, 0);
-      await expect(release("user")).resolves.toBeTruthy();
-      expect(requests.closeUnused).toHaveBeenCalledTimes(1);
-      expect(requests.closeUnused).toHaveBeenCalledWith(TX, COMPANY, SHIPMENT, "warehouse", expect.any(Date));
-      expect(closedLines()).toEqual(["Warehouse Released request closed: released without it"]);
-    });
-
-    it.skip("closes an approval nobody used, with its own line: an old approval lets no later release through", async () => {
-      closes(0, 1);
-      await expect(release("user")).resolves.toBeTruthy();
-      expect(closedLines()).toEqual(["Warehouse Released approval closed unused: released without it"]);
-      vi.mocked(shipmentAuditRepository.create).mockClear();
-      inStock();
+    it("closes an approval nobody used, with its own line: an old approval lets no later release through", async () => {
       closes(1, 1);
       await expect(releaseBol("user")).resolves.toBeTruthy();
       expect(closedLines()).toEqual(["House BoL release request closed: released without it", "House BoL release approval closed unused: released without it"]);
     });
 
-    it.skip("leaves the approval this very release used as used: it is marked before anything unused is closed", async () => {
-      check.mockResolvedValue(UNPAID);
-      requests.usablePass.mockResolvedValue({ id: "pass-1", what: "warehouse", status: "approved", reason: "pays on Friday", requestedByName: "Martin Koubek", decidedByName: "Jana Nováková", comment: "agreed", decidedAt: new Date(), usedAt: null } as never);
-      requests.use.mockResolvedValue(true);
-      await expect(release("user")).resolves.toBeTruthy();
-      expect(requests.use).toHaveBeenCalledTimes(1);
-      expect(requests.closeUnused).toHaveBeenCalledTimes(1);
-      // Used first: what is closed afterwards is only what is still unused.
-      expect(requests.use.mock.invocationCallOrder[0]!).toBeLessThan(requests.closeUnused.mock.invocationCallOrder[0]!);
-      expect(closedLines()).toEqual([]);
-    });
-
-    it.skip("does so for a manager's direct override and for the app's own release as well: whoever releases, nothing is left to ask or to use", async () => {
-      check.mockResolvedValue(UNPAID);
-      await expect(release("manager", "Customer sent the payment proof")).resolves.toBeTruthy();
-      expect(requests.closeUnused).toHaveBeenLastCalledWith(TX, COMPANY, SHIPMENT, "warehouse", expect.any(Date));
-      inStock();
+    it("does so for the app's own release (the gate's) too: whoever releases, nothing is left to ask or to use", async () => {
       await expect(release(undefined)).resolves.toBeTruthy();
-      expect(requests.closeUnused).toHaveBeenCalledTimes(2);
+      expect(requests.closeUnused).toHaveBeenCalledExactlyOnceWith(TX, COMPANY, SHIPMENT, "warehouse", expect.any(Date));
     });
 
     it("does so when the House BoL is released", async () => {
@@ -3393,27 +3189,6 @@ describe("the prepayment stop", () => {
       expect(closedLines()).toEqual(["House BoL release request closed: released without it"]);
     });
 
-    it.skip("writes no line when there was nothing to close, and is not asked about by a write that releases nothing", async () => {
-      await expect(release("user")).resolves.toBeTruthy();
-      expect(closedLines()).toEqual([]);
-      requests.closeUnused.mockClear();
-      inStock({ warehouseReleasedDate: earlier });
-      await expect(release("user", undefined, { vessel: "SEASPAN" })).resolves.toBeTruthy();
-      // Moved to another day once released, or cleared: no release from empty.
-      await expect(release("user", undefined, { warehouseReleasedDate: today })).resolves.toBeTruthy();
-      inStock({ warehouseReleasedDate: earlier });
-      await expect(release("manager", undefined, { warehouseReleasedDate: "" })).resolves.toBeTruthy();
-      expect(requests.closeUnused).not.toHaveBeenCalled();
-    });
-
-    it.skip("and once it is cleared, setting Warehouse Released again is a release from empty again: asked of the stop, with whatever is unused closed - an old approval is closed by then", async () => {
-      check.mockResolvedValue(UNPAID);
-      // The first release (a manager's own) closed the unused approval: the read finds none.
-      requests.usablePass.mockResolvedValue(null);
-      inStock({ warehouseReleasedDate: null });
-      await expect(release("user")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("A manager can release it with a reason") });
-      expect(requests.use).not.toHaveBeenCalled();
-    });
   });
 
   describe("the House BoL release", () => {
@@ -4076,23 +3851,12 @@ describe("a release whose prepayment could not be checked in full", () => {
     vi.mocked(invoicing._internalReleaseCheck).mockResolvedValue({ ...PAID, prepaymentUninvoicedUnchecked: true } as never);
   });
 
-  it.skip("sets Warehouse Released all the same, with a line saying so in the job's history", async () => {
-    await shipmentService.update(SHIPMENT, COMPANY, { warehouseReleasedDate: "2026-11-11" } as never, USER, "user");
-    expect(stored.get(SHIPMENT)).toMatchObject({ warehouseReleasedDate: "2026-11-11" });
-    expect(lines()).toContainEqual(expect.objectContaining({ field: "prepaymentUnchecked", newValue: NOT_CHECKED }));
-  });
-
   it("releases the House BoL all the same, with the same line", async () => {
     vi.mocked(auth.userLookup).mockResolvedValue({ users: [{ id: USER, name: "Jan Novák", email: JAN.email, role: "user" }] } as never);
     await shipmentService.releaseHouseBol(SHIPMENT, COMPANY, USER, { role: "user" });
     expect(lines()).toContainEqual(expect.objectContaining({ field: "prepaymentUnchecked", newValue: NOT_CHECKED }));
   });
 
-  it.skip("writes no such line when it was checked", async () => {
-    vi.mocked(invoicing._internalReleaseCheck).mockResolvedValue(PAID);
-    await shipmentService.update(SHIPMENT, COMPANY, { warehouseReleasedDate: "2026-11-11" } as never, USER, "user");
-    expect(lines().map((l) => l.field)).not.toContain("prepaymentUnchecked");
-  });
 });
 
 // Costs Breakdown's "Quantities checked" after an accepted remeasurement.

@@ -8,18 +8,11 @@ import { NEEDS_ATTENTION_KEY } from "./useShipmentsNeedingAttention";
 import { INVOICE_KEYS } from "./useInvoiceQueue";
 import { CO_LOADING_KEY } from "./useCoLoadingServices";
 import { api } from "@/lib/api";
-import { releasedEditStop, releaseElsewhereText, type ReleaseStop } from "@/lib/paymentWarnings";
 import { atdEditWarning } from "@/app/shipments/[jobNumber]/tabs/tracking/milestoneFollowUp";
 import { COLUMNS, COLUMN_MAP, getComputedValue, COMPUTED_COLUMNS, dateTimeUpdate, joinDateTime } from "@/lib/columnConfig";
 import type { interfaces, controllers } from "@/lib/api/client";
 
 export type ShipmentItem = interfaces.ShipmentItem;
-
-/** What a caller of updateField can do with the server's prepayment stop of Warehouse Released. */
-export interface UpdateFieldOptions {
-  /** The stop and a way to send the same edit again with a manager's reason (its promise is the new answer). */
-  onReleaseStop?: (stop: ReleaseStop, resend: (reason: string) => Promise<void>) => void;
-}
 
 // What is cached under ["shipments"]: pages of the list, and a shipment read on its own (useShipment).
 type CachedShipments = { data?: ShipmentItem[]; shipment?: ShipmentItem };
@@ -352,12 +345,8 @@ export const useShipmentMutations = () => {
   // the caller shows it; without it the shipment is looked up in whatever shipments are cached
   // (the list on screen, a shipment page), so an edit of any shown row knows its old value.
   // `links` go with the value: the id of the record it names (a picked contact's id).
-  // `opts.onReleaseStop`: Warehouse Released set by hand on a job on prepayment that is not paid is stopped by the
-  // server (Accounts Receivable step 7); a caller that can ask a manager for a reason (the shipment's detail) gets
-  // the server's stop and a way to send the same edit again with it. Without one (the grid), the error says where a
-  // manager can give the reason.
   const updateField = useCallback(
-    (shipmentId: string, fieldKey: string, value: string, loaded?: ShipmentItem, links?: controllers.ShipmentUpdateRequest, opts?: UpdateFieldOptions) => {
+    (shipmentId: string, fieldKey: string, value: string, loaded?: ShipmentItem, links?: controllers.ShipmentUpdateRequest) => {
       const col = COLUMN_MAP.get(fieldKey);
       if (!col) return;
 
@@ -384,17 +373,6 @@ export const useShipmentMutations = () => {
       // second edit made before the first was saved would lose the first one's answer.
       updateMutation.mutateAsync({ id: shipmentId, data: edit }).then(saved, (err) => {
         // The edit is rolled back on failure; say why (e.g. a customs status the paperwork does not allow yet).
-        const stop = releasedEditStop(fieldKey, err);
-        if (stop && opts?.onReleaseStop) {
-          // The same edit again, with the manager's reason: its own answer goes back to the caller's dialog.
-          const resend = (reason: string) => updateMutation.mutateAsync({ id: shipmentId, data: { ...edit, paymentOverrideReason: reason } }).then(saved);
-          opts.onReleaseStop(stop, resend);
-          return;
-        }
-        if (stop) {
-          message.error(releaseElsewhereText(stop));
-          return;
-        }
         message.error(err instanceof Error && err.message ? err.message : `Could not save ${col.title}`);
       });
     },

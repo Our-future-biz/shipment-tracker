@@ -109,7 +109,6 @@ import { CONTAINER_PARAM, containerToShow } from "../_lib/containerLink";
 import { NotesTab } from "./tabs/NotesTab";
 import { useShipmentNotes } from "@/hooks/useShipmentNotes";
 import { CommercialInvoicesModal } from "../_components/CommercialInvoicesModal";
-import { ReleasedStopDialog, type ReleasedStop } from "./_components/ReleasedStopDialog";
 import {
   AskManagerToRelease,
   OverrideReasonField,
@@ -123,7 +122,6 @@ import { CreditWarningLines, useCreditWarningView } from "@/components/finance/C
 import { JobDismissedCutoffs } from "@/app/shipments/managers/_components/JobDismissedCutoffs";
 import {
   overrideReasonOk,
-  RELEASED_FIELD,
   RELEASE_ON_APPROVAL_LABEL,
   RELEASE_ON_APPROVAL_NOTE,
   releasedOnApproval,
@@ -1184,8 +1182,6 @@ export function ShipmentDetailContent() {
   const [releaseStop, setReleaseStop] = useState<ReleaseStop | null>(null);
   const [overrideReason, setOverrideReason] = useState("");
   const canOverrideStop = useCanOverrideReleaseStop();
-  // Warehouse Released set by hand and stopped for prepayment: the stop and the edit to send again with a reason.
-  const [releasedStop, setReleasedStop] = useState<ReleasedStop | null>(null);
   // The cancel reason's dialog (D22): asked when the status is set to Cancelled Shipment, or opened to change the reason.
   const [cancelAsk, setCancelAsk] = useState<"cancel" | "change" | null>(null);
   // Setting the status to Billing warns of what the job still lacks first (O11 / Q9 b): the Billing status picked.
@@ -1210,9 +1206,6 @@ export function ShipmentDetailContent() {
   // job held with nothing invoiced has no unpaid invoice to warn of, and the manager's reason box shows up front
   // rather than after a refused click. Only an answer read since the dialog opened counts (useReleaseCheckState).
   const releaseHeld = releaseStopLikely(releaseCheck.check);
-  // The same for Warehouse Released set by hand on this page: read for a manager while it is empty, so a release
-  // the stop will hold asks for the reason first (ReleasedStopDialog) instead of after the server refused it.
-  const warehouseCheck = useReleaseCheckState(shipment?.id, canOverrideStop && !!shipment && !(shipment.warehouseReleasedDate ?? "").trim());
   // Whether an approval stands is not read yet (for a short while only): "stopped" and the manager's reason
   // field wait for it, so neither shows for a moment over an approval. Not read at all, the stop is said as it is.
   const passChecking = releaseHeld && passRead === "checking";
@@ -1365,23 +1358,7 @@ export function ShipmentDetailContent() {
   // The shipment goes along: it need not be among the rows the list hook knows.
   // At user level only the Person in Charge and the Holiday Cover change the details (the server holds to the same).
   const detailsEditable = canChangeShipmentDetails(user, shipment);
-  // Warehouse Released stopped for prepayment (step 7) opens a dialog: the server's sentence, and for a manager a
-  // reason to send the same edit again with.
-  const commitField: CommitFn = (fieldKey, value, links) => {
-    // A manager setting Warehouse Released on a job the stop will hold: the reason is asked first (n6), then the
-    // same edit goes with it. Anyone else sends it, and hears the server's stop as before.
-    const releasing = fieldKey === RELEASED_FIELD && !!value.trim() && !(shipment.warehouseReleasedDate ?? "").trim();
-    if (releasing && canOverrideStop && releaseStopLikely(warehouseCheck.check)) {
-      setReleasedStop({
-        stop: { kind: "unpaid", message: releaseStopNote(true) },
-        resend: (reason) =>
-          updateShipment({ id: shipment.id, data: { ...links, warehouseReleasedDate: value, ...(reason ? { paymentOverrideReason: reason } : {}) } }).then(() => undefined),
-        ahead: true,
-      });
-      return;
-    }
-    updateField(shipment.id, fieldKey, value, shipment, links, { onReleaseStop: (stop, resend) => setReleasedStop({ stop, resend }) });
-  };
+  const commitField: CommitFn = (fieldKey, value, links) => updateField(shipment.id, fieldKey, value, shipment, links);
   // Setting the status to Cancelled Shipment asks why first (D22): the status and the reason then go in one write.
   // Setting it to Billing warns first of what the job still lacks (O11 / Q9 b); the user may set it all the same.
   const handleCommit: CommitFn = (fieldKey, value, links) =>
@@ -2271,8 +2248,6 @@ export function ShipmentDetailContent() {
           </div>
         )}
       </WarningConfirm>
-
-      <ReleasedStopDialog shipmentId={shipment.id} value={releasedStop} onClose={() => setReleasedStop(null)} />
 
       {cancelAsk && (
         <CancelReasonDialog
