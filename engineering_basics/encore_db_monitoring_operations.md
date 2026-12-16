@@ -51,7 +51,7 @@ Most uploaded files are not in Postgres. They are kept in Encore object storage 
 | `./zaloha.sh seznam` | Lists the backups, with the number of files and the size of each. |
 | `./zaloha.sh obnov <folder>` | Restores a backup with `psql`. It **overwrites** every database and asks you to type `ano` first. Reload the browser afterwards. |
 
-- The dump uses `pg_dump --clean --if-exists --no-owner --no-privileges`. It ends with "Hotovo: N z 14".
+- The dump uses `pg_dump --clean --if-exists --no-owner --no-privileges`. It ends with "Hotovo: N z 13".
 - The app must be running, because the script asks `encore db conn-uri` for each database. It also needs `pg_dump` (`brew install libpq`; the script adds Homebrew's libpq to `PATH` itself).
 - `./run-local.sh` makes one backup a day automatically, once the API answers. It skips the backup when one from today already exists. The log is `/tmp/shipment-zaloha.log`.
 - It saves the 13 databases listed in `DBS` in the script, and only the local ones. It does **not** save uploaded files (the buckets). When you add a database, add its name to `DBS`: the [inventory](inventory.md#databases) flags a database the script misses.
