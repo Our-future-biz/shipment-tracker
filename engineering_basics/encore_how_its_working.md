@@ -14,7 +14,7 @@ Related: [Service Architecture](service_architecture_patterns.md), [Code Standar
 | API endpoint | `api(...)`, `api.raw(...)` from `encore.dev/api` | about 970 endpoints in about 430 controller files |
 | Auth handler + gateway | `authHandler`, `Gateway` | `apps/api/lib/auth.handler.ts` |
 | SQL database | `new SQLDatabase("…")` from `encore.dev/storage/sqldb` | one per service (14; extraction has none), used through Drizzle |
-| Pub/Sub | `Topic`, `Subscription` from `encore.dev/pubsub` | 6 topics, 19 subscriptions |
+| Pub/Sub | `Topic`, `Subscription` from `encore.dev/pubsub` | 6 topics, 18 subscriptions |
 | Cron | `CronJob` from `encore.dev/cron` | 17 jobs |
 | Object storage | `Bucket` from `encore.dev/storage/objects` | 8 buckets in `storage/` folders |
 

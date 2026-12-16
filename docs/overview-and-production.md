@@ -94,10 +94,10 @@ flowchart LR
   subgraph api["apps/api · Encore.ts"]
     gw["Gateway + auth handler<br/>lib/auth.handler.ts"] --> svc["14 services<br/>controllers → services → repositories"]
     svc <-- "~encore/clients<br/>(typed internal calls)" --> svc
-    svc -- "6 topics / 19 subscriptions" --> ps[["Pub/Sub"]]
+    svc -- "6 topics / 18 subscriptions" --> ps[["Pub/Sub"]]
     cron["17 cron jobs"] --> svc
   end
-  svc --> db[("Postgres<br/>14 databases")]
+  svc --> db[("Postgres<br/>13 databases")]
   svc --> obj[("Object storage<br/>8 buckets")]
   svc --> ext["Anthropic API · ČNB rates · ARES / VAT register · Resend (off)"]
 ```
@@ -130,7 +130,7 @@ flowchart LR
 
 | Topic | Publisher | Subscribers |
 |---|---|---|
-| `shipment-deleted` | shipments (outbox) | fx, invoicing, trucking, warehouse, warehouseConcept |
+| `shipment-deleted` | shipments (outbox) | fx, invoicing, trucking, warehouseConcept |
 | `shipment-parties-changed` | shipments | warehouseConcept |
 | `customer-changed` / `contact-changed` | customers | quotes, sales, shipments, trucking |
 | `quote-renamed` | quotes (outbox) | customers, invoicing, sales, shipments, trucking |
@@ -341,7 +341,7 @@ This is the least work. The app is built around Encore primitives, and Encore Cl
 
 - Encore **Pro** is **$49 per member per month**, plus **$99/month per cloud environment**, plus **$2.50/month per resource per environment**, plus the GCP/AWS bill itself.
 - "Deploy to your own AWS & GCP" needs Pro, and there is a 14-day trial.
-- With 14 databases, 8 buckets, 6 topics, 19 subscriptions and 17 cron jobs, check what Encore counts as a "resource" before you commit.
+- With 13 databases, 8 buckets, 6 topics, 18 subscriptions and 17 cron jobs, check what Encore counts as a "resource" before you commit.
 
 **Backend + database steps:**
 
@@ -360,7 +360,7 @@ This is the least work. The app is built around Encore primitives, and Encore Cl
    encore secret list
    ```
 5. Code changes before the first production deploy (see §9): CORS origins, the production web URL used for links (`lib/appUrl.ts`), and optionally turning e-mail on.
-6. Deploy by pushing `main`, or deploy from the dashboard. Encore builds the Docker image (the prebuild hook runs `pnpm install`), creates the 14 databases on one managed Postgres instance, **applies all migrations**, and creates the topics, subscriptions, buckets and cron jobs.
+6. Deploy by pushing `main`, or deploy from the dashboard. Encore builds the Docker image (the prebuild hook runs `pnpm install`), creates the 13 databases on one managed Postgres instance, **applies all migrations**, and creates the topics, subscriptions, buckets and cron jobs.
 7. Check the instance size: its `max_connections` must be well above 140 per running instance (see §7). Turn on **automated backups and point-in-time recovery**, and **do a restore test**.
 8. Create the first accounts. There is no sign-up for staff:
    ```bash
@@ -395,13 +395,13 @@ The web app is a normal Next.js app. It needs a Next host (Vercel), not a static
 
 The Mac launchers and the daily `zaloha.sh` backups suggest that real data may already live in a local Docker Postgres.
 
-- `zaloha.sh` runs `pg_dump --clean --if-exists --no-owner` per database. ⚠️ Its list **misses `loadingPlanner`** (there are 14 databases, it dumps 13).
+- `zaloha.sh` runs `pg_dump --clean --if-exists --no-owner` per database. Its `DBS` list holds all 13 databases.
 - **Uploaded files are not backed up at all.** They sit in Encore's local object store, not in Postgres.
 
 A one-off move to production:
 
 1. Freeze use, and make sure local and production run the **same commit** (same migrations).
-2. Dump all 14 databases.
+2. Dump all 13 databases.
 3. Restore each dump into the matching production database with `psql "<prod conn-uri --write>" -f <db>.sql`.
 4. Copy every bucket's objects with a small script that uses the Encore bucket API, or the cloud CLI against the provisioned buckets.
 5. Check the row counts, then log in and spot-check.
@@ -411,7 +411,7 @@ A one-off move to production:
 This is cheaper per month, but it is **real engineering work** for this app:
 
 - `encore build docker --config infra.json shipment-tracker:<tag>` gives one image. `infra.json` must describe:
-  - **all 14 databases**, one entry each;
+  - **all 13 databases**, one entry each;
   - Pub/Sub (`gcp_pubsub`, `aws_sns_sqs` or `nsq`);
   - object storage (`gcs`, or `s3`, including S3-compatible stores such as Cloudflare R2);
   - secrets (values or `$env`).
@@ -466,7 +466,7 @@ Verdict: launch on Encore Cloud (§8.2). Move to self-hosting later only if the 
 - [ ] Rate limiting / WAF in front of the public token endpoints.
 - [ ] Move customer documents and logos out of Postgres into a bucket, as the rest of the files are.
 - [ ] Drop the legacy leftovers: the retired `exchange_rate` table, the read-only `generated_invoice` table and the unused `customer.company_status` column.
-- [ ] Clean the repo root (stray PNGs, `.playwright-mcp/`, the unused `docker-compose.yml`). Update `engineering_basics/README.md`, which says "14 services": there are 14 now.
+- [ ] Clean the repo root (stray PNGs, `.playwright-mcp/`, the unused `docker-compose.yml`).
 
 ---
 

@@ -14,7 +14,7 @@ How `apps/api` services tell each other what happened. The tools are Encore Pub/
 Each service has its own database, so nothing joins or cascades across services. Two needs follow:
 
 - **Copies stay current.** Services keep copies of other services' text next to the id (a shipment shows its customer's name, an open quote too) so that their lists can be searched and exported. When the owner changes the text, it publishes an event and the copies are rewritten.
-- **Deletes reach the other services.** When a shipment is deleted, invoicing, trucking, warehouse, warehouseConcept and fx retire their own rows for it.
+- **Deletes reach the other services.** When a shipment is deleted, invoicing, trucking, warehouseConcept and fx retire their own rows for it.
 
 ---
 
