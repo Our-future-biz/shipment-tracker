@@ -55,7 +55,7 @@ const text = (v: string | null | undefined) =>
   );
 
 /**
- * A Co-Loading Concept sailing's own page, opened from its service's Sailings list, in the master
+ * A Co-Loading sailing's own page, opened from its service's Sailings list, in the master
  * job page's shape: a white header band with the way back, the sailing at a glance and the tab strip,
  * then the tab. Its tabs are Box utilization (how full its box is: BoxUtilizationTab), Linked shipments (the shipments in its box:
  * SailingShipmentsTab), Checklist and history (its checklist, hand-over note, history and customers to tell: SailingLogTab) and
@@ -116,7 +116,7 @@ export function CoLoadingSailingPage() {
               </>
             )}
             <BackLink href={sailing ? `/co-loading/${sailing.serviceId}` : "/co-loading"} arrow={!fromQuote}>
-              {service?.name ?? "Co-Loading Concept"}
+              {service?.name ?? "Co-Loading"}
             </BackLink>
           </span>
           <span className="flex flex-wrap items-center gap-2">

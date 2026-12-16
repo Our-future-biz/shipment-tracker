@@ -98,10 +98,10 @@ describe("the comparison", () => {
     expect(figuresCompared(ship, re)).toBe(true);
   });
 
-  // Warehouse Concept's shipment Warehouse tab compares its own totals with the shipment's lines by
+  // Warehouse's shipment Warehouse tab compares its own totals with the shipment's lines by
   // this same rule: before, it compared only figures known on both sides, so lines with pieces and
   // weight but no sizes against a remeasured 2.4 m³ read "All values match".
-  it("is the rule Warehouse Concept's Warehouse tab marks a difference by, whose lines may lack a volume", () => {
+  it("is the rule Warehouse's Warehouse tab marks a difference by, whose lines may lack a volume", () => {
     const lines = { colli: 4, weightKg: 800, volumeCbm: 0 };
     expect(figuresDiffer(lines, { colli: 4, weightKg: 800, volumeCbm: 2.4 })).toBe(true);
     expect(differs(lines.volumeCbm, 2.4)).toBe(true);

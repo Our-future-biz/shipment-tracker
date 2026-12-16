@@ -63,7 +63,7 @@ export function afterSailingLogWrite(qc: QueryClient, id: string, log: interface
   return qc.invalidateQueries({ queryKey: sailingKey(id, "box-cost-changes") });
 }
 
-/** The company's Co-Loading Concept services, the oldest first: the module's tiles (closed ones a manager's only). */
+/** The company's Co-Loading services, the oldest first: the module's tiles (closed ones a manager's only). */
 export function useCoLoadingServices() {
   const qc = useQueryClient();
   const query = useQuery({ queryKey: LIST_KEY, queryFn: () => api.shipments.coLoadingServiceList() });
@@ -179,7 +179,7 @@ export type CoLoadingSailing = interfaces.CoLoadingSailingItem;
 export type CoLoadingSailingNew = controllers.CoLoadingSailingCreateRequest;
 
 /**
- * A Co-Loading Concept service's sailings, the newest first, and "Create new sailing". Each carries
+ * A Co-Loading service's sailings, the newest first, and "Create new sailing". Each carries
  * its box's fill, which moves with the shipments' cargo and status changed elsewhere: read anew as
  * the profits beside it are, on every showing and on coming back to the window.
  */

@@ -17,6 +17,6 @@ describe("who the bell asks about failed hand-overs", () => {
     expect(asksHandovers(null)).toBe(false);
   });
   it("reads under the key a hand-over sent again refreshes", () => {
-    expect(handoversForMeKey).toEqual(["warehouse-concept-handovers-for-me"]);
+    expect(handoversForMeKey).toEqual(["warehouse-handovers-for-me"]);
   });
 });

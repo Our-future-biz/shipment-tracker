@@ -7,7 +7,7 @@ import { CO_LOADING_KEY } from "./useCoLoadingServices";
 // Where shipments' cargo stands in our own warehouse (Owl Council 2, T14), for a screen that has no
 // Co-Loading read to carry it: the re-weigh notice on a job's Costs (ReweighCostsNotice). A sailing's
 // Linked shipments take it from the box's own rows instead. Read only. `shown` false: the company does
-// not work in Warehouse Concept (and the user is no superadmin), or the warehouse did not answer.
+// not work in Warehouse (and the user is no superadmin), or the warehouse did not answer.
 // Under the Co-Loading key, so a shipment write that marks Co-Loading stale marks this too.
 export function useCoLoadingWarehouseStates(shipmentIds: string[]) {
   const ids = [...shipmentIds].sort();

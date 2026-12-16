@@ -50,7 +50,7 @@ function useRecords<Item, Input>({ key, list, create, update, remove }: RecordAp
   };
 }
 
-const w = api.warehouseConcept;
+const w = api.warehouse;
 
 export const useWarehouseContainers = () =>
   useRecords<WarehouseContainer, interfaces.WarehouseContainerInput>({
@@ -169,7 +169,7 @@ export type ContainerHouse = interfaces.WarehouseContainerHouse;
 export type ContainerStampKind = interfaces.ContainerStampKind;
 export type ContainerTallyInput = interfaces.ContainerTallyInput;
 /** How customs let an import box be unloaded, its door seal and T1 (Owl Council 2, C7). */
-export type CustomsUnloadRequest = Parameters<typeof api.warehouseConcept.warehouseContainerCustomsUnload>[1];
+export type CustomsUnloadRequest = Parameters<typeof api.warehouse.warehouseContainerCustomsUnload>[1];
 
 const CONTAINERS_KEY = warehouseRecordKeys.of("containers");
 export const containerKey = (id: string) => [...CONTAINERS_KEY, id];

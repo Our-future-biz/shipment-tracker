@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { APIError, ErrCode, type controllers, type interfaces } from "@/lib/api/client";
-import { SectionConflictError } from "@/hooks/useWarehouseConceptSection";
+import { SectionConflictError } from "@/hooks/useWarehouseSection";
 import { sectionKeys } from "@/hooks/warehouseKeys";
 import { remeasureInformedKey } from "@/lib/informOperations";
 

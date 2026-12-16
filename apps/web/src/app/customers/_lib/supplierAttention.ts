@@ -142,7 +142,7 @@ export function buildSupplierAttention(input: SupplierAttentionInput): Attention
 
   // The VAT register checks before we pay it (step 6b): for a haulier Trucking already says whether it is an
   // unreliable payer and when its check is due, so only what Trucking does not say is added for one. Only
-  // when Trucking's check was read: for who does not see Trucking Concept (Owl Council 3, T1), or when it
+  // when Trucking's check was read: for who does not see Trucking (Owl Council 3, T1), or when it
   // could not be read, these rows are said here as for any supplier.
   const truckingSays = customer.roles.includes("haulier") && haulierIssues !== null;
   if (!truckingSays && terms.vatUnreliable) {

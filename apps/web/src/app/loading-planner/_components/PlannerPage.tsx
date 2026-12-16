@@ -19,7 +19,7 @@ import { businessToday, formatDate, formatDateTime } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { uuid } from "@/lib/uuid";
 import { BTN, BTN_PRIMARY, HINT, LINK, PAGE_SUBTITLE, REF } from "@/styles/ui";
-import { useUnsavedGuard } from "@/app/warehouse-concept/_lib/useUnsavedGuard";
+import { useUnsavedGuard } from "@/app/warehouse/_lib/useUnsavedGuard";
 import {
   cargoLinesOf,
   draftsOf,

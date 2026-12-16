@@ -1,4 +1,4 @@
-// Co-Loading Concept's services as the module shows them: their words and the search through them.
+// Co-Loading's services as the module shows them: their words and the search through them.
 // Pure, so it is tested without React. The server checks the same lists (api lib/coLoadingService).
 
 export const DIRECTION_OPTIONS = [

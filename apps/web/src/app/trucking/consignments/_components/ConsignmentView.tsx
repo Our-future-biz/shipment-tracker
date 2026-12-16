@@ -12,7 +12,7 @@ import { useTruckingSettings } from "@/hooks/useTrucking";
 import { useConsignment, useConsignmentDocuments, useTrip, type ConsignmentDetail, type DocumentUpload, type Leg, type PodCheckInput, type StampKind, type TruckingDocument } from "@/hooks/useTruckingConsignments";
 import { useConsignmentControl, type DeliveryException } from "@/hooks/useTruckingControl";
 import { Badge } from "@/components/Badge";
-import { LifecycleStrip } from "@/app/warehouse-concept/_components/LifecycleStrip";
+import { LifecycleStrip } from "@/app/warehouse/_components/LifecycleStrip";
 import { useUrlParam } from "@/hooks/useUrlParam";
 import { btnDefault, btnPrimary } from "@/components/buttons";
 import { CARD, LABEL_TEXT, LINK, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles/ui";

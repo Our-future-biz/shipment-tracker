@@ -10,16 +10,16 @@ export const useWarehouse = () => {
 
   const query = useQuery({
     queryKey: warehouseTaskKeys.list(),
-    queryFn: () => api.warehouseConcept.warehouseList({}),
+    queryFn: () => api.warehouse.warehouseList({}),
   });
 
   const createMutation = useMutation({
-    mutationFn: (params: controllers.WarehouseConceptCreateRequest) => api.warehouseConcept.warehouseCreate(params),
+    mutationFn: (params: controllers.WarehouseCreateRequest) => api.warehouse.warehouseCreate(params),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: warehouseTaskKeys.all }),
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: controllers.WarehouseConceptUpdateRequest }) => api.warehouseConcept.warehouseUpdate(id, data),
+    mutationFn: ({ id, data }: { id: string; data: controllers.WarehouseUpdateRequest }) => api.warehouse.warehouseUpdate(id, data),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: warehouseTaskKeys.all }),
   });
 
@@ -27,7 +27,7 @@ export const useWarehouse = () => {
   // records are archived with it (their stock lines close, their bonded entries go), so everything
   // built from gate records is read again. The reason travels in the request body (not the URL).
   const deleteMutation = useMutation({
-    mutationFn: ({ id, reason }: { id: string; reason?: string }) => api.warehouseConcept.warehousePositionRemove(id, reason ? { reason } : {}),
+    mutationFn: ({ id, reason }: { id: string; reason?: string }) => api.warehouse.warehousePositionRemove(id, reason ? { reason } : {}),
     onSuccess: () => void invalidateAfterGateEvent(queryClient),
   });
 
@@ -54,7 +54,7 @@ export const useWarehouse = () => {
 export const useImportShipments = () => {
   const queryClient = useQueryClient();
   const importMutation = useMutation({
-    mutationFn: (shipmentIds: string[]) => api.warehouseConcept.warehouseImport({ shipmentIds }),
+    mutationFn: (shipmentIds: string[]) => api.warehouse.warehouseImport({ shipmentIds }),
     onSettled: () => void invalidateAfterGateEvent(queryClient),
   });
   return importMutation.mutateAsync;
@@ -83,7 +83,7 @@ export const useCopyQuotes = (enabled: boolean) =>
 export const useCreatePosition = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (values: controllers.WarehousePositionCreateRequest) => api.warehouseConcept.warehousePositionCreate(values),
+    mutationFn: (values: controllers.WarehousePositionCreateRequest) => api.warehouse.warehousePositionCreate(values),
     onSuccess: () => invalidateAfterGateEvent(queryClient),
   });
 };

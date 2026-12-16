@@ -38,7 +38,7 @@ export interface HandoverPart {
   failed: HandoverFigure;
 }
 
-// The modules' own stale limits: warehouseConcept cockpitThresholds STALE_PENDING_MINUTES (30),
+// The modules' own stale limits: warehouse cockpitThresholds STALE_PENDING_MINUTES (30),
 // trucking truckingOutbox.service STALE_PENDING_MINUTES (10).
 const PARTS = [
   {

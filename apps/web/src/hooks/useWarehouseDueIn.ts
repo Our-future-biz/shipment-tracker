@@ -8,5 +8,5 @@ import { warehouseDueInKey } from "./warehouseKeys";
 export const useWarehouseDueIn = () =>
   useQuery({
     queryKey: warehouseDueInKey,
-    queryFn: () => api.warehouseConcept.warehouseDueIn(),
+    queryFn: () => api.warehouse.warehouseDueIn(),
   });

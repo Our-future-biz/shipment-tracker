@@ -99,7 +99,6 @@ const OPEN_IN = "shrink-0 flex items-center gap-1.5 text-[13px] font-semibold te
 // and when. It opens Cargo Details, where the warehouse's remeasured lines (Warehouse's job section)
 // can be accepted, whichever warehouse screen told it; a link beside it opens the job in Warehouse.
 function RemeasuredAlert({ informed, toTellId, shipmentId, onOpen }: { informed: RemeasureInformed; toTellId: string | null; shipmentId: string; onOpen: () => void }) {
-  const fromConcept = informed.source === "warehouseConcept";
   const against = informed.comparedWith === "declared" ? "declared" : "Cargo Details";
   // Settled since (council finding K3): accepted, or the shipment matches it now - said, in grey, and no new alert.
   const settled = remeasureSettled(informed);
@@ -122,7 +121,7 @@ function RemeasuredAlert({ informed, toTellId, shipmentId, onOpen }: { informed:
       <span className="min-w-0 flex-1">
         {/* Wrapped, not cut: the difference is the alert. */}
         <span className={`block text-[14px] ${settled ? "text-slate-500" : "text-slate-900"}`}>
-          {fromConcept ? "Warehouse Concept" : "Warehouse"} measured <span className="font-semibold">{informed.difference}</span>
+          Warehouse measured <span className="font-semibold">{informed.difference}</span>
         </span>
         <span className={`block ${HINT}`} title={`${against}: ${figures(informed.shipment)} → remeasured: ${figures(informed.remeasured)}`}>
           {[`${against} ${figures(informed.shipment)} → ${figures(informed.remeasured)}`, informed.informedBy, formatDateTime(informed.informedAt)].filter(Boolean).join(" · ")}

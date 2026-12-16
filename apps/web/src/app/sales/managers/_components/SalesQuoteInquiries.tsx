@@ -282,7 +282,7 @@ export function SalesQuoteInquiries({ mode }: { mode: SalesCockpitMode }) {
       {warehouseWaiting > 0 && (
         <div role="status" className={`${CARD} px-4 py-2 text-xs text-slate-700`}>
           <b>{warehouseWaiting}</b> heavy-piece question{warehouseWaiting === 1 ? "" : "s"} waiting for the warehouse (decided there) ·{" "}
-          <Link href="/warehouse-concept/managers?tab=inquiries" className={`font-semibold ${LINK_CLASS}`}>
+          <Link href="/warehouse/managers?tab=inquiries" className={`font-semibold ${LINK_CLASS}`}>
             Open Warehouse → Managers
           </Link>
         </div>

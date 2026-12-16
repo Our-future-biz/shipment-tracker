@@ -43,6 +43,16 @@ const nextConfig: NextConfig = {
     // compiled and bundled, not the whole set (Next.js does this for antd's icons by itself).
     optimizePackageImports: ["@phosphor-icons/react"],
   },
+  // The old Warehouse addresses. Redirects run before any page matches, so /warehouse/in (the plain
+  // Warehouse's old page) is never taken for a position's [taskId]. An old /warehouse/<shipmentId>
+  // link is told apart from a position's only by its id: that page (app/warehouse/[taskId]) does it.
+  async redirects() {
+    return [
+      { source: "/warehouse-concept", destination: "/warehouse", permanent: true },
+      { source: "/warehouse-concept/:path*", destination: "/warehouse/:path*", permanent: true },
+      { source: "/warehouse/:old(in|stock|out)", destination: "/warehouse", permanent: true },
+    ];
+  },
   async headers() {
     return [
       {

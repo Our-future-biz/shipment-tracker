@@ -36,7 +36,7 @@ function ProfitCell({ profit }: { profit: Parameters<typeof profitGlance>[0] }) 
   );
 }
 
-// A Co-Loading Concept service's sailings over its shipments: those still to come by departure, the
+// A Co-Loading service's sailings over its shipments: those still to come by departure, the
 // soonest first, then the ones that have left, folded away (Council Outlay 14, A2). "Create new
 // sailing" on the right, above the grid's Export. A closed service takes no new sailing until it is reopened.
 export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId: string; closed: boolean; /** weekly | bi_weekly | ad_hoc: how far the next sailing is moved on */ frequency: string }) {

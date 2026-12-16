@@ -1,8 +1,8 @@
 // "Next sailings" on a Sea LCL quote (Council Outlay 14, C7): the quote names one of the company's
-// Co-Loading Concept services, and shows that service's next sailings with their cut-off, departure
+// Co-Loading services, and shows that service's next sailings with their cut-off, departure
 // and the room left in the box - the answer to "when is the next departure?" without leaving the
 // quote. The sailings come with the quote itself (SalesQuoteItem.nextSailings): the server asks
-// Co-Loading Concept for them whenever it reads or saves the quote. Pure.
+// Co-Loading for them whenever it reads or saves the quote. Pure.
 
 export interface LclService {
   id: string;
@@ -14,7 +14,7 @@ export interface LclService {
   closedAt?: string | null;
 }
 
-/** The next sailings as the quote carries them: whose they are, and what Co-Loading Concept said. */
+/** The next sailings as the quote carries them: whose they are, and what Co-Loading said. */
 export interface NextSailingsAnswer {
   serviceId: string;
   state: "open" | "gone" | "unavailable";
@@ -60,7 +60,7 @@ export function nextSailingsEmpty(picked: string | undefined, answer: NextSailin
   if (!answer || answer.serviceId !== picked) return { text: "This service's next sailings show once the quote is saved.", alert: false };
   if (answer.state === "unavailable") return { text: "The sailings of this service could not be read just now. Open the quote again in a moment to see them.", alert: true };
   if (answer.state === "gone") return { text: "This service is closed or no longer exists: pick another to see sailings.", alert: false };
-  return answer.sailings.length === 0 ? { text: "This service has no sailing still to come. Create the next one in Co-Loading Concept.", alert: false } : null;
+  return answer.sailings.length === 0 ? { text: "This service has no sailing still to come. Create the next one in Co-Loading.", alert: false } : null;
 }
 
 /** Said under the picker of a quote that names a service: the others to pick from could not be read. */

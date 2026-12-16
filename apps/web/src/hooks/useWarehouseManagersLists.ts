@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { controllers } from "@/lib/api/client";
 
-// Two lists of Warehouse Concept → Managers (Test Council, slice S5). Managers only - the server
+// Two lists of Warehouse → Managers (Test Council, slice S5). Managers only - the server
 // refuses anybody else.
 //  - Missing after count (S5-Q5 (c)): the stock lines a finished count did not find that are still
 //    on hand and that no later count found.
@@ -15,8 +15,8 @@ export type GateOutOverrideRow = controllers.GateOutOverridesResponse["rows"][nu
 
 export function useMissingAfterCount(enabled = true) {
   const query = useQuery({
-    queryKey: ["warehouse-concept", "missing-after-count"] as const,
-    queryFn: () => api.warehouseConcept.warehouseMissingAfterCount(),
+    queryKey: ["warehouse", "missing-after-count"] as const,
+    queryFn: () => api.warehouse.warehouseMissingAfterCount(),
     enabled,
     staleTime: 30_000,
   });
@@ -25,8 +25,8 @@ export function useMissingAfterCount(enabled = true) {
 
 export function useGateOutOverrides(month: string, enabled = true) {
   const query = useQuery({
-    queryKey: ["warehouse-concept", "gate-out-overrides", month] as const,
-    queryFn: () => api.warehouseConcept.warehouseGateOutOverrides({ month }),
+    queryKey: ["warehouse", "gate-out-overrides", month] as const,
+    queryFn: () => api.warehouse.warehouseGateOutOverrides({ month }),
     enabled,
     staleTime: 30_000,
   });

@@ -5,7 +5,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 /** Gate Log: the list, the archived list, one movement, its files and a file's object URL. */
 export const gateKeys = {
-  all: ["warehouse-concept-gate"] as const,
+  all: ["warehouse-gate"] as const,
   list: () => [...gateKeys.all] as const,
   archived: () => [...gateKeys.all, "archived"] as const,
   /** Every record ever made (history); the plain list holds the live ones (Owl Council 2, T4). */
@@ -19,13 +19,13 @@ export const gateKeys = {
 
 /** Warehouse positions (tasks) and a shipment's warehouse part (Shipments → Warehouse tab). */
 export const warehouseTaskKeys = {
-  all: ["warehouse-concept"] as const,
+  all: ["warehouse"] as const,
   list: () => [...warehouseTaskKeys.all] as const,
   byShipment: (shipmentId: string) => [...warehouseTaskKeys.all, "by-shipment", shipmentId] as const,
 };
 
 /** The jobs due at the warehouse that are not positions yet (Positions tab). */
-export const warehouseDueInKey = ["warehouse-concept-due-in"] as const;
+export const warehouseDueInKey = ["warehouse-due-in"] as const;
 
 /** After jobs were brought in: the due-in list loses them and the positions list gains them. */
 export function invalidateAfterBringIn(qc: QueryClient): Promise<unknown> {
@@ -34,7 +34,7 @@ export function invalidateAfterBringIn(qc: QueryClient): Promise<unknown> {
 
 /** Warehouse record lists (stock, zones, bonded, containers, dock slots, reports …). */
 export const warehouseRecordKeys = {
-  all: ["warehouse-concept-records"] as const,
+  all: ["warehouse-records"] as const,
   of: (key: string) => [...warehouseRecordKeys.all, key] as const,
   container: (id: string) => [...warehouseRecordKeys.all, "containers", id] as const,
   reportSummary: () => [...warehouseRecordKeys.all, "report-summary"] as const,
@@ -46,35 +46,35 @@ export const STOCK_RECORD_KEYS = ["stock-lines", "zones", "stock-movements", "bo
 
 /** Sections (job, pick-up, remeasurement …) of a shipment or a position, and their summary. */
 export const sectionKeys = {
-  all: ["warehouse-concept-section"] as const,
+  all: ["warehouse-section"] as const,
   ofShipment: (shipmentId: string, section: string) => [...sectionKeys.all, shipmentId, section] as const,
   ofTask: (taskId: string, section: string) => [...sectionKeys.all, "task", taskId, section] as const,
-  summary: () => ["warehouse-concept-section-summary"] as const,
+  summary: () => ["warehouse-section-summary"] as const,
 };
 
 /** The shipment a position belongs to, as the Remeasurement tab reads it. */
-export const warehouseShipmentKey = (shipmentId: string | null | undefined) => ["warehouse-concept-shipment", shipmentId] as const;
+export const warehouseShipmentKey = (shipmentId: string | null | undefined) => ["warehouse-shipment", shipmentId] as const;
 
-export const warehouseSettingsKey = ["warehouse-concept-settings"] as const;
+export const warehouseSettingsKey = ["warehouse-settings"] as const;
 
-export const supplierEmailAttemptsKey = (taskId: string) => ["warehouse-concept-supplier-emails", taskId] as const;
+export const supplierEmailAttemptsKey = (taskId: string) => ["warehouse-supplier-emails", taskId] as const;
 
-export const supplierEmailPreviewKey = (taskId: string, what: string) => ["warehouse-concept-supplier-email-preview", taskId, what] as const;
+export const supplierEmailPreviewKey = (taskId: string, what: string) => ["warehouse-supplier-email-preview", taskId, what] as const;
 
 export const warehouseImportKeys = {
-  shipments: (search: string) => ["warehouse-concept-import-shipments", search] as const,
-  masters: () => ["warehouse-concept-import-masters"] as const,
-  master: (id: string) => ["warehouse-concept-import-master", id] as const,
-  copyJobs: (query: string) => ["warehouse-concept-copy-jobs", query] as const,
+  shipments: (search: string) => ["warehouse-import-shipments", search] as const,
+  masters: () => ["warehouse-import-masters"] as const,
+  master: (id: string) => ["warehouse-import-master", id] as const,
+  copyJobs: (query: string) => ["warehouse-copy-jobs", query] as const,
   copyQuotes: () => ["quotes", "warehouse-copy"] as const,
 };
 
-export const nextJobNumberKey = ["warehouse-concept-next-job-number"] as const;
+export const nextJobNumberKey = ["warehouse-next-job-number"] as const;
 
-/** The managers' cockpit (Warehouse Concept → Managers). */
-export const managersCockpitKey = ["warehouse-concept-managers-cockpit"] as const;
+/** The managers' cockpit (Warehouse → Managers). */
+export const managersCockpitKey = ["warehouse-managers-cockpit"] as const;
 
-/** The month's waiver list (Warehouse Concept → Managers); `all` covers every month. */
+/** The month's waiver list (Warehouse → Managers); `all` covers every month. */
 export const waiverKeys = {
   all: [...warehouseTaskKeys.all, "waivers"] as const,
   month: (month: string) => [...warehouseTaskKeys.all, "waivers", month] as const,
@@ -87,10 +87,10 @@ export const chargesToBillKeys = {
 };
 
 /** The gate's hand-overs to Shipments and Trucking that failed for good (the bell, managers). */
-export const handoversForMeKey = ["warehouse-concept-handovers-for-me"] as const;
+export const handoversForMeKey = ["warehouse-handovers-for-me"] as const;
 
 /** A Master Job's container lines, looked up to make a warehouse container from one. */
-export const masterJobBoxKey = (mcz: string) => ["warehouse-concept-master-job-box", mcz] as const;
+export const masterJobBoxKey = (mcz: string) => ["warehouse-master-job-box", mcz] as const;
 
 /**
  * The lists that hold a gate record's row: the live Gate Log, the archived list and every record

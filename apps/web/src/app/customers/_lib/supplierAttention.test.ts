@@ -105,7 +105,7 @@ describe("a supplier's Needs attention", () => {
       expect(keys({ customer: haulier })).toEqual([]);
     });
 
-    it("say them for a haulier whose Trucking check is not read: for who does not see Trucking Concept, or when it failed (Owl Council 3, T1)", () => {
+    it("say them for a haulier whose Trucking check is not read: for who does not see Trucking, or when it failed (Owl Council 3, T1)", () => {
       const haulier = company({ supplierTerms: { ...company().supplierTerms, vatUnreliable: true, vatCheckedAt: "" } });
       expect(keys({ customer: haulier, haulierIssues: null })).toEqual(["vat-unreliable", "vat-not-checked"]);
       const stale = company({ supplierTerms: { ...company().supplierTerms, vatCheckedAt: "2026-05-03" } });

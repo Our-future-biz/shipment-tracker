@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Alert, Input, Button, Popconfirm, Select, Space, Spin } from "antd";
 import { DeleteOutlined } from "@ant-design/icons";
 import type { Messages } from "@/lib/toast";
-import { useGeneratePickupPin, useWarehouseSection } from "@/hooks/useWarehouseConceptSection";
+import { useGeneratePickupPin, useWarehouseSection } from "@/hooks/useWarehouseSection";
 import { useJobPosition } from "@/hooks/useJobPosition";
 import { useImportShipments } from "@/hooks/useWarehouse";
 import { apiErrorMessage } from "@/lib/api";

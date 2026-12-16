@@ -9,7 +9,7 @@ import { round2 } from "@/lib/money";
 import { chargesToBillKeys, gateKeys } from "./warehouseKeys";
 
 // "Charges to bill" of a job (Owl Council 2, F5): what the warehouse did that may be charged, as
-// proposed selling lines Operations accept. Read from Warehouse Concept; the caller says with `enabled` whether to ask.
+// proposed selling lines Operations accept. Read from Warehouse; the caller says with `enabled` whether to ask.
 
 export type ChargeToBill = controllers.ChargeToBill;
 export type PositionCharges = controllers.PositionCharges;
@@ -30,12 +30,12 @@ export function useChargesToBill(shipmentId: string | null | undefined, enabled 
   const id = shipmentId ?? "";
   const query = useQuery({
     queryKey: chargesToBillKey(id),
-    queryFn: () => api.warehouseConcept.warehouseChargesToBill(id),
+    queryFn: () => api.warehouse.warehouseChargesToBill(id),
     enabled: enabled && !!id,
     staleTime: 30_000,
   });
   const accept = useMutation({
-    mutationFn: (req: ChargeAcceptRequest) => api.warehouseConcept.warehouseChargeAccept(id, req),
+    mutationFn: (req: ChargeAcceptRequest) => api.warehouse.warehouseChargeAccept(id, req),
     onSuccess: (res, req) => {
       queryClient.setQueryData(chargesToBillKey(id), { positions: res.positions, invoicingRead: res.invoicingRead, selling: res.selling });
       // The job's Costs Breakdown shows the new selling line; the job's totals (Shipments lists, the
@@ -50,7 +50,7 @@ export function useChargesToBill(shipmentId: string | null | undefined, enabled 
   // Sets a proposal aside as billed already or not chargeable, or proposes it again (Test Council S4-05).
   // Nothing is written to the job: only the gate record's History logs it.
   const dismiss = useMutation({
-    mutationFn: (req: ChargeDismissRequest) => api.warehouseConcept.warehouseChargeDismiss(id, req),
+    mutationFn: (req: ChargeDismissRequest) => api.warehouse.warehouseChargeDismiss(id, req),
     onSuccess: (res, req) => {
       queryClient.setQueryData(chargesToBillKey(id), res);
       void queryClient.invalidateQueries({ queryKey: gateKeys.one(req.movementId) });

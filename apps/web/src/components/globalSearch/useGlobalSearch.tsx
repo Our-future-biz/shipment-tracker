@@ -81,10 +81,10 @@ const masterJobs: Source<interfaces.SearchMasterJobItem> = {
   // house job numbers this search also finds them by, so it would list fewer than the count says.
 };
 
-// Co-Loading Concept: its services and their sailings (Council Outlay 14, A10).
+// Co-Loading: its services and their sailings (Council Outlay 14, A10).
 const coLoading: Source<interfaces.SearchCoLoadingItem> = {
   kind: "coLoading",
-  label: "Co-Loading Concept",
+  label: "Co-Loading",
   fetch: (q, limit) => api.shipments.searchCoLoading({ q, limit }),
   hit: (c) => ({
     key: `co-loading-${c.kind}-${c.id}`,
@@ -134,15 +134,15 @@ const containers: Source<interfaces.SearchContainerItem> = {
   // No "Show all": no list holds containers, so the results page says how many of them it shows.
 };
 
-// Who sees Warehouse Concept only - a superadmin, or a switched company's people (the server refuses anyone else): searchAccess.ts.
-const warehouseConcept: Source<interfaces.SearchGateRecordItem> = {
-  kind: "warehouseConcept",
-  label: "Warehouse Concept",
-  fetch: (q, limit) => api.warehouseConcept.searchWarehouseConcept({ q, limit }),
+// Who sees Warehouse only - a superadmin, or a switched company's people (the server refuses anyone else): searchAccess.ts.
+const warehouse: Source<interfaces.SearchGateRecordItem> = {
+  kind: "warehouse",
+  label: "Warehouse",
+  fetch: (q, limit) => api.warehouse.searchWarehouse({ q, limit }),
   hit: (g) => ({
-    key: `warehouse-concept-${g.id}`,
+    key: `warehouse-${g.id}`,
     // The record's Gate Log page.
-    href: `/warehouse-concept/gate-log/${encodeURIComponent(g.id)}`,
+    href: `/warehouse/gate-log/${encodeURIComponent(g.id)}`,
     title: g.reference,
     isRef: true,
     subtitle: line(g.jobNumber, g.customer),
@@ -198,7 +198,7 @@ const invoices: Source<interfaces.SearchInvoiceItem> = {
   }),
 };
 
-const SOURCES = [shipments, masterJobs, coLoading, containers, warehouseConcept, customers, quotes, loadingPlans, invoices] as const;
+const SOURCES = [shipments, masterJobs, coLoading, containers, warehouse, customers, quotes, loadingPlans, invoices] as const;
 
 /** `allowed` false leaves a kind out for this user (it is not asked, and shows no group). */
 function useSourceGroup<T>(source: Source<T>, q: string, limit: number, allowed = true): SearchGroup {
@@ -226,7 +226,7 @@ function useSourceGroup<T>(source: Source<T>, q: string, limit: number, allowed 
 
 /**
  * Everything the main search finds for `q`, by kind and in a fixed order: the app's pages the
- * user's menu lists, then shipments, master jobs, Co-Loading services and sailings, containers, Warehouse Concept records,
+ * user's menu lists, then shipments, master jobs, Co-Loading services and sailings, containers, Warehouse records,
  * companies, quotes, loading plans and invoices - at most
  * `limit` of each. Each kind is asked on its own, so one that answers first shows first.
  */

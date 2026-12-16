@@ -661,27 +661,27 @@
       "count": 1
     }
   },
-  "src/app/warehouse-concept/_components/WarehouseView.tsx": {
+  "src/app/warehouse/_components/WarehouseView.tsx": {
     "import/no-restricted-paths": {
       "count": 2
     }
   },
-  "src/app/warehouse-concept/_lib/dockDays.ts": {
+  "src/app/warehouse/_lib/dockDays.ts": {
     "import/no-restricted-paths": {
       "count": 1
     }
   },
-  "src/app/warehouse-concept/_lib/seamFix4.test.ts": {
+  "src/app/warehouse/_lib/seamFix4.test.ts": {
     "import/no-restricted-paths": {
       "count": 1
     }
   },
-  "src/app/warehouse-concept/floor/_lib/useReceipt.ts": {
+  "src/app/warehouse/floor/_lib/useReceipt.ts": {
     "no-restricted-imports": {
       "count": 1
     }
   },
-  "src/app/warehouse-concept/managers/_components/ManagersCockpit.tsx": {
+  "src/app/warehouse/managers/_components/ManagersCockpit.tsx": {
     "import/no-restricted-paths": {
       "count": 1
     }

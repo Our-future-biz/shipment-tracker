@@ -10,7 +10,7 @@ import { SessionChangedNotice } from "@/components/SessionChangedNotice";
 import { CameFromTracker } from "@/lib/cameFrom";
 import { pinTableHeads } from "@/lib/pinnedTableHeads";
 import { Suspense, useEffect, useState } from "react";
-import { isWarehouseHand, WAREHOUSE_HAND_HOME, warehouseHandPath } from "@/lib/concepts";
+import { isWarehouseHand, WAREHOUSE_HAND_HOME, warehouseHandPath } from "@/lib/warehouseHand";
 
 const PUBLIC_PATHS = ["/login"];
 // Pages anyone with the link opens, signed in or not, without the app around them and without a
@@ -19,7 +19,7 @@ const PUBLIC_PATHS = ["/login"];
 // portal sends its own portal session instead).
 const OPEN_PATHS = ["/haulier/", "/track/", "/register/", "/import-instructions/"];
 // Signed-in pages shown full screen, without the sidebar and top bar (the warehouse phone floor mode).
-const FULL_SCREEN_PATHS = ["/warehouse-concept/floor"];
+const FULL_SCREEN_PATHS = ["/warehouse/floor"];
 
 interface AppShellProps {
   children: React.ReactNode;

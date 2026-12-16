@@ -13,7 +13,7 @@ export interface PickableUser {
 
 /**
  * The users offered where a person is picked or tagged (Test Council S4-Q4): not the warehouse
- * hands' accounts (role "warehouse", lib/concepts). A hand picked as Person in Charge or Holiday
+ * hands' accounts (role "warehouse", lib/warehouseHand). A hand picked as Person in Charge or Holiday
  * Cover was tagged in chat and bell lines they can never open - their account works in floor mode
  * only. They stay in the users list itself, so a stamp still shows who made it, and a hand already
  * stored somewhere is still shown by name.

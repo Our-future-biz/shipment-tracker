@@ -48,7 +48,7 @@ export default class Client {
     public readonly shipments: shipments.ServiceClient
     public readonly tariffs: tariffs.ServiceClient
     public readonly trucking: trucking.ServiceClient
-    public readonly warehouseConcept: warehouseConcept.ServiceClient
+    public readonly warehouse: warehouse.ServiceClient
     private readonly options: ClientOptions
     private readonly target: string
 
@@ -76,7 +76,7 @@ export default class Client {
         this.shipments = new shipments.ServiceClient(base)
         this.tariffs = new tariffs.ServiceClient(base)
         this.trucking = new trucking.ServiceClient(base)
-        this.warehouseConcept = new warehouseConcept.ServiceClient(base)
+        this.warehouse = new warehouse.ServiceClient(base)
     }
 
     /**
@@ -2158,7 +2158,7 @@ export namespace invoicing {
          * What we owe a supplier of the Customer Database, from the shipments' Costs Breakdown: its buying
          * lines not yet paid (received = owed, not received = expected) and the typed vendor names that name
          * it without being linked (Council Outlay 7, step 6b); for a haulier, its approved Trucking invoices
-         * not yet paid, apart and only for those who see the Trucking Concept. Read by everyone who sees the
+         * not yet paid, apart and only for those who see the Trucking. Read by everyone who sees the
          * supplier's page.
          */
         public async invoicingSupplierCosts(customerId: string): Promise<interfaces.SupplierCostsResponse> {
@@ -3951,7 +3951,7 @@ export namespace shipments {
         }
 
         /**
-         * The main search (the top bar) in Co-Loading Concept: services and sailings.
+         * The main search (the top bar) in Co-Loading: services and sailings.
          */
         public async searchCoLoading(params: interfaces.SearchMasterJobsRequest): Promise<{ items: interfaces.SearchCoLoadingItem[]; total: number }> {
             // Convert our params into the objects we need for the request
@@ -4000,7 +4000,7 @@ export namespace shipments {
         }
 
         /**
-         * A shipment's place in Co-Loading Concept, for its own page: the sailing it is on and the ones it could go on. No money.
+         * A shipment's place in Co-Loading, for its own page: the sailing it is on and the ones it could go on. No money.
          */
         public async coLoadingShipmentSailing(shipmentId: string): Promise<interfaces.ShipmentSailing> {
             // Now make the actual call to the API
@@ -7447,7 +7447,7 @@ export namespace trucking {
     }
 }
 
-export namespace warehouseConcept {
+export namespace warehouse {
 
     export class ServiceClient {
         private baseClient: BaseClient
@@ -7503,7 +7503,7 @@ export namespace warehouseConcept {
             this.gateMovementWalkIn = this.gateMovementWalkIn.bind(this)
             this.gatePeopleNormalize = this.gatePeopleNormalize.bind(this)
             this.pickupPinGenerate = this.pickupPinGenerate.bind(this)
-            this.searchWarehouseConcept = this.searchWarehouseConcept.bind(this)
+            this.searchWarehouse = this.searchWarehouse.bind(this)
             this.warehouseBondedCreate = this.warehouseBondedCreate.bind(this)
             this.warehouseBondedDelete = this.warehouseBondedDelete.bind(this)
             this.warehouseBondedList = this.warehouseBondedList.bind(this)
@@ -7512,7 +7512,7 @@ export namespace warehouseConcept {
             this.warehouseClaimDelete = this.warehouseClaimDelete.bind(this)
             this.warehouseClaimList = this.warehouseClaimList.bind(this)
             this.warehouseClaimUpdate = this.warehouseClaimUpdate.bind(this)
-            this.warehouseConceptInformOperations = this.warehouseConceptInformOperations.bind(this)
+            this.warehouseInformOperations = this.warehouseInformOperations.bind(this)
             this.warehouseContainerAddPositions = this.warehouseContainerAddPositions.bind(this)
             this.warehouseContainerCreate = this.warehouseContainerCreate.bind(this)
             this.warehouseContainerDelete = this.warehouseContainerDelete.bind(this)
@@ -7595,7 +7595,7 @@ export namespace warehouseConcept {
     exception: interfaces.GateExceptionInput
 }): Promise<controllers.GateExceptionCreateResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/exceptions`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/exceptions`, JSON.stringify(params))
             return await resp.json() as controllers.GateExceptionCreateResponse
         }
 
@@ -7607,13 +7607,13 @@ export namespace warehouseConcept {
     note: string
 }): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/exceptions/${encodeURIComponent(exceptionId)}/resolve`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/exceptions/${encodeURIComponent(exceptionId)}/resolve`, JSON.stringify(params))
             return await resp.json() as controllers.GateMovementResponse
         }
 
         public async gateFileContent(id: string, fileId: string): Promise<controllers.GateFileContentResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/gate/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/content`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/gate/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/content`)
             return await resp.json() as controllers.GateFileContentResponse
         }
 
@@ -7631,7 +7631,7 @@ export namespace warehouseConcept {
             })
 
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse-concept/gate/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}`, undefined, {query})
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse/gate/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}`, undefined, {query})
             return await resp.json() as {
     ok: boolean
 }
@@ -7641,7 +7641,7 @@ export namespace warehouseConcept {
     files: interfaces.GateFileItem[]
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/gate/${encodeURIComponent(id)}/files`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/gate/${encodeURIComponent(id)}/files`)
             return await resp.json() as {
     files: interfaces.GateFileItem[]
 }
@@ -7651,7 +7651,7 @@ export namespace warehouseConcept {
     file: interfaces.GateFileItem
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/files`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/files`, JSON.stringify(params))
             return await resp.json() as {
     file: interfaces.GateFileItem
 }
@@ -7664,7 +7664,7 @@ export namespace warehouseConcept {
          */
         public async gateLinksNormalize(): Promise<controllers.GateLinksNormalizeResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/links/normalize`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/links/normalize`)
             return await resp.json() as controllers.GateLinksNormalizeResponse
         }
 
@@ -7675,7 +7675,7 @@ export namespace warehouseConcept {
     reason: string
 }): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/archive`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/archive`, JSON.stringify(params))
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -7684,13 +7684,13 @@ export namespace warehouseConcept {
          */
         public async gateMovementCorrectionDismiss(id: string): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/correction/dismiss`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/correction/dismiss`)
             return await resp.json() as controllers.GateMovementResponse
         }
 
         public async gateMovementCreate(params: controllers.GateMovementCreateRequest): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate`, JSON.stringify(params))
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -7702,7 +7702,7 @@ export namespace warehouseConcept {
     ok: boolean
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse-concept/gate/${encodeURIComponent(id)}`)
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse/gate/${encodeURIComponent(id)}`)
             return await resp.json() as {
     ok: boolean
 }
@@ -7712,7 +7712,7 @@ export namespace warehouseConcept {
          * Floor mode tells the server it discarded a queued write instead of sending it; logged on the record.
          */
         public async gateMovementFloorWriteLost(id: string, params: controllers.FloorWriteLostRequest): Promise<void> {
-            await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/floor-lost`, JSON.stringify(params))
+            await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/floor-lost`, JSON.stringify(params))
         }
 
         /**
@@ -7723,7 +7723,7 @@ export namespace warehouseConcept {
          */
         public async gateMovementFollow(params: controllers.GateMovementFollowRequest): Promise<controllers.GateMovementFollowResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/follow`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/follow`, JSON.stringify(params))
             return await resp.json() as controllers.GateMovementFollowResponse
         }
 
@@ -7733,7 +7733,7 @@ export namespace warehouseConcept {
          */
         public async gateMovementFollowAll(): Promise<controllers.GateFollowAllResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/follow-all`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/follow-all`)
             return await resp.json() as controllers.GateFollowAllResponse
         }
 
@@ -7742,7 +7742,7 @@ export namespace warehouseConcept {
          */
         public async gateMovementByTask(taskId: string): Promise<controllers.GateMovementByTaskResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/gate-by-task/${encodeURIComponent(taskId)}`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/gate-by-task/${encodeURIComponent(taskId)}`)
             return await resp.json() as controllers.GateMovementByTaskResponse
         }
 
@@ -7751,7 +7751,7 @@ export namespace warehouseConcept {
          */
         public async gateMovementGet(id: string): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/gate/${encodeURIComponent(id)}`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/gate/${encodeURIComponent(id)}`)
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -7762,7 +7762,7 @@ export namespace warehouseConcept {
     copies: number
 }): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/label-printed`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/label-printed`, JSON.stringify(params))
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -7779,7 +7779,7 @@ export namespace warehouseConcept {
             })
 
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/gate`, undefined, {query})
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/gate`, undefined, {query})
             return await resp.json() as {
     movements: interfaces.GateMovementItem[]
 }
@@ -7792,7 +7792,7 @@ export namespace warehouseConcept {
     reason: string
 }): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/override`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/override`, JSON.stringify(params))
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -7800,7 +7800,7 @@ export namespace warehouseConcept {
          * Takes back an override still waiting for its second person (Owl Council 2, C12): who asked, or a manager.
          */
         public async gateMovementOverrideWithdraw(id: string): Promise<controllers.GateMovementResponse> {
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/override/withdraw`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/override/withdraw`)
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -7808,17 +7808,17 @@ export namespace warehouseConcept {
          * A stock count of a zone on the floor (Owl Council 2, W13).
          */
         public async stockCountList(): Promise<{ data: interfaces.StockCountItem[] }> {
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/stock-counts`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/stock-counts`)
             return await resp.json() as { data: interfaces.StockCountItem[] }
         }
 
         public async stockCountStart(params: { zone: string }): Promise<interfaces.StockCountItem> {
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/stock-counts`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/stock-counts`, JSON.stringify(params))
             return await resp.json() as interfaces.StockCountItem
         }
 
         public async stockCountGet(id: string): Promise<interfaces.StockCountItem> {
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/stock-counts/${encodeURIComponent(id)}`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/stock-counts/${encodeURIComponent(id)}`)
             return await resp.json() as interfaces.StockCountItem
         }
 
@@ -7827,12 +7827,12 @@ export namespace warehouseConcept {
          * as the receipt and the stripping tally keep a place).
          */
         public async stockCountScan(id: string, params: { code: string; movementId?: string | null; location: string }): Promise<interfaces.StockCountItem> {
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/stock-counts/${encodeURIComponent(id)}/scan`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/stock-counts/${encodeURIComponent(id)}/scan`, JSON.stringify(params))
             return await resp.json() as interfaces.StockCountItem
         }
 
         public async stockCountFinish(id: string): Promise<interfaces.StockCountItem> {
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/stock-counts/${encodeURIComponent(id)}/finish`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/stock-counts/${encodeURIComponent(id)}/finish`)
             return await resp.json() as interfaces.StockCountItem
         }
 
@@ -7844,7 +7844,7 @@ export namespace warehouseConcept {
          */
         public async gateMovementReceipt(id: string, params: controllers.PositionReceiptRequest): Promise<controllers.PositionReceiptResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/receipt`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/receipt`, JSON.stringify(params))
             return await resp.json() as controllers.PositionReceiptResponse
         }
 
@@ -7853,7 +7853,7 @@ export namespace warehouseConcept {
          */
         public async gateMovementRefreshFromShipment(id: string): Promise<controllers.GateRefreshFromShipmentResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/refresh-from-shipment`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/refresh-from-shipment`)
             return await resp.json() as controllers.GateRefreshFromShipmentResponse
         }
 
@@ -7861,7 +7861,7 @@ export namespace warehouseConcept {
     reason: string
 }): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/refuse`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/refuse`, JSON.stringify(params))
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -7880,7 +7880,7 @@ export namespace warehouseConcept {
     }
 }): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/release-gate`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/release-gate`, JSON.stringify(params))
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -7890,7 +7890,7 @@ export namespace warehouseConcept {
          */
         public async gateMovementRepairMissing(): Promise<controllers.GateRepairMissingResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/repair-missing`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/repair-missing`)
             return await resp.json() as controllers.GateRepairMissingResponse
         }
 
@@ -7899,7 +7899,7 @@ export namespace warehouseConcept {
          */
         public async gateMovementRequestMrn(id: string): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/request-mrn`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/request-mrn`)
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -7908,7 +7908,7 @@ export namespace warehouseConcept {
          */
         public async gateMovementRequestRelease(id: string): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/request-release`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/request-release`)
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -7919,7 +7919,7 @@ export namespace warehouseConcept {
     reason: string
 }): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/restore`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/restore`, JSON.stringify(params))
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -7932,13 +7932,13 @@ export namespace warehouseConcept {
     reweigh: interfaces.GateReweighInput
 }): Promise<controllers.GateReweighResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/reweigh`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/reweigh`, JSON.stringify(params))
             return await resp.json() as controllers.GateReweighResponse
         }
 
         public async gateMovementSaveSurvey(id: string, params: controllers.GateSurveySaveRequest): Promise<controllers.GateSurveySaveResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PUT", `/warehouse-concept/gate/${encodeURIComponent(id)}/survey`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("PUT", `/warehouse/gate/${encodeURIComponent(id)}/survey`, JSON.stringify(params))
             return await resp.json() as controllers.GateSurveySaveResponse
         }
 
@@ -7947,7 +7947,7 @@ export namespace warehouseConcept {
          */
         public async gateMovementSendAgain(id: string): Promise<controllers.GateSendAgainResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/send-again`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/send-again`)
             return await resp.json() as controllers.GateSendAgainResponse
         }
 
@@ -7956,7 +7956,7 @@ export namespace warehouseConcept {
          */
         public async gateMovementShipmentUpdateDismiss(id: string): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/shipment-update/dismiss`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/shipment-update/dismiss`)
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -7965,13 +7965,13 @@ export namespace warehouseConcept {
          */
         public async gateMovementShipmentUpdateRetry(id: string): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/shipment-update/retry`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/shipment-update/retry`)
             return await resp.json() as controllers.GateMovementResponse
         }
 
         public async gateMovementStamp(id: string, params: controllers.GateStampRequest): Promise<controllers.GateStampResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/stamp`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/stamp`, JSON.stringify(params))
             return await resp.json() as controllers.GateStampResponse
         }
 
@@ -7980,13 +7980,13 @@ export namespace warehouseConcept {
          */
         public async gateMovementUnsent(id: string): Promise<controllers.GateUnsentResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/gate/${encodeURIComponent(id)}/unsent`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/gate/${encodeURIComponent(id)}/unsent`)
             return await resp.json() as controllers.GateUnsentResponse
         }
 
         public async gateMovementUpdate(id: string, params: controllers.GateMovementUpdateRequest): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse-concept/gate/${encodeURIComponent(id)}`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/gate/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -7999,7 +7999,7 @@ export namespace warehouseConcept {
     sectionVersion: number
 }): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/use-remeasured`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/use-remeasured`, JSON.stringify(params))
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -8007,7 +8007,7 @@ export namespace warehouseConcept {
     pin: string
 }): Promise<controllers.GatePinVerifyResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/verify-pin`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/verify-pin`, JSON.stringify(params))
             return await resp.json() as controllers.GatePinVerifyResponse
         }
 
@@ -8022,7 +8022,7 @@ export namespace warehouseConcept {
     notice: string
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/void-receipt`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/void-receipt`, JSON.stringify(params))
             return await resp.json() as {
     movement: interfaces.GateMovementItem
     notice: string
@@ -8038,12 +8038,12 @@ export namespace warehouseConcept {
     reason: string
 }): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/release-time`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/release-time`, JSON.stringify(params))
             return await resp.json() as controllers.GateMovementResponse
         }
 
         /**
-         * Manager: voids a wrong stamp with a reason (logged). For a company that works in Warehouse Concept the
+         * Manager: voids a wrong stamp with a reason (logged). For a company that works in Warehouse the
          * day the stamp wrote to the shipment is taken back by the gate (Test Council S3-04); for any other the
          * shipment is not changed back, and `notice` says so.
          */
@@ -8052,7 +8052,7 @@ export namespace warehouseConcept {
     reason: string
 }): Promise<controllers.GateVoidStampResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/void-stamp`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/void-stamp`, JSON.stringify(params))
             return await resp.json() as controllers.GateVoidStampResponse
         }
 
@@ -8062,7 +8062,7 @@ export namespace warehouseConcept {
          */
         public async gateMovementWalkIn(params: controllers.GateMovementWalkInRequest): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/walk-in`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/walk-in`, JSON.stringify(params))
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -8074,7 +8074,7 @@ export namespace warehouseConcept {
          */
         public async gatePeopleNormalize(): Promise<interfaces.PeopleNormalizeResult> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/people/normalize`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/people/normalize`)
             return await resp.json() as interfaces.PeopleNormalizeResult
         }
 
@@ -8086,16 +8086,16 @@ export namespace warehouseConcept {
          */
         public async pickupPinGenerate(shipmentId: string): Promise<controllers.PickupPinGenerateResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/pickup-pin/${encodeURIComponent(shipmentId)}`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/pickup-pin/${encodeURIComponent(shipmentId)}`)
             return await resp.json() as controllers.PickupPinGenerateResponse
         }
 
         /**
-         * The main search (the top bar) in the Warehouse Concept: its gate records by their warehouse
+         * The main search (the top bar) in the Warehouse: its gate records by their warehouse
          * reference (WCZ…), also typed with other letters or none, the newest first, and how many match in
-         * all. Superadmins only, as the Warehouse Concept's pages are.
+         * all. Superadmins only, as the Warehouse's pages are.
          */
-        public async searchWarehouseConcept(params: interfaces.SearchGateRecordsRequest): Promise<interfaces.SearchGateRecordsResponse> {
+        public async searchWarehouse(params: interfaces.SearchGateRecordsRequest): Promise<interfaces.SearchGateRecordsResponse> {
             // Convert our params into the objects we need for the request
             const query = makeRecord<string, string | string[]>({
                 limit: params.limit === undefined ? undefined : String(params.limit),
@@ -8103,7 +8103,7 @@ export namespace warehouseConcept {
             })
 
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/search/warehouse-concept`, undefined, {query})
+            const resp = await this.baseClient.callTypedAPI("GET", `/search/warehouse`, undefined, {query})
             return await resp.json() as interfaces.SearchGateRecordsResponse
         }
 
@@ -8111,7 +8111,7 @@ export namespace warehouseConcept {
     entry: interfaces.WarehouseBondedEntryItem
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/bonded`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/bonded`, JSON.stringify(params))
             return await resp.json() as {
     entry: interfaces.WarehouseBondedEntryItem
 }
@@ -8121,7 +8121,7 @@ export namespace warehouseConcept {
     ok: boolean
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse-concept/bonded/${encodeURIComponent(id)}`)
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse/bonded/${encodeURIComponent(id)}`)
             return await resp.json() as {
     ok: boolean
 }
@@ -8131,7 +8131,7 @@ export namespace warehouseConcept {
     entries: interfaces.WarehouseBondedEntryItem[]
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/bonded`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/bonded`)
             return await resp.json() as {
     entries: interfaces.WarehouseBondedEntryItem[]
 }
@@ -8141,7 +8141,7 @@ export namespace warehouseConcept {
     entry: interfaces.WarehouseBondedEntryItem
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse-concept/bonded/${encodeURIComponent(id)}`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/bonded/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as {
     entry: interfaces.WarehouseBondedEntryItem
 }
@@ -8149,7 +8149,7 @@ export namespace warehouseConcept {
 
         public async warehouseClaimCreate(params: interfaces.WarehouseClaimInput): Promise<controllers.ClaimResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/claims`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/claims`, JSON.stringify(params))
             return await resp.json() as controllers.ClaimResponse
         }
 
@@ -8157,7 +8157,7 @@ export namespace warehouseConcept {
     ok: boolean
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse-concept/claims/${encodeURIComponent(id)}`)
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse/claims/${encodeURIComponent(id)}`)
             return await resp.json() as {
     ok: boolean
 }
@@ -8165,13 +8165,13 @@ export namespace warehouseConcept {
 
         public async warehouseClaimList(): Promise<controllers.ClaimListResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/claims`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/claims`)
             return await resp.json() as controllers.ClaimListResponse
         }
 
         public async warehouseClaimUpdate(id: string, params: controllers.WarehouseClaimUpdateRequest): Promise<controllers.ClaimResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse-concept/claims/${encodeURIComponent(id)}`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/claims/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as controllers.ClaimResponse
         }
 
@@ -8181,10 +8181,10 @@ export namespace warehouseConcept {
          * been remeasured by the warehouse" to the shipment's chat, tagging its Person in Charge and Holiday
          * Cover - together, or neither.
          */
-        public async warehouseConceptInformOperations(shipmentId: string, params: controllers.WarehouseConceptInformOperationsRequest): Promise<controllers.WarehouseConceptInformOperationsResponse> {
+        public async warehouseInformOperations(shipmentId: string, params: controllers.WarehouseInformOperationsRequest): Promise<controllers.WarehouseInformOperationsResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/inform-operations/${encodeURIComponent(shipmentId)}`, JSON.stringify(params))
-            return await resp.json() as controllers.WarehouseConceptInformOperationsResponse
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/inform-operations/${encodeURIComponent(shipmentId)}`, JSON.stringify(params))
+            return await resp.json() as controllers.WarehouseInformOperationsResponse
         }
 
         /**
@@ -8195,7 +8195,7 @@ export namespace warehouseConcept {
     movementIds: string[]
 }): Promise<controllers.ContainerResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/positions`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/containers/${encodeURIComponent(id)}/positions`, JSON.stringify(params))
             return await resp.json() as controllers.ContainerResponse
         }
 
@@ -8204,7 +8204,7 @@ export namespace warehouseConcept {
          */
         public async warehouseContainerCreate(params: interfaces.WarehouseContainerInput): Promise<controllers.ContainerResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/containers`, JSON.stringify(params))
             return await resp.json() as controllers.ContainerResponse
         }
 
@@ -8212,7 +8212,7 @@ export namespace warehouseConcept {
     ok: boolean
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse-concept/containers/${encodeURIComponent(id)}`)
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse/containers/${encodeURIComponent(id)}`)
             return await resp.json() as {
     ok: boolean
 }
@@ -8223,13 +8223,13 @@ export namespace warehouseConcept {
          */
         public async warehouseContainerGet(id: string): Promise<controllers.ContainerResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/containers/${encodeURIComponent(id)}`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/containers/${encodeURIComponent(id)}`)
             return await resp.json() as controllers.ContainerResponse
         }
 
         public async warehouseContainerList(): Promise<controllers.ContainerListResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/containers`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/containers`)
             return await resp.json() as controllers.ContainerListResponse
         }
 
@@ -8238,7 +8238,7 @@ export namespace warehouseConcept {
          */
         public async warehouseContainerRemovePosition(id: string, movementId: string): Promise<controllers.ContainerResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse-concept/containers/${encodeURIComponent(id)}/positions/${encodeURIComponent(movementId)}`)
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse/containers/${encodeURIComponent(id)}/positions/${encodeURIComponent(movementId)}`)
             return await resp.json() as controllers.ContainerResponse
         }
 
@@ -8249,13 +8249,13 @@ export namespace warehouseConcept {
     movementIds: string[]
 }): Promise<controllers.ContainerResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/positions-order`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/containers/${encodeURIComponent(id)}/positions-order`, JSON.stringify(params))
             return await resp.json() as controllers.ContainerResponse
         }
 
         public async warehouseContainerSetStuffed(id: string, movementId: string, params: controllers.ContainerStuffedRequest): Promise<controllers.ContainerActionResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/positions/${encodeURIComponent(movementId)}/stuffed`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/containers/${encodeURIComponent(id)}/positions/${encodeURIComponent(movementId)}/stuffed`, JSON.stringify(params))
             return await resp.json() as controllers.ContainerActionResponse
         }
 
@@ -8263,7 +8263,7 @@ export namespace warehouseConcept {
          * The customs step before an import box is stripped (Owl Council 2, C7).
          */
         public async warehouseContainerCustomsUnload(id: string, params: { how: "officer" | "authorised" | "cleared"; t1Mrn?: string; sealArrived: string; note?: string }): Promise<{ container: interfaces.WarehouseContainerItem }> {
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/customs-unload`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/containers/${encodeURIComponent(id)}/customs-unload`, JSON.stringify(params))
             return await resp.json() as { container: interfaces.WarehouseContainerItem }
         }
 
@@ -8271,7 +8271,7 @@ export namespace warehouseConcept {
          * A manager clears a wrong customs step, with a reason, while the stripping has not started.
          */
         public async warehouseContainerCustomsUnloadVoid(id: string, params: { reason: string }): Promise<{ container: interfaces.WarehouseContainerItem }> {
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/customs-unload/void`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/containers/${encodeURIComponent(id)}/customs-unload/void`, JSON.stringify(params))
             return await resp.json() as { container: interfaces.WarehouseContainerItem }
         }
 
@@ -8279,7 +8279,7 @@ export namespace warehouseConcept {
          * "VGM sent" for an export container (Owl Council 2, C13 / W7): worked out from the stuffed houses' re-weighs, the dunnage and the tare.
          */
         public async warehouseContainerVgmSent(id: string, params: { tareKg?: number | null; dunnageKg?: number | null }): Promise<{ container: interfaces.WarehouseContainerItem }> {
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/vgm-sent`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/containers/${encodeURIComponent(id)}/vgm-sent`, JSON.stringify(params))
             return await resp.json() as { container: interfaces.WarehouseContainerItem }
         }
 
@@ -8287,7 +8287,7 @@ export namespace warehouseConcept {
          * The seal recorded at the close, onto the container's Master Job line again (Owl Council 2, W9).
          */
         public async warehouseContainerSealBack(id: string): Promise<{ container: interfaces.WarehouseContainerItem }> {
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/seal-back`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/containers/${encodeURIComponent(id)}/seal-back`)
             return await resp.json() as { container: interfaces.WarehouseContainerItem }
         }
 
@@ -8298,7 +8298,7 @@ export namespace warehouseConcept {
             const query = makeRecord<string, string | string[]>({
                 mcz: params.mcz,
             })
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/master-job-box`, undefined, {query})
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/master-job-box`, undefined, {query})
             return await resp.json() as { masterJob: interfaces.MasterJobBoxItem }
         }
 
@@ -8306,7 +8306,7 @@ export namespace warehouseConcept {
          * A warehouse container made from one of a Master Job's container lines: nothing typed again.
          */
         public async warehouseContainerFromMasterJob(params: { mczNumber: string; containerNumber: string }): Promise<{ container: interfaces.WarehouseContainerItem }> {
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/from-master-job`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/containers/from-master-job`, JSON.stringify(params))
             return await resp.json() as { container: interfaces.WarehouseContainerItem }
         }
 
@@ -8317,7 +8317,7 @@ export namespace warehouseConcept {
          */
         public async warehouseContainerStamp(id: string, params: controllers.ContainerStampRequest): Promise<controllers.ContainerActionResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/stamp`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/containers/${encodeURIComponent(id)}/stamp`, JSON.stringify(params))
             return await resp.json() as controllers.ContainerActionResponse
         }
 
@@ -8328,7 +8328,7 @@ export namespace warehouseConcept {
          */
         public async warehouseContainerTally(id: string, movementId: string, params: controllers.ContainerTallyRequest): Promise<controllers.ContainerTallyResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/positions/${encodeURIComponent(movementId)}/tally`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/containers/${encodeURIComponent(id)}/positions/${encodeURIComponent(movementId)}/tally`, JSON.stringify(params))
             return await resp.json() as controllers.ContainerTallyResponse
         }
 
@@ -8338,7 +8338,7 @@ export namespace warehouseConcept {
          */
         public async warehouseContainerUpdate(id: string, params: controllers.ContainerUpdateRequest): Promise<controllers.ContainerResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse-concept/containers/${encodeURIComponent(id)}`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/containers/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as controllers.ContainerResponse
         }
 
@@ -8351,7 +8351,7 @@ export namespace warehouseConcept {
     reason: string
 }): Promise<controllers.ContainerVoidResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/void-stamp`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/containers/${encodeURIComponent(id)}/void-stamp`, JSON.stringify(params))
             return await resp.json() as controllers.ContainerVoidResponse
         }
 
@@ -8363,7 +8363,7 @@ export namespace warehouseConcept {
     reason: string
 }): Promise<controllers.ContainerVoidResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/containers/${encodeURIComponent(id)}/positions/${encodeURIComponent(movementId)}/void-tally`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/containers/${encodeURIComponent(id)}/positions/${encodeURIComponent(movementId)}/void-tally`, JSON.stringify(params))
             return await resp.json() as controllers.ContainerVoidResponse
         }
 
@@ -8371,25 +8371,25 @@ export namespace warehouseConcept {
          * Adds one shipment to the warehouse; the server assigns its WCZ reference and makes its gate
          * record in the same transaction. (Several at once: warehouseImport.)
          */
-        public async warehouseCreate(params: controllers.WarehouseConceptCreateRequest): Promise<controllers.WarehouseConceptCreateResponse> {
+        public async warehouseCreate(params: controllers.WarehouseCreateRequest): Promise<controllers.WarehouseCreateResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept`, JSON.stringify(params))
-            return await resp.json() as controllers.WarehouseConceptCreateResponse
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse`, JSON.stringify(params))
+            return await resp.json() as controllers.WarehouseCreateResponse
         }
 
         /**
          * Removes a position the gate never stamped; its gate records are archived with it (kept).
          * A position whose gate record has stamps needs a manager and a reason: warehousePositionRemove.
          */
-        public async warehouseDelete(taskId: string): Promise<controllers.WarehouseConceptDeleteResponse> {
+        public async warehouseDelete(taskId: string): Promise<controllers.WarehouseDeleteResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse-concept/${encodeURIComponent(taskId)}`)
-            return await resp.json() as controllers.WarehouseConceptDeleteResponse
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse/${encodeURIComponent(taskId)}`)
+            return await resp.json() as controllers.WarehouseDeleteResponse
         }
 
         public async warehouseDockSlotCreate(params: interfaces.WarehouseDockSlotInput): Promise<controllers.DockSlotResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/dock-slots`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/dock-slots`, JSON.stringify(params))
             return await resp.json() as controllers.DockSlotResponse
         }
 
@@ -8397,7 +8397,7 @@ export namespace warehouseConcept {
     ok: boolean
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse-concept/dock-slots/${encodeURIComponent(id)}`)
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse/dock-slots/${encodeURIComponent(id)}`)
             return await resp.json() as {
     ok: boolean
 }
@@ -8405,19 +8405,19 @@ export namespace warehouseConcept {
 
         public async warehouseDockSlotList(): Promise<controllers.DockSlotListResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/dock-slots`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/dock-slots`)
             return await resp.json() as controllers.DockSlotListResponse
         }
 
         public async warehouseDockSlotUpdate(id: string, params: controllers.DockSlotUpdateRequest): Promise<controllers.DockSlotResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse-concept/dock-slots/${encodeURIComponent(id)}`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/dock-slots/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as controllers.DockSlotResponse
         }
 
         public async warehouseEquipmentCreate(params: interfaces.WarehouseEquipmentInput): Promise<controllers.EquipmentResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/equipment`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/equipment`, JSON.stringify(params))
             return await resp.json() as controllers.EquipmentResponse
         }
 
@@ -8425,7 +8425,7 @@ export namespace warehouseConcept {
     ok: boolean
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse-concept/equipment/${encodeURIComponent(id)}`)
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse/equipment/${encodeURIComponent(id)}`)
             return await resp.json() as {
     ok: boolean
 }
@@ -8433,13 +8433,13 @@ export namespace warehouseConcept {
 
         public async warehouseEquipmentList(): Promise<controllers.EquipmentListResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/equipment`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/equipment`)
             return await resp.json() as controllers.EquipmentListResponse
         }
 
         public async warehouseEquipmentUpdate(id: string, params: controllers.EquipmentUpdateRequest): Promise<controllers.EquipmentResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse-concept/equipment/${encodeURIComponent(id)}`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/equipment/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as controllers.EquipmentResponse
         }
 
@@ -8449,7 +8449,7 @@ export namespace warehouseConcept {
          */
         public async warehouseDueIn(): Promise<interfaces.DueInResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/due-in`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/due-in`)
             return await resp.json() as interfaces.DueInResponse
         }
 
@@ -8459,7 +8459,7 @@ export namespace warehouseConcept {
          */
         public async warehouseImport(params: controllers.WarehouseImportRequest): Promise<controllers.WarehouseImportResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/import`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/import`, JSON.stringify(params))
             return await resp.json() as controllers.WarehouseImportResponse
         }
 
@@ -8477,7 +8477,7 @@ export namespace warehouseConcept {
             })
 
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/kpis`, undefined, {query})
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/kpis`, undefined, {query})
             return await resp.json() as {
     report: interfaces.WarehouseKpiReport
 }
@@ -8485,17 +8485,17 @@ export namespace warehouseConcept {
 
         /**
          * One shipment's positions (the Shipments → Warehouse tab) are there for every company; the whole
-         * list is the Warehouse Concept's Positions screen.
+         * list is the Warehouse's Positions screen.
          */
-        public async warehouseList(params: controllers.WarehouseConceptListRequest): Promise<controllers.WarehouseConceptListResponse> {
+        public async warehouseList(params: controllers.WarehouseListRequest): Promise<controllers.WarehouseListResponse> {
             // Convert our params into the objects we need for the request
             const query = makeRecord<string, string | string[]>({
                 shipmentId: params.shipmentId,
             })
 
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept`, undefined, {query})
-            return await resp.json() as controllers.WarehouseConceptListResponse
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse`, undefined, {query})
+            return await resp.json() as controllers.WarehouseListResponse
         }
 
         /**
@@ -8504,7 +8504,7 @@ export namespace warehouseConcept {
          */
         public async warehouseHandoversForMe(): Promise<controllers.WarehouseHandoversForMe> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/managers/handovers`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/managers/handovers`)
             return await resp.json() as controllers.WarehouseHandoversForMe
         }
 
@@ -8515,7 +8515,7 @@ export namespace warehouseConcept {
          */
         public async warehouseChargesToBill(shipmentId: string): Promise<controllers.ChargesToBillResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/charges-to-bill/${encodeURIComponent(shipmentId)}`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/charges-to-bill/${encodeURIComponent(shipmentId)}`)
             return await resp.json() as controllers.ChargesToBillResponse
         }
 
@@ -8529,7 +8529,7 @@ export namespace warehouseConcept {
     allDays?: boolean
 }): Promise<controllers.ChargesToBillResponse & { created: boolean }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/charges-to-bill/${encodeURIComponent(shipmentId)}/accept`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/charges-to-bill/${encodeURIComponent(shipmentId)}/accept`, JSON.stringify(params))
             return await resp.json() as controllers.ChargesToBillResponse & { created: boolean }
         }
 
@@ -8545,7 +8545,7 @@ export namespace warehouseConcept {
     again?: boolean
 }): Promise<controllers.ChargesToBillResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/charges-to-bill/${encodeURIComponent(shipmentId)}/dismiss`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/charges-to-bill/${encodeURIComponent(shipmentId)}/dismiss`, JSON.stringify(params))
             return await resp.json() as controllers.ChargesToBillResponse
         }
 
@@ -8562,7 +8562,7 @@ export namespace warehouseConcept {
             })
 
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/managers/waivers`, undefined, {query})
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/managers/waivers`, undefined, {query})
             return await resp.json() as controllers.WarehouseWaiversResponse
         }
 
@@ -8572,7 +8572,7 @@ export namespace warehouseConcept {
          */
         public async gateHandoverKeep(id: string, params: { keep: boolean; reason: string }): Promise<controllers.GateMovementResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/gate/${encodeURIComponent(id)}/handover-keep`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/gate/${encodeURIComponent(id)}/handover-keep`, JSON.stringify(params))
             return await resp.json() as controllers.GateMovementResponse
         }
 
@@ -8582,7 +8582,7 @@ export namespace warehouseConcept {
          */
         public async warehouseMissingAfterCount(): Promise<controllers.MissingAfterCountResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/managers/missing-after-count`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/managers/missing-after-count`)
             return await resp.json() as controllers.MissingAfterCountResponse
         }
 
@@ -8598,12 +8598,12 @@ export namespace warehouseConcept {
             })
 
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/managers/gate-out-overrides`, undefined, {query})
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/managers/gate-out-overrides`, undefined, {query})
             return await resp.json() as controllers.GateOutOverridesResponse
         }
 
         /**
-         * The managers' cockpit (Warehouse Concept → Managers): what is urgent in the warehouse or may
+         * The managers' cockpit (Warehouse → Managers): what is urgent in the warehouse or may
          * turn into an issue, counted over every record of the company. Managers only (the same roles as
          * the supervisor override); the page polls it every minute.
          */
@@ -8611,7 +8611,7 @@ export namespace warehouseConcept {
     cockpit: interfaces.WarehouseManagersCockpit
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/managers/cockpit`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/managers/cockpit`)
             return await resp.json() as {
     cockpit: interfaces.WarehouseManagersCockpit
 }
@@ -8624,7 +8624,7 @@ export namespace warehouseConcept {
          */
         public async warehousePositionCreate(params: controllers.WarehousePositionCreateRequest): Promise<controllers.WarehousePositionCreateResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/positions`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/positions`, JSON.stringify(params))
             return await resp.json() as controllers.WarehousePositionCreateResponse
         }
 
@@ -8636,7 +8636,7 @@ export namespace warehouseConcept {
          */
         public async warehousePositionMarkSent(taskId: string, params: controllers.PositionMarkSentRequest): Promise<controllers.PositionMarkSentResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/positions/${encodeURIComponent(taskId)}/mark-sent`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/positions/${encodeURIComponent(taskId)}/mark-sent`, JSON.stringify(params))
             return await resp.json() as controllers.PositionMarkSentResponse
         }
 
@@ -8645,10 +8645,10 @@ export namespace warehouseConcept {
          * with it (kept, with the reason). A position whose gate record has stamps is removed only by a
          * manager with a reason.
          */
-        public async warehousePositionRemove(taskId: string, params: controllers.WarehousePositionRemoveRequest): Promise<controllers.WarehouseConceptDeleteResponse> {
+        public async warehousePositionRemove(taskId: string, params: controllers.WarehousePositionRemoveRequest): Promise<controllers.WarehouseDeleteResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/positions/${encodeURIComponent(taskId)}/remove`, JSON.stringify(params))
-            return await resp.json() as controllers.WarehouseConceptDeleteResponse
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/positions/${encodeURIComponent(taskId)}/remove`, JSON.stringify(params))
+            return await resp.json() as controllers.WarehouseDeleteResponse
         }
 
         /**
@@ -8656,7 +8656,7 @@ export namespace warehouseConcept {
          */
         public async warehousePositionSectionGet(taskId: string, section: string): Promise<controllers.PositionSectionResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/positions/${encodeURIComponent(taskId)}/sections/${encodeURIComponent(section)}`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/positions/${encodeURIComponent(taskId)}/sections/${encodeURIComponent(section)}`)
             return await resp.json() as controllers.PositionSectionResponse
         }
 
@@ -8667,18 +8667,18 @@ export namespace warehouseConcept {
          * gate records.
          */
         public async warehousePositionSectionPatch(taskId: string, section: string, params: controllers.PositionSectionPatchRequest): Promise<{
-    section: interfaces.WarehouseConceptSectionItem
+    section: interfaces.WarehouseSectionItem
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse-concept/positions/${encodeURIComponent(taskId)}/sections/${encodeURIComponent(section)}`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/positions/${encodeURIComponent(taskId)}/sections/${encodeURIComponent(section)}`, JSON.stringify(params))
             return await resp.json() as {
-    section: interfaces.WarehouseConceptSectionItem
+    section: interfaces.WarehouseSectionItem
 }
         }
 
         public async warehousePositionSendToSupplier(taskId: string, params: controllers.SendToSupplierRequest): Promise<controllers.SendToSupplierResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/positions/${encodeURIComponent(taskId)}/send-to-supplier`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/positions/${encodeURIComponent(taskId)}/send-to-supplier`, JSON.stringify(params))
             return await resp.json() as controllers.SendToSupplierResponse
         }
 
@@ -8689,7 +8689,7 @@ export namespace warehouseConcept {
     emails: interfaces.SupplierEmailItem[]
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/positions/${encodeURIComponent(taskId)}/supplier-emails`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/positions/${encodeURIComponent(taskId)}/supplier-emails`)
             return await resp.json() as {
     emails: interfaces.SupplierEmailItem[]
 }
@@ -8702,7 +8702,7 @@ export namespace warehouseConcept {
     summary: interfaces.WarehouseReportSummary
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/reports/summary`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/reports/summary`)
             return await resp.json() as {
     summary: interfaces.WarehouseReportSummary
 }
@@ -8710,7 +8710,7 @@ export namespace warehouseConcept {
 
         public async warehouseSavedReportCreate(params: interfaces.WarehouseSavedReportInput): Promise<controllers.SavedReportResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/saved-reports`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/saved-reports`, JSON.stringify(params))
             return await resp.json() as controllers.SavedReportResponse
         }
 
@@ -8718,7 +8718,7 @@ export namespace warehouseConcept {
     ok: boolean
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse-concept/saved-reports/${encodeURIComponent(id)}`)
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse/saved-reports/${encodeURIComponent(id)}`)
             return await resp.json() as {
     ok: boolean
 }
@@ -8726,20 +8726,20 @@ export namespace warehouseConcept {
 
         public async warehouseSavedReportList(): Promise<controllers.SavedReportListResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/saved-reports`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/saved-reports`)
             return await resp.json() as controllers.SavedReportListResponse
         }
 
         public async warehouseSavedReportUpdate(id: string, params: controllers.SavedReportUpdateRequest): Promise<controllers.SavedReportResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse-concept/saved-reports/${encodeURIComponent(id)}`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/saved-reports/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as controllers.SavedReportResponse
         }
 
-        public async warehouseSectionGet(shipmentId: string, section: string): Promise<controllers.WarehouseConceptSectionGetResponse> {
+        public async warehouseSectionGet(shipmentId: string, section: string): Promise<controllers.WarehouseSectionGetResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/sections/${encodeURIComponent(shipmentId)}/${encodeURIComponent(section)}`)
-            return await resp.json() as controllers.WarehouseConceptSectionGetResponse
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/sections/${encodeURIComponent(shipmentId)}/${encodeURIComponent(section)}`)
+            return await resp.json() as controllers.WarehouseSectionGetResponse
         }
 
         /**
@@ -8749,7 +8749,7 @@ export namespace warehouseConcept {
          */
         public async warehouseSectionPatch(shipmentId: string, section: string, params: controllers.WarehouseSectionPatchRequest): Promise<controllers.WarehouseSectionPatchResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse-concept/sections/${encodeURIComponent(shipmentId)}/${encodeURIComponent(section)}`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/sections/${encodeURIComponent(shipmentId)}/${encodeURIComponent(section)}`, JSON.stringify(params))
             return await resp.json() as controllers.WarehouseSectionPatchResponse
         }
 
@@ -8760,7 +8760,7 @@ export namespace warehouseConcept {
     positions: interfaces.WarehouseSectionSummaryItem[]
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/section-summary`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/section-summary`)
             return await resp.json() as {
     positions: interfaces.WarehouseSectionSummaryItem[]
 }
@@ -8772,17 +8772,17 @@ export namespace warehouseConcept {
          * several people and screens never overwrite each other; a whole-section save of them would
          * replace what others saved meanwhile and is refused.
          */
-        public async warehouseSectionUpsert(shipmentId: string, section: string, params: controllers.WarehouseConceptSectionUpsertRequest): Promise<controllers.WarehouseConceptSectionUpsertResponse> {
+        public async warehouseSectionUpsert(shipmentId: string, section: string, params: controllers.WarehouseSectionUpsertRequest): Promise<controllers.WarehouseSectionUpsertResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PUT", `/warehouse-concept/sections/${encodeURIComponent(shipmentId)}/${encodeURIComponent(section)}`, JSON.stringify(params))
-            return await resp.json() as controllers.WarehouseConceptSectionUpsertResponse
+            const resp = await this.baseClient.callTypedAPI("PUT", `/warehouse/sections/${encodeURIComponent(shipmentId)}/${encodeURIComponent(section)}`, JSON.stringify(params))
+            return await resp.json() as controllers.WarehouseSectionUpsertResponse
         }
 
         public async warehouseSettingsGet(): Promise<{
     settings: interfaces.WarehouseSettingsItem
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/settings`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/settings`)
             return await resp.json() as {
     settings: interfaces.WarehouseSettingsItem
 }
@@ -8796,7 +8796,7 @@ export namespace warehouseConcept {
     settings: interfaces.WarehouseSettingsItem
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse-concept/settings`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/settings`, JSON.stringify(params))
             return await resp.json() as {
     settings: interfaces.WarehouseSettingsItem
 }
@@ -8804,7 +8804,7 @@ export namespace warehouseConcept {
 
         public async warehouseStaffCreate(params: interfaces.WarehouseStaffInput): Promise<controllers.StaffResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/staff`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/staff`, JSON.stringify(params))
             return await resp.json() as controllers.StaffResponse
         }
 
@@ -8812,7 +8812,7 @@ export namespace warehouseConcept {
     ok: boolean
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse-concept/staff/${encodeURIComponent(id)}`)
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse/staff/${encodeURIComponent(id)}`)
             return await resp.json() as {
     ok: boolean
 }
@@ -8820,13 +8820,13 @@ export namespace warehouseConcept {
 
         public async warehouseStaffList(): Promise<controllers.StaffListResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/staff`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/staff`)
             return await resp.json() as controllers.StaffListResponse
         }
 
         public async warehouseStaffUpdate(id: string, params: controllers.StaffUpdateRequest): Promise<controllers.StaffResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse-concept/staff/${encodeURIComponent(id)}`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/staff/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as controllers.StaffResponse
         }
 
@@ -8834,7 +8834,7 @@ export namespace warehouseConcept {
     line: interfaces.WarehouseStockLineItem
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/stock`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/stock`, JSON.stringify(params))
             return await resp.json() as {
     line: interfaces.WarehouseStockLineItem
 }
@@ -8844,7 +8844,7 @@ export namespace warehouseConcept {
     ok: boolean
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse-concept/stock/${encodeURIComponent(id)}`)
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse/stock/${encodeURIComponent(id)}`)
             return await resp.json() as {
     ok: boolean
 }
@@ -8857,7 +8857,7 @@ export namespace warehouseConcept {
     lines: interfaces.WarehouseStockLineItem[]
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/stock`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/stock`)
             return await resp.json() as {
     lines: interfaces.WarehouseStockLineItem[]
 }
@@ -8867,7 +8867,7 @@ export namespace warehouseConcept {
     line: interfaces.WarehouseStockLineItem
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse-concept/stock/${encodeURIComponent(id)}`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/stock/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as {
     line: interfaces.WarehouseStockLineItem
 }
@@ -8877,7 +8877,7 @@ export namespace warehouseConcept {
     movement: interfaces.WarehouseStockMovementItem
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/stock-movements`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/stock-movements`, JSON.stringify(params))
             return await resp.json() as {
     movement: interfaces.WarehouseStockMovementItem
 }
@@ -8887,7 +8887,7 @@ export namespace warehouseConcept {
     movements: interfaces.WarehouseStockMovementItem[]
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/stock-movements`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/stock-movements`)
             return await resp.json() as {
     movements: interfaces.WarehouseStockMovementItem[]
 }
@@ -8901,23 +8901,23 @@ export namespace warehouseConcept {
     result: interfaces.WarehouseStockSyncResult
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/stock/sync`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/stock/sync`, JSON.stringify(params))
             return await resp.json() as {
     result: interfaces.WarehouseStockSyncResult
 }
         }
 
-        public async warehouseUpdate(taskId: string, params: controllers.WarehouseConceptUpdateRequest): Promise<controllers.WarehouseConceptUpdateResponse> {
+        public async warehouseUpdate(taskId: string, params: controllers.WarehouseUpdateRequest): Promise<controllers.WarehouseUpdateResponse> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse-concept/${encodeURIComponent(taskId)}`, JSON.stringify(params))
-            return await resp.json() as controllers.WarehouseConceptUpdateResponse
+            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/${encodeURIComponent(taskId)}`, JSON.stringify(params))
+            return await resp.json() as controllers.WarehouseUpdateResponse
         }
 
         public async warehouseZoneCreate(params: interfaces.WarehouseZoneInput): Promise<{
     zone: interfaces.WarehouseZoneItem
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse-concept/zones`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/zones`, JSON.stringify(params))
             return await resp.json() as {
     zone: interfaces.WarehouseZoneItem
 }
@@ -8927,7 +8927,7 @@ export namespace warehouseConcept {
     ok: boolean
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse-concept/zones/${encodeURIComponent(id)}`)
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/warehouse/zones/${encodeURIComponent(id)}`)
             return await resp.json() as {
     ok: boolean
 }
@@ -8937,7 +8937,7 @@ export namespace warehouseConcept {
     zones: interfaces.WarehouseZoneItem[]
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/zones`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse/zones`)
             return await resp.json() as {
     zones: interfaces.WarehouseZoneItem[]
 }
@@ -8947,7 +8947,7 @@ export namespace warehouseConcept {
     zone: interfaces.WarehouseZoneItem
 }> {
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse-concept/zones/${encodeURIComponent(id)}`, JSON.stringify(params))
+            const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse/zones/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as {
     zone: interfaces.WarehouseZoneItem
 }
@@ -11271,8 +11271,8 @@ export namespace controllers {
 
     export interface CoLoadingWarehouseStatesResponse {
         /**
-         * Whether the column is shown at all: the company works in Warehouse Concept, or the caller is who
-         * sees the concept modules. False too when the warehouse did not answer.
+         * Whether the column is shown at all: the company works in Warehouse, or the caller is who
+         * sees the preview pages. False too when the warehouse did not answer.
          */
         shown: boolean
 
@@ -11664,7 +11664,7 @@ export namespace controllers {
         movement: interfaces.GateMovementItem
         /**
          * What the void does to the day the stamp wrote to the shipment: taken back by the gate (a company that works in
-         * Warehouse Concept, Test Council S3-04), or not changed back - to correct in Shipments; "" when it wrote none.
+         * Warehouse, Test Council S3-04), or not changed back - to correct in Shipments; "" when it wrote none.
          */
         notice: string
     }
@@ -12666,7 +12666,7 @@ export namespace controllers {
         /**
          * The pick-up section, without the PIN.
          */
-        section: interfaces.WarehouseConceptSectionItem
+        section: interfaces.WarehouseSectionItem
 
         /**
          * The new PIN — shown only in this answer; only its hash is stored.
@@ -12900,7 +12900,7 @@ export namespace controllers {
     }
 
     export interface PositionMarkSentResponse {
-        section: interfaces.WarehouseConceptSectionItem
+        section: interfaces.WarehouseSectionItem
         /**
          * Inform Operations of a position of a shipment: the e-mails tagged in the shipment's chat
          * (Person in Charge, Holiday Cover; empty when nobody is set). Null for anything else, and for a
@@ -12927,7 +12927,7 @@ export namespace controllers {
 
         /**
          * What the receipt found that the client may offer as an OS&D exception (POST
-         * /warehouse-concept/gate/:id/exceptions): a count that differs (Short / Over, with the pieces)
+         * /warehouse/gate/:id/exceptions): a count that differs (Short / Over, with the pieces)
          * and a condition that is not Good (Damaged, pieces null — the person enters how many).
          */
         suggestExceptions: {
@@ -12945,9 +12945,9 @@ export namespace controllers {
     }
 
     export interface PositionSectionResponse {
-        section: interfaces.WarehouseConceptSectionItem | null
+        section: interfaces.WarehouseSectionItem | null
         /**
-         * The job section of a position of a shipment only: what the shipment declared when Warehouse Concept last informed
+         * The job section of a position of a shipment only: what the shipment declared when Warehouse last informed
          * Operations of the remeasurement - the proof sheet's "Declared as told" (Test Council S4-09). Left out otherwise.
          */
         declaredAsTold?: interfaces.DeclaredAsToldItem
@@ -13857,7 +13857,7 @@ export namespace controllers {
         /**
          * The saved Shipment Details (null for a preview).
          */
-        section: interfaces.WarehouseConceptSectionItem | null
+        section: interfaces.WarehouseSectionItem | null
 
         /**
          * The attempt that was sent (null for a preview).
@@ -14289,12 +14289,12 @@ export namespace controllers {
         direction?: string
 
         /**
-         * Service Name (ISHA, Domestic), trimmed and in any case: a Co-Loading Concept service's shipments
+         * Service Name (ISHA, Domestic), trimmed and in any case: a Co-Loading service's shipments
          */
         serviceName?: string
 
         /**
-         * A Co-Loading Concept sailing's id: the shipments linked to it; "none": the shipments on no sailing
+         * A Co-Loading sailing's id: the shipments linked to it; "none": the shipments on no sailing
          */
         sailing?: string
 
@@ -16453,58 +16453,58 @@ export namespace controllers {
         status?: string
     }
 
-    export interface WarehouseConceptCreateRequest {
+    export interface WarehouseCreateRequest {
         shipmentId: string
     }
 
-    export interface WarehouseConceptCreateResponse {
-        task: interfaces.WarehouseConceptTaskItem
+    export interface WarehouseCreateResponse {
+        task: interfaces.WarehouseTaskItem
         /**
          * False when the shipment was already in the warehouse and its existing task is returned.
          */
         created: boolean
     }
 
-    export interface WarehouseConceptDeleteResponse {
+    export interface WarehouseDeleteResponse {
         ok: boolean
     }
 
-    export interface WarehouseConceptInformOperationsRequest {
+    export interface WarehouseInformOperationsRequest {
         /**
          * Goes with the record and the chat message; optional.
          */
         note?: string
     }
 
-    export interface WarehouseConceptInformOperationsResponse {
-        section: interfaces.WarehouseConceptSectionItem
+    export interface WarehouseInformOperationsResponse {
+        section: interfaces.WarehouseSectionItem
         /**
          * E-mails of the people tagged in the shipment's chat (Person in Charge, Holiday Cover); empty when nobody is set.
          */
         tagged: string[] | null
     }
 
-    export interface WarehouseConceptListRequest {
+    export interface WarehouseListRequest {
         shipmentId?: string
     }
 
-    export interface WarehouseConceptListResponse {
-        tasks: interfaces.WarehouseConceptTaskItem[]
+    export interface WarehouseListResponse {
+        tasks: interfaces.WarehouseTaskItem[]
     }
 
-    export interface WarehouseConceptSectionGetResponse {
-        section: interfaces.WarehouseConceptSectionItem | null
+    export interface WarehouseSectionGetResponse {
+        section: interfaces.WarehouseSectionItem | null
     }
 
-    export interface WarehouseConceptSectionUpsertRequest {
+    export interface WarehouseSectionUpsertRequest {
         data: any
     }
 
-    export interface WarehouseConceptSectionUpsertResponse {
-        section: interfaces.WarehouseConceptSectionItem
+    export interface WarehouseSectionUpsertResponse {
+        section: interfaces.WarehouseSectionItem
     }
 
-    export interface WarehouseConceptUpdateRequest {
+    export interface WarehouseUpdateRequest {
         type?: string
         priority?: string
         status?: string
@@ -16524,8 +16524,8 @@ export namespace controllers {
         data?: any
     }
 
-    export interface WarehouseConceptUpdateResponse {
-        task: interfaces.WarehouseConceptTaskItem
+    export interface WarehouseUpdateResponse {
+        task: interfaces.WarehouseTaskItem
     }
 
     export interface WarehouseImportRequest {
@@ -16628,7 +16628,7 @@ export namespace controllers {
     }
 
     export interface WarehousePositionCreateResponse {
-        task: interfaces.WarehouseConceptTaskItem
+        task: interfaces.WarehouseTaskItem
         movement: interfaces.GateMovementItem
     }
 
@@ -16648,7 +16648,7 @@ export namespace controllers {
     }
 
     export interface WarehouseSectionPatchResponse {
-        section: interfaces.WarehouseConceptSectionItem
+        section: interfaces.WarehouseSectionItem
     }
 
     export interface WarehouseSettingsUpdateRequest {
@@ -17864,7 +17864,7 @@ export namespace interfaces {
     }
 
     /**
-     * A Co-Loading Concept sailing's earnings (lib/coLoadingEarnings). Managers only.
+     * A Co-Loading sailing's earnings (lib/coLoadingEarnings). Managers only.
      */
     export interface SailingEarnings {
         moneyKnown: boolean
@@ -18020,7 +18020,7 @@ export namespace interfaces {
     }
 
     /**
-     * Where a shipment's cargo stands in our own warehouse, as Co-Loading reads it (warehouseConcept services/warehouseState).
+     * Where a shipment's cargo stands in our own warehouse, as Co-Loading reads it (warehouse services/warehouseState).
      */
     export interface CoLoadingWarehouseState {
         shipmentId: string
@@ -18100,7 +18100,7 @@ export namespace interfaces {
     }
 
     /**
-     * How full a Co-Loading Concept sailing's box is (lib/boxUtilization).
+     * How full a Co-Loading sailing's box is (lib/boxUtilization).
      */
     export interface BoxUtilization {
         /**
@@ -18160,8 +18160,8 @@ export namespace interfaces {
         notCounted: number
         rows: BoxUtilizationRow[]
         /**
-         * On the sailing's own utilization read only: whether the Warehouse column is shown - the company works in Warehouse
-         * Concept, or the caller sees the concept modules - false also when the warehouse did not answer (Owl Council 2, T14).
+         * On the sailing's own utilization read only: whether the Warehouse column is shown - the company works in Warehouse,
+         * or the caller sees the preview pages - false also when the warehouse did not answer (Owl Council 2, T14).
          * Each row's `warehouse` is set while it is true.
          */
         warehouseShown?: boolean
@@ -18187,7 +18187,7 @@ export namespace interfaces {
     }
 
     /**
-     * A shipment's place in Co-Loading Concept, for its own page (Council Outlay 14, A1). No money.
+     * A shipment's place in Co-Loading, for its own page (Council Outlay 14, A1). No money.
      */
     export interface ShipmentSailing {
         /**
@@ -18325,7 +18325,7 @@ export namespace interfaces {
     }
 
     /**
-     * One thing of Co-Loading Concept the main search found: a service, or a sailing.
+     * One thing of Co-Loading the main search found: a service, or a sailing.
      */
     export interface SearchCoLoadingItem {
         /**
@@ -18416,7 +18416,7 @@ export namespace interfaces {
     }
 
     /**
-     * A Co-Loading Concept service's sailing, as its page lists it (lib/coLoadingSailing).
+     * A Co-Loading service's sailing, as its page lists it (lib/coLoadingSailing).
      */
     export interface CoLoadingSailingItem {
         id: string
@@ -18506,7 +18506,7 @@ export namespace interfaces {
     }
 
     /**
-     * A Co-Loading Concept service, as its tile and its page show it (lib/coLoadingService).
+     * A Co-Loading service, as its tile and its page show it (lib/coLoadingService).
      */
     export interface CoLoadingServiceItem {
         id: string
@@ -18622,7 +18622,7 @@ export namespace interfaces {
     }
 
     /**
-     * The company's Co-Loading Concept settings.
+     * The company's Co-Loading settings.
      */
     export interface CoLoadingSettings {
         /**
@@ -18705,7 +18705,7 @@ export namespace interfaces {
             availableAtHub?: string | null
             /**
              * The export boxes the warehouse made from it, with the VGM as sent there (Test Council S5-Q4 (b)): only on an export
-             * sailing's Master Job, for a company working in Warehouse Concept (or a caller who sees the concept modules); left
+             * sailing's Master Job, for a company working in Warehouse (or a caller who sees the preview pages); left
              * out otherwise, and when the warehouse did not answer.
              */
             vgm?: { boxes: WarehouseVgmBox[] }
@@ -28723,13 +28723,13 @@ export namespace interfaces {
         shipment: RemeasureFigures
         remeasured: RemeasureFigures
         /**
-         * "dimensions": the shipment's cargo dimension lines (Shipments → Warehouse); "declared": its Pcs, weight and volume (Warehouse Concept).
+         * "dimensions": the shipment's cargo dimension lines (Shipments → Warehouse); "declared": its Pcs, weight and volume (Warehouse).
          */
         comparedWith: string
 
         /**
          * Which warehouse informed: the Warehouse, whose remeasured lines Cargo Details shows and accepts,
-         * or Warehouse Concept, whose lines stay in Warehouse Concept.
+         * or Warehouse, whose lines stay in Warehouse.
          */
         source: RemeasureSource
 
@@ -28757,9 +28757,9 @@ export namespace interfaces {
     }
 
     /**
-     * The warehouse a remeasurement comes from: the Warehouse, or the Warehouse Concept prototype.
+     * The warehouse a remeasurement comes from: only the Warehouse.
      */
-    export type RemeasureSource = "warehouse" | "warehouseConcept"
+    export type RemeasureSource = "warehouse"
 
     export interface ResolvedRate {
         currency: string
@@ -29251,13 +29251,13 @@ export namespace interfaces {
         /**
          * On the reads of one quote - opening it, a save's and an action's answer: the next sailings of
          * the Co-Loading service a Sea LCL quote names (data.coLoadingServiceId), asked of Co-Loading
-         * Concept as the quote is read; null for any other quote. Left out of lists.
+         * as the quote is read; null for any other quote. Left out of lists.
          */
         nextSailings?: QuoteNextSailings | null
     }
 
     /**
-     * A Sea LCL quote's Co-Loading Concept service and its next sailings (Council Outlay 14, C7), as
+     * A Sea LCL quote's Co-Loading service and its next sailings (Council Outlay 14, C7), as
      * Co-Loading has them when the quote is read: what the "Next sailings" card in Routing shows. No money.
      */
     export interface QuoteNextSailings {
@@ -29268,7 +29268,7 @@ export namespace interfaces {
 
         /**
          * open: the service is open, its sailings below; gone: it is closed, or the company has no such
-         * service; unavailable: Co-Loading Concept could not be read just now, so nothing is known.
+         * service; unavailable: Co-Loading could not be read just now, so nothing is known.
          */
         state: "open" | "gone" | "unavailable"
 
@@ -29400,7 +29400,7 @@ export namespace interfaces {
     }
 
     /**
-     * A Warehouse Concept gate record the main search found by its warehouse reference (WCZ…).
+     * A Warehouse gate record the main search found by its warehouse reference (WCZ…).
      */
     export interface SearchGateRecordItem {
         /**
@@ -30197,7 +30197,7 @@ export namespace interfaces {
         lastEvent: string
 
         /**
-         * On the Shipments list only: the Co-Loading Concept sailing the job is on ("WEEK 51", "MSC Anna 445W"); null when on none.
+         * On the Shipments list only: the Co-Loading sailing the job is on ("WEEK 51", "MSC Anna 445W"); null when on none.
          */
         sailing?: { id: string; serviceId: string; name: string } | null
 
@@ -33436,7 +33436,7 @@ export namespace interfaces {
     }
 
     /**
-     * What the shipment declared when Warehouse Concept last informed Operations of the remeasurement: the proof sheet's
+     * What the shipment declared when Warehouse last informed Operations of the remeasurement: the proof sheet's
      * "Declared as told" (Test Council S4-09), so the evidence stays once the job is amended.
      */
     export interface DeclaredAsToldItem {
@@ -33449,7 +33449,7 @@ export namespace interfaces {
         figures: { pieces: number; kg: number; cbm: number; toldAt: string } | null
     }
 
-    export interface WarehouseConceptSectionItem {
+    export interface WarehouseSectionItem {
         id: string
         /**
          * The warehouse position the section belongs to; null for the pick-up section and for shipments with no position.
@@ -33472,7 +33472,7 @@ export namespace interfaces {
         updatedAt: string
     }
 
-    export interface WarehouseConceptTaskItem {
+    export interface WarehouseTaskItem {
         id: string
         taskId: string
         shipmentId: string | null

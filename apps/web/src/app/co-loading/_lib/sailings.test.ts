@@ -42,7 +42,7 @@ const FILLED = {
   containerType: "40' HC",
 };
 
-describe("a Co-Loading Concept sailing", () => {
+describe("a Co-Loading sailing", () => {
   it("takes the week it sails as the vessel, written in any of the usual ways", () => {
     for (const typed of ["WEEK 44", "week 44", "Week44", "wk 44", "w44", "Wk. 44"])
       expect(sailingWeek(typed), typed).toBe("WEEK 44");

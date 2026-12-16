@@ -87,9 +87,9 @@ export interface ShipmentQueryParams {
   mode?: string;
   /** Trade Direction (import | export | domestic), matched server-side over every job. */
   direction?: string;
-  /** Service Name (ISHA, Domestic), trimmed and in any case, matched server-side: a Co-Loading Concept service's jobs. */
+  /** Service Name (ISHA, Domestic), trimmed and in any case, matched server-side: a Co-Loading service's jobs. */
   serviceName?: string;
-  /** A Co-Loading Concept sailing's id: its linked jobs; "none": the jobs on no sailing. Matched server-side. */
+  /** A Co-Loading sailing's id: its linked jobs; "none": the jobs on no sailing. Matched server-side. */
   sailing?: string;
   /** Invoicing filter (unbilled-arrivals: arrived, not released for billing), matched server-side. */
   invoicing?: string;

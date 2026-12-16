@@ -7,7 +7,7 @@ import type { interfaces } from "@/lib/api";
 export type WarehouseInquiryItem = interfaces.QuoteWarehouseInquiryItem;
 
 // Sales' questions to the warehouse about pieces of 12.5 t or more (the heavy-pieces dialog's
-// "Inquire Warehouse"): the warehouse managers answer them on the Warehouse Concept Managers page,
+// "Inquire Warehouse"): the warehouse managers answer them on the Warehouse Managers page,
 // and the answer reaches the one who asked under the bell.
 
 export const warehouseInquiryKeys = {

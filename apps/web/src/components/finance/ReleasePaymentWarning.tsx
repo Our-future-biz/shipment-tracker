@@ -36,7 +36,7 @@ import { WithdrawReleaseRequest } from "./WithdrawReleaseRequest";
 import { HINT, LABEL_TEXT, LINK, MODAL_TITLE } from "@/styles/ui";
 
 // The payment warning at a release (Council Outlay 10, D20): the House B/L release, Warehouse Released and the
-// Warehouse Concept's "Charges" gate. A warning the person reads and can go past ("Release anyway").
+// Warehouse's "Charges" gate. A warning the person reads and can go past ("Release anyway").
 // A check that fails or is slow never holds a release up: it is then released without the warning, with a small note.
 // The prepayment stop (step 7) is the server's: it refuses the House B/L release and Warehouse Released of a job on
 // prepayment that is not paid (or whose payment could not be checked). The screens show its sentence as it is, and a

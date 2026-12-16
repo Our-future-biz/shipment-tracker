@@ -21,7 +21,7 @@ const EXAMPLES: [string, number][] = [
   ["40' HC", 76.4],
 ];
 
-// Co-Loading Concept → Settings: the share of a box's inside volume the company plans with. Mixed
+// Co-Loading → Settings: the share of a box's inside volume the company plans with. Mixed
 // cargo never fills the whole box, so Box utilization measures against this planning volume.
 // Everyone sees the figure; managers and admins change it.
 export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {

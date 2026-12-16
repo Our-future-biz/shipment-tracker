@@ -7,7 +7,7 @@ import type { ColumnsType, TableProps } from "antd/es/table";
 import { CARD, CARD_BAR, CARD_TITLE, HINT, MODAL_TITLE } from "@/styles/ui";
 
 // The URGENT / ATTENTION card of a managers' cockpit and the dialog that lists all of a card's
-// rows. One anatomy for Sales → Managers, Warehouse Concept → Managers and Shipments → Managers
+// rows. One anatomy for Sales → Managers, Warehouse → Managers and Shipments → Managers
 // (the same as the Shipments page's Needs Attention cards): a bar with the title, the count and
 // the window ("act today"), the first few rows, and a link that opens them all.
 // The page brings its own row type: its columns, its wording (cockpitCards), where a row leads.

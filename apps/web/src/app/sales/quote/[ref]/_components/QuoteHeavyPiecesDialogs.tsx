@@ -43,7 +43,7 @@ interface QuoteHeavyPiecesDialogsProps {
 }
 
 // The 12.5 t+ band has no rate: the warehouse is asked ("Inquire Warehouse") and answers on the
-// Warehouse Concept Managers page. The cell says where the question stands, and who asked or
+// Warehouse Managers page. The cell says where the question stands, and who asked or
 // answered - by e-mail, as every person is shown.
 function InquiryCell({ pieces, inquiry, onAsk }: { pieces: number; inquiry?: QuoteWarehouseInquiry | null; onAsk?: () => void }) {
   const { users } = useUsers();

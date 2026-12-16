@@ -12,7 +12,7 @@ import type { interfaces } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
 import { NOT_STACKABLE, STACKABLE, adrUnText, dimensionLineVolume, dimensionTotals, hasAdr, isDangerousShipment, numberInput, shipmentStackability } from "@/lib/cargo";
-import { SectionConflictError, useWarehouseSection } from "@/hooks/useWarehouseConceptSection";
+import { SectionConflictError, useWarehouseSection } from "@/hooks/useWarehouseSection";
 import { useRemeasureAcceptance } from "@/hooks/useRemeasureAcceptance";
 import { apiErrorMessage } from "@/lib/api";
 import { informedText } from "@/lib/informOperations";

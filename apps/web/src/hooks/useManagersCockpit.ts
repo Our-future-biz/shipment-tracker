@@ -9,16 +9,16 @@ export type ManagersCockpit = interfaces.WarehouseManagersCockpit;
 export type CockpitRow = interfaces.CockpitRow;
 
 /**
- * The managers' cockpit of the Warehouse Concept: tiles, the URGENT and ATTENTION cards, the
+ * The managers' cockpit of the Warehouse: tiles, the URGENT and ATTENTION cards, the
  * health and audit lines. Worked out on the server over every record of the company (Prague
  * day), refreshed every minute and after a gate event in this browser.
- * `enabled: false` for someone the Concept is not open to: the server refuses them (its
+ * `enabled: false` for someone Warehouse is not open to: the server refuses them (its
  * encore.service.ts guard), so the page does not ask.
  */
 export const useManagersCockpit = ({ enabled = true }: { enabled?: boolean } = {}) => {
   const query = useQuery({
     queryKey: managersCockpitKey,
-    queryFn: async () => (await api.warehouseConcept.warehouseManagersCockpit()).cockpit,
+    queryFn: async () => (await api.warehouse.warehouseManagersCockpit()).cockpit,
     enabled,
     // Clocks move with time as well as with stamps.
     refetchInterval: 60_000,

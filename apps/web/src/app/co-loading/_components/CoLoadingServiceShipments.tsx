@@ -12,7 +12,7 @@ import { isServiceShipment } from "../_lib/services";
 const ALL_COLUMNS_READONLY = COLUMNS.map((c) => c.key);
 
 /**
- * A Co-Loading Concept service's shipments: the Shipments grid itself, over the live rows of the
+ * A Co-Loading service's shipments: the Shipments grid itself, over the live rows of the
  * jobs whose Service Name is the service's (ISHA). Nothing is copied, so an edit made here is an
  * edit of the shipment, as on Warehouse. The server lists them by Service Name; the same rule is
  * applied to the loaded rows too, so a job whose Service Name is changed here leaves at once.

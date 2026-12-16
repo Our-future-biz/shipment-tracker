@@ -102,9 +102,8 @@ describe("a warehouse account inside Warehouse", () => {
 // read: every endpoint they call themselves, and through the hooks they use (by the members they use), is on the list.
 
 const WEB = join(__dirname, "../../../web/src");
-// The web still lives in app/warehouse-concept and calls warehouseConcept.* until Task 17 (web rename) flips these.
-const FLOOR_DIR = join(WEB, "app/warehouse-concept/floor");
-const SCAN_BOX = join(WEB, "app/warehouse-concept/gate-log/_components/ScanBox.tsx");
+const FLOOR_DIR = join(WEB, "app/warehouse/floor");
+const SCAN_BOX = join(WEB, "app/warehouse/gate-log/_components/ScanBox.tsx");
 
 /** Every source file of floor mode (not its tests), and the scan box it opens records with. */
 function floorSources(dir = FLOOR_DIR): string[] {
@@ -156,11 +155,11 @@ describe("what floor mode itself calls", () => {
 
   it("reads the floor's screens, the scan box among them", () => {
     expect(sources.length).toBeGreaterThan(10);
-    expect(sources.map((s) => s.path)).toContain("app/warehouse-concept/gate-log/_components/ScanBox.tsx");
+    expect(sources.map((s) => s.path)).toContain("app/warehouse/gate-log/_components/ScanBox.tsx");
   });
 
   it("is on the list: every endpoint the floor calls itself", () => {
-    const called = sources.flatMap((s) => [...s.text.matchAll(/warehouseConcept\.(\w+)\(/g)].map((m) => ({ path: s.path, name: m[1]! })));
+    const called = sources.flatMap((s) => [...s.text.matchAll(/warehouse\.(\w+)\(/g)].map((m) => ({ path: s.path, name: m[1]! })));
     expect(called.length).toBeGreaterThan(5);
     for (const { path, name } of called) expect(warehouseFloorRefusal("warehouse", name), `${path}: ${name}`).toBeNull();
   });

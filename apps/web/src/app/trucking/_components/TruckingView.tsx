@@ -55,7 +55,7 @@ export const TruckingView = () => {
     <div className="bg-slate-50 min-h-full px-8 py-6">
       <div className="max-w-[1400px] mx-auto flex flex-col gap-5">
         <div>
-          <h1 className={PAGE_TITLE}>Trucking Concept</h1>
+          <h1 className={PAGE_TITLE}>Trucking</h1>
           <TruckingTabs
             active={activeTab.key}
             counts={tabCounts}

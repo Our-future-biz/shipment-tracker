@@ -288,11 +288,11 @@ export function NotificationBell() {
   const { waiting: changeWaiting, answers: changeAnswers, hasLoaded: changeLoaded, seen: changeSeen } = useInvoiceChangeRequestBell();
   // Supplier invoices: how many wait for a manager (0 for anyone else), and the ones booked on this user's jobs (D10).
   const { toApprove: payablesToApprove, booked: payablesBooked, hasLoaded: payablesLoaded, seen: payableSeen } = useSupplierInvoiceNotices();
-  // Warehouse Concept: hand-overs that failed for good and wait for a manager to send them again (Owl Council 2, T10).
+  // Warehouse: hand-overs that failed for good and wait for a manager to send them again (Owl Council 2, T10).
   // Asked only for a superadmin and the managers of a switched company; 0 for everyone else.
   const handovers = useWarehouseHandovers();
   const handoversFailed = handovers.shipmentUpdatesFailed + handovers.truckingFailed;
-  // Trucking Concept: a transport order rejected, or not confirmed by 14:00 the day before (Owl Council 3, M7) -
+  // Trucking: a transport order rejected, or not confirmed by 14:00 the day before (Owl Council 3, M7) -
   // for who sent it and the managers.
   const { notices: truckingNotices, markRead: markTruckingRead } = useTruckingBell();
   // Customer invoices overdue on the user's jobs or customers, and late ones paid (D18).
@@ -843,7 +843,7 @@ export function NotificationBell() {
       {handoversShown > 0 && (
         <>
           <div className={headingClass}>Warehouse, not handed over</div>
-          <button type="button" onClick={() => go("/warehouse-concept/managers")} className={rowClass}>
+          <button type="button" onClick={() => go("/warehouse/managers")} className={rowClass}>
             <span className="flex items-center gap-2">
               <span role="img" aria-label="Failed" className="shrink-0 w-2 h-2 rounded-full bg-red-500" />
               <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{handoversTitle(handoversFailed)}</span>

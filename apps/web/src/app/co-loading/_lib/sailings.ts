@@ -1,4 +1,4 @@
-// A Co-Loading Concept service's sailings as the module shows them. Pure, so it is tested without React.
+// A Co-Loading service's sailings as the module shows them. Pure, so it is tested without React.
 // The server checks the same (api lib/coLoadingSailing).
 
 // "WEEK 44", "week44", "Wk 44", "W44": the week a sailing goes, for an import whose vessel is not known yet.

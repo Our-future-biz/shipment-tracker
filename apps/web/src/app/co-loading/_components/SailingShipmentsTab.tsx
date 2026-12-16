@@ -95,7 +95,7 @@ export function SailingShipmentsTab({
   const figuresOf = (s: ShipmentItem) => partOf.get(s.id) ?? boxCargoOf(s);
   const shipments = sortBy ? [...linked].sort((a, b) => figuresOf(b)[sortBy] - figuresOf(a)[sortBy]) : linked;
   // Where each one's cargo stands in our own warehouse, on the box's own rows: shown only for a company that works in
-  // Warehouse Concept (or to whoever sees the concept modules), and while the warehouse answers.
+  // Warehouse (or to whoever sees the preview pages), and while the warehouse answers.
   const warehouseShown = box?.warehouseShown ?? false;
   const tolerancePct = box?.tolerancePct ?? 5;
   const warehouseCell = (w: ShipmentWarehouseState | undefined, declared: { weightKg: number; volumeCbm: number }) => {

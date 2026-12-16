@@ -26,7 +26,7 @@ import { CoLoadingSailings } from "./CoLoadingSailings";
 import { CoLoadingServiceShipments } from "./CoLoadingServiceShipments";
 import { WaitingShipments } from "./WaitingShipments";
 
-// A Co-Loading Concept service's own page, opened from its tile: its heading, its sailings (with
+// A Co-Loading service's own page, opened from its tile: its heading, its sailings (with
 // "Create new sailing"), then the Shipments grid with the jobs of its Service Name (CoLoadingServiceShipments). Managers and higher close the service
 // here (its tile is hidden from users and nothing new is put in it: the grid is read-only) and reopen
 // it. A closed one still opens from a link, saying it is closed: it stays in the app.
@@ -79,7 +79,7 @@ export function CoLoadingServicePage() {
     <div className="bg-slate-50 min-h-full px-8 py-6">
       <div className="max-w-[1400px] mx-auto flex flex-col gap-2 min-w-0">
         <Link href="/co-loading" className={`${LINK} text-[13px] w-fit`}>
-          ← Co-Loading Concept
+          ← Co-Loading
         </Link>
         {isLoading ? (
           <p className={`${HINT} m-0`}>Loading the service…</p>

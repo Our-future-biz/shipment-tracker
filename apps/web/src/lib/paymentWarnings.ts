@@ -239,7 +239,7 @@ export function releaseStopNote(manager: boolean): string {
 //
 // Approving releases nothing: the approved request is a pass for that job and that release, good for 7 days and
 // for one release. Whoever makes the release then makes it the usual way, and it goes through on the approval -
-// Warehouse Released at the Warehouse Concept gate's WH release too (api warehouseConcept services/releasePayment).
+// Warehouse Released at the Warehouse gate's WH release too (api warehouse services/releasePayment).
 // The server works out whether a pass can still be used (`usable`); the screens only word what it says.
 
 /** What a release request asks to be released. */

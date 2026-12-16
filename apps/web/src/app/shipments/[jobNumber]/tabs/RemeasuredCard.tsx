@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Tooltip } from "antd";
 import { CheckCircleFilled, WarningOutlined } from "@ant-design/icons";
 import type { ShipmentItem } from "@/hooks/useShipments";
-import { SectionConflictError, useWarehouseSection } from "@/hooks/useWarehouseConceptSection";
+import { SectionConflictError, useWarehouseSection } from "@/hooks/useWarehouseSection";
 import { useRemeasureAcceptance } from "@/hooks/useRemeasureAcceptance";
 import { useMessages } from "@/lib/toast";
 import { apiErrorMessage } from "@/lib/api";

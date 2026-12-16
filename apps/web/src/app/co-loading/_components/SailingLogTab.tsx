@@ -91,7 +91,7 @@ export function SailingLogTab({ sailingId, closed }: { sailingId: string; closed
               </li>
             ))}
           </ul>
-          <p className={`${HINT} m-0 mt-3`}>{closedHint || "A tick keeps who made it and when. Managers set the steps in Co-Loading Concept, Settings."}</p>
+          <p className={`${HINT} m-0 mt-3`}>{closedHint || "A tick keeps who made it and when. Managers set the steps in Co-Loading, Settings."}</p>
         </SectionCard>
 
         <SectionCard title="Hand-over note">

@@ -1,6 +1,6 @@
 // Where a linked shipment's cargo stands in our own warehouse (Owl Council 2, T14): a read-only
 // column on a sailing's Linked shipments, from the warehouse's own gate records. The server's rule is
-// warehouseConcept/services/warehouseState.ts; this is how the column words it.
+// warehouse/services/warehouseState.ts; this is how the column words it.
 
 import { fmtMoney } from "@/lib/money";
 

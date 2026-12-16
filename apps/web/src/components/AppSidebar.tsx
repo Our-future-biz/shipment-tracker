@@ -27,7 +27,7 @@ import {
 } from "@phosphor-icons/react";
 import { useSalesPermissions } from "@/hooks/useSalesPermissions";
 import { useSidebarState } from "@/hooks/useSidebarState";
-import { confirmLeave } from "@/app/warehouse-concept/_lib/useUnsavedGuard";
+import { confirmLeave } from "@/app/warehouse/_lib/useUnsavedGuard";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useNavUser } from "@/hooks/useNavUser";
 import { SALES_NAV, type SalesNavItem } from "@/app/sales/_lib/tabs";
@@ -69,10 +69,10 @@ const NAV_ITEMS: NavItem[] = [
       { path: "/shipments/managers", label: "Managers", roles: MANAGER_ROLES, description: "What the operations team needs from a manager today." },
     ],
   },
-  // A concept for everyone, right under Shipments: the consolidation hub for customer service in
+  // An item for everyone, right under Shipments: the consolidation hub for customer service in
   // operations. Its services are the company's own, made with New Service, so they are tiles on its page
   // (CoLoadingOverview) rather than pages in the menu; it stays lit on a service's page.
-  { path: "/co-loading", label: "Co-Loading Concept", icon: ArrowsMergeIcon },
+  { path: "/co-loading", label: "Co-Loading", icon: ArrowsMergeIcon },
   { path: "/master-jobs", label: "Master Jobs", icon: StackIcon },
   { path: "/customers", label: "Customer Database", icon: AddressBookIcon },
   {
@@ -101,16 +101,16 @@ const NAV_ITEMS: NavItem[] = [
     ],
   },
   { path: "/customs", label: "Customs", icon: SealCheckIcon },
-  // Warehouse Concept: every office role (Gate Log is a tab of it). It opens its own page; its Managers
+  // Warehouse: every office role (Gate Log is a tab of it). It opens its own page; its Managers
   // cockpit is a page of its own under it. The floor account has no menu.
   {
-    path: "/warehouse-concept",
-    label: "Warehouse Concept",
+    path: "/warehouse",
+    label: "Warehouse",
     icon: PackageIcon,
     roles: ["superadmin", "admin", "manager", "user"],
-    children: [{ path: "/warehouse-concept/managers", label: "Managers", roles: MANAGER_ROLES }],
+    children: [{ path: "/warehouse/managers", label: "Managers", roles: MANAGER_ROLES }],
   },
-  { path: "/trucking", label: "Trucking Concept", icon: TruckIcon, roles: ["superadmin", "admin", "manager", "user"] },
+  { path: "/trucking", label: "Trucking", icon: TruckIcon, roles: ["superadmin", "admin", "manager", "user"] },
   {
     path: "/calendar",
     label: "Calendar",
@@ -386,7 +386,7 @@ export function AppSidebar() {
     const children = (item.children ?? []).filter((c) => !c.managersOnly || canManageSales);
     const holdsPage = navItemOwns(item, pathname);
     const current = navActiveChild(children, pathname);
-    // The section's own page, or one of its pages its menu doesn't list (the concept's Gate Log).
+    // The section's own page, or one of its pages its menu doesn't list (Warehouse's Gate Log).
     const ownPage = holdsPage && !current;
     // A click opens the section's own page (its tiles), its menu unfolding, from anywhere but that
     // page; on it, the click only folds or unfolds the menu. The second click of a double click is

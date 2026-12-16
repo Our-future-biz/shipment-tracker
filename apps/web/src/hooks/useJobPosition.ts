@@ -19,7 +19,7 @@ export function livePositionOf<T extends { type: string }>(tasks: T[] | undefine
 export function useJobPosition(shipmentId: string) {
   const query = useQuery({
     queryKey: warehouseTaskKeys.byShipment(shipmentId),
-    queryFn: () => api.warehouseConcept.warehouseList({ shipmentId }),
+    queryFn: () => api.warehouse.warehouseList({ shipmentId }),
     enabled: !!shipmentId,
   });
   return {

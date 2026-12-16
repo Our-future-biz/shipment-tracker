@@ -17,7 +17,7 @@ export function useWarehouseSettings(enabled = true) {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: WAREHOUSE_SETTINGS_KEY,
-    queryFn: () => api.warehouseConcept.warehouseSettingsGet(),
+    queryFn: () => api.warehouse.warehouseSettingsGet(),
     enabled,
     staleTime: 30_000,
     // Another manager's save shows when you come back to the window (run 5, TC-0071; the app-wide default is off).
@@ -28,7 +28,7 @@ export function useWarehouseSettings(enabled = true) {
   // A save on top of a newer version is refused (aborted); the settings are reloaded then.
   const update = useMutation({
     mutationFn: (req: { expectedVersion: number; supplierEmail?: Partial<Record<SupplierKind, SupplierRecipients>>; docks?: interfaces.DockSettingsItem; tolerancePct?: number }) =>
-      api.warehouseConcept.warehouseSettingsUpdate(req),
+      api.warehouse.warehouseSettingsUpdate(req),
     onSuccess: (res) => queryClient.setQueryData(WAREHOUSE_SETTINGS_KEY, res),
     onError: () => queryClient.invalidateQueries({ queryKey: WAREHOUSE_SETTINGS_KEY }),
   });

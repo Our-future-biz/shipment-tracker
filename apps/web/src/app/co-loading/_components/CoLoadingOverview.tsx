@@ -21,7 +21,7 @@ import { AccrualsModal } from "./AccrualsModal";
 import { SailingsBoard } from "./SailingsBoard";
 import { NewServiceModal } from "./NewServiceModal";
 
-// Co-Loading Concept's own page: the consolidation hub customer service works in. The bar (New Service on
+// Co-Loading's own page: the consolidation hub customer service works in. The bar (New Service on
 // the left, the search in the middle, as on Master Jobs) and the company's services as tiles to pick
 // from, as Finance shows its pages. The search looks through the services only. Managers and higher
 // make services (New Service) and see the closed ones too, after the open ones, to reopen them; for
@@ -60,7 +60,7 @@ export function CoLoadingOverview() {
             <ArrowsMergeIcon size={22} weight="fill" aria-hidden />
           </span>
           <div className="min-w-0">
-            <h1 className={PAGE_TITLE}>Co-Loading Concept</h1>
+            <h1 className={PAGE_TITLE}>Co-Loading</h1>
             <p className={`${PAGE_SUBTITLE} mt-0.5`}>The consolidation hub for customer service in operations. Pick the service to work in, or see every sailing still to come.</p>
           </div>
         </div>

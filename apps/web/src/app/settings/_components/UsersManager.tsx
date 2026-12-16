@@ -26,7 +26,7 @@ import { AwayDialog } from "./AwayDialog";
 const ROLE_TONE: Record<string, Tone> = { superadmin: "i", admin: "i", manager: "a", user: "", warehouse: "b" };
 // What each role is, said under the role field (a warehouse account sees nothing but floor mode).
 // Test Council S4-Q1: the hint said "no jobs, prices or customers" while the server let the role do all
-// a plain user may in Warehouse Concept, and the floor shows the cargo's job and customer. The server
+// a plain user may in Warehouse, and the floor shows the cargo's job and customer. The server
 // now holds the role to floor mode's own calls (api lib/warehouseFloor); the hint says what is true.
 const ROLE_HINT: Record<string, string> = {
   warehouse:

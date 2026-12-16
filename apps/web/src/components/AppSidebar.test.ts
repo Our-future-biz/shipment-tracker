@@ -18,24 +18,24 @@ import {
 const labels = (role: string) => visibleNavItems({ role }).map((i) => i.label);
 
 describe("the menu", () => {
-  it("lists Co-Loading Concept right under Shipments for everyone, then Master Jobs", () => {
+  it("lists Co-Loading right under Shipments for everyone, then Master Jobs", () => {
     for (const role of ["user", "manager", "admin", "superadmin"]) {
-      expect(labels(role).slice(0, 4)).toEqual(["Dashboard", "Shipments", "Co-Loading Concept", "Master Jobs"]);
+      expect(labels(role).slice(0, 4)).toEqual(["Dashboard", "Shipments", "Co-Loading", "Master Jobs"]);
     }
   });
 
-  it("keeps Co-Loading Concept a plain item for everyone, lit on its page and on a service's page", () => {
+  it("keeps Co-Loading a plain item for everyone, lit on its page and on a service's page", () => {
     const id = "0b7c2e1a-1111-4111-8111-111111111111";
     for (const role of ["user", "manager", "admin", "superadmin"]) {
       const items = visibleNavItems({ role });
-      const coLoading = items.find((i) => i.label === "Co-Loading Concept")!;
+      const coLoading = items.find((i) => i.label === "Co-Loading")!;
       expect(coLoading.path).toBe("/co-loading");
       // Its services are the company's own: tiles on its page, not pages in the menu.
       expect(coLoading.children).toBeUndefined();
       expect(navItemOwns(coLoading, `/co-loading/${id}`)).toBe(true);
       expect(navGroupHolding(items, "/co-loading")).toBeNull();
-      expect(navLabelOf("/co-loading/", { role })).toBe("Co-Loading Concept");
-      expect(navLabelOf(`/co-loading/${id}/`, { role })).toBe("Co-Loading Concept");
+      expect(navLabelOf("/co-loading/", { role })).toBe("Co-Loading");
+      expect(navLabelOf(`/co-loading/${id}/`, { role })).toBe("Co-Loading");
     }
   });
 
@@ -104,35 +104,35 @@ describe("the menu", () => {
     expect(flyoutAfterArrival("/shipments", navGroupHolding(visibleNavItems({ role: "user" }), "/shipments/managers"))).toBeNull();
   });
 
-  it("shows Warehouse Concept and Trucking Concept to the office roles", () => {
+  it("shows Warehouse and Trucking to the office roles", () => {
     for (const role of ["user", "manager", "admin"]) {
-      expect(labels(role)).toContain("Warehouse Concept");
-      expect(labels(role)).toContain("Trucking Concept");
+      expect(labels(role)).toContain("Warehouse");
+      expect(labels(role)).toContain("Trucking");
     }
-    expect(labels("superadmin")).toEqual(expect.arrayContaining(["Warehouse Concept", "Trucking Concept"]));
+    expect(labels("superadmin")).toEqual(expect.arrayContaining(["Warehouse", "Trucking"]));
   });
 
-  it("puts Managers under Warehouse Concept, which opens its own page", () => {
-    const concept = visibleNavItems({ role: "superadmin" }).find((i) => i.label === "Warehouse Concept");
-    expect(concept?.path).toBe("/warehouse-concept");
-    expect(concept?.children).toEqual([{ path: "/warehouse-concept/managers", label: "Managers", roles: ["superadmin", "admin", "manager"] }]);
+  it("puts Managers under Warehouse, which opens its own page", () => {
+    const warehouseItem = visibleNavItems({ role: "superadmin" }).find((i) => i.label === "Warehouse");
+    expect(warehouseItem?.path).toBe("/warehouse");
+    expect(warehouseItem?.children).toEqual([{ path: "/warehouse/managers", label: "Managers", roles: ["superadmin", "admin", "manager"] }]);
   });
 
-  it("shows Warehouse Concept to admin, manager and user with no switch read, Managers under it for managers only", () => {
+  it("shows Warehouse to admin, manager and user with no switch read, Managers under it for managers only", () => {
     const menu = (role: string) => visibleNavItems({ role });
-    const conceptOf = (role: string) => menu(role).find((i) => i.label === "Warehouse Concept");
-    for (const role of ["superadmin", "admin", "manager", "user"]) expect(conceptOf(role)?.path, role).toBe("/warehouse-concept");
-    expect(conceptOf("manager")?.children?.map((c) => c.label)).toEqual(["Managers"]);
-    expect(conceptOf("admin")?.children?.map((c) => c.label)).toEqual(["Managers"]);
+    const warehouseItem = (role: string) => menu(role).find((i) => i.label === "Warehouse");
+    for (const role of ["superadmin", "admin", "manager", "user"]) expect(warehouseItem(role)?.path, role).toBe("/warehouse");
+    expect(warehouseItem("manager")?.children?.map((c) => c.label)).toEqual(["Managers"]);
+    expect(warehouseItem("admin")?.children?.map((c) => c.label)).toEqual(["Managers"]);
     // A plain user has no Managers page: the section is a plain item for them.
-    expect(conceptOf("user")?.children).toBeUndefined();
+    expect(warehouseItem("user")?.children).toBeUndefined();
     // The floor account has no office menu entry for it.
-    expect(conceptOf("warehouse")).toBeUndefined();
+    expect(warehouseItem("warehouse")).toBeUndefined();
   });
 
   it("has no separate Warehouse Managers item", () => {
     for (const role of ["superadmin", "admin", "manager", "user"]) expect(visibleNavItems({ role }).map((i) => i.label), role).not.toContain("Warehouse Managers");
-    expect(navGroupHolding(visibleNavItems({ role: "admin" }), "/warehouse-concept/managers")).toBe("/warehouse-concept");
+    expect(navGroupHolding(visibleNavItems({ role: "admin" }), "/warehouse/managers")).toBe("/warehouse");
   });
 
   it("gives every section a page of its own: Sales, Tariffs and Finance list their pages there", () => {
@@ -153,10 +153,10 @@ describe("the menu", () => {
   });
 
   it("lights the submenu item of the page, the most specific when two hold it", () => {
-    const concept = visibleNavItems({ role: "superadmin" }).find((i) => i.label === "Warehouse Concept")!;
-    expect(navActiveChild(concept.children!, "/warehouse-concept/managers")?.label).toBe("Managers");
-    // A page of the concept its menu doesn't list lights no item: the concept itself is marked.
-    expect(navActiveChild(concept.children!, "/warehouse-concept/containers")).toBeUndefined();
+    const warehouseItem = visibleNavItems({ role: "superadmin" }).find((i) => i.label === "Warehouse")!;
+    expect(navActiveChild(warehouseItem.children!, "/warehouse/managers")?.label).toBe("Managers");
+    // A page of Warehouse its menu doesn't list lights no item: Warehouse itself is marked.
+    expect(navActiveChild(warehouseItem.children!, "/warehouse/containers")).toBeUndefined();
     const sales = visibleNavItems({ role: "user" }).find((i) => i.label === "Sales")!;
     // An open quote keeps the Quotes list lit.
     expect(navActiveChild(sales.children!, "/sales/quote/Q-0001")?.label).toBe("Quotes");
@@ -182,10 +182,10 @@ describe("the menu", () => {
     expect(navGroupHolding(items, "/tariffs/shipping-lines")).toBe("/tariffs");
     expect(navGroupHolding(items, "/invoicing")).toBe("/finance");
     expect(navGroupHolding(items, "/calendar")).toBe("/calendar");
-    // The managers' page is under Warehouse Concept for an admin as for a superadmin.
-    expect(navGroupHolding(visibleNavItems({ role: "admin" }), "/warehouse-concept/managers")).toBe("/warehouse-concept");
-    expect(navGroupHolding(visibleNavItems({ role: "superadmin" }), "/warehouse-concept/managers")).toBe("/warehouse-concept");
-    expect(navLabelOf("/warehouse-concept/gate-log/", { role: "superadmin" })).toBe("Warehouse Concept");
+    // The managers' page is under Warehouse for an admin as for a superadmin.
+    expect(navGroupHolding(visibleNavItems({ role: "admin" }), "/warehouse/managers")).toBe("/warehouse");
+    expect(navGroupHolding(visibleNavItems({ role: "superadmin" }), "/warehouse/managers")).toBe("/warehouse");
+    expect(navLabelOf("/warehouse/gate-log/", { role: "superadmin" })).toBe("Warehouse");
   });
 
   it("unfolds one section at a time and marks the item you clicked until a page is reached", () => {
@@ -279,7 +279,7 @@ describe("the menu", () => {
       }
       return solid;
     };
-    const pages = ["/dashboard", "/shipments", "/co-loading", "/co-loading/import-shanghai","/shipments/CZFCL00000025", "/shipments/managers", "/customers", "/sales", "/sales/pipeline", "/sales/managers", "/sales/quote/Q-1", "/tariffs", "/invoicing", "/calendar", "/calendar/public-holidays", "/warehouse-concept/gate-log", "/warehouse-concept/managers"];
+    const pages = ["/dashboard", "/shipments", "/co-loading", "/co-loading/import-shanghai","/shipments/CZFCL00000025", "/shipments/managers", "/customers", "/sales", "/sales/pipeline", "/sales/managers", "/sales/quote/Q-1", "/tariffs", "/invoicing", "/calendar", "/calendar/public-holidays", "/warehouse/gate-log", "/warehouse/managers"];
     const clicks: NavGroupEvent[] = [
       { type: "open", group: "/sales" },
       { type: "open", group: "/tariffs" },
@@ -296,7 +296,7 @@ describe("the menu", () => {
           const states = [arrived, nextNavGroups(arrived, { type: "toggle", group: holding ?? "/sales" })];
           states.push(nextNavGroups(states[1]!, { type: "toggle", group: holding ?? "/sales" }));
           for (const click of clicks) states.push(nextNavGroups(arrived, click));
-          // A page the user's menu doesn't list (a user on the superadmins' concept) has no row to
+          // A page the user's menu doesn't list (a user on the superadmins' preview pages) has no row to
           // mark until something is clicked.
           const listed = visibleNavItems({ role }).some((i) => navItemOwns(i, page));
           states.forEach((state, i) => {
@@ -309,8 +309,8 @@ describe("the menu", () => {
   });
 
   it("names a page as the user's own menu does", () => {
-    for (const role of ["admin", "manager", "superadmin"]) expect(navLabelOf("/warehouse-concept/managers/", { role })).toBe("Managers");
-    expect(navLabelOf("/warehouse-concept/", { role: "superadmin" })).toBe("Warehouse Concept");
+    for (const role of ["admin", "manager", "superadmin"]) expect(navLabelOf("/warehouse/managers/", { role })).toBe("Managers");
+    expect(navLabelOf("/warehouse/", { role: "superadmin" })).toBe("Warehouse");
     expect(navLabelOf("/shipments/", { role: "user" })).toBe("Shipments");
     for (const role of ["user", "manager", "admin", "superadmin"]) {
       expect(navLabelOf("/shipments/", { role })).toBe("Shipments");
@@ -324,7 +324,7 @@ describe("the menu", () => {
       expect(navLabelOf("/sales/managers/", { role })).toBe("Managers");
     }
     // A page the user's menu does not list still has its name.
-    expect(navLabelOf("/trucking/", { role: "user" })).toBe("Trucking Concept");
+    expect(navLabelOf("/trucking/", { role: "user" })).toBe("Trucking");
     expect(navLabelOf("/nowhere/", null)).toBeNull();
   });
 
@@ -377,11 +377,11 @@ describe("the menu", () => {
   });
 });
 
-describe("Trucking Concept in the menu", () => {
+describe("Trucking in the menu", () => {
   it("shows Trucking to admin, manager and user with no pilot flag", () => {
     for (const role of ["superadmin", "admin", "manager", "user"]) {
-      expect(visibleNavItems({ role }).map((i) => i.label)).toContain("Trucking Concept");
+      expect(visibleNavItems({ role }).map((i) => i.label)).toContain("Trucking");
     }
-    expect(visibleNavItems({ role: "warehouse" }).map((i) => i.label)).not.toContain("Trucking Concept");
+    expect(visibleNavItems({ role: "warehouse" }).map((i) => i.label)).not.toContain("Trucking");
   });
 });

@@ -11,7 +11,7 @@ import { businessDateTime } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import { useTruckingSettings, type TruckingSettings } from "@/hooks/useTrucking";
 import { HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
-import { useUnsavedGuard } from "@/app/warehouse-concept/_lib/useUnsavedGuard";
+import { useUnsavedGuard } from "@/app/warehouse/_lib/useUnsavedGuard";
 import { TERMS } from "../../_lib/glossary";
 import { isTruckingManager } from "../../_lib/roles";
 import { CONFLICT_TEXT, isVersionConflict, type HeldDraft } from "../../_lib/saveConflict";

@@ -1499,7 +1499,7 @@ export function ShipmentDetailContent() {
             <BackLink href="/shipments" arrow={!cameFrom}>Shipments</BackLink>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            {/* Its Co-Loading Concept sailing, or "Put on a sailing" where Co-Loading is for it (Council Outlay 14, A1). */}
+            {/* Its Co-Loading sailing, or "Put on a sailing" where Co-Loading is for it (Council Outlay 14, A1). */}
             <ShipmentSailingChip shipment={shipment} className={HEADER_BTN} />
             {/* The shipment's quote, shown once: the sales quote in its Sales Number, with a link
                 to its page. A shipment without one may still carry the reference its costs were

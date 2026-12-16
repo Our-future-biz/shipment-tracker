@@ -1,4 +1,4 @@
-// What needs a look on a Co-Loading Concept sailing or service (Council Outlay 14, A7): the things
+// What needs a look on a Co-Loading sailing or service (Council Outlay 14, A7): the things
 // the app already knows and used to show only on the right tab. Pure, so it is tested without React.
 // Every mark is a few words with a tone; none of them stops anything.
 

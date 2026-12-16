@@ -29,7 +29,7 @@ const EMPTY: Form = {
 // The container types grouped by size, as Container Details offers them.
 const CONTAINER_TYPE_GROUPS = containerTypeOptions("");
 
-// "Create new sailing" on a Co-Loading Concept service's page: the vessel its cargo goes on. For an
+// "Create new sailing" on a Co-Loading service's page: the vessel its cargo goes on. For an
 // import whose vessel is not known yet, the Vessel is the week it sails (WEEK 44) and the Voyage may
 // be left out. Every other field is needed, but the cut-off and the departure date: a sailing has one
 // container unless more are given, and the three can be changed later with Edit sailing.

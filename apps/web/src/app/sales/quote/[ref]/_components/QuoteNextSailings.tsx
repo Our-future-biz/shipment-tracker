@@ -27,10 +27,10 @@ interface QuoteNextSailingsProps {
 }
 
 // "Next sailings" in a Sea LCL quote's Routing (Council Outlay 14, C7): the quote names one of the
-// company's Co-Loading Concept services and shows its next three sailings - cut-off, departure and
+// company's Co-Loading services and shows its next three sailings - cut-off, departure and
 // the room left in the box - so sales answers "when is the next departure?" from the quote. The
 // quote stores only the service's id (coLoadingServiceId); the sailings come with the quote, asked
-// by the server of Co-Loading Concept whenever it reads or saves the quote, so another pick shows
+// by the server of Co-Loading whenever it reads or saves the quote, so another pick shows
 // its sailings once it is saved. No money is shown. The services to pick from are a lookup of their own.
 export function QuoteNextSailings({ serviceId, direction, nextSailings, onPick, readOnly, quoteNumber }: QuoteNextSailingsProps) {
   const { services, isLoading: servicesLoading, isError: servicesFailed } = useCoLoadingServices();

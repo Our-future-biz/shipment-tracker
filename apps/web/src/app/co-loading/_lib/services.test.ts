@@ -6,7 +6,7 @@ const shanghai = { name: "Import from Shanghai", serviceName: "ISHA", frequency:
 const ningbo = { name: "Import from Ningbo", serviceName: "", frequency: "", direction: "import", mode: "sea_fcl", origin: "Ningbo (CNNGB)", destination: "Hamburg (DEHAM)", note: "Weekly, Thursday cut-off" };
 const air = { name: "Export to Chicago", serviceName: "Domestic", frequency: "ad_hoc", direction: "export", mode: "air", origin: "", destination: "Chicago (USCHI)", note: "" };
 
-describe("Co-Loading Concept's services", () => {
+describe("Co-Loading's services", () => {
   it("say their direction, mode and route on the tile", () => {
     expect(tileLine(shanghai)).toBe("ISHA · Weekly · Import · Sea LCL · From Shanghai (CNSHA)");
     expect(tileLine(ningbo)).toBe("Import · Sea FCL · Ningbo (CNNGB) → Hamburg (DEHAM)");
@@ -30,7 +30,7 @@ describe("Co-Loading Concept's services", () => {
   });
 });
 
-describe("closing a Co-Loading Concept service", () => {
+describe("closing a Co-Loading service", () => {
   it("is for managers and higher, as New Service is", () => {
     for (const role of ["superadmin", "admin", "manager"]) expect(canManageServices(role)).toBe(true);
     for (const role of ["user", "", null, undefined]) expect(canManageServices(role)).toBe(false);
@@ -51,7 +51,7 @@ describe("closing a Co-Loading Concept service", () => {
   });
 });
 
-describe("a Co-Loading Concept service's shipments", () => {
+describe("a Co-Loading service's shipments", () => {
   it("are the ones with its Service Name, however it is written", () => {
     expect(isServiceShipment("ISHA", "ISHA")).toBe(true);
     expect(isServiceShipment(" isha ", "ISHA")).toBe(true);

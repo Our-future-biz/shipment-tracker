@@ -45,7 +45,7 @@ export function CustomerCrmCard({ customer }: CustomerCrmCardProps) {
   return (
     <SectionCard title="CRM">
       <div>
-        {/* Roles say who is a supplier (rail operator, first / last mile haulier, shipping line, and haulier with the Trucking Concept); a manager's decision, like the account type. */}
+        {/* Roles say who is a supplier (rail operator, first / last mile haulier, shipping line, and haulier with the Trucking); a manager's decision, like the account type. */}
         <CustomerInfoRow label="Roles" narrow>
           <div className={SELECT_WRAPPER_CLASS}>
             <Select

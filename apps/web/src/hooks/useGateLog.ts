@@ -25,7 +25,7 @@ export type GateStampKind = "gateIn" | "gateOut" | "impRelease" | "expDraft" | "
 export const useGateLog = ({ archived = false, all = false, enabled = true }: { archived?: boolean; all?: boolean; enabled?: boolean } = {}) => {
   const query = useQuery({
     queryKey: archived ? gateKeys.archived() : all ? gateKeys.everything() : gateKeys.list(),
-    queryFn: () => api.warehouseConcept.gateMovementList(archived ? { archived: true } : all ? { all: true } : {}),
+    queryFn: () => api.warehouse.gateMovementList(archived ? { archived: true } : all ? { all: true } : {}),
     enabled,
   });
   // isError: a failed read must not read as "no movements".
@@ -39,7 +39,7 @@ export const useGateLog = ({ archived = false, all = false, enabled = true }: { 
 export const useGateMovementByTask = (taskId: string | undefined, enabled = true) => {
   const query = useQuery({
     queryKey: gateKeys.byTask(taskId),
-    queryFn: () => api.warehouseConcept.gateMovementByTask(taskId!),
+    queryFn: () => api.warehouse.gateMovementByTask(taskId!),
     enabled: !!taskId && enabled,
   });
   return { movement: query.data?.movement ?? null, isLoading: query.isLoading, isError: query.isError };
@@ -72,8 +72,8 @@ export const useGateRowCache = () => {
  * changed it (review of system-22: else only the detail showed it).
  */
 export async function readFollowed(id: string, onChanged?: () => void): Promise<controllers.GateMovementResponse> {
-  const followed = await api.warehouseConcept.gateMovementFollow({ id }).catch(() => undefined);
-  const res = await api.warehouseConcept.gateMovementGet(id);
+  const followed = await api.warehouse.gateMovementFollow({ id }).catch(() => undefined);
+  const res = await api.warehouse.gateMovementGet(id);
   if (followChangedRecords(followed)) onChanged?.();
   return res;
 }
@@ -113,24 +113,24 @@ export const useGateMovement = (id: string | undefined) => {
 
   // The server builds the stock line and the bonded entry again from the changed record.
   const update = useMutation({
-    mutationFn: (data: controllers.GateMovementUpdateRequest) => api.warehouseConcept.gateMovementUpdate(id!, data),
+    mutationFn: (data: controllers.GateMovementUpdateRequest) => api.warehouse.gateMovementUpdate(id!, data),
     onSuccess: onGateEvent,
   });
   // A WH release says who takes the cargo (Owl Council 2, C12): `{ kind, handover }`.
   const stamp = useMutation({
-    mutationFn: (input: GateStampKind | controllers.GateStampRequest) => api.warehouseConcept.gateMovementStamp(id!, typeof input === "string" ? { kind: input } : input),
+    mutationFn: (input: GateStampKind | controllers.GateStampRequest) => api.warehouse.gateMovementStamp(id!, typeof input === "string" ? { kind: input } : input),
     onSuccess: onGateEvent,
   });
   const requestRelease = useMutation({
-    mutationFn: () => api.warehouseConcept.gateMovementRequestRelease(id!),
+    mutationFn: () => api.warehouse.gateMovementRequestRelease(id!),
     onSuccess: onRow,
   });
   const requestMrn = useMutation({
-    mutationFn: () => api.warehouseConcept.gateMovementRequestMrn(id!),
+    mutationFn: () => api.warehouse.gateMovementRequestMrn(id!),
     onSuccess: onRow,
   });
   const refuse = useMutation({
-    mutationFn: (reason: string) => api.warehouseConcept.gateMovementRefuse(id!, { reason }),
+    mutationFn: (reason: string) => api.warehouse.gateMovementRefuse(id!, { reason }),
     onSuccess: onRow,
   });
   // The record changed meanwhile (the server's "aborted": another override, a request taken back): it is read again,
@@ -139,18 +139,18 @@ export const useGateMovement = (id: string | undefined) => {
     if (e instanceof APIError && e.code === ErrCode.Aborted) void queryClient.invalidateQueries({ queryKey: gateKeys.one(id) });
   };
   const override = useMutation({
-    mutationFn: (reason: string) => api.warehouseConcept.gateMovementOverride(id!, { reason }),
+    mutationFn: (reason: string) => api.warehouse.gateMovementOverride(id!, { reason }),
     onSuccess: onRow,
     onError: onChangedMeanwhile,
   });
   // An override waiting for its second person, taken back by who asked or a manager (C12).
   const withdrawOverride = useMutation({
-    mutationFn: () => api.warehouseConcept.gateMovementOverrideWithdraw(id!),
+    mutationFn: () => api.warehouse.gateMovementOverrideWithdraw(id!),
     onSuccess: onRow,
     onError: onChangedMeanwhile,
   });
   const setReleaseGate = useMutation({
-    mutationFn: ({ gate, ok, settle }: { gate: string; ok: boolean; settle?: LineSettlement }) => api.warehouseConcept.gateMovementReleaseGate(id!, { gate, ok, ...(settle ? { settle } : {}) }),
+    mutationFn: ({ gate, ok, settle }: { gate: string; ok: boolean; settle?: LineSettlement }) => api.warehouse.gateMovementReleaseGate(id!, { gate, ok, ...(settle ? { settle } : {}) }),
     onSuccess: (res) => {
       onRow(res);
       // A waiver goes on the month's waiver list, and one taken back (the line set back to Pending) leaves its count.
@@ -158,7 +158,7 @@ export const useGateMovement = (id: string | undefined) => {
     },
   });
   const verifyPin = useMutation({
-    mutationFn: (pin: string) => api.warehouseConcept.gateMovementVerifyPin(id!, { pin }),
+    mutationFn: (pin: string) => api.warehouse.gateMovementVerifyPin(id!, { pin }),
     // Failed attempts count towards the lock, so refresh the row either way — and the pick-up
     // section, whose tries a linked outbound movement uses.
     onSettled: () => {
@@ -169,44 +169,44 @@ export const useGateMovement = (id: string | undefined) => {
   const saveSurvey = useMutation({
     // `evidenceReason`: a manager's reason to save over a pass of cargo that has left (Owl Council 2, C6).
     mutationFn: ({ survey, evidenceReason }: { survey: interfaces.GateSurveyInput; evidenceReason?: string }) =>
-      api.warehouseConcept.gateMovementSaveSurvey(id!, { survey, ...(evidenceReason ? { evidenceReason } : {}) }),
+      api.warehouse.gateMovementSaveSurvey(id!, { survey, ...(evidenceReason ? { evidenceReason } : {}) }),
     onSuccess: onRow,
   });
   const remove = useMutation({
-    mutationFn: () => api.warehouseConcept.gateMovementDelete(id!),
+    mutationFn: () => api.warehouse.gateMovementDelete(id!),
     onSuccess: () => void invalidateAfterGateEvent(queryClient),
   });
   // Manager only: archive / restore with a reason, void a wrong stamp (the shipment is not changed back).
   const archive = useMutation({
-    mutationFn: (reason: string) => api.warehouseConcept.gateMovementArchive(id!, { reason }),
+    mutationFn: (reason: string) => api.warehouse.gateMovementArchive(id!, { reason }),
     onSuccess: onGateEvent,
   });
   const restore = useMutation({
-    mutationFn: (reason: string) => api.warehouseConcept.gateMovementRestore(id!, { reason }),
+    mutationFn: (reason: string) => api.warehouse.gateMovementRestore(id!, { reason }),
     onSuccess: onGateEvent,
   });
   const voidStamp = useMutation({
-    mutationFn: ({ kind, reason }: { kind: GateStampKind; reason: string }) => api.warehouseConcept.gateMovementVoidStamp(id!, { kind, reason }),
+    mutationFn: ({ kind, reason }: { kind: GateStampKind; reason: string }) => api.warehouse.gateMovementVoidStamp(id!, { kind, reason }),
     onSuccess: onGateEvent,
   });
   // Manager: voids the receipt of loose import cargo (no container) with a reason; the typed
-  // "Received in warehouse" date it replaced comes back (POST /warehouse-concept/gate/:id/void-receipt).
+  // "Received in warehouse" date it replaced comes back (POST /warehouse/gate/:id/void-receipt).
   const voidReceipt = useMutation({
-    mutationFn: (reason: string) => api.warehouseConcept.gateMovementVoidReceipt(id!, { reason }),
+    mutationFn: (reason: string) => api.warehouse.gateMovementVoidReceipt(id!, { reason }),
     onSuccess: onGateEvent,
   });
   // Customs status read from the shipment now (instead of after the 30 s cache): the follow
   // writes it on the server (opening or discharging the bonded entry), then the row is read back.
   const refreshCustoms = useMutation({
     mutationFn: async () => {
-      await api.warehouseConcept.gateMovementFollow({ id: id!, force: true });
-      return api.warehouseConcept.gateMovementGet(id!);
+      await api.warehouse.gateMovementFollow({ id: id!, force: true });
+      return api.warehouse.gateMovementGet(id!);
     },
     onSuccess: onGateEvent,
   });
   // The shipment's figures and customs copied again: the stock line and bonded entry follow.
   const refreshFromShipment = useMutation({
-    mutationFn: () => api.warehouseConcept.gateMovementRefreshFromShipment(id!),
+    mutationFn: () => api.warehouse.gateMovementRefreshFromShipment(id!),
     onSuccess: onGateEvent,
   });
   // A hand-over sent again or dismissed leaves the bell's count of failed hand-overs.
@@ -215,32 +215,32 @@ export const useGateMovement = (id: string | undefined) => {
     void queryClient.invalidateQueries({ queryKey: handoversForMeKey });
   };
   const retryShipmentUpdate = useMutation({
-    mutationFn: () => api.warehouseConcept.gateMovementShipmentUpdateRetry(id!),
+    mutationFn: () => api.warehouse.gateMovementShipmentUpdateRetry(id!),
     onSuccess: onHandover,
   });
   const dismissShipmentUpdate = useMutation({
-    mutationFn: () => api.warehouseConcept.gateMovementShipmentUpdateDismiss(id!),
+    mutationFn: () => api.warehouse.gateMovementShipmentUpdateDismiss(id!),
     onSuccess: onHandover,
   });
   // "Shipment may need correcting" once it was corrected in Shipments by hand.
   const dismissCorrection = useMutation({
-    mutationFn: () => api.warehouseConcept.gateMovementCorrectionDismiss(id!),
+    mutationFn: () => api.warehouse.gateMovementCorrectionDismiss(id!),
     onSuccess: onGateEvent,
   });
   // Gate figures (pieces, kg, cbm) from the position's saved remeasured lines — never the shipment.
   // The stock line takes the new figures.
   const applyRemeasured = useMutation({
-    mutationFn: (sectionVersion: number) => api.warehouseConcept.gateMovementUseRemeasured(id!, { sectionVersion }),
+    mutationFn: (sectionVersion: number) => api.warehouse.gateMovementUseRemeasured(id!, { sectionVersion }),
     onSuccess: onGateEvent,
   });
   // Damage / short / over: an open exception holds the release until resolved with a note.
   const createException = useMutation({
-    mutationFn: (exception: interfaces.GateExceptionInput) => api.warehouseConcept.gateExceptionCreate(id!, { exception }),
+    mutationFn: (exception: interfaces.GateExceptionInput) => api.warehouse.gateExceptionCreate(id!, { exception }),
     onSuccess: onRow,
   });
   // LCL cargo is re-weighed before its receipt / tally tick; a correction is a new weighing (the latest counts).
   const reweigh = useMutation({
-    mutationFn: (input: interfaces.GateReweighInput) => api.warehouseConcept.gateMovementReweigh(id!, { reweigh: input }),
+    mutationFn: (input: interfaces.GateReweighInput) => api.warehouse.gateMovementReweigh(id!, { reweigh: input }),
     onSuccess: (res) => {
       onRow(res);
       // A container's house list shows the re-weighed weight.
@@ -248,18 +248,18 @@ export const useGateMovement = (id: string | undefined) => {
     },
   });
   const resolveException = useMutation({
-    mutationFn: ({ exceptionId, note }: { exceptionId: string; note: string }) => api.warehouseConcept.gateExceptionResolve(id!, exceptionId, { note }),
+    mutationFn: ({ exceptionId, note }: { exceptionId: string; note: string }) => api.warehouse.gateExceptionResolve(id!, exceptionId, { note }),
     onSuccess: onRow,
   });
   // A manager keeps the driver's hand-over for a claim, or ends that (Review 5, M3).
   const keepHandover = useMutation({
-    mutationFn: (v: { keep: boolean; reason: string }) => api.warehouseConcept.gateHandoverKeep(id!, v),
+    mutationFn: (v: { keep: boolean; reason: string }) => api.warehouse.gateHandoverKeep(id!, v),
     onSuccess: onRow,
   });
   // A manager sets when the truck really left on a WH release stamped later (Owl Council 2, W11): the
   // storage clock and a linked shipment's released day follow, as after a gate event.
   const setReleaseTime = useMutation({
-    mutationFn: (v: { releasedAt: string; reason: string }) => api.warehouseConcept.gateMovementReleaseTime(id!, v),
+    mutationFn: (v: { releasedAt: string; reason: string }) => api.warehouse.gateMovementReleaseTime(id!, v),
     onSuccess: onGateEvent,
   });
 
@@ -317,16 +317,16 @@ export const useGateFiles = (movementId: string) => {
   const queryClient = useQueryClient();
   const key = gateKeys.files(movementId);
 
-  const query = useQuery({ queryKey: key, queryFn: () => api.warehouseConcept.gateFileList(movementId) });
+  const query = useQuery({ queryKey: key, queryFn: () => api.warehouse.gateFileList(movementId) });
 
   const upload = useMutation({
     mutationFn: (input: { fileName: string; fileType: string; contentBase64: string; container?: string; tag?: string }) =>
-      api.warehouseConcept.gateFileUpload(movementId, input),
+      api.warehouse.gateFileUpload(movementId, input),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
   });
   const remove = useMutation({
     // `reason`: a manager's, needed once the cargo has left (Owl Council 2, C6).
-    mutationFn: ({ fileId, reason }: { fileId: string; reason?: string }) => api.warehouseConcept.gateFileDelete(movementId, fileId, reason ? { reason } : {}),
+    mutationFn: ({ fileId, reason }: { fileId: string; reason?: string }) => api.warehouse.gateFileDelete(movementId, fileId, reason ? { reason } : {}),
     onSuccess: () => refreshAfterFileRemoved(queryClient, movementId),
   });
 
@@ -339,7 +339,7 @@ export const useGateFiles = (movementId: string) => {
 const gateFileBlobQuery = (movementId: string, fileId: string | undefined) => ({
   queryKey: gateKeys.fileBlob(movementId, fileId),
   queryFn: async () => {
-    const res = await api.warehouseConcept.gateFileContent(movementId, fileId!);
+    const res = await api.warehouse.gateFileContent(movementId, fileId!);
     const bytes = Uint8Array.from(atob(res.contentBase64), (c) => c.charCodeAt(0));
     return new Blob([bytes], { type: res.fileType || "application/octet-stream" });
   },
@@ -381,7 +381,7 @@ export const useGateFilePreview = () => {
 /** The Gate Log list as query options, for code that reads it outside a component (scanners). */
 export const gateListQuery = {
   queryKey: gateKeys.list(),
-  queryFn: () => api.warehouseConcept.gateMovementList({}),
+  queryFn: () => api.warehouse.gateMovementList({}),
 };
 
 /**
@@ -391,7 +391,7 @@ export const gateListQuery = {
 export const useCreateWalkIn = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (req: controllers.GateMovementWalkInRequest) => api.warehouseConcept.gateMovementWalkIn(req),
+    mutationFn: (req: controllers.GateMovementWalkInRequest) => api.warehouse.gateMovementWalkIn(req),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: gateKeys.all }),
   });
 };
@@ -406,7 +406,7 @@ export const useStampMovement = () => {
   const writeRow = useGateRowCache();
   const stamp = useCallback(
     async (movementId: string, request: controllers.GateStampRequest) => {
-      const res = await api.warehouseConcept.gateMovementStamp(movementId, request);
+      const res = await api.warehouse.gateMovementStamp(movementId, request);
       writeRow(res.movement);
       return res;
     },
@@ -419,7 +419,7 @@ export const useStampMovement = () => {
 /** Logs printed labels on each movement (copies per movement); `refresh()` once after a batch. */
 export const useLogLabelPrints = () => {
   const queryClient = useQueryClient();
-  const logPrint = useCallback((movementId: string, copies: number) => api.warehouseConcept.gateMovementLabelPrinted(movementId, { copies }), []);
+  const logPrint = useCallback((movementId: string, copies: number) => api.warehouse.gateMovementLabelPrinted(movementId, { copies }), []);
   const refresh = useCallback(() => queryClient.invalidateQueries({ queryKey: gateKeys.all }), [queryClient]);
   return { logPrint, refresh };
 };
@@ -429,7 +429,7 @@ export const useCreateGateException = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ movementId, exception }: { movementId: string; exception: interfaces.GateExceptionInput }) =>
-      api.warehouseConcept.gateExceptionCreate(movementId, { exception }),
+      api.warehouse.gateExceptionCreate(movementId, { exception }),
     onSuccess: () => invalidateAfterGateEvent(queryClient),
   });
 };
@@ -441,7 +441,7 @@ export const useCreateGateException = () => {
 export const useFollowAllShipments = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => api.warehouseConcept.gateMovementFollowAll(),
+    mutationFn: () => api.warehouse.gateMovementFollowAll(),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: gateKeys.all });
       void invalidateAfterGateEvent(queryClient);
@@ -466,7 +466,7 @@ export function followAllText(r: controllers.GateFollowAllResponse): string {
 export const useRepairMissingGate = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => api.warehouseConcept.gateMovementRepairMissing(),
+    mutationFn: () => api.warehouse.gateMovementRepairMissing(),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: gateKeys.all }),
   });
 };

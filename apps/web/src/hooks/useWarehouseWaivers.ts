@@ -16,7 +16,7 @@ export const waiversKey = waiverKeys.month;
 export function useWarehouseWaivers(month: string, enabled = true) {
   const query = useQuery({
     queryKey: waiversKey(month),
-    queryFn: () => api.warehouseConcept.warehouseWaivers({ month }),
+    queryFn: () => api.warehouse.warehouseWaivers({ month }),
     enabled,
     staleTime: 30_000,
   });

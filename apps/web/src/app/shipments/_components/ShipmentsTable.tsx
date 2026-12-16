@@ -91,7 +91,7 @@ export interface ShipmentsTableProps {
    * for the shipment's id. `readonlyColumns` (a stable array) are shown as plain text here
    * even though they can be edited in Shipments. `quickFilter` puts a filter by that
    * column's own options (kept in ?quick=) in the place of the shipment status one.
-   * An empty `title` leaves the heading out, for a page that has its own (a Co-Loading Concept service).
+   * An empty `title` leaves the heading out, for a page that has its own (a Co-Loading service).
    */
   view?: { key: string; title: string; detailHref?: string; defaultColumns?: string[]; leadColumn?: string; readonlyColumns?: string[]; quickFilter?: { column: string; allLabel: string } };
   /**
@@ -602,7 +602,7 @@ export const ShipmentsTable = ({
             </MasterJobHoverCard>
           );
         }
-        // Sailing \u2192 opens the Co-Loading Concept sailing the job is on.
+        // Sailing \u2192 opens the Co-Loading sailing the job is on.
         if (col.key === "sailing") {
           if (!val || !record.sailing) return <span className={EMPTY}>{"\u2014"}</span>;
           return (

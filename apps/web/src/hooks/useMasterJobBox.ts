@@ -17,11 +17,11 @@ export function useMasterJobBox() {
   // Read when asked ("Find"), never from the cache: the master job's lines change on its own page.
   const find = useCallback(
     async (mcz: string): Promise<MasterJobBox> =>
-      (await queryClient.fetchQuery({ queryKey: masterJobBoxKey(mcz), queryFn: () => api.warehouseConcept.warehouseMasterJobBox({ mcz }), staleTime: 0 })).masterJob,
+      (await queryClient.fetchQuery({ queryKey: masterJobBoxKey(mcz), queryFn: () => api.warehouse.warehouseMasterJobBox({ mcz }), staleTime: 0 })).masterJob,
     [queryClient],
   );
   const make = useMutation({
-    mutationFn: (req: { mczNumber: string; containerNumber: string }) => api.warehouseConcept.warehouseContainerFromMasterJob(req),
+    mutationFn: (req: { mczNumber: string; containerNumber: string }) => api.warehouse.warehouseContainerFromMasterJob(req),
     onSuccess: (_res, req) =>
       Promise.all([
         // As any new container (useWarehouseContainers): the lists, the report summary, and the positions,

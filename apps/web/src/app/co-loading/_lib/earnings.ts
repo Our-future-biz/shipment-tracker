@@ -1,4 +1,4 @@
-// A Co-Loading Concept sailing's Earnings tab in words and figures (Council Outlay 13). Pure, so it
+// A Co-Loading sailing's Earnings tab in words and figures (Council Outlay 13). Pure, so it
 // is tested without React. The server works the figures out (api lib/coLoadingEarnings); this says them.
 
 import type { interfaces } from "@/lib/api/client";

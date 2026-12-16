@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Input, Button, Modal } from "antd";
 import { CheckCircleFilled, CheckOutlined } from "@ant-design/icons";
 import type { Messages } from "@/lib/toast";
-import { SectionConflictError, useWarehouseSection } from "@/hooks/useWarehouseConceptSection";
+import { SectionConflictError, useWarehouseSection } from "@/hooks/useWarehouseSection";
 import { apiErrorMessage } from "@/lib/api";
 import { SectionCard as Card } from "@/components/SectionCard";
 import { formatDate } from "@/lib/date";

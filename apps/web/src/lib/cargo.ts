@@ -360,7 +360,7 @@ export interface FigureCheck {
 /**
  * How far the lines' volume may be from what is declared and still match: 1 %. Lines of 58.080 m³
  * against a declared 58.000 m³ are the same cargo, measured or rounded apart, not a mistake (user
- * council O22) - a tolerance as the remeasurement rules keep one (Warehouse Concept's 5 %), smaller
+ * council O22) - a tolerance as the remeasurement rules keep one (Warehouse's 5 %), smaller
  * here, as both figures come from paperwork. The gross weight has none: it goes into the VGM and the
  * B/L, so it matches at its declared decimals - a 28 t box 270 kg off is no match (mock council S9-Q2 /
  * R19). Pieces are counted, so they must agree.

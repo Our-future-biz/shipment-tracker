@@ -3,12 +3,12 @@ import { pickupHref, positionRemeasurementHref, remeasurementHref, warehouseRele
 
 describe("links into Warehouse that Shipments, Trucking and Warehouse itself use", () => {
   it("sends Ask a manager to release to the shipment's Remeasurement / Release in Warehouse", () => {
-    expect(warehouseReleaseHref("abc")).toBe("/warehouse-concept?tab=remeasurement&shipment=abc");
+    expect(warehouseReleaseHref("abc")).toBe("/warehouse?tab=remeasurement&shipment=abc");
   });
 
   it("opens a shipment's or a position's Remeasurement / Release", () => {
-    expect(remeasurementHref("abc")).toBe("/warehouse-concept?tab=remeasurement&shipment=abc");
-    expect(positionRemeasurementHref("t 1")).toBe("/warehouse-concept?tab=remeasurement&position=t%201");
+    expect(remeasurementHref("abc")).toBe("/warehouse?tab=remeasurement&shipment=abc");
+    expect(positionRemeasurementHref("t 1")).toBe("/warehouse?tab=remeasurement&position=t%201");
   });
 
   it("opens the job's Warehouse tab on its Pick-up", () => {

@@ -45,12 +45,12 @@ describe("what the way back is called", () => {
   it("is the menu's name for the page anywhere else", () => {
     expect(cameFromLabel("/shipments/?status=open", superadmin)).toBe("Shipments");
     expect(cameFromLabel("/sales/pipeline/", superadmin)).toBe("Pipeline");
-    expect(cameFromLabel("/trucking/hauliers/some-id/", superadmin)).toBe("Trucking Concept");
-    expect(cameFromLabel("/warehouse-concept/managers/", superadmin)).toBe("Managers");
+    expect(cameFromLabel("/trucking/hauliers/some-id/", superadmin)).toBe("Trucking");
+    expect(cameFromLabel("/warehouse/managers/", superadmin)).toBe("Managers");
   });
 
   it("is the name in the user's own menu", () => {
-    expect(cameFromLabel("/warehouse-concept/managers/?tab=approvals", { role: "admin" })).toBe("Managers");
+    expect(cameFromLabel("/warehouse/managers/?tab=approvals", { role: "admin" })).toBe("Managers");
   });
 
   it("falls back to a plain name for a page outside the menu", () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 
-vi.mock("@/lib/api", () => ({ api: { warehouseConcept: {} } }));
+vi.mock("@/lib/api", () => ({ api: { warehouse: {} } }));
 
 import { refreshAfterFileRemoved } from "./useGateLog";
 import { gateKeys } from "./warehouseKeys";

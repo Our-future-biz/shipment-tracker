@@ -78,7 +78,7 @@ function SailingChoice({ sailing, picked, onPick, today }: { sailing: ShipmentSa
   );
 }
 
-// A shipment's Co-Loading Concept sailing, in the header of its own page on every tab (Council Outlay
+// A shipment's Co-Loading sailing, in the header of its own page on every tab (Council Outlay
 // 14, A1): the sailing it is on, as a link, with its cut-off and how full its box is - or, for a
 // shipment Co-Loading is for and that is on none, "Put on a sailing". Moving it on and taking it off
 // are here too. The calls are the sailing page's own, so the server holds to the same rules.
