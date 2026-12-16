@@ -766,7 +766,7 @@
   },
   "src/components/globalSearch/useGlobalSearch.tsx": {
     "import/no-restricted-paths": {
-      "count": 7
+      "count": 5
     },
     "no-restricted-imports": {
       "count": 1

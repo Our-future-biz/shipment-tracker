@@ -12,7 +12,7 @@ vi.mock("~encore/clients", () => ({
   shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn() },
   quotes: { salesQuoteGet: vi.fn() },
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
-  warehouse: { _internalWarehouseExceptionsForShipments: vi.fn(async () => ({ exceptions: [] })) },
+  warehouseConcept: { _internalWarehouseExceptionsForShipments: vi.fn(async () => ({ exceptions: [] })) },
 }));
 vi.mock("../db/db", async () => (await import("./truckingFakes")).dbModule);
 vi.mock("../../../lib/outbox/serviceIdentity", async () => (await import("./truckingFakes")).serviceIdentityModule);

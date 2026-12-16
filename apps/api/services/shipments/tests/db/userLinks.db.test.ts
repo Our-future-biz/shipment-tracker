@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 
 const usersList = vi.hoisted(() => vi.fn());
-vi.mock("~encore/clients", () => ({ auth: { usersList }, customers: {}, invoicing: {}, quotes: {}, warehouse: {} }));
+vi.mock("~encore/clients", () => ({ auth: { usersList }, customers: {}, invoicing: {}, quotes: {} }));
 vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
 
 import { db } from "../../db/db";

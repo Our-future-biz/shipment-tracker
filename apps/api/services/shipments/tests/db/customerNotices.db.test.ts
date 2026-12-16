@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 
 const customersClient = vi.hoisted(() => ({ _internalNoteFromShipment: vi.fn() }));
-vi.mock("~encore/clients", () => ({ auth: {}, customers: customersClient, invoicing: {}, quotes: {}, warehouse: {} }));
+vi.mock("~encore/clients", () => ({ auth: {}, customers: customersClient, invoicing: {}, quotes: {} }));
 vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
 vi.mock("../../../../lib/companyUsers", async (original) => ({ ...(await original<object>()), userEmailOf: async () => "jan@firma.cz" }));
 

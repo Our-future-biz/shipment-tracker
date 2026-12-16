@@ -15,4 +15,8 @@ describe("which kinds the main search asks for", () => {
       expect(searchKindAllowed(kind, "superadmin"), kind).toBe(true);
     }
   });
+
+  it("asks the warehouse search once (Warehouse Concept's own) and never the plain one", () => {
+    expect(SEARCH_KINDS.filter((k) => k.toLowerCase().includes("warehouse"))).toEqual(["warehouseConcept"]);
+  });
 });

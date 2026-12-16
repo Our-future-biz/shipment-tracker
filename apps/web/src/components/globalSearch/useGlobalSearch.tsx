@@ -15,8 +15,6 @@ import { quoteHref } from "@/app/sales/_lib/quoteHref";
 import { QuoteStatusPill } from "@/app/sales/_components/QuoteStatusPill";
 import { allFieldsSearchHref } from "@/app/shipments/_lib/allFieldsSearch";
 import { containerDetailsHref } from "@/app/shipments/_lib/containerLink";
-import { WAREHOUSE_SECTIONS } from "@/app/warehouse/_components/warehouseRules";
-import { warehouseRecordHref } from "@/app/warehouse/_lib/warehouseHref";
 import type { QuoteStatus } from "@/app/sales/_lib/types";
 import { searchKindAllowed } from "./searchAccess";
 import { matchPages, menuPages } from "./searchPages";
@@ -136,21 +134,6 @@ const containers: Source<interfaces.SearchContainerItem> = {
   // No "Show all": no list holds containers, so the results page says how many of them it shows.
 };
 
-const warehouse: Source<interfaces.SearchWarehouseItem> = {
-  kind: "warehouse",
-  label: "Warehouse",
-  fetch: (q, limit) => api.warehouse.searchWarehouse({ q, limit }),
-  hit: (w) => ({
-    key: `warehouse-${w.id}`,
-    // The record on the Warehouse page its shipment is on now.
-    href: warehouseRecordHref(w.page, w.shipmentId),
-    title: w.reference,
-    isRef: true,
-    subtitle: line(w.jobNumber, w.customer, WAREHOUSE_SECTIONS[w.page]),
-  }),
-  // No "Show all": the Warehouse pages list a shipment by where it is, not by its reference.
-};
-
 // Who sees Warehouse Concept only - a superadmin, or a switched company's people (the server refuses anyone else): searchAccess.ts.
 const warehouseConcept: Source<interfaces.SearchGateRecordItem> = {
   kind: "warehouseConcept",
@@ -215,7 +198,7 @@ const invoices: Source<interfaces.SearchInvoiceItem> = {
   }),
 };
 
-const SOURCES = [shipments, masterJobs, coLoading, containers, warehouse, warehouseConcept, customers, quotes, loadingPlans, invoices] as const;
+const SOURCES = [shipments, masterJobs, coLoading, containers, warehouseConcept, customers, quotes, loadingPlans, invoices] as const;
 
 /** `allowed` false leaves a kind out for this user (it is not asked, and shows no group). */
 function useSourceGroup<T>(source: Source<T>, q: string, limit: number, allowed = true): SearchGroup {
@@ -243,7 +226,7 @@ function useSourceGroup<T>(source: Source<T>, q: string, limit: number, allowed 
 
 /**
  * Everything the main search finds for `q`, by kind and in a fixed order: the app's pages the
- * user's menu lists, then shipments, master jobs, Co-Loading services and sailings, containers, warehouse records,
+ * user's menu lists, then shipments, master jobs, Co-Loading services and sailings, containers, Warehouse Concept records,
  * companies, quotes, loading plans and invoices - at most
  * `limit` of each. Each kind is asked on its own, so one that answers first shows first.
  */
@@ -275,7 +258,6 @@ export function useGlobalSearch(q: string, limit: number): SearchGroup[] {
     useSourceGroup(SOURCES[6], q, limit, searchKindAllowed(SOURCES[6].kind, role)),
     useSourceGroup(SOURCES[7], q, limit, searchKindAllowed(SOURCES[7].kind, role)),
     useSourceGroup(SOURCES[8], q, limit, searchKindAllowed(SOURCES[8].kind, role)),
-    useSourceGroup(SOURCES[9], q, limit, searchKindAllowed(SOURCES[9].kind, role)),
   ];
   return [pages, ...found];
 }

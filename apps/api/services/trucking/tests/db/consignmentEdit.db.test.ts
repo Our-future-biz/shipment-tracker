@@ -91,7 +91,6 @@ const others = vi.hoisted(() => {
       warehouseConcept: {
         _internalWarehouseExceptionsForShipments: ok({ exceptions: [] }),
       },
-      warehouse: {},
     },
   };
 });
