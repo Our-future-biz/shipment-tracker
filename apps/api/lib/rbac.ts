@@ -45,11 +45,3 @@ export function requireRole(...allowed: Role[]): Actor {
   return auth;
 }
 
-/**
- * Whether a user of this role sees the concept modules (Warehouse Concept, Trucking Concept) whatever
- * the company's switches: the server twin of the web's canSeeConcepts (apps/web/src/lib/concepts.ts) -
- * superadmins only. A company's own people reach a module once a superadmin switches the company to
- * it; each module's guard asks that (warehouseConceptCallRefusal in
- * services/warehouseConcept/services/switchOver.ts, truckingCallRefusal in services/trucking/lib/switchOver.ts).
- */
-export const seesConcepts = (role: string | null | undefined): boolean => role === "superadmin";

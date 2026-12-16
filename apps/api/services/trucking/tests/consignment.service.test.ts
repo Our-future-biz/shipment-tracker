@@ -2032,7 +2032,7 @@ describe("the warehouse exceptions on the consignment page", () => {
     ]);
   });
 
-  it("are shown as the warehouse answers them: the Live/Concept switch is the warehouse's own check", async () => {
+  it("are shown as the warehouse answers them", async () => {
     const { c } = await seed({ scope: "FTL" } as Partial<TruckingConsignmentRecord>);
     vi.mocked(warehouseConcept._internalWarehouseExceptionsForShipments).mockResolvedValueOnce({ exceptions: [] } as never);
     expect((await consignmentService.get(user, c.id)).warehouseExceptions).toEqual([]);

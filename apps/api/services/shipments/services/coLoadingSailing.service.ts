@@ -273,15 +273,14 @@ class CoLoadingSailingService {
    * How full the sailing's box is: the cargo of its linked shipments against what its container type
    * takes (lib/boxUtilization). Read by everyone, a closed service's sailing too. With it, where each
    * linked shipment's cargo stands in our own warehouse (Owl Council 2, T14), for the Warehouse column of
-   * Linked shipments - read with the box, not by a second request of the page; shown by `role` as the
-   * column always was (coLoadingWarehouseFacts warehouseShown), and left out when the warehouse does not
-   * answer.
+   * Linked shipments - read with the box, not by a second request of the page; left out when the
+   * warehouse does not answer.
    */
-  async utilization(id: string, companyId: string, role = ""): Promise<BoxUtilization> {
+  async utilization(id: string, companyId: string): Promise<BoxUtilization> {
     const sailing = await this.get(id, companyId);
     const service = await coLoadingServiceService.get(sailing.serviceId, companyId);
     const box = fillOf(sailing, service, await coLoadingServiceService.planningVolumePct(companyId), await repo.boxShipments(sailing.id, companyId));
-    const warehouse = await warehouseStatesOf(box.rows.map((r) => r.shipmentId), role);
+    const warehouse = await warehouseStatesOf(box.rows.map((r) => r.shipmentId));
     const stateOf = new Map(warehouse.states.map((w) => [w.shipmentId, w]));
     return {
       ...box,

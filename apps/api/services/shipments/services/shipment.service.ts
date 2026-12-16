@@ -1,7 +1,6 @@
 import { APIError, ErrCode } from "encore.dev/api";
 import { businessDay, isRealYmd } from "../../../lib/businessDate";
-import { seesConcepts, type Actor } from "../../../lib/rbac";
-import { getAuthData } from "~encore/auth";
+import type { Actor } from "../../../lib/rbac";
 import { canManageSales, shipmentFromQuoteBlocked, shipmentFromQuoteRefusal, shipmentLinkRefusal } from "../../../lib/salesPolicy";
 import { isSalesReference, plainSalesReference, sameSalesReference } from "../../../lib/salesReference";
 import log from "encore.dev/log";
@@ -403,13 +402,11 @@ type EnrichedShipment = ReturnType<typeof enrich> & {
 };
 
 // The Pick-up tab's License Plates, by shipment. A column of the grids: when the warehouse service
-// doesn't answer, the column stays empty rather than the whole list failing. The Warehouse Concept's
-// plate only for a caller who sees the Concept (mock council review of C2); a call with no user
-// (a subscription, a cron) gets the normal pick-up's.
+// doesn't answer, the column stays empty rather than the whole list failing.
 async function pickupPlates(shipmentIds: string[], companyId: string): Promise<Map<string, string>> {
   if (shipmentIds.length === 0) return new Map();
   try {
-    const { plates } = await warehouse._internalPickupPlates({ companyId, shipmentIds, seesConcepts: seesConcepts(getAuthData()?.role) });
+    const { plates } = await warehouse._internalPickupPlates({ companyId, shipmentIds });
     return new Map(plates.map((p) => [p.shipmentId, p.licensePlate]));
   } catch (err) {
     log.warn(err, "pick-up license plates not read");

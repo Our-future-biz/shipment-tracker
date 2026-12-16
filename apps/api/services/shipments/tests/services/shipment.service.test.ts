@@ -2594,21 +2594,7 @@ describe("the Pick-up tab's License Plate", () => {
     vi.mocked(warehouse._internalPickupPlates).mockResolvedValue({ plates: [{ shipmentId: SHIPMENT, licensePlate: "1AB 2345, 3CD 4567" }] });
     const shipment = await shipmentService.getById(SHIPMENT, COMPANY);
     expect(shipment?.licensePlate).toBe("1AB 2345, 3CD 4567");
-    expect(warehouse._internalPickupPlates).toHaveBeenCalledWith({ companyId: COMPANY, shipmentIds: [SHIPMENT], seesConcepts: false });
-  });
-
-  it("asks for the Warehouse Concept's plate only for a user who sees the Concept (review of mock council C2)", async () => {
-    stored.set(SHIPMENT, row());
-    try {
-      signedIn.role = "superadmin";
-      await shipmentService.getById(SHIPMENT, COMPANY);
-      expect(warehouse._internalPickupPlates).toHaveBeenLastCalledWith({ companyId: COMPANY, shipmentIds: [SHIPMENT], seesConcepts: true });
-      signedIn.role = "admin";
-      await shipmentService.getById(SHIPMENT, COMPANY);
-      expect(warehouse._internalPickupPlates).toHaveBeenLastCalledWith({ companyId: COMPANY, shipmentIds: [SHIPMENT], seesConcepts: false });
-    } finally {
-      signedIn.role = null;
-    }
+    expect(warehouse._internalPickupPlates).toHaveBeenCalledWith({ companyId: COMPANY, shipmentIds: [SHIPMENT] });
   });
 
   it("is empty for a shipment without one", async () => {

@@ -187,16 +187,16 @@ describe("a sailing's Master Job, read", () => {
     const box = { number: "MSCU6119027", vgmSent: { kg: 4442, by: "Eva", at: "2026-11-26T13:05:00.000Z" }, sentDiffers: true, gateOutAt: null };
     warehouse.vgm.mockResolvedValue({ shown: true, boxes: [box] });
     services.get.mockResolvedValue({ id: "svc", direction: "export", hubDays: null });
-    const read = await service.get(SAILING, COMPANY, "user");
+    const read = await service.get(SAILING, COMPANY);
     expect(read.masterJob!.vgm).toEqual({ boxes: [box] });
-    expect(warehouse.vgm).toHaveBeenCalledWith("mj-new", "user");
-    // Not shown - a company not working in Warehouse Concept, or the warehouse did not answer: left out.
+    expect(warehouse.vgm).toHaveBeenCalledWith("mj-new");
+    // Not shown - the warehouse did not answer: left out.
     warehouse.vgm.mockResolvedValue({ shown: false, boxes: [] });
-    expect((await service.get(SAILING, COMPANY, "user")).masterJob).not.toHaveProperty("vgm");
+    expect((await service.get(SAILING, COMPANY)).masterJob).not.toHaveProperty("vgm");
     // An import sailing's box has no VGM: the warehouse is not asked.
     warehouse.vgm.mockClear();
     services.get.mockResolvedValue({ id: "svc", direction: "import", hubDays: null });
-    expect((await service.get(SAILING, COMPANY, "user")).masterJob).not.toHaveProperty("vgm");
+    expect((await service.get(SAILING, COMPANY)).masterJob).not.toHaveProperty("vgm");
     expect(warehouse.vgm).not.toHaveBeenCalled();
   });
 

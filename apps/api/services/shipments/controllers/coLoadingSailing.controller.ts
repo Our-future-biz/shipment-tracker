@@ -34,12 +34,11 @@ export const coLoadingSailingGet = api(
 );
 
 // Box utilization: how full the sailing's box is by volume and by weight, with each linked shipment's part - and,
-// for a company working in Warehouse Concept, where each one's cargo stands in our own warehouse.
+// where each one's cargo stands in our own warehouse.
 export const coLoadingSailingUtilization = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/sailings/:id/utilization" },
   async ({ id }: { id: string }): Promise<BoxUtilization> => {
-    const { companyID, role } = getAuthData()!;
-    return service.utilization(id, companyID, role);
+    return service.utilization(id, getAuthData()!.companyID);
   },
 );
 
@@ -501,12 +500,11 @@ export const coLoadingSailingNoticesRecord = api(
 );
 
 // The sailing's Master Job (Council Outlay 14, C2): its Master B/L, containers and seals, and where each of the sailing's shipments
-// stands beside it - with, on an export sailing of a company working in Warehouse Concept, the VGM the warehouse sent. For everyone.
+// stands beside it - with, on an export sailing, the VGM the warehouse sent. For everyone.
 export const coLoadingSailingMasterJob = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/sailings/:id/master-job" },
   async ({ id }: { id: string }): Promise<SailingMasterJob> => {
-    const { companyID, role } = getAuthData()!;
-    return coLoadingMasterJobService.get(id, companyID, role);
+    return coLoadingMasterJobService.get(id, getAuthData()!.companyID);
   },
 );
 

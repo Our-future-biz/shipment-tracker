@@ -96,7 +96,7 @@ describe("a sailing's money, asked for over the API", () => {
     await call("coLoadingSailingUtilization");
     expect(service.page).toHaveBeenCalledWith("s1", COMPANY);
     expect(service.list).toHaveBeenCalledWith("s1", COMPANY);
-    expect(service.utilization).toHaveBeenCalledWith("s1", COMPANY, "user");
+    expect(service.utilization).toHaveBeenCalledWith("s1", COMPANY);
   });
 
   it("hands the shipments to link on as sent: more than 200 are refused by the request's MaxLen, never cut short here", async () => {

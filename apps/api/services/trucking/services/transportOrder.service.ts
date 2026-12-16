@@ -36,7 +36,6 @@ import { buildCmrPdf } from "../lib/cmrPdf";
 import { buildLtlTransportOrderPdf } from "../lib/ltlTransportOrderPdf";
 import { ltlTransportOrderDoc, type DocLeg } from "../lib/ltlDocs";
 import { ltlTripStatus } from "../lib/ltlRules";
-import { assertLtlWarehouse } from "../lib/warehouseLink";
 import { inStopOrder } from "../lib/ltlView";
 import { userName } from "../lib/users";
 import { userRefs } from "../../../lib/userNames";
@@ -749,9 +748,6 @@ class TransportOrderService {
     note: string,
   ): Promise<TransportOrderSent> {
     const companyId = actor.companyID;
-    // Sending announces the trip to our warehouse: only a company switched to Warehouse Concept sends one
-    // (Owl Council 3, D6), a trip planned before this rule included.
-    await assertLtlWarehouse();
     const { trip, settings, haulier, docLegs, consignments } = await this.readyLtl(actor, tripId);
     const our = await withDispatcher(await ourCompany(), companyId, actor.userID);
     const file = pdfFile(`${trip.ref}.pdf`, await this.buildLtl(trip, docLegs, lang, pin, haulier, settings, our));

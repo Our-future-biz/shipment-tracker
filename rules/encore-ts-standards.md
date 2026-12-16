@@ -73,7 +73,7 @@ call (`expose: false`) are not held to it.
 - **The warehouse account.** Every service but warehouseConcept registers `warehouseRoleGuard`
   (`lib/warehouseRoleGuard.ts`) first. It holds only the role `warehouse`: such a call goes through
   only when its method and path are on `WAREHOUSE_ROLE_OPEN` in `lib/warehouseRole.ts` (the users
-  list, its own table layouts, `GET /warehouse-mode`, `GET /auth/me`). The one exemption is the
+  list, its own table layouts, `GET /auth/me`). The one exemption is the
   app's own write for the account: `PATCH /shipments/:id` with `appWrite` set (the gate's outbox
   writing a stamp's day as the hand who stamped). Every other role goes on as before.
 

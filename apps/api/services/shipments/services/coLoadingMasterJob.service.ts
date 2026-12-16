@@ -39,11 +39,8 @@ class CoLoadingMasterJobService {
       .map((s) => ({ shipmentId: s.id, jobNumber: s.jobNumber, customer: s.customer, masterJobId: s.masterJobId }));
   }
 
-  /**
-   * The sailing's Master Job for its card and its manifest. `role`: the caller's, for what of the warehouse is shown
-   * (coLoadingWarehouseFacts warehouseShown).
-   */
-  async get(id: string, companyId: string, role = ""): Promise<SailingMasterJob> {
+  /** The sailing's Master Job for its card and its manifest. */
+  async get(id: string, companyId: string): Promise<SailingMasterJob> {
     const sailing = await this.sailing(id, companyId);
     const shipments = await this.shipmentsOf(sailing.id, companyId);
     // A Master Job deleted since leaves the sailing with none; any other failure is the request's.
@@ -68,7 +65,7 @@ class CoLoadingMasterJobService {
     const hubDays = arrival ? (service?.hubDays ?? null) : null;
     // "VGM sent" as the warehouse marked it on the boxes it made from the Master Job (Test Council S5-Q4 (b)), read with
     // the card: only an export box has one, and only a company working in Warehouse Concept has real boxes there.
-    const vgm = detail && service?.direction === "export" ? await warehouseVgmOf(detail.masterJob.id, role) : null;
+    const vgm = detail && service?.direction === "export" ? await warehouseVgmOf(detail.masterJob.id) : null;
     return {
       masterJob: detail && {
         id: detail.masterJob.id,
@@ -134,7 +131,7 @@ class CoLoadingMasterJobService {
     const facts = factsForMasterJob(sailing, made);
     if (Object.keys(facts).length > 0) await masterJobService.update(made.id, actor.companyID, facts, actor.userID);
     await masterJobService.linkShipments(made.id, actor.companyID, ids, actor.userID);
-    return this.get(sailing.id, actor.companyID, actor.role);
+    return this.get(sailing.id, actor.companyID);
   }
 
   /**
@@ -157,16 +154,16 @@ class CoLoadingMasterJobService {
       if (isUniqueViolation(err) && constraintOf(err) === ONE_SAILING_PER_MASTER_JOB) throw APIError.failedPrecondition(`${found.mczNumber} was made the Master Job of another sailing meanwhile: nothing was linked.`);
       throw err;
     }
-    return this.get(sailing.id, actor.companyID, actor.role);
+    return this.get(sailing.id, actor.companyID);
   }
 
   /** Takes the Master Job off the sailing. The Master Job and its shipments stay as they are. */
   async unlink(id: string, actor: Actor): Promise<SailingMasterJob> {
     const sailing = await this.open(id, actor);
-    if (!sailing.masterJobId) return this.get(sailing.id, actor.companyID, actor.role);
+    if (!sailing.masterJobId) return this.get(sailing.id, actor.companyID);
     const was = (await masterJobRepository.mczNumbersByIds([sailing.masterJobId], actor.companyID)).get(sailing.masterJobId) ?? "";
     await repo.clearMasterJob(sailing.id, actor.companyID, was, { id: actor.userID, name: await userNameOf(actor.userID) });
-    return this.get(sailing.id, actor.companyID, actor.role);
+    return this.get(sailing.id, actor.companyID);
   }
 
   /** Puts more of the sailing's shipments on its Master Job, by the Master Job's own rules, all or none checked first. */
@@ -176,7 +173,7 @@ class CoLoadingMasterJobService {
     if (!masterJob) throw APIError.failedPrecondition("This sailing has no Master Job yet.");
     const ids = await this.checkedIds(sailing.id, shipmentIds, masterJob.id, actor);
     await masterJobService.linkShipments(masterJob.id, actor.companyID, ids, actor.userID);
-    return this.get(sailing.id, actor.companyID, actor.role);
+    return this.get(sailing.id, actor.companyID);
   }
 }
 

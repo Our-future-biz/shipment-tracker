@@ -17,8 +17,6 @@ import { houseContexts, isExportContainer } from "./houses";
 /** Where each shipment's cargo stands in the warehouse, for Co-Loading and the job's Costs. */
 export interface WarehouseStatesAnswer {
   states: ShipmentWarehouseState[];
-  /** Always true: Warehouse is every company's warehouse. Kept only while Shipments still reads it. */
-  switched: boolean;
   /** The company's tolerance on weight and volume, in percent. */
   tolerancePct: number;
 }
@@ -90,7 +88,7 @@ class WarehouseStatesService {
         if (x) x.payment = await pickupPayment({ id: r.id, shipmentId: r.shipmentId!, companyId });
       }
     }
-    return { states: warehouseStates(rows.map((r) => ({ ...r, ref: r.positionRef || r.gateRef })), short, extras), switched: true, tolerancePct };
+    return { states: warehouseStates(rows.map((r) => ({ ...r, ref: r.positionRef || r.gateRef })), short, extras), tolerancePct };
   }
 }
 

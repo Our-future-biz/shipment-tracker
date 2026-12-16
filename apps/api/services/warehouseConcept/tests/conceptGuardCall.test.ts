@@ -84,12 +84,7 @@ describe("a warehouse account outside Warehouse Concept", () => {
     await expect(warehouse.warehouseList({}, marked)).rejects.toMatchObject(refused);
   });
 
-  it("still learns which warehouse its company works in", async () => {
-    expect(await warehouse.warehouseMode(as("warehouse"))).toEqual({ mode: "concept", cutoverDay: "", switched: true });
-  });
-
   it("leaves everybody else where they were", async () => {
-    expect(await warehouse.warehouseMode(as("user"))).toMatchObject({ mode: "concept" });
     expect((await warehouse.warehouseList({}, as("user"))).tasks).toEqual([]);
   });
 });

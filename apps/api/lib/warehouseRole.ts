@@ -16,8 +16,6 @@ export const WAREHOUSE_ROLE_OPEN: readonly { method: string; path: RegExp }[] = 
   { method: "GET", path: /^\/column-templates\/?$/ },
   { method: "POST", path: /^\/column-templates\/?$/ },
   { method: "DELETE", path: /^\/column-templates\/[^/]+\/?$/ },
-  // Which warehouse the company works in.
-  { method: "GET", path: /^\/warehouse-mode\/?$/ },
   // Its own session, read again whenever the phone reloads the page (Test Council S4-02): the
   // endpoint answers only with the caller's own user and company. Refused, a reload locked the
   // phone on "The server could not be reached" until the token ran out.

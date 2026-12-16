@@ -27,7 +27,8 @@ describe("the warehouse role", () => {
     expect(refusal("GET", "/invoicing/selling-costs")).toBe(WAREHOUSE_ROLE_REFUSAL);
     expect(refusal("GET", "/auth/users")).toBeNull();
     expect(refusal("get", "/auth/users/")).toBeNull();
-    expect(refusal("GET", "/warehouse-mode")).toBeNull();
+    // The endpoint is gone with the switch: its path is no more open to a floor account than any other.
+    expect(refusal("GET", "/warehouse-mode")).toBe(WAREHOUSE_ROLE_REFUSAL);
     expect(refusal("GET", "/column-templates")).toBeNull();
     expect(refusal("DELETE", "/column-templates/abc")).toBeNull();
     // Test Council S4-02: its own session, read again on every page load - refused, a reload locked the phone.

@@ -108,7 +108,6 @@ import { jobBeforeCutoverRefusal } from "../lib/switchOver";
 import { truckingSwitchService } from "./truckingSwitch.service";
 import { cleanLtlChoice, hubPlace, LEG_SEQ, legEnds, legKindsFor, ltlPromise, ltlStampRefusal, ltlStatus, type LtlChoice } from "../lib/ltlRules";
 import { ltlFactsOf, ltlLegsOf } from "../lib/ltlView";
-import { assertLtlWarehouse } from "../lib/warehouseLink";
 import { isPriced, promise, roundToStep, showPostcode } from "../lib/rateEngine";
 import { fuelLabel } from "../../../lib/roadLines";
 import { fuelRepriced } from "../lib/fuelAtBooking";
@@ -1023,8 +1022,6 @@ class ConsignmentService {
     fixedDeliveryOf(f.serviceLevel, f.fixedDeliveryDate, f.pickupDate);
     await assertLevelOffered(companyId, f.serviceLevel);
     const ltl = f.scope === "LTL" ? cleanLtlChoice(f) : null;
-    // LTL only for a company whose warehouse works in Warehouse Concept (Owl Council 3, D6): refused before a job is made.
-    if (ltl) await assertLtlWarehouse();
     const customerName = await this.customerName(input.customerId);
     // A customer the sanctions screening found is not booked (Owl Council 3, C7); one not screened warns on the worklist.
     const screening = (await screeningsOf([input.customerId])).get(input.customerId);
@@ -2889,7 +2886,7 @@ export const HUB_NOT_READ = "Our warehouse could not be asked about damaged or m
 
 /**
  * LTL: whether our warehouse has an open Damaged or Short exception for the job (a clean POD does not fit it). Fails
- * closed (Test Council S6-11): when the warehouse cannot be read a clean check is refused, as the LTL switch refuses,
+ * closed (Test Council S6-11): when the warehouse cannot be read a clean check is refused,
  * rather than passed as "none noted".
  */
 async function hubNotedDamageOrRefuse(shipmentId: string): Promise<boolean> {

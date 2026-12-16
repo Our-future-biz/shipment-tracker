@@ -1,6 +1,5 @@
 import { api } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
-import { getAuthData } from "~encore/auth";
 import type { CoLoadingWarehouseState } from "../interfaces/interfaces";
 import { warehouseStatesOf } from "../services/coLoadingWarehouseFacts";
 
@@ -28,6 +27,6 @@ interface CoLoadingWarehouseStatesResponse {
 export const coLoadingWarehouseStates = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/warehouse-states" },
   async ({ shipmentIds }: CoLoadingWarehouseStatesRequest): Promise<CoLoadingWarehouseStatesResponse> => {
-    return warehouseStatesOf(shipmentIds, getAuthData()!.role);
+    return warehouseStatesOf(shipmentIds);
   },
 );

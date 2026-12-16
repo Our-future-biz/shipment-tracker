@@ -87,11 +87,6 @@ describe("the switch-over's fence", () => {
     expect(sections.upsertIfUnchanged).toHaveBeenLastCalledWith(SHIPMENT, "pickup", COMPANY, { pin: "1234" }, "");
     expect(sections.upsert).not.toHaveBeenCalled();
   });
-
-  it("answers every company as switched to Warehouse Concept", async () => {
-    expect(await warehouseService.mode()).toEqual({ mode: "concept", cutoverDay: "", switched: true });
-    expect(await warehouseService.modeForScreens()).toEqual({ mode: "concept", cutoverDay: "", switched: true });
-  });
 });
 
 describe("Pick-up license plates", () => {
@@ -142,7 +137,7 @@ describe("Pick-up license plates", () => {
         { shipmentId: "d", licensePlate: "4EF 5678" },
       ],
     });
-    const plates = await warehouseService.pickupPlates(["a", "b", "c", "d"], COMPANY, true);
+    const plates = await warehouseService.pickupPlates(["a", "b", "c", "d"], COMPANY);
     expect(plates).toHaveLength(3);
     expect(plates).toEqual(
       expect.arrayContaining([
@@ -157,7 +152,7 @@ describe("Pick-up license plates", () => {
   it("keeps this pick-up's plates when the Concept doesn't answer", async () => {
     sections.findManyBySection.mockResolvedValue([{ shipmentId: "a", data: { rows: rows("1AB 2345") } }]);
     concept._internalConceptPickupPlates.mockRejectedValue(new Error("unavailable"));
-    await expect(warehouseService.pickupPlates(["a"], COMPANY, true)).resolves.toEqual([{ shipmentId: "a", licensePlate: "1AB 2345" }]);
+    await expect(warehouseService.pickupPlates(["a"], COMPANY)).resolves.toEqual([{ shipmentId: "a", licensePlate: "1AB 2345" }]);
   });
 });
 

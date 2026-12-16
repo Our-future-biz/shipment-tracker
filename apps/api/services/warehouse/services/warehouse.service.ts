@@ -305,18 +305,12 @@ class WarehouseService {
    * this pick-up, view only and stale on such a job (mock council C2). When the Concept has no plate
    * for it, it is left out, so Shipments shows its own plate number. When the Concept doesn't
    * answer, every job keeps this pick-up's plates, as before.
-   *
-   * Only for a caller who sees the Concept (`seesConcepts`, superadmins today): Trucking's hub trips
-   * put Concept positions on live jobs, and everyone else keeps the normal, editable pick-up until
-   * the Concept opens (owner decision R25), so they keep its plates too (mock council review of C2).
    */
-  async pickupPlates(shipmentIds: string[], companyId: string, seesConcepts = false): Promise<{ shipmentId: string; licensePlate: string }[]> {
+  async pickupPlates(shipmentIds: string[], companyId: string): Promise<{ shipmentId: string; licensePlate: string }[]> {
     if (shipmentIds.length === 0) return [];
-    // Also for everybody of a company switched to Warehouse Concept (Owl Council 2, M6): it is their warehouse then.
-    seesConcepts = seesConcepts || (await this.mode()).switched;
     const [rows, concept] = await Promise.all([
       warehouseSectionRepository.findManyBySection(shipmentIds, "pickup", companyId),
-      seesConcepts ? conceptPlates(shipmentIds, companyId) : new Map<string, string>(),
+      conceptPlates(shipmentIds, companyId),
     ]);
     const basic = rows.filter((r) => !concept.has(r.shipmentId)).map((r) => ({ shipmentId: r.shipmentId, licensePlate: pickupLicensePlates(r.data) }));
     return [...basic, ...[...concept].map(([shipmentId, licensePlate]) => ({ shipmentId, licensePlate }))].filter((p) => p.licensePlate);
@@ -346,22 +340,6 @@ class WarehouseService {
       log.warn(err, "warehouse: which jobs work in Warehouse Concept could not be asked; answered as none");
       return new Set();
     }
-  }
-
-  /** The caller's company's switch between this Warehouse and Warehouse Concept, for the screens ("live" when it can't be asked). */
-  async mode(): Promise<{ mode: string; cutoverDay: string; switched: boolean }> {
-    return { mode: "concept", cutoverDay: "", switched: true };
-  }
-
-  /**
-   * The switch as the screens ask it (GET /warehouse-mode). When it can't be read this answers an
-   * error, not "live" (Test Council S4-11): a brief failure - a restart of Warehouse Concept - read
-   * as "live" sent a switched company's people off the Concept pages they were typing on, and told
-   * the warehouse phones "not switched on yet". The web keeps the last answer it has while the read
-   * fails; with none it shows the live Warehouse, as before.
-   */
-  async modeForScreens(): Promise<{ mode: string; cutoverDay: string; switched: boolean }> {
-    return { mode: "concept", cutoverDay: "", switched: true };
   }
 
   // A whole-section save (Pick-up). Shipment Details is saved field by field (patchSection): a

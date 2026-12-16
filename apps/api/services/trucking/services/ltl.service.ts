@@ -54,7 +54,7 @@ import {
 import { ltlFactsOf, ltlLegsOf, planningLeg } from "../lib/ltlView";
 import { findZone, isPriced, roundToStep, showPostcode } from "../lib/rateEngine";
 import { partnerLegCosts } from "../lib/truckingLinks";
-import { assertLtlWarehouse, type GateStampedEvent } from "../lib/warehouseLink";
+import type { GateStampedEvent } from "../lib/warehouseLink";
 import { userName } from "../lib/users";
 import { formatDay } from "../lib/format";
 import { haulierService } from "./haulier.service";
@@ -361,8 +361,6 @@ class LtlService {
     const price = cleanPrice(input.price, false) as TripPriceInput;
     const settings = await settingsService.get(companyId);
     if (!hubIsSet(settings.hub)) throw APIError.failedPrecondition(HUB_MISSING);
-    // Its trip is announced to the warehouse: only a company switched to Warehouse Concept plans one (Owl Council 3, D6).
-    await assertLtlWarehouse();
     const vehicleTypeCode = typeof input.vehicleTypeCode === "string" && input.vehicleTypeCode ? input.vehicleTypeCode : null;
     if (!vehicleTypeCode || !settings.vehicleTypes.some((v) => v.code === vehicleTypeCode)) throw bad("Choose a vehicle type from the trucking settings");
     const haulier = await this.usableHaulier(companyId, input.haulierCustomerId);
@@ -701,9 +699,6 @@ class LtlService {
     const delivered = leg.status === "DONE" || !!c.deliveredAt;
     const settings = await settingsService.get(companyId);
     if (!hubIsSet(settings.hub)) throw APIError.failedPrecondition(HUB_MISSING);
-    // The partner takes it from our warehouse: given only by a company switched to Warehouse Concept (Owl Council 3, D6). A
-    // delivered leg's price stays correctable.
-    if (!delivered) await assertLtlWarehouse();
     const haulier = delivered ? await haulierService.get(companyId, String(input.haulierCustomerId)) : await this.usableHaulier(companyId, input.haulierCustomerId);
     const depot = await this.depotOf(haulier.customerId, haulier.companyName, input.depotSiteId);
     if (delivered && (haulier.customerId !== leg.haulierCustomerId || (depot?.siteId ?? null) !== leg.depotSiteId)) {

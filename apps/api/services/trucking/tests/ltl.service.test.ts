@@ -23,7 +23,7 @@ vi.mock("~encore/clients", () => ({
   shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn() },
   quotes: {},
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
-  // The company works in Warehouse Concept (LTL is refused otherwise: Owl Council 3, D6); a test says when it does not.
+  // No switch method: no company has a warehouse switch, and LTL is booked and planned for every company.
   warehouseConcept: {
     // What our warehouse noted on the job (none unless a test says).
     _internalWarehouseExceptionsForShipments: vi.fn(async () => ({ exceptions: [] as unknown[] })),
@@ -197,7 +197,7 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("LTL consignment and its legs", () => {
-  it("is priced from the customer's LTL sell list and gets a pick-up and a delivery leg via our warehouse", async () => {
+  it("books an LTL leg for a company that never had a warehouse switch: priced from the customer's LTL sell list, with a pick-up and a delivery leg via our warehouse", async () => {
     const c = await consignmentService.create(user, {
       shipmentId: SHIPMENT,
       customerId: CUSTOMER,

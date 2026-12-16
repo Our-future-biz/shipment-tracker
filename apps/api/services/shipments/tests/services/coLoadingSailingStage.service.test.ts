@@ -295,21 +295,19 @@ describe("the box's utilization with where each shipment stands in the warehouse
     repo.boxShipments.mockResolvedValue([cargo(A, "CZLCL00000001"), cargo(B, "CZLCL00000002")]);
   });
 
-  it("carries each linked shipment's state, the tolerance and that the column is shown, for a company working in Warehouse Concept", async () => {
-    warehouseConcept._internalWarehouseStates.mockResolvedValue({ states: [received], switched: true, tolerancePct: 7 });
-    const box = await service.utilization(SAILING, COMPANY, "user");
+  it("carries each linked shipment's state, the tolerance and that the column is shown, for every company, with no switch to read", async () => {
+    warehouseConcept._internalWarehouseStates.mockResolvedValue({ states: [received], tolerancePct: 7 });
+    const box = await service.utilization(SAILING, COMPANY);
     expect(warehouseConcept._internalWarehouseStates).toHaveBeenCalledWith({ shipmentIds: expect.arrayContaining([A, B]) });
     expect(box).toMatchObject({ warehouseShown: true, tolerancePct: 7 });
     expect(new Map(box.rows.map((r) => [r.shipmentId, r.warehouse]))).toEqual(new Map([[A, received], [B, null]]));
   });
 
-  it("leaves the column out, the box still answered, when the warehouse does not answer or the company is not switched", async () => {
+  it("leaves the column out, the box still answered, when the warehouse does not answer", async () => {
     warehouseConcept._internalWarehouseStates.mockRejectedValue(new Error("unavailable"));
-    const box = await service.utilization(SAILING, COMPANY, "user");
+    const box = await service.utilization(SAILING, COMPANY);
     expect(box).toMatchObject({ warehouseShown: false, tolerancePct: 5, totals: { shipments: 2 } });
     expect(box.rows.every((r) => !("warehouse" in r))).toBe(true);
     expect(log.warn).toHaveBeenCalledWith(expect.any(Error), expect.stringContaining("the Warehouse column is left out"));
-    warehouseConcept._internalWarehouseStates.mockResolvedValue({ states: [received], switched: false, tolerancePct: 7 });
-    expect(await service.utilization(SAILING, COMPANY, "user")).toMatchObject({ warehouseShown: false });
   });
 });
