@@ -101,7 +101,7 @@ pnpm inventory                                   # regenerate engineering_basics
 
 ### Roles
 
-`superadmin` (platform, works as any company through the company switcher), `admin`, `manager`, `user`, and `warehouse` (a warehouse floor account: Warehouse Concept's floor mode only). Checked with `requireRole(...)` from `apps/api/lib/rbac.ts`, after the service guards (see "Service guards" in `rules/encore-ts-standards.md`).
+`superadmin` (platform, works as any company through the company switcher), `admin`, `manager`, `user`, and `warehouse` (a warehouse floor account: Warehouse's floor mode only). Checked with `requireRole(...)` from `apps/api/lib/rbac.ts`, after the service guards (see "Service guards" in `rules/encore-ts-standards.md`).
 
 ---
 

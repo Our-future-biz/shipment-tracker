@@ -16,7 +16,7 @@ Encore gateway ── auth handler (lib/auth.handler.ts) ── AuthData { userI
       │
       ▼
 14 Encore services  (auth, customers, shipments, quotes, sales, invoicing, trucking, tariffs,
-                     fx, holidays, warehouseConcept, loadingPlanner, automation,
+                     fx, holidays, warehouse, loadingPlanner, automation,
                      extraction)
       │   each: controllers → services → repositories → its own Postgres database
       │         (extraction has none)
@@ -50,11 +50,11 @@ Controller → service → repository. The rules are in [Code Standards §1](cod
 import { Service } from "encore.dev/service";
 import { warehouseRoleGuard } from "../../lib/warehouseRoleGuard";
 
-// A warehouse account (role "warehouse") works in Warehouse Concept only: lib/warehouseRole.
+// A warehouse account (role "warehouse") works in Warehouse only: lib/warehouseRole.
 export default new Service("holidays", { middlewares: [warehouseRoleGuard] });
 ```
 
-Every service registers `warehouseRoleGuard`. Auth, customers, invoicing, sales and shipments add `badIdGuard` (an id that is not a uuid is answered not found); Warehouse Concept has its own guard instead. See "Service guards" in `rules/encore-ts-standards.md`.
+Every service registers `warehouseRoleGuard`. Auth, customers, invoicing, sales and shipments add `badIdGuard` (an id that is not a uuid is answered not found); Warehouse has its own guard instead. See "Service guards" in `rules/encore-ts-standards.md`.
 
 Some services also run start-up code at load: shipments, customers and trucking call `configureAppEnvironment(appMeta().environment)` from `apps/api/lib/appUrl.ts`, and trucking logs when `APP_URL` is unusable. Secrets are not declared here: each one is declared with `secret("...")` in the file that uses it (see [Secrets and Configuration](secrets_environment_management.md)).
 
@@ -111,7 +111,7 @@ Why each topic exists (who subscribes now is in the [inventory](inventory.md#pub
 | `customer-changed` | customers (directly, no outbox) | rewrite copied customer names |
 | `contact-changed` | customers (directly, no outbox) | rewrite copied contact names |
 | `quote-renamed` | quotes (through its outbox) | move copies of a quote reference to the new one |
-| `warehouse-gate-stamped` | warehouseConcept (through its outbox) | move LTL consignments on gate-in/gate-out |
+| `warehouse-gate-stamped` | warehouse (through its outbox) | move LTL consignments on gate-in/gate-out |
 
 A subscription's name is part of its identity in Encore: renaming one creates a new subscription, which starts empty. Four names don't follow `<service>-<event>` (`warehouse-shipment-deleted`, `warehouse-shipment-parties-changed`, `trucking-gate-stamped`, `loading-planner-quote-renamed`). Keep them as they are.
 

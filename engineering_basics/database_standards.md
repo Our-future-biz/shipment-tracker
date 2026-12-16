@@ -28,7 +28,7 @@ Every service that stores data has its own Postgres database, declared in `servi
 | `shipments` | `shipments` |
 | `tariffs` | `tariffs` |
 | `trucking` | `trucking` |
-| `warehouseConcept` | `warehouse` |
+| `warehouse` | `warehouse` |
 
 (`extraction` has no database.) The generated [inventory](inventory.md#databases) lists them from the code, with table and migration counts.
 
@@ -177,7 +177,7 @@ The codebase uses `text` + `CHECK` for enumerations, not `pgEnum`.
 
 Some rules are written by hand into the generated migration and do not appear in the schema or the snapshot, so later `generate` runs leave them alone. Since the December 2026 squash, the ones made before it are in each service's `0000_baseline.sql`. Examples:
 
-- `warehouse_dock_slot_no_overlap`, an `EXCLUDE USING gist` constraint, so that one dock door cannot have two overlapping live slots (warehouseConcept, with the `btree_gist` extension).
+- `warehouse_dock_slot_no_overlap`, an `EXCLUDE USING gist` constraint, so that one dock door cannot have two overlapping live slots (warehouse, with the `btree_gist` extension).
 - The trucking tariff version overlap rule (`trucking_tariff_version_no_overlap`).
 - The triggers that keep issued invoices (`invoice_guard`, `invoice_line_guard`) and trucking events (`trucking_event_guard`) from being changed.
 
@@ -251,7 +251,7 @@ It is fine to edit the generated file when drizzle-kit's SQL would not apply or 
 
 - A type change that needs a conversion. drizzle-kit writes `ALTER COLUMN ... SET DATA TYPE date` with no `USING`, and Postgres refuses that for `text` → `date`/`numeric`. Drop the default, convert with `USING NULLIF(trim(col), '')::date` (or set the column to `NULL`), then add the default back.
 - Constraints drizzle-kit cannot model (`EXCLUDE`, extensions).
-- Backfills, for example giving existing dock slots their start and end instants (warehouseConcept, before the squash).
+- Backfills, for example giving existing dock slots their start and end instants (warehouse, before the squash).
 
 Keep the end state equal to what the schema (and the snapshot in `meta/`) says, so the next `generate` stays clean.
 

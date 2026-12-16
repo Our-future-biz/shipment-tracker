@@ -56,7 +56,7 @@ api(
 
 ## Paths and methods
 
-- Paths use kebab-case resource nouns, mostly plural, with the id as a path parameter: `/shipments/:shipmentId`, `/customers/:id`, `/customer-contacts/:id`, `/master-jobs/:masterJobId`, `/sales-quotes/:quoteNumber`, `/trucking/trips`, `/warehouse-concept/gate/...`.
+- Paths use kebab-case resource nouns, mostly plural, with the id as a path parameter: `/shipments/:shipmentId`, `/customers/:id`, `/customer-contacts/:id`, `/master-jobs/:masterJobId`, `/sales-quotes/:quoteNumber`, `/trucking/trips`, `/warehouse/gate/...`.
 - Actions that are not plain create/update use POST to a verb path: `POST /holidays/import`, `POST /holidays/read`.
 - Methods, roughly by use: POST (create and actions, about 325), GET (reads, 221), DELETE (soft deletes, 52), PATCH (partial updates, 45), PUT (set or replace a whole value, 28).
 

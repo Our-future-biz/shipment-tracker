@@ -17,7 +17,7 @@ const unreachable = (err: unknown) => !(err instanceof APIError) || err.code ===
 /**
  * Refuses a write that cancels the job or changes its customer while Trucking still has a consignment
  * of it it has not finished with (lib/truckingHold). Trucking is asked only for such a write, as the
- * job's company. Trucking is a proof of concept and must not block work elsewhere (CLAUDE.md): when it
+ * job's company. Trucking's availability must not block work elsewhere: when it
  * cannot be asked, the write goes through. A Trucking that can't be reached is logged as a warning; any
  * other failure of the call (a refusal or a fault of the endpoint) as an error, for someone to look at.
  */

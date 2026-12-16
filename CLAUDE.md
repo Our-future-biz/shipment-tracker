@@ -22,7 +22,7 @@ When a rule file and the code disagree, the code wins: fix the rule file in the 
    - The company comes from the signed-in request (`getAuthData()` / the actor), never from request input.
    - The only exceptions are the documented superadmin endpoints and internal endpoints.
 2. **Service guards.**
-   - Every `encore.service.ts` registers `warehouseRoleGuard`. Warehouse Concept has its own guard instead.
+   - Every `encore.service.ts` registers `warehouseRoleGuard`, except Warehouse, which has its own guard.
    - The roles are `superadmin`, `admin`, `manager`, `user` and `warehouse`.
    - A `warehouse` account is a floor account, never a `user`.
 3. **Layers: controller → service → repository.**
@@ -48,13 +48,10 @@ When a rule file and the code disagree, the code wins: fix the rule file in the 
    - Show the server's error with `apiErrorMessage`.
 9. **Secrets.** Never commit a secret value. `.secrets.local.cue` and `.env*` are gitignored.
 
-## Product modules
+## Warehouse guard
 
-**Warehouse Concept**, **Trucking** and **Co-Loading** are product, for every company. There is no per-company switch.
-- Warehouse Concept: `services/warehouseConcept`, `app/warehouse-concept`. It is the warehouse; the plain Warehouse it replaced is gone.
-- Trucking: `services/trucking`, `app/trucking`, and the haulier pages in `app/haulier`.
-
-Keep the security rules above in them like anywhere else.
+- Warehouse (`services/warehouse`, `app/warehouse`) has its own guard: the floor-role limit and `answerFor`.
+- Every other service registers `warehouseRoleGuard`.
 
 ## Commands
 

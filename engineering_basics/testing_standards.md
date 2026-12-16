@@ -121,7 +121,7 @@ Do not set an address by hand (`QUOTES_DB_URL=$(encore db conn-uri …) npx vite
 | Flag or address | Tests |
 |---|---|
 | `SHIPMENTS_DB_TESTS=1` | `services/shipments/tests/db/` |
-| `WAREHOUSE_DB_TESTS=1` | `services/warehouseConcept/tests/`, the whole folder. Its pure tests (for example `emailRules.test.ts`) are excluded with it, so they too run only here. New pure tests of the module go next to the source in `services/warehouseConcept/services/`, which the unit run includes. |
+| `WAREHOUSE_DB_TESTS=1` | `services/warehouse/tests/`, the whole folder. Its pure tests (for example `emailRules.test.ts`) are excluded with it, so they too run only here. New pure tests of the module go next to the source in `services/warehouse/services/`, which the unit run includes. |
 | `TRUCKING_DB_TESTS=1` | `services/trucking/tests/db/` |
 | `INVOICING_DB_TESTS=1` | `services/invoicing/tests/db/` |
 | `QUOTES_DB_TESTS=1` | `services/quotes/tests/db/`: `quoteRename`, `quoteNumberIndexes`, `quoteDuplicateDelete`, `quoteFollowUps` |

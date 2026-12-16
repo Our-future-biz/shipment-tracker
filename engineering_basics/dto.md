@@ -10,7 +10,7 @@ Related: [Controllers](controllers_api_endpoints.md), [Code Standards](code_stan
 
 - **In the controller file:** the endpoint's own `{Name}Request` and `{Name}Response`. They are not exported unless something else needs them.
 - **In `interfaces/interfaces.ts`:** the items a service returns and several endpoints share (`HolidayItem`, `ContactItem`, `CustomerDetail`), and literal unions such as `ContactRole` or `CustomerStatus`.
-- **Next to it, when a service has many:** `customers/interfaces/requests.ts` (request parts reused by several endpoints), `customers/interfaces/registration.ts`, `shipments/interfaces/importInstructions.ts`, and in trucking and warehouseConcept `{area}.interfaces.ts` (`portal.interfaces.ts`, `gate.interfaces.ts`, …).
+- **Next to it, when a service has many:** `customers/interfaces/requests.ts` (request parts reused by several endpoints), `customers/interfaces/registration.ts`, `shipments/interfaces/importInstructions.ts`, and in trucking and warehouse `{area}.interfaces.ts` (`portal.interfaces.ts`, `gate.interfaces.ts`, …).
 - Another service may import these types (for example `quotes` imports from `../../trucking/interfaces/interfaces`). Types only, never code.
 
 ---

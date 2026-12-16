@@ -18,7 +18,7 @@ Each service has its own Postgres database, declared with `new SQLDatabase("<nam
 | `tariffs` | `tariffs` |
 | `loadingPlanner` | `loadingPlanner` |
 | `trucking` | `trucking` |
-| `warehouse` | `warehouseConcept` (Warehouse Concept) |
+| `warehouse` | `warehouse` |
 
 The generated [inventory](inventory.md#databases) lists the databases from the code, with their table and migration counts, and flags any database `zaloha.sh` does not back up.
 
@@ -70,9 +70,9 @@ Cron jobs are declared with `new CronJob(...)` from `encore.dev/cron`. Their sch
 | `quotes-tariff-check` | quotes | `0 2 * * *` (02:00 UTC) | Checks the tariffs of quotes not yet sent | Timer, 03:00 Prague |
 | `fx-cnb-import` | fx | `0,30 13-15 * * 1-5` | ČNB pull at 15:00, 15:30 and 16:00 Prague time (the code picks the slot that is due) | Timer |
 | `trucking-shipment-outbox` | trucking | every 1 min | Sends what consignments and trips owe their jobs, with retries | Timer |
-| `warehouse-shipment-outbox` | warehouseConcept | every 1 min | Sends shipment updates from gate stamps, and publishes gate-stamped events | Timer |
-| `warehouse-customs-follow` | warehouseConcept | every 5 min | Reads the customs status of linked, open gate records from Shipments | Timer |
-| `warehouse-storage-settled` | warehouseConcept | every 1 h | Sets "Storage settled" back to Pending when storage becomes chargeable | Timer |
+| `warehouse-shipment-outbox` | warehouse | every 1 min | Sends shipment updates from gate stamps, and publishes gate-stamped events | Timer |
+| `warehouse-customs-follow` | warehouse | every 5 min | Reads the customs status of linked, open gate records from Shipments | Timer |
+| `warehouse-storage-settled` | warehouse | every 1 h | Sets "Storage settled" back to Pending when storage becomes chargeable | Timer |
 | `invoicing-followups` | invoicing | every 1 min | Sends what issued invoices and credit notes owe the customers and shipments services | Timer |
 | `shipments-push-outbox` | shipments | every 1 min | Passes a job's changes on to Trucking and the gate records, with retries | Timer |
 | `shipments-absence-cover` | shipments | every 15 min | Sets and clears Holiday Cover while a user is away | Timer |
@@ -80,7 +80,7 @@ Cron jobs are declared with `new CronJob(...)` from `encore.dev/cron`. Their sch
 | `invoicing-receivable-reminders` | invoicing | `0 9 * * *` | Automatic payment reminders 1 and 2 (none while e-mail is off) | None (cloud only) |
 | `trucking-vat-register` | trucking | every 24 h | Reads the Czech VAT register for hauliers with unpaid invoices | None: a manager uses "Check the VAT register" |
 | `trucking-retention` | trucking | every 24 h | Removes stop contacts and drivers' details 12 months after delivery, portal login IPs after 6 | None: "Clear now" in Trucking Settings |
-| `warehouse-handover-retention` | warehouseConcept | every 24 h | Removes the driver's name, ID characters and signature 12 months after a release | None (cloud only) |
+| `warehouse-handover-retention` | warehouse | every 24 h | Removes the driver's name, ID characters and signature 12 months after a release | None (cloud only) |
 
 [Backend Inventory](inventory.md#cron-jobs) is generated from the code and is always complete. When a new cron job appears there, add its row here with how it runs locally.
 

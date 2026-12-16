@@ -10,7 +10,7 @@ A secret is declared once per file with `secret("NAME")` from `encore.dev/config
 |---|---|---|
 | `JWT_SECRET` | `services/auth/services/auth.service.ts` | Signs and checks login tokens (valid 24 hours). |
 | | `services/shipments/lib/contentToken.ts`, `services/quotes/lib/chatFileToken.ts`, `services/customers/lib/logoUrl.ts` | Signs the short-lived tokens in file download and logo links, which the browser opens without the auth header. |
-| | `services/warehouseConcept/services/pinKey.ts` | Key of the pick-up PIN HMAC. It reuses `JWT_SECRET` on purpose, so that no new secret blocks deploys. |
+| | `services/warehouse/services/pinKey.ts` | Key of the pick-up PIN HMAC. It reuses `JWT_SECRET` on purpose, so that no new secret blocks deploys. |
 | `ANTHROPIC_API_KEY` | `services/extraction/lib/anthropic.ts`, `services/tariffs/lib/anthropic.ts`, `services/holidays/services/holidayReader.service.ts` | The Claude API: reading documents and pre-alerts, the layout of tariff files, and holiday lists. |
 
 Auth, extraction, tariffs and holidays fall back to `process.env.JWT_SECRET` / `process.env.ANTHROPIC_API_KEY` when the secret is empty, which helps only in local runs.

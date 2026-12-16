@@ -18,7 +18,7 @@ All file names are camelCase, with a suffix that says what the file is.
 | Service helper module | `{name}.ts` in `services/` | `fxScheduler.ts`, `houses.ts`, `ltlTrips.ts` |
 | Repository | `{entity}.repository.ts` | `publicHoliday.repository.ts`, `shipment.repository.ts` |
 | Table | `{entity}.schema.ts` | `publicHoliday.schema.ts`, `shipmentAudit.schema.ts` |
-| Shared API types | `interfaces/interfaces.ts`, `interfaces/{area}.interfaces.ts` | `trucking/interfaces/portal.interfaces.ts`, `warehouseConcept/interfaces/gate.interfaces.ts` |
+| Shared API types | `interfaces/interfaces.ts`, `interfaces/{area}.interfaces.ts` | `trucking/interfaces/portal.interfaces.ts`, `warehouse/interfaces/gate.interfaces.ts` |
 | Topics | `topics.ts` | `shipments/topics.ts` |
 | Subscription | `subscriptions/{topic}.subscription.ts` | `shipmentDeleted.subscription.ts`, `quoteRenamed.subscription.ts` |
 | Cron job | `crons/{job}.cron.ts` | `fxImport.cron.ts`, `invoiceFollowups.cron.ts` |
@@ -80,7 +80,7 @@ Most classes use the `private` keyword (`private assertLookup(…)`). `#name` me
 | Created-at index (non-tenant table) | `{table}_created_at_idx` (from `defaultTableIndexes`) | |
 | Unique index | `{table}_{columns}_unique` mostly; a few say what they guarantee | `customer_address_one_billing`, `contact_one_main_per_customer` |
 | CHECK constraint | `{table}_{column}_check`; a few say what they guarantee | `contact_role_check`, `customer_invoice_status_check`, `cnb_rate_rate_positive` |
-| Database | the service's name | `new SQLDatabase("shipments")`. `warehouseConcept`'s is `warehouse` |
+| Database | the service's name | `new SQLDatabase("shipments")`. `warehouse`'s is `warehouse` too |
 
 The table for users is `app_user`, because `user` is a reserved word in Postgres.
 
@@ -90,7 +90,7 @@ The table for users is `app_user`, because `user` is a reserved word in Postgres
 
 | What | Style | Examples |
 |---|---|---|
-| Service | the folder name | `new Service("shipments")`, `new Service("warehouseConcept")` |
+| Service | the folder name | `new Service("shipments")`, `new Service("warehouse")` |
 | Topic | kebab-case, past tense; constant camelCase | `new Topic<ShipmentDeletedEvent>("shipment-deleted")` as `shipmentDeleted` |
 | Subscription | `{subscriber}-{topic}`; constant `{subscriber}{Topic}` | `"fx-shipment-deleted"` as `fxShipmentDeleted`, `"trucking-customer-changed"` as `truckingCustomerChanged` |
 | Cron job | `{service}-{job}` | `"fx-cnb-import"`, `"shipments-event-outbox"`, `"invoicing-followups"` |
@@ -101,7 +101,7 @@ The table for users is `app_user`, because `user` is a reserved word in Postgres
 
 ## API paths
 
-- kebab-case resource nouns, mostly plural: `/customer-contacts/:id`, `/master-jobs/:masterJobId`, `/sales-quotes/:quoteNumber`, `/warehouse-concept/...`.
+- kebab-case resource nouns, mostly plural: `/customer-contacts/:id`, `/master-jobs/:masterJobId`, `/sales-quotes/:quoteNumber`, `/warehouse/...`.
 - The path parameter is named after what it holds: `:shipmentId`, `:quoteNumber`, `:token`.
 - Internal: `/internal/{area}/...` (auth: `/auth/internal/...`). Link pages: `/public/...`. Haulier portal: `/portal/...`.
 

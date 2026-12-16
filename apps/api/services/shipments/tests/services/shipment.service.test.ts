@@ -3383,7 +3383,7 @@ describe("step 6: the B/L dates, the cancel reason and the users' ids", () => {
     expect(trucking._internalTruckingJobConsignments).not.toHaveBeenCalled();
   });
 
-  // Trucking is a proof of concept: it must not block work elsewhere (CLAUDE.md), so a Trucking that cannot be asked lets the write through.
+  // Trucking being down must not block work elsewhere, so a Trucking that cannot be asked lets the write through.
   it("cancels the job, with a warning logged, when Trucking can't say whether it has the job's consignments", async () => {
     stored.set(SHIPMENT, row({ status: "Booking Confirmation Pending [IMP]", cancelReason: "" }));
     vi.mocked(trucking._internalTruckingJobConsignments).mockRejectedValue(APIError.unavailable("down"));

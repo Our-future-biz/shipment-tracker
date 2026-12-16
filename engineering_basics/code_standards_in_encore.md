@@ -42,9 +42,9 @@ async remove(id: string, companyId: string): Promise<void> {
 
 Known exceptions:
 - A few small internal reads call a repository straight from the controller, with no service in between: `quotes/_internalQuoteReferenceNow`, `quotes/salesGuardrails`, `tariffs/_quoteTariffs`, `trucking/_internalTruckingVersionsValid`.
-- Many services in trucking and warehouseConcept (and two in shipments) import their own `db` to open a transaction (`db.transaction`, or trucking's `inTx`), and pass `tx` to repository methods. A few warehouseConcept services also run a statement on `tx` themselves, mostly to take an advisory lock (`pg_advisory_xact_lock`).
+- Many services in trucking and warehouse (and two in shipments) import their own `db` to open a transaction (`db.transaction`, or trucking's `inTx`), and pass `tx` to repository methods. A few warehouse services also run a statement on `tx` themselves, mostly to take an advisory lock (`pg_advisory_xact_lock`).
 - Some subscription handlers update their own tables directly (for example `customers/subscriptions/quoteRenamed.subscription.ts`).
-- Two service files read `getAuthData()` themselves: `invoicing/services/invoiceDocument.service.ts` and `warehouseConcept/services/offline.ts`.
+- Two service files read `getAuthData()` themselves: `invoicing/services/invoiceDocument.service.ts` and `warehouse/services/offline.ts`.
 
 ---
 
@@ -66,7 +66,7 @@ Not every repository extends `TenantRepository`. Many are plain classes with the
 
 - Endpoints use `auth: true`, which runs the auth handler on every request. `AuthData` holds `userID`, `companyID`, `role`, `homeCompanyID`, and `appWrite`, which is set only on the app's own service-to-service writes.
 - `requireRole(...allowed)` from `apps/api/lib/rbac.ts` returns the actor, or throws `permissionDenied`. Called with no roles (`requireRole()`), it only requires a signed-in user.
-- Roles (`ROLES` in `lib/rbac.ts`): `superadmin` (platform operators, cross-company), `admin`, `manager`, `user`, and `warehouse`. `warehouse` is a warehouse floor account: every service but Warehouse Concept refuses it through `warehouseRoleGuard`, and inside Warehouse Concept it reaches only the floor endpoints (`lib/warehouseFloor.ts`). A rule written for "everybody but admins" must decide what a warehouse account gets, and must never treat it as a `user`. `isAdminLevel(role)` is true for admin and superadmin.
+- Roles (`ROLES` in `lib/rbac.ts`): `superadmin` (platform operators, cross-company), `admin`, `manager`, `user`, and `warehouse`. `warehouse` is a warehouse floor account: every service but Warehouse refuses it through `warehouseRoleGuard`, and inside Warehouse it reaches only the floor endpoints (`lib/warehouseFloor.ts`). A rule written for "everybody but admins" must decide what a warehouse account gets, and must never treat it as a `user`. `isAdminLevel(role)` is true for admin and superadmin.
 - When a rule depends on the role, the controller passes the role to the service, as in `customerService.detail(req.id, actor.companyID, actor.role)`.
 - Endpoints with `auth: false` are the few a browser opens without the app's session. Each one checks something else:
   - login (`/auth/login`), and `/auth/me`, which verifies the token itself;
@@ -105,7 +105,7 @@ Throw `APIError` from `encore.dev/api`, mostly in services. The message is shown
 
 - Each service owns its own Postgres database (`db/db.ts`). Another service's data is reached only through its endpoints, via `import { customers, shipments } from "~encore/clients"`.
 - Cross-service imports are limited to types and topics: `../../customers/topics` to subscribe, and `../../quotes/interfaces/interfaces` or `../../trucking/interfaces/interfaces` for shared types. No service imports another service's repository, schema or `db`.
-- There are no foreign keys across databases. When a shipment is deleted, the `shipment-deleted` topic lets fx, invoicing, trucking, warehouse and warehouseConcept retire their rows. Copied names (a customer's name on a shipment, a quote's reference) are kept current by the `customer-changed`, `contact-changed` and `quote-renamed` topics.
+- There are no foreign keys across databases. When a shipment is deleted, the `shipment-deleted` topic lets fx, invoicing, trucking and warehouse retire their rows. Copied names (a customer's name on a shipment, a quote's reference) are kept current by the `customer-changed`, `contact-changed` and `quote-renamed` topics.
 
 See [Service Architecture](service_architecture_patterns.md).
 
@@ -128,7 +128,7 @@ log.error(err, "shipments: shipment-deleted not published for good", { outboxId:
 
 ## 9. Tests
 
-Vitest. Tests live in `services/<service>/tests/` and `lib/tests/`. The exception is Warehouse Concept's pure tests, which sit next to the source in `services/warehouseConcept/services/`, because its `tests/` folder runs only with the database tests. Database tests are skipped by `pnpm test`, a plain `vitest run` and a plain `encore test`. Run them all with `pnpm --filter api test:db`. The flags, the address-based suites and how to run one suite are in [Testing Standards](testing_standards.md#database-tests).
+Vitest. Tests live in `services/<service>/tests/` and `lib/tests/`. The exception is Warehouse's pure tests, which sit next to the source in `services/warehouse/services/`, because its `tests/` folder runs only with the database tests. Database tests are skipped by `pnpm test`, a plain `vitest run` and a plain `encore test`. Run them all with `pnpm --filter api test:db`. The flags, the address-based suites and how to run one suite are in [Testing Standards](testing_standards.md#database-tests).
 
 ---
 

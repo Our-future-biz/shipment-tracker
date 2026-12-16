@@ -569,7 +569,7 @@ describe("deleting a customer that shipments or quotes still name", () => {
     expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
   });
 
-  it("goes ahead, logged, when Trucking can't be asked: a proof of concept never blocks the Customer Database (a soft delete can be restored)", async () => {
+  it("goes ahead, logged, when Trucking can't be asked: an unreachable Trucking never blocks the Customer Database (a soft delete can be restored)", async () => {
     customers.getByIdForCompany.mockResolvedValue(live({ roles: ["haulier"] }));
     customers.softDeleteWithChildren.mockResolvedValue(live({ deletedAt: now }));
     uses.trucking.mockRejectedValueOnce(new Error("trucking down"));

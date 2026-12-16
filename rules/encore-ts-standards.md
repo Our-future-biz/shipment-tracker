@@ -26,7 +26,7 @@ apps/api/
 │   ├── auth.handler.ts       # the auth handler and Gateway (AuthData)
 │   ├── rbac.ts               # roles, requireRole(), isAdminLevel()
 │   ├── warehouseRole*.ts     # the warehouse account's rule, and the guard every service registers
-│   ├── warehouseFloor.ts     # what that account reaches inside Warehouse Concept (floor mode)
+│   ├── warehouseFloor.ts     # what that account reaches inside Warehouse (floor mode)
 │   ├── internalCall.ts       # asCompany(): call options for a call with no user behind it
 │   ├── db/                   # defaults (columns, indexes), BaseRepository / TenantRepository,
 │   │                         # servicePool, Postgres error helpers, iso(), text search
@@ -58,7 +58,7 @@ Services: `auth` (sign-in, users, companies, departments and branches, places, a
 customer links), `quotes` (sales quotes), `sales` (follow-up tasks, pipeline, managers' cockpit),
 `invoicing`, `fx` (ČNB exchange rates), `tariffs` (ocean, rail and collection tariffs),
 `trucking` (road transport by subcontracted hauliers, haulier portal),
-`warehouseConcept` (gate log, warehouse tasks), `holidays`, `automation`, `extraction` (AI reading
+`warehouse` (gate log, warehouse tasks), `holidays`, `automation`, `extraction` (AI reading
 of documents), `loadingPlanner` (saved container loading plans).
 
 `encore.service.ts` holds the `Service` with its middleware and, where needed, start-up code (for
@@ -70,7 +70,7 @@ Every service registers a guard that runs before every exposed endpoint (`expose
 the endpoint's own role check, so an endpoint added later is covered too. Endpoints other services
 call (`expose: false`) are not held to it.
 
-- **The warehouse account.** Every service but warehouseConcept registers `warehouseRoleGuard`
+- **The warehouse account.** Every service but warehouse registers `warehouseRoleGuard`
   (`lib/warehouseRoleGuard.ts`) first. It holds only the role `warehouse`: such a call goes through
   only when its method and path are on `WAREHOUSE_ROLE_OPEN` in `lib/warehouseRole.ts` (the users
   list, its own table layouts, `GET /auth/me`). The one exemption is the
@@ -89,7 +89,7 @@ export default new Service("customers", { middlewares: [warehouseRoleGuard, badI
   of a 500 that carried the query's text in development. A service whose endpoints take ids in the
   path without checking their form registers it too.
 
-- **Warehouse Concept** has its own guard instead. There is no company switch: every company works in it.
+- **Warehouse** has its own guard instead. There is no company switch: every company works in it.
   A warehouse account reaches only what floor mode calls: the endpoint names in
   `WAREHOUSE_FLOOR_ENDPOINTS` (`lib/warehouseFloor.ts`, asked with `warehouseFloorRefusal`).
   The same guard rewrites every answer with `answerFor` (`services/readerView.ts`): each gate
@@ -102,7 +102,7 @@ export default new Service("customers", { middlewares: [warehouseRoleGuard, badI
   haulier's order link and portal (`auth: false`) check their own token or session.
 
 The refusals are pure functions with their own tests (`lib/tests/warehouseRole.test.ts`,
-`warehouseFloor.test.ts`, `conceptGuard.test.ts`). Those tests
+`warehouseFloor.test.ts`, `warehouseGuard.test.ts`). Those tests
 also check that every `encore.service.ts` registers its guard.
 
 ---
@@ -118,10 +118,10 @@ also check that every `encore.service.ts` registers its guard.
 The actor is read in the controller and passed down explicitly: `companyId`, `role` and `userId`,
 or the `Actor` from `lib/rbac`. Services and repositories do not call `getAuthData()`. Five service
 files still do (`invoicing/services/invoiceDocument.service.ts`, `invoicing/services/sellingStatusFollow.ts`,
-`shipments/services/shipment.service.ts`, `warehouseConcept/services/offline.ts` and
-`warehouseConcept/services/shipmentReader.ts`).
+`shipments/services/shipment.service.ts`, `warehouse/services/offline.ts` and
+`warehouse/services/shipmentReader.ts`).
 
-Queries live in repositories. A few services (some of the warehouseConcept gate services and
+Queries live in repositories. A few services (some of the warehouse gate services and
 trucking) still use `db` directly, and so do some subscriptions. Do not add more.
 
 ---
@@ -306,7 +306,7 @@ export const noteService = new NoteService();
 - Roles (`lib/rbac.ts`): `superadmin` (platform operator, works across companies), `admin`,
   `manager`, `user` and `warehouse`. `COMPANY_ROLES` are the ones a company admin can assign (all
   but superadmin). `isAdminLevel(role)` is true for admin and superadmin.
-- `warehouse` is a warehouse hand's account. It works only in Warehouse Concept's floor mode. Every other service refuses it (see "Service guards"), so it reads
+- `warehouse` is a warehouse hand's account. It works only in Warehouse's floor mode. Every other service refuses it (see "Service guards"), so it reads
   no money. It is never picked as a person: `requireUserEmail` (`lib/personPick.ts`) refuses it as
   Person in Charge, Holiday Cover, a note's colleague or any other picked person. `matchUser`, which
   the people-normalize backfills and an old quote's owner use, never matches an old typed name to
@@ -443,7 +443,7 @@ return customers._internalCustomerRefs({ customerIds: [customerId] }, asCompany(
 - When a screen needs data of a related entity (a shipment's warehouse plates, a quote's sales
   person, a customer's name), **enrich the response on the backend**. Either the owning service is
   asked while the list or detail is built (for example `shipment.service.ts` calls
-  `warehouseConcept._internalConceptPickupPlates` for a page of shipments), or a copy is stored next to the id
+  `warehouse._internalPickupPlates` for a page of shipments), or a copy is stored next to the id
   and kept current by events. The web then makes no extra request.
 
 ---
@@ -457,7 +457,7 @@ return customers._internalCustomerRefs({ customerIds: [customerId] }, asCompany(
   be **idempotent**, because a message can come twice.
 - The topics in use: `customer-changed` and `contact-changed` (customers), `quote-renamed`
   (quotes), `shipment-deleted` and `shipment-parties-changed` (shipments), and
-  `warehouse-gate-stamped` (warehouseConcept). Services that keep copies of names or references (a shipment's customer, a
+  `warehouse-gate-stamped` (warehouse). Services that keep copies of names or references (a shipment's customer, a
   copy of a quote reference) rewrite those copies when the event comes.
 
 ```typescript
@@ -493,7 +493,7 @@ retries what failed.
   `appWrite: true`). Rows of a user who has left go out as the company's service identity
   (`serviceIdentity.ts`). "Send again" for failed rows is `sendFailedAgain`.
 - Examples: `quotes/services/quoteEvents.service.ts` and the outboxes of shipments, trucking and
-  warehouseConcept.
+  warehouse.
 
 ---
 
@@ -619,16 +619,16 @@ vi.mock("../repositories/customerNote.repository", () => ({ customerNoteReposito
   Pure helpers (`lib/*.ts`, `services/<service>/lib/*.ts`) are tested directly. Repository tests
   without a database mock `../../db/db` and check the query that is built.
 - **Database tests** (`tests/db/*.db.test.ts` in shipments, trucking, invoicing and quotes, plus the
-  whole of `warehouseConcept/tests`) run only under `encore test` with their flag. `pnpm test`, a
-  plain `vitest run` and a plain `encore test` skip them. Warehouse Concept's pure tests sit in
-  `warehouseConcept/services/*.test.ts`, which the unit run includes. A few suites (quotes' customer links and `sales/tests/db`)
+  whole of `warehouse/tests`) run only under `encore test` with their flag. `pnpm test`, a
+  plain `vitest run` and a plain `encore test` skip them. Warehouse's pure tests sit in
+  `warehouse/services/*.test.ts`, which the unit run includes. A few suites (quotes' customer links and `sales/tests/db`)
   reach their test database by its address instead (`QUOTES_DB_URL`, `SALES_DB_URL`).
   `pnpm --filter api test:db` runs them all:
 
 ```bash
 cd apps/api
 WAREHOUSE_DB_TESTS=1 SHIPMENTS_DB_TESTS=1 TRUCKING_DB_TESTS=1 INVOICING_DB_TESTS=1 QUOTES_DB_TESTS=1 \
-  encore test services/warehouseConcept/tests services/warehouseConcept/services services/shipments/tests/db \
+  encore test services/warehouse/tests services/warehouse/services services/shipments/tests/db \
   services/trucking/tests/db services/invoicing/tests/db services/quotes/tests/db
 pnpm run test:db:urls   # tsx scripts/test-db-urls.ts <the suites that need an address>
 ```
@@ -659,5 +659,5 @@ pnpm run test:db:urls   # tsx scripts/test-db-urls.ts <the suites that need an a
 - [ ] Events and outbox handlers are idempotent, and crons also run locally (timer).
 - [ ] Unit tests pass. The database tests pass too (`pnpm --filter api test:db`, or `pnpm test:all`
       from the root) when repositories of shipments, trucking, invoicing, quotes, sales or
-      warehouseConcept changed. The web client (`apps/web/src/lib/api/client.ts`) is updated by hand
+      warehouse changed. The web client (`apps/web/src/lib/api/client.ts`) is updated by hand
       when an endpoint changed (see `rules/frontend-web.md`).

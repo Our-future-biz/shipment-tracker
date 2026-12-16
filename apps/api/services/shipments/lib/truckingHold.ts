@@ -13,7 +13,7 @@ export interface HeldConsignment {
   delivered?: boolean;
 }
 
-/** Logged, never shown: Trucking is a proof of concept and does not block the job when it cannot be asked. */
+/** Logged, never shown: Trucking does not block the job when it cannot be asked. */
 export const TRUCKING_HOLD_UNCHECKED = "whether Trucking still has consignments on the job could not be checked; the write goes through";
 
 const refsOf = (list: readonly HeldConsignment[]) => list.map((c) => c.ref).join(", ");

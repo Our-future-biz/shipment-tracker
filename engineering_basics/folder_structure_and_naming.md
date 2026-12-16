@@ -53,7 +53,7 @@ There is no `src/` folder: Encore finds services directly under `apps/api/servic
 | `tariffs` | ocean, rail and collection tariffs read from supplier files |
 | `fx` | ČNB exchange rates, a job's locked rates, FX alerts |
 | `holidays` | the company's public holiday list |
-| `warehouseConcept` | the warehouse: gate movements, containers, stock, positions, dock slots, KPIs (database `warehouse`) |
+| `warehouse` | the warehouse: gate movements, containers, stock, positions, dock slots, KPIs (database `warehouse`) |
 | `automation` | automation rules log |
 | `extraction` | reading documents with AI (Anthropic); no database |
 
@@ -85,10 +85,10 @@ Which optional folders each service has:
 
 | Folder | Services |
 |---|---|
-| `topics.ts` | customers, quotes, shipments, warehouseConcept |
-| `subscriptions/` | customers, fx, invoicing, quotes, sales, shipments, trucking, warehouseConcept |
-| `crons/` | fx, invoicing, shipments, trucking, warehouseConcept (quotes defines its two cron jobs in the controller files) |
-| `storage/` | invoicing, quotes, shipments, tariffs, trucking, warehouseConcept |
+| `topics.ts` | customers, quotes, shipments, warehouse |
+| `subscriptions/` | customers, fx, invoicing, quotes, sales, shipments, trucking, warehouse |
+| `crons/` | fx, invoicing, shipments, trucking, warehouse (quotes defines its two cron jobs in the controller files) |
+| `storage/` | invoicing, quotes, shipments, tariffs, trucking, warehouse |
 | `utils/` | invoicing, quotes, sales (pure helpers named `*.utils.ts`; elsewhere they go in `lib/`) |
 | `db/` | every service except extraction |
 
@@ -100,7 +100,7 @@ Which optional folders each service has:
 - **`schemas/`**: `pgTable` definitions and their `XxxRecord`/`NewXxxRecord` types. drizzle-kit reads every `schemas/*.schema.ts` (`db/drizzle.config.ts`). `db/db.ts` passes the schemas to `drizzle(pool, { schema })`, but not every service lists all of its schema files there.
 - **`db/migrations/`**: produced by `pnpm --filter api db:generate:<service>` (drizzle-kit) and applied by Encore on start. Do not write them from scratch; edit a generated one only when the data needs a transform drizzle-kit cannot infer.
 - **`lib/` and `utils/`**: pure functions with no database and no Encore runtime, so they can be unit tested.
-- **`tests/`**: the service's tests. Database tests sit in `tests/db/` (shipments, quotes, sales, trucking, invoicing) or make up all of `tests/` (warehouseConcept, whose pure tests therefore sit next to the source in `services/`). Database tests are skipped by `pnpm test`; run them with `pnpm --filter api test:db` (see [Testing Standards](testing_standards.md#database-tests)).
+- **`tests/`**: the service's tests. Database tests sit in `tests/db/` (shipments, quotes, sales, trucking, invoicing) or make up all of `tests/` (warehouse, whose pure tests therefore sit next to the source in `services/`). Database tests are skipped by `pnpm test`; run them with `pnpm --filter api test:db` (see [Testing Standards](testing_standards.md#database-tests)).
 
 ---
 
@@ -135,7 +135,7 @@ Put code here only when two or more services use it. It must not import a servic
 
 ```
 apps/web/src/
-├── app/          routes (shipments/, customers/, quotes/, invoicing/, trucking/, warehouse-concept/, platform/, …)
+├── app/          routes (shipments/, customers/, quotes/, invoicing/, trucking/, warehouse/, platform/, …)
 ├── components/   shared components (AppModal, CompanySwitcher, …)
 ├── hooks/        react-query hooks per area (useCustomers.ts, useShipments…)
 ├── lib/          helpers; lib/api/ holds the API client (client.ts) and its setup (index.ts)

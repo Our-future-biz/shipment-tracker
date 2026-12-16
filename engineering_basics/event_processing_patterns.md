@@ -14,7 +14,7 @@ How `apps/api` services tell each other what happened. The tools are Encore Pub/
 Each service has its own database, so nothing joins or cascades across services. Two needs follow:
 
 - **Copies stay current.** Services keep copies of other services' text next to the id (a shipment shows its customer's name, an open quote too) so that their lists can be searched and exported. When the owner changes the text, it publishes an event and the copies are rewritten.
-- **Deletes reach the other services.** When a shipment is deleted, invoicing, trucking, warehouseConcept and fx retire their own rows for it.
+- **Deletes reach the other services.** When a shipment is deleted, invoicing, trucking, warehouse and fx retire their own rows for it.
 
 ---
 
@@ -29,7 +29,7 @@ Each publishing service declares its topics in `services/<service>/topics.ts`, w
 | `shipments` | `shipment-deleted` | a shipment is soft-deleted (through the outbox) |
 | `shipments` | `shipment-parties-changed` | a shipment's Customer or Customer's PIC text changed |
 | `quotes` | `quote-renamed` | a sales quote's reference changed (through the outbox) |
-| `warehouseConcept` | `warehouse-gate-stamped` | a gate stamp moved cargo in or out, or was voided (through the outbox) |
+| `warehouse` | `warehouse-gate-stamped` | a gate stamp moved cargo in or out, or was voided (through the outbox) |
 
 ```typescript
 import { Topic } from "encore.dev/pubsub";
@@ -89,7 +89,7 @@ Every subscription in use, with its topic and file, is listed in the [inventory]
 
 - For an edit, a failed publish fails the request, so the user sees it and saves again.
 - For a delete or restore (which cannot simply be repeated), a failed publish is only logged.
-- Copies that missed an event are repaired by the superadmin "links normalize" backfills in shipments, quotes, sales, trucking and warehouseConcept.
+- Copies that missed an event are repaired by the superadmin "links normalize" backfills in shipments, quotes, sales, trucking and warehouse.
 
 ### Through a transactional outbox
 
@@ -105,9 +105,9 @@ The outbox tables:
 |---|---|
 | `shipment_event_outbox` (shipments) | publishes `shipment-deleted` |
 | `quote_event_outbox` (quotes) | publishes `quote-renamed` |
-| `warehouse_gate_event_outbox` (warehouseConcept) | publishes `warehouse-gate-stamped` |
-| `warehouse_shipment_outbox` (warehouseConcept) | calls Shipments: received / released dates and plates from gate stamps |
-| `shipment_push_outbox` (shipments) | calls Trucking, Warehouse Concept and Invoicing: a job's changes passed on to its consignments and gate records, and a new customer to its billing currency |
+| `warehouse_gate_event_outbox` (warehouse) | publishes `warehouse-gate-stamped` |
+| `warehouse_shipment_outbox` (warehouse) | calls Shipments: received / released dates and plates from gate stamps |
+| `shipment_push_outbox` (shipments) | calls Trucking, Warehouse and Invoicing: a job's changes passed on to its consignments and gate records, and a new customer to its billing currency |
 | `trucking_outbox` (trucking) | calls Shipments, Invoicing and the warehouse: planned dates and plates, delivered date, Billing, Trucking cost lines, POD files, expected arrivals |
 | `invoice_followup_outbox` (invoicing) | calls Customers and Shipments after an invoice or credit note is issued: the customer's invoice list, the Credited mark, the shipment's statuses |
 

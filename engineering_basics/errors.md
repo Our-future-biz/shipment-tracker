@@ -31,7 +31,7 @@ The web app shows the message to the user as is. `apiErrorMessage(err)` in `apps
 |---|---|
 | Service | Throws nearly all of them (about 1,260 throw sites): not found, rule broken, wrong state, conflict |
 | Controller | Rarely throws; `requireRole` throws `unauthenticated`/`permissionDenied` for it |
-| Repository | Lets database errors through. A few throw `APIError` themselves: `resourceExhausted` when a yearly reference sequence is used up (trucking, warehouseConcept), `notFound` when a locked row is gone (tariffs) |
+| Repository | Lets database errors through. A few throw `APIError` themselves: `resourceExhausted` when a yearly reference sequence is used up (trucking, warehouse), `notFound` when a locked row is gone (tariffs) |
 | `lib/` (pure helpers) | Throw `APIError.invalidArgument` for bad input (`tariffs/lib/layoutSchema.ts`). Plain `Error` only for a broken invariant ("cannot happen") |
 
 ---
@@ -52,7 +52,7 @@ Counts are throw sites in `apps/api` (tests excluded) at the time of writing.
 | `unauthenticated` (10) | 401 | No valid session | auth handler: `"Missing authorization header"` |
 | `resourceExhausted` (9) | 429 | Too many calls, or a number range is used up | `"Too many registry searches — wait a minute and try again"` |
 | `internal` (8) | 500 | Misconfiguration or an answer we cannot read | `"JWT_SECRET is not configured"` |
-| `deadlineExceeded` (1) | 504 | The outcome is unknown after a timeout | a supplier e-mail that may have gone out (warehouseConcept) |
+| `deadlineExceeded` (1) | 504 | The outcome is unknown after a timeout | a supplier e-mail that may have gone out (warehouse) |
 
 A row of another company is not found: tenant queries filter by `company_id` (`getByIdForCompany` returns `null`), so the service answers `notFound`, as for an id that does not exist.
 

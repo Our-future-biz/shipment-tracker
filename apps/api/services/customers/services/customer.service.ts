@@ -403,7 +403,7 @@ async function assertNotInDatabase(companyId: string, number: string, country: s
 
 /**
  * What still names the customer, counted by the services that own it. Shipments, Sales or Invoicing not
- * answering refuses the delete: a customer is never deleted on a guess. Trucking (a proof of concept) not
+ * answering refuses the delete: a customer is never deleted on a guess. Trucking not
  * answering does not: it counts as having nothing of it.
  */
 async function usesOf(customer: CustomerRecord): Promise<CustomerUses> {
@@ -416,8 +416,8 @@ async function usesOf(customer: CustomerRecord): Promise<CustomerUses> {
     throw APIError.unavailable(`Could not check whether ${customer.companyName} still has shipments, open quotes or unpaid invoices, so it was not deleted: try again in a moment`);
   });
   // Its trips, partner deliveries, haulier invoices and work not invoiced yet in Trucking (mock test TRC-1496): asked of every company, as one
-  // whose haulier role was taken away may still have them. All 0 when Trucking has nothing of it. Trucking is a proof of
-  // concept and must not block the Customer Database: when it cannot be reached the delete goes on as if it had nothing
+  // whose haulier role was taken away may still have them. All 0 when Trucking has nothing of it. Trucking being down must
+  // not block the Customer Database: when it cannot be reached the delete goes on as if it had nothing
   // (logged) - a soft delete, restored if it was wrong.
   const road = trucking._internalHaulierOpenWork({ customerId: customer.id }).catch((err: unknown) => {
     log.warn(err, "a company's open trips and haulier invoices in Trucking could not be counted; deleted without that check", { customerId: customer.id });
