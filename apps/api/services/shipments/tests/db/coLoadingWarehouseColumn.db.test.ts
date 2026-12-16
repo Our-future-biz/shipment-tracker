@@ -8,14 +8,14 @@ import { coLoadingSailingTable } from "../../schemas/coLoadingSailing.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
 
 // The Warehouse column of a sailing's Linked shipments, against the shipments database: a user of a company that
-// never had a warehouse switch sees it, with the state Warehouse Concept gives of each linked shipment. The
+// never had a warehouse switch sees it, with the state Warehouse gives of each linked shipment. The
 // warehouse's own answer is a stand-in with no switch in it, as the real one has none. Runs only under the
 // Encore test runner (SHIPMENTS_DB_TESTS=1, services/shipments/tests/db).
 const { states } = vi.hoisted(() => ({ states: vi.fn() }));
 vi.mock("~encore/clients", () => ({
   fx: {},
   invoicing: {},
-  warehouseConcept: { _internalWarehouseStates: states },
+  warehouse: { _internalWarehouseStates: states },
 }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async (companyID: string) => ({ userID: "svc", companyID, role: "user" }) }));
 

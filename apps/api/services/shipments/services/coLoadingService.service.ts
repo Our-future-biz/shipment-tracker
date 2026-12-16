@@ -32,7 +32,7 @@ const toItem = (r: CoLoadingServiceRecord): CoLoadingServiceItem => ({
   hubDays: r.hubDays,
 });
 
-// Co-Loading Concept's services: listed as the module's tiles, made with New Service, closed and
+// Co-Loading's services: listed as the module's tiles, made with New Service, closed and
 // reopened by managers (the controller lets only them do it). A closed service's tile is hidden from
 // users; it stays in the app and is open again once reopened.
 class CoLoadingServiceService {

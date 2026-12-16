@@ -1,4 +1,4 @@
-// The costs of a Co-Loading Concept sailing's boxes (Council Outlay 13). Each container has its own
+// The costs of a Co-Loading sailing's boxes (Council Outlay 13). Each container has its own
 // Origin Costs, Ocean Freight and Destination Costs: an estimate a manager sets, in its own
 // currency, with a note. They are added up for the sailing and shared over its loaded shipments by
 // W/M, to the cent. Pure: the service reads the rows and the day's rates, this checks, values and

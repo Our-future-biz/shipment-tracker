@@ -9,6 +9,6 @@ import { configureAppEnvironment } from "../../lib/appUrl";
 // missing APP_URL would otherwise be taken for local development and a link would point at localhost.
 configureAppEnvironment(appMeta().environment);
 
-// A warehouse account (role "warehouse") works in Warehouse Concept only: lib/warehouseRole.
+// A warehouse account (role "warehouse") works in Warehouse only: lib/warehouseRole.
 // An id in an address that is not a record's id is answered "not found", not a server error: lib/badIdGuard.
 export default new Service("shipments", { middlewares: [warehouseRoleGuard, badIdGuard] });

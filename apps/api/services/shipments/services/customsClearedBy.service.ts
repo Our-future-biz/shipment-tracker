@@ -9,7 +9,7 @@ export const CUSTOMS_CLEARED = "Customs Cleared/Released";
 const NOBODY: CustomsClearedBy = { name: "", at: null };
 
 /**
- * The name behind a shipment's "cleared", for Warehouse Concept's customs follow (Owl Council 2, C3): the newest change
+ * The name behind a shipment's "cleared", for Warehouse's customs follow (Owl Council 2, C3): the newest change
  * of its customs status in its history, only when that change set it to Customs Cleared/Released - a status cleared
  * once and changed since is no clearance. Nobody when its history does not say, or the shipment is not the company's.
  */

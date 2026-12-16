@@ -453,7 +453,7 @@ async function linkedStatesOf(rows: readonly SalesQuoteRecord[], at: Date): Prom
 }
 
 // The next sailings of the Co-Loading service a Sea LCL quote names (lib/nextSailings), asked of
-// Co-Loading Concept with the caller's login as the one quote is read - so a save that names another
+// Co-Loading with the caller's login as the one quote is read - so a save that names another
 // service answers with that one's. Null for any other quote. When Co-Loading does not answer the quote
 // still opens, saying so: never as "no sailings" or "closed".
 async function nextSailingsOf(data: unknown): Promise<QuoteNextSailings | null> {
@@ -1062,7 +1062,7 @@ class SalesQuoteService {
   }
 
   // Sales asks the warehouse about the quote's pieces of 12.5 t or more (no handling rate): the
-  // question waits on the Warehouse Concept Managers page, and the quote cannot be sent until the
+  // question waits on the Warehouse Managers page, and the quote cannot be sent until the
   // warehouse approves. One question at a time; a new one replaces an answered one. Written
   // without a new version of the document, so the editor the question was asked from goes on.
   async inquireWarehouse(actor: Actor, quoteNumber: string, request: WarehouseInquiryRequest): Promise<SalesQuoteItem> {
@@ -1111,7 +1111,7 @@ class SalesQuoteService {
     return this.item(written, people, actor, at);
   }
 
-  // The warehouse's questions from Sales (the Warehouse Concept Managers page): those waiting and
+  // The warehouse's questions from Sales (the Warehouse Managers page): those waiting and
   // those answered in the last 30 days. Managers only.
   async listWarehouseInquiries(actor: Actor): Promise<QuoteWarehouseInquiryItem[]> {
     if (!canDecideQuoteInquiry(actor.role)) throw APIError.permissionDenied("only a warehouse manager answers the warehouse inquiries");

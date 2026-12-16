@@ -12,7 +12,7 @@ interface MasterJobBoxesRequest {
 }
 
 /**
- * Internal API of Warehouse Concept (Owl Council 2, L7 / W9): the Master Job as the box's one record -
+ * Internal API of Warehouse (Owl Council 2, L7 / W9): the Master Job as the box's one record -
  * its booking, Master B/L, vessel and container lines with the houses on each - for a warehouse
  * container made from one of its lines. READ ONLY. The company is the caller's.
  */
@@ -30,7 +30,7 @@ interface MasterJobSealBackRequest {
 }
 
 /**
- * Internal API of Warehouse Concept (Owl Council 2, W9: the seal typed at the close never went back):
+ * Internal API of Warehouse (Owl Council 2, W9: the seal typed at the close never went back):
  * the seal recorded when the warehouse closed the box, onto the Master Job's container line - and so
  * onto the houses on it - as the user closing.
  */

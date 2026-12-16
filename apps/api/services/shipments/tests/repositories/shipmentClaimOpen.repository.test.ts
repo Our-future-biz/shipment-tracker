@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 
-// Which shipments have a claim still open, for Warehouse Concept's retention (Review 5, M3): the warehouse erases a
+// Which shipments have a claim still open, for Warehouse's retention (Review 5, M3): the warehouse erases a
 // driver's evidence of every shipment this does not return, so the statuses, the company and the deleted filter are
 // what keeps it. Run against a stand-in for the database that records the statement.
 const fake = vi.hoisted(() => {

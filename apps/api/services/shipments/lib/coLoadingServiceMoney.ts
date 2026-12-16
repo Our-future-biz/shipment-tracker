@@ -1,4 +1,4 @@
-// A Co-Loading Concept service's own money settings and its trend (Council Outlay 14, B4 and B5).
+// A Co-Loading service's own money settings and its trend (Council Outlay 14, B4 and B5).
 // B4: the box costs a new sailing of the service starts with, and the least a shipment should earn
 // per W/M before the box - a mark on the rows below it, never a refusal (D14). B5: the last sailings
 // that left, with how full each was, what it made and whether it covered its box. For managers only,

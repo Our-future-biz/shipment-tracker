@@ -281,7 +281,7 @@ describe("the next sailings of a Sea LCL quote's Co-Loading service (Council Out
   const lcl = (more: Record<string, unknown> = {}) => quote({ data: { ...(quote().data as object), serviceType: "Sea LCL", coLoadingServiceId: SERVICE, ...more } });
   const SAILING = { id: "sailing-1", serviceId: SERVICE, vessel: "WEEK 51", voyage: "", cutoffDate: "2026-12-01", departureDate: "2026-12-08" };
 
-  it("are asked of Co-Loading Concept for the service the quote names, and come with the quote", async () => {
+  it("are asked of Co-Loading for the service the quote names, and come with the quote", async () => {
     stored = lcl();
     nextSailings.mockResolvedValue({ open: true, name: "Import from Shanghai", sailings: [SAILING] } as never);
     await expect(salesQuoteService.get(martin, REF)).resolves.toMatchObject({ nextSailings: { serviceId: SERVICE, state: "open", serviceName: "Import from Shanghai", sailings: [SAILING] } });

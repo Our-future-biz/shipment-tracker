@@ -1,6 +1,6 @@
 // A warehouse charge accepted onto a job's Selling (Owl Council 2, F5). No chargeable warehouse work
 // reached an invoice line: storage was display only, and the rest was billed by memory. Warehouse
-// Concept proposes the lines of a job; Operations accept one, and it is written here as an ordinary
+// Warehouse proposes the lines of a job; Operations accept one, and it is written here as an ordinary
 // selling line that keeps the charge it came from (sourceWarehouseRef), so it is never added twice.
 // Pure, so the checks have their tests.
 

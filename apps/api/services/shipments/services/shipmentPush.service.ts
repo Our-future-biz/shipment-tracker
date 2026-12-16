@@ -1,6 +1,6 @@
 import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
-import { invoicing, trucking, warehouseConcept } from "~encore/clients";
+import { invoicing, trucking, warehouse } from "~encore/clients";
 import { shipmentPushOutboxRepository } from "../repositories/shipmentPushOutbox.repository";
 import type { NewShipmentPushOutboxRecord, ShipmentPushOutboxRecord } from "../schemas/shipmentPushOutbox.schema";
 import { deliverOutboxRow, runOutboxDelivery, type OutboxHandlers } from "../../../lib/outbox/outboxDelivery";
@@ -101,7 +101,7 @@ const handlers: OutboxHandlers<ShipmentPushOutboxRecord> = {
       return;
     }
     const req = { shipmentId: row.shipmentId, changes: parseShipmentChanges(row.changes) };
-    const { kept } = row.target === "trucking" ? await trucking._internalShipmentChanged(req, { authData }) : await warehouseConcept._internalShipmentChanged(req, { authData });
+    const { kept } = row.target === "trucking" ? await trucking._internalShipmentChanged(req, { authData }) : await warehouse._internalShipmentChanged(req, { authData });
     if (kept.length) log.info("shipments: a change was kept out where the other side holds its own", { outboxId: row.id, shipmentId: row.shipmentId, target: row.target, kept });
   },
   errorText: (err) =>

@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { addDays, businessInstant } from "../../../lib/businessDate";
 import { officeMinutesBetween } from "../../../lib/officeHours";
-import { DELIVERY_ORDER_RULE_FROM, ETA_PASSED_KEPT_DAYS, PASSED_DATE_KEPT_DAYS, REMEASURE_WAREHOUSE_CONCEPT_DAYS } from "../lib/cockpitThresholds";
+import { DELIVERY_ORDER_RULE_FROM, ETA_PASSED_KEPT_DAYS, PASSED_DATE_KEPT_DAYS, REMEASURE_WAREHOUSE_DAYS } from "../lib/cockpitThresholds";
 import {
   EXTRA_RANK,
   PAPERWORK_PENDING,
@@ -13,7 +13,7 @@ import {
   UNDER_CLEARANCE,
   WAITING_STATUSES,
   afterWorkingDays,
-  conceptRemeasureOpen,
+  remeasureOpen,
   arrivingIn,
   customsFieldSignals,
   dangerousSignals,
@@ -38,7 +38,7 @@ import {
   watchesStatus,
   workingDayEnd,
   workingDaysAhead,
-  REMEASURED_IN_WAREHOUSE_CONCEPT,
+  REMEASURED_IN_WAREHOUSE,
   type DocumentFact,
   type ExtraJob,
   type ExtraSignal,
@@ -749,71 +749,6 @@ describe("A19: the warehouse's remeasurement", () => {
   const differs = (wall: string) => ({ at: at(wall), verdict: "differs" as const });
   const told = (f: RemeasureFact | null, over: Partial<ExtraJob> = {}, now = NOW) => remeasurementSignals(job(over), f, TODAY, now, NONE);
 
-  it("is ATTENTION 24 hours after a remeasurement that differs and nobody accepted", () => {
-    const f = fact({ informed: differs("2026-11-17 10:00") });
-    expect(told(f)).toEqual([{ rank: 38, text: "Remeasurement differs, not accepted since 17.11. 10:00", urgent: false, area: "details", kind: "remeasurement" }]);
-    expect(told(f, {}, minutes(NOW, -1))).toEqual([]);
-  });
-
-  it("is URGENT after 48 hours", () => {
-    const f = fact({ informed: differs("2026-11-16 10:00") });
-    expect(told(f)).toEqual([{ rank: 7, text: "Remeasurement differs, not accepted since 16.11. 10:00", urgent: true, area: "details", kind: "remeasurement" }]);
-    expect(tags(told(f, {}, minutes(NOW, -1)))).toEqual([["Remeasurement differs, not accepted since 16.11. 10:00", false]]);
-  });
-
-  it("is ATTENTION after 4 office hours by air", () => {
-    const f = fact({ informed: differs("2026-11-18 08:00") });
-    const air = { freightMode: "Air Freight" };
-    expect(told(f, air, at("2026-11-18 11:59"))).toEqual([]);
-    expect(tags(told(f, air, at("2026-11-18 12:00")))).toEqual([["Remeasurement differs, not accepted since 18.11. 08:00", false]]);
-    expect(told(f, {}, at("2026-11-18 12:00"))).toEqual([]);
-    // Informed on Friday evening: by Saturday evening 24 hours have passed, office hours or not.
-    expect(told(fact({ informed: differs("2026-11-13 18:00") }), air, at("2026-11-14 18:00"))).toHaveLength(1);
-  });
-
-  it("is URGENT by air as soon as the Closing - the ETD when no Closing - is a day away", () => {
-    const f = fact({ informed: differs("2026-11-18 09:55") });
-    const air = { freightMode: "Air Freight", tradeDirection: "Export" };
-    expect(told(f, { ...air, closingDate: day(1) })).toEqual([
-      { rank: 7, text: "Remeasurement differs, not accepted since 18.11. 09:55 · Closing tomorrow", urgent: true, area: "details", kind: "remeasurement" },
-    ]);
-    expect(tags(told(f, { ...air, estimatedDeparture: TODAY }))).toEqual([["Remeasurement differs, not accepted since 18.11. 09:55 · ETD today", true]]);
-    expect(told(f, { ...air, closingDate: day(2) })).toEqual([]);
-    // A Closing that has passed, or a flight that has left, hurries nothing any more.
-    expect(told(f, { ...air, closingDate: day(-1) })).toEqual([]);
-    expect(told(f, { ...air, closingDate: day(1), actualDeparture: TODAY })).toEqual([]);
-    // Only by air.
-    expect(told(f, { tradeDirection: "Export", closingDate: day(1) })).toEqual([]);
-  });
-
-  it("counts the day away in working days (Y5): on a Friday - and a Saturday - a Monday Closing is a day away", () => {
-    const air = { freightMode: "Air Freight", tradeDirection: "Export", closingDate: "2026-11-23" };
-    const onFriday = fact({ informed: differs("2026-11-20 09:55") });
-    expect(tags(remeasurementSignals(job(air), onFriday, "2026-11-20", at("2026-11-20 10:00"), NONE))).toEqual([["Remeasurement differs, not accepted since 20.11. 09:55 · Closing on Mon 23.11.", true]]);
-    const onSaturday = fact({ informed: differs("2026-11-21 09:55") });
-    expect(tags(remeasurementSignals(job(air), onSaturday, "2026-11-21", at("2026-11-21 10:00"), NONE))).toEqual([["Remeasurement differs, not accepted since 21.11. 09:55 · Closing on Mon 23.11.", true]]);
-    // Tuesday's Closing is two working days from a Friday: no hurry yet.
-    expect(remeasurementSignals(job({ ...air, closingDate: "2026-11-24" }), onFriday, "2026-11-20", at("2026-11-20 10:00"), NONE)).toEqual([]);
-  });
-
-  it("is not hurried by a Closing or an ETD once an air job has arrived or was delivered, ATD typed or not", () => {
-    const f = fact({ informed: differs("2026-11-18 09:55") });
-    const airImport = { freightMode: "Air Freight", tradeDirection: "Import", estimatedDeparture: TODAY };
-    expect(told(f, airImport)).toHaveLength(1);
-    expect(told(f, { ...airImport, actualArrival: TODAY })).toEqual([]);
-    expect(told(f, { ...airImport, closingDate: day(1), actualDeliveryDate: TODAY })).toEqual([]);
-    // The wait itself still counts: after 4 office hours it is ATTENTION, with no departure named.
-    expect(tags(told(fact({ informed: differs("2026-11-18 08:00") }), { ...airImport, actualArrival: TODAY }, at("2026-11-18 12:00")))).toEqual([["Remeasurement differs, not accepted since 18.11. 08:00", false]]);
-  });
-
-  it("ages the air office hours without the company's own days off", () => {
-    const f = fact({ informed: differs("2026-11-18 14:00") });
-    const air = { freightMode: "Air Freight" };
-    // 3 office hours on the 18th, then the 19th: 4 are reached at 09:00 - unless the 19th is a day off.
-    expect(remeasurementSignals(job(air), f, "2026-11-19", at("2026-11-19 09:00"), NONE)).toHaveLength(1);
-    expect(remeasurementSignals(job(air), f, "2026-11-19", at("2026-11-19 09:00"), ["2026-11-19"])).toEqual([]);
-  });
-
   it("says nothing when the figures match, are not known, or it was accepted since", () => {
     expect(told(fact({ informed: { at: at("2026-11-10 10:00"), verdict: "matches" } }))).toEqual([]);
     expect(told(fact({ informed: { at: at("2026-11-10 10:00"), verdict: "unknown" } }))).toEqual([]);
@@ -822,72 +757,67 @@ describe("A19: the warehouse's remeasurement", () => {
     expect(told(fact({}))).toEqual([]);
   });
 
-  describe("from Warehouse Concept (X4), whose lines Accept does not read", () => {
-    const concept = (wall: string, matchesCargoDetails = false) => ({ at: at(wall), verdict: "differs" as const, source: "warehouseConcept" as const, matchesCargoDetails });
+  describe("from Warehouse (X4), whose lines Accept does not read", () => {
+    const fromWarehouse = (wall: string, matchesCargoDetails = false) => ({ at: at(wall), verdict: "differs" as const, matchesCargoDetails });
 
     it("is ATTENTION to check Cargo Details by hand after the same wait - never URGENT, however long", () => {
-      expect(REMEASURED_IN_WAREHOUSE_CONCEPT).toBe("Remeasured in Warehouse Concept: check Cargo Details by hand");
-      expect(told(fact({ informed: concept("2026-11-17 10:00") }))).toEqual([
-        { rank: 38, text: "Remeasured in Warehouse Concept: check Cargo Details by hand · informed 17.11. 10:00", urgent: false, area: "details", kind: "remeasurement" },
+      expect(REMEASURED_IN_WAREHOUSE).toBe("Remeasured in Warehouse: check Cargo Details by hand");
+      expect(told(fact({ informed: fromWarehouse("2026-11-17 10:00") }))).toEqual([
+        { rank: 38, text: "Remeasured in Warehouse: check Cargo Details by hand · informed 17.11. 10:00", urgent: false, area: "details", kind: "remeasurement" },
       ]);
-      expect(told(fact({ informed: concept("2026-11-17 10:00") }), {}, minutes(NOW, -1))).toEqual([]);
+      expect(told(fact({ informed: fromWarehouse("2026-11-17 10:00") }), {}, minutes(NOW, -1))).toEqual([]);
       // 48 hours on: still a warning.
-      expect(tags(told(fact({ informed: concept("2026-11-14 10:00") })))).toEqual([["Remeasured in Warehouse Concept: check Cargo Details by hand · informed 14.11. 10:00", false]]);
+      expect(tags(told(fact({ informed: fromWarehouse("2026-11-14 10:00") })))).toEqual([["Remeasured in Warehouse: check Cargo Details by hand · informed 14.11. 10:00", false]]);
       // By air with the Closing tomorrow: still a warning - nothing on Cargo Details can clear it but the figures.
-      expect(tags(told(fact({ informed: concept("2026-11-16 09:00") }), { freightMode: "Air Freight", tradeDirection: "Export", closingDate: day(1) }))).toEqual([
-        ["Remeasured in Warehouse Concept: check Cargo Details by hand · informed 16.11. 09:00", false],
+      expect(tags(told(fact({ informed: fromWarehouse("2026-11-16 09:00") }), { freightMode: "Air Freight", tradeDirection: "Export", closingDate: day(1) }))).toEqual([
+        ["Remeasured in Warehouse: check Cargo Details by hand · informed 16.11. 09:00", false],
       ]);
     });
 
     it("stops once Cargo Details match the informed figures, or 7 days after it was informed", () => {
-      expect(REMEASURE_WAREHOUSE_CONCEPT_DAYS).toBe(7);
-      expect(told(fact({ informed: concept("2026-11-16 10:00", true) }))).toEqual([]);
-      expect(told(fact({ informed: concept("2026-11-11 10:01") }))).toHaveLength(1);
-      expect(told(fact({ informed: concept("2026-11-11 10:00") }))).toEqual([]);
+      expect(REMEASURE_WAREHOUSE_DAYS).toBe(7);
+      expect(told(fact({ informed: fromWarehouse("2026-11-16 10:00", true) }))).toEqual([]);
+      expect(told(fact({ informed: fromWarehouse("2026-11-11 10:01") }))).toHaveLength(1);
+      expect(told(fact({ informed: fromWarehouse("2026-11-11 10:00") }))).toEqual([]);
     });
 
-    it("asks for Cargo Details to be read (conceptRemeasureOpen) only while it differs, is not accepted and is younger than a week", () => {
-      expect(conceptRemeasureOpen(fact({ informed: concept("2026-11-16 10:00") }), NOW)).toBe(true);
+    it("asks for Cargo Details to be read (remeasureOpen) only while it differs, is not accepted and is younger than a week", () => {
+      expect(remeasureOpen(fact({ informed: fromWarehouse("2026-11-16 10:00") }), NOW)).toBe(true);
       // Whatever Cargo Details say: that is what reading them tells.
-      expect(conceptRemeasureOpen(fact({ informed: concept("2026-11-16 10:00", true) }), NOW)).toBe(true);
-      expect(conceptRemeasureOpen(fact({ informed: concept("2026-11-11 10:01") }), NOW)).toBe(true);
-      expect(conceptRemeasureOpen(fact({ informed: concept("2026-11-11 10:00") }), NOW)).toBe(false);
-      expect(conceptRemeasureOpen(fact({ informed: concept("2026-11-16 10:00"), acceptedAt: at("2026-11-17 09:00") }), NOW)).toBe(false);
-      expect(conceptRemeasureOpen(fact({ informed: { ...concept("2026-11-16 10:00"), verdict: "matches" } }), NOW)).toBe(false);
-      expect(conceptRemeasureOpen(fact({ informed: differs("2026-11-16 10:00") }), NOW)).toBe(false);
-      expect(conceptRemeasureOpen(fact({}), NOW)).toBe(false);
+      expect(remeasureOpen(fact({ informed: fromWarehouse("2026-11-16 10:00", true) }), NOW)).toBe(true);
+      expect(remeasureOpen(fact({ informed: fromWarehouse("2026-11-11 10:01") }), NOW)).toBe(true);
+      expect(remeasureOpen(fact({ informed: fromWarehouse("2026-11-11 10:00") }), NOW)).toBe(false);
+      expect(remeasureOpen(fact({ informed: fromWarehouse("2026-11-16 10:00"), acceptedAt: at("2026-11-17 09:00") }), NOW)).toBe(false);
+      expect(remeasureOpen(fact({ informed: { ...fromWarehouse("2026-11-16 10:00"), verdict: "matches" } }), NOW)).toBe(false);
+      expect(remeasureOpen(fact({}), NOW)).toBe(false);
     });
 
-    it("is the Warehouse's own rule for a line with no source - written before the source was kept", () => {
-      expect(tags(told(fact({ informed: { ...differs("2026-11-16 10:00"), source: "warehouse" } })))).toEqual([["Remeasurement differs, not accepted since 16.11. 10:00", true]]);
-      expect(tags(told(fact({ informed: differs("2026-11-16 10:00") })))).toEqual([["Remeasurement differs, not accepted since 16.11. 10:00", true]]);
-    });
   });
 
   it("counts an acceptance only for the remeasurement it accepted: a later one that differs waits again", () => {
     const f = fact({ informed: differs("2026-11-16 10:00"), acceptedAt: at("2026-11-13 10:00"), costsCheckedAt: at("2026-11-13 11:00") });
-    expect(tags(told(f))).toEqual([["Remeasurement differs, not accepted since 16.11. 10:00", true]]);
+    expect(tags(told(f))).toEqual([["Remeasured in Warehouse: check Cargo Details by hand · informed 16.11. 10:00", false]]);
     // Accepted at the very moment it was informed counts as accepted.
     expect(told(fact({ informed: differs("2026-11-16 10:00"), acceptedAt: at("2026-11-16 10:00"), costsCheckedAt: at("2026-11-16 10:05") }))).toEqual([]);
   });
 
   // Review of system-23: Accept only records, so the shipment's figures still differ after it and the Warehouse
   // tab offers Inform Again - while Accept refuses the same lines as accepted already. Lines L saved, informed,
-  // accepted, then informed again: that is no difference left to accept, or the job stayed URGENT for good.
+  // accepted, then informed again: that is no difference left to accept, or the job stayed flagged for good.
   it("takes an Inform Again of the figures last accepted as accepted; other figures informed after the acceptance wait again", () => {
     const L = { colli: 5, weightKg: 250, volumeCbm: 34.65 };
     const informedAgain = (remeasured: typeof L) =>
       fact({ informed: { ...differs("2026-11-16 10:00"), remeasured }, acceptedAt: at("2026-11-15 10:00"), acceptedFigures: L, costsCheckedAt: at("2026-11-15 11:00") });
     expect(told(informedAgain(L))).toEqual([]);
-    expect(tags(told(informedAgain({ ...L, weightKg: 260 })))).toEqual([["Remeasurement differs, not accepted since 16.11. 10:00", true]]);
+    expect(tags(told(informedAgain({ ...L, weightKg: 260 })))).toEqual([["Remeasured in Warehouse: check Cargo Details by hand · informed 16.11. 10:00", false]]);
     // Nothing known of what the acceptance took (an older reader): as before, only an acceptance after it counts.
     expect(tags(told(fact({ informed: { ...differs("2026-11-16 10:00"), remeasured: L }, acceptedAt: at("2026-11-15 10:00"), costsCheckedAt: at("2026-11-15 11:00") })))).toEqual([
-      ["Remeasurement differs, not accepted since 16.11. 10:00", true],
+      ["Remeasured in Warehouse: check Cargo Details by hand · informed 16.11. 10:00", false],
     ]);
-    // From Warehouse Concept alike: the figures it told were accepted, nothing to check by hand.
-    const concept = fact({ informed: { ...differs("2026-11-16 10:00"), source: "warehouseConcept", remeasured: L }, acceptedAt: at("2026-11-15 10:00"), acceptedFigures: L, costsCheckedAt: at("2026-11-15 11:00") });
-    expect(conceptRemeasureOpen(concept, NOW)).toBe(false);
-    expect(told(concept)).toEqual([]);
+    // From Warehouse alike: the figures it told were accepted, nothing to check by hand.
+    const fromWarehouse = fact({ informed: { ...differs("2026-11-16 10:00"), remeasured: L }, acceptedAt: at("2026-11-15 10:00"), acceptedFigures: L, costsCheckedAt: at("2026-11-15 11:00") });
+    expect(remeasureOpen(fromWarehouse, NOW)).toBe(false);
+    expect(told(fromWarehouse)).toEqual([]);
   });
 
   it("names an accepted remeasurement whose costs nobody checked for longer than a working day", () => {
@@ -976,7 +906,7 @@ describe("A25: Master Jobs", () => {
 
 describe("ranks", () => {
   it("keeps the urgent ones between 3 and 9 and the others after step 1's last flag (27), no two alike", () => {
-    const urgent = [EXTRA_RANK.paperworkUrgent, EXTRA_RANK.originalBl, EXTRA_RANK.deliveryOrderUrgent, EXTRA_RANK.dangerousUrgent, EXTRA_RANK.request, EXTRA_RANK.remeasureUrgent];
+    const urgent = [EXTRA_RANK.paperworkUrgent, EXTRA_RANK.originalBl, EXTRA_RANK.deliveryOrderUrgent, EXTRA_RANK.dangerousUrgent, EXTRA_RANK.request];
     for (const rank of urgent) expect(rank >= 3 && rank <= 9).toBe(true);
     const attention = Object.values(EXTRA_RANK).filter((rank) => !urgent.includes(rank as (typeof urgent)[number]));
     for (const rank of attention) expect(rank).toBeGreaterThanOrEqual(28);

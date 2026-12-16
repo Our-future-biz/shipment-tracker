@@ -250,7 +250,7 @@ const boardMarks = (sailingId: string, box: { rows: readonly { counted: boolean;
   ...(box ? { shortShipped: box.rows.filter((r) => r.counted && r.loadState === "short_shipped").length } : {}),
 });
 
-// A Co-Loading Concept service's sailings: listed on its page, made with "Create new sailing" by anyone
+// A Co-Loading service's sailings: listed on its page, made with "Create new sailing" by anyone
 // in the company - not while the service is closed (requireOpen).
 class CoLoadingSailingService {
   /** The service's sailings, the newest first; a closed service's too (it stays in the app). */
@@ -967,7 +967,7 @@ class CoLoadingSailingService {
   }
 
   /**
-   * The main search in Co-Loading Concept: the services `role` sees and their sailings that have
+   * The main search in Co-Loading: the services `role` sees and their sailings that have
    * every word typed - in a service's name, Service Name, route or note; in a sailing's vessel,
    * voyage, ports or HUB. Services first, then sailings, the newest first.
    */
@@ -1337,7 +1337,7 @@ class CoLoadingSailingService {
   }
 
   /**
-   * The live sailing each of these shipments is linked to, for Warehouse Concept (Owl Council 2, T14): a warehouse
+   * The live sailing each of these shipments is linked to, for Warehouse (Owl Council 2, T14): a warehouse
    * container shows the sailing its houses are booked on. Ids that are no ids are left out: they match nothing.
    */
   async linkedSailingsOf(shipmentIds: readonly string[], companyId: string): Promise<{ shipmentId: string; sailingId: string; serviceId: string; vessel: string; voyage: string }[]> {

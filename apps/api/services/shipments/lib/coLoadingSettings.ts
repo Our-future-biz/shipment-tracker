@@ -1,4 +1,4 @@
-// Co-Loading Concept's figures a manager sets (Council Outlay 12, D3 and D5): the share of a box's
+// Co-Loading's figures a manager sets (Council Outlay 12, D3 and D5): the share of a box's
 // inside volume planned with, for the whole company, and - per service - a lower cargo weight for
 // the inland leg between the port and the hub. Pure.
 

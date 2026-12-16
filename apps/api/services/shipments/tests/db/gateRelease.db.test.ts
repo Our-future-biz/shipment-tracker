@@ -19,7 +19,7 @@ import { shipmentTable } from "../../schemas/shipment.schema";
 import { shipmentTrackingEventTable } from "../../schemas/shipmentTrackingEvent.schema";
 import { GATE_PREPAYMENT_UNCHECKED_LINE, gateReleaseService, uncheckedNoteId } from "../../services/gateRelease.service";
 
-// The SQL of the Warehouse Concept gate's WH release on the shipments' side (services/gateRelease.service), and
+// The SQL of the Warehouse gate's WH release on the shipments' side (services/gateRelease.service), and
 // of the bell's word that an approval was withdrawn (repository answersFor / markSeen / withdraw), against the
 // shipments database. Runs only under `encore test` (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).
 

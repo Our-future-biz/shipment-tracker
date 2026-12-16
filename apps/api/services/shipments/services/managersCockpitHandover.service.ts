@@ -1,7 +1,7 @@
 import log from "encore.dev/log";
-import { trucking, warehouseConcept } from "~encore/clients";
+import { trucking, warehouse } from "~encore/clients";
 import type { TruckingOperationsFacts } from "../../trucking/interfaces/interfaces";
-import type { WarehouseOperationsFacts } from "../../warehouseConcept/interfaces/interfaces";
+import type { WarehouseOperationsFacts } from "../../warehouse/interfaces/interfaces";
 import { HANDOVER_CALL_TIMEOUT_MS, HANDOVER_FACTS_KEPT_MINUTES } from "../lib/cockpitThresholds";
 import { HANDOVER_NOT_KNOWN, handoverFactsOf, type HandoverFacts, type ModuleAnswer } from "../lib/managersCockpitHandover";
 
@@ -11,7 +11,7 @@ export type { HandoverFacts } from "../lib/managersCockpitHandover";
 // jobs - each ONE call per answer, for every active job the cockpit read (not only those the
 // page's filters keep), each failing on its own: a module that does not answer gives no tag and no
 // figure and is named in `notKnown`. The rules that turn their answers into tags are
-// lib/managersCockpitHandover. It only reads; so do the two endpoints (warehouseConcept
+// lib/managersCockpitHandover. It only reads; so do the two endpoints (warehouse
 // _internalWarehouseOperationsFacts, trucking _internalTruckingOperationsFacts).
 //
 // The calls hold no connection of Shipments' pool - the modules read their own databases - so they
@@ -101,9 +101,9 @@ export async function handoverFacts(jobIds: readonly string[], ctx: HandoverCont
   // No job, nothing to ask: both are read, and say nothing.
   if (jobIds.length === 0) return handoverFactsOf({ shipments: [], notKnown: [] }, { shipments: [], notKnown: [], issuesRead: true, updatesRead: true });
   const shipmentIds = [...jobIds];
-  const [warehouse, road] = await Promise.all([
-    inTime(answerOf(warehouseKept, HANDOVER_NOT_KNOWN.warehouse, companyId, jobIds, now, () => warehouseConcept._internalWarehouseOperationsFacts({ shipmentIds })), HANDOVER_NOT_KNOWN.warehouse),
+  const [warehouseFacts, road] = await Promise.all([
+    inTime(answerOf(warehouseKept, HANDOVER_NOT_KNOWN.warehouse, companyId, jobIds, now, () => warehouse._internalWarehouseOperationsFacts({ shipmentIds })), HANDOVER_NOT_KNOWN.warehouse),
     inTime(answerOf(truckingKept, HANDOVER_NOT_KNOWN.trucking, companyId, jobIds, now, () => trucking._internalTruckingOperationsFacts({ shipmentIds })), HANDOVER_NOT_KNOWN.trucking),
   ]);
-  return handoverFactsOf(warehouse, road);
+  return handoverFactsOf(warehouseFacts, road);
 }

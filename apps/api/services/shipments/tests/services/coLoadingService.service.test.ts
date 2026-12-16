@@ -12,7 +12,7 @@ vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSail
 
 import { coLoadingServiceService as service } from "../../services/coLoadingService.service";
 
-// Co-Loading Concept's services against a stand-in for the database: a name taken by a closed service
+// Co-Loading's services against a stand-in for the database: a name taken by a closed service
 // or an open one, closing and reopening twice, and what a closed service still refuses.
 
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";

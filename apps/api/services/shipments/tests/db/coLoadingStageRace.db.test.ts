@@ -8,7 +8,7 @@ vi.mock("~encore/clients", () => ({
   customers: { _internalScreeningOf: async () => ({ parties: [] }) },
   fx: {},
   invoicing: {},
-  warehouseConcept: {},
+  warehouse: {},
 }));
 
 import { db } from "../../db/db";

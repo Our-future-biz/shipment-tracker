@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const warehouseConcept = vi.hoisted(() => ({ _internalWarehouseOperationsFacts: vi.fn() }));
+const warehouse = vi.hoisted(() => ({ _internalWarehouseOperationsFacts: vi.fn() }));
 const trucking = vi.hoisted(() => ({ _internalTruckingOperationsFacts: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
-vi.mock("~encore/clients", () => ({ warehouseConcept, trucking }));
+vi.mock("~encore/clients", () => ({ warehouse, trucking }));
 
 import { HANDOVER_CALL_TIMEOUT_MS, HANDOVER_FACTS_KEPT_MINUTES } from "../../lib/cockpitThresholds";
 import { forgetHandoverFacts, handoverFacts } from "../../services/managersCockpitHandover.service";
@@ -34,15 +34,15 @@ const settle = () => new Promise((done) => setTimeout(done, 0));
 beforeEach(() => {
   vi.clearAllMocks();
   forgetHandoverFacts();
-  warehouseConcept._internalWarehouseOperationsFacts.mockResolvedValue(WAREHOUSE);
+  warehouse._internalWarehouseOperationsFacts.mockResolvedValue(WAREHOUSE);
   trucking._internalTruckingOperationsFacts.mockResolvedValue(TRUCKING);
 });
 
 describe("the calls to the warehouse and Trucking", () => {
   it("asks each module once, about every job, and hands on what they said", async () => {
     const facts = await ask();
-    expect(warehouseConcept._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(1);
-    expect(warehouseConcept._internalWarehouseOperationsFacts).toHaveBeenCalledWith({ shipmentIds: IDS });
+    expect(warehouse._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(1);
+    expect(warehouse._internalWarehouseOperationsFacts).toHaveBeenCalledWith({ shipmentIds: IDS });
     expect(trucking._internalTruckingOperationsFacts).toHaveBeenCalledWith({ shipmentIds: IDS });
     expect(facts.warehouse!.byJob.get("id-1")!.records[0]!.ref).toBe("WCZ00012");
     expect([...facts.trucking!.byJob.keys()]).toEqual(["id-2"]);
@@ -51,7 +51,7 @@ describe("the calls to the warehouse and Trucking", () => {
 
   it("asks nothing about no jobs: both are read, and say nothing", async () => {
     const facts = await ask(NOW, []);
-    expect(warehouseConcept._internalWarehouseOperationsFacts).not.toHaveBeenCalled();
+    expect(warehouse._internalWarehouseOperationsFacts).not.toHaveBeenCalled();
     expect(trucking._internalTruckingOperationsFacts).not.toHaveBeenCalled();
     expect(facts).toMatchObject({ warehouse: { whole: true }, trucking: { whole: true }, notKnown: [] });
   });
@@ -62,7 +62,7 @@ describe("the calls to the warehouse and Trucking", () => {
     /** A call that answers only when `answer` is called. */
     const hanging = () => {
       let answer!: (value: typeof WAREHOUSE) => void;
-      warehouseConcept._internalWarehouseOperationsFacts.mockReturnValue(new Promise((done) => (answer = done)));
+      warehouse._internalWarehouseOperationsFacts.mockReturnValue(new Promise((done) => (answer = done)));
       return (value = WAREHOUSE) => answer(value);
     };
 
@@ -87,45 +87,45 @@ describe("the calls to the warehouse and Trucking", () => {
       await vi.advanceTimersByTimeAsync(0);
       const next = await ask(later(60));
       expect(next).toMatchObject({ warehouse: { whole: true }, notKnown: [] });
-      expect(warehouseConcept._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(1);
+      expect(warehouse._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(1);
     });
 
     it("an answer that came late and failed is not kept: the next poll calls again", async () => {
       let fail!: (err: Error) => void;
-      warehouseConcept._internalWarehouseOperationsFacts.mockReturnValueOnce(new Promise((_, no) => (fail = no)));
+      warehouse._internalWarehouseOperationsFacts.mockReturnValueOnce(new Promise((_, no) => (fail = no)));
       const first = ask();
       await vi.advanceTimersByTimeAsync(HANDOVER_CALL_TIMEOUT_MS);
       expect((await first).notKnown).toEqual(["the warehouse's records (no answer within 6 s)"]);
       fail(new Error("down"));
       await vi.advanceTimersByTimeAsync(0);
       expect((await ask(later(60))).warehouse).toMatchObject({ whole: true });
-      expect(warehouseConcept._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(2);
+      expect(warehouse._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(2);
     });
   });
 
   describe("a module that does not answer", () => {
     it("is null in the facts and named; the other still answers", async () => {
-      warehouseConcept._internalWarehouseOperationsFacts.mockRejectedValue(new Error("the warehouse is down"));
+      warehouse._internalWarehouseOperationsFacts.mockRejectedValue(new Error("the warehouse is down"));
       const facts = await ask();
       expect(facts.warehouse).toBeNull();
       expect(facts.trucking).toMatchObject({ whole: true });
       expect(facts.notKnown).toEqual(["the warehouse's records"]);
 
       forgetHandoverFacts();
-      warehouseConcept._internalWarehouseOperationsFacts.mockResolvedValue(WAREHOUSE);
+      warehouse._internalWarehouseOperationsFacts.mockResolvedValue(WAREHOUSE);
       trucking._internalTruckingOperationsFacts.mockRejectedValue(new Error("Trucking is down"));
       const road = await ask();
       expect(road).toMatchObject({ warehouse: { whole: true }, trucking: null, notKnown: ["Trucking's consignments"] });
     });
 
     it("both failing: neither, and both named", async () => {
-      warehouseConcept._internalWarehouseOperationsFacts.mockRejectedValue(new Error("down"));
+      warehouse._internalWarehouseOperationsFacts.mockRejectedValue(new Error("down"));
       trucking._internalTruckingOperationsFacts.mockRejectedValue(new Error("down"));
       expect(await ask()).toEqual({ warehouse: null, trucking: null, notKnown: ["the warehouse's records", "Trucking's consignments"] });
     });
 
     it("passes on the parts a module could not read, with its name in front", async () => {
-      warehouseConcept._internalWarehouseOperationsFacts.mockResolvedValue({ ...WAREHOUSE, notKnown: ["the warehouse's updates to the shipments"] });
+      warehouse._internalWarehouseOperationsFacts.mockResolvedValue({ ...WAREHOUSE, notKnown: ["the warehouse's updates to the shipments"] });
       trucking._internalTruckingOperationsFacts.mockResolvedValue({ ...TRUCKING, notKnown: ["Trucking's delivery exceptions"] });
       expect((await ask()).notKnown).toEqual(["Warehouse: the warehouse's updates to the shipments", "Trucking: Trucking's delivery exceptions"]);
     });
@@ -137,49 +137,49 @@ describe("the calls to the warehouse and Trucking", () => {
       await settle();
       await ask(later(60));
       await ask(later(HANDOVER_FACTS_KEPT_MINUTES * 60 - 1));
-      expect(warehouseConcept._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(1);
+      expect(warehouse._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(1);
       expect(trucking._internalTruckingOperationsFacts).toHaveBeenCalledTimes(1);
       await ask(later(HANDOVER_FACTS_KEPT_MINUTES * 60));
-      expect(warehouseConcept._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(2);
+      expect(warehouse._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(2);
       expect(trucking._internalTruckingOperationsFacts).toHaveBeenCalledTimes(2);
     });
 
     it("is the company's: another company is asked about by itself", async () => {
       await ask();
       await ask(NOW, IDS, OTHER);
-      expect(warehouseConcept._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(2);
+      expect(warehouse._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(2);
     });
 
     it("serves fewer jobs from what was asked about more; a job not asked about yet calls again", async () => {
       await ask();
       await settle();
       await ask(later(30), ["id-2"]);
-      expect(warehouseConcept._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(1);
+      expect(warehouse._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(1);
       await ask(later(40), ["id-1", "id-2", "id-3"]);
-      expect(warehouseConcept._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(2);
-      expect(warehouseConcept._internalWarehouseOperationsFacts).toHaveBeenLastCalledWith({ shipmentIds: ["id-1", "id-2", "id-3"] });
+      expect(warehouse._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(2);
+      expect(warehouse._internalWarehouseOperationsFacts).toHaveBeenLastCalledWith({ shipmentIds: ["id-1", "id-2", "id-3"] });
     });
 
     it("shares one call between two asks at the same moment", async () => {
       let answer!: (value: typeof WAREHOUSE) => void;
-      warehouseConcept._internalWarehouseOperationsFacts.mockReturnValue(new Promise((done) => (answer = done)));
+      warehouse._internalWarehouseOperationsFacts.mockReturnValue(new Promise((done) => (answer = done)));
       const first = ask();
       const second = ask(later(1));
       answer(WAREHOUSE);
       const [a, b] = await Promise.all([first, second]);
-      expect(warehouseConcept._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(1);
+      expect(warehouse._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(1);
       expect(trucking._internalTruckingOperationsFacts).toHaveBeenCalledTimes(1);
       expect(b.warehouse!.byJob.get("id-1")).toEqual(a.warehouse!.byJob.get("id-1"));
     });
 
     it("keeps no answer that failed: the next ask calls again - the module that answered stays kept", async () => {
-      warehouseConcept._internalWarehouseOperationsFacts.mockRejectedValueOnce(new Error("down"));
+      warehouse._internalWarehouseOperationsFacts.mockRejectedValueOnce(new Error("down"));
       expect((await ask()).warehouse).toBeNull();
       await settle();
       const again = await ask(later(10));
       expect(again.warehouse).toMatchObject({ whole: true });
       expect(again.notKnown).toEqual([]);
-      expect(warehouseConcept._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(2);
+      expect(warehouse._internalWarehouseOperationsFacts).toHaveBeenCalledTimes(2);
       expect(trucking._internalTruckingOperationsFacts).toHaveBeenCalledTimes(1);
     });
 

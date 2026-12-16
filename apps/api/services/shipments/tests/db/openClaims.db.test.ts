@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("~encore/clients", () => ({ auth: {}, customers: {}, invoicing: {}, quotes: {}, warehouseConcept: { _internalConceptPickupPlates: async () => ({ jobs: [] }) } }));
+vi.mock("~encore/clients", () => ({ auth: {}, customers: {}, invoicing: {}, quotes: {}, warehouse: { _internalPickupPlates: async () => ({ jobs: [] }) } }));
 vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
 
 import { db } from "../../db/db";
@@ -9,7 +9,7 @@ import { shipmentTable } from "../../schemas/shipment.schema";
 import { shipmentClaimTable } from "../../schemas/shipmentClaim.schema";
 import { claimService } from "../../services/claim.service";
 
-// Which shipments have a claim still open, against the shipments database (Review 5, M3): Warehouse Concept's
+// Which shipments have a claim still open, against the shipments database (Review 5, M3): Warehouse's
 // retention erases a driver's name, ID characters and signature for every shipment this does not return, so a claim
 // still running must keep its shipment here - and a closed, deleted or other company's claim must not. Runs only under
 // `encore test` (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).

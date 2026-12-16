@@ -91,7 +91,7 @@ describe("create", () => {
     expect(clients.quotes._internalQuoteLinkRef).not.toHaveBeenCalled();
   });
 
-  it("checks a sailing's link with Co-Loading Concept and stores what the sailing is called now", async () => {
+  it("checks a sailing's link with Co-Loading and stores what the sailing is called now", async () => {
     clients.shipments._internalSailingRef.mockResolvedValue({ reference: "WEEK 51 · Import from Shanghai" });
     const plan = await loadingPlanService.create(COMPANY, USER, input({ linkKind: "sailing", linkId: SAILING, linkRef: "made up" }));
     expect(clients.shipments._internalSailingRef).toHaveBeenCalledWith({ sailingId: SAILING, withCargo: false });

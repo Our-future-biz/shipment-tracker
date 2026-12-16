@@ -30,7 +30,7 @@ vi.mock("../../repositories/shipmentTrackingEvent.repository", () => ({ shipment
 
 import { GATE_PREPAYMENT_UNCHECKED_LINE, GATE_UNINVOICED_UNCHECKED_LINE, gateReleaseService, gateWrittenDays } from "../../services/gateRelease.service";
 
-// The shipments' side of the Warehouse Concept gate's WH release of a job the prepayment stop holds, against
+// The shipments' side of the Warehouse gate's WH release of a job the prepayment stop holds, against
 // stand-ins for the repositories: an approved request used once (the same conditional use() the shipment
 // service's release paths use), given back only by that very use, and the release recorded as any override is.
 // The SQL is tests/db/gateRelease.db.test.ts.

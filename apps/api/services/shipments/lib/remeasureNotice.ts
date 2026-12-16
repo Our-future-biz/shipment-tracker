@@ -16,7 +16,7 @@ export interface CargoFigures {
 /**
  * What the warehouse's screen compared its remeasured lines with: the totals of the shipment's
  * cargo dimension lines (Shipments → Warehouse), or what the shipment declares - its pieces,
- * weight and volume, the dimension lines filling in a missing one (Warehouse Concept's position).
+ * weight and volume, the dimension lines filling in a missing one (Warehouse's position).
  */
 export const COMPARED_WITH = ["dimensions", "declared"] as const;
 export type ComparedWith = (typeof COMPARED_WITH)[number];
@@ -114,27 +114,24 @@ export const REMEASURE_CUSTOMER_TOLD = "remeasurementCustomerTold";
  * is charged by - W/M, or the air chargeable weight - and then also with nothing known on both
  * sides. A Full Load charged per container is not charged by it.
  *
- * Warehouse Concept marks a remeasurement within its tolerance as no variance (council finding
+ * Warehouse marks a remeasurement within its tolerance as no variance (council finding
  * L6): any difference in pieces, or more than 5 % on weight, volume or W/M (its _lib/cargoCompare).
  * One of its remeasurements within that tolerance "matches" here too - only its chat message; a new
  * figure of its counts when it moves the charge by more than the tolerance.
  */
 export type RemeasureVerdict = "differs" | "matches" | "unknown";
 
-/** The warehouse a remeasurement comes from (interfaces RemeasureSource). */
-export type RemeasureFrom = "warehouse" | "warehouseConcept";
-
 /**
- * Warehouse Concept's tolerance on weight, volume and W/M when it names none; pieces must match
+ * Warehouse's tolerance on weight, volume and W/M when it names none; pieces must match
  * exactly. The tolerance is a company setting there (Owl Council 2): it comes with each Inform
  * Operations and is kept on its history entry (informedTolerance), so an older entry is judged by
  * the tolerance of its day.
  */
-export const CONCEPT_TOLERANCE = 0.05;
-export const MAX_CONCEPT_TOLERANCE = 0.5;
+export const WAREHOUSE_TOLERANCE = 0.05;
+export const MAX_WAREHOUSE_TOLERANCE = 0.5;
 
 /** A tolerance as given (a share from 0 to 0.5), or the 5 % when it is none or cannot be read. */
-export const toleranceOf = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= MAX_CONCEPT_TOLERANCE ? v : CONCEPT_TOLERANCE);
+export const toleranceOf = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= MAX_WAREHOUSE_TOLERANCE ? v : WAREHOUSE_TOLERANCE);
 
 /** "5 %" / "7.5 %" */
 const share = (tolerance: number) => `${Math.round(tolerance * 1000) / 10} %`;
@@ -170,22 +167,22 @@ const added = (shipment: CargoFigures, remeasured: CargoFigures) => KEYS.filter(
 /**
  * Whether the remeasured figures change what the freight is charged by. `charge` left out (a reader
  * that does not know the job's mode): when either W/M or the chargeable weight changes, so nothing
- * that may cost money is taken for a match. Warehouse Concept's by more than its tolerance.
+ * that may cost money is taken for a match. Warehouse's by more than its tolerance.
  */
-export function chargeChanged(shipment: CargoFigures, remeasured: CargoFigures, charge?: ChargeKind, source: RemeasureFrom = "warehouse", tolerance = CONCEPT_TOLERANCE): boolean {
+export function chargeChanged(shipment: CargoFigures, remeasured: CargoFigures, charge?: ChargeKind, tolerance = WAREHOUSE_TOLERANCE): boolean {
   const kinds: ("air" | "wm")[] = charge === undefined ? ["air", "wm"] : charge === "container" ? [] : [charge];
   return kinds.some((k) => {
     const [a, b] = [chargedFigure(shipment, k), chargedFigure(remeasured, k)];
     if (!(a > 0)) return b > 0;
-    return source === "warehouseConcept" ? Math.abs((b - a) / a) > tolerance + 1e-9 : Math.abs(a - b) > 0.001;
+    return Math.abs((b - a) / a) > tolerance + 1e-9;
   });
 }
 
-// W/M as Warehouse Concept compares it: the larger of m³ and tonnes, to 2 decimals.
+// W/M as Warehouse compares it: the larger of m³ and tonnes, to 2 decimals.
 const wm = (f: CargoFigures) => Math.round(Math.max(f.volumeCbm, f.weightKg / 1000) * 100) / 100;
 
-/** Whether the remeasurement is within Warehouse Concept's tolerance of the shipment's figures (a figure 0 on one side is not compared). */
-export function withinConceptTolerance(shipment: CargoFigures, remeasured: CargoFigures, tolerance = CONCEPT_TOLERANCE): boolean {
+/** Whether the remeasurement is within Warehouse's tolerance of the shipment's figures (a figure 0 on one side is not compared). */
+export function withinTolerance(shipment: CargoFigures, remeasured: CargoFigures, tolerance = WAREHOUSE_TOLERANCE): boolean {
   if (both(shipment.colli, remeasured.colli) && shipment.colli !== remeasured.colli) return false;
   const over = (a: number, b: number) => both(a, b) && Math.abs((b - a) / a) > tolerance + 1e-9;
   return !over(shipment.weightKg, remeasured.weightKg) && !over(shipment.volumeCbm, remeasured.volumeCbm) && !over(wm(shipment), wm(remeasured));
@@ -197,11 +194,11 @@ const apart = (shipment: CargoFigures, remeasured: CargoFigures) =>
 /**
  * `charge`: what the job is charged by (chargeKindOf), for a figure only the remeasurement has; left
  * out, either W/M or the chargeable weight changing makes it differ (chargeChanged).
- * `tolerance`: Warehouse Concept's, as a share - the one it informed with (informedTolerance).
+ * `tolerance`: Warehouse's, as a share - the one it informed with (informedTolerance).
  */
-export function remeasureVerdict(shipment: CargoFigures, remeasured: CargoFigures, source: RemeasureFrom = "warehouse", charge?: ChargeKind, tolerance = CONCEPT_TOLERANCE): RemeasureVerdict {
-  if (apart(shipment, remeasured) && !(source === "warehouseConcept" && withinConceptTolerance(shipment, remeasured, tolerance))) return "differs";
-  if (added(shipment, remeasured).length > 0 && chargeChanged(shipment, remeasured, charge, source, tolerance)) return "differs";
+export function remeasureVerdict(shipment: CargoFigures, remeasured: CargoFigures, charge?: ChargeKind, tolerance = WAREHOUSE_TOLERANCE): RemeasureVerdict {
+  if (apart(shipment, remeasured) && !withinTolerance(shipment, remeasured, tolerance)) return "differs";
+  if (added(shipment, remeasured).length > 0 && chargeChanged(shipment, remeasured, charge, tolerance)) return "differs";
   return KEYS.some((k) => both(shipment[k], remeasured[k])) ? "matches" : "unknown";
 }
 
@@ -219,23 +216,13 @@ export function informedCharge(newValue: string | null | undefined): ChargeKind 
   }
 }
 
-/** The tolerance Warehouse Concept informed with (an Inform Operations' history entry, its new value); its 5 % for one written before it was kept. */
+/** The tolerance Warehouse informed with (an Inform Operations' history entry, its new value); its 5 % for one written before it was kept. */
 export function informedTolerance(newValue: string | null | undefined): number {
   try {
     const v = JSON.parse(newValue ?? "") as { tolerance?: unknown } | null;
     return toleranceOf(v?.tolerance);
   } catch {
-    return CONCEPT_TOLERANCE;
-  }
-}
-
-/** Which warehouse an Inform Operations' history entry (its new value) came from; the Warehouse's for one written before it was kept. */
-export function informedSource(newValue: string | null | undefined): RemeasureFrom {
-  try {
-    const v = JSON.parse(newValue ?? "") as { source?: unknown } | null;
-    return v?.source === "warehouseConcept" ? "warehouseConcept" : "warehouse";
-  } catch {
-    return "warehouse";
+    return WAREHOUSE_TOLERANCE;
   }
 }
 
@@ -272,11 +259,10 @@ export function remeasureNotice(
   shipment: CargoFigures,
   remeasured: CargoFigures,
   note = "",
-  source: RemeasureFrom = "warehouse",
   charge?: ChargeKind,
-  tolerance = CONCEPT_TOLERANCE,
+  tolerance = WAREHOUSE_TOLERANCE,
 ): RemeasureNotice {
-  const verdict = remeasureVerdict(shipment, remeasured, source, charge, tolerance);
+  const verdict = remeasureVerdict(shipment, remeasured, charge, tolerance);
   const tagged: CompanyUser[] = [];
   // A difference is the customer's bill: the Sales Person is told too (Owl Council 2, S5). A match
   // is only for the shipment's own people.

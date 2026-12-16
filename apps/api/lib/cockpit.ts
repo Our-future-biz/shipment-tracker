@@ -1,4 +1,4 @@
-// What every managers' cockpit does the same way (Sales → Managers, Warehouse Concept → Managers,
+// What every managers' cockpit does the same way (Sales → Managers, Warehouse → Managers,
 // Shipments → Managers; Council Outlay 11, D28): a row carries its signals as tags, sits in URGENT
 // when any of them is urgent and in ATTENTION otherwise, and a card lists its rows the most
 // pressing first. Each cockpit keeps its own signals, rows and tie-break. Pure: no database, no

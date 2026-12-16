@@ -128,7 +128,7 @@ const heldLive = (tx: Tx, ids: string[], companyId: string): Promise<CoLoadingSa
     .orderBy(asc(sailings.id))
     .for("share");
 
-// A Co-Loading Concept service's sailings (lib/coLoadingSailing), always read within one company.
+// A Co-Loading service's sailings (lib/coLoadingSailing), always read within one company.
 class CoLoadingSailingRepository {
   /** The service's live sailings, the newest first. */
   async listByService(serviceId: string, companyId: string): Promise<CoLoadingSailingRecord[]> {

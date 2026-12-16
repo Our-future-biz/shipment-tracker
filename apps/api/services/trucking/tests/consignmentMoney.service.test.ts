@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Mock-test run of system-28 (Trucking Concept): a consignment's money and attention as the service gives them -
+// Mock-test run of system-28 (Trucking): a consignment's money and attention as the service gives them -
 // an internal consignment priced from the Internal tariff at booking (D20), an exception charged to the customer in
 // the sell, an internal consignment's charges of every month, a draft quote named at a tariff price, a job deleted
 // after the pick-up. The service runs against the in-memory repositories (truckingFakes).
@@ -15,7 +15,7 @@ vi.mock("~encore/clients", () => ({
   shipments: { _internalShipmentBasics: vi.fn(), _internalShipmentCreateRoad: vi.fn(), _internalShipmentRoadRetire: vi.fn() },
   quotes: { salesQuoteGet: vi.fn() },
   holidays: { _internalHolidaysCzNational: vi.fn(async () => ({ dates: [] })) },
-  warehouseConcept: {
+  warehouse: {
     _internalWarehouseExceptionsForShipments: vi.fn(async () => ({ exceptions: [] as unknown[] })),
   },
 }));

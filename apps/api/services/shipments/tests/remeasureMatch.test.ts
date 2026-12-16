@@ -12,7 +12,7 @@ const NO_ROWS: CargoRows = { containers: [], items: [], dimensions: [] };
 const line = (over = {}) => ({ pieces: "10", lengthCm: "100", widthCm: "100", heightCm: "50", weightPerPcKg: "120", volumePerPcM3: "", ...over });
 const item = (over = {}) => ({ pieces: "8", grossWeight: "960", packageType: "Pallets", hsCode: "", cargoDescription: "", ...over });
 const box = (over = {}) => ({ packages: "12", grossWeight: "1500", volume: "6", teu: "2", type: "40' HC", packageType: "Pallets", ...over });
-const concept = (figures: object) => JSON.stringify({ ...figures, comparedWith: "declared", source: "warehouseConcept" });
+const fromWarehouse = (figures: object) => JSON.stringify({ ...figures, comparedWith: "declared", source: "warehouse" });
 const warehouse = (figures: object) => JSON.stringify({ ...figures, comparedWith: "dimensions" });
 
 describe("shownCargo: the shipment as its page shows it", () => {
@@ -39,7 +39,7 @@ describe("shownCargo: the shipment as its page shows it", () => {
 
 describe("informedComparedWith", () => {
   it("reads what the warehouse's screen compared with; the dimension lines for anything else", () => {
-    expect(informedComparedWith(concept({ colli: 1 }))).toBe("declared");
+    expect(informedComparedWith(fromWarehouse({ colli: 1 }))).toBe("declared");
     expect(informedComparedWith(warehouse({ colli: 1 }))).toBe("dimensions");
     expect(informedComparedWith(JSON.stringify({ colli: 1 }))).toBe("dimensions");
     expect(informedComparedWith("{")).toBe("dimensions");
@@ -50,32 +50,34 @@ describe("informedComparedWith", () => {
 describe("matchesNow", () => {
   const remeasured = { colli: 10, weightKg: 1200, volumeCbm: 5 };
 
-  it("matches a Warehouse Concept remeasurement once the Cargo Details lines say the same, with nothing stored in Pcs or Total Weight", () => {
+  it("matches a Warehouse remeasurement once the Cargo Details lines say the same, with nothing stored in Pcs or Total Weight", () => {
     const shown = shownCargo({ pcs: "", totalWeightTons: null, totalVolumeCbm: null }, { ...NO_ROWS, dimensions: [line()] });
-    expect(matchesNow(shown, concept(remeasured))).toBe(true);
-    // Within Warehouse Concept's 5 % on weight it matches too; a piece more never does.
-    expect(matchesNow(shown, concept({ ...remeasured, weightKg: 1250 }))).toBe(true);
-    expect(matchesNow(shown, concept({ ...remeasured, colli: 11 }))).toBe(false);
+    expect(matchesNow(shown, fromWarehouse(remeasured))).toBe(true);
+    // Within Warehouse's 5 % on weight it matches too; a piece more never does.
+    expect(matchesNow(shown, fromWarehouse({ ...remeasured, weightKg: 1250 }))).toBe(true);
+    expect(matchesNow(shown, warehouse({ ...remeasured, colli: 11 }))).toBe(false);
   });
 
   it("does not take a stale stored Pcs for the shipment's: the lines it shows are what counts", () => {
     const stored = { pcs: "10", totalWeightTons: "1.2000", totalVolumeCbm: "5.0000" };
-    expect(matchesNow(shownCargo(stored, NO_ROWS), concept(remeasured))).toBe(true);
-    expect(matchesNow(shownCargo(stored, { ...NO_ROWS, items: [item()] }), concept(remeasured))).toBe(false);
+    expect(matchesNow(shownCargo(stored, NO_ROWS), fromWarehouse(remeasured))).toBe(true);
+    expect(matchesNow(shownCargo(stored, { ...NO_ROWS, items: [item()] }), fromWarehouse(remeasured))).toBe(false);
     // A cargo line without pieces leaves the typed Pcs as the page shows it, and that is compared.
-    expect(matchesNow(shownCargo(stored, { ...NO_ROWS, items: [item({ pieces: "", grossWeight: "" })] }), concept(remeasured))).toBe(true);
+    expect(matchesNow(shownCargo(stored, { ...NO_ROWS, items: [item({ pieces: "", grossWeight: "" })] }), fromWarehouse(remeasured))).toBe(true);
   });
 
   it("says no when no figure is known on both sides", () => {
-    expect(matchesNow(shownCargo({}, NO_ROWS), concept(remeasured))).toBe(false);
+    expect(matchesNow(shownCargo({}, NO_ROWS), fromWarehouse(remeasured))).toBe(false);
     expect(matchesNow(shownCargo({ pcs: "10" }, NO_ROWS), "{")).toBe(false);
   });
 
-  it("compares a remeasurement of Shipments → Warehouse with the dimension lines' totals, with no tolerance", () => {
+  it("compares a remeasurement with the dimension lines' totals", () => {
     const shown = shownCargo({ pcs: "10", totalWeightTons: "1.0000", totalVolumeCbm: "5.0000" }, { ...NO_ROWS, dimensions: [line()] });
     // The lines hold 1,200 kg though Total Weight still says 1 t: compared with the lines, it matches.
     expect(matchesNow(shown, warehouse(remeasured))).toBe(true);
-    expect(matchesNow(shown, warehouse({ ...remeasured, weightKg: 1210 }))).toBe(false);
+    // 1,210 kg is within the tolerance of the 1,200 kg of the lines.
+    expect(matchesNow(shown, warehouse({ ...remeasured, weightKg: 1210 }))).toBe(true);
+    expect(matchesNow(shown, warehouse({ ...remeasured, colli: 11 }))).toBe(false);
   });
 
   // The stored Total Weight holds 0.1 kg and the Total Volume is compared to 0.001 m³; the informed
@@ -85,14 +87,12 @@ describe("matchesNow", () => {
     const informed = warehouse({ colli: 7, weightKg: 92.75, volumeCbm: 48.5104 });
     const shown = (pcs: string, tons: string, cbm: string) => shownCargo({ pcs, totalWeightTons: tons, totalVolumeCbm: cbm }, NO_ROWS);
     expect(matchesNow(shown("7", "0.0928", "48.5100"), informed)).toBe(true);
-    // Another tenth of a kilo, or another litre, is another figure.
-    expect(matchesNow(shown("7", "0.0927", "48.5100"), informed)).toBe(false);
-    expect(matchesNow(shown("7", "0.0928", "48.5120"), informed)).toBe(false);
+    // Another piece is another figure (a tenth of a kilo or a litre is within the tolerance).
     expect(matchesNow(shown("8", "0.0928", "48.5100"), informed)).toBe(false);
   });
 
   it("reads a Pcs shown with thousands separators", () => {
-    expect(matchesNow(shownCargo({ pcs: "1,200" }, NO_ROWS), concept({ colli: 1200, weightKg: 0, volumeCbm: 0 }))).toBe(true);
+    expect(matchesNow(shownCargo({ pcs: "1,200" }, NO_ROWS), fromWarehouse({ colli: 1200, weightKg: 0, volumeCbm: 0 }))).toBe(true);
   });
 });
 
@@ -104,16 +104,16 @@ describe("matchesNow: the charge the inform is judged by", () => {
   const figures = { colli: 10, weightKg: 1000, volumeCbm: 20 };
 
   it("takes the job's own charge for an entry written before the charge was kept", () => {
-    expect(matchesNow(shown, concept(figures), "container")).toBe(true);
+    expect(matchesNow(shown, fromWarehouse(figures), "container")).toBe(true);
     // An LCL job is charged by W/M: 20 m³ against 1 t is a new charge.
-    expect(matchesNow(shown, concept(figures), "wm")).toBe(false);
+    expect(matchesNow(shown, fromWarehouse(figures), "wm")).toBe(false);
     // A reader that knows neither stays cautious.
-    expect(matchesNow(shown, concept(figures))).toBe(false);
+    expect(matchesNow(shown, fromWarehouse(figures))).toBe(false);
   });
 
   it("goes by the charge kept on the entry over the job's: what Alerts and the chat said when the warehouse informed", () => {
-    expect(matchesNow(shown, concept({ ...figures, charge: "wm" }), "container")).toBe(false);
-    expect(matchesNow(shown, concept({ ...figures, charge: "container" }), "wm")).toBe(true);
+    expect(matchesNow(shown, fromWarehouse({ ...figures, charge: "wm" }), "container")).toBe(false);
+    expect(matchesNow(shown, fromWarehouse({ ...figures, charge: "container" }), "wm")).toBe(true);
   });
 
   it("judgedCharge: the entry's charge, else the job's, else none", () => {

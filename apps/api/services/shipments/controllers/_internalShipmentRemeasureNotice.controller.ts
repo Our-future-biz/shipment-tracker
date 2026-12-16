@@ -12,11 +12,11 @@ interface RemeasureNoticeRequest {
    * cargo dimension lines) or "declared" (its pieces, weight and volume).
    */
   comparedWith: string;
-  /** The warehouse informing: "warehouse" (Shipments → Warehouse) or "warehouseConcept". */
+  /** The warehouse informing: always "warehouse". */
   source: RemeasureSource;
   /** Typed with Inform Operations; "" or left out for none. */
   note?: string;
-  /** Warehouse Concept's tolerance as a share (0.05 = 5 %), a setting there; left out, 5 %. */
+  /** Warehouse's tolerance as a share (0.05 = 5 %), a setting there; left out, 5 %. */
   tolerance?: number;
 }
 

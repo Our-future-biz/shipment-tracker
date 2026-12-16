@@ -3,7 +3,7 @@ import { getAuthData } from "~encore/auth";
 import { warehouseChargesService, type JobSellingLine, type WarehouseChargeLine } from "../services/warehouseCharges.service";
 
 /**
- * Internal API of Warehouse Concept (Owl Council 2, F5): which warehouse charges a job's Selling
+ * Internal API of Warehouse (Owl Council 2, F5): which warehouse charges a job's Selling
  * holds already, so its "charges to bill" list says what is still to accept.
  */
 export const _internalWarehouseChargeList = api(
@@ -29,7 +29,7 @@ interface WarehouseChargeAcceptRequest {
 }
 
 /**
- * Internal API of Warehouse Concept: a proposed warehouse charge accepted by Operations becomes a
+ * Internal API of Warehouse: a proposed warehouse charge accepted by Operations becomes a
  * selling line of the job, as the user accepting. A charge already on the job adds nothing.
  */
 export const _internalWarehouseChargeAccept = api(

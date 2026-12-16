@@ -7,7 +7,7 @@ import {
   type NewCoLoadingServiceRecord,
 } from "../schemas/coLoadingService.schema";
 
-// Co-Loading Concept's services (lib/coLoadingService), always read within one company.
+// Co-Loading's services (lib/coLoadingService), always read within one company.
 class CoLoadingServiceRepository {
   /** The company's live services, the oldest first, so a new one is the last tile. */
   async list(companyId: string): Promise<CoLoadingServiceRecord[]> {

@@ -6,7 +6,7 @@ import { returnStop, type ReturnRecord } from "../lib/tripCharges";
 import { czHolidays } from "../lib/czHolidays";
 import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
-import { customers, quotes, shipments, warehouseConcept } from "~encore/clients";
+import { customers, quotes, shipments, warehouse } from "~encore/clients";
 import { db, inTx, type Tx } from "../db/db";
 import { consignmentRepository, type WorklistFilter, STAMP_COLUMNS, type ConsignmentValues } from "../repositories/consignment.repository";
 import { tripRepository } from "../repositories/trip.repository";
@@ -2849,11 +2849,11 @@ export function countsOf(items: ConsignmentListItem[], day: string, flags: ViewF
 
 /**
  * The Warehouse's OSD exceptions of a job (read-only); [] when the warehouse cannot be read. The warehouse itself answers
- * [] for a company whose warehouse is not Warehouse Concept (its records there are a prototype: WHC-2364 / WHC-1096).
+ * [] for a company whose warehouse is not Warehouse (its records there are a prototype: WHC-2364 / WHC-1096).
  */
 async function warehouseExceptionsOf(shipmentId: string): Promise<WarehouseExceptionItem[]> {
   try {
-    return (await warehouseConcept._internalWarehouseExceptionsForShipments({ shipmentIds: [shipmentId] })).exceptions;
+    return (await warehouse._internalWarehouseExceptionsForShipments({ shipmentIds: [shipmentId] })).exceptions;
   } catch (err) {
     log.warn("trucking: warehouse exceptions not read", { shipmentId, error: err instanceof Error ? err.message : String(err) });
     return [];
@@ -2883,7 +2883,7 @@ export const HUB_NOT_READ = "Our warehouse could not be asked about damaged or m
 async function hubNotedDamageOrRefuse(shipmentId: string): Promise<boolean> {
   let exceptions: WarehouseExceptionItem[];
   try {
-    exceptions = (await warehouseConcept._internalWarehouseExceptionsForShipments({ shipmentIds: [shipmentId] })).exceptions;
+    exceptions = (await warehouse._internalWarehouseExceptionsForShipments({ shipmentIds: [shipmentId] })).exceptions;
   } catch (err) {
     log.warn("trucking: warehouse exceptions not read for a POD check", { shipmentId, error: err instanceof Error ? err.message : String(err) });
     throw APIError.unavailable(HUB_NOT_READ);

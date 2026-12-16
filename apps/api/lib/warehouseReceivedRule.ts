@@ -3,7 +3,7 @@
 // setting it the first time or earlier is anyone's - but never a day still to come: the cargo was
 // received today at the latest, and a date ahead would give the storage away as well. Once the
 // cargo is released its storage is settled: only a manager corrects the date then.
-// One rule for the Warehouse Concept gate record and the shipment's own Warehouse Received field.
+// One rule for the Warehouse gate record and the shipment's own Warehouse Received field.
 
 // Pure, without lib/rbac (which loads the Encore runtime), so it is tested on its own.
 const MANAGER_ROLES = ["manager", "admin", "superadmin"];

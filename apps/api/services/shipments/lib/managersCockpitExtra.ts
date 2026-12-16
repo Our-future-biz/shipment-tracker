@@ -20,9 +20,7 @@ import {
   REMEASURE_ATTENTION_AIR_OFFICE_HOURS,
   REMEASURE_ATTENTION_HOURS,
   REMEASURE_COSTS_WORKING_DAYS,
-  REMEASURE_URGENT_AIR_DEPARTURE_DAYS,
-  REMEASURE_URGENT_HOURS,
-  REMEASURE_WAREHOUSE_CONCEPT_DAYS,
+  REMEASURE_WAREHOUSE_DAYS,
   REQUEST_WAITING_WORKING_DAYS,
   REVIEW_WAITING_URGENT_OFFICE_HOURS,
   REVIEW_WAITING_WORKING_DAYS,
@@ -92,7 +90,7 @@ export interface ExtraJob {
   warehouseReceivedDate: string | null;
   /**
    * The job's Pcs, Total Weight (tons) and Total Volume, as stored. With its Cargo Details rows they
-   * are the shipment as it shows, which the service checks a remeasurement from Warehouse Concept
+   * are the shipment as it shows, which the service checks a remeasurement from Warehouse
    * against (RemeasureFact matchesCargoDetails, lib/remeasureMatch): the stored Pcs counts only on a
    * job with no rows. Left out when the row read does not carry them.
    */
@@ -134,15 +132,13 @@ export interface ImportInstructionFact {
 export interface RemeasureFact {
   /**
    * The latest Inform Operations and how its figures stood to the shipment's; null when there was
-   * none. `source`: which warehouse informed - "warehouse" (Shipments → Warehouse, whose lines
-   * "Accept remeasurement" accepts) or "warehouseConcept" (Warehouse Concept, whose lines it does not
-   * read). Left out, the Warehouse's, as a line written before the source was kept.
+   * none. Warehouse's lines are not read by "Accept remeasurement".
    * `matchesCargoDetails`: the shipment as it shows now - its Cargo Details rows, the stored
    * figures filling in - says what it informed of, as the Alerts tab judges it (lib/remeasureMatch
    * matchesNow); left out or false when that is not known. `remeasured`: the figures it told, held
    * against those an earlier acceptance took (informedAccepted); left out when not known.
    */
-  informed: { at: Date; verdict: RemeasureVerdict; source?: "warehouse" | "warehouseConcept"; matchesCargoDetails?: boolean; remeasured?: AcceptedFigures } | null;
+  informed: { at: Date; verdict: RemeasureVerdict; matchesCargoDetails?: boolean; remeasured?: AcceptedFigures } | null;
   /** The latest "Accept remeasurement". */
   acceptedAt: Date | null;
   /** The figures the latest acceptance took (its history entry's new value); left out or null when not known. */
@@ -203,7 +199,6 @@ export const EXTRA_RANK = {
   deliveryOrderUrgent: 4.5,
   dangerousUrgent: 5,
   request: 6,
-  remeasureUrgent: 7,
   paperworkAhead: 28,
   // Step 6: a clock that runs from the arrival, with the paperwork of one (285).
   deliveryOrder: 28.5,
@@ -677,8 +672,8 @@ export function importInstructionSignals(job: Pick<ExtraJob, "estimatedArrival" 
 
 // ─── A19: the warehouse's remeasurement ────────────────────────────
 
-/** The text of a remeasurement from Warehouse Concept: its "Accept" is not on Cargo Details, so the figures are typed by hand. */
-export const REMEASURED_IN_WAREHOUSE_CONCEPT = "Remeasured in Warehouse Concept: check Cargo Details by hand";
+/** The text of a remeasurement from Warehouse: its "Accept" is not on Cargo Details, so the figures are typed by hand. */
+export const REMEASURED_IN_WAREHOUSE = "Remeasured in Warehouse: check Cargo Details by hand";
 
 /**
  * Whether the latest acceptance settles the latest Inform Operations: it was made at or after it, or
@@ -696,30 +691,27 @@ export function informedAccepted(fact: Pick<RemeasureFact, "informed" | "accepte
 }
 
 /**
- * Whether the latest remeasurement is one from Warehouse Concept that still asks for Cargo Details
+ * Whether the latest remeasurement is one from Warehouse that still asks for Cargo Details
  * to be checked by hand, whatever they say now: it differs from the shipment, nobody accepted it
- * (informedAccepted), and it was informed less than REMEASURE_WAREHOUSE_CONCEPT_DAYS calendar days
+ * (informedAccepted), and it was informed less than REMEASURE_WAREHOUSE_DAYS calendar days
  * ago. Only then does it matter whether Cargo Details match it now (`matchesCargoDetails`), so only
  * for such a job does services/managersCockpitExtra.service read the Cargo Details rows.
  */
-export function conceptRemeasureOpen(fact: Pick<RemeasureFact, "informed" | "acceptedAt" | "acceptedFigures">, now: Date): boolean {
+export function remeasureOpen(fact: Pick<RemeasureFact, "informed" | "acceptedAt" | "acceptedFigures">, now: Date): boolean {
   const { informed } = fact;
-  if (!informed || informed.source !== "warehouseConcept" || informed.verdict !== "differs") return false;
+  if (!informed || informed.verdict !== "differs") return false;
   if (informedAccepted(fact)) return false;
-  return now.getTime() - informed.at.getTime() < REMEASURE_WAREHOUSE_CONCEPT_DAYS * DAY;
+  return now.getTime() - informed.at.getTime() < REMEASURE_WAREHOUSE_DAYS * DAY;
 }
 
 /**
  * The warehouse remeasured the cargo (lib/remeasureNotice, lib/remeasureAccept):
  *  - its last Inform Operations differs from the shipment and nobody has accepted it since - nor
- *    before, of the same figures (informedAccepted):
- *    ATTENTION after 24 hours (by air after 4 office hours), URGENT after 48 hours - and by air
- *    as soon as the Closing (the ETD when no Closing) is a working day away, whatever the wait - while
- *    the job has not left (hasLeft): a flight that landed is hurried by no Closing;
- *  - the same from Warehouse Concept (X4): "Accept remeasurement" reads only the Warehouse's own
- *    lines, so it cannot be cleared there - ATTENTION "Remeasured in Warehouse Concept: check Cargo
- *    Details by hand" after the same wait, never URGENT, until Cargo Details match the informed
- *    figures or REMEASURE_WAREHOUSE_CONCEPT_DAYS days have passed since it was informed;
+ *    before, of the same figures (informedAccepted): "Accept remeasurement" reads only the
+ *    Warehouse's own lines, so it cannot be cleared there - ATTENTION "Remeasured in Warehouse:
+ *    check Cargo Details by hand" after 24 hours (by air after 4 office hours), never URGENT, until
+ *    Cargo Details match the informed figures or REMEASURE_WAREHOUSE_DAYS days have passed since it
+ *    was informed;
  *  - it was accepted and Costs Breakdown's quantities were not marked checked for longer than a
  *    working day.
  */
@@ -737,19 +729,10 @@ export function remeasurementSignals(
     const waited = now.getTime() - informed.at.getTime();
     const air = freightKindOf(job) === "air";
     const due = waited >= REMEASURE_ATTENTION_HOURS * HOUR || (air && officeMinutesBetween(informed.at, now, holidays) >= REMEASURE_ATTENTION_AIR_OFFICE_HOURS * 60);
-    if (informed.source === "warehouseConcept") {
-      // Done once Cargo Details say the same, or a week on: past that the figures were plainly looked at, or never will be.
-      const done = !conceptRemeasureOpen(fact, now) || informed.matchesCargoDetails === true;
-      if (!done) return due ? [signal(false, EXTRA_RANK.remeasure, "remeasurement", "details", `${REMEASURED_IN_WAREHOUSE_CONCEPT} · informed ${stamp(informed.at)}`)] : [];
-    } else {
-      // In working days ahead (departureAhead): on a Friday a Monday Closing is a day away.
-      const ahead = air ? departureAhead(job, today, holidays) : null;
-      const leaving = !!ahead && ahead.days >= 0 && ahead.days <= REMEASURE_URGENT_AIR_DEPARTURE_DAYS;
-      const words = `Remeasurement differs, not accepted since ${stamp(informed.at)}`;
-      if (ahead && leaving) return [signal(true, EXTRA_RANK.remeasureUrgent, "remeasurement", "details", `${words} · ${departureWords(ahead, today)}`)];
-      if (waited >= REMEASURE_URGENT_HOURS * HOUR) return [signal(true, EXTRA_RANK.remeasureUrgent, "remeasurement", "details", words)];
-      return due ? [signal(false, EXTRA_RANK.remeasure, "remeasurement", "details", words)] : [];
-    }
+    // Done once Cargo Details say the same, or a week on: past that the figures were plainly looked at, or never will be.
+    const done = !remeasureOpen(fact, now) || informed.matchesCargoDetails === true;
+    if (!done) return due ? [signal(false, EXTRA_RANK.remeasure, "remeasurement", "details", `${REMEASURED_IN_WAREHOUSE} · informed ${stamp(informed.at)}`)] : [];
+    return [];
   }
   // Checked counts only after the acceptance it checks (services/shipment.service remeasureAcceptance).
   if (acceptedAt && !(costsCheckedAt && costsCheckedAt.getTime() >= acceptedAt.getTime()) && waitedWorkingDays(acceptedAt, REMEASURE_COSTS_WORKING_DAYS, now, holidays)) {

@@ -135,17 +135,13 @@ export const IMPORT_INSTRUCTIONS_OPEN_DAYS = 3;
 export const REMEASURE_ATTENTION_HOURS = 24;
 /** …by air after this many office hours: the airline bills by what was measured, within the day. */
 export const REMEASURE_ATTENTION_AIR_OFFICE_HOURS = 4;
-/** …and URGENT after this many hours, */
-export const REMEASURE_URGENT_HOURS = 48;
-/** …or, by air, when the Closing (the ETD when no Closing) is this many working days away: on a Friday, a Monday Closing. */
-export const REMEASURE_URGENT_AIR_DEPARTURE_DAYS = 1;
 /**
- * A19 (X4): a remeasurement Warehouse Concept informed about that differs from the shipment is a
+ * A19 (X4): a remeasurement Warehouse informed about that differs from the shipment is a
  * warning to check Cargo Details by hand - its "Accept" reads only the Warehouse's own lines - for
  * this many calendar days after it was informed, unless Cargo Details - as the shipment shows them,
  * the way the Alerts tab judges it (lib/remeasureMatch) - come to match it first.
  */
-export const REMEASURE_WAREHOUSE_CONCEPT_DAYS = 7;
+export const REMEASURE_WAREHOUSE_DAYS = 7;
 /** A19: an accepted remeasurement whose costs nobody checked for longer than this many working days. */
 export const REMEASURE_COSTS_WORKING_DAYS = 1;
 /** A25: an export house of a Master Job this many working days from its Closing, out of step. */

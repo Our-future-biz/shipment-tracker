@@ -20,7 +20,7 @@ export const shipmentReleaseOverrideTable = pgTable(
     checked: boolean("checked").notNull(),
     byUserId: uuid("by_user_id").notNull(),
     by: text("by").notNull().default(""),
-    // The Warehouse Concept gate's outbox row that recorded it (its id): the outbox delivers at least once, and a
+    // The Warehouse gate's outbox row that recorded it (its id): the outbox delivers at least once, and a
     // manager may send a failed row again, so the same release must not be recorded twice. Null for a person's
     // release in Shipments, which is written once in its own write turn.
     idempotencyKey: text("idempotency_key"),

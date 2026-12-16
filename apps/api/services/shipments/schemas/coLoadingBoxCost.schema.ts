@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { check, index, integer, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 
-// The costs of a Co-Loading Concept sailing's boxes (Council Outlay 13, his answers to D4-D6):
+// The costs of a Co-Loading sailing's boxes (Council Outlay 13, his answers to D4-D6):
 // each container has its own Origin Costs, Ocean Freight and Destination Costs - an estimate a
 // manager sets, in its own currency, with a note. One row per container and kind; a kind nobody
 // has set has no row, or a row with no amount once it was cleared. They stay on the sailing: nothing

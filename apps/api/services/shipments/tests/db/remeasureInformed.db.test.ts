@@ -11,7 +11,7 @@ vi.mock("~encore/clients", () => ({
   customers: {},
   invoicing: { openInvoiceCount: async () => ({ count: 0 }), _internalPaidSupplierInvoices: async () => ({ invoiceNumbers: [] }), _internalInvoicedShipments: async () => ({ shipmentIds: [] }) },
   quotes: {},
-  warehouseConcept: { _internalConceptPickupPlates: async () => ({ jobs: [] }) },
+  warehouse: { _internalPickupPlates: async () => ({ jobs: [] }) },
 }));
 vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async () => ({ userID: "svc" }) }));
@@ -56,13 +56,13 @@ describe("a remeasure difference and the customer", () => {
     await expect(alertService.markCustomerTold(s.id, informed!.id, randomUUID(), USER)).rejects.toMatchObject({ code: "not_found" });
   });
 
-  it("keeps the tolerance Warehouse Concept informed with, and judges the entry by it", async () => {
+  it("keeps the tolerance Warehouse informed with, and judges the entry by it", async () => {
     const s = await newShipment();
     // 300 kg declared, 312 kg measured (+4 %): a difference at 3 %, within the 5 %.
     const measured = { colli: 1, weightKg: 312, volumeCbm: 0.96 };
-    await commentService.postRemeasureNotice(s.id, s.companyId, USER, { remeasured: measured, comparedWith: "dimensions", source: "warehouseConcept", note: "", tolerance: 0.03 });
+    await commentService.postRemeasureNotice(s.id, s.companyId, USER, { remeasured: measured, comparedWith: "dimensions", source: "warehouse", note: "", tolerance: 0.03 });
     await new Promise((r) => setTimeout(r, 5));
-    await commentService.postRemeasureNotice(s.id, s.companyId, USER, { remeasured: measured, comparedWith: "dimensions", source: "warehouseConcept", note: "" });
+    await commentService.postRemeasureNotice(s.id, s.companyId, USER, { remeasured: measured, comparedWith: "dimensions", source: "warehouse", note: "" });
     const [plain, strict] = await alertService.remeasureInformed(s.id, s.companyId);
     expect(strict).toMatchObject({ verdict: "differs" });
     expect(plain).toMatchObject({ verdict: "matches" });

@@ -202,7 +202,7 @@ class ShipmentReleaseRequestRepository {
   }
 
   /**
-   * Undoes a use() whose release was not made after all: the Warehouse Concept gate marks the pass used before
+   * Undoes a use() whose release was not made after all: the Warehouse gate marks the pass used before
    * its own release is written (its database is not this one), and gives it back when that write stamps nothing.
    * Only that very use - the same person at the same moment, on an approval still approved: a pass withdrawn
    * meanwhile is left as it is. Without `usedById` the moment alone tells the use: the gate's outbox gives a pass
@@ -220,7 +220,7 @@ class ShipmentReleaseRequestRepository {
 
   /**
    * Instead of giveBack, when the release the use was made for was not made because the job was released another
-   * way meanwhile (the Warehouse Concept gate: somebody else's WH release of the same record was first): the use is
+   * way meanwhile (the Warehouse gate: somebody else's WH release of the same record was first): the use is
    * taken back and the approval closed, as a release made another way closes one nobody used (closeUnused, which
    * left it alone while it was in use) - never given back to let a later release through that no manager approved.
    * Only that very use, as giveBack matches it; with its line in the job's history (`history`, of what was asked) -

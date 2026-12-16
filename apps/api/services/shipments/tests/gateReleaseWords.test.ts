@@ -3,10 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({ invoicing: {}, shipments: {}, auth: {} }));
 
-import { gateOverrideEvent, gateReleaseStop, type GatePaymentCheck } from "../../warehouseConcept/services/releasePayment";
+import { gateOverrideEvent, gateReleaseStop, type GatePaymentCheck } from "../../warehouse/services/releasePayment";
 import { overrideLine, prepaymentStop } from "../lib/prepaymentStop";
 
-// The Warehouse Concept gate words its prepayment stop as a copy of lib/prepaymentStop (services share code through
+// The Warehouse gate words its prepayment stop as a copy of lib/prepaymentStop (services share code through
 // apps/api/lib only): this holds the two to the same words - the refusal after what each stops, and the override
 // line after what each releases - for every kind of answer Invoicing gives.
 

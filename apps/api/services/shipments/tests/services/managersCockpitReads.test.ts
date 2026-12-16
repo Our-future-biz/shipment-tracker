@@ -45,7 +45,7 @@ const db = vi.hoisted(() => {
 const clients = vi.hoisted(() => ({
   auth: { usersList: vi.fn(), absencesList: vi.fn(async () => ({ absences: [] })) },
   holidays: { _internalHolidaysCzNational: vi.fn() },
-  warehouseConcept: { _internalWarehouseOperationsFacts: vi.fn(db.call("call.warehouseConcept")) },
+  warehouse: { _internalWarehouseOperationsFacts: vi.fn(db.call("call.warehouse")) },
   trucking: { _internalTruckingOperationsFacts: vi.fn(db.call("call.trucking")) },
 }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
@@ -55,7 +55,7 @@ vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: d
 vi.mock("../../repositories/shipmentTrackingEvent.repository", () => ({ shipmentTrackingEventRepository: db.repository("event", { latestPerShipment: () => new Map(), arrivedAtHub: () => new Set() }) }));
 vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmentCustomerNoticeRepository: db.repository("notice", { latestPerShipment: () => new Map() }) }));
 vi.mock("../../repositories/container.repository", () => ({ containerRepository: db.repository("container") }));
-// Read only for a job a remeasurement from Warehouse Concept still asks to check (Y4): none here.
+// Read only for a job a remeasurement from Warehouse still asks to check (Y4): none here.
 vi.mock("../../repositories/cargoItem.repository", () => ({ cargoItemRepository: db.repository("cargoItem") }));
 vi.mock("../../repositories/cargoDimension.repository", () => ({ cargoDimensionRepository: db.repository("cargoDimension") }));
 vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAttachmentRepository: db.repository("attachment") }));
@@ -176,7 +176,7 @@ const EVERY_ANSWER = [
 /** The audit line, when it is read (services/managersCockpitAudit.service). */
 const AUDIT_LINE = ["history.changesSince", "releaseOverride.listSince", "attachment.ownApprovalsSince", "documentRequest.decidedSince", "officeRequest.decidedSince", "releaseRequest.decidedSince"];
 /** The calls to the warehouse and Trucking, when they are made (services/managersCockpitHandover.service): one each. */
-const HANDOVER_CALLS = ["call.warehouseConcept", "call.trucking"];
+const HANDOVER_CALLS = ["call.warehouse", "call.trucking"];
 const callsMade = () => db.state.calls.map((c) => c.name);
 
 beforeEach(() => {
@@ -222,7 +222,7 @@ describe("one answer of Shipments → Managers, every statement of it", () => {
       expect(c.statementsDoneAtEnd).toBe(29);
     }
     // Each module is asked once, about every job read.
-    expect(clients.warehouseConcept._internalWarehouseOperationsFacts).toHaveBeenCalledWith({ shipmentIds: ["id-1", "id-2", "id-3"] });
+    expect(clients.warehouse._internalWarehouseOperationsFacts).toHaveBeenCalledWith({ shipmentIds: ["id-1", "id-2", "id-3"] });
     expect(clients.trucking._internalTruckingOperationsFacts).toHaveBeenCalledWith({ shipmentIds: ["id-1", "id-2", "id-3"] });
     // And it is a whole answer: everything was read.
     expect(c).toMatchObject({

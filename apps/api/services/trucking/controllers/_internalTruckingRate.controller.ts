@@ -6,7 +6,7 @@ import type { TruckingRateRequest, RateResponse } from "../interfaces/interfaces
 /**
  * Internal API for Sales: the rating of POST /trucking/rate, for the road part of a quote (the
  * Sales editor's road pricing) and the overnight tariff check, which call it as the quote's user.
- * The public endpoint is behind Trucking Concept's guard (encore.service.ts), Sales' own endpoints
+ * The public endpoint is behind Trucking's guard (encore.service.ts), Sales' own endpoints
  * are not: they call this one (Owl Council 3, T1). Only Sales' road pricing asks for the offered levels
  * (offeredOnly); the overnight check rates every named level, so a quote priced on a level switched off
  * since is still checked against its tariffs.

@@ -3,7 +3,7 @@ import log from "encore.dev/log";
 import { shipments } from "~encore/clients";
 
 // The warehouse's "Inform Operations" (Shipments → Warehouse in the warehouse service, a position
-// or shipment in Warehouse Concept) tells the shipment's people in its chat: the shipments service
+// or shipment in Warehouse) tells the shipment's people in its chat: the shipments service
 // posts "Cargo has been remeasured by the warehouse" as the user clicking, tagging the shipment's
 // Person in Charge and Holiday Cover, and its Sales Person when the figures differ. Each warehouse
 // service calls this inside the transaction that records when Operations were informed, so a notice
@@ -22,11 +22,11 @@ export type ComparedWith = "dimensions" | "declared";
  * The warehouse telling (the shipments service's RemeasureSource). Kept with the notice, so the
  * shipment's Alert says where the remeasured lines are: Cargo Details accepts only the Warehouse's.
  */
-export type RemeasureSource = "warehouse" | "warehouseConcept";
+export type RemeasureSource = "warehouse";
 
 /** Posts the notice; answers the e-mails tagged (empty when nobody is set to notify). */
 /**
- * `tolerance`: Warehouse Concept's own, as a share (0.05 = 5 %) - a company setting there, kept with
+ * `tolerance`: Warehouse's own, as a share (0.05 = 5 %) - a company setting there, kept with
  * the notice so the shipment's side judges the difference as the warehouse's screen did.
  */
 export async function tellOperations(shipmentId: string, remeasured: RemeasuredFigures, comparedWith: ComparedWith, source: RemeasureSource, note = "", tolerance?: number): Promise<string[]> {

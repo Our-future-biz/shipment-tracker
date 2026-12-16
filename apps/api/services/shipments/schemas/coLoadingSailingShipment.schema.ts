@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { boolean, check, index, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 
-// A shipment linked to a Co-Loading Concept sailing (its box), on the sailing's Linked shipments tab.
+// A shipment linked to a Co-Loading sailing (its box), on the sailing's Linked shipments tab.
 // A shipment is on one sailing at a time: removing it marks the row deleted, and it can then be linked
 // again, to this sailing or another.
 export const coLoadingSailingShipmentTable = pgTable(

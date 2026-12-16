@@ -13,8 +13,8 @@ vi.mock("~encore/clients", () => ({
   customers: {},
   invoicing: { openInvoiceCount, _internalPaidSupplierInvoices: async () => ({ invoiceNumbers: [] }), _internalInvoicedShipments: async () => ({ shipmentIds: [] }) },
   quotes: {},
-  warehouseConcept: {
-    _internalConceptPickupPlates: async () => ({ jobs: [] }),
+  warehouse: {
+    _internalPickupPlates: async () => ({ jobs: [] }),
     _internalJobSection: async () => ({
       remeasureRows: typeof section.data.remeasure_rows === "string" ? section.data.remeasure_rows : "",
       informOperationsSent: "",

@@ -1,4 +1,4 @@
-// A Co-Loading Concept sailing's earnings (Council Outlay 13): what its shipments sell for and
+// A Co-Loading sailing's earnings (Council Outlay 13): what its shipments sell for and
 // what they cost of their own, from each shipment's Costs Breakdown. Pure: the service reads the
 // box's shipments (Shipments) and their money (Invoicing), this puts the two together.
 //

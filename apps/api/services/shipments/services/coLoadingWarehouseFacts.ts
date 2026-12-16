@@ -1,5 +1,5 @@
 import log from "encore.dev/log";
-import { warehouseConcept } from "~encore/clients";
+import { warehouse } from "~encore/clients";
 import type { CoLoadingWarehouseState, WarehouseVgmBox } from "../interfaces/interfaces";
 import type { WarehouseFact } from "../lib/coLoadingWarehouseRule";
 
@@ -15,7 +15,7 @@ export async function warehouseFactsOf(shipmentIds: readonly string[]): Promise<
   const ids = [...new Set(shipmentIds)];
   if (ids.length === 0) return new Map();
   try {
-    const { states } = await warehouseConcept._internalWarehouseStates({ shipmentIds: ids });
+    const { states } = await warehouse._internalWarehouseStates({ shipmentIds: ids });
     return new Map(states.map((s) => [s.shipmentId, { shipmentId: s.shipmentId, ref: s.ref, box: s.box ?? null, stillAtHub: s.stillAtHub === true }]));
   } catch (err) {
     log.warn(err, "co-loading: the warehouse could not be asked about shipments before a roll or a departure");
@@ -40,7 +40,7 @@ export async function warehouseStatesOf(shipmentIds: readonly string[]): Promise
   const ids = [...new Set(shipmentIds)];
   if (ids.length === 0) return { shown: false, states: [], tolerancePct: DEFAULT_TOLERANCE_PCT };
   try {
-    const { states, tolerancePct } = await warehouseConcept._internalWarehouseStates({ shipmentIds: ids });
+    const { states, tolerancePct } = await warehouse._internalWarehouseStates({ shipmentIds: ids });
     return {
       shown: true,
       states: states.map((s) => ({
@@ -75,7 +75,7 @@ export async function warehouseStatesOf(shipmentIds: readonly string[]): Promise
  */
 export async function warehouseVgmOf(masterJobId: string): Promise<{ shown: boolean; boxes: WarehouseVgmBox[] }> {
   try {
-    const { boxes } = await warehouseConcept._internalWarehouseBoxes({ masterJobIds: [masterJobId] });
+    const { boxes } = await warehouse._internalWarehouseBoxes({ masterJobIds: [masterJobId] });
     return { shown: true, boxes: boxes.map((b) => ({ number: b.number, vgmSent: b.vgmSent, sentDiffers: b.sentDiffers, gateOutAt: b.gateOutAt })) };
   } catch (err) {
     log.warn(err, "co-loading: the warehouse's boxes of a master job could not be read; the VGM line is left out", { masterJobId });

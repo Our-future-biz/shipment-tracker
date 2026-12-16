@@ -195,7 +195,7 @@ export interface ShipmentItem extends ShipmentStep6Fields {
   masterJobMczNumber: string | null;
   /** What happened last ("Arrived 20.10.2026 · Warehouse"); "" when nothing has yet. */
   lastEvent: string;
-  /** On the Shipments list only: the Co-Loading Concept sailing the job is on ("WEEK 51", "MSC Anna 445W"); null when on none. */
+  /** On the Shipments list only: the Co-Loading sailing the job is on ("WEEK 51", "MSC Anna 445W"); null when on none. */
   sailing?: { id: string; serviceId: string; name: string } | null;
   /**
    * The parties' sanctions screening (Test Council S2-Q2), on the list of the shipments on no sailing only (`sailing`
@@ -789,11 +789,11 @@ export interface RemeasureInformedItem {
   informedBy: string;
   shipment: RemeasureFigures;
   remeasured: RemeasureFigures;
-  /** "dimensions": the shipment's cargo dimension lines (Shipments → Warehouse); "declared": its Pcs, weight and volume (Warehouse Concept). */
+  /** "dimensions": the shipment's cargo dimension lines (Shipments → Warehouse); "declared": its Pcs, weight and volume (Warehouse). */
   comparedWith: string;
   /**
    * Which warehouse informed: the Warehouse, whose remeasured lines Cargo Details shows and accepts,
-   * or Warehouse Concept, whose lines stay in Warehouse Concept.
+   * or Warehouse, whose lines stay in Warehouse.
    */
   source: RemeasureSource;
   verdict: "differs" | "matches" | "unknown";
@@ -810,8 +810,8 @@ export interface RemeasureInformedItem {
   nowMatches: boolean;
 }
 
-/** The warehouse a remeasurement comes from: the Warehouse, or the Warehouse Concept prototype. */
-export type RemeasureSource = "warehouse" | "warehouseConcept";
+/** The warehouse a remeasurement comes from: the Warehouse, or the Warehouse prototype. */
+export type RemeasureSource = "warehouse";
 
 /** The warehouse's "Cargo has been remeasured" notice, as posted to a shipment's chat. */
 export interface RemeasureNoticeResult {
@@ -2351,7 +2351,7 @@ export interface AbsenceCoverResult {
 
 // ─── end of builder A's block ───
 
-/** A Co-Loading Concept service, as its tile and its page show it (lib/coLoadingService). */
+/** A Co-Loading service, as its tile and its page show it (lib/coLoadingService). */
 export interface CoLoadingServiceItem {
   id: string;
   name: string;
@@ -2430,7 +2430,7 @@ export interface ServiceTrend {
   notSailed: number;
 }
 
-/** The company's Co-Loading Concept settings. */
+/** The company's Co-Loading settings. */
 export interface CoLoadingSettings {
   /** The share of a box's inside volume planned with, in whole percent. */
   planningVolumePct: number;
@@ -2501,7 +2501,7 @@ export interface SailingMasterJob {
     availableAtHub: string | null;
     /**
      * The export boxes the warehouse made from it, with the VGM as sent there (Test Council S5-Q4 (b)): only on an export
-     * sailing's Master Job, for a company working in Warehouse Concept (or a caller who sees the concept modules); left
+     * sailing's Master Job, for any company; left
      * out otherwise, and when the warehouse did not answer.
      */
     vgm?: { boxes: WarehouseVgmBox[] };
@@ -2544,7 +2544,7 @@ export interface SailingLog {
   history: SailingHistoryEntry[];
 }
 
-/** A Co-Loading Concept service's sailing, as its page lists it (lib/coLoadingSailing). */
+/** A Co-Loading service's sailing, as its page lists it (lib/coLoadingSailing). */
 export interface CoLoadingSailingItem {
   id: string;
   serviceId: string;
@@ -2614,7 +2614,7 @@ export interface ShipmentSailingItem extends CoLoadingSailingItem {
   serviceClosed?: boolean;
 }
 
-/** A shipment's place in Co-Loading Concept, for its own page (Council Outlay 14, A1). No money. */
+/** A shipment's place in Co-Loading, for its own page (Council Outlay 14, A1). No money. */
 export interface ShipmentSailing {
   /** The sailing it is on; null when it is on none. */
   on: ShipmentSailingItem | null;
@@ -2722,7 +2722,7 @@ export interface SailingDeparture {
   cancelledOnMasterJob?: string[];
 }
 
-/** One thing of Co-Loading Concept the main search found: a service, or a sailing. */
+/** One thing of Co-Loading the main search found: a service, or a sailing. */
 export interface SearchCoLoadingItem {
   /** "service" | "sailing" */
   kind: string;
@@ -2909,7 +2909,7 @@ export interface BoxUtilizationRow {
   warehouse?: CoLoadingWarehouseState | null;
 }
 
-/** Where a shipment's cargo stands in our own warehouse, as Co-Loading reads it (warehouseConcept services/warehouseState). */
+/** Where a shipment's cargo stands in our own warehouse, as Co-Loading reads it (warehouse services/warehouseState). */
 export interface CoLoadingWarehouseState {
   shipmentId: string;
   /** expected | at_gate | received | ready (for pick-up) | short | released */
@@ -2955,7 +2955,7 @@ export interface WarehouseVgmBox {
   gateOutAt: string | null;
 }
 
-/** How full a Co-Loading Concept sailing's box is (lib/boxUtilization). */
+/** How full a Co-Loading sailing's box is (lib/boxUtilization). */
 export interface BoxUtilization {
   /** The sailing's container type: "40' HC". */
   containerType: string;
@@ -2987,8 +2987,8 @@ export interface BoxUtilization {
   notCounted: number;
   rows: BoxUtilizationRow[];
   /**
-   * On the sailing's own utilization read only: whether the Warehouse column is shown - the company works in Warehouse
-   * Concept, or the caller sees the concept modules - false also when the warehouse did not answer (Owl Council 2, T14).
+   * On the sailing's own utilization read only: whether the Warehouse column is shown - false when the warehouse did not
+   * answer (Owl Council 2, T14).
    * Each row's `warehouse` is set while it is true.
    */
   warehouseShown?: boolean;
@@ -3051,7 +3051,7 @@ export interface EarningsRow {
   inMasterJob: boolean;
 }
 
-/** A Co-Loading Concept sailing's earnings (lib/coLoadingEarnings). Managers only. */
+/** A Co-Loading sailing's earnings (lib/coLoadingEarnings). Managers only. */
 export interface SailingEarnings {
   /** False when the shipments' money could not be read at all. */
   moneyKnown: boolean;
@@ -3362,7 +3362,7 @@ export interface SailingProfit {
   provisional: boolean;
 }
 
-/** Who set a shipment's customs status to Customs Cleared/Released, for Warehouse Concept's customs follow (Owl Council 2, C3). */
+/** Who set a shipment's customs status to Customs Cleared/Released, for Warehouse's customs follow (Owl Council 2, C3). */
 export interface CustomsClearedBy {
   /** Their name; "" when its history does not say. */
   name: string;

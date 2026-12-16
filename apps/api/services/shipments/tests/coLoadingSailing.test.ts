@@ -7,7 +7,7 @@ const ONE_BOX = { containerCount: 1, cutoffDate: null, departureDate: null };
 // The day the rules are judged on: every date below is read against it, never against the clock.
 const TODAY = "2026-11-23";
 
-describe("a Co-Loading Concept sailing", () => {
+describe("a Co-Loading sailing", () => {
   it("is saved trimmed, with its vessel and voyage", () => {
     expect(checkSailingInput({ vessel: "  MSC   Anna ", voyage: " 445W ", ...PORTS, pol: " Shanghai (CNSHA) " }, TODAY)).toEqual({
       values: { vessel: "MSC Anna", voyage: "445W", ...PORTS, ...ONE_BOX },

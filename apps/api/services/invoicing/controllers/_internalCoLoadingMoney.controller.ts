@@ -10,7 +10,7 @@ interface CoLoadingMoneyRequest {
 }
 
 /**
- * Internal API of the shipments service (Co-Loading Concept → a sailing's Earnings): each shipment's
+ * Internal API of the shipments service (Co-Loading → a sailing's Earnings): each shipment's
  * selling, inland delivery and other costs from its Costs Breakdown, and its own freight and
  * master-job lines apart - one call for the whole sailing. Read only: it fixes no rate. Company
  * from the caller's auth.
@@ -28,7 +28,7 @@ interface CoLoadingMasterJobLinesRequest {
 }
 
 /**
- * Internal API of the shipments service (Co-Loading Concept → a sailing's Earnings and the month-end
+ * Internal API of the shipments service (Co-Loading → a sailing's Earnings and the month-end
  * accrual list, Test Council S2-01): what each sailing's Master Job carries for its box - its own cost
  * lines, by the box cost they stand for and whether their supplier invoice is in. Read only. Company
  * from the caller's auth: another company's Master Job has no lines.

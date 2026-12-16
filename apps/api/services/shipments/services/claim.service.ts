@@ -519,7 +519,7 @@ class ClaimService {
   }
 
   /**
-   * Of these shipments, those with a claim still open, of either kind (Warehouse Concept's retention, Review 5 M3: a
+   * Of these shipments, those with a claim still open, of either kind (Warehouse's retention, Review 5 M3: a
    * driver's evidence is erased for every shipment not returned here). Ids that are no ids are left out.
    */
   async shipmentsWithOpenClaims(companyId: string, shipmentIds: readonly string[]): Promise<string[]> {

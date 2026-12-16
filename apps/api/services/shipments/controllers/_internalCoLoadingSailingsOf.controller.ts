@@ -13,7 +13,7 @@ interface SailingsOfResponse {
 }
 
 /**
- * Internal API of Warehouse Concept (Owl Council 2, T14): the Co-Loading sailing each shipment is
+ * Internal API of Warehouse (Owl Council 2, T14): the Co-Loading sailing each shipment is
  * linked to, so a warehouse container shows the sailing its houses are booked on. READ ONLY.
  */
 export const _internalCoLoadingSailingsOf = api(

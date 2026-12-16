@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("~encore/clients", () => ({ auth: {}, customers: {}, invoicing: {}, quotes: {}, trucking: {}, warehouseConcept: {} }));
+vi.mock("~encore/clients", () => ({ auth: {}, customers: {}, invoicing: {}, quotes: {}, trucking: {}, warehouse: {} }));
 
 import { db } from "../../db/db";
 import { shipmentPushOutboxRepository } from "../../repositories/shipmentPushOutbox.repository";

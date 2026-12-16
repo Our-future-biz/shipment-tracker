@@ -25,7 +25,7 @@ interface WarehouseDayTakeBackResponse {
   typed?: boolean;
 }
 
-// Internal only (Warehouse Concept's shipment outbox, Test Council S3-04): a stamp voided at the gate takes
+// Internal only (Warehouse's shipment outbox, Test Council S3-04): a stamp voided at the gate takes
 // back the day it wrote to the shipment - only that day, only while the shipment still holds it. Company and
 // user (the manager who voided) from the caller's auth.
 export const _internalWarehouseDayTakeBack = api(

@@ -10,13 +10,12 @@ import {
   dimensionFigures,
   dimensionFiguresFilled,
   informedCharge,
-  informedSource,
   informedTolerance,
   remeasureNotice,
   remeasureVerdict,
   shipmentFiguresFor,
   toleranceOf,
-  withinConceptTolerance,
+  withinTolerance,
 } from "../lib/remeasureNotice";
 
 const users = [
@@ -114,7 +113,7 @@ describe("how the remeasured figures stand to the shipment's", () => {
   it("is unknown when no figure is known on both sides and nothing new changes the charge", () => {
     expect(remeasureVerdict(declared, { colli: 0, weightKg: 0, volumeCbm: 0 })).toBe("unknown");
     // A Full Load charged per container, the shipment with no figures at all.
-    expect(remeasureVerdict({ colli: 0, weightKg: 0, volumeCbm: 0 }, found, "warehouse", "container")).toBe("unknown");
+    expect(remeasureVerdict({ colli: 0, weightKg: 0, volumeCbm: 0 }, found, "container")).toBe("unknown");
   });
 
   // Mock test council Y9: CZ job of 5 pcs and 1,000 kg with no volume; the warehouse measured 4.8 m³.
@@ -123,34 +122,34 @@ describe("how the remeasured figures stand to the shipment's", () => {
     const re = { colli: 5, weightKg: 1000, volumeCbm: 4.8 };
 
     it("differs when it changes W/M (1.000 → 4.800) - an Alert - and says what it adds", () => {
-      expect(remeasureVerdict(ship, re, "warehouse", "wm")).toBe("differs");
+      expect(remeasureVerdict(ship, re, "wm")).toBe("differs");
       expect(differenceText(ship, re)).toBe("volume +4.800 CBM");
-      expect(remeasureNotice({}, [], ship, re, "", "warehouse", "wm").message).toContain("Difference: volume +4.800 CBM");
+      expect(remeasureNotice({}, [], ship, re, "", "wm").message).toContain("Difference: volume +4.800 CBM");
     });
 
     it("differs on an air job when it changes the chargeable weight, and matches when the gross weight still rules", () => {
       // 4.8 m³ is 800 kg volumetric: 1,000 kg stays chargeable.
-      expect(remeasureVerdict(ship, re, "warehouse", "air")).toBe("matches");
-      expect(remeasureNotice({}, [], ship, re, "", "warehouse", "air").message).toContain("New: volume +4.800 CBM - the shipment values had none; the charge stays the same.");
-      expect(remeasureVerdict(ship, { ...re, volumeCbm: 7.2 }, "warehouse", "air")).toBe("differs");
+      expect(remeasureVerdict(ship, re, "air")).toBe("matches");
+      expect(remeasureNotice({}, [], ship, re, "", "air").message).toContain("New: volume +4.800 CBM - the shipment values had none; the charge stays the same.");
+      expect(remeasureVerdict(ship, { ...re, volumeCbm: 7.2 }, "air")).toBe("differs");
     });
 
     it("is no difference on a Full Load charged per container, and either charge counts when the job's is not known", () => {
-      expect(remeasureVerdict(ship, re, "warehouse", "container")).toBe("matches");
+      expect(remeasureVerdict(ship, re, "container")).toBe("matches");
       expect(remeasureVerdict(ship, re)).toBe("differs");
       expect(chargeChanged(ship, { ...re, volumeCbm: 0.5 })).toBe(false);
     });
 
     it("differs on a shipment with no figures at all, whatever it is charged by", () => {
       const none = { colli: 0, weightKg: 0, volumeCbm: 0 };
-      expect(remeasureVerdict(none, found, "warehouse", "wm")).toBe("differs");
-      expect(remeasureVerdict(none, found, "warehouse", "air")).toBe("differs");
+      expect(remeasureVerdict(none, found, "wm")).toBe("differs");
+      expect(remeasureVerdict(none, found, "air")).toBe("differs");
       expect(remeasureVerdict(none, found)).toBe("differs");
     });
 
-    it("from Warehouse Concept, counts when it moves the charge by more than the tolerance", () => {
-      expect(remeasureVerdict(ship, re, "warehouseConcept", "wm")).toBe("differs");
-      expect(remeasureVerdict(ship, { ...re, volumeCbm: 1.04 }, "warehouseConcept", "wm")).toBe("matches");
+    it("from Warehouse, counts when it moves the charge by more than the tolerance", () => {
+      expect(remeasureVerdict(ship, re, "wm")).toBe("differs");
+      expect(remeasureVerdict(ship, { ...re, volumeCbm: 1.04 }, "wm")).toBe("matches");
     });
   });
 
@@ -210,16 +209,14 @@ describe("the shipment's figures a remeasurement on Shipments → Warehouse is c
   });
 });
 
-// Council finding L6: Warehouse Concept's tolerance - any piece, more than 5 % on weight, volume or W/M.
-describe("a remeasurement from Warehouse Concept", () => {
+// Council finding L6: Warehouse's tolerance - any piece, more than 5 % on weight, volume or W/M.
+describe("a remeasurement from Warehouse", () => {
   const ours = { colli: 10, weightKg: 1000, volumeCbm: 2 };
 
   it("within its tolerance matches - only the chat message - and the message says so", () => {
-    expect(withinConceptTolerance(ours, { colli: 10, weightKg: 1050, volumeCbm: 1.9 })).toBe(true);
-    expect(remeasureVerdict(ours, { colli: 10, weightKg: 1040, volumeCbm: 2.05 }, "warehouseConcept")).toBe("matches");
-    // The Warehouse's own remeasurement has no tolerance.
-    expect(remeasureVerdict(ours, { colli: 10, weightKg: 1040, volumeCbm: 2.05 })).toBe("differs");
-    const message = remeasureNotice({}, [], ours, { colli: 10, weightKg: 1040, volumeCbm: 2 }, "", "warehouseConcept").message;
+    expect(withinTolerance(ours, { colli: 10, weightKg: 1050, volumeCbm: 1.9 })).toBe(true);
+    expect(remeasureVerdict(ours, { colli: 10, weightKg: 1040, volumeCbm: 2.05 })).toBe("matches");
+    const message = remeasureNotice({}, [], ours, { colli: 10, weightKg: 1040, volumeCbm: 2 }, "").message;
     expect(message).toContain("Difference: weight +40.0 kg - within the 5 % tolerance.");
   });
 
@@ -227,24 +224,22 @@ describe("a remeasurement from Warehouse Concept", () => {
   // and is kept on the history entry, so an older entry is judged by the tolerance of its day.
   it("is judged by the tolerance the warehouse informed with", () => {
     const four = { colli: 10, weightKg: 1040, volumeCbm: 2 };
-    expect(remeasureVerdict(ours, four, "warehouseConcept", undefined, 0.03)).toBe("differs");
-    expect(remeasureVerdict(ours, four, "warehouseConcept", undefined, 0.1)).toBe("matches");
-    expect(withinConceptTolerance(ours, four, 0.03)).toBe(false);
+    expect(remeasureVerdict(ours, four, undefined, 0.03)).toBe("differs");
+    expect(remeasureVerdict(ours, four, undefined, 0.1)).toBe("matches");
+    expect(withinTolerance(ours, four, 0.03)).toBe(false);
     // A figure only the remeasurement has, moving the charge by 4 %: a difference at 3 %.
     const noVolume = { colli: 10, weightKg: 1000, volumeCbm: 0 };
-    expect(chargeChanged(noVolume, { colli: 10, weightKg: 1000, volumeCbm: 1.04 }, "wm", "warehouseConcept", 0.03)).toBe(true);
-    expect(chargeChanged(noVolume, { colli: 10, weightKg: 1000, volumeCbm: 1.04 }, "wm", "warehouseConcept")).toBe(false);
+    expect(chargeChanged(noVolume, { colli: 10, weightKg: 1000, volumeCbm: 1.04 }, "wm", 0.03)).toBe(true);
+    expect(chargeChanged(noVolume, { colli: 10, weightKg: 1000, volumeCbm: 1.04 }, "wm")).toBe(false);
     // The message names the tolerance it was judged by.
-    expect(remeasureNotice({}, [], ours, four, "", "warehouseConcept", undefined, 0.075).message).toContain("within the 7.5 % tolerance.");
-    expect(remeasureNotice({}, [], ours, four, "", "warehouseConcept", undefined, 0.03).message).toContain("Difference: weight +40.0 kg");
-    expect(remeasureNotice({}, [], ours, four, "", "warehouseConcept", undefined, 0.03).message).not.toContain("tolerance");
-    // The Warehouse's own remeasurement has none, whatever is passed.
-    expect(remeasureVerdict(ours, four, "warehouse", undefined, 0.5)).toBe("differs");
+    expect(remeasureNotice({}, [], ours, four, "", undefined, 0.075).message).toContain("within the 7.5 % tolerance.");
+    expect(remeasureNotice({}, [], ours, four, "", undefined, 0.03).message).toContain("Difference: weight +40.0 kg");
+    expect(remeasureNotice({}, [], ours, four, "", undefined, 0.03).message).not.toContain("tolerance");
   });
 
   it("reads the tolerance kept on an Inform Operations' entry; the 5 % for one written before it was kept", () => {
-    expect(informedTolerance(JSON.stringify({ source: "warehouseConcept", tolerance: 0.03 }))).toBe(0.03);
-    expect(informedTolerance(JSON.stringify({ source: "warehouseConcept" }))).toBe(0.05);
+    expect(informedTolerance(JSON.stringify({ source: "warehouse", tolerance: 0.03 }))).toBe(0.03);
+    expect(informedTolerance(JSON.stringify({ source: "warehouse" }))).toBe(0.05);
     expect(informedTolerance(JSON.stringify({ tolerance: "0.03" }))).toBe(0.05);
     expect(informedTolerance(JSON.stringify({ tolerance: 3 }))).toBe(0.05);
     expect(informedTolerance("nonsense")).toBe(0.05);
@@ -253,15 +248,10 @@ describe("a remeasurement from Warehouse Concept", () => {
   });
 
   it("differs on any piece, or more than 5 % on weight, volume or W/M", () => {
-    expect(remeasureVerdict(ours, { ...ours, colli: 11 }, "warehouseConcept")).toBe("differs");
-    expect(remeasureVerdict(ours, { ...ours, weightKg: 1051 }, "warehouseConcept")).toBe("differs");
-    expect(remeasureVerdict(ours, { ...ours, volumeCbm: 1.89 }, "warehouseConcept")).toBe("differs");
-    expect(remeasureVerdict({ colli: 1, weightKg: 3800, volumeCbm: 3.9 }, { colli: 1, weightKg: 3950, volumeCbm: 4.09 }, "warehouseConcept")).toBe("matches");
+    expect(remeasureVerdict(ours, { ...ours, colli: 11 })).toBe("differs");
+    expect(remeasureVerdict(ours, { ...ours, weightKg: 1051 })).toBe("differs");
+    expect(remeasureVerdict(ours, { ...ours, volumeCbm: 1.89 })).toBe("differs");
+    expect(remeasureVerdict({ colli: 1, weightKg: 3800, volumeCbm: 3.9 }, { colli: 1, weightKg: 3950, volumeCbm: 4.09 })).toBe("matches");
   });
 
-  it("reads where an Inform Operations came from, the Warehouse for an old record", () => {
-    expect(informedSource(JSON.stringify({ source: "warehouseConcept" }))).toBe("warehouseConcept");
-    expect(informedSource(JSON.stringify({ colli: 1 }))).toBe("warehouse");
-    expect(informedSource("nonsense")).toBe("warehouse");
-  });
 });

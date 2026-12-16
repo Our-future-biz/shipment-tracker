@@ -1,5 +1,5 @@
 // What a container takes, by the container types quotes, shipments and Co-Loading sailings use:
-// its volume and the weight of the cargo. One table for the fill of a box (Co-Loading Concept →
+// its volume and the weight of the cargo. One table for the fill of a box (Co-Loading →
 // Box utilization, Council Outlay 12).
 //
 // Volume: the inside volume, worked out from the inside sizes the Loading Planner holds

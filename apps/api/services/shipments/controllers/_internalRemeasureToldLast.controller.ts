@@ -5,7 +5,7 @@ import type { RemeasureFigures, RemeasureSource } from "../interfaces/interfaces
 
 interface RemeasureToldLastRequest {
   shipmentId: string;
-  /** Which warehouse informed: "warehouse" (Shipments → Warehouse) or "warehouseConcept". */
+  /** Which warehouse informed: always "warehouse". */
   source: RemeasureSource;
 }
 
@@ -16,7 +16,7 @@ interface RemeasureToldLastResponse {
 
 /**
  * Internal API of the warehouse services: what the shipment declared when the warehouse last informed Operations of
- * a remeasurement - Warehouse Concept's proof sheet prints it as "Declared as told" (Test Council S4-09), read with
+ * a remeasurement - Warehouse's proof sheet prints it as "Declared as told" (Test Council S4-09), read with
  * the position's section on the server rather than by the browser from the Alerts tab's list.
  */
 export const _internalRemeasureToldLast = api(

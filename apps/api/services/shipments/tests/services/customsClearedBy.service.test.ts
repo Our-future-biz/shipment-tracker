@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// The name behind a shipment's "cleared" for Warehouse Concept's customs follow (Owl Council 2, C3), against stand-ins for
+// The name behind a shipment's "cleared" for Warehouse's customs follow (Owl Council 2, C3), against stand-ins for
 // its history and the company's users: the newest change of its customs status, and only when that change set it to
 // cleared - a clearance changed since is none.
 const history = vi.hoisted(() => ({ latestByShipmentIds: vi.fn() }));

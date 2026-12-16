@@ -1,4 +1,4 @@
-// A Co-Loading Concept service's sailings: the vessel a service's cargo goes on, made with "Create new
+// A Co-Loading service's sailings: the vessel a service's cargo goes on, made with "Create new
 // sailing" on the service's page. For an import whose vessel is not known yet, the Vessel is the week
 // it sails ("WEEK 44"), and then the Voyage may be left out. Pure, so it is tested without the database.
 

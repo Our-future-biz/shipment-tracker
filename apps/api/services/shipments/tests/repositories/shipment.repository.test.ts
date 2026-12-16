@@ -622,7 +622,7 @@ describe("the list's Trade Direction filter", () => {
 });
 
 describe("the list's Service Name filter", () => {
-  // A Co-Loading Concept service's shipments: the stored Service Name trimmed as JavaScript's trim() trims it, in any case.
+  // A Co-Loading service's shipments: the stored Service Name trimmed as JavaScript's trim() trims it, in any case.
   const SERVICE_NAME = `lower(btrim("shipment"."service_name", $1)) = $2`;
   const TRIMMED = " \t\n\r ";
 
@@ -636,7 +636,7 @@ describe("the list's Service Name filter", () => {
   });
 });
 
-describe("the list's Co-Loading Concept sailing filter", () => {
+describe("the list's Co-Loading sailing filter", () => {
   const SAILING = "0b7c2e1a-1111-4111-8111-111111111111";
   const ON_A_SAILING =
     'EXISTS (SELECT 1 FROM "co_loading_sailing_shipment" WHERE "co_loading_sailing_shipment"."shipment_id" = "shipment"."id" AND "co_loading_sailing_shipment"."company_id" = "shipment"."company_id" AND "co_loading_sailing_shipment"."deleted_at" IS NULL';

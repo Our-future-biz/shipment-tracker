@@ -2,7 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "../db/db";
 import { coLoadingSettingTable as t, type CoLoadingSettingRecord } from "../schemas/coLoadingSetting.schema";
 
-// The one Co-Loading Concept settings row of a company. Every statement names the company.
+// The one Co-Loading settings row of a company. Every statement names the company.
 export const coLoadingSettingRepository = {
   async get(companyId: string): Promise<CoLoadingSettingRecord | null> {
     const [row] = await db.select().from(t).where(eq(t.companyId, companyId)).limit(1);

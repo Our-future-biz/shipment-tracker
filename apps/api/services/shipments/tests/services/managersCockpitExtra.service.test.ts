@@ -25,7 +25,7 @@ vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 
 import { businessInstant } from "../../../../lib/businessDate";
 import type { ExtraJob } from "../../lib/managersCockpitExtra";
-import { EXTRA_PARTS, extraSignals, jobChargeOf, remeasureSource } from "../../services/managersCockpitExtra.service";
+import { EXTRA_PARTS, extraSignals, jobChargeOf } from "../../services/managersCockpitExtra.service";
 
 // The reads behind Shipments → Managers' step 2 signals, against stand-ins for the repositories:
 // that each part is asked once for all the jobs, that every job gets its own facts, and that a
@@ -189,7 +189,7 @@ describe("the reads of the cockpit's step 2 signals", () => {
       "Customs Office change waiting for approval since 13.11. 11:00",
       "Status unchanged since 02.11.",
     ]);
-    expect(texts(out.byJob.get("c"))).toEqual(["Import Instructions from the customer not answered since 13.11. 14:00", "Remeasurement differs, not accepted since 16.11. 10:00"]);
+    expect(texts(out.byJob.get("c"))).toEqual(["Import Instructions from the customer not answered since 13.11. 14:00", "Remeasured in Warehouse: check Cargo Details by hand · informed 16.11. 10:00"]);
     expect(texts(out.byJob.get("d"))).toEqual(["Under Customs Clearance since 10.11."]);
     for (const signals of out.byJob.values()) {
       for (const s of signals) expect(s).toMatchObject({ kind: expect.any(String), area: expect.any(String), rank: expect.any(Number), urgent: expect.any(Boolean) });
@@ -236,7 +236,7 @@ describe("the reads of the cockpit's step 2 signals", () => {
     );
     const out = await extraSignals([job("same"), job("other")], CTX);
     expect(out.byJob.get("same")).toBeUndefined();
-    expect(texts(out.byJob.get("other"))).toEqual(["Remeasurement differs, not accepted since 13.11. 10:00"]);
+    expect(texts(out.byJob.get("other"))).toEqual(["Remeasured in Warehouse: check Cargo Details by hand · informed 13.11. 10:00"]);
   });
 
   // A Sea Full Load job with no volume typed, the warehouse measured 20 m³: charged per container,
@@ -262,9 +262,9 @@ describe("the reads of the cockpit's step 2 signals", () => {
       CTX,
     );
     expect(out.byJob.get("full")).toBeUndefined();
-    expect(texts(out.byJob.get("lcl"))).toEqual(["Remeasurement differs, not accepted since 13.11. 10:00"]);
-    expect(texts(out.byJob.get("kept"))).toEqual(["Remeasurement differs, not accepted since 13.11. 10:00"]);
-    expect(texts(out.byJob.get("unread"))).toEqual(["Remeasurement differs, not accepted since 13.11. 10:00"]);
+    expect(texts(out.byJob.get("lcl"))).toEqual(["Remeasured in Warehouse: check Cargo Details by hand · informed 13.11. 10:00"]);
+    expect(texts(out.byJob.get("kept"))).toEqual(["Remeasured in Warehouse: check Cargo Details by hand · informed 13.11. 10:00"]);
+    expect(texts(out.byJob.get("unread"))).toEqual(["Remeasured in Warehouse: check Cargo Details by hand · informed 13.11. 10:00"]);
   });
 
   it("jobChargeOf: the job's charge only when the row carries its Load Type", () => {
@@ -275,14 +275,14 @@ describe("the reads of the cockpit's step 2 signals", () => {
     expect(jobChargeOf({ freightMode: "Sea Freight" })).toBeUndefined();
   });
 
-  describe("a remeasurement from Warehouse Concept (X4, Y4)", () => {
-    const concept = (weightKg: number) => JSON.stringify({ colli: 10, weightKg, volumeCbm: 5, comparedWith: "declared", source: "warehouseConcept" });
+  describe("a remeasurement from Warehouse (X4, Y4)", () => {
+    const fromWarehouse = (weightKg: number) => JSON.stringify({ colli: 10, weightKg, volumeCbm: 5, comparedWith: "declared", source: "warehouse" });
     const old = JSON.stringify({ colli: 10, weightKg: 1000, volumeCbm: 5 });
-    const WARNING = { rank: 38, text: "Remeasured in Warehouse Concept: check Cargo Details by hand · informed 16.11. 10:00", urgent: false, area: "details", kind: "remeasurement" };
+    const WARNING = { rank: 38, text: "Remeasured in Warehouse: check Cargo Details by hand · informed 16.11. 10:00", urgent: false, area: "details", kind: "remeasurement" };
     const stored = { pcs: "10", totalWeightTons: "1.0000", totalVolumeCbm: "5.0000" };
     // 10 pieces of 120 kg, 100 × 100 × 50 cm: 1,200 kg and 5 m³ - what the warehouse remeasured.
     const line = (shipmentId: string, over = {}) => ({ shipmentId, pieces: "10", lengthCm: "100", widthCm: "100", heightCm: "50", weightPerPcKg: "120", volumePerPcM3: "", ...over });
-    const informedOn = (ids: string[], wall = "2026-11-16 10:00", newValue = concept(1200)) => ids.map((id) => change(id, "remeasureInformed", wall, { oldValue: old, newValue }));
+    const informedOn = (ids: string[], wall = "2026-11-16 10:00", newValue = fromWarehouse(1200)) => ids.map((id) => change(id, "remeasureInformed", wall, { oldValue: old, newValue }));
 
     beforeEach(() => {
       attachments.reviewFactsByShipmentIds.mockResolvedValue(["a", "b", "c", "d", "e"].flatMap(verified));
@@ -309,24 +309,19 @@ describe("the reads of the cockpit's step 2 signals", () => {
       expect(out.byJob.get("b")).toBeUndefined();
       // The lines say the same: nothing left to check, no week to wait.
       expect(out.byJob.get("c")).toBeUndefined();
-      // The stored Pcs no longer ends it: the lines show 8 pieces, Warehouse Concept counted 10.
+      // The stored Pcs no longer ends it: the lines show 8 pieces, Warehouse counted 10.
       expect(out.byJob.get("d")).toEqual([WARNING]);
       // The row read without the figures and no lines: not known to match, the warning stands.
       expect(out.byJob.get("e")).toEqual([WARNING]);
       expect(out.notKnown).toEqual([]);
-      expect(remeasureSource(concept(1))).toBe("warehouseConcept");
-      expect(remeasureSource(old)).toBe("warehouse");
-      expect(remeasureSource("{")).toBe("warehouse");
     });
 
-    it("reads the Cargo Details rows only of the jobs whose latest remeasurement is Warehouse Concept's, differs, is not accepted and is younger than a week", async () => {
+    it("reads the Cargo Details rows only of the jobs whose latest remeasurement is Warehouse's, differs, is not accepted and is younger than a week", async () => {
       audit.latestByShipmentIds.mockImplementation(
         history([
           ...informedOn(["a"]),
-          // The Warehouse's own: its Accept takes the lines.
-          change("b", "remeasureInformed", "2026-11-16 10:00", { oldValue: old, newValue: JSON.stringify({ colli: 10, weightKg: 1200, volumeCbm: 5, comparedWith: "dimensions" }) }),
-          // Within Warehouse Concept's 5 % tolerance: no warning to end.
-          ...informedOn(["c"], "2026-11-16 10:00", concept(1030)),
+          // Within Warehouse's 5 % tolerance: no warning to end.
+          ...informedOn(["c"], "2026-11-16 10:00", fromWarehouse(1030)),
           // Accepted since.
           ...informedOn(["d"]),
           change("d", "remeasurementAccepted", "2026-11-17 09:00"),
@@ -334,7 +329,7 @@ describe("the reads of the cockpit's step 2 signals", () => {
           ...informedOn(["e"], "2026-11-10 10:00"),
         ]),
       );
-      const out = await extraSignals([job("a"), job("b"), job("c"), job("d"), job("e"), job("f")], CTX);
+      const out = await extraSignals([job("a"), job("c"), job("d"), job("e"), job("f")], CTX);
       expect(containers.listByShipmentIds).toHaveBeenCalledExactlyOnceWith(["a"], COMPANY);
       expect(cargoItems.listByShipmentIds).toHaveBeenCalledExactlyOnceWith(["a"], COMPANY);
       expect(dimensions.listByShipmentIds).toHaveBeenCalledExactlyOnceWith(["a"], COMPANY);

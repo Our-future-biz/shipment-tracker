@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 const states = vi.hoisted(() => vi.fn());
-vi.mock("~encore/clients", () => ({ warehouseConcept: { _internalWarehouseStates: states } }));
+vi.mock("~encore/clients", () => ({ warehouse: { _internalWarehouseStates: states } }));
 vi.mock("../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async (companyID: string) => ({ userID: "u-system", companyID, role: "user" }) }));
 
 import { customerWarehouseWord, pickupReadyOf } from "../services/pickupReadyOf";

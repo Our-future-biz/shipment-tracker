@@ -13,7 +13,7 @@ interface OpenClaimsResponse {
   shipmentIds: string[];
 }
 
-// Internal API of Warehouse Concept's retention (Review 5, M3): which of these shipments have a claim
+// Internal API of Warehouse's retention (Review 5, M3): which of these shipments have a claim
 // still open. The warehouse erases a driver's name, ID characters and signature 12 months after the WH
 // release - not while a claim on the job may still need who took the cargo. READ ONLY. The company is
 // the caller's.

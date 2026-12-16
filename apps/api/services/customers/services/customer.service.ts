@@ -94,7 +94,7 @@ export function firstContact(contact: NewCustomerContact): Omit<NewContactRecord
 // trucking). After the write and outside its transaction; for an edit a publish that fails fails the
 // request, so the user sees it and can save again. Subscribers are idempotent, so every edit is sent.
 // Lost events are repaired by the superadmin …/links/normalize backfills (shipments, quotes, sales,
-// trucking, warehouse-concept).
+// trucking, warehouse).
 async function announce(companyId: string, row: CustomerRecord, deleted: boolean): Promise<void> {
   await customerChanged.publish({ companyId, customerId: row.id, companyName: row.companyName, label: row.label, deleted });
 }

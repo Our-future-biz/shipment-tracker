@@ -270,7 +270,7 @@ describe("reading What we owe", () => {
       customerGet.mockResolvedValue({ customer: { companyName: "Bravo Trans", roles: ["haulier"], supplierTerms: { paymentDays: 30 } } });
     });
 
-    it("brings its approved Trucking invoices not yet paid, apart and with VAT, for a superadmin (who sees the Trucking Concept)", async () => {
+    it("brings its approved Trucking invoices not yet paid, apart and with VAT, for a superadmin (who sees the Trucking)", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(new Date("2026-11-04T09:00:00Z"));
       unpaidInvoices.mockResolvedValue({ invoices: [unpaid(), unpaid({ id: "old", paymentTracked: false, totalGross: 50 })], truncated: false });

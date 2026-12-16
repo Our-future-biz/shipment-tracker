@@ -3,7 +3,7 @@ import { check, jsonb, numeric, pgTable, text, timestamp, uniqueIndex, uuid, int
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import type { CoLoadingDirection, CoLoadingMode } from "../lib/coLoadingService";
 
-// A Co-Loading Concept service (lib/coLoadingService): one lane customer service consolidates on, shown as
+// A Co-Loading service (lib/coLoadingService): one lane customer service consolidates on, shown as
 // a tile in the module. Shipments are added to it from the Shipments module later. A manager may close
 // it (closed_at) and reopen it.
 export const coLoadingServiceTable = pgTable(

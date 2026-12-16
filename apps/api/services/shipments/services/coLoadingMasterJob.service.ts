@@ -64,7 +64,7 @@ class CoLoadingMasterJobService {
     const arrival = detail ? (detail.masterJob.actualArrival ?? detail.masterJob.estimatedArrival ?? null) : null;
     const hubDays = arrival ? (service?.hubDays ?? null) : null;
     // "VGM sent" as the warehouse marked it on the boxes it made from the Master Job (Test Council S5-Q4 (b)), read with
-    // the card: only an export box has one, and only a company working in Warehouse Concept has real boxes there.
+    // the card: only an export box has one, and only a company working in Warehouse has real boxes there.
     const vgm = detail && service?.direction === "export" ? await warehouseVgmOf(detail.masterJob.id) : null;
     return {
       masterJob: detail && {

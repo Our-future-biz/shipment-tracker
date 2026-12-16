@@ -25,7 +25,7 @@ export interface WarehouseChargeLine {
 
 /**
  * A selling line of the job that no warehouse charge made (Test Council S4-05): the quote's "CFS
- * deconsolidation", storage typed by hand. Warehouse Concept shows it beside a proposal of the same
+ * deconsolidation", storage typed by hand. Warehouse shows it beside a proposal of the same
  * charge code, so nobody bills the same work twice.
  */
 export interface JobSellingLine {
@@ -52,7 +52,7 @@ class WarehouseChargesService {
   }
 
   /**
-   * The job's selling lines as Warehouse Concept's "charges to bill" reads them, in one read: the
+   * The job's selling lines as Warehouse's "charges to bill" reads them, in one read: the
    * lines accepted from a warehouse charge, and the others (a credit note's row left out - it is no
    * charge of its own).
    */

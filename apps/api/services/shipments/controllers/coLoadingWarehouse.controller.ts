@@ -9,9 +9,8 @@ interface CoLoadingWarehouseStatesRequest {
 
 interface CoLoadingWarehouseStatesResponse {
   /**
-   * Whether the column is shown at all: the company works in Warehouse Concept, or the caller is who
-   * sees the concept modules. Otherwise Warehouse Concept holds no real cargo of the company, and a
-   * state read from it would be false news. False too when the warehouse did not answer.
+   * Whether the column is shown: false when the warehouse did not answer, since a state
+   * read from nothing would be false news.
    */
   shown: boolean;
   /** One line per shipment that has a live gate record. */

@@ -1,4 +1,4 @@
-// How full a Co-Loading Concept sailing's box is (Council Outlay 12): the cargo of its linked
+// How full a Co-Loading sailing's box is (Council Outlay 12): the cargo of its linked
 // shipments against what its container type takes, by volume and by weight. Pure: the service reads
 // the sailing and its shipments, this works the figures out.
 //

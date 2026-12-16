@@ -1,11 +1,11 @@
 import type { PieceSizes } from "../../../lib/cargoVolume";
 import { projectCargo } from "./cargoProjection";
 import { readFigures, roundedFigures } from "./remeasureAccept";
-import { informedCharge, informedSource, informedTolerance, remeasureVerdict, shipmentFiguresFor, type ChargeKind, type ComparedWith } from "./remeasureNotice";
+import { informedCharge, informedTolerance, remeasureVerdict, shipmentFiguresFor, type ChargeKind, type ComparedWith } from "./remeasureNotice";
 
 // Whether a shipment's Cargo Details now say what the warehouse remeasured: the one judgement of
 // "matches now", for every reader of an Inform Operations - the shipment's Alerts tab
-// (services/alert.service nowMatches) and Shipments → Managers, whose Warehouse Concept
+// (services/alert.service nowMatches) and Shipments → Managers, whose Warehouse
 // remeasurement warning ends on it (X4, Y4). Pure.
 //
 // It compares the shipment as it SHOWS - not its stored Pcs, Total Weight and Total Volume
@@ -57,7 +57,7 @@ export function shownCargo(stored: StoredCargo, rows: CargoRows): ShownCargo {
 
 /**
  * What the warehouse's screen compared an Inform Operations with, from its history entry's new
- * value: "declared" (Warehouse Concept), else the dimension lines (Shipments → Warehouse, and an
+ * value: "declared" (Warehouse), else the dimension lines (Shipments → Warehouse, and an
  * entry written before it was kept) - as the Alerts tab reads it.
  */
 export function informedComparedWith(newValue: string | null | undefined): ComparedWith {
@@ -72,7 +72,7 @@ export function informedComparedWith(newValue: string | null | undefined): Compa
 /**
  * Whether the shipment as it shows now matches what an Inform Operations remeasured (its history
  * entry's new value): its figures compared the way the warehouse's screen compared them
- * (informedComparedWith), with that warehouse's tolerance (informedSource: Warehouse Concept's
+ * (informedComparedWith), with that warehouse's tolerance (Warehouse's
  * 5 %), every figure known on both sides alike (lib/remeasureNotice remeasureVerdict). The
  * remeasured figures are rounded as a shipment stores them (kg to 0.1, m³ to 0.001,
  * lib/remeasureAccept roundedFigures): 7 × 13.25 kg remeasured is 92.75 kg, and the Total Weight
@@ -80,7 +80,7 @@ export function informedComparedWith(newValue: string | null | undefined): Compa
  */
 export function matchesNow(shown: ShownCargo, informedNewValue: string | null | undefined, jobCharge?: ChargeKind): boolean {
   const ours = shipmentFiguresFor(shown, informedComparedWith(informedNewValue));
-  return remeasureVerdict(ours, roundedFigures(readFigures(informedNewValue)), informedSource(informedNewValue), judgedCharge(informedNewValue, jobCharge), informedTolerance(informedNewValue)) === "matches";
+  return remeasureVerdict(ours, roundedFigures(readFigures(informedNewValue)), judgedCharge(informedNewValue, jobCharge), informedTolerance(informedNewValue)) === "matches";
 }
 
 /**

@@ -4,7 +4,7 @@ import type { QuoteWarehouseInquiry } from "../interfaces/interfaces";
 // The warehouse inquiry of a Sea LCL quote: pieces of 12.5 t or more have no handling rate, so
 // Sales asks the warehouse (the "Inquire Warehouse" button of the heavy-pieces dialog). A
 // warehouse manager approves with the extra handling per piece, or rejects with a reason, on the
-// Warehouse Concept Managers page; the answer reaches the one who asked under the bell. While the
+// Warehouse Managers page; the answer reaches the one who asked under the bell. While the
 // question is open, or after a rejection, the quote cannot be made Ready to Send or Quoted.
 // Stored in the quote document under `warehouseInquiry` (a key only the server writes); pure.
 

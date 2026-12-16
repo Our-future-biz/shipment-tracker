@@ -9,13 +9,13 @@ export default defineConfig({
     },
   },
   test: {
-    // The Warehouse Concept tests talk to its database, so they only run under `encore test`
+    // The Warehouse tests talk to its database, so they only run under `encore test`
     // (set WAREHOUSE_DB_TESTS=1 there). A plain `vitest run` skips them. The same goes for the
     // shipments tests in tests/db (SHIPMENTS_DB_TESTS=1), the trucking ones (TRUCKING_DB_TESTS=1) and the
     // invoicing ones (INVOICING_DB_TESTS=1).
     exclude: [
       ...configDefaults.exclude,
-      ...(process.env.WAREHOUSE_DB_TESTS ? [] : ["services/warehouseConcept/tests/**"]),
+      ...(process.env.WAREHOUSE_DB_TESTS ? [] : ["services/warehouse/tests/**"]),
       ...(process.env.SHIPMENTS_DB_TESTS ? [] : ["services/shipments/tests/db/**"]),
       ...(process.env.TRUCKING_DB_TESTS ? [] : ["services/trucking/tests/db/**"]),
       ...(process.env.INVOICING_DB_TESTS ? [] : ["services/invoicing/tests/db/**"]),

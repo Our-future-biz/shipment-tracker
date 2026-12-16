@@ -7,7 +7,7 @@ import type { QuoteWarehouseInquiryItem, SalesQuoteItem } from "../interfaces/in
 
 // The warehouse inquiry of a Sea LCL quote's pieces of 12.5 t or more ("Inquire Warehouse"):
 // Sales asks, a warehouse manager approves with a price per piece or rejects with a reason on the
-// Warehouse Concept Managers page, and the answer reaches the one who asked under the bell.
+// Warehouse Managers page, and the answer reaches the one who asked under the bell.
 
 interface WarehouseInquiryAskRequest {
   quoteNumber: string;

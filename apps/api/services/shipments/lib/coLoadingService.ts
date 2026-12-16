@@ -1,5 +1,5 @@
-// Co-Loading Concept's services: the consolidation hub customer service works in, one service per
-// lane ("Import from Shanghai"). A service is made in the Co-Loading Concept module; the shipments in it
+// Co-Loading's services: the consolidation hub customer service works in, one service per
+// lane ("Import from Shanghai"). A service is made in the Co-Loading module; the shipments in it
 // come from the Shipments module later. Pure, so it is tested without the database.
 
 export const CO_LOADING_DIRECTIONS = ["import", "export"] as const;

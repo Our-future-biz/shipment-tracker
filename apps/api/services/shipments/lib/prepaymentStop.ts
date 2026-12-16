@@ -5,7 +5,7 @@
 // Warehouse Released set from empty are refused for a user; a manager may release it all the same with a reason
 // (at least 3 characters), which is recorded. When Invoicing can't be asked, the release is refused too - and a
 // manager may still release it with a reason, recorded as unchecked. The overdue-debt warning stays a warning
-// only, and the app's own writes (Trucking, the Warehouse Concept gate, Invoicing) are never stopped.
+// only, and the app's own writes (Trucking, the Warehouse gate, Invoicing) are never stopped.
 // A release a manager approved on request (lib/releaseRequest: a pass, used once) goes through for whoever makes
 // it, as the override it is: the same record, with who asked and who approved as its reason.
 // Pure: the shipment service asks Invoicing and writes the record.

@@ -6,7 +6,7 @@ vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({
   trucking: { _internalShipmentChanged: vi.fn() },
-  warehouseConcept: { _internalShipmentChanged: vi.fn() },
+  warehouse: { _internalShipmentChanged: vi.fn() },
   invoicing: { _internalShipmentBillingStart: vi.fn() },
 }));
 vi.mock("../../repositories/shipmentPushOutbox.repository", () => ({
@@ -15,7 +15,7 @@ vi.mock("../../repositories/shipmentPushOutbox.repository", () => ({
 vi.mock("../../../../lib/outbox/shipmentUpdateAs", () => ({ actingAuthNow: vi.fn() }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: vi.fn(async (companyId: string) => ({ userID: "svc", companyID: companyId, role: "user" })) }));
 
-import { invoicing, trucking, warehouseConcept } from "~encore/clients";
+import { invoicing, trucking, warehouse } from "~encore/clients";
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import { actingAuthNow } from "../../../../lib/outbox/shipmentUpdateAs";
 import { shipmentPushOutboxRepository } from "../../repositories/shipmentPushOutbox.repository";
@@ -33,7 +33,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(actingAuthNow).mockResolvedValue(JAN);
   vi.mocked(trucking._internalShipmentChanged).mockResolvedValue({ kept: [] });
-  vi.mocked(warehouseConcept._internalShipmentChanged).mockResolvedValue({ kept: ["WCZ1 plate: the gate stamped the vehicle already"] });
+  vi.mocked(warehouse._internalShipmentChanged).mockResolvedValue({ kept: ["WCZ1 plate: the gate stamped the vehicle already"] });
 });
 
 describe("passing a shipment's change on", () => {
@@ -42,7 +42,7 @@ describe("passing a shipment's change on", () => {
     await expect(deliverShipmentPushes(SHIPMENT)).resolves.toMatchObject({ sent: 2, retry: 0, failed: 0 });
     expect(outbox.claimDue).toHaveBeenCalledWith(expect.any(Number), SHIPMENT);
     expect(trucking._internalShipmentChanged).toHaveBeenCalledWith({ shipmentId: SHIPMENT, changes }, { authData: JAN });
-    expect(warehouseConcept._internalShipmentChanged).toHaveBeenCalledWith({ shipmentId: SHIPMENT, changes }, { authData: JAN });
+    expect(warehouse._internalShipmentChanged).toHaveBeenCalledWith({ shipmentId: SHIPMENT, changes }, { authData: JAN });
     expect(outbox.markSent).toHaveBeenCalledTimes(2);
   });
 

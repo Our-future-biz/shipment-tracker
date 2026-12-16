@@ -23,7 +23,7 @@ interface WarehouseExceptionNoticeRequest {
 const TYPES = ["Damaged", "Short", "Over"];
 
 /**
- * Internal API of Warehouse Concept's shipment outbox (Owl Council 2, W3 / S4): a damage / short /
+ * Internal API of Warehouse's shipment outbox (Owl Council 2, W3 / S4): a damage / short /
  * over exception recorded at the warehouse is posted to the shipment's chat as the one who recorded
  * it, tagging its Person in Charge, Holiday Cover and Sales Person (resolved here from the shipment
  * as stored). Delivered at least once: the key makes a second delivery a no-op.

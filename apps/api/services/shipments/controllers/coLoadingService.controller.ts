@@ -8,7 +8,7 @@ import type { ServiceMonths } from "../lib/coLoadingMonths";
 import { coLoadingSailingService } from "../services/coLoadingSailing.service";
 import { coLoadingServiceService as service } from "../services/coLoadingService.service";
 
-// Co-Loading Concept's services (lib/coLoadingService). Everyone in the company works in them; managers
+// Co-Loading's services (lib/coLoadingService). Everyone in the company works in them; managers
 // and higher make them (New Service), close and reopen them (CO_LOADING_MANAGER_ROLES).
 const managers = () => requireRole("superadmin", "admin", "manager");
 

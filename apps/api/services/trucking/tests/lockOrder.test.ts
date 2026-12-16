@@ -114,7 +114,7 @@ const CARGO_LOCK = /\b(lockInOrder|lockTripCargo|lockWithLtlTrips|ltlForShipment
  * asks Holidays, the Customer Database and the ČNB rate (Review 4, B lock minor 1).
  */
 const OUTSIDE_CALL =
-  /\b(serviceActor|sendMail|userName|haulierNames|customerNames|jobDepartments|czHolidays|eurRate|currentName|rateService\.\w+|internalBillingService\.price|this\.price|claimsFor|shipments\.\w+|invoicing\.\w+|customers\.\w+|auth\.\w+|quotes\.\w+|holidays\.\w+|warehouseConcept\.\w+)\(/g;
+  /\b(serviceActor|sendMail|userName|haulierNames|customerNames|jobDepartments|czHolidays|eurRate|currentName|rateService\.\w+|internalBillingService\.price|this\.price|claimsFor|shipments\.\w+|invoicing\.\w+|customers\.\w+|auth\.\w+|quotes\.\w+|holidays\.\w+|warehouse\.\w+)\(/g;
 
 /**
  * Helpers that are handed a transaction whose caller already holds the locks, each with why. The callers are

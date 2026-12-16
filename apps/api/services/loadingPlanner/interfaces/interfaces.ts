@@ -3,7 +3,7 @@
 import type { QuotePackageLine } from "../../quotes/interfaces/interfaces";
 import type { CargoDimensionLine, SailingPlanCargo } from "../../shipments/interfaces/interfaces";
 
-/** What a plan can be linked to: a shipment, a quote, or a Co-Loading Concept sailing (its box). A plan without a link is a what-if plan. */
+/** What a plan can be linked to: a shipment, a quote, or a Co-Loading sailing (its box). A plan without a link is a what-if plan. */
 export type PlanLinkKind = "shipment" | "quote" | "sailing";
 
 /** What a plan came to when it was last saved, as the browser worked it out: for the lists, which hold no loads. */

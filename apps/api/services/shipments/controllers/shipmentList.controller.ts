@@ -25,9 +25,9 @@ interface ShipmentListRequest {
   mode?: string & MaxLen<16>;
   /** Trade Direction: import | export | domestic, in any case */
   direction?: string & MaxLen<16>;
-  /** Service Name (ISHA, Domestic), trimmed and in any case: a Co-Loading Concept service's shipments */
+  /** Service Name (ISHA, Domestic), trimmed and in any case: a Co-Loading service's shipments */
   serviceName?: string & MaxLen<50>;
-  /** A Co-Loading Concept sailing's id: the shipments linked to it; "none": the shipments on no sailing */
+  /** A Co-Loading sailing's id: the shipments linked to it; "none": the shipments on no sailing */
   sailing?: string & MaxLen<40>;
   /** Customs page filter: urgent */
   customs?: string;

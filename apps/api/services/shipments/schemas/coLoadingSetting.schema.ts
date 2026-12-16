@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { check, date, integer, jsonb, pgTable, timestamp, uuid } from "drizzle-orm/pg-core";
 
-// A company's Co-Loading Concept settings: one row per company, written when a manager first
+// A company's Co-Loading settings: one row per company, written when a manager first
 // changes them. A company without a row plans with the starting figure (lib/coLoadingSettings).
 export const coLoadingSettingTable = pgTable(
   "co_loading_setting",

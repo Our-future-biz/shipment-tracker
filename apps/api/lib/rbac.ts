@@ -7,7 +7,7 @@ import { getAuthData } from "~encore/auth";
 //   admin      — full control within their OWN company, including user management
 //   manager    — day-to-day operations + limited user management (standard users only)
 //   user       — operational access, no user management
-//   warehouse  — a warehouse hand: works in Warehouse Concept's floor mode only (lib/warehouseFloor), once
+//   warehouse  — a warehouse hand: works in Warehouse's floor mode only (lib/warehouseFloor), once
 //                the company is switched to it; every other service refuses the role (lib/warehouseRole),
 //                and it is never picked as a person (lib/personPick). Owl Council 2, M5.
 export const ROLES = ["superadmin", "admin", "manager", "user", "warehouse"] as const;

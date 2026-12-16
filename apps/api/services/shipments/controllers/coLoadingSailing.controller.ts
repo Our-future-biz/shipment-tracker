@@ -14,7 +14,7 @@ import type { MonthAccruals } from "../lib/coLoadingAccruals";
 import type { BoxCostBooking } from "../interfaces/interfaces";
 import type { SailingScreening } from "../lib/coLoadingScreening";
 
-// A Co-Loading Concept service's sailings (lib/coLoadingSailing), for everyone in the company.
+// A Co-Loading service's sailings (lib/coLoadingSailing), for everyone in the company.
 
 // The service's sailings, the newest first: the Sailings list on its page.
 export const coLoadingSailingList = api(
@@ -292,7 +292,7 @@ export const coLoadingSailingRemove = api(
   },
 );
 
-// A shipment's place in Co-Loading Concept, for its own page: the sailing it is on and the ones it could go on. No money.
+// A shipment's place in Co-Loading, for its own page: the sailing it is on and the ones it could go on. No money.
 export const coLoadingShipmentSailing = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/shipments/:shipmentId/sailing" },
   async ({ shipmentId }: { shipmentId: string }): Promise<ShipmentSailing> => {
@@ -393,7 +393,7 @@ export const coLoadingBoardProfits = api({ expose: true, auth: true, method: "GE
   return { data: await service.boardProfits(requireRole("superadmin", "admin", "manager").companyID) };
 });
 
-// The main search (the top bar) in Co-Loading Concept: services and sailings. Fewer than 2 characters give nothing.
+// The main search (the top bar) in Co-Loading: services and sailings. Fewer than 2 characters give nothing.
 export const searchCoLoading = api(
   { expose: true, auth: true, method: "GET", path: "/search/co-loading" },
   async (req: SearchMasterJobsRequest): Promise<{ items: SearchCoLoadingItem[]; total: number }> => {

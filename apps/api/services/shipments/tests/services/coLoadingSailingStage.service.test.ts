@@ -19,10 +19,10 @@ const repo = vi.hoisted(() => ({
 }));
 const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), requireOpen: vi.fn(), planningVolumePct: vi.fn() }));
 const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn() }));
-const warehouseConcept = vi.hoisted(() => ({ _internalWarehouseStates: vi.fn() }));
+const warehouse = vi.hoisted(() => ({ _internalWarehouseStates: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
-vi.mock("~encore/clients", () => ({ fx: {}, invoicing: {}, customers, warehouseConcept }));
+vi.mock("~encore/clients", () => ({ fx: {}, invoicing: {}, customers, warehouse }));
 vi.mock("~encore/auth", () => ({ getAuthData: vi.fn() }));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo, SailingChangedMeanwhile: class extends Error {} }));
@@ -296,15 +296,15 @@ describe("the box's utilization with where each shipment stands in the warehouse
   });
 
   it("carries each linked shipment's state, the tolerance and that the column is shown, for every company, with no switch to read", async () => {
-    warehouseConcept._internalWarehouseStates.mockResolvedValue({ states: [received], tolerancePct: 7 });
+    warehouse._internalWarehouseStates.mockResolvedValue({ states: [received], tolerancePct: 7 });
     const box = await service.utilization(SAILING, COMPANY);
-    expect(warehouseConcept._internalWarehouseStates).toHaveBeenCalledWith({ shipmentIds: expect.arrayContaining([A, B]) });
+    expect(warehouse._internalWarehouseStates).toHaveBeenCalledWith({ shipmentIds: expect.arrayContaining([A, B]) });
     expect(box).toMatchObject({ warehouseShown: true, tolerancePct: 7 });
     expect(new Map(box.rows.map((r) => [r.shipmentId, r.warehouse]))).toEqual(new Map([[A, received], [B, null]]));
   });
 
   it("leaves the column out, the box still answered, when the warehouse does not answer", async () => {
-    warehouseConcept._internalWarehouseStates.mockRejectedValue(new Error("unavailable"));
+    warehouse._internalWarehouseStates.mockRejectedValue(new Error("unavailable"));
     const box = await service.utilization(SAILING, COMPANY);
     expect(box).toMatchObject({ warehouseShown: false, tolerancePct: 5, totals: { shipments: 2 } });
     expect(box.rows.every((r) => !("warehouse" in r))).toBe(true);

@@ -22,7 +22,7 @@ export interface ContactInput {
 // Tells the services that copy the contact's name, e-mail or phone (a shipment's Customer's PIC, open
 // quotes, …). After the write and outside any transaction. An edit whose publish fails fails the
 // request, so the user sees it and saves again. Lost events are repaired by the superadmin
-// …/links/normalize backfills (shipments, quotes, sales, trucking, warehouse-concept).
+// …/links/normalize backfills (shipments, quotes, sales, trucking, warehouse).
 async function announce(companyId: string, row: ContactRecord, deleted: boolean): Promise<void> {
   await contactChanged.publish({
     companyId, customerId: row.customerId, contactId: row.id, name: row.name, email: row.email, phone: row.phone, deleted,

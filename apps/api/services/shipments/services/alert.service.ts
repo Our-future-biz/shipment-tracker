@@ -3,7 +3,7 @@ import { iso } from "../../../lib/db/serialize";
 import { userEmailOf } from "../../../lib/companyUsers";
 import type { CustomsVerdictNotice, RemeasureFigures, RemeasureInformedItem, RemeasureSource } from "../interfaces/interfaces";
 import { companyUsers } from "../../../lib/companyUsers";
-import { REMEASURE_CUSTOMER_TOLD, REMEASURE_INFORMED, chargeKindOf, differenceText, informedSource, informedTolerance, remeasureVerdict } from "../lib/remeasureNotice";
+import { REMEASURE_CUSTOMER_TOLD, REMEASURE_INFORMED, chargeKindOf, differenceText, informedTolerance, remeasureVerdict } from "../lib/remeasureNotice";
 import { judgedCharge, matchesNow, type ShownCargo } from "../lib/remeasureMatch";
 import { REMEASURE_ACCEPTED, readFigures, sameRemeasuredFigures } from "../lib/remeasureAccept";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
@@ -74,7 +74,7 @@ class AlertService {
       } catch {
         comparedWith = "";
       }
-      const source: RemeasureSource = informedSource(r.newValue);
+      const source: RemeasureSource = "warehouse";
       const charge = judgedCharge(r.newValue, chargeNow);
       // Settled (council finding K3): these figures were accepted after the warehouse informed, or
       // the shipment's figures match them now - compared as they were when it informed. Or they are
@@ -84,7 +84,7 @@ class AlertService {
       // judges it (lib/managersCockpitExtra informedAccepted).
       const lastBefore = acceptances.filter((a) => a.changedAt < r.changedAt).at(-1);
       const settledBy =
-        acceptances.find((a) => a.changedAt >= r.changedAt && remeasureVerdict(readFigures(a.newValue), remeasured, "warehouse", charge) === "matches") ??
+        acceptances.find((a) => a.changedAt >= r.changedAt && remeasureVerdict(readFigures(a.newValue), remeasured, charge) === "matches") ??
         (lastBefore && sameRemeasuredFigures(readFigures(lastBefore.newValue), remeasured) ? lastBefore : undefined);
       // The first time somebody said the customer was told of this very remeasurement.
       const told = tolds.filter((t) => t.newValue === r.id).sort((a, b) => a.changedAt.getTime() - b.changedAt.getTime())[0];
@@ -98,7 +98,7 @@ class AlertService {
         remeasured,
         comparedWith,
         source,
-        verdict: remeasureVerdict(shipment, remeasured, source, charge, informedTolerance(r.newValue)),
+        verdict: remeasureVerdict(shipment, remeasured, charge, informedTolerance(r.newValue)),
         difference: differenceText(shipment, remeasured),
         acceptedAt: settledBy ? iso(settledBy.changedAt)! : null,
         acceptedBy: settledBy ? nameOf(settledBy.userId) : "",

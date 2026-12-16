@@ -7,7 +7,7 @@ import log from "encore.dev/log";
 import { coLoadingSailingService } from "./coLoadingSailing.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { quoteCoLoadingServiceId } from "../lib/coLoadingService";
-import { auth, customers, invoicing, quotes, warehouseConcept } from "~encore/clients";
+import { auth, customers, invoicing, quotes, warehouse } from "~encore/clients";
 import { asCompany } from "../../../lib/internalCall";
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
 import type { Tx } from "../db/db";
@@ -350,7 +350,7 @@ function aggregate(containers: ContainerLine[], field: "containerNumber" | "seal
 // on the shipment, field by field; where the lines give nothing - a job with only a
 // dimension line has no HS code or description to compute - the typed value still shows
 // (user council O2 / E7, owner's answer Q2), so nothing typed on the job vanishes from the
-// job page, the Customs tab or the Warehouse Concept import once a line is saved.
+// job page, the Customs tab or the Warehouse import once a line is saved.
 function enrich(
   shipment: ShipmentRecord,
   containers: ContainerLine[],
@@ -398,12 +398,12 @@ type EnrichedShipment = ReturnType<typeof enrich> & {
   lastEvent: string;
 };
 
-// The Pick-up tab's License Plates, by shipment. A column of the grids: when Warehouse Concept
+// The Pick-up tab's License Plates, by shipment. A column of the grids: when Warehouse
 // doesn't answer, the column stays empty rather than the whole list failing.
 async function pickupPlates(shipmentIds: string[], companyId: string): Promise<Map<string, string>> {
   if (shipmentIds.length === 0) return new Map();
   try {
-    const { jobs } = await warehouseConcept._internalConceptPickupPlates({ companyId, shipmentIds });
+    const { jobs } = await warehouse._internalPickupPlates({ companyId, shipmentIds });
     return new Map(jobs.filter((j) => j.licensePlate).map((j) => [j.shipmentId, j.licensePlate]));
   } catch (err) {
     log.warn(err, "pick-up license plates not read");
@@ -978,7 +978,7 @@ class ShipmentService {
 
     const latestEvents = await shipmentTrackingEventRepository.latestPerShipment(shipmentIds, companyId);
 
-    // The Co-Loading Concept sailing each job of the page is on, read in one query (Council Outlay 14, A1).
+    // The Co-Loading sailing each job of the page is on, read in one query (Council Outlay 14, A1).
     const sailingByShipment = await coLoadingSailingService.sailingsOfShipments(shipmentIds, companyId);
     // The shipments on no sailing are what Link shipments offers: their parties' sanctions screening comes with them
     // (Test Council S2-Q2), so the picker asks nothing more per search. No other list carries it.
@@ -2150,7 +2150,7 @@ class ShipmentService {
     const existing = await shipmentRepository.getByIdForCompany(id, actor.companyID);
     if (!existing) throw APIError.notFound("Shipment not found");
     await this.assertMayChangeDetails(existing, actor.userID, actor.role);
-    const { remeasureRows: saved } = await warehouseConcept._internalJobSection({ companyId: actor.companyID, shipmentId: id });
+    const { remeasureRows: saved } = await warehouse._internalJobSection({ companyId: actor.companyID, shipmentId: id });
     if (saved !== expected) {
       throw APIError.aborted("The warehouse changed the remeasured lines meanwhile — they are shown again; check them and accept again");
     }

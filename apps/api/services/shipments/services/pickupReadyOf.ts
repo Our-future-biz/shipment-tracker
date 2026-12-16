@@ -1,5 +1,5 @@
 import log from "encore.dev/log";
-import { warehouseConcept } from "~encore/clients";
+import { warehouse } from "~encore/clients";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 
 /** What the customer's page says of the cargo in our warehouse. */
@@ -33,12 +33,12 @@ export function customerWarehouseWord(s: CustomerWarehouseState | undefined): Cu
 
 /**
  * What the shipment's cargo is in the company's warehouse, for the customer's page. Read from
- * Warehouse Concept. Asked as the company's service identity - the
+ * Warehouse. Asked as the company's service identity - the
  * customer's page has no login. Not knowing is "not ready": the page is never failed for it.
  */
 export async function pickupReadyOf(shipmentId: string, companyId: string): Promise<CustomerWarehouseWord> {
   try {
-    const { states } = await warehouseConcept._internalWarehouseStates({ shipmentIds: [shipmentId], checkPayment: true }, { authData: await serviceActor(companyId) });
+    const { states } = await warehouse._internalWarehouseStates({ shipmentIds: [shipmentId], checkPayment: true }, { authData: await serviceActor(companyId) });
     return customerWarehouseWord(states.find((s) => s.shipmentId === shipmentId));
   } catch (err) {
     log.warn(err, "customer page: the warehouse state not read", { shipmentId });

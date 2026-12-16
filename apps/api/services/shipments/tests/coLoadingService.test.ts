@@ -17,7 +17,7 @@ import { REMOVAL_REASON_MAX, SCREENING_REASON_MAX } from "../lib/coLoadingLoadSt
 import { TYPED_NAME_MAX } from "../lib/coLoadingScreening";
 import { SCREENING_LISTS_MAX, SCREENING_NOTE_MAX } from "../../../lib/screening";
 
-describe("a Co-Loading Concept service", () => {
+describe("a Co-Loading service", () => {
   it("is saved trimmed, the optional fields empty when left out", () => {
     expect(checkServiceInput({ name: "  Import   from Ningbo ", serviceName: " ISHA ", frequency: "bi_weekly", direction: "import", mode: "sea_lcl", origin: " Ningbo (CNNGB) " })).toEqual({
       values: { name: "Import from Ningbo", serviceName: "ISHA", frequency: "bi_weekly", direction: "import", mode: "sea_lcl", origin: "Ningbo (CNNGB)", destination: "", note: "" },
@@ -72,7 +72,7 @@ describe("a Co-Loading Concept service", () => {
 
 });
 
-describe("closing a Co-Loading Concept service", () => {
+describe("closing a Co-Loading service", () => {
   const open = { name: "Import from Shanghai", closedAt: null };
   const closed = { name: "TEST Import from Ningbo", closedAt: new Date("2026-11-23T08:00:00Z") };
 
@@ -94,7 +94,7 @@ describe("closing a Co-Loading Concept service", () => {
   });
 });
 
-describe("editing a Co-Loading Concept service", () => {
+describe("editing a Co-Loading service", () => {
   const lane = { serviceName: "ISHA", direction: "import", mode: "sea_lcl" };
 
   it("changes anything while the service has no sailings", () => {

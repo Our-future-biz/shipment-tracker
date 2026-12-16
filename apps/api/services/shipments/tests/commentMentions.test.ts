@@ -123,7 +123,7 @@ describe("the warehouse's remeasurement notice", () => {
     expect(history("n1")).toEqual({
       field: "remeasureInformed",
       oldValue: JSON.stringify({ colli: 20, weightKg: 3000, volumeCbm: 10 }),
-      newValue: JSON.stringify({ colli: 11, weightKg: 2750, volumeCbm: 31.68, comparedWith: "dimensions", source: "warehouse", charge: "wm", commentId: "n1" }),
+      newValue: JSON.stringify({ colli: 11, weightKg: 2750, volumeCbm: 31.68, comparedWith: "dimensions", source: "warehouse", charge: "wm", tolerance: 0.05, commentId: "n1" }),
     });
   });
 
@@ -164,7 +164,7 @@ describe("the warehouse's remeasurement notice", () => {
   it("posts it tagging nobody when nobody is set, and answers so", async () => {
     repo.createWithHistory.mockImplementation(async (companyId, c) => ({ id: "n2", companyId, createdAt: new Date(), ...c }) as never);
     shipments.get.mockResolvedValue(shipment({ personInCharge: "", holidayCover: "someone@else.com" }));
-    const res = await commentService.postRemeasureNotice("s1", "c1", "u-me", { remeasured, comparedWith: "declared", source: "warehouseConcept", note: "two crates crushed" });
+    const res = await commentService.postRemeasureNotice("s1", "c1", "u-me", { remeasured, comparedWith: "declared", source: "warehouse", note: "two crates crushed" });
     expect(res.tagged).toEqual([]);
     expect(repo.createWithHistory).toHaveBeenCalledWith("c1", expect.objectContaining({ mentionedUserIds: [], message: expect.stringContaining("Note: two crates crushed") }), expect.any(Function));
   });

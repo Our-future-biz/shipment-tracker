@@ -96,7 +96,7 @@ class ShipmentClaimRepository extends TenantRepository<typeof shipmentClaimTable
 
   /**
    * Of these shipments, those with a live claim still open, of either kind - a cargo claim open, notified or with the
-   * insurer; a claim on costs open (those are its only open status): Warehouse Concept's retention keeps a driver's
+   * insurer; a claim on costs open (those are its only open status): Warehouse's retention keeps a driver's
    * evidence of the job while one is (Review 5, M3). Each once; nothing is read for no ids.
    */
   async shipmentIdsWithOpenClaims(companyId: string, shipmentIds: readonly string[]): Promise<string[]> {

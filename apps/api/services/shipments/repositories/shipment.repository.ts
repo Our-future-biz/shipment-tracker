@@ -387,7 +387,7 @@ export function directionMatch(direction: string | undefined): SQL | undefined {
 
 /**
  * The list's Service Name filter: the jobs whose Service Name is this one, trimmed and in any case
- * (a Service Name typed before it was a list may differ in either). A Co-Loading Concept service shows
+ * (a Service Name typed before it was a list may differ in either). A Co-Loading service shows
  * the shipments of its own Service Name this way. Undefined when none is asked for.
  */
 export function serviceNameMatch(serviceName: string | undefined): SQL | undefined {
@@ -420,7 +420,7 @@ export function waitingForBox(): SQL {
 }
 
 /**
- * The list's Co-Loading Concept sailing filter: the jobs linked to this sailing (its id); with
+ * The list's Co-Loading sailing filter: the jobs linked to this sailing (its id); with
  * "none" the jobs on no sailing - those a sailing's Link shipments offers; with "waiting" the jobs
  * still waiting for a box (waitingForBox). Undefined for anything else.
  */
@@ -476,9 +476,9 @@ export interface ShipmentListFilters {
   mode?: string;
   /** Trade Direction: import | export | domestic, in any case (lib/managersCockpit inDirection). */
   direction?: string;
-  /** Service Name, trimmed and in any case (serviceNameMatch): a Co-Loading Concept service's shipments. */
+  /** Service Name, trimmed and in any case (serviceNameMatch): a Co-Loading service's shipments. */
   serviceName?: string;
-  /** A Co-Loading Concept sailing's id: the jobs linked to it; "none": the jobs on no sailing (sailingMatch). */
+  /** A Co-Loading sailing's id: the jobs linked to it; "none": the jobs on no sailing (sailingMatch). */
   sailing?: string;
   customerId?: string;
   /** The houses of the master job with this MCZ number. */
@@ -1408,7 +1408,7 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       // Whose the main carriage is to book (lib/managersCockpit weBookMainCarriage).
       incotermOrigin: shipmentTable.incotermOrigin,
       incotermDestination: shipmentTable.incotermDestination,
-      // What a remeasurement from Warehouse Concept is checked against (lib/managersCockpitExtra remeasurementSignals).
+      // What a remeasurement from Warehouse is checked against (lib/managersCockpitExtra remeasurementSignals).
       pcs: shipmentTable.pcs,
       totalWeightTons: shipmentTable.totalWeightTons,
       totalVolumeCbm: shipmentTable.totalVolumeCbm,

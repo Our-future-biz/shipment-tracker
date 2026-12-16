@@ -1,14 +1,14 @@
 // The warehouse role (Owl Council 2, M5): a warehouse hand with a floor phone was a plain "user"
 // and could read every job's buying and selling. An account with the role "warehouse" works in
-// Warehouse Concept only: every other service refuses it, but for the few calls its screens need
+// Warehouse only: every other service refuses it, but for the few calls its screens need
 // (the names of colleagues, its own table layouts, which warehouse the company works in). One
-// guard (lib/warehouseRoleGuard), added to every service but Warehouse Concept - whose own guard
+// guard (lib/warehouseRoleGuard), added to every service but Warehouse - whose own guard
 // lets the role in once the company is switched to it - so an endpoint added later is closed to
 // the role too. The rule itself is here, pure, so it is tested without the Encore runtime.
 
 export const WAREHOUSE_ROLE = "warehouse";
 
-/** What a warehouse account still reaches outside Warehouse Concept: method and path, exactly. */
+/** What a warehouse account still reaches outside Warehouse: method and path, exactly. */
 export const WAREHOUSE_ROLE_OPEN: readonly { method: string; path: RegExp }[] = [
   // Names and e-mails of the company's users: who stamped, who is the Shipment Owner.
   { method: "GET", path: /^\/auth\/users\/?$/ },
@@ -33,7 +33,7 @@ export const WAREHOUSE_ROLE_APP_WRITES: readonly { method: string; path: RegExp 
 export const WAREHOUSE_ROLE_REFUSAL = "A warehouse account works in the warehouse only.";
 
 /**
- * Why a call outside Warehouse Concept is refused for this role, or null: only the warehouse role is held, to the
+ * Why a call outside Warehouse is refused for this role, or null: only the warehouse role is held, to the
  * few calls above. `appWrite`: the call is the app's own write for the account (never set by a browser request).
  */
 export function warehouseRoleRefusal(role: string | null | undefined, method: string | undefined, path: string | undefined, appWrite?: boolean): string | null {

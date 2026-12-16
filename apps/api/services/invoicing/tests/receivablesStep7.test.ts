@@ -413,7 +413,7 @@ describe("reminder settings (step 7)", () => {
   });
 });
 
-// Owl Council 2, F8: a fact for Warehouse Concept's gate - a prepayment job with nothing priced had no stop.
+// Owl Council 2, F8: a fact for Warehouse's gate - a prepayment job with nothing priced had no stop.
 describe("nothing priced on a job", () => {
   it("is no selling line with a value: none at all, or only empty and zero ones", () => {
     expect(nothingPricedOf([])).toBe(true);

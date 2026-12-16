@@ -1,4 +1,4 @@
-// A Co-Loading Concept sailing's checklist, hand-over note and history (Council Outlay 14, C5): the
+// A Co-Loading sailing's checklist, hand-over note and history (Council Outlay 14, C5): the
 // steps a box goes through, ticked with who and when; a free note for whoever takes the box over;
 // and one list of everything that happened to the sailing. Pure.
 

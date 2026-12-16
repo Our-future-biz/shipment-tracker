@@ -9,7 +9,7 @@ Everything below is read from the code by `pnpm inventory` (`apps/api/scripts/in
 | Services | 14 |
 | Databases | 13 |
 | Tables | 186 |
-| Migrations | 21 |
+| Migrations | 22 |
 | Endpoints the web can call (`expose: true`) | 810 |
 | …of which public (`auth` not `true`) | 31 |
 | Internal endpoints (`expose: false`) | 151 |
@@ -36,10 +36,10 @@ Every service registers a guard that runs before each endpoint the web can call.
 | `loadingPlanner` | `loadingPlanner` | `warehouseRoleGuard` | 8 / 1 | 2 | 1 |
 | `quotes` | `quotes` | `warehouseRoleGuard` | 39 / 11 | 8 | 1 |
 | `sales` | `sales` | `warehouseRoleGuard`, `badIdGuard` | 19 / 0 | 3 | 1 |
-| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 189 / 53 | 42 | 4 |
+| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 189 / 53 | 42 | 5 |
 | `tariffs` | `tariffs` | `warehouseRoleGuard` | 39 / 2 | 10 | 1 |
 | `trucking` | `trucking` | `warehouseRoleGuard` | 130 / 18 | 31 | 4 |
-| `warehouseConcept` | `warehouse` | `own middleware (inline)` | 135 / 14 | 23 | 3 |
+| `warehouse` | `warehouse` | `own middleware (inline)` | 135 / 14 | 23 | 3 |
 
 ## Roles
 
@@ -63,7 +63,7 @@ One Postgres database per service, declared with `new SQLDatabase(...)`. "Local 
 | `shipments` | `shipments` | `services/shipments/db/db.ts` | yes |
 | `tariffs` | `tariffs` | `services/tariffs/db/db.ts` | yes |
 | `trucking` | `trucking` | `services/trucking/db/db.ts` | yes |
-| `warehouse` | `warehouseConcept` | `services/warehouseConcept/db/db.ts` | yes |
+| `warehouse` | `warehouse` | `services/warehouse/db/db.ts` | yes |
 
 ## Pub/Sub topics
 
@@ -72,9 +72,9 @@ One Postgres database per service, declared with `new SQLDatabase(...)`. "Local 
 | `contact-changed` | `customers` | at-least-once | `quotes` (`quotes-contact-changed`), `shipments` (`shipments-contact-changed`) |
 | `customer-changed` | `customers` | at-least-once | `quotes` (`quotes-customer-changed`), `sales` (`sales-customer-changed`), `shipments` (`shipments-customer-changed`), `trucking` (`trucking-customer-changed`) |
 | `quote-renamed` | `quotes` | at-least-once | `customers` (`customers-quote-renamed`), `invoicing` (`invoicing-quote-renamed`), `loadingPlanner` (`loading-planner-quote-renamed`), `sales` (`sales-quote-renamed`), `shipments` (`shipments-quote-renamed`), `trucking` (`trucking-quote-renamed`) |
-| `shipment-deleted` | `shipments` | at-least-once | `fx` (`fx-shipment-deleted`), `invoicing` (`invoicing-shipment-deleted`), `trucking` (`trucking-shipment-deleted`), `warehouseConcept` (`warehouse-shipment-deleted`) |
-| `shipment-parties-changed` | `shipments` | at-least-once | `warehouseConcept` (`warehouse-shipment-parties-changed`) |
-| `warehouse-gate-stamped` | `warehouseConcept` | at-least-once | `trucking` (`trucking-gate-stamped`) |
+| `shipment-deleted` | `shipments` | at-least-once | `fx` (`fx-shipment-deleted`), `invoicing` (`invoicing-shipment-deleted`), `trucking` (`trucking-shipment-deleted`), `warehouse` (`warehouse-shipment-deleted`) |
+| `shipment-parties-changed` | `shipments` | at-least-once | `warehouse` (`warehouse-shipment-parties-changed`) |
+| `warehouse-gate-stamped` | `warehouse` | at-least-once | `trucking` (`trucking-gate-stamped`) |
 
 ## Subscriptions
 
@@ -96,8 +96,8 @@ One Postgres database per service, declared with `new SQLDatabase(...)`. "Local 
 | `trucking-gate-stamped` | `trucking` | `warehouse-gate-stamped` | `services/trucking/subscriptions/gateStamped.subscription.ts` |
 | `trucking-quote-renamed` | `trucking` | `quote-renamed` | `services/trucking/subscriptions/quoteRenamed.subscription.ts` |
 | `trucking-shipment-deleted` | `trucking` | `shipment-deleted` | `services/trucking/subscriptions/shipmentDeleted.subscription.ts` |
-| `warehouse-shipment-deleted` | `warehouseConcept` | `shipment-deleted` | `services/warehouseConcept/subscriptions/shipmentDeleted.subscription.ts` |
-| `warehouse-shipment-parties-changed` | `warehouseConcept` | `shipment-parties-changed` | `services/warehouseConcept/subscriptions/shipmentPartiesChanged.subscription.ts` |
+| `warehouse-shipment-deleted` | `warehouse` | `shipment-deleted` | `services/warehouse/subscriptions/shipmentDeleted.subscription.ts` |
+| `warehouse-shipment-parties-changed` | `warehouse` | `shipment-parties-changed` | `services/warehouse/subscriptions/shipmentPartiesChanged.subscription.ts` |
 
 ## Cron jobs
 
@@ -118,10 +118,10 @@ Cron jobs do not fire under `encore run`. Locally, some services start a timer i
 | `trucking-retention` | `trucking` | `every 24h` | Remove old personal data from Trucking | `/trucking/cron/retention` (`_cronTruckingRetention`) |
 | `trucking-shipment-outbox` | `trucking` | `every 1m` | Retry job updates from Trucking | `/trucking/cron/outbox` (`_cronTruckingOutbox`) |
 | `trucking-vat-register` | `trucking` | `every 24h` | Check hauliers in the Czech VAT register | `/trucking/cron/vat-register` (`_cronTruckingVatCheck`) |
-| `warehouse-customs-follow` | `warehouseConcept` | `every 5m` | Read customs status from Shipments for the gate | `/warehouse-concept/cron/customs-follow` (`_cronCustomsFollow`) |
-| `warehouse-handover-retention` | `warehouseConcept` | `every 24h` | Remove drivers' details from old warehouse hand-overs | `/warehouse-concept/cron/handover-retention` (`_cronHandoverRetention`) |
-| `warehouse-shipment-outbox` | `warehouseConcept` | `every 1m` | Retry shipment updates from the gate | `/warehouse-concept/cron/shipment-outbox` (`_cronShipmentOutbox`) |
-| `warehouse-storage-settled` | `warehouseConcept` | `every 1h` | Reopen Storage settled when storage becomes chargeable | `/warehouse-concept/cron/storage-settled` (`_cronStorageSettled`) |
+| `warehouse-customs-follow` | `warehouse` | `every 5m` | Read customs status from Shipments for the gate | `/warehouse/cron/customs-follow` (`_cronCustomsFollow`) |
+| `warehouse-handover-retention` | `warehouse` | `every 24h` | Remove drivers' details from old warehouse hand-overs | `/warehouse/cron/handover-retention` (`_cronHandoverRetention`) |
+| `warehouse-shipment-outbox` | `warehouse` | `every 1m` | Retry shipment updates from the gate | `/warehouse/cron/shipment-outbox` (`_cronShipmentOutbox`) |
+| `warehouse-storage-settled` | `warehouse` | `every 1h` | Reopen Storage settled when storage becomes chargeable | `/warehouse/cron/storage-settled` (`_cronStorageSettled`) |
 
 ## Outbox tables
 
@@ -134,8 +134,8 @@ Tables that spread `outboxColumns` (`lib/outbox/outbox.columns.ts`): what a serv
 | `shipment_event_outbox` | `shipments` | `services/shipments/schemas/shipmentEventOutbox.schema.ts` |
 | `shipment_push_outbox` | `shipments` | `services/shipments/schemas/shipmentPushOutbox.schema.ts` |
 | `trucking_outbox` | `trucking` | `services/trucking/schemas/truckingOutbox.schema.ts` |
-| `warehouse_gate_event_outbox` | `warehouseConcept` | `services/warehouseConcept/schemas/gateEventOutbox.schema.ts` |
-| `warehouse_shipment_outbox` | `warehouseConcept` | `services/warehouseConcept/schemas/shipmentOutbox.schema.ts` |
+| `warehouse_gate_event_outbox` | `warehouse` | `services/warehouse/schemas/gateEventOutbox.schema.ts` |
+| `warehouse_shipment_outbox` | `warehouse` | `services/warehouse/schemas/shipmentOutbox.schema.ts` |
 
 ## Buckets
 
@@ -148,7 +148,7 @@ Tables that spread `outboxColumns` (`lib/outbox/outbox.columns.ts`): what a serv
 | `tariff-files` | `tariffs` | private | `services/tariffs/storage/tariffFileBucket.ts` |
 | `trucking-documents` | `trucking` | private | `services/trucking/storage/documentBucket.ts` |
 | `trucking-tariff-files` | `trucking` | private | `services/trucking/storage/tariffFileBucket.ts` |
-| `warehouse-gate-files` | `warehouseConcept` | private | `services/warehouseConcept/storage/gateFileBucket.ts` |
+| `warehouse-gate-files` | `warehouse` | private | `services/warehouse/storage/gateFileBucket.ts` |
 
 ## Secrets
 
@@ -157,7 +157,7 @@ Encore refuses to deploy while a declared secret has no value in the environment
 | Secret | Declared in |
 |---|---|
 | `ANTHROPIC_API_KEY` | `services/extraction/lib/anthropic.ts`, `services/holidays/services/holidayReader.service.ts`, `services/tariffs/lib/anthropic.ts` |
-| `JWT_SECRET` | `services/auth/services/auth.service.ts`, `services/customers/lib/logoUrl.ts`, `services/quotes/lib/chatFileToken.ts`, `services/shipments/lib/contentToken.ts`, `services/warehouseConcept/services/pinKey.ts` |
+| `JWT_SECRET` | `services/auth/services/auth.service.ts`, `services/customers/lib/logoUrl.ts`, `services/quotes/lib/chatFileToken.ts`, `services/shipments/lib/contentToken.ts`, `services/warehouse/services/pinKey.ts` |
 
 ## Environment variables
 
@@ -170,8 +170,8 @@ Read with `process.env` in the services and `lib/` (scripts and tests not includ
 | `APP_URL` | `lib/appUrl.ts`, `services/fx/services/fxAlert.service.ts`, `services/trucking/encore.service.ts` |
 | `EMAIL_FROM` | `lib/email.ts` |
 | `JWT_SECRET` | `services/auth/services/auth.service.ts` |
-| `VITEST` | `services/fx/services/fxScheduler.ts`, `services/invoicing/services/invoiceFollowups.service.ts`, `services/quotes/services/quoteEvents.service.ts`, `services/shipments/services/absenceCover.service.ts`, `services/shipments/services/shipmentEvents.service.ts`, `services/shipments/services/shipmentPush.service.ts`, `services/trucking/services/truckingOutbox.service.ts`, `services/warehouseConcept/services/customsFollow.service.ts`, `services/warehouseConcept/services/shipmentOutbox.service.ts`, `services/warehouseConcept/services/storageSettled.service.ts` |
-| `WAREHOUSE_EMAIL_SIGNATURE` | `services/warehouseConcept/services/emailSupplier.service.ts` |
+| `VITEST` | `services/fx/services/fxScheduler.ts`, `services/invoicing/services/invoiceFollowups.service.ts`, `services/quotes/services/quoteEvents.service.ts`, `services/shipments/services/absenceCover.service.ts`, `services/shipments/services/shipmentEvents.service.ts`, `services/shipments/services/shipmentPush.service.ts`, `services/trucking/services/truckingOutbox.service.ts`, `services/warehouse/services/customsFollow.service.ts`, `services/warehouse/services/shipmentOutbox.service.ts`, `services/warehouse/services/storageSettled.service.ts` |
+| `WAREHOUSE_EMAIL_SIGNATURE` | `services/warehouse/services/emailSupplier.service.ts` |
 
 ## Public endpoints
 

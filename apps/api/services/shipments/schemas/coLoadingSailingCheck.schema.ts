@@ -1,7 +1,7 @@
 import { index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { tenantColumns } from "../../../lib/db/defaults";
 
-// A ticked step of a Co-Loading Concept sailing's checklist (Council Outlay 14, C5): who ticked it and
+// A ticked step of a Co-Loading sailing's checklist (Council Outlay 14, C5): who ticked it and
 // when. One row per sailing and step; unticking takes the row away, and the sailing's record of
 // changes keeps both. The step is kept by its words, so a tick outlives a change of the company's list.
 export const coLoadingSailingCheckTable = pgTable(

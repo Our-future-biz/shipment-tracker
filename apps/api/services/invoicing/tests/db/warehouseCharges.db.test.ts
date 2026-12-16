@@ -44,7 +44,7 @@ describe("a warehouse charge on the job's Selling", () => {
     expect(await warehouseChargesService.accept(companyId, shipmentId, charge(movementId))).toMatchObject({ created: true });
   });
 
-  // Test Council S4-05: Warehouse Concept shows the job's other lines of a proposal's charge code beside it.
+  // Test Council S4-05: Warehouse shows the job's other lines of a proposal's charge code beside it.
   it("is read with the job's other selling lines: the hand-written and the quote's, each with qty × price", async () => {
     const [companyId, shipmentId, movementId] = [randomUUID(), randomUUID(), randomUUID()];
     await warehouseChargesService.accept(companyId, shipmentId, charge(movementId));

@@ -5,7 +5,7 @@ import { iso } from "../../../lib/db/serialize";
 import type { ReleaseKind } from "../lib/prepaymentStop";
 import { gateReleaseService } from "../services/gateRelease.service";
 
-// Internal API of the Warehouse Concept gate (services/releasePayment there): its WH release of a job the
+// Internal API of the Warehouse gate (services/releasePayment there): its WH release of a job the
 // prepayment stop holds, on the shipments' side (services/gateRelease.service). Called within the stamping
 // person's own request, so the company and the user are theirs (auth), never sent.
 

@@ -84,13 +84,13 @@ export interface SalesQuoteItem {
   /**
    * On the reads of one quote - opening it, a save's and an action's answer: the next sailings of
    * the Co-Loading service a Sea LCL quote names (data.coLoadingServiceId), asked of Co-Loading
-   * Concept as the quote is read; null for any other quote. Left out of lists.
+   * as the quote is read; null for any other quote. Left out of lists.
    */
   nextSailings?: QuoteNextSailings | null;
 }
 
 /**
- * A Sea LCL quote's Co-Loading Concept service and its next sailings (Council Outlay 14, C7), as
+ * A Sea LCL quote's Co-Loading service and its next sailings (Council Outlay 14, C7), as
  * Co-Loading has them when the quote is read: what the "Next sailings" card in Routing shows. No money.
  */
 export interface QuoteNextSailings {
@@ -98,7 +98,7 @@ export interface QuoteNextSailings {
   serviceId: string;
   /**
    * open: the service is open, its sailings below; gone: it is closed, or the company has no such
-   * service; unavailable: Co-Loading Concept could not be read just now, so nothing is known.
+   * service; unavailable: Co-Loading could not be read just now, so nothing is known.
    */
   state: "open" | "gone" | "unavailable";
   /** The service's name; "" unless open. */

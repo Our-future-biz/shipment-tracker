@@ -1,5 +1,5 @@
 import type { TruckingOperationsFacts, TruckingShipmentFacts } from "../../trucking/interfaces/interfaces";
-import type { WarehouseOperationsFacts, WarehouseShipmentFacts } from "../../warehouseConcept/interfaces/interfaces";
+import type { WarehouseOperationsFacts, WarehouseShipmentFacts } from "../../warehouse/interfaces/interfaces";
 import type { OpsCockpitHandover } from "../interfaces/interfaces";
 import type { OpsSignal } from "./managersCockpit";
 
@@ -124,7 +124,7 @@ export interface JobSays {
 const SAYS_NOTHING: JobSays = { freeTimeClock: false, closing: false };
 
 /**
- * Warehouse signals the job's own tags already say (warehouseConcept/services/managersCockpit.ts
+ * Warehouse signals the job's own tags already say (warehouse/services/managersCockpit.ts
  * containerSignals; tests/managersCockpitHandover.test.ts checks that file still says them):
  *   detention  "Detention expires in 2 days (20.11.2026) — book the empty return" / "… expires
  *              today …" / "Detention expired 1 day ago …": the box's free time, which the job's
@@ -186,7 +186,7 @@ export const truckingSaysLateDelivery = (jobId: string, facts: HandoverFacts): b
 
 /**
  * What step 2's two warehouse tags mean, and the Warehouse cockpit's words of the same meaning
- * (warehouseConcept/services/managersCockpit.ts recordSignals; tests/managersCockpitHandover.test.ts
+ * (warehouse/services/managersCockpit.ts recordSignals; tests/managersCockpitHandover.test.ts
  * checks that file still says them):
  *   not received  step 2 "ETA warehouse 16.11. passed, not received" (the job's ETA warehouse
  *                 passed, nothing received) - the warehouse's notArrivedReason "Not arrived: dock

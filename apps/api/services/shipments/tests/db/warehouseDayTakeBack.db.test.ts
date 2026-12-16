@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 
-// Test Council S3-04, Shipments' side, against the shipments database: a stamp voided at the Warehouse Concept
+// Test Council S3-04, Shipments' side, against the shipments database: a stamp voided at the Warehouse
 // gate takes back the day it wrote - emptied only while the shipment still holds exactly that day, as the app's
 // own write (every person's change of the two dates is refused, on any job), with a line in the job's history.
 // Runs only under `encore test` (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).
@@ -11,7 +11,7 @@ vi.mock("~encore/clients", () => ({
   customers: {},
   invoicing: { openInvoiceCount: async () => ({ count: 0 }), _internalPaidSupplierInvoices: async () => ({ invoiceNumbers: [] }), _internalInvoicedShipments: async () => ({ shipmentIds: [] }) },
   quotes: {},
-  warehouseConcept: { _internalConceptPickupPlates: async () => ({ jobs: [] }) },
+  warehouse: { _internalPickupPlates: async () => ({ jobs: [] }) },
 }));
 vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async () => ({ userID: "svc" }) }));

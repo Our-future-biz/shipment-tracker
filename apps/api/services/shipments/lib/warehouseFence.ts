@@ -1,4 +1,4 @@
-// What Warehouse Concept's delivery into Shipments needs: the take-back of a voided gate day. People never write
+// What Warehouse's delivery into Shipments needs: the take-back of a voided gate day. People never write
 // the two warehouse dates (lib/shipmentEditRule WAREHOUSE_DATES_BY_WAREHOUSE). Pure.
 
 const day = (v: unknown): string => (typeof v === "string" ? v.trim().slice(0, 10) : "");

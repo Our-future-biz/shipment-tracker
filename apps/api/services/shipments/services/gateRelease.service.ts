@@ -90,8 +90,8 @@ export interface GateOverride {
   checked: boolean;
 }
 
-// The Warehouse Concept gate's WH release sets the shipment's Warehouse Released through its outbox, as the app's
-// own write - which the prepayment stop never holds, so the gate holds it itself (warehouseConcept
+// The Warehouse gate's WH release sets the shipment's Warehouse Released through its outbox, as the app's
+// own write - which the prepayment stop never holds, so the gate holds it itself (warehouse
 // services/releasePayment). Two things only the shipments' database knows are done here for the gate, as the
 // shipment service does them for a person's release (shipment.service releaseGate / recordOverride):
 //   - an approved request (lib/releaseRequest: a pass, used once within 7 days) lets the gate's release through
@@ -111,7 +111,7 @@ class GateReleaseService {
    * The shipment's Warehouse Released as it stands, with who set it (by e-mail, "" when not known); null when it
    * is empty or the shipment is not this company's. Set in Shipments first - by a manager's reason, or on an
    * approval used in Stock - the gate's WH release is not stopped again, and its write does not change it
-   * (mock test council Y6, warehouseConcept services/releasePayment). Throws when it can't be read: the gate then
+   * (mock test council Y6, warehouse services/releasePayment). Throws when it can't be read: the gate then
    * keeps the stop.
    * A day the gate's own release wrote (`gateDays`, from its outbox) is not Shipments' and answers null: a WH
    * release voided at the gate never takes its day back, and the next release of the job must not ride on it -

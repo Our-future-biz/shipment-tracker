@@ -3,7 +3,7 @@ import { iso } from "../../../lib/db/serialize";
 import type { OpsSignal } from "../lib/managersCockpit";
 import {
   UNDER_CLEARANCE,
-  conceptRemeasureOpen,
+  remeasureOpen,
   customsFieldSignals,
   dangerousSignals,
   deliveryOrderSignals,
@@ -31,7 +31,7 @@ import {
 import { unlimited, type Limit } from "../lib/readLimiter";
 import { REMEASURE_ACCEPTED, REMEASURE_COSTS_CHECKED, readFigures } from "../lib/remeasureAccept";
 import { judgedCharge, matchesNow, shownCargo, type CargoRows } from "../lib/remeasureMatch";
-import { REMEASURE_INFORMED, chargeKindOf, informedSource, informedTolerance, remeasureVerdict, type ChargeKind, type RemeasureFrom } from "../lib/remeasureNotice";
+import { REMEASURE_INFORMED, chargeKindOf, informedTolerance, remeasureVerdict, type ChargeKind } from "../lib/remeasureNotice";
 import { cargoDimensionRepository } from "../repositories/cargoDimension.repository";
 import { cargoItemRepository } from "../repositories/cargoItem.repository";
 import { containerRepository } from "../repositories/container.repository";
@@ -48,7 +48,7 @@ export type { ExtraJob, ExtraSignals } from "../lib/managersCockpitExtra";
 // shipment's own - documents, requests, Import Instructions, the history (a remeasurement, how
 // long a status has stood) and Master Jobs. Each read for all the jobs together (seven
 // statements in all; three more, after the history, for the Cargo Details rows of the jobs a
-// remeasurement from Warehouse Concept still asks to check) and judged by the pure rules of
+// remeasurement from Warehouse still asks to check) and judged by the pure rules of
 // lib/managersCockpitExtra. It only reads.
 //
 // Each part is read on its own: one that fails gives no signal and is named in `notKnown`, in
@@ -64,7 +64,7 @@ export const EXTRA_PARTS = {
   remeasurements: "remeasurements",
   statusAges: "how long a status has stood",
   masterJobs: "Master Jobs",
-  cargoDetails: "Cargo Details of jobs remeasured in Warehouse Concept",
+  cargoDetails: "Cargo Details of jobs remeasured in Warehouse",
 } as const;
 
 export interface ExtraContext {
@@ -87,15 +87,6 @@ async function part<T>(name: string, read: () => Promise<T>): Promise<T | null> 
     log.warn(err, "a part of Shipments → Managers could not be read", { part: name });
     return null;
   }
-}
-
-/**
- * Which warehouse an Inform Operations line came from, as services/alert.service reads it: the
- * `source` its new value names, the Warehouse's for a line written before the source was kept.
- */
-export function remeasureSource(newValue: string | null): RemeasureFrom {
-  // The one reader of the line's source (lib/remeasureNotice), so the cockpit, the Alerts tab and the verdict agree.
-  return informedSource(newValue);
 }
 
 /**
@@ -173,8 +164,8 @@ export async function extraSignals(jobs: readonly ExtraJob[], ctx: ExtraContext)
   const historyOf = history && byShipment(history);
   const masterOf = masters && new Map(masters.rows.map((m) => [m.id, m]));
 
-  // Each job's remeasurement as its history tells it - and, for one from Warehouse Concept that
-  // still asks for a check by hand (conceptRemeasureOpen), whether the shipment as it shows now
+  // Each job's remeasurement as its history tells it - and, for one from Warehouse that
+  // still asks for a check by hand (remeasureOpen), whether the shipment as it shows now
   // matches it (lib/remeasureMatch, the Alerts tab's judgement, Y4). Only those jobs' Cargo
   // Details rows are read, after the history said which they are: a handful, seldom any.
   const remeasureOf = new Map<string, { fact: RemeasureFact; newValue: string | null }>();
@@ -190,11 +181,10 @@ export async function extraSignals(jobs: readonly ExtraJob[], ctx: ExtraContext)
       informed: informed
         ? {
             at: informed.changedAt,
-            // Warehouse Concept's tolerance counts as a match, as in its chat message (lib/remeasureNotice remeasureVerdict);
+            // Warehouse's tolerance counts as a match, as in its chat message (lib/remeasureNotice remeasureVerdict);
             // judged by the charge the entry kept, else the job's own - as Alerts and the chat judged it. Without
             // one, a Full Load job with no volume measured at 20 m³ read as an urgent W/M change.
-            verdict: remeasureVerdict(readFigures(informed.oldValue), readFigures(informed.newValue), remeasureSource(informed.newValue), judgedCharge(informed.newValue, jobChargeOf(job)), informedTolerance(informed.newValue)),
-            source: remeasureSource(informed.newValue),
+            verdict: remeasureVerdict(readFigures(informed.oldValue), readFigures(informed.newValue), judgedCharge(informed.newValue, jobChargeOf(job)), informedTolerance(informed.newValue)),
             matchesCargoDetails: false,
             remeasured: readFigures(informed.newValue),
           }
@@ -210,7 +200,7 @@ export async function extraSignals(jobs: readonly ExtraJob[], ctx: ExtraContext)
   }
   const toCheck = jobs.filter((job) => {
     const r = remeasureOf.get(job.id);
-    return !!r && conceptRemeasureOpen(r.fact, now);
+    return !!r && remeasureOpen(r.fact, now);
   });
   // Not read: the warning stands (not known to match) and the page names the part.
   const toCheckIds = toCheck.map((j) => j.id);

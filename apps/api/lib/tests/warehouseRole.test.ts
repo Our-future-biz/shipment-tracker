@@ -9,7 +9,7 @@ import { COMPANY_ROLES, isAdminLevel, isCompanyRole, ROLES } from "../rbac";
 import { WAREHOUSE_ROLE, WAREHOUSE_ROLE_APP_WRITES, WAREHOUSE_ROLE_OPEN, WAREHOUSE_ROLE_REFUSAL, warehouseRoleRefusal } from "../warehouseRole";
 
 // Owl Council 2, M5: a warehouse hand with a floor phone was a plain "user" and could read every
-// job's buying and selling. The warehouse role works in Warehouse Concept only.
+// job's buying and selling. The warehouse role works in Warehouse only.
 
 const SERVICES = join(__dirname, "../../services");
 
@@ -21,7 +21,7 @@ describe("the warehouse role", () => {
     expect(isAdminLevel("warehouse")).toBe(false);
   });
 
-  it("is refused outside Warehouse Concept, but for the few calls its screens need", () => {
+  it("is refused outside Warehouse, but for the few calls its screens need", () => {
     const refusal = (method: string, path: string) => warehouseRoleRefusal("warehouse", method, path);
     expect(refusal("GET", "/shipments")).toBe(WAREHOUSE_ROLE_REFUSAL);
     expect(refusal("GET", "/invoicing/selling-costs")).toBe(WAREHOUSE_ROLE_REFUSAL);
@@ -79,7 +79,7 @@ describe("the warehouse role", () => {
     }
   });
 
-  it("is kept out by a guard on every service but Warehouse Concept, whose own guard lets it in", () => {
+  it("is kept out by a guard on every service but Warehouse, whose own guard lets it in", () => {
     const services = readdirSync(SERVICES).filter((name) => {
       try {
         readFileSync(join(SERVICES, name, "encore.service.ts"), "utf8");
@@ -91,8 +91,8 @@ describe("the warehouse role", () => {
     expect(services.length).toBeGreaterThanOrEqual(14);
     for (const name of services) {
       const source = readFileSync(join(SERVICES, name, "encore.service.ts"), "utf8");
-      if (name === "warehouseConcept") expect(source, name).toMatch(/warehouseFloorRefusal\(/);
-      // First, so a warehouse account hears its own reason (Trucking's concept guard comes after it: Owl Council 3, T1).
+      if (name === "warehouse") expect(source, name).toMatch(/warehouseFloorRefusal\(/);
+      // First, so a warehouse account hears its own reason (the service's own checks come after it: Owl Council 3, T1).
       else expect(source, name).toMatch(/middlewares: \[warehouseRoleGuard[,\]]/);
     }
   });

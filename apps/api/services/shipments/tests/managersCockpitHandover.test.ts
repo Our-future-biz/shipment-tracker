@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { TruckingIssue, TruckingOperationsFacts, TruckingShipmentFacts } from "../../trucking/interfaces/interfaces";
-import type { WarehouseOperationsFacts, WarehouseShipmentFacts } from "../../warehouseConcept/interfaces/interfaces";
+import type { WarehouseOperationsFacts, WarehouseShipmentFacts } from "../../warehouse/interfaces/interfaces";
 import { OPS_RANK, opsDay, warehouseSignals, type OpsCockpitJob, type OpsSignal } from "../lib/managersCockpit";
 import {
   HANDOVER_NOT_KNOWN,
@@ -199,7 +199,7 @@ describe("no two tags of one meaning", () => {
     });
 
     it("matches the words the Warehouse cockpit still writes", () => {
-      const source = readFileSync(new URL("../../warehouseConcept/services/managersCockpit.ts", import.meta.url), "utf8");
+      const source = readFileSync(new URL("../../warehouse/services/managersCockpit.ts", import.meta.url), "utf8");
       for (const words of ['`expired ${plural(-d, "day")} ago`', '"expires today"', '`expires in ${plural(d, "day")}`', "`Detention ${when} (", 'const what = closing ? "closing" : "ETD";', "`Stuffing: ${plural(houses.length, \"house\")} not stuffed · ${when} ("]) {
         expect(source).toContain(words);
       }
@@ -245,10 +245,10 @@ describe("no two tags of one meaning", () => {
       expect(noOnward!.text).toMatch(WAREHOUSE_SAME_MEANING.noOnward.step2);
     });
 
-    // The warehouse's words are its own (warehouseConcept/services/managersCockpit.ts recordSignals):
+    // The warehouse's words are its own (warehouse/services/managersCockpit.ts recordSignals):
     // should they change there, this says so before the cockpits show the same thing twice.
     it("matches the words the Warehouse cockpit still writes", () => {
-      const source = readFileSync(new URL("../../warehouseConcept/services/managersCockpit.ts", import.meta.url), "utf8");
+      const source = readFileSync(new URL("../../warehouse/services/managersCockpit.ts", import.meta.url), "utf8");
       for (const words of ["return `Not arrived: dock slot ", "return `Not arrived: trip ", "`Not arrived: expected ", "`Arrived ${stampText(m.gateIn)}, not received (", "`Ready for release, no pick-up booked · "]) {
         expect(source).toContain(words);
       }

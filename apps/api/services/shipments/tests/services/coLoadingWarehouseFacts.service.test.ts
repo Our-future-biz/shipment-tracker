@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // What Co-Loading reads of our own warehouse (Owl Council 2, T14; Test Council S5-Q4 (b)), against a stand-in for
-// Warehouse Concept: shown only for a company working in it or a caller who sees the concept modules, and an empty,
+// Warehouse: shown, and an empty,
 // unshown answer - logged - when the warehouse does not answer: a page never fails for it.
-const warehouseConcept = vi.hoisted(() => ({ _internalWarehouseStates: vi.fn(), _internalWarehouseBoxes: vi.fn() }));
+const warehouse = vi.hoisted(() => ({ _internalWarehouseStates: vi.fn(), _internalWarehouseBoxes: vi.fn() }));
 const logged = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: logged }));
 vi.mock("~encore/auth", () => ({ getAuthData: vi.fn() }));
-vi.mock("~encore/clients", () => ({ warehouseConcept }));
+vi.mock("~encore/clients", () => ({ warehouse }));
 
 import { warehouseStatesOf, warehouseVgmOf } from "../../services/coLoadingWarehouseFacts";
 
@@ -34,34 +34,34 @@ const box = { masterJobId: "mj-1", number: "MSCU6119027", vgmSent: { kg: 4442, b
 
 beforeEach(() => {
   vi.clearAllMocks();
-  warehouseConcept._internalWarehouseStates.mockResolvedValue({ states: [state(A)], tolerancePct: 7 });
-  warehouseConcept._internalWarehouseBoxes.mockResolvedValue({ boxes: [box] });
+  warehouse._internalWarehouseStates.mockResolvedValue({ states: [state(A)], tolerancePct: 7 });
+  warehouse._internalWarehouseBoxes.mockResolvedValue({ boxes: [box] });
 });
 
 describe("the Warehouse column", () => {
   it("shows the column to a user of a company that never had a switch", async () => {
     expect(await warehouseStatesOf([A, B, A])).toEqual({ shown: true, states: [state(A)], tolerancePct: 7 });
-    expect(warehouseConcept._internalWarehouseStates).toHaveBeenCalledWith({ shipmentIds: [A, B] });
+    expect(warehouse._internalWarehouseStates).toHaveBeenCalledWith({ shipmentIds: [A, B] });
   });
 
   it("is left out, logged, when the warehouse does not answer, and asks nothing for no shipments", async () => {
-    warehouseConcept._internalWarehouseStates.mockRejectedValue(new Error("unavailable"));
+    warehouse._internalWarehouseStates.mockRejectedValue(new Error("unavailable"));
     expect(await warehouseStatesOf([A])).toEqual({ shown: false, states: [], tolerancePct: 5 });
     expect(logged.warn).toHaveBeenCalledTimes(1);
-    warehouseConcept._internalWarehouseStates.mockClear();
+    warehouse._internalWarehouseStates.mockClear();
     expect(await warehouseStatesOf([])).toEqual({ shown: false, states: [], tolerancePct: 5 });
-    expect(warehouseConcept._internalWarehouseStates).not.toHaveBeenCalled();
+    expect(warehouse._internalWarehouseStates).not.toHaveBeenCalled();
   });
 });
 
 describe("the VGM of a Master Job's boxes", () => {
   it("gives each box with the VGM as sent, and whether it is to be sent again", async () => {
     expect(await warehouseVgmOf("mj-1")).toEqual({ shown: true, boxes: [{ number: "MSCU6119027", vgmSent: box.vgmSent, sentDiffers: true, gateOutAt: null }] });
-    expect(warehouseConcept._internalWarehouseBoxes).toHaveBeenCalledWith({ masterJobIds: ["mj-1"] });
+    expect(warehouse._internalWarehouseBoxes).toHaveBeenCalledWith({ masterJobIds: ["mj-1"] });
   });
 
   it("shows nothing - logged - when the warehouse does not answer", async () => {
-    warehouseConcept._internalWarehouseBoxes.mockRejectedValue(new Error("unavailable"));
+    warehouse._internalWarehouseBoxes.mockRejectedValue(new Error("unavailable"));
     expect(await warehouseVgmOf("mj-1")).toEqual({ shown: false, boxes: [] });
     expect(logged.warn).toHaveBeenCalledTimes(1);
   });

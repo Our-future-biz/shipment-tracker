@@ -7,7 +7,7 @@ interface CustomsClearedByRequest {
   shipmentId: string;
 }
 
-// Internal only (Warehouse Concept's customs follow, Owl Council 2, C3): the name behind a
+// Internal only (Warehouse's customs follow, Owl Council 2, C3): the name behind a
 // shipment's "cleared" - the last change of its customs status in its history, when that change
 // set it to cleared. Read-only; company from the caller's auth.
 export const _internalCustomsClearedBy = api(

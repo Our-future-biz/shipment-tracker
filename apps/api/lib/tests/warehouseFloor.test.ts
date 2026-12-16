@@ -8,10 +8,10 @@ vi.mock("~encore/auth", () => ({ getAuthData: () => null }));
 import { ROLES } from "../rbac";
 import { WAREHOUSE_FLOOR_ENDPOINTS, WAREHOUSE_FLOOR_REFUSAL, warehouseFloorRefusal } from "../warehouseFloor";
 
-// Test Council S4-Q1 (b): inside Warehouse Concept a warehouse account did all a plain user may - the
+// Test Council S4-Q1 (b): inside Warehouse a warehouse account did all a plain user may - the
 // money lines, the registers, supplier e-mails. It reaches only what floor mode calls.
 
-const MODULE = join(__dirname, "../../services/warehouseConcept");
+const MODULE = join(__dirname, "../../services/warehouse");
 
 /** Every exposed endpoint of the module, by its name. */
 function exposedEndpoints(): string[] {
@@ -23,7 +23,7 @@ function exposedEndpoints(): string[] {
   return names;
 }
 
-describe("a warehouse account inside Warehouse Concept", () => {
+describe("a warehouse account inside Warehouse", () => {
   const exposed = exposedEndpoints();
 
   it("names only real endpoints of the module, each once", () => {
@@ -93,7 +93,7 @@ describe("a warehouse account inside Warehouse Concept", () => {
   it("is asked by the module's guard, after the switch, with the endpoint's name", () => {
     const service = readFileSync(join(MODULE, "encore.service.ts"), "utf8");
     expect(service).toMatch(/warehouseFloorRefusal\(auth\?\.role, meta\?\.type === "api-call" \? meta\.api\.endpoint : undefined\)/);
-    expect(service.indexOf("warehouseConceptCallRefusal(auth?.role, switched)")).toBeLessThan(service.indexOf("warehouseFloorRefusal(auth?.role"));
+    expect(service.indexOf("warehouseCallRefusal(auth?.role, switched)")).toBeLessThan(service.indexOf("warehouseFloorRefusal(auth?.role"));
   });
 });
 
@@ -102,6 +102,7 @@ describe("a warehouse account inside Warehouse Concept", () => {
 // read: every endpoint they call themselves, and through the hooks they use (by the members they use), is on the list.
 
 const WEB = join(__dirname, "../../../web/src");
+// The web still lives in app/warehouse-concept and calls warehouseConcept.* until Task 17 (web rename) flips these.
 const FLOOR_DIR = join(WEB, "app/warehouse-concept/floor");
 const SCAN_BOX = join(WEB, "app/warehouse-concept/gate-log/_components/ScanBox.tsx");
 

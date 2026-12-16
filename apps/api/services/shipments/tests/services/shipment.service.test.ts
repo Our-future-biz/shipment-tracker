@@ -10,13 +10,13 @@ vi.mock("~encore/clients", () => ({
   customers: { customerUpdate: vi.fn(), customerGet: vi.fn(), addressList: vi.fn(), contactList: vi.fn() },
   invoicing: { invoicingImportQuote: vi.fn(), openInvoiceCount: vi.fn(), _internalShipmentBillingStart: vi.fn(), _internalInvoicedShipments: vi.fn(), _internalChargeCount: vi.fn(), _internalPaidSupplierInvoices: vi.fn(), _internalReleaseCheck: vi.fn(), _internalLateChargeShipments: vi.fn() },
   quotes: { salesQuoteGet: vi.fn(), _internalSalesQuoteData: vi.fn() },
-  // The switch-over's fence: which jobs have their warehouse work in Warehouse Concept (none, unless a test says so).
-  warehouseConcept: { _internalConceptPickupPlates: vi.fn(), _internalJobSection: vi.fn() },
+  // The switch-over's fence: which jobs have their warehouse work in Warehouse (none, unless a test says so).
+  warehouse: { _internalPickupPlates: vi.fn(), _internalJobSection: vi.fn() },
   holidays: { _internalHolidaysCzNational: vi.fn() },
   // Trucking's consignments of the job still in work, asked before a cancel or a customer change (none, unless a test says so).
   trucking: { _internalTruckingJobConsignments: vi.fn() },
 }));
-// The signed-in user, when there is one: the role decides whether the Warehouse Concept's plate is asked for.
+// The signed-in user, when there is one: the role decides whether the Warehouse's plate is asked for.
 const signedIn = vi.hoisted(() => ({ role: null as string | null }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => (signedIn.role ? { userID: "u1", companyID: "c1", role: signedIn.role } : null) }));
 // A shipment's write turn: its work runs at once, handed this stand-in for the transaction.
@@ -88,7 +88,7 @@ vi.mock("../../repositories/shipmentReleaseRequest.repository", () => ({ shipmen
 vi.mock("../../repositories/shipmentPushOutbox.repository", () => ({ shipmentPushOutboxRepository: { enqueue: vi.fn(), claimDue: vi.fn(), markSent: vi.fn(), markRetry: vi.fn(), markFailed: vi.fn() } }));
 
 import log from "encore.dev/log";
-import { auth, customers, holidays, invoicing, quotes, trucking, warehouseConcept } from "~encore/clients";
+import { auth, customers, holidays, invoicing, quotes, trucking, warehouse } from "~encore/clients";
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import type { QuoteSyncResult } from "../../interfaces/interfaces";
 import { cargoDimensionRepository } from "../../repositories/cargoDimension.repository";
@@ -227,7 +227,7 @@ beforeEach(() => {
   vi.mocked(containerRepository.listByShipmentId).mockResolvedValue([]);
   vi.mocked(cargoItemRepository.listByShipmentId).mockResolvedValue([]);
   vi.mocked(cargoDimensionRepository.listByShipmentId).mockResolvedValue([]);
-  vi.mocked(warehouseConcept._internalConceptPickupPlates).mockResolvedValue({ jobs: [] });
+  vi.mocked(warehouse._internalPickupPlates).mockResolvedValue({ jobs: [] });
   vi.mocked(trucking._internalTruckingJobConsignments).mockResolvedValue({ consignments: [] });
   salesQuoteGet.mockResolvedValue(quote());
   vi.mocked(auth.usersList).mockResolvedValue({ users: MEMBERS } as never);
@@ -2587,15 +2587,15 @@ describe("the caller's own write alongside an update", () => {
 describe("the Pick-up tab's License Plate", () => {
   it("comes with the shipment, read from the warehouse service", async () => {
     stored.set(SHIPMENT, row());
-    vi.mocked(warehouseConcept._internalConceptPickupPlates).mockResolvedValue({ jobs: [{ shipmentId: SHIPMENT, licensePlate: "1AB 2345, 3CD 4567" }] });
+    vi.mocked(warehouse._internalPickupPlates).mockResolvedValue({ jobs: [{ shipmentId: SHIPMENT, licensePlate: "1AB 2345, 3CD 4567" }] });
     const shipment = await shipmentService.getById(SHIPMENT, COMPANY);
     expect(shipment?.licensePlate).toBe("1AB 2345, 3CD 4567");
-    expect(warehouseConcept._internalConceptPickupPlates).toHaveBeenCalledWith({ companyId: COMPANY, shipmentIds: [SHIPMENT] });
+    expect(warehouse._internalPickupPlates).toHaveBeenCalledWith({ companyId: COMPANY, shipmentIds: [SHIPMENT] });
   });
 
   it("leaves a position with no plate out", async () => {
     stored.set(SHIPMENT, row());
-    vi.mocked(warehouseConcept._internalConceptPickupPlates).mockResolvedValue({ jobs: [{ shipmentId: SHIPMENT, licensePlate: "" }] });
+    vi.mocked(warehouse._internalPickupPlates).mockResolvedValue({ jobs: [{ shipmentId: SHIPMENT, licensePlate: "" }] });
     expect((await shipmentService.getById(SHIPMENT, COMPANY))?.licensePlate).toBe("");
   });
 
@@ -2606,7 +2606,7 @@ describe("the Pick-up tab's License Plate", () => {
 
   it("leaves the column empty, not the shipment unreadable, when the warehouse service fails", async () => {
     stored.set(SHIPMENT, row());
-    vi.mocked(warehouseConcept._internalConceptPickupPlates).mockRejectedValue(new Error("warehouse down"));
+    vi.mocked(warehouse._internalPickupPlates).mockRejectedValue(new Error("warehouse down"));
     const shipment = await shipmentService.getById(SHIPMENT, COMPANY);
     expect(shipment?.jobNumber).toBe("CZ00000101");
     expect(shipment?.licensePlate).toBe("");
@@ -2864,7 +2864,7 @@ describe("Needs Attention: the two cards, the Overview tile and the list it open
     for (const lines of [containerRepository, cargoItemRepository, cargoDimensionRepository, commercialInvoiceRepository]) vi.mocked(lines.listByShipmentIds).mockResolvedValue([]);
     vi.mocked(masterJobRepository.mczNumbersByIds).mockResolvedValue(new Map());
     vi.mocked(shipmentAttachmentRepository.documentTypesByShipmentIds).mockResolvedValue([]);
-    vi.mocked(warehouseConcept._internalConceptPickupPlates).mockResolvedValue({ jobs: [] } as never);
+    vi.mocked(warehouse._internalPickupPlates).mockResolvedValue({ jobs: [] } as never);
   });
 
   // The most pressing first: the earliest date, then the reference.
@@ -3059,7 +3059,7 @@ describe("the main search in containers", () => {
 // or Warehouse Released set from empty - unless a manager gives a reason, recorded with the release. The app's own
 // writes are never stopped, and Invoicing is asked only by a write that releases.
 // Warehouse Released is written only by the warehouse: a person's release is refused before any stop, so the stop here
-// is the House BoL's. The warehouse's own release (an app write) is checked at its gate (warehouseConcept).
+// is the House BoL's. The warehouse's own release (an app write) is checked at its gate (warehouse).
 describe("the prepayment stop", () => {
   const today = businessDay(new Date());
   const earlier = addDays(today, -3);
@@ -3523,7 +3523,7 @@ describe("step 6: a job created as Cancelled Shipment", () => {
 describe("accepting the warehouse's remeasurement", () => {
   const job = (rows: unknown[]) => {
     const saved = JSON.stringify(rows);
-    vi.mocked(warehouseConcept._internalJobSection).mockResolvedValue({ remeasureRows: saved, informOperationsSent: "" });
+    vi.mocked(warehouse._internalJobSection).mockResolvedValue({ remeasureRows: saved, informOperationsSent: "" });
     return saved;
   };
   const MANAGER = { companyID: COMPANY, userID: USER, role: "manager" };

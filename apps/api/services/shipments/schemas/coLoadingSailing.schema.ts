@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { boolean, check, date, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 
-// A Co-Loading Concept service's sailing (lib/coLoadingSailing): the vessel the service's cargo goes on,
+// A Co-Loading service's sailing (lib/coLoadingSailing): the vessel the service's cargo goes on,
 // made with "Create new sailing" on the service's page. Not while the service is closed.
 export const coLoadingSailingTable = pgTable(
   "co_loading_sailing",
