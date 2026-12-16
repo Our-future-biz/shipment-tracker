@@ -4,13 +4,15 @@ import { useState } from "react";
 import { Input, Button, Modal } from "antd";
 import { CheckCircleFilled, CheckOutlined } from "@ant-design/icons";
 import type { Messages } from "@/lib/toast";
-import { SectionConflictError, useWarehouseSection } from "@/hooks/useWarehouseSection";
+import { SectionConflictError, usePositionSection, useWarehouseSection } from "@/hooks/useWarehouseSection";
+import { useJobPosition } from "@/hooks/useJobPosition";
 import { apiErrorMessage } from "@/lib/api";
 import { SectionCard as Card } from "@/components/SectionCard";
 import { formatDate } from "@/lib/date";
 import { BTN_BAR_PRIMARY, HINT, LABEL_TEXT } from "@/styles/ui";
 import { ImportInstructionsRow } from "./ImportInstructionsRow";
 import { rowLine } from "./warehouseUi";
+import { SENT_MARKS, sentMarkSave, type SentMark } from "./sentMark";
 
 interface JobSectionData {
   notes?: string;
@@ -80,16 +82,9 @@ export function JobNotes({ ownerId, messageApi }: { ownerId: string; messageApi:
 // Nothing is e-mailed from here: a mark only records that the document was sent outside the app
 // (when, and an optional note), as the council review decided for the warehouse.
 interface ActionModalState {
-  actionKey: string;
-  label: string;
+  mark: SentMark;
   note: string;
 }
-
-const ACTIONS = [
-  { key: "vgm_sent", label: "VGM" },
-  { key: "survey_sent", label: "Survey" },
-  { key: "remeasurement_sent", label: "Remeasurement" },
-];
 
 function parseActionData(val: string | undefined): { timestamp: string; note?: string } | null {
   if (!val) return null;
@@ -102,22 +97,25 @@ function parseActionData(val: string | undefined): { timestamp: string; note?: s
 
 export function SentMarks({ ownerId, messageApi }: { ownerId: string; messageApi: Messages }) {
   const { data, saveKeys, isSaving } = useWarehouseSection(ownerId, "job");
+  // A job in the warehouse records its sends on its position (sentMark.ts); until that is known, nothing is marked.
+  const job = useJobPosition(ownerId);
+  const position = usePositionSection(job.position?.id, "job");
+  const routeKnown = !job.isLoading && !job.isError;
   const section = asJob(data);
   const [modalState, setModalState] = useState<ActionModalState | null>(null);
 
   const handleMark = async () => {
     if (!modalState) return;
-    const key = modalState.actionKey;
+    const save = sentMarkSave(job.position?.id ?? null, modalState.mark, modalState.note, section[modalState.mark.key], new Date().toISOString());
     try {
-      // Expected = what this page shows (normally not set), so a second mark from another screen is
-      // refused instead of overwriting the first.
-      await saveKeys([{ key, value: JSON.stringify({ timestamp: new Date().toISOString(), note: modalState.note }), expected: section[key] ?? "" }]);
+      if (save.via === "position") await position.markSent({ what: save.what, note: save.note });
+      else await saveKeys([save.change]);
       setModalState(null);
       messageApi.success("Marked as sent");
     } catch (e) {
       if (e instanceof SectionConflictError) {
         setModalState(null);
-        messageApi.warning(`${modalState.label} was already marked as sent by someone else — reloaded`);
+        messageApi.warning(`${modalState.mark.label} was already marked as sent by someone else — reloaded`);
       } else {
         messageApi.error(saveFailed(e));
       }
@@ -128,11 +126,11 @@ export function SentMarks({ ownerId, messageApi }: { ownerId: string; messageApi
     <Card title="Sent to suppliers and customers" bodyClassName="px-4 py-1">
       {/* One row per document: what it is, sent or not (with its note), and Mark as sent while it is not */}
       <ul className="m-0 p-0 list-none">
-        {ACTIONS.map((action, i) => {
-          const parsed = parseActionData(section[action.key]);
+        {SENT_MARKS.map((mark, i) => {
+          const parsed = parseActionData(section[mark.key]);
           return (
-            <li key={action.key} className={`flex items-center gap-3 min-h-[40px] py-1.5 ${rowLine(i, ACTIONS.length + 1)}`}>
-              <span className={`${LABEL_TEXT} w-[120px] shrink-0`}>{action.label}</span>
+            <li key={mark.key} className={`flex items-center gap-3 min-h-[40px] py-1.5 ${rowLine(i, SENT_MARKS.length + 1)}`}>
+              <span className={`${LABEL_TEXT} w-[120px] shrink-0`}>{mark.label}</span>
               <span className="flex-1 min-w-0">
                 {parsed ? (
                   <>
@@ -146,23 +144,23 @@ export function SentMarks({ ownerId, messageApi }: { ownerId: string; messageApi
                 )}
               </span>
               {!parsed && (
-                <button type="button" className={BTN_BAR_PRIMARY} onClick={() => setModalState({ actionKey: action.key, label: action.label, note: "" })}>
-                  <CheckOutlined /> Mark {action.label} as sent
+                <button type="button" className={BTN_BAR_PRIMARY} disabled={!routeKnown} onClick={() => setModalState({ mark, note: "" })}>
+                  <CheckOutlined /> Mark {mark.label} as sent
                 </button>
               )}
             </li>
           );
         })}
-        <ImportInstructionsRow shipmentId={ownerId} className={rowLine(ACTIONS.length, ACTIONS.length + 1)} messageApi={messageApi} />
+        <ImportInstructionsRow shipmentId={ownerId} className={rowLine(SENT_MARKS.length, SENT_MARKS.length + 1)} messageApi={messageApi} />
       </ul>
 
       <Modal
         open={!!modalState}
-        title={`Mark ${modalState?.label || ""} as sent`}
+        title={`Mark ${modalState?.mark.label || ""} as sent`}
         onCancel={() => setModalState(null)}
         footer={[
           <Button key="cancel" onClick={() => setModalState(null)}>Cancel</Button>,
-          <Button key="mark" type="primary" onClick={handleMark} loading={isSaving}>Mark as sent</Button>,
+          <Button key="mark" type="primary" onClick={handleMark} loading={isSaving || position.isMarking}>Mark as sent</Button>,
         ]}
         destroyOnHidden
       >
