@@ -1020,6 +1020,19 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
   }
 
   /**
+   * The jobs due at the warehouse: not received, not released, ETA Warehouse/HUB set and less than 7 days
+   * away or passed (the plain list's "in" rule, on the Prague business day), earliest first.
+   */
+  async dueInForCompany(companyId: string, limit: number): Promise<ShipmentRecord[]> {
+    return this.db
+      .select()
+      .from(shipmentTable)
+      .where(and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), WAREHOUSE_PREDICATES.in))
+      .orderBy(asc(shipmentTable.etaWarehouse), asc(shipmentTable.jobNumber))
+      .limit(limit);
+  }
+
+  /**
    * The customer's open jobs (Accounts Receivable's work not yet invoiced): live, not Cancelled, newest first, at
    * most `limit` - the caller asks one more than it shows, to tell it was capped.
    */

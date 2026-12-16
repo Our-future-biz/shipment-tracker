@@ -24,6 +24,14 @@ export const warehouseTaskKeys = {
   byShipment: (shipmentId: string) => [...warehouseTaskKeys.all, "by-shipment", shipmentId] as const,
 };
 
+/** The jobs due at the warehouse that are not positions yet (Positions tab). */
+export const warehouseDueInKey = ["warehouse-concept-due-in"] as const;
+
+/** After jobs were brought in: the due-in list loses them and the positions list gains them. */
+export function invalidateAfterBringIn(qc: QueryClient): Promise<unknown> {
+  return Promise.all([qc.invalidateQueries({ queryKey: warehouseDueInKey }), qc.invalidateQueries({ queryKey: warehouseTaskKeys.all })]);
+}
+
 /** Warehouse record lists (stock, zones, bonded, containers, dock slots, reports …). */
 export const warehouseRecordKeys = {
   all: ["warehouse-concept-records"] as const,

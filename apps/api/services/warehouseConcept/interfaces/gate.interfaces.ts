@@ -1,3 +1,4 @@
+import type { WarehouseDueInShipment } from "../../shipments/interfaces/interfaces";
 import type { MaxLen, Min } from "encore.dev/validate";
 export type GateCheckState = "g" | "a" | "r" | "n";
 
@@ -706,4 +707,11 @@ export interface PeopleNormalizeResult {
   checked: number;
   changed: number;
   unmatched: PeopleNormalizeUnmatched[];
+}
+
+/** The jobs due at the warehouse that are not yet positions here (the Due in list). */
+export interface DueInResponse {
+  jobs: WarehouseDueInShipment[];
+  /** More are due than the list holds: the later ones are left out. */
+  truncated: boolean;
 }

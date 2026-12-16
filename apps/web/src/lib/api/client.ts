@@ -7659,6 +7659,7 @@ export namespace warehouseConcept {
             this.warehouseContainerVoidStamp = this.warehouseContainerVoidStamp.bind(this)
             this.warehouseContainerVoidTally = this.warehouseContainerVoidTally.bind(this)
             this.warehouseCreate = this.warehouseCreate.bind(this)
+            this.warehouseDueIn = this.warehouseDueIn.bind(this)
             this.warehouseDelete = this.warehouseDelete.bind(this)
             this.warehouseDockSlotCreate = this.warehouseDockSlotCreate.bind(this)
             this.warehouseDockSlotDelete = this.warehouseDockSlotDelete.bind(this)
@@ -8566,6 +8567,16 @@ export namespace warehouseConcept {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PATCH", `/warehouse-concept/equipment/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as controllers.EquipmentResponse
+        }
+
+        /**
+         * The jobs due at the warehouse that are not positions yet, to bring in ahead of the cargo. The people who may
+         * import; the floor account is kept out by the service guard.
+         */
+        public async warehouseDueIn(): Promise<interfaces.DueInResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/warehouse-concept/due-in`)
+            return await resp.json() as interfaces.DueInResponse
         }
 
         /**
@@ -21245,6 +21256,17 @@ export namespace interfaces {
      * The last four are a supplier's papers, each with the date it is valid to.
      */
     export type DocumentType = "Contract" | "NDA" | "Power of attorney" | "Customs" | "Other" | "Carrier liability insurance" | "Transport licence" | "Framework agreement" | "Certificate"
+
+    /**
+     * The jobs due at the warehouse that are not yet positions here (the Due in list).
+     */
+    export interface DueInResponse {
+        jobs: WarehouseDueInShipment[]
+        /**
+         * More are due than the list holds: the later ones are left out.
+         */
+        truncated: boolean
+    }
 
     /**
      * The addresses a user emailed quotations to, the latest first: their own list to pick To, CC and BCC from.
@@ -34288,6 +34310,25 @@ export namespace interfaces {
 
         createdAt: string
         updatedAt: string
+    }
+
+    /**
+     * A job due at the warehouse (Warehouse's Due in list).
+     */
+    export interface WarehouseDueInShipment {
+        shipmentId: string
+        jobNumber: string
+        customerName: string
+        /**
+         * YYYY-MM-DD.
+         */
+        etaWarehouse: string
+
+        status: string
+        /**
+         * The declared cargo in one line: pieces and packing, weight, volume. "" when nothing is declared.
+         */
+        dimensionsSummary: string
     }
 
     export interface WarehouseEquipmentInput {

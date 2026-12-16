@@ -3417,3 +3417,15 @@ export interface TruckingExceptionToJobResult {
   /** true when that claim was opened by this exception (a send repeated says so again), false when it is the job's open one */
   claimOpened: boolean;
 }
+
+/** A job due at the warehouse (Warehouse's Due in list). */
+export interface WarehouseDueInShipment {
+  shipmentId: string;
+  jobNumber: string;
+  customerName: string;
+  /** YYYY-MM-DD. */
+  etaWarehouse: string;
+  status: string;
+  /** The declared cargo in one line: pieces and packing, weight, volume. "" when nothing is declared. */
+  dimensionsSummary: string;
+}

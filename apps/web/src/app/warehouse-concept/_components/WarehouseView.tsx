@@ -39,6 +39,7 @@ import { StockTab } from "./tabs/StockTab";
 import { DockYardTab } from "./tabs/DockYardTab";
 import { ReportsTab } from "./tabs/ReportsTab";
 import { ReadmeTab } from "./tabs/ReadmeTab";
+import { DueInList } from "./DueInList";
 import { ImportOutcomeTag, ShipmentImportPicker, type ImportMode } from "./ShipmentImportPicker";
 import { RemeasurementTab } from "./tabs/RemeasurementTab";
 import { SettingsLink } from "../settings/_components/SettingsLink";
@@ -632,6 +633,7 @@ export const WarehouseView = () => {
   return (
     <div className="bg-slate-50 min-h-full px-8 py-6">
       <div className="max-w-[1400px] mx-auto">
+        <DueInList />
         <AppGrid<PositionRow>
           title="Warehouse Concept"
           subHeader={
