@@ -156,7 +156,6 @@ interface ShipmentUpdateRequest {
   warehouseReceivedDate?: string;
   warehouseReleasedDate?: string;
   warehouseReference?: string;
-  warehouseTruck?: string;
   plateNumber?: string;
   plannedDeliveryDate?: string;
   plannedDeliveryTime?: string;

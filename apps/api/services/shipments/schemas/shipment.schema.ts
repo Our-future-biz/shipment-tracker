@@ -165,11 +165,7 @@ export const shipmentTable = pgTable(
     warehouseReference: text("warehouse_reference").notNull().default(""),
     // The Colli, kg and m³ of the shipment's own House B/L as Document Reading read them (JSON, lib/houseBlFigures); '' until read.
     houseBlFigures: text("house_bl_figures").notNull().default(""),
-    // The truck the shipment left the warehouse on, by the truck's reference (TCZ2026001);
-    // no longer handed out (release-to-truck was dropped), kept for existing rows.
-    warehouseTruck: text("warehouse_truck").notNull().default(""),
-    // Licence plate of the truck carrying the shipment. On a truck (warehouseTruck) it is
-    // the truck's plate, kept the same on all its shipments by the update logic.
+    // Licence plate of the truck carrying the shipment.
     plateNumber: text("plate_number").notNull().default(""),
     plannedDeliveryDate: date("planned_delivery_date", { mode: "string" }),
     plannedDeliveryTime: text("planned_delivery_time").notNull().default(""),

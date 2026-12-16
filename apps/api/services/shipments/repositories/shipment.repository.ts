@@ -436,20 +436,16 @@ export function sailingMatch(sailing: string | undefined): SQL | undefined {
 }
 
 /**
- * The shipments list's warehouse filter, by the two dates a shipment carries (written back
- * by the warehouse Gate Log): in → (received) → stock → (released) → out. "in" holds the
- * ones not yet received whose ETA Warehouse/HUB is less than 7 days away (or passed).
+ * What the Due in list reads, by the two dates a shipment carries (written back by the
+ * warehouse Gate Log). "in" holds the ones not yet received whose ETA Warehouse/HUB is less
+ * than 7 days away (or passed).
  */
 const WAREHOUSE_PREDICATES = {
   in: sql`${shipmentTable.warehouseReceivedDate} IS NULL
     AND ${shipmentTable.warehouseReleasedDate} IS NULL
     AND ${shipmentTable.etaWarehouse} IS NOT NULL
     AND ${shipmentTable.etaWarehouse} < ${TODAY} + 7`,
-  stock: sql`${shipmentTable.warehouseReceivedDate} IS NOT NULL AND ${shipmentTable.warehouseReleasedDate} IS NULL`,
-  out: sql`${shipmentTable.warehouseReleasedDate} IS NOT NULL`,
 } as const;
-
-export type WarehouseSectionId = keyof typeof WAREHOUSE_PREDICATES;
 
 /**
  * Customs page filters. "urgent": an Urgent shipment whose deadline (a Prague wall time,
@@ -490,8 +486,6 @@ export interface ShipmentListFilters {
   status?: string;
   /** UI status bucket — a coarse grouping over the many free-text status values. */
   statusBucket?: string;
-  /** Warehouse page: in | stock | out */
-  warehouse?: string;
   /** Customs page: urgent */
   customs?: string;
   /** Invoicing page: all (released for billing or invoiced, not cancelled) | billing (To bill) | not-invoiced | invoiced (Invoicing Status) | unbilled-arrivals (invoicingPredicate) */
@@ -1146,10 +1140,6 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
     if (serviceName) clauses.push(serviceName);
     const onSailing = sailingMatch(f.sailing);
     if (onSailing) clauses.push(onSailing);
-    if (f.warehouse) {
-      const predicate = WAREHOUSE_PREDICATES[f.warehouse as WarehouseSectionId];
-      if (predicate) clauses.push(predicate);
-    }
     if (f.customs) {
       const predicate = CUSTOMS_PREDICATES[f.customs as CustomsFilterId];
       if (predicate) clauses.push(predicate);
@@ -1615,31 +1605,6 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       .from(shipmentTable)
       .where(and(eq(shipmentTable.companyId, companyId), inArray(shipmentTable.id, [...shipmentIds]), isNull(shipmentTable.deletedAt), DATE_MOVED_LATELY));
     return rows.map((r) => r.id);
-  }
-
-  /** The plate number of a truck (TCZ…): the one its shipments carry, "" if none has it yet. */
-  async truckPlate(companyId: string, truck: string): Promise<string> {
-    const [row] = await this.db
-      .select({ plateNumber: shipmentTable.plateNumber })
-      .from(shipmentTable)
-      .where(
-        and(
-          eq(shipmentTable.companyId, companyId),
-          eq(shipmentTable.warehouseTruck, truck),
-          sql`${shipmentTable.plateNumber} <> ''`,
-          isNull(shipmentTable.deletedAt),
-        ),
-      )
-      .limit(1);
-    return row?.plateNumber ?? "";
-  }
-
-  /** Writes a truck's plate number to every shipment on that truck. */
-  async setTruckPlate(companyId: string, truck: string, plateNumber: string) {
-    await this.db
-      .update(shipmentTable)
-      .set({ plateNumber, updatedAt: new Date() })
-      .where(and(eq(shipmentTable.companyId, companyId), eq(shipmentTable.warehouseTruck, truck), isNull(shipmentTable.deletedAt)));
   }
 
   /** The reference fields (ShipmentReference) of the company's live shipments: what the reference backfill reads. */

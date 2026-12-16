@@ -29,8 +29,6 @@ interface ShipmentListRequest {
   serviceName?: string & MaxLen<50>;
   /** A Co-Loading Concept sailing's id: the shipments linked to it; "none": the shipments on no sailing */
   sailing?: string & MaxLen<40>;
-  /** Warehouse page filter: in | stock | out */
-  warehouse?: string;
   /** Customs page filter: urgent */
   customs?: string;
   /** Invoicing page filter: all | billing | not-invoiced | invoiced */
@@ -69,7 +67,6 @@ export const shipmentList = api(
       direction: req.direction,
       serviceName: req.serviceName?.trim() || undefined,
       sailing: req.sailing?.trim() || undefined,
-      warehouse: req.warehouse,
       customs: req.customs,
       invoicing: req.invoicing,
       search: req.search,

@@ -443,7 +443,7 @@ return customers._internalCustomerRefs({ customerIds: [customerId] }, asCompany(
 - When a screen needs data of a related entity (a shipment's warehouse plates, a quote's sales
   person, a customer's name), **enrich the response on the backend**. Either the owning service is
   asked while the list or detail is built (for example `shipment.service.ts` calls
-  `warehouse._internalPickupPlates` for a page of shipments), or a copy is stored next to the id
+  `warehouseConcept._internalConceptPickupPlates` for a page of shipments), or a copy is stored next to the id
   and kept current by events. The web then makes no extra request.
 
 ---

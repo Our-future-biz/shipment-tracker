@@ -161,14 +161,3 @@ describe("bringing in a shipment the Warehouse already holds", () => {
     expect(m.events.map((e) => e.kind)).toEqual(["created"]);
   });
 });
-
-describe("the fence: which jobs are closed to people in Shipments and the live Warehouse", () => {
-  it("names the positions of a company, as Shipments asks it, whoever is saving", async () => {
-    const c = randomUUID();
-    const [position, other] = [randomUUID(), randomUUID()];
-    await warehouseImportService.importShipments(c, superadmin, [position]);
-    expect((await warehouseConcept._internalSwitchedJobs({ shipmentIds: [position, other, "not-an-id"] }, as(c, "user"))).shipmentIds).toEqual([position]);
-    expect((await warehouseConcept._internalSwitchedJobs({ shipmentIds: [] }, as(c, "user"))).shipmentIds).toEqual([]);
-    expect((await warehouseConcept._internalSwitchedJobs({ shipmentIds: [position] }, as(randomUUID(), "user"))).shipmentIds).toEqual([]);
-  });
-});

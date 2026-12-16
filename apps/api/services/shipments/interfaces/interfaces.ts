@@ -198,12 +198,6 @@ export interface ShipmentItem extends ShipmentStep6Fields {
   /** On the Shipments list only: the Co-Loading Concept sailing the job is on ("WEEK 51", "MSC Anna 445W"); null when on none. */
   sailing?: { id: string; serviceId: string; name: string } | null;
   /**
-   * On the Warehouse pages' lists only (`warehouse` in | stock | out): the job is a position in Warehouse Concept - the
-   * company is switched and the job was brought in there (Test Council S4-Q3 c: the page says which jobs were not).
-   * Left out on every other list, and when Warehouse Concept could not be asked (not known, never "not brought in").
-   */
-  inWarehouseConcept?: boolean;
-  /**
    * The parties' sanctions screening (Test Council S2-Q2), on the list of the shipments on no sailing only (`sailing`
    * "none": what Link shipments offers), so the picker needs no second request. Left out on every other list.
    */
@@ -296,7 +290,6 @@ export interface ShipmentItem extends ShipmentStep6Fields {
   warehouseReference: string;
   /** The Colli, kg and m³ of the shipment's own House B/L as Document Reading read them (JSON); "" until read. */
   houseBlFigures: string;
-  warehouseTruck: string;
   plateNumber: string;
   /** The License Plates entered in the Pick-up tab (kept by the warehouse service), comma-separated; read-only here. */
   licensePlate: string;

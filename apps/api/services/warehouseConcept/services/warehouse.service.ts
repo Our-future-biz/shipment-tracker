@@ -212,11 +212,6 @@ export function taskChanges(patch: WarehouseTaskPatch): Partial<NewWarehouseTask
 }
 
 class WarehouseService {
-  /** The shipments among these that are live positions here (the fence Shipments and the plain Warehouse ask). */
-  liveJobsAmong(companyId: string, shipmentIds: string[]): Promise<string[]> {
-    return warehouseTaskRepository.liveShipmentIdsAmong(companyId, shipmentIds);
-  }
-
   async listAll(companyId: string): Promise<WarehouseConceptTaskItem[]> {
     return (await warehouseTaskRepository.listAll(companyId)).map(toTaskItem);
   }

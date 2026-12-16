@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { auth, shipments, warehouse, warehouseConcept } from "~encore/clients";
+import { auth, shipments, warehouseConcept } from "~encore/clients";
 
 // The guard of Warehouse Concept's exposed endpoints (encore.service.ts; Owl Council 2, C2 / T1),
 // asked through Encore itself: the call runs the service's middleware, as a call from the web does.
@@ -41,7 +41,6 @@ describe("a warehouse account outside Warehouse Concept", () => {
     const hand = as("warehouse");
     const refused = { code: "permission_denied", message: expect.stringContaining("A warehouse account works in the warehouse only.") };
     await expect(shipments.shipmentList({}, hand)).rejects.toMatchObject(refused);
-    await expect(warehouse.warehouseList({}, hand)).rejects.toMatchObject(refused);
   });
 
   // Test Council S4-02 (Blocker B3): the session is read again on every page load. The guard refused it, and the
@@ -81,11 +80,6 @@ describe("a warehouse account outside Warehouse Concept", () => {
     const marked = { authData: { ...hand.authData, appWrite: true } };
     await expect(shipments.shipmentList({}, marked)).rejects.toMatchObject(refused);
     await expect(shipments.shipmentGet({ shipmentId }, marked)).rejects.toMatchObject(refused);
-    await expect(warehouse.warehouseList({}, marked)).rejects.toMatchObject(refused);
-  });
-
-  it("leaves everybody else where they were", async () => {
-    expect((await warehouse.warehouseList({}, as("user"))).tasks).toEqual([]);
   });
 });
 

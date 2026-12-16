@@ -11,7 +11,7 @@ vi.mock("~encore/clients", () => ({
   invoicing: { invoicingImportQuote: vi.fn(), openInvoiceCount: vi.fn(), _internalShipmentBillingStart: vi.fn(), _internalInvoicedShipments: vi.fn(), _internalChargeCount: vi.fn(), _internalPaidSupplierInvoices: vi.fn(), _internalReleaseCheck: vi.fn(), _internalLateChargeShipments: vi.fn() },
   quotes: { salesQuoteGet: vi.fn(), _internalSalesQuoteData: vi.fn() },
   // The switch-over's fence: which jobs have their warehouse work in Warehouse Concept (none, unless a test says so).
-  warehouseConcept: { _internalConceptPickupPlates: vi.fn(), _internalJobSection: vi.fn(), _internalSwitchedJobs: vi.fn(async () => ({ shipmentIds: [] as string[], today: "" })) },
+  warehouseConcept: { _internalConceptPickupPlates: vi.fn(), _internalJobSection: vi.fn() },
   holidays: { _internalHolidaysCzNational: vi.fn() },
   // Trucking's consignments of the job still in work, asked before a cancel or a customer change (none, unless a test says so).
   trucking: { _internalTruckingJobConsignments: vi.fn() },
@@ -36,12 +36,10 @@ vi.mock("../../repositories/shipment.repository", () => ({
     softDeleteWithEvent: vi.fn(),
     customerRollups: vi.fn(),
     customerFacts: vi.fn(),
-    truckPlate: vi.fn(),
     liveBySalesNumbers: vi.fn(),
     liveBySalesNumber: vi.fn(),
     peopleOf: vi.fn(),
     rewritePeople: vi.fn(),
-    setTruckPlate: vi.fn(),
     referencesOf: vi.fn(),
     referenceInTurn: vi.fn(),
     getInTurn: vi.fn(),
@@ -149,7 +147,6 @@ const row = (over: Record<string, unknown> = {}) =>
     customerId: null,
     masterJobId: null,
     customsStatus: "",
-    warehouseTruck: "",
     createdAt: new Date("2026-10-13T10:00:00Z"),
     updatedAt: new Date("2026-10-13T10:00:00Z"),
     deletedAt: null,
@@ -2802,24 +2799,6 @@ describe("list", () => {
     const other = await shipmentService.list(COMPANY, { ...filters, sailing: "waiting", serviceName: "ISHA" });
     expect(other.data.every((s) => !("screening" in s))).toBe(true);
     expect(coLoadingSailingService.partiesScreeningOf).not.toHaveBeenCalled();
-  });
-
-  // Review of Test Council system-26: the Warehouse pages asked Warehouse Concept which of their jobs it holds in a
-  // second request from the browser, after the list.
-  it("carries on a Warehouse page's list which jobs are positions in Warehouse Concept - not known when it can't be asked", async () => {
-    page([row({ id: "s-1" }), row({ id: "s-2" })]);
-    const asked = vi.mocked(warehouseConcept._internalSwitchedJobs);
-    asked.mockResolvedValue({ shipmentIds: ["s-2"], today: "2026-12-01" });
-    const { data } = await shipmentService.list(COMPANY, { ...filters, warehouse: "stock" });
-    expect(asked).toHaveBeenCalledWith({ shipmentIds: ["s-1", "s-2"] });
-    expect(data.map((s) => s.inWarehouseConcept)).toEqual([false, true]);
-    asked.mockRejectedValueOnce(new Error("down"));
-    const unknown = await shipmentService.list(COMPANY, { ...filters, warehouse: "in" });
-    expect(unknown.data.map((s) => "inWarehouseConcept" in s)).toEqual([false, false]);
-    asked.mockClear();
-    const plain = await shipmentService.list(COMPANY, filters);
-    expect(plain.data.every((s) => !("inWarehouseConcept" in s))).toBe(true);
-    expect(asked).not.toHaveBeenCalled();
   });
 });
 

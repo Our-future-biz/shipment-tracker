@@ -6,15 +6,15 @@ Everything below is read from the code by `pnpm inventory` (`apps/api/scripts/in
 
 | What | Count |
 |---|---|
-| Services | 15 |
-| Databases | 14 |
-| Tables | 188 |
+| Services | 14 |
+| Databases | 13 |
+| Tables | 186 |
 | Migrations | 21 |
-| Endpoints the web can call (`expose: true`) | 821 |
+| Endpoints the web can call (`expose: true`) | 810 |
 | …of which public (`auth` not `true`) | 31 |
-| Internal endpoints (`expose: false`) | 153 |
+| Internal endpoints (`expose: false`) | 151 |
 | Pub/Sub topics | 6 |
-| Pub/Sub subscriptions | 19 |
+| Pub/Sub subscriptions | 18 |
 | Cron jobs | 17 |
 | Outbox tables | 7 |
 | Buckets | 8 |
@@ -36,11 +36,10 @@ Every service registers a guard that runs before each endpoint the web can call.
 | `loadingPlanner` | `loadingPlanner` | `warehouseRoleGuard` | 8 / 1 | 2 | 1 |
 | `quotes` | `quotes` | `warehouseRoleGuard` | 39 / 11 | 8 | 1 |
 | `sales` | `sales` | `warehouseRoleGuard`, `badIdGuard` | 19 / 0 | 3 | 1 |
-| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 189 / 53 | 42 | 3 |
+| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 189 / 53 | 42 | 4 |
 | `tariffs` | `tariffs` | `warehouseRoleGuard` | 39 / 2 | 10 | 1 |
 | `trucking` | `trucking` | `warehouseRoleGuard` | 130 / 18 | 31 | 4 |
-| `warehouse` | `warehouse_basic` | `warehouseRoleGuard`, `badIdGuard` | 11 / 1 | 2 | 1 |
-| `warehouseConcept` | `warehouse` | `own middleware (inline)` | 135 / 15 | 23 | 3 |
+| `warehouseConcept` | `warehouse` | `own middleware (inline)` | 135 / 14 | 23 | 3 |
 
 ## Roles
 
@@ -65,7 +64,6 @@ One Postgres database per service, declared with `new SQLDatabase(...)`. "Local 
 | `tariffs` | `tariffs` | `services/tariffs/db/db.ts` | yes |
 | `trucking` | `trucking` | `services/trucking/db/db.ts` | yes |
 | `warehouse` | `warehouseConcept` | `services/warehouseConcept/db/db.ts` | yes |
-| `warehouse_basic` | `warehouse` | `services/warehouse/db/db.ts` | yes |
 
 ## Pub/Sub topics
 
@@ -74,7 +72,7 @@ One Postgres database per service, declared with `new SQLDatabase(...)`. "Local 
 | `contact-changed` | `customers` | at-least-once | `quotes` (`quotes-contact-changed`), `shipments` (`shipments-contact-changed`) |
 | `customer-changed` | `customers` | at-least-once | `quotes` (`quotes-customer-changed`), `sales` (`sales-customer-changed`), `shipments` (`shipments-customer-changed`), `trucking` (`trucking-customer-changed`) |
 | `quote-renamed` | `quotes` | at-least-once | `customers` (`customers-quote-renamed`), `invoicing` (`invoicing-quote-renamed`), `loadingPlanner` (`loading-planner-quote-renamed`), `sales` (`sales-quote-renamed`), `shipments` (`shipments-quote-renamed`), `trucking` (`trucking-quote-renamed`) |
-| `shipment-deleted` | `shipments` | at-least-once | `fx` (`fx-shipment-deleted`), `invoicing` (`invoicing-shipment-deleted`), `trucking` (`trucking-shipment-deleted`), `warehouse` (`warehouse-basic-shipment-deleted`), `warehouseConcept` (`warehouse-shipment-deleted`) |
+| `shipment-deleted` | `shipments` | at-least-once | `fx` (`fx-shipment-deleted`), `invoicing` (`invoicing-shipment-deleted`), `trucking` (`trucking-shipment-deleted`), `warehouseConcept` (`warehouse-shipment-deleted`) |
 | `shipment-parties-changed` | `shipments` | at-least-once | `warehouseConcept` (`warehouse-shipment-parties-changed`) |
 | `warehouse-gate-stamped` | `warehouseConcept` | at-least-once | `trucking` (`trucking-gate-stamped`) |
 
@@ -98,7 +96,6 @@ One Postgres database per service, declared with `new SQLDatabase(...)`. "Local 
 | `trucking-gate-stamped` | `trucking` | `warehouse-gate-stamped` | `services/trucking/subscriptions/gateStamped.subscription.ts` |
 | `trucking-quote-renamed` | `trucking` | `quote-renamed` | `services/trucking/subscriptions/quoteRenamed.subscription.ts` |
 | `trucking-shipment-deleted` | `trucking` | `shipment-deleted` | `services/trucking/subscriptions/shipmentDeleted.subscription.ts` |
-| `warehouse-basic-shipment-deleted` | `warehouse` | `shipment-deleted` | `services/warehouse/subscriptions/shipmentDeleted.subscription.ts` |
 | `warehouse-shipment-deleted` | `warehouseConcept` | `shipment-deleted` | `services/warehouseConcept/subscriptions/shipmentDeleted.subscription.ts` |
 | `warehouse-shipment-parties-changed` | `warehouseConcept` | `shipment-parties-changed` | `services/warehouseConcept/subscriptions/shipmentPartiesChanged.subscription.ts` |
 

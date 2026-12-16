@@ -88,7 +88,7 @@ describe("the warehouse role", () => {
         return false;
       }
     });
-    expect(services.length).toBeGreaterThanOrEqual(15);
+    expect(services.length).toBeGreaterThanOrEqual(14);
     for (const name of services) {
       const source = readFileSync(join(SERVICES, name, "encore.service.ts"), "utf8");
       if (name === "warehouseConcept") expect(source, name).toMatch(/warehouseFloorRefusal\(/);

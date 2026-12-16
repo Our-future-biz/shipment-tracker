@@ -19,7 +19,6 @@ Each service has its own Postgres database, declared with `new SQLDatabase("<nam
 | `loadingPlanner` | `loadingPlanner` |
 | `trucking` | `trucking` |
 | `warehouse` | `warehouseConcept` (Warehouse Concept) |
-| `warehouse_basic` | `warehouse` (the normal Warehouse) |
 
 The generated [inventory](inventory.md#databases) lists the databases from the code, with their table and migration counts, and flags any database `zaloha.sh` does not back up.
 

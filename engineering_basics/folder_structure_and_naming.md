@@ -53,7 +53,6 @@ There is no `src/` folder: Encore finds services directly under `apps/api/servic
 | `tariffs` | ocean, rail and collection tariffs read from supplier files |
 | `fx` | ČNB exchange rates, a job's locked rates, FX alerts |
 | `holidays` | the company's public holiday list |
-| `warehouse` | a shipment's warehouse task and sections (database `warehouse_basic`) |
 | `warehouseConcept` | the warehouse: gate movements, containers, stock, positions, dock slots, KPIs (database `warehouse`) |
 | `automation` | automation rules log |
 | `extraction` | reading documents with AI (Anthropic); no database |

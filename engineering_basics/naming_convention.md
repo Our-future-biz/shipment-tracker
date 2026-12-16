@@ -80,7 +80,7 @@ Most classes use the `private` keyword (`private assertLookup(…)`). `#name` me
 | Created-at index (non-tenant table) | `{table}_created_at_idx` (from `defaultTableIndexes`) | |
 | Unique index | `{table}_{columns}_unique` mostly; a few say what they guarantee | `customer_address_one_billing`, `contact_one_main_per_customer` |
 | CHECK constraint | `{table}_{column}_check`; a few say what they guarantee | `contact_role_check`, `customer_invoice_status_check`, `cnb_rate_rate_positive` |
-| Database | the service's name | `new SQLDatabase("shipments")`. The `warehouse` service's is `warehouse_basic`; `warehouseConcept`'s is `warehouse` |
+| Database | the service's name | `new SQLDatabase("shipments")`. `warehouseConcept`'s is `warehouse` |
 
 The table for users is `app_user`, because `user` is a reserved word in Postgres.
 

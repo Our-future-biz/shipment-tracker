@@ -36,7 +36,6 @@ export const DATABASES: readonly { db: string; service: string; oldLast: number;
   { db: "shipments", service: "shipments", oldLast: 120 },
   { db: "tariffs", service: "tariffs", oldLast: 5 },
   { db: "trucking", service: "trucking", oldLast: 39, renumbered: { 40: 1, 41: 2 } },
-  { db: "warehouse_basic", service: "warehouse", oldLast: 4 },
   { db: "warehouse", service: "warehouseConcept", oldLast: 34 },
 ];
 

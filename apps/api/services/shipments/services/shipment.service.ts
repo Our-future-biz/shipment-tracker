@@ -411,19 +411,6 @@ async function pickupPlates(shipmentIds: string[], companyId: string): Promise<M
   }
 }
 
-// Which jobs of a Warehouse page's list are positions in Warehouse Concept (Test Council S4-Q3 c): its banner says which
-// jobs were not brought in once the company is switched - asked with the list, not by the browser after it. Null when
-// Warehouse Concept can't be asked: the list goes on, and the field is left out (not known).
-async function conceptPositions(shipmentIds: string[]): Promise<Set<string> | null> {
-  if (shipmentIds.length === 0) return new Set();
-  try {
-    return new Set((await warehouseConcept._internalSwitchedJobs({ shipmentIds })).shipmentIds);
-  } catch (err) {
-    log.warn(err, "which jobs are positions in Warehouse Concept could not be asked for a Warehouse page's list");
-    return null;
-  }
-}
-
 /** How long the jobs with a late charge, once read, serve a company's next lists: one Invoicing queue load asks up to 7. */
 export const LATE_CHARGE_IDS_KEPT_MS = 3_000;
 const lateChargeReads = new Map<string, { at: number; ids: Promise<readonly string[] | undefined> }>();
@@ -996,8 +983,6 @@ class ShipmentService {
     // The shipments on no sailing are what Link shipments offers: their parties' sanctions screening comes with them
     // (Test Council S2-Q2), so the picker asks nothing more per search. No other list carries it.
     const screening = filters.sailing === "none" && shipmentIds.length > 0 ? await coLoadingSailingService.partiesScreeningOf(shipmentIds, companyId) : null;
-    // A Warehouse page's list (In / Out Warehouse, Stock) says which of its jobs are positions in Warehouse Concept.
-    const inConcept = filters.warehouse ? await conceptPositions(shipmentIds) : null;
 
     const enriched = result.data.map((s) => ({
       ...toShipmentItem({
@@ -1016,7 +1001,6 @@ class ShipmentService {
       }),
       sailing: sailingByShipment.get(s.id) ?? null,
       ...(screening ? { screening: screening.byShipment.get(s.id) ?? { read: screening.read, parties: [], unscreened: 0, hits: 0 } } : {}),
-      ...(inConcept ? { inWarehouseConcept: inConcept.has(s.id) } : {}),
     }));
 
     return {
@@ -1734,16 +1718,6 @@ class ShipmentService {
       !referenceIsFinal(existing) &&
       !(await this.hasHadInvoice(id));
 
-    // The plate number belongs to the truck (TCZ…), not to one shipment on it. A shipment
-    // put on a truck takes that truck's plate, one taken off loses it, and a plate typed
-    // on any shipment of a truck is written to the others once this update is saved.
-    const truck = after("warehouseTruck") || "";
-    const plateTyped = "plateNumber" in shipmentData;
-    if (!plateTyped && truck !== existing.warehouseTruck) {
-      const truckPlate = truck ? await shipmentRepository.truckPlate(companyId, truck) : "";
-      if (truckPlate || !truck) shipmentData.plateNumber = truckPlate;
-    }
-
     // Approving the credit check records who did it and when. A manager's explicit approvedBy in
     // the same request wins - the stamp only fills the field the approval would leave untouched. A
     // user's approval is always their own: once Green, Approved By is locked to them
@@ -1864,12 +1838,6 @@ class ShipmentService {
     });
     // Sent after the commit; what can't go now is retried by the push outbox's cron. Never throws.
     if (pushesOwed) await deliverShipmentPushes(id);
-    // The truck's other shipments take a typed plate after the write, on their own: inside the
-    // turn, two shipments of one truck saved at once could each wait for the other's row.
-    if (truck && plateTyped) {
-      await shipmentRepository.setTruckPlate(companyId, truck, shipmentData.plateNumber ?? "");
-    }
-
     // Recalc for the new customer, and for the old one when the link moved.
     const newCustomerId = "customerId" in shipmentData ? shipmentData.customerId : existing.customerId;
     await this.recalcCustomerRollups(newCustomerId, companyId);
