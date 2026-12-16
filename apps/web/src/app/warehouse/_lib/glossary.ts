@@ -96,7 +96,7 @@ export const GLOSSARY: { term: string; meaning: string; replaces?: string }[] = 
   {
     term: TERMS.pickupPin,
     meaning:
-      "Six digits the server makes when operations press Generate PIN on the job's Warehouse tab → Pick-up (a job that is a position here; the normal Warehouse's pick-up of that job is then view only and never read by the gate), shown once, to give to the haulier. At the outbound gate the clerk types the PIN the driver gives; a match sets the release gate \"Pick-up PIN verified\" to OK. After 3 wrong tries the PIN is locked until operations make a new one.",
+      "Six digits the server makes when operations press Generate PIN on the job's Warehouse tab → Pick-up (a job that is a position), shown once, to give to the haulier. At the outbound gate the clerk types the PIN the driver gives; a match sets the release gate \"Pick-up PIN verified\" to OK. After 3 wrong tries the PIN is locked until operations make a new one.",
     replaces: "PIN",
   },
   {

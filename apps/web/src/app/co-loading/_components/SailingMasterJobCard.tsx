@@ -97,7 +97,7 @@ export function SailingMasterJobCard({ sailingId, sailingName, closed }: { saili
                 {closingText(masterJob.closingDate, masterJob.closingTime)} / {closingText(masterJob.vgmClosing, masterJob.vgmClosingTime)}
               </span>
               {/* "VGM sent" as the warehouse marked it on its box (Test Council S5-Q4 (b)): beside the closing the desk watches. Carried on the
-                  Master Job read only for an export sailing where the warehouse works in Warehouse and answered; nothing otherwise. */}
+                  Master Job read only for an export sailing where the warehouse answered; nothing otherwise. */}
               {(masterJob.vgm?.boxes ?? []).map((b) => {
                 const line = vgmBoxLine(b, formatDateTime);
                 return (

@@ -134,7 +134,7 @@ const containers: Source<interfaces.SearchContainerItem> = {
   // No "Show all": no list holds containers, so the results page says how many of them it shows.
 };
 
-// Who sees Warehouse only - a superadmin, or a switched company's people (the server refuses anyone else): searchAccess.ts.
+// Who sees Warehouse: every office role (the server refuses the floor account): searchAccess.ts.
 const warehouse: Source<interfaces.SearchGateRecordItem> = {
   kind: "warehouse",
   label: "Warehouse",

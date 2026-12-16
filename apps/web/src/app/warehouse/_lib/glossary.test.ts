@@ -33,9 +33,8 @@ describe("glossary", () => {
     const entry = GLOSSARY.find((g) => g.term === TERMS.pickupPin);
     expect(entry?.meaning).toMatch(/Six digits/);
     expect(entry?.meaning).toMatch(/Pick-up PIN verified/);
-    // Made where the gate reads it: the job's Warehouse tab, whose Pick-up is this module's for a position (Q17).
+    // Made where the gate reads it: the job's Warehouse tab, the pick-up of a job that is a position (Q17).
     expect(entry?.meaning).toMatch(/job's Warehouse tab → Pick-up/);
-    expect(entry?.meaning).toMatch(/never read by the gate/);
   });
 
   it("says where the PIN is made and links the job's Warehouse tab", () => {

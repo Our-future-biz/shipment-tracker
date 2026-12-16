@@ -289,7 +289,7 @@ export function NotificationBell() {
   // Supplier invoices: how many wait for a manager (0 for anyone else), and the ones booked on this user's jobs (D10).
   const { toApprove: payablesToApprove, booked: payablesBooked, hasLoaded: payablesLoaded, seen: payableSeen } = useSupplierInvoiceNotices();
   // Warehouse: hand-overs that failed for good and wait for a manager to send them again (Owl Council 2, T10).
-  // Asked only for a superadmin and the managers of a switched company; 0 for everyone else.
+  // Asked only for a superadmin, admin or manager; 0 for everyone else.
   const handovers = useWarehouseHandovers();
   const handoversFailed = handovers.shipmentUpdatesFailed + handovers.truckingFailed;
   // Trucking: a transport order rejected, or not confirmed by 14:00 the day before (Owl Council 3, M7) -

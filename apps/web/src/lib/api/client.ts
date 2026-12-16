@@ -2158,7 +2158,7 @@ export namespace invoicing {
          * What we owe a supplier of the Customer Database, from the shipments' Costs Breakdown: its buying
          * lines not yet paid (received = owed, not received = expected) and the typed vendor names that name
          * it without being linked (Council Outlay 7, step 6b); for a haulier, its approved Trucking invoices
-         * not yet paid, apart and only for those who see the Trucking. Read by everyone who sees the
+         * not yet paid, apart and only for those who see Trucking. Read by everyone who sees the
          * supplier's page.
          */
         public async invoicingSupplierCosts(customerId: string): Promise<interfaces.SupplierCostsResponse> {

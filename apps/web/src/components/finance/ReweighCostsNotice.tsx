@@ -7,7 +7,7 @@ import { useCoLoadingWarehouseStates } from "@/hooks/useCoLoadingWarehouseStates
 // nor the price - the co-loader bills us on measured W/M, so under-declared cargo is pure leak). When
 // the warehouse re-weighed the cargo beyond its tolerance of the declared weight, Costs Breakdown says
 // so, as it does after an accepted remeasurement. The quantities and prices are never changed by the
-// app. Shown only for a company that works in Warehouse (or a superadmin).
+// app. Shown only while the warehouse answers.
 export function ReweighCostsNotice({ shipmentId }: { shipmentId: string }) {
   const { shown, byShipment, tolerancePct } = useCoLoadingWarehouseStates([shipmentId]);
   const w = byShipment.get(shipmentId);

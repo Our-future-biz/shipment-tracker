@@ -173,7 +173,7 @@ export function ReadmeTab() {
           first (the receipt before its draft, everything after the gate-in before the gate-in, an outgoing gate-out before its {TERMS.whRelease}); voiding the {TERMS.whRelease} also voids the gate-out stamped with
           it, and that gate-out is not voided on its own. The status follows the stamps that remain, and who, when, the old stamp and the reason are logged. When the stamp already set the shipment&rsquo;s
           warehouse date, the gate takes that day back on the shipment itself (unless the shipment holds another day by now, or the day was typed in Shipments) and the job logs it; nothing is corrected by
-          hand in Shipments. While the company still works in the live Warehouse, a void changes nothing on the shipment and the job logs &ldquo;Shipment may need correcting&rdquo;.
+          hand in Shipments.
         </p>
         <p>
           The Gate Log has the same stamps for the ticked rows, in the same order. Rows a stamp does not apply to are skipped and named in the confirmation: receipts
@@ -315,7 +315,7 @@ export function ReadmeTab() {
         <p>
           This tab shows the warehouse part of one imported shipment: its details, notes, the remeasured dimensions (with Inform Operations: a difference goes to the shipment&apos;s Alerts, a match to its Notifications) and the
           push to suppliers. Open it from the {TERMS.jobNo} in Positions or from Shipment Details in the Gate Log job. The job&apos;s own Warehouse tab in Shipments
-          still shows the normal Warehouse&apos;s details, not these.
+          works on this same job section; a job with no position shows &ldquo;Bring in&rdquo; there.
         </p>
         <p>
           Each part saves on its own (notes, remeasured lines, each &ldquo;sent&rdquo; mark), so two people working on different parts never overwrite each other. If
@@ -325,9 +325,7 @@ export function ReadmeTab() {
         <p>
           <b>Pick-up</b> works the other way round: operations enter the pick-up (haulier, plate, driver) on the job&apos;s Warehouse tab → Pick-up in
           Shipments and someone from operations presses <b>Generate PIN</b> there — six digits made by the server, shown once, with a pick-up advice text to copy for the
-          haulier. A lost PIN is re-made from operations at any time (<b>New PIN</b>); the old one stops working at once. For a job that is a position here, that Pick-up is this
-          module&apos;s; the normal Warehouse&apos;s pick-up of the job is shown under it, view only, and the gate never reads it. A job that is not a position
-          (and anyone who doesn&apos;t see this module) keeps the normal Warehouse&apos;s pick-up. The warehouse sees the pick-up here, read-only.
+          haulier. A lost PIN is re-made from operations at any time (<b>New PIN</b>); the old one stops working at once. The warehouse sees the pick-up here, read-only.
         </p>
         <p>
           The warehouse releases against that PIN. In the Gate Log job of an outbound position linked to the shipment, the {TERMS.pickupPin} card shows the
