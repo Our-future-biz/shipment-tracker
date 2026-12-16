@@ -51,8 +51,8 @@ import type { TruckingConsignmentRecord, TruckingTripRecord } from "../schemas/t
  *     name is read from the Customer Database before the transaction, and again after it.
  *   - What a transaction needs from elsewhere is worked out first: the internal charge of a POD check is
  *     rated before the job is locked (consignment.service withInternalPrice).
- *   - Other tables' own locks (tariff versions, portal users and their throttle, the settings and the
- *     switch row) are taken alone, in transactions that touch no consignment or trip.
+ *   - Other tables' own locks (tariff versions, portal users and their throttle, the settings) are taken
+ *     alone, in transactions that touch no consignment or trip.
  */
 
 const TRIP_CHANGED = "The trip was changed by someone else. Reload and try again.";

@@ -52,9 +52,6 @@ type Fetched =
       customer: string;
       customerPic: string;
       jobNumber: string;
-      /** The shipment's Warehouse Received / Released days, for the carry-over (Test Council S4-03). */
-      warehouseReceivedDate: string;
-      warehouseReleasedDate: string;
       /** The shipment as read, for the copies its records follow (shipmentCopy; warehouseImport followShipment). */
       shipment: Shipment;
     }
@@ -91,8 +88,6 @@ async function fetchStatuses(shipmentIds: string[], budgetMs: number, authData?:
           customer: shipment.customer ?? "",
           customerPic: shipment.customerPic ?? "",
           jobNumber: shipment.jobNumber ?? "",
-          warehouseReceivedDate: shipment.warehouseReceivedDate ?? "",
-          warehouseReleasedDate: shipment.warehouseReleasedDate ?? "",
           shipment,
         });
       } catch (err) {

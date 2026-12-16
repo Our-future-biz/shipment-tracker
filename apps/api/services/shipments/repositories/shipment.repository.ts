@@ -974,7 +974,6 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
         invoicingStatus: shipmentTable.invoicingStatus,
         warehouseReceivedDate: shipmentTable.warehouseReceivedDate,
         warehouseReleasedDate: shipmentTable.warehouseReleasedDate,
-        createdAt: shipmentTable.createdAt,
       })
       .from(shipmentTable)
       .where(and(eq(shipmentTable.companyId, companyId), inArray(shipmentTable.id, ids), isNull(shipmentTable.deletedAt)));

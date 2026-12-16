@@ -140,7 +140,7 @@ function world(): World {
   return { companyId, dispatcher: as("user", "Jana Dispečerová"), manager: as("manager", "Martin Vedoucí"), customerId };
 }
 
-/** A haulier approved the way the pilot approves one (as in the scripted FTL run). */
+/** A haulier approved the way a manager approves one (as in the scripted FTL run). */
 async function approvedHaulier(w: World): Promise<string> {
   const id = randomUUID();
   others.companies.set(id, { companyName: "Bravo Trans s.r.o.", ico: "50000001", dic: "SK2020123456", city: "Bratislava", country: "SK" });

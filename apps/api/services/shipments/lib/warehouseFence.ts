@@ -14,7 +14,7 @@ export const dayOf = day;
 
 /**
  * The shipment still holds the day the voided stamp wrote: only then is it emptied. Another day (a later stamp's,
- * one set in Shipments before the switch) and an empty one are left as they are.
+ * one a person set in Shipments while people still could) and an empty one are left as they are.
  */
 export const holdsVoidedDay = (current: unknown, voidedDay: string): boolean => !!day(voidedDay) && day(current) === day(voidedDay);
 
@@ -24,8 +24,8 @@ export const GATE_WRITE_SLACK_MS = 60_000;
 /**
  * The day on the shipment is one the gate's own delivery wrote (review of fix step 4, Minor 2): the newest line of
  * the day's history sets exactly that day, and was written since the voided stamp's update was queued (`since`).
- * A day a person typed - before the company was switched, or the same day the stamp then sent again, which
- * changes nothing and leaves no line - is not the gate's, and a void never empties it.
+ * A day a person typed - while people still could, or the same day the stamp then sent again, which changes
+ * nothing and leaves no line - is not the gate's, and a void never empties it.
  */
 export function gateWroteDay(last: { newValue: string | null; changedAt: Date } | null | undefined, voidedDay: string, since: Date): boolean {
   return !!last && !!day(voidedDay) && day(last.newValue) === day(voidedDay) && last.changedAt.getTime() >= since.getTime() - GATE_WRITE_SLACK_MS;

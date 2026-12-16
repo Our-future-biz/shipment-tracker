@@ -3,12 +3,12 @@
 // setting it the first time or earlier is anyone's - but never a day still to come: the cargo was
 // received today at the latest, and a date ahead would give the storage away as well. Once the
 // cargo is released its storage is settled: only a manager corrects the date then.
-// One rule for the Warehouse gate record and the shipment's own Warehouse Received field.
+// The rule of the day typed on Warehouse's gate record (gateMovement.service).
 
 // Pure, without lib/rbac (which loads the Encore runtime), so it is tested on its own.
 const MANAGER_ROLES = ["manager", "admin", "superadmin"];
 
-/** The label of the date in the messages, as the screen of each names it. */
+/** The label of the date in the messages, as the gate record names it. */
 export const RECEIVED_IN_WAREHOUSE = "Received in warehouse";
 
 /**

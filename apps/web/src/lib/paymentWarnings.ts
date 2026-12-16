@@ -70,14 +70,6 @@ export function releaseCheckState(q: { data: ReleaseCheckFacts | undefined; fres
 /** Whether an answer (its time, `dataUpdatedAt`; 0 for none) was read since the check became active at `since`. */
 export const answeredSince = (dataUpdatedAt: number, since: number | null): boolean => since !== null && dataUpdatedAt > 0 && dataUpdatedAt >= since;
 
-/** Several jobs released at once: the worst first - one still checking holds the button, one warning shows it. */
-export function combinedReleaseState(states: readonly ReleaseCheckState[]): ReleaseCheckState {
-  if (states.includes("checking")) return "checking";
-  if (states.includes("warn")) return "warn";
-  if (states.includes("unknown")) return "unknown";
-  return "clear";
-}
-
 export const PAYMENT_NOT_CHECKED = "Payment could not be checked.";
 
 /** The customer's unpaid invoices against its credit limit. "pending": today's rates are not in yet. */

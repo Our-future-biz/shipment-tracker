@@ -2,9 +2,9 @@
 // and could read every job's buying and selling. An account with the role "warehouse" works in
 // Warehouse only: every other service refuses it, but for the few calls its screens need
 // (the names of colleagues, its own table layouts, which warehouse the company works in). One
-// guard (lib/warehouseRoleGuard), added to every service but Warehouse - whose own guard
-// lets the role in once the company is switched to it - so an endpoint added later is closed to
-// the role too. The rule itself is here, pure, so it is tested without the Encore runtime.
+// guard (lib/warehouseRoleGuard), added to every service but Warehouse - whose own guard lets
+// the role reach its floor endpoints only (lib/warehouseFloor) - so an endpoint added later is
+// closed to the role too. The rule itself is here, pure, so it is tested without the Encore runtime.
 
 export const WAREHOUSE_ROLE = "warehouse";
 

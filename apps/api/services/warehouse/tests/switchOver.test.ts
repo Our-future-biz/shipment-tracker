@@ -11,8 +11,8 @@ import { warehouseImportService } from "../services/warehouseImport.service";
 import { pragueDayStart } from "../services/storage";
 import { shipmentData } from "./shipmentFakes";
 
-// Owl Council 2, step 8 (M6 / T2 / T5): who the module's guard lets through, what the import does
-// with cargo the live Warehouse already holds, and which jobs the fence closes to people.
+// Owl Council 2, step 8 (M6 / T2 / T5): who the module's guard lets through, and what the import does
+// with cargo a shipment already has as received or released.
 
 const { shipmentUpdate } = vi.hoisted(() => ({ shipmentUpdate: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({})) }));
 vi.mock("~encore/clients", async (original) => {

@@ -20,8 +20,8 @@ function noteWords(payload: Record<string, string>): string {
  * What a voided stamp left on the shipment, for the record's "Shipment may need correcting" line and the notice
  * the manager sees; null when it left nothing. `dateSet`: its date reached the shipment (or a stamp from before
  * the outbox wrote it); `sending`: it was on its way at the moment of the void; `notes`: the payloads of its
- * "override" rows sent - a release on prepayment recorded, or "Prepayment not checked"; `takesBack`: the company
- * works in Warehouse, where a day that lands after the void is taken back (else nothing is changed).
+ * "override" rows sent - a release on prepayment recorded, or "Prepayment not checked"; `takesBack`: the gate
+ * queued a take-back, so a day that lands after the void is taken back (else nothing is changed).
  */
 export function mayNeedCorrectingDetail(
   what: string,
@@ -30,7 +30,7 @@ export function mayNeedCorrectingDetail(
   const notes = left.notes.map(noteWords);
   const stays = notes.length ? `${notes.join("; ")} ${notes.length > 1 ? "stay" : "stays"} in its history and on its Tracking tab` : "";
   if (left.sending || left.dateSet) {
-    // `takesBack`: the company works in Warehouse, so a day that lands after the void is taken back by the gate.
+    // `takesBack`: a take-back is queued, so a day that lands after the void is taken back by the gate.
     const landing = left.sending && !!left.takesBack;
     const date = landing
       ? `its ${what} was being sent from this stamp at the moment of the void — if it reaches the shipment, the gate takes it back`

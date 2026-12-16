@@ -3,10 +3,8 @@ import { releasePlate } from "./direction";
 import { readPickup } from "./pickupPin";
 
 // The License Plate a job with a Warehouse position shows in Shipments (the grid's column
-// and the Warehouse tab's Plate number; mock council C2). Its live pick-up is the Warehouse's (owner
-// decision Q17), so the normal Warehouse's pick-up of that job is view only and may be stale: the
-// plate the cargo left with at the WH release wins, then the Warehouse pick-up's plates. Pure (no
-// database, no Encore runtime).
+// and the Warehouse tab's Plate number; mock council C2): the plate the cargo left with at the WH
+// release wins, then the Warehouse pick-up's plates. Pure (no database, no Encore runtime).
 
 /** The plates of a stored Warehouse pick-up section, each once, in row order ("" when none). */
 export function pickupRowPlates(data: unknown): string {

@@ -16,7 +16,7 @@ for d in /opt/homebrew/opt/libpq/bin /usr/local/opt/libpq/bin; do
 done
 export PATH
 
-# Jmena z new SQLDatabase("...") v apps/api/services/*/db/db.ts. databaze "warehouse" patri sluzbe warehouse,
+# Jmena z new SQLDatabase("...") v apps/api/services/*/db/db.ts; "warehouse" je databaze skladu (sluzba warehouse).
 # Pri nove databazi ji sem pridej (`pnpm inventory` ukaze, ktera chybi).
 DBS="auth automation customers fx holidays invoicing loadingPlanner quotes sales shipments tariffs trucking warehouse"
 POCET=$(echo $DBS | wc -w | tr -d ' ')

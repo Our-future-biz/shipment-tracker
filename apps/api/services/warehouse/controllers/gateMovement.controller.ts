@@ -255,8 +255,8 @@ interface GateVoidStampResponse {
   notice: string;
 }
 
-// Manager: voids a wrong stamp with a reason (logged). For a company that works in Warehouse the day
-// the stamp wrote to the shipment is taken back by the gate; for any other the shipment is not changed back.
+// Manager: voids a wrong stamp with a reason (logged). The day the stamp wrote to the shipment is taken
+// back by the gate.
 export const gateMovementVoidStamp = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse/gate/:id/void-stamp" },
   async ({ id, kind, reason }: { id: string; kind: StampKind; reason: string }): Promise<GateVoidStampResponse> => {

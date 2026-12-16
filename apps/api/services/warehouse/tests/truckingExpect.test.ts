@@ -325,7 +325,7 @@ describe("warehouse-gate-stamped is published after commit", () => {
   });
 });
 
-// Owl Council 2 kept cargo the live Warehouse already released out of the Warehouse's import (M6 / T5);
+// Owl Council 2 kept cargo the warehouse already released out of the Warehouse's import (M6 / T5);
 // Trucking's trip went round it, through its own door (Owl Council 3, R D2).
 describe("a trip of a job the warehouse already released", () => {
   it("brings no position in for it", async () => {

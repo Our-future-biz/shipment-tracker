@@ -111,7 +111,7 @@ describe("an answer of the module as its reader reads it", () => {
 
   it("is what the module's guard answers every call of its own endpoints with", () => {
     const service = readFileSync(join(__dirname, "../encore.service.ts"), "utf8");
-    expect(service).toMatch(/const resp = await next\(req\);\s*(\/\/.*\s*)*if \(auth\) resp\.payload = answerFor\(resp\.payload, \{ userId: auth\.userID, role: auth\.role \}\);\s*return resp;/);
+    expect(service).toMatch(/const resp = await next\(req\);\s*(\/\/.*\s*)*resp\.payload = answerFor\(resp\.payload, \{ userId: auth\.userID, role: auth\.role \}\);\s*return resp;/);
   });
 
   // Deny by default: an endpoint added later may answer a gate record under any key, inside a list or

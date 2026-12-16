@@ -1107,12 +1107,10 @@ export interface RoadJobBasics {
   holidayCover: string;
   /** The Invoicing Status as stored */
   invoicingStatus: string;
-  /** Taken into the warehouse, YYYY-MM-DD; null while not (the Warehouse pages move it by this and the next) */
+  /** Received in the warehouse, YYYY-MM-DD; null while not */
   warehouseReceivedDate: string | null;
   /** Released from the warehouse, YYYY-MM-DD; null while not */
   warehouseReleasedDate: string | null;
-  /** When the job was opened (ISO): one opened before Trucking's cut-over day is not booked into Trucking (Owl Council 3, T6) */
-  createdAt: string;
 }
 
 /** A name the people backfill could not turn into a user's e-mail: it fits no user, or more than one. */
@@ -2499,8 +2497,7 @@ export interface SailingMasterJob {
     availableAtHub: string | null;
     /**
      * The export boxes the warehouse made from it, with the VGM as sent there (Test Council S5-Q4 (b)): only on an export
-     * sailing's Master Job, for any company; left
-     * out otherwise, and when the warehouse did not answer.
+     * sailing's Master Job; left out otherwise, and when the warehouse did not answer.
      */
     vgm?: { boxes: WarehouseVgmBox[] };
   } | null;

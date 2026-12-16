@@ -15,7 +15,7 @@ import { haulierChip, haulierInvoiceHref, statusChip, type PayableRow } from "..
 import { shownColumns } from "@/lib/tableModel";
 
 // The invoices of a tab: one row per supplier invoice (D1), opened to its lines; Trucking's haulier invoices
-// beside them once the company works in Trucking (D17, T6), read-only, a click opening them in Trucking for who works there.
+// beside them (D17), read-only, a click opening them in Trucking.
 
 const day = (v: string | null) => (v ? <span className="tabular-nums whitespace-nowrap">{formatDate(v)}</span> : <span className={EMPTY}>—</span>);
 const cmp = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").localeCompare(b ?? "");

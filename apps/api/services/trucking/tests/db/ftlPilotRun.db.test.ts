@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, asc, eq } from "drizzle-orm";
 
-// The scripted FTL run before the Trucking pilot goes live (Owl Council 3, step 8, T7): one full-truck
+// The scripted FTL run before Trucking goes live (Owl Council 3, step 8, T7): one full-truck
 // day end to end through Trucking's own services and the trucking database - booked at an agreed price,
 // planned on an approved haulier, the order sent, confirmed on the haulier's link, picked up, delivered,
 // the POD uploaded on the link and checked, the haulier's invoice entered, approved and paid - and what was
@@ -175,7 +175,7 @@ function world(): World {
 }
 
 /**
- * A haulier approved the way the pilot approves one: its terms from the Customer Database (VAT checked
+ * A haulier approved the way a manager approves one: its terms from the Customer Database (VAT checked
  * today, its account published - added two days ago, so its first invoice waits for a manager), its
  * insurance and licence typed by a dispatcher, both certificates attached, and a manager's approval.
  */

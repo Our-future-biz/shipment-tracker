@@ -1451,7 +1451,6 @@ class ContainerService {
         }
         // The day this tally wrote to the shipment is taken back by the gate itself (Test Council S3-04, voidTakeBack);
         // one on its way at this moment is taken back when it lands (shipmentOutbox.service).
-        // (Only for a company that works in Warehouse; for any other nothing changes there - review, Minor 2.)
         const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "this tally", at, by);
         events.push(...day.events);
         notice = day.notice;

@@ -44,7 +44,7 @@ class CoLoadingPartyScreeningService {
 
   /**
    * Records a screening of a party typed by hand on the sailing's shipments (Test Council S2-Q3, the
-   * owner's answer (b) for the pilot): on every shipment of the sailing that carries the name, kept with
+   * owner's answer (b)): on every shipment of the sailing that carries the name, kept with
    * each. Everyone may, as in the Customer Database, and the same rules hold (lib/screening): the lists
    * checked, who or what matched, and setting a name back to clear after a match is a manager's, with
    * the reason - judged under the sailing's lock on what each shipment of the sailing that carries the

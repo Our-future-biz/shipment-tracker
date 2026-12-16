@@ -7,7 +7,7 @@ const masterJobs = vi.hoisted(() => ({ unlinkShipment: vi.fn(), update: vi.fn() 
 const stored = vi.hoisted(() => ({ shipment: vi.fn(), houses: vi.fn(), masterJob: vi.fn(), masterJobContainers: vi.fn(), containers: vi.fn() }));
 const chat = vi.hoisted(() => ({ post: vi.fn(), users: vi.fn(), email: vi.fn() }));
 const serviceOf = vi.hoisted(() => ({ get: vi.fn() }));
-// What the warehouse says of the shipments (Test Council S5-05, S5-06): nothing, unless a test says so - as for a company not switched.
+// What the warehouse says of the shipments (Test Council S5-05, S5-06): nothing, unless a test says so.
 const hub = vi.hoisted(() => ({ facts: vi.fn() }));
 vi.mock("../../services/coLoadingWarehouseFacts", () => ({ warehouseFactsOf: hub.facts }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
@@ -375,7 +375,7 @@ describe("a house the warehouse has in a box, or kept behind (Test Council S5-05
     expect(answer.notes).toEqual([expect.stringContaining("CZLCL00000002 is still on the stuffing plan of container MSCU6119027")]);
   });
 
-  it("changes nothing where the warehouse knows none of them (a company not switched): no extra read, the same answer", async () => {
+  it("changes nothing where the warehouse knows none of them: no extra read, the same answer", async () => {
     sailings.unlinkShipments.mockResolvedValue({ removed: 1 });
     expect(await service.remove(FROM, [B], undefined, false, USER)).toEqual({ removed: 1, leftMasterJob: 0, notes: [] });
     expect(repo.shipmentFacts).not.toHaveBeenCalled();
@@ -447,7 +447,7 @@ describe("a house the warehouse has in a box, or kept behind (Test Council S5-05
     vi.useRealTimers();
   });
 
-  it("marks Loaded as before where the warehouse knows nothing of them (a company not switched)", async () => {
+  it("marks Loaded as before where the warehouse knows nothing of them", async () => {
     sailings.setLoadStates.mockResolvedValue({ marked: 2 });
     expect(await service.mark(FROM, [A, B], "loaded", false, USER)).toMatchObject({ marked: 2, leftMasterJob: 0 });
     expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A, B], "loaded", USER);
@@ -939,7 +939,7 @@ describe("an ATD that stays though the shipment did not sail in the box, named a
   const shipment = (more = {}) => ({ status: "Booked [IMP]", masterJobId: null as string | null, actualDeparture: "2026-11-20" as string | null, actualArrival: null as string | null, ...more });
 
   it("is the ATD of a shipment in no Master Job that is neither the day the sailing left nor its Master Job's", () => {
-    // A pilot sailing set to Departed before Departed set its departure date: the planned 18.11, the day typed 20.11.
+    // A sailing set to Departed before Departed set its departure date: the planned 18.11, the day typed 20.11.
     expect(departureTakenBack(shipment(), null, { departureDate: "2026-11-18", masterJobAtd: null }, "Cancelled Shipment")).toEqual({ data: {}, cleared: [], toCheck: "2026-11-20" });
     // Taken back, or still in a Master Job, or cancelled, or with no ATD: nothing to check.
     expect(departureTakenBack(shipment(), null, { departureDate: "2026-11-20", masterJobAtd: null }, "Cancelled Shipment").toCheck).toBeNull();
@@ -958,7 +958,7 @@ describe("an ATD that stays though the shipment did not sail in the box, named a
     expect(atdToCheckWords("CZLCL00000305", "WEEK 51", "2026-11-20", { departureDate: null, masterJobAtd: null })).toBe("CZLCL00000305: its ATD 20.11.2026 was left as it is - WEEK 51 has no departure date to tell it by: check it.");
   });
 
-  it("is named when a shipment is marked Short-shipped on, removed from or rolled off a pilot sailing, and nothing is written over it", async () => {
+  it("is named when a shipment is marked Short-shipped on, removed from or rolled off an older sailing, and nothing is written over it", async () => {
     // WEEK 51 was set to Departed before this fix: its departure date is still the planned day, and it has no Master Job.
     repo.get.mockImplementation(async (id: string) => (id === FROM ? sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-18" }) : id === TO ? sailing(TO, "WEEK 52", { departureDate: "2026-12-08", cutoffDate: "2026-12-05" }) : null));
     repo.shipmentFacts.mockResolvedValue([fact(B, "CZLCL00000002", { actualDeparture: "2026-11-20" })]);

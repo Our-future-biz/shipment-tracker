@@ -754,11 +754,6 @@
       "count": 1
     }
   },
-  "src/components/finance/ReleasePaymentWarning.tsx": {
-    "no-restricted-imports": {
-      "count": 1
-    }
-  },
   "src/components/globalSearch/useGlobalSearch.tsx": {
     "import/no-restricted-paths": {
       "count": 5

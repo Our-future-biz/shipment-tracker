@@ -687,7 +687,7 @@ export const ShipmentsTable = ({
         if (col.key === "commercialInvoice" || col.key === "commercialInvoiceValue") {
           const shown = col.key === "commercialInvoiceValue" ? record.civByCurrency || val : val;
           if (invoiceCellMode(viewReadonly, col.key) === "text") {
-            return shown ? <FadeText className="text-slate-700" style={textStyle} title={WAREHOUSE_DATE_FIELDS.has(col.key) ? WAREHOUSE_DATES_BY_WAREHOUSE : undefined}>{shown}</FadeText> : <span className={EMPTY}>{"\u2014"}</span>;
+            return shown ? <FadeText className="text-slate-700" style={textStyle}>{shown}</FadeText> : <span className={EMPTY}>{"\u2014"}</span>;
           }
           return (
             <button

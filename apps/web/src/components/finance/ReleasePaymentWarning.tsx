@@ -3,9 +3,8 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Alert, Button, Input, Modal } from "antd";
-import { useQueries } from "@tanstack/react-query";
-import { api, apiErrorMessage } from "@/lib/api";
-import { useReleaseCheck, receivableKeys, type ReleaseCheck } from "@/hooks/useReceivables";
+import { apiErrorMessage } from "@/lib/api";
+import { useReleaseCheck, type ReleaseCheck } from "@/hooks/useReceivables";
 import { useReleaseRequest } from "@/hooks/useReleaseRequests";
 import { OPERATIONS_APPROVALS_HREF } from "@/lib/operationsApprovals";
 import { useToast } from "@/lib/toast";
@@ -14,7 +13,6 @@ import {
   answeredSince,
   askedBefore,
   canAskForRelease,
-  combinedReleaseState,
   MIN_OVERRIDE_REASON,
   overrideReasonOk,
   PASS_CHECKING,
@@ -86,30 +84,6 @@ export function useReleaseCheckState(shipmentId: string | null | undefined, acti
   // Not read (no job, or nothing is being released): nothing to say.
   if (!shipmentId || !active) return { check: undefined, state: "clear" };
   return { check: fresh ? q.data : undefined, state: releaseCheckState({ data: q.data, fresh, isError: q.isError, failureCount: q.failureCount, timedOut }) };
-}
-
-/** The release checks of several jobs released at once (Vyskladnit on Stock), in the order of `shipmentIds`. */
-export function useReleaseChecksState(shipmentIds: readonly string[], active: boolean) {
-  const results = useQueries({
-    queries: shipmentIds.map((id) => ({
-      queryKey: receivableKeys.releaseCheck(id),
-      queryFn: () => api.invoicing.receivableReleaseCheck(id),
-      enabled: active,
-      staleTime: 0,
-    })),
-  });
-  // As for one job: only answers read since the dialog opened count.
-  const since = useActiveSince(active);
-  const fresh = results.map((r) => !!r.data && answeredSince(r.dataUpdatedAt, since));
-  const waiting = active && fresh.some((f) => !f);
-  const timedOut = useTimedOut(waiting);
-  const items = shipmentIds.map((id, i) => {
-    const r = results[i];
-    const isFresh = fresh[i] ?? false;
-    const state: ReleaseCheckState = active ? releaseCheckState({ data: r?.data, fresh: isFresh, isError: !!r?.isError, failureCount: r?.failureCount ?? 0, timedOut }) : "clear";
-    return { shipmentId: id, check: active && isFresh ? r?.data : undefined, state };
-  });
-  return { items, state: combinedReleaseState(items.map((x) => x.state)) };
 }
 
 /**

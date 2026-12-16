@@ -8043,9 +8043,8 @@ export namespace warehouse {
         }
 
         /**
-         * Manager: voids a wrong stamp with a reason (logged). For a company that works in Warehouse the
-         * day the stamp wrote to the shipment is taken back by the gate (Test Council S3-04); for any other the
-         * shipment is not changed back, and `notice` says so.
+         * Manager: voids a wrong stamp with a reason (logged). The day the stamp wrote to the shipment is taken
+         * back by the gate.
          */
         public async gateMovementVoidStamp(id: string, params: {
     kind: services.StampKind
@@ -11271,8 +11270,8 @@ export namespace controllers {
 
     export interface CoLoadingWarehouseStatesResponse {
         /**
-         * Whether the column is shown at all: the company works in Warehouse, or the caller is who
-         * sees the preview pages. False too when the warehouse did not answer.
+         * Whether the column is shown: false when the warehouse did not answer, since a state
+         * read from nothing would be false news.
          */
         shown: boolean
 
@@ -18159,8 +18158,8 @@ export namespace interfaces {
         notCounted: number
         rows: BoxUtilizationRow[]
         /**
-         * On the sailing's own utilization read only: whether the Warehouse column is shown - the company works in Warehouse,
-         * or the caller sees the preview pages - false also when the warehouse did not answer (Owl Council 2, T14).
+         * On the sailing's own utilization read only: whether the Warehouse column is shown - false when the warehouse did not
+         * answer (Owl Council 2, T14).
          * Each row's `warehouse` is set while it is true.
          */
         warehouseShown?: boolean
@@ -18704,8 +18703,7 @@ export namespace interfaces {
             availableAtHub?: string | null
             /**
              * The export boxes the warehouse made from it, with the VGM as sent there (Test Council S5-Q4 (b)): only on an export
-             * sailing's Master Job, for a company working in Warehouse (or a caller who sees the preview pages); left
-             * out otherwise, and when the warehouse did not answer.
+             * sailing's Master Job; left out otherwise, and when the warehouse did not answer.
              */
             vgm?: { boxes: WarehouseVgmBox[] }
         } | null

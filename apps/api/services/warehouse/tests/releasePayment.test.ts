@@ -259,7 +259,7 @@ describe("what a voided stamp left on the shipment", () => {
       detail: "its warehouse released date was set from this stamp and is not changed back — correct it in Shipments if needed",
       notice: "The shipment is not changed back — its warehouse released date was (or is being) set from this stamp. Check it in Shipments and correct it if needed.",
     });
-    // A company that works in Warehouse: the day is taken back when it lands. Any other: nothing is changed (review of fix step 4, Minor 2).
+    // A take-back queued: the day is taken back when it lands. None: nothing is changed (review of fix step 4, Minor 2).
     expect(mayNeedCorrectingDetail(what, { dateSet: false, sending: true, takesBack: true, notes: [] })?.detail).toBe(
       "its warehouse released date was being sent from this stamp at the moment of the void — if it reaches the shipment, the gate takes it back",
     );

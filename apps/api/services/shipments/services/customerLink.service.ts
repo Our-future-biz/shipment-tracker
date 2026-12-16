@@ -107,9 +107,9 @@ class CustomerLinkService {
       // The pieces and weight as the job page shows them (the cargo lines' totals win over typed values). Read
       // with no login of the company's: its Booked Dimensions are never filled from here (review of system-23).
       shipmentService.getById(shipmentId, companyId, { fillBookedDimensions: false }),
-      // "Ready for pick-up" from the warehouse (Owl Council 2, S9): only a company working in Warehouse live,
-      // only once the release's prepayment stop is clear and the shipment says the customer collects (Test Council
-      // S5-01, S5-02); else only that the cargo is in our warehouse.
+      // "Ready for pick-up" from the warehouse (Owl Council 2, S9): only once the release's prepayment stop is clear
+      // and the shipment says the customer collects (Test Council S5-01, S5-02); else only that the cargo is in our
+      // warehouse.
       pickupReadyOf(shipmentId, companyId),
       // The PODs we stand behind (Owl Council 3, S5): checked by our team, not voided, not replaced.
       customerPodsOf(shipmentId, companyId),

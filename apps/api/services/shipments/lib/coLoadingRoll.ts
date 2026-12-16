@@ -270,7 +270,7 @@ export interface SailingDeparted {
  *   sailing left, its departure date or its Master Job's ATD.
  * A day of its own stays, and a cancelled shipment is left as it is. What is cleared, in words:
  * "ATD 20.11.2026". `toCheck`: an ATD that stays though the shipment did not sail in the box, as it
- * is neither of those days - a pilot sailing set to Departed before Departed set its departure date
+ * is neither of those days - a sailing set to Departed before Departed set its departure date
  * left the day typed on its shipments only (second review, Minor 1); named, never guessed at.
  */
 export function departureTakenBack(

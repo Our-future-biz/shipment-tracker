@@ -1372,8 +1372,7 @@ class GateMovementService {
             },
           ]);
         } else {
-          // Cleared: the day it gave the shipment is taken back, as a voided receipt's is (for a company that
-          // works in Warehouse; for any other the record says the shipment may need correcting).
+          // Cleared: the day it gave the shipment is taken back, as a voided receipt's is.
           const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "the typed Received in warehouse date", clockAt, editBy);
           clockEvents.push(...day.events);
         }

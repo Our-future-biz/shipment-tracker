@@ -57,7 +57,7 @@ describe("a voided gate stamp takes its day back on the shipment", () => {
   // Review of fix step 4, Minor 2: with the time the stamp's update was queued, only a day the gate's own
   // delivery wrote since then is emptied - never one a person typed, though it be the same day.
   it("never empties a day a person typed: only one the gate's own write set since the stamp", async () => {
-    // Typed in Shipments before the company was switched (no history line at all here): the stamp then sent the
+    // Typed in Shipments while people still could (no history line at all here): the stamp then sent the
     // same day, which changed nothing.
     const typed = await newJob({ warehouseReleasedDate: "2026-11-27" });
     // When the stamp's update was queued, by the database's clock - the row's own time - as the history lines' times

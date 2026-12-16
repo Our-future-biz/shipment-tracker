@@ -61,8 +61,8 @@ interface HaulierInvoiceEntryModalProps {
 // Enter a haulier's invoice: the haulier, the trips and partner deliveries it bills (ticked from
 // what is not yet on an approved invoice), the amount of each typed from the paper, the header
 // (number, dates, totals, bank account) and its copy. Nothing is filled in for the user: "exact
-// match" means the paper says what we expect (Owl Council 3, H2). For the pilot the entry is blind
-// (Test Council S6-Q4 (b)): what we expect and the differences are shown only once it is saved.
+// match" means the paper says what we expect (Owl Council 3, H2). The entry is blind (Test Council
+// S6-Q4 (b)): what we expect and the differences are shown only once it is saved.
 // Our due date counts the haulier's agreed days from the day we received the invoice (D12).
 export const HaulierInvoiceEntryModal = ({ onClose, onCreate }: HaulierInvoiceEntryModalProps) => {
   const { hauliers } = useHauliers();

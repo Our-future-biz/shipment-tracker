@@ -120,7 +120,7 @@ export const grossRounding = (h: Pick<EntryHeader, "totalNet" | "vatAmount" | "t
   h.totalNet == null || h.vatAmount == null || h.totalGross == null ? 0 : round2(h.totalGross - h.totalNet - h.vatAmount);
 
 /**
- * Blind entry for the pilot (Test Council S6-Q4 (b)): while an invoice is typed, the screen does not show what we expect
+ * Blind entry (Test Council S6-Q4 (b)): while an invoice is typed, the screen does not show what we expect
  * to pay nor the live difference - a hurried user could type the expected figure, and below 50,000 CZK such an invoice
  * approves itself with nobody comparing the copy. Expected and the differences are shown once it is saved. Set to false
  * to show them during entry again.

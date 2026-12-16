@@ -10,7 +10,7 @@ vi.mock("~encore/clients", () => ({
   customers: { customerUpdate: vi.fn(), customerGet: vi.fn(), addressList: vi.fn(), contactList: vi.fn() },
   invoicing: { invoicingImportQuote: vi.fn(), openInvoiceCount: vi.fn(), _internalShipmentBillingStart: vi.fn(), _internalInvoicedShipments: vi.fn(), _internalChargeCount: vi.fn(), _internalPaidSupplierInvoices: vi.fn(), _internalReleaseCheck: vi.fn(), _internalLateChargeShipments: vi.fn() },
   quotes: { salesQuoteGet: vi.fn(), _internalSalesQuoteData: vi.fn() },
-  // The switch-over's fence: which jobs have their warehouse work in Warehouse (none, unless a test says so).
+  // Warehouse's pick-up plates and job section (none, unless a test says so).
   warehouse: { _internalPickupPlates: vi.fn(), _internalJobSection: vi.fn() },
   holidays: { _internalHolidaysCzNational: vi.fn() },
   // Trucking's consignments of the job still in work, asked before a cancel or a customer change (none, unless a test says so).

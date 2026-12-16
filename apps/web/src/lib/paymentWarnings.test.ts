@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   answeredSince,
-  combinedReleaseState,
   creditUnbilledLine,
   creditWarningLines,
   overrideReasonOk,
@@ -105,14 +104,6 @@ describe("where a release check stands", () => {
     // No answer yet, or not active.
     expect(answeredSince(0, 1_000)).toBe(false);
     expect(answeredSince(1_500, null)).toBe(false);
-  });
-
-  it("puts several jobs together: checking, then warn, then unknown, then clear", () => {
-    expect(combinedReleaseState(["clear", "warn", "checking"])).toBe("checking");
-    expect(combinedReleaseState(["clear", "unknown", "warn"])).toBe("warn");
-    expect(combinedReleaseState(["clear", "unknown"])).toBe("unknown");
-    expect(combinedReleaseState(["clear", "clear"])).toBe("clear");
-    expect(combinedReleaseState([])).toBe("clear");
   });
 });
 

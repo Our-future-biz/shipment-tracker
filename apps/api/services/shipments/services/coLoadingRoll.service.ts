@@ -313,7 +313,7 @@ class CoLoadingRollService {
       );
     }
     // A house stuffed in a box at the hub would leave in that box all the same (Test Council S5-05): refused before
-    // anything moves. Only for a company working in Warehouse; nothing is known, and nothing changes, otherwise.
+    // anything moves. While the warehouse does not answer, nothing is known and nothing changes.
     const hub = await warehouseFactsOf(before.map((s) => s.id));
     const stuffed = stuffedRefusal(before, hub, "moved");
     if (stuffed) throw APIError.failedPrecondition(stuffed);
@@ -450,8 +450,7 @@ class CoLoadingRollService {
     }
     // A Loaded mark given by hand asks the warehouse too (Review 5, M2: ticking every house and marking it Loaded,
     // then Departed, went round the check on "the rest was loaded"). Cargo the warehouse still has at the hub is
-    // not marked Loaded. Nothing is known - and nothing changes - for a company not working in Warehouse,
-    // or when the warehouse does not answer.
+    // not marked Loaded. Nothing is known - and nothing changes - when the warehouse does not answer.
     if (state === "loaded" && asked.length > 0) {
       const behind = keptBehindRefusal(asked, await warehouseFactsOf(asked.map((s) => s.id)), "marked");
       if (behind) throw APIError.failedPrecondition(behind);
@@ -471,7 +470,7 @@ class CoLoadingRollService {
   async link(sailingId: string, shipmentIds: string[], actor: Actor, reason?: string, loadState?: string): Promise<{ linked: number; notes: string[] }> {
     // A Loaded link to a sailing that has left asks the warehouse first, as a Loaded mark given by hand does: it would
     // give the house the box's departure (Test Council S5-06). Only a sailing that has left keeps the mark on the link;
-    // the job numbers are read only where the warehouse knows any of them (a company working in Warehouse).
+    // the job numbers are read only where the warehouse knows any of them.
     if (loadState === "loaded" && isUuid(sailingId)) {
       const sailing = await repo.get(sailingId, actor.companyID);
       const hub = sailing && stageHasLeft(sailing.stage) ? await warehouseFactsOf(shipmentIds) : new Map<string, WarehouseFact>();
@@ -660,8 +659,8 @@ class CoLoadingDepartureService {
     }
     // "The rest was loaded" is not said over cargo the warehouse still has at the hub (Test Council S5-06), and neither
     // is "sailed in this box" of a Master Job's house on no sailing, which then takes the ATD through the Master Job:
-    // asked before the stage is touched, only for the shipments the step would count as sailed that nobody marked, and
-    // only for a company working in Warehouse. Marked Short-shipped, the step then offers to take such a house
+    // asked before the stage is touched, only for the shipments the step would count as sailed that nobody marked.
+    // Marked Short-shipped, the step then offers to take such a house
     // off the Master Job (leaveMasterJobIds), so the box's departure never reaches it.
     if (before && isSailingStage(stage) && isLeaving(before.stage, stage)) {
       const links = input.markLoaded ? (box?.links ?? (await repo.linksForDeparture(before.id, actor.companyID))) : [];

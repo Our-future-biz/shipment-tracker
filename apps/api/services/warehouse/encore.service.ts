@@ -25,12 +25,12 @@ export default new Service("warehouse", {
       // lines, the registers or the supplier e-mails (Test Council S4-Q1; lib/warehouseFloor). Asked
       // only for that role: every other role goes on exactly as before.
       const meta = req.requestMeta;
-      const floorRefusal = warehouseFloorRefusal(auth?.role, meta?.type === "api-call" ? meta.api.endpoint : undefined);
+      const floorRefusal = warehouseFloorRefusal(auth.role, meta?.type === "api-call" ? meta.api.endpoint : undefined);
       if (floorRefusal) throw APIError.permissionDenied(floorRefusal);
       const resp = await next(req);
       // Every gate record in the answer as its reader reads it (services/readerView): who asked a two-person
       // override, and - for a warehouse account - no money.
-      if (auth) resp.payload = answerFor(resp.payload, { userId: auth.userID, role: auth.role });
+      resp.payload = answerFor(resp.payload, { userId: auth.userID, role: auth.role });
       return resp;
     }),
   ],

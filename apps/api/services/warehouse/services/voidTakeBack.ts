@@ -2,12 +2,10 @@ import type { GateEvent } from "../schemas/gateMovement.schema";
 import type { NewShipmentOutboxRecord, ShipmentOutboxRecord } from "../schemas/shipmentOutbox.schema";
 
 // A voided stamp takes back the day it wrote to the shipment (Test Council S3-04). A void used to leave the
-// day there and say "correct it in Shipments" - but on a job whose warehouse work is in Warehouse
-// Shipments refuses every person's change of Warehouse Received / Released (its fence), so the shipment
-// showed cargo received or released that was not, for good when the stamp was on the wrong job.
-// Now the void queues the correction itself, through the gate's shipment outbox like the day was sent:
-//   - only for a company that works in Warehouse: for any other the shipment's days are a
-//     person's to set in Shipments, and a void changes nothing there (review of fix step 4, Minor 2);
+// day there and say "correct it in Shipments" - but Shipments refuses every person's change of Warehouse
+// Received / Released, so the shipment showed cargo received or released that was not, for good when the
+// stamp was on the wrong job. Now the void queues the correction itself, through the gate's shipment
+// outbox like the day was sent:
 //   - only a day this stamp's own update wrote (a row sent, or tried and then cancelled or failed -
 //     it may have written; not one whose day Shipments kept);
 //   - sent as the manager who voided, to Shipments' own endpoint for it, which empties the day only

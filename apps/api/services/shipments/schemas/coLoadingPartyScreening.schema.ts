@@ -5,7 +5,7 @@ import type { ScreeningResult } from "../../../lib/screening";
 import { shipmentTable } from "./shipment.schema";
 
 // A sanctions screening the desk recorded for a party typed by hand on a shipment (Test Council
-// S2-Q3, the owner's answer (b) for the pilot): a shipper or consignee not picked from the Customer
+// S2-Q3, the owner's answer (b)): a shipper or consignee not picked from the Customer
 // Database has no company page to be screened on, so it is screened on the sailing's Screening card
 // and the screening is kept with the shipment. It counts on the sailing's marks as a company's
 // screening does (lib/screening). Rows are only added, never changed. A screening is of the name:

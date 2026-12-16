@@ -3,8 +3,7 @@
 // changed later nobody was told: a house rolled after it was stuffed still left in the old box, and
 // a house the warehouse kept behind was confirmed Loaded and given the departure. The seam stays
 // read-only: Co-Loading reads the warehouse's state of each shipment and refuses or warns; it writes
-// nothing there. Only for a company that works in Warehouse - for any other the warehouse's
-// records are a prototype's, and nothing here applies. Pure.
+// nothing there. Pure.
 
 /** What the warehouse says of one shipment's cargo, as far as these rules read it. */
 export interface WarehouseFact {

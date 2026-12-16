@@ -25,7 +25,7 @@ describe("the day a voided gate stamp takes back", () => {
   it("is emptied only while the shipment still holds exactly that day", () => {
     expect(holdsVoidedDay("2026-11-27", "2026-11-27")).toBe(true);
     expect(holdsVoidedDay("2026-11-27T00:00:00.000Z", " 2026-11-27 ")).toBe(true);
-    // Another stamp, or a person before the switch, set another day meanwhile: it stays.
+    // Another stamp, or a person while people still could, set another day meanwhile: it stays.
     expect(holdsVoidedDay("2026-11-28", "2026-11-27")).toBe(false);
     // Nothing to take back, and never a blanket clear.
     expect(holdsVoidedDay(null, "2026-11-27")).toBe(false);

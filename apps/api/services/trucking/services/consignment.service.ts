@@ -2847,10 +2847,7 @@ export function countsOf(items: ConsignmentListItem[], day: string, flags: ViewF
   };
 }
 
-/**
- * The Warehouse's OSD exceptions of a job (read-only); [] when the warehouse cannot be read. The warehouse itself answers
- * [] for a company whose warehouse is not Warehouse (its records there are a prototype: WHC-2364 / WHC-1096).
- */
+/** The Warehouse's OSD exceptions of a job (read-only); [] when the warehouse cannot be read. */
 async function warehouseExceptionsOf(shipmentId: string): Promise<WarehouseExceptionItem[]> {
   try {
     return (await warehouse._internalWarehouseExceptionsForShipments({ shipmentIds: [shipmentId] })).exceptions;

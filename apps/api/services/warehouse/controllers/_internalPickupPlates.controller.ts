@@ -14,10 +14,8 @@ interface PickupPlatesResponse {
 }
 
 /**
- * Internal API of the normal Warehouse's pick-up plates (warehouse service, pickupPlates): for the
- * jobs whose live pick-up is the Warehouse's (owner decision Q17), the plate the cargo left with at the
- * WH release, else the Warehouse pick-up's plates - not the stale normal pick-up (mock council C2).
- * READ ONLY.
+ * Internal API of Warehouse's pick-up plates (pickupPlates): for each job with a live position, the
+ * plate the cargo left with at the WH release, else its pick-up's plates. READ ONLY.
  */
 export const _internalPickupPlates = api(
   { expose: false, auth: false, method: "POST", path: "/internal/warehouse/pickup-plates" },
