@@ -13,6 +13,7 @@ import { gateFileService } from "../services/gateFile.service";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
 import { gateExceptionService } from "../services/gateException.service";
 import { EXCEPTION_GATE } from "../services/osd";
+import { shipmentDayNow } from "./shipmentFakes";
 
 const { shipmentUpdate } = vi.hoisted(() => ({ shipmentUpdate: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({})) }));
 vi.mock("~encore/clients", async () => {
@@ -224,11 +225,14 @@ describe("voiding a stamp", () => {
     const { c, id } = await linked(true);
     shipmentUpdate.mockRejectedValueOnce(new Error("down"));
     await gateMovementService.stamp(id, c, user, "gateIn");
+    // The send failed: the shipment holds no day. The void asks Shipments quietly (the try may have landed with its answer lost),
+    // finds nothing, and says nothing (voidTakeBack, "maybe").
+    shipmentDayNow.set(`${(await gateMovementService.get(id, c)).shipmentId}:received`, "");
     const res = await gateAdminService.voidStamp(id, c, user, "manager", "gateIn", "truck never came");
     expect(res).toMatchObject({ notice: "", movement: { gateIn: null, status: "Expected", shipmentUpdate: null } });
     expect(res.movement.events.at(-1)!.kind).toBe("shipmentUpdateCancelled");
-    const rows = await db.select().from(shipmentOutboxTable).where(eq(shipmentOutboxTable.movementId, id));
-    expect(rows.map((r) => r.status)).toEqual(["cancelled"]);
+    const rows = await db.select().from(shipmentOutboxTable).where(eq(shipmentOutboxTable.movementId, id)).orderBy(shipmentOutboxTable.createdAt, shipmentOutboxTable.id);
+    expect(rows.map((r) => [r.stamp, r.status])).toEqual([["gateIn", "cancelled"], ["void", "cancelled"]]);
   });
 
   it("lets one of a void and a stamp racing on the record win", async () => {

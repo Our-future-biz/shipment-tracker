@@ -1,7 +1,7 @@
 import { api } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { businessDay } from "../../../lib/businessDate";
-import { warehouseTaskRepository } from "../repositories/warehouseTask.repository";
+import { warehouseService } from "../services/warehouse.service";
 
 interface SwitchedJobsRequest {
   shipmentIds: string[];
@@ -12,7 +12,6 @@ interface SwitchedJobsRequest {
 export const _internalSwitchedJobs = api(
   { expose: false, auth: true, method: "POST", path: "/internal/warehouse-concept/switched-jobs" },
   async ({ shipmentIds }: SwitchedJobsRequest): Promise<{ shipmentIds: string[]; today: string }> => {
-    const ids = shipmentIds ?? [];
-    return { shipmentIds: ids.length ? await warehouseTaskRepository.liveShipmentIdsAmong(getAuthData()!.companyID, ids) : [], today: businessDay(new Date()) };
+    return { shipmentIds: await warehouseService.liveJobsAmong(getAuthData()!.companyID, shipmentIds ?? []), today: businessDay(new Date()) };
   },
 );

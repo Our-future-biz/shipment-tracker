@@ -12,6 +12,7 @@ import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
 import { warehouseStockLineTable as warehouseStockTable } from "../schemas/warehouseStock.schema";
 import { warehouseContainerPositionTable, warehouseContainerTable } from "../schemas/warehouseRecords.schema";
 import { letUnload } from "./seamHelpers";
+import { shipmentDayNow } from "./shipmentFakes";
 
 const { shipmentUpdate, exceptionNotice } = vi.hoisted(() => ({
   shipmentUpdate: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({})),
@@ -28,7 +29,7 @@ vi.mock("~encore/clients", async () => {
 });
 
 const user = randomUUID();
-const outboxOf = (movementId: string) => db.select().from(shipmentOutboxTable).where(eq(shipmentOutboxTable.movementId, movementId));
+const outboxOf = (movementId: string) => db.select().from(shipmentOutboxTable).where(eq(shipmentOutboxTable.movementId, movementId)).orderBy(shipmentOutboxTable.createdAt, shipmentOutboxTable.id);
 
 // An import container with `n` houses: outgoing (výdej) LCL positions linked to shipments, 10 pieces each.
 async function importContainer(n = 2) {
@@ -215,12 +216,14 @@ describe("import stripping tally", () => {
     await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received", pieces: 10 });
     await expect(containerService.voidTally(box.id, c, user, "user", h.id, "wrong house")).rejects.toThrow(/manager/);
     await expect(containerService.voidTally(box.id, c, user, "manager", h.id, " ")).rejects.toThrow(/reason/);
+    // The send failed: the shipment holds no day, so the void's quiet ask to Shipments finds nothing.
+    shipmentDayNow.set(`${h.shipmentId}:received`, "");
     const res = await containerService.voidTally(box.id, c, user, "manager", h.id, "wrong house");
     expect(res.notice).toBe("");
     const m = await gateMovementService.get(h.id, c);
     expect(m).toMatchObject({ receivedAt: null, loadInDate: "", status: "Expected" });
     expect(m.events.map((e) => e.kind)).toEqual(expect.arrayContaining(["tallyVoided", "shipmentUpdateCancelled"]));
-    expect((await outboxOf(h.id)).map((o) => o.status)).toEqual(["cancelled"]);
+    expect((await outboxOf(h.id)).map((o) => o.status)).toEqual(["cancelled", "cancelled"]);
     expect(res.container.positions[0]).toMatchObject({ tallyOutcome: "", tickedAt: null });
   });
 

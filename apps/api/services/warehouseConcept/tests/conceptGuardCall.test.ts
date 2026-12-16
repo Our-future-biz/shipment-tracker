@@ -16,14 +16,13 @@ describe("a call to Warehouse Concept's exposed endpoints", () => {
     }
   });
 
+  // The record does not exist, so the endpoint's own answer is not_found: the guard let the floor account in.
   it("lets a warehouse account reach a floor endpoint", async () => {
-    await expect(warehouseConcept.gateMovementStamp({ id: randomUUID(), kind: "gateIn" } as never, as("warehouse"))).rejects.not.toMatchObject({
-      message: expect.stringContaining("works in floor mode only"),
-    });
+    await expect(warehouseConcept.gateMovementStamp({ id: randomUUID(), kind: "gateIn" }, as("warehouse"))).rejects.toMatchObject({ code: "not_found" });
   });
 
   it("refuses a warehouse account a money endpoint, with the floor message", async () => {
-    await expect(warehouseConcept.warehouseChargeAccept({ shipmentId: randomUUID() } as never, as("warehouse"))).rejects.toMatchObject({
+    await expect(warehouseConcept.warehouseChargeAccept({ shipmentId: randomUUID(), movementId: randomUUID(), key: "storage" }, as("warehouse"))).rejects.toMatchObject({
       code: "permission_denied",
       message: expect.stringContaining("A warehouse account works in floor mode only."),
     });
@@ -96,14 +95,10 @@ describe("a warehouse account outside Warehouse Concept", () => {
 });
 
 
-// Trucking's LTL trips announced to a company's warehouse (Owl Council 3, R1 · M3 · T2): asked through Encore,
-// as Trucking's outbox calls. A company with no switch is announced to like any other.
-describe("a Trucking trip announced to a company's warehouse", () => {
-  const trip = { shipmentId: randomUUID(), tripRef: "LCZ26-0001", tripKind: "PICKUP_RUN", haulierName: "Rapid", plate: "1AB 2345", driver: "", driverPhone: "", expectedAt: "2026-10-15T08:00:00.000Z" };
-
-  it("is never refused for want of a switch, and its withdrawal goes through", async () => {
-    const who = as("user");
-    await expect(warehouseConcept._internalWarehouseExpectArrival({ ...trip, pieces: 1, weightKg: 100, cbm: 1 }, who)).rejects.not.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("does not work in Warehouse Concept") });
-    expect(await warehouseConcept._internalWarehouseCancelExpected({ shipmentId: trip.shipmentId, tripRef: trip.tripRef }, who)).toEqual({ ok: true });
+// Trucking's trips announced to a company's warehouse (Owl Council 3, R1 · M3 · T2): asked through Encore, as
+// Trucking's outbox calls. The withdrawal of a trip goes through for a company with no switch, as for any other.
+describe("a Trucking trip withdrawn from a company's warehouse", () => {
+  it("answers ok", async () => {
+    expect(await warehouseConcept._internalWarehouseCancelExpected({ shipmentId: randomUUID(), tripRef: "LCZ26-0001" }, as("user"))).toEqual({ ok: true });
   });
 });

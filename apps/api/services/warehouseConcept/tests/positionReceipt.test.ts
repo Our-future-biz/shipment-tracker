@@ -14,6 +14,7 @@ import { gateMovementRepository } from "../repositories/gateMovement.repository"
 import { pragueDate } from "../services/storage";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
 import { warehouseStockLineTable } from "../schemas/warehouseStock.schema";
+import { shipmentDayNow } from "./shipmentFakes";
 
 const { shipmentUpdate } = vi.hoisted(() => ({ shipmentUpdate: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({})) }));
 vi.mock("~encore/clients", async () => {
@@ -26,7 +27,7 @@ vi.mock("~encore/clients", async () => {
 });
 
 const user = randomUUID();
-const outboxOf = (movementId: string) => db.select().from(shipmentOutboxTable).where(eq(shipmentOutboxTable.movementId, movementId));
+const outboxOf = (movementId: string) => db.select().from(shipmentOutboxTable).where(eq(shipmentOutboxTable.movementId, movementId)).orderBy(shipmentOutboxTable.createdAt, shipmentOutboxTable.id);
 const lineOf = (c: string, movementId: string) =>
   db.select().from(warehouseStockLineTable).where(and(eq(warehouseStockLineTable.companyId, c), eq(warehouseStockLineTable.movementId, movementId)));
 
@@ -174,12 +175,14 @@ describe("receipt of loose import cargo (Q19)", () => {
   });
 
   it("cancels the typed day still on its way to the shipment when the record is deleted", async () => {
-    const { c, id } = await loosePosition();
+    const { c, id, shipmentId } = await loosePosition();
     shipmentUpdate.mockRejectedValue(new Error("Shipments is down"));
     await gateMovementService.update(id, c, user, { loadInDate: pragueDate(new Date()) });
     expect((await outboxOf(id)).map((r) => [r.stamp, r.status])).toEqual([["typedDay", "pending"]]);
+    // The day never reached the shipment: the delete asks Shipments quietly about it (the try may have landed), finds nothing.
+    shipmentDayNow.set(`${shipmentId}:received`, "");
     await gateMovementService.remove(id, c, user, "user");
-    expect((await outboxOf(id)).map((r) => [r.stamp, r.status])).toEqual([["typedDay", "cancelled"]]);
+    expect((await outboxOf(id)).map((r) => [r.stamp, r.status])).toEqual([["typedDay", "cancelled"], ["void", "cancelled"]]);
   });
 
   it("takes back the typed day when the position is removed with its record", async () => {
