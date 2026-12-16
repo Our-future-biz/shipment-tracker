@@ -5,11 +5,10 @@ vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 const customerGet = vi.hoisted(() => vi.fn());
 const basics = vi.hoisted(() => vi.fn());
 const unpaidInvoices = vi.hoisted(() => vi.fn());
-const truckingSwitch = vi.hoisted(() => vi.fn(async () => ({ allowed: false, open: false, mode: "off", cutoverDay: "" })));
 vi.mock("~encore/clients", () => ({
   customers: { customerGet },
   shipments: { _internalShipmentBasics: basics },
-  trucking: { _internalHaulierInvoicesUnpaid: unpaidInvoices, _internalTruckingSwitchState: truckingSwitch },
+  trucking: { _internalHaulierInvoicesUnpaid: unpaidInvoices },
 }));
 const repo = vi.hoisted(() => ({
   openReceivedTotals: vi.fn(),
@@ -25,7 +24,6 @@ vi.mock("../repositories/invoiceCost.repository", () => ({ invoiceCostRepository
 import {
   haulierInvoiceLine,
   nameKey,
-  seesTruckingConcept,
   summarizeHaulierInvoices,
   supplierCostLine,
   supplierCostLists,
@@ -178,15 +176,6 @@ describe("a haulier's Trucking invoices in What we owe (C-1)", () => {
     ]);
     expect(res.counts).toEqual({ owed: 3, untracked: 2, dueUnknown: 1 });
   });
-
-  it("are seen by superadmins, and by the company's people once it is switched on to Trucking (Owl Council 3, T6)", () => {
-    expect(seesTruckingConcept("superadmin")).toBe(true);
-    for (const role of ["admin", "manager", "user"]) {
-      expect(seesTruckingConcept(role)).toBe(false);
-      expect(seesTruckingConcept(role, true)).toBe(true);
-    }
-    expect(seesTruckingConcept("warehouse", true)).toBe(false);
-  });
 });
 
 describe("typed vendor names", () => {
@@ -242,7 +231,7 @@ describe("reading What we owe", () => {
     repo.openOwed.mockResolvedValue([row({ id: "a", received: true, receivedAt: new Date("2026-09-01T08:00:00Z"), realAmount: "10" })]);
     repo.openUntracked.mockResolvedValue([row({ id: "c", shipmentId: "s3", received: true, realAmount: "7" })]);
     repo.openExpected.mockResolvedValue([row({ id: "b", shipmentId: "s2", estAmount: "5" })]);
-    const res = await supplierCostsService.forSupplier("company", SUPPLIER, "admin");
+    const res = await supplierCostsService.forSupplier("company", SUPPLIER);
     // The totals are over all of them, not the 300 listed (C-2); the owed total is never cut by the other lists.
     expect(repo.openReceivedTotals).toHaveBeenCalledWith("company", SUPPLIER, 30, "2026-11-04");
     expect(repo.openOwed).toHaveBeenCalledWith("company", SUPPLIER, 300);
@@ -264,16 +253,16 @@ describe("reading What we owe", () => {
 
   it("names the jobs 500 at a time, the calls at once", async () => {
     repo.openExpectedByShipment.mockResolvedValue(Array.from({ length: 1200 }, (_, i) => ({ shipmentId: `s${i}`, currency: "EUR", amount: "1.00", lines: 1 })));
-    const res = await supplierCostsService.forSupplier("company", SUPPLIER, "admin");
+    const res = await supplierCostsService.forSupplier("company", SUPPLIER);
     expect(basics).toHaveBeenCalledTimes(3);
     expect(res.counts.expected).toBe(1200);
     expect(res.totals[0]!.expected).toBe(1200);
   });
 
   it("asks the shipments service nothing when there are no lines, and refuses what is no company id", async () => {
-    expect((await supplierCostsService.forSupplier("company", SUPPLIER, "admin")).owed).toEqual([]);
+    expect((await supplierCostsService.forSupplier("company", SUPPLIER)).owed).toEqual([]);
     expect(basics).not.toHaveBeenCalled();
-    await expect(supplierCostsService.forSupplier("company", "nope", "admin")).rejects.toThrow("Not a company id");
+    await expect(supplierCostsService.forSupplier("company", "nope")).rejects.toThrow("Not a company id");
   });
 
   describe("of a haulier", () => {
@@ -285,7 +274,7 @@ describe("reading What we owe", () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(new Date("2026-11-04T09:00:00Z"));
       unpaidInvoices.mockResolvedValue({ invoices: [unpaid(), unpaid({ id: "old", paymentTracked: false, totalGross: 50 })], truncated: false });
-      const res = await supplierCostsService.forSupplier("company", SUPPLIER, "superadmin");
+      const res = await supplierCostsService.forSupplier("company", SUPPLIER);
       expect(unpaidInvoices).toHaveBeenCalledWith({ customerId: SUPPLIER });
       expect(res.haulierInvoices).toEqual({
         status: "included",
@@ -299,50 +288,15 @@ describe("reading What we owe", () => {
       expect(res.totals).toEqual([]);
     });
 
-    it("leaves them out for anyone else, saying so, and asks Trucking nothing", async () => {
-      for (const role of ["admin", "manager", "user"]) {
-        expect((await supplierCostsService.forSupplier("company", SUPPLIER, role)).haulierInvoices).toMatchObject({ status: "hidden", owed: [], untracked: [], totals: [] });
-      }
-      expect(unpaidInvoices).not.toHaveBeenCalled();
-    });
-
-    // Test Council S13-Q2 (a): finance reads a haulier's Trucking invoices once the company was ever switched On -
-    // before its cut-over day (the rehearsal's real orders) and after a switch Off while invoices are still unpaid.
-    it("shows them to the company's people once it was ever switched On, though it is not open today (Test Council S13-Q2)", async () => {
-      truckingSwitch.mockResolvedValue({ allowed: false, open: false, mode: "off", cutoverDay: "2027-01-11", everOn: true } as never);
+    it("shows them for a company that was never switched on to anything: there is no switch to read", async () => {
       unpaidInvoices.mockResolvedValue({ invoices: [], truncated: false });
-      for (const role of ["admin", "manager", "user"]) {
-        expect((await supplierCostsService.forSupplier("company", SUPPLIER, role)).haulierInvoices.status).toBe("included");
-      }
-      // A warehouse account never, and a company never switched On as before.
-      expect((await supplierCostsService.forSupplier("company", SUPPLIER, "warehouse")).haulierInvoices.status).toBe("hidden");
-      truckingSwitch.mockResolvedValue({ allowed: false, open: false, mode: "off", cutoverDay: "", everOn: false } as never);
-      expect((await supplierCostsService.forSupplier("company", SUPPLIER, "manager")).haulierInvoices.status).toBe("hidden");
-    });
-
-    // A Trucking restart: its switch not read is not "never switched On" - What we owe says the haulier's Trucking
-    // invoices could not be read, rather than leaving them out as for a company that never worked in Trucking.
-    it("says its Trucking invoices could not be read when Trucking's switch cannot be read, not that they are hidden", async () => {
-      truckingSwitch.mockRejectedValue(new Error("trucking restarting"));
-      repo.openReceivedTotals.mockResolvedValue([received({ owed: "10", owedLines: 1 })]);
-      for (const role of ["admin", "manager", "user"]) {
-        const res = await supplierCostsService.forSupplier("company", SUPPLIER, role);
-        expect(res.haulierInvoices, role).toMatchObject({ status: "unavailable", owed: [], untracked: [], totals: [] });
-        expect(res.totals, role).toEqual([{ currency: "EUR", owed: 10, overdue: 0, expected: 0, untracked: 0 }]);
-      }
-      expect(unpaidInvoices).not.toHaveBeenCalled();
-      // A superadmin is not asked the switch; a warehouse account never sees them.
-      truckingSwitch.mockClear();
-      unpaidInvoices.mockResolvedValue({ invoices: [], truncated: false });
-      expect((await supplierCostsService.forSupplier("company", SUPPLIER, "superadmin")).haulierInvoices.status).toBe("included");
-      expect((await supplierCostsService.forSupplier("company", SUPPLIER, "warehouse")).haulierInvoices.status).toBe("hidden");
-      expect(truckingSwitch).not.toHaveBeenCalled();
+      expect((await supplierCostsService.forSupplier("company", SUPPLIER)).haulierInvoices.status).toBe("included");
     });
 
     it("still shows the shipment costs when Trucking cannot be read, saying so", async () => {
       unpaidInvoices.mockRejectedValue(new Error("down"));
       repo.openReceivedTotals.mockResolvedValue([received({ owed: "10", owedLines: 1 })]);
-      const res = await supplierCostsService.forSupplier("company", SUPPLIER, "superadmin");
+      const res = await supplierCostsService.forSupplier("company", SUPPLIER);
       expect(res.haulierInvoices.status).toBe("unavailable");
       expect(res.totals).toEqual([{ currency: "EUR", owed: 10, overdue: 0, expected: 0, untracked: 0 }]);
     });

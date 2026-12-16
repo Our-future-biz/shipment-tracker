@@ -1,0 +1,1 @@
+DROP TABLE "trucking_switch" CASCADE;

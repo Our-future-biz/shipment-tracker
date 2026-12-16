@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 // The Encore runtime isn't loaded under vitest: api() hands back the handler, and the signed-in user
-// comes from a stubbed getAuthData - a plain user of the pilot.
+// comes from a stubbed getAuthData - a plain user.
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: "co", role: "user" }) }));
 vi.mock("../repositories/fuelIndex.repository", () => ({ fuelIndexRepository: { list: vi.fn(async () => []), set: vi.fn() } }));

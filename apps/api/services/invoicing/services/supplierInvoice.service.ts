@@ -10,7 +10,6 @@ import { toDecimal } from "../lib/amounts";
 import { BILLED_LATE_DECIDED } from "../lib/billedLock";
 import { INVOICED } from "../lib/shipmentStatus";
 import { CANCELLED_STATUS } from "../lib/supplierCosts";
-import { truckingSight, type TruckingSight } from "./truckingOpen";
 import {
   approvalProblem,
   claimsOf,
@@ -389,12 +388,8 @@ class SupplierInvoiceService {
     const [costLines, masterLines] = await Promise.all([repo.costLinesOf(actor.companyID, ids), repo.masterLinesOf(actor.companyID, ids)]);
     const ctx = await this.context(actor.companyID, costLines, masterLines, shown, expectedLines.map((l) => l.shipmentId));
     const invoices = this.build(shown, costLines, masterLines, ctx, today, email);
-    // Trucking's haulier rows only for whoever sees Trucking, as its haulier invoices below (D17): a superadmin, or
-    // anybody of a company switched on to it (Owl Council 3, T6). Its switch not read: left out, and the haulier
-    // invoices say "unavailable", not "hidden" (that one tells finance Trucking was never switched on).
-    const sight = await truckingSight(actor.role);
-    const expected = this.expected(sight === "sees" ? expectedLines : expectedLines.filter((l) => !l.sourceTruckingRef), ctx.jobs, email);
-    const haulier = await this.haulier(sight, today);
+    const expected = this.expected(expectedLines, ctx.jobs, email);
+    const haulier = await this.haulier(today);
 
     const open = invoices.filter(isOpen);
     const toPay = open.filter((i) => i.status === "approved" && i.kind === "invoice");
@@ -458,9 +453,8 @@ class SupplierInvoiceService {
     });
   }
 
-  /** Trucking's haulier invoices, for whoever sees Trucking (D17, T6): shown with a Trucking mark, acted on in Trucking. */
-  private async haulier(sight: TruckingSight, today: string): Promise<PayablesResponse["haulier"]> {
-    if (sight !== "sees") return { status: sight, invoices: [], truncated: false };
+  /** Trucking's haulier invoices (D17): shown with a Trucking mark, acted on in Trucking. */
+  private async haulier(today: string): Promise<PayablesResponse["haulier"]> {
     try {
       const { invoices, truncated } = await trucking._internalHaulierInvoiceList({});
       return {

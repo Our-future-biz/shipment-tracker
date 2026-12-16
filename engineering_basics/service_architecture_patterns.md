@@ -54,7 +54,7 @@ import { warehouseRoleGuard } from "../../lib/warehouseRoleGuard";
 export default new Service("holidays", { middlewares: [warehouseRoleGuard] });
 ```
 
-Every service registers `warehouseRoleGuard`. Trucking adds `truckingConceptGuard`; auth, customers, invoicing, sales, shipments and warehouse add `badIdGuard` (an id that is not a uuid is answered not found); Warehouse Concept has its own guard instead. See "Service guards" in `rules/encore-ts-standards.md`.
+Every service registers `warehouseRoleGuard`. Auth, customers, invoicing, sales, shipments and warehouse add `badIdGuard` (an id that is not a uuid is answered not found); Warehouse Concept has its own guard instead. See "Service guards" in `rules/encore-ts-standards.md`.
 
 Some services also run start-up code at load: shipments, customers and trucking call `configureAppEnvironment(appMeta().environment)` from `apps/api/lib/appUrl.ts`, and trucking logs when `APP_URL` is unusable. Secrets are not declared here: each one is declared with `secret("...")` in the file that uses it (see [Secrets and Configuration](secrets_environment_management.md)).
 

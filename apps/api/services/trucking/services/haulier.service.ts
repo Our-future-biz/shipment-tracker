@@ -279,15 +279,13 @@ class HaulierService {
   }
 
   /**
-   * Every haulier of the Customer Database with its trucking status, by company name. `asOf`: a later day to
-   * judge them for - "Ready for the go" reads them for the cut-over day, so an insurance that ends before the go
-   * shows now, not on the day the haulier is blocked from its first trip (Test Council S13-05).
+   * Every haulier of the Customer Database with its trucking status, by company name.
    */
-  async list(companyId: string, filter: { status?: HaulierStatus; search?: string }, asOf?: string): Promise<HaulierListItem[]> {
+  async list(companyId: string, filter: { status?: HaulierStatus; search?: string }): Promise<HaulierListItem[]> {
     const [{ hauliers }, profiles] = await Promise.all([customers._internalHaulierList({}), haulierRepository.listWithLaneCounts(companyId)]);
     const byCustomer = new Map(profiles.map((x) => [x.profile.customerId, x]));
     const screenings = await screeningsOf(hauliers.map((h) => h.id));
-    const day = asOf && asOf > today() ? asOf : today();
+    const day = today();
     const search = filter.search?.trim().toLowerCase() ?? "";
     const items = hauliers.map((h): HaulierListItem => {
       const stored = byCustomer.get(h.id);

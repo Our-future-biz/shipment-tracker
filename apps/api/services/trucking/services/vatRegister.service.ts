@@ -5,9 +5,6 @@ import type { Actor } from "../../../lib/rbac";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { haulierInvoiceRepository } from "../repositories/haulierInvoice.repository";
 import { requireManager } from "../lib/roles";
-import { truckingOpen } from "../lib/switchOver";
-import { businessDay } from "../../../lib/businessDate";
-import { truckingSwitchService } from "./truckingSwitch.service";
 import type { CallAs } from "./transportOrder.service";
 
 // The Czech VAT register read automatically for hauliers (Owl Council 3, D14 (b)): the Customer Database reads it
@@ -85,23 +82,16 @@ export async function checkHaulierVatNow(actor: Actor, haulierId: string): Promi
 
 /**
  * The daily run: every company's hauliers with an invoice open or approved and not paid, as the company's service user.
- * Only for a company whose Trucking switch is on (Test Council S7-24): the run rewrites the suppliers' VAT flags and
- * bank-account lists in the Customer Database, which Accounts Payable pays from too - never for a company that only has
- * test invoices in Trucking. One company that fails (its service user cannot be read) no longer stops the companies
+ * The run rewrites the suppliers' VAT flags and bank-account lists in the Customer Database, which Accounts Payable
+ * pays from too. One company that fails (its service user cannot be read) no longer stops the companies
  * after it (S7-18).
  */
-export async function dailyVatCheck(): Promise<{ companies: number; hauliers: number; failed: number; skipped: number }> {
+export async function dailyVatCheck(): Promise<{ companies: number; hauliers: number; failed: number }> {
   const owed = await haulierInvoiceRepository.hauliersOwed();
-  const today = businessDay(new Date());
   let failed = 0;
-  let skipped = 0;
   let hauliers = 0;
   for (const [companyId, ids] of owed) {
     try {
-      if (!truckingOpen(await truckingSwitchService.of(companyId), today)) {
-        skipped++;
-        continue;
-      }
       hauliers += ids.length;
       if (!(await refreshHaulierVat(ids, await serviceActor(companyId)))) failed++;
     } catch (err) {
@@ -109,5 +99,5 @@ export async function dailyVatCheck(): Promise<{ companies: number; hauliers: nu
       failed++;
     }
   }
-  return { companies: owed.size - skipped, hauliers, failed, skipped };
+  return { companies: owed.size, hauliers, failed };
 }

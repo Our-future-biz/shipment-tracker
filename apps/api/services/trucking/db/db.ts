@@ -16,7 +16,6 @@ import * as internalSchema from "../schemas/internal.schema";
 import * as rateGapSchema from "../schemas/rateGap.schema";
 import * as portalSchema from "../schemas/portal.schema";
 import * as truckingBellSchema from "../schemas/truckingBell.schema";
-import * as truckingSwitchSchema from "../schemas/truckingSwitch.schema";
 import * as truckingRetentionRunSchema from "../schemas/truckingRetentionRun.schema";
 import * as paymentTrackingSchema from "../schemas/paymentTracking.schema";
 
@@ -41,7 +40,6 @@ export const db = drizzle(pool, {
     ...rateGapSchema,
     ...portalSchema,
     ...truckingBellSchema,
-    ...truckingSwitchSchema,
     ...truckingRetentionRunSchema,
     ...paymentTrackingSchema,
   },

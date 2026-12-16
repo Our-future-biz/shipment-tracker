@@ -990,11 +990,10 @@ export interface SupplierHaulierInvoiceTotal {
 }
 
 /**
- * Whether a haulier's Trucking invoices are in What we owe. included: they are; hidden: the caller does not see the
- * Trucking Concept (superadmins only), so they are left out; unavailable: Trucking could not be read; none: the
- * supplier is no haulier.
+ * Whether a haulier's Trucking invoices are in What we owe. included: they are; unavailable: Trucking could not be read;
+ * none: the supplier is no haulier.
  */
-export type SupplierHaulierInvoicesStatus = "included" | "hidden" | "unavailable" | "none";
+export type SupplierHaulierInvoicesStatus = "included" | "unavailable" | "none";
 
 export interface SupplierHaulierInvoices {
   status: SupplierHaulierInvoicesStatus;
@@ -1343,7 +1342,7 @@ export interface PayablesResponse {
   expected: PayableExpectedItem[];
   /** More invoices than the list holds: the oldest are left out */
   truncated: boolean;
-  haulier: { status: "included" | "hidden" | "unavailable"; invoices: PayableHaulierItem[]; truncated: boolean };
+  haulier: { status: "included" | "unavailable"; invoices: PayableHaulierItem[]; truncated: boolean };
   counts: PayableCounts;
   /** Per currency, without VAT: what is still to pay, what of it is overdue, and what is expected */
   totals: { toPay: { currency: string; amount: number }[]; overdue: { currency: string; amount: number }[]; expected: { currency: string; amount: number }[] };

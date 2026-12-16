@@ -1133,16 +1133,16 @@ describe("the POD check before the haulier is paid", () => {
   });
 });
 
+const bigTrip = (amount: number, currency: "CZK" | "EUR" = "CZK") => {
+  const id = randomUUID();
+  mem.trips.push({ id, ref: "LCZ2026000009", kind: "FTL", status: "DONE", haulierCustomerId: H, cancelledAt: null, plannedPickupDate: "2026-10-04", buy: snapshot([amount], currency) } as never);
+  mem.consignments.push({ id: randomUUID(), ref: "TCZ2026000009", shipmentId: S_ROAD, tripId: id, cancelledAt: null, deliveredAt: new Date(), pickupDate: "2026-10-04", podReceivedAt: new Date(), podCheckedAt: new Date() } as never);
+  return id;
+};
+
 // Owl Council 3, step 3 part 2 (D16, F7, D12): the invoice's own papers - its copy, a VAT payer's DUZP,
 // a second person above 50,000 CZK, VAT of 21 % - and our due date counted from the day we received it.
 describe("the invoice's own papers", () => {
-  const bigTrip = (amount: number, currency: "CZK" | "EUR" = "CZK") => {
-    const id = randomUUID();
-    mem.trips.push({ id, ref: "LCZ2026000009", kind: "FTL", status: "DONE", haulierCustomerId: H, cancelledAt: null, plannedPickupDate: "2026-10-04", buy: snapshot([amount], currency) } as never);
-    mem.consignments.push({ id: randomUUID(), ref: "TCZ2026000009", shipmentId: S_ROAD, tripId: id, cancelledAt: null, deliveredAt: new Date(), pickupDate: "2026-10-04", podReceivedAt: new Date(), podCheckedAt: new Date() } as never);
-    return id;
-  };
-
   it("without its copy an exact match does not approve itself, and no manager approves it until the copy is attached", async () => {
     const held = await haulierInvoiceService.create(user, invoice({ fileName: undefined, fileBase64: undefined }));
     expect(held).toMatchObject({ status: "NEEDS_APPROVAL", holdReasons: [COPY_NEEDED] });
@@ -1925,5 +1925,30 @@ describe("the VAT register and identity on entry", () => {
     Object.assign(mem.invoices.find((i) => i.id === inv.id)!, { haulierVatId: null, haulierCountry: null });
     expect((await haulierInvoiceService.get(user, inv.id)).payReasons).toEqual([]);
     await expect(haulierInvoiceService.markPaid(manager, inv.id, null)).resolves.toMatchObject({ payment: expect.anything() });
+  });
+});
+
+// Money actions once the pilot list and the finance list are gone: the role and the four-eyes rule decide, and no
+// switch row, pilot list or finance list exists to ask (Trucking is open to every company).
+describe("money rules with no switch", () => {
+  it("refuses approval by a user even though no pilot or finance list exists", async () => {
+    const inv = await haulierInvoiceService.create(user, invoice({ totalNet: 10200, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 10200, note: "" }] }));
+    await expect(haulierInvoiceService.approve(user, inv.id, "Waiting time agreed")).rejects.toMatchObject({ code: "permission_denied", message: "Only a manager can approve a haulier invoice" });
+    await expect(haulierInvoiceService.approve({ ...user, userID: "00000000-0000-0000-0000-000000000009" }, inv.id, "Waiting time agreed")).rejects.toMatchObject({ code: "permission_denied" });
+  });
+
+  it("refuses a second approval by the same manager (four-eyes) with no switch", async () => {
+    const inv = await haulierInvoiceService.create(manager, invoice({ totalNet: 10200, lines: [{ targetKind: "TRIP", targetId: FTL, invoiced: 10200, note: "" }] }));
+    await expect(haulierInvoiceService.approve(manager, inv.id, "Waiting time agreed")).rejects.toMatchObject({ code: "permission_denied", message: FOUR_EYES });
+    await expect(haulierInvoiceService.approve(manager, inv.id, "Waiting time agreed, again")).rejects.toMatchObject({ code: "permission_denied", message: FOUR_EYES });
+  });
+
+  it("needs a second person above 50 000 CZK with no switch", async () => {
+    const trip = bigTrip(60000);
+    const big = await haulierInvoiceService.create(user, invoice({ totalNet: 60000, vatAmount: 12600, lines: [{ targetKind: "TRIP", targetId: trip, invoiced: 60000, note: "" }] }));
+    expect(big).toMatchObject({ status: "NEEDS_APPROVAL", holdReasons: ["Above 50,000 CZK: a second person must approve the payment"] });
+    // The person who entered it cannot be the second person, even a manager.
+    await expect(haulierInvoiceService.approve({ ...manager, userID: U }, big.id, "Checked against the CMR")).rejects.toMatchObject({ code: "permission_denied" });
+    expect((await haulierInvoiceService.approve(manager, big.id, "Checked against the CMR")).status).toBe("APPROVED");
   });
 });

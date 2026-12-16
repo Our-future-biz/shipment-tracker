@@ -328,7 +328,7 @@ export function cleanFields(f: ConsignmentFields, olderAdrAsStored = false, stor
   const scope = f.scope === undefined || f.scope === null ? "FTL" : f.scope;
   if (scope !== "FTL" && scope !== "LTL") throw bad("The scope must be FTL or LTL");
   const ltl = scope === "LTL";
-  // Dangerous goods go FTL only in the pilot (Owl Council 3, D28): a groupage run, our hub and the partners are not set up for ADR.
+  // Dangerous goods go FTL only (Owl Council 3, D28): a groupage run, our hub and the partners are not set up for ADR.
   if (ltl && load.adr) throw bad("Dangerous goods (ADR) go FTL only: book them as a full truck");
   const partner = ltl && f.partnerHaulierCustomerId ? String(f.partnerHaulierCustomerId) : null;
   if (partner !== null && !isUuid(partner)) throw bad("Unknown partner haulier");

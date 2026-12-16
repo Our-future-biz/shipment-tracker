@@ -15,13 +15,11 @@ vi.mock("../repositories/consignment.repository", () => ({ consignmentRepository
 vi.mock("../repositories/trip.repository", () => ({ tripRepository: { find: vi.fn() } }));
 vi.mock("../services/consignment.service", () => ({ consignmentService: { followJobPickupDate: vi.fn() } }));
 vi.mock("../services/trip.service", () => ({ tripService: { followJobPlate: vi.fn() } }));
-vi.mock("../services/truckingSwitch.service", () => ({ truckingSwitchService: { of: vi.fn() } }));
 
 import { shipments } from "~encore/clients";
 import { followJobNumber } from "../repositories/consignmentJobNumber.repository";
 import { appendEvent } from "../repositories/event.repository";
 import { consignmentRepository } from "../repositories/consignment.repository";
-import { truckingSwitchService } from "../services/truckingSwitch.service";
 import { shipmentChangesService } from "../services/shipmentChanges.service";
 import { heldBy, jobConsignmentsService } from "../services/jobConsignments.service";
 
@@ -76,7 +74,6 @@ describe("a job's consignments still in work, for Shipments", () => {
   // A delivered one not Ready to bill would be billed at the old customer's price: listed, marked delivered (Shipments
   // lets it hold a new customer, not a cancel). Cancelled and Ready to bill ones are done with.
   it("lists those not cancelled and not Ready to bill, each saying whether it is delivered", async () => {
-    vi.mocked(truckingSwitchService.of).mockResolvedValue({ mode: "on", cutoverDay: "", pilotUserIds: [], everOn: true });
     vi.mocked(consignmentRepository.list).mockResolvedValue([
       row("TCZ3"),
       row("TCZ1", { cancelledAt: new Date() }),
@@ -100,19 +97,13 @@ describe("a job's consignments still in work, for Shipments", () => {
     expect(heldBy({ cancelledAt: at, deliveredAt: null, readyToBillAt: null })).toBeNull();
   });
 
-  it("has none for a company that never worked in Trucking, or an id that is none", async () => {
-    vi.mocked(truckingSwitchService.of).mockResolvedValue({ mode: "off", cutoverDay: "", pilotUserIds: [] });
-    await expect(jobConsignmentsService.liveOf(COMPANY, SHIPMENT)).resolves.toEqual([]);
+  it("has none for an id that is none, and reads nothing", async () => {
     await expect(jobConsignmentsService.liveOf(COMPANY, "not-an-id")).resolves.toEqual([]);
     expect(consignmentRepository.list).not.toHaveBeenCalled();
   });
 
-  it("holds nothing for a company switched Off again after its pilot, or before its cut-over day: nobody could cancel the consignment", async () => {
+  it("holds a job for a company with no Trucking switch row: there is none to read", async () => {
     vi.mocked(consignmentRepository.list).mockResolvedValue([row("TCZ1")] as never);
-    vi.mocked(truckingSwitchService.of).mockResolvedValue({ mode: "off", cutoverDay: "", pilotUserIds: [], everOn: true });
-    await expect(jobConsignmentsService.liveOf(COMPANY, SHIPMENT)).resolves.toEqual([]);
-    vi.mocked(truckingSwitchService.of).mockResolvedValue({ mode: "on", cutoverDay: "2999-01-01", pilotUserIds: [] });
-    await expect(jobConsignmentsService.liveOf(COMPANY, SHIPMENT)).resolves.toEqual([]);
-    expect(consignmentRepository.list).not.toHaveBeenCalled();
+    await expect(jobConsignmentsService.liveOf(COMPANY, SHIPMENT)).resolves.toEqual([expect.objectContaining({ ref: "TCZ1", delivered: false })]);
   });
 });

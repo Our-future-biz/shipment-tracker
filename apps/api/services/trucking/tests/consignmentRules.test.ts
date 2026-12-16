@@ -237,7 +237,7 @@ describe("input rules", () => {
     expect(() => cleanFields({ ...fields, load: load({ adr: true, adrUn: "1203", adrClass: "3", ...doc, adrTunnelCode: "Z" }) })).toThrow(/tunnel restriction code/);
     expect(() => cleanFields({ ...fields, load: load({ adr: true, adrUn: "1203", adrClass: "3", ...doc, adrQuantity: "" }) })).toThrow(/quantity/);
     expect(cleanFields({ ...fields, load: load({ adr: true, adrUn: "1203", adrClass: "3", ...doc, adrTunnelCode: "-" }) }).load.adrTunnelCode).toBe("-");
-    // ADR goes FTL only in the pilot (D28).
+    // ADR goes FTL only (D28).
     expect(() => cleanFields({ ...fields, scope: "LTL", load: load({ adr: true, adrUn: "1203", adrClass: "3", ...doc }) })).toThrow(/FTL only/);
     expect(() => cleanFields({ ...fields, pickup: stop({ postcode: "1100" }) })).toThrow(/postcode/);
     expect(cleanFields({ ...fields, delivery: stop({ country: "de", postcode: "10115" }) }).delivery).toMatchObject({ country: "DE", postcode: "10115" });

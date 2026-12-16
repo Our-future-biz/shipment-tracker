@@ -480,10 +480,6 @@ describe("the scripted FTL day, end to end", () => {
       expect.objectContaining({ shipmentId, fileName: "cmr-signed.pdf", documentType: "CMR / POD", contentBase64: PDF }),
       expect.anything(),
     );
-    // It counts towards the pilot's rehearsal on Ready for the go: confirmed on the link, POD uploaded there, checked by us.
-    const runs = await consignmentRepository.linkRunsByHaulier(w.companyId);
-    expect(runs).toHaveLength(1);
-    expect(runs[0]!.runs).toBe(1);
   });
 
   it("6. the haulier's invoice: entered with its copy at the trip's price, approved by a manager, paid", async () => {

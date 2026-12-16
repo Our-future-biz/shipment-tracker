@@ -1,5 +1,4 @@
 import { APIError } from "encore.dev/api";
-import { truckingSight } from "./truckingOpen";
 import log from "encore.dev/log";
 import { customers, shipments, trucking } from "~encore/clients";
 import { isUuid } from "../../../lib/uuid";
@@ -50,10 +49,9 @@ class SupplierCostsService {
    * "What we owe" a supplier from Costs Breakdown (Council Outlay 7, step 6b; Council Review 5): the totals of
    * each currency over all of its open lines (added up by the database, C-2), the most urgent owed, the newest
    * expected and untracked lines with their jobs' numbers and due days, and the typed vendor texts that name it
-   * but are not linked (lib/supplierCosts). A haulier's approved Trucking invoices not yet paid come apart, for
-   * those who see the Trucking Concept (C-1).
+   * but are not linked (lib/supplierCosts). A haulier's approved Trucking invoices not yet paid come apart (C-1).
    */
-  async forSupplier(companyId: string, supplierId: string, role: string): Promise<SupplierCostsResponse> {
+  async forSupplier(companyId: string, supplierId: string): Promise<SupplierCostsResponse> {
     if (!isUuid(supplierId)) throw APIError.invalidArgument("Not a company id");
     // Read as the user (the call passes their auth along): a company they cannot open is not found. A haulier
     // whose terms were never saved there comes with Trucking's payment days.
@@ -66,7 +64,7 @@ class SupplierCostsService {
       invoiceCostRepository.openOwed(companyId, supplierId, SHOWN.owed),
       invoiceCostRepository.openUntracked(companyId, supplierId, SHOWN.untracked),
       invoiceCostRepository.openTypedVendors(companyId),
-      this.haulierInvoices(supplierId, customer.roles.includes("haulier"), role, today),
+      this.haulierInvoices(supplierId, customer.roles.includes("haulier"), today),
     ]);
     // What is expected on a cancelled job, or on one gone, is not counted: its jobs are read first, then the
     // expected lines listed are the newest of those that count. What was received is owed whatever the job's
@@ -89,14 +87,11 @@ class SupplierCostsService {
   }
 
   /**
-   * A haulier's approved Trucking invoices not yet paid, with VAT, for a caller who sees the Trucking Concept. When
-   * Trucking cannot be read - its invoices, or its switch for a caller who sees them only once the company is
-   * switched on - the costs are shown all the same, saying so.
+   * A haulier's approved Trucking invoices not yet paid, with VAT, . When Trucking cannot be read the costs are
+   * shown all the same, saying so.
    */
-  private async haulierInvoices(supplierId: string, isHaulier: boolean, role: string, today: string): Promise<SupplierHaulierInvoices> {
+  private async haulierInvoices(supplierId: string, isHaulier: boolean, today: string): Promise<SupplierHaulierInvoices> {
     if (!isHaulier) return noHaulierInvoices("none");
-    const sight = await truckingSight(role);
-    if (sight !== "sees") return noHaulierInvoices(sight);
     try {
       const { invoices, truncated } = await trucking._internalHaulierInvoicesUnpaid({ customerId: supplierId });
       return { status: "included", ...summarizeHaulierInvoices(invoices, today, SHOWN), truncated };

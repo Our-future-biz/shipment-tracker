@@ -9,12 +9,6 @@ const owed = vi.hoisted(() => ({ value: new Map<string, string[]>() }));
 vi.mock("../repositories/haulierInvoice.repository", () => ({
   haulierInvoiceRepository: { hauliersOwed: vi.fn(async () => owed.value) },
 }));
-// The companies whose Trucking switch is on (Test Council S7-24): both, unless a test switches one off.
-const switchedOff = vi.hoisted(() => new Set<string>());
-vi.mock("../services/truckingSwitch.service", () => ({
-  truckingSwitchService: { of: vi.fn(async (companyId: string) => ({ mode: switchedOff.has(companyId) ? "off" : "on", cutoverDay: "", pilotUserIds: [] })) },
-}));
-
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { checkHaulierVatNow, dailyVatCheck, refreshHaulierVat, vatCheckOutcome, VAT_CHECK_BATCH } from "../services/vatRegister.service";
 
@@ -23,7 +17,6 @@ import { checkHaulierVatNow, dailyVatCheck, refreshHaulierVat, vatCheckOutcome, 
 beforeEach(() => {
   check.mockReset();
   check.mockResolvedValue({ checks: [] });
-  switchedOff.clear();
   owed.value = new Map([
     ["co1", ["h1", "h2"]],
     ["co2", ["h3"]],
@@ -48,7 +41,7 @@ describe("reading the register for hauliers", () => {
 
   it("the daily run asks for every haulier we owe, company by company, as its service user", async () => {
     check.mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce({ checks: [] });
-    expect(await dailyVatCheck()).toEqual({ companies: 2, hauliers: 3, failed: 1, skipped: 0 });
+    expect(await dailyVatCheck()).toEqual({ companies: 2, hauliers: 3, failed: 1 });
     expect(check).toHaveBeenCalledWith({ customerIds: ["h1", "h2"] }, { authData: { userID: "svc", companyID: "co1", role: "user" } });
     expect(check).toHaveBeenCalledWith({ customerIds: ["h3"] }, { authData: { userID: "svc", companyID: "co2", role: "user" } });
   });
@@ -78,16 +71,14 @@ describe("what Check the VAT register now says it did", () => {
 
 // Test Council S7-18, S7-24: the nightly run.
 describe("the daily run", () => {
-  it("leaves out a company whose Trucking switch is off: its suppliers' VAT flags and accounts are not rewritten (S7-24)", async () => {
-    switchedOff.add("co1");
-    expect(await dailyVatCheck()).toEqual({ companies: 1, hauliers: 1, failed: 0, skipped: 1 });
-    expect(check).toHaveBeenCalledTimes(1);
-    expect(check).toHaveBeenCalledWith({ customerIds: ["h3"] }, { authData: { userID: "svc", companyID: "co2", role: "user" } });
+  it("checks every company that owes a haulier: no switch decides it (S7-24 is gone with the switch)", async () => {
+    expect(await dailyVatCheck()).toEqual({ companies: 2, hauliers: 3, failed: 0 });
+    expect(check).toHaveBeenCalledTimes(2);
   });
 
   it("goes on to the next company when one company's service user cannot be read (S7-18)", async () => {
     vi.mocked(serviceActor).mockRejectedValueOnce(new Error("no service user"));
-    expect(await dailyVatCheck()).toEqual({ companies: 2, hauliers: 3, failed: 1, skipped: 0 });
+    expect(await dailyVatCheck()).toEqual({ companies: 2, hauliers: 3, failed: 1 });
     expect(check).toHaveBeenCalledTimes(1);
     expect(check).toHaveBeenCalledWith({ customerIds: ["h3"] }, expect.anything());
   });
@@ -95,7 +86,7 @@ describe("the daily run", () => {
   it("asks for more than 500 hauliers of one company in batches the Customer Database takes (S7-18)", async () => {
     const many = Array.from({ length: VAT_CHECK_BATCH + 20 }, (_, i) => `h${i}`);
     owed.value = new Map([["co1", many]]);
-    expect(await dailyVatCheck()).toEqual({ companies: 1, hauliers: 520, failed: 0, skipped: 0 });
+    expect(await dailyVatCheck()).toEqual({ companies: 1, hauliers: 520, failed: 0 });
     expect(check.mock.calls.map((c) => (c[0] as { customerIds: string[] }).customerIds.length)).toEqual([500, 20]);
   });
 });

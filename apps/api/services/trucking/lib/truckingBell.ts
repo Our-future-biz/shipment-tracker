@@ -40,7 +40,7 @@ export const BELL_REJECTED_DAYS = 7;
 
 /**
  * The lines for one user: the trips they sent, or every trip for a manager (the road managers of
- * the pilot - D8: a manager of any department). `seen` holds "tripId:kind" read before.
+ * the desk - D8: a manager of any department). `seen` holds "tripId:kind" read before.
  */
 export function bellLines(
   trips: readonly BellTrip[],

@@ -100,16 +100,12 @@ export default new Service("customers", { middlewares: [warehouseRoleGuard, badI
   account gets no money (storage charge, invoices, amounts in History), and `askedByMe` marks the
   reader's own override request. A new endpoint needs nothing extra, as long as the money it returns
   sits in gate records. Money in any other shape must not be returned by an endpoint on the floor list.
-- **Trucking** registers `[warehouseRoleGuard, truckingConceptGuard]`. Its own guard covers the
-  `expose: true, auth: true` endpoints, so the haulier's order link and portal (`auth: false`) stay
-  outside it, and so does `GET /trucking/access`, which tells anybody signed in whether they work in
-  Trucking. It lets a superadmin through always, and the company's pilot people once a superadmin
-  has switched the company's Trucking on and its cut-over day has come (`truckingCallRefusal` in
-  `services/trucking/lib/switchOver.ts`). The pilot people are the users named on the switch or, with nobody named,
-  every admin, manager and user of the company. A warehouse account is never one.
+- **Trucking** registers `[warehouseRoleGuard]` only. It has no company switch: every company works in it, and
+  the money actions are decided by role (`requireManager`, four eyes, a second person above 50,000 CZK). The
+  haulier's order link and portal (`auth: false`) check their own token or session.
 
 The refusals are pure functions with their own tests (`lib/tests/warehouseRole.test.ts`,
-`warehouseFloor.test.ts`, `conceptGuard.test.ts`, and each module's switch-over tests). Those tests
+`warehouseFloor.test.ts`, `conceptGuard.test.ts`). Those tests
 also check that every `encore.service.ts` registers its guard.
 
 ---
