@@ -140,7 +140,7 @@ import { hasOogEquipment, oogMissing, oogSummary, oogTypes } from "../../_lib/oo
 import { asksHeavyPieces, missingWarehouseFee, staleHeavyPieces, WAREHOUSE_PAIR_ID, withHeavyPieces } from "../../_lib/heavyPieces";
 import { HeavyFeeReasonDialog } from "./_components/HeavyFeeReasonDialog";
 import { OverweightReasonDialog } from "./_components/OverweightReasonDialog";
-import { OVERWEIGHT_PAIR_ID, overweightUnexplained, withOverweight } from "../../_lib/overweight";
+import { OVERWEIGHT_PAIR_ID, overweightUnexplained, staleOverweightReason, withOverweight } from "../../_lib/overweight";
 import { QuoteHeavyPiecesDialogs } from "./_components/QuoteHeavyPiecesDialogs";
 import { QuoteChatDrawer, quoteThreadOf, useQuoteChatUnread } from "../../_components/QuoteChat";
 import { QuoteSection, QuoteStepTiles, type SectionStatus } from "./_components/QuoteSection";
@@ -460,16 +460,19 @@ export function QuoteWorkflow() {
   // the status this page shows, which a colleague's status change (no new version) may have left
   // behind: the server then refuses, and the page reads the quote again.
   // Resolves with why the server refused, or with null.
-  // A shipment made lighter than 2 t has no heavy pieces left to charge for. Done as the cargo step
-  // is left or the status changes, not as the weight is typed: "1800" passes "1" and "18" on the way.
-  const dropStaleHeavyPieces = () => {
-    const patch = quoteClosed ? null : staleHeavyPieces(draft, computeCargo(draft).grossWeight);
-    if (!patch) return;
-    set(patch);
-    toast.info("Extra handling for heavy pieces taken off: the shipment weighs under 2 t");
+  // A shipment made lighter than 2 t has no heavy pieces left to charge for, and a quote no longer
+  // overweight no reason left for a surcharge it does not have. Done as the cargo step is left or
+  // the status changes, not as the weight is typed: "1800" passes "1" and "18" on the way.
+  const dropStaleCargo = () => {
+    if (quoteClosed) return;
+    const heavy = staleHeavyPieces(draft, computeCargo(draft).grossWeight);
+    const reason = staleOverweightReason(draft);
+    if (!heavy && !reason) return;
+    set({ ...heavy, ...reason });
+    if (heavy) toast.info("Extra handling for heavy pieces taken off: the shipment weighs under 2 t");
   };
   const changeStatus = (change: StatusChange) => {
-    dropStaleHeavyPieces();
+    dropStaleCargo();
     return act(
       (expectedDataVersion) => api.quotes.salesQuoteTransition(ref, { ...transitionRequest(change, quote?.effectiveStatus), expectedDataVersion }),
       { versioned: true },
@@ -880,7 +883,7 @@ export function QuoteWorkflow() {
     const left = lastSection.current;
     lastSection.current = activeSection;
     // The autosave sends it; a save asked for here could join one that has just finished.
-    if (left === "cargo" && activeSection !== "cargo") dropStaleHeavyPieces();
+    if (left === "cargo" && activeSection !== "cargo") dropStaleCargo();
     // Once as the step is left, not as the draft changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSection]);

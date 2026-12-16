@@ -450,7 +450,7 @@ class InvoicingService {
     if (setsEstimate(values) && (await invoiceCostRepository.hasQuoteRows(companyId, shipmentId))) throw quoteEstimateOnly();
     // A line with a number joins its supplier invoice: not a paid one, and an approved one is approved again.
     await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, { supplierInvoiceId: null, shipmentId }, values);
-    const created = await invoiceCostRepository.createForCompany(companyId, values);
+    const created = await invoiceCostRepository.addLine(companyId, values);
     return this.matched(created, companyId, actorUserId, "typed");
   }
 
@@ -599,7 +599,7 @@ class InvoicingService {
     if (billed && (changes.estAmount !== undefined || changes.estCurrency !== undefined)) throw APIError.failedPrecondition(BILLED);
     // Checked again under the shipment's trucking-lines lock, so a Trucking push running at the
     // same moment can't slip its line in between the check and this write.
-    return truckingLinesRepository.withShipmentLock(shipmentId, async () => {
+    return truckingLinesRepository.withShipmentLock(companyId, shipmentId, async () => {
       await assertNotKeptByTrucking(companyId, [shipmentId], code);
       // An invoice posted again goes onto the line it is on already, not the charge's first line (D19).
       const sameInvoice = changes.invoiceNumber && invoiceNumberKey(changes.invoiceNumber) ? await invoiceCostRepository.findByCategory(shipmentId, companyId, code, changes.invoiceNumber) : null;
@@ -627,6 +627,7 @@ class InvoicingService {
       await assertShipmentExists(shipmentId);
       const fresh = otherInvoice ? definedOnly({ ...kept, estAmount: undefined, estQty: undefined, estCurrency: undefined }) : kept;
       await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, { supplierInvoiceId: null, shipmentId }, fresh);
+      // withShipmentLock holds the billing-currency lock already: a plain insert, which asks for none of its own.
       return invoiceCostRepository.createForCompany(companyId, { shipmentId, category: code, ...fresh, ...(fresh.received ? { receivedAt: new Date() } : {}) });
     }).then((row) => this.matched(row, companyId, actorUserId, "reading"));
   }
@@ -904,7 +905,7 @@ class InvoicingService {
     await assertNotBilled(shipmentId, companyId);
     const values = { shipmentId, ...chargeChanges(input) };
     await assertShipmentExists(shipmentId);
-    return toChargeItem(await additionalChargeRepository.createForCompany(companyId, values));
+    return toChargeItem(await additionalChargeRepository.addCharge(companyId, values));
   }
 
   async updateAdditionalCharge(id: string, companyId: string, shipmentId: string, input: AdditionalChargeInput): Promise<AdditionalChargeItem> {

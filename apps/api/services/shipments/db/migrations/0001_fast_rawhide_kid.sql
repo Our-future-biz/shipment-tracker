@@ -1,0 +1,2 @@
+ALTER TABLE "shipment_push_outbox" DROP CONSTRAINT "shipment_push_outbox_target_check";--> statement-breakpoint
+ALTER TABLE "shipment_push_outbox" ADD CONSTRAINT "shipment_push_outbox_target_check" CHECK ("shipment_push_outbox"."target" IN ('trucking', 'warehouse', 'invoicing'));

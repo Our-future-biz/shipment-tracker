@@ -74,6 +74,12 @@ vi.mock("../../repositories/invoice.repository", () => ({
 vi.mock("../../repositories/truckingLines.repository", () => ({
   truckingLinesLock: vi.fn(async (tx: { execute: (q: unknown) => Promise<void> }) => tx.execute("trucking-lines lock")),
 }));
+// Its statement is checked with the lock itself (billingCurrencyLock.repository.test): here, where it comes.
+vi.mock("../../repositories/billingCurrencyLock.repository", () => ({
+  billingCurrencyLock: vi.fn(async (_tx: unknown, companyId: string, shipmentId: string, mode: string) => {
+    fake.state.steps.push({ did: `billing ${mode}${companyId === COMPANY && shipmentId === SHIPMENT ? "" : " of another shipment"}` });
+  }),
+}));
 vi.mock("../../repositories/sellingAmountRequest.repository", () => ({
   sellingAmountRequestRepository: {
     withdrawFor: vi.fn(async (_tx: unknown, _companyId: string, ids: string[]) => fake.state.steps.push({ did: `withdraw ${ids.join(",")}` })),
@@ -128,10 +134,11 @@ beforeEach(() => {
 });
 
 describe("copy", () => {
-  it("locks the shipment, looks at both sides, and only then writes - rows, then the quote reference - in one transaction", async () => {
+  it("locks the shipment (its billing-currency lock first, shared), looks at both sides, and only then writes - rows, then the quote reference - in one transaction", async () => {
     await expect(copy({ buying: BUYING, selling: SELLING })).resolves.toEqual({ buying: 2, selling: 1 });
     expect(steps()).toEqual([
       "begin",
+      "billing shared",
       "lock",
       "read invoice_cost",
       "read invoice_selling_cost",
@@ -188,7 +195,7 @@ describe("copy", () => {
       { copied: "0", last: null },
     ];
     await expect(copy({ buying: BUYING, selling: SELLING })).resolves.toEqual({ buying: 0, selling: 1, alreadyCopied: ["buying"] });
-    expect(steps()).toEqual(["begin", "lock", "read invoice_cost", "read invoice_selling_cost", "insert invoice_selling_cost", "upsert billing_settings", "commit"]);
+    expect(steps()).toEqual(["begin", "billing shared", "lock", "read invoice_cost", "read invoice_selling_cost", "insert invoice_selling_cost", "upsert billing_settings", "commit"]);
   });
 
   it("is null, and writes nothing at all, when every side that is asked for already holds rows of the quote", async () => {
@@ -197,7 +204,7 @@ describe("copy", () => {
       { copied: "1", last: 0 },
     ];
     await expect(copy({ buying: BUYING, selling: SELLING })).resolves.toBeNull();
-    expect(steps()).toEqual(["begin", "lock", "read invoice_cost", "read invoice_selling_cost", "commit"]);
+    expect(steps()).toEqual(["begin", "billing shared", "lock", "read invoice_cost", "read invoice_selling_cost", "commit"]);
   });
 
   it("is null too when the side left to copy has no lines in the quote", async () => {
@@ -206,7 +213,7 @@ describe("copy", () => {
       { copied: "2", last: 1 },
     ];
     await expect(copy({ buying: [], selling: SELLING })).resolves.toBeNull();
-    expect(steps()).toEqual(["begin", "lock", "read invoice_cost", "read invoice_selling_cost", "commit"]);
+    expect(steps()).toEqual(["begin", "billing shared", "lock", "read invoice_cost", "read invoice_selling_cost", "commit"]);
   });
 
   it("copies again when told to, after the rows of the first copy", async () => {
@@ -220,15 +227,15 @@ describe("copy", () => {
 
   it("neither reads nor writes the side that is not asked for - rows of the quote there do not count", async () => {
     await expect(copy({ buying: BUYING })).resolves.toEqual({ buying: 2, selling: 0 });
-    expect(steps()).toEqual(["begin", "lock", "read invoice_cost", "insert invoice_cost", "update invoice_cost", "update invoice_cost", "upsert billing_settings", "commit"]);
+    expect(steps()).toEqual(["begin", "billing shared", "lock", "read invoice_cost", "insert invoice_cost", "update invoice_cost", "update invoice_cost", "upsert billing_settings", "commit"]);
     fake.state.steps = [];
     await expect(copy({ selling: SELLING })).resolves.toEqual({ buying: 0, selling: 1 });
-    expect(steps()).toEqual(["begin", "lock", "read invoice_selling_cost", "insert invoice_selling_cost", "upsert billing_settings", "commit"]);
+    expect(steps()).toEqual(["begin", "billing shared", "lock", "read invoice_selling_cost", "insert invoice_selling_cost", "upsert billing_settings", "commit"]);
   });
 
   it("inserts nothing for a side without lines, and still records the quote on the shipment", async () => {
     await expect(copy({ buying: [], selling: SELLING })).resolves.toEqual({ buying: 0, selling: 1 });
-    expect(steps()).toEqual(["begin", "lock", "read invoice_cost", "read invoice_selling_cost", "insert invoice_selling_cost", "upsert billing_settings", "commit"]);
+    expect(steps()).toEqual(["begin", "billing shared", "lock", "read invoice_cost", "read invoice_selling_cost", "insert invoice_selling_cost", "upsert billing_settings", "commit"]);
   });
 
   it("asks the buying side how many of its rows came from any quote, and leaves a side that has none as it is", async () => {
@@ -258,7 +265,7 @@ describe("copy", () => {
     const [, , sold] = fake.state.updates;
     expect(sent(sold!.where).params).toEqual([COMPANY, "free"]);
     expect(steps()).toEqual([
-      "begin", "lock", "read invoice_cost", "insert invoice_cost", "update invoice_cost", "update invoice_cost",
+      "begin", "billing shared", "lock", "read invoice_cost", "insert invoice_cost", "update invoice_cost", "update invoice_cost",
       "lock", "read invoice_selling_cost", "update invoice_selling_cost", "withdraw free", "upsert billing_settings", "commit",
     ]);
   });
@@ -267,7 +274,7 @@ describe("copy", () => {
     fake.state.sides = [{ copied: "0", quoted: "2", last: 3 }];
     await expect(copy({ buying: BUYING })).resolves.toEqual({ buying: 2, selling: 0 });
     expect(steps()).toEqual([
-      "begin", "lock", "read invoice_cost", "update invoice_cost", "update invoice_cost", "insert invoice_cost", "update invoice_cost", "update invoice_cost", "upsert billing_settings", "commit",
+      "begin", "billing shared", "lock", "read invoice_cost", "update invoice_cost", "update invoice_cost", "insert invoice_cost", "update invoice_cost", "update invoice_cost", "upsert billing_settings", "commit",
     ]);
     const [gone, kept] = fake.state.updates;
     expect(gone!.values).toEqual({ deletedAt: expect.any(Date), updatedAt: expect.any(Date) });

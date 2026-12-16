@@ -1,19 +1,20 @@
 import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
-import { trucking, warehouseConcept } from "~encore/clients";
+import { invoicing, trucking, warehouseConcept } from "~encore/clients";
 import { shipmentPushOutboxRepository } from "../repositories/shipmentPushOutbox.repository";
 import type { NewShipmentPushOutboxRecord, ShipmentPushOutboxRecord } from "../schemas/shipmentPushOutbox.schema";
 import { deliverOutboxRow, runOutboxDelivery, type OutboxHandlers } from "../../../lib/outbox/outboxDelivery";
 import { actingAuthNow } from "../../../lib/outbox/shipmentUpdateAs";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
-import { jobNumberChanges, parseShipmentChanges, pushesOwed } from "../../../lib/shipmentPush";
+import { customerChanges, jobNumberChanges, parseShipmentChanges, pushesOwed } from "../../../lib/shipmentPush";
 import type { Tx } from "../db/db";
 
 // A person's change of a shipment, sent to Trucking's jobs and the gate records of the shipment
-// (lib/shipmentPush). The write turn stores the rows (owePushes); after the commit the write sends
-// them (deliverShipmentPushes with the shipment's id); what could not go then is retried by the
-// shipments-push-outbox cron (and the local minute timer). Each side takes a change by its own
-// rules and answers what it kept instead - a refusal there never fails the shipment's save.
+// (lib/shipmentPush), and a new customer, sent to Invoicing (oweBillingFollow). The write turn stores
+// the rows (owePushes); after the commit the write sends them (deliverShipmentPushes with the
+// shipment's id); what could not go then is retried by the shipments-push-outbox cron (and the local
+// minute timer). Each side takes a change by its own rules and answers what it kept instead - a
+// refusal there never fails the shipment's save.
 
 /**
  * Stores, in the shipment write's turn, what the write owes Trucking and the gate. Only a person's
@@ -61,6 +62,25 @@ export async function oweJobNumberPush(
   ]);
 }
 
+/**
+ * Stores, in the write turn that gave the job a customer or another one, that Invoicing's billing currency
+ * follows it: started in the customer's default, or moved from the old customer's default while nothing is
+ * priced (invoicing's startOrFollowBilling, which reads the job's customer when the row arrives, so of two
+ * changes the later one wins). Owed whoever's write changed the customer. False when nothing is owed.
+ */
+export async function oweBillingFollow(
+  tx: Tx,
+  row: { companyId: string; shipmentId: string; userId: string; role?: string },
+  from: string | null | undefined,
+  to: string | null | undefined,
+): Promise<boolean> {
+  if (!to || to === (from ?? "")) return false;
+  await shipmentPushOutboxRepository.enqueue(tx, [
+    { companyId: row.companyId, shipmentId: row.shipmentId, target: "invoicing", changes: customerChanges(from, to), actingUserId: row.userId, actingRole: row.role ?? "user" },
+  ]);
+  return true;
+}
+
 // Sent as the user who made the change; one who has left since is replaced by the company's service identity.
 async function callAs(row: ShipmentPushOutboxRecord) {
   try {
@@ -74,12 +94,18 @@ async function callAs(row: ShipmentPushOutboxRecord) {
 const handlers: OutboxHandlers<ShipmentPushOutboxRecord> = {
   async send(row) {
     const authData = await callAs(row);
+    if (row.target === "invoicing") {
+      const customer = parseShipmentChanges(row.changes).customerId;
+      // A row that names no customer change has nothing to follow: settled as it is.
+      if (customer) await invoicing._internalShipmentBillingStart({ shipmentId: row.shipmentId, previousCustomerId: customer.from || null }, { authData });
+      return;
+    }
     const req = { shipmentId: row.shipmentId, changes: parseShipmentChanges(row.changes) };
     const { kept } = row.target === "trucking" ? await trucking._internalShipmentChanged(req, { authData }) : await warehouseConcept._internalShipmentChanged(req, { authData });
     if (kept.length) log.info("shipments: a change was kept out where the other side holds its own", { outboxId: row.id, shipmentId: row.shipmentId, target: row.target, kept });
   },
   errorText: (err) =>
-    err instanceof APIError && err.code === ErrCode.Unavailable ? "Trucking or the warehouse could not be reached" : "The shipment's change could not be passed on",
+    err instanceof APIError && err.code === ErrCode.Unavailable ? "Trucking, the warehouse or Invoicing could not be reached" : "The shipment's change could not be passed on",
   async onFailed(row, error, err) {
     await shipmentPushOutboxRepository.markFailed(row.id, row.attempts, error);
     log.error(err, "shipments: a shipment's change not passed on for good", { outboxId: row.id, shipmentId: row.shipmentId, target: row.target });

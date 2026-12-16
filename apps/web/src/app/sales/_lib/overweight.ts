@@ -45,8 +45,8 @@ export function overweightLine(data: SalesQuoteData): CostLine {
  * Sales' own to keep or remove), but keeps the reason: this runs on every keystroke, and typing
  * 1 000 kg over with 1 100 passes 1, 11 and 110 - each "not overweight" for a moment - which
  * dropped the reason and put the line back at 0 once the weight was whole again (SAL-0590). A
- * reason on a quote that is not overweight asks nothing and is printed nowhere. Null when nothing
- * changes.
+ * reason on a quote that is not overweight asks nothing and is printed nowhere; it goes as the
+ * Cargo step is left or the status changes (staleOverweightReason). Null when nothing changes.
  */
 export function withOverweight(data: SalesQuoteData): Pick<SalesQuoteData, "sellingLines" | "overweightReason"> | null {
   const selling = data.sellingLines ?? [];
@@ -56,6 +56,17 @@ export function withOverweight(data: SalesQuoteData): Pick<SalesQuoteData, "sell
     return data.overweightReason && !unpriced(line) ? { overweightReason: undefined } : null;
   }
   return line && unpriced(line) ? { sellingLines: selling.filter((l) => !isSurcharge(l)) } : null;
+}
+
+/**
+ * The change that drops the reason of a quote no longer overweight, made as the Cargo step is left
+ * or the status changes - when the heavy pieces of a lighter shipment go too (staleHeavyPieces) -
+ * and not as the weight is typed. Kept on, it would stand for a later cargo that is overweight again
+ * and keep that one's surcharge off without asking. Null when there is nothing to drop. The server
+ * does the same as the status changes (quotes staleCargo.utils).
+ */
+export function staleOverweightReason(data: SalesQuoteData): Pick<SalesQuoteData, "overweightReason"> | null {
+  return data.overweightReason && !isOverweight(data) ? { overweightReason: undefined } : null;
 }
 
 /** Whether leaving Pricing asks why there is no surcharge: overweight, its line still at 0, and no reason given. */

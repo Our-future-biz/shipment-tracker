@@ -40,6 +40,7 @@ import { shippingTermsGateMessage } from "../utils/shippingTerms.utils";
 import { keepWaitingTariffUpdates, tariffDirectionGateMessage, tariffUpdateGateMessage, withoutRoadUpdates } from "../utils/tariffDirection.utils";
 import { columnFiltersOf } from "../utils/quoteColumnFilters.utils";
 import { approvedPricing, inquiryAskProblem, inquiryGateMessage, MAX_INQUIRY_NOTE, MAX_INQUIRY_PIECES, MAX_PRICE_PER_PIECE, MIN_REJECT_REASON, readInquiry } from "../utils/warehouseInquiry.utils";
+import { staleCargo, withoutStaleCargo } from "../utils/staleCargo.utils";
 import { fxWriteFor, mayStampFx, type StoredFx } from "../lib/quoteFx";
 import { approvalBasisOf, formatMargin, freightModeGateMessage, guardrailModeOf, marginGateMessage, roadMargin, type MarginContext } from "../lib/roadMargin";
 import { marginsFor } from "./marginRates";
@@ -801,52 +802,61 @@ class SalesQuoteService {
         return applyTransition(state, request, ctx);
       });
       if (!change.changed) return { quote, changed: false };
+      // What the cargo no longer bears - the heavy-pieces surcharge of a shipment under 2 t, the
+      // reason for no Overweight surcharge on a quote not overweight - is taken off as the status
+      // changes, as the Sales page saves it before it asks (staleCargo.utils), while the prices are
+      // open. The move is judged on the quote as it is then stored.
+      const stale = pricingClosed(quote) ? null : staleCargo(quote.data);
+      const data = stale && isPlainObject(quote.data) ? withoutStaleCargo(quote.data, stale) : quote.data;
       // A margin below its mode's floor goes out - or is Won without going out - only with a
       // manager's approval that covers it; pieces of 12.5 t or more only once the warehouse approved them.
       let serverKeys: Record<string, unknown> | undefined;
       if (isGatedMove(effectiveStatus(state.status, state.validUntil, ctx.today), request.to)) {
         // A mode chosen since the rates were read is judged against a floor nobody read: try again.
-        if (guardrailModeOf(quote.data) !== guardrailModeOf(before?.data)) throw conflict();
-        const modeGate = freightModeGateMessage(quote.data);
+        if (guardrailModeOf(data) !== guardrailModeOf(before?.data)) throw conflict();
+        const modeGate = freightModeGateMessage(data);
         if (modeGate) throw APIError.failedPrecondition(modeGate);
         // A Sea FCL quote has a profit on every container type it offers.
-        const profitGate = fclProfitGateMessage(quote.data, margins);
+        const profitGate = fclProfitGateMessage(data, margins);
         if (profitGate) throw APIError.failedPrecondition(profitGate);
         // Its Shipping terms come from a template, chosen before it goes on.
-        const termsGate = shippingTermsGateMessage(quote.data);
+        const termsGate = shippingTermsGateMessage(data);
         if (termsGate) throw APIError.failedPrecondition(termsGate);
         // A rail or ocean tariff prices only its Trade Direction: a line priced in the other is priced again first.
-        const directionGate = tariffDirectionGateMessage(quote.data);
+        const directionGate = tariffDirectionGateMessage(data);
         if (directionGate) throw APIError.failedPrecondition(directionGate);
         // A new tariff rate is approved knowingly first.
-        const tariffUpdateGate = tariffUpdateGateMessage(quote.data);
+        const tariffUpdateGate = tariffUpdateGateMessage(data);
         if (tariffUpdateGate) throw APIError.failedPrecondition(tariffUpdateGate);
         // Judged as the quote will be once moved: a validity the sending sets is part of what an approval covers (D10).
-        const judged = isPlainObject(quote.data) ? { ...quote.data, validUntil: change.state.validUntil ?? undefined } : quote.data;
+        const judged = isPlainObject(data) ? { ...data, validUntil: change.state.validUntil ?? undefined } : data;
         const margin = margins ? roadMargin(judged, margins) : null;
         if (margin?.needsApproval) throw APIError.failedPrecondition(marginGateMessage(margin));
-        const inquiryGate = inquiryGateMessage(quote.data, "ready_to_send");
+        const inquiryGate = inquiryGateMessage(data, "ready_to_send");
         if (inquiryGate) throw APIError.failedPrecondition(inquiryGate);
         // A supplier linked since they were read is judged by nobody: try again. A supplier only typed holds it too.
-        const supplierCheck = supplierGate(quote.data, suppliers ?? new Map());
+        const supplierCheck = supplierGate(data, suppliers ?? new Map());
         if (supplierCheck.unknown) throw conflict();
         if (supplierCheck.message) throw APIError.failedPrecondition(supplierCheck.message);
         // Nor to a company that registered through a link and has not been approved yet.
-        const customerCheck = customerGate(quote.data, suppliers ?? new Map());
+        const customerCheck = customerGate(data, suppliers ?? new Map());
         if (customerCheck.unknown) throw conflict();
         if (customerCheck.message) throw APIError.failedPrecondition(customerCheck.message);
         // An approval given before the quote had a validity covers the one it is sent with, and no later one.
-        const stamped = approvalWithValidity(quote.data, change.state.validUntil);
+        const stamped = approvalWithValidity(data, change.state.validUntil);
         if (stamped) serverKeys = { marginApproval: stamped };
       }
       // The customer is given totals worked out with the ČNB rates and ROE % of the moment it is
       // sent: they are stored then and never change; back in a draft status they are dropped
-      // (see lib/quoteFx). That writes the document, hence a new version of it - and only then.
-      const document = fxWriteFor(change.state.status, quote.data, today);
+      // (see lib/quoteFx). That writes the document, hence a new version of it - and only then, or
+      // when the cargo took something off.
+      const fxKeys = fxWriteFor(change.state.status, quote.data, today);
+      const document = stale ? { ...stale.set, ...fxKeys } : fxKeys;
       const written = await salesQuoteRepository.writeLifecycle(tx, quote, {
         state: change.state,
         entries: [change.entry],
         document,
+        ...(stale?.drop.length ? { drop: stale.drop } : {}),
         ...(serverKeys ? { serverKeys } : {}),
       });
       return { quote: written, changed: true };

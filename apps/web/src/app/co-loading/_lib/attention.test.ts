@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { byCutoff, freeWords, linkScreeningWarning, sailingAttention, serviceAttention, shipmentScreeningMark, shipmentScreeningMarks, shortShippedOf, tickedScreeningRead, tickedScreenings, waterAttention } from "./attention";
+import type { BoxUtilization } from "./boxUtilization";
+import { byCutoff, freeWords, linkScreeningWarning, onTheWater, sailingAttention, sailingPageAttention, serviceAttention, shipmentScreeningMark, shipmentScreeningMarks, tickedScreeningRead, tickedScreenings, waterAttention } from "./attention";
 
 const TODAY = "2026-11-24";
 const meter = (pct: number, state: "room" | "nearly_full" | "over" | "beyond" = "room") => ({ pct, state });
@@ -100,8 +101,46 @@ describe("customers not told, and the boxes on the water (Owl Council 2, S2, L6)
     expect(texts(sailingAttention({ ...left, stage: "devanned", screening: { unscreened: 1, hits: 1 } }, TODAY))).toEqual(["1 party matched in screening"]);
   });
 
-  it("counts the short-shipped shipments still counted in the box", () => {
-    expect(shortShippedOf([{ counted: true, loadState: "short_shipped" }, { counted: false, loadState: "short_shipped" }, { counted: true, loadState: "loaded" }, { counted: true }])).toBe(1);
+  it("keeps an Arrived box on the water only on an import service, as the board does (Test Council S1-Q3)", () => {
+    const left = { cutoffDate: null, departureDate: "2026-11-12", shortShipped: 1, notTold: 2 };
+    const water = ["1 short-shipped shipment still on it", "2 customers not told"];
+    // Departed: on the water, import or export.
+    for (const direction of ["import", "export"]) {
+      expect(onTheWater({ stage: "departed", direction })).toBe(true);
+      expect(texts(sailingAttention({ ...left, stage: "departed", direction }, TODAY))).toEqual(water);
+    }
+    // Arrived: an import box's work goes on here; an export box was unpacked abroad - off the water, as off the board.
+    expect(onTheWater({ stage: "arrived", direction: "import" })).toBe(true);
+    expect(texts(sailingAttention({ ...left, stage: "arrived", direction: "import" }, TODAY))).toEqual(water);
+    expect(onTheWater({ stage: "arrived", direction: "export" })).toBe(false);
+    expect(sailingAttention({ ...left, stage: "arrived", direction: "export" }, TODAY)).toEqual([]);
+    // Off the water, a match in screening still stays.
+    expect(texts(sailingAttention({ ...left, stage: "arrived", direction: "export", screening: { unscreened: 0, hits: 1 } }, TODAY))).toEqual(["1 party matched in screening"]);
+    // Devanned: off the water either way.
+    for (const direction of ["import", "export"]) {
+      expect(onTheWater({ stage: "devanned", direction })).toBe(false);
+      expect(sailingAttention({ ...left, stage: "devanned", direction }, TODAY)).toEqual([]);
+    }
+    // Still to leave: not on the water.
+    expect(onTheWater({ stage: "closed", direction: "import" })).toBe(false);
+  });
+
+  it("marks a sailing's page header with the board's own counts the sailing's read brings, never counted again from its box", () => {
+    // Its box: a counted shipment marked Short-shipped, and a cancelled one - listed, not counted.
+    const row = (more = {}) => ({ counted: true, dangerous: false, weightMissing: false, volumeMissing: false, loadState: "short_shipped", ...more });
+    const box = { volume: null, weight: null, fullPct: null, totals: { shipments: 1 }, notCounted: 1, rows: [row(), row({ counted: false })] } as unknown as BoxUtilization;
+    const read = { cutoffDate: null, departureDate: "2026-11-12", stage: "departed" as const, direction: "import" };
+    // The server counted none short-shipped and two customers not told: the header says that, not what its box rows would make.
+    expect(texts(sailingPageAttention({ ...read, shortShipped: 0, notTold: 2 }, box, null, TODAY))).toEqual(["2 customers not told"]);
+    expect(texts(sailingPageAttention({ ...read, shortShipped: 1 }, box, { unscreened: 0, hits: 1 }, TODAY))).toEqual(["1 party matched in screening", "1 short-shipped shipment still on it"]);
+    // Not counted by the server (not read): no mark rather than a 0 or a count of the browser's own.
+    expect(sailingPageAttention(read, box, null, TODAY)).toEqual([]);
+    // An export box that has Arrived: off the water, so none of the board's water marks.
+    expect(sailingPageAttention({ ...read, stage: "arrived", direction: "export", shortShipped: 1, notTold: 2 }, box, null, TODAY)).toEqual([]);
+    // Still to come: its box gives the fill, the cancelled and the dangerous marks.
+    const coming = { cutoffDate: "2026-12-03", departureDate: "2026-12-10", stage: "open" as const };
+    const boxComing = { ...box, rows: [row({ dangerous: true, loadState: "booked" }), row({ counted: false })] } as unknown as BoxUtilization;
+    expect(sailingPageAttention(coming, boxComing, null, TODAY).map((f) => f.key)).toEqual(["dangerous", "cancelled"]);
   });
 });
 

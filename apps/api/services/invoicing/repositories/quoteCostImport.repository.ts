@@ -6,6 +6,7 @@ import { invoiceCostTable, type NewInvoiceCostRecord } from "../schemas/invoiceC
 import { invoiceSellingCostTable, type NewInvoiceSellingCostRecord } from "../schemas/invoiceSellingCost.schema";
 import type { CostSide, QuoteImportResult } from "../interfaces/interfaces";
 import type { QuoteBuyingRow, QuoteSellingRow } from "../utils/quoteCostImport.utils";
+import { billingCurrencyLock } from "./billingCurrencyLock.repository";
 import { invoiceRepository } from "./invoice.repository";
 import { sellingAmountRequestRepository } from "./sellingAmountRequest.repository";
 import { truckingLinesLock } from "./truckingLines.repository";
@@ -25,7 +26,8 @@ class QuoteCostImportRepository {
    * Without `again`, a side that already holds rows of that quote is left as it is - named in
    * `alreadyCopied` - and the other side is still copied; null, with nothing written, when that
    * leaves nothing to copy. An advisory lock on the shipment makes that check hold for two copies
-   * started at the same moment: the second waits and then finds the rows of the first.
+   * started at the same moment: the second waits and then finds the rows of the first. The
+   * shipment's billing-currency lock (shared) is taken before it.
    *
    * Billing settings made by the copy (the shipment had none) start in `billingCurrency`, when given.
    */
@@ -38,6 +40,7 @@ class QuoteCostImportRepository {
     billingCurrency?: string,
   ): Promise<QuoteImportResult | null> {
     return db.transaction(async (tx) => {
+      await billingCurrencyLock(tx, companyId, shipmentId, "shared");
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`import-quote:${shipmentId}`}))`);
 
       const side = (table: CostTable) => this.sideOf(tx, table, companyId, shipmentId, quoteNumber);

@@ -1,6 +1,7 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
-import { TenantRepository } from "../../../lib/db/repository";
+import { TenantRepository, type InsertForCompany } from "../../../lib/db/repository";
 import { db } from "../db/db";
+import { billingCurrencyLock } from "./billingCurrencyLock.repository";
 import {
   customsInvoiceLineTable,
   customsInvoiceTable,
@@ -8,6 +9,9 @@ import {
   type CustomsInvoiceRecord,
   type NewCustomsInvoiceLineRecord,
 } from "../schemas/customsInvoice.schema";
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Reader = typeof db | Tx;
 
 // Every query also matches the shipment, so a line id from one shipment can't touch another's.
 const lineOf = (id: string, companyId: string, shipmentId: string) =>
@@ -23,8 +27,8 @@ class CustomsInvoiceLineRepository extends TenantRepository<typeof customsInvoic
     super(db, customsInvoiceLineTable, "customs_invoice_line");
   }
 
-  async listLines(shipmentId: string, companyId: string): Promise<CustomsInvoiceLineRecord[]> {
-    return this.db
+  async listLines(shipmentId: string, companyId: string, reader: Reader = db): Promise<CustomsInvoiceLineRecord[]> {
+    return reader
       .select()
       .from(customsInvoiceLineTable)
       .where(
@@ -35,6 +39,15 @@ class CustomsInvoiceLineRepository extends TenantRepository<typeof customsInvoic
         ),
       )
       .orderBy(asc(customsInvoiceLineTable.sortOrder), asc(customsInvoiceLineTable.createdAt));
+  }
+
+  /** A new line, under the shipment's billing-currency lock (shared): a currency following a new customer waits for it. */
+  async addLine(companyId: string, values: InsertForCompany<typeof customsInvoiceLineTable>): Promise<CustomsInvoiceLineRecord> {
+    return db.transaction(async (tx) => {
+      await billingCurrencyLock(tx, companyId, values.shipmentId, "shared");
+      const [row] = await tx.insert(customsInvoiceLineTable).values({ ...values, companyId }).returning();
+      return row!;
+    });
   }
 
   async updateLine(

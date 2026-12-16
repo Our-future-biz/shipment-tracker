@@ -25,6 +25,8 @@ vi.mock("../../repositories/invoice.repository", () => ({ invoiceRepository: { l
 vi.mock("../../repositories/sellingCost.repository", () => ({ sellingCostRepository: {} }));
 vi.mock("../../repositories/quoteCostImport.repository", () => ({ quoteCostImportRepository: { copy: vi.fn() } }));
 vi.mock("../../repositories/truckingLines.repository", () => ({ truckingLinesRepository: { hasConsignmentRows: vi.fn() } }));
+// The transaction under the billing-currency lock: what is done in it is told apart by the stand-in it hands on.
+const held = vi.hoisted(() => ({ tx: { held: "billing-currency lock" }, trail: [] as string[] }));
 
 import log from "encore.dev/log";
 import { customers, quotes, shipments } from "~encore/clients";
@@ -233,18 +235,36 @@ describe("startBilling", () => {
 
 // SHP-0540: the billing settings made from the old customer's currency follow a new customer's while nothing is priced.
 describe("startOrFollowBilling", () => {
-const settings = (billingCurrency: string, roe = "25.1") => ({ shipmentId: SHIPMENT, billingCurrency, roe }) as never;
-  const nothing = vi.fn(async () => []);
+  const settings = (billingCurrency: string, roe = "25.1") => ({ shipmentId: SHIPMENT, billingCurrency, roe }) as never;
+  // A look at one of the shipment's lines, charges or invoices: in the locked transaction or outside it.
+  const nothing = vi.fn(async (_shipmentId: string, _companyId: string, reader?: unknown) => {
+    held.trail.push(reader === held.tx ? "look under the lock" : "look");
+    return [];
+  });
   // The old customer c1 bills in EUR, the new one c2 in CZK.
   const currencyOf: Record<string, string> = { c1: "EUR", c2: "CZK" };
   beforeEach(() => {
-    Object.assign(billingSettingsRepository, { getByShipmentId: vi.fn(async () => settings("EUR")), createIfMissing: vi.fn(), followCurrency: vi.fn(async () => true) });
+    held.trail = [];
+    Object.assign(billingSettingsRepository, {
+      getByShipmentId: vi.fn(async () => settings("EUR")),
+      createIfMissing: vi.fn(),
+      followCurrency: vi.fn(async (...args: unknown[]) => {
+        held.trail.push(args[4] === held.tx ? "move under the lock" : "move outside it");
+        return true;
+      }),
+      withCurrencyLocked: vi.fn(async (_companyId: string, _shipmentId: string, work: (tx: unknown) => Promise<unknown>) => {
+        held.trail.push("lock alone");
+        const done = await work(held.tx);
+        held.trail.push("commit");
+        return done;
+      }),
+    });
     Object.assign(invoiceCostRepository, { listByShipmentId: nothing });
     Object.assign(sellingCostRepository, { listByShipmentId: nothing });
     Object.assign(additionalChargeRepository, { listByShipmentId: nothing });
     Object.assign(generatedInvoiceRepository, { listByShipmentId: nothing });
     Object.assign(customsInvoiceLineRepository, { listLines: nothing });
-    vi.mocked(invoiceRepository.listByShipment).mockResolvedValue([]);
+    vi.mocked(invoiceRepository.listByShipment).mockImplementation(nothing as never);
     vi.mocked(shipments.shipmentGet).mockResolvedValue({ shipment: { id: SHIPMENT, customerId: "c2" } } as Awaited<ReturnType<typeof shipments.shipmentGet>>);
     vi.mocked(customers.customerGet).mockImplementation((async ({ id }: { id: string }) => ({ customer: { id, currency: currencyOf[id] } })) as never);
   });
@@ -252,7 +272,29 @@ const settings = (billingCurrency: string, roe = "25.1") => ({ shipmentId: SHIPM
   it("moves the currency to the new customer's, with the ROE at 1, while the shipment has no cost, charge or invoice", async () => {
     await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
     expect(billingSettingsRepository.followCurrency).toHaveBeenCalledTimes(1);
-    expect(billingSettingsRepository.followCurrency).toHaveBeenCalledWith(SHIPMENT, COMPANY, { billingCurrency: "EUR", roe: "25.1" }, { billingCurrency: "CZK", roe: "1" });
+    expect(billingSettingsRepository.followCurrency).toHaveBeenCalledWith(SHIPMENT, COMPANY, { billingCurrency: "EUR", roe: "25.1" }, { billingCurrency: "CZK", roe: "1" }, held.tx);
+  });
+
+  it("looks at the billing again and moves in one transaction, under the shipment's billing-currency lock held alone", async () => {
+    await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
+    expect(billingSettingsRepository.withCurrencyLocked).toHaveBeenCalledWith(COMPANY, SHIPMENT, expect.any(Function));
+    // The first look (no lock) spares the customer reads; the one that decides is in the locked transaction.
+    const looks = held.trail.filter((step) => step === "look").length;
+    expect(held.trail).toEqual([
+      ...Array<string>(looks).fill("look"),
+      "lock alone",
+      // Every kind of line, charge and invoice is looked for again there.
+      ...Array<string>(6).fill("look under the lock"),
+      "move under the lock",
+      "commit",
+    ]);
+  });
+
+  it("keeps the currency when the look under the lock finds a line written since the first look", async () => {
+    Object.assign(sellingCostRepository, { listByShipmentId: vi.fn(async (_s: string, _c: string, reader?: unknown) => (reader === held.tx ? [{ id: "x" }] : [])) });
+    await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
+    expect(billingSettingsRepository.withCurrencyLocked).toHaveBeenCalledTimes(1);
+    expect(billingSettingsRepository.followCurrency).not.toHaveBeenCalled();
   });
 
   it("moves only while the settings still hold the ROE read, so a ROE saved at the same moment stays", async () => {
@@ -272,16 +314,18 @@ const settings = (billingCurrency: string, roe = "25.1") => ({ shipmentId: SHIPM
     expect(billingSettingsRepository.followCurrency).not.toHaveBeenCalled();
   });
 
-  it("keeps the currency when the old customer can't be read", async () => {
-    vi.mocked(customers.customerGet).mockRejectedValue(new Error("customers is unreachable"));
-    await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
+  it("keeps the currency when the old customer is gone: its default can't be known", async () => {
+    vi.mocked(customers.customerGet).mockRejectedValue(new APIError("not_found", "customer not found"));
+    await expect(invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1")).resolves.toBeUndefined();
     expect(billingSettingsRepository.followCurrency).not.toHaveBeenCalled();
   });
 
-  it("puts the currency and its ROE back when a line landed while it moved", async () => {
-    Object.assign(sellingCostRepository, { listByShipmentId: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([{ id: "x" }]) });
-    await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
-    expect(billingSettingsRepository.followCurrency).toHaveBeenLastCalledWith(SHIPMENT, COMPANY, { billingCurrency: "CZK", roe: "1" }, { billingCurrency: "EUR", roe: "25.1" });
+  it("is refused (unavailable), for Shipments' outbox to try again, when the old customer can't be read just now", async () => {
+    vi.mocked(customers.customerGet).mockRejectedValue(new Error("customers is unreachable"));
+    await expect(invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1")).rejects.toMatchObject({ code: "unavailable" });
+    expect(log.warn).toHaveBeenCalled();
+    expect(billingSettingsRepository.withCurrencyLocked).not.toHaveBeenCalled();
+    expect(billingSettingsRepository.followCurrency).not.toHaveBeenCalled();
   });
 
   it("keeps the currency once anything is priced or invoiced", async () => {
@@ -301,6 +345,7 @@ const settings = (billingCurrency: string, roe = "25.1") => ({ shipmentId: SHIPM
     vi.mocked(invoiceRepository.listByShipment).mockResolvedValue([{ id: "i1" }] as never);
     await invoicingService.startOrFollowBilling(COMPANY, SHIPMENT, "c1");
     expect(billingSettingsRepository.followCurrency).not.toHaveBeenCalled();
+    expect(billingSettingsRepository.withCurrencyLocked).not.toHaveBeenCalled();
   });
 
   it("writes nothing when the currency is the new customer's already, and starts the billing of a shipment without settings", async () => {

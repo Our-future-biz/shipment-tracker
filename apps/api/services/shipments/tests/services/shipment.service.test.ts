@@ -1991,21 +1991,45 @@ describe("Customer's PIC is a contact of the shipment's customer", () => {
     expect(written()).toMatchObject({ customerId: CUSTOMER });
   });
 
-  it("starts the billing of a shipment linked to a customer in the customer's currency, once per new customer", async () => {
+  // The billing currency follows a new customer through the push outbox, owed in the write's own transaction: a
+  // failure (Invoicing or Customers down) is retried by its cron, not lost (SHP-0540).
+  const billingRows = () =>
+    vi
+      .mocked(shipmentPushOutboxRepository)
+      .enqueue.mock.calls.flatMap(([tx, rows]) => rows.filter((r) => r.target === "invoicing").map((r) => ({ tx, ...r })));
+
+  it("owes Invoicing the billing of a shipment linked to a customer, in the write's turn, once per new customer", async () => {
+    vi.mocked(shipmentPushOutboxRepository).claimDue.mockResolvedValue([]);
     stored.set(SHIPMENT, row({ customerId: null, customerPic: "" }));
     await update({ customerId: CUSTOMER, customer: "Alfa" });
-    expect(invoicing._internalShipmentBillingStart).toHaveBeenCalledWith({ shipmentId: SHIPMENT, previousCustomerId: null });
-    vi.mocked(invoicing._internalShipmentBillingStart).mockClear();
+    expect(billingRows()).toEqual([
+      { tx: TX, companyId: COMPANY, shipmentId: SHIPMENT, target: "invoicing", changes: { customerId: { from: "", to: CUSTOMER } }, actingUserId: USER, actingRole: "user" },
+    ]);
+    // Sent straight after the commit; what cannot go then is left to the cron.
+    expect(vi.mocked(shipmentPushOutboxRepository).claimDue).toHaveBeenCalledWith(expect.any(Number), SHIPMENT);
+    expect(invoicing._internalShipmentBillingStart).not.toHaveBeenCalled();
+    vi.mocked(shipmentPushOutboxRepository).enqueue.mockClear();
     stored.set(SHIPMENT, row({ customerId: CUSTOMER, customerPic: "" }));
     await update({ pol: "Hamburg" });
-    expect(invoicing._internalShipmentBillingStart).not.toHaveBeenCalled();
+    expect(billingRows()).toEqual([]);
   });
 
-  it("saves the shipment all the same when invoicing can't start its billing", async () => {
-    stored.set(SHIPMENT, row({ customerId: null, customerPic: "" }));
-    vi.mocked(invoicing._internalShipmentBillingStart).mockRejectedValueOnce(new Error("invoicing is unreachable"));
-    await expect(update({ customerId: CUSTOMER, customer: "Alfa" })).resolves.toBeDefined();
-    expect(log.error).toHaveBeenCalled();
+  it("owes the follow from the customer the shipment had", async () => {
+    const OLD = "00000000-0000-0000-0000-00000000a1fa";
+    vi.mocked(shipmentPushOutboxRepository).claimDue.mockResolvedValue([]);
+    vi.mocked(trucking._internalTruckingJobConsignments).mockResolvedValue({ consignments: [] });
+    stored.set(SHIPMENT, row({ customerId: OLD, customer: "Beta", customerPic: "" }));
+    await update({ customerId: CUSTOMER, customer: "Alfa" });
+    expect(billingRows()).toMatchObject([{ target: "invoicing", changes: { customerId: { from: OLD, to: CUSTOMER } } }]);
+  });
+
+  it("owes Invoicing the billing of a shipment created with its customer, in the create's transaction", async () => {
+    vi.mocked(shipmentPushOutboxRepository).claimDue.mockResolvedValue([]);
+    await create({ customerId: CUSTOMER, customer: "Alfa" });
+    expect(billingRows()).toMatchObject([{ tx: TX, target: "invoicing", changes: { customerId: { from: "", to: CUSTOMER } }, actingUserId: "" }]);
+    vi.mocked(shipmentPushOutboxRepository).enqueue.mockClear();
+    await create({ customer: "Free text only" });
+    expect(billingRows()).toEqual([]);
   });
 
   it("keeps an old free-text value the shipment holds, without asking for the contacts", async () => {

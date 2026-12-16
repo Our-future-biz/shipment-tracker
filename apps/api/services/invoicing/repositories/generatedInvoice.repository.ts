@@ -3,14 +3,16 @@ import { TenantRepository } from "../../../lib/db/repository";
 import { db } from "../db/db";
 import { generatedInvoiceTable as t, type GeneratedInvoiceRecord } from "../schemas/generatedInvoice.schema";
 
+type Reader = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 /** Read-only: invoices made by the old generator before phase 3 (kept for history). */
 class GeneratedInvoiceRepository extends TenantRepository<typeof t> {
   constructor() {
     super(db, t, "generated_invoice");
   }
 
-  async listByShipmentId(shipmentId: string, companyId: string): Promise<GeneratedInvoiceRecord[]> {
-    return this.db
+  async listByShipmentId(shipmentId: string, companyId: string, reader: Reader = db): Promise<GeneratedInvoiceRecord[]> {
+    return reader
       .select()
       .from(t)
       .where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), isNull(t.deletedAt)))

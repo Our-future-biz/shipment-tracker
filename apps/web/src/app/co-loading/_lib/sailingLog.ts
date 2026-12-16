@@ -9,7 +9,8 @@ export const toTell = <T extends Pick<interfaces.SailingNoticeRow, "told">>(rows
 
 /**
  * How many customers are still to tell on a sailing, as the board counts them: of the shipments rolled on from it and,
- * once it has left, of those that sailed. Customers to tell's count and the sailing's header mark both say this.
+ * once it has left, of those that sailed. Customers to tell's count of its own lists; the board and the sailing's header
+ * take the server's count (`notTold`).
  */
 export const notToldOf = (n: Pick<interfaces.SailingCustomerNotices, "hasSailed" | "sailed" | "rolled">): number =>
   (n.hasSailed ? toTell(n.sailed).length : 0) + toTell(n.rolled).length;

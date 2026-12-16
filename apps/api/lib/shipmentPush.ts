@@ -21,6 +21,12 @@
 
 export type PushedField = "pickupDate" | "plateNumber" | "estimatedArrival" | "etaWarehouse";
 export type PushTarget = "trucking" | "warehouse";
+/**
+ * Where a row of Shipments' push outbox goes: a side that keeps copies of the fields above, or Invoicing, which
+ * follows a new customer's billing currency (owed whoever's write changed the customer, so it is not lost while
+ * Invoicing or Customers is down).
+ */
+export type OutboxTarget = PushTarget | "invoicing";
 
 /** A field's value before and after the shipment's write ("" for none). */
 export interface FieldChange {
@@ -36,6 +42,8 @@ export interface ShipmentChanges {
   etaWarehouse?: FieldChange;
   /** The job was renamed (Trucking reads the job's number now instead of taking `to`). */
   jobNumber?: FieldChange;
+  /** The job's customer changed, by id ("" for none): Invoicing's billing currency follows it from the old one's (an invoicing row only). */
+  customerId?: FieldChange;
 }
 
 /** The shipment's fields each side keeps, by the shipment's names for them. */
@@ -156,7 +164,7 @@ export function gateDecisions(m: GateState, changes: ShipmentChanges): { eta?: P
 export function parseShipmentChanges(raw: unknown): ShipmentChanges {
   const out: ShipmentChanges = {};
   if (!raw || typeof raw !== "object") return out;
-  for (const field of ["pickupDate", "plateNumber", "estimatedArrival", "etaWarehouse", "jobNumber"] as const) {
+  for (const field of ["pickupDate", "plateNumber", "estimatedArrival", "etaWarehouse", "jobNumber", "customerId"] as const) {
     const c = (raw as Record<string, unknown>)[field] as { from?: unknown; to?: unknown } | undefined;
     if (c && typeof c.from === "string" && typeof c.to === "string") out[field] = { from: c.from, to: c.to };
   }
@@ -165,3 +173,6 @@ export function parseShipmentChanges(raw: unknown): ShipmentChanges {
 
 /** What a job's rename owes Trucking: its consignments follow the job's number. */
 export const jobNumberChanges = (from: string, to: string): ShipmentChanges => ({ jobNumber: { from, to } });
+
+/** What a change of the job's customer owes Invoicing: its billing currency follows the new customer from the old one's. */
+export const customerChanges = (from: string | null | undefined, to: string): ShipmentChanges => ({ customerId: { from: from ?? "", to } });

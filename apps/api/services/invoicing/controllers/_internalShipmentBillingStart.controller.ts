@@ -16,7 +16,8 @@ interface StartShipmentBillingResponse {
  * Internal API of the shipments service: a shipment got its customer (created with one, or linked
  * to one), so its billing starts in the customer's default currency. With billing settings already
  * it follows the new customer's currency while nothing is on its billing yet - no cost, charge or
- * invoice (SHP-0540), and only a currency nobody picked by hand; once anything is, it stays.
+ * invoice (SHP-0540), and only a currency nobody picked by hand; once anything is, it stays. Called through
+ * Shipments' outbox: a customer that can't be read just now is answered unavailable, and the call made again.
  */
 export const _internalShipmentBillingStart = api(
   { expose: false, auth: true, method: "POST", path: "/internal/invoicing/shipments/:shipmentId/billing-start" },

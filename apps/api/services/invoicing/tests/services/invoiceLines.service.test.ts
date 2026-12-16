@@ -28,7 +28,7 @@ const trucking = vi.hoisted(() => ({ kept: new Set<string>() }));
 vi.mock("../../repositories/truckingLines.repository", () => ({
   truckingLinesRepository: {
     hasBuyingOfCategories: async (_c: string, shipmentId: string, categories: string[]) => categories.some((c) => trucking.kept.has(`${shipmentId}|${c}`)),
-    withShipmentLock: async <T>(_s: string, work: () => Promise<T>) => work(),
+    withShipmentLock: async <T>(_c: string, _s: string, work: () => Promise<T>) => work(),
   },
 }));
 vi.mock("../../repositories/invoiceCost.repository", async () => {
@@ -81,6 +81,9 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
   };
   const repo = {
     async createForCompany(companyId: string, values: Partial<Row>) {
+      return add({ ...values, companyId });
+    },
+    async addLine(companyId: string, values: Partial<Row>) {
       return add({ ...values, companyId });
     },
     async findByCategory(shipmentId: string, companyId: string, category: string) {

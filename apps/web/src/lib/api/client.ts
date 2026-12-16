@@ -18574,17 +18574,6 @@ export namespace interfaces {
         dangerous: number
 
         /**
-         * On the board only: how many customers are still to tell - of the shipments rolled on from it and, once it has
-         * left, of those that sailed. Left out where it is not worked out.
-         */
-        notTold?: number
-
-        /**
-         * On the board only: counted shipments marked Short-shipped that are still on it.
-         */
-        shortShipped?: number
-
-        /**
          * On the board only (Owl Council 2, C9): its parties not screened for sanctions, and those that matched. `read: false`
          * when the Customer Database could not be read (Test Council S2-15): only the matches recorded for names typed by hand
          * are counted then. Left out when read.
@@ -18823,6 +18812,25 @@ export namespace interfaces {
          * when the sailing was made and untouched since, are not counted here: they lock nothing.
          */
         costedContainers?: number[]
+
+        /**
+         * On the board and the sailing's own page: how many customers are still to tell - of the shipments rolled on from
+         * it and, once it has left, of those that sailed; a cancelled shipment's are not counted. Both are worked out by the
+         * same code, so the page says what the board says. Left out where it is not worked out, or could not be read.
+         */
+        notTold?: number
+
+        /**
+         * On the board and the sailing's own page: counted shipments marked Short-shipped that are still on it.
+         */
+        shortShipped?: number
+
+        /**
+         * On the sailing's own page only: its service's direction, import | export. The board keeps an Arrived box on the
+         * water only on an import service, and the page's marks follow it. Left out, with shortShipped, when the service
+         * could not be read.
+         */
+        direction?: string
 
         createdByName: string
         createdAt: string

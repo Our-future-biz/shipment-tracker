@@ -140,7 +140,7 @@ When a change must reach a topic or another service even if that is down right n
 | `quote_event_outbox` | `quote-renamed` events | `quotes-event-outbox` |
 | `warehouse_gate_event_outbox` | `warehouse-gate-stamped` events | `warehouse-shipment-outbox` (the same run delivers both) |
 | `warehouse_shipment_outbox` | gate dates written to the shipment | `warehouse-shipment-outbox` |
-| `shipment_push_outbox` | a job's changes passed on to Trucking and the warehouse gate records | `shipments-push-outbox` |
+| `shipment_push_outbox` | a job's changes passed on to Trucking and the warehouse gate records, and a new customer to Invoicing's billing currency | `shipments-push-outbox` |
 | `trucking_outbox` | pick-up and delivery dates, plates, and the move to Billing written to the job | `trucking-shipment-outbox` |
 | `invoice_followup_outbox` | an issued invoice's follow-ups (customer invoice list, shipment status) | `invoicing-followups` |
 

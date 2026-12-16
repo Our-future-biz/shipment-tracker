@@ -62,7 +62,7 @@ import { mainSearchNumber } from "../../../lib/mainSearch";
 import { iso } from "../../../lib/db/serialize";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { billOfLadingKey } from "../../../lib/billOfLading";
-import { deliverShipmentPushes, oweJobNumberPush, owePushes } from "./shipmentPush.service";
+import { deliverShipmentPushes, oweBillingFollow, oweJobNumberPush, owePushes } from "./shipmentPush.service";
 import { assertNoTruckingHold } from "./truckingHold.service";
 import { isUuid } from "../../../lib/uuid";
 import { publicFields } from "../lib/rows";
@@ -105,7 +105,6 @@ import { companyUsers, matchUser, requireUserEmail, userEmailOf, type CompanyUse
 import { PERSON_FIELDS, planPeopleNormalize, requireApprovedBy } from "../lib/people";
 import { assertTimes, clearStaleTimes } from "../lib/dateTimes";
 import { dropSharesOfLeftShipments } from "../lib/masterJobCosts";
-import { startShipmentBilling } from "../lib/shipmentBilling";
 import { overrideLine, passOverride, prepaymentStop, RELEASE_CHANGED_MEANWHILE, setsWarehouseRelease, type PaymentCheck, type ReleaseKind, type ReleaseOverride } from "../lib/prepaymentStop";
 import { RELEASE_REQUEST_FIELD, WHAT_OF_KIND, approvedReason, closedLine, passDecidedSince, unusedLine } from "../lib/releaseRequest";
 import { shipmentReleaseOverrideRepository } from "../repositories/shipmentReleaseOverride.repository";
@@ -1574,12 +1573,15 @@ class ShipmentService {
     // written leaves no shipment behind, so the request fails as a whole and a retry can't make a
     // second one. (One made from a quote reports such a failure instead - see createFromQuote.)
     const rows: DetailRows = { containers, cargoItems, cargoDimensions, commercialInvoices };
-    // The history line of a job created cancelled lands with it, in the same transaction.
+    // The history line of a job created cancelled lands with it, in the same transaction - and, for a job created
+    // with its customer, what Invoicing owes it: billing in the customer's default currency (sent after the commit).
+    let billingOwed = false;
     const alongside =
-      hasDetailRows(rows) || cancelLine
+      hasDetailRows(rows) || cancelLine || shipmentData.customerId
         ? async (tx: Tx, created: ShipmentRecord) => {
             if (hasDetailRows(rows)) await this.writeDetailRows(tx, created.id, companyId, rows);
             if (cancelLine) await this.recordCancelLine(companyId, created.id, cancelLine, tx);
+            billingOwed = await oweBillingFollow(tx, { companyId, shipmentId: created.id, userId: creatorUserId ?? "", role: creatorRole }, null, created.customerId);
           }
         : undefined;
     let shipment: ShipmentRecord;
@@ -1595,8 +1597,8 @@ class ShipmentService {
       shipment = await shipmentRepository.createWithJobNumber(companyId, shipmentData, alongside);
     }
     await this.recalcCustomerRollups(shipment.customerId, companyId);
-    // Billed in its customer's default currency from the start.
-    if (shipment.customerId) await startShipmentBilling(shipment.id);
+    // Billed in its customer's default currency from the start: sent now, retried by the push outbox's cron. Never throws.
+    if (billingOwed) await deliverShipmentPushes(shipment.id);
     // A quote number typed as Sales Number links that quote to the shipment, without marking it Won.
     await this.tellQuote(companyId, salesNumber);
     return { shipment: (await this.getById(shipment.id, companyId))! };
@@ -1906,6 +1908,8 @@ class ShipmentService {
       for (const h of extras.history ?? []) await audit(h.field, h.oldValue, h.newValue);
       if (saved && extras.alongside) await extras.alongside(tx);
       if (saved) pushesOwed = await owePushes(tx, { companyId, shipmentId: id, userId, role }, existing, saved, Object.keys(shipmentData), byPerson);
+      // A new customer owes Invoicing its billing currency, whoever's write it was (started, or followed while nothing is priced).
+      if (saved && (await oweBillingFollow(tx, { companyId, shipmentId: id, userId, role }, existing.customerId, saved.customerId))) pushesOwed = true;
       const named = saved && lettersMayFollow ? await this.followLetters(tx, companyId, userId, saved, booksNow, role) : saved;
       // A rename owes Trucking's consignments the new number (renameInTurn): sent with the rest after the commit.
       if (saved && named && named.jobNumber !== saved.jobNumber) pushesOwed = true;
@@ -1927,8 +1931,6 @@ class ShipmentService {
     // Recalc for the new customer, and for the old one when the link moved.
     const newCustomerId = "customerId" in shipmentData ? shipmentData.customerId : existing.customerId;
     await this.recalcCustomerRollups(newCustomerId, companyId);
-    // A shipment linked to a customer starts billing in its default currency, unless it was billed or set already.
-    if (newCustomerId && newCustomerId !== existing.customerId) await startShipmentBilling(id, existing.customerId);
     if (existing.customerId && existing.customerId !== newCustomerId) {
       await this.recalcCustomerRollups(existing.customerId, companyId);
     }

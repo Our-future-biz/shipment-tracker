@@ -2,7 +2,7 @@
 // the app already knows and used to show only on the right tab. Pure, so it is tested without React.
 // Every mark is a few words with a tone; none of them stops anything.
 
-import type { BoxFill } from "./boxUtilization";
+import { fillOfBox, type BoxFill, type BoxUtilization } from "./boxUtilization";
 import { cutoffState, cutoffWords, SAILING_STAGE_LABEL, sailingDeparted, sailingStepDays, stageBehind, stageOf } from "./sailings";
 
 export interface AttentionFlag {
@@ -28,10 +28,12 @@ export interface AttentionSailing {
   cancelled?: number;
   /** Counted shipments with dangerous cargo. */
   dangerous?: number;
-  /** Customers still to tell: of shipments rolled on from it and, once it has left, of those that sailed. */
+  /** Customers still to tell: of shipments rolled on from it and, once it has left, of those that sailed. The server's count, as the board's. */
   notTold?: number;
-  /** Counted shipments marked Short-shipped that are still on it. */
+  /** Counted shipments marked Short-shipped that are still on it. The server's count, as the board's. */
   shortShipped?: number;
+  /** Its service's direction, import | export: an Arrived export box is off the water (onTheWater). Left out while not known. */
+  direction?: string | null;
   /**
    * Its parties not screened for sanctions (never, or not within the year), and those that matched (Owl Council 2, C9).
    * `read: false` when the Customer Database could not be read (Test Council S2-15); null or left out while not known.
@@ -141,9 +143,16 @@ export function linkScreeningWarning(ticked: readonly { jobNumber: string; scree
 }
 
 /**
- * The marks of a sailing on the water (Owl Council 2, L6) - set to Departed or Arrived, not yet
- * Devanned: cargo left behind that is still on it, and customers not yet told that theirs sailed
- * or was rolled.
+ * The box is on the water (Owl Council 2, L6), as the board's list of them reads it (the API's
+ * onTheWaterOfServices): set to Departed, or set to Arrived on any service but an export one - an
+ * export box is unpacked abroad, not at our hub, so its work here ends once it has Arrived (Test
+ * Council S1-Q3). Devanned, its work is done.
+ */
+export const onTheWater = (s: Pick<AttentionSailing, "stage" | "direction">): boolean => stageOf(s) === "departed" || (stageOf(s) === "arrived" && s.direction !== "export");
+
+/**
+ * The marks of a sailing on the water (onTheWater): cargo left behind that is still on it, and
+ * customers not yet told that theirs sailed or was rolled.
  */
 export function waterAttention(s: AttentionSailing): AttentionFlag[] {
   const flags: AttentionFlag[] = [];
@@ -151,22 +160,20 @@ export function waterAttention(s: AttentionSailing): AttentionFlag[] {
   return [...screeningHitFlag(s), ...flags, ...notToldFlag(s)];
 }
 
-/** Counted shipments marked Short-shipped that are still in the box: what the board's server counts as `shortShipped`. */
-export const shortShippedOf = (rows: readonly { counted: boolean; loadState?: string }[]): number => rows.filter((r) => r.counted && r.loadState === "short_shipped").length;
-
 /**
  * A sailing's marks, the most pressing first. `today` is YYYY-MM-DD. `boxCostsSet` only for
  * managers (the others never learn whether costs are set): undefined leaves that mark out.
- * A sailing that has left gets the marks of a box on the water (waterAttention), as the board
- * shows them: a party that matched in screening, short-shipped cargo still on it and customers not
- * told - so its own page says what the board says. Once Devanned it is off the board and its work is
- * done: only a match in screening stays. A stage left behind its date comes first.
+ * A sailing that has left and is still on the water (onTheWater) gets the marks the board gives it
+ * there (waterAttention): a party that matched in screening, short-shipped cargo still on it and
+ * customers not told - so its own page says what the board says. Off the water - Devanned, or an
+ * export box that has Arrived - it is off the board and its work here is done: only a match in
+ * screening stays. A stage left behind its date comes first.
  */
 export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet?: boolean): AttentionFlag[] {
   // Its date has passed and its stage was not moved on: the one thing a sailing that has left may still need (C3).
   // Red: until its date or its stage is moved, nothing can be moved onto it and no quote offers it (Owl Council 2, L5).
   if (stageBehind(s, today)) return [{ key: "stage", tone: "red", text: `Departure date passed, still ${SAILING_STAGE_LABEL[stageOf(s)].toLowerCase()}` }, ...screeningHitFlag(s), ...notToldFlag(s)];
-  if (sailingDeparted(s, today)) return stageOf(s) === "devanned" ? screeningHitFlag(s) : waterAttention(s);
+  if (sailingDeparted(s, today)) return onTheWater(s) ? waterAttention(s) : screeningHitFlag(s);
   const flags: AttentionFlag[] = [...screeningHitFlag(s)];
   const fill = s.fill ?? null;
   const over = [fill?.volume, fill?.weight].some((m) => m && (m.state === "over" || m.state === "beyond"));
@@ -183,6 +190,21 @@ export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet
   // Rolled on from this sailing, and their customers not told yet (Owl Council 2, S2).
   flags.push(...notToldFlag(s));
   return flags;
+}
+
+/**
+ * The marks in a sailing's own page header (Council Outlay 14, A7), from what the page reads: the
+ * sailing - which brings the board's own counts of its customers still to tell and its short-shipped
+ * cargo, and its service's direction - its box and its parties' screening. What the board counts is
+ * taken as the server gives it, never counted again here, so the header says what the board says.
+ * `today` and `boxCostsSet` as sailingAttention takes them.
+ */
+export function sailingPageAttention(sailing: AttentionSailing, box: BoxUtilization, screening: AttentionSailing["screening"], today: string, boxCostsSet?: boolean): AttentionFlag[] {
+  return sailingAttention(
+    { ...sailing, fill: fillOfBox(box), cancelled: box.notCounted, dangerous: box.rows.filter((r) => r.counted && r.dangerous).length, screening: screening ?? null },
+    today,
+    boxCostsSet,
+  );
 }
 
 /**

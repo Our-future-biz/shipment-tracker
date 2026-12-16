@@ -1200,6 +1200,49 @@ describe("the board of all services (Council Outlay 14, A6)", () => {
     told.notices.ofKind.mockResolvedValue([]);
   });
 
+  it("gives a sailing's own page the board's own counts of customers to tell and short-shipped cargo - a cancelled shipment's left out - and its service's direction", async () => {
+    const [sailedOn, behind, cancelled, rolledAway, cancelledRolled] = ["00000000-0000-4000-8000-0000000000c1", "00000000-0000-4000-8000-0000000000c2", "00000000-0000-4000-8000-0000000000c3", "00000000-0000-4000-8000-0000000000c4", "00000000-0000-4000-8000-0000000000c5"];
+    const left = sailing({ stage: "departed", departureDate: "2026-11-12" });
+    // In the box: one that sailed, one left behind, and a cancelled one marked Short-shipped - listed, not counted.
+    const cargo = [shipment({ id: sailedOn, loadState: "loaded" }), shipment({ id: behind, loadState: "short_shipped" }), shipment({ id: cancelled, loadState: "short_shipped", status: "Cancelled Shipment" })];
+    repo.comingOfServices.mockResolvedValue([]);
+    repo.onTheWaterOfServices.mockResolvedValue([left]);
+    repo.get.mockResolvedValue(left);
+    repo.boxShipmentsOf.mockResolvedValue(new Map([[SAILING, cargo]]));
+    repo.boxShipments.mockResolvedValue(cargo);
+    services.list.mockResolvedValue([svc({ direction: "import" })]);
+    services.get.mockResolvedValue(svc({ direction: "import" }));
+    const link = (shipmentId: string, more = {}) => ({ sailingId: SAILING, shipmentId, jobNumber: "CZLCL1", customer: "Alfa", status: "Booked [IMP]", linkedAt: new Date("2026-11-10T08:00:00Z"), removedAt: null, removedReason: "", removedNote: "", loadState: "loaded", ...more });
+    const moved = { removedAt: new Date("2026-11-11T08:00:00Z"), removedReason: "moved" };
+    told.log.noticeLinksOf.mockResolvedValue([
+      // Sailed and rolled on, their customers not told yet; the one left behind never sailed.
+      link(sailedOn),
+      link(behind, { loadState: "short_shipped" }),
+      link(rolledAway, moved),
+      // Cancelled: no customer to tell, sailed or rolled.
+      link(cancelled, { status: "Cancelled Shipment" }),
+      link(cancelledRolled, { ...moved, status: "Cancelled Shipment" }),
+    ]);
+    told.notices.ofKind.mockResolvedValue([]);
+    const [onBoard] = (await service.board(COMPANY)).onTheWater;
+    expect(onBoard).toMatchObject({ id: SAILING, notTold: 2, shortShipped: 1 });
+    expect(await service.page(SAILING, COMPANY)).toMatchObject({ id: SAILING, notTold: onBoard!.notTold, shortShipped: onBoard!.shortShipped, direction: "import", costedContainers: [] });
+    // The service could not be read: no short-shipped mark and no direction, never a 0 - the customers to tell are counted all the same.
+    services.get.mockRejectedValue(new Error("db down"));
+    const serviceUnread = await service.page(SAILING, COMPANY);
+    expect(serviceUnread.notTold).toBe(2);
+    expect(serviceUnread).not.toHaveProperty("shortShipped");
+    expect(serviceUnread).not.toHaveProperty("direction");
+    // The customers to tell could not be counted: no such mark, as on the board.
+    services.get.mockResolvedValue(svc({ direction: "import" }));
+    told.log.noticeLinksOf.mockRejectedValue(new Error("db down"));
+    expect(await service.page(SAILING, COMPANY)).not.toHaveProperty("notTold");
+    // As the other tests find them.
+    repo.onTheWaterOfServices.mockResolvedValue([]);
+    told.log.noticeLinksOf.mockResolvedValue([]);
+    told.notices.ofKind.mockResolvedValue([]);
+  });
+
   it("gives managers the profit of the coming sailings only", async () => {
     repo.listByService.mockResolvedValue([sailing(), sailing({ id: OTHER, departureDate: "2026-10-01" })]);
     boxCosts.repo.listOf.mockResolvedValue([]);

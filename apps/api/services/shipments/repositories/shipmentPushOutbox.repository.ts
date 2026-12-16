@@ -5,12 +5,13 @@ import { OutboxRepository } from "../../../lib/outbox/outboxRepository";
 
 const o = shipmentPushOutboxTable;
 
-// The shipment changes owed to Trucking and the gate (schemas/shipmentPushOutbox). Claiming and
-// settling come from the shared OutboxRepository; one shipment's changes go out in the order made,
-// so a later change never overtakes an earlier one.
+// The shipment changes owed to Trucking, the gate and Invoicing (schemas/shipmentPushOutbox). Claiming
+// and settling come from the shared OutboxRepository; one shipment's changes to each target go out in
+// the order made, so a later change never overtakes an earlier one - and Trucking or the gate down
+// does not hold up a new customer's billing currency.
 class ShipmentPushOutboxRepository extends OutboxRepository<typeof shipmentPushOutboxTable> {
   constructor() {
-    super(db, shipmentPushOutboxTable, "shipment_push_outbox", { orderKey: "shipment_id", sentAfterCancelNote: "sent just before it was cancelled" });
+    super(db, shipmentPushOutboxTable, "shipment_push_outbox", { orderKey: ["shipment_id", "target"], sentAfterCancelNote: "sent just before it was cancelled" });
   }
 
   /** Writes the rows in the shipment write's transaction. */

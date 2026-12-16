@@ -1098,6 +1098,50 @@ describe("transition", () => {
     });
   });
 
+  describe("what the cargo no longer bears (staleCargo.utils)", () => {
+    const freight = { type: "Ocean freight", description: "LCL", currency: "EUR", amount: 300 };
+    const surcharge = { type: "Handling", description: "Extra handling", currency: "EUR", amount: 50, pairId: "heavy-pieces" };
+    const lcl = (extra: Record<string, unknown>) =>
+      quote({ data: { ...(quote().data as Record<string, unknown>), serviceType: "Sea LCL", cbm: 3, buyingLines: [freight, surcharge], sellingLines: [freight, surcharge], ...extra } });
+
+    it("takes the heavy-pieces surcharge of a shipment under 2 t and the reason of a quote not overweight off as the status changes", async () => {
+      stored = lcl({ weight: 1800, heavyPieces: { anyOver2t: true, pieces: { "2000": 1 } }, overweightReason: "In the freight" });
+      await salesQuoteService.transition(martin, REF, { to: "lost", lostReason: "Price: too high" });
+      // A new version of the document: an editor that still has the surcharge is refused.
+      expect(written()).toMatchObject({
+        document: { heavyPieces: { anyOver2t: false }, buyingLines: [freight], sellingLines: [freight] },
+        drop: ["overweightReason"],
+      });
+    });
+
+    it("drops the reason alone as a change of the document too", async () => {
+      stored = lcl({ weight: 1500, overweightReason: "In the freight" });
+      await salesQuoteService.transition(martin, REF, { to: "lost", lostReason: "Price: too high" });
+      expect(written().document).toEqual({});
+      expect(written().drop).toEqual(["overweightReason"]);
+    });
+
+    it("judges the move on the quote without them: heavy pieces nobody asked about no longer hold a shipment under 2 t", async () => {
+      stored = lcl({ weight: 1800, buyingLines: [], sellingLines: [], heavyPieces: { anyOver2t: true, pieces: { "12500": 1 } } });
+      await expect(salesQuoteService.transition(martin, REF, { to: "ready_to_send" })).resolves.toMatchObject({ changed: true });
+      expect(written().document).toMatchObject({ heavyPieces: { anyOver2t: false } });
+    });
+
+    it("leaves a shipment of 2 t or more, an overweight quote, and a quote whose prices are closed as they are", async () => {
+      const dense = { weight: 9000, overweightReason: "In the freight", heavyPieces: { anyOver2t: true, pieces: { "2000": 1 } } };
+      stored = lcl(dense);
+      await salesQuoteService.transition(martin, REF, { to: "lost", lostReason: "Price: too high" });
+      expect(written().document).toBeUndefined();
+      expect(written().drop).toBeUndefined();
+      repository.writeLifecycle.mockClear();
+      const fx = { date: "2026-10-01", fixingDate: "2026-10-01", roePct: 100, rates: { EUR: 25 }, lockedAt: "2026-10-01T10:00:00.000Z" };
+      stored = { ...lcl({ ...dense, weight: 1500, quoteStatus: "quoted", fx }), status: "quoted", sentAt: SENT, firstSentAt: SENT };
+      await salesQuoteService.transition(martin, REF, { to: "won" });
+      expect(written().document).toBeUndefined();
+      expect(written().drop).toBeUndefined();
+    });
+  });
+
   it("is not found for a quote that is no sales quote", async () => {
     stored = null;
     await expect(salesQuoteService.transition(martin, REF, { to: "quoted" })).rejects.toMatchObject({ code: "not_found" });

@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Spin } from "antd";
 import { BackLink } from "@/components/BackLink";
-import { useCoLoadingSailing, useCoLoadingService, useSailingEarnings, useSailingMasterJob, useSailingNotices, useSailingScreening, useSailingUtilization } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingSailing, useCoLoadingService, useSailingEarnings, useSailingMasterJob, useSailingScreening, useSailingUtilization } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { businessToday, formatDate } from "@/lib/date";
@@ -13,8 +13,7 @@ import { containersWords, fillOfBox } from "../_lib/boxUtilization";
 import { arrivalWords, SAILING_TABS, quoteBackOf, sailingTabOf, sailingTabsFor, sailingTitle } from "../_lib/sailings";
 import { canManageServices, closedLine } from "../_lib/services";
 import { profitGlance, sailingProfitOf } from "../_lib/earnings";
-import { sailingAttention, shortShippedOf } from "../_lib/attention";
-import { notToldOf } from "../_lib/sailingLog";
+import { sailingPageAttention } from "../_lib/attention";
 import { AttentionChips } from "./AttentionChips";
 import { BoxFillChip } from "./BoxFillChip";
 import { EditSailingModal } from "./EditSailingModal";
@@ -86,24 +85,11 @@ export function CoLoadingSailingPage() {
   // The carrier's ETA or the ATA once the sailing's Master Job carries one (Test Council S2-12): the arrival in the header.
   const { data: masterJob } = useSailingMasterJob(sailing?.id ?? "");
   const arrival = sailing ? arrivalWords(sailing, formatDate, masterJob?.masterJob) : "";
-  // Customers not told yet, as the board counts them (Owl Council 2, S2): marked in the header too. Left out while not read.
-  const { notices } = useSailingNotices(sailing?.id ?? "");
-  // What needs a look on this sailing, on every tab (Council Outlay 14, A7). Managers also hear of a box with no costs close to departure.
+  // What needs a look on this sailing, on every tab (Council Outlay 14, A7): the sailing's read brings the board's own counts of
+  // its customers not told and its short-shipped cargo (Owl Council 2, S2, L6). Managers also hear of a box with no costs close to departure.
   const flags =
     sailing && box
-      ? sailingAttention(
-          {
-            ...sailing,
-            fill: fillOfBox(box),
-            cancelled: box.notCounted,
-            dangerous: box.rows.filter((r) => r.counted && r.dangerous).length,
-            screening: screening ?? null,
-            notTold: notices ? notToldOf(notices) : undefined,
-            shortShipped: shortShippedOf(box.rows),
-          },
-          businessToday(),
-          isManager && earnings ? sailingProfitOf(sailing.id, earnings).boxCostsSet : undefined,
-        )
+      ? sailingPageAttention(sailing, box, screening, businessToday(), isManager && earnings ? sailingProfitOf(sailing.id, earnings).boxCostsSet : undefined)
       : [];
   const openTab = (key: string) => {
     const params = new URLSearchParams(searchParams.toString());

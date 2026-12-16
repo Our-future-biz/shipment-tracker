@@ -8,6 +8,13 @@
       "when": 1796656358370,
       "tag": "0000_baseline",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797413923043,
+      "tag": "0001_fast_rawhide_kid",
+      "breakpoints": true
     }
   ]
 }

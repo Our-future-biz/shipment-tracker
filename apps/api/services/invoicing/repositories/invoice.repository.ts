@@ -11,6 +11,7 @@ import {
   type NewInvoiceRecord,
 } from "../schemas/invoice.schema";
 import { nextSequence } from "../lib/invoiceNumber";
+import { billingCurrencyLock } from "./billingCurrencyLock.repository";
 import type { DocumentState } from "../lib/partialCredit";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -126,8 +127,8 @@ class InvoiceRepository extends TenantRepository<typeof t> {
     return { rows, total: Number(total) };
   }
 
-  async listByShipment(shipmentId: string, companyId: string): Promise<InvoiceRecord[]> {
-    return this.db
+  async listByShipment(shipmentId: string, companyId: string, reader: Reader = db): Promise<InvoiceRecord[]> {
+    return reader
       .select()
       .from(t)
       .where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), isNull(t.deletedAt)))
@@ -382,7 +383,8 @@ class InvoiceRepository extends TenantRepository<typeof t> {
    * Issues a document: takes the next number of its series and writes the header and the
    * lines in one transaction. The advisory lock serialises issuing within a series (one per
    * job and document type), so two clicks at the same moment can never get the same number,
-   * leave a gap, or bill the same selling rows twice (checked in `beforeInsert`).
+   * leave a gap, or bill the same selling rows twice (checked in `beforeInsert`). The shipment's
+   * billing-currency lock (shared) is taken before it.
    *
    * `replayed`: a document with the header's idempotency key exists already - the request this one
    * repeats (a double click) held the lock first. That document is given back as it is, nothing is
@@ -395,6 +397,7 @@ class InvoiceRepository extends TenantRepository<typeof t> {
     hooks: IssueHooks = {},
   ): Promise<{ invoice: InvoiceRecord; lines: InvoiceLineRecord[]; replayed: boolean }> {
     return this.db.transaction(async (tx) => {
+      await billingCurrencyLock(tx, header.companyId, header.shipmentId, "shared");
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`invoice-number:${header.companyId}:${seriesPrefix}`}))`);
       // Looked up again under the lock, before beforeInsert: the request this one repeats billed the
       // same rows a moment ago, so beforeInsert would refuse them instead of answering its document.

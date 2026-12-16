@@ -40,7 +40,7 @@ class CustomsInvoicingService {
   async addLine(shipmentId: string, companyId: string, input: CustomsInvoiceLineInput): Promise<CustomsInvoiceLineItem> {
     const values = { shipmentId, ...lineChanges(input) };
     await assertShipmentExists(shipmentId);
-    const line = await customsInvoiceLineRepository.createForCompany(companyId, values);
+    const line = await customsInvoiceLineRepository.addLine(companyId, values);
     return toItem(line);
   }
 

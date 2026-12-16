@@ -41,19 +41,26 @@ describe("what is read of a sailing (Council Outlay 14)", () => {
     expect(stale(sailingKey("s1", "earnings"))).toBe(false);
   });
 
-  it("a sailed or rolled notice told from a shipment's page reads again every sailing's customers to tell", () => {
-    const keys = [sailingKey("s1", "notices"), sailingKey("s2", "notices"), sailingKey("s1", "log"), ["customer-notes", "c1"]];
+  it("a sailed or rolled notice told from a shipment's page reads again every sailing's customers to tell, and their count on each sailing's header and the board", () => {
+    const board = [...CO_LOADING_KEY, "board"];
+    const keys = [sailingKey("s1", "notices"), sailingKey("s2", "notices"), sailingKey("s1"), sailingKey("s2"), sailingKey("s1", "log"), board, [...board, "profits"], ["customer-notes", "c1"]];
     for (const kind of ["sailed", "rolled"]) {
       const { qc, stale } = holding(keys);
       afterCustomerNotice(qc, kind);
       expect(stale(sailingKey("s1", "notices"))).toBe(true);
       expect(stale(sailingKey("s2", "notices"))).toBe(true);
+      expect(stale(sailingKey("s1"))).toBe(true);
+      expect(stale(sailingKey("s2"))).toBe(true);
+      expect(stale(board)).toBe(true);
       expect(stale(sailingKey("s1", "log"))).toBe(false);
+      expect(stale([...board, "profits"])).toBe(false);
       expect(stale(["customer-notes", "c1"])).toBe(true);
     }
     const { qc, stale } = holding(keys);
     afterCustomerNotice(qc, "eta_change");
     expect(stale(sailingKey("s1", "notices"))).toBe(false);
+    expect(stale(sailingKey("s1"))).toBe(false);
+    expect(stale(board)).toBe(false);
     expect(stale(["customer-notes", "c1"])).toBe(true);
   });
 
@@ -99,13 +106,17 @@ describe("what is read of a sailing (Council Outlay 14)", () => {
     for (const key of keys) expect(stale(key), key.join("/")).toBe(true);
   });
 
-  it("customer notices recorded on a sailing keep its list as saved, and read again the shipments' Tracking and the customers' Communication log", () => {
-    const { qc, stale } = holding([["shipment-tracking", "x1"], ["customer-notes", "c1"], sailingKey("s1", "log")]);
+  it("customer notices recorded on a sailing keep its list as saved, and read again the shipments' Tracking, the customers' Communication log, and the count of customers not told on the sailing's header and the board", () => {
+    const board = [...CO_LOADING_KEY, "board"];
+    const { qc, stale } = holding([["shipment-tracking", "x1"], ["customer-notes", "c1"], sailingKey("s1"), sailingKey("s2"), board, sailingKey("s1", "log")]);
     const notices = { sailed: [], rolled: [] } as unknown as interfaces.SailingCustomerNotices;
     void afterSailingNotices(qc, "s1", notices);
     expect(qc.getQueryData(sailingKey("s1", "notices"))).toBe(notices);
     expect(stale(["shipment-tracking", "x1"])).toBe(true);
     expect(stale(["customer-notes", "c1"])).toBe(true);
+    expect(stale(sailingKey("s1"))).toBe(true);
+    expect(stale(board)).toBe(true);
+    expect(stale(sailingKey("s2"))).toBe(false);
     expect(stale(sailingKey("s1", "log"))).toBe(false);
   });
 

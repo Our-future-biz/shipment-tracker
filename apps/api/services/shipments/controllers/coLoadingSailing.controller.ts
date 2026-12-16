@@ -24,7 +24,8 @@ export const coLoadingSailingList = api(
   },
 );
 
-// One sailing, opened from the service's Sailings list.
+// One sailing, opened from the service's Sailings list: with the marks the board gives it (its customers still to tell,
+// its short-shipped cargo) and its service's direction, so its header says what the board says.
 export const coLoadingSailingGet = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/sailings/:id" },
   async ({ id }: { id: string }): Promise<CoLoadingSailingItem> => {

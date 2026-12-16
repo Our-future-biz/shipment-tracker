@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CostLine, SalesQuoteData } from "./types";
-import { isOverweight, overweightLine, overweightUnexplained, unpricedOverweight, withOverweight } from "./overweight";
+import { isOverweight, overweightLine, overweightUnexplained, staleOverweightReason, unpricedOverweight, withOverweight } from "./overweight";
 
 // 12,599 kg in 5 cbm: 0.4 cbm/t.
 const dense: SalesQuoteData = { serviceType: "Sea LCL", weight: 12599, cbm: 5, currency: "EUR" };
@@ -66,5 +66,27 @@ describe("withOverweight while a weight is typed over (SAL-0590)", () => {
     }
     expect(quote.overweightReason).toBe("TEST dohoda");
     expect(quote.sellingLines).toEqual([freight]);
+  });
+});
+
+describe("staleOverweightReason", () => {
+  it("drops the reason of a quote no longer overweight, and only then", () => {
+    expect(staleOverweightReason({ ...dense, weight: 1500, overweightReason: "In the freight" })).toEqual({ overweightReason: undefined });
+    expect(staleOverweightReason({ ...dense, serviceType: "Air", overweightReason: "In the freight" })).toEqual({ overweightReason: undefined });
+    expect(staleOverweightReason({ ...dense, overweightReason: "In the freight" })).toBeNull();
+    expect(staleOverweightReason({ ...dense, weight: 1500 })).toBeNull();
+  });
+
+  it("lets a later overweight cargo put its surcharge to Pricing and ask again", () => {
+    // Removed with a reason, then the cargo is made light and the Cargo step left.
+    let quote: SalesQuoteData = { ...dense, sellingLines: [freight], overweightReason: "In the freight" };
+    quote = { ...quote, weight: 1500 };
+    quote = { ...quote, ...withOverweight(quote), ...staleOverweightReason(quote) };
+    expect(quote.overweightReason).toBeUndefined();
+    // Another cargo, overweight again: the surcharge is back at 0, and leaving Pricing asks.
+    quote = { ...quote, weight: 9000 };
+    quote = { ...quote, ...withOverweight(quote) };
+    expect(quote.sellingLines).toEqual([freight, overweightLine(dense)]);
+    expect(overweightUnexplained(quote)).toBe(true);
   });
 });

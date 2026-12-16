@@ -7,6 +7,7 @@ vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), erro
 vi.mock("~encore/clients", () => ({
   trucking: { _internalShipmentChanged: vi.fn() },
   warehouseConcept: { _internalShipmentChanged: vi.fn() },
+  invoicing: { _internalShipmentBillingStart: vi.fn() },
 }));
 vi.mock("../../repositories/shipmentPushOutbox.repository", () => ({
   shipmentPushOutboxRepository: { enqueue: vi.fn(), claimDue: vi.fn(), markSent: vi.fn(), markRetry: vi.fn(), markFailed: vi.fn() },
@@ -14,7 +15,7 @@ vi.mock("../../repositories/shipmentPushOutbox.repository", () => ({
 vi.mock("../../../../lib/outbox/shipmentUpdateAs", () => ({ actingAuthNow: vi.fn() }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: vi.fn(async (companyId: string) => ({ userID: "svc", companyID: companyId, role: "user" })) }));
 
-import { trucking, warehouseConcept } from "~encore/clients";
+import { invoicing, trucking, warehouseConcept } from "~encore/clients";
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import { actingAuthNow } from "../../../../lib/outbox/shipmentUpdateAs";
 import { shipmentPushOutboxRepository } from "../../repositories/shipmentPushOutbox.repository";
@@ -25,7 +26,7 @@ const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const SHIPMENT = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
 const JAN = { userID: "jan", companyID: COMPANY, role: "manager" };
 const changes = { pickupDate: { from: "2026-11-18", to: "2026-11-19" } };
-const owed = (target: "trucking" | "warehouse", over: Record<string, unknown> = {}) =>
+const owed = (target: "trucking" | "warehouse" | "invoicing", over: Record<string, unknown> = {}) =>
   ({ id: `row-${target}`, companyId: COMPANY, shipmentId: SHIPMENT, target, changes, actingUserId: "jan", actingRole: "manager", attempts: 1, ...over }) as never;
 
 beforeEach(() => {
@@ -57,6 +58,33 @@ describe("passing a shipment's change on", () => {
     outbox.claimDue.mockResolvedValueOnce([owed("trucking", { changes: { ...changes, plateNumber: { from: 1 } } })]).mockResolvedValue([]);
     await expect(deliverShipmentPushes()).resolves.toMatchObject({ retry: 1 });
     expect(trucking._internalShipmentChanged).toHaveBeenCalledWith({ shipmentId: SHIPMENT, changes }, expect.anything());
-    expect(outbox.markRetry).toHaveBeenCalledWith("row-trucking", 1, "Trucking or the warehouse could not be reached", expect.any(Date));
+    expect(outbox.markRetry).toHaveBeenCalledWith("row-trucking", 1, "Trucking, the warehouse or Invoicing could not be reached", expect.any(Date));
+  });
+});
+
+// The billing currency of a job given a customer, or another one: owed to Invoicing in the write's turn, sent after
+// the commit and retried while Invoicing (or Customers, which it asks) cannot be reached (SHP-0540).
+describe("passing a new customer on to Invoicing", () => {
+  const customerRow = (from: string, over: Record<string, unknown> = {}) => owed("invoicing", { changes: { customerId: { from, to: "c-new" } }, ...over });
+
+  it("asks Invoicing to start or follow the billing from the customer the job had, as the user who changed it", async () => {
+    outbox.claimDue.mockResolvedValueOnce([customerRow("c-old"), customerRow("", { id: "row-first" })]).mockResolvedValue([]);
+    await expect(deliverShipmentPushes(SHIPMENT)).resolves.toMatchObject({ sent: 2 });
+    expect(invoicing._internalShipmentBillingStart).toHaveBeenNthCalledWith(1, { shipmentId: SHIPMENT, previousCustomerId: "c-old" }, { authData: JAN });
+    expect(invoicing._internalShipmentBillingStart).toHaveBeenNthCalledWith(2, { shipmentId: SHIPMENT, previousCustomerId: null }, { authData: JAN });
+    expect(trucking._internalShipmentChanged).not.toHaveBeenCalled();
+  });
+
+  it("tries again later while Invoicing cannot follow, instead of losing the change", async () => {
+    vi.mocked(invoicing._internalShipmentBillingStart).mockRejectedValueOnce(APIError.unavailable("customers down"));
+    outbox.claimDue.mockResolvedValueOnce([customerRow("c-old")]).mockResolvedValue([]);
+    await expect(deliverShipmentPushes()).resolves.toMatchObject({ retry: 1 });
+    expect(outbox.markRetry).toHaveBeenCalledWith("row-invoicing", 1, "Trucking, the warehouse or Invoicing could not be reached", expect.any(Date));
+  });
+
+  it("settles a row that names no customer change without asking Invoicing", async () => {
+    outbox.claimDue.mockResolvedValueOnce([owed("invoicing", { changes: {} })]).mockResolvedValue([]);
+    await expect(deliverShipmentPushes()).resolves.toMatchObject({ sent: 1 });
+    expect(invoicing._internalShipmentBillingStart).not.toHaveBeenCalled();
   });
 });

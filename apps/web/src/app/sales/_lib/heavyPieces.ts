@@ -60,7 +60,8 @@ export function asksHeavyPieces(serviceType: string | undefined, grossWeightKg: 
 /**
  * The change that takes the answer and its surcharge off a Sea LCL quote whose shipment has come
  * to weigh less than 2 t since: no piece is that heavy then, and saving the cargo no longer asks.
- * Null when there is nothing to take off. A weight not entered says nothing.
+ * Null when there is nothing to take off. A weight not entered says nothing. The server does the
+ * same as the status changes (quotes staleCargo.utils).
  */
 export function staleHeavyPieces(data: SalesQuoteData, grossWeightKg: number): Partial<SalesQuoteData> | null {
   if (data.serviceType !== "Sea LCL" || !data.heavyPieces?.anyOver2t) return null;

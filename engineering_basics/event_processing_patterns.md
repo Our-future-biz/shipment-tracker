@@ -107,7 +107,7 @@ The outbox tables:
 | `quote_event_outbox` (quotes) | publishes `quote-renamed` |
 | `warehouse_gate_event_outbox` (warehouseConcept) | publishes `warehouse-gate-stamped` |
 | `warehouse_shipment_outbox` (warehouseConcept) | calls Shipments: received / released dates and plates from gate stamps |
-| `shipment_push_outbox` (shipments) | calls Trucking and Warehouse Concept: a job's changes passed on to its consignments and gate records |
+| `shipment_push_outbox` (shipments) | calls Trucking, Warehouse Concept and Invoicing: a job's changes passed on to its consignments and gate records, and a new customer to its billing currency |
 | `trucking_outbox` (trucking) | calls Shipments, Invoicing and the warehouse: planned dates and plates, delivered date, Billing, Trucking cost lines, POD files, expected arrivals |
 | `invoice_followup_outbox` (invoicing) | calls Customers and Shipments after an invoice or credit note is issued: the customer's invoice list, the Credited mark, the shipment's statuses |
 
@@ -117,7 +117,7 @@ An outbox that calls another service makes the call **as the user who caused it*
 
 - **`outbox.columns.ts`**: `outboxColumns` (`acting_user_id`, `acting_role`, `status`, `attempts`, `next_attempt_at`, `locked_until`, `last_error`, `sent_at`) and `outboxStatusCheck` (`status IN ('pending', 'sent', 'failed', 'cancelled')`). An outbox table also spreads `defaultTableColumns` and `tenantColumns`, and has its own target and payload columns.
 - **`outboxRepository.ts`**: `OutboxRepository` (extends `TenantRepository`). Construct it with `{ orderKey, sentAfterCancelNote, wholeValueKinds? }`.
-  - `claimDueRows(limit, scope?)` takes due `pending` rows with `FOR UPDATE SKIP LOCKED`, holds them for 2 minutes and adds one to `attempts`. The claim count is the token: only the run holding the latest claim can settle a row. Rows of one `orderKey` (for example one `shipment_id`) go out in creation order, one at a time. A row that failed for good does not hold the later ones back.
+  - `claimDueRows(limit, scope?)` takes due `pending` rows with `FOR UPDATE SKIP LOCKED`, holds them for 2 minutes and adds one to `attempts`. The claim count is the token: only the run holding the latest claim can settle a row. Rows of one `orderKey` (for example one `shipment_id`) go out in creation order, one at a time. The key may be several columns: `shipment_push_outbox` orders by `shipment_id` and `target`, so a target that cannot be reached holds up only its own rows. A row that failed for good does not hold the later ones back.
   - `markSent`, `markRetry`, `markFailed`.
   - `failedWhere` and `requeueFailed` (for "Send again"). `wholeValueKinds` cancels a failed row instead of resending it when a newer value of the same kind was sent since.
   - `unsentHealth`, `stalePending` (for warnings and the warehouse managers' cockpit).

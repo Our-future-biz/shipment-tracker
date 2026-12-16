@@ -239,6 +239,17 @@ const fillOf = (sailing: { containerType: string; containerCount: number }, serv
   );
 };
 
+/**
+ * The marks the board gives a sailing from its box and its customers still to tell (Owl Council 2,
+ * S2, L6): how many customers are not told yet - left out when that could not be counted - and its
+ * counted shipments marked Short-shipped that are still on it. The sailing's own page carries the
+ * same (page), worked out here for both, so its header never says other than the board.
+ */
+const boardMarks = (sailingId: string, box: { rows: readonly { counted: boolean; loadState?: string | null }[] } | null, notTold: ReadonlyMap<string, number> | null) => ({
+  ...(notTold ? { notTold: notTold.get(sailingId) ?? 0 } : {}),
+  ...(box ? { shortShipped: box.rows.filter((r) => r.counted && r.loadState === "short_shipped").length } : {}),
+});
+
 // A Co-Loading Concept service's sailings: listed on its page, made with "Create new sailing" by anyone
 // in the company - not while the service is closed (requireOpen).
 class CoLoadingSailingService {
@@ -255,7 +266,7 @@ class CoLoadingSailingService {
   async get(id: string, companyId: string): Promise<CoLoadingSailingItem> {
     const row = isUuid(id) ? await repo.get(id, companyId) : null;
     if (!row) throw APIError.notFound("Sailing not found");
-    return toItem(row, await this.transitOf(row.serviceId, companyId));
+    return toItem(row, await this.serviceOrNone(row.serviceId, companyId));
   }
 
   /**
@@ -660,8 +671,8 @@ class CoLoadingSailingService {
     return after?.costs.find((c) => c.kind === kind) ?? cost;
   }
 
-  /** The service's transit days; none when it cannot be read (the sailing shows no arrival then, and the read is logged). */
-  private async transitOf(serviceId: string, companyId: string): Promise<Transit> {
+  /** The sailing's service, with its transit days; none when it cannot be read (the sailing shows no arrival then, and the read is logged). */
+  private async serviceOrNone(serviceId: string, companyId: string): Promise<CoLoadingServiceItem | null> {
     try {
       return await coLoadingServiceService.get(serviceId, companyId);
     } catch (err) {
@@ -670,10 +681,26 @@ class CoLoadingSailingService {
     }
   }
 
-  /** One sailing for its page: with the containers that have box costs a person set, which decide who may edit it (K13). No money. */
+  /**
+   * One sailing for its page: with the containers that have box costs a person set, which decide who
+   * may edit it (K13), and the marks the board gives it (boardMarks) - its customers still to tell and
+   * its short-shipped cargo, worked out as the board works them out, so its header says what the board
+   * says without counting again - and its service's direction, by which the board keeps an Arrived box
+   * on the water. When the service cannot be read, the box's marks and the direction are left out, as
+   * its arrival is. No money.
+   */
   async page(id: string, companyId: string): Promise<CoLoadingSailingItem> {
-    const sailing = await this.get(id, companyId);
-    return { ...sailing, costedContainers: await boxCostRepo.costedContainers(sailing.id, companyId) };
+    const row = isUuid(id) ? await repo.get(id, companyId) : null;
+    if (!row) throw APIError.notFound("Sailing not found");
+    const [service, costedContainers, notTold, cargo, planningPct] = await Promise.all([
+      this.serviceOrNone(row.serviceId, companyId),
+      boxCostRepo.costedContainers(row.id, companyId),
+      this.notToldOf([row], companyId),
+      repo.boxShipments(row.id, companyId),
+      coLoadingServiceService.planningVolumePct(companyId),
+    ]);
+    const box = service ? fillOf(row, service, planningPct, cargo) : null;
+    return { ...toItem(row, service), costedContainers, ...boardMarks(row.id, box, notTold), ...(service ? { direction: service.direction } : {}) };
   }
 
   /** The record of the box costs' changes, the last one first. */
@@ -744,7 +771,7 @@ class CoLoadingSailingService {
     }
     if (!row) throw APIError.notFound("Sailing not found");
     await this.boxTouched(row.id, actor.companyID);
-    return toItem(row, await this.transitOf(row.serviceId, actor.companyID));
+    return toItem(row, await this.serviceOrNone(row.serviceId, actor.companyID));
   }
 
   /**
@@ -804,7 +831,7 @@ class CoLoadingSailingService {
       { cancelledStatus: CANCELLED_STATUS, markLoaded: (now) => isSailingStage(stage) && marksLoadedOnLeaving(now, stage, markLoaded), departureOnLeaving: opts.departureDate },
     );
     if (!row) throw APIError.notFound("Sailing not found");
-    return toItem(row, await this.transitOf(row.serviceId, actor.companyID));
+    return toItem(row, await this.serviceOrNone(row.serviceId, actor.companyID));
   }
 
   /**
@@ -883,8 +910,7 @@ class CoLoadingSailingService {
           free: { cbm: box.volume?.free ?? null, kg: box.weight?.free ?? null },
           cancelled: box.notCounted,
           dangerous: box.rows.filter((r) => r.counted && r.dangerous).length,
-          ...(notTold ? { notTold: notTold.get(c.id) ?? 0 } : {}),
-          shortShipped: box.rows.filter((r) => r.counted && r.loadState === "short_shipped").length,
+          ...boardMarks(c.id, box, notTold),
           // Its parties not screened, and those that matched (Owl Council 2, C9); left out when the Customer Database did not answer.
           ...(screening ? { screening: screening.get(c.id) ?? { unscreened: 0, hits: 0 } } : {}),
         },
@@ -909,7 +935,7 @@ class CoLoadingSailingService {
    * How many customers of each of these sailings are still to tell (Owl Council 2, S2): of the
    * shipments rolled on from it and, once it has left, of those that sailed - worked out as each
    * sailing's own "Customers to tell" does, for all of them in three reads. Null when it could not
-   * be read: the board then shows no such mark rather than a 0.
+   * be read: the board, and a sailing's own page, then show no such mark rather than a 0.
    */
   private async notToldOf(sailings: readonly CoLoadingSailingRecord[], companyId: string): Promise<Map<string, number> | null> {
     if (sailings.length === 0) return new Map();
@@ -925,7 +951,7 @@ class CoLoadingSailingService {
         ]),
       );
     } catch (err) {
-      log.warn(err, "Co-Loading board: the customers still to tell could not be counted", { sailings: sailings.length });
+      log.warn(err, "Co-Loading: the customers still to tell could not be counted; no such mark is shown", { sailings: sailings.length });
       return null;
     }
   }
@@ -1364,7 +1390,7 @@ class CoLoadingSailingService {
         log.warn(err, "Co-Loading: a new sailing did not get its service's default box costs", { sailingId: row.id });
       }
     }
-    return toItem(row, await this.transitOf(row.serviceId, actor.companyID));
+    return toItem(row, await this.serviceOrNone(row.serviceId, actor.companyID));
   }
 
   /**

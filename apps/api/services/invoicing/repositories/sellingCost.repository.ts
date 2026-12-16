@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
 import { db } from "../db/db";
+import { billingCurrencyLock } from "./billingCurrencyLock.repository";
 import { invoiceRepository } from "./invoice.repository";
 import { truckingLinesLock } from "./truckingLines.repository";
 import {
@@ -11,6 +12,7 @@ import {
 import type { SellingVatCode } from "../interfaces/interfaces";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Reader = typeof db | Tx;
 
 /** One negative row a partial credit note puts on the shipment (lib/partialCredit). */
 export interface CreditRowInput {
@@ -80,8 +82,8 @@ class SellingCostRepository extends TenantRepository<typeof t> {
       .where(and(eq(t.companyId, companyId), inArray(t.shipmentId, shipmentIds), isNull(t.deletedAt)));
   }
 
-  async listByShipmentId(shipmentId: string, companyId: string): Promise<InvoiceSellingCostRecord[]> {
-    return this.db
+  async listByShipmentId(shipmentId: string, companyId: string, reader: Reader = db): Promise<InvoiceSellingCostRecord[]> {
+    return reader
       .select()
       .from(t)
       .where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), isNull(t.deletedAt)))
@@ -109,10 +111,12 @@ class SellingCostRepository extends TenantRepository<typeof t> {
   /**
    * Adds a line, and what it owes (`after`) with it in one transaction - under the shipment's
    * trucking-lines lock, the one an invoice issue takes, so the line and an invoice being issued
-   * meanwhile are written one after the other, and their follow-ups are made in that order.
+   * meanwhile are written one after the other, and their follow-ups are made in that order. Its
+   * billing-currency lock (shared) comes first.
    */
   async createLine(companyId: string, values: Omit<NewInvoiceSellingCostRecord, "companyId">, after?: AfterSellingWrite): Promise<InvoiceSellingCostRecord> {
     return this.db.transaction(async (tx) => {
+      await billingCurrencyLock(tx, companyId, values.shipmentId, "shared");
       await truckingLinesLock(tx, values.shipmentId);
       const [row] = await tx
         .insert(t)
@@ -135,7 +139,8 @@ class SellingCostRepository extends TenantRepository<typeof t> {
   /**
    * Adds the line of a warehouse charge unless the shipment has a live one of that reference
    * already (then that one is answered, `created` false) - under the shipment's lock, so two clicks
-   * at once add one line. What a new line owes (`after`) is written with it.
+   * at once add one line. What a new line owes (`after`) is written with it. Its billing-currency lock
+   * (shared) comes first.
    */
   async createWarehouseLine(
     companyId: string,
@@ -143,6 +148,7 @@ class SellingCostRepository extends TenantRepository<typeof t> {
     after?: AfterSellingWrite,
   ): Promise<{ row: InvoiceSellingCostRecord; created: boolean }> {
     return this.db.transaction(async (tx) => {
+      await billingCurrencyLock(tx, companyId, values.shipmentId, "shared");
       await truckingLinesLock(tx, values.shipmentId);
       const [existing] = await tx
         .select()

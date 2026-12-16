@@ -42,13 +42,20 @@ export function invalidateAfterSailingLinks(qc: QueryClient, sailingId: string) 
   ]);
 }
 
+/** The board: every sailing on it carries its count of customers still to tell. */
+const BOARD_KEY = [...LIST_KEY, "board"];
+
 /**
  * Every sailing's customer notices: a "sailed" or "rolled" notice recorded on a shipment's own page
- * (Tell the customer) stands on its sailing's Customers to tell too. Which sailing is not known there,
- * so all of them; only the ones on screen are read at once.
+ * (Tell the customer) stands on its sailing's Customers to tell too, and changes the count of
+ * customers not told that its own read and the board bring. Which sailing is not known there, so all
+ * of them; only the ones on screen are read at once.
  */
 export const invalidateSailingNotices = (qc: QueryClient) =>
-  qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === LIST_KEY[0] && q.queryKey[1] === "sailing" && q.queryKey[3] === "notices" });
+  Promise.all([
+    qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === LIST_KEY[0] && q.queryKey[1] === "sailing" && (q.queryKey.length === 3 || q.queryKey[3] === "notices") }),
+    qc.invalidateQueries({ queryKey: BOARD_KEY, exact: true }),
+  ]);
 
 /** A tick or a note saved: the log as the server gives it back, and the Earnings record of changes, which words a tick and a note too. */
 export function afterSailingLogWrite(qc: QueryClient, id: string, log: interfaces.SailingLog) {
@@ -556,7 +563,7 @@ export function useSailingCandidates(serviceName: string, search: string, enable
  */
 export function useCoLoadingBoard() {
   const query = useQuery({
-    queryKey: [...LIST_KEY, "board"],
+    queryKey: BOARD_KEY,
     queryFn: () => api.shipments.coLoadingBoard(),
     staleTime: 0,
     refetchOnWindowFocus: true,
@@ -603,11 +610,17 @@ export type SailingShipmentFacts = ReturnType<typeof useSailingShipmentFacts>["f
 
 /**
  * Customer notices recorded for a sailing's shipments: the sailing's list as the server gives it back. They stand on each
- * shipment's Tracking tab too, and a "rolled" one in the customer's Communication log (Owl Council 2, S2): those are read again.
+ * shipment's Tracking tab too, and a "rolled" one in the customer's Communication log (Owl Council 2, S2): those are read again,
+ * and so are the sailing's own read and the board, whose count of customers not told the header and the board show.
  */
 export function afterSailingNotices(qc: QueryClient, id: string, notices: interfaces.SailingCustomerNotices) {
   qc.setQueryData(sailingKey(id, "notices"), notices);
-  return Promise.all([qc.invalidateQueries({ queryKey: ["shipment-tracking"] }), qc.invalidateQueries({ queryKey: ["customer-notes"] })]);
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: ["shipment-tracking"] }),
+    qc.invalidateQueries({ queryKey: ["customer-notes"] }),
+    qc.invalidateQueries({ queryKey: sailingKey(id), exact: true }),
+    qc.invalidateQueries({ queryKey: BOARD_KEY, exact: true }),
+  ]);
 }
 
 /** A sailing's customer notices (Council Outlay 14, C6): who was told the cargo sailed or was rolled, and the recording of it for several shipments. */

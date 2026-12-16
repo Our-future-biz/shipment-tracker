@@ -126,6 +126,12 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
     expect(page).toMatch(/const arrival = sailing \? arrivalWords\(sailing, formatDate, masterJob\?\.masterJob\) : ""/);
   });
 
+  it("the sailing's header takes the board's counts from the sailing's own read, and asks for no customer notices to count them again (Owl Council 2, S2, L6)", () => {
+    const page = source("CoLoadingSailingPage.tsx");
+    expect(page).toMatch(/sailingPageAttention\(sailing, box, screening, businessToday\(\), /);
+    expect(page).not.toMatch(/useSailingNotices|notToldOf|shortShippedOf/);
+  });
+
   it("a shipment's page marks the screening its sailing read carries by shipmentScreeningMarks: not read is said, a known match stays red (Test Council S2-15, Review 2 minor 8)", () => {
     const mark = readFileSync(join(__dirname, "../../../components/coLoading/ShipmentScreeningMark.tsx"), "utf8");
     expect(mark).toMatch(/const \{ known, notRead \} = shipmentScreeningMarks\(screening, screening\.read !== false\)/);

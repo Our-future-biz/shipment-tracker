@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
 import type { SQL } from "drizzle-orm";
 
-// An invoice read line by line is written in one transaction under the shipments' trucking-lines
-// locks: the locks first, then the Trucking check, then the repeat of its invoice number and the
+// An invoice read line by line is written in one transaction under the shipments' billing-currency
+// locks (shared) and trucking-lines locks: the locks first, then the Trucking check, then the repeat of its invoice number and the
 // estimates it can go onto, read in the same transaction, then the writes. Run against stand-ins that
 // record what is done, in order; what the statements do to real rows needs a database.
 const fake = vi.hoisted(() => {
@@ -73,6 +73,11 @@ vi.mock("../../repositories/truckingLines.repository", () => ({
     fake.state.steps.push(`lock ${shipmentId}`);
   }),
 }));
+vi.mock("../../repositories/billingCurrencyLock.repository", () => ({
+  billingCurrencyLock: vi.fn(async (tx: unknown, _companyId: string, shipmentId: string, mode: string) => {
+    fake.state.steps.push(tx === fake.tx ? `billing ${mode} ${shipmentId}` : "billing lock outside the transaction");
+  }),
+}));
 
 import { invoiceCostRepository } from "../../repositories/invoiceCost.repository";
 
@@ -93,7 +98,7 @@ describe("posting an invoice read line by line", () => {
   it("takes the locks in one order, checks, then reads the repeat and the estimates in the transaction, then writes", async () => {
     fake.state.open = [{ id: "est-b", shipmentId: B, category: "ocean_freight" }];
     await expect(invoiceCostRepository.addInvoiceRows("c1", "AS260707595", [row(B), row(A)], opts())).resolves.toEqual({ ontoEstimate: [true, false] });
-    expect(fake.state.steps).toEqual([`lock ${A}`, `lock ${B}`, "check", "read invoice number", "read estimates", "update", "read sort order", "insert"]);
+    expect(fake.state.steps).toEqual([`billing shared ${A}`, `billing shared ${B}`, `lock ${A}`, `lock ${B}`, "check", "read invoice number", "read estimates", "update", "read sort order", "insert"]);
   });
 
   it("puts the real cost on the open estimate, with the invoice number and the mark, and keeps the estimate's words", async () => {
@@ -130,7 +135,7 @@ describe("posting an invoice read line by line", () => {
   it("refuses the same invoice under the same charge, read under the locks, before writing anything", async () => {
     fake.state.earlier = [{ shipmentId: A, category: "ocean_freight" }];
     await expect(invoiceCostRepository.addInvoiceRows("c1", "as 2607 07595", [row(A)], opts())).resolves.toBe("repeated");
-    expect(fake.state.steps).toEqual([`lock ${A}`, "check", "read invoice number"]);
+    expect(fake.state.steps).toEqual([`billing shared ${A}`, `lock ${A}`, "check", "read invoice number"]);
     // The number is compared without spaces or case.
     const { sql, params } = sqlOf("invoice number");
     expect(sql).toContain("upper(regexp_replace(\"invoice_cost\".\"invoice_number\", '[[:space:]]+', '', 'g'))");
@@ -149,7 +154,7 @@ describe("posting an invoice read line by line", () => {
       throw new Error("Job CZ00000001 has its road freight cost from Trucking");
     };
     await expect(invoiceCostRepository.addInvoiceRows("c1", "X1", [row(A)], opts({ check: kept }))).rejects.toThrow("Trucking");
-    expect(fake.state.steps).toEqual([`lock ${A}`]);
+    expect(fake.state.steps).toEqual([`billing shared ${A}`, `lock ${A}`]);
   });
 });
 

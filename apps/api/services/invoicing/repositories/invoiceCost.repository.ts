@@ -1,10 +1,11 @@
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, max, ne, notInArray, or, sql } from "drizzle-orm";
-import { TenantRepository } from "../../../lib/db/repository";
+import { TenantRepository, type InsertForCompany } from "../../../lib/db/repository";
 import { BUSINESS_TZ } from "../../../lib/businessDate";
 import { db } from "../db/db";
 import { invoiceCostTable as t, type InvoiceCostRecord, type NewInvoiceCostRecord } from "../schemas/invoiceCost.schema";
 import type { ExpectedGroupRow, ReceivedTotalsRow } from "../lib/supplierCosts";
 import { invoiceNumberKey, ontoEstimates, type OpenEstimateRow } from "../lib/invoiceLines";
+import { billingCurrencyLock } from "./billingCurrencyLock.repository";
 import { truckingLinesLock } from "./truckingLines.repository";
 import type { EstimateCopyRow } from "../utils/estimateCopy.utils";
 
@@ -188,8 +189,8 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
       .where(and(eq(t.companyId, companyId), inArray(t.shipmentId, shipmentIds), isNull(t.deletedAt)));
   }
 
-  async listByShipmentId(shipmentId: string, companyId: string): Promise<InvoiceCostRecord[]> {
-    return this.db
+  async listByShipmentId(shipmentId: string, companyId: string, reader: Reader = db): Promise<InvoiceCostRecord[]> {
+    return reader
       .select()
       .from(t)
       .where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), isNull(t.deletedAt)))
@@ -214,6 +215,15 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
       .from(t)
       .where(and(eq(t.companyId, companyId), inArray(t.shipmentId, shipmentIds), isNull(t.deletedAt), ne(t.sourceQuoteNumber, "")));
     return new Set(rows.map((r) => r.shipmentId));
+  }
+
+  /** A line added by hand, under the shipment's billing-currency lock (shared): a currency following a new customer waits for it. */
+  async addLine(companyId: string, values: InsertForCompany<typeof t>): Promise<InvoiceCostRecord> {
+    return db.transaction(async (tx) => {
+      await billingCurrencyLock(tx, companyId, values.shipmentId, "shared");
+      const [row] = await tx.insert(t).values({ ...values, companyId }).returning();
+      return row!;
+    });
   }
 
   /** A live line of the shipment that may be written here (not one of Trucking's), or null. */
@@ -250,14 +260,17 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
     return row ?? null;
   }
 
-  /** Brings a deleted line back as it was, at `sortOrder` when given. */
+  /** Brings a deleted line back as it was, at `sortOrder` when given - under the shipment's billing-currency lock (shared), as a line added. */
   async restoreLine(id: string, companyId: string, shipmentId: string, sortOrder?: number): Promise<InvoiceCostRecord | null> {
-    const [row] = await this.db
-      .update(t)
-      .set({ deletedAt: null, updatedAt: new Date(), ...(sortOrder === undefined ? {} : { sortOrder }) })
-      .where(deletedLineOf(id, companyId, shipmentId))
-      .returning();
-    return row ?? null;
+    return db.transaction(async (tx) => {
+      await billingCurrencyLock(tx, companyId, shipmentId, "shared");
+      const [row] = await tx
+        .update(t)
+        .set({ deletedAt: null, updatedAt: new Date(), ...(sortOrder === undefined ? {} : { sortOrder }) })
+        .where(deletedLineOf(id, companyId, shipmentId))
+        .returning();
+      return row ?? null;
+    });
   }
 
   async softDeleteLine(id: string, companyId: string, shipmentId: string): Promise<boolean> {
@@ -272,10 +285,11 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
   /**
    * Another shipment's estimates added to a shipment with no live buying row yet, all of them or none, under
    * the shipment's lock: a second copy at the same moment (or a Trucking push) finds the rows written first,
-   * and nothing is added. Answers whether they were added.
+   * and nothing is added. Answers whether they were added. Its billing-currency lock (shared) comes first.
    */
   async addCopiedEstimates(companyId: string, shipmentId: string, rows: EstimateCopyRow[]): Promise<boolean> {
     return this.db.transaction(async (tx) => {
+      await billingCurrencyLock(tx, companyId, shipmentId, "shared");
       await truckingLinesLock(tx, shipmentId);
       const [existing] = await tx
         .select({ id: t.id })
@@ -327,7 +341,8 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
    * invoice waits for the first and sees its rows, so it is refused ("repeated") instead of counted
    * twice. With `fillEstimates` a row's real cost goes onto the open estimate row of its shipment and
    * charge (openEstimateRows); any other is a new row after the shipment's own lines. Every row written
-   * is marked postedFromLines. Answers, per row, whether it went onto an estimate.
+   * is marked postedFromLines. Answers, per row, whether it went onto an estimate. The shipments'
+   * billing-currency locks (shared) come first.
    */
   async addInvoiceRows(
     companyId: string,
@@ -346,6 +361,7 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
   ): Promise<"repeated" | { ontoEstimate: boolean[] }> {
     return this.db.transaction(async (tx) => {
       const shipmentIds = [...new Set(rows.map((r) => r.shipmentId))].sort();
+      for (const id of shipmentIds) await billingCurrencyLock(tx, companyId, id, "shared");
       for (const id of shipmentIds) await truckingLinesLock(tx, id);
       await opts.check();
       if (!opts.allowRepeat) {

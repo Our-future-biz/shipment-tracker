@@ -37,7 +37,7 @@ Symptoms:
 
 - A trucking date, plate, Billing or Costs line does not reach the job.
 - A gate stamp does not update the shipment.
-- A change on the job does not reach Trucking or the gate record (`shipment_push_outbox`).
+- A change on the job does not reach Trucking or the gate record, or a new customer does not move the job's billing currency (`shipment_push_outbox`).
 - An issued invoice's status does not reach the customer or the shipment.
 - A deleted shipment or a renamed quote is still seen in other services.
 

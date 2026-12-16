@@ -492,7 +492,7 @@ retries what failed.
 - The service's own outbox table spreads `outboxColumns` (acting user and role, `status`,
   `attempts`, `next_attempt_at`, `locked_until`, `last_error`, `sent_at`) and `outboxStatusCheck`.
 - Its repository extends `OutboxRepository`. `claimDueRows` uses `SKIP LOCKED`, keeps rows of one
-  order key in order, and treats `attempts` as the claim token.
+  order key (one column, or several: `["shipment_id", "target"]`) in order, and treats `attempts` as the claim token.
 - Delivery uses `runOutboxDelivery` + `deliverOutboxRow` with handlers (`send`, `errorText`,
   `onSent`, `onRetry`, `onFailed`). Retries back off from 2 minutes up to 1 hour, and a row gives
   up after 15 attempts or on a permanent error (`not_found`, `invalid_argument`,

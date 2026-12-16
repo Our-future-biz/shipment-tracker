@@ -27,7 +27,7 @@ vi.mock("../../repositories/quoteCostImport.repository", () => ({ quoteCostImpor
 vi.mock("../../repositories/truckingLines.repository", () => ({
   truckingLinesRepository: {
     hasBuyingOfCategories: async () => false,
-    withShipmentLock: async <T>(_s: string, work: () => Promise<T>) => work(),
+    withShipmentLock: async <T>(_c: string, _s: string, work: () => Promise<T>) => work(),
   },
 }));
 vi.mock("../../repositories/invoiceCost.repository", async () => {
@@ -76,6 +76,10 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
         const row = { ...blank(), id: `row-${next}`, companyId, shipmentId: "", sortOrder: next, ...values } as Row;
         rows.push(row);
         return row;
+      },
+      // A line added by hand: the same row, its lock aside (repositories tests).
+      async addLine(companyId: string, values: Partial<Row>) {
+        return this.createForCompany(companyId, values);
       },
       // As the database answers it: the first live line of the code entered on the job, by its order.
       async findByCategory(shipmentId: string, companyId: string, category: string, invoiceNumber?: string) {

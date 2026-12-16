@@ -30,8 +30,12 @@ export interface ReplaceActors {
 }
 
 export interface OutboxRepositoryOptions {
-  /** Column (SQL name) whose updates must go out in order, one at a time, e.g. "shipment_id". */
-  orderKey: string;
+  /**
+   * Column (SQL name) whose updates must go out in order, one at a time, e.g. "shipment_id" - or columns: one
+   * shipment's updates to each target in order ("shipment_id", "target"), a target that cannot be reached
+   * holding up only its own.
+   */
+  orderKey: string | readonly string[];
   /** last_error kept on a row delivered after it was cancelled (the target got it anyway). */
   sentAfterCancelNote: string;
   /**
@@ -56,6 +60,13 @@ export const SUPERSEDED_NOTE = "Not sent again: a later update of the same value
 // A claimed row is held this long; a delivery that dies leaves it to the next run after that.
 const LOCK = sql`interval '2 minutes'`;
 
+/** Rows y and x have the same order key (every column of it). */
+const sameOrderKey = (orderKey: string | readonly string[]): SQL =>
+  sql.join(
+    (typeof orderKey === "string" ? [orderKey] : orderKey).map((column) => sql`y.${sql.identifier(column)} = x.${sql.identifier(column)}`),
+    sql` AND `,
+  );
+
 export abstract class OutboxRepository<TTable extends OutboxTable> extends TenantRepository<TTable> {
   protected readonly outbox: OutboxRepositoryOptions;
 
@@ -74,7 +85,7 @@ export abstract class OutboxRepository<TTable extends OutboxTable> extends Tenan
   // holding the latest claim can settle the row (markSent / markRetry / markFailed).
   protected async claimDueRows(limit: number, scope: SQL = sql``) {
     const o = this.table;
-    const key = sql.identifier(this.outbox.orderKey);
+    const sameKey = sameOrderKey(this.outbox.orderKey);
     const res = await this.db.execute(sql`
       UPDATE ${o} SET locked_until = now() + ${LOCK}, attempts = attempts + 1, updated_at = now()
       WHERE id IN (
@@ -84,7 +95,7 @@ export abstract class OutboxRepository<TTable extends OutboxTable> extends Tenan
           ${scope}
           AND NOT EXISTS (
             SELECT 1 FROM ${o} y
-            WHERE y.${key} = x.${key} AND y.status = 'pending' AND y.deleted_at IS NULL
+            WHERE ${sameKey} AND y.status = 'pending' AND y.deleted_at IS NULL
               AND (y.created_at, y.id) < (x.created_at, x.id))
         ORDER BY x.created_at, x.id
         LIMIT ${limit}
@@ -163,7 +174,7 @@ export abstract class OutboxRepository<TTable extends OutboxTable> extends Tenan
   // same for a whole value of one source: a newer row of its group with the same source.
   private async cancelSuperseded(companyId: string, ids: string[]) {
     const o = this.table;
-    const key = sql.identifier(this.outbox.orderKey);
+    const sameKey = sameOrderKey(this.outbox.orderKey);
     const idList = sql.join(ids.map((i) => sql`${i}`), sql`, `);
     const kinds = this.outbox.wholeValueKinds;
     if (kinds?.length) {
@@ -174,7 +185,7 @@ export abstract class OutboxRepository<TTable extends OutboxTable> extends Tenan
           AND x.kind IN (${sql.join(kinds.map((k) => sql`${k}`), sql`, `)})
           AND EXISTS (
             SELECT 1 FROM ${o} y
-            WHERE y.${key} = x.${key} AND y.kind = x.kind AND y.status = 'sent' AND y.deleted_at IS NULL
+            WHERE ${sameKey} AND y.kind = x.kind AND y.status = 'sent' AND y.deleted_at IS NULL
               AND (y.created_at, y.id) > (x.created_at, x.id))`);
     }
     for (const group of this.outbox.wholeValueBySource ?? []) {
@@ -187,7 +198,7 @@ export abstract class OutboxRepository<TTable extends OutboxTable> extends Tenan
           AND x.kind IN (${groupKinds})
           AND EXISTS (
             SELECT 1 FROM ${o} y
-            WHERE y.${key} = x.${key} AND y.kind IN (${groupKinds})
+            WHERE ${sameKey} AND y.kind IN (${groupKinds})
               AND y.payload ->> ${group.key}::text = x.payload ->> ${group.key}::text
               AND y.status = 'sent' AND y.deleted_at IS NULL
               AND (y.created_at, y.id) > (x.created_at, x.id))`);

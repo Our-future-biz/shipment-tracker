@@ -2584,6 +2584,21 @@ export interface CoLoadingSailingItem {
    * 14, B4). No money.
    */
   costedContainers?: number[];
+  /**
+   * On the board and the sailing's own page (Owl Council 2, S2): how many customers are still to
+   * tell - of the shipments rolled on from it, and, once it has left, of those that sailed; a
+   * cancelled shipment's are not counted. Both are worked out by the same code, so the page says
+   * what the board says. Left out where it is not worked out, or could not be read.
+   */
+  notTold?: number;
+  /** On the board and the sailing's own page: counted shipments marked Short-shipped that are still on it. */
+  shortShipped?: number;
+  /**
+   * On the sailing's own page only: its service's direction, import | export. The board keeps an
+   * Arrived box on the water only on an import service (Test Council S1-Q3), and the page's marks
+   * follow it. Left out, with shortShipped, when the service could not be read.
+   */
+  direction?: string;
   createdByName: string;
   createdAt: string;
   /** How full its box is, on the service's list of sailings; left out where only the sailing itself is read. */
@@ -2637,13 +2652,6 @@ export interface CoLoadingBoardSailing extends ShipmentSailingItem {
   cancelled: number;
   /** Counted shipments with dangerous cargo. */
   dangerous: number;
-  /**
-   * On the board only (Owl Council 2, S2): how many customers are still to tell - of the shipments
-   * rolled on from it, and, once it has left, of those that sailed. Left out where it is not worked out.
-   */
-  notTold?: number;
-  /** On the board only: counted shipments marked Short-shipped that are still on it. */
-  shortShipped?: number;
   /**
    * On the board only (Owl Council 2, C9): its parties not screened for sanctions (never, or not
    * within the year), and those whose screening matched. `read: false` when the Customer Database

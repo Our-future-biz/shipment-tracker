@@ -1,9 +1,11 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
 import { db } from "../db/db";
+import { billingCurrencyLock } from "./billingCurrencyLock.repository";
 import { billingSettingsTable as t, type BillingSettingsRecord, type NewBillingSettingsRecord } from "../schemas/billingSettings.schema";
 
 type BillingSettingsValues = Pick<Partial<NewBillingSettingsRecord>, "billingCurrency" | "roe" | "quoteRef">;
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 class BillingSettingsRepository extends TenantRepository<typeof t> {
   constructor() {
@@ -55,17 +57,30 @@ class BillingSettingsRepository extends TenantRepository<typeof t> {
   }
 
   /**
+   * Runs `work` in one transaction that holds the shipment's billing-currency lock exclusive (billingCurrencyLock):
+   * no write onto its billing is midway meanwhile, and none starts until it commits. The look and the move of a
+   * currency following a new customer (services/billingStart).
+   */
+  async withCurrencyLocked<T>(companyId: string, shipmentId: string, work: (tx: Tx) => Promise<T>): Promise<T> {
+    return db.transaction(async (tx) => {
+      await billingCurrencyLock(tx, companyId, shipmentId, "exclusive");
+      return work(tx);
+    });
+  }
+
+  /**
    * The billing currency (and ROE, when given) moved from `from` to `to`, only while the settings still read `from`
    * (a save at the same moment wins): a shipment's billing following its new customer before anything is priced
-   * (SHP-0540). True when written.
+   * (SHP-0540), in the transaction that holds its billing-currency lock. True when written.
    */
   async followCurrency(
     shipmentId: string,
     companyId: string,
     from: { billingCurrency: string; roe?: string },
     to: { billingCurrency: string; roe?: string },
+    tx: Tx,
   ): Promise<boolean> {
-    const rows = await this.db
+    const rows = await tx
       .update(t)
       .set({ billingCurrency: to.billingCurrency, ...(to.roe !== undefined ? { roe: to.roe } : {}), updatedAt: new Date() })
       .where(

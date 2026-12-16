@@ -20,6 +20,7 @@ import {
   type SoldAtCostRow,
   type SplitRowValues,
 } from "../lib/masterJobSplit";
+import { billingCurrencyLock } from "./billingCurrencyLock.repository";
 import { invoiceRepository } from "./invoice.repository";
 import { sellingAmountRequestRepository } from "./sellingAmountRequest.repository";
 import { truckingLinesLock } from "./truckingLines.repository";
@@ -255,6 +256,9 @@ class MasterJobCostRepository {
       const sold = await currentSoldAtCost(tx, companyId, masterJobId);
       const billed = await invoiceRepository.billedShipmentIds([...computed, ...carried, ...sold].map((r) => r.shipmentId), companyId, tx);
       const rows = notBilled(computed, billed);
+      // What the set adds, buying and selling (writeSoldAtCost), is on these shipments: their billing-currency
+      // locks (shared) are taken before anything is written, and before their trucking-lines locks.
+      for (const shipmentId of [...new Set(rows.map((r) => r.shipmentId))].sort()) await billingCurrencyLock(tx, companyId, shipmentId, "shared");
       const existing = notBilled(carried, billed);
       const byKey = new Map<string, InvoiceCostRecord>();
       const gone: string[] = [];

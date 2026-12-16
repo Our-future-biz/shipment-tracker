@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const lines = vi.hoisted(() => ({
   listLines: vi.fn(),
-  createForCompany: vi.fn(),
+  addLine: vi.fn(),
   updateLine: vi.fn(),
   softDeleteLine: vi.fn(),
 }));
@@ -46,9 +46,9 @@ describe("customsInvoicingService", () => {
   });
 
   it("normalises category and currency", async () => {
-    lines.createForCompany.mockResolvedValue(row());
+    lines.addLine.mockResolvedValue(row());
     await customsInvoicingService.addLine(SHIPMENT, COMPANY, { category: " Duty ", currency: "eur", value: "12.5" });
-    expect(lines.createForCompany).toHaveBeenCalledWith(COMPANY, {
+    expect(lines.addLine).toHaveBeenCalledWith(COMPANY, {
       shipmentId: SHIPMENT, category: "Duty", currency: "EUR", value: "12.5",
     });
   });
@@ -68,10 +68,10 @@ describe("customsInvoicingService", () => {
   });
 
   it("checks a new shipment before its first line or invoice number", async () => {
-    lines.createForCompany.mockResolvedValue(row());
+    lines.addLine.mockResolvedValue(row());
     shipments.assertShipmentExists.mockRejectedValueOnce(new Error("Shipment not found"));
     await expect(customsInvoicingService.addLine(SHIPMENT, COMPANY, {})).rejects.toThrow("Shipment not found");
-    expect(lines.createForCompany).not.toHaveBeenCalled();
+    expect(lines.addLine).not.toHaveBeenCalled();
   });
 
   it("trims the issued invoice number", async () => {

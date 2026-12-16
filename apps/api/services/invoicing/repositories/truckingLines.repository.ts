@@ -4,6 +4,7 @@ import type { PgTable } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
 import { invoiceCostTable, type NewInvoiceCostRecord } from "../schemas/invoiceCost.schema";
 import { invoiceSellingCostTable, type InvoiceSellingCostRecord, type NewInvoiceSellingCostRecord } from "../schemas/invoiceSellingCost.schema";
+import { billingCurrencyLock } from "./billingCurrencyLock.repository";
 import { invoiceRepository } from "./invoice.repository";
 import type { AfterSellingSetWrite, SellingLineWrite } from "./sellingCost.repository";
 import {
@@ -110,7 +111,8 @@ class TruckingLinesRepository {
    * Buying rows keep their real side (a haulier invoice approved, a statement issued): the new rows
    * take it over (planBuyingReplace), and a row with a real side no new row takes over is kept.
    * Not the internal line's: its real side is Trucking's own and each push replaces it (realSideOwnedBySource).
-   * An advisory lock on the shipment keeps two pushes from interleaving.
+   * An advisory lock on the shipment keeps two pushes from interleaving; its billing-currency lock
+   * (shared) is taken before it.
    *
    * What the push did to the selling lines (taken away, added, a difference line) is handed to
    * `after` in the same transaction, so a job that read Invoiced follows a charge it no longer has
@@ -126,6 +128,7 @@ class TruckingLinesRepository {
     after?: AfterSellingSetWrite,
   ): Promise<TruckingLinesResult> {
     return db.transaction(async (tx) => {
+      await billingCurrencyLock(tx, companyId, shipmentId, "shared");
       await truckingLinesLock(tx, shipmentId);
       const writes: SellingLineWrite[] = [];
       const done = async (result: TruckingLinesResult) => {
@@ -657,10 +660,13 @@ class TruckingLinesRepository {
   /**
    * Runs `work` while holding the shipment's trucking-lines lock (the lock a Trucking push takes):
    * a check and the write after it can't interleave with a push. The work's own writes commit on
-   * their own connection while the lock is still held, so the push that waits sees them.
+   * their own connection while the lock is still held, so the push that waits sees them. Its
+   * billing-currency lock (shared) is held around the work too, so the work's writes take none of their
+   * own: one asked for on their connection would queue behind a currency's move waiting for this one.
    */
-  async withShipmentLock<T>(shipmentId: string, work: () => Promise<T>): Promise<T> {
+  async withShipmentLock<T>(companyId: string, shipmentId: string, work: () => Promise<T>): Promise<T> {
     return db.transaction(async (tx) => {
+      await billingCurrencyLock(tx, companyId, shipmentId, "shared");
       await truckingLinesLock(tx, shipmentId);
       return work();
     });
