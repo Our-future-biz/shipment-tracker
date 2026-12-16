@@ -116,7 +116,7 @@ flowchart LR
 | `tariffs` | `tariffs` | Supplier price lists (rail, collection, ocean). A user uploads Excel or CSV, the AI reads the layout, and a manager approves the version before it prices quotes. |
 | `trucking` | `trucking` | Road freight with subcontracted hauliers. It covers consignments, trips (FTL, and LTL through our warehouse hub), transport orders, PODs, road tariffs, haulier invoices with four-eyes approval, and the **haulier portal**. |
 | `warehouseConcept` | `warehouse` | The new warehouse/CFS. It covers the gate (in/out stamps), receipts, tallies, stock, the customs register (bonded), the release checklist, pick-up PINs, hand-over and storage charges. |
-| `warehouse` | `warehouse_basic` | The original warehouse pages. Warehouse Concept is replacing them one company at a time. |
+| `warehouse` | `warehouse_basic` | The original warehouse pages. Warehouse Concept is replacing them (spec 2026-12-16); the plain Warehouse is removed in this branch. |
 | `loadingPlanner` | `loadingPlanner` | Container stuffing plans. The browser calculates them and shows a 3D view, and a plan can be linked to a shipment, quote or sailing. |
 | `holidays` | `holidays` | Public holidays per country, imported from a sheet or read by AI. They feed the working-day calculations. |
 | `extraction` | — | Claude reads documents (bookings, B/Ls, supplier invoices, customs, pre-alerts, cargo lists) into fields. It has no database; the browser posts the results to the owning service. |
@@ -141,7 +141,7 @@ flowchart LR
 
 ## 5. Main business logic
 
-> **Scope note (7 Dec 2026):** **Trucking** and **Warehouse Concept** are proofs of concept. They will **not** go to production, and some data inconsistency in them is accepted. The production warehouse is the plain **Warehouse** service. They are described below because their code is in the repository and ships with the app.
+> **Scope note (16 Dec 2026):** **Trucking**, **Warehouse Concept** and **Co-Loading** are product, for every company. There is no per-company switch. Warehouse Concept is replacing the plain **Warehouse** service (spec 2026-12-16), which is removed in this branch.
 
 ### The life of a job
 
@@ -171,11 +171,11 @@ flowchart LR
    - Each direction has a fixed task list (16 tasks for import, 13 for export; a tick is write-once).
    - Cut-off deadlines feed "Needs Attention".
    - **ETD/ETA are estimates. ATD/ATA are confirmed by a person**: the system only proposes them. They are the tax date, and they **lock the ČNB rate** for the job.
-5. **Trucking** (when a company is switched on):
+5. **Trucking**:
    - A consignment (`TCZ…`) gets trips (`LCZ…`).
    - The haulier gets a transport-order link or uses the portal to confirm, stamp progress and upload the POD.
    - Status is **derived from write-once stamps**: BOOKED → … → DELIVERED → POD_RECEIVED → READY_TO_BILL.
-6. **Warehouse Concept** (when a company is switched on):
+6. **Warehouse Concept**:
    - Gate-in/out stamps, receipts and tallies, stock and the bonded register.
    - A **release checklist** must be all-OK before cargo leaves.
    - The driver's **pick-up PIN** is stored only as an HMAC.
@@ -200,7 +200,6 @@ flowchart LR
   - a warehouse override when the B/L or PIN line is open.
 
   Approval rows are append-only.
-- **Company switches:** Trucking and Warehouse Concept are off for every company until a superadmin switches the company on and sets a cut-over day. Until then only superadmins see those modules.
 - **Write-once stamps and optimistic locking:** stamps are voided (by a manager), never edited, and stale edits are refused (`version`, `data_version`).
 - **Czech by design:** Prague time, CZK/EUR, ČNB, ARES, the CZ VAT register, Pohoda, and Czech public holidays in working-day calculations.
 
@@ -265,7 +264,7 @@ flowchart LR
 | `user` | Operational access. |
 | `warehouse` | A warehouse floor account. It reaches only Warehouse Concept's floor mode. Every other service refuses it through the `warehouseRoleGuard` middleware. |
 
-Endpoints call `requireRole(...)`. Identity always comes from the token, never from the request body. A few modules ("concepts": Warehouse Concept, Trucking) are turned on per company by a superadmin.
+Endpoints call `requireRole(...)`. Identity always comes from the token, never from the request body.
 
 ### Multi-tenancy
 
@@ -433,7 +432,6 @@ Verdict: launch on Encore Cloud (§8.2). Move to self-hosting later only if the 
 - [ ] **CORS:** replace `https://*.vercel.app` with the production web origin (`apps/api/encore.app`).
 - [ ] **Link base URL:** Encore Cloud gives no plain env vars, so `lib/appUrl.ts` falls back to the hard-coded `CLOUD_APP_URL = https://shipment-tracker-web.vercel.app` in **every** cloud environment. Staging links would point at production and vice versa. Make it per-environment (a map keyed by `appMeta().environment.name`, or an `APP_URL` secret). Also fix `services/fx/services/fxAlert.service.ts:8`: it bypasses the resolver, so in the cloud its links point at `http://localhost:3001`.
 - [ ] **Run one API instance** (min = max = 1) for now. Extraction's pre-alert pipeline sessions (30-min TTL) and its per-user reading budget live **in process memory** (`services/extraction/services/pipeline.service.ts`). A second instance or a restart loses them. Move them to the database before scaling out.
-- [ ] **Keep Trucking and Warehouse Concept switched off in production.** They are POCs. Their code still deploys, including Trucking's public haulier endpoints (`/portal/*`, `/public/transport-orders/*`), which sit outside the Trucking switch. With no data they answer "not found", but they are attack surface. Consider leaving them out of the production build, or refusing them outside staging.
 - [ ] **End the "disposable data" migration policy.** From go-live on, migrations must be additive and reviewed, never wipe tables. Test risky ones on a copy of production inside `BEGIN … ROLLBACK`.
 - [ ] **Backups:** turn on and test the managed Postgres backups and PITR, and check that bucket versioning or retention is acceptable. Fix `zaloha.sh` (add `loadingPlanner`) if local installs stay in use.
 - [ ] **CI** (GitHub Actions) on every PR:

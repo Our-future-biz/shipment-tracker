@@ -89,13 +89,10 @@ export default new Service("customers", { middlewares: [warehouseRoleGuard, badI
   of a 500 that carried the query's text in development. A service whose endpoints take ids in the
   path without checking their form registers it too.
 
-- **Warehouse Concept** has its own guard instead. It lets a superadmin through always, and a
-  company's admins, managers, users and warehouse accounts once a superadmin has switched the
-  company to Warehouse Concept and its cut-over day has come (`warehouseConceptCallRefusal` in
-  `services/switchOver.ts`; the switch is read by `warehouseSwitchService.switched`). After that a
-  warehouse account reaches only what floor mode calls: the endpoint names in
+- **Warehouse Concept** has its own guard instead. There is no company switch: every company works in it.
+  A warehouse account reaches only what floor mode calls: the endpoint names in
   `WAREHOUSE_FLOOR_ENDPOINTS` (`lib/warehouseFloor.ts`, asked with `warehouseFloorRefusal`).
-  The same guard then rewrites every answer with `answerFor` (`services/readerView.ts`): each gate
+  The same guard rewrites every answer with `answerFor` (`services/readerView.ts`): each gate
   record in it, under any key and at any depth, is shown as its reader may see it. A warehouse
   account gets no money (storage charge, invoices, amounts in History), and `askedByMe` marks the
   reader's own override request. A new endpoint needs nothing extra, as long as the money it returns
@@ -309,8 +306,7 @@ export const noteService = new NoteService();
 - Roles (`lib/rbac.ts`): `superadmin` (platform operator, works across companies), `admin`,
   `manager`, `user` and `warehouse`. `COMPANY_ROLES` are the ones a company admin can assign (all
   but superadmin). `isAdminLevel(role)` is true for admin and superadmin.
-- `warehouse` is a warehouse hand's account. It works only in Warehouse Concept's floor mode, once
-  the company is switched to it. Every other service refuses it (see "Service guards"), so it reads
+- `warehouse` is a warehouse hand's account. It works only in Warehouse Concept's floor mode. Every other service refuses it (see "Service guards"), so it reads
   no money. It is never picked as a person: `requireUserEmail` (`lib/personPick.ts`) refuses it as
   Person in Charge, Holiday Cover, a note's colleague or any other picked person. `matchUser`, which
   the people-normalize backfills and an old quote's owner use, never matches an old typed name to

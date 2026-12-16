@@ -103,19 +103,3 @@ export function isServiceShipment(shipmentServiceName: string | null | undefined
  */
 export const sameLaneWords = (s: { sameLaneAs?: string | null }): string =>
   s.sameLaneAs ? `"${s.sameLaneAs}" is open too and takes the same shipments: both count them as waiting. Close one of the two.` : "";
-
-/**
- * What the module's own page says under its title while Co-Loading is a Concept on trial (Owl Council
- * 2, M1): it is in everyone's menu, so it says whether to rely on it. Each line is a fact of the module
- * as built - what is set by hand, what the app does not do. The last is for managers: only they see
- * Earnings.
- */
-export function trialNotice(isManager: boolean): string[] {
-  return [
-    "A sailing's stage and its \"customers told\" marks are set by hand. The app sends nothing to customers.",
-    "\"Sailed\" lists the shipments marked Loaded on a sailing. Mark what was left behind as Short-shipped before the sailing is set to Departed.",
-    // Test Council S1-05: the move does both, with two ticks on by default; what it cannot know is said in the shipment's chat.
-    "Moving a shipment to another sailing takes it off this sailing's Master Job and writes the new sailing's vessel, dates and ETA to it, unless you untick those. What may still show the old sailing is said in the shipment's chat: check it before the customer is told.",
-    ...(isManager ? ["Earnings are estimates from the box costs typed here, not booked figures."] : []),
-  ];
-}

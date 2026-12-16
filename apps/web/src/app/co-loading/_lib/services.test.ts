@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { canManageServices, closedLine, isServiceShipment, routeOf, sameLaneWords, searchServices, tileLine, tilesInOrder, trialNotice } from "./services";
+import { canManageServices, closedLine, isServiceShipment, routeOf, sameLaneWords, searchServices, tileLine, tilesInOrder } from "./services";
+import * as services from "./services";
 
 const shanghai = { name: "Import from Shanghai", serviceName: "ISHA", frequency: "weekly", direction: "import", mode: "sea_lcl", origin: "Shanghai (CNSHA)", destination: "", note: "" };
 const ningbo = { name: "Import from Ningbo", serviceName: "", frequency: "", direction: "import", mode: "sea_fcl", origin: "Ningbo (CNNGB)", destination: "Hamburg (DEHAM)", note: "Weekly, Thursday cut-off" };
@@ -65,21 +66,9 @@ describe("a Co-Loading Concept service's shipments", () => {
   });
 });
 
-describe("the trial notice on the Co-Loading page (Owl Council 2, M1)", () => {
-  it("tells everyone what is set by hand and what the app does not do", () => {
-    const lines = trialNotice(false);
-    expect(lines).toHaveLength(3);
-    expect(lines[0]).toMatch(/set by hand.*sends nothing to customers/);
-    expect(lines[1]).toMatch(/lists the shipments marked Loaded.*Short-shipped before the sailing is set to Departed/);
-    // What a move does since Owl Council 2 step 4, not the opposite (Test Council S1-05).
-    expect(lines[2]).toMatch(/takes it off this sailing's Master Job and writes the new sailing's vessel, dates and ETA to it, unless you untick those/);
-    expect(lines.join(" ")).not.toMatch(/does not change its vessel/);
-    expect(lines.join(" ")).not.toMatch(/Earnings/);
-  });
-
-  it("adds for managers, who alone see Earnings, that its figures are estimates", () => {
-    expect(trialNotice(true)).toHaveLength(4);
-    expect(trialNotice(true).at(-1)).toBe("Earnings are estimates from the box costs typed here, not booked figures.");
+describe("the trial notice is gone", () => {
+  it("exports no trialNotice", () => {
+    expect("trialNotice" in services).toBe(false);
   });
 });
 

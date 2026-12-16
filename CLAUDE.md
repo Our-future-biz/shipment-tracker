@@ -48,13 +48,13 @@ When a rule file and the code disagree, the code wins: fix the rule file in the 
    - Show the server's error with `apiErrorMessage`.
 9. **Secrets.** Never commit a secret value. `.secrets.local.cue` and `.env*` are gitignored.
 
-## Proof-of-concept modules
+## Product modules
 
-**Warehouse Concept** and **Trucking** are proofs of concept. They will not go to production. Each is switched on per company by a superadmin, and it is acceptable for them to carry some data inconsistency.
-- Warehouse Concept: `services/warehouseConcept`, `app/warehouse-concept`.
+**Warehouse Concept**, **Trucking** and **Co-Loading** are product, for every company. There is no per-company switch.
+- Warehouse Concept: `services/warehouseConcept`, `app/warehouse-concept`. It is replacing the plain Warehouse (`services/warehouse`, `app/warehouse`; spec 2026-12-16), which is removed in this branch.
 - Trucking: `services/trucking`, `app/trucking`, and the haulier pages in `app/haulier`.
 
-The production warehouse is the plain Warehouse (`services/warehouse`, `app/warehouse`). Don't let these modules' gaps block work elsewhere. Still keep the security rules above in them, because their code ships with the app.
+Keep the security rules above in them like anywhere else.
 
 ## Commands
 

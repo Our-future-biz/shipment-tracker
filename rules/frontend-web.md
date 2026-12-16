@@ -125,17 +125,13 @@ export const useCustomerNotes = (customerId: string) => {
 - The API decides. The UI only hides or disables what the user may not do, using `useAuth()` and
   the role hooks in `@/lib/auth/AuthContext` (`useCanManageCustomers`, `useCanManageDocuments`,
   …) or the flags the API returns with a record.
-- The concept modules are closed by a gate in their `layout.tsx`, which sends anybody else to the
-  dashboard. `WarehouseConceptGate` follows the company's warehouse switch
-  (`useCanSeeWarehouseConcept`, `canSeeWarehouseConcept` in `lib/concepts.ts`): a superadmin always,
-  and the company's people once it is switched. Trucking has no gate and no switch: it is open to
-  every office role (superadmin, admin, manager and user), its menu entry follows the role alone, and
-  its pages show their content unconditionally. The server's guards apply the same rules.
+- Warehouse Concept's `layout.tsx` wraps its pages in `WarehouseConceptGate`. It only mounts the scanner
+  listener and the floor queue; it hides nothing and checks no switch. Warehouse Concept and Trucking are
+  open to every office role (superadmin, admin, manager and user): the menu entry follows the role alone,
+  and the server's guards apply the rules.
 - A warehouse account (role `warehouse`, `isWarehouseHand` in `lib/concepts.ts`) works only in floor
   mode. `AppShell` sends it from any other page, and from `/login`, to `/warehouse-concept/floor`,
-  which is shown full screen without the menu, bell or search. While the company is not switched
-  to Warehouse Concept, the account sees a "not switched on yet" page with Sign out. If the switch
-  cannot be read, it sees "the server could not be reached" with Retry.
+  which is shown full screen without the menu, bell or search.
 - A person picker never offers a warehouse account (`offeredUsers` / `sortedUsers` in
   `lib/people.ts`), and the API refuses one if it is sent. The account stays in the users list, so a
   stamp still shows who made it.
