@@ -12,9 +12,8 @@ vi.mock("~encore/clients", () => ({
   customers: {},
   invoicing: { openInvoiceCount: async () => ({ count: 0 }), _internalPaidSupplierInvoices: async () => ({ invoiceNumbers: [] }), _internalInvoicedShipments: async () => ({ shipmentIds: [] }) },
   quotes: {},
-  warehouse: { _internalPickupPlates: async () => ({ plates: [] }) },
   // Every job a test names is a position in Warehouse Concept of a switched company.
-  warehouseConcept: { _internalSwitchedJobs: async ({ shipmentIds }: { shipmentIds: string[] }) => ({ shipmentIds: shipmentIds.filter((id) => switched.has(id)) }) },
+  warehouseConcept: { _internalConceptPickupPlates: async () => ({ jobs: [] }), _internalSwitchedJobs: async ({ shipmentIds }: { shipmentIds: string[] }) => ({ shipmentIds: shipmentIds.filter((id) => switched.has(id)) }) },
 }));
 vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async () => ({ userID: "svc" }) }));

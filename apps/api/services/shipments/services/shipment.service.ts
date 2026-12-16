@@ -7,7 +7,7 @@ import log from "encore.dev/log";
 import { coLoadingSailingService } from "./coLoadingSailing.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { quoteCoLoadingServiceId } from "../lib/coLoadingService";
-import { auth, customers, invoicing, quotes, warehouse, warehouseConcept } from "~encore/clients";
+import { auth, customers, invoicing, quotes, warehouseConcept } from "~encore/clients";
 import { changesWarehouseDates, SWITCHED_JOB } from "../lib/warehouseFence";
 import { asCompany } from "../../../lib/internalCall";
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
@@ -401,13 +401,13 @@ type EnrichedShipment = ReturnType<typeof enrich> & {
   lastEvent: string;
 };
 
-// The Pick-up tab's License Plates, by shipment. A column of the grids: when the warehouse service
+// The Pick-up tab's License Plates, by shipment. A column of the grids: when Warehouse Concept
 // doesn't answer, the column stays empty rather than the whole list failing.
 async function pickupPlates(shipmentIds: string[], companyId: string): Promise<Map<string, string>> {
   if (shipmentIds.length === 0) return new Map();
   try {
-    const { plates } = await warehouse._internalPickupPlates({ companyId, shipmentIds });
-    return new Map(plates.map((p) => [p.shipmentId, p.licensePlate]));
+    const { jobs } = await warehouseConcept._internalConceptPickupPlates({ companyId, shipmentIds });
+    return new Map(jobs.filter((j) => j.licensePlate).map((j) => [j.shipmentId, j.licensePlate]));
   } catch (err) {
     log.warn(err, "pick-up license plates not read");
     return new Map();
@@ -2237,9 +2237,7 @@ class ShipmentService {
     const existing = await shipmentRepository.getByIdForCompany(id, actor.companyID);
     if (!existing) throw APIError.notFound("Shipment not found");
     await this.assertMayChangeDetails(existing, actor.userID, actor.role);
-    const { section } = await warehouse.warehouseSectionGet({ shipmentId: id, section: "job" });
-    const data = section?.data && typeof section.data === "object" && !Array.isArray(section.data) ? (section.data as Record<string, unknown>) : {};
-    const saved = typeof data.remeasure_rows === "string" ? data.remeasure_rows : "";
+    const { remeasureRows: saved } = await warehouseConcept._internalJobSection({ companyId: actor.companyID, shipmentId: id });
     if (saved !== expected) {
       throw APIError.aborted("The warehouse changed the remeasured lines meanwhile — they are shown again; check them and accept again");
     }

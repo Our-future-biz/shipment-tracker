@@ -258,6 +258,14 @@ class WarehouseService {
     return own ?? warehouseSectionRepository.findAdoptable(shipmentId, known, companyId);
   }
 
+  /** The job section's remeasured lines and the time Operations were informed, for Shipments ("" when not set). */
+  async jobSectionFor(companyId: string, shipmentId: string): Promise<{ remeasureRows: string; informOperationsSent: string }> {
+    const row = await this.getSection(shipmentId, "job", companyId);
+    const data = row?.data && typeof row.data === "object" && !Array.isArray(row.data) ? (row.data as Record<string, unknown>) : {};
+    const text = (key: string) => (typeof data[key] === "string" ? (data[key] as string) : "");
+    return { remeasureRows: text("remeasure_rows"), informOperationsSent: text("inform_operations_sent") };
+  }
+
   /** A section of a position; before its first save, the row its shipment had (taken over then). */
   async getSectionByTask(taskId: string, section: string, companyId: string): Promise<WarehouseSectionRecord | null> {
     toSection(section);

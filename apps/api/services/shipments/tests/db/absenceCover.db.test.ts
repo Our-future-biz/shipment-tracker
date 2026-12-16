@@ -11,7 +11,7 @@ vi.mock("~encore/clients", () => ({
   customers: {},
   invoicing: { openInvoiceCount: async () => ({ count: 0 }) },
   quotes: {},
-  warehouse: { _internalPickupPlates: async () => ({ plates: [] }) },
+  warehouseConcept: { _internalConceptPickupPlates: async () => ({ jobs: [] }) },
   shipments: {},
 }));
 vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));

@@ -13,9 +13,12 @@ vi.mock("~encore/clients", () => ({
   customers: {},
   invoicing: { openInvoiceCount, _internalPaidSupplierInvoices: async () => ({ invoiceNumbers: [] }), _internalInvoicedShipments: async () => ({ shipmentIds: [] }) },
   quotes: {},
-  warehouse: {
-    _internalPickupPlates: async () => ({ plates: [] }),
-    warehouseSectionGet: async () => ({ section: { id: "w1", shipmentId: "", section: "job", data: section.data, createdAt: "", updatedAt: "" } }),
+  warehouseConcept: {
+    _internalConceptPickupPlates: async () => ({ jobs: [] }),
+    _internalJobSection: async () => ({
+      remeasureRows: typeof section.data.remeasure_rows === "string" ? section.data.remeasure_rows : "",
+      informOperationsSent: "",
+    }),
   },
 }));
 vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
@@ -106,6 +109,12 @@ describe("accepting the warehouse's remeasurement", () => {
     section.data = { remeasure_rows: noKg };
     await expect(shipmentService.acceptRemeasurement(s.id, s.actor, noKg)).rejects.toThrow("Remeasured line 1 has no kg per piece");
     expect(await shipmentService.remeasureAcceptance(s.id, s.companyId)).toBeNull();
+  });
+
+  it("refuses when Warehouse's lines changed since the page showed them", async () => {
+    const s = await newShipment();
+    section.data = { remeasure_rows: JSON.stringify([{ pieces: "6", lengthCm: "140", widthCm: "220", heightCm: "225", weightPerPcKg: "50" }]) };
+    await expect(shipmentService.acceptRemeasurement(s.id, s.actor, saved)).rejects.toThrow("The warehouse changed the remeasured lines meanwhile");
   });
 
   it("is refused to a user who is not the shipment's Handled By or Holiday Cover", async () => {
