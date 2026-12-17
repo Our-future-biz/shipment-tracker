@@ -81,6 +81,7 @@ import { keptReceivedDay, pragueDate, pragueDayStart } from "./storage";
 import { customsRegime } from "./warehouseStockCustoms";
 import { openExceptionInTx, resolveTallyExceptionsInTx } from "./gateException.service";
 import { deliverDue } from "./shipmentOutbox.service";
+import { typedReceivedDay } from "./voidTakeBack";
 import { voidedDayOnShipment } from "./voidTakeBack.service";
 import { isManager, userName } from "./users";
 import { syncStockForMovement } from "./warehouseStockSync";
@@ -1451,7 +1452,9 @@ class ContainerService {
         }
         // The day this tally wrote to the shipment is taken back by the gate itself (Test Council S3-04, voidTakeBack);
         // one on its way at this moment is taken back when it lands (shipmentOutbox.service).
-        const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "this tally", at, by);
+        // The typed day it gives back (the CASE below), when that day is the shipment's too: it stays there (WHC-2477).
+        const typedDay = typedReceivedDay({ visit: m.visit, loadInDate: m.loadInDate === tallyDay ? previous : m.loadInDate });
+        const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "this tally", at, by, typedDay);
         events.push(...day.events);
         notice = day.notice;
         if (day.takesBack) takesBackFor = m.id;

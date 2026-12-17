@@ -12,7 +12,8 @@ import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
 import { warehouseStockLineTable as warehouseStockTable } from "../schemas/warehouseStock.schema";
 import { warehouseContainerPositionTable, warehouseContainerTable } from "../schemas/warehouseRecords.schema";
 import { letUnload } from "./seamHelpers";
-import { shipmentDayNow } from "./shipmentFakes";
+import { shipmentDayNow, takeBackCalls } from "./shipmentFakes";
+import { pragueDate } from "../services/storage";
 
 const { shipmentUpdate, exceptionNotice } = vi.hoisted(() => ({
   shipmentUpdate: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({})),
@@ -225,6 +226,29 @@ describe("import stripping tally", () => {
     expect(m.events.map((e) => e.kind)).toEqual(expect.arrayContaining(["tallyVoided", "shipmentUpdateCancelled"]));
     expect((await outboxOf(h.id)).map((o) => o.status)).toEqual(["cancelled", "cancelled"]);
     expect(res.container.positions[0]).toMatchObject({ tallyOutcome: "", tickedAt: null });
+  });
+
+  // WHC-2477: a house typed received before it was put in the container - the shipment got that day, the tally kept
+  // it, and the void gives it back to the position: the shipment keeps it too.
+  it("a tally void after a typed received day leaves that day on the shipment", async () => {
+    const { c, box, houses } = await importContainer(1);
+    const h = houses[0]!;
+    const typed = pragueDate(new Date(Date.now() - 2 * 86_400_000));
+    await gateMovementRepository.update(h.id, c, { loadInDate: typed });
+    await containerService.stamp(box.id, c, user, "user", "gateIn");
+    await letUnload(box.id, c, user);
+    await containerService.tally(box.id, c, user, "user", h.id, { outcome: "received", pieces: 10 });
+    expect((await gateMovementService.get(h.id, c)).loadInDate).toBe(typed);
+    shipmentDayNow.set(`${h.shipmentId}:received`, typed);
+    const calls = takeBackCalls.length;
+    const res = await containerService.voidTally(box.id, c, user, "manager", h.id, "wrong house");
+    expect(takeBackCalls.length).toBe(calls);
+    expect(shipmentDayNow.get(`${h.shipmentId}:received`)).toBe(typed);
+    expect(res.notice).toMatch(/keeps its warehouse received date/);
+    const m = await gateMovementService.get(h.id, c);
+    expect(m).toMatchObject({ receivedAt: null, loadInDate: typed });
+    expect(m.events.at(-1)).toMatchObject({ kind: "shipmentDayKept" });
+    expect((await outboxOf(h.id)).filter((r) => r.stamp === "void")).toEqual([]);
   });
 
   // Owl Council 2, W2: voiding a Short takes back both what it received and the exception it opened.

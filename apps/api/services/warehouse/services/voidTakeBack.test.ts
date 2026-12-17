@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayToTakeBack, dayWritten, isTakeBackRow, quietTakeBack, stampStands, standingReleasedDay, TAKE_BACK_STAMP, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, takenBackWhenItLands } from "./voidTakeBack";
+import { dayToTakeBack, dayWritten, isTakeBackRow, quietTakeBack, stampStands, standingReleasedDay, TAKE_BACK_STAMP, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, takenBackWhenItLands, typedDayStays, typedReceivedDay } from "./voidTakeBack";
 
 // Test Council S3-04: a void left the stamp's day on the shipment and said "correct it in Shipments" - which
 // Shipments refuses every person on a job whose warehouse work is in Warehouse. The gate now takes the
@@ -166,5 +166,28 @@ describe("what the record and the manager are told", () => {
     expect(takeBackSettledEvent(take, { takenBack: false, stands: "WCZ2026112701 of this shipment stands received again" }, when).detail).toBe(
       "WCZ2026112701 of this shipment stands received again — its day stays on the shipment",
     );
+  });
+});
+
+// WHC-2477: a voided receipt or tally gives the position back its typed received day, which the shipment had first.
+describe("a typed received day that stands", () => {
+  it("is the shipment's day only for import cargo with a real date", () => {
+    expect(typedReceivedDay({ visit: "výdej", loadInDate: "2026-12-15" })).toBe("2026-12-15");
+    expect(typedReceivedDay({ visit: "výdej", loadInDate: "" })).toBe("");
+    expect(typedReceivedDay({ visit: "příjem", loadInDate: "2026-12-15" })).toBe("");
+  });
+
+  it("keeps the record standing received, so a day landing late is not taken back", () => {
+    expect(stampStands("received", { visit: "výdej", receivedAt: null, gateIn: null, loadInDate: "2026-12-15" })).toBe(true);
+    expect(stampStands("received", { visit: "výdej", receivedAt: null, gateIn: null, loadInDate: "" })).toBe(false);
+    expect(stampStands("released", { visit: "výdej", impRelease: null, leftAt: null, loadInDate: "2026-12-15" })).toBe(false);
+  });
+
+  it("says the day stays, and whether it was sent again", () => {
+    const kept = typedDayStays("2026-12-15", "this receipt", "2026-12-17T09:00:00Z", "Eva", false);
+    expect(kept.event).toMatchObject({ kind: "shipmentDayKept", label: "Shipment's warehouse received date stays" });
+    expect(kept.event.detail).toBe("15.12.2026 is the typed Received in warehouse date, which the position has again — not taken back with this receipt");
+    expect(kept.notice).toBe("The shipment keeps its warehouse received date 15.12.2026: it is the typed Received in warehouse date, which the position has again.");
+    expect(typedDayStays("2026-12-15", "this tally", "2026-12-17T09:00:00Z", "Eva", true).event.detail).toMatch(/; sent to the shipment again$/);
   });
 });

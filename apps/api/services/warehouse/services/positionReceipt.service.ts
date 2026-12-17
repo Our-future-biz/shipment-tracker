@@ -14,6 +14,7 @@ import { checkRequestId, pragueHhmm } from "./offline";
 import { needsReweighSql } from "./reweigh";
 import { keptReceivedDay, pragueDate, pragueDayStart } from "./storage";
 import { deliverDue } from "./shipmentOutbox.service";
+import { typedReceivedDay } from "./voidTakeBack";
 import { voidedDayOnShipment } from "./voidTakeBack.service";
 import { isManager, userName } from "./users";
 import { syncStockForMovement } from "./warehouseStockSync";
@@ -196,7 +197,9 @@ class PositionReceiptService {
       }
       // The day this receipt wrote to the shipment is taken back by the gate itself (Test Council S3-04, voidTakeBack);
       // one on its way at this moment is taken back when it lands (shipmentOutbox.service).
-      const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "this receipt", at, by);
+      // The typed day it gives back (the CASE below), when that day is the shipment's too: it stays there (WHC-2477).
+      const typedDay = typedReceivedDay({ visit: m.visit, loadInDate: m.loadInDate === receiptDay ? (prev.previous ?? "") : m.loadInDate });
+      const day = await voidedDayOnShipment(tx, m, owed, { userId, role }, "received", "this receipt", at, by, typedDay);
       events.push(...day.events);
       notice = day.notice;
       takesBack = day.takesBack;

@@ -7,6 +7,7 @@ import { gateAdminService } from "../services/gateAdmin.service";
 import { deliverDue } from "../services/shipmentOutbox.service";
 import { warehouseImportService } from "../services/warehouseImport.service";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
+import { positionReceiptService } from "../services/positionReceipt.service";
 import { pragueDate } from "../services/storage";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
 import { shipmentDayNow, typedInShipments } from "./shipmentFakes";
@@ -173,6 +174,46 @@ describe("a voided stamp takes its day back on the shipment", () => {
     const m = await gateMovementService.get(id, c);
     const dmy = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
     expect(m.events.at(-1)).toMatchObject({ kind: "shipmentDayKept", detail: expect.stringContaining(`stands released again — the shipment now holds its day, ${dmy(pragueDate(earlier))}, not the voided stamp's ${dmy(day)}`) });
+  });
+
+  // Check of the WHC-2477 fix: another gate record of the shipment stands received by its typed day only. The voided
+  // receipt's day must not stay on the shipment - it gets the day of the cargo that stands.
+  it("gives the shipment the typed day of its other gate record, not the voided receipt's", async () => {
+    const c = randomUUID();
+    const shipmentId = randomUUID();
+    const [a, b] = await warehouseImportService.importShipments(c, hand, [shipmentId, randomUUID()]);
+    const typed = pragueDate(new Date(Date.now() - 3 * 86_400_000));
+    const today = pragueDate(new Date());
+    // Two gate records of one position: A typed received, B received by its receipt today.
+    const { warehouseTaskId } = (await gateMovementRepository.findById(a!.movementId!, c))!;
+    await gateMovementRepository.update(b!.movementId!, c, { colli: 10, warehouseTaskId });
+    await gateMovementService.update(a!.movementId!, c, hand, { loadInDate: typed }, "manager");
+    await positionReceiptService.record(b!.movementId!, c, hand, "user", { pieces: 10 });
+    shipmentDayNow.set(`${shipmentId}:received`, today);
+    shipmentUpdate.mockClear();
+    const res = await positionReceiptService.voidReceipt(b!.movementId!, c, manager, "manager", "wrong position");
+    expect(takeBack).toHaveBeenCalledTimes(1);
+    expect(shipmentUpdate).toHaveBeenCalledTimes(1);
+    expect(shipmentUpdate).toHaveBeenCalledWith({ shipmentId, warehouseReceivedDate: typed }, expect.anything());
+    const dmy = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
+    expect(res.movement.events.at(-1)).toMatchObject({ kind: "shipmentDayKept", detail: expect.stringContaining(`the shipment now holds its day, ${dmy(typed)}, not the voided stamp's ${dmy(today)}`) });
+  });
+
+  // The manager's move of the receipt's day was tried and its answer lost: it may be on the shipment, so the typed day is sent again.
+  it("sends the typed day again when a moved receipt day only may have reached the shipment", async () => {
+    const c = randomUUID();
+    const [r] = await warehouseImportService.importShipments(c, hand, [randomUUID()]);
+    const id = r!.movementId!;
+    const daysAgo = (n: number) => pragueDate(new Date(Date.now() - n * 86_400_000));
+    await gateMovementRepository.update(id, c, { colli: 10 });
+    await gateMovementService.update(id, c, hand, { loadInDate: daysAgo(2) }, "manager");
+    await positionReceiptService.record(id, c, hand, "user", { pieces: 10 });
+    shipmentUpdate.mockRejectedValueOnce(new Error("answer lost"));
+    await gateMovementService.update(id, c, hand, { loadInDate: daysAgo(4) }, "manager", "", "came on Monday");
+    shipmentUpdate.mockClear();
+    await positionReceiptService.voidReceipt(id, c, manager, "manager", "wrong position");
+    expect(takeBack).not.toHaveBeenCalled();
+    expect(shipmentUpdate).toHaveBeenCalledWith(expect.objectContaining({ warehouseReceivedDate: daysAgo(2) }), expect.anything());
   });
 
   // Review, Minor 3: a row that was tried and then cancelled by the void may have written its day (its answer

@@ -98,13 +98,33 @@ export function standingReleasedDay(m: { impRelease?: Date | null; leftAt?: Date
   return at ? dayOf(at) : "";
 }
 
-/** What a record's stamps say now: its cargo stands received (a receipt, a tally, an inbound gate-in) / released (the WH release, gone in a container). */
+/**
+ * The typed "Received in warehouse" day of linked import cargo, which went to the shipment as its Warehouse
+ * Received as a receipt's day does (gateMovement.service, typedDayToShipment); "" when there is none.
+ */
+export function typedReceivedDay(m: { visit?: string | null; loadInDate?: string | null }): string {
+  const day = (m.loadInDate ?? "").trim();
+  return m.visit === "výdej" && DAY.test(day) ? day : "";
+}
+
+/**
+ * What a record's stamps say now: its cargo stands received (a receipt, a tally, an inbound gate-in, or the typed
+ * received day of import cargo - a voided receipt or tally gives it back, WHC-2477) / released (the WH release, gone
+ * in a container).
+ */
 export function stampStands(
   which: TakeBackKind,
-  m: { visit?: string | null; gateIn?: Date | null; receivedAt?: Date | null; impRelease?: Date | null; leftAt?: Date | null },
+  m: { visit?: string | null; gateIn?: Date | null; receivedAt?: Date | null; impRelease?: Date | null; leftAt?: Date | null; loadInDate?: string | null },
 ): boolean {
-  return which === "released" ? !!(m.impRelease || m.leftAt) : !!(m.receivedAt || (m.visit !== "výdej" && m.gateIn));
+  return which === "released" ? !!(m.impRelease || m.leftAt) : !!(m.receivedAt || (m.visit !== "výdej" && m.gateIn) || typedReceivedDay(m));
 }
+
+/** The typed received day of a record that stands received by it alone, with no receipt, tally or gate-in; "" otherwise. */
+export const standsByTypedDay = (m: Parameters<typeof stampStands>[1]): string => (stampStands("received", { ...m, loadInDate: "" }) ? "" : typedReceivedDay(m));
+
+/** Whether a voided stamp wrote - or, tried with its answer lost, may have written - a day other than `day`. */
+export const mayHoldOtherDay = (owed: (Row & Pick<ShipmentOutboxRecord, "status"> & Partial<Pick<ShipmentOutboxRecord, "attempts">>)[], day: string): boolean =>
+  owed.some((r) => (r.status === "sent" || (r.attempts ?? 0) > 0) && (dayWritten(r)?.day ?? day) !== day);
 
 const dmy = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`;
 
@@ -127,7 +147,7 @@ export function takeBackQueued(take: { which: TakeBackKind; day: string }, from:
 export type TakeBackResult =
   | { takenBack: true }
   | { takenBack: false; holds: string; typed?: boolean }
-  /** `setTo`: the shipment still held the voided day, and now holds the standing release's own. */
+  /** `setTo`: the shipment still held the voided day, and now holds the standing record's own. */
   | { takenBack: false; stands: string; setTo?: string };
 
 export function takeBackSettledEvent(take: { which: TakeBackKind; day: string }, result: TakeBackResult, at: string): GateEvent {
@@ -151,6 +171,25 @@ export function takeBackSettledEvent(take: { which: TakeBackKind; day: string },
  * on the shipment (its row was never settled as sent) and the shipment does not hold it.
  */
 export const quietTakeBack = (row: Row, result: TakeBackResult): boolean => row.payload.maybe === "true" && !result.takenBack && "holds" in result && !result.typed;
+
+/**
+ * The void of a receipt or a tally gave the position back its typed "Received in warehouse" day (WHC-2477): that
+ * day went to the shipment before the stamp, and it stays there - nothing is taken back. `resent`: the stamp wrote,
+ * or may have written, another day (a manager moved it earlier), so the typed day is sent again.
+ */
+export function typedDayStays(day: string, from: string, at: string, by: string, resent: boolean): { event: GateEvent; notice: string } {
+  const what = WHAT.received;
+  return {
+    event: {
+      kind: "shipmentDayKept",
+      label: `Shipment's ${what} stays`,
+      at,
+      by,
+      detail: `${dmy(day)} is the typed Received in warehouse date, which the position has again — not taken back with ${from}${resent ? "; sent to the shipment again" : ""}`,
+    },
+    notice: `The shipment keeps its ${what} ${dmy(day)}: it is the typed Received in warehouse date, which the position has again.`,
+  };
+}
 
 /** A day on its way at the moment of a void: taken back when it lands. */
 export function takenBackWhenItLands(which: TakeBackKind, from: string, at: string, by: string): { event: GateEvent; notice: string } {

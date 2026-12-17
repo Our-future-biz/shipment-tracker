@@ -11,7 +11,7 @@ import { actingAuthNow, sendShipmentUpdateAs } from "../../../lib/outbox/shipmen
 import { shipments } from "~encore/clients";
 import { deliverGateEvents } from "./gateEvents.service";
 import { isReleasedMeanwhilePayload, isUncheckedPayload, overrideOfPayload, passBackOfPayload, releasedInShipmentsEvent, releasedPayloadToSend, uncheckedCauseOfPayload } from "./releasePayment";
-import { dayWritten, isTakeBackRow, quietTakeBack, stampStands, standingReleasedDay, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, type TakeBackResult } from "./voidTakeBack";
+import { dayWritten, isTakeBackRow, quietTakeBack, stampStands, standingReleasedDay, standsByTypedDay, takeBackOf, takeBackQueued, takeBackRow, takeBackSettledEvent, takeBackWhat, type TakeBackResult } from "./voidTakeBack";
 import { pragueDate } from "./storage";
 import { db } from "../db/db";
 
@@ -83,6 +83,12 @@ async function sendReleased(row: ShipmentOutboxRecord, authData: Awaited<ReturnT
 // How a take-back row ended (voidTakeBack), for the line its delivery leaves on the record.
 const takeBacks = new WeakMap<ShipmentOutboxRecord, TakeBackResult>();
 
+// Shipments empties the voided day, only while it still holds it and the gate wrote it (its own endpoint).
+async function askTakeBack(row: ShipmentOutboxRecord) {
+  const since = row.payload.since;
+  return shipments._internalWarehouseDayTakeBack({ shipmentId: row.shipmentId, ...takeBackOf(row), ...(since ? { since } : {}) }, { authData: await actingAuthNow(row) });
+}
+
 // A voided stamp's day taken back on the shipment (Test Council S3-04, voidTakeBack): not while a record of the
 // shipment stands received / released again - the day there is then a standing stamp's - and Shipments empties
 // it only while the shipment still holds exactly the voided stamp's day. Sent as the manager who voided.
@@ -103,11 +109,21 @@ async function sendTakeBack(row: ShipmentOutboxRecord): Promise<void> {
       takeBacks.set(row, { takenBack: false, stands, ...((after.warehouseReleasedDate ?? "").trim() === own ? { setTo: own } : {}) });
       return;
     }
+    // Received by its typed day alone (WHC-2477), and that is not the voided day: the voided one is emptied as below -
+    // only while the shipment still holds it - and the typed day set instead. An empty day is a try before this one that
+    // emptied it and got no further.
+    const typed = which === "received" ? standsByTypedDay(standing) : "";
+    if (typed && typed !== day) {
+      const answer = await askTakeBack(row);
+      const empty = answer.takenBack || !answer.holds;
+      if (empty) await sendShipmentUpdateAs({ ...row, payload: { warehouseReceivedDate: typed } });
+      takeBacks.set(row, { takenBack: false, stands, ...(empty ? { setTo: typed } : {}) });
+      return;
+    }
     takeBacks.set(row, { takenBack: false, stands });
     return;
   }
-  const since = row.payload.since;
-  const answer = await shipments._internalWarehouseDayTakeBack({ shipmentId: row.shipmentId, which, day, ...(since ? { since } : {}) }, { authData: await actingAuthNow(row) });
+  const answer = await askTakeBack(row);
   takeBacks.set(row, answer.takenBack ? { takenBack: true } : { takenBack: false, holds: answer.holds, ...(answer.typed ? { typed: true } : {}) });
 }
 

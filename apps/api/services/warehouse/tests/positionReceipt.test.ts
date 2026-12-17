@@ -14,7 +14,7 @@ import { gateMovementRepository } from "../repositories/gateMovement.repository"
 import { pragueDate } from "../services/storage";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
 import { warehouseStockLineTable } from "../schemas/warehouseStock.schema";
-import { shipmentDayNow } from "./shipmentFakes";
+import { shipmentDayNow, takeBackCalls } from "./shipmentFakes";
 
 const { shipmentUpdate } = vi.hoisted(() => ({ shipmentUpdate: vi.fn(async (_req: Record<string, unknown>, _opts?: unknown) => ({})) }));
 vi.mock("~encore/clients", async () => {
@@ -281,14 +281,54 @@ describe("receipt of loose import cargo (Q19)", () => {
     const res = await positionReceiptService.voidReceipt(id, c, user, "manager", "wrong position");
     expect(res.movement.receivedAt).toBeNull();
     expect(res.movement.loadInDate).toBe("2026-01-02");
-    // The receipt's received date already reached the shipment: the gate takes it back there itself (Test Council
-    // S3-04 - this test pinned "not changed back, correct it in Shipments", which the fence refuses on a job with a position).
-    expect(res.movement.events.slice(-3).map((e) => e.kind)).toEqual(["positionReceiptVoided", "shipmentDayTakeBack", "shipmentUpdated"]);
-    expect(res.movement.events.at(-1)).toMatchObject({ label: "Shipment updated: warehouse received date taken back" });
-    expect(res.notice).toMatch(/the gate takes it back on the shipment/);
+    // The receipt's day is the typed one it kept, and the void gives it back to the position: the shipment keeps it
+    // too (WHC-2477 - this test pinned the day taken back, which left the position received and the shipment empty).
+    expect(res.movement.events.slice(-2).map((e) => e.kind)).toEqual(["positionReceiptVoided", "shipmentDayKept"]);
+    expect(res.notice).toMatch(/keeps its warehouse received date 02.01.2026/);
     expect(res.movement.correctionNeeded).toBeNull();
     // Not received any more: the WH release waits for a receipt or the typed date again — here the typed date is back.
     expect(res.movement.storage).toMatchObject({ startDate: "2026-01-02", startSource: "loadInDate" });
+  });
+
+  // WHC-2477: the typed day went to the shipment first; the receipt kept it; its void gave it back to the position.
+  it("a void after a typed received day leaves that day on the shipment", async () => {
+    const { c, id, shipmentId } = await loosePosition();
+    const typed = pragueDate(new Date(Date.now() - 2 * 86_400_000));
+    await gateMovementService.update(id, c, user, { loadInDate: typed }, "manager");
+    expect(shipmentUpdate).toHaveBeenCalledWith(expect.objectContaining({ shipmentId, warehouseReceivedDate: typed }), expect.anything());
+    const received = (await positionReceiptService.record(id, c, user, "user", { pieces: 10 })).movement;
+    expect(received.loadInDate).toBe(typed);
+    shipmentDayNow.set(`${shipmentId}:received`, typed);
+    const calls = takeBackCalls.length;
+    shipmentUpdate.mockClear();
+    const res = await positionReceiptService.voidReceipt(id, c, user, "manager", "wrong count");
+    expect(res.movement).toMatchObject({ receivedAt: null, loadInDate: typed });
+    // Nothing is taken back, and the record and the manager are told the day stays - not that it was set from the receipt.
+    expect(takeBackCalls.length).toBe(calls);
+    expect((await outboxOf(id)).filter((r) => r.stamp === "void")).toEqual([]);
+    expect(shipmentDayNow.get(`${shipmentId}:received`)).toBe(typed);
+    expect(res.movement.events.at(-1)).toMatchObject({ kind: "shipmentDayKept", label: "Shipment's warehouse received date stays" });
+    expect(res.movement.events.at(-1)!.detail).not.toMatch(/sent to the shipment again/);
+    expect(res.notice).toMatch(/keeps its warehouse received date/);
+    expect(res.notice).not.toMatch(/takes it back/);
+    expect(shipmentUpdate).not.toHaveBeenCalled();
+  });
+
+  it("a void after a typed day and a receipt moved earlier sends the typed day to the shipment again", async () => {
+    const { c, id, shipmentId } = await loosePosition();
+    const typed = pragueDate(new Date(Date.now() - 2 * 86_400_000));
+    const earlier = pragueDate(new Date(Date.now() - 4 * 86_400_000));
+    await gateMovementService.update(id, c, user, { loadInDate: typed }, "manager");
+    await positionReceiptService.record(id, c, user, "user", { pieces: 10 });
+    await gateMovementService.update(id, c, user, { loadInDate: earlier }, "manager", "", "came on Monday");
+    const calls = takeBackCalls.length;
+    shipmentUpdate.mockClear();
+    const res = await positionReceiptService.voidReceipt(id, c, user, "manager", "wrong position");
+    expect(res.movement.loadInDate).toBe(typed);
+    expect(takeBackCalls.length).toBe(calls);
+    expect(shipmentUpdate).toHaveBeenCalledWith(expect.objectContaining({ shipmentId, warehouseReceivedDate: typed }), expect.anything());
+    expect((await outboxOf(id)).at(-1)).toMatchObject({ stamp: "typedDay", status: "sent", payload: expect.objectContaining({ warehouseReceivedDate: typed }) });
+    expect(res.movement.events.find((e) => e.kind === "shipmentDayKept")!.detail).toMatch(/sent to the shipment again/);
   });
 
   // Mock council R29: nothing counted is not a receipt.
