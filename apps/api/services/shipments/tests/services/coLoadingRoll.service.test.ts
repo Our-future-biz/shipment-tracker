@@ -375,10 +375,11 @@ describe("a house the warehouse has in a box, or kept behind (Test Council S5-05
     expect(answer.notes).toEqual([expect.stringContaining("CZLCL00000002 is still on the stuffing plan of container MSCU6119027")]);
   });
 
-  it("changes nothing where the warehouse knows none of them: no extra read, the same answer", async () => {
+  it("changes nothing where the warehouse knows none of them: the same answer, the shipments read once", async () => {
     sailings.unlinkShipments.mockResolvedValue({ removed: 1 });
     expect(await service.remove(FROM, [B], undefined, false, USER)).toEqual({ removed: 1, leftMasterJob: 0, notes: [] });
-    expect(repo.shipmentFacts).not.toHaveBeenCalled();
+    // Once, before they leave: the sailing may be set to Departed meanwhile (COL-2803).
+    expect(repo.shipmentFacts).toHaveBeenCalledTimes(1);
   });
 
   it('refuses "Departed - the rest was loaded" while an unmarked house is still in the warehouse, before the stage is touched', async () => {
@@ -1003,6 +1004,37 @@ describe("Short-shipped while the sailing is set to Departed (COL-2803)", () => 
     expect(writes.slice(0, 2)).toEqual(["2026-11-25", null]);
     expect(answer.atd).toMatchObject({ written: 0, notes: [expect.stringContaining("CZLCL00000002: taken off it as the box's - ATD 25.11.2026")] });
     vi.useRealTimers();
+  });
+
+  it("takes the ATD off a shipment removed or moved while Departed was writing it, and nothing else of it", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-26T10:00:00Z") });
+    const link = { id: B, jobNumber: "CZLCL00000002", status: "Booked [IMP]", loadState: "loaded", masterJobId: null, actualDeparture: null, personInCharge: "", holidayCover: "" };
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-25" }));
+    repo.linksForDeparture.mockResolvedValueOnce([link]).mockResolvedValueOnce([link]).mockResolvedValue([]);
+    sailings.setStage.mockResolvedValue({ id: FROM });
+    stored.shipment.mockResolvedValue(record(B, { actualDeparture: "2026-11-25" }));
+    const answer = await departure.setStage(FROM, "departed", { markLoaded: false, actualDeparture: "2026-11-25" }, MANAGER);
+    expect(shipments.update.mock.calls.map((c) => (c as unknown as [string, string, object])[2])).toEqual([{ actualDeparture: "2026-11-25" }, { actualDeparture: null }]);
+    expect(answer.atd).toEqual({ written: 0, notes: ["CZLCL00000002 was taken off this sailing meanwhile: the actual departure 25.11.2026 was not left on it."] });
+    vi.useRealTimers();
+  });
+
+  it("takes back the ATD written before a removal or a move looked: both read the stage again", async () => {
+    const open = sailing(FROM, "WEEK 51", { departureDate: "2026-11-20" });
+    const left = sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-20" });
+    const atdOf = () => (shipments.update.mock.calls[0] as unknown as [string, string, object] | undefined)?.[2];
+    repo.shipmentFacts.mockResolvedValue([fact(B, "CZLCL00000002")]);
+    stored.shipment.mockResolvedValue(record(B, { actualDeparture: "2026-11-20", masterBolNumber: "", bookingNumber: "" }));
+    stored.containers.mockResolvedValue([]);
+    sailings.unlinkShipment.mockResolvedValue(undefined);
+    repo.get.mockResolvedValueOnce(open).mockResolvedValue(left);
+    await service.remove(FROM, [B], "Left behind", true, USER, true);
+    expect(atdOf()).toEqual({ actualDeparture: null });
+    shipments.update.mockClear();
+    let reads = 0;
+    repo.get.mockImplementation(async (id: string) => (id === TO ? sailing(TO, "WEEK 52", { departureDate: "2026-12-08" }) : reads++ === 0 ? open : left));
+    await service.move(FROM, [B], TO, "Left behind", both, USER, true);
+    expect(atdOf()).toEqual({ actualDeparture: null });
   });
 
   it("stands by the saved mark when the sailing cannot be read again", async () => {

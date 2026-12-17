@@ -346,7 +346,9 @@ class CoLoadingRollService {
 
     // Off the Master Job of the old sailing, read as it stood first: what it gave the house is compared with it -
     // and, rolled off a sailing that has left, the day it left (Review R1-M1).
-    const hasLeft = stageHasLeft(from.stage);
+    // The stage as it is now, after the move: one set to Departed meanwhile may have written its ATD already (COL-2803).
+    const old = stageHasLeft(from.stage) ? from : await readAgain(from, actor.companyID);
+    const hasLeft = stageHasLeft(old.stage);
     const oldMj = from.masterJobId && (leaving.length > 0 || hasLeft) ? await masterJobToCompare(from, leaving.length > 0 ? leaving : before, actor, outcome.notes) : null;
     const left = leaving.length > 0 ? await takeOff(from, leaving, actor, outcome.notes) : new Set<string>();
     outcome.leftMasterJob = left.size;
@@ -360,7 +362,7 @@ class CoLoadingRollService {
       return "unread" as const;
     });
     const next = options.copyFacts ? factsOf(to, transit === "unread" ? null : transit, transit === "unread") : null;
-    const departed: SailingDeparted | null = hasLeft ? { departureDate: from.departureDate, masterJobAtd: oldMj?.actualDeparture ?? null } : null;
+    const departed: SailingDeparted | null = hasLeft ? { departureDate: old.departureDate, masterJobAtd: oldMj?.actualDeparture ?? null } : null;
     const done = new Map<string, { written: string[]; cleared: string[]; stale: string[] }>();
     for (const s of before) {
       const off = left.has(s.id);
@@ -418,9 +420,8 @@ class CoLoadingRollService {
    */
   async remove(sailingId: string, shipmentIds: string[], reason: string | undefined, leaveMasterJob: boolean, actor: Actor, single = false): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> {
     const from = isUuid(sailingId) ? await repo.get(sailingId, actor.companyID) : null;
-    const afterLeaving = !!from && stageHasLeft(from.stage);
-    // Read before they leave the sailing: once off it, they are not its shipments.
-    const facts = from && ((leaveMasterJob && from.masterJobId) || afterLeaving) ? (await repo.shipmentFacts(from.id, actor.companyID)).filter((s) => shipmentIds.includes(s.id)) : [];
+    // Read before they leave the sailing: once off it, they are not its shipments. Always - it may be set to Departed meanwhile.
+    const facts = from ? (await repo.shipmentFacts(from.id, actor.companyID)).filter((s) => shipmentIds.includes(s.id)) : [];
     const onMj = leaveMasterJob && from?.masterJobId ? facts.filter((s) => s.masterJobId === from.masterJobId) : [];
     const refused = await notYours(onMj, actor);
     if (refused.length > 0) {
@@ -430,14 +431,17 @@ class CoLoadingRollService {
     // As a roll (Test Council S5-05): a house stuffed in a box at the hub is not taken off its sailing - it would leave
     // in the box all the same; one only planned into a box is, with a note. Asked only where the warehouse knows any of them.
     const hub = from ? await warehouseFactsOf(shipmentIds) : new Map<string, WarehouseFact>();
-    const inBox = hub.size > 0 && from ? (await repo.shipmentFacts(from.id, actor.companyID)).filter((s) => shipmentIds.includes(s.id)) : [];
+    const inBox = hub.size > 0 ? facts : [];
     const stuffed = stuffedRefusal(inBox, hub, "removed");
     if (stuffed) throw APIError.failedPrecondition(stuffed);
     const removed = single ? (await coLoadingSailingService.unlinkShipment(sailingId, shipmentIds[0] ?? "", actor, reason), 1) : (await coLoadingSailingService.unlinkShipments(sailingId, shipmentIds, actor, reason)).removed;
     const answer = { removed, leftMasterJob: 0, notes: [] as string[] };
     const planned = plannedNote(inBox, hub);
     if (planned) answer.notes.push(planned);
-    if (from && (onMj.length > 0 || afterLeaving)) await takeBack(from, facts, onMj, afterLeaving, actor, answer);
+    // The stage as it is now, after the removal: one set to Departed meanwhile may have written its ATD already (COL-2803).
+    const now = from && !stageHasLeft(from.stage) ? await readAgain(from, actor.companyID) : from;
+    const afterLeaving = !!now && stageHasLeft(now.stage);
+    if (now && (onMj.length > 0 || afterLeaving)) await takeBack(now, facts, onMj, afterLeaving, actor, answer);
     return answer;
   }
 
@@ -766,7 +770,7 @@ class CoLoadingDepartureService {
         }
       }
       for (const l of plan.otherMasterJob) atd.notes.push(`${l.jobNumber} is in another Master Job: its actual departure comes from there.`);
-      await this.takeBackLate(row, day, [...plan.own.map((o) => o.link.id), ...plan.throughMasterJob.map((h) => h.id)], actor, atd);
+      await this.takeBackLate(row, day, [...plan.own.map((o) => o.link), ...plan.throughMasterJob], actor, atd);
     } catch (err) {
       atd.notes.push("The actual departure could not be written to the shipments: set it on them yourself.");
       log.warn(err, "Co-Loading departure: the ATD could not be written", { sailingId });
@@ -775,19 +779,34 @@ class CoLoadingDepartureService {
   }
 
   /**
-   * The marks read again once the ATD is written (COL-2803): a shipment marked Short-shipped while it was being
-   * written may have had nothing to give back yet when its mark looked, and got the day after it. It is taken off
-   * here then. A mark saved after this read finds the day written, and takes it off itself.
+   * The box read again once the ATD is written (COL-2803): a shipment marked Short-shipped, removed or moved to
+   * another sailing while it was being written may have had nothing to give back yet when that was done, and got
+   * the day after it. It is taken off here then. What is saved after this read finds the day written, and takes it
+   * off itself. Of one that left the sailing only the ATD is taken: the rest may be its new sailing's by now.
    */
-  private async takeBackLate(row: CoLoadingSailingRecord, day: string, sailed: readonly string[], actor: Actor, atd: AtdOutcome): Promise<void> {
+  private async takeBackLate(row: CoLoadingSailingRecord, day: string, sailed: readonly { id: string; jobNumber: string }[], actor: Actor, atd: AtdOutcome): Promise<void> {
     try {
-      const late = (await repo.linksForDeparture(row.id, actor.companyID)).filter((l) => sailed.includes(l.id) && l.loadState === "short_shipped" && !l.masterJobId && l.actualDeparture === day);
-      if (late.length === 0) return;
-      await takeBack(row, late, [], true, actor, { leftMasterJob: 0, notes: atd.notes });
-      atd.written = Math.max(0, atd.written - late.length);
+      const links = new Map((await repo.linksForDeparture(row.id, actor.companyID)).map((l) => [l.id, l]));
+      const late = sailed.flatMap((s) => links.get(s.id) ?? []).filter((l) => l.loadState === "short_shipped" && !l.masterJobId && l.actualDeparture === day);
+      if (late.length > 0) {
+        await takeBack(row, late, [], true, actor, { leftMasterJob: 0, notes: atd.notes });
+        atd.written = Math.max(0, atd.written - late.length);
+      }
+      for (const s of sailed.filter((x) => !links.has(x.id))) {
+        const gone = await shipmentRepository.getByIdForCompany(s.id, actor.companyID);
+        if (!gone || gone.masterJobId || gone.status === CANCELLED_STATUS || gone.actualDeparture !== day) continue;
+        try {
+          await shipmentService.update(s.id, actor.companyID, { actualDeparture: null }, actor.userID, actor.role);
+          atd.written = Math.max(0, atd.written - 1);
+          atd.notes.push(`${s.jobNumber} was taken off this sailing meanwhile: the actual departure ${dayWords(day)} was not left on it.`);
+        } catch (err) {
+          atd.notes.push(`${s.jobNumber} was taken off this sailing meanwhile, but the actual departure ${dayWords(day)} is still on it - ${whyNot(err)}`);
+          if (!(err instanceof APIError)) log.warn(err, "Co-Loading departure: a shipment taken off meanwhile did not give back the ATD", { shipmentId: s.id });
+        }
+      }
     } catch (err) {
-      // The dates are written: only whether a mark came in between is not known.
-      log.warn(err, "Co-Loading departure: the marks could not be read again after the ATD was written", { sailingId: row.id });
+      // The dates are written: only whether something changed in between is not known.
+      log.warn(err, "Co-Loading departure: the box could not be read again after the ATD was written", { sailingId: row.id });
     }
   }
 
