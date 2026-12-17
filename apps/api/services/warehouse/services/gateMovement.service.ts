@@ -91,7 +91,7 @@ import { positionLifecycle } from "./lifecycle";
 import { countedText, exportReceiptFacts, exportReceiptShort, RECEIPT_SHORT_NOTE, RECEIPT_FIRST, RECEIPT_STAMP, receiptDateMoveRefusal, TYPED_DAY_STAMP, receiptMissing, receiptSuggestions, suggestionsNotice, tallyFirst, tallyMissing, type ReceiptFacts } from "./positionReceipt";
 import { correctionNeeded } from "./correction";
 import { checkEditEvents, customsEditEvents, legEditEvents } from "./gateEditEvents";
-import { BL_FROM_SHIPMENT, BL_GATE, blPendingNote, blFollowsShipment, ownerChangeEvent, ownerChangeRefusal } from "./releaseLines";
+import { BL_FROM_SHIPMENT, BL_GATE, blPendingNote, blFollowsShipment, ownerChangeEvent, ownerChangeRefusal, setBlLineSql } from "./releaseLines";
 import { evidenceLocked, evidenceLockRefusal, positionSurveyOf, SURVEY_REPLACED_EVENT } from "./evidenceLock";
 import {
   backToPendingLabel,
@@ -500,6 +500,7 @@ const NOT_EDITABLE = ["pickupShipmentId", "etaWarehouse", "status", "releaseGate
 
 const t = gateMovementTable;
 const DIRECTION_LOCKED = "Direction cannot change once a gate stamp is recorded";
+const LEFT_NO_RELEASE = "The cargo has left in its container — there is nothing to release";
 // The release gates of a position whose direction changes (before any stamp): the defaults of the
 // new handling, keeping the lines that follow something else — the "No open exceptions" hold of an
 // open exception and the Pick-up PIN line (dropped or added right after, as the link says).
@@ -1342,6 +1343,10 @@ class GateMovementService {
           tx,
         );
         if (!rebuilt) throw APIError.failedPrecondition(DIRECTION_LOCKED);
+      } else if (linksNow && (patch.handling ?? before.handling) === "Import" && before.releaseGates.some((g) => g.g === BL_GATE && g.s === "Pending")) {
+        // A record of its own linked now: its waiting B/L line says what a linked one's says (WHC-1259). The follow leaves
+        // a waiting line as it is (blLineDiffers), so the generic note would stay. One that is OK is judged by the follow.
+        await gateMovementRepository.conditionalUpdate(id, companyId, { releaseGates: setBlLineSql({ g: BL_GATE, s: "Pending", note: blPendingNote(true) }) }, undefined, undefined, tx);
       }
       if (receiptDayMoved || typedDayChanged) {
         // Still the record read, under the row lock: for a move of the receipt's day, the receipt (a
@@ -2088,6 +2093,8 @@ class GateMovementService {
   async requestRelease(id: string, companyId: string, userId: string) {
     const m = await this.load(id, companyId);
     if (m.impRelease) throw APIError.failedPrecondition("Movement is already released");
+    // Cargo gone in its container is not released any more (WHC-2410): the job reads Left, its button is off.
+    if (m.leftAt) throw APIError.failedPrecondition(LEFT_NO_RELEASE);
     const now = new Date();
     const by = await this.userName(userId);
     // The gates as the release reads them: transit cargo with an MRN is not waiting for Customs (review of C1).
@@ -2097,11 +2104,11 @@ class GateMovementService {
       companyId,
       { updatedBy: by },
       [{ kind: "releaseRequested", label: "Release requested", at: now.toISOString(), by, detail: pending || "all gates OK" }],
-      sql`${t.impRelease} IS NULL`,
+      sql`${t.impRelease} IS NULL AND ${t.leftAt} IS NULL`,
     );
     if (!row) {
-      await this.load(id, companyId);
-      throw APIError.failedPrecondition("Movement is already released");
+      const cur = await this.load(id, companyId);
+      throw APIError.failedPrecondition(cur.leftAt && !cur.impRelease ? LEFT_NO_RELEASE : "Movement is already released");
     }
     return this.get(id, companyId);
   }

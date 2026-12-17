@@ -325,7 +325,7 @@ export function OverviewTab({
                     <button
                       type="button"
                       className={btnInline}
-                      disabled={requesting || !!m.impRelease}
+                      disabled={requesting || !!m.impRelease || !!m.leftAt}
                       onClick={requestRelease}
                     >
                       Ask for release

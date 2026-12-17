@@ -155,6 +155,18 @@ describe("refresh from shipment", () => {
     expect(third.movement.events.at(-1)!.detail).toMatch(/kept \(differs from shipment\) — colli: gate 12, shipment 10/);
   });
 
+  it("gives a record linked to a shipment later the shipment's B/L note, and one not linked the generic one (WHC-1259)", async () => {
+    const c = randomUUID();
+    const bl = (m: { releaseGates: { g: string }[] }) => m.releaseGates.find((g) => g.g === "B/L / release order");
+    const own = await gateMovementService.create(c, user, { gateRef: "LINK-LATER", handling: "Import", visit: "výdej" });
+    expect(bl(own)).toMatchObject({ s: "Pending", note: "original or telex awaited" });
+    const { task } = await warehouseTaskRepository.createForShipment(c, randomUUID());
+    await gateMovementService.update(own.id, c, user, { warehouseTaskId: task.id }, "manager");
+    const linked = await gateMovementService.get(own.id, c);
+    expect(linked.shipmentId).toBe(task.shipmentId);
+    expect(bl(linked)).toMatchObject({ s: "Pending", note: "original, telex release or delivery order awaited — recorded in Shipments" });
+  });
+
   it("is only for records linked to a shipment", async () => {
     const c = randomUUID();
     const m = await gateMovementService.create(c, user, { gateRef: "X1" });

@@ -55,6 +55,8 @@ const GATE_ICON: Record<string, ReactNode> = {
 // refused, cleared by override, clear, blocked.
 export function releaseState(m: GateMovement): { tone: Tone; label: string; detail?: string } {
   if (m.impRelease) return { tone: "g", label: TERMS.released, detail: `${TERMS.whRelease} stamped ${formatDateTime(m.impRelease)}` };
+  // Left stuffed in its container: nothing is held or waits for a release any more (WHC-2410).
+  if (m.leftAt) return { tone: "g", label: "Left", detail: `Left in its container ${formatDateTime(m.leftAt)}` };
   if (m.status === "Refused") return { tone: "r", label: "Refused", detail: m.refusalLog || undefined };
   // An open damage / short / over exception holds the cargo unless a supervisor overrode.
   if (m.openExceptions > 0 && !m.overridden) {

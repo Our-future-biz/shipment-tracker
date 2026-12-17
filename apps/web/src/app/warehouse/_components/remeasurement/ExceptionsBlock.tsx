@@ -17,7 +17,7 @@ export function ExceptionsBlock({ m }: { m: GateMovement | undefined }) {
       extra={
         m && (
           <>
-            {open > 0 ? <Badge tone={m.impRelease ? "a" : "r"}>{m.impRelease ? `${open} open (already released)` : `On hold — ${open} open`}</Badge> : null}
+            {open > 0 ? <Badge tone={m.impRelease || m.leftAt ? "a" : "r"}>{m.impRelease || m.leftAt ? `${open} open (already ${m.impRelease ? "released" : "left"})` : `On hold — ${open} open`}</Badge> : null}
             <Link href={`/warehouse/gate-log/${m.id}?tab=survey`} className={LINK}>
               Record or resolve on the gate job
             </Link>

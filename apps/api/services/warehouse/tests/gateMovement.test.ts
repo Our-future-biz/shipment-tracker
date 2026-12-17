@@ -25,6 +25,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "../db/db";
 import { shipmentOutboxRepository } from "../repositories/shipmentOutbox.repository";
 import { shipmentOutboxTable } from "../schemas/shipmentOutbox.schema";
+import { gateMovementTable } from "../schemas/gateMovement.schema";
 import { deliverDue } from "../services/shipmentOutbox.service";
 import { pragueDate } from "../services/storage";
 import { walkInRefPrefix } from "../services/walkIn";
@@ -720,6 +721,11 @@ describe("gate movement flow", () => {
     // The stored line still follows the customs status.
     expect((await gateMovementRepository.findById(t1.id, c))!.releaseGates.find((g) => g.g === "Customs")!.s).toBe("Pending");
     // Asking for the release does not log Customs as pending, as the release does not wait for it (review of C1).
+    // Cargo gone in its container: no release to ask for (WHC-2410).
+    const gone = await gateMovementService.create(c, user, { gateRef: "WCZ2026112010", visit: "výdej", handling: "Import", loadInDate: received() });
+    await db.update(gateMovementTable).set({ leftAt: new Date() }).where(eq(gateMovementTable.id, gone.id));
+    await expect(gateMovementService.requestRelease(gone.id, c, user)).rejects.toMatchObject({ message: "The cargo has left in its container — there is nothing to release" });
+    expect((await gateMovementService.get(gone.id, c)).events.some((e) => e.kind === "releaseRequested")).toBe(false);
     const asked = await gateMovementService.requestRelease(t1.id, c, user);
     expect(asked.events.find((e) => e.kind === "releaseRequested")!.detail ?? "").not.toMatch(/Customs/);
     await gateMovementService.stamp(t1.id, c, user, "gateIn");

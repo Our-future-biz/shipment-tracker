@@ -72,7 +72,7 @@ export function ReleaseReadiness({ m }: { m: GateMovement | undefined }) {
           Its truck {TERMS.gateOut} is the delivering truck leaving — the cargo stays in the warehouse and its storage clock keeps running.
           {m.gateOut ? ` Truck ${TERMS.gateOut.toLowerCase()} stamped ${formatDateTime(m.gateOut)}.` : " Truck not gone out yet."}
         </div>
-        {m.openExceptions > 0 && <div className="mt-2 text-xs text-red-600">On hold — resolve the open exception first.</div>}
+        {m.openExceptions > 0 && !m.leftAt && <div className="mt-2 text-xs text-red-600">On hold — resolve the open exception first.</div>}
         <div className="mt-3">{open}</div>
       </Card>
     );
