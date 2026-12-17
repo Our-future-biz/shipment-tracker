@@ -19,7 +19,7 @@ export function AppCard({ title, extra, children, className, style, bodyStyle }:
       {(title || extra) && (
         <div className={CARD_BAR}>
           {typeof title === "string" ? <h3 className={`${CARD_TITLE} min-w-0 truncate`}>{title}</h3> : title}
-          {extra && <div className="ml-auto shrink-0 flex items-center gap-2">{extra}</div>}
+          {extra && <div className="ml-auto shrink-0 max-md:max-w-full flex max-md:flex-wrap items-center gap-2">{extra}</div>}
         </div>
       )}
       <div className="p-4" style={bodyStyle}>

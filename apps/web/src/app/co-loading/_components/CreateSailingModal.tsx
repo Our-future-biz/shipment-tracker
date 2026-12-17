@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, Input, InputNumber, Modal, Select, Space, type InputRef } from "antd";
+import { Button, Input, Modal, Select, Space, type InputRef } from "antd";
+import { DecimalInput } from "@/components/DecimalInput";
 import { GeoSelect } from "@/components/GeoSelect";
 import { apiErrorMessage } from "@/lib/api";
 import { containerTypeOptions } from "@/lib/cargo";
@@ -185,9 +186,8 @@ export function CreateSailingModal({
         <div className="grid grid-cols-2 gap-4 items-start">
           {field(
             "Containers",
-            <InputNumber
+            <DecimalInput
               aria-label="Number of containers"
-              precision={0}
               value={form.containerCount}
               onChange={(v) => set("containerCount", v)}
               status={countProblem ? "error" : undefined}

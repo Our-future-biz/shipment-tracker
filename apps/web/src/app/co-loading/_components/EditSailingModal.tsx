@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, Input, InputNumber, Popconfirm, Select } from "antd";
+import { Button, Input, Popconfirm, Select } from "antd";
+import { DecimalInput } from "@/components/DecimalInput";
 import { AppModal } from "@/components/AppModal";
 import { GeoSelect } from "@/components/GeoSelect";
 import { useSailingDetails, useSailingRemove, type CoLoadingSailing, type SailingShown } from "@/hooks/useCoLoadingServices";
@@ -219,7 +220,7 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 items-start">
           {field(
             "Containers",
-            <InputNumber aria-label="Number of containers" precision={0} value={count} onChange={(v) => set("containerCount", v)} status={countProblem ? "error" : undefined} disabled={locked} className="!w-full" />,
+            <DecimalInput aria-label="Number of containers" value={count} onChange={(v) => set("containerCount", v)} status={countProblem ? "error" : undefined} disabled={locked} className="!w-full" />,
             countProblem ?? (dropped.length > 0 ? `Container ${dropped.join(", ")} has box costs: they are kept but no longer counted, so the profit rises.` : "From 1 to 20. Box utilization adds their capacity up."),
             countProblem ? "red" : dropped.length > 0 ? "amber" : "hint",
           )}

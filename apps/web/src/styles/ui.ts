@@ -44,7 +44,7 @@ export const MODAL_TITLE = "m-0 text-[16px] leading-6 font-semibold text-slate-9
 /** A white card. Header bar (CARD_BAR + CARD_TITLE) or none; SectionCard draws both. */
 export const CARD = "bg-white border border-slate-200 rounded-xl shadow-sm";
 /** A card's header bar: light indigo, the title on the left, its extras on the right. */
-export const CARD_BAR = "flex items-center gap-2.5 min-h-[42px] px-4 py-2 bg-indigo-50 border-b border-indigo-100";
+export const CARD_BAR = "flex max-md:flex-wrap items-center gap-x-2.5 gap-y-2 min-h-[42px] px-4 py-2 bg-indigo-50 border-b border-indigo-100";
 /** A card's title, in its header bar. */
 export const CARD_TITLE = "m-0 text-[13px] leading-5 font-bold uppercase tracking-wider text-slate-900";
 /** The icon before a card's title. */
@@ -68,10 +68,12 @@ export const TD = "px-2 py-2 align-middle text-[13px] text-slate-700 border-b bo
 /** A cell of a table's totals row. */
 export const TD_TOTAL = "px-2 py-2 text-[13px] font-semibold text-slate-900 border-t-2 border-slate-200";
 
+/** A link reached by the keyboard shows a ring, as buttons do (COL-2621): the page's own outline is off. */
+const LINK_FOCUS = "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1";
 /** A text link: indigo, underlined on hover ("!" beats antd's own <a> colour). */
-export const LINK = "!text-indigo-600 hover:!text-indigo-700 hover:!underline";
+export const LINK = `!text-indigo-600 hover:!text-indigo-700 hover:!underline ${LINK_FOCUS}`;
 /** A link whose colour may come from data (a conditional-format colour on its cell): LINK without the "!". */
-export const LINK_PLAIN = "text-indigo-600 hover:text-indigo-700 hover:underline";
+export const LINK_PLAIN = `text-indigo-600 hover:text-indigo-700 hover:underline ${LINK_FOCUS}`;
 /** A heading inside a popover or a panel ("Filter by column"). */
 export const HEADING = "m-0 text-[13px] leading-5 font-semibold text-slate-900";
 /** The line an empty list or table shows ("No documents yet"). */

@@ -936,7 +936,7 @@ export const ShipmentsTable = ({
             </button>
           )}
         </div>
-        <div className="flex items-center gap-3 shrink-0 ml-auto">
+        <div className="flex flex-wrap items-center gap-3 min-w-0 ml-auto">
           <AutoComplete
             value={search}
             onChange={(value) => onSearchChange(value ?? "")}

@@ -216,6 +216,16 @@ async function takeOff(sailing: CoLoadingSailingRecord, houses: readonly { id: s
   return left;
 }
 
+/** The sailing as it is now; as it was read before when it cannot be read: what was saved stands, never a raw error after it. */
+async function readAgain(sailing: CoLoadingSailingRecord, companyId: string): Promise<CoLoadingSailingRecord> {
+  try {
+    return (await repo.get(sailing.id, companyId)) ?? sailing;
+  } catch (err) {
+    log.warn(err, "Co-Loading: the sailing could not be read again after a mark", { sailingId: sailing.id });
+    return sailing;
+  }
+}
+
 /**
  * Takes back what the box gave shipments that do not sail in it (Test Council S1-01, S1-03, S2-06;
  * Review R1-M1, R1-m7): `offMj` - asked for, and held to each house's rule before - leave the
@@ -457,8 +467,12 @@ class CoLoadingRollService {
     }
     const { marked } = await coLoadingSailingService.setLoadStates(sailingId, shipmentIds, state, actor);
     const answer = { marked, leftMasterJob: 0, notes: [] as string[] };
-    const afterLeaving = !!from && state === "short_shipped" && stageHasLeft(from.stage);
-    if (from && (onMj.length > 0 || afterLeaving)) await takeBack(from, asked, onMj, afterLeaving, actor, answer);
+    // The stage as it is now, after the mark: one set to Departed while this mark was on its way has
+    // written its ATD on the shipment already, and Short-shipped takes it back as after any departure (COL-2803).
+    // Departed looks again too, once its dates are written (takeBackLate): whichever of the two ends last finds it.
+    const now = from && state === "short_shipped" && !stageHasLeft(from.stage) ? await readAgain(from, actor.companyID) : from;
+    const afterLeaving = !!now && state === "short_shipped" && stageHasLeft(now.stage);
+    if (now && (onMj.length > 0 || afterLeaving)) await takeBack(now, asked, onMj, afterLeaving, actor, answer);
     if (from && state === "loaded") await lateDeparture(from, asked, actor, answer.notes);
     return answer;
   }
@@ -752,11 +766,29 @@ class CoLoadingDepartureService {
         }
       }
       for (const l of plan.otherMasterJob) atd.notes.push(`${l.jobNumber} is in another Master Job: its actual departure comes from there.`);
+      await this.takeBackLate(row, day, [...plan.own.map((o) => o.link.id), ...plan.throughMasterJob.map((h) => h.id)], actor, atd);
     } catch (err) {
       atd.notes.push("The actual departure could not be written to the shipments: set it on them yourself.");
       log.warn(err, "Co-Loading departure: the ATD could not be written", { sailingId });
     }
     return atd;
+  }
+
+  /**
+   * The marks read again once the ATD is written (COL-2803): a shipment marked Short-shipped while it was being
+   * written may have had nothing to give back yet when its mark looked, and got the day after it. It is taken off
+   * here then. A mark saved after this read finds the day written, and takes it off itself.
+   */
+  private async takeBackLate(row: CoLoadingSailingRecord, day: string, sailed: readonly string[], actor: Actor, atd: AtdOutcome): Promise<void> {
+    try {
+      const late = (await repo.linksForDeparture(row.id, actor.companyID)).filter((l) => sailed.includes(l.id) && l.loadState === "short_shipped" && !l.masterJobId && l.actualDeparture === day);
+      if (late.length === 0) return;
+      await takeBack(row, late, [], true, actor, { leftMasterJob: 0, notes: atd.notes });
+      atd.written = Math.max(0, atd.written - late.length);
+    } catch (err) {
+      // The dates are written: only whether a mark came in between is not known.
+      log.warn(err, "Co-Loading departure: the marks could not be read again after the ATD was written", { sailingId: row.id });
+    }
   }
 
   /**

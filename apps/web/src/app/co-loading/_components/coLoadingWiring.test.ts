@@ -16,6 +16,14 @@ describe("the Co-Loading screens' wiring", () => {
     expect(whatIf.match(/<DecimalInput\b/g)).toHaveLength(3);
   });
 
+  it("reads a decimal comma in the whole-number fields too, so \"1,5\" is refused as no whole number, never saved as 15 (COL-0265)", () => {
+    for (const [file, n] of [["TransitDaysModal.tsx", 2], ["CreateSailingModal.tsx", 1], ["EditSailingModal.tsx", 1]] as const) {
+      const text = source(file);
+      expect(text, file).not.toMatch(/<InputNumber\b/);
+      expect(text.match(/<DecimalInput\b/g), file).toHaveLength(n);
+    }
+  });
+
   it("asks What if I add this for its rate in the currency its sum is made in", () => {
     expect(source("WhatIfCard.tsx")).toMatch(/const currency = boxCurrency\(earnings\.totals\)/);
     expect(source("EarningsTab.tsx")).not.toMatch(/currency=\{mainCurrency\}/);

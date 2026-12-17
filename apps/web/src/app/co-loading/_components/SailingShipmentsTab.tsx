@@ -74,7 +74,7 @@ export function SailingShipmentsTab({
   serviceDirection: string;
   closed: boolean;
 }) {
-  const { shipments: linked, isLoading, isError } = useShipments({ sailing: sailing.id, fresh: true });
+  const { shipments: linked, isLoading, isError, error: linkedError, refetch: refetchLinked } = useShipments({ sailing: sailing.id, fresh: true });
   const { link, unlink, move, moveMany, unlinkMany, mark } = useSailingShipmentLinks(sailing.id);
   // Several at once (Council Outlay 14, A9): ticked rows are moved or removed together, with one reason.
   const [ticked, setTicked] = useState<string[]>([]);
@@ -340,7 +340,8 @@ export function SailingShipmentsTab({
           </button>
         </div>
       )}
-      <div className="px-4 py-3 overflow-x-auto">
+      {/* Relative: a hidden heading text (sr-only) is placed by it, and stays inside its scrolling, never widening the page (COL-2622). */}
+      <div className="relative px-4 py-3 overflow-x-auto">
         <table className={`w-full ${warehouseShown ? "min-w-[1240px]" : "min-w-[1110px]"} table-fixed border-collapse`}>
           <thead>
             <tr>
@@ -528,7 +529,13 @@ export function SailingShipmentsTab({
             <Spin />
           </div>
         ) : isError ? (
-          <div className={EMPTY_STATE}>Could not load the linked shipments.</div>
+          // The reason and a way to try again, as Link shipments gives them (COL-2726).
+          <div className={EMPTY_STATE}>
+            Could not load the linked shipments - {apiErrorMessage(linkedError)}.{" "}
+            <Button size="small" onClick={() => void refetchLinked()}>
+              Retry
+            </Button>
+          </div>
         ) : (
           shipments.length === 0 && <div className={EMPTY_STATE}>No shipments linked yet.</div>
         )}
@@ -538,7 +545,7 @@ export function SailingShipmentsTab({
       {removed.length > 0 && (
         <details className="border-t border-slate-100 px-4 py-3">
           <summary className="cursor-pointer text-[13px] font-medium text-slate-700">Taken off this sailing ({removed.length})</summary>
-          <div className="mt-2 overflow-x-auto">
+          <div className="relative mt-2 overflow-x-auto">
             <table className="w-full min-w-[640px] border-collapse">
               <thead>
                 <tr>
@@ -885,8 +892,9 @@ function LinkSailingShipmentsModal({
                       className={`${TD} truncate ${!s.customer && party ? "!text-slate-400" : ""}`}
                       title={[party, oddInBox(serviceMode, s, serviceDirection)].filter(Boolean).join(" · ") || undefined}
                     >
-                      {party || EMPTY_CELL}
-                      {oddInBox(serviceMode, s, serviceDirection) && <span className="ml-1.5 text-[11px] font-medium text-amber-700">{oddInBox(serviceMode, s, serviceDirection)}</span>}
+                      {/* The odd-in-box mark on a line of its own, as the job's mark: behind a long name it was cut off (COL-2565). */}
+                      <span className="block truncate">{party || EMPTY_CELL}</span>
+                      {oddInBox(serviceMode, s, serviceDirection) && <span className="block truncate text-[11px] font-medium text-amber-700">{oddInBox(serviceMode, s, serviceDirection)}</span>}
                     </td>
                     <td
                       className={`${TD} truncate tabular-nums`}

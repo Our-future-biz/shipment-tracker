@@ -119,7 +119,7 @@ export function GlobalSearch() {
       <Input
         ref={inputRef}
         prefix={<SearchOutlined className="text-slate-400" />}
-        suffix={!text && <kbd className="text-[11px] font-sans text-slate-400 border border-slate-200 rounded px-1.5 leading-5">{shortcut}</kbd>}
+        suffix={!text && <kbd className="hidden md:inline text-[11px] font-sans text-slate-400 border border-slate-200 rounded px-1.5 leading-5">{shortcut}</kbd>}
         placeholder="Search everything…"
         size="large"
         allowClear

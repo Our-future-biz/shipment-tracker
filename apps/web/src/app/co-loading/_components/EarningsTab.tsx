@@ -135,7 +135,7 @@ function BoxCosts({
           No box costs yet. Type the estimated Origin Costs, Ocean Freight and Destination Costs of {several ? "each container" : "the container"} to see the sailing&apos;s profit.
         </p>
       )}
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full border-collapse">
           <thead>
             <tr>
@@ -439,7 +439,7 @@ export function EarningsTab({ sailingId, containerType, closed, onOpenShipments 
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full border-collapse">
               <thead>
                 <tr>

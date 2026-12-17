@@ -977,6 +977,50 @@ describe("an ATD that stays though the shipment did not sail in the box, named a
   });
 });
 
+describe("Short-shipped while the sailing is set to Departed (COL-2803)", () => {
+  it("takes back the ATD the departure wrote meanwhile: the stage is read again after the mark", async () => {
+    // Read Open before the mark; Departed won the lock first and wrote its day onto the shipment.
+    repo.get.mockResolvedValueOnce(sailing(FROM, "WEEK 51", { departureDate: "2026-11-20" })).mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-20" }));
+    repo.shipmentFacts.mockResolvedValue([fact(B, "CZLCL00000002", { actualDeparture: "2026-11-20" })]);
+    stored.shipment.mockResolvedValue(record(B, { actualDeparture: "2026-11-20", masterBolNumber: "", bookingNumber: "" }));
+    stored.containers.mockResolvedValue([]);
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    await service.mark(FROM, [B], "short_shipped", false, USER);
+    expect((shipments.update.mock.calls[0] as unknown as [string, string, object])[2]).toEqual({ actualDeparture: null });
+  });
+
+  it("takes the ATD off again when the mark came while Departed was writing it", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-26T10:00:00Z") });
+    const link = (loadState: string, actualDeparture: string | null) => ({ id: B, jobNumber: "CZLCL00000002", status: "Booked [IMP]", loadState, masterJobId: null, actualDeparture, personInCharge: "", holidayCover: "" });
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-25" }));
+    // Loaded when Departed planned (before and after the stage); Short-shipped, with the day on it, once it was written.
+    repo.linksForDeparture.mockResolvedValueOnce([link("loaded", null)]).mockResolvedValueOnce([link("loaded", null)]).mockResolvedValue([link("short_shipped", "2026-11-25")]);
+    sailings.setStage.mockResolvedValue({ id: FROM });
+    stored.shipment.mockResolvedValue(record(B, { actualDeparture: "2026-11-25", masterBolNumber: "", bookingNumber: "" }));
+    stored.containers.mockResolvedValue([]);
+    const answer = await departure.setStage(FROM, "departed", { markLoaded: false, actualDeparture: "2026-11-25" }, MANAGER);
+    const writes = shipments.update.mock.calls.map((c) => (c as unknown as [string, string, { actualDeparture?: string | null }])[2].actualDeparture);
+    expect(writes.slice(0, 2)).toEqual(["2026-11-25", null]);
+    expect(answer.atd).toMatchObject({ written: 0, notes: [expect.stringContaining("CZLCL00000002: taken off it as the box's - ATD 25.11.2026")] });
+    vi.useRealTimers();
+  });
+
+  it("stands by the saved mark when the sailing cannot be read again", async () => {
+    repo.get.mockResolvedValueOnce(sailing(FROM, "WEEK 51", { departureDate: "2026-11-20" })).mockRejectedValue(new Error("connection reset"));
+    repo.shipmentFacts.mockResolvedValue([fact(B, "CZLCL00000002")]);
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    expect(await service.mark(FROM, [B], "short_shipped", false, USER)).toEqual({ marked: 1, leftMasterJob: 0, notes: [] });
+  });
+
+  it("reads nothing again for another mark", async () => {
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { departureDate: "2026-11-20" }));
+    repo.shipmentFacts.mockResolvedValue([fact(B, "CZLCL00000002")]);
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    await service.mark(FROM, [B], "booked", false, USER);
+    expect(repo.get).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("a roll with the new sailing's facts takes the old box's shipping line off too (second review, Minor 6)", () => {
   const shipment = (more: Partial<RolledShipment> = {}): RolledShipment => ({ ...record(A), containers: [], ...more }) as RolledShipment;
   const old = { sailing: { vessel: "WEEK 51", voyage: "", departureDate: "2026-12-01", cutoffDate: null, etaPort: null }, masterJob: { shippingLine: "MSC", containers: [] } };

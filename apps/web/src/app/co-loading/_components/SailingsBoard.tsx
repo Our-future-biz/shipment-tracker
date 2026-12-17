@@ -67,7 +67,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
         {sailings.length === 0 ? (
           <p className={`${EMPTY_STATE} m-0 !py-4`}>No sailing is still to come. Create the next one on its service&apos;s page.</p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full border-collapse">
               <thead>
                 <tr>
@@ -144,7 +144,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
         {board.onTheWater.length === 0 ? (
           <p className={`${EMPTY_STATE} m-0 !py-3`}>No box is on the water.</p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full border-collapse">
               <thead>
                 <tr>

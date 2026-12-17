@@ -44,14 +44,14 @@ export function CompanySwitcher() {
         className={`flex items-center gap-2 rounded-lg px-2 py-1 border ${switched ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}`}
       >
         <SwapOutlined className={switched ? "text-amber-600" : "text-slate-400"} />
-        <span className={`text-[12px] font-medium whitespace-nowrap ${switched ? "text-amber-700" : "text-slate-500"}`}>Working as</span>
+        <span className={`hidden md:inline text-[12px] font-medium whitespace-nowrap ${switched ? "text-amber-700" : "text-slate-500"}`}>Working as</span>
         <Select
           size="small"
           variant="borderless"
           showSearch
           optionFilterProp="label"
           aria-label="Company to work as"
-          className="w-[200px]"
+          className="w-[90px] md:w-[200px]"
           value={current}
           loading={companies.isLoading}
           options={options}

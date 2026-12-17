@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Button, InputNumber, type GetRef } from "antd";
+import { DecimalInput } from "@/components/DecimalInput";
 import { AppModal } from "@/components/AppModal";
 import { useCoLoadingTransit } from "@/hooks/useCoLoadingServices";
 import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
@@ -75,12 +76,12 @@ export function TransitDaysModal({ open, onClose, service }: TransitDaysModalPro
         <div className="flex flex-wrap gap-4">
           <label className="flex w-[200px] flex-col gap-1.5">
             <span className={LABEL_TEXT}>Days at sea</span>
-            <InputNumber ref={focus.ref} aria-label="Days at sea" precision={0} controls={false} placeholder="not known" value={sea} onChange={handleSea} className="!w-full" />
+            <DecimalInput ref={focus.ref} aria-label="Days at sea" controls={false} placeholder="not known" value={sea} onChange={handleSea} className="!w-full" />
             <span className={HINT}>Departure to the port of discharge</span>
           </label>
           <label className="flex w-[200px] flex-col gap-1.5">
             <span className={LABEL_TEXT}>Days to the hub</span>
-            <InputNumber aria-label="Days to the hub" precision={0} controls={false} placeholder="not known" value={hub} onChange={setHub} className="!w-full" disabled={sea === null} />
+            <DecimalInput aria-label="Days to the hub" controls={false} placeholder="not known" value={hub} onChange={setHub} className="!w-full" disabled={sea === null} />
             {/* Calendar days, as every service's figure has meant; a hub day on a weekend or a holiday moves to the next working day (Test Council S2-09, Review money minor 7). */}
             <span className={HINT}>Port of discharge to available at the hub; a weekend or holiday moves it to the next working day</span>
           </label>

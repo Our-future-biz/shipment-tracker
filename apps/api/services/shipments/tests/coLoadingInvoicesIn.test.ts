@@ -25,7 +25,7 @@ describe("when \"All invoices are in\" is offered", () => {
     expect(invoicesInRefusal(cost({ state: "invoiced" }), true)).toBe("Nothing more of Ocean Freight is accrued: there is nothing to tick.");
     // Invoiced in full partly through a house's own line: listed to be checked, so the tick is how a manager settles it.
     expect(invoicesInRefusal(cost({ state: "invoiced", ownInvoiced: [{ currency: "USD", amount: 350 }] }), true)).toBeNull();
-    expect(invoicesInRefusal(cost({ state: "invoiced", invoicesIn: { ...TICK, lapsed: false } }), true)).toBe('"All invoices are in" is ticked already for Ocean Freight.');
+    expect(invoicesInRefusal(cost({ state: "invoiced", invoicesIn: { ...TICK, lapsed: false } }), true)).toBe('"All invoices are in" was ticked already for Ocean Freight by Jana Nová.');
   });
 
   it("is taken back only where it is ticked, lapsed or not", () => {

@@ -88,7 +88,7 @@ export function CoLoadingOverview() {
             />
           </div>
           {/* Settings: the share of a box planned with. Everyone sees it; managers change it. */}
-          <div className="flex shrink-0 justify-end gap-2 min-w-[124px] max-sm:min-w-0">
+          <div className="flex shrink-0 justify-end gap-2 min-w-[124px] max-sm:min-w-0 max-sm:max-w-full max-sm:flex-wrap max-sm:justify-start">
             {/* The month-end accrual list finance needs (Owl Council 2, F10): managers only, as all of the money. */}
             {isManager && (
               <button type="button" onClick={() => setAccrualsOpen(true)} className={BTN}>

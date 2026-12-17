@@ -60,7 +60,7 @@ export function ServiceMonthsCard({ serviceId }: { serviceId: string }) {
                     )}
                   </td>
                   <td className={`${TD} text-right tabular-nums`}>{m.rolled}</td>
-                  <td className={`${TD} text-right tabular-nums ${m.told < m.toTell ? "text-amber-700" : ""}`}>{toldWords(m)}</td>
+                  <td className={`${TD} text-right tabular-nums ${m.told < m.toTell ? "!text-amber-700" : ""}`}>{toldWords(m)}</td>
                 </tr>
               ))}
             </tbody>

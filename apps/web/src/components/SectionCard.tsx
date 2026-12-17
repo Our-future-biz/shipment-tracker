@@ -8,7 +8,7 @@ import { CARD, CARD_TITLE } from "@/styles/ui";
 // and the type of the title.
 // (styles/ui.ts: CARD, CARD_BAR, CARD_TITLE.)
 const CARD_CLASS = `${CARD} min-w-0`;
-const HEADER_CLASS = "px-4 flex items-center gap-2.5 min-h-[42px] bg-indigo-50";
+const HEADER_CLASS = "px-4 flex max-md:flex-wrap items-center gap-x-2.5 gap-y-2 min-h-[42px] bg-indigo-50";
 const TITLE_CLASS = CARD_TITLE;
 
 interface SectionCardProps {
@@ -44,7 +44,7 @@ export function SectionCard({ title, extra, middle, dense, children, bodyClassNa
             {title}
           </h3>
           {middle && <div className="flex-1 min-w-0 flex justify-center">{middle}</div>}
-          {extra && <div className="ml-auto shrink-0 flex items-center gap-2">{extra}</div>}
+          {extra && <div className="ml-auto shrink-0 max-md:max-w-full flex max-md:flex-wrap items-center gap-2">{extra}</div>}
         </div>
         <div className={bodyClassName}>{children}</div>
       </section>

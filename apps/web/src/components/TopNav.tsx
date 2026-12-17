@@ -58,18 +58,18 @@ export function TopNav() {
     .slice(0, 2);
 
   return (
-    <header className="print:hidden bg-white border-b border-slate-200 flex items-center px-8 h-[70px] sticky top-0 z-[100]">
+    <header className="print:hidden bg-white border-b border-slate-200 flex items-center gap-3 px-4 md:px-8 h-[70px] sticky top-0 z-[100]">
       {/* The main search: everything in the app (GlobalSearch). */}
-      <div className="flex-1 max-w-lg">
+      <div className="flex-1 min-w-0 max-w-lg">
         <GlobalSearch />
       </div>
 
-      <div className="flex items-center gap-3 ml-auto">
+      <div className="flex items-center gap-3 ml-auto shrink-0">
         {/* Superadmins: the company they work as. */}
         <CompanySwitcher />
 
         {/* Date */}
-        <span className="text-[13px] text-slate-500">{today}</span>
+        <span className="hidden md:inline text-[13px] text-slate-500">{today}</span>
 
         <NotificationBell />
 
@@ -79,7 +79,7 @@ export function TopNav() {
             <div className="w-8 h-8 bg-indigo-100 text-indigo-700 rounded-full flex items-center justify-center text-[12px] font-semibold">
               {initials ?? <UserOutlined />}
             </div>
-            <span className="text-[13px] text-slate-700 font-medium">
+            <span className="hidden md:inline text-[13px] text-slate-700 font-medium">
               {user?.displayName ?? "User"}
             </span>
           </div>

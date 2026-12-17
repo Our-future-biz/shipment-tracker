@@ -91,7 +91,7 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
       {empty ? (
         <p className={`${EMPTY_STATE} m-0 !py-4`}>{empty}</p>
       ) : (
-        <div className="mt-2 overflow-x-auto">
+        <div className="relative mt-2 overflow-x-auto">
           <table className="w-full border-collapse">
             <thead>
               <tr>

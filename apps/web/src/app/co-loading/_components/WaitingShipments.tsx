@@ -109,7 +109,7 @@ export function WaitingShipments({
             <span className="text-[13px] text-slate-700">Put the ticked ones on</span>
             <Select
               aria-label="Sailing to put the ticked shipments on"
-              className="min-w-[320px]"
+              className="w-full sm:w-auto min-w-0 sm:min-w-[320px]"
               value={target?.id}
               onChange={setTo}
               disabled={closed}

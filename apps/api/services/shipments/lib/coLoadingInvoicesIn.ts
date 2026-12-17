@@ -36,7 +36,8 @@ export function invoicedSent(list: readonly { currency: unknown; amount: unknown
 export function invoicesInRefusal(cost: Pick<BoxCostBooking, "kind" | "state" | "booked" | "invoicesIn" | "ownInvoiced">, confirmed: boolean): string | null {
   const label = BOX_COST_LABEL[cost.kind];
   if (!confirmed) return cost.invoicesIn ? null : `"All invoices are in" is not ticked for ${label}: there is nothing to take back.`;
-  if (cost.invoicesIn && !cost.invoicesIn.lapsed) return `"All invoices are in" is ticked already for ${label}.`;
+  // Named: a colleague may have ticked it while this person's list was open (COL-2766).
+  if (cost.invoicesIn && !cost.invoicesIn.lapsed) return `"All invoices are in" was ticked already for ${label} by ${cost.invoicesIn.byName || "someone else"}.`;
   if (cost.booked.length === 0) return `${label} has no invoice yet: tick "All invoices are in" once its invoices are in.`;
   if (cost.state !== "part" && cost.ownInvoiced.length === 0) return `Nothing more of ${label} is accrued: there is nothing to tick.`;
   return null;

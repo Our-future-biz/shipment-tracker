@@ -447,6 +447,8 @@ export const useShipments = (params: ShipmentQueryParams = {}) => {
     isSearching: query.isFetching && query.isPlaceholderData,
     // The last request failed; rows read earlier may still be listed.
     isError: query.isError,
+    error: query.error,
+    refetch: query.refetch,
     ...mutations,
   };
 };

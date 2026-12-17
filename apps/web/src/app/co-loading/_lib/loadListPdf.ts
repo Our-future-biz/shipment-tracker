@@ -58,6 +58,20 @@ export function twoLines(lines: readonly string[]): string[] {
   return [lines[0]!, `${lines[1]!.replace(/[\s.,;:]+$/, "")}...`];
 }
 
+/**
+ * A text on one line no wider than `width` (mm, as `measure` gives it): as it is when it fits, else cut at a word
+ * where it can and ending in "..." - a long vessel name, service name or route never runs off the page or over the
+ * text beside it, cut unsaid (COL-2777, COL-2779).
+ */
+export function oneLine(text: string, width: number, measure: (text: string) => number): string {
+  if (measure(text) <= width) return text;
+  let cut = text;
+  while (cut.length > 0 && measure(`${cut}...`) > width) cut = cut.slice(0, -1);
+  const atWord = cut.replace(/\s+\S*$/, "");
+  const kept = (atWord.length >= cut.length * 0.6 ? atWord : cut).replace(/[\s.,;:\-–>]+$/, "");
+  return `${kept}...`;
+}
+
 /** The headings' font size, and the smallest it may shrink to so a long word still fits its column. */
 export const HEAD_SIZE = 6.5;
 const HEAD_SIZE_MIN = 4.5;
@@ -132,10 +146,12 @@ export function buildLoadListPdf(lists: LoadList | readonly LoadList[], fonts?: 
   if (n > 0) doc.addPage();
 
   // ── Title and the sailing's facts, four to a line ──
-  font("bold", 16);
-  doc.text(clean(list.title), MARGIN, MARGIN + 6);
   font("normal", 8, MUTED);
-  doc.text(clean(`Made on ${list.madeOn}`), MARGIN + WIDTH, MARGIN + 6, { align: "right" });
+  const madeOn = clean(`Made on ${list.madeOn}`);
+  const madeOnW = doc.getTextWidth(madeOn);
+  doc.text(madeOn, MARGIN + WIDTH, MARGIN + 6, { align: "right" });
+  font("bold", 16);
+  doc.text(oneLine(clean(list.title), WIDTH - madeOnW - 4, (t) => doc.getTextWidth(t)), MARGIN, MARGIN + 6);
   let y = MARGIN + 14;
   const factW = WIDTH / 4;
   // Up to two lines of each fact's value; a line of facts is as high as its longest, and the table moves down with it.

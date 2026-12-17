@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LOAD_LIST_COLUMNS, loadListOf } from "./loadList";
-import { buildLoadListPdf, cellLines, CUT_MARK, headingLines, twoLines } from "./loadListPdf";
+import { buildLoadListPdf, cellLines, CUT_MARK, headingLines, oneLine, twoLines } from "./loadListPdf";
 
 // What the PDF draws, as its page content holds it before it is compressed: Helvetica text stands there as written.
 const drawn = (doc: ReturnType<typeof buildLoadListPdf>) => (doc.internal as unknown as { pages: (string[] | undefined)[] }).pages.flatMap((p) => p ?? []).join("\n");
@@ -92,5 +92,24 @@ describe("the load list PDF's headings and facts (COL-1824, COL-1873)", () => {
     const lines = doc.splitTextToSize(fact, 277 / 4 - 4) as string[];
     expect(lines.length).toBe(2);
     expect(drawn(doc)).toContain(`(${lines[1]}) Tj`);
+  });
+});
+
+describe("one line of a PDF that would not fit (COL-2777, COL-2779)", () => {
+  const measure = (t: string) => t.length; // one mm a letter
+
+  it("stays as it is when it fits", () => {
+    expect(oneLine("WEEK 51 / 12E", 20, measure)).toBe("WEEK 51 / 12E");
+  });
+
+  it("is cut at a word and ends in three dots, never wider than its room", () => {
+    const cut = oneLine("MSC ALEXANDRA VERY LONG VESSEL NAME / 123E", 25, measure);
+    expect(cut).toBe("MSC ALEXANDRA VERY...");
+    expect(cut.length).toBeLessThanOrEqual(25);
+    expect(oneLine("Prague -> Hamburg -> Shanghai -> HUB", 22, measure)).toBe("Prague -> Hamburg...");
+  });
+
+  it("cuts inside one long word when there is no word to cut at", () => {
+    expect(oneLine("ABCDEFGHIJKLMNOPQRSTUVWXYZ", 10, measure)).toBe("ABCDEFG...");
   });
 });

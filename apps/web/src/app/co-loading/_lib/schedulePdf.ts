@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import { fontFile } from "@/lib/pdfFonts";
+import { oneLine, twoLines } from "./loadListPdf";
 import { SCHEDULE_NOTE, type Schedule } from "./schedule";
 
 // The schedule to send as a PDF (Owl Council 2, S11): A4 upright, the service and route on top, one
@@ -29,6 +30,8 @@ export function buildSchedulePdf(s: Schedule, fonts?: { regular: string; bold: s
     face = "DejaVuSans";
   }
   const clean = (v: string) => (face === "DejaVuSans" ? v : toHelvetica(v));
+  // One line, cut with "..." when it would not fit (COL-2779): never off the page or cut unsaid.
+  const fit = (v: string, width: number) => oneLine(clean(v), width, (t) => doc.getTextWidth(t));
   const font = (style: "normal" | "bold", size: number, colour = INK) => {
     doc.setFont(face, style);
     doc.setFontSize(size);
@@ -36,12 +39,15 @@ export function buildSchedulePdf(s: Schedule, fonts?: { regular: string; bold: s
   };
   doc.setProperties({ title: toHelvetica(s.title) });
   font("bold", 16);
-  doc.text(clean(s.title), MARGIN, MARGIN + 6);
-  let y = MARGIN + 13;
+  // The customer reads it: a long name takes a second line, and a route as many as it needs - never without its port or hub.
+  const title = twoLines(doc.splitTextToSize(clean(s.title), WIDTH) as string[]);
+  title.forEach((line, n) => doc.text(line, MARGIN, MARGIN + 6 + n * 7));
+  let y = MARGIN + 13 + (title.length - 1) * 7;
   if (s.route) {
     font("normal", 10);
-    doc.text(clean(s.route), MARGIN, y);
-    y += 6;
+    const route = doc.splitTextToSize(clean(s.route), WIDTH) as string[];
+    route.forEach((line, n) => doc.text(line, MARGIN, y + n * 4.8));
+    y += 6 + (route.length - 1) * 4.8;
   }
   font("normal", 8, MUTED);
   doc.text(clean(`As of ${s.madeOn}`), MARGIN, y);
@@ -58,12 +64,13 @@ export function buildSchedulePdf(s: Schedule, fonts?: { regular: string; bold: s
     y += 9;
   }
   for (const r of s.rows) {
-    [r.sailing, r.cutoff, r.departure, r.eta, r.atHub].forEach((v, i) => doc.text(doc.splitTextToSize(clean(v), WIDTHS[i]! - 3)[0] ?? "", xs[i]! + 2, y + 6));
+    [r.sailing, r.cutoff, r.departure, r.eta, r.atHub].forEach((v, i) => doc.text(fit(v, WIDTHS[i]! - 3), xs[i]! + 2, y + 6));
     if (s.rowRoutes && r.route) {
       font("normal", 7.5, MUTED);
-      doc.text(doc.splitTextToSize(clean(r.route), WIDTH - 4)[0] ?? "", MARGIN + 2, y + 10.5);
+      const route = doc.splitTextToSize(clean(r.route), WIDTH - 4) as string[];
+      route.forEach((line, n) => doc.text(line, MARGIN + 2, y + 10.5 + n * 3.6));
       font("normal", 9.5);
-      y += 4;
+      y += 4 + (route.length - 1) * 3.6;
     }
     y += 9;
     doc.setDrawColor(LINE);

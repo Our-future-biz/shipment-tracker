@@ -140,7 +140,7 @@ function AccrualGroupTable({ label, hint, rows }: { label: string; hint: string;
         {label} <span className="font-normal text-slate-500">· {rows.length}</span>
       </h4>
       <p className={`${HINT} m-0`}>{hint}</p>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[1220px] border-collapse">
           <thead>
             <tr>
